@@ -464,11 +464,17 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
           Printf.eprintf "ol.js is missing (expected at %s); build the runtime first\n" js;
           exit 1
         end;
-        let ic = open_in_bin js in
-        let code = really_input_string ic (in_channel_length ic) in
-        close_in ic;
-        [ ("/ol.js", ("text/javascript; charset=utf-8", code));
+        let read f =
+          let ic = open_in_bin f in
+          let s = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          s
+        in
+        (* the page renderer, for clients that draw their page with node facts *)
+        let dom = Filename.concat (Filename.dirname js) "ol_dom.js" in
+        [ ("/ol.js", ("text/javascript; charset=utf-8", read js));
           ("/client.ol", ("text/plain; charset=utf-8", src)) ]
+        @ if Sys.file_exists dom then [ ("/ol-dom.js", ("text/javascript; charset=utf-8", read dom)) ] else []
   in
   let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;

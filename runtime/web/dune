@@ -5,3 +5,7 @@
  (js_of_ocaml
   (compilation_mode whole_program)
   (flags (:standard --opt 3))))
+
+; the page renderer for client programs that draw with node facts, built next to ol.js
+(rule
+ (copy ol-dom.js ol_dom.js))

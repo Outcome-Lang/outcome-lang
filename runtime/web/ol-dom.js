@@ -1,0 +1,161 @@
+// ol-dom.js: draws a client program's page, and does nothing else.
+//
+// The client program (compiled and checked in the browser by ol.js) derives
+// its whole page every tick, as facts:
+//
+//   node(kind, key, parent, pkey, pos, tag)  an element, under the element
+//                                            (parent, pkey) or under "root",
+//                                            ordered among its siblings by pos
+//   text(kind, key, value)                   the element's text, before its children
+//   attr(kind, key, name, value)             an attribute
+//
+// and this file makes the DOM match them. It turns a click on a button, link,
+// checkbox or [data-click] element into click(kind, key), and a form's
+// submission into submitted(kind, key) plus field(name, value) for each named
+// field. Messages to and from the server go over the platform's WebSocket,
+// encoded and decoded by the verified core (ol.js), not here.
+//
+// Trusted, like the server's HTTP code, and kept small: it holds no
+// application logic. Text is always text (it never parses HTML); it refuses
+// event-handler attributes, javascript: URLs and script-like elements; and it
+// leaves out any element whose parents do not lead to the root.
+(function () {
+  "use strict";
+  const ROOT = "root";
+  const BLOCKED = new Set(["script", "iframe", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
+  const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc"]);
+  const app = document.getElementById("app");
+  const ident = (kind, key) => kind + "\u0000" + key;
+  const els = new Map(); // ident -> element
+  let prog = null;
+  let ws = null;
+
+  function attrAllowed(name, value) {
+    const n = name.toLowerCase();
+    if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
+    if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
+    return /^[a-z][a-z0-9_:.-]*$/i.test(name);
+  }
+
+  function render(out) {
+    // what the facts ask for
+    const want = new Map();
+    for (const [kind, key, parent, pkey, pos, tag] of out.node || []) {
+      const t = String(tag).toLowerCase();
+      if (!/^[a-z][a-z0-9-]*$/.test(t) || BLOCKED.has(t)) { console.warn("ol-dom: refused element", tag); continue; }
+      want.set(ident(kind, key),
+        { kind, key, parent: parent === ROOT ? ROOT : ident(parent, pkey), pos, tag: t, text: null, attrs: new Map() });
+    }
+    for (const [kind, key, value] of out.text || []) {
+      const w = want.get(ident(kind, key));
+      if (w) w.text = String(value);
+    }
+    for (const [kind, key, name, value] of out.attr || []) {
+      const w = want.get(ident(kind, key));
+      if (!w) continue;
+      if (attrAllowed(String(name), String(value))) w.attrs.set(String(name), String(value));
+      else console.warn("ol-dom: refused attribute", name);
+    }
+    // only elements whose parents lead to the root: no orphans, no cycles
+    const reach = new Map();
+    const reaches = (i, seen) => {
+      if (reach.has(i)) return reach.get(i);
+      const w = want.get(i);
+      let r;
+      if (!w) r = false;
+      else if (w.parent === ROOT) r = true;
+      else if (seen.has(i)) r = false;
+      else { seen.add(i); r = reaches(w.parent, seen); }
+      reach.set(i, r);
+      return r;
+    };
+    for (const i of want.keys()) reaches(i, new Set());
+    // elements that are gone, or became another tag
+    for (const [i, el] of els) {
+      const w = want.get(i);
+      if (!w || !reach.get(i) || w.tag !== el.tagName.toLowerCase()) { el.remove(); els.delete(i); }
+    }
+    // create the new ones; bring text and attributes up to date
+    for (const [i, w] of want) {
+      if (!reach.get(i)) continue;
+      let el = els.get(i);
+      if (!el) { el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); }
+      for (const a of [...el.attributes]) if (!w.attrs.has(a.name)) el.removeAttribute(a.name);
+      for (const [n, v] of w.attrs) {
+        if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
+        else if (n === "checked" && "checked" in el) el.checked = v !== "false";
+        else if (el.getAttribute(n) !== v) el.setAttribute(n, v);
+      }
+      if (w.text !== null) {
+        if (!el._olText) el._olText = document.createTextNode("");
+        if (el._olText.data !== w.text) el._olText.data = w.text;
+      } else if (el._olText) { el._olText.remove(); el._olText = null; }
+    }
+    // every element in its place: text first, then children by (pos, kind, key)
+    const children = new Map();
+    for (const [i, w] of want) {
+      if (!reach.get(i)) continue;
+      if (!children.has(w.parent)) children.set(w.parent, []);
+      children.get(w.parent).push(i);
+    }
+    const order = (a, b) => {
+      const x = want.get(a), y = want.get(b);
+      return x.pos - y.pos || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : x.key - y.key);
+    };
+    const place = (parentEl, pid) => {
+      const list = (children.get(pid) || []).sort(order);
+      const kids = [];
+      if (parentEl._olText) kids.push(parentEl._olText);
+      for (const i of list) kids.push(els.get(i));
+      let at = 0;
+      for (const k of kids) {
+        if (parentEl.childNodes[at] !== k) parentEl.insertBefore(k, parentEl.childNodes[at] || null);
+        at++;
+      }
+      while (parentEl.childNodes.length > at) parentEl.removeChild(parentEl.lastChild);
+      for (const i of list) place(els.get(i), i);
+    };
+    place(app, ROOT);
+  }
+
+  function handle(r) {
+    for (const text of r.send || []) if (ws && ws.readyState === 1) ws.send(text);
+    // the copy of the server's state changed without a tick: derive the page again
+    if (r.synced) { handle(prog.tick({})); return; }
+    render(r.out || {});
+  }
+  const act = inputs => { if (prog) handle(prog.tick(inputs)); };
+
+  app.addEventListener("click", e => {
+    const t = e.target.closest("button, a, input[type=checkbox], input[type=radio], [data-click]");
+    if (!t || !t._ol || !app.contains(t)) return;
+    if (t.tagName === "A") e.preventDefault();
+    if (t.tagName === "BUTTON" && t.form && t.type === "submit") return; // its form's submission follows
+    act({ click: [[t._ol[0], t._ol[1]]] });
+  });
+  app.addEventListener("submit", e => {
+    const f = e.target;
+    e.preventDefault();
+    if (!f._ol) return;
+    const fields = [];
+    for (const el of f.elements)
+      if (el.name && !el.disabled && ((el.type !== "checkbox" && el.type !== "radio") || el.checked))
+        fields.push([el.name, String(el.value)]);
+    act({ submitted: [[f._ol[0], f._ol[1]]], field: fields });
+    f.reset();
+  });
+
+  function connect() {
+    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
+    ws.onmessage = e => handle(prog.receive(e.data));
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+  fetch("/client.ol").then(r => r.text()).then(src => {
+    try { prog = OL.compile(src); } // compiled, and its properties proved, here in the browser
+    catch (e) { app.textContent = "client.ol: " + e.message; throw e; }
+    console.info("client.ol\n" + prog.report().join("\n"));
+    act({});
+    connect();
+  });
+})();

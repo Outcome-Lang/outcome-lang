@@ -18,9 +18,11 @@
    messages and returns them as { synced: { cell: { add, del } } } without a
    tick; every tick sees the copy as the input relation [cell].
 
-   Rows leave out the tick id (the first column of every input and output).
+   Rows leave out the tick id (the first column of every input and output,
+   except the page's node, text and attr facts, which have none).
    `send` holds the encoded messages the tick sends to the server, in the
-   verified wire format. *)
+   verified wire format. A client that draws its page with node facts is
+   driven by ol-dom.js instead of hand-written page code. *)
 
 open Js_of_ocaml
 module C = Oc_core
@@ -83,7 +85,8 @@ let make (p : Elab.program) =
         let sends = ref [] in
         List.iter
           (fun ((r, vs) : C.fact) ->
-            let vs = match vs with _ :: rest -> rest | [] -> [] in
+            (* the page's facts (node, text, attr) have no tick id to leave out *)
+            let vs = if List.mem_assoc r Elab.dom_rels then vs else match vs with _ :: rest -> rest | [] -> [] in
             if List.mem_assoc r p.Elab.msgs_out then sends := C.encode r vs :: !sends;
             Hashtbl.replace by_rel r (vs :: (try Hashtbl.find by_rel r with Not_found -> [])))
           out;

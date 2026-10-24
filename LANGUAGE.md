@@ -425,6 +425,55 @@ accepts: edits inside the world, names of 1 to 16 bytes, chat of 1 to 300 bytes,
 only once it is in the game. A server must still check everything itself, because
 anyone can send it anything; the client's proofs are about this client behaving well.
 
+### Pages drawn from facts
+
+A client program can draw its whole page as facts, so what the page shows and what a
+click does are part of the program, and its properties cover them:
+
+```
+output node(kind: str, key: int, parent: str, pkey: int, pos: int, tag: str)
+output text(kind: str, key: int, value: str)
+output attr(kind: str, key: int, name: str, value: str)
+input  click(rid: int, kind: str, key: int)
+input  submitted(rid: int, kind: str, key: int)
+input  field(rid: int, name: str, value: str)
+```
+
+An element is named by `(kind, key)` and sits under the element `(parent, pkey)`, or
+under `"root"`; `pos` orders it among its siblings. `text` is the element's text, before
+its children. Rules derive these facts from state every tick, so the page is a function
+of the state:
+
+```
+node("row", i, "list", 0, i, "li") :- todo(i, _, _).
+attr("row", i, "class", if d then "done" else "open") :- todo(i, _, d).
+text("label", i, t) :- todo(i, t, _).
+toggle(rid, i) :- click(rid, "check", i), todo(i, _, _).
+```
+
+The renderer, `ol-dom.js` (served with `ol.js`), makes the DOM match the facts and
+reports a click on a button, link, checkbox or `[data-click]` element as `click`, and a
+form's submission as `submitted` plus a `field` for each named field. It holds no
+application logic: a page needs no JavaScript of its own.
+
+What the compiler proves about a page:
+
+- its keys, required whenever these relations are declared: one element per
+  `(kind, key)`, one text per element, one value per attribute. A constant kind per rule
+  keeps them easy to prove;
+- the program's own properties of what the page does, for example
+  `always toggle(rid, id) => todo(id, _, _)` (only todos that exist are toggled, whatever
+  the page reports) or `answers todo(id) by node(key)` (every todo is on the page).
+
+What the renderer guarantees by construction: text is never parsed as HTML; event
+handler attributes, `javascript:` URLs and script-like elements are refused; elements
+whose parents do not lead to the root are not shown.
+
+A client may state a key of its copy of shared state (`key todo(id).` next to
+`shared todo(...)`); it uses it like an input's key, and `ol check` makes sure the server
+proves the same key of its state. `examples/todo_live` is a todo list built this way:
+the server shares `todo`, and two open pages see each other's changes at once.
+
 ### Shared state
 
 A server can share a state relation with its clients, and a client keeps a copy:
@@ -495,6 +544,7 @@ program. Run it with
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
 | `ol.js` (the core, parser and elaborator in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
+| `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 200 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |

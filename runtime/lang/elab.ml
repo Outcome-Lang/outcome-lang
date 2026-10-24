@@ -16,6 +16,7 @@ type program = {
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
+  imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
   nrules : int;
   props : C.props; (* the platform's proved properties, then the program's *)
   platform : C.props; (* the platform's, for this program's input relations *)
@@ -882,6 +883,31 @@ let show_inferred (rels : (string * rel_info) list) ((h, (pr : C.prop)) : string
 
 (* ---------- programs ---------- *)
 
+(* ---------- the page: a client's DOM as relations ---------- *)
+
+(* A client program draws its page by deriving these facts each tick; the
+   trusted renderer (runtime/web/ol-dom.js) makes the DOM match them, and
+   turns clicks and form submissions into the input facts. An element is
+   named by (kind, key): a constant kind per rule keeps keys easy to prove. *)
+let dom_rels : (string * (role * sty list)) list =
+  [ ("node", (ROutput, [ TyStr; TyInt; TyStr; TyInt; TyInt; TyStr ]));
+    ("text", (ROutput, [ TyStr; TyInt; TyStr ]));
+    ("attr", (ROutput, [ TyStr; TyInt; TyStr; TyStr ]));
+    ("click", (RInput, [ TyInt; TyStr; TyInt ]));
+    ("submitted", (RInput, [ TyInt; TyStr; TyInt ]));
+    ("field", (RInput, [ TyInt; TyStr; TyStr ])) ]
+
+let dom_signature = function
+  | "node" -> "output node(kind: str, key: int, parent: str, pkey: int, pos: int, tag: str)"
+  | "text" -> "output text(kind: str, key: int, value: str)"
+  | "attr" -> "output attr(kind: str, key: int, name: str, value: str)"
+  | "click" -> "input click(rid: int, kind: str, key: int)"
+  | "submitted" -> "input submitted(rid: int, kind: str, key: int)"
+  | _ -> "input field(rid: int, name: str, value: str)"
+
+(* the keys that make the page well defined: one element, one text, one value per attribute *)
+let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
+
 (* ---------- the cost of proving ---------- *)
 
 (* How long each proof obligation took, in CPU seconds; one label may add up
@@ -976,6 +1002,13 @@ let compile (src : string) : program =
       decls
   in
   let shared_names = List.filter_map (function DShared (n, _, _) -> Some n | _ -> None) decls in
+  List.iter
+    (fun (n, (role, tys)) ->
+      match List.assoc_opt n rels with
+      | Some ri when ri.role <> role || List.map snd ri.cols <> tys ->
+          error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
+      | _ -> ())
+    dom_rels;
   let c = { rels; shared_names; fns; fresh = 0; calling = [] } in
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
@@ -1049,6 +1082,20 @@ let compile (src : string) : program =
         | _ -> None)
       outcome_decls
   in
+  (* the page's keys are required (unless stated); keys of a client's copies
+     of shared state are the server's, imported: `ol check` makes sure the
+     server proves them *)
+  let keys_c =
+    keys_c
+    @ List.filter_map
+        (fun (n, ks) ->
+          match List.assoc_opt n rels with
+          | Some ri when not (List.exists (fun ((r, _), _, _) -> r = n) keys_c) -> Some ((n, ks), false, ri.rpos)
+          | _ -> None)
+        dom_keys
+  in
+  let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
+  let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names)) keys_c in
   let keys = List.map (fun (k, _, _) -> k) keys_c in
   let answers = List.map (fun (a, _, _) -> a) answers_c in
   (* Properties: proved here, by the verified checker, or the program is rejected. *)
@@ -1139,7 +1186,7 @@ let compile (src : string) : program =
         | _ -> None)
       decls
   in
-  let ki = List.filter (fun (r, _) -> role_of_rel r = Some RInput) (C.platform_keys msgs_in_l) in
+  let ki = List.filter (fun (r, _) -> role_of_rel r = Some RInput) (C.platform_keys msgs_in_l) @ imported_keys in
   let defs = List.concat strata in
   let declared_state = List.filter (fun (r, _) -> role_of_rel r = Some RState) keys in
   let declared_derived =
@@ -1476,7 +1523,7 @@ let compile (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
-  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; nrules = List.length rules; props; platform; prop_report; keys_report;
+  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
     rules_at = rules;
@@ -1597,6 +1644,16 @@ let check_pair (server : program) (client : program) : string list * string list
         else Some (Printf.sprintf "line %d: the server's properties of %s do not imply this:\n    %s" d.ppos.line r d.ptext))
       client.imports
   in
+  let key_imports =
+    List.filter_map
+      (fun (r, ks) ->
+        if List.mem (r, ks) server.state_keys then None
+        else
+          Some
+            (Printf.sprintf "the client relies on key %s(%s) of its copy, which the server does not prove" r
+               (String.concat ", " (List.map string_of_int ks))))
+      client.imported_keys
+  in
   (* every message meets each condition the receiver's rules put on it *)
   let direction ~sender ~receiver ~sfirst ~rfirst msgs label =
     List.map
@@ -1631,4 +1688,4 @@ let check_pair (server : program) (client : program) : string list * string list
                (fun (m, _, n, _) -> if n = 0 then None else Some (Printf.sprintf "%s (%d)" m n))
                results) ]
   in
-  (protocol @ shares @ imports @ cond_errors, report)
+  (protocol @ shares @ imports @ key_imports @ cond_errors, report)
