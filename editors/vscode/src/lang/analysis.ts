@@ -3,7 +3,9 @@
 // elab.ml), so it works on programs that do not type-check.
 
 import { Decl, Expr, Literal, Name, Role, Span, Ty } from "./ast";
-import { BUILTINS, CheckResult, check } from "./check";
+import { existsSync, readFileSync } from "fs";
+import * as path from "path";
+import { BUILTINS, CheckResult, Module, check } from "./check";
 import { Comment, Token } from "./lexer";
 import { SyntaxError, parseProgram } from "./parser";
 
@@ -153,7 +155,48 @@ class Resolver {
         return;
       case "share":
         this.rel(d.name);
+        if (d.to) {
+          this.rel(d.to.viewer);
+          this.col(d.name, d.to.col, false);
+        }
         return;
+      case "use":
+      case "widget":
+      case "extern":
+        return;
+      case "net":
+        this.add("rel", d.name, `rel:${d.name.name}`, true);
+        for (const f of d.fields) {
+          if (f.ty) this.col(d.name, f.name, true);
+          if (f.value) this.expr([], f.value);
+        }
+        for (const src of d.sources) {
+          this.rel(src.rel);
+          if (src.col) this.col(src.rel, src.col, false);
+          if (src.elem) {
+            this.col(src.rel, src.elem.key, false);
+            this.expr([], src.elem.value);
+          }
+        }
+        return;
+      case "eventually": {
+        this.rel(d.rel);
+        this.apps.push({ rel: d.rel, args: d.args });
+        let scope: Scope = [];
+        for (const a of d.args) {
+          if (a.k === "var" && !scope.some((v) => v.name === a.name)) scope = this.bindVar(scope, { name: a.name, start: a.start, end: a.end });
+          else this.expr(scope, a);
+        }
+        d.conds.forEach((c) => this.expr(scope, c));
+        for (const g of d.goals) {
+          this.rel(g.rel);
+          this.apps.push({ rel: g.rel, args: g.args });
+          g.args.forEach((a) => this.expr(scope, a));
+        }
+        this.expr(scope, d.deadline);
+        if (d.trig) this.rel(d.trig);
+        return;
+      }
       case "partition":
         d.rels.forEach((r) => this.rel(r));
         // the column of every relation named; it resolves to the first one's
@@ -223,11 +266,55 @@ class Resolver {
   }
 }
 
-export function analyze(src: string): Analysis {
+/**
+ * Where [use "path"] points: "std/..." is the outcome-lang checkout's std/
+ * (the nearest one above [dir], or beside a directory above it, as
+ * friendzi-ol sits beside outcome-lang); other paths are relative to [dir].
+ */
+export function modulePath(file: string, dir: string, root?: string): string | undefined {
+  if (!file.startsWith("std/")) {
+    const p = path.resolve(dir, file);
+    return existsSync(p) ? p : undefined;
+  }
+  if (root && existsSync(path.join(root, file))) return path.join(root, file);
+  for (let d = dir; ; d = path.dirname(d)) {
+    for (const c of [path.join(d, file), path.join(d, "outcome-lang", file)]) if (existsSync(c)) return c;
+    if (path.dirname(d) === d) return undefined;
+  }
+}
+
+/** The modules [decls] use, parsed (each file once). */
+function loadModules(decls: Decl[], dir: string, root: string | undefined, seen: Set<string>): Module[] {
+  const out: Module[] = [];
+  for (const d of decls) {
+    if (d.d !== "use") continue;
+    const p = modulePath(d.file, dir, root);
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    let msrc: string;
+    try {
+      msrc = readFileSync(p, "utf8");
+    } catch {
+      continue;
+    }
+    const parsed = parseProgram(msrc);
+    out.push({ use: d, src: msrc, decls: parsed.decls, modules: loadModules(parsed.decls, path.dirname(p), root, seen) });
+  }
+  return out;
+}
+
+/** [file]: where the program is, so the modules it uses can be read; [root]: the outcome-lang checkout. */
+export function analyze(src: string, file?: string, root?: string): Analysis {
   const parsed = parseProgram(src);
-  const result = check(parsed.decls, src);
-  const rels = new Set(parsed.decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : [])));
-  const fns = new Set(parsed.decls.flatMap((d) => (d.d === "fn" ? [d.name.name] : [])));
+  const modules = file ? loadModules(parsed.decls, path.dirname(file), root, new Set([path.resolve(file)])) : [];
+  const result = check(parsed.decls, src, modules);
+  // a use that names a missing module, as the compiler reports it
+  if (file)
+    for (const d of parsed.decls)
+      if (d.d === "use" && !modulePath(d.file, path.dirname(file), root))
+        result.errors.push({ pos: d.pos, start: d.fileSpan.start, end: d.fileSpan.end, message: `no module ${d.file}` });
+  const rels = new Set([...result.rels.keys(), ...parsed.decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : []))]);
+  const fns = new Set([...result.fns.keys(), ...parsed.decls.flatMap((d) => (d.d === "fn" ? [d.name.name] : []))]);
   const r = new Resolver(rels, fns);
   parsed.decls.forEach((d) => r.decl(d));
   r.occ.sort((a, b) => a.start - b.start);

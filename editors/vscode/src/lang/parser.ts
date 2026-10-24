@@ -306,7 +306,67 @@ class Parser {
         return { name: c, ty: this.parseType() };
       }, ")");
       this.expectSym(")");
+      // a port: [input r(...) from media], [output r(...) to media]
+      const w2 = this.peek2();
+      const portName = w2.kind === "ident" && !["client", "server", "net"].includes(w2.text);
+      if (portName && (this.isKw("from") || (this.peek().kind === "ident" && this.peek().text === "to"))) {
+        const kw = nameOf(this.advance());
+        const port = this.ident();
+        return done({ d: "rel", role: t.text as Role, name, cols, port: { incoming: kw.name === "from", kw, name: port } });
+      }
       return done({ d: "rel", role: t.text as Role, name, cols });
+    }
+    if (t.kind === "ident" && (t.text === "use" || t.text === "widget") && this.peek2().kind === "string") {
+      // [use "std/ws.ol".], [widget "pad.js".]
+      this.advance();
+      const f = this.advance();
+      this.endDecl(p);
+      return done({ d: t.text === "use" ? "use" : "widget", file: f.text, fileSpan: { start: f.start, end: f.end } });
+    }
+    if (t.kind === "ident" && t.text === "extern" && this.peek2().kind === "ident") {
+      // [extern media = "node media.js".]
+      this.advance();
+      const name = this.ident();
+      this.expectSym("=");
+      const c = this.peek();
+      if (c.kind !== "string") this.fail(`expected the handler's command (a string) but found ${showToken(c)}`);
+      this.advance();
+      this.endDecl(p);
+      return done({ d: "extern", name, cmd: c.text });
+    }
+    if (t.kind === "ident" && t.text === "to" && this.peek2().kind === "ident" && this.peek2().text === "net") return this.parseNet(p, done);
+    if (t.kind === "ident" && t.text === "eventually" && this.peek2().kind === "ident") {
+      // [eventually R(xs), conds => G1(...) || G2(...) by deadline [on clock].]
+      this.advance();
+      const rel = this.ident();
+      this.expectSym("(");
+      const args = this.listUntil(() => this.parseExpr(), ")");
+      this.expectSym(")");
+      const conds: Expr[] = [];
+      while (this.isSym(",")) {
+        this.advance();
+        conds.push(this.parseExpr());
+      }
+      this.expectSym("=>");
+      const goals: { rel: Name; args: Expr[] }[] = [];
+      for (;;) {
+        const g = this.ident();
+        this.expectSym("(");
+        const gargs = this.listUntil(() => this.parseExpr(), ")");
+        this.expectSym(")");
+        goals.push({ rel: g, args: gargs });
+        if (!this.isSym("||")) break;
+        this.advance();
+      }
+      this.expectKw("by");
+      const deadline = this.parseExpr();
+      let trig: Name | undefined;
+      if (this.peek().kind === "ident" && this.peek().text === "on") {
+        this.advance();
+        trig = this.ident();
+      }
+      const text = this.endDecl(p);
+      return done({ d: "eventually", rel, args, conds, goals, deadline, trig, text });
     }
     if (this.isKw("init")) {
       this.advance();
@@ -376,8 +436,16 @@ class Parser {
     if (t.kind === "ident" && t.text === "share" && peek2Ident) {
       this.advance();
       const name = this.ident();
+      let to: { viewer: Name; col: Name } | undefined;
+      if (this.peek().kind === "ident" && this.peek().text === "to") {
+        // [share player to viewer by lobby.]: each connection sees the lobbies it views
+        this.advance();
+        const viewer = this.ident();
+        this.expectKw("by");
+        to = { viewer, col: this.ident() };
+      }
       this.endDecl(p);
-      return done({ d: "share", name });
+      return done({ d: "share", name, to });
     }
     if (t.kind === "ident" && t.text === "partition" && peek2Ident) {
       // like "share", only a keyword at the start of a declaration
@@ -453,6 +521,82 @@ class Parser {
       return done({ d: "rule", next, head, body });
     }
     this.fail(`expected a declaration or a rule but found ${showToken(t)}`);
+  }
+
+  /** [to net ask(fields) METHOD "URL" header ... FIELD from ... when ... .] */
+  parseNet(p: number, done: (d: WithoutSpan<Decl>) => Decl): Decl {
+    this.advance();
+    this.advance();
+    const name = this.ident();
+    this.expectSym("(");
+    const fields = this.listUntil(() => {
+      const f = this.ident();
+      if (this.isSym(":")) {
+        this.advance();
+        return { name: f, ty: this.parseType() };
+      }
+      this.expectSym("=");
+      return { name: f, value: this.parseExpr() };
+    }, ")");
+    this.expectSym(")");
+    const sources: { rel: Name; col?: Name; elem?: { key: Name; value: Expr } }[] = [];
+    const elem = (): { key: Name; value: Expr } | undefined => {
+      if (!this.isSym("[")) return undefined;
+      this.advance();
+      const key = this.ident();
+      this.expectSym("=");
+      const value = this.parseExpr();
+      this.expectSym("]");
+      return { key, value };
+    };
+    const source = (): void => {
+      const t = this.peek();
+      if (t.kind === "string") { this.advance(); return; }
+      if (t.kind !== "ident") this.fail(`expected a source (an input relation, relation.column, or a string) but found ${showToken(t)}`);
+      const rel = this.ident();
+      // [rel.col] only when written together: "when chat." ends the declaration
+      const dot = this.peek();
+      const c = this.peek2();
+      if (this.isSym(".") && dot.start === rel.end && c.kind === "ident" && c.start === dot.end) {
+        this.advance();
+        const col = this.ident();
+        sources.push({ rel, col, elem: elem() });
+      } else sources.push({ rel, elem: elem() });
+    };
+    const part = (): void => {
+      const t = this.peek();
+      if (t.kind === "string") this.advance();
+      else if (t.kind === "ident" && t.text === "secret") { this.advance(); this.ident(); }
+      else this.fail(`expected a string or secret NAME but found ${showToken(t)}`);
+    };
+    let meth = false;
+    for (;;) {
+      const t = this.peek();
+      const t2 = this.peek2();
+      if (this.isSym(".")) break;
+      if (t.kind === "ident" && ["get", "post", "put", "patch", "delete"].includes(t.text) && t2.kind === "string") {
+        if (meth) this.fail(`${name.name} has one method and URL`);
+        meth = true;
+        this.advance();
+        this.advance();
+      } else if (t.kind === "ident" && t.text === "header" && t2.kind === "string") {
+        this.advance();
+        this.advance();
+        this.expectSym("=");
+        this.sepBy(part, "++");
+      } else if (t.kind === "ident" && t.text === "when") {
+        this.advance();
+        this.sepBy(source, ",");
+      } else if (t.kind === "ident" && this.isKw("from", t2)) {
+        this.advance();
+        this.advance();
+        this.sepBy(source, ",");
+      } else
+        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., FIELD from ..., when ..., or the end (.) but found ${showToken(t)}`);
+    }
+    this.endDecl(p);
+    if (!meth) throw new ParseError(p, name.end, `${name.name} needs a method and URL, like post "https://..."`);
+    return done({ d: "net", name, fields, sources });
   }
 
   atLineStart(t: Token): boolean {

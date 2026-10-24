@@ -39,8 +39,8 @@ function olFiles(dir: string): string[] {
 }
 
 /** The first error the built-in checker reports, as the compiler would show it. */
-function firstError(src: string): { line: number; col: number; message: string } | undefined {
-  const a = analyze(src);
+function firstError(src: string, file?: string): { line: number; col: number; message: string } | undefined {
+  const a = analyze(src, file);
   const e = a.syntaxErrors[0] ? { pos: a.syntaxErrors[0].start, message: a.syntaxErrors[0].message } : a.check.errors[0];
   if (!e) return undefined;
   const doc = TextDocument.create("file:///x.ol", "outcome-lang", 1, src);
@@ -455,6 +455,43 @@ function features(): void {
   ok(csig.check.errors.length === 0, `client side: shared copies can have properties: ${JSON.stringify(csig.check.errors)}`);
   ok(firstError("assume x(a) => a > 0.\n")?.message.startsWith("there is no assume"), "assume is gone");
 
+  // share ... to viewer by column; eventually; ports, externs, widgets, to net
+  const lsrc = [
+    "input tick(rid: int)",
+    "input clock(rid: int)",
+    "from client go(l: str).",
+    "state player(l: str, p: int)",
+    "state viewer(conn: int, l: str)",
+    "state waiting(id: int, since: int)",
+    "view done(id: int)",
+    "share player to viewer by l.",
+    "extern media = \"node media.js\".",
+    "output ask(id: int) to media",
+    "input counted(rid: int, id: int, n: int) from media",
+    "always counted(r, id, n) => n >= 0.",
+    "widget \"pad.js\".",
+    "to net llm(prompt: str, model = \"m\") post \"https://x\" header \"A\" = \"B \" ++ secret KEY prompt from go.l when go.",
+    "done(id) :- waiting(id, _), clock(_).",
+    "next waiting(id, s) :- waiting(id, s), not done(id).",
+    "eventually waiting(id, s), s >= 0 => done(id) || waiting(id, _) by s + 1000 on clock.",
+    "",
+  ].join("\n");
+  const la = analyze(lsrc);
+  ok(la.syntaxErrors.length === 0 && la.check.errors.length === 0, `new declarations check: ${JSON.stringify([...la.syntaxErrors, ...la.check.errors])}`);
+  ok(la.check.rels.get("llm_reply")?.cols.map((c) => c.name.name).join() === "rid,prompt,status,body", "to net declares NAME_reply");
+  ok(la.occurrences.some((o) => o.name === "viewer" && o.kind === "rel" && !o.isDef), "share's viewer resolves");
+  ok(la.occurrences.some((o) => o.name === "s" && o.kind === "var" && !o.isDef), "eventually's variables resolve");
+  ok(firstError(lsrc.replace("by l.", "by q."))?.message === "player has no column q", "share to: unknown column");
+  ok(firstError(lsrc.replace("state viewer(conn: int, l: str)", "state viewer(conn: int, l: int)"))?.message.startsWith("the viewer viewer must have the columns (conn: int, l: str)"), "share to: viewer columns");
+  ok(firstError(lsrc.replace("by s + 1000", "by \"soon\""))?.message === "the deadline is a time in ms (an int), not a str", "eventually: deadline type");
+  ok(firstError(lsrc.replace("eventually waiting(id, s)", "eventually done(id)").replace(", s >= 0", "").replace("by s + 1000", "by 1000"))?.message === "eventually starts from a fact of the state; done is not state", "eventually: source is state");
+  ok(firstError(lsrc.replace("input tick(rid: int)\n", ""))?.message === "eventually needs the platform's tick: declare input tick(rid: int)", "eventually: needs tick");
+  // use: the modules' declarations are known
+  const usrc = "use \"std/text.ol\".\nview v(s: str)\nv(plural(2, \"x\")) :- 1 == 1.\n";
+  const ua = analyze(usrc, path.join(repo, "examples", "u.ol"));
+  ok(ua.syntaxErrors.length === 0 && ua.check.errors.length === 0, `use std modules: ${JSON.stringify(ua.check.errors)}`);
+  ok(analyze("use \"nope.ol\".\n", path.join(repo, "examples", "u.ol")).check.errors[0]?.message === "no module nope.ol", "a missing module");
+
   // Page templates: their names resolve, and the page's relations are declared.
   const psrc = [
     "state todo(id: int, title: str, done: bool)",
@@ -622,6 +659,31 @@ async function grammar(): Promise<void> {
   has(s, "hidden", "entity.other.attribute-name");
   has(s, "&amp;", "constant.character.entity");
   has(s, "more</li>".slice(0, 4), "text.html");
+  const s2 = scopes([
+    "share player to viewer by lobby.",
+    "eventually waiting(id, s) => words(id, _) || uncounted(id) by s + 10000 on clock.",
+    "use \"std/ws.ol\".",
+    "extern media = \"node media.js\".",
+    "output ask(id: int) to media",
+    "input counted(rid: int, id: int) from media",
+    "widget \"pad.js\".",
+    "to net llm(prompt: str) post \"https://x\" prompt from chat.text.",
+  ].join("\n"));
+  has(s2, "share", "keyword.other.share");
+  has(s2, "player", "entity.name.type.relation");
+  has(s2, "to", "keyword.other.share");
+  has(s2, "viewer", "entity.name.type.relation");
+  has(s2, "by", "keyword.other");
+  has(s2, "eventually", "keyword.other.outcome");
+  has(s2, "on", "keyword.other.outcome");
+  has(s2, "clock", "entity.name.type.relation");
+  has(s2, "use", "keyword.other.use");
+  has(s2, "extern", "keyword.other.extern");
+  has(s2, "media", "entity.name.type.port");
+  has(s2, "from", "keyword.other.port");
+  has(s2, "widget", "keyword.other.widget");
+  has(s2, "net", "storage.modifier.peer");
+  has(s2, "llm", "entity.name.type.relation");
   has(s, "/", "keyword.control");
   has(s, "after", "entity.name.function.call"); // the page ended at its brace
   ok(!(s.get("after") ?? []).some((x) => x.startsWith("meta.page")), "grammar: the page ends at its closing brace");
@@ -637,7 +699,7 @@ async function grammar(): Promise<void> {
 
 (async () => {
   for (const f of olFiles(repo)) {
-    const e = firstError(readFileSync(f, "utf8"));
+    const e = firstError(readFileSync(f, "utf8"), f);
     ok(!e, `${path.relative(repo, f)} has no built-in errors: ${JSON.stringify(e)}`);
   }
   features();

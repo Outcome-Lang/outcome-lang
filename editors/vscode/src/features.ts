@@ -95,7 +95,8 @@ function outcomesOf(a: Analysis, rel: string): string[] {
     if (d.d === "answers" && (d.src.name === rel || d.targets.some((t) => t.rel.name === rel)))
       out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
     if (d.d === "prop" && d.rel.name === rel) out.push(d.text);
-    if (d.d === "share" && d.name.name === rel) out.push(`share ${rel}.`);
+    if (d.d === "share" && d.name.name === rel) out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
+    if (d.d === "eventually" && d.rel.name === rel) out.push(d.text);
     if (d.d === "partition" && d.rels.some((r) => r.name === rel)) out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
   }
   return out;
@@ -190,7 +191,15 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
       case "partition":
         return { name: text, kind: SymbolKind.Namespace, range: full, selectionRange: range(doc, d.col) };
       case "serve":
+      case "use":
+      case "widget":
         return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.fileSpan) };
+      case "extern":
+        return { name: text, kind: SymbolKind.Interface, range: full, selectionRange: range(doc, d.name) };
+      case "net":
+        return { name: d.name.name, detail: "to net", kind: SymbolKind.Interface, range: full, selectionRange: range(doc, d.name) };
+      case "eventually":
+        return { name: text, kind: SymbolKind.Boolean, range: full, selectionRange: range(doc, d.rel) };
       case "checked":
         return { name: text, kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.kw) };
       case "page":

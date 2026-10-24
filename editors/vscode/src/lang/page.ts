@@ -319,9 +319,17 @@ export function parsePage(
         const isKeyed = el.key ? true : keyed;
         if (!isKeyed) fail(el.pos, `<${el.tag}> is repeated by {for ...}: give it a key, like <${el.tag} #item[i]>`);
         const me: [Expr, Expr] = [str(kind, el), key];
-        add("node", [me[0], key, parent[0], parent[1], int(counter, el.pos, el.tagSpan), str(el.tag, el)], conds, el);
+        // order={e} (0 to 999999) orders repeated elements among themselves; otherwise they follow their keys
+        const order = el.attrs.find(([a]) => a === "order")?.[1];
+        if (order && order.k !== "expr") fail(el.pos, "order takes an expression: order={...}");
+        const base = int(counter * 1000000, el.pos, el.tagSpan);
+        const place: Expr = order?.k === "expr"
+          ? { k: "bin", op: "+", a: base, b: order.e, pos: el.pos, start: el.tagSpan.start, end: el.tagSpan.end }
+          : base;
+        add("node", [me[0], key, parent[0], parent[1], place, str(el.tag, el)], conds, el);
         counter++;
         for (const [a, v] of el.attrs) {
+          if (a === "order") continue;
           const ve = v.k === "str" ? str(v.s, el) : v.k === "expr" ? v.e : str("", el);
           add("attr", [me[0], key, str(a, el), ve], conds, el);
         }

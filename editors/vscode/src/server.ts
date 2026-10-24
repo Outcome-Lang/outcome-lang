@@ -39,7 +39,7 @@ const cache = new Map<string, { version: number; analysis: Analysis }>();
 function analysisOf(doc: TextDocument): Analysis {
   const hit = cache.get(doc.uri);
   if (hit && hit.version === doc.version) return hit.analysis;
-  const analysis = analyze(doc.getText());
+  const analysis = analyze(doc.getText(), filePath(doc.uri), settings.compiler.root || undefined);
   cache.set(doc.uri, { version: doc.version, analysis });
   return analysis;
 }

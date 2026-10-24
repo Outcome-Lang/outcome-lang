@@ -78,13 +78,84 @@
           }
         },
         {
-          "match": "^\\s*\\b(share)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "^\\s*\\b(share)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s+(to)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+(by)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
           "captures": {
             "1": {
               "name": "keyword.other.share.ol"
             },
             "2": {
               "name": "entity.name.type.relation.ol"
+            },
+            "3": {
+              "name": "keyword.other.share.ol"
+            },
+            "4": {
+              "name": "entity.name.type.relation.ol"
+            },
+            "5": {
+              "name": "keyword.other.outcome.ol"
+            },
+            "6": {
+              "name": "variable.other.column.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(to)\\s+(net)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.message.ol"
+            },
+            "2": {
+              "name": "storage.modifier.peer.ol"
+            },
+            "3": {
+              "name": "entity.name.type.relation.message.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(eventually)(?=\\s+[A-Za-z_])",
+          "name": "keyword.other.outcome.ol"
+        },
+        {
+          "match": "(?<=\\s)(on)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\.\\s*(//.*)?$)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.outcome.ol"
+            },
+            "2": {
+              "name": "entity.name.type.relation.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(use)(?=\\s+\")",
+          "name": "keyword.other.use.ol"
+        },
+        {
+          "match": "^\\s*\\b(widget)(?=\\s+\")",
+          "name": "keyword.other.widget.ol"
+        },
+        {
+          "match": "^\\s*\\b(extern)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.extern.ol"
+            },
+            "2": {
+              "name": "entity.name.type.port.ol"
+            }
+          }
+        },
+        {
+          "match": "(?<=\\))\\s*\\b(from|to)\\s+(?!(?:client|server|net)\\b)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=(//.*)?$)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.port.ol"
+            },
+            "2": {
+              "name": "entity.name.type.port.ol"
             }
           }
         },

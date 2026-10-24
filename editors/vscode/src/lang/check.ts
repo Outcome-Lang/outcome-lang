@@ -24,6 +24,8 @@ export interface RelInfo {
   role: Role;
   cols: Column[];
   decl: Decl & { d: "rel" };
+  /** Declared by a [use]d module (its positions are in that file). */
+  imported?: boolean;
 }
 
 export interface FnInfo {
@@ -33,6 +35,8 @@ export interface FnInfo {
   decl: Decl & { d: "fn" };
   /** Its result type, when its body type-checks. */
   ret?: Ty;
+  /** Declared by a [use]d module (its positions are in that file). */
+  imported?: boolean;
 }
 
 export interface CheckResult {
@@ -60,6 +64,9 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   join: { sig: "join(parts: list<str>): str", doc: "Concatenates a list of strings. Use it instead of a `++` chain inside a fold." },
   int: { sig: "int(s: str): int", doc: "Parses a decimal integer." },
   starts_with: { sig: "starts_with(s: str, prefix: str): bool", doc: "Whether `s` starts with `prefix`." },
+  chars: { sig: "chars(s: str): list<str>", doc: "The characters (bytes) of a string, in order." },
+  lower: { sig: "lower(s: str): str", doc: "ASCII lower-casing." },
+  upper: { sig: "upper(s: str): str", doc: "ASCII upper-casing." },
   collect: {
     sig: "collect(e)",
     doc: "Only as the last argument of a rule head: groups the body's solutions by the other head arguments and gives each group the sorted, duplicate-free list of `e` values. An empty group produces no fact.",
@@ -215,6 +222,9 @@ class Checker {
       case "join": arity(1); arg(0, { t: "list", elem: TStr }); return TStr;
       case "int": arity(1); arg(0, TStr); return TInt;
       case "starts_with": arity(2); arg(0, TStr); arg(1, TStr); return TBool;
+      case "chars": arity(1); arg(0, TStr); return { t: "list", elem: TStr };
+      case "lower": arity(1); arg(0, TStr); return TStr;
+      case "upper": arity(1); arg(0, TStr); return TStr;
       case "collect": this.fail(e.pos, e, "collect(...) can only be the last argument of a rule head");
     }
     if (this.rels.has(f))
@@ -394,7 +404,7 @@ class Checker {
   elabProp(d: Decl & { d: "prop" }): void {
     const ri = this.relInfo(d.rel, d.pos);
     const r = d.rel.name;
-    if (ri.role === "input" && ri.decl.via?.kind !== "shared")
+    if (ri.role === "input" && ri.decl.via?.kind !== "shared" && !ri.decl.port?.incoming)
       this.fail(d.pos, d.rel,
         `${r} is an input: the platform produces it, and what is known about it is what the platform proves (ol check lists it); a program cannot add assumptions`);
     if (d.args.length !== ri.cols.length)
@@ -449,6 +459,48 @@ class Checker {
         "a property of state can only constrain its own columns: state carries over to the next tick, the other facts of this tick do not");
   }
 
+  /** [eventually R(xs), conds => goals by deadline [on EVENT].]: the compiler's checks before the proof */
+  elabEventually(d: Decl & { d: "eventually" }): void {
+    const ri = this.relInfo(d.rel, d.pos);
+    if (ri.role !== "state") this.fail(d.pos, d.rel, `eventually starts from a fact of the state; ${d.rel.name} is not state`);
+    if (d.args.length !== ri.cols.length) this.fail(d.pos, d.rel, `${d.rel.name} has ${ri.cols.length} columns`);
+    const env: Env = [];
+    d.args.forEach((a, i) => {
+      if (a.k === "var" && !lookup(env, a.name)) {
+        env.unshift([a.name, ri.cols[i].ty]);
+        this.varTypes.set(a.start, ri.cols[i].ty);
+      }
+    });
+    d.args.forEach((a, i) => {
+      if (a.k === "var" || a.k === "wild") return;
+      const t = this.elab(env, a);
+      if (!tyEq(t, ri.cols[i].ty)) this.fail(a.pos, a, `expected ${showTy(ri.cols[i].ty)} here but this has type ${showTy(t)}`);
+    });
+    for (const c of d.conds) {
+      const t = this.elab(env, c);
+      if (!tyEq(t, TBool)) this.fail(c.pos, c, `a condition must be a bool, but this is a ${showTy(t)}`);
+    }
+    const dt = this.elab(env, d.deadline);
+    if (!tyEq(dt, TInt)) this.fail(d.deadline.pos, d.deadline, `the deadline is a time in ms (an int), not a ${showTy(dt)}`);
+    for (const g of d.goals) {
+      const gi = this.relInfo(g.rel, g.rel.start);
+      if (g.args.length !== gi.cols.length) this.fail(g.rel.start, g.rel, `${g.rel.name} has ${gi.cols.length} columns`);
+      gi.cols.forEach((c, i) => {
+        const a = g.args[i];
+        if (a.k === "wild") return;
+        const t = this.elab(env, a);
+        if (!tyEq(t, c.ty)) this.fail(a.pos, a, `column ${c.name.name} of ${g.rel.name} is a ${showTy(c.ty)}, not a ${showTy(t)}`);
+      });
+    }
+    const trigOk = (r: string) => {
+      const x = this.rels.get(r);
+      return !!x && x.role === "input" && x.cols.length === 1 && x.cols[0].ty.t === "int";
+    };
+    if (!trigOk("tick")) this.fail(d.pos, d.rel, "eventually needs the platform's tick: declare input tick(rid: int)");
+    if (d.trig && !trigOk(d.trig.name))
+      this.fail(d.pos, d.trig, `${d.trig.name} must be an input with one column, the tick (rid: int)`);
+  }
+
   colIndex(rel: Name, col: Name, pos: number): void {
     const ri = this.relInfo(rel, pos);
     if (!ri.cols.some((c) => c.name.name === col.name)) this.fail(pos, col, `${rel.name} has no column ${col.name}`);
@@ -456,11 +508,44 @@ class Checker {
 
   // ---------- programs ----------
 
-  program(decls: Decl[]): void {
+  program(decls: Decl[], modules: Module[] = []): void {
+    // what [use]d modules declare (their own errors are shown where they are)
+    for (const m of modules) {
+      const c = new Checker(m.src);
+      c.program(m.decls.flatMap((d) => (d.d === "page" ? d.rules : [d])), m.modules);
+      if (c.errors.length)
+        this.attempt(() => this.fail(m.use.pos, m.use.fileSpan, `${m.use.file}: ${c.errors[0].message}`));
+      for (const [n, ri] of c.rels) if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true });
+      for (const [n, fi] of c.fns) if (!this.fns.has(n)) this.fns.set(n, { ...fi, imported: true });
+    }
+    // an outbound request is an output; its reply comes back as the input NAME_reply
+    const netRels = decls.flatMap((d): (Decl & { d: "rel" })[] => {
+      if (d.d !== "net") return [];
+      const free = d.fields.flatMap((f): Column[] => (f.ty ? [{ name: f.name, ty: f.ty }] : []));
+      const imp = (c: string, ty: Ty): Column => ({ name: { name: c, start: d.name.start, end: d.name.end }, ty, implicit: true });
+      const span = { pos: d.pos, start: d.start, end: d.end };
+      const reply = { name: d.name.name + "_reply", start: d.name.start, end: d.name.end };
+      return [
+        { d: "rel", role: "output", name: d.name, cols: [imp("rid", TInt), ...free], ...span },
+        { d: "rel", role: "input", name: reply, cols: [imp("rid", TInt), ...free, imp("status", TInt), imp("body", TStr)], ...span },
+      ];
+    });
     for (const d of decls) {
+      if (d.d !== "net") continue;
+      for (const f of d.fields) {
+        this.attempt(() => {
+          if (["rid", "status", "body"].includes(f.name.name))
+            this.fail(f.name.start, f.name, "a request's fields cannot be called rid, status or body (its reply has those)");
+          if (f.ty && f.ty.t !== "int" && f.ty.t !== "str" && f.ty.t !== "bool")
+            this.fail(f.name.start, f.name, `a request's fields are int, str or bool; ${f.name.name} is a ${showTy(f.ty)}`);
+        });
+      }
+    }
+    for (const d of [...decls, ...netRels]) {
       if (d.d !== "rel") continue;
       this.attempt(() => {
-        if (this.rels.has(d.name.name)) this.fail(d.pos, d.name, `${d.name.name} is declared twice`);
+        if (this.rels.has(d.name.name) && !this.rels.get(d.name.name)!.imported)
+          this.fail(d.pos, d.name, `${d.name.name} is declared twice`);
         if (d.via?.kind === "msg") {
           for (const c of d.cols) {
             if (c.implicit) continue;
@@ -489,7 +574,7 @@ class Checker {
         this.attempt(() => this.fail(ri.decl.pos, ri.name, `${pr.name} is the page's relation; declare it as ${pageSignature(pr.name)}`));
     }
     for (const d of decls) {
-      if (d.d === "fn" && !this.fns.has(d.name.name))
+      if (d.d === "fn" && (!this.fns.has(d.name.name) || this.fns.get(d.name.name)!.imported))
         this.fns.set(d.name.name, { name: d.name, params: d.params, body: d.body, decl: d });
     }
     for (const d of decls) {
@@ -549,8 +634,19 @@ class Checker {
         if (!ri) this.fail(d.pos, d.name, `unknown relation ${d.name.name}`);
         if (ri.role !== "state") this.fail(d.pos, d.name, `only state can be shared; ${d.name.name} is not state`);
         for (const c of ri.cols) this.flatColumn(d.pos, c, "shared columns", d.name);
+        if (!d.to) return;
+        const { viewer, col } = d.to;
+        const c = ri.cols.find((x) => x.name.name === col.name);
+        if (!c) this.fail(d.pos, col, `${d.name.name} has no column ${col.name}`);
+        const vi = this.rels.get(viewer.name);
+        if (!vi) this.fail(d.pos, viewer, `unknown relation ${viewer.name}`);
+        if (vi.role !== "state") this.fail(d.pos, viewer, `the viewer ${viewer.name} must be state`);
+        if (vi.cols.length !== 2 || vi.cols[0].ty.t !== "int" || !tyEq(vi.cols[1].ty, c.ty))
+          this.fail(d.pos, viewer,
+            `the viewer ${viewer.name} must have the columns (conn: int, ${col.name}: ${showTy(c.ty)}), naming a connection and what it sees`);
       });
     }
+    for (const d of decls) if (d.d === "eventually") this.attempt(() => this.elabEventually(d));
     // The compiler checks partitions last, after the proofs.
     const pe = partitionError(decls, decls.filter((d): d is RuleDecl => d.d === "rule"), this.rels, this.src);
     if (pe) this.attempt(() => this.fail(pe.pos, pe.span, pe.message));
@@ -602,9 +698,17 @@ function scc(n: number, edges: { a: number; b: number }[]): number[] {
   return comp;
 }
 
-export function check(decls: Decl[], src = ""): CheckResult {
+/** A [use]d module, parsed: its declarations and the modules it uses in turn. */
+export interface Module {
+  use: Decl & { d: "use" };
+  src: string;
+  decls: Decl[];
+  modules: Module[];
+}
+
+export function check(decls: Decl[], src = "", modules: Module[] = []): CheckResult {
   const c = new Checker(src);
   // a page is its rules
-  c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])));
+  c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])), modules);
   return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes };
 }

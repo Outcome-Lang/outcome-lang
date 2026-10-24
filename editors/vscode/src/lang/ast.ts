@@ -92,11 +92,47 @@ export interface Param {
 }
 
 export type Decl =
-  | { d: "rel"; role: Role; name: Name; cols: Column[]; via?: RelVia; pos: number; start: number; end: number }
+  | {
+      d: "rel"; role: Role; name: Name; cols: Column[]; via?: RelVia;
+      /** [input r(...) from media] / [output r(...) to media]: the port it comes from or goes to */
+      port?: { incoming: boolean; kw: Name; name: Name };
+      pos: number; start: number; end: number;
+    }
+  /** [use "std/ws.ol".]: the declarations of another file */
+  | { d: "use"; file: string; fileSpan: Span; pos: number; start: number; end: number }
+  /** [extern media = "node media.js".]: a port's handler process */
+  | { d: "extern"; name: Name; cmd: string; pos: number; start: number; end: number }
+  /** [widget "pad.js".]: a client's custom elements, in JavaScript */
+  | { d: "widget"; file: string; fileSpan: Span; pos: number; start: number; end: number }
+  /** [eventually R(xs), conds => G1(...) || G2(...) by deadline [on clock].] */
+  | {
+      d: "eventually";
+      rel: Name;
+      args: Expr[];
+      conds: Expr[];
+      goals: { rel: Name; args: Expr[] }[];
+      deadline: Expr;
+      trig?: Name;
+      pos: number;
+      start: number;
+      end: number;
+      text: string;
+    }
+  /** [to net ask(prompt: str, model = "x") post "URL" ... .]: an outbound request (output [ask], input [ask_reply]) */
+  | {
+      d: "net";
+      name: Name;
+      fields: { name: Name; ty?: Ty; value?: Expr }[];
+      /** the relations and columns its contract names (prompt from chat.text, when chat) */
+      sources: { rel: Name; col?: Name; elem?: { key: Name; value: Expr } }[];
+      pos: number;
+      start: number;
+      end: number;
+    }
   /** [serve client "file.ol".] */
   | { d: "serve"; file: string; fileSpan: Span; pos: number; start: number; end: number }
   /** [share cell.]: replicate a state relation to clients */
-  | { d: "share"; name: Name; pos: number; start: number; end: number }
+  | { d: "share"; name: Name; to?: { viewer: Name; col: Name }; pos: number; start: number; end: number }
   /** [partition lobby, stage by l.]: state relations partitioned by their column [l] */
   | { d: "partition"; rels: Name[]; col: Name; pos: number; start: number; end: number }
   | {
