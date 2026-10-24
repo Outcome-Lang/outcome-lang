@@ -1,0 +1,3 @@
+(library
+ (name olart)
+ (libraries oc_core zarith))

@@ -1,6 +1,6 @@
 // ol-dom.js: draws a client program's page, and does nothing else.
 //
-// The client program (compiled and checked in the browser by ol.js) derives
+// The client program (compiled and checked by ol; ol.js runs it) derives
 // its whole page every tick, as facts:
 //
 //   node(kind, key, parent, pkey, pos, tag)  an element, under the element
@@ -151,10 +151,11 @@
     ws.onmessage = e => handle(prog.receive(e.data));
     ws.onclose = () => setTimeout(connect, 1000);
   }
-  fetch("/client.ol").then(r => r.text()).then(src => {
-    try { prog = OL.compile(src); } // compiled, and its properties proved, here in the browser
-    catch (e) { app.textContent = "client.ol: " + e.message; throw e; }
-    console.info("client.ol\n" + prog.report().join("\n"));
+  // compiled, and its properties proved, by ol before the server started: here it only runs
+  fetch("/client.olc").then(r => r.text()).then(text => {
+    try { prog = OL.load(text); }
+    catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
+    console.info("client program\n" + prog.report().join("\n"));
     act({});
     connect();
   });

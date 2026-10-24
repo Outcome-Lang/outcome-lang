@@ -385,8 +385,8 @@ const status = document.getElementById("status");
 // this page tells it what the player did and what the server said, and draws
 // what it decides. Messages are encoded and decoded by the core as well.
 let prog = null;
-fetch("/client.ol").then(r => r.text()).then(src => {
-  prog = OL.compile(src); // compiled and its properties proved, here in the browser
+fetch("/client.olc").then(r => r.text()).then(text => {
+  prog = OL.load(text); // compiled and its properties proved by ol before the server started
   console.info("voxel_client.ol\n" + prog.report().join("\n"));
 });
 let ready = false; // the server has said who we are

@@ -120,7 +120,8 @@ let client_of file (p : Elab.program) =
       Printf.printf "client %s (runs in the browser on ol.js; agrees with the server on every message):\n" path;
       summary ~indent:"  " c;
       List.iter (fun l -> Printf.printf "  %s\n" l) report;
-      Some (read_file path)
+      (* the browser gets it compiled and proved: ol.js only runs it *)
+      Some c
 
 let () =
   (* --check-budget N, wherever it is *)

@@ -404,13 +404,17 @@ client and prove its properties exactly as they do for the server. They also che
 the two agree on every message: the same names, and the same field types in both
 directions.
 
-In the browser it runs on `ol.js`: the extracted verified core, the parser and the
-elaborator, compiled to JavaScript by js_of_ocaml. The server serves it at `/ol.js` and
-the client's source at `/client.ol`; the program's rules never see those two requests.
-The page compiles the client and proves its properties again on load, then drives it:
+Proving is part of compiling, and only happens there: `ol check` and `ol run` compile
+the client and prove its properties once. The browser gets the result, the verified
+core's program (rules, strata, declarations, initial facts) at `/client.olc`
+(`runtime/artifact/olart.ml`), and runs it on `ol.js`: the extracted verified core (tick,
+message codec, replicas) compiled to JavaScript by js_of_ocaml, with no parser, compiler
+or checker in it. `ol.js` is about 150 KB (46 KB gzipped, served compressed); each file
+has an ETag, so a reload only revalidates. The program's rules never see these requests.
+The page loads the client and drives it:
 
 ```
-const prog = OL.compile(await (await fetch("/client.ol")).text());
+const prog = OL.load(await (await fetch("/client.olc")).text());
 handle(prog.tick({ dig: [[x, y, z]] }));   // { out: {...}, send: [...] }
 ws.onmessage = e => handle(prog.receive(e.data));
 prog.state("other")                        // rows of a state relation
@@ -589,7 +593,8 @@ program. Run it with
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
-| `ol.js` (the core, parser and elaborator in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
+| `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
+| `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
 | `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 200 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |

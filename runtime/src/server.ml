@@ -106,7 +106,7 @@ let read_request fd : request option =
           | _ -> None))
 
 let reason = function
-  | 200 -> "OK" | 201 -> "Created" | 204 -> "No Content" | 303 -> "See Other"
+  | 200 -> "OK" | 201 -> "Created" | 204 -> "No Content" | 303 -> "See Other" | 304 -> "Not Modified"
   | 400 -> "Bad Request" | 403 -> "Forbidden" | 404 -> "Not Found" | 405 -> "Method Not Allowed"
   | 500 -> "Internal Server Error" | _ -> "Status"
 
@@ -437,6 +437,31 @@ let load_state (p : Elab.program) ~db_path ~import =
         mk stored last_rid (Some store)
       end
 
+(* A served client program as the browser gets it (Olart): compiled, and
+   its properties proved, here, once; ol.js only runs it. *)
+let client_artifact (c : Elab.program) : Olart.t =
+  let inputs =
+    List.filter_map
+      (fun (n, (ri : Elab.rel_info)) ->
+        if ri.Elab.role = Ast.RInput && not (List.mem_assoc n c.Elab.shared) then
+          Some (n, List.map (fun (_, t) -> Elab.core_ty t) (List.tl ri.Elab.cols))
+        else None)
+      c.Elab.rels
+  in
+  let report =
+    [ Printf.sprintf "%d relations, %d rules; verified checker accepted (when the server was checked)"
+        (List.length c.Elab.rels) c.Elab.nrules ]
+    @ List.map
+        (fun ((d : Ast.prop_decl), n) -> Printf.sprintf "proved: %s (%d rule%s)" d.ptext n (if n = 1 then "" else "s"))
+        c.Elab.prop_report
+    @ List.filter (fun l -> String.length l > 7 && String.sub l 0 7 = "proved:") c.Elab.keys_report
+    @ List.map
+        (fun ((d : Ast.prop_decl), _) -> "from the server's proved properties: " ^ d.ptext)
+        c.Elab.imports
+  in
+  { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
+    msgs_out = c.Elab.msgs_out; report }
+
 let serve (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
@@ -458,7 +483,7 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
   let assets =
     match client with
     | None -> []
-    | Some src ->
+    | Some c ->
         let js = Filename.concat (Filename.dirname Sys.executable_name) "../web/olweb.bc.js" in
         if not (Sys.file_exists js) then begin
           Printf.eprintf "ol.js is missing (expected at %s); build the runtime first\n" js;
@@ -472,9 +497,13 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
         in
         (* the page renderer, for clients that draw their page with node facts *)
         let dom = Filename.concat (Filename.dirname js) "ol_dom.js" in
-        [ ("/ol.js", ("text/javascript; charset=utf-8", read js));
-          ("/client.ol", ("text/plain; charset=utf-8", src)) ]
-        @ if Sys.file_exists dom then [ ("/ol-dom.js", ("text/javascript; charset=utf-8", read dom)) ] else []
+        let asset ?gz path ctype body =
+          (path, (ctype, body, Option.map read gz, "\"" ^ Digest.to_hex (Digest.string body) ^ "\""))
+        in
+        let gz = js ^ ".gz" in
+        [ asset ?gz:(if Sys.file_exists gz then Some gz else None) "/ol.js" "text/javascript; charset=utf-8" (read js);
+          asset "/client.olc" "text/plain; charset=utf-8" (Olart.encode (client_artifact c)) ]
+        @ if Sys.file_exists dom then [ asset "/ol-dom.js" "text/javascript; charset=utf-8" (read dom) ] else []
   in
   let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
@@ -488,8 +517,24 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
     try
       match read_request fd with
       | Some req when List.mem_assoc req.target assets ->
-          let ctype, body = List.assoc req.target assets in
-          send fd 200 [ ("Content-Type", ctype); ("Cache-Control", "no-cache") ] body;
+          let ctype, body, gz, etag = List.assoc req.target assets in
+          let accepts_gzip =
+            match List.assoc_opt "accept-encoding" req.headers with
+            | Some a -> List.exists (fun e -> String.trim e = "gzip" || String.trim e = "*")
+                          (List.map (fun e -> List.hd (String.split_on_char ';' e)) (String.split_on_char ',' a))
+            | None -> false
+          in
+          let body, etag, extra =
+            match gz with
+            | Some z when accepts_gzip -> (z, String.sub etag 0 (String.length etag - 1) ^ "-gz\"", [ ("Content-Encoding", "gzip") ])
+            | _ -> (body, etag, [])
+          in
+          (* revalidated on every load, downloaded only when it changed *)
+          if List.assoc_opt "if-none-match" req.headers = Some etag then send fd 304 [ ("ETag", etag) ] ""
+          else
+            send fd 200
+              ([ ("Content-Type", ctype); ("Cache-Control", "no-cache"); ("ETag", etag); ("Vary", "Accept-Encoding") ] @ extra)
+              body;
           Unix.close fd
       | Some req
         when (declared st "ws_msg" || st.program.Elab.msgs_in <> [])
