@@ -41,7 +41,7 @@ let sql_type = function Ast.TyInt | Ast.TyBool -> "INTEGER" | _ -> "TEXT"
 let rec encode b = function
   | VUnit -> Buffer.add_char b 'u'
   | VBool x -> Buffer.add_char b (if x then 't' else 'f')
-  | VInt z -> Buffer.add_string b (Printf.sprintf "i%d;" (Zint.int_of_z z))
+  | VInt z -> Buffer.add_string b ("i" ^ Big_int_Z.string_of_big_int z ^ ";")
   | VStr s -> Buffer.add_string b (Printf.sprintf "s%d:" (String.length s)); Buffer.add_string b s
   | VPair (x, y) -> Buffer.add_char b 'p'; encode b x; encode b y
   | VInl x -> Buffer.add_char b 'l'; encode b x
@@ -64,7 +64,7 @@ let decode (s : string) : value =
     | 'u' -> VUnit
     | 't' -> VBool true
     | 'f' -> VBool false
-    | 'i' -> VInt (Zint.z_of_int (int_of_string (upto ';')))
+    | 'i' -> VInt (Big_int_Z.big_int_of_string (upto ';'))
     | 's' ->
         let n = int_of_string (upto ':') in
         let x = String.sub s !pos n in
@@ -81,7 +81,9 @@ let decode (s : string) : value =
 
 let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
   match (ty, v) with
-  | Ast.TyInt, VInt z -> Sqlite3.Data.INT (Int64.of_int (Zint.int_of_z z))
+  | Ast.TyInt, VInt z when Big_int_Z.is_int_big_int z -> Sqlite3.Data.INT (Int64.of_int (Big_int_Z.int_of_big_int z))
+  (* beyond a machine int: exact, as tagged text (bare digits would become a lossy REAL) *)
+  | Ast.TyInt, VInt z -> Sqlite3.Data.TEXT ("z" ^ Big_int_Z.string_of_big_int z)
   | Ast.TyBool, VBool b -> Sqlite3.Data.INT (if b then 1L else 0L)
   | Ast.TyStr, VStr s -> Sqlite3.Data.TEXT s
   | _ ->
@@ -91,7 +93,9 @@ let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
 
 let of_data (ty : Ast.sty) (d : Sqlite3.Data.t) : value =
   match (ty, d) with
-  | Ast.TyInt, Sqlite3.Data.INT n -> VInt (Zint.z_of_int (Int64.to_int n))
+  | Ast.TyInt, Sqlite3.Data.INT n -> VInt (Big_int_Z.big_int_of_string (Int64.to_string n))
+  | Ast.TyInt, Sqlite3.Data.TEXT s when String.length s > 1 && s.[0] = 'z' ->
+      VInt (Big_int_Z.big_int_of_string (String.sub s 1 (String.length s - 1)))
   | Ast.TyBool, Sqlite3.Data.INT n -> VBool (n <> 0L)
   | Ast.TyStr, Sqlite3.Data.TEXT s -> VStr s
   | _, Sqlite3.Data.TEXT s -> decode s

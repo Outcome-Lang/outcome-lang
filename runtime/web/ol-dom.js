@@ -26,22 +26,35 @@
 // Trusted, like the server's HTTP code, and kept small: it holds no
 // application logic. Text is always text (it never parses HTML); it refuses
 // event-handler attributes, javascript: URLs and script-like elements; and it
-// leaves out any element whose parents do not lead to the root.
+// leaves out any element whose parents do not lead to the root. In a sandbox
+// (ol run --sandbox, which sets OL_SANDBOX), a URL may only lead back to the
+// server: the page then cannot send what it shows anywhere else.
 (function () {
   "use strict";
   const ROOT = "root";
   const BLOCKED = new Set(["script", "iframe", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
-  const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc"]);
+  const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
+    "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
+  const SANDBOX = typeof OL_SANDBOX !== "undefined" && OL_SANDBOX === true;
   const app = document.getElementById("app");
   const ident = (kind, key) => kind + "\u0000" + key;
   const els = new Map(); // ident -> element
   let prog = null;
   let ws = null;
 
+  // A path on this server: no scheme, no other host. Browsers drop tabs,
+  // newlines and leading spaces from URLs and read "\" as "/", so this does too.
+  function localUrl(value) {
+    const u = value.replace(/[\u0000- ]/g, "");
+    return !/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[\\/][\\/]/.test(u);
+  }
+
   function attrAllowed(name, value) {
     const n = name.toLowerCase();
     if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
     if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
+    if (SANDBOX && URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !localUrl(value)))
+      return false;
     return /^[a-z][a-z0-9_:.-]*$/i.test(name);
   }
 

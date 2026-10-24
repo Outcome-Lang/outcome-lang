@@ -1,4 +1,6 @@
 
+type __ = Obj.t
+
 val implb : bool -> bool -> bool
 
 val negb : bool -> bool
@@ -25,6 +27,8 @@ val mul : int -> int -> int
 val sub : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
+
+val eqb : bool -> bool -> bool
 
 module type TotalLeBool' =
  sig
@@ -99,6 +103,8 @@ module N :
 val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val seq : int -> int -> int list
+
+val nth : int -> 'a1 list -> 'a1 -> 'a1
 
 val firstn : int -> 'a1 list -> 'a1 list
 
@@ -1369,3 +1375,89 @@ val start_kn : live -> sfact list
 val persist_goals : live -> goal list
 
 val live_ok : reldecl list -> props -> prog -> live -> bool
+
+type rlab = { lrow : bool; lcols : bool list }
+
+type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
+
+type labeling = (rel * plab) list
+
+val high : rlab
+
+val plab_of : labeling -> rel -> plab
+
+val lab_of : labeling -> rel -> rlab
+
+val part_find : value -> (value * rlab) list -> rlab option
+
+val hd_lab : bool list -> bool
+
+val tl_lab : bool list -> bool list
+
+val drop_lab : int -> bool list -> bool list
+
+val const_low : (string -> bool) -> value -> bool
+
+val low_e : (string -> bool) -> (string * bool) list -> expr -> bool
+
+val meet_cols : bool list -> bool list -> bool list
+
+val rlab_meet : rlab -> rlab -> rlab
+
+val atom_lab : (string -> bool) -> plab -> pat list -> rlab
+
+val pats_flow :
+  (string -> bool) -> bool list -> (string * bool) list -> pat list ->
+  (string * bool) list option
+
+val neg_flow :
+  (string -> bool) -> bool list -> (string * bool) list -> pat list -> bool
+
+val body_flow :
+  (string -> bool) -> labeling -> (string * bool) list -> literal list ->
+  (string * bool) list option
+
+val args_flow :
+  (string -> bool) -> bool list -> (string * bool) list -> expr list -> bool
+
+val head_flow :
+  (string -> bool) -> bool list -> (string * bool) list -> rule -> bool
+
+val rule_flow : (string -> bool) -> labeling -> rule -> bool
+
+val lab_wf : reldecl list -> labeling -> bool
+
+val flow_ok : (string -> bool) -> labeling -> prog -> bool
+
+type typed0 = __
+
+val cols_low : (string -> bool) -> bool list -> value list -> bool
+
+val init_ok : (string -> bool) -> labeling -> db -> bool
+
+val lits_ok : string list -> string -> bool
+
+val opt_eqb : value option -> value option -> bool
+
+val src_plab :
+  (rel * int) list -> (rel * value) list -> (rel * value option) list ->
+  ((rel * value option) * int) list -> reldecl -> plab
+
+val bools_eqb : bool list -> bool list -> bool
+
+val rlab_eqb : rlab -> rlab -> bool
+
+val parts_eqb : (value * rlab) list -> (value * rlab) list -> bool
+
+val plab_eqb : plab -> plab -> bool
+
+val inputs_ok :
+  reldecl list -> (rel * int) list -> (rel * value) list -> (rel * value
+  option) list -> ((rel * value option) * int) list -> labeling -> bool
+
+val sink_ok : labeling -> rel -> int list -> bool
+
+val flow_check :
+  string list -> (rel * int) list -> (rel * value) list -> (rel * value
+  option) list -> ((rel * value option) * int) list -> labeling -> prog -> db
+  -> rel -> int list -> bool

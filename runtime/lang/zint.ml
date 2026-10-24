@@ -5,12 +5,17 @@ open Oc_core
 (* [Z] is extracted to Zarith's exact integers (Big_int_Z); these are the
    conversions at the edges. *)
 let z_of_int = Big_int_Z.big_int_of_int
-let int_of_z = Big_int_Z.int_of_big_int
+(* Total: an integer beyond the machine's range saturates (it names no tick,
+   connection or status), so a program's large number never raises at the edge. *)
+let int_of_z z =
+  if Big_int_Z.is_int_big_int z then Big_int_Z.int_of_big_int z
+  else if Big_int_Z.sign_big_int z > 0 then max_int
+  else min_int
 
 let rec show_value = function
   | VUnit -> "()"
   | VBool b -> string_of_bool b
-  | VInt z -> string_of_int (int_of_z z)
+  | VInt z -> Big_int_Z.string_of_big_int z
   | VStr s ->
       let s = if String.length s > 40 then String.sub s 0 37 ^ "..." else s in
       Printf.sprintf "%S" s

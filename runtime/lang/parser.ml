@@ -260,7 +260,7 @@ let rec parse_decl s =
       in
       expect_sym s ")";
       (* a port: [input r(...) from media], [output r(...) to media] *)
-      let port_name t = match t with IDENT x when x <> "client" && x <> "server" -> Some x | _ -> None in
+      let port_name t = match t with IDENT x when x <> "client" && x <> "server" && x <> "net" -> Some x | _ -> None in
       (match (peek s, port_name (peek2 s)) with
        | KW "from", Some port | IDENT "to", Some port ->
            let incoming = peek s = KW "from" in
@@ -389,6 +389,102 @@ let rec parse_decl s =
           ignore (end_decl s p);
           DServeClient (f, p)
       | t -> error (pos s) "expected the client program's file name (a string) but found %s" (show_token t))
+  | IDENT "to" when peek2 s = IDENT "net" ->
+      (* [to net ask(fields) METHOD "URL" header ... FIELD from ... when ... .] *)
+      advance s;
+      advance s;
+      let nname = ident s in
+      expect_sym s "(";
+      let nfields =
+        list_until s
+          (fun s ->
+            let fp = pos s in
+            let f = ident s in
+            if peek s = SYM ":" then (advance s; (f, NFree (parse_type s), fp))
+            else (expect_sym s "="; (f, NFixed (parse_expr s), fp)))
+          ")"
+      in
+      expect_sym s ")";
+      (* [rel.col] only when written together: "when chat." ends the declaration *)
+      let next_to k =
+        s.i + k < Array.length s.toks
+        &&
+        let a = snd s.toks.(s.i + k - 1) and b = snd s.toks.(s.i + k) in
+        a.line = b.line && b.col = a.col + 1
+      in
+      (* [[key = "q"]]: one element of the relation *)
+      let elem s =
+        if peek s = SYM "[" then begin
+          advance s;
+          let k = ident s in
+          expect_sym s "=";
+          let v = parse_expr s in
+          expect_sym s "]";
+          Some (k, v)
+        end
+        else None
+      in
+      let source s =
+        let sp = pos s in
+        match peek s with
+        | STRING lit -> advance s; (SLit lit, sp)
+        | IDENT r -> (
+            advance s;
+            match (peek s, peek2 s) with
+            | SYM ".", IDENT c when next_to 1 && (pos s).line = sp.line && (pos s).col = sp.col + String.length r ->
+                advance s;
+                advance s;
+                let e = elem s in
+                (SCol (r, c, e), sp)
+            | _ ->
+                let e = elem s in
+                (SRow (r, e), sp))
+        | t -> error sp "expected a source (an input relation, relation.column, or a string) but found %s" (show_token t)
+      in
+      let part s =
+        match peek s with
+        | STRING x -> advance s; NLit x
+        | IDENT "secret" -> advance s; NSecret (ident s)
+        | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
+      in
+      let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None in
+      let rec clauses () =
+        match (peek s, peek2 s) with
+        | SYM ".", _ -> ()
+        | IDENT (("get" | "post" | "put" | "patch" | "delete") as m), STRING url ->
+            if !meth <> None then error (pos s) "%s has one method and URL" nname;
+            advance s;
+            advance s;
+            meth := Some (String.uppercase_ascii m, url);
+            clauses ()
+        | IDENT "header", STRING h ->
+            advance s;
+            advance s;
+            expect_sym s "=";
+            headers := (h, sep_by s part "++") :: !headers;
+            clauses ()
+        | IDENT "when", _ ->
+            if !whn <> None then error (pos s) "%s has one when clause" nname;
+            advance s;
+            whn := Some (sep_by s source ",");
+            clauses ()
+        | IDENT f, KW "from" ->
+            let fp = pos s in
+            advance s;
+            advance s;
+            froms := (f, sep_by s source ",", fp) :: !froms;
+            clauses ()
+        | t, _ ->
+            error (pos s)
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., or the end (.) but found %s"
+              (show_token t)
+      in
+      clauses ();
+      ignore (end_decl s p);
+      let nmethod, nurl =
+        match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
+      in
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;

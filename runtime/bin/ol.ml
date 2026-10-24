@@ -1,8 +1,8 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--check-budget N]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--check-budget N]
                                       compile and run the verified checker
-     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--check-budget N]
+     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
      ol run FILE --dev [...]          serve FILE at once, unproved, and prove it in the
                                       background; reload when FILE (or its client) changes;
@@ -20,7 +20,9 @@
    checked by the verified checker) to FILE, and compiles again.
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
    proof's result depends only on what it is kept under); --fresh proves
-   everything again. *)
+   everything again.
+   --sandbox is for untrusted programs: the network only through their to net
+   contracts (no ports or widgets), and pages that only talk to this server. *)
 
 open Olc
 
@@ -129,8 +131,15 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   List.iter
     (fun (port, cmd) ->
       let names l = String.concat ", " (List.filter_map (fun (r, q) -> if q = port then Some r else None) l) in
-      pr "port %s (runs %s): sends it %s; it sends %s\n" port cmd (names p.Elab.ports_out) (names p.Elab.ports_in))
+      if port <> "%net" then
+        pr "port %s (runs %s): sends it %s; it sends %s\n" port cmd (names p.Elab.ports_out) (names p.Elab.ports_in))
     p.Elab.externs;
+  if p.Elab.egress_report <> [] then begin
+    pr "requests to the network, each carrying only what its contract allows (theories/Flow.v, flow_check_sound):\n";
+    List.iter (fun l -> pr "       %s\n" l) p.Elab.egress_report
+  end;
+  if !Elab.sandbox then
+    pr "sandboxed: the network only through those requests; pages may only load from and link to this server\n";
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
     List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report
@@ -252,6 +261,28 @@ let () =
     | [] -> ()
   in
   budget (Array.to_list Sys.argv);
+  (* --sandbox: the program may be untrusted (Elab.sandbox) *)
+  if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
+     for one host. A sandboxed program gets no others. *)
+  (match Array.to_list Sys.argv with
+   | _ :: "run" :: _ :: rest ->
+       let rec grants = function
+         | "--secret" :: g :: r -> (
+             match String.index_opt g '=' with
+             | Some i when i > 0 && i < String.length g - 1 ->
+                 (String.sub g 0 i, String.sub g (i + 1) (String.length g - i - 1)) :: grants r
+             | _ -> Printf.eprintf "--secret takes NAME=HOST (the host the secret may be sent to)\n"; exit 2)
+         | _ :: r -> grants r
+         | [] -> []
+       in
+       Elab.secret_grants := Some (grants rest)
+   | _ -> ());
+  if !Elab.sandbox && Array.exists (( = ) "--dev") Sys.argv then begin
+    (* dev mode serves a program before it is proved *)
+    prerr_endline "--sandbox runs only proved programs, so it does not combine with --dev";
+    exit 2
+  end;
   match Array.to_list Sys.argv with
   | _ :: "check" :: file :: rest ->
       let p = compile file in
@@ -361,8 +392,8 @@ let () =
            | _ -> [])
       in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--dev") :: r -> opts port db import r
-        | "--check-budget" :: _ :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox") :: r -> opts port db import r
+        | ("--check-budget" | "--secret") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -384,8 +415,8 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = client_of file p in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh") :: r -> opts port db import r
-        | "--check-budget" :: _ :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox") :: r -> opts port db import r
+        | ("--check-budget" | "--secret") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -399,5 +430,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--strict] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--strict] [--sandbox] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

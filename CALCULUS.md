@@ -210,5 +210,6 @@ runtime (`ol run`); `examples/todo/todo.ol` is a working todo web app.
    3–9× faster; ol is now 64–176× slower than hand-written Rust on the benchmark app.
    Next: incremental evaluation (indexed state kept across ticks, only deltas
    processed), proved against the declarative semantics.
-3. **More platform:** cookies/sessions, headers, time, outbound HTTP (the proxy example).
+3. **More platform:** cookies/sessions, headers, time. Outbound HTTP is done: `to net`
+   requests under contracts proved by `theories/Flow.v` (see LANGUAGE.md).
 4. **The proxy, proved** across ticks, and runs as ITrees.

@@ -1,4 +1,6 @@
 
+type __ = Obj.t
+
 (** val implb : bool -> bool -> bool **)
 
 let implb b1 b2 =
@@ -63,6 +65,11 @@ let rec sub = fun n m -> Stdlib.max 0 (n-m)
 
 let bool_dec b1 b2 =
   if b1 then if b2 then true else false else if b2 then false else true
+
+(** val eqb : bool -> bool -> bool **)
+
+let eqb b1 b2 =
+  if b1 then b2 else if b2 then false else true
 
 module type TotalLeBool' =
  sig
@@ -490,6 +497,18 @@ let rec seq start len =
     (fun _ -> [])
     (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
     len
+
+(** val nth : int -> 'a1 list -> 'a1 -> 'a1 **)
+
+let rec nth n0 l0 default =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> match l0 with
+              | [] -> default
+              | x :: _ -> x)
+    (fun m -> match l0 with
+              | [] -> default
+              | _ :: l' -> nth m l' default)
+    n0
 
 (** val firstn : int -> 'a1 list -> 'a1 list **)
 
@@ -7649,3 +7668,389 @@ let live_ok d i p lv =
            | _ -> false))
      | None -> false)
   | None -> false
+
+type rlab = { lrow : bool; lcols : bool list }
+
+type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
+
+type labeling = (rel * plab) list
+
+(** val high : rlab **)
+
+let high =
+  { lrow = false; lcols = [] }
+
+(** val plab_of : labeling -> rel -> plab **)
+
+let plab_of l0 r =
+  match lookup l0 r with
+  | Some p -> p
+  | None -> { pkey = None; pparts = []; pdef = high }
+
+(** val lab_of : labeling -> rel -> rlab **)
+
+let lab_of l0 r =
+  (plab_of l0 r).pdef
+
+(** val part_find : value -> (value * rlab) list -> rlab option **)
+
+let rec part_find v = function
+| [] -> None
+| p :: ps' ->
+  let (w, l0) = p in if value_eqb w v then Some l0 else part_find v ps'
+
+(** val hd_lab : bool list -> bool **)
+
+let hd_lab = function
+| [] -> false
+| c :: _ -> c
+
+(** val tl_lab : bool list -> bool list **)
+
+let tl_lab = function
+| [] -> []
+| _ :: cs' -> cs'
+
+(** val drop_lab : int -> bool list -> bool list **)
+
+let rec drop_lab n0 cs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> cs)
+    (fun n' -> drop_lab n' (tl_lab cs))
+    n0
+
+(** val const_low : (string -> bool) -> value -> bool **)
+
+let rec const_low ok = function
+| VStr s -> ok s
+| VPair (a, b) -> (&&) (const_low ok a) (const_low ok b)
+| VInl a -> const_low ok a
+| VInr a -> const_low ok a
+| VCons (a, b) -> (&&) (const_low ok a) (const_low ok b)
+| _ -> true
+
+(** val low_e : (string -> bool) -> (string * bool) list -> expr -> bool **)
+
+let rec low_e ok lv = function
+| EVar x -> (match lookup lv x with
+             | Some b -> b
+             | None -> false)
+| EConst (v, _) -> const_low ok v
+| EUn (_, a) -> low_e ok lv a
+| EBin (_, a, b) -> (&&) (low_e ok lv a) (low_e ok lv b)
+| EPair (a, b) -> (&&) (low_e ok lv a) (low_e ok lv b)
+| EFst a -> low_e ok lv a
+| ESnd a -> low_e ok lv a
+| EInl (_, a) -> low_e ok lv a
+| EInr (_, a) -> low_e ok lv a
+| ECase (a, x, l0, y, r) ->
+  (&&) ((&&) (low_e ok lv a) (low_e ok ((x, true) :: lv) l0))
+    (low_e ok ((y, true) :: lv) r)
+| EIf (c, a, b) -> (&&) ((&&) (low_e ok lv c) (low_e ok lv a)) (low_e ok lv b)
+| ELet (x, a, b) -> (&&) (low_e ok lv a) (low_e ok ((x, true) :: lv) b)
+| ENil _ -> true
+| ECons (a, b) -> (&&) (low_e ok lv a) (low_e ok lv b)
+| EFold (l0, i, x, acc, b) ->
+  (&&) ((&&) (low_e ok lv l0) (low_e ok lv i))
+    (low_e ok ((x, true) :: ((acc, true) :: lv)) b)
+
+(** val meet_cols : bool list -> bool list -> bool list **)
+
+let rec meet_cols a b =
+  match a with
+  | [] -> []
+  | x :: a' ->
+    (match b with
+     | [] -> []
+     | y :: b' -> ((&&) x y) :: (meet_cols a' b'))
+
+(** val rlab_meet : rlab -> rlab -> rlab **)
+
+let rlab_meet a b =
+  { lrow = ((&&) a.lrow b.lrow); lcols = (meet_cols a.lcols b.lcols) }
+
+(** val atom_lab : (string -> bool) -> plab -> pat list -> rlab **)
+
+let atom_lab ok p ps =
+  match p.pkey with
+  | Some k ->
+    (match nth k ps PWild with
+     | PConst c ->
+       if const_low ok c
+       then (match part_find c p.pparts with
+             | Some l0 -> l0
+             | None -> p.pdef)
+       else fold_left rlab_meet (map snd p.pparts) p.pdef
+     | _ -> fold_left rlab_meet (map snd p.pparts) p.pdef)
+  | None -> p.pdef
+
+(** val pats_flow :
+    (string -> bool) -> bool list -> (string * bool) list -> pat list ->
+    (string * bool) list option **)
+
+let rec pats_flow ok cs lv = function
+| [] -> Some lv
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     (match lookup lv x with
+      | Some b ->
+        if (&&) (hd_lab cs) b then pats_flow ok (tl_lab cs) lv ps' else None
+      | None -> pats_flow ok (tl_lab cs) ((x, (hd_lab cs)) :: lv) ps')
+   | PWild -> pats_flow ok (tl_lab cs) lv ps'
+   | PConst v ->
+     if (&&) (hd_lab cs) (const_low ok v)
+     then pats_flow ok (tl_lab cs) lv ps'
+     else None)
+
+(** val neg_flow :
+    (string -> bool) -> bool list -> (string * bool) list -> pat list -> bool **)
+
+let rec neg_flow ok cs lv = function
+| [] -> true
+| p :: ps' ->
+  (&&)
+    (match p with
+     | PVar x ->
+       (&&) (hd_lab cs) (match lookup lv x with
+                         | Some b -> b
+                         | None -> false)
+     | PWild -> true
+     | PConst v -> (&&) (hd_lab cs) (const_low ok v))
+    (neg_flow ok (tl_lab cs) lv ps')
+
+(** val body_flow :
+    (string -> bool) -> labeling -> (string * bool) list -> literal list ->
+    (string * bool) list option **)
+
+let rec body_flow ok l0 lv = function
+| [] -> Some lv
+| l1 :: ls' ->
+  (match l1 with
+   | LPos (x, ps) ->
+     let lx = atom_lab ok (plab_of l0 x) ps in
+     if lx.lrow
+     then (match pats_flow ok lx.lcols lv ps with
+           | Some lv' -> body_flow ok l0 lv' ls'
+           | None -> None)
+     else None
+   | LNeg (x, ps) ->
+     let lx = atom_lab ok (plab_of l0 x) ps in
+     if (&&) lx.lrow (neg_flow ok lx.lcols lv ps)
+     then body_flow ok l0 lv ls'
+     else None
+   | LBind (x, e) -> body_flow ok l0 ((x, (low_e ok lv e)) :: lv) ls'
+   | LGuard e -> if low_e ok lv e then body_flow ok l0 lv ls' else None)
+
+(** val args_flow :
+    (string -> bool) -> bool list -> (string * bool) list -> expr list -> bool **)
+
+let rec args_flow ok cs lv = function
+| [] -> true
+| e :: es' ->
+  (&&) ((||) (negb (hd_lab cs)) (low_e ok lv e))
+    (args_flow ok (tl_lab cs) lv es')
+
+(** val head_flow :
+    (string -> bool) -> bool list -> (string * bool) list -> rule -> bool **)
+
+let head_flow ok cs lv r =
+  (&&) (args_flow ok cs lv r.head_args)
+    (match r.ragg with
+     | Some e ->
+       (||) (negb (hd_lab (drop_lab (length r.head_args) cs)))
+         ((&&) (forallb (low_e ok lv) r.head_args) (low_e ok lv e))
+     | None -> true)
+
+(** val rule_flow : (string -> bool) -> labeling -> rule -> bool **)
+
+let rule_flow ok l0 r =
+  let lh = lab_of l0 r.head in
+  (&&) (match (plab_of l0 r.head).pkey with
+        | Some _ -> false
+        | None -> true)
+    ((||) (negb lh.lrow)
+      (match body_flow ok l0 [] r.body with
+       | Some lv -> head_flow ok lh.lcols lv r
+       | None -> false))
+
+(** val lab_wf : reldecl list -> labeling -> bool **)
+
+let lab_wf d l0 =
+  forallb (fun rp ->
+    match (snd rp).pkey with
+    | Some k ->
+      (&&)
+        (match cols d (fst rp) with
+         | Some ts ->
+           (match nth k ts TUnit with
+            | TInt -> true
+            | TStr -> true
+            | _ -> false)
+         | None -> false)
+        (forallb (fun pl -> nth k (snd pl).lcols false) (snd rp).pparts)
+    | None -> true) l0
+
+(** val flow_ok : (string -> bool) -> labeling -> prog -> bool **)
+
+let flow_ok ok l0 p =
+  (&&)
+    ((&&) (lab_wf p.decls l0) (forallb (rule_flow ok l0) (concat p.strata)))
+    (forallb (rule_flow ok l0) p.next_rules)
+
+type typed0 = __
+
+(** val cols_low : (string -> bool) -> bool list -> value list -> bool **)
+
+let rec cols_low ok cs = function
+| [] -> true
+| v :: vs' ->
+  (&&) ((||) (negb (hd_lab cs)) (const_low ok v))
+    (cols_low ok (tl_lab cs) vs')
+
+(** val init_ok : (string -> bool) -> labeling -> db -> bool **)
+
+let init_ok ok l0 init =
+  forallb (fun f ->
+    match (plab_of l0 (fst f)).pkey with
+    | Some _ -> false
+    | None ->
+      (||) (negb (lab_of l0 (fst f)).lrow)
+        (cols_low ok (lab_of l0 (fst f)).lcols (snd f)))
+    init
+
+(** val lits_ok : string list -> string -> bool **)
+
+let lits_ok lits s =
+  (||) ((fun (a : string) b -> a == b || String.equal a b) s "")
+    (existsb ((fun (a : string) b -> a == b || String.equal a b) s) lits)
+
+(** val opt_eqb : value option -> value option -> bool **)
+
+let opt_eqb a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> value_eqb x y
+               | None -> false)
+  | None -> (match b with
+             | Some _ -> false
+             | None -> true)
+
+(** val src_plab :
+    (rel * int) list -> (rel * value) list -> (rel * value option) list ->
+    ((rel * value option) * int) list -> reldecl -> plab **)
+
+let src_plab keys parts rows0 colsrc d =
+  let r = d.rname in
+  let key = lookup keys r in
+  let row_of = fun sel ->
+    existsb (fun x ->
+      (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst x) r)
+        ((||) (opt_eqb (snd x) sel) (opt_eqb (snd x) None)))
+      rows0
+  in
+  let col_of = fun sel i ->
+    (||)
+      (existsb (fun x ->
+        (&&)
+          ((&&)
+            ((fun (a : string) b -> a == b || String.equal a b) (fst (fst x))
+              r)
+            ((||) (opt_eqb (snd (fst x)) sel) (opt_eqb (snd (fst x)) None)))
+          ((=) (snd x) i))
+        colsrc)
+      (match sel with
+       | Some _ -> (match key with
+                    | Some k -> (=) k i
+                    | None -> false)
+       | None -> false)
+  in
+  let lab = fun sel -> { lrow = (row_of sel); lcols =
+    (map (col_of sel) (seq 0 (length d.rcols))) }
+  in
+  { pkey = key; pparts =
+  (map (fun c -> (c, (lab (Some c))))
+    (map snd
+      (filter (fun x ->
+        (fun (a : string) b -> a == b || String.equal a b) (fst x) r) parts)));
+  pdef = (lab None) }
+
+(** val bools_eqb : bool list -> bool list -> bool **)
+
+let rec bools_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b with
+     | [] -> false
+     | y :: b' -> (&&) (eqb x y) (bools_eqb a' b'))
+
+(** val rlab_eqb : rlab -> rlab -> bool **)
+
+let rlab_eqb a b =
+  (&&) (eqb a.lrow b.lrow) (bools_eqb a.lcols b.lcols)
+
+(** val parts_eqb : (value * rlab) list -> (value * rlab) list -> bool **)
+
+let rec parts_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: a' ->
+    let (v, l0) = p in
+    (match b with
+     | [] -> false
+     | p0 :: b' ->
+       let (w, m) = p0 in
+       (&&) ((&&) (value_eqb v w) (rlab_eqb l0 m)) (parts_eqb a' b'))
+
+(** val plab_eqb : plab -> plab -> bool **)
+
+let plab_eqb a b =
+  (&&)
+    ((&&)
+      (match a.pkey with
+       | Some i -> (match b.pkey with
+                    | Some j -> (=) i j
+                    | None -> false)
+       | None -> (match b.pkey with
+                  | Some _ -> false
+                  | None -> true))
+      (parts_eqb a.pparts b.pparts))
+    (rlab_eqb a.pdef b.pdef)
+
+(** val inputs_ok :
+    reldecl list -> (rel * int) list -> (rel * value) list -> (rel * value
+    option) list -> ((rel * value option) * int) list -> labeling -> bool **)
+
+let inputs_ok d keys parts rows0 colsrc l0 =
+  forallb (fun d0 ->
+    (||) (negb (role_eqb d0.rrole Input))
+      (plab_eqb (plab_of l0 d0.rname) (src_plab keys parts rows0 colsrc d0)))
+    d
+
+(** val sink_ok : labeling -> rel -> int list -> bool **)
+
+let sink_ok l0 s js =
+  (&&)
+    ((&&) (match (plab_of l0 s).pkey with
+           | Some _ -> false
+           | None -> true)
+      (lab_of l0 s).lrow)
+    (forallb (fun j -> nth j (lab_of l0 s).lcols false) js)
+
+(** val flow_check :
+    string list -> (rel * int) list -> (rel * value) list -> (rel * value
+    option) list -> ((rel * value option) * int) list -> labeling -> prog ->
+    db -> rel -> int list -> bool **)
+
+let flow_check lits keys parts rows0 colsrc l0 p init s js =
+  (&&)
+    ((&&)
+      ((&&) (flow_ok (lits_ok lits) l0 p)
+        (inputs_ok p.decls keys parts rows0 colsrc l0))
+      (init_ok (lits_ok lits) l0 init))
+    (sink_ok l0 s js)

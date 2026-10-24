@@ -110,6 +110,33 @@ type decl =
   | DEventually of live_decl
   | DPort of string * bool * string * pos
       (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)
+  | DNet of net_decl (* [to net ask(...) post "URL" ... .]: an outbound request and its contract *)
+
+(* [to net ask(prompt: str, model = "gpt-5") post "https://..." header "Authorization" = "Bearer " ++ secret KEY
+    prompt from chat.text, "Summarize: " when chat.] *)
+and net_decl = {
+  nname : string;
+  nfields : (string * net_field * pos) list;
+  nmethod : string; (* GET, POST, PUT, PATCH or DELETE *)
+  nurl : string;
+  nheaders : (string * net_part list) list;
+  nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
+  nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  npos : pos;
+}
+
+(* a field the program fills in, or one the contract fixes *)
+and net_field = NFree of sty | NFixed of expr
+
+(* a header's value: text, and secrets the platform fills in (the program never sees them) *)
+and net_part = NLit of string | NSecret of string
+
+(* a source: whether there are facts of an input relation, one of its columns, or a string
+   constant. [form.value[key = "q"]] names one element of the relation: its facts whose
+   key column holds that constant. *)
+and net_src = SRow of string * net_elem option | SCol of string * string * net_elem option | SLit of string
+
+and net_elem = string * expr (* the key column, and the element's constant *)
 
 (* [eventually R(x, ...), conds => G1(...) || G2(...) by deadline [on clock].] *)
 and live_decl = {

@@ -9,6 +9,36 @@ module C = Oc_core
 
 type rel_info = { role : role; cols : (string * sty) list; rpos : pos }
 
+(* An outbound request ([to net]): what the platform's net port needs to make
+   it. The program only fills in [net_fields]; the method, URL, headers
+   (secrets included) and fixed fields come from the contract. *)
+type net_info = {
+  net_name : string;
+  net_method : string;
+  net_url : string;
+  net_headers : (string * net_part list) list;
+  net_fixed : (string * C.value) list;
+  net_fields : (string * sty) list;
+}
+
+(* [--sandbox]: the program may be untrusted, so it may reach the network
+   only through its [to net] contracts: no handler processes (extern, ports),
+   no JavaScript of its own (widgets) *)
+let sandbox = ref false
+
+(* [ol run --secret NAME=HOST]: the secrets the operator gives a sandboxed
+   program, each for one host. None when not running (ol check). *)
+let secret_grants : (string * string) list option ref = ref None
+
+(* A URL's host (and port), as the net port connects to it. *)
+let url_host (url : string) =
+  let after = match String.index_opt url ':' with Some i when String.length url > i + 2 -> String.sub url (i + 3) (String.length url - i - 3) | _ -> url in
+  let stop = String.length after in
+  let stop = List.fold_left (fun s c -> match String.index_opt after c with Some j when j < s -> j | _ -> s) stop [ '/'; '?'; '#' ] in
+  let auth = String.sub after 0 stop in
+  let auth = match String.rindex_opt auth '@' with Some j -> String.sub auth (j + 1) (String.length auth - j - 1) | None -> auth in
+  String.lowercase_ascii auth
+
 type program = {
   prog : C.prog;
   init : C.db;
@@ -45,6 +75,8 @@ type program = {
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
+  nets : net_info list; (* outbound requests *)
+  egress_report : string list; (* each request's contract, proved *)
 }
 
 let rec core_ty = function
@@ -1400,6 +1432,332 @@ let expand_uses (file : string) (decls : decl list) : decl list =
   in
   dedup [] all
 
+(* ---------- outbound requests ---------- *)
+
+let rec value_mentions s (v : C.value) =
+  match v with
+  | C.VStr x -> x = s
+  | C.VPair (a, b) | C.VCons (a, b) -> value_mentions s a || value_mentions s b
+  | C.VInl a | C.VInr a -> value_mentions s a
+  | _ -> false
+
+let rec expr_mentions s (e : C.expr) =
+  let go = expr_mentions s in
+  match e with
+  | C.EConst (v, _) -> value_mentions s v
+  | C.EVar _ | C.ENil _ -> false
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> go a
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> go a || go b
+  | C.ECase (a, _, l, _, r) | C.EIf (a, l, r) | C.EFold (a, l, _, _, r) -> go a || go l || go r
+
+let rule_mentions s (r : C.rule) =
+  List.exists (expr_mentions s) r.C.head_args
+  || (match r.C.ragg with Some e -> expr_mentions s e | None -> false)
+  || List.exists
+       (function
+         | C.LPos (_, ps) | C.LNeg (_, ps) -> List.exists (function C.PConst v -> value_mentions s v | _ -> false) ps
+         | C.LBind (_, e) | C.LGuard e -> expr_mentions s e)
+       r.C.body
+
+(* Inputs that bundle many elements: requests to different paths, a form's fields,
+   a path's segments, a message's words. A contract must say which element a source is
+   ([form.value[key = "q"]]); the whole column would allow them all. *)
+let element_keys = [ ("request", "path"); ("form", "key"); ("segment", "pos"); ("ws_arg", "pos") ]
+
+(* The elements the contracts name: each split input's key column, and the
+   constants that name its elements. *)
+let net_elems c rels (net_decls : net_decl list) : Egress.elems =
+  let keyed = ref [] and parts = ref [] in
+  let key r k p =
+    match List.assoc_opt r rels with
+    | Some ri when ri.role = RInput ->
+        let rec index i = function
+          | [] -> error p "%s has no column %s" r k
+          | (x, t) :: rest -> if x = k then (i, t) else index (i + 1) rest
+        in
+        let i, t = index 0 ri.cols in
+        (match t with
+         | TyStr | TyInt -> ()
+         | _ -> error p "an element is named by a string or integer column; %s.%s is a %s" r k (show_sty t));
+        (match List.assoc_opt r !keyed with
+         | Some (j, _) when j <> i -> error p "%s's elements are named by one column; the contracts use two" r
+         | Some _ -> ()
+         | None -> keyed := (r, (i, t)) :: !keyed);
+        (i, t)
+    | _ -> (0, TyInt)
+  in
+  List.iter
+    (fun (r, k) -> if List.mem_assoc r rels then ignore (key r k { line = 1; col = 1 }))
+    element_keys;
+  let src (s, p) =
+    match s with
+    | SRow (r, Some (k, e)) | SCol (r, _, Some (k, e)) ->
+        let _, t = key r k p in
+        let v = constant_value c e t in
+        if not (List.mem (r, v) !parts) then parts := !parts @ [ (r, v) ]
+    | _ -> ()
+  in
+  List.iter
+    (fun n ->
+      List.iter (fun (_, srcs, _) -> List.iter src srcs) n.nfrom;
+      Option.iter (List.iter src) n.nwhen)
+    net_decls;
+  { Egress.keys = List.map (fun (r, (i, _)) -> (r, i)) !keyed; parts = !parts }
+
+(* A request's contract: its sources resolved, what its requests can depend
+   on compared with what the contract allows (with the sources to add, if
+   they need more), then the verified checker's verdict for the request's
+   existence, each field, and the whole request. *)
+let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (n : net_decl) : net_info * string =
+  let module S = Egress.S in
+  let s = n.nname in
+  let input r p =
+    match List.assoc_opt r rels with
+    | Some ri when ri.role = RInput -> ri
+    | Some _ -> error p "a contract's sources are inputs, what comes into the program; %s is not an input" r
+    | None -> error p "unknown relation %s" r
+  in
+  let col_name r i = match List.assoc_opt r rels with Some ri -> fst (List.nth ri.cols i) | None -> string_of_int i in
+  let elem r p = function
+    | Some (k, e) ->
+        let ri = input r p in
+        Some (constant_value c e (List.assoc k ri.cols))
+    | None ->
+        (match List.assoc_opt r element_keys with
+         | Some k ->
+             error p "%s holds many elements; say which: %s[%s = ...] (for example %s[%s = \"q\"])" r r k r k
+         | None -> ());
+        None
+  in
+  let tag (src, p) =
+    match src with
+    | SRow (r, e) ->
+        ignore (input r p);
+        Egress.Row (r, elem r p e)
+    | SCol (r, cn, e) ->
+        let ri = input r p in
+        let rec index i = function
+          | [] -> error p "%s has no column %s" r cn
+          | (x, _) :: rest -> if x = cn then i else index (i + 1) rest
+        in
+        let i = index 0 ri.cols in
+        if r = "ws_msg" && cn = "text" then
+          error p "ws_msg.text is every message a client sends, whatever it is; name what may leave with a typed message (from client m(...)) or one word, ws_arg.arg[pos = n]";
+        (* a tick's id is public: it needs no element *)
+        Egress.Col (r, (if i = 0 && cn = "rid" then None else elem r p e), i)
+    | SLit l -> Egress.Lit l
+  in
+  let free = List.filter_map (fun (f, nf, _) -> match nf with NFree t -> Some (f, t) | NFixed _ -> None) n.nfields in
+  let fixed =
+    List.filter_map
+      (fun (f, nf, fp) ->
+        match nf with
+        | NFree _ -> None
+        | NFixed e -> (
+            match e.e with
+            | EStr _ -> Some (f, constant_value c e TyStr)
+            | EInt _ -> Some (f, constant_value c e TyInt)
+            | EBool _ -> Some (f, constant_value c e TyBool)
+            | _ -> error fp "a fixed field is a constant: a string, a number, true or false"))
+      n.nfields
+  in
+  let has_prefix pre t = String.length t >= String.length pre && String.sub t 0 (String.length pre) = pre in
+  let control t = String.exists (fun ch -> Char.code ch < 32 || Char.code ch = 127) t in
+  if not (has_prefix "https://" n.nurl || has_prefix "http://" n.nurl) || control n.nurl || String.contains n.nurl ' '
+  then error n.npos "a request's URL starts with https:// (or http://) and has no spaces or control characters";
+  if String.contains n.nurl '@' || String.contains n.nurl '\\' then
+    error n.npos "a request's URL has no @ or backslash (so its host reads the same to everyone)";
+  (* a sandboxed program uses only the secrets the operator gives it, each for
+     the host it is given for *)
+  let host = url_host n.nurl in
+  List.iter
+    (fun (_, parts) ->
+      List.iter
+        (function
+          | NSecret k when !sandbox -> (
+              match !secret_grants with
+              | Some g -> (
+                  match List.assoc_opt k g with
+                  | None -> error n.npos "a sandboxed program gets only the secrets it is given; %s is not (ol run --secret %s=%s)" k k host
+                  | Some h when String.lowercase_ascii h <> host -> error n.npos "the secret %s is given for %s, not for %s" k h host
+                  | Some _ -> ())
+              | None -> ())
+          | _ -> ())
+        parts)
+    n.nheaders;
+  List.iter
+    (fun (h, parts) ->
+      let token_char ch = ch = '-' || ch = '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') in
+      if h = "" || not (String.for_all token_char h) then error n.npos "a header's name is letters, digits, - and _: %S" h;
+      List.iter
+        (function
+          | NLit t -> if control t then error n.npos "a header's value has no control characters"
+          | NSecret k ->
+              if k = "" || not (String.for_all (fun ch -> ch = '_' || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) k)
+              then error n.npos "a secret is named by an environment variable: capital letters, digits and _ (not %s)" k)
+        parts)
+    n.nheaders;
+  List.iter (fun (f, _, fp) -> if not (List.mem_assoc f free) then error fp "%s is not a field the program fills in" f) n.nfrom;
+  let from_of f = List.concat_map (fun (g, srcs, _) -> if g = f then List.map tag srcs else []) n.nfrom in
+  (* with no when clause, a request may be sent whenever the inputs its fields
+     come from are there *)
+  let w =
+    match n.nwhen with
+    | Some srcs -> List.map tag srcs
+    | None ->
+        List.sort_uniq compare
+          (List.concat_map
+             (fun (_, srcs, _) ->
+               List.filter_map
+                 (function
+                   | Egress.Col (r, None, 0) when col_name r 0 = "rid" -> None (* the tick: no element *)
+                   | Egress.Row (r, e) | Egress.Col (r, e, _) -> Some (Egress.Row (r, e))
+                   | Egress.Lit _ -> None)
+                 (List.map tag srcs))
+             n.nfrom)
+  in
+  let wset = S.of_list w in
+  (* the rules a request can depend on: those of the relations it reads, transitively *)
+  let reads (r : C.rule) = List.filter_map (function C.LPos (x, _) | C.LNeg (x, _) -> Some x | _ -> None) r.C.body in
+  let rec closure seen =
+    let more =
+      List.sort_uniq compare
+        (seen @ List.concat_map (fun ((r : C.rule), _) -> if List.mem r.C.head seen then reads r else []) rules)
+    in
+    if List.length more = List.length seen then seen else closure more
+  in
+  let relevant = closure [ s ] in
+  let key_name r = match List.assoc_opt r deps.Egress.el.keys with Some k -> col_name r k | None -> "?" in
+  let keyed r = List.mem_assoc r deps.Egress.el.keys in
+  let elem_syntax r = function
+    | Some v -> Printf.sprintf "[%s = %s]" (key_name r) (Zint.show_value v)
+    | None -> ""
+  in
+  let syntax = function
+    | Egress.Row (r, e) -> r ^ elem_syntax r e
+    | Egress.Col (r, e, i) -> r ^ "." ^ col_name r i ^ elem_syntax r e
+    | Egress.Lit l -> Printf.sprintf "%S" l
+  in
+  let explain = function
+    | Egress.Row ("%unbound", _) -> "a variable no rule binds"
+    | Egress.Row (r, None) when keyed r -> Printf.sprintf "whether there is a %s element the contract does not name" r
+    | Egress.Col (r, None, i) when keyed r && Some i = List.assoc_opt r deps.Egress.el.keys ->
+        Printf.sprintf "the %s of %s elements the contract does not name" (key_name r) r
+    | Egress.Col (r, None, i) when keyed r ->
+        Printf.sprintf "%s.%s of a %s element the contract does not name" r (col_name r i) r
+    | Egress.Row (r, e) -> "whether there is " ^ r ^ elem_syntax r e
+    | Egress.Col (r, e, i) -> r ^ "." ^ col_name r i ^ elem_syntax r e
+    | Egress.Lit l ->
+        let lines =
+          List.sort_uniq compare
+            (List.filter_map
+               (fun ((r : C.rule), (p : pos)) ->
+                 if List.mem r.C.head relevant && rule_mentions l r then Some p.line else None)
+               rules)
+        in
+        Printf.sprintf "the constant %s%s" (Zint.show_value (C.VStr l))
+          (match lines with
+           | [] -> ""
+           | [ l ] -> Printf.sprintf " (line %d)" l
+           | ls -> " (lines " ^ String.concat ", " (List.map string_of_int ls) ^ ")")
+  in
+  (* For a suggestion, an element the contract does not name is one the rules
+     name with a constant in the key column; a rule that names none (reads
+     the relation with a variable key) cannot be allowed element by element. *)
+  let unnamed_reads = ref [] in
+  let named_in_rules r =
+    match List.assoc_opt r deps.Egress.el.keys with
+    | None -> []
+    | Some k ->
+        List.sort_uniq compare
+          (List.concat_map
+             (fun ((ru : C.rule), (p : pos)) ->
+               if not (List.mem ru.C.head relevant) then []
+               else
+                 List.concat_map
+                   (function
+                     | C.LPos (x, ps) | C.LNeg (x, ps) when x = r -> (
+                         match List.nth_opt ps k with
+                         | Some (C.PConst v) when not (List.mem (r, v) deps.Egress.el.parts) -> [ v ]
+                         | Some (C.PConst _) -> []
+                         | _ ->
+                             if not (List.mem (r, p.line) !unnamed_reads) then unnamed_reads := (r, p.line) :: !unnamed_reads;
+                             [])
+                     | _ -> [])
+                   ru.C.body)
+             rules)
+  in
+  let concrete = function
+    | Egress.Row (r, None) when keyed r -> List.map (fun v -> Egress.Row (r, Some v)) (named_in_rules r)
+    | Egress.Col (r, None, i) when keyed r ->
+        if Some i = List.assoc_opt r deps.Egress.el.keys then [] else List.map (fun v -> Egress.Col (r, Some v, i)) (named_in_rules r)
+    | t -> [ t ]
+  in
+  let suggest srcs =
+    let srcs = List.sort_uniq compare (List.concat_map concrete srcs) in
+    (* an element's name is public once the contract names the element *)
+    let names = List.filter_map (function Egress.Row (_, Some (C.VStr v)) | Egress.Col (_, Some (C.VStr v), _) -> Some v | _ -> None) srcs in
+    String.concat ", " (List.map syntax (List.filter (function Egress.Lit l -> not (List.mem l names) | _ -> true) srcs))
+  in
+  let problems = ref [] in
+  let extra = S.diff (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0)) (Egress.allowed deps wset) in
+  if not (S.is_empty extra) then
+    problems :=
+      Printf.sprintf "whether a request is sent can depend on %s\n    (to allow that: when %s)"
+        (String.concat ", " (List.map explain (S.elements extra)))
+        (suggest (S.elements (S.union wset extra)))
+      :: !problems;
+  List.iteri
+    (fun j (f, _) ->
+      let allowed = S.of_list (from_of f) in
+      let extra = S.diff (Egress.col_deps deps s (j + 1)) (Egress.allowed deps (S.union wset allowed)) in
+      if not (S.is_empty extra) then
+        problems :=
+          Printf.sprintf "%s can depend on %s\n    (to allow that: %s from %s)" f
+            (String.concat ", " (List.map explain (S.elements extra)))
+            f (suggest (S.elements (S.union allowed extra)))
+          :: !problems)
+    free;
+  List.iter
+    (fun (r, l) ->
+      problems :=
+        Printf.sprintf "the rule at line %d reads %s without naming the element (a constant in its %s column), so it may read any of them"
+          l r (key_name r)
+        :: !problems)
+    (List.rev !unnamed_reads);
+  if !problems <> [] then begin
+    let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
+    error n.npos
+      "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
+      s (String.concat "\n  " (List.rev !problems))
+      (match writers with
+       | [] -> "no rule"
+       | [ l ] -> Printf.sprintf "the rule at line %d" l
+       | ls -> "the rules at lines " ^ String.concat ", " (List.map string_of_int ls))
+  end;
+  (* the verified verdict: whether a request is sent, each field, the whole request *)
+  let all_from = S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)) in
+  List.iter
+    (fun (a, js) ->
+      if not (Egress.verified prog init deps a s js) then
+        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s)
+    (((wset, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), [ 0; j + 1 ])) free)
+     @ [ (all_from, List.init (1 + List.length free) Fun.id) ]);
+  let srcs l = match l with [] -> "nothing" | _ -> String.concat ", " (List.map syntax l) in
+  let header_text (h, parts) =
+    h ^ " = " ^ String.concat " ++ " (List.map (function NLit t -> Printf.sprintf "%S" t | NSecret k -> "secret " ^ k) parts)
+  in
+  let report =
+    Printf.sprintf "%s: %s %s; %s; sent when %s%s" s n.nmethod n.nurl
+      (String.concat "; "
+         (List.map (fun (f, _) -> f ^ " from " ^ srcs (from_of f)) free
+          @ List.map (fun (f, v) -> f ^ " = " ^ Zint.show_value v) fixed))
+      (srcs w)
+      (match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+  in
+  ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
+   report)
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
@@ -1422,6 +1780,28 @@ let compile ?(file = "") (src : string) : program =
               fields;
             let cols = ("rid", TyInt) :: ((if peer_client then [ ("conn", TyInt) ] else []) @ fields) in
             acc @ [ (name, { role = (if incoming then RInput else ROutput); cols; rpos = p }) ]
+        | DNet n ->
+            (* an outbound request is an output: the tick, then the fields the
+               program fills in; its reply comes back on a later tick as the
+               input NAME_reply: the tick, the same fields, the status and body *)
+            let reply = n.nname ^ "_reply" in
+            List.iter
+              (fun r -> if List.mem_assoc r acc then error n.npos "%s is declared twice" r)
+              [ n.nname; reply ];
+            let free =
+              List.filter_map
+                (fun (f, nf, fp) ->
+                  if List.mem f [ "rid"; "status"; "body" ] then
+                    error fp "a request's fields cannot be called rid, status or body (its reply has those)";
+                  match nf with
+                  | NFree ((TyInt | TyStr | TyBool) as t) -> Some (f, t)
+                  | NFree t -> error fp "a request's fields are int, str or bool; %s is a %s" f (show_sty t)
+                  | NFixed _ -> None)
+                n.nfields
+            in
+            acc
+            @ [ (n.nname, { role = ROutput; cols = ("rid", TyInt) :: free; rpos = n.npos });
+                (reply, { role = RInput; cols = (("rid", TyInt) :: free) @ [ ("status", TyInt); ("body", TyStr) ]; rpos = n.npos }) ]
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -1469,8 +1849,29 @@ let compile ?(file = "") (src : string) : program =
   (* ports: external handlers the platform runs; facts of [output r(...) to
      h] go to h, and h's messages come back as [input r(...) from h] facts,
      each on its own tick, decoded by the verified decoder *)
-  let externs = List.filter_map (function DExtern (n, cmd, p) -> Some (n, (cmd, p)) | _ -> None) decls in
-  let ports = List.filter_map (function DPort (r, inc, port, p) -> Some (r, inc, port, p) | _ -> None) decls in
+  let net_decls = List.filter_map (function DNet n -> Some n | _ -> None) decls in
+  (match net_decls with
+   | n :: _ when List.exists (function DMsg (_, false, _, _, _) | DShared _ -> true | _ -> false) decls ->
+       error n.npos "a client program talks only to its server; requests to the network are made by servers"
+   | _ -> ());
+  if !sandbox then
+    List.iter
+      (function
+        | DExtern (_, _, p) | DPort (_, _, _, p) ->
+            error p "a sandboxed program reaches the network only through its to net contracts, not through ports"
+        | DWidget (_, p) -> error p "a sandboxed client has no JavaScript of its own (widgets)"
+        | _ -> ())
+      decls;
+  (* outbound requests go through the platform's net port, "%net" (a name no
+     program can declare): the request out, its reply back in *)
+  let externs =
+    List.filter_map (function DExtern (n, cmd, p) -> Some (n, (cmd, p)) | _ -> None) decls
+    @ match net_decls with [] -> [] | n :: _ -> [ ("%net", ("%net", n.npos)) ]
+  in
+  let ports =
+    List.filter_map (function DPort (r, inc, port, p) -> Some (r, inc, port, p) | _ -> None) decls
+    @ List.concat_map (fun n -> [ (n.nname, false, "%net", n.npos); (n.nname ^ "_reply", true, "%net", n.npos) ]) net_decls
+  in
   List.iter
     (fun (r, inc, port, p) ->
       if not (List.mem_assoc port externs) then
@@ -1526,6 +1927,17 @@ let compile ?(file = "") (src : string) : program =
       decls
   in
   let init = List.map fst init_at in
+  (* Outbound requests: each contract checked by the verified checker
+     (Flow.flow_check_sound), its fixed parts handed to the net port. *)
+  let input_cols =
+    List.filter_map (fun (n, ri) -> if ri.role = RInput then Some (n, List.map fst ri.cols) else None) rels
+  in
+  let nets, egress_report =
+    if net_decls = [] then ([], [])
+    else
+      let deps = Egress.infer prog init input_cols (net_elems c rels net_decls) in
+      List.split (List.map (net_contract c rels rules prog init deps) net_decls)
+  in
   let col_index name col p =
     let ri = rel_info c name p in
     let rec go i = function
@@ -1538,6 +1950,8 @@ let compile ?(file = "") (src : string) : program =
   let outcome_decls =
     List.filter_map
       (function
+        | DChecked (_, p) when !sandbox ->
+            error p "a sandboxed program proves every outcome: a run-time check rolls a tick back, and whether a tick is rolled back could depend on anything"
         | DChecked (((DKey _ | DAnswers _) as d), _) -> Some (d, true)
         | DChecked (_, p) -> error p "only key and answers can be checked at run time"
         | (DKey _ | DAnswers _) as d -> Some (d, false)
@@ -2377,7 +2791,8 @@ let compile ?(file = "") (src : string) : program =
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
-    check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings)) }
+    check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
+    nets; egress_report }
 
 (* A server and the client program it serves must agree on every message:
    what one sends, the other receives, with the same field types. *)

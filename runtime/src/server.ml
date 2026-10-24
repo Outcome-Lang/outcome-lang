@@ -117,7 +117,61 @@ let write_all fd s =
   let rec go off = if off < Bytes.length b then go (off + Unix.write fd b off (Bytes.length b - off)) in
   go 0
 
+(* In a sandbox (ol run --sandbox) the program may be untrusted: its pages
+   may only load from, connect to and submit to this server (the browser
+   enforces it), so the network sees only the program's [to net] requests.
+   The only scripts are the platform's (ol.js, ol-dom.js): a program serves
+   none ([script_type]), inline ones do not run, and nosniff keeps a script
+   tag from running anything else. The sandbox directive stops automatic
+   navigation (meta refresh) and popups. *)
+let sandbox_csp =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+   font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; form-action 'self'; \
+   base-uri 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'self'; \
+   sandbox allow-scripts allow-forms allow-same-origin allow-modals allow-downloads"
+
+(* a content type a browser would run as a script *)
+let script_type ctype =
+  let essence = String.lowercase_ascii (String.trim (List.hd (String.split_on_char ';' ctype))) in
+  let n = String.length essence in
+  let rec has i = i + 6 <= n && (String.sub essence i 6 = "script" || has (i + 1)) in
+  has 0
+
+(* A URL that leads back to this server: a path, with no scheme and no other
+   host. Browsers drop tabs, newlines and leading spaces from URLs and read a
+   backslash as a slash, so this does too. *)
+let local_url u =
+  let u = String.concat "" (List.map (String.make 1) (List.filter (fun c -> c > ' ') (List.of_seq (String.to_seq u)))) in
+  let n = String.length u in
+  let scheme =
+    match String.index_opt u ':' with
+    | Some i when i > 0 ->
+        let c0 = Char.lowercase_ascii u.[0] in
+        c0 >= 'a' && c0 <= 'z'
+        && String.for_all
+             (fun c ->
+               let c = Char.lowercase_ascii c in
+               (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '+' || c = '-' || c = '.')
+             (String.sub u 0 i)
+    | _ -> false
+  in
+  let slash c = c = '/' || c = '\\' in
+  not (scheme || (n >= 2 && slash u.[0] && slash u.[1]))
+
+(* A header value a program supplies (a content type, a redirect's location)
+   must be one line: a CR or LF in it would start headers of its own. *)
+let header_safe v = not (String.exists (fun c -> Char.code c < 32 || Char.code c = 127) v)
+
 let send fd status headers body =
+  (* the platform's own headers first, and no value that could start another *)
+  let headers = List.filter (fun (_, v) -> header_safe v) headers in
+  let headers =
+    if !Elab.sandbox then
+      [ ("Content-Security-Policy", sandbox_csp); ("X-Content-Type-Options", "nosniff"); ("Referrer-Policy", "no-referrer");
+        ("X-DNS-Prefetch-Control", "off") ]
+      @ headers
+    else headers
+  in
   let hs =
     (("Content-Length", string_of_int (String.length body)) :: ("Connection", "close") :: headers)
     |> List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n")
@@ -154,7 +208,11 @@ let next_rid st =
   st.last_rid <- rid;
   rid
 
-let fuel = 100_000
+(* Rounds a stratum may take before the tick fails. Every tick of a checked
+   program finishes (Termination.tick_terminates); in a sandbox a tick must
+   never fail for want of fuel, since whether it fails could depend on what the
+   program may not reveal, so it gets as much as it needs. *)
+let fuel () = if !Elab.sandbox then max_int else 100_000
 
 let vint n = VInt (Zint.z_of_int n)
 
@@ -233,7 +291,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  match tick fuel st.program.Elab.prog st.db inputs with
+  match tick (fuel ()) st.program.Elab.prog st.db inputs with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (state', out) -> (
       match violations st.program inputs state' out with
@@ -242,6 +300,12 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
       | [] -> (
           match persist st state' with
+          | exception e when !Elab.sandbox ->
+              (* a sandboxed server never drops a tick quietly: whether it did could
+                 depend on what the program may not reveal *)
+              Printf.printf "  storing the tick failed: %s; a sandboxed server stops rather than drop it\n%!"
+                (Printexc.to_string e);
+              exit 1
           | exception Storage.Error e ->
               Printf.printf "  storage failed: %s (tick rolled back)\n" e;
               failed "storage failed, so this tick was rolled back\n"
@@ -275,7 +339,17 @@ let handle st (req : request) : int * (string * string) list * string =
           List.filter_map
             (fun (r, vs) ->
               match (r, vs) with
+              | "response", [ _; VInt _; VStr ct; VStr _ ] when not (header_safe ct) ->
+                  Some (500, [ ("Content-Type", "text/plain") ], "a content type is one line\n")
+              | "redirect", [ _; VStr loc ] when not (header_safe loc) ->
+                  Some (500, [ ("Content-Type", "text/plain") ], "a redirect's location is one line\n")
+              | "response", [ _; VInt _; VStr ct; VStr _ ] when !Elab.sandbox && script_type ct ->
+                  Some (500, [ ("Content-Type", "text/plain") ], "a sandboxed program serves no scripts\n")
+              | "response", [ _; VInt s; VStr _; VStr _ ] when Zint.int_of_z s < 100 || Zint.int_of_z s > 599 ->
+                  Some (500, [ ("Content-Type", "text/plain") ], "a response's status is 100 to 599\n")
               | "response", [ _; VInt s; VStr ct; VStr b ] -> Some (Zint.int_of_z s, [ ("Content-Type", ct) ], b)
+              | "redirect", [ _; VStr loc ] when !Elab.sandbox && not (local_url loc) ->
+                  Some (500, [ ("Content-Type", "text/plain") ], "a sandboxed program redirects only to this server\n")
               | "redirect", [ _; VStr loc ] -> Some (303, [ ("Location", loc) ], "")
               | _ -> None)
             mine
@@ -531,18 +605,72 @@ let ports : port list ref = ref []
 
 let frame text = string_of_int (String.length text) ^ "\n" ^ text
 
+(* The platform's net port ([to net] requests): runtime/ports/olnet.py,
+   given each request's contract. It makes the requests (filling in the
+   method, URL, headers, secrets and fixed fields itself) and sends each
+   reply back as NAME_reply. *)
+let net_command (p : Elab.program) =
+  let jstr s =
+    let b = Buffer.create (String.length s + 2) in
+    Buffer.add_char b '"';
+    String.iter
+      (fun c ->
+        match c with
+        | '"' -> Buffer.add_string b "\\\""
+        | '\\' -> Buffer.add_string b "\\\\"
+        | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+        | c -> Buffer.add_char b c)
+      s;
+    Buffer.add_char b '"';
+    Buffer.contents b
+  in
+  let value = function
+    | VStr s -> jstr s
+    | VInt z -> Big_int_Z.string_of_big_int z
+    | VBool b -> string_of_bool b
+    | _ -> "null"
+  in
+  let part = function Ast.NLit t -> "[\"text\"," ^ jstr t ^ "]" | Ast.NSecret k -> "[\"secret\"," ^ jstr k ^ "]" in
+  let list f l = "[" ^ String.concat "," (List.map f l) ^ "]" in
+  let msg (n : Elab.net_info) =
+    Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":%s,\"fixed\":%s,\"fields\":%s}" (jstr n.Elab.net_name)
+      (jstr n.Elab.net_method) (jstr n.Elab.net_url)
+      (list (fun (h, parts) -> "[" ^ jstr h ^ "," ^ list part parts ^ "]") n.Elab.net_headers)
+      (list (fun (f, v) -> "[" ^ jstr f ^ "," ^ value v ^ "]") n.Elab.net_fixed)
+      (list (fun (f, _) -> jstr f) n.Elab.net_fields)
+  in
+  let dir =
+    match Sys.getenv_opt "OL_PORTS" with
+    | Some d -> d
+    | None ->
+        let up = Filename.dirname in
+        Filename.concat (up (up (up (up (up Sys.executable_name))))) "runtime/ports"
+  in
+  (* in a sandbox, the secrets the operator gave, each for its host: the port
+     checks them too *)
+  let grants =
+    if not !Elab.sandbox then ""
+    else
+      " "
+      ^ Filename.quote
+          ("{" ^ String.concat "," (List.map (fun (k, h) -> jstr k ^ ":" ^ jstr (String.lowercase_ascii h)) (Option.value ~default:[] !Elab.secret_grants)) ^ "}")
+  in
+  "python3 " ^ Filename.quote (Filename.concat dir "olnet.py") ^ " " ^ Filename.quote ("{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}") ^ grants
+
 let start_ports (p : Elab.program) ~dir =
   ports :=
     List.map
       (fun (name, cmd) ->
         let in_r, in_w = Unix.pipe ~cloexec:true () in
         let out_r, out_w = Unix.pipe ~cloexec:true () in
+        let shown = if name = "%net" then "the net port (" ^ String.concat ", " (List.map (fun n -> n.Elab.net_name) p.Elab.nets) ^ ")" else cmd in
+        let cmd = if name = "%net" then net_command p else cmd in
         let pid =
           Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
         in
         Unix.close in_r;
         Unix.close out_w;
-        Printf.printf "port %s: started %s (pid %d)\n%!" name cmd pid;
+        Printf.printf "port %s: started %s (pid %d)\n%!" name shown pid;
         { pname = name; ppid = pid; to_h = in_w; from_h = out_r; inbuf = "" })
       p.Elab.externs
 
@@ -691,7 +819,11 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
         let gz = js ^ ".gz" in
         [ asset ?gz:(if Sys.file_exists gz then Some gz else None) "/ol.js" "text/javascript; charset=utf-8" (read js);
           asset "/client.olc" "text/plain; charset=utf-8" (Olart.encode (client_artifact c)) ]
-        @ (if Sys.file_exists dom then [ asset "/ol-dom.js" "text/javascript; charset=utf-8" (read dom) ] else [])
+        (* in a sandbox, it is told so: its URLs may then only lead back here *)
+        @ (if Sys.file_exists dom then
+             [ asset "/ol-dom.js" "text/javascript; charset=utf-8"
+                 ((if !Elab.sandbox then "var OL_SANDBOX = true;\n" else "") ^ read dom) ]
+           else [])
         (* the client's widgets: custom elements, loaded by ol-dom.js before it draws *)
         @
         let cdir = match p.Elab.client_file with Some (f, _) -> Filename.concat dir (Filename.dirname f) | None -> dir in
@@ -781,6 +913,17 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
         when (declared st "ws_msg" || st.program.Elab.msgs_in <> [])
              && String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "upgrade" req.headers))
                 = "websocket" -> (
+          (* in a sandbox, only the server's own pages may connect: a browser on
+             another site sends its own Origin. (Clients that are not browsers
+             send none.) *)
+          let same_origin =
+            match (List.assoc_opt "origin" req.headers, List.assoc_opt "host" req.headers) with
+            | None, _ -> true
+            | Some o, Some h -> Elab.url_host o = String.lowercase_ascii (String.trim h)
+            | Some _, None -> false
+          in
+          if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; Unix.close fd)
+          else
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
               ws_open st fd key;

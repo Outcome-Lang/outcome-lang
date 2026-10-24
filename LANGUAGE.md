@@ -867,6 +867,153 @@ for name, fields in olport.messages():
         olport.send("counted", note_id, len(text.split()))
 ```
 
+### Requests to the network: `to net`
+
+A server can call out to a web service. The declaration is the request's contract: where
+it goes, what it carries, and what it may depend on.
+
+```
+to net answer(id: int, question: str, model = "small")
+  post "https://api.example.com/v1/answer"
+  header "Authorization" = "Bearer " ++ secret ANSWER_KEY
+  id from request.rid
+  question from form.value[key = "q"], "Answer briefly: "
+  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST".
+
+answer(rid, rid, "Answer briefly: " ++ q) :- request(rid, "POST", "/ask"), form(rid, "q", q), q != "".
+next answered(id, b) :- answer_reply(_, id, _, 200, b), asked(id, _), not answered(id, _).
+```
+
+`answer` is an output relation, `answer(rid, id, question)`: the tick, then the fields the
+program fills in. Each of its facts is a request. The reply comes back on a later tick as
+the input `answer_reply(rid, id, question, status, body)`, with the fields exactly as they
+were sent. Status 0 means there was no reply, and the body says why.
+
+The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
+except the fields from the contract alone:
+
+- the method (`get`, `post`, `put`, `patch` or `delete`) and the URL;
+- the headers, and the fixed fields (`model = "small"`);
+- secrets: `secret ANSWER_KEY` is the environment variable `ANSWER_KEY` of `ol run`. The
+  port adds it to the request, so the program never sees it.
+
+The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
+string (GET, DELETE). The port does not follow redirects: a request only ever goes to
+the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
+it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
+secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
+so only send a secret to an endpoint you trust with it.
+
+In a sandbox, the operator gives each secret for one host: `ol run --sandbox --secret
+ANSWER_KEY=api.example.com`. A contract that uses a secret it was not given, or uses it
+for another host, is refused. `ol check` lists every header and secret each contract
+uses.
+
+The contract says what a request may depend on, in terms of sources:
+
+- `request`: whether there are facts of an input relation;
+- `request.path`: one column of an input relation;
+- `form.value[key = "q"]`, `form[key = "q"]`: the same, for one element of an input
+  relation, here the form field `q`;
+- `"Answer briefly: "`: a string constant of the program.
+
+Some inputs hold many elements in one relation:
+- `request` holds the requests to every path (by `path`);
+- `form` holds every field of a form (by `key`);
+- `segment` holds every segment of a path, and `ws_arg` every word of a message (by `pos`).
+
+For these, a source must say which element it means. `form.value` on its own is an error,
+because it would allow every field, a password field as much as the question. A tick's id
+(`request.rid`) needs no element. `ws_msg.text`, the raw text of every message a client
+sends, is never a source: name what may leave with a typed message (`from client ...`) or
+one word (`ws_arg.arg[pos = 1]`). Any other input relation can be split the same way, by
+naming one of its string or integer columns (`chat.text[room = "lobby"]`).
+
+A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
+that reads the relation with a variable in that column (`form(rid, k, v)`) may read any
+element, so its request can only be allowed if every element's facts are.
+
+`FIELD from SOURCES` covers one field, and `when SOURCES` covers whether a request is
+sent at all. Without a `when`, a request may be sent whenever the inputs its fields come
+from are there. A tick's id (each input's `rid`) is always allowed: it is the time. So are
+the names of the elements a contract names. Sources are inputs, so data that went through
+state, views, aggregates or negation is traced back to the inputs it came from.
+
+`ol check` proves the contract (`Flow.flow_check_sound` in `theories/Flow.v`):
+
+- Take the program, and any program that differs from it only in string constants the
+  contract does not list.
+- Run each of them on any inputs that agree, tick by tick, on the sources the contract
+  allows.
+- Then at every tick, both runs send requests in the same ticks given the `when` sources.
+  Each field has the same values given its own sources (and the `when` ones). The whole
+  set of requests is the same given all of them.
+
+So a string constant the contract does not list counts as a secret: a key pasted into the
+code, a note kept for staff, a phase name a request is only sent in. A request can carry
+none of them, and its existence cannot depend on them either. Neither can it depend on
+an input column the contract does not list. When a request can, `ol check` says what it
+can depend on, and what the contract would have to say to allow it:
+
+```
+ask.ol:25:1: the contract of answer does not cover what its requests can depend on:
+  question can depend on the constant "the staff room code is 4417" (line 46)
+    (to allow that: question from form.value[key = "q"], "Answer briefly: ", "the staff room code is 4417")
+  The requests are made by the rule at line 46. A request carries only what its contract
+  lists, and a string constant the contract does not list counts as a secret.
+```
+
+The checker that decides it is extracted from the proof. It checks a labeling of every
+relation's columns that `runtime/lang/egress.ml` infers, so the inference is untrusted.
+What the proof does not cover:
+
+- resources: when a tick runs and how long it takes, and whether it exhausts memory or
+  the stack (which aborts it). A program can make these depend on data, so the receiving
+  service can learn from when requests arrive, or whether they arrive at all. The
+  bandwidth is low, but it is not zero;
+- whose data it is: `question from form.value[key = "q"]` allows the `q` field from any
+  user, in any tick. Data the program kept from earlier ticks is allowed too, as long as
+  it came from the listed sources. ol has no notion of users: a program that has one can
+  say it in its own relations;
+- ticks that fail. The theorems are about ticks that finish, and a failed tick is rolled
+  back, with its requests unsent. So whether a tick fails must not depend on anything:
+  `--sandbox` (below) makes sure it cannot.
+
+`examples/egress/ask.ol` is a working example, with a stand-in service (`mock.py`).
+
+### Sandboxed programs: `--sandbox`
+
+`ol check --sandbox` and `ol run --sandbox` are for programs nobody vouches for, such as
+generated ones. In a sandbox, a program's only way to the network is its `to net`
+requests:
+
+- No ports (`extern`, `output ... to`) and no widgets: a sandboxed program has no code
+  outside ol, and its client has no JavaScript of its own.
+- Its pages can only load from, connect to and submit to its own server. Every response
+  carries a Content-Security-Policy (`default-src 'self'`, no inline scripts,
+  `form-action 'self'`, and the `sandbox` directive, which stops meta refresh and popups)
+  and `X-Content-Type-Options: nosniff`. The browser enforces both.
+- The only scripts are the platform's own, `ol.js` and `ol-dom.js`. The platform refuses a
+  response with a script content type (500), and nosniff keeps a script tag from running
+  anything else.
+- A redirect may only lead back to the server. `ol-dom.js` refuses any URL attribute
+  (`href`, `src`, `action`, ...) that leads anywhere else.
+- A tick cannot fail on purpose. If whether a tick is rolled back could depend on a
+  secret, so would whether its requests are sent, one bit per tick. So every outcome must
+  be proved: no `checked key` or `checked answers`, which are checked while the program
+  runs and roll a tick back when they fail. A tick never runs out of fuel either: it gets
+  as many rounds as it needs, and every tick of a checked program finishes
+  (`Termination.tick_terminates`). Dev mode, which serves a program before it is proved,
+  does not run sandboxed.
+
+Everything else leaves only toward the app's own users: responses and messages to their
+browsers, which can only talk back to this server. The `to net` requests carry only
+what their contracts allow.
+
+One gap remains. A link in server-rendered HTML takes the user elsewhere if they click
+it, because no CSP directive governs navigation. A page drawn by a client program does
+not have that gap, since `ol-dom.js` refuses such links.
+
 ### Widgets: custom elements in a page
 
 A page drawn from facts cannot draw pixels. A client program can load JavaScript custom
@@ -933,7 +1080,11 @@ The generated code uses only erasable TypeScript syntax, and passes `tsc --stric
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
 | a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it to turn "the first clock tick at or after the deadline" into time |
-| port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts) |
+| port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
+| outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`), extracted to OCaml |
+| what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
+| the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
+| the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
