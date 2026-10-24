@@ -32,6 +32,7 @@ type program = {
   imports : (prop_decl * (C.rel * C.prop)) list;
       (* a client's properties of its copies: proved from the server's by `ol check` *)
   rules_at : (C.rule * pos) list;
+  check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
 }
 
 let rec core_ty = function
@@ -645,6 +646,17 @@ let relevant (lits : C.lit list) : C.lit list =
       let keep = grow seed in
       List.filter (fun l -> List.memq l keep) lits
 
+(* Views whose inferred lemma was dropped because the checker ran out of
+   steps (not because it is false): a later failure may come from that. *)
+let inference_gave_up : string list ref = ref []
+
+let inference_note () =
+  match List.sort_uniq compare !inference_gave_up with
+  | [] -> ""
+  | vs ->
+      Printf.sprintf "\n  Note: the checker gave up inferring what is true of %s (budget %d steps), which may be why;\n  try a larger --check-budget."
+        (String.concat ", " vs) (Ol_budget.fuel ())
+
 (* What the checker cannot see into, in the rules behind a failing case:
    expressions it cannot translate, aggregates, and multiplication of two
    variables. With none of these, the case only uses what it reasons about
@@ -688,6 +700,7 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
 
 let hint ?(outcome = "") (parts : string list) : string =
   match parts with
+  | [] when !inference_gave_up <> [] -> ""
   | [] ->
       "\n  This case only involves what the checker reasons about completely (equalities, constants,\n  facts present or absent, linear arithmetic), so it can most likely really happen: a bug."
   | ps ->
@@ -710,7 +723,8 @@ let explain_failure c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list
   in
   error d.ppos
     "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s\n  and nothing rules out a case where:\n    %s\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).%s"
-    d.ptext rp.line r.C.head rule_text (String.concat "\n    " shown) (hint (opaque_parts ~col [ (r, rp) ] lits))
+    d.ptext rp.line r.C.head rule_text (String.concat "\n    " shown)
+    (hint (opaque_parts ~col [ (r, rp) ] lits) ^ inference_note ())
 
 (* ---------- inferring what is true of views ---------- *)
 
@@ -818,7 +832,12 @@ let rec settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : 
            r.C.head <> h
            ||
            match C.check_body cdecls [] r.C.body with
-           | Some g -> C.prove_prop cdecls props r g pr = None
+           | Some g -> (
+               match C.prove_prop cdecls props r g pr with
+               | None -> true
+               | Some lits ->
+                   if List.mem C.gave_up lits then inference_gave_up := h :: !inference_gave_up;
+                   false)
            | None -> false)
          rules
   in
@@ -863,7 +882,55 @@ let show_inferred (rels : (string * rel_info) list) ((h, (pr : C.prop)) : string
 
 (* ---------- programs ---------- *)
 
+(* ---------- the cost of proving ---------- *)
+
+(* How long each proof obligation took, in CPU seconds; one label may add up
+   several checks (a key retried as more keys are proved). *)
+let timings : (string, float) Hashtbl.t = Hashtbl.create 16
+
+let timed label f =
+  let t0 = Sys.time () in
+  let r = f () in
+  let dt = Sys.time () -. t0 in
+  Hashtbl.replace timings label (dt +. Option.value ~default:0. (Hashtbl.find_opt timings label));
+  r
+
+(* [refute] marks a case it returns only because it ran out of steps *)
+let gave_up lits = List.mem C.gave_up lits
+
+(* What makes a case split large, for the rules behind a proof: relations
+   written by many rules, properties with || of the facts read, many [not]s. *)
+let blowup_sources (all_rules : (C.rule * pos) list) (props : C.props) (rs : C.rule list) : string list =
+  let read = List.sort_uniq compare (List.concat_map (fun (r : C.rule) -> List.map fst (C.insts r.C.body)) rs) in
+  let heads = List.sort_uniq compare (List.map (fun (r : C.rule) -> r.C.head) rs) in
+  let writers rel = List.length (List.filter (fun ((r : C.rule), _) -> r.C.head = rel) all_rules) in
+  let rec ors = function C.PfOr _ -> true | C.PfAnd (a, b) -> ors a || ors b | _ -> false in
+  let many =
+    List.filter_map
+      (fun rel -> let n = writers rel in if n >= 4 then Some (Printf.sprintf "%d rules write %s" n rel) else None)
+      (List.sort_uniq compare (heads @ read))
+  in
+  let disj =
+    List.filter_map
+      (fun rel ->
+        let n = List.length (List.filter (fun (r, (pr : C.prop)) -> r = rel && ors pr.C.pbody) props) in
+        if n > 0 then Some (Printf.sprintf "%d propert%s of %s with ||" n (if n = 1 then "y" else "ies") rel) else None)
+      read
+  in
+  let negs =
+    List.fold_left (fun a (r : C.rule) -> a + List.length (List.filter (function C.LNeg _ -> true | _ -> false) r.C.body)) 0 rs
+  in
+  many @ disj @ if negs >= 3 then [ Printf.sprintf "%d not literals" negs ] else []
+
+let gave_up_msg what sources =
+  Printf.sprintf
+    "gave up proving %s after %d steps: the case split grew too large%s.\n  Raise the budget with --check-budget N, or make the proof smaller: split the relation, or state narrower properties of what it reads."
+    what (Ol_budget.fuel ())
+    (match sources with [] -> "" | l -> " (largest sources: " ^ String.concat "; " l ^ ")")
+
 let compile (src : string) : program =
+  Hashtbl.reset timings;
+  inference_gave_up := [];
   let decls = Parser.parse_program src in
   let rels =
     List.fold_left
@@ -996,7 +1063,7 @@ let compile (src : string) : program =
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ List.map snd imports @ List.map snd elaborated in
-  let inferred = settle cdecls rules base (infer_candidates rels strata base) in
+  let inferred = timed "inferring lemmas about views" (fun () -> settle cdecls rules base (infer_candidates rels strata base)) in
   let props = platform @ List.map snd imports @ inferred @ List.map snd elaborated in
   if not (C.no_input_props cdecls (List.map snd elaborated)) then
     error { line = 1; col = 1 } "internal compiler error: a property of an input relation";
@@ -1014,14 +1081,20 @@ let compile (src : string) : program =
             match C.check_body cdecls [] r.C.body with
             | None -> error rp "internal compiler error: the verified checker rejects this rule"
             | Some g -> (
-                match C.prove_prop cdecls props r g pr with
+                match
+                  timed (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line) (fun () ->
+                      C.prove_prop cdecls props r g pr)
+                with
                 | None -> ()
+                | Some lits when gave_up lits ->
+                    error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
+                                         (blowup_sources rules props [ r ]))
                 | Some lits -> explain_failure c d r rp lits))
           writers;
         (d, List.length writers))
       elaborated
   in
-  if not (C.props_ok prog props) then
+  if not (timed "verified check of all properties" (fun () -> C.props_ok prog props)) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the properties";
   (* properties across ticks: proved on the next rules, knowing [props] *)
   let next_report =
@@ -1035,14 +1108,20 @@ let compile (src : string) : program =
             match C.check_body cdecls [] r.C.body with
             | None -> error rp "internal compiler error: the verified checker rejects this rule"
             | Some g -> (
-                match C.prove_prop cdecls props r g pr with
+                match
+                  timed (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line) (fun () ->
+                      C.prove_prop cdecls props r g pr)
+                with
                 | None -> ()
+                | Some lits when gave_up lits ->
+                    error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
+                                         (blowup_sources rules props [ r ]))
                 | Some lits -> explain_failure c d r rp lits))
           writers;
         (d, List.length writers))
       nexts
   in
-  if not (C.next_ok prog props (List.map snd nexts)) then
+  if not (timed "verified check of properties across ticks" (fun () -> C.next_ok prog props (List.map snd nexts))) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the properties across ticks";
   List.iter
     (fun (f, p) ->
@@ -1082,6 +1161,13 @@ let compile (src : string) : program =
           if ri.role = RView && not (List.mem_assoc n declared_derived) then Some (n, []) else None)
         rels
   in
+  let key_label (r, ks) =
+    let cols = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+    if ks = [] then Printf.sprintf "at most one %s per tick" r
+    else
+      Printf.sprintf "key %s(%s)" r
+        (String.concat ", " (List.map (fun i -> match List.nth_opt cols i with Some c -> c | None -> string_of_int i) ks))
+  in
   (* keys of views and outputs, each allowed to use the ones proved before it *)
   let prove_derived k0 =
     let rec go proven =
@@ -1090,11 +1176,8 @@ let compile (src : string) : program =
           (fun (r, ks) ->
             (not (List.mem (r, ks) proven))
             &&
-            let t0 = Sys.time () in
-            let ok = C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs in
-            if Sys.getenv_opt "OL_DEBUG" <> None then
-              Printf.eprintf "key %s/%d: %b (%.2fs)\n%!" r (List.length ks) ok (Sys.time () -. t0);
-            ok)
+            timed (key_label (r, ks)) (fun () ->
+                C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs))
           candidates
       in
       match next with Some k -> go (proven @ [ k ]) | None -> proven
@@ -1103,11 +1186,18 @@ let compile (src : string) : program =
   in
   let rec settle_keys ks_state =
     let kd = prove_derived (ki @ ks_state) in
-    let ok = List.filter (fun k -> C.state_keys_ok prog props (ki @ ks_state @ kd) [ k ]) ks_state in
+    let ok =
+      List.filter
+        (fun ((r, ks) as k) ->
+          timed (key_label (r, ks)) (fun () ->
+              C.state_keys_ok prog props (ki @ ks_state @ kd) [ k ]))
+        ks_state
+    in
     if List.length ok = List.length ks_state then (ks_state, kd) else settle_keys ok
   in
   let ks_state, kd = settle_keys declared_state in
-  if not (C.derived_keys_ok prog props (ki @ ks_state) kd && C.state_keys_ok prog props (ki @ ks_state @ kd) ks_state)
+  if not (timed "verified check of all keys" (fun () ->
+             C.derived_keys_ok prog props (ki @ ks_state) kd && C.state_keys_ok prog props (ki @ ks_state @ kd) ks_state))
   then error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the keys";
   List.iter
     (fun (r, ks) ->
@@ -1144,6 +1234,10 @@ let compile (src : string) : program =
         in
         match failing with
         | None -> Printf.sprintf "%s.\n%s" text fix
+        | Some (r1, p1, r2, p2, lits) when gave_up lits ->
+            Printf.sprintf "%s: %s" text
+              (gave_up_msg (Printf.sprintf "it for the rules at lines %d and %d" p1.line p2.line)
+                 (blowup_sources rules props [ r1; r2 ]))
         | Some (r1, p1, r2, p2, lits) ->
             let i1 = C.insts r1.C.body and i2 = C.insts r2.C.body in
             let all = i1 @ i2 in
@@ -1216,7 +1310,7 @@ let compile (src : string) : program =
             Printf.sprintf
               "%s: two %s facts could agree on it and still differ.\n  One made by %s\n  and one by %s\n  and nothing rules out a case where (the second rule's names are primed):\n    %s%s"
               text r (line_text p1) (line_text p2) (String.concat "\n    " shown)
-              (hint ~outcome:("key " ^ key_text k) parts))
+              (hint ~outcome:("key " ^ key_text k) parts ^ inference_note ()))
   in
   let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
   let keys_report =
@@ -1230,7 +1324,10 @@ let compile (src : string) : program =
   in
   (* answers: proved at compile time (Answers.v) where possible *)
   let proved_answers, runtime_answers =
-    List.partition (fun (src, k, targets) -> C.answer_ok cdecls props src k targets defs) answers
+    List.partition
+      (fun (src, k, targets) ->
+        timed (Printf.sprintf "answers for %s" src) (fun () -> C.answer_ok cdecls props src k targets defs))
+      answers
   in
   if not (C.answers_ok prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the answers";
@@ -1247,6 +1344,9 @@ let compile (src : string) : program =
   let answer_why (src, k, targets) =
     match C.answer_case cdecls props src k targets defs with
     | None -> ""
+    | Some (lits, _) when gave_up lits ->
+        let rs = List.filter_map (fun ((r : C.rule), _) -> if List.mem_assoc r.C.head targets then Some r else None) rules in
+        "\n  " ^ gave_up_msg "it" (blowup_sources rules props rs)
     | Some (lits, qs) ->
         let cols = match List.assoc_opt src rels with Some ri -> List.map fst ri.cols | None -> [] in
         let rec name = function
@@ -1318,8 +1418,12 @@ let compile (src : string) : program =
           else
             Some
               ( p,
+                let (src, k, targets) = a in
+                let gave =
+                  match C.answer_case cdecls props src k targets defs with Some (l, _) -> gave_up l | None -> false
+                in
                 Printf.sprintf "cannot prove %s%s%s" (answer_text a) (answer_why a)
-                  (hint ~outcome:(answer_text a) (answer_parts a)) ))
+                  (if gave then "" else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ()) ))
         answers_c
   in
   (match unproved with
@@ -1375,7 +1479,8 @@ let compile (src : string) : program =
   { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
-    rules_at = rules }
+    rules_at = rules;
+    check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings)) }
 
 (* A server and the client program it serves must agree on every message:
    what one sends, the other receives, with the same field types. *)

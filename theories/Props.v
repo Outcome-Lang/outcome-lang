@@ -883,9 +883,15 @@ Qed.
 
 #[local] Arguments prune : simpl never.
 
+(** Marks a case [refute] returns because it ran out of fuel, not because
+    the case is consistent: so messages can say the checker gave up. A
+    string is never a boolean, so the checker never makes this literal
+    itself. *)
+Definition gave_up : lit := LTrue (TC (VStr "refute: out of fuel")).
+
 Fixpoint refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : option (list lit) :=
   match fuel with
-  | O => Some lits
+  | O => Some (gave_up :: lits)
   | S n =>
       match todo with
       | [] => if theory G lits then None else Some lits
@@ -1120,6 +1126,9 @@ Definition rule_aenv (D : list reldecl) (G : ctx) (is : list (rel * list pat)) (
     | AW _ | AE _ => None
     end.
 
+(** The step budget. Every soundness theorem holds for any budget; the
+    extracted compiler reads it from [Ol_budget] so it can be changed with
+    [--check-budget]. *)
 Definition refute_fuel : nat := 100000.
 #[global] Opaque refute_fuel.
 

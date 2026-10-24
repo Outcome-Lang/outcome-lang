@@ -187,6 +187,29 @@ does.
 
 `ol check` lists every property with the number of rules that prove it.
 
+### The cost of proving
+
+Each proof is a case split, and it can grow quickly: a relation written by many rules,
+properties with `||` of the facts a rule reads, and many `not` literals all multiply
+the cases. The checker has a budget of steps per proof (100000 by default). A proof that
+runs out is never treated as proved, and the compiler says that it gave up rather than
+showing a case:
+
+```
+cannot prove key cell(x, y, z): gave up proving it for the rules at lines 129 and 129 after 60 steps:
+  the case split grew too large. Raise the budget with --check-budget N, or make the proof
+  smaller: split the relation, or state narrower properties of what it reads.
+```
+
+When it can, the message names the largest sources ("18 rules write response", "3
+properties of player with ||"). If an inferred lemma about a view was dropped for lack of
+steps, later failures say so, since that lemma may be what was missing.
+
+`ol check` reports the CPU time all proofs took and the slowest one, and warns about any
+single proof that takes 2 seconds or more (`OL_SLOW_SECS` changes the threshold), so a
+proof that is growing gets noticed before it gives up. `--check-budget N` on `ol check`
+or `ol run` sets the budget: lower it in CI to fail fast, raise it for a hard proof.
+
 ### Properties across ticks
 
 `always next` relates a new state fact to the tick that made it:
@@ -463,6 +486,7 @@ program. Run it with
 | property checker (`props_ok`, `inv_check`) | proved sound in Rocq (`theories/Props.v`), extracted to OCaml |
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
+| the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
 | compiler (parser, types, strata) | untrusted; its output must pass the verified checker |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |

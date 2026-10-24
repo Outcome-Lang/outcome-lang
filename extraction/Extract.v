@@ -74,6 +74,11 @@ Extract Inlined Constant String.length => "String.length".
 Extract Inlined Constant Z.of_nat => "Big_int_Z.big_int_of_int".
 Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.code c - 48) else None)".
 
+(* The checker's step budget, read when it runs so that [ol --check-budget N]
+   can change it. Every soundness theorem holds for any budget (refute_sound
+   is for all fuel), so this realization cannot make the checker unsound. *)
+Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
 
@@ -85,4 +90,5 @@ Extraction "runtime/core/oc_core.ml"
   encode decode wire_ty platform_names digit_of_ref
   snapshot_texts sync_texts apply_text add_name del_name import_rule wire_ok mkRule
   next_ok next_wf
-  key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case.
+  key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case
+  gave_up.

@@ -1,11 +1,14 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict]         compile and run the verified checker
-     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict]
+     ol check FILE [--strict] [--check-budget N]
+                                      compile and run the verified checker
+     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
 
    --strict rejects a program with any outcome that is not proved (a
-   [checked key ...] or [checked answers ...] the compiler could not prove). *)
+   [checked key ...] or [checked answers ...] the compiler could not prove).
+   --check-budget N gives the checker's case splitter N steps per proof
+   (default 100000); a proof that runs out says so ("gave up"). *)
 
 open Olc
 
@@ -74,6 +77,16 @@ let summary ?(indent = "") (p : Elab.program) =
     pr "keys and answers:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
   end;
+  (* the cost of proving: the total, and any proof slow enough to watch *)
+  (let total = List.fold_left (fun a (_, t) -> a +. t) 0. p.Elab.check_times in
+   let slow_after = match Sys.getenv_opt "OL_SLOW_SECS" with Some s -> float_of_string s | None -> 2.0 in
+   let slow = List.filter (fun (_, t) -> t >= slow_after) p.Elab.check_times in
+   pr "proofs took %.1f s of CPU%s\n" total
+     (match p.Elab.check_times with (l, t) :: _ when t >= 0.05 -> Printf.sprintf " (slowest: %s, %.1f s)" l t | _ -> "");
+   List.iter
+     (fun (l, t) ->
+       pr "WARNING: slow proof: %s took %.1f s of CPU (more rules or || make it grow fast; timings vary with load)\n" l t)
+     slow);
   (let n = unproved p in
    if n > 0 then
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
@@ -110,6 +123,16 @@ let client_of file (p : Elab.program) =
       Some (read_file path)
 
 let () =
+  (* --check-budget N, wherever it is *)
+  let rec budget = function
+    | "--check-budget" :: n :: _ -> (
+        match int_of_string_opt n with
+        | Some k when k > 0 -> Ol_budget.steps := k
+        | _ -> Printf.eprintf "--check-budget takes a positive number of steps\n"; exit 2)
+    | _ :: r -> budget r
+    | [] -> ()
+  in
+  budget (Array.to_list Sys.argv);
   match Array.to_list Sys.argv with
   | _ :: "check" :: file :: rest ->
       let p = compile file in
@@ -123,6 +146,7 @@ let () =
       let client = client_of file p in
       let rec opts port db import = function
         | "--strict" :: r -> opts port db import r
+        | "--check-budget" :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -135,5 +159,5 @@ let () =
          Printf.eprintf "%s:%s: %s\n" file (Ast.show_pos pos) msg;
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] | ol run FILE [--port N] [--db FILE.sqlite [--import OLD.state]] [--strict]";
+      prerr_endline "usage: ol check FILE [--strict] [--check-budget N] | ol run FILE [--port N] [--db FILE.sqlite [--import OLD.state]] [--strict] [--check-budget N]";
       exit 2
