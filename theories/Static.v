@@ -1704,6 +1704,7 @@ Ltac not_there H :=
   | In _ (map _ _) => let x := fresh in let E := fresh in let Hx := fresh in
                       apply in_map_iff in H as [x [E Hx]]; discriminate E
   | In _ (message_facts _ _ _ _) => apply message_facts_name in H; simpl in H; discriminate H
+  | In _ (ext_facts _ _ _) => apply ext_facts_name in H; simpl in H; discriminate H
   | In _ (_ :: _) => simpl in H; not_there H
   end.
 
@@ -1719,7 +1720,7 @@ Proof.
   { simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-; simpl in Hp;
       injection Hp as _ Hp; exact Hp. }
   simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-;
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2;
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
     try (exfalso; destruct (str_cut "?"%char t); not_there H1; fail);
     try (exfalso; not_there H1; fail).
   - (* segment *)
@@ -1750,8 +1751,9 @@ Proof.
     eapply first_keys_fun; eauto.
 Qed.
 
-Definition platform_keys (S : list (string * list ty)) : list (rel * list nat) :=
-  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst S)) ++ pos_keys.
+Definition platform_keys (S : schema) : list (rel * list nat) :=
+  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst (msgs S) ++ map fst (exts S)))
+  ++ pos_keys.
 
 Lemma key_nil_iff : forall P r, key_holds P r [] <-> (forall vs1 vs2, P (r, vs1) -> P (r, vs2) -> vs1 = vs2).
 Proof. unfold key_holds. intros P r. split; intros H vs1 vs2 H1 H2; [apply H; auto | intros _; apply H; auto]. Qed.
@@ -1780,7 +1782,7 @@ Proof.
     | ].
   apply in_app_or in Hr as [Hr | Hr].
   - (* one of the single relations: one fact per event *)
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2.
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
       * inversion E1; inversion E2; subst. reflexivity.
@@ -1805,9 +1807,11 @@ Proof.
         -- apply message_facts_name in H1. simpl in H1.
            simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [subst; discriminate H1 |]); exact Hr.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
+    + exfalso. apply ext_facts_name in H1. simpl in H1.
+      simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [subst; discriminate H1 |]); exact Hr.
   - (* a declared message: at most one *)
     apply filter_In in Hr as [_ Hn]. apply negb_true_iff in Hn.
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2.
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       exfalso. destruct H1 as [E1 | H1].
       * inversion E1; subst. discriminate Hn.
@@ -1822,6 +1826,7 @@ Proof.
       apply in_app_or in H2 as [H2 | H2]; [exfalso; apply in_map_iff in H2 as [x [E _]]; inversion E; subst; discriminate Hn |].
       pose proof (message_facts_one _ _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
+    + pose proof (ext_facts_one _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
 Qed.
 
 (** ** Keys for a whole tick

@@ -179,6 +179,15 @@
     if (t.tagName === "BUTTON" && t.form && t.type === "submit") return; // its form's submission follows
     act({ click: [[t._ol[0], t._ol[1]]] });
   });
+  // a widget (a custom element the client program loads) reports what
+  // happened as CustomEvent("ol", {detail: {name, value}}), which becomes
+  // widget(kind, key, name, value) for the element ol drew it as
+  app.addEventListener("ol", e => {
+    let t = e.target;
+    while (t && !t._ol && t !== app) t = t.parentNode || t.host;
+    if (!t || !t._ol || !e.detail) return;
+    act({ widget: [[t._ol[0], t._ol[1], String(e.detail.name), String(e.detail.value)]] });
+  });
   app.addEventListener("submit", e => {
     const f = e.target;
     e.preventDefault();
@@ -191,18 +200,49 @@
     f.reset();
   });
 
+  // `ol run --dev`: the server says when the program changed (reload) and
+  // how its proof is going; a small badge shows it, and a failure's text
+  let dev = false;
+  const DEV = "\u0001ol-dev ";
+  let badge = null;
+  function devMessage(m) {
+    if (m.kind === "reload") { location.reload(); return; }
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;max-width:min(720px,90vw);" +
+        "font:12px/1.4 ui-monospace,monospace;color:#fff;background:#1b1b1f;border:1px solid #444;padding:6px 10px;" +
+        "box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer;white-space:pre-wrap;max-height:60vh;overflow:auto";
+      badge.addEventListener("click", () => { badge.dataset.open = badge.dataset.open ? "" : "1"; show(); });
+      document.body.appendChild(badge);
+    }
+    badge.state = m.state; badge.text = m.text || "";
+    badge.dataset.open = (m.state === "failed" || m.state === "error") ? "1" : "";
+    show();
+  }
+  function show() {
+    const label = { proving: "ol: proving\u2026", proved: "ol: proved \u2713", failed: "ol: NOT proved (click)", error: "ol: does not compile" }[badge.state] || badge.state;
+    badge.style.borderColor = { proving: "#b58900", proved: "#2aa198", failed: "#dc322f", error: "#dc322f" }[badge.state] || "#444";
+    badge.textContent = badge.dataset.open && badge.text ? label + "\n\n" + badge.text : label;
+  }
+
   function connect() {
     ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
     ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
-    ws.onmessage = e => handle(prog.receive(e.data, env()));
+    ws.onmessage = e => {
+      if (dev && typeof e.data === "string" && e.data.startsWith(DEV)) { devMessage(JSON.parse(e.data.slice(DEV.length))); return; }
+      handle(prog.receive(e.data, env()));
+    };
     ws.onclose = () => setTimeout(connect, 1000);
   }
   // compiled, and its properties proved, by ol before the server started: here it only runs
-  fetch("/client.olc").then(r => r.text()).then(text => {
+  fetch("/client.olc").then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
     try { prog = OL.load(text); }
     catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
     console.info("client program\n" + prog.report().join("\n"));
     declared = new Set(prog.inputs());
+    return fetch("/widgets.json").then(r => r.ok ? r.json() : []).catch(() => [])
+      .then(urls => Promise.all(urls.map(u => import(u).catch(err => console.error("widget " + u, err)))));
+  }).then(() => {
     if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});
     connect();

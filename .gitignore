@@ -26,3 +26,5 @@ bench/c/bench
 # Scratch work
 scratch/
 .nia.cache
+.ol-cache/
+__pycache__/

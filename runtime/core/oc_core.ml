@@ -5416,6 +5416,7 @@ type event =
 | EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
 | EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
 | EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * string
 
 (** val numbered : int -> 'a1 list -> (int * 'a1) list **)
 
@@ -5489,7 +5490,20 @@ let message_facts s rid c text =
     else (name, ((VInt rid) :: ((VInt c) :: vs))) :: []
   | None -> []
 
-(** val expand_event : (string * ty list) list -> event -> db **)
+type schema = { msgs : (string * ty list) list;
+                exts : (string * ty list) list; contract : props }
+
+(** val ext_facts :
+    (string * ty list) list -> Big_int_Z.big_int -> string -> db **)
+
+let ext_facts x rid text =
+  match decode x text with
+  | Some p ->
+    let (name, vs) = p in
+    if mem name platform_names then [] else (name, ((VInt rid) :: vs)) :: []
+  | None -> []
+
+(** val expand_event : schema -> event -> db **)
 
 let expand_event s = function
 | EvHttp (rid, meth, target, ctype, body0) ->
@@ -5524,8 +5538,9 @@ let expand_event s = function
                            (numbered 0
                              (firstn max_words
                                (nonempty (str_split ' ' text)))))
-                         (message_facts s rid c text))
+                         (message_facts s.msgs rid c text))
 | EvWsClose (rid, c) -> ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
+| EvExtern (rid, text) -> ext_facts s.exts rid text
 
 (** val input_ok : reldecl list -> fact -> bool **)
 
@@ -5543,12 +5558,20 @@ let ev_rid = function
 | EvWsOpen (rid, _) -> rid
 | EvWsMsg (rid, _, _) -> rid
 | EvWsClose (rid, _) -> rid
+| EvExtern (rid, _) -> rid
 
-(** val inputs_of : reldecl list -> (string * ty list) list -> event -> db **)
+(** val contract_ok : props -> fact -> bool **)
+
+let contract_ok c f =
+  forallb (fun pr ->
+    (&&) (pf_pure pr.pbody) (pf_check [] (combine pr.pvars0 (snd f)) pr.pbody))
+    (props_of c (fst f))
+
+(** val inputs_of : reldecl list -> schema -> event -> db **)
 
 let inputs_of d s ev =
-  filter (input_ok d) (("tick", ((VInt
-    (ev_rid ev)) :: [])) :: (expand_event s ev))
+  filter (fun f -> (&&) (input_ok d f) (contract_ok s.contract f)) (("tick",
+    ((VInt (ev_rid ev)) :: [])) :: (expand_event s ev))
 
 (** val c_int : Big_int_Z.big_int -> expr **)
 
@@ -6453,13 +6476,14 @@ let pos_keys =
     (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("form", (0 :: ((Stdlib.Int.succ
     0) :: []))) :: []))
 
-(** val platform_keys : (string * ty list) list -> (rel * int list) list **)
+(** val platform_keys : schema -> (rel * int list) list **)
 
 let platform_keys s =
   app
     (map (fun r -> (r, []))
       (app single_rels
-        (filter (fun n0 -> negb (mem n0 platform_names)) (map fst s))))
+        (filter (fun n0 -> negb (mem n0 platform_names))
+          (app (map fst s.msgs) (map fst s.exts)))))
     pos_keys
 
 (** val role_of : reldecl list -> rel -> role option **)
@@ -6825,3 +6849,803 @@ let answers_ok p i a =
     let (y, targets) = a0 in
     let (src, kr) = y in answer_ok p.decls i src kr targets (concat p.strata))
     a
+
+(** val lit_rels : literal list -> rel list **)
+
+let lit_rels ls =
+  flat_map (fun l0 ->
+    match l0 with
+    | LPos (r, _) -> r :: []
+    | LNeg (r, _) -> r :: []
+    | _ -> []) ls
+
+(** val reads : literal list -> rel list **)
+
+let reads ls =
+  map fst (insts ls)
+
+(** val memr : rel list -> rel -> bool **)
+
+let memr s r =
+  existsb ((fun (a : string) b -> a == b || String.equal a b) r) s
+
+(** val restrict_defs : rel list -> rule list -> rule list **)
+
+let restrict_defs s defs =
+  filter (fun rq ->
+    match rq.ragg with
+    | Some _ -> false
+    | None ->
+      (match rq.body with
+       | [] -> false
+       | l0 :: _ -> (match l0 with
+                     | LPos (s0, _) -> memr s s0
+                     | _ -> false)))
+    defs
+
+(** val targeted : (rel * int) list -> rule -> bool **)
+
+let targeted targets ra =
+  existsb (fun t0 ->
+    (fun (a : string) b -> a == b || String.equal a b) (fst t0) ra.head)
+    targets
+
+(** val restrict_D : rel list -> reldecl list -> reldecl list **)
+
+let restrict_D s d =
+  filter (fun d0 -> memr s d0.rname) d
+
+(** val restrict_I : rel list -> props -> props **)
+
+let restrict_I s i =
+  filter (fun p -> memr s (fst p)) i
+
+(** val restrict_K :
+    rel list -> (rel * int list) list -> (rel * int list) list **)
+
+let restrict_K s k =
+  filter (fun k0 -> memr s (fst k0)) k
+
+type oblig =
+| OProp of reldecl list * props * rule * prop
+| OPair of reldecl list * props * (rel * int list) list * rule list
+   * int list * rule * rule
+| OAns of reldecl list * props * rel * int * (rel * int) list * rule list
+
+(** val ob_ok : oblig -> bool **)
+
+let ob_ok = function
+| OProp (d, ip, r, pr) ->
+  (match check_body d [] r.body with
+   | Some g ->
+     (match prove_prop d ip r g pr with
+      | Some _ -> false
+      | None -> true)
+   | None -> false)
+| OPair (d, ip, k, defs, ks, r1, r2) ->
+  (match key_pair d ip k defs ks r1 r2 with
+   | Some _ -> false
+   | None -> true)
+| OAns (d, ip, src, kr, targets, defs) -> answer_ok d ip src kr targets defs
+
+(** val prop_ob : reldecl list -> props -> rule -> prop -> oblig **)
+
+let prop_ob d i r pr =
+  OProp ((restrict_D (r.head :: (lit_rels r.body)) d),
+    (restrict_I (reads r.body) i), r, pr)
+
+(** val pair_ob :
+    reldecl list -> props -> (rel * int list) list -> rule list -> int list
+    -> rule -> rule -> oblig **)
+
+let pair_ob d i k defs ks r1 r2 =
+  let s = app (reads r1.body) (reads r2.body) in
+  OPair
+  ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
+  (restrict_I s i), (restrict_K s k), (restrict_defs s defs), ks, r1, r2)
+
+(** val ans_ob :
+    reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
+    oblig **)
+
+let ans_ob d i src kr targets defs =
+  OAns ((restrict_D (src :: []) d), (restrict_I (src :: []) i), src, kr,
+    targets, (filter (targeted targets) defs))
+
+type cache = oblig -> bool option
+
+(** val cached : cache -> oblig -> bool **)
+
+let cached c o =
+  match c o with
+  | Some b -> b
+  | None -> ob_ok o
+
+(** val props_ok_c : cache -> prog -> props -> bool **)
+
+let props_ok_c c p i =
+  (&&) (forallb (prop_wf p.decls) i)
+    (forallb (fun r ->
+      match check_body p.decls [] r.body with
+      | Some _ ->
+        forallb (fun pr -> cached c (prop_ob p.decls i r pr))
+          (props_of i r.head)
+      | None -> false) (app (concat p.strata) p.next_rules))
+
+(** val next_ok_c : cache -> prog -> props -> props -> bool **)
+
+let next_ok_c c p i n0 =
+  (&&) (forallb (next_wf p.decls) n0)
+    (forallb (fun r ->
+      match check_body p.decls [] r.body with
+      | Some _ ->
+        forallb (fun pr -> cached c (prop_ob p.decls i r pr))
+          (props_of n0 r.head)
+      | None -> false) p.next_rules)
+
+(** val key_rules_ok_c :
+    cache -> reldecl list -> props -> (rel * int list) list -> rule list ->
+    rel -> int list -> rule list -> bool **)
+
+let key_rules_ok_c c d i k defs r ks rs =
+  (||) (agg_key_ok r ks rs)
+    (forallb (fun r1 ->
+      forallb (fun r2 ->
+        (||)
+          (negb
+            ((&&)
+              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+          ((&&)
+            (match r1.ragg with
+             | Some _ -> false
+             | None -> (match r2.ragg with
+                        | Some _ -> false
+                        | None -> true))
+            ((||) (const_clash ks r1 r2)
+              (cached c (pair_ob d i k defs ks r1 r2)))))
+        rs)
+      rs)
+
+(** val derived_keys_ok_c :
+    cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
+    -> bool **)
+
+let rec derived_keys_ok_c c p i k0 = function
+| [] -> true
+| p0 :: rest ->
+  let (r, ks) = p0 in
+  (&&)
+    ((&&)
+      (match role_of p.decls r with
+       | Some r0 -> (match r0 with
+                     | Input -> false
+                     | State -> false
+                     | _ -> true)
+       | None -> false)
+      (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+    (derived_keys_ok_c c p i (app k0 ((r, ks) :: [])) rest)
+
+(** val state_keys_ok_c :
+    cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
+    -> bool **)
+
+let state_keys_ok_c c p i k ks =
+  forallb (fun rk ->
+    (&&)
+      (match role_of p.decls (fst rk) with
+       | Some r -> (match r with
+                    | State -> true
+                    | _ -> false)
+       | None -> false)
+      (key_rules_ok_c c p.decls i k (concat p.strata) (fst rk) (snd rk)
+        p.next_rules))
+    ks
+
+(** val answers_ok_c :
+    cache -> prog -> props -> ((rel * int) * (rel * int) list) list -> bool **)
+
+let answers_ok_c c p i a =
+  forallb (fun a0 ->
+    let (y, targets) = a0 in
+    let (src, kr) = y in
+    cached c (ans_ob p.decls i src kr targets (concat p.strata))) a
+
+type sfact = rel * tm list
+
+type spat = rel * tm option list
+
+type where_ =
+| Here
+| After
+
+type goal = spat * where_
+
+type cert =
+| LDone of int * int
+| LContra
+| LClash of int * int
+| LSplit of tm * cert * cert
+| LExists of spat * cert * cert
+| LDerive of bool * int * (string * tm) list * int list * cert
+| LProp of int * cert
+| LCases of int * cert
+| LAlt of cert * cert
+| LNoAlt
+
+(** val gamma : reldecl list -> rel list -> aenv **)
+
+let gamma d ats = function
+| AF (j, i) ->
+  (match nth_error ats j with
+   | Some r -> (match cols d r with
+                | Some ts -> nth_error ts i
+                | None -> None)
+   | None -> None)
+| _ -> None
+
+(** val tm_bnd : int -> tm -> bool **)
+
+let tm_bnd n0 t0 =
+  forallb (fun a -> match a with
+                    | AF (j, _) -> Nat.ltb j n0
+                    | _ -> false)
+    (tm_atoms t0)
+
+(** val lit_tm : lit -> tm **)
+
+let lit_tm = function
+| LTrue t0 -> t0
+| LFalse t0 -> t0
+
+(** val hf_bnd : int -> hf -> bool **)
+
+let rec hf_bnd n0 = function
+| HL l0 -> tm_bnd n0 (lit_tm l0)
+| HA (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
+| HO (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
+| _ -> true
+
+(** val opt_bnd : int -> tm option -> bool **)
+
+let opt_bnd n0 = function
+| Some t0 -> tm_bnd n0 t0
+| None -> true
+
+(** val typed : aenv -> tm -> bool **)
+
+let typed g t0 =
+  match tdef g t0 with
+  | Some _ -> true
+  | None -> false
+
+(** val entails : aenv -> hf list -> tm -> bool **)
+
+let entails g hs t0 =
+  match tdef g t0 with
+  | Some t1 ->
+    (match t1 with
+     | TBool ->
+       (match refute (Ol_budget.fuel ()) g []
+                (app hs ((HL (LFalse t0)) :: [])) with
+        | Some _ -> false
+        | None -> true)
+     | _ -> false)
+  | None -> false
+
+(** val eq_entailed : aenv -> hf list -> tm -> tm -> bool **)
+
+let eq_entailed g hs a b =
+  entails g hs (TBin (OEq, a, b))
+
+(** val pat_entailed :
+    aenv -> hf list -> tm option list -> tm list -> bool **)
+
+let rec pat_entailed g hs ps ts =
+  match ps with
+  | [] -> (match ts with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: ps' ->
+    (match ts with
+     | [] -> false
+     | t0 :: ts' ->
+       (&&) (match p with
+             | Some q -> eq_entailed g hs q t0
+             | None -> true)
+         (pat_entailed g hs ps' ts'))
+
+(** val no_let : expr -> bool **)
+
+let rec no_let = function
+| EVar _ -> true
+| EConst (_, _) -> true
+| EUn (_, a) -> no_let a
+| EBin (_, a, b) -> (&&) (no_let a) (no_let b)
+| EPair (a, b) -> (&&) (no_let a) (no_let b)
+| EFst a -> no_let a
+| ESnd a -> no_let a
+| EInl (_, a) -> no_let a
+| EInr (_, a) -> no_let a
+| EIf (a, b, c) -> (&&) ((&&) (no_let a) (no_let b)) (no_let c)
+| ENil _ -> true
+| ECons (a, b) -> (&&) (no_let a) (no_let b)
+| _ -> false
+
+(** val trc : tmap -> expr -> tm option **)
+
+let trc m e =
+  if no_let e then tr m e else None
+
+(** val trcs : tmap -> expr list -> tm list option **)
+
+let rec trcs m = function
+| [] -> Some []
+| e :: es' ->
+  (match trc m e with
+   | Some t0 ->
+     (match trcs m es' with
+      | Some ts -> Some (t0 :: ts)
+      | None -> None)
+   | None -> None)
+
+(** val pats_ok0 : aenv -> hf list -> tmap -> pat list -> tm list -> bool **)
+
+let rec pats_ok0 g hs m ps ts =
+  match ps with
+  | [] -> (match ts with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: ps' ->
+    (match ts with
+     | [] -> false
+     | t0 :: ts' ->
+       (&&)
+         (match p with
+          | PVar x ->
+            (match m x with
+             | Some tx -> eq_entailed g hs tx t0
+             | None -> false)
+          | PWild -> true
+          | PConst c -> eq_entailed g hs (TC c) t0)
+         (pats_ok0 g hs m ps' ts'))
+
+(** val covered :
+    aenv -> hf list -> tmap -> pat list -> tm option list -> bool **)
+
+let rec covered g hs m ps qs =
+  match ps with
+  | [] -> (match qs with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: ps' ->
+    (match qs with
+     | [] -> false
+     | q :: qs' ->
+       (&&)
+         (match q with
+          | Some tq ->
+            (match p with
+             | PVar x ->
+               (match m x with
+                | Some tx -> eq_entailed g hs tx tq
+                | None -> false)
+             | PWild -> false
+             | PConst c -> eq_entailed g hs (TC c) tq)
+          | None -> true)
+         (covered g hs m ps' qs'))
+
+(** val body_ok :
+    aenv -> hf list -> sfact list -> spat list -> tmap -> literal list -> int
+    list -> bool **)
+
+let rec body_ok g hs kn ab m ls uses =
+  match ls with
+  | [] -> (match uses with
+           | [] -> true
+           | _ :: _ -> false)
+  | l0 :: ls' ->
+    (match l0 with
+     | LPos (x, ps) ->
+       (match uses with
+        | [] -> false
+        | u :: us ->
+          (match nth_error kn u with
+           | Some s ->
+             let (x', ts) = s in
+             (&&)
+               ((&&)
+                 ((fun (a : string) b -> a == b || String.equal a b) x x')
+                 (pats_ok0 g hs m ps ts))
+               (body_ok g hs kn ab m ls' us)
+           | None -> false))
+     | LNeg (x, ps) ->
+       (&&)
+         (existsb (fun a ->
+           (&&)
+             ((fun (a : string) b -> a == b || String.equal a b) x (fst a))
+             (covered g hs m ps (snd a)))
+           ab)
+         (body_ok g hs kn ab m ls' uses)
+     | LBind (x, e) ->
+       (match m x with
+        | Some tx ->
+          (match trc m e with
+           | Some te ->
+             (&&) (eq_entailed g hs tx te) (body_ok g hs kn ab m ls' uses)
+           | None -> false)
+        | None -> false)
+     | LGuard e ->
+       (match trc m e with
+        | Some te -> (&&) (entails g hs te) (body_ok g hs kn ab m ls' uses)
+        | None -> false))
+
+(** val fresh_cols : int -> int -> tm list **)
+
+let fresh_cols n0 k =
+  map (fun i -> TA (AF (n0, i))) (seq 0 k)
+
+(** val pat_hyps : int -> tm option list -> hf list **)
+
+let pat_hyps n0 ps =
+  flat_map (fun ip ->
+    match snd ip with
+    | Some t0 -> (HL (LTrue (TBin (OEq, (TA (AF (n0, (fst ip)))), t0)))) :: []
+    | None -> []) (combine (seq 0 (length ps)) ps)
+
+(** val pats_cover : tmap -> pat list -> tm option list -> bool **)
+
+let rec pats_cover m ps qs =
+  match ps with
+  | [] -> (match qs with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: ps' ->
+    (match qs with
+     | [] -> false
+     | q :: qs' ->
+       (&&)
+         (match q with
+          | Some tq ->
+            (match p with
+             | PVar x ->
+               (match m x with
+                | Some t0 -> tm_eqb t0 tq
+                | None -> false)
+             | PWild -> false
+             | PConst c -> tm_eqb (TC c) tq)
+          | None -> true)
+         (pats_cover m ps' qs'))
+
+(** val atom_covered : tmap -> spat list -> rel -> pat list -> bool **)
+
+let atom_covered m ab r ps =
+  existsb (fun a ->
+    (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst a) r)
+      (pats_cover m ps (snd a)))
+    ab
+
+(** val pf_hyp_ab : tmap -> spat list -> pf -> hf **)
+
+let rec pf_hyp_ab m ab = function
+| PfGuard e -> guard_hf m e
+| PfAtom (r, ps) -> if atom_covered m ab r ps then HF else HT
+| PfAnd (a, b) -> HA ((pf_hyp_ab m ab a), (pf_hyp_ab m ab b))
+| PfOr (a, b) -> HO ((pf_hyp_ab m ab a), (pf_hyp_ab m ab b))
+
+(** val prop_hyps : props -> spat list -> rel -> tm list -> hf list **)
+
+let prop_hyps i ab r ts =
+  map (fun pr ->
+    pf_hyp_ab (fun x -> lookup (combine pr.pvars0 ts) x) ab pr.pbody)
+    (props_of i r)
+
+(** val bind_new :
+    int -> int -> (string * tm) list -> pat list -> (string * tm) list * hf
+    list **)
+
+let rec bind_new n0 i m = function
+| [] -> (m, [])
+| p :: ps' ->
+  let col = TA (AF (n0, i)) in
+  (match p with
+   | PVar v ->
+     (match lookup m v with
+      | Some t0 ->
+        let (m', hs) = bind_new n0 (Stdlib.Int.succ i) m ps' in
+        (m', ((HL (LTrue (TBin (OEq, t0, col)))) :: hs))
+      | None -> bind_new n0 (Stdlib.Int.succ i) ((v, col) :: m) ps')
+   | PWild -> bind_new n0 (Stdlib.Int.succ i) m ps'
+   | PConst c ->
+     let (m', hs) = bind_new n0 (Stdlib.Int.succ i) m ps' in
+     (m', ((HL (LTrue (TBin (OEq, (TC c), col)))) :: hs)))
+
+(** val neg_pat : (string * tm) list -> pat list -> tm option list option **)
+
+let rec neg_pat m = function
+| [] -> Some []
+| p :: ps' ->
+  (match neg_pat m ps' with
+   | Some q ->
+     (match p with
+      | PVar v ->
+        (match lookup m v with
+         | Some t0 -> Some ((Some t0) :: q)
+         | None -> None)
+      | PWild -> Some (None :: q)
+      | PConst c -> Some ((Some (TC c)) :: q))
+   | None -> None)
+
+(** val intro :
+    reldecl list -> rel list -> sfact list -> spat list -> hf list ->
+    (string * tm) list -> literal list -> ((((rel list * sfact list) * spat
+    list) * hf list) * (string * tm) list) option **)
+
+let rec intro d ats kn ab hs m = function
+| [] -> Some ((((ats, kn), ab), hs), m)
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (x, ps) ->
+     (match cols d x with
+      | Some cts ->
+        if (=) (length ps) (length cts)
+        then let n0 = length ats in
+             let (m', eqs) = bind_new n0 0 m ps in
+             intro d (app ats (x :: []))
+               (app kn ((x, (fresh_cols n0 (length cts))) :: [])) ab
+               (app hs eqs) m' ls'
+        else None
+      | None -> None)
+   | LNeg (x, ps) ->
+     (match neg_pat m ps with
+      | Some q -> intro d ats kn (app ab ((x, q) :: [])) hs m ls'
+      | None -> intro d ats kn ab hs m ls')
+   | LBind (x, e) ->
+     (match trc (fun y -> lookup m y) e with
+      | Some t0 -> intro d ats kn ab hs ((x, t0) :: m) ls'
+      | None -> intro d ats kn ab hs m ls')
+   | LGuard e ->
+     (match trc (fun y -> lookup m y) e with
+      | Some t0 -> intro d ats kn ab (app hs ((HL (LTrue t0)) :: [])) m ls'
+      | None -> intro d ats kn ab hs m ls'))
+
+(** val head_hyps : (string * tm) list -> expr list -> tm list -> hf list **)
+
+let rec head_hyps m es ts =
+  match es with
+  | [] -> []
+  | e :: es' ->
+    (match ts with
+     | [] -> []
+     | t0 :: ts' ->
+       (match trc (fun y -> lookup m y) e with
+        | Some te ->
+          (HL (LTrue (TBin (OEq, te, t0)))) :: (head_hyps m es' ts')
+        | None -> head_hyps m es' ts'))
+
+(** val made_by_rules : reldecl list -> rel -> bool **)
+
+let made_by_rules d r =
+  match find_decl d r with
+  | Some dcl ->
+    (match dcl.rrole with
+     | Input -> false
+     | State -> false
+     | _ -> true)
+  | None -> false
+
+(** val lcheck :
+    reldecl list -> props -> rule list -> rule list -> goal list -> cert ->
+    rel list -> sfact list -> sfact list -> spat list -> hf list -> bool **)
+
+let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
+  let g = gamma d ats in
+  let n0 = length ats in
+  (match c with
+   | LDone (g0, i0) ->
+     (match nth_error goals g0 with
+      | Some g1 ->
+        let (s, w) = g1 in
+        let (r, ps) = s in
+        (match nth_error (match w with
+                          | Here -> kn
+                          | After -> kn') i0 with
+         | Some s0 ->
+           let (r', ts) = s0 in
+           (&&) ((fun (a : string) b -> a == b || String.equal a b) r r')
+             (pat_entailed g hs ps ts)
+         | None -> false)
+      | None -> false)
+   | LContra ->
+     (match refute (Ol_budget.fuel ()) g [] hs with
+      | Some _ -> false
+      | None -> true)
+   | LClash (i0, k) ->
+     (match nth_error kn i0 with
+      | Some s ->
+        let (r, ts) = s in
+        (match nth_error ab k with
+         | Some s0 ->
+           let (r', ps) = s0 in
+           (&&) ((fun (a : string) b -> a == b || String.equal a b) r r')
+             (pat_entailed g hs ps ts)
+         | None -> false)
+      | None -> false)
+   | LSplit (t0, yes, no) ->
+     (&&)
+       ((&&)
+         ((&&) (tm_bnd n0 t0)
+           (match tdef g t0 with
+            | Some t1 -> (match t1 with
+                          | TBool -> true
+                          | _ -> false)
+            | None -> false))
+         (lcheck d i nows nexts goals yes ats kn kn' ab
+           (app hs ((HL (LTrue t0)) :: []))))
+       (lcheck d i nows nexts goals no ats kn kn' ab
+         (app hs ((HL (LFalse t0)) :: [])))
+   | LExists (p, yes, no) ->
+     let (r, ps) = p in
+     (match cols d r with
+      | Some cts ->
+        (&&)
+          ((&&)
+            ((&&) ((=) (length ps) (length cts)) (forallb (opt_bnd n0) ps))
+            (lcheck d i nows nexts goals yes (app ats (r :: []))
+              (app kn ((r, (fresh_cols n0 (length cts))) :: [])) kn' ab
+              (app hs (pat_hyps n0 ps))))
+          (lcheck d i nows nexts goals no ats kn kn' (app ab ((r, ps) :: []))
+            hs)
+      | None -> false)
+   | LDerive (here, ri, inst, uses, k) ->
+     (match nth_error (if here then nows else nexts) ri with
+      | Some ru ->
+        let m = fun x -> lookup inst x in
+        (match ru.ragg with
+         | Some _ -> false
+         | None ->
+           (match trcs m ru.head_args with
+            | Some ts ->
+              (&&)
+                ((&&)
+                  ((&&)
+                    (forallb (fun xt ->
+                      (&&) (tm_bnd n0 (snd xt)) (typed g (snd xt))) inst)
+                    (forallb (fun t0 -> (&&) (tm_bnd n0 t0) (typed g t0)) ts))
+                  (body_ok g hs kn ab m ru.body uses))
+                (if here
+                 then lcheck d i nows nexts goals k ats
+                        (app kn ((ru.head, ts) :: [])) kn' ab hs
+                 else lcheck d i nows nexts goals k ats kn
+                        (app kn' ((ru.head, ts) :: [])) ab hs)
+            | None -> false))
+      | None -> false)
+   | LProp (i0, k) ->
+     (match nth_error kn i0 with
+      | Some s ->
+        let (r, ts) = s in
+        let hs' = prop_hyps i ab r ts in
+        (&&) (forallb (hf_bnd n0) hs')
+          (lcheck d i nows nexts goals k ats kn kn' ab (app hs hs'))
+      | None -> false)
+   | LCases (i0, bs) ->
+     (match nth_error kn i0 with
+      | Some s ->
+        let (r, ts) = s in
+        (&&) (made_by_rules d r)
+          (let rec alts rs bs0 =
+             match rs with
+             | [] -> (match bs0 with
+                      | LNoAlt -> true
+                      | _ -> false)
+             | ru :: rs' ->
+               (match bs0 with
+                | LAlt (c0, bs') ->
+                  (&&)
+                    (match ru.ragg with
+                     | Some _ ->
+                       lcheck d i nows nexts goals c0 ats kn kn' ab hs
+                     | None ->
+                       (match intro d ats kn ab hs [] ru.body with
+                        | Some p ->
+                          let (p0, m1) = p in
+                          let (p1, hs1) = p0 in
+                          let (p2, ab1) = p1 in
+                          let (ats1, kn1) = p2 in
+                          let heqs = head_hyps m1 ru.head_args ts in
+                          (&&) (forallb (hf_bnd (length ats1)) heqs)
+                            (lcheck d i nows nexts goals c0 ats1 kn1 kn' ab1
+                              (app hs1 heqs))
+                        | None -> false))
+                    (alts rs' bs')
+                | _ -> false)
+           in alts
+                (filter (fun ru ->
+                  (fun (a : string) b -> a == b || String.equal a b) ru.head r)
+                  nows)
+                bs)
+      | None -> false)
+   | _ -> false)
+
+type live = { lv_src : rel; lv_vars : string list; lv_conds : expr list;
+              lv_deadline : expr; lv_trig : rel; lv_goals : goal list;
+              lv_persist : cert; lv_due : cert }
+
+(** val src_map : string list -> tmap **)
+
+let src_map xs x =
+  lookup (combine xs (map (fun i -> TA (AF (0, i))) (seq 0 (length xs)))) x
+
+(** val trcs_all : tmap -> expr list -> tm list option **)
+
+let rec trcs_all m = function
+| [] -> Some []
+| e :: es' ->
+  (match trc m e with
+   | Some t0 ->
+     (match trcs_all m es' with
+      | Some ts -> Some (t0 :: ts)
+      | None -> None)
+   | None -> None)
+
+(** val start_kn : live -> sfact list **)
+
+let start_kn lv =
+  (lv.lv_src,
+    (map (fun i -> TA (AF (0, i))) (seq 0 (length lv.lv_vars)))) :: (("tick",
+    ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: [])
+
+(** val persist_goals : live -> goal list **)
+
+let persist_goals lv =
+  ((lv.lv_src,
+    (map (fun i -> Some (TA (AF (0, i)))) (seq 0 (length lv.lv_vars)))),
+    After) :: lv.lv_goals
+
+(** val live_ok : reldecl list -> props -> prog -> live -> bool **)
+
+let live_ok d i p lv =
+  match cols d lv.lv_src with
+  | Some ts ->
+    (match cols d "tick" with
+     | Some l0 ->
+       (match l0 with
+        | [] -> false
+        | t0 :: l1 ->
+          (match t0 with
+           | TInt ->
+             (match l1 with
+              | [] ->
+                (match trcs_all (src_map lv.lv_vars) lv.lv_conds with
+                 | Some cs ->
+                   (match trc (src_map lv.lv_vars) lv.lv_deadline with
+                    | Some dl ->
+                      (&&)
+                        ((&&)
+                          ((&&)
+                            ((&&)
+                              ((&&) ((=) (length ts) (length lv.lv_vars))
+                                (forallb (fun g ->
+                                  forallb (opt_bnd (Stdlib.Int.succ 0))
+                                    (snd (fst g)))
+                                  lv.lv_goals))
+                              (forallb (tm_bnd (Stdlib.Int.succ 0)) cs))
+                            (tm_bnd (Stdlib.Int.succ 0) dl))
+                          (lcheck d i (concat p.strata) p.next_rules
+                            (persist_goals lv) lv.lv_persist
+                            (lv.lv_src :: ("tick" :: [])) (start_kn lv) [] []
+                            (map (fun c -> HL (LTrue c)) cs)))
+                        (lcheck d i (concat p.strata) p.next_rules
+                          lv.lv_goals lv.lv_due (lv.lv_src :: ("tick" :: []))
+                          (app (start_kn lv) ((lv.lv_trig, ((TA (AF
+                            ((Stdlib.Int.succ 0), 0))) :: [])) :: []))
+                          [] []
+                          (app (map (fun c -> HL (LTrue c)) cs) ((HL (LTrue
+                            (TBin (OLe, dl, (TA (AF ((Stdlib.Int.succ 0),
+                            0))))))) :: [])))
+                    | None -> false)
+                 | None -> false)
+              | _ :: _ -> false)
+           | _ -> false))
+     | None -> false)
+  | None -> false

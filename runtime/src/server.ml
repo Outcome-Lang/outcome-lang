@@ -128,13 +128,17 @@ let send fd status headers body =
 (* ---------- ticks ---------- *)
 
 type state = {
-  program : Elab.program;
+  mutable program : Elab.program; (* changes only in dev mode, when the source does *)
   mutable db : db;
   mutable last_rid : int;
   mutable ticks : int;
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
-  store : Storage.t option;
+  mutable store : Storage.t option;
 }
+
+(* `ol run --dev`: the program runs before it is proved, so its properties
+   are checked on every tick too (the ones about a fact's own columns). *)
+let dev_mode = ref false
 
 (* Writes the tick's state change; the response is only sent after this. *)
 let persist st state' =
@@ -185,16 +189,28 @@ let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : strin
           inputs)
       p.Elab.answers
   in
-  key_errs @ answer_errs
+  let prop_errs =
+    if not !dev_mode then []
+    else
+      let pure = List.filter (fun (_, (pr : prop)) -> pf_pure pr.pbody) p.Elab.props in
+      List.filter_map
+        (fun f -> if inv_check pure [] [ f ] then None else Some (Printf.sprintf "%s breaks a property" (Zint.show_fact f)))
+        (state' @ out)
+  in
+  key_errs @ answer_errs @ prop_errs
 
 type outcome = Committed of db | Failed of string
+
+(* What the platform knows of the program (Platform.schema): its clients'
+   messages, its ports' messages, and their contracts. *)
+let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; contract = p.Elab.contracts }
 
 (* The input facts of one event, as the verified core defines them
    ([Platform.inputs_of]); names are interned so that the evaluator's name
    comparisons hit the physical-equality fast path. *)
 let event_inputs st ev =
-  List.map (fun (r, vs) -> (Lexer.intern r, vs))
-    (inputs_of st.program.Elab.prog.decls st.program.Elab.msgs_in ev)
+  Devtools.record_event (Zint.int_of_z (ev_rid ev)) ev;
+  List.map (fun (r, vs) -> (Lexer.intern r, vs)) (inputs_of st.program.Elab.prog.decls (schema st.program) ev)
 
 (* One tick of the verified core: check the declared outcomes, store the state
    change, and only then make it current. *)
@@ -202,24 +218,39 @@ let event_inputs st ev =
    the changes to shared state to the connected clients (below). *)
 let after_commit : (db -> db -> unit) ref = ref (fun _ _ -> ())
 
-let run_tick st (inputs : db) : outcome =
+(* Called with the output facts of every committed tick: sends a port's
+   facts to its handler (below). *)
+let to_ports : (db -> unit) ref = ref (fun _ -> ())
+
+let run_tick ?(what = "") st (inputs : db) : outcome =
+  let record =
+    if !dev_mode then begin
+      let rid = match inputs with (_, VInt z :: _) :: _ -> Zint.int_of_z z | _ -> 0 in
+      let r = { Devtools.n = st.ticks + 1; rid; what; inputs; before = st.db; result = "ok" } in
+      Devtools.add r;
+      Some r
+    end
+    else None
+  in
+  let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   match tick fuel st.program.Elab.prog st.db inputs with
-  | None -> Failed "tick did not reach a fixpoint within the fuel bound"
+  | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (state', out) -> (
       match violations st.program inputs state' out with
       | _ :: _ as errs ->
           List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
-          Failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
+          failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
       | [] -> (
           match persist st state' with
           | exception Storage.Error e ->
               Printf.printf "  storage failed: %s (tick rolled back)\n" e;
-              Failed "storage failed, so this tick was rolled back\n"
+              failed "storage failed, so this tick was rolled back\n"
           | () ->
               let old = st.db in
               st.db <- state';
               st.ticks <- st.ticks + 1;
               !after_commit old state';
+              !to_ports out;
               Committed out))
 
 (* The output facts of one tick (their first column is the tick's id). *)
@@ -236,7 +267,7 @@ let handle st (req : request) : int * (string * string) list * string =
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
   let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body)) in
   let status, headers, body =
-    match run_tick st inputs with
+    match run_tick ~what:(req.meth ^ " " ^ req.target) st inputs with
     | Failed msg -> (500, [ ("Content-Type", "text/plain; charset=utf-8") ], msg)
     | Committed out -> (
         let mine = mine rid out in
@@ -310,7 +341,7 @@ let deliver st rid out =
 let ws_tick st ~what ~quiet rid ev =
   let t0 = Unix.gettimeofday () in
   let inputs = event_inputs st ev in
-  let res = run_tick st inputs in
+  let res = run_tick ~what st inputs in
   (match res with Committed out -> deliver st rid out | Failed _ -> ());
   let note = stored_note st in
   match res with
@@ -483,7 +514,136 @@ let client_artifact (c : Elab.program) : Olart.t =
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
     msgs_out = c.Elab.msgs_out; report }
 
-let serve (p : Elab.program) ~port ~db_path ~import ~client =
+(* ---------- ports ----------
+
+   A port is a handler process the platform runs ([extern media = "cmd".]).
+   Facts of [output r(rid, ...) to media] are written to its standard input,
+   and each message it writes to its standard output becomes an event
+   (Platform.EvExtern) and so a tick, its facts [input r(rid, ...) from
+   media] decoded by the verified decoder and let in only if they meet their
+   contract. Both directions use the wire format of client messages
+   (Protocol.encode: "name field field ..."), each message framed as its
+   length in bytes, a newline, then the message. *)
+
+type port = { pname : string; ppid : int; to_h : Unix.file_descr; from_h : Unix.file_descr; mutable inbuf : string }
+
+let ports : port list ref = ref []
+
+let frame text = string_of_int (String.length text) ^ "\n" ^ text
+
+let start_ports (p : Elab.program) ~dir =
+  ports :=
+    List.map
+      (fun (name, cmd) ->
+        let in_r, in_w = Unix.pipe ~cloexec:true () in
+        let out_r, out_w = Unix.pipe ~cloexec:true () in
+        let pid =
+          Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
+        in
+        Unix.close in_r;
+        Unix.close out_w;
+        Printf.printf "port %s: started %s (pid %d)\n%!" name cmd pid;
+        { pname = name; ppid = pid; to_h = in_w; from_h = out_r; inbuf = "" })
+      p.Elab.externs
+
+let send_ports (p : Elab.program) (out : db) =
+  List.iter
+    (fun (r, vs) ->
+      match (List.assoc_opt r p.Elab.ports_out, vs) with
+      | Some port, _ :: fields -> (
+          match List.find_opt (fun x -> x.pname = port) !ports with
+          | Some h -> ( try write_all h.to_h (frame (encode r fields)) with _ -> Printf.printf "port %s: cannot write\n%!" port)
+          | None -> ())
+      | _ -> ())
+    out
+
+(* complete messages in a port's buffer, oldest first *)
+let rec take_frames h =
+  match String.index_opt h.inbuf '\n' with
+  | None -> []
+  | Some i -> (
+      match int_of_string_opt (String.sub h.inbuf 0 i) with
+      | None ->
+          Printf.printf "port %s: bad frame header, input dropped\n%!" h.pname;
+          h.inbuf <- "";
+          []
+      | Some n ->
+          if String.length h.inbuf < i + 1 + n then []
+          else begin
+            let text = String.sub h.inbuf (i + 1) n in
+            h.inbuf <- String.sub h.inbuf (i + 1 + n) (String.length h.inbuf - i - 1 - n);
+            text :: take_frames h
+          end)
+
+(* ---------- dev mode ---------- *)
+
+type dev = {
+  files : unit -> string list; (* the source files to watch *)
+  main : string; (* the program file, for the background prover *)
+  recompile : unit -> (Elab.program * Elab.program option, string) result; (* without proofs *)
+  reprove : unit -> (Elab.program * Elab.program option) option; (* with proofs (all cached once the prover is done) *)
+}
+
+let json_str s =
+  let b = Buffer.create (String.length s + 8) in
+  Buffer.add_char b '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' -> Buffer.add_string b "\\n"
+      | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+(* Dev messages to the page start with this, which no program message does
+   (ol-dom.js only looks for them when the page is served in dev mode). *)
+let dev_prefix = "\001ol-dev "
+let dev_status = ref ""
+
+let dev_broadcast json = Hashtbl.iter (fun c _ -> send_ws c (dev_prefix ^ json)) conns
+
+let set_status state text =
+  dev_status := Printf.sprintf "{\"kind\":\"status\",\"state\":%s,\"text\":%s}" (json_str state) (json_str text);
+  dev_broadcast !dev_status
+
+(* The state a new version of the program starts from: the state relations it
+   still has, unchanged, keep their facts (from the database, or memory);
+   new ones start from their init facts. *)
+let swap st ~db_path (p : Elab.program) =
+  check_platform p;
+  let old = st.program in
+  let is_state (prog : Elab.program) r =
+    match List.assoc_opt r prog.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false
+  in
+  let kept =
+    match (st.store, db_path) with
+    | Some s, Some path ->
+        Storage.close s;
+        let store, facts, _, _ = Storage.open_db ~migrate:true path p in
+        st.store <- Some store;
+        facts
+    | _ ->
+        List.filter
+          (fun ((r, _) as f) ->
+            is_state p r && List.assoc_opt r old.Elab.rels = List.assoc_opt r p.Elab.rels
+            && db_okb p.Elab.prog.decls [ f ])
+          st.db
+  in
+  let fresh_init = List.filter (fun (r, _) -> not (List.mem_assoc r old.Elab.rels)) p.Elab.init in
+  let db = add_facts (kept @ fresh_init) [] in
+  (match st.store with Some s when fresh_init <> [] -> ignore (Storage.write s ~old_state:(add_facts kept []) ~new_state:db ~last_rid:st.last_rid) | _ -> ());
+  let bad = List.filter (fun f -> not (inv_check p.Elab.props db [ f ])) db in
+  if bad <> [] then
+    Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
+      (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
+  st.program <- p;
+  st.db <- db
+
+let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -492,6 +652,13 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   install_sharing st;
+  start_ports st.program ~dir;
+  to_ports := (fun out -> send_ports st.program out);
+  (match record with
+   | Some path ->
+       Devtools.start_recording path st.db st.last_rid;
+       Printf.printf "recording every event to %s (replay it with: ol replay FILE %s)\n%!" path path
+   | None -> ());
   (* No connection survives a restart: a program can clear what it kept about
      them on boot(rid), the first tick after startup. *)
   if declared st "boot" then begin
@@ -501,7 +668,7 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
   (* A served client program comes with ol.js, the verified core compiled to
      JavaScript (built next to this executable). The platform serves both;
      the program's rules never see these two requests. *)
-  let assets =
+  let make_assets client =
     match client with
     | None -> []
     | Some c ->
@@ -524,21 +691,34 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
         let gz = js ^ ".gz" in
         [ asset ?gz:(if Sys.file_exists gz then Some gz else None) "/ol.js" "text/javascript; charset=utf-8" (read js);
           asset "/client.olc" "text/plain; charset=utf-8" (Olart.encode (client_artifact c)) ]
-        @ if Sys.file_exists dom then [ asset "/ol-dom.js" "text/javascript; charset=utf-8" (read dom) ] else []
+        @ (if Sys.file_exists dom then [ asset "/ol-dom.js" "text/javascript; charset=utf-8" (read dom) ] else [])
+        (* the client's widgets: custom elements, loaded by ol-dom.js before it draws *)
+        @
+        let cdir = match p.Elab.client_file with Some (f, _) -> Filename.concat dir (Filename.dirname f) | None -> dir in
+        let urls = List.map (fun w -> "/widgets/" ^ Filename.basename w) c.Elab.widgets in
+        List.map2
+          (fun w u ->
+            let path = Filename.concat cdir w in
+            asset u "text/javascript; charset=utf-8"
+              (try read path with Sys_error _ -> Printf.sprintf "console.error(%S)" ("widget missing: " ^ path)))
+          c.Elab.widgets urls
+        @ [ asset "/widgets.json" "application/json" ("[" ^ String.concat "," (List.map (fun u -> Printf.sprintf "%S" u) urls) ^ "]") ]
   in
+  let assets = ref (make_assets client) in
   let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
   Unix.listen sock 64;
   Printf.printf "listening on http://localhost:%d\n%!" port;
+  if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
   (* Accepted sockets wait here until their request arrives, so a browser's
      speculative idle connection never blocks the loop. *)
   let pending = ref [] in
   let http fd =
     try
       match read_request fd with
-      | Some req when List.mem_assoc req.target assets ->
-          let ctype, body, gz, etag = List.assoc req.target assets in
+      | Some req when List.mem_assoc req.target !assets ->
+          let ctype, body, gz, etag = List.assoc req.target !assets in
           let accepts_gzip =
             match List.assoc_opt "accept-encoding" req.headers with
             | Some a -> List.exists (fun e -> String.trim e = "gzip" || String.trim e = "*")
@@ -554,15 +734,57 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
           if List.assoc_opt "if-none-match" req.headers = Some etag then send fd 304 [ ("ETag", etag) ] ""
           else
             send fd 200
-              ([ ("Content-Type", ctype); ("Cache-Control", "no-cache"); ("ETag", etag); ("Vary", "Accept-Encoding") ] @ extra)
+              ([ ("Content-Type", ctype); ("Cache-Control", "no-cache"); ("ETag", etag); ("Vary", "Accept-Encoding") ]
+               @ extra @ if dev <> None then [ ("X-OL-Dev", "1") ] else [])
               body;
+          Unix.close fd
+      | Some req when dev <> None && String.length req.target >= 5 && String.sub req.target 0 5 = "/_ol/" ->
+          let path, query =
+            match String.index_opt req.target '?' with
+            | Some i -> (String.sub req.target 0 i, String.sub req.target (i + 1) (String.length req.target - i - 1))
+            | None -> (req.target, "")
+          in
+          let param k =
+            List.find_map
+              (fun kv ->
+                match String.index_opt kv '=' with
+                | Some i when String.sub kv 0 i = k -> Some (url_dec true (String.sub kv (i + 1) (String.length kv - i - 1)))
+                | _ -> None)
+              (String.split_on_char '&' query)
+          in
+          let tick_n () = Option.bind (param "n") int_of_string_opt |> Option.map Devtools.find |> Option.join in
+          let json body = send fd 200 [ ("Content-Type", "application/json"); ("Cache-Control", "no-store") ] body in
+          (match path with
+           | "/_ol/debug" -> send fd 200 [ ("Content-Type", "text/html; charset=utf-8") ] Devtools.page
+           | "/_ol/ticks" -> json (Devtools.summary st.program st.db)
+           | "/_ol/tick" -> (
+               match tick_n () with Some r -> json (Devtools.detail st.program r) | None -> send fd 404 [] "no such tick\n")
+           | "/_ol/why" -> (
+               match (tick_n (), param "fact") with
+               | Some r, Some f -> json (Devtools.why_json st.program r f)
+               | _ -> send fd 404 [] "no such tick\n")
+           | "/_ol/restore" when req.meth = "POST" -> (
+               match tick_n () with
+               | Some r ->
+                   (* time travel: the live state becomes the state before tick n *)
+                   let old = st.db in
+                   persist st r.Devtools.before;
+                   st.db <- r.Devtools.before;
+                   !after_commit old st.db;
+                   Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length st.db);
+                   dev_broadcast "{\"kind\":\"reload\"}";
+                   send fd 200 [ ("Content-Type", "text/plain") ] (Printf.sprintf "restored the state before tick %d\n" r.Devtools.n)
+               | None -> send fd 404 [] "no such tick\n")
+           | _ -> send fd 404 [] "unknown dev path\n");
           Unix.close fd
       | Some req
         when (declared st "ws_msg" || st.program.Elab.msgs_in <> [])
              && String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "upgrade" req.headers))
                 = "websocket" -> (
           match List.assoc_opt "sec-websocket-key" req.headers with
-          | Some key -> ws_open st fd key
+          | Some key ->
+              ws_open st fd key;
+              if dev <> None && !dev_status <> "" then send_ws st.last_rid (dev_prefix ^ !dev_status)
           | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; Unix.close fd)
       | Some req ->
           let status, headers, body = handle st req in
@@ -575,18 +797,90 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
   in
   (* A program that declares clock(rid) gets a tick every second; its rid,
      like every rid, is the time in milliseconds (never behind the clock). *)
-  let clock = declared st "clock" in
+  let clock () = declared st "clock" in
   let next_clock = ref (Unix.gettimeofday () +. 1.) in
+  (* dev mode: watch the sources; on a change, run the new version at once
+     (keeping the state) and prove it in the background *)
+  let mtimes () = match dev with Some d -> List.map (fun f -> try (Unix.stat f).Unix.st_mtime with _ -> 0.) (d.files ()) | None -> [] in
+  let seen = ref (mtimes ()) in
+  let prover : (int * Unix.file_descr * Buffer.t) option ref = ref None in
+  let start_prover () =
+    match dev with
+    | None -> ()
+    | Some d ->
+        (match !prover with
+         | Some (pid, fd, _) ->
+             (try Unix.kill pid Sys.sigkill with _ -> ());
+             (try ignore (Unix.waitpid [] pid) with _ -> ());
+             Unix.close fd
+         | None -> ());
+        let r, w = Unix.pipe ~cloexec:true () in
+        let pid = Unix.create_process Sys.executable_name [| Sys.executable_name; "check"; d.main |] Unix.stdin w w in
+        Unix.close w;
+        prover := Some (pid, r, Buffer.create 4096);
+        Printf.printf "dev: proving in the background...\n%!";
+        set_status "proving" ""
+  in
+  let finish_prover pid fd buf =
+    Unix.close fd;
+    prover := None;
+    let code = match Unix.waitpid [] pid with _, Unix.WEXITED c -> c | _ -> 1 | exception _ -> 1 in
+    let out = Buffer.contents buf in
+    if code = 0 then begin
+      Printf.printf "dev: proved.\n%!";
+      (* the proved version checks fewer things on every tick *)
+      (match dev with
+       | Some d -> (match d.reprove () with Some (p', _) -> (try swap st ~db_path p' with Ast.Error (_, m) -> Printf.printf "dev: %s\n%!" m) | None -> ())
+       | None -> ());
+      set_status "proved" out
+    end
+    else begin
+      Printf.printf "dev: NOT proved:\n%s\n%!" out;
+      set_status "failed" out
+    end
+  in
+  let dev_poll () =
+    match dev with
+    | None -> ()
+    | Some d ->
+        let now = mtimes () in
+        if now <> !seen then begin
+          seen := now;
+          match d.recompile () with
+          | Error msg ->
+              Printf.printf "dev: %s\n%!" msg;
+              set_status "error" msg
+          | Ok (p', c') -> (
+              try
+                swap st ~db_path p';
+                install_sharing st;
+                assets := make_assets c';
+                Printf.printf "dev: reloaded (%d state facts kept)\n%!" (List.length st.db);
+                dev_broadcast "{\"kind\":\"reload\"}";
+                start_prover ()
+              with
+              | Ast.Error (_, m) -> Printf.printf "dev: %s\n%!" m; set_status "error" m
+              | Storage.Error m -> Printf.printf "dev: storage: %s\n%!" m; set_status "error" m)
+        end
+  in
+  if dev <> None then begin
+    dev_mode := true;
+    start_prover ()
+  end;
   while true do
+    dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
-    if clock && Unix.gettimeofday () >= !next_clock then begin
+    if clock () && Unix.gettimeofday () >= !next_clock then begin
       next_clock := Float.max (!next_clock +. 1.) (Unix.gettimeofday () +. 0.5);
       let rid = next_rid st in
       ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid))
     end;
     let ws_fds = Hashtbl.fold (fun c w acc -> (w.fd, c) :: acc) conns [] in
-    let fds = (sock :: !pending) @ List.map fst ws_fds in
-    let timeout = if clock then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
+    let prover_fd = match !prover with Some (_, fd, _) -> [ fd ] | None -> [] in
+    let port_fds = List.map (fun h -> h.from_h) !ports in
+    let fds = (sock :: !pending) @ List.map fst ws_fds @ prover_fd @ port_fds in
+    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
+    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
     let ready, _, _ = try Unix.select fds [] [] timeout with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
     List.iter
       (fun fd ->
@@ -597,6 +891,39 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
              Unix.setsockopt_float c Unix.SO_SNDTIMEO 5.
            with _ -> ());
           pending := c :: !pending
+        end
+        else if List.mem fd port_fds then begin
+          match List.find_opt (fun h -> h.from_h = fd) !ports with
+          | Some h -> (
+              let chunk = Bytes.create 65536 in
+              match Unix.read fd chunk 0 65536 with
+              | 0 | (exception _) ->
+                  Printf.printf "port %s: its handler exited\n%!" h.pname;
+                  (try Unix.close h.from_h; Unix.close h.to_h with _ -> ());
+                  ports := List.filter (fun x -> x != h) !ports
+              | k ->
+                  h.inbuf <- h.inbuf ^ Bytes.sub_string chunk 0 k;
+                  List.iter
+                    (fun text ->
+                      let rid = next_rid st in
+                      let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
+                      let ev = EvExtern (Zint.z_of_int rid, text) in
+                      if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
+                                (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
+                      then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname shown;
+                      ws_tick st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
+                        (EvExtern (Zint.z_of_int rid, text)))
+                    (take_frames h))
+          | None -> ()
+        end
+        else if prover_fd = [ fd ] then begin
+          match !prover with
+          | Some (pid, pfd, buf) -> (
+              let chunk = Bytes.create 65536 in
+              match Unix.read pfd chunk 0 65536 with
+              | 0 | (exception _) -> finish_prover pid pfd buf
+              | k -> Buffer.add_subbytes buf chunk 0 k)
+          | None -> ()
         end
         else if List.mem fd !pending then begin
           pending := List.filter (fun x -> x <> fd) !pending;

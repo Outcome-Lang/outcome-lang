@@ -965,6 +965,7 @@ type event =
 | EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
 | EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
 | EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * string
 
 val numbered : int -> 'a1 list -> (int * 'a1) list
 
@@ -983,13 +984,20 @@ val message_facts :
   (string * ty list) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> string
   -> db
 
-val expand_event : (string * ty list) list -> event -> db
+type schema = { msgs : (string * ty list) list;
+                exts : (string * ty list) list; contract : props }
+
+val ext_facts : (string * ty list) list -> Big_int_Z.big_int -> string -> db
+
+val expand_event : schema -> event -> db
 
 val input_ok : reldecl list -> fact -> bool
 
 val ev_rid : event -> Big_int_Z.big_int
 
-val inputs_of : reldecl list -> (string * ty list) list -> event -> db
+val contract_ok : props -> fact -> bool
+
+val inputs_of : reldecl list -> schema -> event -> db
 
 val c_int : Big_int_Z.big_int -> expr
 
@@ -1144,7 +1152,7 @@ val single_rels : rel list
 
 val pos_keys : (rel * int list) list
 
-val platform_keys : (string * ty list) list -> (rel * int list) list
+val platform_keys : schema -> (rel * int list) list
 
 val role_of : reldecl list -> rel -> role option
 
@@ -1206,3 +1214,158 @@ val answer_case :
 
 val answers_ok :
   prog -> props -> ((rel * int) * (rel * int) list) list -> bool
+
+val lit_rels : literal list -> rel list
+
+val reads : literal list -> rel list
+
+val memr : rel list -> rel -> bool
+
+val restrict_defs : rel list -> rule list -> rule list
+
+val targeted : (rel * int) list -> rule -> bool
+
+val restrict_D : rel list -> reldecl list -> reldecl list
+
+val restrict_I : rel list -> props -> props
+
+val restrict_K : rel list -> (rel * int list) list -> (rel * int list) list
+
+type oblig =
+| OProp of reldecl list * props * rule * prop
+| OPair of reldecl list * props * (rel * int list) list * rule list
+   * int list * rule * rule
+| OAns of reldecl list * props * rel * int * (rel * int) list * rule list
+
+val ob_ok : oblig -> bool
+
+val prop_ob : reldecl list -> props -> rule -> prop -> oblig
+
+val pair_ob :
+  reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
+  rule -> rule -> oblig
+
+val ans_ob :
+  reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
+  oblig
+
+type cache = oblig -> bool option
+
+val cached : cache -> oblig -> bool
+
+val props_ok_c : cache -> prog -> props -> bool
+
+val next_ok_c : cache -> prog -> props -> props -> bool
+
+val key_rules_ok_c :
+  cache -> reldecl list -> props -> (rel * int list) list -> rule list -> rel
+  -> int list -> rule list -> bool
+
+val derived_keys_ok_c :
+  cache -> prog -> props -> (rel * int list) list -> (rel * int list) list ->
+  bool
+
+val state_keys_ok_c :
+  cache -> prog -> props -> (rel * int list) list -> (rel * int list) list ->
+  bool
+
+val answers_ok_c :
+  cache -> prog -> props -> ((rel * int) * (rel * int) list) list -> bool
+
+type sfact = rel * tm list
+
+type spat = rel * tm option list
+
+type where_ =
+| Here
+| After
+
+type goal = spat * where_
+
+type cert =
+| LDone of int * int
+| LContra
+| LClash of int * int
+| LSplit of tm * cert * cert
+| LExists of spat * cert * cert
+| LDerive of bool * int * (string * tm) list * int list * cert
+| LProp of int * cert
+| LCases of int * cert
+| LAlt of cert * cert
+| LNoAlt
+
+val gamma : reldecl list -> rel list -> aenv
+
+val tm_bnd : int -> tm -> bool
+
+val lit_tm : lit -> tm
+
+val hf_bnd : int -> hf -> bool
+
+val opt_bnd : int -> tm option -> bool
+
+val typed : aenv -> tm -> bool
+
+val entails : aenv -> hf list -> tm -> bool
+
+val eq_entailed : aenv -> hf list -> tm -> tm -> bool
+
+val pat_entailed : aenv -> hf list -> tm option list -> tm list -> bool
+
+val no_let : expr -> bool
+
+val trc : tmap -> expr -> tm option
+
+val trcs : tmap -> expr list -> tm list option
+
+val pats_ok0 : aenv -> hf list -> tmap -> pat list -> tm list -> bool
+
+val covered : aenv -> hf list -> tmap -> pat list -> tm option list -> bool
+
+val body_ok :
+  aenv -> hf list -> sfact list -> spat list -> tmap -> literal list -> int
+  list -> bool
+
+val fresh_cols : int -> int -> tm list
+
+val pat_hyps : int -> tm option list -> hf list
+
+val pats_cover : tmap -> pat list -> tm option list -> bool
+
+val atom_covered : tmap -> spat list -> rel -> pat list -> bool
+
+val pf_hyp_ab : tmap -> spat list -> pf -> hf
+
+val prop_hyps : props -> spat list -> rel -> tm list -> hf list
+
+val bind_new :
+  int -> int -> (string * tm) list -> pat list -> (string * tm) list * hf list
+
+val neg_pat : (string * tm) list -> pat list -> tm option list option
+
+val intro :
+  reldecl list -> rel list -> sfact list -> spat list -> hf list ->
+  (string * tm) list -> literal list -> ((((rel list * sfact list) * spat
+  list) * hf list) * (string * tm) list) option
+
+val head_hyps : (string * tm) list -> expr list -> tm list -> hf list
+
+val made_by_rules : reldecl list -> rel -> bool
+
+val lcheck :
+  reldecl list -> props -> rule list -> rule list -> goal list -> cert -> rel
+  list -> sfact list -> sfact list -> spat list -> hf list -> bool
+
+type live = { lv_src : rel; lv_vars : string list; lv_conds : expr list;
+              lv_deadline : expr; lv_trig : rel; lv_goals : goal list;
+              lv_persist : cert; lv_due : cert }
+
+val src_map : string list -> tmap
+
+val trcs_all : tmap -> expr list -> tm list option
+
+val start_kn : live -> sfact list
+
+val persist_goals : live -> goal list
+
+val live_ok : reldecl list -> props -> prog -> live -> bool

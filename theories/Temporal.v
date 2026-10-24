@@ -204,7 +204,7 @@ Qed.
 (** ** Whole runs, under no assumptions *)
 
 Theorem reach_next : forall fuel p S U N init st ev st' out,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> next_ok p I N = true ->
   no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->

@@ -137,7 +137,7 @@ let args_of cols (vs : value list) = List.map2 (fun (_, t) v -> to_data t v) col
 
 (* Opens (or creates) the database. Returns the store, the stored state, the
    last request id, and whether the database was just created. *)
-let open_db (path : string) (p : Elab.program) : t * db * int * bool =
+let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int * bool =
   let db = Sqlite3.db_open path in
   (* Rollback journal, full sync: every commit lands in the database file
      itself. WAL mode keeps commits in a side file indexed through shared
@@ -150,8 +150,31 @@ let open_db (path : string) (p : Elab.program) : t * db * int * bool =
   let schema = schema_of rels in
   let fresh = meta_get db "schema" = None in
   (match meta_get db "schema" with
+   | Some s when s <> schema && migrate ->
+       (* dev mode: keep the tables whose relation is unchanged; drop the
+          others (their facts are lost, and said so) *)
+       let defs str =
+         List.filter_map
+           (fun d -> match String.index_opt d '(' with Some i -> Some (String.sub d 0 i, d) | None -> None)
+           (String.split_on_char ';' str)
+       in
+       let old = defs s and now = defs schema in
+       List.iter
+         (fun (n, d) ->
+           if List.assoc_opt n now <> Some d then begin
+             let count =
+               let st = Sqlite3.prepare db (Printf.sprintf "SELECT count(*) FROM %s" (quote n)) in
+               let k = match Sqlite3.step st with Sqlite3.Rc.ROW -> Sqlite3.Data.to_string_coerce (Sqlite3.column st 0) | _ -> "?" in
+               ignore (Sqlite3.finalize st);
+               k
+             in
+             Printf.printf "dev: %s changed (%s facts dropped)\n%!" n count;
+             exec db (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote n))
+           end)
+         old;
+       meta_set db "schema" schema
    | Some s when s <> schema ->
-       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file)"
+       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file, or ol run --dev, which drops changed relations)"
          path s schema
    | _ -> ());
   List.iter
@@ -224,6 +247,10 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
      ignore (Sqlite3.exec s.db "ROLLBACK");
      raise e);
   (List.length dels, List.length adds)
+
+let close (s : t) =
+  List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;
+  ignore (Sqlite3.db_close s.db)
 
 (* Stores a whole state into a fresh database (initial facts, or an import). *)
 let write_all (s : t) (state : db) ~last_rid = ignore (write s ~old_state:[] ~new_state:state ~last_rid)

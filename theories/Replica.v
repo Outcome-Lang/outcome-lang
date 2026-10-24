@@ -209,7 +209,7 @@ Qed.
 
 (** The messages a client connected at state [st] receives while the server
     handles [evs], one event per tick, and the state the server ends in. *)
-Fixpoint client_texts (r : rel) (fuel : nat) (p : prog) (S : list (string * list ty))
+Fixpoint client_texts (r : rel) (fuel : nat) (p : prog) (S : schema)
     (st : db) (evs : list event) : option (db * list string) :=
   match evs with
   | [] => Some (st, [])
@@ -234,7 +234,7 @@ Qed.
     and then receives, in order, every message the server sends it, holds
     exactly the server's facts of [r] at every point. *)
 Theorem replica_correct : forall fuel p S U init st0 r ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
@@ -264,7 +264,7 @@ Qed.
 
 (** Every fact of the copy satisfies what the server proves of [r]. *)
 Theorem replica_props : forall fuel p S U init st0 r ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
@@ -351,7 +351,7 @@ Qed.
 
 (** The messages connection [c] receives while the server handles [evs]. *)
 Fixpoint scoped_texts (r v : rel) (i : nat) (c : Z) (fuel : nat) (p : prog)
-    (S : list (string * list ty)) (st : db) (evs : list event) : option (db * list string) :=
+    (S : schema) (st : db) (evs : list event) : option (db * list string) :=
   match evs with
   | [] => Some (st, [])
   | ev :: evs' =>
@@ -380,7 +380,7 @@ Qed.
     every message the server sends it, holds exactly its view of the server's
     current facts of [r]. *)
 Theorem scoped_correct : forall fuel p S U init st0 r v i c ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
@@ -413,7 +413,7 @@ Qed.
 
 (** Every fact of a scoped copy satisfies what the server proves of [r]. *)
 Theorem scoped_props : forall fuel p S U init st0 r v i c ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->

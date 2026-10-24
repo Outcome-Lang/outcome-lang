@@ -2,7 +2,41 @@
 
 type pos = { line : int; col : int }
 
-let show_pos p = Printf.sprintf "%d:%d" p.line p.col
+(* A module's positions are its lines plus [k * module_lines] for the k-th
+   module a program uses, so a position also says which file it is in. *)
+let module_lines = 1_000_000_000
+let files : (int, string) Hashtbl.t = Hashtbl.create 8
+
+let file_of (p : pos) = Hashtbl.find_opt files (p.line / module_lines)
+let line_in (p : pos) = p.line mod module_lines
+
+let show_pos p =
+  match file_of p with
+  | Some f -> Printf.sprintf "%s:%d:%d" f (line_in p) p.col
+  | None -> Printf.sprintf "%d:%d" p.line p.col
+
+(* "FILE:LINE:COL" for an error in [file] (or in a module it uses) *)
+let where (file : string) (p : pos) = match file_of p with Some _ -> show_pos p | None -> file ^ ":" ^ show_pos p
+
+(* Messages say "line N"; for a line of a module, "line N of FILE". *)
+let readable (msg : string) =
+  let b = Buffer.create (String.length msg) in
+  let n = String.length msg in
+  let i = ref 0 in
+  while !i < n do
+    if msg.[!i] >= '0' && msg.[!i] <= '9' && (!i = 0 || not (msg.[!i - 1] >= '0' && msg.[!i - 1] <= '9')) then begin
+      let j = ref !i in
+      while !j < n && msg.[!j] >= '0' && msg.[!j] <= '9' do incr j done;
+      let digits = String.sub msg !i (!j - !i) in
+      (match int_of_string_opt digits with
+       | Some v when v >= module_lines && Hashtbl.mem files (v / module_lines) && !j - !i <= 12 ->
+           Buffer.add_string b (Printf.sprintf "%d of %s" (v mod module_lines) (Hashtbl.find files (v / module_lines)))
+       | _ -> Buffer.add_string b digits);
+      i := !j
+    end
+    else (Buffer.add_char b msg.[!i]; incr i)
+  done;
+  Buffer.contents b
 
 exception Error of pos * string
 
@@ -70,6 +104,24 @@ type decl =
       (* [share cell.]: replicate a state relation to clients; [share player to viewer by lobby.]:
          only the facts whose [lobby] some [viewer(conn, lobby)] fact lets the connection see *)
   | DShared of string * (string * sty) list * pos (* [shared cell(...)]: a client's copy *)
+  | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
+  | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
+  | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
+  | DEventually of live_decl
+  | DPort of string * bool * string * pos
+      (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)
+
+(* [eventually R(x, ...), conds => G1(...) || G2(...) by deadline [on clock].] *)
+and live_decl = {
+  lrel : string;
+  largs : expr list;
+  lconds : expr list;
+  lgoals : (string * expr list * pos) list;
+  ldeadline : expr;
+  ltrig : string;
+  lpos : pos;
+  ltext : string;
+}
 
 (* [always R(x, ...) => rhs.] *)
 and prop_decl = {
@@ -85,3 +137,7 @@ and prop_decl = {
 let spans : (int * int, string) Hashtbl.t = Hashtbl.create 64
 
 let span_of (p : pos) = Hashtbl.find_opt spans (p.line, p.col)
+
+(* Where each rule's closing "." is, by the rule's head position (for fixes
+   that add a literal to a rule's body). *)
+let rule_ends : (int * int, pos) Hashtbl.t = Hashtbl.create 64

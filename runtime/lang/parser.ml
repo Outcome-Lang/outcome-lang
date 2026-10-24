@@ -226,10 +226,15 @@ let rule_rest s p next h =
   let body =
     if peek s = SYM ":-" then (advance s; sep_by s parse_literal ",") else []
   in
+  let dot = pos s in
   let text = end_decl s p in
   (* rules are reported by their head's position *)
   Hashtbl.replace spans (h.hpos.line, h.hpos.col) text;
+  Hashtbl.replace rule_ends (h.hpos.line, h.hpos.col) dot;
   DRule (next, h, body)
+
+(* declarations a declaration brings along (a port's [DPort]) *)
+let extra : decl list ref = ref []
 
 let rec parse_decl s =
   let p = pos s in
@@ -254,7 +259,34 @@ let rec parse_decl s =
           ")"
       in
       expect_sym s ")";
+      (* a port: [input r(...) from media], [output r(...) to media] *)
+      let port_name t = match t with IDENT x when x <> "client" && x <> "server" -> Some x | _ -> None in
+      (match (peek s, port_name (peek2 s)) with
+       | KW "from", Some port | IDENT "to", Some port ->
+           let incoming = peek s = KW "from" in
+           advance s;
+           advance s;
+           extra := DPort (name, incoming, port, p) :: !extra
+       | _ -> ());
       DRel (role, name, cols, p)
+  | IDENT "widget" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      advance s;
+      match peek s with
+      | STRING f ->
+          advance s;
+          ignore (end_decl s p);
+          DWidget (f, p)
+      | _ -> assert false)
+  | IDENT "extern" when (match peek2 s with IDENT _ -> true | _ -> false) -> (
+      advance s;
+      let name = ident s in
+      expect_sym s "=";
+      match peek s with
+      | STRING cmd ->
+          advance s;
+          ignore (end_decl s p);
+          DExtern (name, cmd, p)
+      | t -> error (pos s) "expected the handler's command (a string) but found %s" (show_token t))
   | KW "init" ->
       advance s;
       let name = ident s in
@@ -340,6 +372,14 @@ let rec parse_decl s =
       in
       expect_sym s ")";
       DShared (name, cols, p)
+  | IDENT "use" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      advance s;
+      match peek s with
+      | STRING f ->
+          advance s;
+          ignore (end_decl s p);
+          DUse (f, p)
+      | _ -> assert false)
   | IDENT "serve" when peek2 s = IDENT "client" -> (
       advance s;
       advance s;
@@ -369,6 +409,30 @@ let rec parse_decl s =
   | IDENT "assume" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       error p
         "there is no assume: what is known about inputs is what the platform proves (ol check lists it)"
+  | IDENT "eventually" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let rel = ident s in
+      expect_sym s "(";
+      let args = list_until s parse_expr ")" in
+      expect_sym s ")";
+      let rec conds acc = if peek s = SYM "," then (advance s; conds (parse_expr s :: acc)) else List.rev acc in
+      let lconds = conds [] in
+      expect_sym s "=>";
+      let rec goals acc =
+        let gp = pos s in
+        let g = ident s in
+        expect_sym s "(";
+        let gargs = list_until s parse_expr ")" in
+        expect_sym s ")";
+        let acc = (g, gargs, gp) :: acc in
+        if peek s = SYM "||" then (advance s; goals acc) else List.rev acc
+      in
+      let lgoals = goals [] in
+      expect s (KW "by");
+      let ldeadline = parse_expr s in
+      let ltrig = if peek s = IDENT "on" then (advance s; ident s) else "tick" in
+      let ltext = end_decl s p in
+      DEventually { lrel = rel; largs = args; lconds; lgoals; ldeadline; ltrig; lpos = p; ltext }
   | IDENT "always" when (match peek2 s with IDENT _ | KW "next" -> true | _ -> false) ->
       (* like "key", only a keyword at the start of a declaration *)
       advance s;
@@ -714,13 +778,13 @@ let parse_page (raw : string) (base : pos) : decl list =
   walk ~inside:false (str "root" base, { e = EInt 0; pos = base }) true [] top;
   List.rev !rules
 
-let parse_program (src : string) : decl list =
+let parse_program ?(base = 0) (src : string) : decl list =
   let starts =
     let l = ref [ 0 ] in
     String.iteri (fun i c -> if c = '\n' then l := (i + 1) :: !l) src;
     Array.of_list (List.rev !l)
   in
-  let off (p : pos) = starts.(p.line - 1) + p.col - 1 in
+  let off (p : pos) = starts.(p.line - base - 1) + p.col - 1 in
   (* The text between two token positions, the second token included, with
      runs of white space (line breaks, indentation) shown as one space. *)
   let slice a b =
@@ -738,7 +802,11 @@ let parse_program (src : string) : decl list =
       raw;
     Buffer.contents buf
   in
-  let s = { toks = Lexer.tokenize src; i = 0; slice } in
+  let toks =
+    try Lexer.tokenize src with Error (q, m) when base <> 0 -> raise (Error ({ q with line = q.line + base }, m))
+  in
+  let toks = if base = 0 then toks else Array.map (fun (t, (q : pos)) -> (t, { q with line = q.line + base })) toks in
+  let s = { toks; i = 0; slice } in
   let has_page = ref false in
   let rec loop acc =
     match (peek s, peek2 s) with
@@ -749,7 +817,11 @@ let parse_program (src : string) : decl list =
         advance s;
         has_page := true;
         loop (List.rev_append (parse_page raw p) acc)
-    | _ -> loop (parse_decl s :: acc)
+    | _ ->
+        let d = parse_decl s in
+        let more = !extra in
+        extra := [];
+        loop (more @ (d :: acc))
   in
   let decls = loop [] in
   (* a page block declares the page's relations (unless the program does) *)

@@ -17,6 +17,8 @@ theories/Replica.v
 theories/Temporal.v
 theories/Static.v
 theories/Answers.v
+theories/Cache.v
+theories/Live.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

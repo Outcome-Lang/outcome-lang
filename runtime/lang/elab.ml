@@ -35,6 +35,15 @@ type program = {
   imports : (prop_decl * (C.rel * C.prop)) list;
       (* a client's properties of its copies: proved from the server's by `ol check` *)
   rules_at : (C.rule * pos) list;
+  externs : (string * string) list; (* port name, handler command *)
+  ports_out : (string * string) list; (* output relation, its port *)
+  ports_in : (string * string) list; (* input relation, its port *)
+  exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
+  contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
+  contract_report : prop_decl list;
+  widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
+  msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
+  live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
 }
 
@@ -469,9 +478,9 @@ let rec mentions_rel c (e : expr) =
 
 (* [always R(x, ...) => rhs]: the columns are named, and the right-hand side
    is conditions on them combined (with && and ||) with facts that must exist. *)
-let elab_prop c (d : prop_decl) : C.rel * C.prop =
+let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
   let ri = rel_info c d.prel d.ppos in
-  if ri.role = RInput && not (List.mem d.prel c.shared_names) then
+  if ri.role = RInput && not (List.mem d.prel c.shared_names) && not (List.mem d.prel contracts) then
     error d.ppos
       "%s is an input: the platform produces it, and what is known about it is what the platform proves (ol check lists it); a program cannot add assumptions"
       d.prel;
@@ -721,7 +730,7 @@ let hint ?(outcome = "") (parts : string list) : string =
         (String.concat "; " ps)
         (if outcome = "" then "." else Printf.sprintf ", or mark it `checked %s`." outcome)
 
-let explain_failure c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list) =
+let explain_failure ?(example = "") ?(fix = "") c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list) =
   let name = atom_name c r in
   let shown =
     List.fold_left
@@ -734,10 +743,14 @@ let explain_failure c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list
     | Some ri -> ( match List.nth_opt ri.cols i with Some (n, _) -> n | None -> string_of_int i)
     | None -> string_of_int i
   in
+  (* a concrete case confirmed by running the rule says more than the
+     checker's conditions, so it replaces them *)
+  let case = if example <> "" then example else "\n  and nothing rules out a case where:\n    " ^ String.concat "\n    " shown ^ "\n" in
   error d.ppos
-    "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s\n  and nothing rules out a case where:\n    %s\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).%s"
-    d.ptext rp.line r.C.head rule_text (String.concat "\n    " shown)
-    (hint (opaque_parts ~col [ (r, rp) ] lits) ^ inference_note ())
+    "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s%s%s  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).%s"
+    d.ptext rp.line r.C.head rule_text case fix
+    (let parts = opaque_parts ~col [ (r, rp) ] lits in
+     if example <> "" && parts = [] then "" else hint parts ^ inference_note ())
 
 (* ---------- inferring what is true of views ---------- *)
 
@@ -922,6 +935,30 @@ let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list lis
    round, only candidates whose rules read a relation that lost its candidate
    are tried again (a proof only uses the properties of what its rule reads,
    so the others would be proved exactly as before). *)
+(* [C.prove_prop] through the proof cache: a property the cache knows a rule
+   keeps is not proved again, and one proved here is remembered (the
+   obligation then holds by Cache.prop_ob_ok, since [g] is the rule's
+   checked context). *)
+(* the properties that are conditions on a fact's own columns (an example
+   built for a failing proof has only the facts the proof is about, so it
+   can only be held to these) *)
+let pure_props (props : C.props) = List.filter (fun (_, (pr : C.prop)) -> C.pf_pure pr.C.pbody) props
+
+let prove_prop_c ?(need_lits = false) cdecls props (r : C.rule) g pr =
+  let o = C.prop_ob cdecls props r pr in
+  if Proofcache.known_true o then None
+  else
+    match if need_lits then None else Proofcache.known_failure o with
+    | Some gave -> Some (if gave then [ C.gave_up ] else [])
+    | None ->
+        let res = C.prove_prop cdecls props r g pr in
+        (if C.check_body cdecls [] r.C.body = Some g then
+           Proofcache.record o
+             (match res with
+              | None -> Proofcache.Holds
+              | Some l -> Proofcache.Fails (!Ol_budget.steps, List.mem C.gave_up l)));
+        res
+
 let settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : C.props) : C.props =
   let proved props (h, pr) =
     C.prop_wf cdecls (h, pr)
@@ -931,7 +968,7 @@ let settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : C.pr
            ||
            match C.check_body cdecls [] r.C.body with
            | Some g -> (
-               match C.prove_prop cdecls props r g pr with
+               match prove_prop_c cdecls props r g pr with
                | None -> true
                | Some lits ->
                    if List.mem C.gave_up lits then inference_gave_up := h :: !inference_gave_up;
@@ -1007,6 +1044,200 @@ let show_inferred (rels : (string * rel_info) list) ((h, (pr : C.prop)) : string
   let body = match pr.C.pbody with C.PfGuard g -> pp_expr env g | _ -> "..." in
   Printf.sprintf "%s(%s) => %s" h (String.concat ", " cols) body
 
+(* ---------- suggested fixes ---------- *)
+
+(* Fixes found while explaining failures: text to insert before a rule's
+   closing ".", by that position. Each one was checked with the verified
+   checker; `ol check --fix` applies them. *)
+let fixes : (pos * string) list ref = ref []
+
+let show_pat = function
+  | C.PVar x -> clean x
+  | C.PWild -> "_"
+  | C.PConst v -> Zint.show_value v
+
+let show_literal = function
+  | C.LPos (r, ps) -> r ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
+  | C.LNeg (r, ps) -> "not " ^ r ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
+  | C.LGuard e -> pp_expr [] e
+  | C.LBind (x, e) -> clean x ^ " = " ^ pp_expr [] e
+
+(* Records a fix for the rule at [rp] and says what it is. *)
+let fix_text (rp : pos) (lits : C.literal list) (why : string) : string =
+  let text = String.concat ", " (List.map show_literal lits) in
+  (match Hashtbl.find_opt rule_ends (rp.line, rp.col) with
+   | Some dot -> if not (List.mem (dot, ", " ^ text) !fixes) then fixes := !fixes @ [ (dot, ", " ^ text) ]
+   | None -> ());
+  Printf.sprintf "  Suggested fix (%s; `ol check --fix` applies it):\n    line %d: add `%s`\n" why rp.line text
+
+(* the relations [r] reads, directly or through the views it reads *)
+let depends (defs : C.rule list) (r : string) : string list =
+  let rec go seen = function
+    | [] -> seen
+    | x :: rest when List.mem x seen -> go seen rest
+    | x :: rest ->
+        let reads =
+          List.concat_map
+            (fun (ru : C.rule) ->
+              if ru.C.head = x && ru.C.rwhen = C.Now then
+                List.filter_map (function C.LPos (y, _) | C.LNeg (y, _) -> Some y | _ -> None) ru.C.body
+              else [])
+            defs
+        in
+        go (x :: seen) (reads @ rest)
+  in
+  go [] [ r ]
+
+(* [not rel(ps)] contradicts a positive literal of the body it joins *)
+let contradicts (body : C.literal list) (rel, ps) =
+  List.exists
+    (function
+      | C.LPos (r', ps') when r' = rel && List.length ps = List.length ps' ->
+          List.for_all2 (fun p p' -> p = C.PWild || p = p') ps ps'
+      | _ -> false)
+    body
+
+(* Literals that might keep rule [y] from making a fact [x] also makes:
+   [not R(key, _)] when [y] creates [R] facts without reading them, and the
+   negation of each of [x]'s positive literals, with [x]'s key variables
+   renamed to [y]'s (other variables become wildcards). *)
+let key_fix_candidates (defs : C.rule list) (ks : int list) (x : C.rule) (y : C.rule) : C.literal list list =
+  let r = y.C.head in
+  let var e = match e with C.EVar v -> Some v | _ -> None in
+  let ren =
+    List.filter_map
+      (fun i ->
+        match (Option.bind (List.nth_opt x.C.head_args i) var, Option.bind (List.nth_opt y.C.head_args i) var) with
+        | Some a, Some b -> Some (a, b)
+        | _ -> None)
+      ks
+  in
+  let reads_r = List.exists (function C.LPos (r', _) -> r' = r | _ -> false) y.C.body in
+  (* a key column computed by an expression is named first, so the
+     [not] can say which fact must not exist yet *)
+  let used =
+    List.concat_map
+      (function
+        | C.LPos (_, ps) | C.LNeg (_, ps) -> List.filter_map (function C.PVar v -> Some v | _ -> None) ps
+        | C.LBind (v, _) -> [ v ]
+        | C.LGuard _ -> [])
+      y.C.body
+  in
+  let rec fresh i = let v = "k" ^ string_of_int i in if List.mem v used then fresh (i + 1) else v in
+  let existing =
+    if reads_r || y.C.rwhen = C.Now then []
+    else
+      let binds, pats =
+        List.fold_left
+          (fun (bs, ps) (i, e) ->
+            if not (List.mem i ks) then (bs, ps @ [ C.PWild ])
+            else
+              match var e with
+              | Some v -> (bs, ps @ [ C.PVar v ])
+              | None -> (
+                  match e with
+                  | C.EConst (v, _) -> (bs, ps @ [ C.PConst v ])
+                  | _ ->
+                      let k = fresh (List.length bs + 1) in
+                      (bs @ [ C.LBind (k, e) ], ps @ [ C.PVar k ])))
+          ([], [])
+          (List.mapi (fun i e -> (i, e)) y.C.head_args)
+      in
+      [ binds @ [ C.LNeg (r, pats) ] ]
+  in
+  let from_x =
+    List.filter_map
+      (function
+        | C.LPos (rel, ps) ->
+            let ps' =
+              List.map
+                (function C.PVar v -> (match List.assoc_opt v ren with Some b -> C.PVar b | None -> C.PWild) | p -> p)
+                ps
+            in
+            let mapped = List.length (List.filter (function C.PVar _ -> true | _ -> false) ps') in
+            if mapped = 0 then None else Some (mapped, [ C.LNeg (rel, ps') ])
+        | _ -> None)
+      x.C.body
+  in
+  let from_x = List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare b a) from_x) in
+  List.filter
+    (List.for_all (function
+      | C.LNeg (rel, ps) ->
+          (not (contradicts y.C.body (rel, ps)))
+          && (y.C.rwhen = C.Next || not (List.mem r (depends defs rel)))
+          && not (List.mem (C.LNeg (rel, ps)) y.C.body)
+      | _ -> true))
+    (existing @ from_x)
+
+(* A literal that, added to one of the two rules, lets the checker prove
+   they agree on the key, with the rule it goes in. *)
+let key_fix cdecls props kctx (defs : C.rule list) (ks : int list) (r1 : C.rule) (r2 : C.rule) :
+    (C.rule * C.literal list) option =
+  let ok a b = C.key_pair cdecls props kctx defs ks a b = None && C.key_pair cdecls props kctx defs ks b a = None in
+  let full = !Ol_budget.steps in
+  Ol_budget.steps := min full 20_000;
+  Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
+      let try_on (x : C.rule) (y : C.rule) =
+        List.find_map
+          (fun lit ->
+            let y' = { y with C.body = y.C.body @ lit } in
+            match C.check_body cdecls [] y'.C.body with
+            | None -> None
+            | Some _ ->
+                let good = if r1 == r2 || r1 = r2 then ok y' y' else ok x y' in
+                if good then Some (y, lit) else None)
+          (List.filteri (fun i _ -> i < 8) (key_fix_candidates defs ks x y))
+      in
+      match try_on r1 r2 with Some f -> Some f | None -> if r1 == r2 || r1 = r2 then None else try_on r2 r1)
+
+(* substitute expressions for variables (the property's column names) *)
+let rec subst (m : (string * C.expr) list) (e : C.expr) : C.expr =
+  let s = subst m in
+  let without xs = List.filter (fun (v, _) -> not (List.mem v xs)) m in
+  match e with
+  | C.EVar x -> ( match List.assoc_opt x m with Some e' -> e' | None -> e)
+  | C.EConst _ | C.ENil _ -> e
+  | C.EUn (o, a) -> C.EUn (o, s a)
+  | C.EBin (o, a, b) -> C.EBin (o, s a, s b)
+  | C.EPair (a, b) -> C.EPair (s a, s b)
+  | C.EFst a -> C.EFst (s a)
+  | C.ESnd a -> C.ESnd (s a)
+  | C.EInl (t, a) -> C.EInl (t, s a)
+  | C.EInr (t, a) -> C.EInr (t, s a)
+  | C.ECase (a, x, l, y, r) -> C.ECase (s a, x, subst (without [ x ]) l, y, subst (without [ y ]) r)
+  | C.EIf (a, b, c) -> C.EIf (s a, s b, s c)
+  | C.ELet (x, a, b) -> C.ELet (x, s a, subst (without [ x ]) b)
+  | C.ECons (a, b) -> C.ECons (s a, s b)
+  | C.EFold (l, i, x, acc, b) -> C.EFold (s l, s i, x, acc, subst (without [ x; acc ]) b)
+
+let rec guard_conjuncts (f : C.pf) : C.expr list =
+  match f with
+  | C.PfGuard e ->
+      let rec split = function C.EBin (C.OAnd, a, b) -> split a @ split b | e -> [ e ] in
+      split e
+  | C.PfAnd (a, b) -> guard_conjuncts a @ guard_conjuncts b
+  | _ -> []
+
+(* A condition that, added to the rule, makes it keep the property: the
+   failing part of the property, about the fact the rule makes. *)
+let prop_fix cdecls props (r : C.rule) (g : C.ctx) (pr : C.prop) : C.literal option =
+  let m = List.combine pr.C.pvars0 r.C.head_args in
+  let full = !Ol_budget.steps in
+  Ol_budget.steps := min full 20_000;
+  ignore g;
+  Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
+      let cs = guard_conjuncts pr.C.pbody in
+      let all = match cs with [] -> [] | c :: rest -> [ List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) c rest ] in
+      (* one part of the property first: usually only one part fails *)
+      List.find_map
+        (fun c ->
+          let lit = C.LGuard (subst m c) in
+          let r' = { r with C.body = r.C.body @ [ lit ] } in
+          match C.check_body cdecls [] r'.C.body with
+          | Some g' when C.prove_prop cdecls props r' g' pr = None -> Some lit
+          | _ -> None)
+        (cs @ all))
+
 (* ---------- programs ---------- *)
 
 (* ---------- the page: a client's DOM as relations ---------- *)
@@ -1041,7 +1272,7 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
    per stored key. *)
 let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]) ]
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []) ]
 
 (* ---------- the cost of proving ---------- *)
 
@@ -1091,10 +1322,89 @@ let gave_up_msg what sources =
     what (Ol_budget.fuel ())
     (match sources with [] -> "" | l -> " (largest sources: " ^ String.concat "; " l ^ ")")
 
-let compile (src : string) : program =
+(* Dev mode (`ol run --dev`) compiles without proving, to start at once:
+   every declared key and [answers] is then checked on every tick, and the
+   proofs run in the background. *)
+let proving = ref true
+
+(* ---------- modules ---------- *)
+
+(* The standard modules: OL_STD, or std/ in the outcome-lang checkout the
+   compiler was built in. *)
+let std_dir () =
+  match Sys.getenv_opt "OL_STD" with
+  | Some d -> d
+  | None ->
+      let exe = Sys.executable_name in
+      let up d = Filename.dirname d in
+      Filename.concat (up (up (up (up (up exe))))) "std"
+
+(* module files by path, numbered (their positions are offset by the number) *)
+let module_index : (string, int) Hashtbl.t = Hashtbl.create 8
+
+(* the module files the last compile used (dev mode watches them) *)
+let modules_used : string list ref = ref []
+
+let read_text f =
+  let ic = open_in_bin f in
+  let s = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  s
+
+(* The declarations of a program with its [use]d modules in their place
+   (each once). A module may declare a relation or function the program also
+   declares, if exactly the same. *)
+let expand_uses (file : string) (decls : decl list) : decl list =
+  let seen = Hashtbl.create 8 in
+  let rec go dir decls =
+    List.concat_map
+      (function
+        | DUse (path, p) ->
+            let full =
+              if String.length path > 4 && String.sub path 0 4 = "std/" then
+                Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
+              else if Filename.is_relative path then Filename.concat dir path
+              else path
+            in
+            if Hashtbl.mem seen full then []
+            else begin
+              Hashtbl.replace seen full ();
+              if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
+              if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
+              let k =
+                match Hashtbl.find_opt module_index full with
+                | Some k -> k
+                | None ->
+                    let k = Hashtbl.length module_index + 1 in
+                    Hashtbl.replace module_index full k;
+                    k
+              in
+              Hashtbl.replace files k path;
+              go (Filename.dirname full) (Parser.parse_program ~base:(k * module_lines) (read_text full))
+            end
+        | d -> [ d ])
+      decls
+  in
+  let all = go (Filename.dirname file) decls in
+  (* identical repeats of a relation or function are the same declaration *)
+  let same a b =
+    match (a, b) with
+    | DRel (r1, n1, c1, _), DRel (r2, n2, c2, _) -> r1 = r2 && n1 = n2 && c1 = c2
+    | DFn (n1, a1, _, _), DFn (n2, a2, _, _) -> n1 = n2 && a1 = a2
+    | _ -> false
+  in
+  let rec dedup acc = function
+    | [] -> List.rev acc
+    | d :: rest when (match d with DRel _ | DFn _ -> true | _ -> false) && List.exists (same d) acc -> dedup acc rest
+    | d :: rest -> dedup (d :: acc) rest
+  in
+  dedup [] all
+
+let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
-  let decls = Parser.parse_program src in
+  fixes := [];
+  let decls = expand_uses file (Parser.parse_program src) in
   let rels =
     List.fold_left
       (fun acc -> function
@@ -1155,6 +1465,36 @@ let compile (src : string) : program =
         | DRule (next, h, lits) -> Some (elab_rule c next h lits, h.hpos)
         | _ -> None)
       decls
+  in
+  (* ports: external handlers the platform runs; facts of [output r(...) to
+     h] go to h, and h's messages come back as [input r(...) from h] facts,
+     each on its own tick, decoded by the verified decoder *)
+  let externs = List.filter_map (function DExtern (n, cmd, p) -> Some (n, (cmd, p)) | _ -> None) decls in
+  let ports = List.filter_map (function DPort (r, inc, port, p) -> Some (r, inc, port, p) | _ -> None) decls in
+  List.iter
+    (fun (r, inc, port, p) ->
+      if not (List.mem_assoc port externs) then
+        error p "unknown port %s (declare its handler: extern %s = \"command\".)" port port;
+      match List.assoc_opt r rels with
+      | Some ri -> (
+          if inc && ri.role <> RInput then error p "a port's messages come in: %s must be an input" r;
+          if (not inc) && ri.role <> ROutput then error p "what a port is sent must be an output; %s is not" r;
+          match ri.cols with
+          | (_, TyInt) :: rest ->
+              List.iter
+                (fun (cn, t) ->
+                  match t with
+                  | TyInt | TyStr | TyBool -> ()
+                  | _ -> error p "a port's columns are int, str or bool; %s is a %s" cn (show_sty t))
+                rest
+          | _ -> error p "the first column of %s must be the tick (rid: int)" r)
+      | None -> error p "unknown relation %s" r)
+    ports;
+  let exts =
+    List.filter_map
+      (fun (r, inc, _, _) ->
+        if inc then Some (r, List.map (fun (_, t) -> core_ty t) (List.tl (List.assoc r rels).cols)) else None)
+      ports
   in
   let now_rules = List.filter (fun ((r : C.rule), _) -> r.C.rwhen = C.Now) rules in
   let next_rules =
@@ -1237,20 +1577,33 @@ let compile (src : string) : program =
   let answers = List.map (fun (a, _, _) -> a) answers_c in
   (* Properties: proved here, by the verified checker, or the program is rejected. *)
   let elaborated =
-    List.filter_map (function DProp d -> Some (d, elab_prop c d) | _ -> None) decls
+    let contracts = List.filter_map (function DPort (r, true, _, _) -> Some r | _ -> None) decls in
+    List.filter_map (function DProp d -> Some (d, elab_prop ~contracts c d) | _ -> None) decls
   in
   (* What the platform proves about its input facts (Platform.v), for the
      input relations this program declares. *)
   let platform = C.platform_props_for cdecls in
   let nexts, elaborated = List.partition (fun (d, _) -> d.pnext) elaborated in
   let imports, elaborated = List.partition (fun (d, _) -> List.mem d.prel shared_names) elaborated in
+  (* a property of what a port sends is its contract: checked on entry
+     (Platform.inputs_of drops a message that breaks it), so it holds *)
+  let contract_decls, elaborated =
+    List.partition (fun (d, _) -> List.exists (fun (r, inc, _, _) -> inc && r = d.prel) ports) elaborated
+  in
+  List.iter
+    (fun (d, (_, (pr : C.prop))) ->
+      if not (C.pf_pure pr.C.pbody) then
+        error d.ppos "a port's contract can only be about the message's own columns (it is checked on entry)")
+    contract_decls;
+  let contracts = List.map snd contract_decls in
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
-  let base = platform @ List.map snd imports @ List.map snd elaborated in
+  let base = platform @ contracts @ List.map snd imports @ List.map snd elaborated in
   (* Guessed lemmas are optional (dropping one is always safe), so their proofs
      get a smaller budget than stated properties: a guess that needs a large
      case split is usually too weak to be worth it. OL_INFER_BUDGET changes it. *)
   let inferred =
+    if not !proving then [] else
     let full = !Ol_budget.steps in
     let small = match Option.bind (Sys.getenv_opt "OL_INFER_BUDGET") int_of_string_opt with Some n -> n | None -> 5000 in
     infer_budget := min full small;
@@ -1269,7 +1622,7 @@ let compile (src : string) : program =
             (String.concat ", " (List.filter_map (fun c -> if List.memq c kept then None else Some (fst c)) cands));
         kept))
   in
-  let props = platform @ List.map snd imports @ inferred @ List.map snd elaborated in
+  let props = platform @ contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
   if not (C.no_input_props cdecls (List.map snd elaborated)) then
     error { line = 1; col = 1 } "internal compiler error: a property of an input relation";
   List.iter
@@ -1281,25 +1634,37 @@ let compile (src : string) : program =
     List.map
       (fun (d, (rel, pr)) ->
         let writers = List.filter (fun ((r : C.rule), _) -> r.C.head = rel) rules in
-        List.iter
+        if !proving then List.iter
           (fun ((r : C.rule), rp) ->
             match C.check_body cdecls [] r.C.body with
             | None -> error rp "internal compiler error: the verified checker rejects this rule"
             | Some g -> (
                 match
                   timed (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line) (fun () ->
-                      C.prove_prop cdecls props r g pr)
+                      prove_prop_c ~need_lits:true cdecls props r g pr)
                 with
                 | None -> ()
                 | Some lits when gave_up lits ->
                     error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
                                          (blowup_sources rules props [ r ]))
-                | Some lits -> explain_failure c d r rp lits))
+                | Some lits ->
+                    let example =
+                      Option.value ~default:""
+                        (Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
+                           ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
+                           (rel, pr) r lits)
+                    in
+                    let fix =
+                      match prop_fix cdecls props r g pr with
+                      | Some lit -> fix_text rp [ lit ] "with it, the checker proves the property for this rule"
+                      | None -> ""
+                    in
+                    explain_failure ~example ~fix c d r rp lits))
           writers;
         (d, List.length writers))
       elaborated
   in
-  if not (timed "verified check of all properties" (fun () -> C.props_ok prog props)) then
+  if !proving && not (timed "verified check of all properties" (fun () -> C.props_ok_c Proofcache.oracle prog props)) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the properties";
   (* properties across ticks: proved on the next rules, knowing [props] *)
   let next_report =
@@ -1308,25 +1673,37 @@ let compile (src : string) : program =
         if not (C.next_wf cdecls (rel, pr)) then
           error d.ppos "internal compiler error: the verified checker rejects the form of this property";
         let writers = List.filter (fun ((r : C.rule), _) -> r.C.head = rel && r.C.rwhen = C.Next) rules in
-        List.iter
+        if !proving then List.iter
           (fun ((r : C.rule), rp) ->
             match C.check_body cdecls [] r.C.body with
             | None -> error rp "internal compiler error: the verified checker rejects this rule"
             | Some g -> (
                 match
                   timed (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line) (fun () ->
-                      C.prove_prop cdecls props r g pr)
+                      prove_prop_c ~need_lits:true cdecls props r g pr)
                 with
                 | None -> ()
                 | Some lits when gave_up lits ->
                     error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
                                          (blowup_sources rules props [ r ]))
-                | Some lits -> explain_failure c d r rp lits))
+                | Some lits ->
+                    let example =
+                      Option.value ~default:""
+                        (Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
+                           ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
+                           (rel, pr) r lits)
+                    in
+                    let fix =
+                      match prop_fix cdecls props r g pr with
+                      | Some lit -> fix_text rp [ lit ] "with it, the checker proves the property for this rule"
+                      | None -> ""
+                    in
+                    explain_failure ~example ~fix c d r rp lits))
           writers;
         (d, List.length writers))
       nexts
   in
-  if not (timed "verified check of properties across ticks" (fun () -> C.next_ok prog props (List.map snd nexts))) then
+  if !proving && not (timed "verified check of properties across ticks" (fun () -> C.next_ok_c Proofcache.oracle prog props (List.map snd nexts))) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the properties across ticks";
   List.iter
     (fun (f, p) ->
@@ -1346,7 +1723,7 @@ let compile (src : string) : program =
   in
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
-      (C.platform_keys msgs_in_l
+      (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts }
        @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
     @ imported_keys
   in
@@ -1427,7 +1804,7 @@ let compile (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
-          let ok = timed (key_label (r, ks)) (fun () -> C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs) in
+          let ok = timed (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)
     in
@@ -1486,14 +1863,15 @@ let compile (src : string) : program =
       List.filter
         (fun ((r, ks) as k) ->
           timed (key_label (r, ks)) (fun () ->
-              C.state_keys_ok prog props (ki @ ks_state @ kd) [ k ]))
+              C.state_keys_ok_c Proofcache.oracle prog props (ki @ ks_state @ kd) [ k ]))
         ks_state
     in
     if List.length ok = List.length ks_state then (ks_state, kd) else settle_keys ok
   in
-  let ks_state, kd = settle_keys declared_state in
-  if not (timed "verified check of all keys" (fun () ->
-             C.derived_keys_ok prog props (ki @ ks_state) kd && C.state_keys_ok prog props (ki @ ks_state @ kd) ks_state))
+  let ks_state, kd = if !proving then settle_keys declared_state else ([], []) in
+  if !proving && not (timed "verified check of all keys" (fun () ->
+             C.derived_keys_ok_c Proofcache.oracle prog props (ki @ ks_state) kd
+             && C.state_keys_ok_c Proofcache.oracle prog props (ki @ ks_state @ kd) ks_state))
   then error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the keys";
   List.iter
     (fun (r, ks) ->
@@ -1505,6 +1883,11 @@ let compile (src : string) : program =
     Printf.sprintf "%s(%s)" r (String.concat ", " (List.map (fun i -> List.nth cols i) ks))
   in
   let proved_keys = ks_state @ kd in
+  let line_of (ru : C.rule) =
+    match List.find_opt (fun ((x : C.rule), _) -> x == ru) rules with
+    | Some (_, p) -> p.line
+    | None -> ( match List.find_opt (fun ((x : C.rule), _) -> x = ru) rules with Some (_, p) -> p.line | None -> 0)
+  in
   (* why a key is not proved: two rules whose facts could share it *)
   let key_why kctx ((r, ks) as k) =
     let state = role_of_rel r = Some RState in
@@ -1520,13 +1903,26 @@ let compile (src : string) : program =
     | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.\n%s" text (line_text rp) fix
     | None -> (
         let pairs = List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers in
-        let failing =
+        let failing_with kctx =
           List.find_map
             (fun (((r1 : C.rule), p1), ((r2 : C.rule), p2)) ->
               match C.key_pair cdecls props kctx defs ks r1 r2 with
               | Some lits -> Some (r1, p1, r2, p2, lits)
               | None -> None)
             pairs
+        in
+        (* the root cause: the case that fails even when every declared state
+           key holds now (as the proof of a state key assumes of itself), not
+           one that only fails because another key was not proved *)
+        let assumed = kctx @ List.filter (fun x -> not (List.mem x kctx)) declared_state in
+        let kctx, failing =
+          match failing_with assumed with Some f -> (assumed, Some f) | None -> (kctx, failing_with kctx)
+        in
+        (* an example must be a state the proof is about: one where the keys
+           and properties it assumes hold *)
+        let valid (d : C.db) =
+          let d' = C.norm d in
+          List.for_all (fun (x, xs) -> C.key_check d' x xs) kctx && C.inv_check (pure_props props) d' d
         in
         match failing with
         | None -> Printf.sprintf "%s.\n%s" text fix
@@ -1535,6 +1931,15 @@ let compile (src : string) : program =
               (gave_up_msg (Printf.sprintf "it for the rules at lines %d and %d" p1.line p2.line)
                  (blowup_sources rules props [ r1; r2 ]))
         | Some (r1, p1, r2, p2, lits) ->
+            let example =
+              match
+                Cex.key_example ~decls:cdecls ~strata ~next_rules:prog.C.next_rules
+                  ~is_base:(fun x -> match role_of_rel x with Some (RInput | RState) -> true | _ -> false)
+                  ~line_of ~valid r ks r1 r2 lits
+              with
+              | Some e -> e
+              | None -> ""
+            in
             let i1 = C.insts r1.C.body and i2 = C.insts r2.C.body in
             let all = i1 @ i2 in
             let n1 = List.length i1 and h2 = List.length all in
@@ -1603,10 +2008,25 @@ let compile (src : string) : program =
                 ~col [ (r1, p1); (r2, p2) ] lits
               @ List.sort_uniq compare agg_reads
             in
-            Printf.sprintf
-              "%s: two %s facts could agree on it and still differ.\n  One made by %s\n  and one by %s\n  and nothing rules out a case where (the second rule's names are primed):\n    %s%s"
-              text r (line_text p1) (line_text p2) (String.concat "\n    " shown)
-              (hint ~outcome:("key " ^ key_text k) parts ^ inference_note ()))
+            let case =
+              if example <> "" then example
+              else
+                "\n  and nothing rules out a case where (the second rule's names are primed):\n    "
+                ^ String.concat "\n    " shown ^ "\n"
+            in
+            let case =
+              case
+              ^
+              match key_fix cdecls props kctx defs ks r1 r2 with
+              | Some (y, lit) -> (
+                  match List.find_opt (fun ((x : C.rule), _) -> x == y) rules with
+                  | Some (_, yp) -> fix_text yp lit "with it, the checker proves these two rules agree on the key"
+                  | None -> "")
+              | None -> ""
+            in
+            Printf.sprintf "%s: two %s facts could agree on it and still differ.\n  One made by %s\n  and one by %s%s%s" text r
+              (line_text p1) (line_text p2) case
+              (if example <> "" && parts = [] then "" else hint ~outcome:("key " ^ key_text k) parts ^ inference_note ()))
   in
   let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
   let keys_report =
@@ -1620,12 +2040,13 @@ let compile (src : string) : program =
   in
   (* answers: proved at compile time (Answers.v) where possible *)
   let proved_answers, runtime_answers =
+    if not !proving then ([], answers) else
     List.partition
       (fun (src, k, targets) ->
-        timed (Printf.sprintf "answers for %s" src) (fun () -> C.answer_ok cdecls props src k targets defs))
+        timed (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
       answers
   in
-  if not (C.answers_ok prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
+  if not (C.answers_ok_c Proofcache.oracle prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the answers";
   let answer_text (src, k, targets) =
     let col r i =
@@ -1636,6 +2057,13 @@ let compile (src : string) : program =
     Printf.sprintf "answers %s(%s) by %s" src (col src k)
       (String.concat ", " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
   in
+  let answer_example =
+    Cex.answer_example ~decls:cdecls ~strata
+      ~is_base:(fun x -> match role_of_rel x with Some (RInput | RState) -> true | _ -> false)
+      ~valid:(fun d ->
+        let d' = C.norm d in
+        List.for_all (fun (x, xs) -> C.key_check d' x xs) (ki @ ks_state @ kd) && C.inv_check (pure_props props) d' d)
+  in
   (* why an answer is not proved: a case of the request no rule answers *)
   let answer_why (src, k, targets) =
     match C.answer_case cdecls props src k targets defs with
@@ -1643,6 +2071,9 @@ let compile (src : string) : program =
     | Some (lits, _) when gave_up lits ->
         let rs = List.filter_map (fun ((r : C.rule), _) -> if List.mem_assoc r.C.head targets then Some r else None) rules in
         "\n  " ^ gave_up_msg "it" (blowup_sources rules props rs)
+    | Some (lits, qs) when
+        answer_example src k targets qs lits <> None ->
+        Option.get (answer_example src k targets qs lits)
     | Some (lits, qs) ->
         let cols = match List.assoc_opt src rels with Some ri -> List.map fst ri.cols | None -> [] in
         let rec name = function
@@ -1700,11 +2131,14 @@ let compile (src : string) : program =
   let keys_report =
     keys_report
     @ List.map (fun a -> "proved: " ^ answer_text a) proved_answers
-    @ List.map (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ answer_why a) runtime_answers
+    @ List.map
+        (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ if !proving then answer_why a else "")
+        runtime_answers
   in
   (* an outcome not marked [checked] must be proved, like a property *)
   let proved_k = ki @ ks_state @ kd in
   let unproved =
+    if not !proving then [] else
     List.filter_map
       (fun (k, chk, p) -> if chk || List.mem k proved_keys then None else Some (p, key_why proved_k k))
       keys_c
@@ -1718,13 +2152,149 @@ let compile (src : string) : program =
                 let gave =
                   match C.answer_case cdecls props src k targets defs with Some (l, _) -> gave_up l | None -> false
                 in
-                Printf.sprintf "cannot prove %s%s%s" (answer_text a) (answer_why a)
-                  (if gave then "" else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ()) ))
+                let why = answer_why a in
+                (* a confirmed example (it ends a line) already says what the case is *)
+                let confirmed = String.length why > 0 && why.[String.length why - 1] = '\n' in
+                Printf.sprintf "cannot prove %s%s%s" (answer_text a) why
+                  (if gave || (confirmed && answer_parts a = []) then ""
+                   else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ()) ))
         answers_c
   in
   (match unproved with
    | [] -> ()
    | (p, _) :: _ -> error p "%s" (String.concat "\n\n" (List.map snd unproved)));
+  (* eventually: what must happen, proved with certificates (theories/Live.v) *)
+  let live_report =
+    let lives = List.filter_map (function DEventually l -> Some l | _ -> None) decls in
+    let lives = if !proving then lives else [] in
+    List.map
+      (fun (ld : live_decl) ->
+        let ri = rel_info c ld.lrel ld.lpos in
+        if ri.role <> RState then error ld.lpos "eventually starts from a fact of the state; %s is not state" ld.lrel;
+        if List.length ld.largs <> List.length ri.cols then
+          error ld.lpos "%s has %d columns" ld.lrel (List.length ri.cols);
+        (* the columns' names; a constant or repeated name is a condition *)
+        let extra = ref [] in
+        let names =
+          List.mapi
+            (fun i (a : expr) ->
+              let v = fresh c ("c" ^ string_of_int i) in
+              match a.e with
+              | EVar x when not (List.mem x (List.map fst !extra)) && not (List.mem_assoc x []) -> x
+              | EWild -> v
+              | _ ->
+                  extra := (v, a) :: !extra;
+                  v)
+            ld.largs
+        in
+        let names =
+          (* a variable named twice: the second is a condition *)
+          List.mapi
+            (fun i x ->
+              if List.mem x (List.filteri (fun j _ -> j < i) names) then begin
+                let v = fresh c ("c" ^ string_of_int i) in
+                extra := (v, { e = EVar x; pos = ld.lpos }) :: !extra;
+                v
+              end
+              else x)
+            names
+        in
+        let env = List.combine names (List.map snd ri.cols) in
+        let cond_of (e : expr) =
+          let ce, t = elab c env e in
+          if t <> TyBool then error e.pos "a condition must be a bool, but this is a %s" (show_sty t);
+          ce
+        in
+        let conds =
+          List.map (fun (v, (a : expr)) -> cond_of { e = EBin ("==", { e = EVar v; pos = a.pos }, a); pos = a.pos }) (List.rev !extra)
+          @ List.map cond_of ld.lconds
+        in
+        let m = C.src_map names in
+        List.iter2
+          (fun ce (e : expr) -> if C.trc m ce = None then error e.pos "the checker cannot reason about this condition (it uses let, fold or pairs)")
+          (List.map cond_of ld.lconds) ld.lconds;
+        let dl, dt = elab c env ld.ldeadline in
+        if dt <> TyInt then error ld.ldeadline.pos "the deadline is a time in ms (an int), not a %s" (show_sty dt);
+        let goals =
+          List.map
+            (fun (g, gargs, gp) ->
+              let gi = rel_info c g gp in
+              if List.length gargs <> List.length gi.cols then error gp "%s has %d columns" g (List.length gi.cols);
+              let pat =
+                List.map2
+                  (fun (cn, t) (a : expr) ->
+                    match a.e with
+                    | EWild -> None
+                    | _ -> (
+                        let ce, t' = elab c env a in
+                        if t' <> t then error a.pos "column %s of %s is a %s, not a %s" cn g (show_sty t) (show_sty t');
+                        match C.trc m ce with
+                        | Some tm -> Some tm
+                        | None -> error a.pos "the checker cannot reason about this expression"))
+                  gi.cols gargs
+              in
+              ((g, pat), if gi.role = RState then C.After else C.Here))
+            ld.lgoals
+        in
+        let trig_ok r = match List.assoc_opt r rels with Some { role = RInput; cols = [ (_, TyInt) ]; _ } -> true | _ -> false in
+        if not (trig_ok "tick") then error ld.lpos "eventually needs the platform's tick: declare input tick(rid: int)";
+        if not (trig_ok ld.ltrig) then error ld.lpos "%s must be an input with one column, the tick (rid: int)" ld.ltrig;
+        let lv0 =
+          { C.lv_src = ld.lrel; lv_vars = names; lv_conds = conds; lv_deadline = dl; lv_trig = ld.ltrig; lv_goals = goals;
+            lv_persist = C.LContra; lv_due = C.LContra }
+        in
+        let conds_t = match C.trcs_all m conds with Some ts -> ts | None -> error ld.lpos "the checker cannot reason about these conditions" in
+        let dl_t = match C.trc m dl with Some t -> t | None -> error ld.ldeadline.pos "the checker cannot reason about this deadline" in
+        let derived r = List.exists (fun (ru : C.rule) -> ru.C.head = r) defs in
+        let start kn hs = Liveness.mk ~ats:[ ld.lrel; "tick" ] ~kn ~kn':[] ~ab:[] ~hs in
+        let hs0 = List.map (fun t -> C.HL (C.LTrue t)) conds_t in
+        let colname rel i =
+          match List.assoc_opt rel rels with
+          | Some ri -> (match List.nth_opt ri.cols i with Some (n, _) -> n | None -> string_of_int i)
+          | None -> string_of_int i
+        in
+        let explain what (st : Liveness.st option) =
+          match st with
+          | None -> ""
+          | Some st ->
+              let name = function
+                | C.AF (0, i) -> (match List.nth_opt names i with Some x -> clean x | None -> "?")
+                | C.AF (1, 0) -> "now"
+                | C.AF (j, i) -> (match List.nth_opt st.Liveness.ats j with Some r -> Printf.sprintf "%s#%d.%s" r j (colname r i) | None -> "?")
+                | _ -> "?"
+              in
+              let showf (r, ts) = r ^ "(" ^ String.concat ", " (List.map (show_tm name) ts) ^ ")" in
+              let showp (r, ps) =
+                "no " ^ r ^ "(" ^ String.concat ", " (List.map (function Some t -> show_tm name t | None -> "_") ps) ^ ")"
+              in
+              let lits = List.filter_map (function C.HL l -> Some (show_lit name l) | _ -> None) st.Liveness.hs in
+              Printf.sprintf
+                "\n  %s: in a tick where\n    %s\n  no rule could be shown to make %s."
+                what
+                (String.concat "\n    " (List.map showf st.Liveness.kn @ List.map showp st.Liveness.ab @ lits))
+                (String.concat " or " (List.map (fun (g, _, _) -> g) ld.lgoals))
+        in
+        let prove goals st = Liveness.prove ~decls:cdecls ~props ~prog ~goals ~derived st in
+        let persist, pfail = prove (C.persist_goals lv0) (start (C.start_kn lv0) hs0) in
+        let due, dfail =
+          prove goals
+            (start (C.start_kn lv0 @ [ (ld.ltrig, [ C.TA (C.AF (1, 0)) ]) ])
+               (hs0 @ [ C.HL (C.LTrue (C.TBin (C.OLe, dl_t, C.TA (C.AF (1, 0))))) ]))
+        in
+        match (persist, due) with
+        | Some pc, Some dc ->
+            let lv = { lv0 with C.lv_persist = pc; lv_due = dc } in
+            if not (timed ("eventually at line " ^ string_of_int ld.lpos.line) (fun () -> C.live_ok cdecls props prog lv)) then
+              error ld.lpos "internal compiler error: the verified checker rejects the certificate for this";
+            "proved: " ^ ld.ltext
+        | None, _ ->
+            error ld.lpos "cannot prove this:\n    %s%s\n  (a tick before the deadline must keep %s(...) or make %s)" ld.ltext
+              (explain "keeping it until a goal is made" pfail) ld.lrel
+              (String.concat " or " (List.map (fun (g, _, _) -> g) ld.lgoals))
+        | _, None ->
+            error ld.lpos "cannot prove this:\n    %s%s" ld.ltext (explain ("at the deadline (a " ^ ld.ltrig ^ " tick)") dfail))
+      lives
+  in
   let msgs dir =
     List.filter_map
       (function
@@ -1800,6 +2370,13 @@ let compile (src : string) : program =
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
+    externs = List.map (fun (n, (cmd, _)) -> (n, cmd)) externs;
+    ports_out = List.filter_map (fun (r, inc, port, _) -> if inc then None else Some (r, port)) ports;
+    ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
+    exts; contracts; contract_report = List.map fst contract_decls;
+    widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
+    msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
+    live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings)) }
 
 (* A server and the client program it serves must agree on every message:

@@ -86,7 +86,8 @@ Inductive event : Type :=
 | EvClock (rid : Z)
 | EvWsOpen (rid conn : Z)
 | EvWsMsg (rid conn : Z) (text : string)
-| EvWsClose (rid conn : Z).
+| EvWsClose (rid conn : Z)
+| EvExtern (rid : Z) (text : string).
 
 Fixpoint numbered {A} (n : nat) (l : list A) : list (nat * A) :=
   match l with
@@ -132,7 +133,21 @@ Definition message_facts (S : list (string * list ty)) (rid c : Z) (text : strin
   | None => []
   end.
 
-Definition expand_event (S : list (string * list ty)) (ev : event) : db :=
+(** What the platform knows of a program: the messages its clients may send
+    ([msgs]), the messages its ports (external handlers it runs) may send
+    ([exts], each as the fact [name(rid, fields...)]), and what each port
+    message must meet to be let in ([contract]: properties of those
+    relations, about their own columns). *)
+Record schema := { msgs : list (string * list ty); exts : list (string * list ty); contract : props }.
+
+(** A port's message, decoded like a client's, as [name(rid, fields...)]. *)
+Definition ext_facts (X : list (string * list ty)) (rid : Z) (text : string) : db :=
+  match decode X text with
+  | Some (name, vs) => if mem name platform_names then [] else [(name, VInt rid :: vs)]
+  | None => []
+  end.
+
+Definition expand_event (S : schema) (ev : event) : db :=
   match ev with
   | EvHttp rid meth target ctype body =>
       let (rawpath, query) := str_cut "?"%char target in
@@ -152,8 +167,9 @@ Definition expand_event (S : list (string * list ty)) (ev : event) : db :=
       ("ws_msg", [VInt rid; VInt c; VStr text])
       :: map (fun ns => ("ws_arg", [VInt rid; VInt (Z.of_nat (fst ns)); VStr (snd ns)]))
              (numbered 0 (firstn max_words (nonempty (str_split " "%char text))))
-      ++ message_facts S rid c text
+      ++ message_facts (msgs S) rid c text
   | EvWsClose rid c => [("ws_close", [VInt rid; VInt c])]
+  | EvExtern rid text => ext_facts (exts S) rid text
   end.
 
 (** The facts a program receives: those of the input relations it declares,
@@ -168,11 +184,19 @@ Definition input_ok (D : list reldecl) (f : fact) : bool :=
     tick whatever the event, so rules of different events can share it. *)
 Definition ev_rid (ev : event) : Z :=
   match ev with
-  | EvHttp rid _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _ => rid
+  | EvHttp rid _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _
+  | EvExtern rid _ => rid
   end.
 
-Definition inputs_of (D : list reldecl) (S : list (string * list ty)) (ev : event) : db :=
-  filter (input_ok D) (("tick", [VInt (ev_rid ev)]) :: expand_event S ev).
+(** A fact meets the contract of its relation: each property of it there,
+    each about the fact's own columns, holds (checked by [pf_check]). *)
+Definition contract_ok (C : props) (f : fact) : bool :=
+  forallb (fun pr => pf_pure (pbody pr) && pf_check [] (combine (pvars pr) (snd f)) (pbody pr)) (props_of C (fst f)).
+
+(** The input facts of an event: well typed, of a declared input relation,
+    and meeting their contract (a port message that does not is dropped). *)
+Definition inputs_of (D : list reldecl) (S : schema) (ev : event) : db :=
+  filter (fun f => input_ok D f && contract_ok (contract S) f) (("tick", [VInt (ev_rid ev)]) :: expand_event S ev).
 
 (** ** What the platform guarantees *)
 
@@ -224,10 +248,35 @@ Proof.
   destruct H as [<- | []]. exact E.
 Qed.
 
+Lemma ext_facts_name : forall X rid text f, In f (ext_facts X rid text) -> mem (fst f) platform_names = false.
+Proof.
+  unfold ext_facts. intros X rid text f H.
+  destruct (decode X text) as [[name vs]|]; [| contradiction].
+  destruct (mem name platform_names) eqn:E; [contradiction |].
+  destruct H as [<- | []]. exact E.
+Qed.
+
+Lemma ext_facts_one : forall X rid text f g, In f (ext_facts X rid text) -> In g (ext_facts X rid text) -> f = g.
+Proof.
+  unfold ext_facts. intros X rid text f g Hf Hg.
+  destruct (decode X text) as [[n vs]|]; [| contradiction].
+  destruct (mem n platform_names); [contradiction |].
+  destruct Hf as [<- | []]. destruct Hg as [<- | []]. reflexivity.
+Qed.
+
+(** A fact that meets its contract satisfies the contract's properties. *)
+Lemma contract_ok_holds : forall C f P, contract_ok C f = true -> inv_fact C P f.
+Proof.
+  unfold contract_ok, inv_fact. intros C f P H pr Hin. rewrite forallb_forall in H.
+  apply (proj2 (props_of_In C (fst f) pr)) in Hin. specialize (H pr Hin).
+  apply andb_true_iff in H as [Hp Hc]. unfold prop_holds.
+  eapply pf_pure_indep; [exact Hp |]. apply (pf_check_sound [] _ _ Hc).
+Qed.
+
 Lemma ws_arg_facts : forall S ev f, In f (expand_event S ev) -> fst f = "ws_arg" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ n < 64 /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
     apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
   - destruct H as [<- | []]. discriminate.
@@ -241,12 +290,13 @@ Proof.
     rewrite length_firstn, max_words_eq in Hn.
     exists rid, n, w. repeat split; [lia |]. eapply nonempty_in, in_firstn, Hw.
   - destruct H as [<- | []]. discriminate.
+  - apply ext_facts_name in H. rewrite Hr in H. discriminate.
 Qed.
 
 Lemma segment_facts : forall S ev f, In f (expand_event S ev) -> fst f = "segment" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
     apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- Hin]]; [| discriminate].
     destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
@@ -259,6 +309,7 @@ Proof.
       [apply in_map_iff in H as [x [<- _]]; discriminate
       | apply message_facts_name in H; rewrite Hr in H; discriminate].
   - destruct H as [<- | []]. discriminate.
+  - apply ext_facts_name in H. rewrite Hr in H. discriminate.
 Qed.
 
 Lemma value_eqb_str_neq : forall w, w <> "" -> value_eqb (VStr w) (VStr "") = false.
@@ -269,7 +320,7 @@ Qed.
 
 Lemma expand_event_no_tick : forall S ev f, In f (expand_event S ev) -> fst f <> "tick".
 Proof.
-  intros S ev f H. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
+  intros S ev f H. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t). destruct H as [<- | H]; [discriminate |].
     apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
   - destruct H as [<- | []]; discriminate.
@@ -279,6 +330,7 @@ Proof.
     apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
     apply message_facts_name in H. intros E. rewrite E in H. discriminate.
   - destruct H as [<- | []]; discriminate.
+  - apply ext_facts_name in H. intros E. rewrite E in H. discriminate.
 Qed.
 
 (** Every fact the platform produces satisfies its properties. *)
@@ -311,15 +363,18 @@ Definition no_input_props (D : list reldecl) (U : props) : bool :=
 Lemma inputs_db_ok : forall D S ev, db_ok D (inputs_of D S ev).
 Proof.
   unfold inputs_of, input_ok. intros D S ev f Hf. apply filter_In in Hf as [_ Hf].
+  apply andb_true_iff in Hf as [Hf _].
   destruct (find_decl D (fst f)) as [d|] eqn:Hd; try discriminate.
   apply andb_true_iff in Hf as [_ Hf]. exists (rcols d). unfold cols. rewrite Hd. auto.
 Qed.
 
 Lemma inputs_inv : forall D S U ev f, no_input_props D U = true ->
-  In f (inputs_of D S ev) -> inv_fact (platform_props_for D ++ U)%list (in_db (inputs_of D S ev)) f.
+  In f (inputs_of D S ev) -> inv_fact (platform_props_for D ++ contract S ++ U)%list (in_db (inputs_of D S ev)) f.
 Proof.
   intros D S U ev f HU Hf pr Hpr. unfold inputs_of in Hf. apply filter_In in Hf as [Hf Hok].
-  apply in_app_or in Hpr as [Hpr | Hpr].
+  apply andb_true_iff in Hok as [Hok Hc].
+  apply in_app_or in Hpr as [Hpr | Hpr];
+    [| apply in_app_or in Hpr as [Hpr | Hpr]; [exact (contract_ok_holds _ f _ Hc pr Hpr) |]].
   - unfold platform_props_for in Hpr. apply filter_In in Hpr as [Hpr _].
     destruct Hf as [<- | Hf]; [| exact (platform_inv _ S ev f Hf pr Hpr)].
     exfalso. simpl in Hpr. destruct Hpr as [E | [E | []]]; discriminate.
@@ -330,7 +385,7 @@ Proof.
 Qed.
 
 (** The states reachable from [init] through any sequence of events. *)
-Inductive reach_ev (fuel : nat) (p : prog) (S : list (string * list ty)) (init : db) : db -> Prop :=
+Inductive reach_ev (fuel : nat) (p : prog) (S : schema) (init : db) : db -> Prop :=
 | rev_init : reach_ev fuel p S init init
 | rev_step : forall st ev st' out,
     reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
@@ -339,7 +394,7 @@ Inductive reach_ev (fuel : nat) (p : prog) (S : list (string * list ty)) (init :
 (** Every reachable state satisfies the properties, and so does every fact of
     every tick taken from one, the messages and responses sent included. *)
 Theorem reach_ev_props : forall fuel p S U init st,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st ->
@@ -355,7 +410,7 @@ Proof.
 Qed.
 
 Theorem reach_ev_outputs : forall fuel p S U init st ev st' out,
-  let I := (platform_props_for (decls p) ++ U)%list in
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
@@ -372,11 +427,11 @@ Qed.
     makes the program see the fact [name(rid, conn, vs...)], and the same
     text can mean nothing else ([Protocol.encode_decode]). *)
 Theorem client_message : forall S name ts vs rid c,
-  lookup S name = Some ts -> name_ok name = true ->
+  lookup (msgs S) name = Some ts -> name_ok name = true ->
   forallb wire_ty ts = true -> check_values vs ts = true ->
   mem name platform_names = false ->
   In (name, VInt rid :: VInt c :: vs) (expand_event S (EvWsMsg rid c (encode name vs))).
 Proof.
   intros S name ts vs rid c Hl Hn Hw Hv Hp. simpl. right. apply in_or_app. right.
-  unfold message_facts. rewrite (decode_encode S name ts vs Hl Hn Hw Hv), Hp. left. reflexivity.
+  unfold message_facts. rewrite (decode_encode (msgs S) name ts vs Hl Hn Hw Hv), Hp. left. reflexivity.
 Qed.

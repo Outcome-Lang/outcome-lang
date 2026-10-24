@@ -348,6 +348,85 @@ not proved, checked on every tick instead: answers request(rid) by response(rid)
   no rule answers a request where: method != "POST", method != "GET"
 ```
 
+## Eventually: what must happen
+
+Keys, properties and `answers` say what is true in every tick. `eventually` says what must
+happen later, by a deadline:
+
+```
+eventually waiting(id, since) => words(id, _) || uncounted(id) by since + 10000 on clock.
+```
+
+Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncounted(id)`
+fact is made no later than the first `clock` tick whose time is at least `since + 10000`.
+The platform sends a clock tick every second, so that is within about a second of the
+deadline. Without `on clock`, the deadline is about the first tick of any kind.
+
+The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on EVENT].`:
+
+- `R` is a state relation; its columns are named (a constant or `_` works too), and the
+  conditions are about them.
+- Each goal is a fact of the tick (a view, an output) or of the next state (for a state
+  relation). Its columns are expressions of `R`'s columns, or `_`.
+- The deadline is a time in milliseconds, computed from `R`'s columns. The program must
+  declare `input tick(rid: int)` (as `std/ws.ol` does).
+
+The compiler proves two things about every tick, then `theories/Live.v` composes them over
+any run of ticks (`eventually_met`):
+
+1. **Persistence:** a tick from a state with `R(xs)` keeps `R(xs)` in the next state, or
+   makes a goal.
+2. **Deadline:** a tick at or after the deadline (and of the event named) makes a goal.
+
+Each is shown by a certificate, a proof by cases about the tick's facts, which a small
+checker verified in Rocq (`lcheck`) accepts or rejects. A certificate can:
+- split on a condition;
+- split on whether a fact like a pattern exists;
+- derive a fact by a rule whose body holds (the tick's facts are closed under its rules,
+  and the next state holds every consequence of the next rules);
+- use the properties of a known fact (its required facts are false when known absent);
+- ask which rule made a view fact (the tick's facts are the least model of its rules, so
+  every view fact was made by some rule).
+
+The compiler finds the certificates. It searches by cases, first trying the rules closest
+to firing, and gives up after `OL_LIVE_SECS` seconds of CPU (20 by default). The search is
+not trusted: only the verified check decides.
+
+When it cannot prove one, it shows the case it could not close:
+
+```
+cannot prove this:
+    eventually waiting(id, s) => words(id, _) || uncounted(id) by s + 10000 on clock.
+  keeping it until a goal is made: in a tick where
+    waiting(id, s)
+    answered(answered#5.id)
+    no words(id, _)
+    no uncounted(id)
+    no note(id, _)
+    ...
+  no rule could be shown to make words or uncounted.
+```
+
+In this case a count arrived for a waiting note that does not exist. `answered` then
+stopped the waiting, but `words` (which required the note) was not made, and nor was
+`uncounted`. Making `words` depend on `waiting` instead of `note` fixed it.
+
+What helps a proof go through:
+
+- **A timeout for everything that waits.** A port's handler, or a client, may never answer.
+  A timer (`clock` and a deadline in the state) that ends the wait with a fallback outcome
+  is what makes "eventually" true.
+- **State the bounds the time arithmetic needs.** `always waiting(id, since) => since >= 0`
+  lets the checker compute with the deadline.
+- **Make the outcome depend on what is being waited for**, not on facts that only usually
+  exist.
+
+Examples:
+- `examples/ports/words.ol`: every note waiting for its word count gets one, or is marked
+  uncounted, within 10 s, whatever the port does.
+- Friendzi: every lobby's results screen moves on by its deadline
+  (`eventually stage(l, "results", r, e), e > 0 => go(l, _) || closing(l) by e on clock.`).
+
 ## The HTTP platform
 
 The runtime hands the verified core one raw event per tick: the request's method, target,
@@ -647,6 +726,184 @@ chat are rules, edits persist in SQLite, and the browser client is embedded in t
 program. Run it with
 `OL_DOCKER_FLAGS="-p 8790:8790" bash ol.sh run examples/voxel/voxel.ol --port 8790 --db examples/voxel/voxel.sqlite`.
 
+## Developing
+
+### When a proof fails
+
+A failed key, property or `answers` shows the case the checker could not rule out. When it
+can, the compiler finds concrete facts for that case and runs the rules on them, so the
+message is an example rather than a list of conditions:
+
+```
+cannot prove key health(l, pid): two health facts could agree on it and still differ.
+  One made by line 959: next health(l, p, ...) :- damage(l, p, d), go(l, "results"), health(l, p, h), ...
+  and one by line 961: next health(l, p, h) :- health(l, p, h), not go(l, "cancel"), not out(l, p).
+  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
+    damage("a", 1, 2)
+    go("a", "results")
+    health("a", 1, 1)
+    no go("a", "cancel")
+    no out("a", 1)
+  the rule at line 959 makes health("a", 1, 0)
+  the rule at line 961 makes health("a", 1, 1)
+  Suggested fix (with it, the checker proves these two rules agree on the key; `ol check --fix` applies it):
+    line 961: add `not damage(l, p, _)`
+```
+
+The example meets every key and property the proof assumes (for a state key, the key
+itself in the current state), and is cut down to the facts it needs. When a whole tick of
+the program on just the example's input and state facts does the same, the message says
+so: then it is a bug unless the program can never reach that state. When it does not,
+the case needs views to be as the example shows, which the program may never make: state
+a property of those views.
+
+**Suggested fixes** are found by trying small edits (`not` the fact one rule reacts to in
+the other rule; `not R(key, _)` in a rule that creates `R` facts; the failing part of a
+property as a condition) and keeping one only if the verified checker proves the failing
+case with it. `ol check FILE --fix` applies them to the file and checks again, until it
+passes or has nothing more to suggest. A fix is still an edit to read: it can make a rule
+fire less often than intended (`n + 10 <= 100` keeps scores in bounds by not adding to
+high ones).
+
+### The proof cache
+
+Every proof the compiler needs is an obligation that carries only the part of the program
+it reads: the declarations, properties and keys of the relations its rules mention, and
+the rules a closure may use. `theories/Cache.v` proves the result of each one is the same
+on that slice as on the whole program, and that the whole-program checks computed with a
+cache imply the original ones, assuming only that the cache never says an obligation
+holds when it does not.
+
+So proofs are remembered: within a compile (the compiler's own per-item proofs and the
+verified whole-program checks share them), and from one compile to the next in
+`.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's build and the
+obligation. Editing one rule re-proves only what that rule, or a property or key it
+relies on, is part of: in Friendzi, a cold check proves 628 server and 1065 client
+obligations; after an edit, a handful. `ol check` reports it (`628 proofs reused from
+earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
+neither reads nor writes the cache.
+
+### Dev mode
+
+`ol run FILE --dev` starts serving at once, before anything is proved: every declared key
+and `answers`, and the properties about a fact's own columns, are checked on every tick
+instead, and a separate `ol check` proves the program in the background. When it is
+done, the server switches to the proved version (which checks less on every tick).
+
+The server watches the program, its client, its modules and its widgets. On a change it
+compiles the new version (without proving), runs it at once with the state it has
+(relations whose declaration changed start empty; with `--db`, their tables are dropped
+and re-created, and the log says how many facts went), tells every page to reload, and
+proves the new version in the background. A page in dev mode shows a small badge with
+the proof's progress; a failure shows its whole message, with its example and fix.
+
+### Dev tools: what happened, and why
+
+In dev mode, `/_ol/debug` lists the recent ticks (idle clock ticks hidden). A tick shows
+its input facts, the state facts it added and removed, its outputs, and every view's facts
+in it. Click a fact to see **why** it holds: the rule that made it and the facts that rule
+read, each of which can be asked why in turn. This costs nothing at run time: a tick is a
+function of the state before it and its inputs, so the server keeps only those two
+(shared with the live state) and recomputes the rest with the verified core when asked.
+
+**Go back** sets the live state to the state before any recent tick (stored too, with
+`--db`), and reloads the pages: replay a bug from just before it happened.
+
+**Recordings.** `ol run FILE --record LOG` writes every event to LOG (and the state it
+started from). `ol replay FILE LOG` runs them through FILE again and reports any tick
+that fails; `ol replay NEW.ol LOG --against OLD.ol` runs both versions on the same events
+and lists the ticks whose outputs differ: real traffic as a regression test.
+
+### Modules
+
+`use "file.ol".` brings in the declarations of another file (once, however many files
+use it; relative to the file that says it). A module may declare a relation or function
+the program also declares, if it is exactly the same. Errors in a module name its file.
+The standard modules are in `std/` (`use "std/..."`):
+
+| module | gives |
+|---|---|
+| `std/ws.ol` | `said(rid, conn, what)`: the tick's message by its first word (one per tick, so rules reacting to different messages never fire together); `now(t)`; `conn_closed(conn)` |
+| `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
+| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
+
+A module's rules and properties are proved with the program that uses it (and, through
+the proof cache, only once).
+
+## Extending: ports, widgets and other front ends
+
+### Ports: code outside the program
+
+A port is a process the platform runs beside the program, for what rules cannot do
+(storage services, mail, image processing, an API call):
+
+```
+extern counter = "python3 wordcount.py".
+output count(rid: int, id: int, text: str) to counter
+input  counted(rid: int, id: int, words: int) from counter
+always counted(rid, id, words) => words >= 0 && words <= 100000.
+```
+
+Facts of `count` go to the handler after their tick is stored. Each message the handler
+sends back is an event of its own (one tick, `Platform.EvExtern`), whose fact
+`counted(rid, ...)` is decoded by the verified decoder.
+
+A property of a port's input is its **contract**: `Platform.inputs_of` lets a message in
+only if it meets it (the platform logs one that does not and drops it), and
+`Platform.inputs_inv` proves every input fact meets the contracts. So the rules may rely
+on it, as `words(id, n) => n <= 100000` does in `examples/ports/words.ol`. A contract is
+about the message's own columns. The handler's code is not part of what is proved: the
+proofs hold whatever it sends.
+
+Handlers speak ol's wire format (the one client messages use), one message framed as its
+length in bytes, a newline, then the message. `runtime/ports/olport.py` and
+`runtime/ports/olport.js` do that for Python and Node:
+
+```python
+import olport
+for name, fields in olport.messages():
+    if name == "count":
+        note_id, text = fields
+        olport.send("counted", note_id, len(text.split()))
+```
+
+### Widgets: custom elements in a page
+
+A page drawn from facts cannot draw pixels. A client program can load JavaScript custom
+elements for that, and use them as elements:
+
+```
+widget "pad.js".
+input widget(rid: int, kind: str, key: int, name: str, value: str)
+page { ... <ol-pad #pad[0] strokes={s}></ol-pad> ... }
+stroke(rid, p) :- widget(rid, "pad", 0, "stroke", p), p != "", len(p) <= 4000.
+```
+
+The platform serves the script (relative to the client program), and `ol-dom.js` loads it
+before it draws. The program gives a widget its data as attributes; the widget reports
+what happens with `this.dispatchEvent(new CustomEvent("ol", {bubbles: true, composed:
+true, detail: {name, value}}))`, which becomes the fact `widget(rid, kind, key, name,
+value)` for the element ol drew it as (one per tick). A widget draws inside its own shadow
+root: ol-dom.js owns the element's children. `examples/pad` is a shared drawing pad: the
+strokes are server state shared with every connection, drawn by a canvas widget.
+
+### TypeScript clients
+
+`ol gen ts FILE [OUT.ts]` writes a typed client for the server FILE: the messages each side
+sends (as types, with their field names), the wire encoding, and a class that keeps a copy
+of every shared relation the way `Replica.v`'s client does:
+
+```ts
+import { OlClient } from "./pad_client";
+const c = new OlClient();                   // the page's own server, /ws
+c.onState(s => draw(s.line));               // s.line: { id: number; points: string }[]
+c.send("stroke", { points: "10,10 20,20" }); // only what the server declares it receives
+c.on("welcome", w => console.log(w.code));  // typed messages from the server
+```
+
+So an existing TypeScript or JavaScript front end (or a mobile app) can use an ol server.
+The generated code uses only erasable TypeScript syntax, and passes `tsc --strict`.
+
 ## What is trusted
 
 | part | status |
@@ -672,6 +929,11 @@ program. Run it with
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
+| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
+| counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
+| `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
+| a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it to turn "the first clock tick at or after the deadline" into time |
+| port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts) |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,

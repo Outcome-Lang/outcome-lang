@@ -1,14 +1,26 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--check-budget N]
+     ol check FILE [--strict] [--fix] [--fresh] [--check-budget N]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
+     ol run FILE --dev [...]          serve FILE at once, unproved, and prove it in the
+                                      background; reload when FILE (or its client) changes;
+                                      dev tools (tick history, why, time travel) at /_ol/debug
+     ol run FILE ... --record LOG     also record every event to LOG
+     ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol replay FILE LOG [--against OLD.ol]
+                                      run LOG's events through FILE again (and OLD.ol, comparing)
 
    --strict rejects a program with any outcome that is not proved (a
    [checked key ...] or [checked answers ...] the compiler could not prove).
    --check-budget N gives the checker's case splitter N steps per proof
-   (default 1000000); a proof that runs out says so ("gave up"). *)
+   (default 1000000); a proof that runs out says so ("gave up").
+   --fix applies the fixes the compiler suggests for failed proofs (each one
+   checked by the verified checker) to FILE, and compiles again.
+   Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
+   proof's result depends only on what it is kept under); --fresh proves
+   everything again. *)
 
 open Olc
 
@@ -18,11 +30,58 @@ let read_file f =
   close_in ic;
   s
 
-let compile file =
-  try Elab.compile (read_file file)
+(* --fix: apply the fixes the compiler suggests (each checked by the
+   verified checker) and compile again, until it compiles or has none *)
+let fix = Array.exists (( = ) "--fix") Sys.argv
+
+let apply_fixes file (fixes : (Ast.pos * string) list) =
+  let src = read_file file in
+  let starts = ref [ 0 ] in
+  String.iteri (fun i c -> if c = '\n' then starts := (i + 1) :: !starts) src;
+  let starts = Array.of_list (List.rev !starts) in
+  let offset (p : Ast.pos) = starts.(p.line - 1) + p.col - 1 in
+  (* from the end, so earlier offsets stay right *)
+  let sorted = List.sort (fun (a, _) (b, _) -> compare (offset b) (offset a)) fixes in
+  let out =
+    List.fold_left
+      (fun s (p, text) ->
+        let o = offset p in
+        String.sub s 0 o ^ text ^ String.sub s o (String.length s - o))
+      src sorted
+  in
+  let oc = open_out_bin file in
+  output_string oc out;
+  close_out oc;
+  List.iter
+    (fun ((p : Ast.pos), text) ->
+      Printf.printf "%s:%d: fixed: added `%s`\n%!" file p.line (String.sub text 2 (String.length text - 2)))
+    (List.rev sorted)
+
+let fresh = Array.exists (( = ) "--fresh") Sys.argv
+
+(* what the proof cache did for the last program compiled *)
+let cache_note = ref ""
+
+let rec compile ?(round = 1) file =
+  Proofcache.start ~fresh file;
+  try
+    let p = Elab.compile ~file (read_file file) in
+    Proofcache.finish ();
+    let reused, checked = Proofcache.stats () in
+    cache_note :=
+      if reused = 0 && checked = 0 then ""
+      else Printf.sprintf "; %d proofs reused from earlier compiles, %d checked now" reused checked;
+    p
   with Ast.Error (p, msg) ->
-    Printf.eprintf "%s:%s: %s\n" file (Ast.show_pos p) msg;
-    exit 1
+    let own = List.filter (fun ((q : Ast.pos), _) -> Ast.file_of q = None) !Elab.fixes in
+    if fix && own <> [] && round <= 20 then begin
+      apply_fixes file own;
+      compile ~round:(round + 1) file
+    end
+    else begin
+      Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
+      exit 1
+    end
 
 (* outcomes left to run-time monitors: [checked] ones the compiler could not prove *)
 let unproved (p : Elab.program) = List.length p.Elab.keys + List.length p.Elab.answers
@@ -35,7 +94,7 @@ let strict file (p : Elab.program) =
     exit 1
   end
 
-let summary ?(indent = "") (p : Elab.program) =
+let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
   pr "ok: %d relations, %d rules in %d strata (+%d next rules); verified checker accepted\n"
     (List.length p.Elab.rels) p.Elab.nrules
@@ -67,6 +126,15 @@ let summary ?(indent = "") (p : Elab.program) =
     pr "proved of the platform's inputs (theories/Platform.v):\n";
     List.iter (fun rp -> pr "       %s\n" (Elab.show_prop rp)) p.Elab.platform
   end;
+  List.iter
+    (fun (port, cmd) ->
+      let names l = String.concat ", " (List.filter_map (fun (r, q) -> if q = port then Some r else None) l) in
+      pr "port %s (runs %s): sends it %s; it sends %s\n" port cmd (names p.Elab.ports_out) (names p.Elab.ports_in))
+    p.Elab.externs;
+  if p.Elab.contract_report <> [] then begin
+    pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
+    List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report
+  end;
   if p.Elab.inferred <> [] then begin
     pr "inferred of views, and proved:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.inferred
@@ -86,8 +154,9 @@ let summary ?(indent = "") (p : Elab.program) =
   (let total = List.fold_left (fun a (_, t) -> a +. t) 0. p.Elab.check_times in
    let slow_after = match Sys.getenv_opt "OL_SLOW_SECS" with Some s -> float_of_string s | None -> 2.0 in
    let slow = List.filter (fun (_, t) -> t >= slow_after) p.Elab.check_times in
-   pr "proofs took %.1f s of CPU%s\n" total
-     (match p.Elab.check_times with (l, t) :: _ when t >= 0.05 -> Printf.sprintf " (slowest: %s, %.1f s)" l t | _ -> "");
+   pr "proofs took %.1f s of CPU%s%s\n" total
+     (match p.Elab.check_times with (l, t) :: _ when t >= 0.05 -> Printf.sprintf " (slowest: %s, %.1f s)" l t | _ -> "")
+     cache;
    List.iter
      (fun (l, t) ->
        pr "WARNING: slow proof: %s took %.1f s of CPU (more rules or || make it grow fast; timings vary with load)\n" l t)
@@ -96,6 +165,10 @@ let summary ?(indent = "") (p : Elab.program) =
    if n > 0 then
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
+  if p.Elab.live_report <> [] then begin
+    pr "proved to happen (theories/Live.v; by the first tick at or after the deadline, or of the event named):\n";
+    List.iter (fun l -> pr "       %s\n" l) p.Elab.live_report
+  end;
   if p.Elab.next_report <> [] then begin
     pr "proved across ticks (each new state, against the tick that made it):\n";
     List.iter
@@ -116,6 +189,7 @@ let client_of file (p : Elab.program) =
         exit 1
       end;
       let c = compile path in
+      let cache = !cache_note in
       let errs, report = Elab.check_pair p c in
       if errs <> [] then begin
         Printf.eprintf "%s:%s: the server and its client do not fit together:\n" file (Ast.show_pos pos);
@@ -123,10 +197,49 @@ let client_of file (p : Elab.program) =
         exit 1
       end;
       Printf.printf "client %s (runs in the browser on ol.js; agrees with the server on every message):\n" path;
-      summary ~indent:"  " c;
+      summary ~indent:"  " ~cache c;
       List.iter (fun l -> Printf.printf "  %s\n" l) report;
       (* the browser gets it compiled and proved: ol.js only runs it *)
       Some c
+
+let rec record_opt = function "--record" :: f :: _ -> Some f | _ :: r -> record_opt r | [] -> None
+
+(* ---------- replay ---------- *)
+
+let describe (ev : Oc_core.event) =
+  let open Oc_core in
+  match ev with
+  | EvHttp (_, m, t, _, _) -> m ^ " " ^ t
+  | EvBoot _ -> "boot"
+  | EvClock _ -> "clock"
+  | EvWsOpen (_, c) -> Printf.sprintf "ws #%d opened" (Zint.int_of_z c)
+  | EvWsMsg (_, c, t) -> Printf.sprintf "ws #%d %s" (Zint.int_of_z c) (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
+  | EvWsClose (_, c) -> Printf.sprintf "ws #%d closed" (Zint.int_of_z c)
+  | EvExtern (_, t) -> "port: " ^ (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
+
+(* Runs a recording's events through [p] from the recording's starting state:
+   for each event, what the tick sent (or why it failed); and the final state. *)
+let replay_run (p : Elab.program) (r : Devtools.recording) =
+  let open Oc_core in
+  let state = ref (add_facts r.Devtools.start []) in
+  let results =
+    List.map
+      (fun (rid, ev) ->
+        let inputs = inputs_of p.Elab.prog.decls (Server.schema p) ev in
+        let res =
+          match tick 100_000 p.Elab.prog !state inputs with
+          | None -> Error "no fixpoint"
+          | Some (st', out) -> (
+              match Server.violations p inputs st' out with
+              | [] ->
+                  state := st';
+                  Ok (List.sort compare (List.map Zint.show_fact (Server.mine rid out)))
+              | errs -> Error (String.concat "; " errs))
+        in
+        (rid, ev, res))
+      r.Devtools.events
+  in
+  (results, !state)
 
 let () =
   (* --check-budget N, wherever it is *)
@@ -142,28 +255,149 @@ let () =
   match Array.to_list Sys.argv with
   | _ :: "check" :: file :: rest ->
       let p = compile file in
-      summary p;
+      summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)
-  | _ :: "run" :: file :: rest ->
+  | _ :: "gen" :: "ts" :: file :: rest ->
+      (* a typed TypeScript client for the server [file] *)
       let p = compile file in
-      summary p;
-      if List.mem "--strict" rest then strict file p;
-      let client = client_of file p in
+      let ts = Gents.generate ~file:(Filename.basename file) p in
+      (match rest with
+       | out :: _ when out.[0] <> '-' ->
+           let oc = open_out_bin out in
+           output_string oc ts;
+           close_out oc;
+           Printf.printf "wrote %s (%d messages to the server, %d from it, %d shared relations)\n" out
+             (List.length (List.filter (fun (i, _, _) -> i) p.Elab.msg_decls))
+             (List.length (List.filter (fun (i, _, _) -> not i) p.Elab.msg_decls))
+             (List.length p.Elab.shares)
+       | _ -> print_string ts)
+  | _ :: "replay" :: file :: recf :: rest ->
+      (* replays recorded traffic: every tick again, from the recording's
+         starting state; with --against OLD.ol, both versions, compared *)
+      let p = compile file in
+      let r = try Devtools.load_recording recf with Sys_error m | Failure m -> prerr_endline m; exit 1 in
+      let results, final = replay_run p r in
+      let failed = List.filter (fun (_, _, res) -> Result.is_error res) results in
+      Printf.printf "replayed %d events from %s against %s: %d ticks failed; final state %d facts\n" (List.length results) recf file
+        (List.length failed) (List.length final);
+      List.iteri
+        (fun i (rid, ev, res) ->
+          if i < 10 then match res with Error e -> Printf.printf "  rid %d (%s): %s\n" rid (describe ev) e | Ok _ -> ())
+        failed;
+      let diffs =
+        match rest with
+        | "--against" :: old :: _ ->
+            let q = compile old in
+            let results', _ = replay_run q r in
+            let d =
+              List.filter_map
+                (fun ((rid, ev, a), (_, _, b)) -> if a = b then None else Some (rid, ev, a, b))
+                (List.combine results results')
+            in
+            Printf.printf "against %s: %d of %d ticks differ\n" old (List.length d) (List.length results);
+            let show = function Ok l -> String.concat " " l | Error e -> "FAILED: " ^ e in
+            List.iteri
+              (fun i (rid, ev, a, b) ->
+                if i < 10 then
+                  Printf.printf "  rid %d (%s)\n    new: %s\n    old: %s\n" rid (describe ev)
+                    (let x = show a in if String.length x > 200 then String.sub x 0 200 ^ "..." else x)
+                    (let x = show b in if String.length x > 200 then String.sub x 0 200 ^ "..." else x))
+              d;
+            List.length d
+        | _ -> 0
+      in
+      if failed <> [] || diffs > 0 then exit 1
+  | _ :: "run" :: file :: rest when List.mem "--dev" rest ->
+      (* dev mode: start at once, unproved (every key and answers checked on
+         each tick); prove in the background; reload when the source changes *)
+      let client_path (p : Elab.program) =
+        Option.map (fun (f, _) -> Filename.concat (Filename.dirname file) f) p.Elab.client_file
+      in
+      let build () =
+        let at = ref file in
+        try
+          let p = Elab.compile ~file (read_file file) in
+          let c =
+            match client_path p with
+            | Some path ->
+                at := path;
+                let c = Elab.compile ~file:path (read_file path) in
+                (match Elab.check_agreement p c with
+                 | [] -> ()
+                 | e :: _ -> raise (Ast.Error ({ Ast.line = 1; col = 1 }, "the server and its client do not fit together: " ^ e)));
+                Some c
+            | None -> None
+          in
+          Ok (p, c)
+        with Ast.Error (pos, msg) -> Error (Printf.sprintf "%s: %s" (Ast.where !at pos) (Ast.readable msg))
+      in
+      let quick () =
+        Elab.proving := false;
+        Fun.protect ~finally:(fun () -> Elab.proving := true) build
+      in
+      let reprove () =
+        (* everything is in the proof cache once the prover is done *)
+        Proofcache.start ~fresh:false file;
+        match build () with
+        | Ok (p, c) ->
+            Proofcache.finish ();
+            Some (p, c)
+        | Error m ->
+            Printf.printf "dev: %s\n%!" m;
+            None
+      in
+      let p, client =
+        match quick () with
+        | Ok pc -> pc
+        | Error m ->
+            prerr_endline m;
+            exit 1
+      in
+      let files () =
+        file :: Option.to_list (client_path p) @ !Elab.modules_used
+        @ (match (client_path p, client) with
+           | Some cp, Some c -> List.map (Filename.concat (Filename.dirname cp)) c.Elab.widgets
+           | _ -> [])
+      in
       let rec opts port db import = function
-        | "--strict" :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--dev") :: r -> opts port db import r
         | "--check-budget" :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
+        | "--record" :: _ :: r -> opts port db import r
         | [] -> (port, db, import)
         | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
       in
       let port, db_path, import = opts 8080 None None rest in
-      (try Server.serve p ~port ~db_path ~import ~client
+      Printf.printf "dev mode: running %s unproved (keys, answers and properties are checked on every tick until it is proved)\n%!" file;
+      (try
+         Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+           ~dev:{ Server.files; main = file; recompile = quick; reprove }
        with Ast.Error (pos, msg) ->
-         Printf.eprintf "%s:%s: %s\n" file (Ast.show_pos pos) msg;
+         Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
+         exit 1)
+  | _ :: "run" :: file :: rest ->
+      let p = compile file in
+      summary ~cache:!cache_note p;
+      if List.mem "--strict" rest then strict file p;
+      let client = client_of file p in
+      let rec opts port db import = function
+        | ("--strict" | "--fix" | "--fresh") :: r -> opts port db import r
+        | "--check-budget" :: _ :: r -> opts port db import r
+        | "--port" :: n :: r -> opts (int_of_string n) db import r
+        | "--db" :: f :: r -> opts port (Some f) import r
+        | "--import" :: f :: r -> opts port db (Some f) r
+        | "--record" :: _ :: r -> opts port db import r
+        | [] -> (port, db, import)
+        | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
+      in
+      let port, db_path, import = opts 8080 None None rest in
+      (try Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+       with Ast.Error (pos, msg) ->
+         Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--check-budget N] | ol run FILE [--port N] [--db FILE.sqlite [--import OLD.state]] [--strict] [--check-budget N]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--strict] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2
