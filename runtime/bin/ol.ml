@@ -1,8 +1,11 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE                    compile and run the verified checker
-     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]]
-                                      serve FILE over HTTP; state persists in SQLite *)
+     ol check FILE [--strict]         compile and run the verified checker
+     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict]
+                                      serve FILE over HTTP; state persists in SQLite
+
+   --strict rejects a program with any outcome that is not proved (a
+   [checked key ...] or [checked answers ...] the compiler could not prove). *)
 
 open Olc
 
@@ -17,6 +20,17 @@ let compile file =
   with Ast.Error (p, msg) ->
     Printf.eprintf "%s:%s: %s\n" file (Ast.show_pos p) msg;
     exit 1
+
+(* outcomes left to run-time monitors: [checked] ones the compiler could not prove *)
+let unproved (p : Elab.program) = List.length p.Elab.keys + List.length p.Elab.answers
+
+let strict file (p : Elab.program) =
+  let n = unproved p in
+  if n > 0 then begin
+    Printf.eprintf "%s: --strict: %d outcome%s not proved (marked checked); prove %s or drop --strict\n" file n
+      (if n = 1 then " is" else "s are") (if n = 1 then "it" else "them");
+    exit 1
+  end
 
 let summary ?(indent = "") (p : Elab.program) =
   let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
@@ -60,6 +74,10 @@ let summary ?(indent = "") (p : Elab.program) =
     pr "keys and answers:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
   end;
+  (let n = unproved p in
+   if n > 0 then
+     pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
+       n (if n = 1 then "" else "s"));
   if p.Elab.next_report <> [] then begin
     pr "proved across ticks (each new state, against the tick that made it):\n";
     List.iter
@@ -93,15 +111,18 @@ let client_of file (p : Elab.program) =
 
 let () =
   match Array.to_list Sys.argv with
-  | _ :: "check" :: file :: _ ->
+  | _ :: "check" :: file :: rest ->
       let p = compile file in
       summary p;
+      if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)
   | _ :: "run" :: file :: rest ->
       let p = compile file in
       summary p;
+      if List.mem "--strict" rest then strict file p;
       let client = client_of file p in
       let rec opts port db import = function
+        | "--strict" :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -114,5 +135,5 @@ let () =
          Printf.eprintf "%s:%s: %s\n" file (Ast.show_pos pos) msg;
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE | ol run FILE [--port N] [--db FILE.sqlite [--import OLD.state]]";
+      prerr_endline "usage: ol check FILE [--strict] | ol run FILE [--port N] [--db FILE.sqlite [--import OLD.state]] [--strict]";
       exit 2

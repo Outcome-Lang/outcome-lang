@@ -645,6 +645,56 @@ let relevant (lits : C.lit list) : C.lit list =
       let keep = grow seed in
       List.filter (fun l -> List.memq l keep) lits
 
+(* What the checker cannot see into, in the rules behind a failing case:
+   expressions it cannot translate, aggregates, and multiplication of two
+   variables. With none of these, the case only uses what it reasons about
+   completely, so it can most likely really happen. *)
+let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (rules : (C.rule * pos) list)
+    (lits : C.lit list) : string list =
+  let opaque e = C.tr (fun x -> Some (C.TA (C.AV x))) e = None in
+  (* an opaque head column matters only if the case is about it *)
+  let mentioned i = List.exists (fun l -> List.mem (C.AH i) (lit_atoms l)) lits in
+  let per ((r : C.rule), (rp : pos)) =
+    List.concat
+      (List.mapi
+         (fun i e ->
+           if opaque e && mentioned i && not (skip_col i) then
+             [ Printf.sprintf "%s.%s, computed by an expression it cannot translate (line %d)" r.C.head
+                 (col r.C.head i) rp.line ]
+           else [])
+         r.C.head_args)
+    @ List.filter_map
+        (function
+          | C.LGuard e when opaque e -> Some (Printf.sprintf "a condition at line %d" rp.line)
+          | C.LBind (x, e) when opaque e -> Some (Printf.sprintf "%s = ... at line %d" (clean x) rp.line)
+          | _ -> None)
+        r.C.body
+    @ match r.C.ragg with Some _ -> [ Printf.sprintf "the aggregate at line %d" rp.line ] | None -> []
+  in
+  let is_const = function C.TC _ -> true | _ -> false in
+  let rec nl (t : C.tm) =
+    match t with
+    | C.TBin ((C.OMul | C.ODiv | C.OMod), a, b) -> ((not (is_const a)) && not (is_const b)) || nl a || nl b
+    | C.TBin (_, a, b) -> nl a || nl b
+    | C.TUn (_, a) -> nl a
+    | C.TIf (x, a, b) -> nl x || nl a || nl b
+    | _ -> false
+  in
+  let nonlinear = List.exists (function C.LTrue t | C.LFalse t -> nl t) lits in
+  List.fold_left
+    (fun acc x -> if List.mem x acc then acc else acc @ [ x ])
+    []
+    (List.concat_map per rules @ if nonlinear then [ "multiplication or division of two variables" ] else [])
+
+let hint ?(outcome = "") (parts : string list) : string =
+  match parts with
+  | [] ->
+      "\n  This case only involves what the checker reasons about completely (equalities, constants,\n  facts present or absent, linear arithmetic), so it can most likely really happen: a bug."
+  | ps ->
+      Printf.sprintf "\n  The checker cannot see into: %s.\n  If this case cannot happen, state a property that rules it out%s"
+        (String.concat "; " ps)
+        (if outcome = "" then "." else Printf.sprintf ", or mark it `checked %s`." outcome)
+
 let explain_failure c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list) =
   let name = atom_name c r in
   let shown =
@@ -653,9 +703,14 @@ let explain_failure c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list
       [] (relevant (List.rev lits))
   in
   let rule_text = match span_of rp with Some t -> t | None -> "(rule)" in
+  let col rel i =
+    match List.assoc_opt rel c.rels with
+    | Some ri -> ( match List.nth_opt ri.cols i with Some (n, _) -> n | None -> string_of_int i)
+    | None -> string_of_int i
+  in
   error d.ppos
-    "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s\n  and nothing rules out a case where:\n    %s\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...)."
-    d.ptext rp.line r.C.head rule_text (String.concat "\n    " shown)
+    "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s\n  and nothing rules out a case where:\n    %s\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).%s"
+    d.ptext rp.line r.C.head rule_text (String.concat "\n    " shown) (hint (opaque_parts ~col [ (r, rp) ] lits))
 
 (* ---------- inferring what is true of views ---------- *)
 
@@ -1076,8 +1131,7 @@ let compile (src : string) : program =
     let fix = Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) in
     let line_text rp = Printf.sprintf "line %d: %s" rp.line (match span_of rp with Some t -> t | None -> "(rule)") in
     match List.find_opt (fun ((ru : C.rule), _) -> ru.C.ragg <> None) writers with
-    | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.
-%s" text (line_text rp) fix
+    | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.\n%s" text (line_text rp) fix
     | None -> (
         let pairs = List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers in
         let failing =
@@ -1089,8 +1143,7 @@ let compile (src : string) : program =
             pairs
         in
         match failing with
-        | None -> Printf.sprintf "%s.
-%s" text fix
+        | None -> Printf.sprintf "%s.\n%s" text fix
         | Some (r1, p1, r2, p2, lits) ->
             let i1 = C.insts r1.C.body and i2 = C.insts r2.C.body in
             let all = i1 @ i2 in
@@ -1148,15 +1201,22 @@ let compile (src : string) : program =
               List.fold_left (fun acc l -> let x = show l in if List.mem x acc then acc else acc @ [ x ]) []
                 (List.filter keep lits)
             in
+            let aggs = List.sort_uniq compare (List.map fst agg_keys) in
+            let agg_reads =
+              List.filter_map
+                (fun (rel, _) -> if List.mem rel aggs then Some (Printf.sprintf "the contents of %s (an aggregate)" rel) else None)
+                all
+            in
+            let parts =
+              opaque_parts
+                ~skip_col:(fun i -> List.nth_opt r1.C.head_args i = List.nth_opt r2.C.head_args i)
+                ~col [ (r1, p1); (r2, p2) ] lits
+              @ List.sort_uniq compare agg_reads
+            in
             Printf.sprintf
-              "%s: two %s facts could agree on it and still differ.
-  One made by %s
-  and one by %s
-  and nothing rules out a case where (the second rule's names are primed):
-    %s
-%s"
-              text r (line_text p1) (line_text p2) (String.concat "
-    " shown) fix)
+              "%s: two %s facts could agree on it and still differ.\n  One made by %s\n  and one by %s\n  and nothing rules out a case where (the second rule's names are primed):\n    %s%s"
+              text r (line_text p1) (line_text p2) (String.concat "\n    " shown)
+              (hint ~outcome:("key " ^ key_text k) parts))
   in
   let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
   let keys_report =
@@ -1219,8 +1279,27 @@ let compile (src : string) : program =
         let is_fact = function C.LTrue (C.TA (C.AE _)) | C.LFalse (C.TA (C.AE _)) -> true | _ -> false in
         let lits = List.filter (fun l -> not (is_fact l)) lits @ List.filter is_fact lits in
         let shown = List.fold_left (fun acc l -> let s = show l in if List.mem s acc then acc else acc @ [ s ]) [] lits in
-        if shown = [] then "" else "
-         no rule answers a " ^ src ^ " where: " ^ String.concat ", " shown
+        if shown = [] then "" else "\n         no rule answers a " ^ src ^ " where: " ^ String.concat ", " shown
+  in
+  (* what the answer checker cannot see into: target rules it cannot use at
+     all, and nonlinear arithmetic in the case *)
+  let answer_parts (src, k, targets) =
+    let unusable =
+      List.filter_map
+        (fun ((ra : C.rule), (rp : pos)) ->
+          match List.assoc_opt ra.C.head targets with
+          | Some ko when ra.C.rwhen = C.Now && C.fire src k ko ra [] = None ->
+              let why =
+                if ra.C.ragg <> None then "it aggregates"
+                else if List.exists (function C.LBind _ -> true | _ -> false) ra.C.body then "it binds a variable with ="
+                else "two facts it reads share a variable the request does not give, or a condition it cannot translate"
+              in
+              Some (Printf.sprintf "the rule at line %d (%s)" rp.line why)
+          | _ -> None)
+        rules
+    in
+    let lits = match C.answer_case cdecls props src k targets defs with Some (l, _) -> l | None -> [] in
+    unusable @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
   in
   let keys_report =
     keys_report
@@ -1239,16 +1318,13 @@ let compile (src : string) : program =
           else
             Some
               ( p,
-                Printf.sprintf "cannot prove %s%s
-  Fix the rules, or write `checked %s.` to check it on every tick instead."
-                  (answer_text a) (answer_why a) (answer_text a) ))
+                Printf.sprintf "cannot prove %s%s%s" (answer_text a) (answer_why a)
+                  (hint ~outcome:(answer_text a) (answer_parts a)) ))
         answers_c
   in
   (match unproved with
    | [] -> ()
-   | (p, _) :: _ -> error p "%s" (String.concat "
-
-" (List.map snd unproved)));
+   | (p, _) :: _ -> error p "%s" (String.concat "\n\n" (List.map snd unproved)));
   let msgs dir =
     List.filter_map
       (function

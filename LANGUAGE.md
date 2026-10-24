@@ -225,7 +225,26 @@ checked key note(id).
 
 A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
 it on every tick, and if it fails the tick is rolled back and the client gets a 500
-naming it. `ol check` lists every outcome as proved or as checked on every tick.
+naming it. `ol check` lists every outcome as proved or as checked on every tick, and
+warns when any is not proved. `ol check --strict` and `ol run --strict` reject such a
+program, for deployments where everything must be proved.
+
+`checked` is never added by the compiler: it cannot tell in general whether a failing
+case can really happen. Instead, every "cannot prove" message (for properties too) says
+which kind of failure it looks like:
+
+- the case only involves what the checker reasons about completely (equalities,
+  constants, facts present or absent, linear arithmetic): it can most likely really
+  happen, so it is a bug to fix;
+- or it names what the checker cannot see into: an expression it cannot translate (a
+  fold, a template), the contents of an aggregate, a rule the answer checker cannot use,
+  or multiplication of two variables. Then the case may be impossible for reasons the
+  checker misses; state a property that rules it out, or mark the outcome `checked`.
+
+Legitimate uses of `checked` are mostly the second kind, plus facts true for reasons
+outside the program (an upstream service's unique ids). Even then, handling the case in
+the rules is usually better: `not todo(rid, _, _)` turns a possible id collision into a
+defined outcome instead of a 500.
 
 **Keys** (`theories/Static.v`). For two rules that make `R` facts, the checker assumes
 two solutions with equal key columns and derives that the facts are equal. It uses:
