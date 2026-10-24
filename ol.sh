@@ -9,5 +9,5 @@ cd "$(dirname "$0")"
 host_dir="$(pwd -W 2>/dev/null || pwd)"
 build='cd runtime && dune build --display=quiet 2>&1 && cd .. &&'
 [ "${OL_NO_BUILD:-0}" = 1 ] && build=''
-MSYS_NO_PATHCONV=1 docker run --rm ${OL_DOCKER_FLAGS:-} -v "$host_dir":/work -w /work ol-dev:par \
+MSYS_NO_PATHCONV=1 docker run --rm --init ${OL_DOCKER_FLAGS:-} -v "$host_dir":/work -w /work ol-dev:par \
   opam exec --switch=5.3.0+flambda -- bash -c "$build"' ./runtime/_build/default/bin/ol.exe "$@"' -- "$@" </dev/null

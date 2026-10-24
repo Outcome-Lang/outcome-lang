@@ -212,6 +212,25 @@ single proof that takes 2 seconds or more (`OL_SLOW_SECS` changes the threshold)
 proof that is growing gets noticed before it gives up. `--check-budget N` on `ol check`
 or `ol run` sets the budget: lower it in CI to fail fast, raise it for a hard proof.
 
+Steps bound the size of a case split, not its time: one step can be slow when the rules are
+large (a page template of hundreds of elements, big inlined functions), so each proof also
+has a wall-clock limit of 60 seconds, and so does each search for an example that explains a
+failed one. A proof that runs out of time is not proved, like one that runs out of steps,
+and the message says which proof gave up and after how long:
+
+```
+cannot prove key node(kind, key): gave up looking for an example of why after 60 s (the time
+  limit; OL_PROOF_SECS or --proof-secs N gives it longer)
+```
+
+`--proof-secs N` (or `OL_PROOF_SECS`) changes the limit; 0 turns it off. Explaining a key
+that is not proved only looks at pairs of rules that could make the same key (rules that
+write different constants in its columns cannot), as the verified check does.
+
+A key that fails often takes others with it: views read by many rules, and the keys of
+state, are proved assuming each other, so the first error in the list is usually the cause
+and the rest follow from it. Fix it first.
+
 `OL_TRACE=1 ol check ...` shows on stderr what the checker works on: every proof as it
 starts, the lemmas it guessed about views (kept and dropped), and for a key that takes
 more than 5 seconds, the pairs of rules that took longest. Guessed lemmas and guessed

@@ -3,5 +3,5 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 host_dir="$(pwd -W 2>/dev/null || pwd)"
-MSYS_NO_PATHCONV=1 docker run --rm -v "$host_dir":/work -w /work ol-dev:par \
+MSYS_NO_PATHCONV=1 docker run --rm --init -v "$host_dir":/work -w /work ol-dev:par \
   bash -c 'rocq makefile -f _CoqProject -o Makefile.rocq && make -f Makefile.rocq "$@"' -- "$@"

@@ -1323,6 +1323,46 @@ let timed label f =
   Hashtbl.replace timings label (dt +. Option.value ~default:0. (Hashtbl.find_opt timings label));
   r
 
+(* ---------- a time limit per proof ----------
+
+   The step budget bounds a proof's case split, but one step can be costly
+   (large rules, many facts read, big inlined functions), so a proof could
+   still run for many minutes. So each proof, and each search for an example
+   that explains a failed one, also gets a wall-clock limit: OL_PROOF_SECS or
+   --proof-secs N (60 s by default; 0 turns it off). Running out never proves
+   anything: like running out of steps, the proof is not proved (it gave up),
+   and the message says so. *)
+exception Out_of_time
+
+let proof_secs =
+  ref (match Option.bind (Sys.getenv_opt "OL_PROOF_SECS") float_of_string_opt with Some f -> f | None -> 60.)
+
+let in_limit = ref false
+
+let within (f : unit -> 'a) : 'a option =
+  if !in_limit || !proof_secs <= 0. then Some (f ())
+  else begin
+    in_limit := true;
+    let old = Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Out_of_time)) in
+    let arm secs = ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = secs }) in
+    let stop () = arm 0.; Sys.set_signal Sys.sigalrm old; in_limit := false in
+    arm !proof_secs;
+    match f () with
+    | r -> stop (); Some r
+    | exception Out_of_time -> stop (); None
+    | exception e -> stop (); raise e
+  end
+
+let out_of_time what =
+  Printf.sprintf "gave up %s after %.0f s (the time limit; OL_PROOF_SECS or --proof-secs N gives it longer)" what !proof_secs
+
+(* A proof under the limit: running out of time means not proved. *)
+let timed_proof label (f : unit -> bool) : bool =
+  timed label (fun () ->
+      match within f with
+      | Some b -> b
+      | None -> Printf.eprintf "%s\n%!" (out_of_time ("proving " ^ label)); false)
+
 (* [refute] marks a case it returns only because it ran out of steps *)
 let gave_up lits = List.mem C.gave_up lits
 
@@ -2247,21 +2287,24 @@ let compile ?(file = "") (src : string) : program =
             | Some g -> (
                 match
                   timed (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line) (fun () ->
-                      prove_prop_c ~need_lits:true cdecls props r g pr)
+                      within (fun () -> prove_prop_c ~need_lits:true cdecls props r g pr))
                 with
-                | None -> ()
-                | Some lits when gave_up lits ->
+                | None -> error d.ppos "cannot prove this property: %s" (out_of_time ("proving it for the rule at line " ^ string_of_int rp.line))
+                | Some None -> ()
+                | Some (Some lits) when gave_up lits ->
                     error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
                                          (blowup_sources rules props [ r ]))
-                | Some lits ->
+                | Some (Some lits) ->
                     let example =
                       Option.value ~default:""
-                        (Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
-                           ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
-                           (rel, pr) r lits)
+                        (Option.join
+                           (within (fun () ->
+                                Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
+                                  ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
+                                  (rel, pr) r lits)))
                     in
                     let fix =
-                      match prop_fix cdecls props r g pr with
+                      match Option.join (within (fun () -> prop_fix cdecls props r g pr)) with
                       | Some lit -> fix_text rp [ lit ] "with it, the checker proves the property for this rule"
                       | None -> ""
                     in
@@ -2387,11 +2430,18 @@ let compile ?(file = "") (src : string) : program =
     let times =
       List.concat_map
         (fun r1 ->
-          List.map
+          List.filter_map
             (fun r2 ->
-              let t0 = Sys.time () in
-              ignore (C.key_pair cdecls props known defs ks r1 r2);
-              (Sys.time () -. t0, line r1, line r2))
+              if C.const_clash ks r1 r2 then None
+              else begin
+                let t0 = Sys.time () in
+                let res = C.key_pair cdecls props known defs ks r1 r2 in
+                let dt = Sys.time () -. t0 in
+                if dt > 1. then
+                  Printf.eprintf "        lines %d and %d: %.1fs (%s)\n%!" (line r1) (line r2) dt
+                    (if res = None then "proved" else "not proved");
+                Some (dt, line r1, line r2)
+              end)
             writers)
         writers
     in
@@ -2410,7 +2460,7 @@ let compile ?(file = "") (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
-          let ok = timed (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
+          let ok = timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)
     in
@@ -2463,12 +2513,18 @@ let compile ?(file = "") (src : string) : program =
     in
     go [] (List.filter (fun k -> not (Hashtbl.mem hopeless k)) ordered) None
   in
+  (* the keys of views proved in the first round, when every declared key of
+     state is assumed: a state key that fails is explained with these, so its
+     message shows the first thing that went wrong, not the keys that failed
+     only because it did *)
+  let first_round = ref [] in
   let rec settle_keys ks_state =
     let kd = prove_derived (ki @ ks_state) in
+    if ks_state = declared_state then first_round := kd;
     let ok =
       List.filter
         (fun ((r, ks) as k) ->
-          timed (key_label (r, ks)) (fun () ->
+          timed_proof (key_label (r, ks)) (fun () ->
               C.state_keys_ok_c Proofcache.oracle prog props (ki @ ks_state @ kd) [ k ]))
         ks_state
     in
@@ -2508,7 +2564,11 @@ let compile ?(file = "") (src : string) : program =
     match List.find_opt (fun ((ru : C.rule), _) -> ru.C.ragg <> None) writers with
     | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.\n%s" text (line_text rp) fix
     | None -> (
-        let pairs = List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers in
+        let pairs =
+          List.filter
+            (fun (((r1 : C.rule), _), ((r2 : C.rule), _)) -> not (C.const_clash ks r1 r2))
+            (List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers)
+        in
         let failing_with kctx =
           List.find_map
             (fun (((r1 : C.rule), p1), ((r2 : C.rule), p2)) ->
@@ -2520,7 +2580,7 @@ let compile ?(file = "") (src : string) : program =
         (* the root cause: the case that fails even when every declared state
            key holds now (as the proof of a state key assumes of itself), not
            one that only fails because another key was not proved *)
-        let assumed = kctx @ List.filter (fun x -> not (List.mem x kctx)) declared_state in
+        let assumed = kctx @ List.filter (fun x -> not (List.mem x kctx)) (declared_state @ !first_round) in
         let kctx, failing =
           match failing_with assumed with Some f -> (assumed, Some f) | None -> (kctx, failing_with kctx)
         in
@@ -2649,7 +2709,7 @@ let compile ?(file = "") (src : string) : program =
     if not !proving then ([], answers) else
     List.partition
       (fun (src, k, targets) ->
-        timed (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
+        timed_proof (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
       answers
   in
   if not (C.answers_ok_c Proofcache.oracle prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
@@ -2746,7 +2806,16 @@ let compile ?(file = "") (src : string) : program =
   let unproved =
     if not !proving then [] else
     List.filter_map
-      (fun (k, chk, p) -> if chk || List.mem k proved_keys then None else Some (p, key_why proved_k k))
+      (fun (k, chk, p) ->
+        if chk || List.mem k proved_keys then None
+        else
+          Some
+            ( p,
+              match within (fun () -> key_why proved_k k) with
+              | Some why -> why
+              | None ->
+                  Printf.sprintf "cannot prove key %s: %s.\n  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead."
+                    (key_text k) (out_of_time "looking for an example of why") (key_text k) ))
       keys_c
     @ List.filter_map
         (fun (a, chk, p) ->

@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--check-budget N]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
@@ -18,6 +18,9 @@
    [checked key ...] or [checked answers ...] the compiler could not prove).
    --check-budget N gives the checker's case splitter N steps per proof
    (default 1000000); a proof that runs out says so ("gave up").
+   --proof-secs S gives each proof, and each search for an example of a failed
+   one, S seconds of wall-clock time (default 60, or OL_PROOF_SECS; 0: no
+   limit); running out is not proved, and says so.
    --fix applies the fixes the compiler suggests for failed proofs (each one
    checked by the verified checker) to FILE, and compiles again.
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
@@ -263,6 +266,16 @@ let () =
     | _ :: r -> budget r
     | [] -> ()
   in
+  (* --proof-secs S, wherever it is *)
+  let rec secs = function
+    | "--proof-secs" :: n :: _ -> (
+        match float_of_string_opt n with
+        | Some k when k >= 0. -> Elab.proof_secs := k
+        | _ -> Printf.eprintf "--proof-secs takes a number of seconds (0: no limit)\n"; exit 2)
+    | _ :: r -> secs r
+    | [] -> ()
+  in
+  secs (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
@@ -396,7 +409,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox") :: r -> opts port db import r
-        | ("--check-budget" | "--secret") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -420,7 +433,7 @@ let () =
       let client = client_of file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox") :: r -> opts port db import r
-        | ("--check-budget" | "--secret") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -443,5 +456,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2
