@@ -846,6 +846,12 @@ val canon_lit : tm list list -> lit -> lit
 
 val theory : aenv -> lit list -> bool
 
+val is_or : hf -> bool
+
+val is_hf : hf -> bool
+
+val prune : aenv -> lit list -> hf -> hf
+
 val refute : int -> aenv -> lit list -> hf list -> lit list option
 
 val insts : literal list -> (rel * pat list) list
@@ -1017,3 +1023,93 @@ val import_rule : rel -> rel -> string list -> rule
 val next_wf : reldecl list -> (rel * prop) -> bool
 
 val next_ok : prog -> props -> props -> bool
+
+type query = rel * tm option list
+
+val hor : lit list -> hf -> hf
+
+val hand : lit list -> hf
+
+val implied : (tm * tm) list -> hf -> hf
+
+val nmap : (string -> atom) -> tmap
+
+val pat_eqs_n : (string -> atom) -> int -> int -> pat list -> hf list
+
+val inst_hyps_n :
+  (string -> atom) -> props -> int -> rel -> pat list -> hf list
+
+val body_hyps_n : (string -> atom) -> props -> int -> literal list -> hf list
+
+val head_eqs_n :
+  (string -> atom) -> (int -> atom) -> int -> expr list -> hf list
+
+val pat_arg : (string -> atom) -> pat -> tm option
+
+val neg_queries : (string -> atom) -> literal list -> query list
+
+val numbered_from : 'a1 list -> (int * 'a1) list
+
+val pairs_of0 : 'a1 list -> ('a1 * 'a1) list
+
+val known_keys : (rel * int list) list -> rel -> int list list
+
+val col_pair : int -> int -> int -> tm * tm
+
+val key_hyps : (rel * int list) list -> (rel * pat list) list -> hf list
+
+val query_eqs : int -> tm option list -> (tm * tm) list
+
+val inst_query_hyps : (rel * pat list) list -> query list -> hf list
+
+val cover_eqs : tm option list -> tm option list -> (tm * tm) list option
+
+val cover_hyps : query list -> hf list
+
+val first_vars : pat list -> (string * int) list
+
+val fv_map : int -> (string * int) list -> tmap
+
+val match_conds :
+  int -> int -> (string * int) list -> pat list -> (tm * tm) list
+
+val head_q : tmap -> expr -> tm option option
+
+val all_some : 'a1 option list -> 'a1 list option
+
+val guards_of : literal list -> expr list option
+
+val closure_of : rule -> ((rel * pat list) * expr list) option
+
+val closure_entry :
+  int -> rel -> pat list -> rule -> ((query * (tm * tm) list) * tm list)
+  option
+
+val closures :
+  rule list -> (rel * pat list) list -> ((query * (tm * tm) list) * tm list)
+  list
+
+val closure_hyps : int -> ((query * (tm * tm) list) * tm list) list -> hf list
+
+val pair_aenv :
+  reldecl list -> ctx -> ctx -> (rel * pat list) list -> rel -> int -> aenv
+
+val key_pair :
+  reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
+  rule -> rule -> lit list option
+
+val key_rules_ok :
+  reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+  list -> rule list -> bool
+
+val single_rels : rel list
+
+val platform_keys : (string * ty list) list -> (rel * int list) list
+
+val role_of : reldecl list -> rel -> role option
+
+val derived_keys_ok :
+  prog -> props -> (rel * int list) list -> (rel * int list) list -> bool
+
+val state_keys_ok :
+  prog -> props -> (rel * int list) list -> (rel * int list) list -> bool

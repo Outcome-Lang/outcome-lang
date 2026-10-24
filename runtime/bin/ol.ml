@@ -56,6 +56,10 @@ let summary ?(indent = "") (p : Elab.program) =
         pr "  %-4d %s   (%d rule%s)\n" d.ppos.line d.ptext n (if n = 1 then "" else "s"))
       p.Elab.prop_report
   end;
+  if p.Elab.keys_report <> [] then begin
+    pr "keys:\n";
+    List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
+  end;
   if p.Elab.next_report <> [] then begin
     pr "proved across ticks (each new state, against the tick that made it):\n";
     List.iter

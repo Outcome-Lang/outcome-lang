@@ -842,7 +842,47 @@ Qed.
 
     [refute] breaks the formulas into cases; each case must end in a
     contradiction. The result is [None] when every case does, or a case it
-    could not rule out (for error messages). *)
+    could not rule out (for error messages).
+
+    It splits as late and as little as it can: everything definite is taken
+    in first; then, before choosing, each option of every disjunction that
+    already contradicts what is known is dropped ([prune]); a disjunction
+    left with one option is no choice at all; only when every disjunction
+    still has two options does it branch. *)
+
+Definition is_or (h : hf) : bool := match h with HO _ _ => true | _ => false end.
+Definition is_hf (h : hf) : bool := match h with HF => true | _ => false end.
+#[local] Arguments is_or : simpl never.
+#[local] Arguments is_hf : simpl never.
+
+(** Drops the options of a disjunction that contradict [lits]. *)
+Fixpoint prune (G : aenv) (lits : list lit) (h : hf) : hf :=
+  match h with
+  | HO a b =>
+      match prune G lits a, prune G lits b with
+      | HF, b' => b'
+      | a', HF => a'
+      | a', b' => HO a' b'
+      end
+  | HL l => if theory G (l :: lits) then HF else HL l
+  | _ => h
+  end.
+
+Lemma prune_sound : forall G V lits h, vtyped G V -> Forall (lit_holds V) lits ->
+  hf_holds V h -> hf_holds V (prune G lits h).
+Proof.
+  intros G V lits h HV Hl. induction h as [| | l | a IHa b IHb | a IHa b IHb]; intros Hh; simpl; auto.
+  - destruct (theory G (l :: lits)) eqn:E; [| exact Hh].
+    exfalso. eapply theory_sound; [exact HV | constructor; [exact Hh | exact Hl] | exact E].
+  - simpl in Hh. destruct Hh as [Ha | Hb].
+    + pose proof (IHa Ha) as H. destruct (prune G lits a); destruct (prune G lits b);
+        simpl in *; auto; contradiction.
+    + pose proof (IHb Hb) as H. destruct (prune G lits a); destruct (prune G lits b);
+        simpl in *; auto; contradiction.
+Qed.
+
+#[local] Arguments prune : simpl never.
+
 Fixpoint refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : option (list lit) :=
   match fuel with
   | O => Some lits
@@ -858,10 +898,22 @@ Fixpoint refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : opt
           end
       | HA a b :: rest => refute n G lits (a :: b :: rest)
       | HO a b :: rest =>
-          match refute n G lits (a :: rest) with
-          | None => refute n G lits (b :: rest)
-          | Some w => Some w
-          end
+          if existsb (fun x => negb (is_or x)) rest then refute n G lits (rest ++ [HO a b])
+          else if theory G lits then None
+          else
+            let ps := map (prune G lits) (HO a b :: rest) in
+            if existsb is_hf ps then None
+            else if existsb (fun x => negb (is_or x)) ps
+            then refute n G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps)
+            else
+              match ps with
+              | HO a' b' :: rest' =>
+                  match refute n G lits (a' :: rest') with
+                  | None => refute n G lits (b' :: rest')
+                  | Some w => Some w
+                  end
+              | _ => Some lits
+              end
       end
   end.
 
@@ -869,7 +921,7 @@ Theorem refute_sound : forall fuel G V lits todo, vtyped G V ->
   refute fuel G lits todo = None ->
   Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
 Proof.
-  induction fuel as [|n IH]; intros G V lits todo HV Hr Hl Ht; simpl in Hr; try discriminate.
+  induction fuel as [|n IH]; intros G V lits todo HV Hr Hl Ht; cbn [refute] in Hr; try discriminate.
   destruct todo as [|h rest].
   - destruct (theory G lits) eqn:Hth; try discriminate. eapply theory_sound; eauto.
   - inversion Ht as [|h' rest' Hh Hrest]; subst.
@@ -880,9 +932,25 @@ Proof.
       * eapply IH; eauto. constructor; auto. eapply expand_sound; eauto.
       * eapply IH; eauto.
     + destruct Hh. eapply IH; eauto.
-    + destruct (refute n G lits (a :: rest)) eqn:Ha; try discriminate.
-      destruct Hh as [Hh | Hh];
-        [apply (IH G V lits (a :: rest)) | apply (IH G V lits (b :: rest))]; auto.
+    + destruct (existsb (fun x => negb (is_or x)) rest) eqn:Ed.
+      * eapply IH; [exact HV | exact Hr | exact Hl |]. apply Forall_app. split; [exact Hrest | constructor; auto].
+      * destruct (theory G lits) eqn:Eth; [eapply theory_sound; eauto |].
+        assert (Hps : Forall (hf_holds V) (map (prune G lits) (HO a b :: rest))).
+        { apply Forall_map. eapply Forall_impl; [| exact Ht]. intros h H. eapply prune_sound; eauto. }
+        destruct (existsb is_hf (map (prune G lits) (HO a b :: rest))) eqn:Ef.
+        -- apply existsb_exists in Ef as [x [Hx Hf]]. rewrite Forall_forall in Hps.
+           pose proof (Hps x Hx) as Hxh. destruct x; unfold is_hf in Hf; try discriminate. exact Hxh.
+        -- destruct (existsb (fun x => negb (is_or x)) (map (prune G lits) (HO a b :: rest))) eqn:Eu.
+           ++ eapply IH; [exact HV | exact Hr | exact Hl |].
+              rewrite Forall_forall in Hps. apply Forall_app. split;
+                apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
+           ++ remember (map (prune G lits) (HO a b :: rest)) as ps eqn:Eps.
+              destruct ps as [|p rest'']; [discriminate |].
+              destruct p as [| | | | a' b']; unfold is_or in Eu; simpl in Eu; try discriminate.
+              inversion Hps as [|p' r' Hp Hr'']; subst. simpl in Hp.
+              destruct (refute n G lits (a' :: rest'')) eqn:Ha; try discriminate.
+              destruct Hp as [Hp | Hp];
+                [apply (IH G V lits (a' :: rest'')) | apply (IH G V lits (b' :: rest''))]; auto.
 Qed.
 
 (** ** Proving a property for one rule *)

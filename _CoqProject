@@ -15,6 +15,7 @@ theories/Protocol.v
 theories/Platform.v
 theories/Replica.v
 theories/Temporal.v
+theories/Static.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

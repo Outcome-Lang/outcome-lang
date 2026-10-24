@@ -13,7 +13,7 @@ type program = {
   prog : C.prog;
   init : C.db;
   rels : (string * rel_info) list;
-  keys : (string * int list) list; (* relation, key column positions *)
+  keys : (string * int list) list; (* keys still checked at run time (not proved) *)
   answers : (string * int * (string * int) list) list;
   nrules : int;
   props : C.props; (* the platform's proved properties, then the program's *)
@@ -21,6 +21,7 @@ type program = {
   prop_report : (prop_decl * int) list; (* each property, and how many rules prove it *)
   inferred : string list; (* what was inferred of views, and proved *)
   next_report : (prop_decl * int) list; (* [always next] properties, and how many rules prove each *)
+  keys_report : string list; (* what was proved about keys, and what is left to run time *)
   msgs_in : (string * C.ty list) list; (* messages received: name, field types *)
   msgs_out : (string * C.ty list) list; (* messages sent *)
   side : string; (* "server" (talks to clients), "client" (talks to a server), or "" *)
@@ -552,6 +553,8 @@ let atom_name c (r : C.rule) : C.atom -> string =
       in
       tag ^ "." ^ col rel i
   | C.AH i -> r.C.head ^ "." ^ col r.C.head i
+  | C.AW x -> clean x ^ "'"
+  | C.AE k -> Printf.sprintf "exists#%d" k
 
 let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
@@ -983,6 +986,75 @@ let compile (src : string) : program =
     init_at;
   if not (C.db_okb cdecls init) then
     error { line = 1; col = 1 } "internal compiler error: an initial fact is not well typed";
+  (* keys: proved at compile time (Static.v) where possible *)
+  let role_of_rel n = match List.assoc_opt n rels with Some ri -> Some ri.role | None -> None in
+  let msgs_in_l =
+    List.filter_map
+      (function
+        | DMsg (true, _, name, fields, _) -> Some (name, List.map (fun (_, t) -> core_ty t) fields)
+        | _ -> None)
+      decls
+  in
+  let ki = List.filter (fun (r, _) -> role_of_rel r = Some RInput) (C.platform_keys msgs_in_l) in
+  let defs = List.concat strata in
+  let declared_state = List.filter (fun (r, _) -> role_of_rel r = Some RState) keys in
+  let declared_derived =
+    List.filter (fun (r, _) -> match role_of_rel r with Some (RView | ROutput) -> true | _ -> false) keys
+  in
+  let candidates =
+    declared_derived
+    @ List.filter_map
+        (fun (n, ri) ->
+          if ri.role = RView && not (List.mem_assoc n declared_derived) then Some (n, []) else None)
+        rels
+  in
+  (* keys of views and outputs, each allowed to use the ones proved before it *)
+  let prove_derived k0 =
+    let rec go proven =
+      let next =
+        List.find_opt
+          (fun (r, ks) ->
+            (not (List.mem (r, ks) proven))
+            &&
+            let t0 = Sys.time () in
+            let ok = C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs in
+            if Sys.getenv_opt "OL_DEBUG" <> None then
+              Printf.eprintf "key %s/%d: %b (%.2fs)\n%!" r (List.length ks) ok (Sys.time () -. t0);
+            ok)
+          candidates
+      in
+      match next with Some k -> go (proven @ [ k ]) | None -> proven
+    in
+    go []
+  in
+  let rec settle_keys ks_state =
+    let kd = prove_derived (ki @ ks_state) in
+    let ok = List.filter (fun k -> C.state_keys_ok prog props (ki @ ks_state @ kd) [ k ]) ks_state in
+    if List.length ok = List.length ks_state then (ks_state, kd) else settle_keys ok
+  in
+  let ks_state, kd = settle_keys declared_state in
+  if not (C.derived_keys_ok prog props (ki @ ks_state) kd && C.state_keys_ok prog props (ki @ ks_state @ kd) ks_state)
+  then error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the keys";
+  List.iter
+    (fun (r, ks) ->
+      if not (C.key_check init r ks) then
+        error { line = 1; col = 1 } "the initial facts break key %s" r)
+    ks_state;
+  let key_text (r, ks) =
+    let cols = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+    Printf.sprintf "%s(%s)" r (String.concat ", " (List.map (fun i -> List.nth cols i) ks))
+  in
+  let proved_keys = ks_state @ kd in
+  let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
+  let keys_report =
+    List.map (fun k -> "proved: key " ^ key_text k) (List.filter (fun k -> List.mem k keys) proved_keys)
+    @ List.map
+        (fun (r, ks) ->
+          if ks = [] then Printf.sprintf "proved: at most one %s fact per tick" r
+          else "proved: key " ^ key_text (r, ks))
+        (List.filter (fun k -> not (List.mem k keys)) kd)
+    @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k) runtime_keys
+  in
   let msgs dir =
     List.filter_map
       (function
@@ -1030,7 +1102,7 @@ let compile (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
-  { prog; init; rels; keys; answers; nrules = List.length rules; props; platform; prop_report;
+  { prog; init; rels; keys = runtime_keys; answers; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
     rules_at = rules }

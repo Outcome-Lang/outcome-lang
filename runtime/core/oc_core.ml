@@ -4400,6 +4400,30 @@ let canon_lit cls = function
 let theory g lits =
   (||) (theory0 g lits) (theory0 g (map (canon_lit (classes lits)) lits))
 
+(** val is_or : hf -> bool **)
+
+let is_or = function
+| HO (_, _) -> true
+| _ -> false
+
+(** val is_hf : hf -> bool **)
+
+let is_hf = function
+| HF -> true
+| _ -> false
+
+(** val prune : aenv -> lit list -> hf -> hf **)
+
+let rec prune g lits h = match h with
+| HL l0 -> if theory g (l0 :: lits) then HF else HL l0
+| HO (a, b) ->
+  (match prune g lits a with
+   | HF -> prune g lits b
+   | x -> (match prune g lits b with
+           | HF -> x
+           | x0 -> HO (x, x0)))
+| _ -> h
+
 (** val refute : int -> aenv -> lit list -> hf list -> lit list option **)
 
 let rec refute fuel g lits todo =
@@ -4418,9 +4442,26 @@ let rec refute fuel g lits todo =
           | None -> refute n0 g (l0 :: lits) rest)
        | HA (a, b) -> refute n0 g lits (a :: (b :: rest))
        | HO (a, b) ->
-         (match refute n0 g lits (a :: rest) with
-          | Some w -> Some w
-          | None -> refute n0 g lits (b :: rest))))
+         if existsb (fun x -> negb (is_or x)) rest
+         then refute n0 g lits (app rest ((HO (a, b)) :: []))
+         else if theory g lits
+              then None
+              else let ps = map (prune g lits) ((HO (a, b)) :: rest) in
+                   if existsb is_hf ps
+                   then None
+                   else if existsb (fun x -> negb (is_or x)) ps
+                        then refute n0 g lits
+                               (app (filter (fun x -> negb (is_or x)) ps)
+                                 (filter is_or ps))
+                        else (match ps with
+                              | [] -> Some lits
+                              | h0 :: rest' ->
+                                (match h0 with
+                                 | HO (a', b') ->
+                                   (match refute n0 g lits (a' :: rest') with
+                                    | Some w -> Some w
+                                    | None -> refute n0 g lits (b' :: rest'))
+                                 | _ -> Some lits))))
     fuel
 
 (** val insts : literal list -> (rel * pat list) list **)
@@ -5328,7 +5369,7 @@ let message_facts s rid c text =
 
 let expand_event s = function
 | EvHttp (rid, meth, target, ctype, body0) ->
-  let (rawpath, query) = str_cut '?' target in
+  let (rawpath, query0) = str_cut '?' target in
   let path = url_dec false rawpath in
   let body_form =
     if (fun s1 s2 ->
@@ -5346,7 +5387,7 @@ let expand_event s = function
                          (numbered 0 (nonempty (str_split '/' path))))
                        (map (fun kv -> ("form", ((VInt rid) :: ((VStr
                          (fst kv)) :: ((VStr (snd kv)) :: [])))))
-                         (app (form_pairs query) body_form)))
+                         (app (form_pairs query0) body_form)))
 | EvBoot rid -> ("boot", ((VInt rid) :: [])) :: []
 | EvWsOpen (rid, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
 | EvWsMsg (rid, c, text) ->
@@ -5507,3 +5548,489 @@ let next_ok p i n0 =
           | Some _ -> false
           | None -> true) (props_of n0 r.head)
       | None -> false) p.next_rules)
+
+type query = rel * tm option list
+
+(** val hor : lit list -> hf -> hf **)
+
+let rec hor ls last =
+  match ls with
+  | [] -> last
+  | l0 :: ls' -> HO ((HL l0), (hor ls' last))
+
+(** val hand : lit list -> hf **)
+
+let rec hand = function
+| [] -> HT
+| l0 :: ls' -> HA ((HL l0), (hand ls'))
+
+(** val implied : (tm * tm) list -> hf -> hf **)
+
+let implied eqs concl =
+  hor (map (fun ab -> LFalse (TBin (OEq, (fst ab), (snd ab)))) eqs) concl
+
+(** val nmap : (string -> atom) -> tmap **)
+
+let nmap mkv x =
+  Some (TA (mkv x))
+
+(** val pat_eqs_n : (string -> atom) -> int -> int -> pat list -> hf list **)
+
+let rec pat_eqs_n mkv j i = function
+| [] -> []
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     (HL (LTrue (TBin (OEq, (TA (mkv x)), (TA (AF (j,
+       i))))))) :: (pat_eqs_n mkv j (Stdlib.Int.succ i) ps')
+   | PWild -> pat_eqs_n mkv j (Stdlib.Int.succ i) ps'
+   | PConst c ->
+     (HL (LTrue (TBin (OEq, (TC c), (TA (AF (j,
+       i))))))) :: (pat_eqs_n mkv j (Stdlib.Int.succ i) ps'))
+
+(** val inst_hyps_n :
+    (string -> atom) -> props -> int -> rel -> pat list -> hf list **)
+
+let inst_hyps_n mkv i j r ps =
+  app (pat_eqs_n mkv j 0 ps)
+    (map (fun pr -> pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
+      (props_of i r))
+
+(** val body_hyps_n :
+    (string -> atom) -> props -> int -> literal list -> hf list **)
+
+let rec body_hyps_n mkv i j = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     app (inst_hyps_n mkv i j r ps)
+       (body_hyps_n mkv i (Stdlib.Int.succ j) ls')
+   | LNeg (_, _) -> body_hyps_n mkv i j ls'
+   | LBind (x, e) ->
+     (match tr (nmap mkv) e with
+      | Some t0 ->
+        (HL (LTrue (TBin (OEq, (TA (mkv x)),
+          t0)))) :: (body_hyps_n mkv i j ls')
+      | None -> body_hyps_n mkv i j ls')
+   | LGuard e ->
+     (match tr (nmap mkv) e with
+      | Some t0 -> (HL (LTrue t0)) :: (body_hyps_n mkv i j ls')
+      | None -> body_hyps_n mkv i j ls'))
+
+(** val head_eqs_n :
+    (string -> atom) -> (int -> atom) -> int -> expr list -> hf list **)
+
+let rec head_eqs_n mkv mkh i = function
+| [] -> []
+| e :: es' ->
+  (match tr (nmap mkv) e with
+   | Some t0 ->
+     (HL (LTrue (TBin (OEq, (TA (mkh i)),
+       t0)))) :: (head_eqs_n mkv mkh (Stdlib.Int.succ i) es')
+   | None -> head_eqs_n mkv mkh (Stdlib.Int.succ i) es')
+
+(** val pat_arg : (string -> atom) -> pat -> tm option **)
+
+let pat_arg mkv = function
+| PVar x -> Some (TA (mkv x))
+| PWild -> None
+| PConst c -> Some (TC c)
+
+(** val neg_queries : (string -> atom) -> literal list -> query list **)
+
+let rec neg_queries mkv = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LNeg (r, ps) -> (r, (map (pat_arg mkv) ps)) :: (neg_queries mkv ls')
+   | _ -> neg_queries mkv ls')
+
+(** val numbered_from : 'a1 list -> (int * 'a1) list **)
+
+let numbered_from l0 =
+  combine (seq 0 (length l0)) l0
+
+(** val pairs_of0 : 'a1 list -> ('a1 * 'a1) list **)
+
+let rec pairs_of0 = function
+| [] -> []
+| x :: l' -> app (map (fun y -> (x, y)) l') (pairs_of0 l')
+
+(** val known_keys : (rel * int list) list -> rel -> int list list **)
+
+let known_keys k r =
+  map snd
+    (filter (fun k0 ->
+      (fun (a : string) b -> a == b || String.equal a b) (fst k0) r) k)
+
+(** val col_pair : int -> int -> int -> tm * tm **)
+
+let col_pair a b i =
+  ((TA (AF (a, i))), (TA (AF (b, i))))
+
+(** val key_hyps :
+    (rel * int list) list -> (rel * pat list) list -> hf list **)
+
+let key_hyps k all =
+  flat_map (fun ab ->
+    let (y, y0) = ab in
+    let (a, y1) = y in
+    let (ra, psa) = y1 in
+    let (b, y2) = y0 in
+    let (rb, psb) = y2 in
+    if (&&) ((fun (a : string) b -> a == b || String.equal a b) ra rb)
+         ((=) (length psa) (length psb))
+    then map (fun ks ->
+           implied (map (col_pair a b) ks)
+             (hand
+               (map (fun i -> LTrue (TBin (OEq, (TA (AF (a, i))), (TA (AF (b,
+                 i)))))) (seq 0 (length psa)))))
+           (known_keys k ra)
+    else []) (pairs_of0 (numbered_from all))
+
+(** val query_eqs : int -> tm option list -> (tm * tm) list **)
+
+let query_eqs j args =
+  flat_map (fun ia ->
+    match snd ia with
+    | Some t0 -> (t0, (TA (AF (j, (fst ia))))) :: []
+    | None -> []) (numbered_from args)
+
+(** val inst_query_hyps : (rel * pat list) list -> query list -> hf list **)
+
+let inst_query_hyps all qs =
+  flat_map (fun jr ->
+    let (j, y) = jr in
+    let (r, ps) = y in
+    flat_map (fun kq ->
+      let (k, y0) = kq in
+      let (qr, args) = y0 in
+      if (&&) ((fun (a : string) b -> a == b || String.equal a b) qr r)
+           ((=) (length args) (length ps))
+      then (implied (query_eqs j args) (HL (LTrue (TA (AE k))))) :: []
+      else []) (numbered_from qs))
+    (numbered_from all)
+
+(** val cover_eqs :
+    tm option list -> tm option list -> (tm * tm) list option **)
+
+let rec cover_eqs args args' =
+  match args with
+  | [] -> (match args' with
+           | [] -> Some []
+           | _ :: _ -> None)
+  | a :: r ->
+    (match args' with
+     | [] -> None
+     | a' :: r' ->
+       (match cover_eqs r r' with
+        | Some eqs ->
+          (match a with
+           | Some t0 ->
+             (match a' with
+              | Some t' -> Some ((t0, t') :: eqs)
+              | None -> Some eqs)
+           | None -> (match a' with
+                      | Some _ -> None
+                      | None -> Some eqs))
+        | None -> None))
+
+(** val cover_hyps : query list -> hf list **)
+
+let cover_hyps qs =
+  flat_map (fun kk ->
+    let (y, y0) = kk in
+    let (k, y1) = y in
+    let (r, args) = y1 in
+    let (k', y2) = y0 in
+    let (r', args') = y2 in
+    if (fun (a : string) b -> a == b || String.equal a b) r r'
+    then app
+           (match cover_eqs args args' with
+            | Some eqs ->
+              (HO ((HL (LFalse (TA (AE k)))),
+                (implied eqs (HL (LTrue (TA (AE k'))))))) :: []
+            | None -> [])
+           (match cover_eqs args' args with
+            | Some eqs ->
+              (HO ((HL (LFalse (TA (AE k')))),
+                (implied eqs (HL (LTrue (TA (AE k))))))) :: []
+            | None -> [])
+    else []) (pairs_of0 (numbered_from qs))
+
+(** val first_vars : pat list -> (string * int) list **)
+
+let first_vars ps =
+  flat_map (fun ip ->
+    match snd ip with
+    | PVar x -> (x, (fst ip)) :: []
+    | _ -> []) (numbered_from ps)
+
+(** val fv_map : int -> (string * int) list -> tmap **)
+
+let fv_map j fvs x =
+  match lookup fvs x with
+  | Some i -> Some (TA (AF (j, i)))
+  | None -> None
+
+(** val match_conds :
+    int -> int -> (string * int) list -> pat list -> (tm * tm) list **)
+
+let rec match_conds j i fvs = function
+| [] -> []
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     (match lookup fvs x with
+      | Some i0 ->
+        if (=) i0 i
+        then match_conds j (Stdlib.Int.succ i) fvs ps'
+        else ((TA (AF (j, i0))), (TA (AF (j,
+               i)))) :: (match_conds j (Stdlib.Int.succ i) fvs ps')
+      | None -> match_conds j (Stdlib.Int.succ i) fvs ps')
+   | PWild -> match_conds j (Stdlib.Int.succ i) fvs ps'
+   | PConst c ->
+     ((TC c), (TA (AF (j, i)))) :: (match_conds j (Stdlib.Int.succ i) fvs ps'))
+
+(** val head_q : tmap -> expr -> tm option option **)
+
+let head_q m = function
+| EVar x -> (match m x with
+             | Some t0 -> Some (Some t0)
+             | None -> None)
+| EConst (v, _) -> Some (Some (TC v))
+| _ -> None
+
+(** val all_some : 'a1 option list -> 'a1 list option **)
+
+let rec all_some = function
+| [] -> Some []
+| o :: l' ->
+  (match o with
+   | Some x -> (match all_some l' with
+                | Some r -> Some (x :: r)
+                | None -> None)
+   | None -> None)
+
+(** val guards_of : literal list -> expr list option **)
+
+let rec guards_of = function
+| [] -> Some []
+| l0 :: ls' ->
+  (match l0 with
+   | LGuard e ->
+     (match guards_of ls' with
+      | Some es -> Some (e :: es)
+      | None -> None)
+   | _ -> None)
+
+(** val closure_of : rule -> ((rel * pat list) * expr list) option **)
+
+let closure_of rq =
+  match rq.ragg with
+  | Some _ -> None
+  | None ->
+    (match rq.body with
+     | [] -> None
+     | l0 :: rest ->
+       (match l0 with
+        | LPos (s, ps) ->
+          (match guards_of rest with
+           | Some gs -> Some ((s, ps), gs)
+           | None -> None)
+        | _ -> None))
+
+(** val closure_entry :
+    int -> rel -> pat list -> rule -> ((query * (tm * tm) list) * tm list)
+    option **)
+
+let closure_entry j r ps0 rq =
+  match closure_of rq with
+  | Some p ->
+    let (p0, gs) = p in
+    let (s, ps) = p0 in
+    if (&&) ((fun (a : string) b -> a == b || String.equal a b) s r)
+         ((=) (length ps) (length ps0))
+    then let fvs = first_vars ps in
+         let m = fv_map j fvs in
+         (match all_some (map (head_q m) rq.head_args) with
+          | Some args ->
+            (match all_some (map (tr m) gs) with
+             | Some ts ->
+               Some (((rq.head, args), (match_conds j 0 fvs ps)), ts)
+             | None -> None)
+          | None -> None)
+    else None
+  | None -> None
+
+(** val closures :
+    rule list -> (rel * pat list) list -> ((query * (tm * tm) list) * tm
+    list) list **)
+
+let closures defs all =
+  flat_map (fun jr ->
+    let (j, y) = jr in
+    let (r, ps) = y in
+    flat_map (fun rq ->
+      match closure_entry j r ps rq with
+      | Some e -> e :: []
+      | None -> []) defs)
+    (numbered_from all)
+
+(** val closure_hyps :
+    int -> ((query * (tm * tm) list) * tm list) list -> hf list **)
+
+let closure_hyps off cl =
+  map (fun ke ->
+    let (k, y) = ke in
+    let (y0, ts) = y in
+    let (_, eqs) = y0 in
+    implied eqs
+      (hor (map (fun x -> LFalse x) ts) (HL (LTrue (TA (AE (add off k)))))))
+    (numbered_from cl)
+
+(** val pair_aenv :
+    reldecl list -> ctx -> ctx -> (rel * pat list) list -> rel -> int -> aenv **)
+
+let pair_aenv d g1 g2 all h h2 = function
+| AV x -> lookup g1 x
+| AF (j, i) ->
+  if (=) j h2
+  then (match cols d h with
+        | Some ts -> nth_error ts i
+        | None -> None)
+  else (match nth_error all j with
+        | Some p ->
+          let (r, _) = p in
+          (match cols d r with
+           | Some ts -> nth_error ts i
+           | None -> None)
+        | None -> None)
+| AH i -> (match cols d h with
+           | Some ts -> nth_error ts i
+           | None -> None)
+| AW x -> lookup g2 x
+| AE _ -> None
+
+(** val key_pair :
+    reldecl list -> props -> (rel * int list) list -> rule list -> int list
+    -> rule -> rule -> lit list option **)
+
+let key_pair d i k defs ks r1 r2 =
+  match check_body d [] r1.body with
+  | Some g1 ->
+    (match check_body d [] r2.body with
+     | Some g2 ->
+       (match cols d r1.head with
+        | Some ts ->
+          let n1 = length (insts r1.body) in
+          let all = app (insts r1.body) (insts r2.body) in
+          let h2 = length all in
+          let negs =
+            app (neg_queries (fun x -> AV x) r1.body)
+              (neg_queries (fun x -> AW x) r2.body)
+          in
+          let cl = closures defs all in
+          let qs = app negs (map (fun e -> fst (fst e)) cl) in
+          refute refute_fuel (pair_aenv d g1 g2 all r1.head h2) []
+            (app
+              (app (body_hyps_n (fun x -> AV x) i 0 r1.body)
+                (app (body_hyps_n (fun x -> AW x) i n1 r2.body)
+                  (app
+                    (head_eqs_n (fun x -> AV x) (fun x -> AH x) 0
+                      r1.head_args)
+                    (app
+                      (head_eqs_n (fun x -> AW x) (fun x -> AF (h2, x)) 0
+                        r2.head_args)
+                      (app
+                        (map (fun i0 -> HL (LTrue (TBin (OEq, (TA (AH i0)),
+                          (TA (AF (h2, i0))))))) ks)
+                        (app (key_hyps k all)
+                          (app
+                            (map (fun k0 -> HL (LFalse (TA (AE k0))))
+                              (seq 0 (length negs)))
+                            (app (inst_query_hyps all qs)
+                              (app (cover_hyps qs)
+                                (closure_hyps (length negs) cl))))))))))
+              ((hor
+                 (map (fun i0 -> LFalse (TBin (OEq, (TA (AH i0)), (TA (AF
+                   (h2, i0)))))) (seq 0 (length ts)))
+                 HF) :: []))
+        | None -> Some [])
+     | None -> Some [])
+  | None -> Some []
+
+(** val key_rules_ok :
+    reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+    list -> rule list -> bool **)
+
+let key_rules_ok d i k defs r ks rs =
+  forallb (fun r1 ->
+    forallb (fun r2 ->
+      (||)
+        (negb
+          ((&&)
+            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+        ((&&)
+          (match r1.ragg with
+           | Some _ -> false
+           | None -> (match r2.ragg with
+                      | Some _ -> false
+                      | None -> true))
+          (match key_pair d i k defs ks r1 r2 with
+           | Some _ -> false
+           | None -> true)))
+      rs)
+    rs
+
+(** val single_rels : rel list **)
+
+let single_rels =
+  "request" :: ("boot" :: ("ws_open" :: ("ws_msg" :: ("ws_close" :: []))))
+
+(** val platform_keys : (string * ty list) list -> (rel * int list) list **)
+
+let platform_keys s =
+  map (fun r -> (r, []))
+    (app single_rels
+      (filter (fun n0 -> negb (mem n0 platform_names)) (map fst s)))
+
+(** val role_of : reldecl list -> rel -> role option **)
+
+let role_of d r =
+  option_map (fun r0 -> r0.rrole) (find_decl d r)
+
+(** val derived_keys_ok :
+    prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
+
+let rec derived_keys_ok p i k0 = function
+| [] -> true
+| p0 :: rest ->
+  let (r, ks) = p0 in
+  (&&)
+    ((&&)
+      (match role_of p.decls r with
+       | Some r0 -> (match r0 with
+                     | Input -> false
+                     | State -> false
+                     | _ -> true)
+       | None -> false)
+      (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+    (derived_keys_ok p i (app k0 ((r, ks) :: [])) rest)
+
+(** val state_keys_ok :
+    prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
+
+let state_keys_ok p i k ks =
+  forallb (fun rk ->
+    (&&)
+      (match role_of p.decls (fst rk) with
+       | Some r -> (match r with
+                    | State -> true
+                    | _ -> false)
+       | None -> false)
+      (key_rules_ok p.decls i k (concat p.strata) (fst rk) (snd rk)
+        p.next_rules))
+    ks

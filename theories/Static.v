@@ -1431,3 +1431,192 @@ Proof.
       pose proof (message_facts_one _ _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
 Qed.
+
+(** ** Keys for a whole tick
+
+    The keys a program states are proved in this order: those of the
+    platform's inputs ([KI], from [platform_keys]) and of the old state
+    ([Ks]) hold at the tick's start; keys of views and outputs ([Kd]) one
+    after another, each allowed to use the ones before; and the state's
+    keys for the next state ([Ks] again), using all of them. *)
+
+Definition role_of (D : list reldecl) (r : rel) : option role := option_map rrole (find_decl D r).
+
+Fixpoint derived_keys_ok (p : prog) (I : props) (K0 Kd : list (rel * list nat)) : bool :=
+  match Kd with
+  | [] => true
+  | (R, ks) :: rest =>
+      match role_of (decls p) R with Some Derived | Some Output => true | _ => false end
+      && key_rules_ok (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+      && derived_keys_ok p I (K0 ++ [(R, ks)]) rest
+  end.
+
+Definition state_keys_ok (p : prog) (I : props) (K Ks : list (rel * list nat)) : bool :=
+  forallb (fun rk =>
+    match role_of (decls p) (fst rk) with Some State => true | _ => false end
+    && key_rules_ok (decls p) I K (concat (strata p)) (fst rk) (snd rk) (next_rules p)) Ks.
+
+Lemma now_rule_role : forall p r, wf_prog p = true -> In r (concat (strata p)) ->
+  role_of (decls p) (head r) = Some Derived \/ role_of (decls p) (head r) = Some Output.
+Proof.
+  intros p r Hwf Hr. unfold wf_prog in Hwf. repeat rewrite andb_true_iff in Hwf.
+  destruct Hwf as [[[[Hc Hw] _] _] _]. rewrite forallb_forall in Hc, Hw.
+  specialize (Hc r Hr). specialize (Hw r Hr). unfold check_rule in Hc.
+  unfold role_of. destruct (find_decl (decls p) (head r)) as [dcl|]; try discriminate.
+  destruct (check_body (decls p) [] (body r)); try discriminate.
+  apply andb_true_iff in Hc as [Hro _]. destruct (rwhen r); try discriminate. simpl.
+  destruct (rrole dcl); simpl in Hro; try discriminate; auto.
+Qed.
+
+Lemma has_role_of : forall D f ro, has_role D ro f = true -> role_of D (fst f) = Some ro.
+Proof.
+  unfold has_role, role_of. intros D f ro H. destruct (find_decl D (fst f)) as [d|]; try discriminate.
+  simpl. f_equal. destruct (rrole d), ro; simpl in H; congruence.
+Qed.
+
+(** A fact of an input relation in the tick is an input; of a state
+    relation, an old state fact. *)
+Lemma tick_fact_source : forall p st inp d f,
+  wf_prog p = true ->
+  strata_model (strata p) (in_db (add_facts inp st)) (in_db d) ->
+  (forall g, In g inp -> has_role (decls p) Input g = true) ->
+  (forall g, In g st -> has_role (decls p) State g = true) ->
+  In f d ->
+  (role_of (decls p) (fst f) = Some Input -> In f inp) /\
+  (role_of (decls p) (fst f) = Some State -> In f st).
+Proof.
+  intros p st inp d f Hwf Hm Hin Hst Hf.
+  assert (Hok : strat_ok (strata p) = true).
+  { unfold wf_prog in Hwf. repeat rewrite andb_true_iff in Hwf. tauto. }
+  destruct (strata_supported _ _ _ Hm Hok (strata_frozen _ _ (wf_strata_ok p Hwf)) f Hf) as [Hb | [r [Hr Hc]]].
+  - apply in_add_facts in Hb as [Hb | Hb].
+    + pose proof (has_role_of _ _ _ (Hin f Hb)) as R.
+      split; [auto | intros R'; rewrite R in R'; discriminate].
+    + pose proof (has_role_of _ _ _ (Hst f Hb)) as R.
+      split; [intros R'; rewrite R in R'; discriminate | auto].
+  - pose proof (consequence_head _ _ _ Hc) as Eh. rewrite Eh.
+    destruct (now_rule_role p r Hwf Hr) as [R | R]; rewrite R; split; intros R'; discriminate.
+Qed.
+
+Lemma keys_transfer : forall D (src d : db) r k ro,
+  key_holds (in_db src) r k -> role_of D r = Some ro ->
+  (forall f, In f d -> role_of D (fst f) = Some ro -> In f src) ->
+  key_holds (in_db d) r k.
+Proof.
+  intros D src d r k ro Hk Hr Hsrc vs1 vs2 H1 H2 Hp.
+  apply Hk; [apply Hsrc; [exact H1 | exact Hr] | apply Hsrc; [exact H2 | exact Hr] | exact Hp].
+Qed.
+
+Lemma wf_defs : forall p, wf_prog p = true ->
+  forall rq, In rq (concat (strata p)) -> check_rule (decls p) rq = true.
+Proof.
+  intros p Hwf rq Hrq. unfold wf_prog in Hwf. repeat rewrite andb_true_iff in Hwf.
+  destruct Hwf as [[[[Hc _] _] _] _]. rewrite forallb_forall in Hc. auto.
+Qed.
+
+Lemma wf_strat : forall p, wf_prog p = true -> strat_ok (strata p) = true.
+Proof. intros p Hwf. unfold wf_prog in Hwf. repeat rewrite andb_true_iff in Hwf. tauto. Qed.
+
+Lemma derived_keys_hold : forall p I d B Kd K0,
+  wf_prog p = true -> strata_model (strata p) B (in_db d) ->
+  (forall f, B f -> role_of (decls p) (fst f) <> Some Derived /\ role_of (decls p) (fst f) <> Some Output) ->
+  typed (decls p) (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
+  (forall r k, In (r, k) K0 -> key_holds (in_db d) r k) ->
+  derived_keys_ok p I K0 Kd = true ->
+  forall r k, In (r, k) Kd -> key_holds (in_db d) r k.
+Proof.
+  intros p I d B Kd. induction Kd as [|[R ks] Kd IH]; intros K0 Hwf Hm HB Hty Hall HK Hok r k Hin;
+    [contradiction |].
+  simpl in Hok. apply andb_true_iff in Hok as [Hok Hrest]. apply andb_true_iff in Hok as [Hrole Hrules].
+  pose proof (wf_strat p Hwf) as Hok'.
+  assert (Hcl : forall rq f, In rq (concat (strata p)) -> consequence (in_db d) rq f -> In f d)
+    by (intros rq f Hrq Hc; exact (strata_closed _ _ _ Hm Hok' rq f Hrq Hc)).
+  assert (HR : key_holds (in_db d) R ks).
+  { intros vs1 vs2 H1 H2 Hp.
+    destruct (Hty _ H1) as [ts [Hc1 Hv1]]. destruct (Hty _ H2) as [ts2 [Hc2 Hv2]].
+    simpl in Hc1, Hc2, Hv1, Hv2. rewrite Hc1 in Hc2. inversion Hc2; subst ts2.
+    assert (Hsrc : forall vs, In (R, vs) d -> exists r, In r (concat (strata p)) /\ consequence (in_db d) r (R, vs)).
+    { intros vs Hv.
+      destruct (strata_supported _ _ _ Hm Hok' (strata_frozen _ _ (wf_strata_ok p Hwf)) _ Hv) as [Hb | Hx];
+        [| exact Hx].
+      exfalso. destruct (HB _ Hb) as [N1 N2]. simpl in N1, N2.
+      destruct (role_of (decls p) R) as [[]|]; try discriminate; contradiction. }
+    eapply key_from_rules; eauto. apply wf_defs, Hwf. }
+  destruct Hin as [E | Hin]; [inversion E; subst; exact HR |].
+  eapply (IH (K0 ++ [(R, ks)])); eauto.
+  intros r' k' Hr'. apply in_app_or in Hr' as [Hr' | [E | []]]; [auto | inversion E; subst; exact HR].
+Qed.
+
+Lemma state_keys_role : forall p I K Ks r k, state_keys_ok p I K Ks = true -> In (r, k) Ks ->
+  role_of (decls p) r = Some State /\ key_rules_ok (decls p) I K (concat (strata p)) r k (next_rules p) = true.
+Proof.
+  intros p I K Ks r k H Hin. unfold state_keys_ok in H. rewrite forallb_forall in H.
+  specialize (H _ Hin). simpl in H. apply andb_true_iff in H as [Hr Hk].
+  destruct (role_of (decls p) r) as [[]|]; try discriminate. auto.
+Qed.
+
+(** One tick keeps the keys: if the old state has its keys and the inputs
+    the platform's, the tick's views and outputs have theirs, and the next
+    state has the state's keys again. *)
+Theorem tick_keys : forall fuel p I st inp st' out KI Ks Kd,
+  wf_prog p = true -> props_ok p I = true ->
+  db_ok (decls p) st -> db_ok (decls p) inp ->
+  (forall f, In f st -> inv_fact I (in_db st) f) ->
+  (forall f, In f inp -> inv_fact I (in_db inp) f) ->
+  (forall f, In f inp -> has_role (decls p) Input f = true) ->
+  (forall f, In f st -> has_role (decls p) State f = true) ->
+  (forall r k, In (r, k) KI -> key_holds (in_db inp) r k /\ role_of (decls p) r = Some Input) ->
+  (forall r k, In (r, k) Ks -> key_holds (in_db st) r k) ->
+  derived_keys_ok p I (KI ++ Ks) Kd = true ->
+  state_keys_ok p I (KI ++ Ks ++ Kd) Ks = true ->
+  tick fuel p st inp = Some (st', out) ->
+  (exists d, (forall f, In f out -> In f d) /\ forall r k, In (r, k) Kd -> key_holds (in_db d) r k) /\
+  (forall r k, In (r, k) Ks -> key_holds (in_db st') r k).
+Proof.
+  intros fuel p I st inp st' out KI Ks Kd Hwf Hok Hst Hinp Hist Hiinp Hri Hrs HKI HKs Hdk Hsk Ht.
+  destruct (tick_sound fuel p st inp st' out Hwf Hst Hinp Ht) as [Hst' _].
+  pose proof Hwf as Hwf'. unfold wf_prog in Hwf'. repeat rewrite andb_true_iff in Hwf'.
+  destruct Hwf' as [[[[_ _] Hnextc] _] _]. rewrite forallb_forall in Hnextc.
+  unfold tick in Ht.
+  destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; try discriminate.
+  injection Ht as Hst'e Hout.
+  destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hd Hall].
+  assert (Hm : strata_model (strata p) (in_db (add_facts inp st)) (in_db d))
+    by (eapply run_strata_model; eauto using wf_strata_ok).
+  assert (HB : forall f, in_db (add_facts inp st) f ->
+            role_of (decls p) (fst f) <> Some Derived /\ role_of (decls p) (fst f) <> Some Output).
+  { intros f Hf. apply in_add_facts in Hf as [Hf | Hf];
+      [rewrite (has_role_of _ _ _ (Hri f Hf)) | rewrite (has_role_of _ _ _ (Hrs f Hf))];
+      split; discriminate. }
+  assert (Hsrc : forall f, In f d ->
+            (role_of (decls p) (fst f) = Some Input -> In f inp) /\
+            (role_of (decls p) (fst f) = Some State -> In f st))
+    by (intros f Hf; eapply tick_fact_source; eauto).
+  assert (HK0 : forall r k, In (r, k) (KI ++ Ks) -> key_holds (in_db d) r k).
+  { intros r k Hin. apply in_app_or in Hin as [Hin | Hin].
+    - destruct (HKI r k Hin) as [Hk Hro]. eapply keys_transfer; [exact Hk | exact Hro |].
+      intros f Hf Hrf. apply (proj1 (Hsrc f Hf) Hrf).
+    - destruct (state_keys_role p I _ Ks r k Hsk Hin) as [Hro _].
+      eapply keys_transfer; [exact (HKs r k Hin) | exact Hro |].
+      intros f Hf Hrf. apply (proj2 (Hsrc f Hf) Hrf). }
+  assert (HKd : forall r k, In (r, k) Kd -> key_holds (in_db d) r k)
+    by (eapply derived_keys_hold; eauto; apply typed_db, Hd).
+  split.
+  - exists d. split; [| exact HKd].
+    intros f Hf. rewrite <- Hout, outputs_eq in Hf. apply filter_In in Hf as [Hf _]. exact Hf.
+  - intros r k Hin. destruct (state_keys_role p I _ Ks r k Hsk Hin) as [_ Hrules].
+    assert (HK : forall r' k', In (r', k') (KI ++ Ks ++ Kd) -> key_holds (in_db d) r' k').
+    { intros r' k' H. rewrite app_assoc in H. apply in_app_or in H as [H | H]; auto. }
+    intros vs1 vs2 H1 H2 Hp.
+    assert (Hmade : forall vs, In (r, vs) st' -> exists rr, In rr (next_rules p) /\ consequence (in_db d) rr (r, vs)).
+    { intros vs Hv. rewrite <- Hst'e in Hv.
+      apply (proj1 (apply_all_spec d (next_rules p) [])) in Hv as [[] | Hv].
+      apply in_flat_map in Hv as [rr [Hrr Hv]]. exists rr. split; [exact Hrr |].
+      apply (apply_rule_iff (decls p)) in Hv; [exact Hv | apply Hnextc, Hrr]. }
+    destruct (Hst' _ H1) as [ts [Hc1 Hv1]]. destruct (Hst' _ H2) as [ts2 [Hc2 Hv2]].
+    simpl in Hc1, Hc2, Hv1, Hv2. rewrite Hc1 in Hc2. inversion Hc2; subst ts2.
+    exact (key_from_rules (decls p) I (KI ++ Ks ++ Kd) (concat (strata p)) r k (next_rules p) d ts
+             Hrules Hc1 (typed_db _ _ Hd) Hall HK (wf_defs p Hwf)
+             (fun rq f Hrq Hc => strata_closed _ _ _ Hm (wf_strat p Hwf) rq f Hrq Hc)
+             vs1 vs2 Hv1 Hv2 (Hmade vs1 H1) (Hmade vs2 H2) Hp).
+Qed.
