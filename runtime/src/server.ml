@@ -399,6 +399,15 @@ let load_state (p : Elab.program) ~db_path ~import =
       List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) bad;
       exit 1
     end;
+    (* keys of state are proved by induction over ticks too *)
+    List.iter
+      (fun (r, ks) ->
+        if not (key_check db r ks) then begin
+          Printf.eprintf "the stored state breaks key %s (columns %s): two facts share it\n" r
+            (String.concat ", " (List.map string_of_int ks));
+          exit 1
+        end)
+      p.Elab.state_keys;
     { program = p; db = add_facts db []; last_rid; ticks = 0; written = (0, 0); store }
   in
   match db_path with

@@ -971,6 +971,9 @@ val nonempty : string list -> string list
 
 val form_pairs : string -> (string * string) list
 
+val first_keys :
+  string list -> (string * string) list -> (string * string) list
+
 val max_words : int
 
 val platform_names : string list
@@ -1094,15 +1097,35 @@ val closure_hyps : int -> ((query * (tm * tm) list) * tm list) list -> hf list
 val pair_aenv :
   reldecl list -> ctx -> ctx -> (rel * pat list) list -> rel -> int -> aenv
 
+val unop_eq_dec0 : unop -> unop -> bool
+
+val binop_eq_dec0 : binop -> binop -> bool
+
+val expr_eq_dec : expr -> expr -> bool
+
+val expr_vars : expr -> string list
+
+val restrict : ctx -> expr -> ctx
+
+val same_col_hyps : ctx -> ctx -> rule -> rule -> int -> hf list
+
 val key_pair :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
   rule -> rule -> lit list option
+
+val key_rules_pairs_ok :
+  reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+  list -> rule list -> bool
+
+val agg_key_ok : rel -> int list -> rule list -> bool
 
 val key_rules_ok :
   reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
   list -> rule list -> bool
 
 val single_rels : rel list
+
+val pos_keys : (rel * int list) list
 
 val platform_keys : (string * ty list) list -> (rel * int list) list
 

@@ -215,17 +215,44 @@ answers request(rid) by response(rid), redirect(rid).   // every request is answ
 every `S` fact of a tick has a fact of one of the targets in the same tick with the same
 value in that column.
 
-The compiler tries to prove each one; `ol check` lists it under "keys and answers" as
-proved, or as checked on every tick instead. Only the unproved ones are checked at run
-time, by extracted, verified monitors: if one fails, the tick is rolled back and the
-client gets a 500 naming it.
+Like properties, they are proved at compile time, and one that cannot be proved is a
+compile error that shows two facts that could share the key, or a request no rule
+answers. To keep an unproved one as a run-time check instead, say so:
+
+```
+checked key note(id).
+```
+
+A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
+it on every tick, and if it fails the tick is rolled back and the client gets a 500
+naming it. `ol check` lists every outcome as proved or as checked on every tick.
 
 **Keys** (`theories/Static.v`). For two rules that make `R` facts, the checker assumes
-two solutions with equal key columns and derives that the facts are equal. It uses
-everything the property checker uses, plus the keys of the inputs (each event makes one
-`request`, one `ws_open`, ...), the keys already proved, and which facts must be absent
-(`not` literals). It also proves "at most one fact per tick" for views that need no key
-columns. Keys of state are proved by induction over ticks (`tick_keys`).
+two solutions with equal key columns and derives that the facts are equal. It uses:
+
+- everything the property checker uses;
+- the keys of the inputs, proved from how the platform builds them
+  (`platform_keys_hold`): each event makes one `request`, `ws_open`, ...;
+  `segment(rid, pos)` and `ws_arg(rid, pos)` have one fact per position; `form(rid, key)`
+  has one fact per field, because the first value of a repeated field counts;
+- the keys already proved, and which facts must be absent (`not` literals);
+- that a column computed by the same expression in both rules, from equal variables, is
+  equal, even when the expression is opaque to it (a fold, a page template).
+
+An aggregate's group columns are a key by construction. The checker also proves "at most
+one fact per tick" for views where it can. Keys of state are proved by induction over
+ticks (`tick_keys`), so a server also checks them on the state it loads from its
+database.
+
+A common shape for state that a request replaces: compute the new fact in a view, then
+carry the old one over only if there is no new one:
+
+```
+view new_score(n: int, geo: int)
+new_score(int(n), int(g)) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n), segment(rid, 2, g).
+next score(n, g) :- new_score(n, g).
+next score(n, g) :- score(n, g), not new_score(n, _).
+```
 
 **Answers** (`theories/Answers.v`, `tick_answers`). For a request fact, the checker
 writes down when each target rule fires for it:
@@ -267,7 +294,7 @@ reading and writing bytes, HTTP headers, and WebSocket framing stay outside it.
 |---|---|---|
 | `request(rid: int, method: str, path: str)` | input | one per HTTP request; `rid` is unique forever |
 | `segment(rid: int, pos: int, seg: str)` | input | non-empty path segments, from 0 |
-| `form(rid: int, key: str, value: str)` | input | query string and url-encoded body fields |
+| `form(rid: int, key: str, value: str)` | input | query string and url-encoded body fields; a field given twice keeps its first value |
 | `response(rid: int, status: int, ctype: str, body: str)` | output | the reply |
 | `redirect(rid: int, location: str)` | output | a 303 redirect |
 

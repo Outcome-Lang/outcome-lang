@@ -231,7 +231,7 @@ let rule_rest s p next h =
   Hashtbl.replace spans (h.hpos.line, h.hpos.col) text;
   DRule (next, h, body)
 
-let parse_decl s =
+let rec parse_decl s =
   let p = pos s in
   match peek s with
   | KW (("input" | "state" | "view" | "output") as r) ->
@@ -280,6 +280,10 @@ let parse_decl s =
       let body = parse_expr s in
       expect_sym s ".";
       DFn (name, params, body, p)
+  | IDENT "checked" when (match peek2 s with IDENT "key" | KW "answers" -> true | _ -> false) ->
+      (* an outcome allowed to stay a run-time check when the compiler cannot prove it *)
+      advance s;
+      DChecked (parse_decl s, p)
   | IDENT "key" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       (* "key" is only a keyword at the start of a declaration *)
       advance s;

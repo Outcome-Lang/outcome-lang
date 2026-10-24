@@ -102,6 +102,14 @@ Definition form_pairs (s : string) : list (string * string) :=
     else let (k, v) := str_cut "="%char kv in [(url_dec true k, url_dec true v)])
   (str_split "&"%char s).
 
+(** A field given more than once: the first value counts, so a request has
+    at most one value per field. *)
+Fixpoint first_keys (seen : list string) (kvs : list (string * string)) : list (string * string) :=
+  match kvs with
+  | [] => []
+  | (k, v) :: r => if existsb (String.eqb k) seen then first_keys seen r else (k, v) :: first_keys (k :: seen) r
+  end.
+
 Definition max_words : nat := 64.
 
 Lemma max_words_eq : max_words = 64.
@@ -135,7 +143,7 @@ Definition expand_event (S : list (string * list ty)) (ev : event) : db :=
       :: map (fun ns => ("segment", [VInt rid; VInt (Z.of_nat (fst ns)); VStr (snd ns)]))
              (numbered 0 (nonempty (str_split "/"%char path)))
       ++ map (fun kv => ("form", [VInt rid; VStr (fst kv); VStr (snd kv)]))
-             (form_pairs query ++ body_form)
+             (first_keys [] (form_pairs query ++ body_form))
   | EvBoot rid => [("boot", [VInt rid])]
   | EvWsOpen rid c => [("ws_open", [VInt rid; VInt c])]
   | EvWsMsg rid c text =>

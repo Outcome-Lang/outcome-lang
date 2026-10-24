@@ -5326,6 +5326,17 @@ let form_pairs s =
          ((url_dec true k), (url_dec true v)) :: [])
     (str_split '&' s)
 
+(** val first_keys :
+    string list -> (string * string) list -> (string * string) list **)
+
+let rec first_keys seen = function
+| [] -> []
+| p :: r ->
+  let (k, v) = p in
+  if existsb ((fun (a : string) b -> a == b || String.equal a b) k) seen
+  then first_keys seen r
+  else (k, v) :: (first_keys (k :: seen) r)
+
 (** val max_words : int **)
 
 let max_words =
@@ -5387,7 +5398,7 @@ let expand_event s = function
                          (numbered 0 (nonempty (str_split '/' path))))
                        (map (fun kv -> ("form", ((VInt rid) :: ((VStr
                          (fst kv)) :: ((VStr (snd kv)) :: [])))))
-                         (app (form_pairs query0) body_form)))
+                         (first_keys [] (app (form_pairs query0) body_form))))
 | EvBoot rid -> ("boot", ((VInt rid) :: [])) :: []
 | EvWsOpen (rid, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
 | EvWsMsg (rid, c, text) ->
@@ -5913,6 +5924,209 @@ let pair_aenv d g1 g2 all h h2 = function
 | AW x -> lookup g2 x
 | AE _ -> None
 
+(** val unop_eq_dec0 : unop -> unop -> bool **)
+
+let unop_eq_dec0 a b =
+  match a with
+  | ONot -> (match b with
+             | ONot -> true
+             | _ -> false)
+  | ONeg -> (match b with
+             | ONeg -> true
+             | _ -> false)
+  | OStrLen -> (match b with
+                | OStrLen -> true
+                | _ -> false)
+  | OShow -> (match b with
+              | OShow -> true
+              | _ -> false)
+  | OEscape -> (match b with
+                | OEscape -> true
+                | _ -> false)
+  | OJoin -> (match b with
+              | OJoin -> true
+              | _ -> false)
+  | OParseInt -> (match b with
+                  | OParseInt -> true
+                  | _ -> false)
+
+(** val binop_eq_dec0 : binop -> binop -> bool **)
+
+let binop_eq_dec0 a b =
+  match a with
+  | OAdd -> (match b with
+             | OAdd -> true
+             | _ -> false)
+  | OSub -> (match b with
+             | OSub -> true
+             | _ -> false)
+  | OMul -> (match b with
+             | OMul -> true
+             | _ -> false)
+  | ODiv -> (match b with
+             | ODiv -> true
+             | _ -> false)
+  | OMod -> (match b with
+             | OMod -> true
+             | _ -> false)
+  | OLt -> (match b with
+            | OLt -> true
+            | _ -> false)
+  | OLe -> (match b with
+            | OLe -> true
+            | _ -> false)
+  | OEq -> (match b with
+            | OEq -> true
+            | _ -> false)
+  | OAnd -> (match b with
+             | OAnd -> true
+             | _ -> false)
+  | OOr -> (match b with
+            | OOr -> true
+            | _ -> false)
+  | OConcat -> (match b with
+                | OConcat -> true
+                | _ -> false)
+  | OPrefix -> (match b with
+                | OPrefix -> true
+                | _ -> false)
+
+(** val expr_eq_dec : expr -> expr -> bool **)
+
+let rec expr_eq_dec e x =
+  match e with
+  | EVar x0 -> (match x with
+                | EVar x1 -> String.equal x0 x1
+                | _ -> false)
+  | EConst (v, t0) ->
+    (match x with
+     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | EUn (o, a) ->
+    (match x with
+     | EUn (o0, a0) -> if unop_eq_dec0 o o0 then expr_eq_dec a a0 else false
+     | _ -> false)
+  | EBin (o, a, b) ->
+    (match x with
+     | EBin (o0, a0, b0) ->
+       if binop_eq_dec0 o o0
+       then if expr_eq_dec a a0 then expr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | EPair (a, b) ->
+    (match x with
+     | EPair (a0, b0) -> if expr_eq_dec a a0 then expr_eq_dec b b0 else false
+     | _ -> false)
+  | EFst a -> (match x with
+               | EFst a0 -> expr_eq_dec a a0
+               | _ -> false)
+  | ESnd a -> (match x with
+               | ESnd a0 -> expr_eq_dec a a0
+               | _ -> false)
+  | EInl (tr0, a) ->
+    (match x with
+     | EInl (tr1, a0) -> if ty_eq_dec tr0 tr1 then expr_eq_dec a a0 else false
+     | _ -> false)
+  | EInr (tl, a) ->
+    (match x with
+     | EInr (tl0, a0) -> if ty_eq_dec tl tl0 then expr_eq_dec a a0 else false
+     | _ -> false)
+  | ECase (a, x0, l0, y, r) ->
+    (match x with
+     | ECase (a0, x1, l1, y0, r0) ->
+       if expr_eq_dec a a0
+       then if String.equal x0 x1
+            then if expr_eq_dec l0 l1
+                 then if String.equal y y0 then expr_eq_dec r r0 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | EIf (c, a, b) ->
+    (match x with
+     | EIf (c0, a0, b0) ->
+       if expr_eq_dec c c0
+       then if expr_eq_dec a a0 then expr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ELet (x0, a, b) ->
+    (match x with
+     | ELet (x1, a0, b0) ->
+       if String.equal x0 x1
+       then if expr_eq_dec a a0 then expr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ENil t0 -> (match x with
+                | ENil t1 -> ty_eq_dec t0 t1
+                | _ -> false)
+  | ECons (h, tl) ->
+    (match x with
+     | ECons (h0, tl0) ->
+       if expr_eq_dec h h0 then expr_eq_dec tl tl0 else false
+     | _ -> false)
+  | EFold (l0, i, x0, acc, b) ->
+    (match x with
+     | EFold (l1, i0, x1, acc0, b0) ->
+       if expr_eq_dec l0 l1
+       then if expr_eq_dec i i0
+            then if String.equal x0 x1
+                 then if String.equal acc acc0
+                      then expr_eq_dec b b0
+                      else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+
+(** val expr_vars : expr -> string list **)
+
+let rec expr_vars = function
+| EVar x -> x :: []
+| EUn (_, a) -> expr_vars a
+| EBin (_, a, b) -> app (expr_vars a) (expr_vars b)
+| EPair (a, b) -> app (expr_vars a) (expr_vars b)
+| EFst a -> expr_vars a
+| ESnd a -> expr_vars a
+| EInl (_, a) -> expr_vars a
+| EInr (_, a) -> expr_vars a
+| ECase (a, x, l0, y, r) ->
+  app (expr_vars a) (x :: (app (expr_vars l0) (y :: (expr_vars r))))
+| EIf (c, a, b) -> app (expr_vars c) (app (expr_vars a) (expr_vars b))
+| ELet (x, a, b) -> x :: (app (expr_vars a) (expr_vars b))
+| ECons (a, b) -> app (expr_vars a) (expr_vars b)
+| EFold (l0, i, x, acc, b) ->
+  app (expr_vars l0) (app (expr_vars i) (x :: (acc :: (expr_vars b))))
+| _ -> []
+
+(** val restrict : ctx -> expr -> ctx **)
+
+let restrict g e =
+  filter (fun xt ->
+    existsb ((fun (a : string) b -> a == b || String.equal a b) (fst xt))
+      (expr_vars e))
+    g
+
+(** val same_col_hyps : ctx -> ctx -> rule -> rule -> int -> hf list **)
+
+let same_col_hyps g1 g2 r1 r2 h2 =
+  flat_map (fun ie ->
+    let (i, y) = ie in
+    let (e1, e2) = y in
+    if expr_eq_dec e1 e2
+    then if forallb (fun xt ->
+              match lookup g2 (fst xt) with
+              | Some t0 -> ty_eqb t0 (snd xt)
+              | None -> false) (restrict g1 e1)
+         then (match typeof (restrict g1 e1) e1 with
+               | Some _ ->
+                 (implied
+                   (map (fun xt -> ((TA (AV (fst xt))), (TA (AW (fst xt)))))
+                     (restrict g1 e1))
+                   (HL (LTrue (TBin (OEq, (TA (AH i)), (TA (AF (h2, i)))))))) :: []
+               | None -> [])
+         else []
+    else []) (numbered_from (combine r1.head_args r2.head_args))
+
 (** val key_pair :
     reldecl list -> props -> (rel * int list) list -> rule list -> int list
     -> rule -> rule -> lit list option **)
@@ -5952,7 +6166,8 @@ let key_pair d i k defs ks r1 r2 =
                               (seq 0 (length negs)))
                             (app (inst_query_hyps all qs)
                               (app (cover_hyps qs)
-                                (closure_hyps (length negs) cl))))))))))
+                                (app (closure_hyps (length negs) cl)
+                                  (same_col_hyps g1 g2 r1 r2 h2)))))))))))
               ((hor
                  (map (fun i0 -> LFalse (TBin (OEq, (TA (AH i0)), (TA (AF
                    (h2, i0)))))) (seq 0 (length ts)))
@@ -5961,11 +6176,11 @@ let key_pair d i k defs ks r1 r2 =
      | None -> Some [])
   | None -> Some []
 
-(** val key_rules_ok :
+(** val key_rules_pairs_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule list -> bool **)
 
-let key_rules_ok d i k defs r ks rs =
+let key_rules_pairs_ok d i k defs r ks rs =
   forallb (fun r1 ->
     forallb (fun r2 ->
       (||)
@@ -5985,17 +6200,48 @@ let key_rules_ok d i k defs r ks rs =
       rs)
     rs
 
+(** val agg_key_ok : rel -> int list -> rule list -> bool **)
+
+let agg_key_ok r ks rs =
+  match filter (fun r0 ->
+          (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs with
+  | [] -> false
+  | ra :: l0 ->
+    (match l0 with
+     | [] ->
+       (match ra.ragg with
+        | Some _ ->
+          forallb (fun i -> existsb ((=) i) ks) (seq 0 (length ra.head_args))
+        | None -> false)
+     | _ :: _ -> false)
+
+(** val key_rules_ok :
+    reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+    list -> rule list -> bool **)
+
+let key_rules_ok d i k defs r ks rs =
+  (||) (agg_key_ok r ks rs) (key_rules_pairs_ok d i k defs r ks rs)
+
 (** val single_rels : rel list **)
 
 let single_rels =
   "request" :: ("boot" :: ("ws_open" :: ("ws_msg" :: ("ws_close" :: []))))
 
+(** val pos_keys : (rel * int list) list **)
+
+let pos_keys =
+  ("segment", (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("ws_arg",
+    (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("form", (0 :: ((Stdlib.Int.succ
+    0) :: []))) :: []))
+
 (** val platform_keys : (string * ty list) list -> (rel * int list) list **)
 
 let platform_keys s =
-  map (fun r -> (r, []))
-    (app single_rels
-      (filter (fun n0 -> negb (mem n0 platform_names)) (map fst s)))
+  app
+    (map (fun r -> (r, []))
+      (app single_rels
+        (filter (fun n0 -> negb (mem n0 platform_names)) (map fst s))))
+    pos_keys
 
 (** val role_of : reldecl list -> rel -> role option **)
 

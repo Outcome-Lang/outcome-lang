@@ -60,6 +60,7 @@ type decl =
   | DFn of string * (string * sty) list * expr * pos
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
+  | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl
   | DMsg of bool * bool * string * (string * sty) list * pos
       (* incoming?, peer is a client?, name, fields: [from client m(...)] is

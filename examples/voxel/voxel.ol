@@ -96,7 +96,7 @@ gone(c) :- ws_close(_, c).
 gone(c) :- boot(_), player(c, _).
 
 next player(c, n) :- joined(_, c, n).
-next player(c, n) :- player(c, n), not gone(c).
+next player(c, n) :- player(c, n), not gone(c), not joined(_, c, _).
 
 // A new player hears who they are and who is here (the world itself is
 // shared state, so it needs no messages).

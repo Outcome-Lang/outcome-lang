@@ -33,29 +33,29 @@ fn stall_limit() = 3.
 
 // ---------- recording ----------
 
-view replaced(n: int)
-replaced(int(n)) :- request(rid, "POST", "/epoch"), form(rid, "n", n).
-
-next epoch(int(n), l, int(a), int(b), int(c), int(d)) :-
+// A posted epoch replaces the one with its number; the others carry over.
+view new_epoch(n: int, label: str, get10: int, get100: int, get1000: int, post1000: int)
+new_epoch(int(n), l, int(a), int(b), int(c), int(d)) :-
   request(rid, "POST", "/epoch"),
   form(rid, "n", n), form(rid, "label", l),
   form(rid, "get10", a), form(rid, "get100", b), form(rid, "get1000", c), form(rid, "post1000", d).
-next epoch(n, l, a, b, c, d) :- epoch(n, l, a, b, c, d), not replaced(n).
+
+next epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
+next epoch(n, l, a, b, c, d) :- epoch(n, l, a, b, c, d), not new_epoch(n, _, _, _, _, _).
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
-view score_replaced(n: int)
-score_replaced(int(n)) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n).
-next score(int(n), int(g)) :-
+view new_score(n: int, geo: int)
+new_score(int(n), int(g)) :-
   request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n), segment(rid, 2, g).
-next score(n, g) :- score(n, g), not score_replaced(n).
+next score(n, g) :- new_score(n, g).
+next score(n, g) :- score(n, g), not new_score(n, _).
 
-view result_replaced(n: int, bench: str)
-result_replaced(int(n), b) :-
-  request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, n), segment(rid, 2, b).
-next result(int(n), b, int(o), int(r)) :-
+view new_result(n: int, bench: str, ol: int, rust: int)
+new_result(int(n), b, int(o), int(r)) :-
   request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, n), segment(rid, 2, b),
   segment(rid, 3, o), segment(rid, 4, r).
-next result(n, b, o, r) :- result(n, b, o, r), not result_replaced(n, b).
+next result(n, b, o, r) :- new_result(n, b, o, r).
+next result(n, b, o, r) :- result(n, b, o, r), not new_result(n, b, _, _).
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

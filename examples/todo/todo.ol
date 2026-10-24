@@ -11,7 +11,7 @@ output redirect(rid: int, location: str)
 
 state  todo(id: int, title: str, done: bool)
 
-// Outcomes: proved by the compiler where it can (answers is), checked on every tick otherwise.
+// Outcomes, proved by the compiler like the properties below.
 key todo(id).
 key response(rid).
 answers request(rid) by response(rid), redirect(rid).
@@ -66,7 +66,7 @@ fn page(rows: list<(int, (bool, str))>) =
   ++ "<form method=\"post\" action=\"/clear\"><button class=\"link\">Clear done</button></form></footer>"
   ++ "</main></body></html>".
 
-response(rid, 200, "text/html; charset=utf-8", page(rows)) :- items(rid, rows).
+response(rid, 200, "text/html; charset=utf-8", page(rows)) :- request(rid, "GET", "/"), items(rid, rows).
 
 // No todos at all: there is no group to collect, so render the empty page.
 response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, str))>)) :-
@@ -80,9 +80,10 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 
 // ---------- writing ----------
 
-// A new todo is named by the id of the request that created it.
+// A new todo is named by the id of the request that created it (unless a
+// todo already has that id).
 next todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
+  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200, not todo(rid, _, _).
 
 // POST /toggle/<id> and POST /delete/<id>
 view target(action: str, id: int)

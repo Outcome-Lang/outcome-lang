@@ -15,6 +15,7 @@ type program = {
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
   answers : (string * int * (string * int) list) list;
+  state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   nrules : int;
   props : C.props; (* the platform's proved properties, then the program's *)
   platform : C.props; (* the platform's, for this program's input relations *)
@@ -901,24 +902,33 @@ let compile (src : string) : program =
     in
     go 0 ri.cols
   in
-  let keys =
+  (* outcomes, each with whether it may stay a run-time check ([checked ...]) and its position *)
+  let outcome_decls =
     List.filter_map
       (function
-        | DKey (name, cols, p) -> Some (name, List.map (fun cn -> col_index name cn p) cols)
+        | DChecked (((DKey _ | DAnswers _) as d), _) -> Some (d, true)
+        | DChecked (_, p) -> error p "only key and answers can be checked at run time"
+        | (DKey _ | DAnswers _) as d -> Some (d, false)
         | _ -> None)
       decls
   in
-  let answers =
+  let keys_c =
     List.filter_map
       (function
-        | DAnswers (src, k, targets, p) ->
-            Some
-              ( src,
-                col_index src k p,
-                List.map (fun (t, tk) -> (t, col_index t tk p)) targets )
+        | DKey (name, cols, p), chk -> Some ((name, List.map (fun cn -> col_index name cn p) cols), chk, p)
         | _ -> None)
-      decls
+      outcome_decls
   in
+  let answers_c =
+    List.filter_map
+      (function
+        | DAnswers (src, k, targets, p), chk ->
+            Some ((src, col_index src k p, List.map (fun (t, tk) -> (t, col_index t tk p)) targets), chk, p)
+        | _ -> None)
+      outcome_decls
+  in
+  let keys = List.map (fun (k, _, _) -> k) keys_c in
+  let answers = List.map (fun (a, _, _) -> a) answers_c in
   (* Properties: proved here, by the verified checker, or the program is rejected. *)
   let elaborated =
     List.filter_map (function DProp d -> Some (d, elab_prop c d) | _ -> None) decls
@@ -1001,8 +1011,17 @@ let compile (src : string) : program =
   let declared_derived =
     List.filter (fun (r, _) -> match role_of_rel r with Some (RView | ROutput) -> true | _ -> false) keys
   in
+  (* an aggregate's group columns are a key by construction *)
+  let agg_keys =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun (r : C.rule) ->
+           if r.C.ragg <> None then Some (r.C.head, List.init (List.length r.C.head_args) Fun.id) else None)
+         defs)
+  in
   let candidates =
     declared_derived
+    @ List.filter (fun k -> not (List.mem k declared_derived)) agg_keys
     @ List.filter_map
         (fun (n, ri) ->
           if ri.role = RView && not (List.mem_assoc n declared_derived) then Some (n, []) else None)
@@ -1045,6 +1064,100 @@ let compile (src : string) : program =
     Printf.sprintf "%s(%s)" r (String.concat ", " (List.map (fun i -> List.nth cols i) ks))
   in
   let proved_keys = ks_state @ kd in
+  (* why a key is not proved: two rules whose facts could share it *)
+  let key_why kctx ((r, ks) as k) =
+    let state = role_of_rel r = Some RState in
+    let writers =
+      List.filter
+        (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state)
+        rules
+    in
+    let text = Printf.sprintf "cannot prove key %s" (key_text k) in
+    let fix = Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) in
+    let line_text rp = Printf.sprintf "line %d: %s" rp.line (match span_of rp with Some t -> t | None -> "(rule)") in
+    match List.find_opt (fun ((ru : C.rule), _) -> ru.C.ragg <> None) writers with
+    | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.
+%s" text (line_text rp) fix
+    | None -> (
+        let pairs = List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers in
+        let failing =
+          List.find_map
+            (fun (((r1 : C.rule), p1), ((r2 : C.rule), p2)) ->
+              match C.key_pair cdecls props kctx defs ks r1 r2 with
+              | Some lits -> Some (r1, p1, r2, p2, lits)
+              | None -> None)
+            pairs
+        in
+        match failing with
+        | None -> Printf.sprintf "%s.
+%s" text fix
+        | Some (r1, p1, r2, p2, lits) ->
+            let i1 = C.insts r1.C.body and i2 = C.insts r2.C.body in
+            let all = i1 @ i2 in
+            let n1 = List.length i1 and h2 = List.length all in
+            let qs =
+              C.neg_queries (fun x -> C.AV x) r1.C.body
+              @ C.neg_queries (fun x -> C.AW x) r2.C.body
+              @ List.map (fun ((q, _), _) -> q) (C.closures defs all)
+            in
+            let col rel i =
+              match List.assoc_opt rel rels with
+              | Some ri -> (match List.nth_opt ri.cols i with Some (n, _) -> n | None -> string_of_int i)
+              | None -> string_of_int i
+            in
+            let rec name = function
+              | C.AV x -> clean x
+              | C.AW x -> clean x ^ "'"
+              | C.AH i -> r ^ "." ^ col r i
+              | C.AF (j, i) when j = h2 -> r ^ "'." ^ col r i
+              | C.AF (j, i) ->
+                  let rel = fst (List.nth all j) in
+                  rel ^ (if j >= n1 then "'" else "") ^ "." ^ col rel i
+              | C.AE q -> (
+                  match List.nth_opt qs q with
+                  | Some (qr, args) ->
+                      Printf.sprintf "%s(%s)" qr
+                        (String.concat ", " (List.map (function Some t -> show_tm name t | None -> "_") args))
+                  | None -> "?")
+            in
+            let show = function
+              | C.LTrue (C.TA (C.AE q)) -> "there is " ^ name (C.AE q)
+              | C.LFalse (C.TA (C.AE q)) -> "there is no " ^ name (C.AE q)
+              | l -> show_lit name l
+            in
+            (* leave out how patterns bind (x == fact.col), facts that follow
+               from others, and != already implied by an == to a constant *)
+            let nneg = List.length (C.neg_queries (fun x -> C.AV x) r1.C.body) + List.length (C.neg_queries (fun x -> C.AW x) r2.C.body) in
+            let read = function C.AF (j, _) -> j < h2 | _ -> false in
+            let var = function C.AV _ | C.AW _ -> true | _ -> false in
+            let orient = function
+              | C.LTrue (C.TBin (C.OEq, (C.TC _ as c), (C.TA _ as a))) -> C.LTrue (C.TBin (C.OEq, a, c))
+              | C.LFalse (C.TBin (C.OEq, (C.TC _ as c), (C.TA _ as a))) -> C.LFalse (C.TBin (C.OEq, a, c))
+              | l -> l
+            in
+            let lits = List.map orient (List.rev lits) in
+            let fixed = List.filter_map (function C.LTrue (C.TBin (C.OEq, C.TA a, C.TC _)) -> Some a | _ -> None) lits in
+            let keep = function
+              | C.LTrue (C.TBin (C.OEq, C.TA a, C.TA b)) when (var a && read b) || (read a && var b) -> false
+              | C.LTrue (C.TBin (C.OEq, C.TA a, C.TC _)) when read a -> false
+              | C.LFalse (C.TBin (C.OEq, C.TA a, C.TC _)) when List.mem a fixed -> false
+              | C.LTrue (C.TA (C.AE q)) | C.LFalse (C.TA (C.AE q)) -> q < nneg
+              | _ -> true
+            in
+            let shown =
+              List.fold_left (fun acc l -> let x = show l in if List.mem x acc then acc else acc @ [ x ]) []
+                (List.filter keep lits)
+            in
+            Printf.sprintf
+              "%s: two %s facts could agree on it and still differ.
+  One made by %s
+  and one by %s
+  and nothing rules out a case where (the second rule's names are primed):
+    %s
+%s"
+              text r (line_text p1) (line_text p2) (String.concat "
+    " shown) fix)
+  in
   let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
   let keys_report =
     List.map (fun k -> "proved: key " ^ key_text k) (List.filter (fun k -> List.mem k keys) proved_keys)
@@ -1114,6 +1227,28 @@ let compile (src : string) : program =
     @ List.map (fun a -> "proved: " ^ answer_text a) proved_answers
     @ List.map (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ answer_why a) runtime_answers
   in
+  (* an outcome not marked [checked] must be proved, like a property *)
+  let proved_k = ki @ ks_state @ kd in
+  let unproved =
+    List.filter_map
+      (fun (k, chk, p) -> if chk || List.mem k proved_keys then None else Some (p, key_why proved_k k))
+      keys_c
+    @ List.filter_map
+        (fun (a, chk, p) ->
+          if chk || List.mem a proved_answers then None
+          else
+            Some
+              ( p,
+                Printf.sprintf "cannot prove %s%s
+  Fix the rules, or write `checked %s.` to check it on every tick instead."
+                  (answer_text a) (answer_why a) (answer_text a) ))
+        answers_c
+  in
+  (match unproved with
+   | [] -> ()
+   | (p, _) :: _ -> error p "%s" (String.concat "
+
+" (List.map snd unproved)));
   let msgs dir =
     List.filter_map
       (function
@@ -1161,7 +1296,7 @@ let compile (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
-  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; nrules = List.length rules; props; platform; prop_report; keys_report;
+  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
     rules_at = rules }
