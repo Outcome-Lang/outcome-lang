@@ -24,6 +24,10 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   in scope, builtins, declaration snippets, types), signature help with column names inside
   atoms, and inlay hints naming the column of each `_`, constant or expression argument
   (`outcomeLang.inlayHints.columnNames`).
+- **Page templates** (`page { ... }`): HTML highlighting, with outcome-lang inside `{...}`,
+  `{for ...}` / `{/for}`, `{if ...}` / `{/if}`, `#kind[key]` and `attr={...}`. The template is
+  read into the same rules the compiler makes from it, so its errors, hover, go to definition,
+  references and rename work inside it too. The outline lists the page's named elements.
 - **Semantic highlighting**: relations get the `relation` token type with an
   `input`/`state`/`view`/`output` modifier, so you can color them by role. For example:
 
@@ -54,13 +58,13 @@ takes about 0.6 s. Settings:
 
 ```
 npm install
-npm test                # built-in checker, features, LSP smoke test
-npm test -- --parity    # also: the examples and ~90 broken programs give the same first error as `ol check`
+npm test                # built-in checker, features, grammar, LSP smoke test
+npm test -- --parity    # also: the examples and ~160 broken programs give the same first error as `ol check`
 npm run package         # outcome-lang-0.1.0.vsix
 code --install-extension outcome-lang-0.1.0.vsix
 ```
 
-`src/lang/` mirrors `runtime/lang/` (`lexer.ml`, `parser.ml`, `elab.ml`). When the language
+`src/lang/` mirrors `runtime/lang/` (`lexer.ml`, `parser.ml` with its page templates in `page.ts`, `elab.ml`). When the language
 changes, update it there and add a case to the parity corpus in `test/run.ts`. The parity
 test shows whether the port has drifted. The server (`dist/server.js --stdio`) works with
 any LSP client, not only VS Code.

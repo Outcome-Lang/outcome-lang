@@ -7,7 +7,7 @@ import {
   InlayHintKind, InsertTextFormat, Location, MarkupKind, Range, SignatureHelp, SymbolKind, TextEdit,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { Decl, Expr, Span, showTy } from "./lang/ast";
+import { Decl, Expr, Span, showTy, unchecked } from "./lang/ast";
 import { Analysis, Occurrence, declAt, docComment, occurrenceAt, relSignature, showTyShort } from "./lang/analysis";
 import { BUILTINS } from "./lang/check";
 import { KEYWORDS, Token } from "./lang/lexer";
@@ -44,6 +44,7 @@ function describe(a: Analysis, o: Occurrence): string[] | undefined {
           `A message ${via.incoming ? "received from" : "sent to"} ${via.peerClient ? "a client" : "the server"}. ` +
             `In rules it is the relation ${asRel}: \`rid\` is the tick${via.peerClient ? ", `conn` the connection" : ""}.`);
       else if (via?.kind === "shared") out.push("A copy of the server's shared state, kept exactly in sync.");
+      else if (via?.kind === "page") out.push("Declared by the page block: the page's elements, their attributes and text, and what the user does.");
       out.push(`${roleBlurb(ri.role)} Written by ${plural(writers, "rule")}, read by ${plural(readers, "rule")}.`);
       return out;
     }
@@ -89,7 +90,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function outcomesOf(a: Analysis, rel: string): string[] {
   const out: string[] = [];
-  for (const d of a.decls) {
+  for (const d of a.decls.map(unchecked)) {
     if (d.d === "key" && d.name.name === rel) out.push(`key ${rel}(${d.cols.map((c) => c.name).join(", ")}).`);
     if (d.d === "answers" && (d.src.name === rel || d.targets.some((t) => t.rel.name === rel)))
       out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
@@ -102,7 +103,7 @@ function outcomesOf(a: Analysis, rel: string): string[] {
 function usage(a: Analysis, rel: string): { writers: number; readers: number } {
   let writers = 0;
   let readers = 0;
-  for (const d of a.decls) {
+  for (const d of a.decls.flatMap((d) => (d.d === "page" ? d.rules : [d]))) {
     if (d.d !== "rule") continue;
     if (d.head.name.name === rel) writers++;
     if (d.body.some((l) => (l.l === "not" ? l.rel.name === rel : l.l === "expr" && l.e.k === "call" && l.e.f.name === rel)))
@@ -151,11 +152,19 @@ export function rename(doc: TextDocument, a: Analysis, offset: number, newName: 
 // ---------- symbols and folding ----------
 
 export function symbols(doc: TextDocument, a: Analysis): DocumentSymbol[] {
-  return a.decls.map((d) => {
+  return a.decls.flatMap((d): DocumentSymbol[] => {
+    const one = symbol(doc, a, d);
+    return one ? [one] : [];
+  });
+}
+
+function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undefined {
+  {
     const full = range(doc, d);
     const text = summary(a, d);
     switch (d.d) {
       case "rel":
+        if (d.via?.kind === "page") return undefined;
         return {
           name: d.name.name, detail: d.role, kind: SymbolKind.Struct, range: full, selectionRange: range(doc, d.name),
           children: d.cols.filter((c) => !c.implicit).map((c) => ({
@@ -179,8 +188,18 @@ export function symbols(doc: TextDocument, a: Analysis): DocumentSymbol[] {
         return { name: text, kind: SymbolKind.Event, range: full, selectionRange: range(doc, d.name) };
       case "serve":
         return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.fileSpan) };
+      case "checked":
+        return { name: text, kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.kw) };
+      case "page":
+        return {
+          name: "page", detail: `${d.elements.length} elements`, kind: SymbolKind.Module, range: full, selectionRange: range(doc, d.kw),
+          children: d.elements.flatMap((e) => (e.kind ? [{
+            name: "#" + e.kind.name, detail: "<" + a.src.slice(e.tag.start, e.tag.end) + ">", kind: SymbolKind.Field,
+            range: range(doc, e.tag), selectionRange: range(doc, e.kind),
+          }] : [])),
+        };
     }
-  });
+  }
 }
 
 function summary(a: Analysis, d: Decl): string {
@@ -344,6 +363,10 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["key", "key ${1:rel}(${2:col}).", "at most one fact per key"],
   ["answers", "answers ${1:request}(${2:rid}) by ${3:response}(${4:rid}).", "every fact gets a matching one"],
   ["always", "always ${1:rel}(${2:x}) => ${0}.", "a property, proved for every run"],
+  ["always next", "always next ${1:state}(${2:x}) => ${0}.", "a property across ticks, proved on the next rules"],
+  ["checked key", "checked key ${1:rel}(${2:col}).", "a key checked on every tick if it cannot be proved"],
+  ["checked answers", "checked answers ${1:request}(${2:rid}) by ${3:response}(${4:rid}).", "answers checked on every tick if it cannot be proved"],
+  ["page", "page {\n  <main>\n    ${0}\n  </main>\n}", "the page: elements, attributes and text are facts"],
   ["from client", "from client ${1:name}(${2:field}: ${3:int}).", "a message from clients (an input: rid, conn, then its fields)"],
   ["to client", "to client ${1:name}(${2:field}: ${3:int}).", "a message to a client (an output: rid, conn, then its fields)"],
   ["from server", "from server ${1:name}(${2:field}: ${3:int}).", "a message from the server (an input: rid, then its fields)"],

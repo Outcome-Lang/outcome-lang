@@ -97,7 +97,21 @@ export type Decl =
   | { d: "serve"; file: string; fileSpan: Span; pos: number; start: number; end: number }
   /** [share cell.]: replicate a state relation to clients */
   | { d: "share"; name: Name; pos: number; start: number; end: number }
-  | { d: "rule"; next: boolean; head: Head; body: Literal[]; pos: number; start: number; end: number }
+  | {
+      d: "rule";
+      next: boolean;
+      head: Head;
+      body: Literal[];
+      /** Made from an element of a page template (its head is not written). */
+      page?: boolean;
+      pos: number;
+      start: number;
+      end: number;
+    }
+  /** [page { ... }]: the rules for the page's node, attr and text facts. */
+  | { d: "page"; kw: Span; rules: RuleDecl[]; elements: PageElement[]; pos: number; start: number; end: number }
+  /** [checked key ...] / [checked answers ...]: may stay a run-time check */
+  | { d: "checked"; kw: Name; inner: Decl; pos: number; start: number; end: number }
   | { d: "init"; name: Name; args: Expr[]; pos: number; start: number; end: number }
   | { d: "fn"; name: Name; params: Param[]; body: Expr; pos: number; start: number; end: number }
   | { d: "key"; name: Name; cols: Name[]; pos: number; start: number; end: number }
@@ -132,7 +146,22 @@ export type Decl =
  */
 export type RelVia =
   | { kind: "msg"; incoming: boolean; peerClient: boolean; dir: Name; peer: Name }
-  | { kind: "shared"; kw: Name };
+  | { kind: "shared"; kw: Name }
+  /** The page's relations (node, text, attr, click, submitted, field), declared by a page block. */
+  | { kind: "page"; kw: Span };
+
+export type RuleDecl = Decl & { d: "rule" };
+
+/** An element of a page template, for the editor. */
+export interface PageElement {
+  /** The tag name in the opening tag. */
+  tag: Span;
+  /** [#name]: the element's kind, as click and submitted facts name it. */
+  kind?: Name;
+}
+
+/** A [checked] outcome is the outcome itself, for everything but the proof. */
+export const unchecked = (d: Decl): Decl => (d.d === "checked" ? d.inner : d);
 
 export function litSpan(l: Literal): Span {
   return l.l === "expr" ? l.e : l;

@@ -9,6 +9,8 @@ import { readFileSync, readdirSync, statSync } from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import * as onig from "vscode-oniguruma";
+import * as tm from "vscode-textmate";
 import * as F from "../src/features";
 import { analyze } from "../src/lang/analysis";
 import { CompilerResult, offsetOf, runCompiler } from "../src/olcheck";
@@ -53,9 +55,9 @@ output response(rid: int, status: int, ctype: str, body: str)
 state  todo(id: int, title: str, done: bool)
 view   item(id: int, html: str)
 view   items(rid: int, rows: list<(int, str)>)
-key todo(id).
-key response(rid).
-answers request(rid) by response(rid).
+checked key todo(id).
+checked key response(rid).
+checked answers request(rid) by response(rid).
 init todo(1, "a", false).
 fn row(id: int, t: str) = "<li>" ++ escape(t) ++ show(id).
 item(id, row(id, t)) :- todo(id, t, _).
@@ -195,6 +197,49 @@ const MUTATIONS: string[] = [
   "serve client \"a.ol\".\nserve client \"b.ol\".",
   "serve client \"a.ol\"",
   "share todo.\nalways todo(i, t, d) => i > 0.",
+  // page templates
+  "page {\n  <ul>\n    {for todo(i, t, d)}\n      <li #row[i] class={if d then \"done\" else \"open\"}>{t}</li>\n    {/for}\n  </ul>\n}",
+  "page {\n  <ul>{for todo(i, t, d)}<li>{t}</li>{/for}</ul>\n}",
+  "page {\n  <p>{zz}</p>\n}",
+  "page {\n  <p>{1 + \"a\"}</p>\n}",
+  "page {\n  <p>{show(1)} and {2}</p>\n}",
+  "page {\n  <p>hi</div>\n}",
+  "page {\n  <p>hi\n}",
+  "page {\n  hello <p>x</p>\n}",
+  "page {\n  <p>x</p> {show(1)}\n}",
+  "page {\n  <p a=b>x</p>\n}",
+  "page {\n  <p>{for todo(i, t, d)}x{/if}</p>\n}",
+  "page {\n  <p>{/for}</p>\n}",
+  "page {\n  <p>{1 +}</p>\n}",
+  "page {\n  <p>{for todo(i, t, d) x}{/for}</p>\n}",
+  "page {\n  <p>{if 1 2}x{/if}</p>\n}",
+  "page {\n  <p",
+  "page {\n  <p title=\"x>y</p>\n}",
+  "page {\n  <p>{if d}a{/if}</p>\n}",
+  "page {\n  <ul>{for todo(i, t, d)}<li #r[i]>{if d}done{/if}{t}</li>{/for}</ul>\n}",
+  "page {\n  <p #a[\"x\"]>y</p>\n}",
+  "page {\n  <p #a[1 +]>y</p>\n}",
+  "page {\n  <input #new name=\"t\"> <p #out>{t}</p>\n}",
+  "page {\n  <p title=\"{\">x</p>\n}",
+  "page {\n  <p>&amp; {show(1)}</p>\n}",
+  "page {\n  <p>{\"\\q\"}</p>\n}",
+  "page {\n  <p>@</p>\n}",
+  "page {\n  <p>{@}</p>\n}",
+  "page {\n  <br/><hr><p>x</p>\n}",
+  "page {\n  <p>x</p>\n}\nclick_ok(r) :- click(r, \"a\", 0).\nview click_ok(r: int)",
+  "page {\n  <p>x</p>\n}\nnode(\"a\", 1, \"b\", 2, 3, \"c\") :- request(_, _, _).",
+  "page {\n  <p>x</p>\n}\noutput node(kind: str)",
+  "output node(kind: str)",
+  "input click(rid: int, kind: str, key: int)",
+  "input click(rid: int, kind: int, key: int)",
+  "page {",
+  "page",
+  "page(1) :- request(_, _, _).\nview page(x: int)",
+  // run-time checks
+  "checked key todo(id).",
+  "checked answers request(rid) by response(rid).",
+  "checked key(x) :- todo(x, _, _).",
+  "checked key nope(x).",
   // properties across ticks
   "always next todo(i, t, d) => todo(i, t, _) || form(i, \"title\", t).",
   "always next todo(i, t, d) => todo(i, _, _).",
@@ -229,13 +274,16 @@ async function parity(): Promise<void> {
     // Columns: the compiler counts bytes.
     const col = offsetOf(p.src, r.line, r.col) - offsetOf(p.src, r.line, 1) + 1;
     // Only the compiler proves properties and reads the client program a server serves.
-    const compilerOnly = ["cannot prove", "this initial fact breaks", "no client program", "the server and its client"];
+    const compilerOnly = ["cannot prove", "this initial fact breaks", "the initial facts break", "no client program", "the server and its client"];
     if (!mine && (r.other || compilerOnly.some((m) => r.message.startsWith(m)))) {
       proofOnly++;
       return ok(true, "");
     }
+    // The compiler places a lexer error inside a template's {...} relative to the {...}
+    // (line 1); the built-in checker places it in the file. Only the message must agree.
+    const lexInTemplate = p.name.startsWith("mutation") && p.src.includes("page {") && r.line === 1 && !!mine;
     ok(
-      mine && mine.line === r.line && mine.col === col && mine.message === r.message,
+      mine && (lexInTemplate || (mine.line === r.line && mine.col === col)) && mine.message === r.message,
       `${p.name}\n    compiler: ${r.line}:${col}: ${r.message}\n    built-in: ${mine ? `${mine.line}:${mine.col}: ${mine.message}` : "no error"}`,
     );
   });
@@ -353,6 +401,40 @@ function features(): void {
   ok(csig.check.errors.length === 0, `client side: shared copies can have properties: ${JSON.stringify(csig.check.errors)}`);
   ok(firstError("assume x(a) => a > 0.\n")?.message.startsWith("there is no assume"), "assume is gone");
 
+  // Page templates: their names resolve, and the page's relations are declared.
+  const psrc = [
+    "state todo(id: int, title: str, done: bool)",
+    "checked key todo(id).",
+    "page {",
+    "  <ul>",
+    "    {for todo(i, t, d)}",
+    "      <li #row[i] class={if d then \"done\" else \"open\"}>{t}</li>",
+    "    {/for}",
+    "  </ul>",
+    "}",
+    "next todo(i, t, true) :- click(_, \"row\", i), todo(i, t, _).",
+    "",
+  ].join("\n");
+  const pdoc = TextDocument.create("file:///p.ol", "outcome-lang", 1, psrc);
+  const pa = analyze(psrc);
+  ok(pa.syntaxErrors.length === 0 && pa.check.errors.length === 0, `page checks: ${JSON.stringify([...pa.syntaxErrors, ...pa.check.errors])}`);
+  const tUse = at(psrc, "{t}", 0, 1);
+  const tDef = F.definition(pdoc, pa, tUse);
+  ok(tDef?.range.start.line === 4 && tDef.range.start.character === psrc.split("\n")[4].indexOf("t,"), "a template's {t} goes to the {for ...} that binds it");
+  const th = (F.hover(pdoc, pa, tUse)?.contents as { value: string }).value;
+  ok(th.includes("t: str"), `hover on a template variable: ${th}`);
+  ok(F.references(pdoc, pa, at(psrc, "state todo", 0, 7), true).length === 5, "references reach into the template");
+  ok(pa.occurrences.filter((o) => o.start === at(psrc, "todo(i, t, d)")).length === 1, "a template's {for} is one occurrence");
+  const clickHover = (F.hover(pdoc, pa, at(psrc, "click(", 0, 1))?.contents as { value: string }).value;
+  ok(clickHover.includes("input click(rid: int, kind: str, key: int)") && clickHover.includes("page block"), `page relation hover: ${clickHover}`);
+  ok(F.definition(pdoc, pa, at(psrc, "click(", 0, 1))?.range.start.line === 2, "a page relation's definition is the page keyword");
+  const psym = F.symbols(pdoc, pa).find((x) => x.name === "page");
+  ok(psym?.children?.map((c) => c.name).join() === "#row", `page symbol lists its named elements: ${JSON.stringify(psym?.children)}`);
+  const perr = analyze(psrc.replace("{t}", "{tt}"));
+  ok(perr.check.errors[0]?.message.includes("tt") && perr.check.errors.length === 1, `an error in a template is reported once: ${JSON.stringify(perr.check.errors)}`);
+  const pbad = analyze(psrc.replace("</ul>", "</ol>") + "view later(x: int)\n");
+  ok(pbad.syntaxErrors.length === 1 && pbad.decls.some((d) => d.d === "rel" && d.name.name === "later"), "a template error does not hide what follows the page");
+
   // Unicode: columns count UTF-16 units, the compiler's count bytes.
   const u = 'view v(s: str)\nv("✓✓") :- v(x), x == 1.\n';
   const ue = firstError(u)!;
@@ -432,12 +514,80 @@ async function lsp(withCompiler: boolean): Promise<void> {
   }
 }
 
+// ---------- the TextMate grammar (with VS Code's own engine) ----------
+
+async function grammar(): Promise<void> {
+  const ext = path.resolve(__dirname, "../..");
+  const wasm = readFileSync(path.join(ext, "node_modules/vscode-oniguruma/release/onig.wasm"));
+  await onig.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
+  const registry = new tm.Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p) => new onig.OnigScanner(p), createOnigString: (s) => new onig.OnigString(s) }),
+    loadGrammar: async () =>
+      tm.parseRawGrammar(readFileSync(path.join(ext, "syntaxes/outcome-lang.tmLanguage.json"), "utf8"), "outcome-lang.tmLanguage.json"),
+  });
+  const g = (await registry.loadGrammar("source.ol"))!;
+  /** The innermost scope of each named piece of text, line by line. */
+  const scopes = (src: string): Map<string, string[]> => {
+    const out = new Map<string, string[]>();
+    let state = tm.INITIAL;
+    for (const line of src.split("\n")) {
+      const r = g.tokenizeLine(line, state);
+      for (const t of r.tokens) {
+        const text = line.slice(t.startIndex, t.endIndex).trim();
+        if (text && !out.has(text)) out.set(text, t.scopes);
+      }
+      state = r.ruleStack;
+    }
+    return out;
+  };
+  const has = (m: Map<string, string[]>, text: string, scope: string) => {
+    const s = m.get(text) ?? [];
+    ok(s.some((x) => x.startsWith(scope)), `grammar: ${text} is ${scope}: ${s.join(" ")}`);
+  };
+  const s = scopes([
+    "checked key todo(id).",
+    "page {",
+    "  <ul class=\"list\">",
+    "    {for todo(i, t, d)}",
+    "      <li #row[i + 1] title={show(i)} hidden>{t} &amp; more</li>",
+    "    {/for}",
+    "  </ul>",
+    "}",
+    "after(x) :- before(x).",
+  ].join("\n"));
+  has(s, "checked", "storage.modifier.checked");
+  has(s, "page", "keyword.other.page");
+  has(s, "ul", "entity.name.tag");
+  has(s, "class", "entity.other.attribute-name");
+  has(s, "list", "string.quoted.double.html");
+  has(s, "for", "keyword.control");
+  has(s, "todo", "entity.name.function.call");
+  has(s, "row", "entity.other.attribute-name.id.kind");
+  has(s, "+", "keyword.operator.arithmetic");
+  has(s, "show", "support.function.builtin");
+  has(s, "hidden", "entity.other.attribute-name");
+  has(s, "&amp;", "constant.character.entity");
+  has(s, "more</li>".slice(0, 4), "text.html");
+  has(s, "/", "keyword.control");
+  has(s, "after", "entity.name.function.call"); // the page ended at its brace
+  ok(!(s.get("after") ?? []).some((x) => x.startsWith("meta.page")), "grammar: the page ends at its closing brace");
+  // Every example file: nothing is left inside a page or a string at the end.
+  for (const f of olFiles(repo)) {
+    let state = tm.INITIAL;
+    for (const line of readFileSync(f, "utf8").split(/\r?\n/)) state = g.tokenizeLine(line, state).ruleStack;
+    // a rule after the file is coloured as a rule
+    const after = g.tokenizeLine("zzz(x) :- yyy(x).", state).tokens[0].scopes;
+    ok(after.join(" ") === "source.ol entity.name.function.call.ol", `grammar: ${path.relative(repo, f)} ends outside any block: ${after.join(" ")}`);
+  }
+}
+
 (async () => {
   for (const f of olFiles(repo)) {
     const e = firstError(readFileSync(f, "utf8"));
     ok(!e, `${path.relative(repo, f)} has no built-in errors: ${JSON.stringify(e)}`);
   }
   features();
+  await grammar();
   await lsp(process.argv.includes("--parity"));
   if (process.argv.includes("--parity")) await parity();
   console.log(`${passes} passed, ${failures} failed`);

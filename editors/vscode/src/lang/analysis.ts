@@ -131,7 +131,23 @@ class Resolver {
 
   decl(d: Decl): void {
     switch (d.d) {
+      case "checked":
+        this.decl(d.inner);
+        return;
+      case "page":
+        // The rules made from the template: what is written in it ({for ...},
+        // {expressions}, keys) resolves like a rule's body and head.
+        for (const r of d.rules) {
+          const scope = this.body(r.body);
+          r.head.args.forEach((a) => this.expr(scope, a));
+        }
+        return;
       case "rel":
+        if (d.via?.kind === "page") {
+          // declared by the page block: its definition is the page keyword
+          if (!this.defs.has(`rel:${d.name.name}`)) this.defs.set(`rel:${d.name.name}`, d.via.kw);
+          return;
+        }
         this.add("rel", d.name, `rel:${d.name.name}`, true);
         d.cols.forEach((c) => c.implicit || this.col(d.name, c.name, true));
         return;
@@ -210,6 +226,9 @@ export function analyze(src: string): Analysis {
   const r = new Resolver(rels, fns);
   parsed.decls.forEach((d) => r.decl(d));
   r.occ.sort((a, b) => a.start - b.start);
+  // A page template's {for ...} is the body of every rule made from the elements inside it: once each.
+  r.occ = r.occ.filter((o, k) => k === 0 || o.start !== r.occ[k - 1].start || o.end !== r.occ[k - 1].end);
+  r.apps = r.apps.filter((x, k) => r.apps.findIndex((y) => y.rel.start === x.rel.start) === k);
   return {
     src,
     decls: parsed.decls,

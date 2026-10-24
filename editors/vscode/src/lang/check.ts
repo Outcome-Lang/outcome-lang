@@ -7,7 +7,8 @@
 // the verified checker itself are not ported: those come from running the real
 // compiler (see olcheck.ts).
 
-import { Column, Decl, Expr, Head, Literal, Name, Param, Role, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq } from "./ast";
+import { PAGE_RELS, pageSignature } from "./page";
+import { Column, Decl, Expr, Head, Literal, Name, Param, Role, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq, unchecked } from "./ast";
 
 export interface CheckError {
   /** Where the compiler reports the error. */
@@ -476,6 +477,14 @@ class Checker {
         this.rels.set(d.name.name, { name: d.name, role: d.role, cols: d.cols, decl: d });
       });
     }
+    // node, text, attr, click, submitted and field are the page's, even without a page block
+    for (const pr of PAGE_RELS) {
+      const ri = this.rels.get(pr.name);
+      if (!ri) continue;
+      const same = ri.cols.length === pr.cols.length && ri.cols.every((c, k) => c.ty.t === pr.cols[k][1]);
+      if (ri.role !== pr.role || !same)
+        this.attempt(() => this.fail(ri.decl.pos, ri.name, `${pr.name} is the page's relation; declare it as ${pageSignature(pr.name)}`));
+    }
     for (const d of decls) {
       if (d.d === "fn" && !this.fns.has(d.name.name))
         this.fns.set(d.name.name, { name: d.name, params: d.params, body: d.body, decl: d });
@@ -504,6 +513,10 @@ class Checker {
         ri.cols.forEach((c, i) => this.constant(d.args[i], c.ty));
       });
     }
+    for (const d of decls)
+      if (d.d === "checked" && d.inner.d !== "key" && d.inner.d !== "answers")
+        this.attempt(() => this.fail(d.pos, d.kw, "only key and answers can be checked at run time"));
+    decls = decls.map(unchecked);
     for (const d of decls) {
       if (d.d === "key") this.attempt(() => d.cols.forEach((c) => this.colIndex(d.name, c, d.pos)));
     }
@@ -585,6 +598,7 @@ function scc(n: number, edges: { a: number; b: number }[]): number[] {
 
 export function check(decls: Decl[]): CheckResult {
   const c = new Checker();
-  c.program(decls);
+  // a page is its rules
+  c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])));
   return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes };
 }

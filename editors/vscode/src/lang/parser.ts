@@ -5,6 +5,8 @@
 
 import { Column, Decl, Expr, ExprDesc, Head, Literal, Name, Param, Role, TBool, TInt, TStr, TUnit, Ty } from "./ast";
 import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
+import { SubParser, pageRelDecls, parsePage } from "./page";
+import { ParseError } from "./parseError";
 
 export interface SyntaxError {
   start: number;
@@ -12,11 +14,6 @@ export interface SyntaxError {
   message: string;
 }
 
-class ParseError extends Error {
-  constructor(public start: number, public end: number, message: string) {
-    super(message);
-  }
-}
 
 export interface ParseResult {
   decls: Decl[];
@@ -335,6 +332,12 @@ class Parser {
       this.expectSym(".");
       return done({ d: "fn", name, params, body });
     }
+    if (t.kind === "ident" && t.text === "checked" && (this.peek2().text === "key" && this.peek2().kind === "ident" || this.isKw("answers", this.peek2()))) {
+      // an outcome allowed to stay a run-time check when the compiler cannot prove it
+      const kw = this.advance();
+      const inner = this.parseDecl();
+      return done({ d: "checked", kw: nameOf(kw), inner });
+    }
     if (t.kind === "ident" && t.text === "key" && this.peek2().kind === "ident") {
       // "key" is only a keyword at the start of a declaration
       this.advance();
@@ -470,17 +473,57 @@ class Parser {
 
   program(errors: SyntaxError[]): Decl[] {
     const decls: Decl[] = [];
+    let pageKw: Token | undefined;
     while (this.peek().kind !== "eof") {
       const from = this.i;
       try {
-        decls.push(this.parseDecl());
+        const t = this.peek();
+        if (t.kind === "ident" && t.text === "page" && this.peek2().kind === "template") {
+          pageKw = this.advance();
+          const raw = this.advance();
+          let page: ReturnType<typeof parsePage> = { rules: [], elements: [] };
+          try {
+            page = parsePage(raw.text, raw.start, this.src, (text, at) => this.sub(text, at));
+          } catch (e) {
+            // the rest of the file is still read: the template ends at its brace
+            if (!(e instanceof ParseError)) throw e;
+            errors.push({ start: e.start, end: e.end, message: e.message });
+          }
+          const { rules, elements } = page;
+          const end = Math.min(raw.end + 1, this.src.length);
+          decls.push({ d: "page", kw: { start: t.start, end: t.end }, rules, elements, pos: t.start, start: t.start, end });
+        } else decls.push(this.parseDecl());
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         errors.push({ start: e.start, end: e.end, message: e.message });
         this.recover(from);
       }
     }
-    return decls;
+    // a page block declares the page's relations (unless the program does)
+    if (!pageKw) return decls;
+    const declared = new Set(decls.flatMap((d) => (d.d === "rel" && !d.via ? [d.name.name] : [])));
+    return [...pageRelDecls({ start: pageKw.start, end: pageKw.end }, declared), ...decls];
+  }
+
+  /** A parser for a piece of a page template that starts at offset [at]. */
+  sub(text: string, at: number): SubParser {
+    const lex = tokenize(text);
+    if (lex.errors.length) {
+      const e = lex.errors[0];
+      throw new ParseError(e.start + at, e.end + at, e.message);
+    }
+    const toks = lex.tokens.map((t) => ({ ...t, start: t.start + at, end: t.end + at }));
+    const p = new Parser(toks, this.src);
+    return {
+      parseExpr: () => p.parseExpr(),
+      parseLiteral: () => p.parseLiteral(),
+      sepBy: (f, sep) => p.sepBy(f, sep),
+      skip: () => void p.advance(),
+      atEnd: (what) => {
+        if (p.peek().kind !== "eof") p.fail(`unexpected ${showToken(p.peek())} in ${what}`);
+      },
+      hasThen: () => toks.some((t) => t.kind === "kw" && t.text === "then"),
+    };
   }
 }
 

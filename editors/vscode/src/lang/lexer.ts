@@ -3,12 +3,14 @@
 // Offsets and columns count UTF-16 code units (what editors use); the OCaml
 // lexer counts bytes, so columns differ only on lines with non-ASCII text.
 
-export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "sym" | "eof";
+export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "sym" | "template" | "eof";
 
 export interface Token {
   kind: TokKind;
   /** Name, keyword, symbol, or the decoded string contents. */
   text: string;
+  /** For a "template" (the text inside page { ... }): where its "{" is. */
+  open?: number;
   /** For "int" and "proj". */
   num?: number;
   start: number;
@@ -48,6 +50,7 @@ export function showToken(t: Token): string {
   switch (t.kind) {
     case "string": return JSON.stringify(t.text);
     case "proj": return "." + t.num;
+    case "template": return "a page template";
     case "eof": return "end of file";
     default: return t.text;
   }
@@ -126,6 +129,34 @@ export function tokenize(src: string): LexResult {
       } else {
         i++;
         tokens.push({ kind: "string", text: out, start, end: i });
+      }
+    } else if (c === "{" && tokens.length > 0 && tokens[tokens.length - 1].kind === "ident" && tokens[tokens.length - 1].text === "page") {
+      // page { ... }: everything up to the matching brace, braces inside
+      // double-quoted strings aside. The token is the text inside the braces.
+      const open = i;
+      i++;
+      const start = i;
+      let depth = 1;
+      while (depth > 0) {
+        if (i >= n) break;
+        const ch = src[i];
+        if (ch === '"') {
+          i++;
+          while (i < n && src[i] !== '"') {
+            if (src[i] === "\\") i++;
+            i++;
+          }
+        } else if (ch === "{") depth++;
+        else if (ch === "}") depth--;
+        if (depth > 0) i++;
+      }
+      if (depth > 0) {
+        errors.push({ start, end: start + 1, message: "unclosed page { ... }" });
+        tokens.push({ kind: "template", text: src.slice(start), start, end: n, open });
+        i = n;
+      } else {
+        tokens.push({ kind: "template", text: src.slice(start, i), start, end: i, open });
+        i++;
       }
     } else if (c === "." && isDigit(src[i + 1] ?? "")) {
       const start = i;
