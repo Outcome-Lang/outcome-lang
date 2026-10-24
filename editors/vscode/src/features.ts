@@ -96,6 +96,7 @@ function outcomesOf(a: Analysis, rel: string): string[] {
       out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
     if (d.d === "prop" && d.rel.name === rel) out.push(d.text);
     if (d.d === "share" && d.name.name === rel) out.push(`share ${rel}.`);
+    if (d.d === "partition" && d.rels.some((r) => r.name === rel)) out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
   }
   return out;
 }
@@ -186,6 +187,8 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
         return { name: text, kind: SymbolKind.Boolean, range: full, selectionRange: range(doc, d.rel) };
       case "share":
         return { name: text, kind: SymbolKind.Event, range: full, selectionRange: range(doc, d.name) };
+      case "partition":
+        return { name: text, kind: SymbolKind.Namespace, range: full, selectionRange: range(doc, d.col) };
       case "serve":
         return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.fileSpan) };
       case "checked":
@@ -373,6 +376,7 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["to server", "to server ${1:name}(${2:field}: ${3:int}).", "a message to the server (an output: rid, then its fields)"],
   ["serve client", "serve client \"${1:client.ol}\".", "the client program this server serves"],
   ["share", "share ${1:state}.", "replicate a state relation to clients"],
+  ["partition", "partition ${1:state} by ${2:col}.", "ticks of different partitions run in parallel"],
   ["shared", "shared ${1:name}(${2:x}: ${3:int})", "a client's copy of the server's shared state"],
 ];
 const EXPR_KEYWORDS: [string, string][] = [

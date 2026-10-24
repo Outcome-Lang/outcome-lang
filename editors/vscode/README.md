@@ -28,6 +28,8 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   `{for ...}` / `{/for}`, `{if ...}` / `{/if}`, `#kind[key]` and `attr={...}`. The template is
   read into the same rules the compiler makes from it, so its errors, hover, go to definition,
   references and rename work inside it too. The outline lists the page's named elements.
+- **Partitions** (`partition R, S by col.`): the compiler's partition check runs while you type,
+  including the "this rule reads more than one partition" error with its reason.
 - **Semantic highlighting**: relations get the `relation` token type with an
   `input`/`state`/`view`/`output` modifier, so you can color them by role. For example:
 
@@ -43,7 +45,7 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
 
 ## The compiler
 
-By default the compiler runs the way `ol.sh` does: inside the `ol-dev:1` Docker image, with the
+By default the compiler runs the way `ol.sh` does: inside the Docker image `ol.sh` names (`ol-dev:1`, or `ol-dev:par` for parallel ticks), with the
 checkout found above the file mounted read-only. The binary is the one already built at
 `runtime/_build/default/bin/ol.exe` (build it once with `bash ol.sh check FILE`). Each check
 takes about 0.6 s. Settings:
@@ -59,7 +61,8 @@ takes about 0.6 s. Settings:
 ```
 npm install
 npm test                # built-in checker, features, grammar, LSP smoke test
-npm test -- --parity    # also: the examples and ~160 broken programs give the same first error as `ol check`
+npm test -- --parity    # also: the examples and ~200 broken programs give the same first error as `ol check`
+OL_REPO=../other-checkout npm test -- --parity   # the same, against another checkout's examples and compiler
 npm run package         # outcome-lang-0.1.0.vsix
 code --install-extension outcome-lang-0.1.0.vsix
 ```

@@ -89,6 +89,10 @@
           }
         },
         {
+          "match": "^\\s*\\b(partition)(?=\\s+[A-Za-z_])",
+          "name": "keyword.other.partition.ol"
+        },
+        {
           "match": "^\\s*\\b(serve)\\s+(client)\\b",
           "captures": {
             "1": {

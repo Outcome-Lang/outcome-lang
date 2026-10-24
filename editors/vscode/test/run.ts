@@ -5,7 +5,7 @@
 //   npm test -- --parity     also compare against `ol check` (needs Docker and a built runtime)
 
 import { spawn } from "child_process";
-import { readFileSync, readdirSync, statSync } from "fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { TextDocument } from "vscode-languageserver-textdocument";
@@ -15,7 +15,8 @@ import * as F from "../src/features";
 import { analyze } from "../src/lang/analysis";
 import { CompilerResult, offsetOf, runCompiler } from "../src/olcheck";
 
-const repo = path.resolve(__dirname, "../../../..");
+// OL_REPO: another checkout to compare with (its examples and compiler)
+const repo = process.env.OL_REPO ? path.resolve(process.env.OL_REPO) : path.resolve(__dirname, "../../../..");
 let failures = 0;
 let passes = 0;
 const ok = (cond: unknown, what: string) => {
@@ -249,11 +250,64 @@ const MUTATIONS: string[] = [
   "always next (i) => true.",
 ];
 
+// Rooms, for the partition check (only when the checkout has theories/Partition.v).
+const PBASE = `input  ws_msg(rid: int, conn: int, text: str)
+input  tick(rid: int)
+input  clock(rid: int)
+from client say(r: str, text: str).
+from client make(r: str).
+to client heard(r: str, text: str).
+state  room(r: str, owner: int)
+state  line(r: str, n: int, text: str)
+state  member(c: int, r: str)
+state  other(r: int)
+view   count(r: str, k: list<int>)
+next room(r, o) :- room(r, o).
+next room(r, c) :- make(rid, c, r), not room(r, _).
+next line(r, n, t) :- line(r, n, t).
+next line(r, rid, t) :- say(rid, c, r, t), room(r, _).
+next member(c, r) :- member(c, r).
+next other(r) :- other(r).
+count(r, collect(n)) :- line(r, n, _).
+heard(rid, c2, r, t) :- say(rid, c, r, t), member(c2, r).
+`;
+
+const PARTITIONS: string[] = [
+  "",
+  "partition room, line, member by r.",
+  "partition room, line, member by r.\npartition other by r.",
+  "partition room, room by r.",
+  "partition nope by r.",
+  "partition count by r.",
+  "partition room, line by n.",
+  "partition room, other by r.",
+  "partition room line by r.",
+  "partition room by .",
+  "partition by r.",
+  "partition room, line, member by r.\nnext line(r, n, t) :- line(r, n, t), room(_, _).",
+  "partition room, line, member by r.\nnext line(\"lobby\", n, t) :- line(\"lobby\", n, t).",
+  "partition room, line, member by r.\nnext line(\"a\\\"b\", n, t) :- line(\"a\\\"b\", n, t).",
+  "partition room, line, member by r.\nview pair(a: str, b: str)\npair(a, b) :- room(a, _), room(b, _).",
+  "partition room, line, member by r.\nview owners(o: int)\nowners(o) :- room(r, o).",
+  "partition room, line, member by r.\nnext line(r, n, t) :- line(r2, n, t), r = r2.",
+  "partition room, line, member by r.\nnext line(r ++ \"\", n, t) :- line(r, n, t).",
+  "partition room, line, member by r.\nnext line(r, n, t) :- room(r, _), line(r ++ \"x\", n, t).",
+  "partition room, line, member by r.\nnext line(r, rid, t) :- say(rid, c, r0, t), room(r, _).",
+  "partition room, line, member by r.\nnext room(r, o) :- room(r, o), not member(o, _).",
+  "partition room, line, member by r.\noutput stat(rid: int, t: str)\nstat(rid, t) :- tick(rid), line(r, _, t).",
+  "partition room, line, member by r.\noutput stat(rid: int, t: str)\nstat(rid, t) :- tick(rid), line(r, _, t), room(r2, _).",
+  "partition room, line, member by r.\nview hot(r: str)\nhot(r) :- clock(rid), line(r, _, _), room(q, _).",
+  "partition room, line, member, other by r.",
+];
+
 async function parity(): Promise<void> {
   const settings = { command: [], root: repo, timeoutMs: 60000 };
   const progs = [
     ...olFiles(repo).map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined })),
     ...MUTATIONS.map((m, i) => ({ name: `mutation ${i}: ${m.split("\n").join(" / ")}`, src: BASE + m + "\n", file: undefined })),
+    ...(existsSync(path.join(repo, "theories", "Partition.v")) ? PARTITIONS : []).map((m, i) => ({
+      name: `partition ${i}: ${m.split("\n").join(" / ")}`, src: PBASE + m + "\n", file: undefined,
+    })),
   ];
   const results: CompilerResult[] = new Array(progs.length);
   let next = 0;

@@ -97,6 +97,8 @@ export type Decl =
   | { d: "serve"; file: string; fileSpan: Span; pos: number; start: number; end: number }
   /** [share cell.]: replicate a state relation to clients */
   | { d: "share"; name: Name; pos: number; start: number; end: number }
+  /** [partition lobby, stage by l.]: state relations partitioned by their column [l] */
+  | { d: "partition"; rels: Name[]; col: Name; pos: number; start: number; end: number }
   | {
       d: "rule";
       next: boolean;

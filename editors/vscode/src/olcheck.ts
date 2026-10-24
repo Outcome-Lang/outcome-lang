@@ -5,7 +5,7 @@
 // the same way ol.sh does, with the buffer on stdin so unsaved text is checked.
 
 import { spawn } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import * as path from "path";
 
 export interface CompilerSettings {
@@ -27,6 +27,16 @@ export type CompilerResult =
   | { kind: "unavailable"; message: string };
 
 const DOCKER_IMAGE = "ol-dev:1";
+
+/** The image the checkout's ol.sh runs in (ol-dev:1, or ol-dev:par for parallel ticks). */
+function imageOf(root: string): string {
+  try {
+    return /ol-dev:[\w.-]+/.exec(readFileSync(path.join(root, "ol.sh"), "utf8"))?.[0] ?? DOCKER_IMAGE;
+  } catch {
+    return DOCKER_IMAGE;
+  }
+}
+
 const BINARY = "runtime/_build/default/bin/ol.exe";
 /** Where the default command puts the buffer. */
 const WORKDIR = "/tmp/w/";
@@ -75,7 +85,7 @@ export function defaultCommand(root: string, file?: string): { cmd: string[]; ch
     cmd: [
       "docker", "run", "--rm", "-i",
       "--mount", `type=bind,source=${root},target=/work,readonly`,
-      "-w", "/work", DOCKER_IMAGE,
+      "-w", "/work", imageOf(root),
       "bash", "-c", script, "ol-check", dir, base,
     ],
     checked: path.posix.join(WORKDIR, dir, base),

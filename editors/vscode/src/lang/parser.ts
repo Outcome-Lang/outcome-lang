@@ -379,6 +379,15 @@ class Parser {
       this.endDecl(p);
       return done({ d: "share", name });
     }
+    if (t.kind === "ident" && t.text === "partition" && peek2Ident) {
+      // like "share", only a keyword at the start of a declaration
+      this.advance();
+      const rels = this.sepBy(() => this.ident(), ",");
+      this.expectKw("by");
+      const col = this.ident();
+      this.endDecl(p);
+      return done({ d: "partition", rels, col });
+    }
     if (t.kind === "ident" && t.text === "shared" && peek2Ident) {
       const kw = this.advance();
       const name = this.ident();

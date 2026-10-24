@@ -154,6 +154,11 @@ class Resolver {
       case "share":
         this.rel(d.name);
         return;
+      case "partition":
+        d.rels.forEach((r) => this.rel(r));
+        // the column of every relation named; it resolves to the first one's
+        if (d.rels.length > 0) this.col(d.rels[0], d.col, false);
+        return;
       case "serve":
         return;
       case "fn": {
@@ -220,7 +225,7 @@ class Resolver {
 
 export function analyze(src: string): Analysis {
   const parsed = parseProgram(src);
-  const result = check(parsed.decls);
+  const result = check(parsed.decls, src);
   const rels = new Set(parsed.decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : [])));
   const fns = new Set(parsed.decls.flatMap((d) => (d.d === "fn" ? [d.name.name] : [])));
   const r = new Resolver(rels, fns);

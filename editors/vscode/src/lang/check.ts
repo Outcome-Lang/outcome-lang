@@ -8,7 +8,8 @@
 // compiler (see olcheck.ts).
 
 import { PAGE_RELS, pageSignature } from "./page";
-import { Column, Decl, Expr, Head, Literal, Name, Param, Role, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq, unchecked } from "./ast";
+import { partitionError } from "./partition";
+import { Column, Decl, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq, unchecked } from "./ast";
 
 export interface CheckError {
   /** Where the compiler reports the error. */
@@ -81,6 +82,8 @@ class Checker {
   varTypes = new Map<number, Ty>();
   errors: CheckError[] = [];
   private seen = new Set<string>();
+
+  constructor(private src: string) {}
 
   fail(pos: number, span: { start: number; end: number }, message: string): never {
     throw new Fail({ pos, start: span.start, end: Math.max(span.end, span.start + 1), message });
@@ -548,6 +551,9 @@ class Checker {
         for (const c of ri.cols) this.flatColumn(d.pos, c, "shared columns", d.name);
       });
     }
+    // The compiler checks partitions last, after the proofs.
+    const pe = partitionError(decls, decls.filter((d): d is RuleDecl => d.d === "rule"), this.rels, this.src);
+    if (pe) this.attempt(() => this.fail(pe.pos, pe.span, pe.message));
   }
 
   /** Messages and shared relations hold only ints, strings and bools. */
@@ -596,8 +602,8 @@ function scc(n: number, edges: { a: number; b: number }[]): number[] {
   return comp;
 }
 
-export function check(decls: Decl[]): CheckResult {
-  const c = new Checker();
+export function check(decls: Decl[], src = ""): CheckResult {
+  const c = new Checker(src);
   // a page is its rules
   c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])));
   return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes };
