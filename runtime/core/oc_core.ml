@@ -4574,7 +4574,9 @@ let rec refute_go fuel budget g lits todo =
          | HA (a, b) -> refute_go n0 k g lits (a :: (b :: rest))
          | HO (a, b) ->
            if existsb (fun x -> negb (is_or x)) rest
-           then refute_go n0 k g lits (app rest ((HO (a, b)) :: []))
+           then refute_go n0 k g lits
+                  (app (filter (fun x -> negb (is_or x)) rest)
+                    (app (filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k)
                 else let ps = map (prune g lits) ((HO (a, b)) :: rest) in

@@ -1154,7 +1154,10 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
           end
       | HA a b :: rest => refute_go n k G lits (a :: b :: rest)
       | HO a b :: rest =>
-          if existsb (fun x => negb (is_or x)) rest then refute_go n k G lits (rest ++ [HO a b])
+          (* a disjunction waits until the plain hypotheses are in: all of them
+             go to the front at once (one pass, not one rotation per item) *)
+          if existsb (fun x => negb (is_or x)) rest
+          then refute_go n k G lits (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b])
           else if theory G lits then (None, k)
           else
             let ps := map (prune G lits) (HO a b :: rest) in
@@ -1195,7 +1198,10 @@ Proof.
       * eapply IH; eauto.
     + destruct Hh. eapply IH; eauto.
     + destruct (existsb (fun x => negb (is_or x)) rest) eqn:Ed.
-      * eapply IH; [exact HV | exact Hr | exact Hl |]. apply Forall_app. split; [exact Hrest | constructor; auto].
+      * eapply IH; [exact HV | exact Hr | exact Hl |].
+        rewrite Forall_forall in Hrest. apply Forall_app. split;
+          [| apply Forall_app; split; [| constructor; auto]];
+          apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
       * destruct (theory G lits) eqn:Eth; [eapply theory_sound; eauto |].
         assert (Hps : Forall (hf_holds V) (map (prune G lits) (HO a b :: rest))).
         { apply Forall_map. eapply Forall_impl; [| exact Ht]. intros h H. eapply prune_sound; eauto. }
