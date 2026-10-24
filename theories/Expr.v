@@ -11,7 +11,8 @@ Inductive unop : Type :=
 | OJoin     (* list str -> str, concatenation (linear, unlike repeated ++) *)
 | OParseInt (* str -> int: optional '-', then leading decimal digits; 0 if none *)
 | OChars    (* str -> list str: the string's characters (bytes), each as a string *)
-| OLower.   (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
+| OLower    (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
+| OUpper.   (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
 
 (** Decimal printing. Integers are binary ([positive]), so the decimal digits
     are built by "double and add" over the bits, using only [nat] addition and
@@ -281,6 +282,12 @@ Definition low_char (c : ascii) : option string :=
 
 Definition lower (s : string) : string := str_rewrite low_char s.
 
+Definition up_char (c : ascii) : option string :=
+  let n := nat_of_ascii c in
+  if (Nat.leb 97 n && Nat.leb n 122)%bool then Some (String (ascii_of_nat (n - 32)) EmptyString) else None.
+
+Definition upper (s : string) : string := str_rewrite up_char s.
+
 Lemma escape_eq : forall s, escape s = escape_ref s.
 Proof.
   intros s. unfold escape, escape_ref, str_rewrite. f_equal.
@@ -348,6 +355,7 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | OParseInt, TStr => Some TInt
   | OChars, TStr => Some (TList TStr)
   | OLower, TStr => Some TStr
+  | OUpper, TStr => Some TStr
   | _, _ => None
   end.
 
@@ -439,6 +447,7 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | OParseInt, VStr s => Some (VInt (parse_int s))
   | OChars, VStr s => Some (chars_val (list_ascii_of_string s))
   | OLower, VStr s => Some (VStr (lower s))
+  | OUpper, VStr s => Some (VStr (upper s))
   | OJoin, v => match strs_of v with Some l => Some (VStr (String.concat "" l)) | None => None end
   | _, _ => None
   end.
@@ -560,6 +569,8 @@ Proof.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; [reflexivity |].
     induction (list_ascii_of_string s) as [|c l IH]; [reflexivity |]. simpl. exact IH.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
 Qed.

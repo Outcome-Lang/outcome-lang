@@ -658,7 +658,12 @@ let parse_page (raw : string) (base : pos) : decl list =
     let lstrip s = if String.length s > 0 && s.[0] = ' ' then String.sub s 1 (String.length s - 1) else s in
     let rstrip s = let k = String.length s in if k > 0 && s.[k - 1] = ' ' then String.sub s 0 (k - 1) else s in
     let pieces = match pieces with `S s :: r -> `S (lstrip s) :: r | l -> l in
-    let pieces = match List.rev pieces with `S s :: r -> List.rev (`S (rstrip s) :: r) | _ -> pieces in
+    (* a space before a child element is part of the text ("use <b>x</b>") *)
+    let has_child = List.exists (function TElem _ -> true | _ -> false) kids in
+    let pieces =
+      if has_child then pieces
+      else match List.rev pieces with `S s :: r -> List.rev (`S (rstrip s) :: r) | _ -> pieces
+    in
     let pieces = List.filter (function `S "" -> false | _ -> true) pieces in
     (match pieces with
      | [] -> ()
@@ -681,13 +686,23 @@ let parse_page (raw : string) (base : pos) : decl list =
             if not keyed then
               error p "<%s> is repeated by {for ...}: give it a key, like <%s #item[i]>" el.tag el.tag;
             let me = (str kind p, key) in
-            add "node" [ fst me; key; fst parent; snd parent; { e = EInt !counter; pos = p }; str el.tag p ] conds p el.tsrc;
+            (* order={e} (0 to 999999) orders repeated elements among themselves;
+               otherwise they follow their keys *)
+            let order = List.assoc_opt "order" el.tattrs in
+            let place =
+              match order with
+              | Some (TExpr e) ->
+                  { e = EBin ("+", { e = EInt (!counter * 1000000); pos = p }, e); pos = p }
+              | Some _ -> error p "order takes an expression: order={...}"
+              | None -> { e = EInt (!counter * 1000000); pos = p }
+            in
+            add "node" [ fst me; key; fst parent; snd parent; place; str el.tag p ] conds p el.tsrc;
             incr counter;
             List.iter
               (fun (a, v) ->
                 let ve = match v with TStr s -> str s p | TExpr e -> e | TFlag -> str "" p in
                 add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
-              el.tattrs;
+              (List.filter (fun (a, _) -> a <> "order") el.tattrs);
             texts me conds el.kids p el.tsrc;
             walk ~inside:true me keyed conds el.kids
         | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body

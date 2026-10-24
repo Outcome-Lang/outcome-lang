@@ -27,7 +27,8 @@ let () =
   for _ = 1 to 50_000 do
     let s = String.init (Random.int 40) (fun _ -> Char.chr (Random.int 256)) in
     if Oc_core.lower s <> String.lowercase_ascii s then failwith (Printf.sprintf "lower %S" s);
+    if Oc_core.upper s <> String.uppercase_ascii s then failwith (Printf.sprintf "upper %S" s);
     let cs = chars_list (Oc_core.chars_val (List.init (String.length s) (String.get s))) in
     if String.concat "" cs <> s || List.exists (fun c -> String.length c <> 1) cs then failwith (Printf.sprintf "chars %S" s)
   done;
-  print_endline "lower, chars: agree with ASCII lower-casing and the string's bytes on 50000 strings"
+  print_endline "lower, upper, chars: agree with ASCII lower-casing and the string's bytes on 50000 strings"

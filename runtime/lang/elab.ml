@@ -197,6 +197,7 @@ and elab_call c env p f args =
   | "int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
+  | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
   | "starts_with" ->
       arity 2;
       let s = arg 0 TyStr in
@@ -582,6 +583,7 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OParseInt, a) -> call "int" a
   | C.TUn (C.OChars, a) -> call "chars" a
   | C.TUn (C.OLower, a) -> call "lower" a
+  | C.TUn (C.OUpper, a) -> call "upper" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
@@ -983,6 +985,7 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OParseInt, a) -> "int(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
@@ -1030,6 +1033,15 @@ let dom_signature = function
 
 (* the keys that make the page well defined: one element, one text, one value per attribute *)
 let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
+
+(* What the browser runtime gives a client program, by construction (ol.js
+   and ol-dom.js, trusted like the server's I/O): each tick has one id, at
+   most one click, one form submission, one clock reading, one connection
+   event and one batch of random bits, and one value per URL parameter and
+   per stored key. *)
+let browser_keys =
+  [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
+    ("param", [ 1 ]); ("stored", [ 1 ]) ]
 
 (* ---------- the cost of proving ---------- *)
 
@@ -1332,7 +1344,12 @@ let compile (src : string) : program =
         | _ -> None)
       decls
   in
-  let ki = List.filter (fun (r, _) -> role_of_rel r = Some RInput) (C.platform_keys msgs_in_l) @ imported_keys in
+  let ki =
+    List.filter (fun (r, _) -> role_of_rel r = Some RInput)
+      (C.platform_keys msgs_in_l
+       @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+    @ imported_keys
+  in
   if trace then
     Printf.eprintf "      keys of inputs: %s
 %!"
@@ -1378,13 +1395,41 @@ let compile (src : string) : program =
            else [])
          defs)
   in
+  (* OL_TRACE: for a slow key, the pairs of rules that took longest *)
+  let slow_pairs r ks known =
+    let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) defs in
+    let line (ru : C.rule) =
+      match List.find_opt (fun ((x : C.rule), _) -> x == ru || x = ru) rules with Some (_, p) -> p.line | None -> 0
+    in
+    let times =
+      List.concat_map
+        (fun r1 ->
+          List.map
+            (fun r2 ->
+              let t0 = Sys.time () in
+              ignore (C.key_pair cdecls props known defs ks r1 r2);
+              (Sys.time () -. t0, line r1, line r2))
+            writers)
+        writers
+    in
+    let top = List.filteri (fun i _ -> i < 8) (List.sort (fun (a, _, _) (b, _, _) -> compare b a) times) in
+    Printf.eprintf "      %d pairs of rules write %s; the slowest:
+%!" (List.length times) r;
+    List.iter (fun (t, a, b) -> Printf.eprintf "        %.2fs: lines %d and %d
+%!" t a b) top
+  in
+  let hopeless = Hashtbl.create 16 in
   let prove_derived k0 =
     let attempt proven ((r, ks) as k) =
       let guess = not (List.mem k declared_derived || List.mem k agg_keys) in
       let full = !Ol_budget.steps in
-      if guess then Ol_budget.steps := min full !infer_budget;
+      (* a true "at most one per tick" follows in a few steps from what it reads *)
+      if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
-          timed (key_label (r, ks)) (fun () -> C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs))
+          let t0 = Sys.time () in
+          let ok = timed (key_label (r, ks)) (fun () -> C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs) in
+          if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
+          ok)
     in
     (* in the order of the strata, so the keys of what a view reads are
        tried (and usually proved) before its own; each attempt may use
@@ -1397,19 +1442,43 @@ let compile (src : string) : program =
       find 0 strata
     in
     let ordered = List.stable_sort (fun (a, _) (b, _) -> compare (level a) (level b)) candidates in
+    (* a guessed "at most one per tick" can only hold if every rule of the
+       view reads something that is itself one per tick *)
+    let consts (ru : C.rule) = List.mapi (fun i e -> match e with C.EConst (v, _) -> Some (i, v) | _ -> None) ru.C.head_args in
+    let clash r1 r2 =
+      List.exists
+        (function Some (i, v) -> List.exists (function Some (j, w) -> i = j && v <> w | None -> false) (consts r2) | None -> false)
+        (consts r1)
+    in
+    let plausible known ((r, ks) as k) =
+      List.mem k declared_derived || List.mem k agg_keys || ks <> []
+      || (* rules writing different constants make different facts *)
+      (not (List.exists (fun r1 -> r1.C.head = r && List.exists (fun r2 -> r2.C.head = r && clash r1 r2) defs) defs)
+      && List.for_all
+           (fun (ru : C.rule) ->
+             ru.C.head <> r
+             || List.exists (function C.LPos (x, _) -> List.mem (x, []) known | _ -> false) ru.C.body)
+           defs)
+    in
     let rec go proven pending changed =
-      let worth (r, _) =
-        match changed with None -> true | Some rs -> List.exists (fun x -> List.mem x rs) (r :: reads_of r)
+      let worth ((r, _) as k) =
+        plausible (k0 @ proven) k
+        && match changed with None -> true | Some rs -> List.exists (fun x -> List.mem x rs) (r :: reads_of r)
       in
       let proven', got =
         List.fold_left
           (fun (pr, got) k -> if worth k && attempt pr k then (pr @ [ k ], got @ [ k ]) else (pr, got))
           (proven, []) pending
       in
-      if got = [] then proven
+      if got = [] then begin
+        (* what is left could not be proved with every key there was; a later
+           pass (after a state key is dropped) only has fewer, so skip it then *)
+        List.iter (fun k -> Hashtbl.replace hopeless k ()) pending;
+        proven
+      end
       else go proven' (List.filter (fun k -> not (List.mem k got)) pending) (Some (List.map fst got))
     in
-    go [] ordered None
+    go [] (List.filter (fun k -> not (Hashtbl.mem hopeless k)) ordered) None
   in
   let rec settle_keys ks_state =
     let kd = prove_derived (ki @ ks_state) in
@@ -1809,16 +1878,24 @@ let conditions (p : program) (m : string) (first : int) : (pos * ((string * int)
 (* Does every [m] the sender can produce meet [cond]? Proved by the verified
    property checker: the rule [%accept(xs) :- m(xs)], with the sender's
    properties of [m] known, must keep the property [cond] of [%accept]. *)
-let sender_meets (sender : program) (m : string) (first : int) ((bind, cond) : (string * int) list * C.expr) =
+(* A condition on [m]'s fields as a goal over the columns [%c0, %c1, ...]. *)
+let cond_goal (first : int) ((bind, cond) : (string * int) list * C.expr) : C.expr =
+  List.fold_right (fun (v, i) acc -> C.ELet (v, C.EVar (Printf.sprintf "%%c%d" (first + i)), acc)) bind cond
+
+(* Does every [m] the sender can produce meet [goal]? Proved by the verified
+   property checker: the rule [%accept(xs) :- m(xs)], with the sender's
+   properties of [m] known, must keep the property [goal] of [%accept]. *)
+let sender_proves (sender : program) (m : string) (goal : C.expr) =
   match List.assoc_opt m sender.rels with
   | None -> true (* a message only one side declares: the protocol check reports it *)
   | Some ri ->
-  let xs = List.mapi (fun i _ -> Printf.sprintf "%%c%d" i) ri.cols in
-  let goal = List.fold_right (fun (v, i) acc -> C.ELet (v, C.EVar (List.nth xs (first + i)), acc)) bind cond in
-  let imp = "%accept" in
-  let decls = sender.prog.C.decls @ [ { C.rname = imp; rcols = List.map (fun (_, t) -> core_ty t) ri.cols; rrole = C.Derived } ] in
-  let pr = { C.pvars0 = xs; pbody = C.PfGuard goal } in
-  C.prop_wf decls (imp, pr) && C.rule_props_ok decls (sender.props @ [ (imp, pr) ]) (C.import_rule imp m xs)
+      let xs = List.mapi (fun i _ -> Printf.sprintf "%%c%d" i) ri.cols in
+      let imp = "%accept" in
+      let decls = sender.prog.C.decls @ [ { C.rname = imp; rcols = List.map (fun (_, t) -> core_ty t) ri.cols; rrole = C.Derived } ] in
+      let pr = { C.pvars0 = xs; pbody = C.PfGuard goal } in
+      C.prop_wf decls (imp, pr) && C.rule_props_ok decls (sender.props @ [ (imp, pr) ]) (C.import_rule imp m xs)
+
+let sender_meets (sender : program) (m : string) (first : int) c = sender_proves sender m (cond_goal first c)
 
 (* A client's property of its copy of [r] follows from the server's
    properties of [r] (Replica.import_sound). *)
@@ -1862,13 +1939,31 @@ let check_pair (server : program) (client : program) : string list * string list
                (String.concat ", " (List.map string_of_int ks))))
       client.imported_keys
   in
-  (* every message meets each condition the receiver's rules put on it *)
+  (* The sender's proved properties decide every condition the receiver's
+     rules put on a message's fields: always met (the rule accepts every such
+     message), never met (a rejection the sender never triggers), or met
+     together with another rule's condition (the receiver dispatches on the
+     message, and every message reaches one of the branches). *)
   let direction ~sender ~receiver ~sfirst ~rfirst msgs label =
     List.map
       (fun (m, _) ->
         let conds = conditions receiver m rfirst in
-        let failed = List.filter (fun (_, c) -> not (sender_meets sender m sfirst c)) conds in
-        (m, label, List.length conds, failed))
+        let met = List.filter (fun (_, c) -> sender_meets sender m sfirst c) conds in
+        let rest = List.filter (fun x -> not (List.memq x met)) conds in
+        let never = List.filter (fun (_, c) -> sender_proves sender m (C.EUn (C.ONot, cond_goal sfirst c))) rest in
+        let rest = List.filter (fun x -> not (List.memq x never)) rest in
+        let dispatched =
+          List.filter
+            (fun ((p, c) as x) ->
+              List.exists
+                (fun ((p', c') as y) ->
+                  y != x && p' <> p
+                  && sender_proves sender m (C.EBin (C.OOr, cond_goal sfirst c, cond_goal sfirst c')))
+                conds)
+            rest
+        in
+        let failed = List.filter (fun x -> not (List.memq x dispatched)) rest in
+        (m, label, (List.length met, List.length never, List.length dispatched), failed))
       msgs
   in
   let results =
@@ -1880,7 +1975,7 @@ let check_pair (server : program) (client : program) : string list * string list
       (fun (m, label, _, failed) ->
         List.map
           (fun (pos, _) ->
-            Printf.sprintf "%s messages sent %s may break a condition of the receiver's rule at line %d:\n    %s"
+            Printf.sprintf "%s messages sent %s may or may not meet a condition of the receiver's rule at line %d (the sender's properties decide it neither way):\n    %s"
               m label pos.line (match span_of pos with Some t -> t | None -> ""))
           failed)
       results
@@ -1890,10 +1985,11 @@ let check_pair (server : program) (client : program) : string list * string list
      else
        [ Printf.sprintf "client properties of shared state, proved from the server's: %s"
            (String.concat "; " (List.map (fun ((d : prop_decl), _) -> d.ptext) client.imports)) ])
-    @ [ "every message meets the conditions the receiver's rules put on it: "
+    @ [ "the sender's properties decide every condition the receiver puts on a message (met / never met / dispatched): "
         ^ String.concat ", "
             (List.filter_map
-               (fun (m, _, n, _) -> if n = 0 then None else Some (Printf.sprintf "%s (%d)" m n))
+               (fun (m, _, (a, n, d), _) ->
+                 if a + n + d = 0 then None else Some (Printf.sprintf "%s (%d/%d/%d)" m a n d))
                results) ]
   in
   (protocol @ shares @ imports @ key_imports @ cond_errors, report)

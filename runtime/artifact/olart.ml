@@ -145,7 +145,7 @@ let rec sx_value = function
   | _ -> bad "a value"
 
 let unops = [ (C.ONot, "not"); (C.ONeg, "neg"); (C.OStrLen, "len"); (C.OShow, "show"); (C.OEscape, "escape");
-              (C.OJoin, "join"); (C.OParseInt, "int"); (C.OChars, "chars"); (C.OLower, "lower") ]
+              (C.OJoin, "join"); (C.OParseInt, "int"); (C.OChars, "chars"); (C.OLower, "lower"); (C.OUpper, "upper") ]
 
 let binops = [ (C.OAdd, "+"); (C.OSub, "-"); (C.OMul, "*"); (C.ODiv, "/"); (C.OMod, "%"); (C.OLt, "<");
                (C.OLe, "<="); (C.OEq, "=="); (C.OAnd, "&&"); (C.OOr, "||"); (C.OConcat, "++");

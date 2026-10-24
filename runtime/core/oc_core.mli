@@ -289,6 +289,7 @@ type unop =
 | OParseInt
 | OChars
 | OLower
+| OUpper
 
 val dbl_add : int list -> int -> int list
 
@@ -347,6 +348,10 @@ val chars_val : char list -> value
 val low_char : char -> string option
 
 val lower : string -> string
+
+val up_char : char -> string option
+
+val upper : string -> string
 
 type binop =
 | OAdd
@@ -808,6 +813,14 @@ val theory0 : aenv -> lit list -> bool
 
 val rep : tm list list -> tm -> tm
 
+val is_tc : tm -> bool
+
+val const_of : tm list list -> tm -> tm
+
+val fold_un : tm list list -> unop -> tm -> tm
+
+val fold_bin : tm list list -> binop -> tm -> tm -> tm
+
 val canon0 : tm list list -> tm -> tm
 
 val canon_lit : tm list list -> lit -> lit
@@ -818,9 +831,25 @@ val is_or : hf -> bool
 
 val is_hf : hf -> bool
 
+val tm_atoms : tm -> atom list
+
+val lit_atoms : lit -> atom list
+
+val atom_in : atom -> atom list -> bool
+
+val touches : atom list -> lit -> bool
+
+val atom_reach : int -> atom list -> lit list -> atom list
+
+val near : lit -> lit list -> lit list
+
 val prune : aenv -> lit list -> hf -> hf
 
 val gave_up : lit
+
+val width : hf -> int
+
+val pick_small : hf list -> hf list
 
 val refute_go :
   int -> int -> aenv -> lit list -> hf list -> lit list option * int
@@ -1096,6 +1125,10 @@ val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list
 val key_pair :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
   rule -> rule -> lit list option
+
+val head_const : rule -> int -> value option
+
+val const_clash : int list -> rule -> rule -> bool
 
 val key_rules_pairs_ok :
   reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int

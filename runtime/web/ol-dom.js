@@ -132,7 +132,7 @@
   function env() {
     const e = {};
     if (declared.has("now")) e.now = [[Date.now()]];
-    if (declared.has("param")) e.param = [...new URLSearchParams(location.search)];
+    if (declared.has("param")) e.param = [...new Map([...new URLSearchParams(location.search)].reverse())].reverse(); // first value of each
     if (declared.has("random")) {
       const b = crypto.getRandomValues(new Uint8Array(16));
       e.random = [[Array.from(b, x => x.toString(16).padStart(2, "0")).join("")]];
@@ -164,7 +164,11 @@
       return;
     }
     render(r.out || {});
+    // the program's own state changed in this tick (a toggle, a selection):
+    // draw what it now shows at once, rather than at the next event
+    if (r.changed && !again) { again = true; try { handle(prog.tick(env())); } finally { again = false; } }
   }
+  let again = false;
   let resync = false;
   const act = inputs => { if (prog) handle(prog.tick(Object.assign(env(), inputs))); };
 
@@ -190,7 +194,7 @@
   function connect() {
     ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
     ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
-    ws.onmessage = e => handle(prog.receive(e.data));
+    ws.onmessage = e => handle(prog.receive(e.data, env()));
     ws.onclose = () => setTimeout(connect, 1000);
   }
   // compiled, and its properties proved, by ol before the server started: here it only runs

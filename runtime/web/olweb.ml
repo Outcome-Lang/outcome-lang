@@ -10,7 +10,7 @@
      const prog = OL.load(text)            // a compiled client (/client.olc)
      prog.report()                         // what was proved, as text lines
      prog.tick({ dig: [[x, y, z]] })       // one tick; returns { out, send }
-     prog.receive(text)                    // a message from the server, as one tick
+     prog.receive(text, inputs)            // a message from the server, as one tick (inputs optional)
      prog.state("known")                   // the rows of a state relation
      prog.reset()                          // a new connection: forget the copies
      prog.inputs()                         // the names of the program's inputs
@@ -70,6 +70,7 @@ let make (a : Olart.t) =
     match C.tick fuel a.Olart.prog !state facts with
     | None -> fail "tick did not reach a fixpoint within the fuel bound"
     | Some (st', out) ->
+        let changed = st' <> !state in
         state := st';
         let by_rel = Hashtbl.create 8 in
         let sends = ref [] in
@@ -83,12 +84,12 @@ let make (a : Olart.t) =
         Hashtbl.iter (fun r rows -> Js.Unsafe.set out_obj (Js.string r) (rows_to_js (List.rev rows))) by_rel;
         Js.Unsafe.obj
           [| ("out", Js.Unsafe.inject out_obj);
-             ("send", Js.Unsafe.inject (Js.array (Array.of_list (List.rev_map Js.string !sends)))) |]
+             ("send", Js.Unsafe.inject (Js.array (Array.of_list (List.rev_map Js.string !sends))));
+             (* the program's own state changed: what it shows next tick may differ *)
+             ("changed", Js.Unsafe.inject (Js.bool changed)) |]
   in
   let next_rid () = incr rid; C.VInt (Z.of_int !rid) in
-  let tick (given : Js.Unsafe.any) =
-    let r = next_rid () in
-    let facts =
+  let inputs_of r (given : Js.Unsafe.any) =
       List.concat_map
         (fun (name, tys) ->
           let rows : Js.Unsafe.any Js.Optdef.t = Js.Unsafe.get given (Js.string name) in
@@ -105,8 +106,12 @@ let make (a : Olart.t) =
                      (Olart.intern name, r :: List.map2 of_js tys row))
                    rows))
         a.Olart.inputs
-    in
-    run (facts @ copy_facts ())
+  in
+  (* every tick has one id: tick(rid), if the program reads it *)
+  let tick_fact r = if List.mem_assoc "tick" a.Olart.inputs then [ (Olart.intern "tick", [ r ]) ] else [] in
+  let tick (given : Js.Unsafe.any) =
+    let r = next_rid () in
+    run (tick_fact r @ inputs_of r given @ copy_facts ())
   in
   let synced r sign vs =
     let entry = Js.Unsafe.obj [| (sign, rows_to_js [ vs ]) |] in
@@ -115,7 +120,7 @@ let make (a : Olart.t) =
          ("send", Js.Unsafe.inject (Js.array [||]));
          ("synced", Js.Unsafe.inject (Js.Unsafe.obj [| (r, Js.Unsafe.inject entry) |])) |]
   in
-  let receive (text : Js.js_string Js.t) =
+  let receive (text : Js.js_string Js.t) (given : Js.Unsafe.any Js.Optdef.t) =
     let text = Js.to_string text in
     let sync =
       List.find_map
@@ -131,9 +136,11 @@ let make (a : Olart.t) =
     | Some result -> result
     | None -> (
         let r = next_rid () in
+        (* the page's inputs of this moment (its clock, storage) come along *)
+        let env = tick_fact r @ (match Js.Optdef.to_option given with Some g -> inputs_of r g | None -> []) in
         match C.decode a.Olart.msgs_in text with
-        | Some (name, vs) -> run ((Olart.intern name, r :: vs) :: copy_facts ())
-        | None -> run (copy_facts ()))
+        | Some (name, vs) -> run ((Olart.intern name, r :: vs) :: (env @ copy_facts ()))
+        | None -> run (env @ copy_facts ()))
   in
   let reset () = List.iter (fun (_, _, rho) -> rho := []) copies in
   let state_of (name : Js.js_string Js.t) =

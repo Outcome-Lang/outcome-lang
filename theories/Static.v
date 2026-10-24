@@ -1494,14 +1494,29 @@ Qed.
 (** ** Keys of a relation, from its rules *)
 
 (** Every pair of rules of [R] (plain rules, each pair checked). *)
+(** Two rules whose heads put different constants in a key column never
+    make facts that share the key: no case split needed (a page has hundreds
+    of node rules, one constant kind each). *)
+Definition head_const (r : rule) (i : nat) : option value :=
+  match nth_error (head_args r) i with Some (EConst v _) => Some v | _ => None end.
+
+Definition const_clash (ks : list nat) (r1 r2 : rule) : bool :=
+  existsb (fun i => match head_const r1 i, head_const r2 i with
+                    | Some a, Some b => negb (value_eqb a b)
+                    | _, _ => false
+                    end) ks.
+
 Definition key_rules_pairs_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (R : rel) (ks : list nat) (rs : list rule) : bool :=
   forallb (fun r1 =>
     forallb (fun r2 =>
       negb (String.eqb (head r1) R && String.eqb (head r2) R)
       || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-          && match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end))
+          && (const_clash ks r1 r2
+              || match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end)))
       rs) rs.
+
+
 
 (** [R] is made by one aggregate rule, and [ks] covers its group columns:
     one fact per group, so the key holds by construction. *)
@@ -1554,14 +1569,31 @@ Proof.
   apply sorted_unique; auto. intros x. rewrite I1, I2. reflexivity.
 Qed.
 
+Lemma const_clash_sound : forall ks r1 r2 s1 s2 vs1 vs2,
+  const_clash ks r1 r2 = true ->
+  eval_exprs s1 (head_args r1) = Some vs1 -> eval_exprs s2 (head_args r2) = Some vs2 ->
+  project ks vs1 = project ks vs2 -> False.
+Proof.
+  intros ks r1 r2 s1 s2 vs1 vs2 Hc He1 He2 Hp. unfold const_clash in Hc.
+  apply existsb_exists in Hc as [i [Hi Hc]]. unfold head_const in Hc.
+  destruct (nth_error (head_args r1) i) as [[| v1 t1 | | | | | | | | | | | | | ]|] eqn:N1; try discriminate.
+  destruct (nth_error (head_args r2) i) as [[| v2 t2 | | | | | | | | | | | | | ]|] eqn:N2; try discriminate.
+  destruct (eval_exprs_at _ _ _ _ _ He1 N1) as [w1 [Hw1 Hn1]].
+  destruct (eval_exprs_at _ _ _ _ _ He2 N2) as [w2 [Hw2 Hn2]].
+  simpl in Hw1, Hw2. injection Hw1 as <-. injection Hw2 as <-.
+  pose proof (project_nth _ _ _ i Hp Hi) as E. rewrite Hn1, Hn2 in E. injection E as ->.
+  unfold value_eqb in Hc. destruct (value_eq_dec v2 v2); [discriminate | contradiction].
+Qed.
+
 Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
   key_rules_pairs_ok D I K defs R ks rs = true -> In r1 rs -> In r2 rs -> head r1 = R -> head r2 = R ->
-  ragg r1 = None /\ ragg r2 = None /\ key_pair D I K defs ks r1 r2 = None.
+  ragg r1 = None /\ ragg r2 = None /\ (const_clash ks r1 r2 = true \/ key_pair D I K defs ks r1 r2 = None).
 Proof.
   intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
   rewrite forallb_forall in H. specialize (H r1 H1). rewrite forallb_forall in H. specialize (H r2 H2).
   rewrite E1, E2, !String.eqb_refl in H. simpl in H.
   destruct (ragg r1), (ragg r2); try discriminate.
+  destruct (const_clash ks r1 r2); [auto |].
   destruct (key_pair D I K defs ks r1 r2); try discriminate. auto.
 Qed.
 
@@ -1600,6 +1632,7 @@ Proof.
   unfold consequence in Hc1, Hc2. rewrite A1 in Hc1. rewrite A2 in Hc2.
   destruct Hc1 as [s1 [w1 [Hb1 [He1 Hf1]]]]. destruct Hc2 as [s2 [w2 [Hb2 [He2 Hf2]]]].
   injection Hf1 as _ <-. injection Hf2 as _ <-.
+  destruct Hk as [Hk | Hk]; [exfalso; exact (const_clash_sound ks r1 r2 s1 s2 _ _ Hk He1 He2 Hp) |].
   eapply key_pair_sound; eauto. rewrite <- E1. exact Hc.
 Qed.
 

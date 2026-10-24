@@ -92,7 +92,9 @@ Pure and total: every expression terminates.
   handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
-  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`.
+  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)`, `chars(str)` (the
+  string's bytes, each as a one-character string, for string processing with `fold`),
+  `lower(str)` and `upper(str)` (ASCII letters only).
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
@@ -209,6 +211,28 @@ steps, later failures say so, since that lemma may be what was missing.
 single proof that takes 2 seconds or more (`OL_SLOW_SECS` changes the threshold), so a
 proof that is growing gets noticed before it gives up. `--check-budget N` on `ol check`
 or `ol run` sets the budget: lower it in CI to fail fast, raise it for a hard proof.
+
+`OL_TRACE=1 ol check ...` shows on stderr what the checker works on: every proof as it
+starts, the lemmas it guessed about views (kept and dropped), and for a key that takes
+more than 5 seconds, the pairs of rules that took longest. Guessed lemmas and guessed
+"at most one per tick" keys are optional, so they get a smaller budget
+(`OL_INFER_BUDGET`, 5000 by default).
+
+What keeps proofs cheap, in practice:
+
+- **Name what a rule reacts to.** A rule that reads a view sees only the view's columns
+  and properties, not its body. When two rules must not both fire, give each a fact that
+  says why: the message it handles (`said(rid, c, "join")` from `ws_msg` and
+  `ws_arg(rid, 0, name)`, one per tick), or the absence of what it creates
+  (`not lobby(l, _, _)` beside a new lobby).
+- **Bind computed values** (`nm = squash(n)`) and put conditions on the name: the checker
+  knows two bindings of the same expression to equal variables are equal, even when it
+  cannot see into the expression.
+- **Declare keys of small views** (`key gmode().`, `key mstate(mid).`): a rule that reads a
+  view with a key gets equal facts for free instead of a case split over the view's
+  lemma.
+- **One aggregate rule per aggregate view.** Two `collect` rules for one view have no key;
+  collect over a helper view instead.
 
 ### Properties across ticks
 
@@ -356,6 +380,12 @@ of the tick that opened it:
 | `ws_close(rid: int, conn: int)` | input | the connection ended |
 | `ws_send(rid: int, conn: int, text: str)` | output | a message to deliver, after the tick's state is stored |
 | `boot(rid: int)` | input | the first tick after the server starts (no connection survives a restart) |
+| `tick(rid: int)` | input | every tick, whatever the event: one fact, so rules of different events can share it |
+| `clock(rid: int)` | input | a tick every second, if declared |
+
+A tick's `rid` is the time in milliseconds when it ran (never behind the clock, and
+increasing), so timers are rules: store a deadline, and compare it with the `rid` of a
+`clock` tick.
 
 ### Typed messages
 
@@ -507,6 +537,25 @@ reports a click on a button, link, checkbox or `[data-click]` element as `click`
 form's submission as `submitted` plus a `field` for each named field. It holds no
 application logic: a page needs no JavaScript of its own.
 
+A client program that declares them also gets, on every tick:
+
+| relation | contents |
+|---|---|
+| `tick(rid: int)` | the tick, once |
+| `now(rid: int, ms: int)` | the browser's clock (the page then ticks every second) |
+| `param(rid: int, name: str, value: str)` | the page URL's query parameters (the first value of each) |
+| `stored(rid: int, key: str, value: str)` | what the program saved in this browser, with `output store(rid: int, key: str, value: str)` (an empty value forgets the key) |
+| `random(rid: int, hex: str)` | 128 fresh random bits from the browser's crypto |
+| `connected(rid: int)` | the connection to the server opened, or reopened |
+
+The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `connected` and
+`random` fact per tick, and one `param` or `stored` value per name; the checker uses these
+as keys of the inputs. When a tick changes the program's own state (a toggle, a
+selection), the page draws the next tick at once.
+
+Repeated elements follow their keys; `order={e}` (0 to 999999) orders them otherwise, for
+example by rank.
+
 What the compiler proves about a page:
 
 - its keys, required whenever these relations are declared: one element per
@@ -527,7 +576,23 @@ the server shares `todo`, and two open pages see each other's changes at once.
 
 ### Shared state
 
-A server can share a state relation with its clients, and a client keeps a copy:
+A server can share a state relation with all its clients, or with each only the facts it
+should see:
+
+```
+share cell.                       // every connection sees every cell
+share player to viewer by lobby.  // a connection sees the players of the lobbies it views
+```
+
+With `to viewer by lobby`, `viewer(conn: int, lobby: T)` must be a state relation, and a
+connection sees exactly the `player` facts whose `lobby` column holds a value it has a
+`viewer` fact for. The program decides who views what (when a connection joins, leaves or
+switches lobby); the platform sends each connection the facts that came into or left its
+view. `Replica.scoped_correct` proves that each connection's copy is exactly its view of
+the server's state, and `Replica.scoped_props` that it satisfies the server's
+properties. Relations that are not shared, such as secrets, are never sent.
+
+A client keeps a copy:
 
 ```
 share cell.                                         // server
@@ -565,13 +630,17 @@ keeps the client's properties.
 - the protocol: the same messages, with the same field types, both ways;
 - the shared relations: the same columns;
 - the client's properties of its copies, proved from the server's;
-- every message meets the conditions the receiving program's rules put on its fields.
-  For example, the server only accepts `set` when `in_world(x, y, z)`, `k >= 0` and
-  `k <= 8`. The verified property checker proves that the client's stated properties
-  of `set` imply each condition, so every edit the client asks for is one the server
-  makes.
+- the sender's properties decide every condition the receiving program's rules put on a
+  message's fields. Each condition must be **met** by every message the sender can send
+  (the server only accepts `set` when `in_world(x, y, z)`, `k >= 0` and `k <= 8`, and the
+  client's properties of `set` imply each), or **never met** (a rejection the sender never
+  triggers: Friendzi's page never sends a game the server refuses for its fields), or
+  **dispatched**: every message meets it or another rule's condition (a client handling
+  one kind of error one way and the rest another). The verified property checker proves
+  each.
 
-Any failure is an error, and it names the rule whose condition is not met.
+Any failure is an error, and it names the rule whose condition the sender's properties
+decide neither way.
 
 `examples/voxel/voxel.ol` is a multiplayer voxel world built this way: joins, edits and
 chat are rules, edits persist in SQLite, and the browser client is embedded in the
@@ -596,7 +665,8 @@ program. Run it with
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
-| `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 200 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
+| `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 250 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
+| the browser inputs' keys (one click, submission, clock reading per tick; one value per URL parameter and stored key) | trusted, by construction of `ol.js` and `ol-dom.js` |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |

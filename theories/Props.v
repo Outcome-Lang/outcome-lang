@@ -912,11 +912,71 @@ Proof.
   exact Ht.
 Qed.
 
+(** The constant a term equals, when its class has one (so [name == "Limbo"]
+    lets [len(name)] be computed: [5]). *)
+Definition is_tc (u : tm) : bool := match u with TC _ => true | _ => false end.
+
+Definition const_of (cls : list (list tm)) (t : tm) : tm :=
+  match t with
+  | TC _ => t
+  | _ =>
+      match find (fun c => existsb (tm_eqb t) c) cls with
+      | Some c => match find is_tc c with Some k => k | None => t end
+      | None => t
+      end
+  end.
+
+Lemma const_of_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
+  tsem V (const_of cls t) = Some v.
+Proof.
+  intros V cls t v Hok Ht. unfold const_of. destruct t; auto;
+  (destruct (find _ cls) as [c|] eqn:Hf; auto;
+   apply find_some in Hf as [Hin He]; apply existsb_exists in He as [u [Hu Hut]];
+   apply tm_eqb_eq in Hut; subst u; rewrite Forall_forall in Hok;
+   destruct (Hok _ Hin) as [w Hw];
+   destruct (find is_tc c) as [k|] eqn:Hk; auto;
+   apply find_some in Hk as [Hk _]; rewrite (Hw k Hk); rewrite (Hw _ Hu) in Ht; exact Ht).
+Qed.
+
+(** Operations on constants are computed; otherwise the term stays. *)
+Definition fold_un (cls : list (list tm)) (o : unop) (a : tm) : tm :=
+  match const_of cls a with
+  | TC v => match eval_unop o v with Some w => TC w | None => TUn o a end
+  | _ => TUn o a
+  end.
+
+Definition fold_bin (cls : list (list tm)) (o : binop) (a b : tm) : tm :=
+  match const_of cls a, const_of cls b with
+  | TC v, TC w => match eval_binop o v w with Some r => TC r | None => TBin o a b end
+  | _, _ => TBin o a b
+  end.
+
+Lemma fold_un_ok : forall V cls o a r, Forall (cls_ok V) cls -> tsem V (TUn o a) = Some r ->
+  tsem V (fold_un cls o a) = Some r.
+Proof.
+  intros V cls o a r Hok H. unfold fold_un.
+  apply tsem_un in H as [va [Ha Hv]].
+  pose proof (const_of_ok V cls a va Hok Ha) as Hc.
+  destruct (const_of cls a) as [ | v | | | ] eqn:E; try (cbn [tsem]; rewrite Ha; exact Hv).
+  simpl in Hc. injection Hc as ->. rewrite Hv. reflexivity.
+Qed.
+
+Lemma fold_bin_ok : forall V cls o a b r, Forall (cls_ok V) cls -> tsem V (TBin o a b) = Some r ->
+  tsem V (fold_bin cls o a b) = Some r.
+Proof.
+  intros V cls o a b r Hok H. unfold fold_bin.
+  apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]].
+  pose proof (const_of_ok V cls a va Hok Ha) as Hca. pose proof (const_of_ok V cls b vb Hok Hb) as Hcb.
+  destruct (const_of cls a) as [ | v | | | ] eqn:Ea; try (cbn [tsem]; rewrite Ha, Hb; exact Hv);
+  destruct (const_of cls b) as [ | w | | | ] eqn:Eb; try (cbn [tsem]; rewrite Ha, Hb; exact Hv).
+  simpl in Hca, Hcb. injection Hca as ->. injection Hcb as ->. rewrite Hv. reflexivity.
+Qed.
+
 Fixpoint canon (cls : list (list tm)) (t : tm) : tm :=
   match t with
   | TA _ | TC _ => rep cls t
-  | TUn o a => rep cls (TUn o (canon cls a))
-  | TBin o a b => rep cls (TBin o (canon cls a) (canon cls b))
+  | TUn o a => rep cls (fold_un cls o (canon cls a))
+  | TBin o a b => rep cls (fold_bin cls o (canon cls a) (canon cls b))
   | TIf c a b => rep cls (TIf (canon cls c) (canon cls a) (canon cls b))
   end.
 
@@ -925,8 +985,8 @@ Lemma canon_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
 Proof.
   intros V cls t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb];
     intros v Hok Ht; simpl; apply rep_ok; auto.
-  - apply tsem_un in Ht as [va [Ha Hv]]. simpl. rewrite (IHa va Hok Ha). exact Hv.
-  - apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]]. simpl.
+  - apply fold_un_ok; [exact Hok |]. apply tsem_un in Ht as [va [Ha Hv]]. simpl. rewrite (IHa va Hok Ha). exact Hv.
+  - apply fold_bin_ok; [exact Hok |]. apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]]. simpl.
     rewrite (IHa va Hok Ha), (IHb vb Hok Hb). exact Hv.
   - simpl in Ht. simpl. destruct (tsem V c) as [vc|] eqn:Hc; try discriminate.
     rewrite (IHc vc Hok eq_refl).
@@ -974,6 +1034,48 @@ Definition is_hf (h : hf) : bool := match h with HF => true | _ => false end.
 #[local] Arguments is_or : simpl never.
 #[local] Arguments is_hf : simpl never.
 
+(** The facts that can take part in a contradiction with [l]: those
+    connected to it through shared atoms. [prune] only asks whether an
+    option contradicts facts already known to be consistent, so a
+    contradiction must involve the option; looking at its part of the facts
+    is much cheaper (Fourier-Motzkin grows fast with the number of
+    variables), and any part of what holds is sound to use. *)
+Fixpoint tm_atoms (t : tm) : list atom :=
+  match t with
+  | TA a => [a]
+  | TC _ => []
+  | TUn _ a => tm_atoms a
+  | TBin _ a b => tm_atoms a ++ tm_atoms b
+  | TIf c a b => tm_atoms c ++ tm_atoms a ++ tm_atoms b
+  end.
+
+Definition lit_atoms (l : lit) : list atom := match l with LTrue t | LFalse t => tm_atoms t end.
+
+Definition atom_in (a : atom) (xs : list atom) : bool :=
+  existsb (fun b => if atom_eq_dec a b then true else false) xs.
+
+Definition touches (xs : list atom) (l : lit) : bool := existsb (fun a => atom_in a xs) (lit_atoms l).
+
+Fixpoint atom_reach (n : nat) (xs : list atom) (lits : list lit) : list atom :=
+  match n with
+  | O => xs
+  | S n' =>
+      let more := filter (fun a => negb (atom_in a xs)) (flat_map lit_atoms (filter (touches xs) lits)) in
+      match more with
+      | [] => xs
+      | _ => atom_reach n' (xs ++ more) lits
+      end
+  end.
+
+Definition near (l : lit) (lits : list lit) : list lit :=
+  filter (touches (atom_reach (length lits) (lit_atoms l) lits)) lits.
+
+Lemma near_sub : forall V l lits, Forall (lit_holds V) lits -> Forall (lit_holds V) (near l lits).
+Proof.
+  intros V l lits H. unfold near. rewrite Forall_forall in H |- *. intros x Hx.
+  apply filter_In in Hx as [Hx _]. auto.
+Qed.
+
 (** Drops the options of a disjunction that contradict [lits]. *)
 Fixpoint prune (G : aenv) (lits : list lit) (h : hf) : hf :=
   match h with
@@ -983,7 +1085,7 @@ Fixpoint prune (G : aenv) (lits : list lit) (h : hf) : hf :=
       | a', HF => a'
       | a', b' => HO a' b'
       end
-  | HL l => if theory G (l :: lits) then HF else HL l
+  | HL l => if theory G (l :: near l lits) then HF else HL l
   | _ => h
   end.
 
@@ -991,8 +1093,8 @@ Lemma prune_sound : forall G V lits h, vtyped G V -> Forall (lit_holds V) lits -
   hf_holds V h -> hf_holds V (prune G lits h).
 Proof.
   intros G V lits h HV Hl. induction h as [| | l | a IHa b IHb | a IHa b IHb]; intros Hh; simpl; auto.
-  - destruct (theory G (l :: lits)) eqn:E; [| exact Hh].
-    exfalso. eapply theory_sound; [exact HV | constructor; [exact Hh | exact Hl] | exact E].
+  - destruct (theory G (l :: near l lits)) eqn:E; [| exact Hh].
+    exfalso. eapply theory_sound; [exact HV | constructor; [exact Hh | apply near_sub; exact Hl] | exact E].
   - simpl in Hh. destruct Hh as [Ha | Hb].
     + pose proof (IHa Ha) as H. destruct (prune G lits a); destruct (prune G lits b);
         simpl in *; auto; contradiction.
@@ -1007,6 +1109,30 @@ Qed.
     string is never a boolean, so the checker never makes this literal
     itself. *)
 Definition gave_up : lit := LTrue (TC (VStr "refute: out of fuel")).
+
+(** When it must split, it splits the disjunction with the fewest options
+    first: a choice that collapses at once costs little, and a wide one
+    split early multiplies every later case. *)
+Fixpoint width (h : hf) : nat := match h with HO a b => width a + width b | _ => 1 end.
+
+Fixpoint pick_small (l : list hf) : list hf :=
+  match l with
+  | [] => []
+  | x :: r =>
+      match pick_small r with
+      | y :: r' => if Nat.ltb (width y) (width x) then y :: x :: r' else x :: y :: r'
+      | [] => [x]
+      end
+  end.
+
+Lemma pick_small_in : forall l x, In x (pick_small l) <-> In x l.
+Proof.
+  induction l as [|a r IH]; intros x; simpl; [tauto |].
+  destruct (pick_small r) as [|y r'] eqn:E.
+  - assert (Hr : forall z, ~ In z r) by (intros z Hz; apply IH in Hz; exact Hz).
+    simpl. split; [intros [<- | []]; auto | intros [<- | H]; [auto | exfalso; exact (Hr x H)]].
+  - destruct (Nat.ltb (width y) (width a)); simpl; rewrite <- IH; simpl; tauto.
+Qed.
 
 (** [fuel] bounds the depth of the search (so the recursion is structural)
     and [budget] its total number of steps, shared by both options of every
@@ -1036,7 +1162,7 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
             else if existsb (fun x => negb (is_or x)) ps
             then refute_go n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps)
             else
-              match ps with
+              match pick_small ps with
               | HO a' b' :: rest' =>
                   match refute_go n k G lits (a' :: rest') with
                   | (None, k') => refute_go n k' G lits (b' :: rest')
@@ -1080,10 +1206,12 @@ Proof.
            ++ eapply IH; [exact HV | exact Hr | exact Hl |].
               rewrite Forall_forall in Hps. apply Forall_app. split;
                 apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
-           ++ remember (map (prune G lits) (HO a b :: rest)) as ps eqn:Eps.
+           ++ assert (Hps' : Forall (hf_holds V) (pick_small (map (prune G lits) (HO a b :: rest)))).
+              { rewrite Forall_forall in Hps |- *. intros x Hx. apply Hps, pick_small_in, Hx. }
+              remember (pick_small (map (prune G lits) (HO a b :: rest))) as ps eqn:Eps.
               destruct ps as [|p rest'']; [discriminate |].
-              destruct p as [| | | | a' b']; unfold is_or in Eu; simpl in Eu; try discriminate.
-              inversion Hps as [|p' r' Hp Hr'']; subst. simpl in Hp.
+              destruct p as [| | | | a' b']; try discriminate.
+              inversion Hps' as [|p' r' Hp Hr'']; subst. simpl in Hp.
               destruct (refute_go n k G lits (a' :: rest'')) as [[w|] k'] eqn:Ha; [discriminate |].
               destruct Hp as [Hp | Hp].
               ** apply (IH k G V lits (a' :: rest'')); auto. rewrite Ha. reflexivity.

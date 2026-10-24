@@ -1226,6 +1226,7 @@ type unop =
 | OParseInt
 | OChars
 | OLower
+| OUpper
 
 (** val dbl_add : int list -> int -> int list **)
 
@@ -1685,6 +1686,95 @@ let low_char c =
 let lower s =
   str_rewrite low_char s
 
+(** val up_char : char -> string option **)
+
+let up_char c =
+  let n0 = nat_of_ascii c in
+  if (&&)
+       ((<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ
+         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+         n0)
+       ((<=) n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  then Some
+         ((* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+         ((ascii_of_nat
+            (sub n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ
+              0)))))))))))))))))))))))))))))))))),
+         ""))
+  else None
+
+(** val upper : string -> string **)
+
+let upper s =
+  str_rewrite up_char s
+
 type binop =
 | OAdd
 | OSub
@@ -1947,6 +2037,9 @@ let eval_unop o v =
      | _ -> None)
   | OLower -> (match v with
                | VStr s -> Some (VStr (lower s))
+               | _ -> None)
+  | OUpper -> (match v with
+               | VStr s -> Some (VStr (upper s))
                | _ -> None)
 
 (** val eval_binop : binop -> value -> value -> value option **)
@@ -3249,6 +3342,9 @@ let unop_eq_dec a b =
   | OLower -> (match b with
                | OLower -> true
                | _ -> false)
+  | OUpper -> (match b with
+               | OUpper -> true
+               | _ -> false)
 
 (** val binop_eq_dec : binop -> binop -> bool **)
 
@@ -4287,11 +4383,50 @@ let rep cls t0 =
                 | r :: _ -> r)
   | None -> t0
 
+(** val is_tc : tm -> bool **)
+
+let is_tc = function
+| TC _ -> true
+| _ -> false
+
+(** val const_of : tm list list -> tm -> tm **)
+
+let const_of cls t0 = match t0 with
+| TC _ -> t0
+| _ ->
+  (match find (fun c -> existsb (tm_eqb t0) c) cls with
+   | Some c -> (match find is_tc c with
+                | Some k -> k
+                | None -> t0)
+   | None -> t0)
+
+(** val fold_un : tm list list -> unop -> tm -> tm **)
+
+let fold_un cls o a =
+  match const_of cls a with
+  | TC v -> (match eval_unop o v with
+             | Some w -> TC w
+             | None -> TUn (o, a))
+  | _ -> TUn (o, a)
+
+(** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
+
+let fold_bin cls o a b =
+  match const_of cls a with
+  | TC v ->
+    (match const_of cls b with
+     | TC w ->
+       (match eval_binop o v w with
+        | Some r -> TC r
+        | None -> TBin (o, a, b))
+     | _ -> TBin (o, a, b))
+  | _ -> TBin (o, a, b)
+
 (** val canon0 : tm list list -> tm -> tm **)
 
 let rec canon0 cls t0 = match t0 with
-| TUn (o, a) -> rep cls (TUn (o, (canon0 cls a)))
-| TBin (o, a, b) -> rep cls (TBin (o, (canon0 cls a), (canon0 cls b)))
+| TUn (o, a) -> rep cls (fold_un cls o (canon0 cls a))
+| TBin (o, a, b) -> rep cls (fold_bin cls o (canon0 cls a) (canon0 cls b))
 | TIf (c, a, b) ->
   rep cls (TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b)))
 | _ -> rep cls t0
@@ -4319,10 +4454,55 @@ let is_hf = function
 | HF -> true
 | _ -> false
 
+(** val tm_atoms : tm -> atom list **)
+
+let rec tm_atoms = function
+| TA a -> a :: []
+| TC _ -> []
+| TUn (_, a) -> tm_atoms a
+| TBin (_, a, b) -> app (tm_atoms a) (tm_atoms b)
+| TIf (c, a, b) -> app (tm_atoms c) (app (tm_atoms a) (tm_atoms b))
+
+(** val lit_atoms : lit -> atom list **)
+
+let lit_atoms = function
+| LTrue t0 -> tm_atoms t0
+| LFalse t0 -> tm_atoms t0
+
+(** val atom_in : atom -> atom list -> bool **)
+
+let atom_in a xs =
+  existsb (fun b -> if atom_eq_dec a b then true else false) xs
+
+(** val touches : atom list -> lit -> bool **)
+
+let touches xs l0 =
+  existsb (fun a -> atom_in a xs) (lit_atoms l0)
+
+(** val atom_reach : int -> atom list -> lit list -> atom list **)
+
+let rec atom_reach n0 xs lits =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> xs)
+    (fun n' ->
+    let more =
+      filter (fun a -> negb (atom_in a xs))
+        (flat_map lit_atoms (filter (touches xs) lits))
+    in
+    (match more with
+     | [] -> xs
+     | _ :: _ -> atom_reach n' (app xs more) lits))
+    n0
+
+(** val near : lit -> lit list -> lit list **)
+
+let near l0 lits =
+  filter (touches (atom_reach (length lits) (lit_atoms l0) lits)) lits
+
 (** val prune : aenv -> lit list -> hf -> hf **)
 
 let rec prune g lits h = match h with
-| HL l0 -> if theory g (l0 :: lits) then HF else HL l0
+| HL l0 -> if theory g (l0 :: (near l0 lits)) then HF else HL l0
 | HO (a, b) ->
   (match prune g lits a with
    | HF -> prune g lits b
@@ -4335,6 +4515,22 @@ let rec prune g lits h = match h with
 
 let gave_up =
   LTrue (TC (VStr "refute: out of fuel"))
+
+(** val width : hf -> int **)
+
+let rec width = function
+| HO (a, b) -> add (width a) (width b)
+| _ -> Stdlib.Int.succ 0
+
+(** val pick_small : hf list -> hf list **)
+
+let rec pick_small = function
+| [] -> []
+| x :: r ->
+  (match pick_small r with
+   | [] -> x :: []
+   | y :: r' ->
+     if Nat.ltb (width y) (width x) then y :: (x :: r') else x :: (y :: r'))
 
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
@@ -4369,7 +4565,7 @@ let rec refute_go fuel budget g lits todo =
                           then refute_go n0 k g lits
                                  (app (filter (fun x -> negb (is_or x)) ps)
                                    (filter is_or ps))
-                          else (match ps with
+                          else (match pick_small ps with
                                 | [] -> ((Some lits), k)
                                 | h0 :: rest' ->
                                   (match h0 with
@@ -5918,6 +6114,9 @@ let unop_eq_dec0 a b =
   | OLower -> (match b with
                | OLower -> true
                | _ -> false)
+  | OUpper -> (match b with
+               | OUpper -> true
+               | _ -> false)
 
 (** val binop_eq_dec0 : binop -> binop -> bool **)
 
@@ -6175,6 +6374,26 @@ let key_pair d i k defs ks r1 r2 =
      | None -> Some [])
   | None -> Some []
 
+(** val head_const : rule -> int -> value option **)
+
+let head_const r i =
+  match nth_error r.head_args i with
+  | Some e -> (match e with
+               | EConst (v, _) -> Some v
+               | _ -> None)
+  | None -> None
+
+(** val const_clash : int list -> rule -> rule -> bool **)
+
+let const_clash ks r1 r2 =
+  existsb (fun i ->
+    match head_const r1 i with
+    | Some a ->
+      (match head_const r2 i with
+       | Some b -> negb (value_eqb a b)
+       | None -> false)
+    | None -> false) ks
+
 (** val key_rules_pairs_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule list -> bool **)
@@ -6193,9 +6412,10 @@ let key_rules_pairs_ok d i k defs r ks rs =
            | None -> (match r2.ragg with
                       | Some _ -> false
                       | None -> true))
-          (match key_pair d i k defs ks r1 r2 with
-           | Some _ -> false
-           | None -> true)))
+          ((||) (const_clash ks r1 r2)
+            (match key_pair d i k defs ks r1 r2 with
+             | Some _ -> false
+             | None -> true))))
       rs)
     rs
 
