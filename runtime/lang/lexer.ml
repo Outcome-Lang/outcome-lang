@@ -61,7 +61,10 @@ let tokenize (src : string) : (token * pos) array =
       let p = pos_at !i in
       let start = !i in
       while !i < n && is_digit src.[!i] do incr i done;
-      emit (INT (int_of_string (String.sub src start (!i - start)))) p
+      let digits = String.sub src start (!i - start) in
+      match int_of_string_opt digits with
+      | Some v -> emit (INT v) p
+      | None -> error p "the number %s is too large to write here; compute it (for example 4611686018427387903 * 4)" digits
     end
     else if is_ident_start c then begin
       let p = pos_at !i in

@@ -19,7 +19,9 @@ let platform_rels =
       (ROutput, [ TyInt; TyInt; TyStr; TyStr ]),
       "response(rid: int, status: int, ctype: str, body: str)" );
     ("redirect", (ROutput, [ TyInt; TyStr ]), "redirect(rid: int, location: str)");
+    ("tick", (RInput, [ TyInt ]), "tick(rid: int)");
     ("boot", (RInput, [ TyInt ]), "boot(rid: int)");
+    ("clock", (RInput, [ TyInt ]), "clock(rid: int)");
     ("ws_open", (RInput, [ TyInt; TyInt ]), "ws_open(rid: int, conn: int)");
     ("ws_msg", (RInput, [ TyInt; TyInt; TyStr ]), "ws_msg(rid: int, conn: int, text: str)");
     ("ws_arg", (RInput, [ TyInt; TyInt; TyStr ]), "ws_arg(rid: int, pos: int, arg: str)");
@@ -329,6 +331,12 @@ let ws_closed st c =
   ws_tick st ~what:(Printf.sprintf "ws #%d closed" c) ~quiet:false rid
     (EvWsClose (Zint.z_of_int rid, Zint.z_of_int c))
 
+(* What connection [c] sees of a shared relation: all of it, or its scope. *)
+let view_of st r c db =
+  match List.assoc_opt r st.program.Elab.scopes with
+  | Some (v, i) -> scoped (Lexer.intern r) (Lexer.intern v) i (Zint.z_of_int c) db
+  | None -> db
+
 let ws_open st fd key =
   write_all fd (Websocket.handshake_response key);
   let c = next_rid st in
@@ -339,18 +347,31 @@ let ws_open st fd key =
   match Hashtbl.find_opt conns c with
   | Some w ->
       List.iter
-        (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) st.db))
+        (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c st.db)))
         st.program.Elab.shares;
       w.synced <- true
   | None -> ()
 
 let install_sharing st =
+  let open_rels, scoped_rels =
+    List.partition (fun (r, _) -> not (List.mem_assoc r st.program.Elab.scopes)) st.program.Elab.shares
+  in
   if st.program.Elab.shares <> [] then
     after_commit :=
       fun old_st new_st ->
-        let texts = List.concat_map (fun (r, _) -> sync_texts (Lexer.intern r) old_st new_st) st.program.Elab.shares in
-        if texts <> [] then
-          Hashtbl.iter (fun c w -> if w.synced then List.iter (send_ws c) texts) conns
+        let texts = List.concat_map (fun (r, _) -> sync_texts (Lexer.intern r) old_st new_st) open_rels in
+        Hashtbl.iter
+          (fun c w ->
+            if w.synced then begin
+              List.iter (send_ws c) texts;
+              (* each connection's view (Replica.scoped_correct) *)
+              List.iter
+                (fun (r, _) ->
+                  List.iter (send_ws c)
+                    (sync_texts (Lexer.intern r) (view_of st r c old_st) (view_of st r c new_st)))
+                scoped_rels
+            end)
+          conns
 
 (* New bytes from a connection: one tick per complete text message. *)
 let ws_read st c w =
@@ -552,11 +573,21 @@ let serve (p : Elab.program) ~port ~db_path ~import ~client =
       Printf.printf "error: %s\n%!" (Printexc.to_string e);
       (try Unix.close fd with _ -> ())
   in
+  (* A program that declares clock(rid) gets a tick every second; its rid,
+     like every rid, is the time in milliseconds (never behind the clock). *)
+  let clock = declared st "clock" in
+  let next_clock = ref (Unix.gettimeofday () +. 1.) in
   while true do
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
+    if clock && Unix.gettimeofday () >= !next_clock then begin
+      next_clock := Float.max (!next_clock +. 1.) (Unix.gettimeofday () +. 0.5);
+      let rid = next_rid st in
+      ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid))
+    end;
     let ws_fds = Hashtbl.fold (fun c w acc -> (w.fd, c) :: acc) conns [] in
     let fds = (sock :: !pending) @ List.map fst ws_fds in
-    let ready, _, _ = try Unix.select fds [] [] (-1.) with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
+    let timeout = if clock then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
+    let ready, _, _ = try Unix.select fds [] [] timeout with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
     List.iter
       (fun fd ->
         if fd = sock then begin

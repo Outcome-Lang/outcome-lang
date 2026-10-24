@@ -16,4 +16,18 @@ let () =
     check (String.init n (fun _ ->
       if Random.int 3 = 0 then special.[Random.int 5] else Char.chr (Random.int 256)))
   done;
-  print_endline "escape: buffer realization agrees with the list definition on 200257 strings"
+  print_endline "escape: buffer realization agrees with the list definition on 200257 strings";
+  (* [lower] runs on the same buffer loop: it must be ASCII lower-casing,
+     byte for byte, and [chars] must give the bytes one by one. *)
+  let rec chars_list = function
+    | Oc_core.VNil -> []
+    | Oc_core.VCons (Oc_core.VStr c, rest) -> c :: chars_list rest
+    | _ -> failwith "chars: not a list of strings"
+  in
+  for _ = 1 to 50_000 do
+    let s = String.init (Random.int 40) (fun _ -> Char.chr (Random.int 256)) in
+    if Oc_core.lower s <> String.lowercase_ascii s then failwith (Printf.sprintf "lower %S" s);
+    let cs = chars_list (Oc_core.chars_val (List.init (String.length s) (String.get s))) in
+    if String.concat "" cs <> s || List.exists (fun c -> String.length c <> 1) cs then failwith (Printf.sprintf "chars %S" s)
+  done;
+  print_endline "lower, chars: agree with ASCII lower-casing and the string's bytes on 50000 strings"

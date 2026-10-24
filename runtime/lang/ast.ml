@@ -66,7 +66,9 @@ type decl =
       (* incoming?, peer is a client?, name, fields: [from client m(...)] is
          (true, true, ...), [to server m(...)] is (false, false, ...) *)
   | DServeClient of string * pos (* [serve client "file.ol".] *)
-  | DShare of string * pos (* [share cell.]: replicate a state relation to clients *)
+  | DShare of string * (string * string) option * pos
+      (* [share cell.]: replicate a state relation to clients; [share player to viewer by lobby.]:
+         only the facts whose [lobby] some [viewer(conn, lobby)] fact lets the connection see *)
   | DShared of string * (string * sty) list * pos (* [shared cell(...)]: a client's copy *)
 
 (* [always R(x, ...) => rhs.] *)

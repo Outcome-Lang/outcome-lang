@@ -207,8 +207,8 @@ Fixpoint body_hyps_n (I : props) (j : nat) (ls : list literal) : list hf :=
       end
   | LGuard e :: ls' =>
       match tr nmap e with
-      | Some t => HL (LTrue t) :: body_hyps_n I j ls'
-      | None => body_hyps_n I j ls'
+      | Some t => guard_hf nmap e :: body_hyps_n I j ls'
+      | None => guard_hf nmap e :: body_hyps_n I j ls'
       end
   end.
 
@@ -278,8 +278,7 @@ Proof.
     destruct (tr nmap e) as [t|] eqn:Ht; [constructor |]; auto.
     simpl. rewrite (Hs x v Hx), (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
-  - destruct (tr nmap e) as [t|] eqn:Ht; [constructor |]; auto.
-    exact (tr_sound e nmap s V t _ (nmap_agrees s V Hs) Ht Hl).
+  - destruct (tr nmap e); constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
 Qed.
 
 Lemma head_eqs_n_hold : forall mkh V s es i k,
@@ -1217,6 +1216,74 @@ Proof.
     rewrite (nth_error_nth _ _ _ Hn1), (nth_error_nth _ _ _ Hn2). simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
+(** The same for the variables the bodies bind: [x = e] in one rule and
+    [y = e] in the other, with [e]'s variables equal, give [x = y], even when
+    [e] is opaque to the checker. *)
+Definition binds (ls : list literal) : list (string * expr) :=
+  flat_map (fun l => match l with LBind x e => [(x, e)] | _ => [] end) ls.
+
+Definition same_bind_hyps (G1 G2 : ctx) (r1 r2 : rule) : list hf :=
+  flat_map (fun xe1 =>
+    flat_map (fun xe2 =>
+      if expr_eq_dec (snd xe1) (snd xe2) then
+        if forallb (fun xt => match lookup G2 (fst xt) with Some t => ty_eqb t (snd xt) | None => false end)
+                   (restrict G1 (snd xe1)) then
+          match typeof (restrict G1 (snd xe1)) (snd xe1) with
+          | Some _ =>
+              [implied (map (fun xt => (TA (AV (fst xt)), TA (AW (fst xt)))) (restrict G1 (snd xe1)))
+                       (HL (LTrue (TBin OEq (TA (AV (fst xe1))) (TA (AW (fst xe2))))))]
+          | None => []
+          end
+        else []
+      else []) (binds (body r2))) (binds (body r1)).
+
+Lemma binds_holds : forall P s ls x e, Forall (holds P s) ls -> In (x, e) (binds ls) ->
+  exists v, eval s e = Some v /\ lookup s x = Some v.
+Proof.
+  intros P s ls x e Hf Hin. unfold binds in Hin. apply in_flat_map in Hin as [l [Hl Hx]].
+  rewrite Forall_forall in Hf. pose proof (Hf l Hl) as H.
+  destruct l as [r ps | r ps | y e' | e']; simpl in Hx; try contradiction.
+  destruct Hx as [E | []]. injection E as <- <-. exact H.
+Qed.
+
+Lemma same_bind_hyps_hold : forall G1 G2 r1 r2 V s1 s2 P Q,
+  env_ok G1 s1 -> env_ok G2 s2 ->
+  (forall x v, lookup s1 x = Some v -> V (AV x) = v) -> (forall x v, lookup s2 x = Some v -> V (AW x) = v) ->
+  Forall (holds P s1) (body r1) -> Forall (holds Q s2) (body r2) ->
+  Forall (hf_holds V) (same_bind_hyps G1 G2 r1 r2).
+Proof.
+  intros G1 G2 r1 r2 V s1 s2 P Q HE1 HE2 Hs1 Hs2 Hb1 Hb2.
+  apply Forall_forall. intros h Hh. unfold same_bind_hyps in Hh.
+  apply in_flat_map in Hh as [[x1 e1] [Hx1 Hh]]. apply in_flat_map in Hh as [[x2 e2] [Hx2 Hh]].
+  simpl in Hh.
+  destruct (expr_eq_dec e1 e2) as [<- | _]; [| contradiction].
+  destruct (forallb (fun xt => match lookup G2 (fst xt) with Some t => ty_eqb t (snd xt) | None => false end)
+              (restrict G1 e1)) eqn:Hg2; [| contradiction].
+  destruct (typeof (restrict G1 e1) e1) as [t|] eqn:Ht; [| contradiction].
+  destruct Hh as [<- | []].
+  apply implied_holds.
+  - apply Forall_forall. intros ab Hab. apply in_map_iff in Hab as [xt [<- _]]. split; reflexivity.
+  - intros Heqs.
+    assert (HA : agree (restrict G1 e1) s1 s2).
+    { intros x tx Hx. apply lookup_in in Hx as Hin.
+      pose proof (proj1 (filter_In _ _ _) Hin) as [HinG1 _].
+      destruct (in_lookup _ _ _ HinG1) as [t1 Ht1]. destruct (HE1 x t1 Ht1) as [v1 [Hv1 _]].
+      rewrite forallb_forall in Hg2. specialize (Hg2 _ Hin). simpl in Hg2.
+      destruct (lookup G2 x) as [t2|] eqn:Ht2; [| discriminate].
+      destruct (HE2 x t2 Ht2) as [v2 [Hv2 _]].
+      rewrite Forall_forall in Heqs.
+      assert (Hq : In (TA (AV x), TA (AW x)) (map (fun xt => (TA (AV (fst xt)), TA (AW (fst xt)))) (restrict G1 e1)))
+        by (apply in_map_iff; exists (x, tx); auto).
+      specialize (Heqs _ Hq). simpl in Heqs. injection Heqs as Heqs.
+      rewrite (Hs1 x v1 Hv1), (Hs2 x v2 Hv2) in Heqs. rewrite Hv1, Hv2, Heqs. reflexivity. }
+    pose proof (eval_agree e1 _ s1 s2 t Ht HA) as Ev.
+    destruct (binds_holds _ _ _ _ _ Hb1 Hx1) as [w1 [Hw1 Hl1]].
+    destruct (binds_holds _ _ _ _ _ Hb2 Hx2) as [w2 [Hw2 Hl2]].
+    rewrite Ev, Hw2 in Hw1. injection Hw1 as ->.
+    unfold hf_holds, lit_holds. cbn [tsem]. rewrite (Hs1 _ _ Hl1), (Hs2 _ _ Hl2).
+    simpl. rewrite value_eqb_refl. reflexivity.
+Qed.
+
 Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
@@ -1234,7 +1301,7 @@ Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (
           ++ key_hyps K all
           ++ map (fun k => HL (LFalse (TA (AE k)))) (seq 0 (length negs))
           ++ inst_query_hyps all Qs ++ cover_hyps Qs ++ closure_hyps (length negs) cl
-          ++ same_col_hyps G1 G2 r1 r2 h2)
+          ++ same_col_hyps G1 G2 r1 r2 h2 ++ same_bind_hyps G1 G2 r1 r2)
          ++ [hor (map (fun i => LFalse (TBin OEq (TA (AH i)) (TA (AF h2 i)))) (seq 0 (length ts))) HF])
   | _, _, _ => Some []
   end.
@@ -1388,6 +1455,7 @@ Proof.
   - apply cover_hyps_hold. exact Hqs.
   - eapply closure_hyps_hold; eauto.
   - exact (same_col_hyps_hold G1 G2 r1 r2 h2 V s1 s2 vs1 vs2 HE1 HE2 Hs1 Hs2 He1 He2 (fun i => eq_refl) HVh).
+  - exact (same_bind_hyps_hold G1 G2 r1 r2 V s1 s2 _ _ HE1 HE2 Hs1 Hs2 Hb1 Hb2).
   - constructor; [| constructor]. apply hor_holds. left.
     pose proof (check_values_length _ _ Ht1) as L1. pose proof (check_values_length _ _ Ht2) as L2.
     destruct (nth_differs vs1 vs2 ltac:(lia) Hne) as [i [Hi Hd]].
@@ -1540,7 +1608,7 @@ Qed.
     One event per tick: at most one [request], [boot], [ws_open], [ws_msg] or
     [ws_close] fact, and at most one fact of each message a program declares. *)
 
-Definition single_rels : list rel := ["request"; "boot"; "ws_open"; "ws_msg"; "ws_close"].
+Definition single_rels : list rel := ["tick"; "request"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_close"].
 
 (** Facts numbered by position, and form fields (the first value of each),
     have one fact per position or field name. *)
@@ -1610,11 +1678,15 @@ Lemma pos_keys_hold : forall D S ev r k, In (r, k) pos_keys -> key_holds (in_db 
 Proof.
   intros D S ev r k Hin vs1 vs2 H1 H2 Hp.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [Et | H1].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
+  destruct H2 as [Et | H2].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
   assert (E1 : nth_error vs1 1 = nth_error vs2 1).
   { simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-; simpl in Hp;
       injection Hp as _ Hp; exact Hp. }
   simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-;
-    destruct ev as [rid m t ct b | rid | rid c | rid c t | rid c]; simpl in H1, H2;
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2;
     try (exfalso; destruct (str_cut "?"%char t); not_there H1; fail);
     try (exfalso; not_there H1; fail).
   - (* segment *)
@@ -1668,9 +1740,14 @@ Proof.
   apply in_map_iff in Hin as [r' [E Hr]].
   injection E as <- <-. apply key_nil_iff. intros vs1 vs2 H1 H2.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2];
+    [ congruence
+    | exfalso; injection E1 as Er _; apply (expand_event_no_tick S ev _ H2); simpl; congruence
+    | exfalso; injection E2 as Er _; apply (expand_event_no_tick S ev _ H1); simpl; congruence
+    | ].
   apply in_app_or in Hr as [Hr | Hr].
   - (* one of the single relations: one fact per event *)
-    destruct ev as [rid m t ct b | rid | rid c | rid c t | rid c]; simpl in H1, H2.
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
       * inversion E1; inversion E2; subst. reflexivity.
@@ -1678,6 +1755,7 @@ Proof.
       * inversion E2; subst. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; discriminate.
       * exfalso. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
           simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [discriminate Hr |]); exact Hr.
+    + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
     + destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
@@ -1696,12 +1774,13 @@ Proof.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
   - (* a declared message: at most one *)
     apply filter_In in Hr as [_ Hn]. apply negb_true_iff in Hn.
-    destruct ev as [rid m t ct b | rid | rid c | rid c t | rid c]; simpl in H1, H2.
+    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       exfalso. destruct H1 as [E1 | H1].
       * inversion E1; subst. discriminate Hn.
       * apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
           discriminate Hn.
+    + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + destruct H1 as [E1 | H1]; [exfalso; inversion E1; subst; discriminate Hn |].

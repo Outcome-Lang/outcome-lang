@@ -191,7 +191,7 @@ does.
 
 Each proof is a case split, and it can grow quickly: a relation written by many rules,
 properties with `||` of the facts a rule reads, and many `not` literals all multiply
-the cases. The checker has a budget of steps per proof (100000 by default). A proof that
+the cases. The checker has a budget of steps per proof (1000000 by default, counted over the whole case split). A proof that
 runs out is never treated as proved, and the compiler says that it gave up rather than
 showing a case:
 

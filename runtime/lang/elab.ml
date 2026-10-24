@@ -29,6 +29,8 @@ type program = {
   side : string; (* "server" (talks to clients), "client" (talks to a server), or "" *)
   client_file : (string * pos) option; (* [serve client "file.ol"] *)
   shares : (string * C.ty list) list; (* a server's [share]d state relations *)
+  scopes : (string * (string * int)) list;
+      (* shared relations seen by scope: the viewer relation, and the column it selects *)
   shared : (string * C.ty list) list; (* a client's copies *)
   imports : (prop_decl * (C.rel * C.prop)) list;
       (* a client's properties of its copies: proved from the server's by `ol check` *)
@@ -193,6 +195,8 @@ and elab_call c env p f args =
   | "len" -> arity 1; (C.EUn (C.OStrLen, arg 0 TyStr), TyInt)
   | "join" -> arity 1; (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr)
   | "int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
+  | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
+  | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "starts_with" ->
       arity 2;
       let s = arg 0 TyStr in
@@ -576,6 +580,8 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OEscape, a) -> call "escape" a
   | C.TUn (C.OJoin, a) -> call "join" a
   | C.TUn (C.OParseInt, a) -> call "int" a
+  | C.TUn (C.OChars, a) -> call "chars" a
+  | C.TUn (C.OLower, a) -> call "lower" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
@@ -647,16 +653,20 @@ let relevant (lits : C.lit list) : C.lit list =
       let keep = grow seed in
       List.filter (fun l -> List.memq l keep) lits
 
+(* OL_TRACE=1: say on stderr what the checker is working on, and what is slow. *)
+let trace = Sys.getenv_opt "OL_TRACE" <> None
+
 (* Views whose inferred lemma was dropped because the checker ran out of
    steps (not because it is false): a later failure may come from that. *)
 let inference_gave_up : string list ref = ref []
+let infer_budget = ref 5000
 
 let inference_note () =
   match List.sort_uniq compare !inference_gave_up with
   | [] -> ""
   | vs ->
-      Printf.sprintf "\n  Note: the checker gave up inferring what is true of %s (budget %d steps), which may be why;\n  try a larger --check-budget."
-        (String.concat ", " vs) (Ol_budget.fuel ())
+      Printf.sprintf "\n  Note: the checker gave up inferring what is true of %s (budget %d steps), which may be why;\n  raise OL_INFER_BUDGET (or state the property you need)."
+        (String.concat ", " vs) !infer_budget
 
 (* What the checker cannot see into, in the rules behind a failing case:
    expressions it cannot translate, aggregates, and multiplication of two
@@ -740,6 +750,69 @@ let rec fv (e : C.expr) : string list =
   | C.ECase (a, x, l, y, r) -> fv a @ List.filter (( <> ) x) (fv l) @ List.filter (( <> ) y) (fv r)
   | C.EFold (l, i, x, acc, b) -> fv l @ fv i @ List.filter (fun v -> v <> x && v <> acc) (fv b)
 
+(* The conjuncts of a condition (looking through [let]s) that the checker
+   can translate; the others are opaque to it. *)
+let rec conjuncts (e : C.expr) : C.expr list =
+  match e with
+  | C.EBin (C.OAnd, a, b) -> conjuncts a @ conjuncts b
+  | C.ELet (x, a, b) -> List.map (fun c -> C.ELet (x, a, c)) (conjuncts b)
+  | e -> [ e ]
+
+let readable_conjuncts (e : C.expr) : C.expr list =
+  List.filter (fun g -> C.tr (fun x -> Some (C.TA (C.AV x))) g <> None) (conjuncts e)
+
+(* Simplifies a candidate: constants substituted for the names [let] binds
+   them to, closed expressions evaluated, and [&&], [||], [if] with a constant
+   side reduced. Candidates translated through constant patterns are full of
+   ["start" == "cancel"]; without this they grow with every view they pass
+   through, and every proof that reads the view pays for it. (Only a guess is
+   changed: the verified checker still proves whatever comes out.) *)
+let rec simp (env : (string * C.expr) list) (e : C.expr) : C.expr =
+  let fold_const e =
+    if fv e <> [] then e
+    else
+      match C.typeof [] e with
+      | Some t -> ( match C.eval [] e with Some v -> C.EConst (v, t) | None -> e)
+      | None -> e
+  in
+  let tt = C.EConst (C.VBool true, C.TBool) and ff = C.EConst (C.VBool false, C.TBool) in
+  match e with
+  | C.EVar x -> ( match List.assoc_opt x env with Some c -> c | None -> e)
+  | C.ELet (x, a, b) -> (
+      match simp env a with
+      | (C.EConst _ | C.EVar _) as c -> simp ((x, c) :: env) b
+      | a' -> C.ELet (x, a', simp (List.remove_assoc x env) b))
+  | C.EBin (C.OAnd, _, _) ->
+      (* a set of conjuncts: no repeats *)
+      let rec parts e = match e with C.EBin (C.OAnd, a, b) -> parts a @ parts b | e -> [ e ] in
+      let ps = List.concat_map (fun x -> parts (simp env x)) (parts e) in
+      if List.mem ff ps then ff
+      else (
+        match List.sort_uniq compare (List.filter (fun x -> x <> tt) ps) with
+        | [] -> tt
+        | c :: cs -> List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) c cs)
+  | C.EBin (C.OOr, _, _) ->
+      (* a set of disjuncts; one whose conjuncts include another's adds nothing *)
+      let rec parts e = match e with C.EBin (C.OOr, a, b) -> parts a @ parts b | e -> [ e ] in
+      let rec conj e = match e with C.EBin (C.OAnd, a, b) -> conj a @ conj b | e -> [ e ] in
+      let ds = List.concat_map (fun x -> parts (simp env x)) (parts e) in
+      if List.mem tt ds then tt
+      else
+        let ds = List.sort_uniq compare (List.filter (fun x -> x <> ff) ds) in
+        let weaker d d' = d <> d' && List.for_all (fun c -> List.mem c (conj d)) (conj d') in
+        let ds = List.filter (fun d -> not (List.exists (fun d' -> weaker d d') ds)) ds in
+        (match ds with
+        | [] -> ff
+        | c :: cs -> List.fold_left (fun a b -> C.EBin (C.OOr, a, b)) c cs)
+  | C.EBin (o, a, b) -> fold_const (C.EBin (o, simp env a, simp env b))
+  | C.EUn (o, a) -> fold_const (C.EUn (o, simp env a))
+  | C.EIf (c, a, b) -> (
+      match simp env c with
+      | C.EConst (C.VBool true, _) -> simp env a
+      | C.EConst (C.VBool false, _) -> simp env b
+      | c' -> C.EIf (c', simp env a, simp env b))
+  | _ -> e
+
 (* A candidate property for each view: for every rule, the conditions it puts
    on the head's columns (its guards over head variables, constant head
    arguments, repeated head variables) and what is known of the facts it
@@ -772,11 +845,17 @@ let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list lis
                       | C.EConst (v, t) -> conds := C.EBin (C.OEq, C.EVar p, C.EConst (v, t)) :: !conds
                       | _ -> ())
                     r.C.head_args;
-                  let bind e = List.fold_right (fun (x, p) acc -> C.ELet (x, C.EVar p, acc)) !map e in
+                  let bind e =
+                    let used = fv e in
+                    List.fold_right (fun (x, p) acc -> if List.mem x used then C.ELet (x, C.EVar p, acc) else acc) !map e
+                  in
                   let mapped e = List.for_all (fun v -> List.mem_assoc v !map) (fv e) in
                   List.iter
                     (function
-                      | C.LGuard e when mapped e -> conds := bind e :: !conds
+                      | C.LGuard e when mapped e ->
+                          (* only the parts the checker can read: a candidate with an opaque
+                             part could never be proved *)
+                          List.iter (fun g -> conds := bind g :: !conds) (readable_conjuncts e)
                       | C.LPos (s, pats) when s <> h -> (
                           match List.assoc_opt s rels with
                           | None -> ()
@@ -798,23 +877,37 @@ let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list lis
                                                | C.PWild -> [])
                                              (List.combine pr.C.pvars0 si.cols) pats)
                                       in
-                                      if List.for_all (fun v -> List.mem_assoc v avail) (fv g) then
-                                        conds := List.fold_right (fun (pv, e) acc -> C.ELet (pv, e, acc)) avail g :: !conds
+                                      List.iter
+                                        (fun g ->
+                                          if List.for_all (fun v -> List.mem_assoc v avail) (fv g) then
+                                            let used = fv g in
+                                            conds :=
+                                              List.fold_right
+                                                (fun (pv, e) acc -> if List.mem pv used then C.ELet (pv, e, acc) else acc)
+                                                avail g
+                                              :: !conds)
+                                        (conjuncts g)
                                   | _ -> ())
                                 (known @ !inferred))
                       | _ -> ())
                     r.C.body;
-                  match List.rev !conds with
+                  let conds = List.filter (fun c -> c <> C.EConst (C.VBool true, C.TBool)) (List.map (simp []) (List.rev !conds)) in
+                  match conds with
                   | [] -> None
-                  | c :: cs -> Some (List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) c cs)
+                  | c :: cs -> Some (simp [] (List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) c cs))
                 in
                 let per = List.map per_rule rs in
                 if per <> [] && List.for_all Option.is_some per then
                   match List.filter_map Fun.id per with
-                  | c :: cs ->
-                      inferred :=
-                        !inferred
-                        @ [ (h, { C.pvars0 = ps; pbody = C.PfGuard (List.fold_left (fun a b -> C.EBin (C.OOr, a, b)) c cs) }) ]
+                  | c :: cs -> (
+                      (* rules whose conditions are impossible add nothing; repeated ones once *)
+                      let cs = List.sort_uniq compare (List.filter (fun x -> x <> C.EConst (C.VBool false, C.TBool)) (c :: cs)) in
+                      match cs with
+                      | [] -> ()
+                      | c :: cs ->
+                          inferred :=
+                            !inferred
+                            @ [ (h, { C.pvars0 = ps; pbody = C.PfGuard (simp [] (List.fold_left (fun a b -> C.EBin (C.OOr, a, b)) c cs)) }) ])
                   | [] -> ()
               end
           | _ -> ())
@@ -823,10 +916,12 @@ let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list lis
   !inferred
 
 (* Keep the candidates the verified checker proves, given each other and the
-   other properties: drop the failures and try again until none fail. *)
-let rec settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : C.props) : C.props =
-  let props = others @ cands in
-  let proved (h, pr) =
+   other properties: drop the failures and try again until none fail. After a
+   round, only candidates whose rules read a relation that lost its candidate
+   are tried again (a proof only uses the properties of what its rule reads,
+   so the others would be proved exactly as before). *)
+let settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : C.props) : C.props =
+  let proved props (h, pr) =
     C.prop_wf cdecls (h, pr)
     && List.for_all
          (fun ((r : C.rule), _) ->
@@ -842,8 +937,34 @@ let rec settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : 
            | None -> false)
          rules
   in
-  let good = List.filter proved cands in
-  if List.length good = List.length cands then cands else settle cdecls rules others good
+  let proved props c =
+    if not trace then proved props c
+    else begin
+      let t0 = Sys.time () in
+      Printf.eprintf "      lemma about %s ...\n%!" (fst c);
+      let ok = proved props c in
+      let dt = Sys.time () -. t0 in
+      if dt >= 0.2 then Printf.eprintf "      lemma about %s: %s in %.1fs
+%!" (fst c) (if ok then "proved" else "dropped") dt;
+      ok
+    end
+  in
+  let reads h =
+    List.concat_map
+      (fun ((r : C.rule), _) ->
+        if r.C.head <> h then [] else List.filter_map (function C.LPos (s, _) | C.LNeg (s, _) -> Some s | _ -> None) r.C.body)
+      rules
+  in
+  let rec go cands todo =
+    let props = others @ cands in
+    let dropped = List.filter (fun c -> List.memq c todo && not (proved props c)) cands in
+    if dropped = [] then cands
+    else
+      let names = List.map fst dropped in
+      let cands = List.filter (fun c -> not (List.memq c dropped)) cands in
+      go cands (List.filter (fun (h, _) -> List.exists (fun s -> List.mem s names) (reads h)) cands)
+  in
+  go cands cands
 
 (* Shows an inferred condition with the view's column names. *)
 let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
@@ -860,6 +981,8 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OStrLen, a) -> "len(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OShow, a) -> "show(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OParseInt, a) -> "int(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
@@ -916,8 +1039,10 @@ let timings : (string, float) Hashtbl.t = Hashtbl.create 16
 
 let timed label f =
   let t0 = Sys.time () in
+  if trace then Printf.eprintf "[%7.1fs] %s ...\n%!" t0 label;
   let r = f () in
   let dt = Sys.time () -. t0 in
+  if trace && dt >= 0.5 then Printf.eprintf "[%7.1fs] %s took %.1fs\n%!" (Sys.time ()) label dt;
   Hashtbl.replace timings label (dt +. Option.value ~default:0. (Hashtbl.find_opt timings label));
   r
 
@@ -1110,7 +1235,28 @@ let compile (src : string) : program =
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ List.map snd imports @ List.map snd elaborated in
-  let inferred = timed "inferring lemmas about views" (fun () -> settle cdecls rules base (infer_candidates rels strata base)) in
+  (* Guessed lemmas are optional (dropping one is always safe), so their proofs
+     get a smaller budget than stated properties: a guess that needs a large
+     case split is usually too weak to be worth it. OL_INFER_BUDGET changes it. *)
+  let inferred =
+    let full = !Ol_budget.steps in
+    let small = match Option.bind (Sys.getenv_opt "OL_INFER_BUDGET") int_of_string_opt with Some n -> n | None -> 5000 in
+    infer_budget := min full small;
+    Ol_budget.steps := !infer_budget;
+    Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
+      timed "inferring lemmas about views" (fun () -> let cands = infer_candidates rels strata base in
+        if trace then Printf.eprintf "      %d candidate lemmas
+%!" (List.length cands);
+        let kept = settle cdecls rules base cands in
+        if trace then
+          Printf.eprintf "      kept lemmas about: %s
+      dropped: %s
+%!"
+            (String.concat "
+        " (List.map (show_inferred rels) kept))
+            (String.concat ", " (List.filter_map (fun c -> if List.memq c kept then None else Some (fst c)) cands));
+        kept))
+  in
   let props = platform @ List.map snd imports @ inferred @ List.map snd elaborated in
   if not (C.no_input_props cdecls (List.map snd elaborated)) then
     error { line = 1; col = 1 } "internal compiler error: a property of an input relation";
@@ -1187,6 +1333,10 @@ let compile (src : string) : program =
       decls
   in
   let ki = List.filter (fun (r, _) -> role_of_rel r = Some RInput) (C.platform_keys msgs_in_l) @ imported_keys in
+  if trace then
+    Printf.eprintf "      keys of inputs: %s
+%!"
+      (String.concat ", " (List.map (fun (r, ks) -> r ^ "(" ^ String.concat "," (List.map string_of_int ks) ^ ")") ki));
   let defs = List.concat strata in
   let declared_state = List.filter (fun (r, _) -> role_of_rel r = Some RState) keys in
   let declared_derived =
@@ -1215,21 +1365,51 @@ let compile (src : string) : program =
       Printf.sprintf "key %s(%s)" r
         (String.concat ", " (List.map (fun i -> match List.nth_opt cols i with Some c -> c | None -> string_of_int i) ks))
   in
-  (* keys of views and outputs, each allowed to use the ones proved before it *)
+  (* keys of views and outputs, each allowed to use the ones proved before it.
+     A key that fails is tried again only once a key of something its rules
+     read has been proved since (otherwise it would fail the same way). The
+     keys nobody declared ("at most one per tick" of a view) are optional
+     guesses, so they get the smaller budget of guessed lemmas. *)
+  let reads_of r =
+    List.sort_uniq compare
+      (List.concat_map
+         (fun (ru : C.rule) ->
+           if ru.C.head = r then List.filter_map (function C.LPos (x, _) | C.LNeg (x, _) -> Some x | _ -> None) ru.C.body
+           else [])
+         defs)
+  in
   let prove_derived k0 =
-    let rec go proven =
-      let next =
-        List.find_opt
-          (fun (r, ks) ->
-            (not (List.mem (r, ks) proven))
-            &&
-            timed (key_label (r, ks)) (fun () ->
-                C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs))
-          candidates
-      in
-      match next with Some k -> go (proven @ [ k ]) | None -> proven
+    let attempt proven ((r, ks) as k) =
+      let guess = not (List.mem k declared_derived || List.mem k agg_keys) in
+      let full = !Ol_budget.steps in
+      if guess then Ol_budget.steps := min full !infer_budget;
+      Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
+          timed (key_label (r, ks)) (fun () -> C.key_rules_ok cdecls props (k0 @ proven) defs r ks defs))
     in
-    go []
+    (* in the order of the strata, so the keys of what a view reads are
+       tried (and usually proved) before its own; each attempt may use
+       every key proved before it *)
+    let level r =
+      let rec find i = function
+        | [] -> max_int
+        | st :: rest -> if List.exists (fun (ru : C.rule) -> ru.C.head = r) st then i else find (i + 1) rest
+      in
+      find 0 strata
+    in
+    let ordered = List.stable_sort (fun (a, _) (b, _) -> compare (level a) (level b)) candidates in
+    let rec go proven pending changed =
+      let worth (r, _) =
+        match changed with None -> true | Some rs -> List.exists (fun x -> List.mem x rs) (r :: reads_of r)
+      in
+      let proven', got =
+        List.fold_left
+          (fun (pr, got) k -> if worth k && attempt pr k then (pr @ [ k ], got @ [ k ]) else (pr, got))
+          (proven, []) pending
+      in
+      if got = [] then proven
+      else go proven' (List.filter (fun k -> not (List.mem k got)) pending) (Some (List.map fst got))
+    in
+    go [] ordered None
   in
   let rec settle_keys ks_state =
     let kd = prove_derived (ki @ ks_state) in
@@ -1503,7 +1683,7 @@ let compile (src : string) : program =
   let shares =
     List.filter_map
       (function
-        | DShare (n, p) -> (
+        | DShare (n, _, p) -> (
             match List.assoc_opt n rels with
             | Some ri when ri.role = RState ->
                 List.iter
@@ -1518,6 +1698,30 @@ let compile (src : string) : program =
         | _ -> None)
       decls
   in
+  let scopes =
+    List.filter_map
+      (function
+        | DShare (n, Some (v, col), p) ->
+            let ri = List.assoc n rels in
+            let rec index i = function
+              | [] -> error p "%s has no column %s" n col
+              | (cn, t) :: _ when cn = col -> (i, t)
+              | _ :: r -> index (i + 1) r
+            in
+            let i, t = index 0 ri.cols in
+            (match List.assoc_opt v rels with
+            | Some vi when vi.role = RState -> (
+                match vi.cols with
+                | [ (_, TyInt); (_, t') ] when t' = t -> ()
+                | _ ->
+                    error p "the viewer %s must have the columns (conn: int, %s: %s), naming a connection and what it sees"
+                      v col (show_sty t))
+            | Some _ -> error p "the viewer %s must be state" v
+            | None -> error p "unknown relation %s" v);
+            Some (n, (v, i))
+        | _ -> None)
+      decls
+  in
   let shared =
     List.filter_map
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
@@ -1525,7 +1729,7 @@ let compile (src : string) : program =
   in
   { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
-    msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
+    msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings)) }
 
@@ -1566,7 +1770,9 @@ let check_agreement (server : program) (client : program) : string list =
    the constants its pattern requires. Fields are numbered from 0; [first] is
    the column of the first field ([rid] and, on a server, [conn] come first). *)
 let conditions (p : program) (m : string) (first : int) : (pos * ((string * int) list * C.expr)) list =
-  let ri = List.assoc m p.rels in
+  match List.assoc_opt m p.rels with
+  | None -> []
+  | Some ri ->
   List.concat_map
     (fun ((r : C.rule), pos) ->
       List.concat_map
@@ -1604,7 +1810,9 @@ let conditions (p : program) (m : string) (first : int) : (pos * ((string * int)
    property checker: the rule [%accept(xs) :- m(xs)], with the sender's
    properties of [m] known, must keep the property [cond] of [%accept]. *)
 let sender_meets (sender : program) (m : string) (first : int) ((bind, cond) : (string * int) list * C.expr) =
-  let ri = List.assoc m sender.rels in
+  match List.assoc_opt m sender.rels with
+  | None -> true (* a message only one side declares: the protocol check reports it *)
+  | Some ri ->
   let xs = List.mapi (fun i _ -> Printf.sprintf "%%c%d" i) ri.cols in
   let goal = List.fold_right (fun (v, i) acc -> C.ELet (v, C.EVar (List.nth xs (first + i)), acc)) bind cond in
   let imp = "%accept" in

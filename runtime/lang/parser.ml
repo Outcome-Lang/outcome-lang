@@ -315,8 +315,17 @@ let rec parse_decl s =
   | IDENT "share" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in
+      let scope =
+        if peek s = IDENT "to" then begin
+          advance s;
+          let viewer = ident s in
+          expect s (KW "by");
+          Some (viewer, ident s)
+        end
+        else None
+      in
       ignore (end_decl s p);
-      DShare (name, p)
+      DShare (name, scope, p)
   | IDENT "shared" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in

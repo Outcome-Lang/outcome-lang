@@ -287,6 +287,8 @@ type unop =
 | OEscape
 | OJoin
 | OParseInt
+| OChars
+| OLower
 
 val dbl_add : int list -> int -> int list
 
@@ -339,6 +341,12 @@ val str_rewrite : (char -> string option) -> string -> string
 val esc_char : char -> string option
 
 val escape : string -> string
+
+val chars_val : char list -> value
+
+val low_char : char -> string option
+
+val lower : string -> string
 
 type binop =
 | OAdd
@@ -724,11 +732,23 @@ type hf =
 | HA of hf * hf
 | HO of hf * hf
 
+val guard_lit : tmap -> expr -> hf
+
+val guard_hf : tmap -> expr -> hf
+
 type aenv = atom -> ty option
 
 val is_int : aenv -> tm -> bool
 
 val expand : aenv -> lit -> hf option
+
+val lit_of : bool -> tm -> lit
+
+val if_split : bool -> (tm -> tm) -> tm -> tm -> tm -> hf
+
+val expand_if : lit -> hf option
+
+val expand_any : aenv -> lit -> hf option
 
 val extract : tm -> tm list list -> tm list * tm list list
 
@@ -801,6 +821,9 @@ val is_hf : hf -> bool
 val prune : aenv -> lit list -> hf -> hf
 
 val gave_up : lit
+
+val refute_go :
+  int -> int -> aenv -> lit list -> hf list -> lit list option * int
 
 val refute : int -> aenv -> lit list -> hf list -> lit list option
 
@@ -909,6 +932,7 @@ val url_dec : bool -> string -> string
 type event =
 | EvHttp of Big_int_Z.big_int * string * string * string * string
 | EvBoot of Big_int_Z.big_int
+| EvClock of Big_int_Z.big_int
 | EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
 | EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
 | EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
@@ -933,6 +957,8 @@ val message_facts :
 val expand_event : (string * ty list) list -> event -> db
 
 val input_ok : reldecl list -> fact -> bool
+
+val ev_rid : event -> Big_int_Z.big_int
 
 val inputs_of : reldecl list -> (string * ty list) list -> event -> db
 
@@ -968,6 +994,12 @@ val apply_text :
   rel -> ty list -> value list list -> string -> value list list
 
 val wire_ok : rel -> ty list -> bool
+
+val scope_vals : rel -> Big_int_Z.big_int -> db -> value list
+
+val sees_in : value list -> int -> value list -> bool
+
+val scoped : rel -> rel -> int -> Big_int_Z.big_int -> db -> db
 
 val import_rule : rel -> rel -> string list -> rule
 
@@ -1056,6 +1088,10 @@ val expr_vars : expr -> string list
 val restrict : ctx -> expr -> ctx
 
 val same_col_hyps : ctx -> ctx -> rule -> rule -> int -> hf list
+
+val binds : literal list -> (string * expr) list
+
+val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list
 
 val key_pair :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->

@@ -256,6 +256,50 @@ Fixpoint hf_holds (V : valuation) (h : hf) : Prop :=
   | HO a b => hf_holds V a \/ hf_holds V b
   end.
 
+(** A condition as something known. A conjunction is split, and a [let]
+    looked through, so the parts the checker can translate are kept even
+    when another part (a fold, say) is opaque to it. *)
+Definition guard_lit (m : tmap) (e : expr) : hf :=
+  match tr m e with Some t => HL (LTrue t) | None => HT end.
+
+Fixpoint guard_hf (m : tmap) (e : expr) : hf :=
+  match e with
+  | EBin OAnd a b => HA (guard_hf m a) (guard_hf m b)
+  | ELet x a b =>
+      match tr m a with
+      | Some ta => guard_hf (fun y => if String.eqb y x then Some ta else m y) b
+      | None => guard_lit m e
+      end
+  | _ => guard_lit m e
+  end.
+
+Lemma guard_lit_sound : forall e m E V, agrees m E V -> eval E e = Some (VBool true) ->
+  hf_holds V (guard_lit m e).
+Proof.
+  intros e m E V HA He. unfold guard_lit.
+  destruct (tr m e) as [t|] eqn:Ht; simpl; [eapply tr_sound; eauto | exact I].
+Qed.
+
+Lemma guard_hf_sound : forall e m E V, agrees m E V -> eval E e = Some (VBool true) ->
+  hf_holds V (guard_hf m e).
+Proof.
+  induction e; intros m E V HA He; try (cbn [guard_hf]; eapply guard_lit_sound; eassumption).
+  - (* EBin *)
+    destruct o; try (cbn [guard_hf]; eapply guard_lit_sound; eassumption).
+    simpl. simpl in He.
+    destruct (eval E e1) as [va|] eqn:Hea; try discriminate.
+    destruct (eval E e2) as [vb|] eqn:Heb; try discriminate.
+    destruct va as [| [|] | | | | | | |]; destruct vb as [| [|] | | | | | | |]; simpl in He; try discriminate.
+    split; [eapply IHe1 | eapply IHe2]; eauto.
+  - (* ELet *)
+    simpl. destruct (tr m e1) as [ta|] eqn:Hta; [| eapply guard_lit_sound; eassumption].
+    simpl in He. destruct (eval E e1) as [va|] eqn:Hea; try discriminate.
+    eapply IHe2; [| exact He].
+    intros y w u Hy Hm. simpl in Hy. destruct (String.eqb y x).
+    + inversion Hy; inversion Hm; subst. eapply tr_sound; eauto.
+    + eapply HA; eauto.
+Qed.
+
 (** Types of atoms, for knowing which terms are integers. *)
 Definition aenv := atom -> option ty.
 
@@ -353,6 +397,81 @@ Proof.
   - (* LFalse (TIf _ _ _) *)
     inversion He; subst. simpl in *.
     destruct (tsem V c) as [[| [|] | | | | | | |]|]; try discriminate; auto.
+Qed.
+
+(** A value chosen by [if] inside a comparison or an operation: the two
+    cases, [x == (if c then a else b)] as [c && x == a] or [!c && x == b]. *)
+Definition lit_of (pos : bool) (t : tm) : lit := if pos then LTrue t else LFalse t.
+
+Definition if_split (pos : bool) (mk : tm -> tm) (c a b : tm) : hf :=
+  HO (HA (HL (LTrue c)) (HL (lit_of pos (mk a)))) (HA (HL (LFalse c)) (HL (lit_of pos (mk b)))).
+
+Definition expand_if (l : lit) : option hf :=
+  let '(pos, t) := match l with LTrue t => (true, t) | LFalse t => (false, t) end in
+  match t with
+  | TBin o (TIf c a b) y => Some (if_split pos (fun z => TBin o z y) c a b)
+  | TBin o x (TIf c a b) => Some (if_split pos (fun z => TBin o x z) c a b)
+  | TUn o (TIf c a b) => Some (if_split pos (fun z => TUn o z) c a b)
+  | _ => None
+  end.
+
+Lemma if_split_sound : forall V pos mk c a b,
+  (forall z1 z2, tsem V z1 = tsem V z2 -> tsem V (mk z1) = tsem V (mk z2)) ->
+  (forall z w, tsem V (mk z) = Some w -> exists u, tsem V z = Some u) ->
+  lit_holds V (lit_of pos (mk (TIf c a b))) -> hf_holds V (if_split pos mk c a b).
+Proof.
+  intros V pos mk c a b Hcong Hstrict Hl.
+  assert (Hd : exists w, tsem V (mk (TIf c a b)) = Some w) by (destruct pos; simpl in Hl; eauto).
+  destruct Hd as [w Hw]. destruct (Hstrict _ _ Hw) as [u Hu]. simpl in Hu.
+  unfold if_split. simpl.
+  destruct (tsem V c) as [[| [|] | | | | | | |]|] eqn:Hc; try discriminate.
+  - left. split; [reflexivity |].
+    assert (E : tsem V (mk a) = tsem V (mk (TIf c a b))) by (apply Hcong; simpl; rewrite Hc; reflexivity).
+    destruct pos; simpl in *; rewrite E; exact Hl.
+  - right. split; [reflexivity |].
+    assert (E : tsem V (mk b) = tsem V (mk (TIf c a b))) by (apply Hcong; simpl; rewrite Hc; reflexivity).
+    destruct pos; simpl in *; rewrite E; exact Hl.
+Qed.
+
+Lemma expand_if_sound : forall V l h, lit_holds V l -> expand_if l = Some h -> hf_holds V h.
+Proof.
+  intros V l h Hl He.
+  assert (Hpos : exists pos t, l = lit_of pos t) by (destruct l as [t|t]; [exists true | exists false]; eauto).
+  destruct Hpos as [pos [t ->]].
+  assert (Ht : expand_if (lit_of pos t) =
+    match t with
+    | TBin o (TIf c a b) y => Some (if_split pos (fun z => TBin o z y) c a b)
+    | TBin o x (TIf c a b) => Some (if_split pos (fun z => TBin o x z) c a b)
+    | TUn o (TIf c a b) => Some (if_split pos (fun z => TUn o z) c a b)
+    | _ => None
+    end) by (destruct pos; reflexivity).
+  rewrite Ht in He. clear Ht.
+  destruct t as [ | | o x | o x y | ]; try discriminate.
+  - destruct x as [ | | | | c a b]; try discriminate. injection He as <-.
+    apply (if_split_sound V pos (fun z => TUn o z) c a b); [| | exact Hl].
+    + intros z1 z2 E. simpl. rewrite E. reflexivity.
+    + intros z w Hz. simpl in Hz. destruct (tsem V z); [eauto | discriminate].
+  - destruct x as [ | | | | c a b].
+    1-4: destruct y as [ | | | | c' a' b']; try discriminate; injection He as <-;
+      apply (if_split_sound V pos (fun z => TBin o _ z) c' a' b'); [| | exact Hl];
+      [ intros z1 z2 E; simpl; rewrite E; reflexivity
+      | intros z w Hz; apply tsem_bin in Hz as [va [vb [_ [Hb _]]]]; eauto ].
+    injection He as <-.
+    apply (if_split_sound V pos (fun z => TBin o z y) c a b); [| | exact Hl].
+    + intros z1 z2 E. simpl. rewrite E. reflexivity.
+    + intros z w Hz. apply tsem_bin in Hz as [va [vb [Ha _]]]. eauto.
+Qed.
+
+Definition expand_any (G : aenv) (l : lit) : option hf :=
+  match expand G l with Some h => Some h | None => expand_if l end.
+
+Lemma expand_any_sound : forall G V l h,
+  vtyped G V -> lit_holds V l -> expand_any G l = Some h -> hf_holds V h.
+Proof.
+  unfold expand_any. intros G V l h HV Hl He.
+  destruct (expand G l) as [h'|] eqn:E.
+  - injection He as <-. eapply expand_sound; eauto.
+  - eapply expand_if_sound; eauto.
 Qed.
 
 (** ** The decision procedure *)
@@ -889,53 +1008,64 @@ Qed.
     itself. *)
 Definition gave_up : lit := LTrue (TC (VStr "refute: out of fuel")).
 
-Fixpoint refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : option (list lit) :=
-  match fuel with
-  | O => Some (gave_up :: lits)
-  | S n =>
+(** [fuel] bounds the depth of the search (so the recursion is structural)
+    and [budget] its total number of steps, shared by both options of every
+    split: the result carries what is left of it. Running out of either is
+    giving up ([gave_up]), never a proof. *)
+Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list hf)
+  : option (list lit) * nat :=
+  match fuel, budget with
+  | O, _ | _, O => (Some (gave_up :: lits), O)
+  | S n, S k =>
       match todo with
-      | [] => if theory G lits then None else Some lits
-      | HT :: rest => refute n G lits rest
-      | HF :: _ => None
+      | [] => (if theory G lits then None else Some lits, k)
+      | HT :: rest => refute_go n k G lits rest
+      | HF :: _ => (None, k)
       | HL l :: rest =>
-          match expand G l with
-          | Some h => refute n G lits (h :: rest)
-          | None => refute n G (l :: lits) rest
+          match expand_any G l with
+          | Some h => refute_go n k G lits (h :: rest)
+          | None => refute_go n k G (l :: lits) rest
           end
-      | HA a b :: rest => refute n G lits (a :: b :: rest)
+      | HA a b :: rest => refute_go n k G lits (a :: b :: rest)
       | HO a b :: rest =>
-          if existsb (fun x => negb (is_or x)) rest then refute n G lits (rest ++ [HO a b])
-          else if theory G lits then None
+          if existsb (fun x => negb (is_or x)) rest then refute_go n k G lits (rest ++ [HO a b])
+          else if theory G lits then (None, k)
           else
             let ps := map (prune G lits) (HO a b :: rest) in
-            if existsb is_hf ps then None
+            if existsb is_hf ps then (None, k)
             else if existsb (fun x => negb (is_or x)) ps
-            then refute n G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps)
+            then refute_go n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps)
             else
               match ps with
               | HO a' b' :: rest' =>
-                  match refute n G lits (a' :: rest') with
-                  | None => refute n G lits (b' :: rest')
-                  | Some w => Some w
+                  match refute_go n k G lits (a' :: rest') with
+                  | (None, k') => refute_go n k' G lits (b' :: rest')
+                  | (Some w, k') => (Some w, k')
                   end
-              | _ => Some lits
+              | _ => (Some lits, k)
               end
       end
   end.
 
-Theorem refute_sound : forall fuel G V lits todo, vtyped G V ->
-  refute fuel G lits todo = None ->
+Definition refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : option (list lit) :=
+  fst (refute_go fuel fuel G lits todo).
+
+Lemma refute_go_sound : forall fuel budget G V lits todo, vtyped G V ->
+  fst (refute_go fuel budget G lits todo) = None ->
   Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
 Proof.
-  induction fuel as [|n IH]; intros G V lits todo HV Hr Hl Ht; cbn [refute] in Hr; try discriminate.
+  induction fuel as [|n IH]; intros budget G V lits todo HV Hr Hl Ht;
+    [cbn [refute_go] in Hr; discriminate |].
+  destruct budget as [|k]; [cbn [refute_go] in Hr; discriminate |].
+  cbn [refute_go] in Hr.
   destruct todo as [|h rest].
   - destruct (theory G lits) eqn:Hth; try discriminate. eapply theory_sound; eauto.
   - inversion Ht as [|h' rest' Hh Hrest]; subst.
     destruct h as [| | l | a b | a b]; simpl in Hh.
     + eapply IH; eauto.
     + exact Hh.
-    + destruct (expand G l) as [h|] eqn:He.
-      * eapply IH; eauto. constructor; auto. eapply expand_sound; eauto.
+    + destruct (expand_any G l) as [h|] eqn:He.
+      * eapply IH; eauto. constructor; auto. eapply expand_any_sound; eauto.
       * eapply IH; eauto.
     + destruct Hh. eapply IH; eauto.
     + destruct (existsb (fun x => negb (is_or x)) rest) eqn:Ed.
@@ -954,10 +1084,16 @@ Proof.
               destruct ps as [|p rest'']; [discriminate |].
               destruct p as [| | | | a' b']; unfold is_or in Eu; simpl in Eu; try discriminate.
               inversion Hps as [|p' r' Hp Hr'']; subst. simpl in Hp.
-              destruct (refute n G lits (a' :: rest'')) eqn:Ha; try discriminate.
-              destruct Hp as [Hp | Hp];
-                [apply (IH G V lits (a' :: rest'')) | apply (IH G V lits (b' :: rest''))]; auto.
+              destruct (refute_go n k G lits (a' :: rest'')) as [[w|] k'] eqn:Ha; [discriminate |].
+              destruct Hp as [Hp | Hp].
+              ** apply (IH k G V lits (a' :: rest'')); auto. rewrite Ha. reflexivity.
+              ** apply (IH k' G V lits (b' :: rest'')); auto.
 Qed.
+
+Theorem refute_sound : forall fuel G V lits todo, vtyped G V ->
+  refute fuel G lits todo = None ->
+  Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
+Proof. intros fuel G V lits todo HV Hr. eapply refute_go_sound; eauto. Qed.
 
 (** ** Proving a property for one rule *)
 
@@ -988,7 +1124,7 @@ Definition col_map (mk : nat -> atom) (xs : list string) : tmap :=
     requires are forgotten (the checker only uses conditions). *)
 Fixpoint pf_hyp (m : tmap) (f : pf) : hf :=
   match f with
-  | PfGuard e => match tr m e with Some t => HL (LTrue t) | None => HT end
+  | PfGuard e => guard_hf m e
   | PfAtom _ _ => HT
   | PfAnd a b => HA (pf_hyp m a) (pf_hyp m b)
   | PfOr a b => HO (pf_hyp m a) (pf_hyp m b)
@@ -1020,11 +1156,7 @@ Fixpoint body_hyps (I : props) (j : nat) (ls : list literal) : list hf :=
       | Some t => HL (LTrue (TBin OEq (TA (AV x)) t)) :: body_hyps I j ls'
       | None => body_hyps I j ls'
       end
-  | LGuard e :: ls' =>
-      match tr rule_map e with
-      | Some t => HL (LTrue t) :: body_hyps I j ls'
-      | None => body_hyps I j ls'
-      end
+  | LGuard e :: ls' => guard_hf rule_map e :: body_hyps I j ls'
   end.
 
 (** Column [i] of the head is the value of the [i]-th head expression. *)
@@ -1316,7 +1448,7 @@ Lemma pf_hyp_sound : forall f m Q E V,
   agrees m E V -> pf_holds Q E f -> hf_holds V (pf_hyp m f).
 Proof.
   induction f as [e | r ps | a IHa b IHb | a IHa b IHb]; intros m Q E V HA H; simpl in *.
-  - destruct (tr m e) as [t|] eqn:Ht; simpl; auto. eapply tr_sound; eauto.
+  - eapply guard_hf_sound; eauto.
   - exact I.
   - destruct H. split; eauto.
   - destruct H; [left | right]; eauto.
@@ -1364,8 +1496,7 @@ Proof.
     destruct (tr rule_map e) as [t|] eqn:Ht; [constructor |]; auto.
     simpl. rewrite (Hs x v Hx), (tr_sound e rule_map s V t v (rule_map_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
-  - destruct (tr rule_map e) as [t|] eqn:Ht; [constructor |]; auto.
-    exact (tr_sound e rule_map s V t _ (rule_map_agrees s V Hs) Ht Hl).
+  - constructor; auto. exact (guard_hf_sound e rule_map s V (rule_map_agrees s V Hs) Hl).
 Qed.
 
 Lemma head_eqs_hold : forall V s es i k,

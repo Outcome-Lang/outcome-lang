@@ -282,6 +282,151 @@ Proof.
   exact (proj2 (reach_ev_props fuel p S U init stn Hwf Hok HU Hdb Hinit Hrn) _ Hin).
 Qed.
 
+(** ** Shared by scope
+
+    [share player to viewer by lobby.]: connection [c] is sent only the
+    [player] facts whose column [i] ([lobby]) holds a value [x] with a fact
+    [viewer(c, x)] in the server's state. Its copy is then exactly that slice
+    of the server's facts ([scoped_correct]), recomputed after every tick: a
+    connection that starts or stops viewing a lobby is sent the facts that
+    came into or left its view, by the same messages as above. *)
+
+Definition scope_vals (v : rel) (c : Z) (st : db) : list value :=
+  flat_map (fun f => match f with
+                     | (v', [VInt c'; x]) => if String.eqb v' v && Z.eqb c' c then [x] else []
+                     | _ => []
+                     end) st.
+
+Definition sees_in (xs : list value) (i : nat) (vs : list value) : bool :=
+  match nth_error vs i with
+  | Some x => existsb (value_eqb x) xs
+  | None => false
+  end.
+
+Definition scoped (r v : rel) (i : nat) (c : Z) (st : db) : db :=
+  let xs := scope_vals v c st in
+  filter (fun f => sees_in xs i (snd f)) (rows_of r st).
+
+(** The view, stated without the computation: [c] sees [vs] when [vs]'s
+    column [i] is some [x] with [viewer(c, x)]. *)
+Definition sees (v : rel) (i : nat) (c : Z) (st : db) (vs : list value) : Prop :=
+  exists x, nth_error vs i = Some x /\ In (v, [VInt c; x]) st.
+
+Lemma scope_vals_iff : forall v c st x, In x (scope_vals v c st) <-> In (v, [VInt c; x]) st.
+Proof.
+  intros v c st x. unfold scope_vals. rewrite in_flat_map. split.
+  - intros [[v' vs] [Hin Hx]].
+    destruct vs as [|y vs]; [contradiction |]. destruct y; try contradiction.
+    destruct vs as [|x' vs]; [contradiction |]. destruct vs; [| contradiction].
+    destruct (String.eqb v' v && Z.eqb z c) eqn:E; [| contradiction].
+    apply andb_true_iff in E as [E1 E2]. apply String.eqb_eq in E1. apply Z.eqb_eq in E2.
+    subst. destruct Hx as [<- | []]. exact Hin.
+  - intros H. exists (v, [VInt c; x]). split; [exact H |].
+    rewrite String.eqb_refl, Z.eqb_refl. left. reflexivity.
+Qed.
+
+Lemma scoped_iff : forall r v i c st vs,
+  In (r, vs) (scoped r v i c st) <-> In (r, vs) st /\ sees v i c st vs.
+Proof.
+  intros r v i c st vs. unfold scoped, sees, sees_in. rewrite filter_In, rows_of_iff. simpl. split.
+  - intros [[H _] E]. split; [exact H |].
+    destruct (nth_error vs i) as [x|]; [| discriminate].
+    apply existsb_exists in E as [y [Hy E]]. apply value_eqb_eq in E. subst y.
+    exists x. split; [reflexivity | apply scope_vals_iff, Hy].
+  - intros [H [x [Hx Hv]]]. split; [split; [exact H | reflexivity] |].
+    rewrite Hx. apply existsb_exists. exists x. split; [apply scope_vals_iff, Hv |].
+    unfold value_eqb. destruct (value_eq_dec x x); congruence.
+Qed.
+
+Lemma scoped_rel : forall r v i c st f, In f (scoped r v i c st) -> fst f = r.
+Proof.
+  intros r v i c st f H. unfold scoped in H. apply filter_In in H as [H _].
+  apply rows_of_iff in H. tauto.
+Qed.
+
+Lemma scoped_typed : forall r v i c ts st, rows_typed r ts st -> rows_typed r ts (scoped r v i c st).
+Proof.
+  intros r v i c ts st Ht vs H. apply Ht. apply scoped_iff in H. tauto.
+Qed.
+
+(** The messages connection [c] receives while the server handles [evs]. *)
+Fixpoint scoped_texts (r v : rel) (i : nat) (c : Z) (fuel : nat) (p : prog)
+    (S : list (string * list ty)) (st : db) (evs : list event) : option (db * list string) :=
+  match evs with
+  | [] => Some (st, [])
+  | ev :: evs' =>
+      match tick fuel p st (inputs_of (decls p) S ev) with
+      | Some (st', _) =>
+          match scoped_texts r v i c fuel p S st' evs' with
+          | Some (stn, ts) => Some (stn, (sync_texts r (scoped r v i c st) (scoped r v i c st') ++ ts)%list)
+          | None => None
+          end
+      | None => None
+      end
+  end.
+
+Lemma scoped_texts_reach : forall r v i c fuel p S init evs st stn texts,
+  reach_ev fuel p S init st -> scoped_texts r v i c fuel p S st evs = Some (stn, texts) ->
+  reach_ev fuel p S init stn.
+Proof.
+  intros r v i c fuel p S init evs. induction evs as [|ev evs IH]; intros st stn texts Hr Hct; simpl in Hct.
+  - inversion Hct; subst. exact Hr.
+  - destruct (tick fuel p st (inputs_of (decls p) S ev)) as [[st' out]|] eqn:Ht; try discriminate.
+    destruct (scoped_texts r v i c fuel p S st' evs) as [[stn' ts']|] eqn:Hrest; try discriminate.
+    inversion Hct; subst. eapply IH; [eapply rev_step; eauto | exact Hrest].
+Qed.
+
+(** A connection that receives, in order, the snapshot of its view and then
+    every message the server sends it, holds exactly its view of the server's
+    current facts of [r]. *)
+Theorem scoped_correct : forall fuel p S U init st0 r v i c ts evs stn texts,
+  let I := (platform_props_for (decls p) ++ U)%list in
+  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
+  db_okb (decls p) init = true -> inv_check I init init = true ->
+  reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
+  scoped_texts r v i c fuel p S st0 evs = Some (stn, texts) ->
+  forall vs, In vs (replica r ts (snapshot_texts r (scoped r v i c st0) ++ texts)) <->
+             In (r, vs) stn /\ sees v i c stn vs.
+Proof.
+  intros fuel p S U init st0 r v i c ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct.
+  unfold replica. rewrite fold_left_app.
+  assert (Hgen : forall evs st texts rho, reach_ev fuel p S init st ->
+            scoped_texts r v i c fuel p S st evs = Some (stn, texts) ->
+            (forall vs, In vs rho <-> In (r, vs) (scoped r v i c st)) ->
+            forall vs, In vs (fold_left (apply_text r ts) texts rho) <-> In (r, vs) (scoped r v i c stn)).
+  { induction evs0 as [|ev evs' IH]; intros st texts0 rho Hrs Hct0 Hrho vs; simpl in Hct0.
+    - inversion Hct0; subst. simpl. apply Hrho.
+    - destruct (tick fuel p st (inputs_of (decls p) S ev)) as [[st' out]|] eqn:Ht; try discriminate.
+      destruct (scoped_texts r v i c fuel p S st' evs') as [[stn' ts']|] eqn:Hrest; try discriminate.
+      inversion Hct0; subst stn' texts0. rewrite fold_left_app.
+      assert (Hrs' : reach_ev fuel p S init st') by (eapply rev_step; eauto).
+      destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hrs) as [Hst _].
+      destruct (reach_ev_props fuel p S U init st' Hwf Hok HU Hdb Hinit Hrs') as [Hst' _].
+      eapply IH; [exact Hrs' | exact Hrest |].
+      apply sync_correct; auto; apply scoped_typed; eapply rows_typed_db; eauto. }
+  intros vs. rewrite <- scoped_iff.
+  apply (Hgen evs st0 texts); [exact Hr | exact Hct |].
+  destruct (reach_ev_props fuel p S U init st0 Hwf Hok HU Hdb Hinit Hr) as [Hst0 _].
+  intros w. exact (snapshot_correct r ts (scoped r v i c st0) Hw
+                    (scoped_typed r v i c ts st0 (rows_typed_db _ _ _ _ Hc Hst0)) w).
+Qed.
+
+(** Every fact of a scoped copy satisfies what the server proves of [r]. *)
+Theorem scoped_props : forall fuel p S U init st0 r v i c ts evs stn texts,
+  let I := (platform_props_for (decls p) ++ U)%list in
+  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
+  db_okb (decls p) init = true -> inv_check I init init = true ->
+  reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
+  scoped_texts r v i c fuel p S st0 evs = Some (stn, texts) ->
+  forall vs, In vs (replica r ts (snapshot_texts r (scoped r v i c st0) ++ texts)) ->
+             inv_fact I (in_db stn) (r, vs).
+Proof.
+  intros fuel p S U init st0 r v i c ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct vs Hin.
+  apply (scoped_correct fuel p S U init st0 r v i c ts evs stn texts Hwf Hok HU Hdb Hinit Hr Hc Hw Hct) in Hin.
+  pose proof (scoped_texts_reach _ _ _ _ _ _ _ _ _ _ _ _ Hr Hct) as Hrn.
+  exact (proj2 (reach_ev_props fuel p S U init stn Hwf Hok HU Hdb Hinit Hrn) _ (proj1 Hin)).
+Qed.
+
 (** ** What the client may rely on
 
     The client states properties of its copy of [r]; the compiler proves they

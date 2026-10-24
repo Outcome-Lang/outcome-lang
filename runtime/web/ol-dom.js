@@ -15,6 +15,14 @@
 // field. Messages to and from the server go over the platform's WebSocket,
 // encoded and decoded by the verified core (ol.js), not here.
 //
+// A program that declares them also gets, on every tick:
+//
+//   now(ms)              the browser's clock (and then a tick every second)
+//   param(name, value)   the page URL's query parameters
+//   random(hex)          128 fresh random bits from the browser's crypto
+//   stored(key, value)   what it saved in this browser, with output
+//                        store(key, value) (an empty value forgets the key)
+//
 // Trusted, like the server's HTTP code, and kept small: it holds no
 // application logic. Text is always text (it never parses HTML); it refuses
 // event-handler attributes, javascript: URLs and script-like elements; and it
@@ -118,13 +126,47 @@
     place(app, ROOT);
   }
 
+  // what the browser tells every tick, for the inputs the program declares
+  let declared = new Set();
+  const PREFIX = "ol:";
+  function env() {
+    const e = {};
+    if (declared.has("now")) e.now = [[Date.now()]];
+    if (declared.has("param")) e.param = [...new URLSearchParams(location.search)];
+    if (declared.has("random")) {
+      const b = crypto.getRandomValues(new Uint8Array(16));
+      e.random = [[Array.from(b, x => x.toString(16).padStart(2, "0")).join("")]];
+    }
+    if (declared.has("stored")) {
+      e.stored = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(PREFIX)) e.stored.push([k.slice(PREFIX.length), localStorage.getItem(k)]);
+        }
+      } catch (_) { /* storage blocked: nothing stored */ }
+    }
+    return e;
+  }
+  function save(rows) {
+    for (const [k, v] of rows || [])
+      try { if (v === "") localStorage.removeItem(PREFIX + k); else localStorage.setItem(PREFIX + k, String(v)); }
+      catch (_) { /* storage blocked */ }
+  }
+
   function handle(r) {
+    save(r.out && r.out.store);
     for (const text of r.send || []) if (ws && ws.readyState === 1) ws.send(text);
-    // the copy of the server's state changed without a tick: derive the page again
-    if (r.synced) { handle(prog.tick({})); return; }
+    // the copy of the server's state changed without a tick: derive the page
+    // again, once for a burst of changes (a snapshot is one message per fact)
+    if (r.synced) {
+      if (!resync) { resync = true; setTimeout(() => { resync = false; handle(prog.tick(env())); }, 0); }
+      return;
+    }
     render(r.out || {});
   }
-  const act = inputs => { if (prog) handle(prog.tick(inputs)); };
+  let resync = false;
+  const act = inputs => { if (prog) handle(prog.tick(Object.assign(env(), inputs))); };
 
   app.addEventListener("click", e => {
     const t = e.target.closest("button, a, input[type=checkbox], input[type=radio], [data-click]");
@@ -156,6 +198,8 @@
     try { prog = OL.load(text); }
     catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
     console.info("client program\n" + prog.report().join("\n"));
+    declared = new Set(prog.inputs());
+    if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});
     connect();
   });

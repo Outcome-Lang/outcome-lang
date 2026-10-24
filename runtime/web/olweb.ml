@@ -13,6 +13,7 @@
      prog.receive(text)                    // a message from the server, as one tick
      prog.state("known")                   // the rows of a state relation
      prog.reset()                          // a new connection: forget the copies
+     prog.inputs()                         // the names of the program's inputs
 
    A client's copies of shared server state ([shared cell(...)]) are kept
    here by Replica.apply_text: [receive] applies [+cell ...] / [-cell ...]
@@ -150,6 +151,10 @@ let make (a : Olart.t) =
        ("receive", Js.Unsafe.inject (Js.wrap_callback receive));
        ("state", Js.Unsafe.inject (Js.wrap_callback state_of));
        ("reset", Js.Unsafe.inject (Js.wrap_callback reset));
+       ("inputs",
+         Js.Unsafe.inject
+           (Js.wrap_callback (fun () ->
+                Js.array (Array.of_list (List.map (fun (n, _) -> Js.string n) a.Olart.inputs)))));
        ("report",
          Js.Unsafe.inject
            (Js.wrap_callback (fun () -> Js.array (Array.of_list (List.map Js.string a.Olart.report))))) |]

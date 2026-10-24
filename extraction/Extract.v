@@ -88,7 +88,7 @@ Extraction "runtime/core/oc_core.ml"
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
-  snapshot_texts sync_texts apply_text add_name del_name import_rule wire_ok mkRule
+  snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case
   gave_up.

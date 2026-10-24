@@ -8,7 +8,7 @@
    --strict rejects a program with any outcome that is not proved (a
    [checked key ...] or [checked answers ...] the compiler could not prove).
    --check-budget N gives the checker's case splitter N steps per proof
-   (default 100000); a proof that runs out says so ("gave up"). *)
+   (default 1000000); a proof that runs out says so ("gave up"). *)
 
 open Olc
 
@@ -57,6 +57,11 @@ let summary ?(indent = "") (p : Elab.program) =
   show_msgs ("messages from " ^ peer ^ " (decoded by theories/Protocol.v)") p.Elab.msgs_in;
   show_msgs ("messages to " ^ peer) p.Elab.msgs_out;
   show_msgs "state shared with clients (kept exactly in sync, theories/Replica.v)" p.Elab.shares;
+  List.iter
+    (fun (r, (v, i)) ->
+      let col = match List.assoc_opt r p.Elab.rels with Some ri -> fst (List.nth ri.Elab.cols i) | None -> "?" in
+      pr "       each connection sees only the %s facts whose %s it views in %s (Replica.scoped_correct)\n" r col v)
+    p.Elab.scopes;
   show_msgs "copies of the server's state" p.Elab.shared;
   if p.Elab.platform <> [] then begin
     pr "proved of the platform's inputs (theories/Platform.v):\n";

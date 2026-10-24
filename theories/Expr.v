@@ -9,7 +9,9 @@ Inductive unop : Type :=
 | OShow     (* int -> str, decimal *)
 | OEscape   (* str -> str, HTML-escapes the five special characters *)
 | OJoin     (* list str -> str, concatenation (linear, unlike repeated ++) *)
-| OParseInt. (* str -> int: optional '-', then leading decimal digits; 0 if none *)
+| OParseInt (* str -> int: optional '-', then leading decimal digits; 0 if none *)
+| OChars    (* str -> list str: the string's characters (bytes), each as a string *)
+| OLower.   (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
 
 (** Decimal printing. Integers are binary ([positive]), so the decimal digits
     are built by "double and add" over the bits, using only [nat] addition and
@@ -266,6 +268,19 @@ Definition esc_char (c : ascii) : option string :=
 
 Definition escape (s : string) : string := str_rewrite esc_char s.
 
+(** The characters of a string, as a list value of one-character strings. *)
+Fixpoint chars_val (l : list ascii) : value :=
+  match l with
+  | [] => VNil
+  | c :: r => VCons (VStr (String c EmptyString)) (chars_val r)
+  end.
+
+Definition low_char (c : ascii) : option string :=
+  let n := nat_of_ascii c in
+  if (Nat.leb 65 n && Nat.leb n 90)%bool then Some (String (ascii_of_nat (n + 32)) EmptyString) else None.
+
+Definition lower (s : string) : string := str_rewrite low_char s.
+
 Lemma escape_eq : forall s, escape s = escape_ref s.
 Proof.
   intros s. unfold escape, escape_ref, str_rewrite. f_equal.
@@ -331,6 +346,8 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | OEscape, TStr => Some TStr
   | OJoin, TList TStr => Some TStr
   | OParseInt, TStr => Some TInt
+  | OChars, TStr => Some (TList TStr)
+  | OLower, TStr => Some TStr
   | _, _ => None
   end.
 
@@ -420,6 +437,8 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | OShow, VInt z => Some (VStr (show_int z))
   | OEscape, VStr s => Some (VStr (escape s))
   | OParseInt, VStr s => Some (VInt (parse_int s))
+  | OChars, VStr s => Some (chars_val (list_ascii_of_string s))
+  | OLower, VStr s => Some (VStr (lower s))
   | OJoin, v => match strs_of v with Some l => Some (VStr (String.concat "" l)) | None => None end
   | _, _ => None
   end.
@@ -536,6 +555,11 @@ Proof.
   - destruct ta as [| | | | | | ta]; try discriminate.
     destruct ta; try discriminate. inversion Ht; subst.
     destruct (strs_of_ok v Hv) as [l Hl]. simpl. rewrite Hl. eexists; split; reflexivity.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; [reflexivity |].
+    induction (list_ascii_of_string s) as [|c l IH]; [reflexivity |]. simpl. exact IH.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
 Qed.

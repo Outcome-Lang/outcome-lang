@@ -83,6 +83,7 @@ Definition url_dec (plus : bool) (s : string) : string := url_dec_ref plus s.
 Inductive event : Type :=
 | EvHttp (rid : Z) (meth target ctype body : string)
 | EvBoot (rid : Z)
+| EvClock (rid : Z)
 | EvWsOpen (rid conn : Z)
 | EvWsMsg (rid conn : Z) (text : string)
 | EvWsClose (rid conn : Z).
@@ -119,7 +120,7 @@ Proof. reflexivity. Qed.
 (** The relations the platform defines itself; a client message never takes
     one of their names. *)
 Definition platform_names : list string :=
-  ["request"; "segment"; "form"; "response"; "redirect"; "boot"; "ws_open"; "ws_msg"; "ws_arg";
+  ["request"; "segment"; "form"; "response"; "redirect"; "tick"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg";
    "ws_close"; "ws_send"].
 
 (** A text message the program declares ([from client name(...)]), decoded by
@@ -145,6 +146,7 @@ Definition expand_event (S : list (string * list ty)) (ev : event) : db :=
       ++ map (fun kv => ("form", [VInt rid; VStr (fst kv); VStr (snd kv)]))
              (first_keys [] (form_pairs query ++ body_form))
   | EvBoot rid => [("boot", [VInt rid])]
+  | EvClock rid => [("clock", [VInt rid])]
   | EvWsOpen rid c => [("ws_open", [VInt rid; VInt c])]
   | EvWsMsg rid c text =>
       ("ws_msg", [VInt rid; VInt c; VStr text])
@@ -162,8 +164,15 @@ Definition input_ok (D : list reldecl) (f : fact) : bool :=
   | None => false
   end.
 
+(** Every event is one tick, named by its id: [tick(rid)], one fact per
+    tick whatever the event, so rules of different events can share it. *)
+Definition ev_rid (ev : event) : Z :=
+  match ev with
+  | EvHttp rid _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _ => rid
+  end.
+
 Definition inputs_of (D : list reldecl) (S : list (string * list ty)) (ev : event) : db :=
-  filter (input_ok D) (expand_event S ev).
+  filter (input_ok D) (("tick", [VInt (ev_rid ev)]) :: expand_event S ev).
 
 (** ** What the platform guarantees *)
 
@@ -218,9 +227,10 @@ Qed.
 Lemma ws_arg_facts : forall S ev f, In f (expand_event S ev) -> fst f = "ws_arg" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ n < 64 /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid c | rid c t | rid c]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
     apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+  - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | H]; [discriminate |].
@@ -236,11 +246,12 @@ Qed.
 Lemma segment_facts : forall S ev f, In f (expand_event S ev) -> fst f = "segment" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid c | rid c t | rid c]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
     apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- Hin]]; [| discriminate].
     destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
     exists rid, n, w. split; [reflexivity | eapply nonempty_in, Hw].
+  - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | H]; [discriminate |].
@@ -254,6 +265,20 @@ Lemma value_eqb_str_neq : forall w, w <> "" -> value_eqb (VStr w) (VStr "") = fa
 Proof.
   intros w H. unfold value_eqb. destruct (value_eq_dec (VStr w) (VStr "")); [| reflexivity].
   inversion e. contradiction.
+Qed.
+
+Lemma expand_event_no_tick : forall S ev f, In f (expand_event S ev) -> fst f <> "tick".
+Proof.
+  intros S ev f H. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c]; simpl in H.
+  - destruct (str_cut "?"%char t). destruct H as [<- | H]; [discriminate |].
+    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | H]; [discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply message_facts_name in H. intros E. rewrite E in H. discriminate.
+  - destruct H as [<- | []]; discriminate.
 Qed.
 
 (** Every fact the platform produces satisfies its properties. *)
@@ -296,7 +321,8 @@ Proof.
   intros D S U ev f HU Hf pr Hpr. unfold inputs_of in Hf. apply filter_In in Hf as [Hf Hok].
   apply in_app_or in Hpr as [Hpr | Hpr].
   - unfold platform_props_for in Hpr. apply filter_In in Hpr as [Hpr _].
-    exact (platform_inv _ S ev f Hf pr Hpr).
+    destruct Hf as [<- | Hf]; [| exact (platform_inv _ S ev f Hf pr Hpr)].
+    exfalso. simpl in Hpr. destruct Hpr as [E | [E | []]]; discriminate.
   - exfalso. unfold no_input_props in HU. rewrite forallb_forall in HU.
     specialize (HU _ Hpr). simpl in HU. unfold input_ok in Hok.
     destruct (find_decl D (fst f)) as [d|]; try discriminate.
