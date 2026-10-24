@@ -1,0 +1,4 @@
+(executables
+ (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof)
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc unix))

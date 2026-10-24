@@ -1,0 +1,502 @@
+// Recursive-descent parser for .ol programs: a port of runtime/lang/parser.ml.
+//
+// The OCaml parser stops at the first error. This one records it and skips to
+// the next declaration, so the rest of the file can still be navigated.
+
+import { Column, Decl, Expr, ExprDesc, Head, Literal, Name, Param, Role, TBool, TInt, TStr, TUnit, Ty } from "./ast";
+import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
+
+export interface SyntaxError {
+  start: number;
+  end: number;
+  message: string;
+}
+
+class ParseError extends Error {
+  constructor(public start: number, public end: number, message: string) {
+    super(message);
+  }
+}
+
+export interface ParseResult {
+  decls: Decl[];
+  tokens: Token[];
+  comments: Comment[];
+  errors: SyntaxError[];
+}
+
+type WithoutSpan<T> = T extends unknown ? Omit<T, "pos" | "start" | "end"> : never;
+
+const DECL_KWS = new Set(["input", "state", "view", "output", "init", "fn", "answers", "next", "from"]);
+
+class Parser {
+  i = 0;
+  constructor(private toks: Token[], private src: string) {}
+
+  peek(): Token { return this.toks[this.i]; }
+  peek2(): Token { return this.toks[Math.min(this.i + 1, this.toks.length - 1)]; }
+  advance(): Token { const t = this.toks[this.i]; if (t.kind !== "eof") this.i++; return t; }
+  prevEnd(): number { return this.i > 0 ? this.toks[this.i - 1].end : 0; }
+
+  isSym(s: string, t = this.peek()): boolean { return t.kind === "sym" && t.text === s; }
+  isKw(s: string, t = this.peek()): boolean { return t.kind === "kw" && t.text === s; }
+
+  fail(msg: string, t = this.peek()): never {
+    throw new ParseError(t.start, Math.max(t.end, t.start + 1), msg);
+  }
+
+  expectSym(s: string): Token {
+    if (this.isSym(s)) return this.advance();
+    this.fail(`expected ${s} but found ${showToken(this.peek())}`);
+  }
+
+  expectKw(s: string): Token {
+    if (this.isKw(s)) return this.advance();
+    this.fail(`expected ${s} but found ${showToken(this.peek())}`);
+  }
+
+  ident(): Name {
+    const t = this.peek();
+    if (t.kind === "ident") {
+      this.advance();
+      return { name: t.text, start: t.start, end: t.end };
+    }
+    this.fail(`expected a name but found ${showToken(t)}`);
+  }
+
+  sepBy<T>(f: () => T, sep: string): T[] {
+    const out = [f()];
+    while (this.isSym(sep)) {
+      this.advance();
+      out.push(f());
+    }
+    return out;
+  }
+
+  listUntil<T>(f: () => T, close: string): T[] {
+    return this.isSym(close) ? [] : this.sepBy(f, ",");
+  }
+
+  parseType(): Ty {
+    const t = this.peek();
+    if (t.kind === "ident") {
+      switch (t.text) {
+        case "int": this.advance(); return TInt;
+        case "str": this.advance(); return TStr;
+        case "bool": this.advance(); return TBool;
+        case "unit": this.advance(); return TUnit;
+        case "list": {
+          this.advance();
+          this.expectSym("<");
+          const elem = this.parseType();
+          this.expectSym(">");
+          return { t: "list", elem };
+        }
+      }
+    } else if (this.isSym("(")) {
+      this.advance();
+      const ts = this.listUntil(() => this.parseType(), ")");
+      this.expectSym(")");
+      return nest(ts);
+    }
+    this.fail(`expected a type but found ${showToken(t)}`);
+  }
+
+  mk(desc: ExprDesc, pos: number, start: number): Expr {
+    return { ...desc, pos, start, end: this.prevEnd() } as Expr;
+  }
+
+  parseExpr(): Expr {
+    const t = this.peek();
+    const p = t.start;
+    if (this.isKw("if")) {
+      this.advance();
+      const c = this.parseExpr();
+      this.expectKw("then");
+      const a = this.parseExpr();
+      this.expectKw("else");
+      const b = this.parseExpr();
+      return this.mk({ k: "if", c, a, b }, p, p);
+    }
+    if (this.isKw("let")) {
+      this.advance();
+      const x = this.ident();
+      this.expectSym("=");
+      const a = this.parseExpr();
+      this.expectKw("in");
+      const b = this.parseExpr();
+      return this.mk({ k: "let", x, a, b }, p, p);
+    }
+    if (this.isKw("fold")) {
+      this.advance();
+      const l = this.parseExpr();
+      this.expectKw("from");
+      const init = this.parseExpr();
+      this.expectKw("with");
+      this.expectSym("(");
+      const x = this.ident();
+      this.expectSym(",");
+      const acc = this.ident();
+      this.expectSym(")");
+      this.expectSym("=>");
+      const body = this.parseExpr();
+      return this.mk({ k: "fold", l, init, x, acc, body }, p, p);
+    }
+    return this.parseOr();
+  }
+
+  binary(next: () => Expr, ops: string[]): Expr {
+    let a = next();
+    for (;;) {
+      const t = this.peek();
+      if (t.kind === "sym" && ops.includes(t.text)) {
+        this.advance();
+        const b = next();
+        a = this.mk({ k: "bin", op: t.text, a, b }, t.start, a.start);
+      } else return a;
+    }
+  }
+
+  parseOr = (): Expr => this.binary(this.parseAnd, ["||"]);
+  parseAnd = (): Expr => this.binary(this.parseCmp, ["&&"]);
+
+  parseCmp = (): Expr => {
+    const a = this.parseCons();
+    const t = this.peek();
+    if (t.kind === "sym" && ["==", "!=", "<", "<=", ">", ">="].includes(t.text)) {
+      this.advance();
+      const b = this.parseCons();
+      return this.mk({ k: "bin", op: t.text, a, b }, t.start, a.start);
+    }
+    return a;
+  };
+
+  // x :: xs, right-associative
+  parseCons = (): Expr => {
+    const a = this.parseAdd();
+    const t = this.peek();
+    if (this.isSym("::")) {
+      this.advance();
+      const b = this.parseCons();
+      return this.mk({ k: "bin", op: "::", a, b }, t.start, a.start);
+    }
+    return a;
+  };
+
+  parseAdd = (): Expr => this.binary(this.parseMul, ["+", "-", "++"]);
+  parseMul = (): Expr => this.binary(this.parseUnary, ["*", "/", "%"]);
+
+  parseUnary = (): Expr => {
+    const t = this.peek();
+    if (this.isSym("!") || this.isSym("-")) {
+      this.advance();
+      const a = this.parseUnary();
+      return this.mk({ k: "un", op: t.text, a }, t.start, t.start);
+    }
+    return this.parsePostfix();
+  };
+
+  parsePostfix(): Expr {
+    let a = this.parsePrimary();
+    for (;;) {
+      const t = this.peek();
+      if (t.kind !== "proj") return a;
+      this.advance();
+      a = this.mk({ k: "proj", a, n: t.num! }, t.start, a.start);
+    }
+  }
+
+  parsePrimary(): Expr {
+    const t = this.peek();
+    const p = t.start;
+    switch (t.kind) {
+      case "int": this.advance(); return this.mk({ k: "int", n: t.num! }, p, p);
+      case "string": this.advance(); return this.mk({ k: "str", s: t.text }, p, p);
+      case "kw":
+        if (t.text === "true" || t.text === "false") {
+          this.advance();
+          return this.mk({ k: "bool", b: t.text === "true" }, p, p);
+        }
+        if (t.text === "nil") {
+          this.advance();
+          this.expectSym("<");
+          const ty = this.parseType();
+          this.expectSym(">");
+          return this.mk({ k: "nil", ty }, p, p);
+        }
+        break;
+      case "ident": {
+        this.advance();
+        if (t.text === "_") return this.mk({ k: "wild" }, p, p);
+        if (this.isSym("(")) {
+          this.advance();
+          const args = this.listUntil(() => this.parseExpr(), ")");
+          this.expectSym(")");
+          return this.mk({ k: "call", f: { name: t.text, start: t.start, end: t.end }, args }, p, p);
+        }
+        return this.mk({ k: "var", name: t.text }, p, p);
+      }
+      case "sym":
+        if (t.text === "(") {
+          this.advance();
+          const es = this.listUntil(() => this.parseExpr(), ")");
+          this.expectSym(")");
+          if (es.length === 0) return this.mk({ k: "unit" }, p, p);
+          if (es.length === 1) return es[0];
+          return this.mk({ k: "tuple", es }, p, p);
+        }
+        if (t.text === "[") {
+          this.advance();
+          if (this.isSym("]")) throw new ParseError(t.start, this.peek().end, "write an empty list as nil<T>");
+          const es = this.sepBy(() => this.parseExpr(), ",");
+          this.expectSym("]");
+          return this.mk({ k: "list", es }, p, p);
+        }
+        break;
+    }
+    this.fail(`unexpected ${showToken(t)} in an expression`);
+  }
+
+  parseHead(): Head {
+    const p = this.peek().start;
+    const name = this.ident();
+    this.expectSym("(");
+    let args = this.listUntil(() => this.parseExpr(), ")");
+    this.expectSym(")");
+    const last = args[args.length - 1];
+    if (last && last.k === "call" && last.f.name === "collect" && last.args.length === 1) {
+      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, pos: p };
+    }
+    return { name, args, pos: p };
+  }
+
+  parseLiteral(): Literal {
+    const t = this.peek();
+    const p = t.start;
+    if (this.isKw("not")) {
+      this.advance();
+      const e = this.parsePrimary();
+      if (e.k === "call") return { l: "not", rel: e.f, args: e.args, pos: p, start: p, end: e.end };
+      throw new ParseError(p, e.end, "expected a relation after 'not'");
+    }
+    if (t.kind === "ident" && this.isSym("=", this.peek2())) {
+      this.advance();
+      this.advance();
+      const e = this.parseExpr();
+      return { l: "bind", x: { name: t.text, start: t.start, end: t.end }, e, pos: p, start: p, end: e.end };
+    }
+    return { l: "expr", e: this.parseExpr() };
+  }
+
+  /** The declaration's text from [start] to its final ".", white space collapsed. */
+  endDecl(start: number): string {
+    const dot = this.expectSym(".");
+    return this.src.slice(start, dot.end).split(/[ \n\r\t]+/).filter((s) => s !== "").join(" ");
+  }
+
+  parseDecl(): Decl {
+    const t = this.peek();
+    const p = t.start;
+    const done = (d: WithoutSpan<Decl>): Decl => ({ ...d, pos: p, start: p, end: this.prevEnd() }) as Decl;
+
+    if (t.kind === "kw" && (t.text === "input" || t.text === "state" || t.text === "view" || t.text === "output")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = this.listUntil((): Column => {
+        const c = this.ident();
+        this.expectSym(":");
+        return { name: c, ty: this.parseType() };
+      }, ")");
+      this.expectSym(")");
+      return done({ d: "rel", role: t.text as Role, name, cols });
+    }
+    if (this.isKw("init")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const args = this.listUntil(() => this.parseExpr(), ")");
+      this.expectSym(")");
+      this.expectSym(".");
+      return done({ d: "init", name, args });
+    }
+    if (this.isKw("fn")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const params = this.listUntil((): Param => {
+        const x = this.ident();
+        this.expectSym(":");
+        return { name: x, ty: this.parseType() };
+      }, ")");
+      this.expectSym(")");
+      this.expectSym("=");
+      const body = this.parseExpr();
+      this.expectSym(".");
+      return done({ d: "fn", name, params, body });
+    }
+    if (t.kind === "ident" && t.text === "key" && this.peek2().kind === "ident") {
+      // "key" is only a keyword at the start of a declaration
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = this.listUntil(() => this.ident(), ")");
+      this.expectSym(")");
+      this.expectSym(".");
+      return done({ d: "key", name, cols });
+    }
+    if (this.isKw("answers")) {
+      this.advance();
+      const src = this.ident();
+      this.expectSym("(");
+      const key = this.ident();
+      this.expectSym(")");
+      this.expectKw("by");
+      const targets = this.sepBy(() => {
+        const rel = this.ident();
+        this.expectSym("(");
+        const col = this.ident();
+        this.expectSym(")");
+        return { rel, col };
+      }, ",");
+      this.expectSym(".");
+      return done({ d: "answers", src, key, targets });
+    }
+    const peek2Ident = this.peek2().kind === "ident";
+    const word2 = peek2Ident ? this.peek2().text : undefined;
+    const columns = (): Column[] =>
+      this.listUntil((): Column => {
+        const c = this.ident();
+        this.expectSym(":");
+        return { name: c, ty: this.parseType() };
+      }, ")");
+    if (t.kind === "ident" && t.text === "share" && peek2Ident) {
+      this.advance();
+      const name = this.ident();
+      this.endDecl(p);
+      return done({ d: "share", name });
+    }
+    if (t.kind === "ident" && t.text === "shared" && peek2Ident) {
+      const kw = this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = columns();
+      this.expectSym(")");
+      return done({ d: "rel", role: "input", name, cols, via: { kind: "shared", kw: nameOf(kw) } });
+    }
+    if (t.kind === "ident" && t.text === "serve" && word2 === "client") {
+      this.advance();
+      this.advance();
+      const f = this.peek();
+      if (f.kind !== "string") this.fail(`expected the client program's file name (a string) but found ${showToken(f)}`);
+      this.advance();
+      this.endDecl(p);
+      return done({ d: "serve", file: f.text, fileSpan: { start: f.start, end: f.end } });
+    }
+    if ((this.isKw("from") || (t.kind === "ident" && t.text === "to")) && (word2 === "client" || word2 === "server")) {
+      // [from client m(x: int, ...)], [to server m(...)], ...: a typed message
+      const dir = this.advance();
+      const peer = this.ident();
+      const name = this.ident();
+      this.expectSym("(");
+      const fields = columns();
+      this.expectSym(")");
+      this.endDecl(p);
+      const incoming = dir.text === "from";
+      const peerClient = peer.name === "client";
+      // A message is a relation: the tick (rid), on a server the connection (conn), then its fields.
+      const implicit = (c: string): Column => ({ name: { name: c, start: name.start, end: name.end }, ty: TInt, implicit: true });
+      const cols = [implicit("rid"), ...(peerClient ? [implicit("conn")] : []), ...fields];
+      return done({
+        d: "rel", role: incoming ? "input" : "output", name, cols,
+        via: { kind: "msg", incoming, peerClient, dir: nameOf(dir), peer },
+      });
+    }
+    if (t.kind === "ident" && t.text === "assume" && peek2Ident)
+      this.fail("there is no assume: what is known about inputs is what the platform proves (ol check lists it)");
+    if (t.kind === "ident" && t.text === "always" && (peek2Ident || this.isKw("next", this.peek2()))) {
+      // like "key", only a keyword at the start of a declaration
+      this.advance();
+      const next = this.isKw("next");
+      if (next) this.advance();
+      const rel = this.ident();
+      this.expectSym("(");
+      const args = this.listUntil(() => this.parseExpr(), ")");
+      this.expectSym(")");
+      this.expectSym("=>");
+      const rhs = this.parseExpr();
+      const text = this.endDecl(p);
+      return done({ d: "prop", next, rel, args, rhs, text });
+    }
+    if (this.isKw("next") || t.kind === "ident") {
+      const next = this.isKw("next");
+      if (next) this.advance();
+      const head = this.parseHead();
+      let body: Literal[] = [];
+      if (this.isSym(":-")) {
+        this.advance();
+        body = this.sepBy(() => this.parseLiteral(), ",");
+      }
+      this.endDecl(p);
+      return done({ d: "rule", next, head, body });
+    }
+    this.fail(`expected a declaration or a rule but found ${showToken(t)}`);
+  }
+
+  atLineStart(t: Token): boolean {
+    for (let k = t.start - 1; k >= 0; k--) {
+      const c = this.src[k];
+      if (c === "\n") return true;
+      if (c !== " " && c !== "\t" && c !== "\r") return false;
+    }
+    return true;
+  }
+
+  /** After an error: skip past the next "." or to the next line that starts a declaration. */
+  recover(from: number): void {
+    if (this.i <= from) this.advance();
+    while (this.peek().kind !== "eof") {
+      const t = this.peek();
+      if (this.isSym(".")) {
+        this.advance();
+        return;
+      }
+      const startsDecl =
+        (t.kind === "kw" && DECL_KWS.has(t.text)) || t.kind === "ident";
+      if (startsDecl && this.atLineStart(t)) return;
+      this.advance();
+    }
+  }
+
+  program(errors: SyntaxError[]): Decl[] {
+    const decls: Decl[] = [];
+    while (this.peek().kind !== "eof") {
+      const from = this.i;
+      try {
+        decls.push(this.parseDecl());
+      } catch (e) {
+        if (!(e instanceof ParseError)) throw e;
+        errors.push({ start: e.start, end: e.end, message: e.message });
+        this.recover(from);
+      }
+    }
+    return decls;
+  }
+}
+
+const nameOf = (t: Token): Name => ({ name: t.text, start: t.start, end: t.end });
+
+function nest(ts: Ty[]): Ty {
+  if (ts.length === 0) return TUnit;
+  if (ts.length === 1) return ts[0];
+  return { t: "pair", a: ts[0], b: nest(ts.slice(1)) };
+}
+
+export function parseProgram(src: string): ParseResult {
+  const lex = tokenize(src);
+  const errors: SyntaxError[] = lex.errors.map((e: LexError) => ({ ...e }));
+  const parser = new Parser(lex.tokens, src);
+  // Lexer errors first: the compiler tokenizes the whole file before parsing.
+  const decls = parser.program(errors);
+  return { decls, tokens: lex.tokens, comments: lex.comments, errors };
+}

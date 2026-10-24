@@ -1,0 +1,1019 @@
+
+val implb : bool -> bool -> bool
+
+val negb : bool -> bool
+
+val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option
+
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+val length : 'a1 list -> int
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+type comparison =
+| Eq
+| Lt
+| Gt
+
+type uint =
+| Nil
+| D0 of uint
+| D1 of uint
+| D2 of uint
+| D3 of uint
+| D4 of uint
+| D5 of uint
+| D6 of uint
+| D7 of uint
+| D8 of uint
+| D9 of uint
+
+type uint0 =
+| Nil0
+| D10 of uint0
+| D11 of uint0
+| D12 of uint0
+| D13 of uint0
+| D14 of uint0
+| D15 of uint0
+| D16 of uint0
+| D17 of uint0
+| D18 of uint0
+| D19 of uint0
+| Da of uint0
+| Db of uint0
+| Dc of uint0
+| Dd of uint0
+| De of uint0
+| Df of uint0
+
+type uint1 =
+| UIntDecimal of uint
+| UIntHexadecimal of uint0
+
+val add : int -> int -> int
+
+val mul : int -> int -> int
+
+val sub : int -> int -> int
+
+val tail_add : int -> int -> int
+
+val tail_addmul : int -> int -> int -> int
+
+val tail_mul : int -> int -> int
+
+val of_uint_acc : uint -> int -> int
+
+val of_uint : uint -> int
+
+val of_hex_uint_acc : uint0 -> int -> int
+
+val of_hex_uint : uint0 -> int
+
+val of_num_uint : uint1 -> int
+
+val bool_dec : bool -> bool -> bool
+
+module type TotalLeBool' =
+ sig
+  type t
+
+  val leb : t -> t -> bool
+ end
+
+module Nat :
+ sig
+  val ltb : int -> int -> bool
+
+  val compare : int -> int -> comparison
+
+  val divmod : int -> int -> int -> int -> int * int
+
+  val div : int -> int -> int
+ end
+
+module Pos :
+ sig
+  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val add_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val compare_cont :
+    comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val iter_op : ('a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int -> 'a1 -> 'a1
+
+  val to_nat : Big_int_Z.big_int -> int
+
+  val of_succ_nat : int -> Big_int_Z.big_int
+ end
+
+module Coq_Pos :
+ sig
+  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val add_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+ end
+
+module N :
+ sig
+  val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val to_nat : Big_int_Z.big_int -> int
+
+  val of_nat : int -> Big_int_Z.big_int
+ end
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
+val seq : int -> int -> int list
+
+val firstn : int -> 'a1 list -> 'a1 list
+
+val skipn : int -> 'a1 list -> 'a1 list
+
+val nth_error : 'a1 list -> int -> 'a1 option
+
+val concat : 'a1 list list -> 'a1 list
+
+val list_eq_dec : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+
+val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
+
+val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
+
+val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
+
+module Z :
+ sig
+  val double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pos_sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val opp : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val to_nat : Big_int_Z.big_int -> int
+
+  val pos_div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+ end
+
+val zero : char
+
+val one : char
+
+val shift : bool -> char -> char
+
+val ascii_of_pos : Big_int_Z.big_int -> char
+
+val ascii_of_N : Big_int_Z.big_int -> char
+
+val ascii_of_nat : int -> char
+
+val n_of_digits : bool list -> Big_int_Z.big_int
+
+val n_of_ascii : char -> Big_int_Z.big_int
+
+val nat_of_ascii : char -> int
+
+type ty =
+| TUnit
+| TBool
+| TInt
+| TStr
+| TProd of ty * ty
+| TSum of ty * ty
+| TList of ty
+
+type value =
+| VUnit
+| VBool of bool
+| VInt of Big_int_Z.big_int
+| VStr of string
+| VPair of value * value
+| VInl of value
+| VInr of value
+| VNil
+| VCons of value * value
+
+val ty_eq_dec : ty -> ty -> bool
+
+val value_eq_dec : value -> value -> bool
+
+val ty_eqb : ty -> ty -> bool
+
+val value_eqb : value -> value -> bool
+
+val check_value : value -> ty -> bool
+
+val check_values : value list -> ty list -> bool
+
+val lookup : (string * 'a1) list -> string -> 'a1 option
+
+module Sort :
+ functor (X:TotalLeBool') ->
+ sig
+  val merge : X.t list -> X.t list -> X.t list
+
+  val merge_list_to_stack :
+    X.t list option list -> X.t list -> X.t list option list
+
+  val merge_stack : X.t list option list -> X.t list
+
+  val iter_merge : X.t list option list -> X.t list -> X.t list
+
+  val sort : X.t list -> X.t list
+
+  val flatten_stack : X.t list option list -> X.t list
+ end
+
+val chars_cmp : char list -> char list -> comparison
+
+val tag : value -> int
+
+val bool_cmp : bool -> bool -> comparison
+
+val value_cmp : value -> value -> comparison
+
+val vsorted_b : value list -> bool
+
+val cle : ('a1 -> 'a1 -> comparison) -> 'a1 -> 'a1 -> bool
+
+val dedup : ('a1 -> 'a1 -> comparison) -> 'a1 list -> 'a1 list
+
+module ValueOrder :
+ sig
+  type t = value
+
+  val leb : value -> value -> bool
+ end
+
+module ValueSort :
+ sig
+  val merge : value list -> value list -> value list
+
+  val merge_list_to_stack :
+    value list option list -> value list -> value list option list
+
+  val merge_stack : value list option list -> value list
+
+  val iter_merge : value list option list -> value list -> value list
+
+  val sort : value list -> value list
+
+  val flatten_stack : value list option list -> value list
+ end
+
+val canon : value list -> value list
+
+val list_to_value : value list -> value
+
+type unop =
+| ONot
+| ONeg
+| OStrLen
+| OShow
+| OEscape
+| OJoin
+| OParseInt
+
+val dbl_add : int list -> int -> int list
+
+val pos_digits : Big_int_Z.big_int -> int list
+
+val digit_char : int -> char
+
+val digits_str : int list -> string
+
+val z_1 : Big_int_Z.big_int
+
+val z_2 : Big_int_Z.big_int
+
+val z_3 : Big_int_Z.big_int
+
+val z_4 : Big_int_Z.big_int
+
+val z_5 : Big_int_Z.big_int
+
+val z_6 : Big_int_Z.big_int
+
+val z_7 : Big_int_Z.big_int
+
+val z_8 : Big_int_Z.big_int
+
+val z_9 : Big_int_Z.big_int
+
+val z_ten : Big_int_Z.big_int
+
+val digit_char_z : Big_int_Z.big_int -> char
+
+val dec_str : int -> Big_int_Z.big_int -> string -> string
+
+val dec_bound : Big_int_Z.big_int
+
+val show_pos : Big_int_Z.big_int -> string
+
+val show_int : Big_int_Z.big_int -> string
+
+val parse_digits : char list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val parse_int : string -> Big_int_Z.big_int
+
+val escape_chars : char list -> char list
+
+val escape_ref : string -> string
+
+val str_rewrite : (char -> string option) -> string -> string
+
+val esc_char : char -> string option
+
+val escape : string -> string
+
+type binop =
+| OAdd
+| OSub
+| OMul
+| ODiv
+| OMod
+| OLt
+| OLe
+| OEq
+| OAnd
+| OOr
+| OConcat
+| OPrefix
+
+type expr =
+| EVar of string
+| EConst of value * ty
+| EUn of unop * expr
+| EBin of binop * expr * expr
+| EPair of expr * expr
+| EFst of expr
+| ESnd of expr
+| EInl of ty * expr
+| EInr of ty * expr
+| ECase of expr * string * expr * string * expr
+| EIf of expr * expr * expr
+| ELet of string * expr * expr
+| ENil of ty
+| ECons of expr * expr
+| EFold of expr * expr * string * string * expr
+
+type ctx = (string * ty) list
+
+type env = (string * value) list
+
+val unop_ty : unop -> ty -> ty option
+
+val binop_ty : binop -> ty -> ty -> ty option
+
+val typeof : ctx -> expr -> ty option
+
+val strs_of : value -> string list option
+
+val eval_unop : unop -> value -> value option
+
+val eval_binop : binop -> value -> value -> value option
+
+val eval : env -> expr -> value option
+
+type rel = string
+
+type pat =
+| PVar of string
+| PWild
+| PConst of value
+
+type literal =
+| LPos of rel * pat list
+| LNeg of rel * pat list
+| LBind of string * expr
+| LGuard of expr
+
+type when0 =
+| Now
+| Next
+
+type rule = { head : rel; head_args : expr list; rwhen : when0;
+              body : literal list; ragg : expr option }
+
+val mkRule : rel -> expr list -> when0 -> literal list -> rule
+
+type role =
+| Input
+| State
+| Derived
+| Output
+
+type reldecl = { rname : rel; rcols : ty list; rrole : role }
+
+type prog = { decls : reldecl list; strata : rule list list;
+              next_rules : rule list }
+
+type fact = rel * value list
+
+type db = fact list
+
+val role_eqb : role -> role -> bool
+
+val find_decl : reldecl list -> rel -> reldecl option
+
+val cols : reldecl list -> rel -> ty list option
+
+val check_pats : ctx -> pat list -> ty list -> ctx option
+
+val check_neg_pats : ctx -> pat list -> ty list -> bool
+
+val check_body : reldecl list -> ctx -> literal list -> ctx option
+
+val check_exprs : ctx -> expr list -> ty list -> bool
+
+val head_role_ok : when0 -> role -> bool
+
+val check_agg_cols : ctx -> expr list -> ty -> ty list -> bool
+
+val check_head : ctx -> rule -> ty list -> bool
+
+val check_rule : reldecl list -> rule -> bool
+
+val heads : rule list -> rel list
+
+val mem : rel -> rel list -> bool
+
+val copy_arg : expr -> bool
+
+val is_bind : literal -> bool
+
+val generative : rule -> bool
+
+val strat_ok_rule : rel list -> rel list -> rule -> bool
+
+val strat_ok : rule list list -> bool
+
+val wf_prog : prog -> bool
+
+val match_pats : env -> pat list -> value list -> env option
+
+val matches : env -> rel -> pat list -> fact -> bool
+
+val eval_body : db -> literal list -> env -> env list
+
+val eval_exprs : env -> expr list -> value list option
+
+val first_key : fact -> value
+
+type ixt =
+| IxLeaf
+| IxNode of ixt * value * fact list * ixt
+
+val ixt_find : value -> ixt -> fact list
+
+val runs_find : value -> (value * fact list) list -> fact list
+
+val ixt_mk :
+  int -> int -> (value * fact list) list -> ixt * (value * fact list) list
+
+val key_runs : db -> (value * fact list) list
+
+val keys_sorted : (value * fact list) list -> bool
+
+type index =
+| IxTree of ixt * (value * fact list) list
+| IxRuns of (value * fact list) list
+
+val build_index : db -> index
+
+val ix_find : value -> index -> fact list
+
+val bound_val : env -> pat -> value option
+
+val pat_vars : pat list -> string list
+
+val ix_rels : string list -> literal list -> rel list
+
+val eval_body_ix : rel list -> index -> db -> literal list -> env -> env list
+
+val filter_rel_go : (rel -> bool) -> (fact -> bool) -> rel -> bool -> db -> db
+
+val filter_rel : (rel -> bool) -> (fact -> bool) -> db -> db
+
+val sols : db -> rule -> env list
+
+val apply_plain : db -> rule -> db
+
+val vals_eqb : value list -> value list -> bool
+
+val agg_pairs : db -> rule -> expr -> (value list * value) list
+
+val vals_cmp : value list -> value list -> comparison
+
+module KeyOrder :
+ sig
+  type t = value list * value
+
+  val leb : t -> t -> bool
+ end
+
+module KeySort :
+ sig
+  val merge :
+    (value list * value) list -> (value list * value) list -> (value
+    list * value) list
+
+  val merge_list_to_stack :
+    (value list * value) list option list -> (value list * value) list ->
+    (value list * value) list option list
+
+  val merge_stack :
+    (value list * value) list option list -> (value list * value) list
+
+  val iter_merge :
+    (value list * value) list option list -> (value list * value) list ->
+    (value list * value) list
+
+  val sort : (value list * value) list -> (value list * value) list
+
+  val flatten_stack :
+    (value list * value) list option list -> (value list * value) list
+ end
+
+val runs : (value list * value) list -> (value list * value list) list
+
+val apply_agg_ps : rel -> (value list * value) list -> db
+
+val apply_agg : db -> rule -> expr -> db
+
+val apply_rule : db -> rule -> db
+
+val fact_eq_dec : fact -> fact -> bool
+
+val fact_eqb : fact -> fact -> bool
+
+val fact_cmp : fact -> fact -> comparison
+
+val sorted_b : db -> bool
+
+module FactOrder :
+ sig
+  type t = fact
+
+  val leb : fact -> fact -> bool
+ end
+
+module FactSort :
+ sig
+  val merge : fact list -> fact list -> fact list
+
+  val merge_list_to_stack :
+    fact list option list -> fact list -> fact list option list
+
+  val merge_stack : fact list option list -> fact list
+
+  val iter_merge : fact list option list -> fact list -> fact list
+
+  val sort : fact list -> fact list
+
+  val flatten_stack : fact list option list -> fact list
+ end
+
+val norm : db -> db
+
+val merge0 : db -> db -> db * bool
+
+val add_facts : db -> db -> db
+
+val fresh : db -> db -> db
+
+val pvars : pat list -> string list option
+
+val evars : expr list -> string list option
+
+val distinct : string list -> bool
+
+val copy_of : rule -> (rel * int) option
+
+val copy_out : db -> rel -> int -> db
+
+val rule_out : db -> rule -> db
+
+val apply_all : db -> rule list -> db -> db * bool
+
+val reads_own : rule list -> bool
+
+val saturate_ref : int -> rule list -> db -> db option
+
+val frozen_rel : rule list -> rel -> bool
+
+val body_frozen : rule list -> rule -> bool
+
+val stratum_ix_rels : rule list -> rel list
+
+val plain_of : env list -> rule -> db
+
+val pairs_of : env list -> rule -> expr -> (value list * value) list
+
+val rule_of : env list -> rule -> db
+
+val sols_c : rel list -> index -> db -> rule -> env list
+
+val fast_out : rel list -> index -> db -> rule -> db
+
+val count_own : (rel -> bool) -> literal list -> int
+
+val own_neg : (rel -> bool) -> literal list -> bool
+
+val linear : rule list -> rule -> bool
+
+val contrib :
+  rel list -> index -> rule list -> db -> db option -> db -> rule -> db option
+
+val sn_step :
+  (rule -> db option) -> ((db * bool) * db) -> rule -> (db * bool) * db
+
+val apply_all_sn :
+  rel list -> index -> rule list -> db -> db option -> db -> (db * bool) * db
+
+val sat_loop :
+  int -> rel list -> index -> rule list -> db -> db option -> db -> db option
+
+val sat_split :
+  int -> rel list -> index -> rule list -> db -> db option -> db -> db option
+
+val saturate : int -> rule list -> db -> db option
+
+val run_strata : int -> rule list list -> db -> db option
+
+val has_role : reldecl list -> role -> fact -> bool
+
+val outputs : reldecl list -> db -> db
+
+val tick : int -> prog -> db -> db -> (db * db) option
+
+val project : int list -> value list -> value option list
+
+val ov_eq_dec : value option -> value option -> bool
+
+val proj_eqb : value option list -> value option list -> bool
+
+val rows : db -> rel -> value list list
+
+val key_check : db -> rel -> int list -> bool
+
+val answers_check : db -> db -> rel -> int list -> rel -> int list -> bool
+
+type pf =
+| PfGuard of expr
+| PfAtom of rel * pat list
+| PfAnd of pf * pf
+| PfOr of pf * pf
+
+type prop = { pvars0 : string list; pbody : pf }
+
+type props = (rel * prop) list
+
+val pf_pure : pf -> bool
+
+type atom =
+| AV of string
+| AF of int * int
+| AH of int
+| AW of string
+| AE of int
+
+type tm =
+| TA of atom
+| TC of value
+| TUn of unop * tm
+| TBin of binop * tm * tm
+| TIf of tm * tm * tm
+
+val unop_eq_dec : unop -> unop -> bool
+
+val binop_eq_dec : binop -> binop -> bool
+
+val atom_eq_dec : atom -> atom -> bool
+
+val tm_eq_dec : tm -> tm -> bool
+
+val tm_eqb : tm -> tm -> bool
+
+type tmap = string -> tm option
+
+val tr : tmap -> expr -> tm option
+
+type lit =
+| LTrue of tm
+| LFalse of tm
+
+type hf =
+| HT
+| HF
+| HL of lit
+| HA of hf * hf
+| HO of hf * hf
+
+type aenv = atom -> ty option
+
+val is_int : aenv -> tm -> bool
+
+val expand : aenv -> lit -> hf option
+
+val extract : tm -> tm list list -> tm list * tm list list
+
+val add_eq : (tm * tm) -> tm list list -> tm list list
+
+val eq_pairs : lit list -> (tm * tm) list
+
+val classes : lit list -> tm list list
+
+val consts : tm list -> value list
+
+val cls_clash : tm list -> bool
+
+val same_cls : tm list list -> tm -> tm -> bool
+
+val diseq_clash : tm list list -> lit list -> bool
+
+type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
+
+val padd : poly -> poly -> poly
+
+val pscale : Big_int_Z.big_int -> poly -> poly
+
+val pvar : tm -> poly
+
+val lin : tm -> poly
+
+val ins :
+  tm -> Big_int_Z.big_int -> (tm * Big_int_Z.big_int) list ->
+  (tm * Big_int_Z.big_int) list
+
+val pnorm : poly -> poly
+
+val coef : tm -> poly -> Big_int_Z.big_int
+
+val combine_c : tm -> poly -> poly -> poly
+
+val fm_elim : tm -> poly list -> poly list
+
+val p_absurd : poly -> bool
+
+val fm_limit : int
+
+val fm_run : tm list -> poly list -> bool
+
+val sub_p : tm -> tm -> Big_int_Z.big_int -> poly
+
+val lit_cons : lit -> poly list
+
+val cls_cons : aenv -> tm list -> poly list
+
+val dedup0 : tm list -> tm list
+
+val fm_contra : aenv -> tm list list -> lit list -> bool
+
+val theory0 : aenv -> lit list -> bool
+
+val rep : tm list list -> tm -> tm
+
+val canon0 : tm list list -> tm -> tm
+
+val canon_lit : tm list list -> lit -> lit
+
+val theory : aenv -> lit list -> bool
+
+val refute : int -> aenv -> lit list -> hf list -> lit list option
+
+val insts : literal list -> (rel * pat list) list
+
+val rule_map : tmap
+
+val pat_eqs : int -> int -> pat list -> hf list
+
+val col_map : (int -> atom) -> string list -> tmap
+
+val pf_hyp : tmap -> pf -> hf
+
+val props_of : props -> rel -> prop list
+
+val inst_hyps : props -> int -> rel -> pat list -> hf list
+
+val body_hyps : props -> int -> literal list -> hf list
+
+val head_eqs : int -> expr list -> hf list
+
+type gf =
+| GT
+| GF
+| GL of tm
+| GA of gf * gf
+| GO of gf * gf
+
+val neg_goal : gf -> hf
+
+val wit_eqs : tmap -> int -> int -> pat list -> gf
+
+val wit : tmap -> rel -> pat list -> int -> (rel * pat list) list -> gf
+
+val pf_goal : tmap -> (rel * pat list) list -> pf -> gf
+
+val rule_aenv : reldecl list -> ctx -> (rel * pat list) list -> rel -> aenv
+
+val refute_fuel : int
+
+val prove_prop :
+  reldecl list -> props -> rule -> ctx -> prop -> lit list option
+
+val rule_props_ok : reldecl list -> props -> rule -> bool
+
+val pf_wf : reldecl list -> ctx -> pf -> bool
+
+val prop_wf : reldecl list -> (rel * prop) -> bool
+
+val props_ok : prog -> props -> bool
+
+val pats_ok : env -> pat list -> value list -> bool
+
+val pf_check : db -> env -> pf -> bool
+
+val inv_check : props -> db -> db -> bool
+
+val db_okb : reldecl list -> db -> bool
+
+val l : string -> char list
+
+val wire_ty : ty -> bool
+
+val enc_val : value -> string
+
+val encode : string -> value list -> string
+
+val digit_of_ref : char -> int option
+
+val digit_of : char -> int option
+
+val take_digits : char list -> int list * char list
+
+val big_val : int list -> Big_int_Z.big_int
+
+val canon_bs : int list -> bool
+
+val dec_nat : char list -> (Big_int_Z.big_int * char list) option
+
+val dec_int : char list -> (Big_int_Z.big_int * char list) option
+
+val dec_val : ty -> char list -> (value * char list) option
+
+val dec_fields : ty list -> char list -> value list option
+
+val take_name : char list -> char list * char list
+
+val decode : (string * ty list) list -> string -> (string * value list) option
+
+val name_ok : string -> bool
+
+val split_chars : char -> char list -> char list list
+
+val split_ref : char -> string -> string list
+
+val str_split : char -> string -> string list
+
+val str_cut : char -> string -> string * string
+
+val hexv : char -> int option
+
+val dec_chars : bool -> char list -> char list
+
+val url_dec_ref : bool -> string -> string
+
+val url_dec : bool -> string -> string
+
+type event =
+| EvHttp of Big_int_Z.big_int * string * string * string * string
+| EvBoot of Big_int_Z.big_int
+| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
+| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
+
+val numbered : int -> 'a1 list -> (int * 'a1) list
+
+val nonempty : string list -> string list
+
+val form_pairs : string -> (string * string) list
+
+val max_words : int
+
+val platform_names : string list
+
+val message_facts :
+  (string * ty list) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> string
+  -> db
+
+val expand_event : (string * ty list) list -> event -> db
+
+val input_ok : reldecl list -> fact -> bool
+
+val inputs_of : reldecl list -> (string * ty list) list -> event -> db
+
+val c_int : Big_int_Z.big_int -> expr
+
+val nonblank : string -> expr
+
+val platform_props : props
+
+val platform_props_for : reldecl list -> props
+
+val no_input_props : reldecl list -> props -> bool
+
+val add_name : rel -> string
+
+val del_name : rel -> string
+
+val rows_of : rel -> db -> db
+
+val fact_in : fact -> db -> bool
+
+val removed : rel -> db -> db -> db
+
+val added : rel -> db -> db -> db
+
+val snapshot_texts : rel -> db -> string list
+
+val sync_texts : rel -> db -> db -> string list
+
+val vals_in : value list -> value list list -> bool
+
+val apply_text :
+  rel -> ty list -> value list list -> string -> value list list
+
+val wire_ok : rel -> ty list -> bool
+
+val import_rule : rel -> rel -> string list -> rule
+
+val next_wf : reldecl list -> (rel * prop) -> bool
+
+val next_ok : prog -> props -> props -> bool

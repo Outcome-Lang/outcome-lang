@@ -1,0 +1,132 @@
+(* Tokens for .ol programs. *)
+
+open Ast
+
+type token =
+  | IDENT of string
+  | KW of string
+  | INT of int
+  | STRING of string
+  | PROJ of int (* ".0", ".1" *)
+  | SYM of string (* punctuation and operators *)
+  | EOF
+
+let keywords =
+  [ "input"; "state"; "view"; "output"; "init"; "next"; "not"; "if"; "then"; "else";
+    "let"; "in"; "fold"; "from"; "with"; "true"; "false"; "fn"; "answers"; "by";
+    "nil" ]
+
+(* Longest first, so that "==" wins over "=". *)
+let symbols =
+  [ ":-"; "::"; "=="; "!="; "<="; ">="; "=>"; "++"; "&&"; "||"; "("; ")"; "["; "]"; ",";
+    "."; ":"; "="; "<"; ">"; "+"; "-"; "*"; "/"; "%"; "!" ]
+
+let show_token = function
+  | IDENT s -> s
+  | KW s -> s
+  | INT n -> string_of_int n
+  | STRING s -> Printf.sprintf "%S" s
+  | PROJ n -> "." ^ string_of_int n
+  | SYM s -> s
+  | EOF -> "end of file"
+
+(* Identifiers are interned: every occurrence of a name is the same string, so
+   the evaluator's name comparisons usually succeed on physical equality. *)
+let names : (string, string) Hashtbl.t = Hashtbl.create 64
+
+let intern s =
+  match Hashtbl.find_opt names s with
+  | Some s' -> s'
+  | None -> Hashtbl.add names s s; s
+
+let tokenize (src : string) : (token * pos) array =
+  let n = String.length src in
+  let toks = ref [] in
+  let line = ref 1 and bol = ref 0 in
+  let i = ref 0 in
+  let pos_at k = { line = !line; col = k - !bol + 1 } in
+  let emit t p = toks := (t, p) :: !toks in
+  let is_ident_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_' in
+  let is_ident c = is_ident_start c || (c >= '0' && c <= '9') in
+  let is_digit c = c >= '0' && c <= '9' in
+  while !i < n do
+    let c = src.[!i] in
+    if c = '\n' then (incr line; incr i; bol := !i)
+    else if c = ' ' || c = '\t' || c = '\r' then incr i
+    else if c = '/' && !i + 1 < n && src.[!i + 1] = '/' then
+      while !i < n && src.[!i] <> '\n' do incr i done
+    else if is_digit c then begin
+      let p = pos_at !i in
+      let start = !i in
+      while !i < n && is_digit src.[!i] do incr i done;
+      emit (INT (int_of_string (String.sub src start (!i - start)))) p
+    end
+    else if is_ident_start c then begin
+      let p = pos_at !i in
+      let start = !i in
+      while !i < n && is_ident src.[!i] do incr i done;
+      let s = String.sub src start (!i - start) in
+      emit (if List.mem s keywords then KW s else IDENT (intern s)) p
+    end
+    else if c = '"' && !i + 2 < n && src.[!i + 1] = '"' && src.[!i + 2] = '"' then begin
+      (* """raw string""": no escapes, may span lines (for embedded pages and scripts) *)
+      let p = pos_at !i in
+      i := !i + 3;
+      let start = !i in
+      while !i + 2 < n && not (src.[!i] = '"' && src.[!i + 1] = '"' && src.[!i + 2] = '"') do
+        if src.[!i] = '\n' then (incr line; bol := !i + 1);
+        incr i
+      done;
+      if !i + 2 >= n then error p "unterminated raw string";
+      emit (STRING (String.sub src start (!i - start))) p;
+      i := !i + 3
+    end
+    else if c = '"' then begin
+      let p = pos_at !i in
+      let b = Buffer.create 16 in
+      incr i;
+      while !i < n && src.[!i] <> '"' do
+        let ch = src.[!i] in
+        if ch = '\\' && !i + 1 < n then begin
+          (match src.[!i + 1] with
+           | 'n' -> Buffer.add_char b '\n'
+           | 't' -> Buffer.add_char b '\t'
+           | '"' -> Buffer.add_char b '"'
+           | '\\' -> Buffer.add_char b '\\'
+           | other -> error (pos_at !i) "unknown escape \\%c" other);
+          i := !i + 2
+        end
+        else begin
+          if ch = '\n' then (incr line; bol := !i + 1);
+          Buffer.add_char b ch;
+          incr i
+        end
+      done;
+      if !i >= n then error p "unterminated string";
+      incr i;
+      emit (STRING (Buffer.contents b)) p
+    end
+    else if c = '.' && !i + 1 < n && is_digit src.[!i + 1] then begin
+      let p = pos_at !i in
+      incr i;
+      let start = !i in
+      while !i < n && is_digit src.[!i] do incr i done;
+      emit (PROJ (int_of_string (String.sub src start (!i - start)))) p
+    end
+    else begin
+      let p = pos_at !i in
+      match
+        List.find_opt
+          (fun s ->
+            let l = String.length s in
+            !i + l <= n && String.sub src !i l = s)
+          symbols
+      with
+      | Some s ->
+          i := !i + String.length s;
+          emit (SYM s) p
+      | None -> error p "unexpected character %C" c
+    end
+  done;
+  emit EOF (pos_at !i);
+  Array.of_list (List.rev !toks)

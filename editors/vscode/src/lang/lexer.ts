@@ -1,0 +1,151 @@
+// Tokens for .ol programs: a port of runtime/lang/lexer.ml.
+//
+// Offsets and columns count UTF-16 code units (what editors use); the OCaml
+// lexer counts bytes, so columns differ only on lines with non-ASCII text.
+
+export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "sym" | "eof";
+
+export interface Token {
+  kind: TokKind;
+  /** Name, keyword, symbol, or the decoded string contents. */
+  text: string;
+  /** For "int" and "proj". */
+  num?: number;
+  start: number;
+  end: number;
+}
+
+export interface Comment {
+  start: number;
+  end: number;
+  /** The text after "//". */
+  text: string;
+}
+
+export interface LexError {
+  start: number;
+  end: number;
+  message: string;
+}
+
+export const KEYWORDS = [
+  "input", "state", "view", "output", "init", "next", "not", "if", "then", "else",
+  "let", "in", "fold", "from", "with", "true", "false", "fn", "answers", "by", "nil",
+];
+
+/** Keywords only at the start of a declaration (followed by a name). */
+export const SOFT_KEYWORDS = ["key", "always", "assume"];
+
+// Longest first, so that "==" wins over "=".
+const SYMBOLS = [
+  ":-", "::", "==", "!=", "<=", ">=", "=>", "++", "&&", "||", "(", ")", "[", "]", ",",
+  ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!",
+];
+
+const kwSet = new Set(KEYWORDS);
+
+export function showToken(t: Token): string {
+  switch (t.kind) {
+    case "string": return JSON.stringify(t.text);
+    case "proj": return "." + t.num;
+    case "eof": return "end of file";
+    default: return t.text;
+  }
+}
+
+const isIdentStart = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+const isDigit = (c: string) => c >= "0" && c <= "9";
+const isIdent = (c: string) => isIdentStart(c) || isDigit(c);
+
+export interface LexResult {
+  tokens: Token[];
+  comments: Comment[];
+  errors: LexError[];
+}
+
+export function tokenize(src: string): LexResult {
+  const n = src.length;
+  const tokens: Token[] = [];
+  const comments: Comment[] = [];
+  const errors: LexError[] = [];
+  let i = 0;
+  while (i < n) {
+    const c = src[i];
+    if (c === "\n" || c === " " || c === "\t" || c === "\r") {
+      i++;
+    } else if (c === "/" && src[i + 1] === "/") {
+      const start = i;
+      while (i < n && src[i] !== "\n") i++;
+      comments.push({ start, end: i, text: src.slice(start + 2, i) });
+    } else if (isDigit(c)) {
+      const start = i;
+      while (i < n && isDigit(src[i])) i++;
+      const text = src.slice(start, i);
+      tokens.push({ kind: "int", text, num: Number(text), start, end: i });
+    } else if (isIdentStart(c)) {
+      const start = i;
+      while (i < n && isIdent(src[i])) i++;
+      const s = src.slice(start, i);
+      tokens.push({ kind: kwSet.has(s) ? "kw" : "ident", text: s, start, end: i });
+    } else if (c === '"' && src[i + 1] === '"' && src[i + 2] === '"' && i + 2 < n) {
+      // """raw string""": no escapes, may span lines
+      const start = i;
+      i += 3;
+      const body = i;
+      while (i + 2 < n && !(src[i] === '"' && src[i + 1] === '"' && src[i + 2] === '"')) i++;
+      if (i + 2 >= n) {
+        errors.push({ start, end: start + 3, message: "unterminated raw string" });
+        tokens.push({ kind: "string", text: src.slice(body), start, end: n });
+        i = n;
+      } else {
+        tokens.push({ kind: "string", text: src.slice(body, i), start, end: i + 3 });
+        i += 3;
+      }
+    } else if (c === '"') {
+      const start = i;
+      let out = "";
+      i++;
+      while (i < n && src[i] !== '"') {
+        const ch = src[i];
+        if (ch === "\\" && i + 1 < n) {
+          const e = src[i + 1];
+          if (e === "n") out += "\n";
+          else if (e === "t") out += "\t";
+          else if (e === '"') out += '"';
+          else if (e === "\\") out += "\\";
+          else errors.push({ start: i, end: i + 2, message: `unknown escape \\${e}` });
+          i += 2;
+        } else {
+          out += ch;
+          i++;
+        }
+      }
+      if (i >= n) {
+        errors.push({ start, end: start + 1, message: "unterminated string" });
+        tokens.push({ kind: "string", text: out, start, end: n });
+      } else {
+        i++;
+        tokens.push({ kind: "string", text: out, start, end: i });
+      }
+    } else if (c === "." && isDigit(src[i + 1] ?? "")) {
+      const start = i;
+      i++;
+      while (i < n && isDigit(src[i])) i++;
+      tokens.push({ kind: "proj", text: src.slice(start, i), num: Number(src.slice(start + 1, i)), start, end: i });
+    } else {
+      const sym = SYMBOLS.find((s) => src.startsWith(s, i));
+      if (sym) {
+        tokens.push({ kind: "sym", text: sym, start: i, end: i + sym.length });
+        i += sym.length;
+      } else {
+        // OCaml's %C shows the character quoted, e.g. '@'
+        const cp = src.codePointAt(i)!;
+        const len = cp > 0xffff ? 2 : 1;
+        errors.push({ start: i, end: i + len, message: `unexpected character '${src.slice(i, i + len)}'` });
+        i += len;
+      }
+    }
+  }
+  tokens.push({ kind: "eof", text: "", start: n, end: n });
+  return { tokens, comments, errors };
+}

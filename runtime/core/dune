@@ -1,0 +1,4 @@
+(library
+ (name oc_core)
+ (libraries zarith)
+ (flags (:standard -w -a)))

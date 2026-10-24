@@ -1,0 +1,373 @@
+# outcome-lang: the surface language
+
+A program declares relations and states rules about them. Each HTTP request is one
+*tick*: the platform adds facts about the request, the rules say what is true of the
+response and of the next state, and the verified core computes it.
+
+```
+bash ol.sh check examples/todo/todo.ol
+OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
+```
+
+State persists in SQLite: one table per `state` relation (one column per declared
+column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
+shows it. After each tick only the facts that changed are written, in one transaction,
+before the response is sent. The database uses SQLite's rollback journal with full sync
+(not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
+Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
+from an old snapshot with `--import FILE.state`). A database written for a different
+schema is refused rather than misread.
+
+## Relations
+
+```
+input  request(rid: int, method: str, path: str)   // filled by the platform
+state  todo(id: int, title: str, done: bool)       // carried between ticks
+view   item(id: int, html: str)                    // derived inside a tick
+output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
+```
+
+Types: `int`, `str`, `bool`, `unit`, `list<T>`, and tuples `(T, U)`. Longer tuples nest
+to the right: `(a, b, c)` is `(a, (b, c))`, so its parts are `.0`, `.1.0`, `.1.1`.
+
+## Rules
+
+```
+head(args) :- literal, literal, ... .
+next state_rel(args) :- ... .          // what the next tick's state contains
+```
+
+Body literals:
+
+| literal | meaning |
+|---|---|
+| `todo(id, t, false)` | join: a fact matches; names bind, `_` matches anything, constants filter |
+| `form(rid, "title", t)` | literal arguments must equal the column |
+| `todo(id + 1, _, _)` | an expression argument is computed first, then joined on |
+| `not touched(id)` | no such fact (variables must already be bound) |
+| `html = "<li>" ++ t` | bind a new name to a value |
+| `t != ""` | a condition |
+
+Nothing persists by accident: state is exactly what the `next` rules derive. Keeping,
+updating and deleting are all rules:
+
+```
+next todo(id, t, d)  :- todo(id, t, d), not touched(id).     // keep
+next todo(id, t, !d) :- todo(id, t, d), target("toggle", id). // flip
+// deleted todos: no rule carries them over
+```
+
+New entities are named by the id of the request that created them:
+`next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t).`
+
+### Aggregation
+
+`collect(e)` as the last head argument groups the body's solutions by the other head
+arguments, and gives each group the sorted, duplicate-free list of `e` values:
+
+```
+view items(rid: int, rows: list<(int, str)>)
+items(rid, collect((id, title))) :- request(rid, "GET", "/"), todo(id, title, _).
+```
+
+An empty group produces no fact, so handle "nothing found" with `not items(rid, _)`.
+
+### Recursion and strata
+
+Rules may be recursive (reachability, role hierarchies), and the compiler orders them
+into strata automatically. It rejects recursion *through* negation, aggregation or a
+computed value, since those have no well-defined meaning. The verified checker re-checks
+the strata the compiler picks.
+
+## Expressions
+
+Pure and total: every expression terminates.
+
+- Arithmetic `+ - * / %`, comparisons `== != < <= > >=`, `&& || !`, string `++`.
+- `if c then a else b`, `let x = e in body`.
+- `fold list from init with (x, acc) => body`: a right fold, so
+  `fold rows from "" with (r, s) => r ++ s` keeps the order.
+- Strings `"..."` take `
+ 	 \" \` escapes; `"""..."""` is raw (no escapes, any lines),
+  handy for embedding a page or script.
+- Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
+- Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
+  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`.
+- Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
+  chain inside a fold copies the growing string every step):
+  `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
+- Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
+  may not recurse.
+
+## Properties
+
+A program states what is true of its relations, and the compiler proves it. A property
+that cannot be proved is a compile error, like a type error. Nothing is checked or
+rolled back at run time.
+
+```
+always cell(x, y, z, k) =>
+  x >= -48 && x < 48 && z >= -48 && z < 48 && y >= 1 && y < 40 && k >= 0 && k <= 8.
+always ws_send(rid, c, text) => player(c, _) || joined(rid, c, _).
+always todo(id, title, done) => title != "" && len(title) <= 200.
+```
+
+`always R(x, ...) => ...` says every `R` fact satisfies the right-hand side:
+
+- **Conditions** on its columns: any boolean expression, including function calls.
+- **Facts that must exist** in the same tick, like `player(c, _)`. Their arguments are the
+  property's columns, constants or `_`.
+
+The two kinds combine with `&&` and `||`. A required fact cannot be negated. A property
+of a `state` relation can only constrain its own columns, because state is kept for the
+next tick and the other facts of this tick are not.
+
+There are no assumptions. The platform's input facts are computed inside the verified
+core from the raw event (see the platform section below), and their properties are
+theorems: for example, every `ws_arg` has `0 <= pos < 64` and a non-empty word.
+`ol check` lists the ones that apply to a program, and proofs may use them. A program
+cannot state properties of an input relation itself.
+
+**What is proved.** `Platform.reach_ev_props` and `Platform.reach_ev_outputs` cover every
+run that starts from the initial facts, through any sequence of events from any client:
+
+- every state satisfies every property;
+- every fact of every tick, the outputs included, satisfies every property.
+
+The required facts are looked up in that tick.
+
+**How it is proved.** The verified checker `props_ok` works one rule at a time. For each
+rule that produces `R` facts, it shows that the facts satisfy `R`'s properties. It uses:
+
+- the rule's conditions;
+- the patterns it matches;
+- the `always` properties of the facts it reads (for state, the property
+  carried over from the previous tick: induction over ticks);
+- the property itself, for a recursive rule (induction over the derivation).
+- what the platform proves about the inputs it reads.
+
+A required fact must be one the rule reads. The reasoning is a decision procedure for
+`&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`) and
+linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
+is complete only over the rationals. Lists, pairs and folds are opaque to it.
+
+The compiler also checks the `init` facts directly. When the server opens an existing
+database, it checks the stored state against the properties as well. That state may
+have been written by an earlier version of the program, and the server refuses to
+start if it breaks them.
+
+**When a property is not proved,** the compiler names the rule and the case it cannot
+rule out. Here, an edit with `k == 9` would be stored:
+
+```
+voxel.ol:54:1: cannot prove this property:
+    always edit(rid, x, y, z, k) => in_world(x, y, z) && k >= 0 && k <= 8.
+  The rule at line 127 produces edit facts:
+    edit(rid, x, y, z, k) :- cmd(rid, c, "set"), ..., num(rid, 4, k), in_world(x, y, z), k >= 0.
+  and nothing rules out a case where:
+    k == num#4.n
+    0 <= k
+    edit.k == k
+    edit.k > 8
+```
+
+There are two fixes. Add the missing condition to the rule, or state a property of
+something the rule reads. Properties of views in between (`always edit(...)`,
+`always joined(...)` in the voxel game) are the intermediate lemmas.
+
+State the bounds themselves in a property rather than calling the function that
+enforces them: a property that says `in_world(x, y, z)` changes whenever `in_world`
+does.
+
+`ol check` lists every property with the number of rules that prove it.
+
+## Outcomes
+
+Outcomes are the older, run-time form of a promise. The extracted, verified checkers
+check them on every tick. If one fails, the tick is rolled back and the client gets a 500
+naming the broken outcome. Prefer properties, which are proved before the program runs.
+
+```
+key todo(id).                                    // at most one todo per id
+key response(rid).                               // at most one response per request
+answers request(rid) by response(rid), redirect(rid).   // every request is answered
+```
+
+## The HTTP platform
+
+The runtime hands the verified core one raw event per tick: the request's method, target,
+content type and body, or a WebSocket message, opening or closing. The core
+(`Platform.inputs_of`) computes the input facts: it splits and percent-decodes the path,
+parses the query string and url-encoded body, and splits messages into words. Only
+reading and writing bytes, HTTP headers, and WebSocket framing stay outside it.
+
+| relation | role | contents |
+|---|---|---|
+| `request(rid: int, method: str, path: str)` | input | one per HTTP request; `rid` is unique forever |
+| `segment(rid: int, pos: int, seg: str)` | input | non-empty path segments, from 0 |
+| `form(rid: int, key: str, value: str)` | input | query string and url-encoded body fields |
+| `response(rid: int, status: int, ctype: str, body: str)` | output | the reply |
+| `redirect(rid: int, location: str)` | output | a 303 redirect |
+
+A request with no reply gets a 500, and so does one with several replies.
+
+### WebSockets
+
+A GET with `Upgrade: websocket` (any path) opens a connection, if the program declares
+`ws_msg`. Each event on a connection is one tick, and the connection is named by the id
+of the tick that opened it:
+
+| relation | role | contents |
+|---|---|---|
+| `ws_open(rid: int, conn: int)` | input | a connection opened (`rid = conn`) |
+| `ws_msg(rid: int, conn: int, text: str)` | input | a text message |
+| `ws_arg(rid: int, pos: int, arg: str)` | input | the message split on spaces, from 0 |
+| `ws_close(rid: int, conn: int)` | input | the connection ended |
+| `ws_send(rid: int, conn: int, text: str)` | output | a message to deliver, after the tick's state is stored |
+| `boot(rid: int)` | input | the first tick after the server starts (no connection survives a restart) |
+
+### Typed messages
+
+Rather than parsing text, a program declares its protocol:
+
+```
+from client set(x: int, y: int, z: int, kind: int).
+to client placed(x: int, y: int, z: int, kind: int).
+```
+
+A `from client` message is an input relation `set(rid: int, conn: int, x: int, ...)`.
+It has one fact per well-formed message the client sends. A `to client` message is an
+output relation `placed(rid: int, conn: int, ...)`, and each of its facts is sent to
+connection `conn`. Fields are `int`, `str` or `bool`.
+
+On the wire a message is its name, then each field after one space:
+- an integer in canonical decimal (`-12`, never `012` or `-0`);
+- a boolean as `t` or `f`;
+- a string as its length in bytes, a colon, and the bytes (`5:alice`).
+
+So strings can hold spaces or anything else. `theories/Protocol.v` proves:
+
+- **`decode_encode`:** decoding an encoded message gives the same message back.
+- **`encode_decode`:** whatever the decoder accepts is exactly the encoding of what it
+  returns. Every message has one spelling, and malformed text (`set 1 2 x 4`,
+  `set 01 2 3 4`, a missing or extra field, an unknown name) is no message at all: the
+  program never sees it.
+- **`decode_typed`:** decoded fields have the declared types.
+
+`Platform.client_message` ties this to the program: a client that sends a declared
+message makes the program see exactly that fact. A program can still read the raw
+text through `ws_msg` and `ws_arg`, but typed messages are the way to write one.
+
+### Client programs
+
+A server can serve a client program, written in ol too:
+
+```
+serve client "voxel_client.ol".
+```
+
+The client declares the other side of the protocol: `to server hello(name: str).` and
+`from server placed(...)`, with no `conn` column. Its other inputs are what the player
+does, and its outputs are what the page should draw. `ol check` and `ol run` compile the
+client and prove its properties exactly as they do for the server. They also check that
+the two agree on every message: the same names, and the same field types in both
+directions.
+
+In the browser it runs on `ol.js`: the extracted verified core, the parser and the
+elaborator, compiled to JavaScript by js_of_ocaml. The server serves it at `/ol.js` and
+the client's source at `/client.ol`; the program's rules never see those two requests.
+The page compiles the client and proves its properties again on load, then drives it:
+
+```
+const prog = OL.compile(await (await fetch("/client.ol")).text());
+handle(prog.tick({ dig: [[x, y, z]] }));   // { out: {...}, send: [...] }
+ws.onmessage = e => handle(prog.receive(e.data));
+prog.state("other")                        // rows of a state relation
+```
+
+`send` holds the messages to the server, already encoded by the verified codec, and
+`receive` decodes with it. So both ends of the wire run the code `Protocol.v` proves.
+The page's own JavaScript is left with drawing and with reading the mouse and keyboard.
+
+The voxel client proves, for example, that every request it makes is one the server
+accepts: edits inside the world, names of 1 to 16 bytes, chat of 1 to 300 bytes, and
+only once it is in the game. A server must still check everything itself, because
+anyone can send it anything; the client's proofs are about this client behaving well.
+
+### Shared state
+
+A server can share a state relation with its clients, and a client keeps a copy:
+
+```
+share cell.                                         // server
+shared cell(x: int, y: int, z: int, kind: int)     // client
+```
+
+The platform sends a client every `cell` fact when it connects, then after each
+committed tick exactly what changed: `-cell ...` for each fact removed and `+cell ...`
+for each fact added, in the verified wire format. In the browser, `ol.js` applies them
+to the copy, and every tick of the client program sees the copy as the input relation
+`cell`. `theories/Replica.v` proves the following for any program and any sequence of
+events:
+
+- **`replica_correct`:** a client that receives its messages in order holds exactly the
+  server's current `cell` facts.
+- **`replica_props`:** every fact of the copy satisfies the server's proved properties
+  of `cell`.
+
+So a client may state properties of its copy:
+
+```
+always cell(x, y, z, k) => x >= -48 && x < 48 && ... && k <= 8.
+```
+
+That is not an assumption. `ol check` proves it from the server's own properties of
+`cell` (`Replica.import_sound`), and a claim the server does not guarantee is rejected.
+For example, the client cannot claim `k >= 1`, because dug-out cells have kind 0.
+`Replica.client_tick` closes the chain: with its copy and the page's inputs, every tick
+keeps the client's properties.
+
+### Checking a server and its client together
+
+`ol check` on a server that serves a client also checks the pair:
+
+- the protocol: the same messages, with the same field types, both ways;
+- the shared relations: the same columns;
+- the client's properties of its copies, proved from the server's;
+- every message meets the conditions the receiving program's rules put on its fields.
+  For example, the server only accepts `set` when `in_world(x, y, z)`, `k >= 0` and
+  `k <= 8`. The verified property checker proves that the client's stated properties
+  of `set` imply each condition, so every edit the client asks for is one the server
+  makes.
+
+Any failure is an error, and it names the rule whose condition is not met.
+
+`examples/voxel/voxel.ol` is a multiplayer voxel world built this way: joins, edits and
+chat are rules, edits persist in SQLite, and the browser client is embedded in the
+program. Run it with
+`OL_DOCKER_FLAGS="-p 8790:8790" bash ol.sh run examples/voxel/voxel.ol --port 8790 --db examples/voxel/voxel.sqlite`.
+
+## What is trusted
+
+| part | status |
+|---|---|
+| checker (`wf_prog`), `tick`, monitors | proved in Rocq, extracted to OCaml |
+| property checker (`props_ok`, `inv_check`) | proved sound in Rocq (`theories/Props.v`), extracted to OCaml |
+| compiler (parser, types, strata) | untrusted; its output must pass the verified checker |
+| platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
+| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
+| `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
+| message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
+| `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
+| `ol.js` (the core, parser and elaborator in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
+| a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
+| `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
+| `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
+| `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
+| `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
+| integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
+
+Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
+means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
+semi-naive rounds, decimal printing, grouping) is proved equal to a plain reference
+definition: see `bench/README.md` for the list.

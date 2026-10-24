@@ -1,0 +1,28 @@
+# Rocq build outputs
+*.vo
+*.vok
+*.vos
+*.glob
+.*.aux
+.lia.cache
+Makefile.rocq
+Makefile.rocq.conf
+.Makefile.rocq.d
+
+# OCaml / dune
+_build/
+
+# Rust benchmark builds
+bench/rust/target/
+bench/c/bench
+
+# Application databases and snapshots (live data, not source)
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.state
+
+# Scratch work
+scratch/
+.nia.cache

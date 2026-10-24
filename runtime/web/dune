@@ -1,0 +1,7 @@
+(executable
+ (name olweb)
+ (modes js)
+ (libraries ollang oc_core zarith js_of_ocaml zarith_stubs_js)
+ (js_of_ocaml
+  (compilation_mode whole_program)
+  (flags (:standard --opt 3))))

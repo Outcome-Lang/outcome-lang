@@ -1,0 +1,139 @@
+// Surface syntax of .ol programs: a port of runtime/lang/ast.ml, with source
+// ranges on every node so the editor can point at things.
+//
+// [pos] is where the OCaml compiler reports errors about a node (for a binary
+// operator that is the operator, not its left operand); [start, end] is the
+// node's full extent.
+
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export type Ty =
+  | { t: "int" }
+  | { t: "str" }
+  | { t: "bool" }
+  | { t: "unit" }
+  | { t: "list"; elem: Ty }
+  | { t: "pair"; a: Ty; b: Ty };
+
+export const TInt: Ty = { t: "int" };
+export const TStr: Ty = { t: "str" };
+export const TBool: Ty = { t: "bool" };
+export const TUnit: Ty = { t: "unit" };
+
+export function showTy(ty: Ty): string {
+  switch (ty.t) {
+    case "list": return `list<${showTy(ty.elem)}>`;
+    case "pair": return `(${showTy(ty.a)}, ${showTy(ty.b)})`;
+    default: return ty.t;
+  }
+}
+
+export function tyEq(a: Ty, b: Ty): boolean {
+  if (a.t !== b.t) return false;
+  if (a.t === "list") return tyEq(a.elem, (b as typeof a).elem);
+  if (a.t === "pair") return tyEq(a.a, (b as typeof a).a) && tyEq(a.b, (b as typeof a).b);
+  return true;
+}
+
+/** A name as written, e.g. a relation or variable occurrence. */
+export interface Name extends Span {
+  name: string;
+}
+
+export type ExprDesc =
+  | { k: "int"; n: number }
+  | { k: "str"; s: string }
+  | { k: "bool"; b: boolean }
+  | { k: "unit" }
+  | { k: "var"; name: string }
+  | { k: "wild" }
+  | { k: "call"; f: Name; args: Expr[] }
+  | { k: "bin"; op: string; a: Expr; b: Expr }
+  | { k: "un"; op: string; a: Expr }
+  | { k: "tuple"; es: Expr[] }
+  | { k: "proj"; a: Expr; n: number }
+  | { k: "list"; es: Expr[] }
+  | { k: "nil"; ty: Ty }
+  | { k: "if"; c: Expr; a: Expr; b: Expr }
+  | { k: "let"; x: Name; a: Expr; b: Expr }
+  | { k: "fold"; l: Expr; init: Expr; x: Name; acc: Name; body: Expr };
+
+export type Expr = ExprDesc & Span & { pos: number };
+
+export type Literal =
+  | { l: "not"; rel: Name; args: Expr[]; pos: number; start: number; end: number }
+  | { l: "bind"; x: Name; e: Expr; pos: number; start: number; end: number }
+  | { l: "expr"; e: Expr };
+
+export interface Head {
+  name: Name;
+  args: Expr[];
+  agg?: Expr;
+  /** The collect(...) call, when there is one. */
+  aggCall?: Expr;
+  pos: number;
+}
+
+export type Role = "input" | "state" | "view" | "output";
+
+export interface Column {
+  name: Name;
+  ty: Ty;
+  /** Not written: a message's rid and conn columns (their span is the message's name). */
+  implicit?: boolean;
+}
+
+export interface Param {
+  name: Name;
+  ty: Ty;
+}
+
+export type Decl =
+  | { d: "rel"; role: Role; name: Name; cols: Column[]; via?: RelVia; pos: number; start: number; end: number }
+  /** [serve client "file.ol".] */
+  | { d: "serve"; file: string; fileSpan: Span; pos: number; start: number; end: number }
+  /** [share cell.]: replicate a state relation to clients */
+  | { d: "share"; name: Name; pos: number; start: number; end: number }
+  | { d: "rule"; next: boolean; head: Head; body: Literal[]; pos: number; start: number; end: number }
+  | { d: "init"; name: Name; args: Expr[]; pos: number; start: number; end: number }
+  | { d: "fn"; name: Name; params: Param[]; body: Expr; pos: number; start: number; end: number }
+  | { d: "key"; name: Name; cols: Name[]; pos: number; start: number; end: number }
+  | {
+      d: "answers";
+      src: Name;
+      key: Name;
+      targets: { rel: Name; col: Name }[];
+      pos: number;
+      start: number;
+      end: number;
+    }
+  | {
+      d: "prop";
+      /** [always next R(...) => ...]: about the next state and the tick before */
+      next: boolean;
+      rel: Name;
+      args: Expr[];
+      rhs: Expr;
+      pos: number;
+      start: number;
+      end: number;
+      /** The declaration as written, white space collapsed (for messages). */
+      text: string;
+    };
+
+/**
+ * How a relation is declared when it is not [input r(...)] and the like:
+ * [from client m(...)] / [to server m(...)] (a message: an input if it comes
+ * in, an output if it goes out), or [shared r(...)] (a client's copy of
+ * server state, an input).
+ */
+export type RelVia =
+  | { kind: "msg"; incoming: boolean; peerClient: boolean; dir: Name; peer: Name }
+  | { kind: "shared"; kw: Name };
+
+export function litSpan(l: Literal): Span {
+  return l.l === "expr" ? l.e : l;
+}

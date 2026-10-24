@@ -1,0 +1,66 @@
+# outcome-lang for VS Code
+
+Language support for `.ol` programs: a language server plus syntax highlighting.
+
+## What it does
+
+- **Diagnostics from two checkers.**
+  - *Built-in (`ol`)*: a TypeScript port of the compiler's parser and type checker. It runs on
+    every keystroke and reports the same messages at the same positions as the compiler. It
+    also keeps going after the first error.
+  - *Compiler (`ol check`)*: the real compiler, including the verified checker and the
+    property proofs (`always`, `always next`). This is the only one that can say "cannot prove
+    this property", and those errors link to the rule that may break the property. It runs on
+    open and save by default, on the unsaved text, checked in place so a served client
+    (`serve client "x.ol"`) is found and checked too. When it accepts a buffer, the built-in
+    errors for that exact text are dropped, so the compiler always has the last word. The
+    status bar shows its result.
+- **Hover**: relation and message signatures with their doc comment, `key`/`answers`/`always`/`share` outcomes and
+  how many rules write and read them; function signatures with inferred result types; variable
+  types; builtin docs.
+- **Navigation**: go to definition, find references and highlight for relations, columns
+  (`key`/`answers` columns too), functions and rule variables; rename; outline.
+- **Editing**: completion (relations and functions as snippets with their columns, variables
+  in scope, builtins, declaration snippets, types), signature help with column names inside
+  atoms, and inlay hints naming the column of each `_`, constant or expression argument
+  (`outcomeLang.inlayHints.columnNames`).
+- **Semantic highlighting**: relations get the `relation` token type with an
+  `input`/`state`/`view`/`output` modifier, so you can color them by role. For example:
+
+  ```json
+  "editor.semanticTokenColorCustomizations": {
+    "rules": { "relation.state:outcome-lang": "#c586c0", "relation.input:outcome-lang": "#4ec9b0" }
+  }
+  ```
+
+- **Commands**: *outcome-lang: Check with the verified compiler* (also from the status bar) and
+  *outcome-lang: Run as a web server* (`bash ol.sh run FILE --port N --db FILE.sqlite` in a
+  terminal).
+
+## The compiler
+
+By default the compiler runs the way `ol.sh` does: inside the `ol-dev:1` Docker image, with the
+checkout found above the file mounted read-only. The binary is the one already built at
+`runtime/_build/default/bin/ol.exe` (build it once with `bash ol.sh check FILE`). Each check
+takes about 0.6 s. Settings:
+
+| setting | default | |
+|---|---|---|
+| `outcomeLang.compiler.trigger` | `onSave` | `onType` also checks shortly after each edit; `off` never runs it |
+| `outcomeLang.compiler.command` | `[]` | your own command: program on stdin, `${root}` is the checkout |
+| `outcomeLang.compiler.root` | `""` | the checkout, if it is not above the file |
+
+## Development
+
+```
+npm install
+npm test                # built-in checker, features, LSP smoke test
+npm test -- --parity    # also: the examples and ~90 broken programs give the same first error as `ol check`
+npm run package         # outcome-lang-0.1.0.vsix
+code --install-extension outcome-lang-0.1.0.vsix
+```
+
+`src/lang/` mirrors `runtime/lang/` (`lexer.ml`, `parser.ml`, `elab.ml`). When the language
+changes, update it there and add a case to the parity corpus in `test/run.ts`. The parity
+test shows whether the port has drifted. The server (`dist/server.js --stdio`) works with
+any LSP client, not only VS Code.

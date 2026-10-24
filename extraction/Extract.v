@@ -1,0 +1,87 @@
+(** * Extraction of the verified core to OCaml.
+
+    What runs is exactly what was proved: the checker ([wf_prog]), one reaction
+    ([tick]) and the outcome monitors. Integers map to exact arbitrary-precision
+    integers (Zarith, via the standard library's [ExtrOcamlZBigInt]); there is
+    no mapping onto machine ints, so arithmetic keeps its proved meaning and
+    cannot overflow; strings map to native OCaml strings via the standard library's
+    [ExtrOcamlNativeString]; [nat] (only used for fuel and lengths) maps to
+    machine ints.
+
+    Trusted realizations beyond the standard library's: [str_cmp] (proved a
+    strict total order in [Order.v], as lexicographic comparison of character
+    codes with prefixes first) runs as OCaml's native string comparison, which
+    is the same order. [runtime/test/str_cmp_agrees.ml] checks the two agree.
+    [ceq] (character equality via bytes) runs as [Char.equal];
+    [runtime/test/ceq_agrees.ml] checks it against [N_of_ascii] on all pairs.
+    [str_rewrite] (character-wise rewriting, defined over character lists) runs
+    as a buffer loop; [runtime/test/escape_agrees.ml] checks [escape] against
+    the list-based [escape_ref] on random strings. *)
+
+From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
+From Stdlib Require Import ZArith String.
+From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal.
+
+Extraction Language OCaml.
+
+(* Same functions as the standard library's "(=)" realizations, specialized to
+   strings; a physically equal pair (the common case: relation names are
+   shared) is answered without calling into the runtime. *)
+Extract Inlined Constant String.eqb => "(fun (a : string) b -> a == b || String.equal a b)".
+Extract Inlined Constant String.string_dec => "String.equal".
+
+(* Character equality: [ceq] compares bytes; it is plain char equality. *)
+Extract Inlined Constant ceq => "Char.equal".
+
+Extract Inlined Constant str_cmp =>
+  "(fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)".
+
+(* Character-wise string rewriting (used by [escape]) through a buffer: one
+   pass, no intermediate lists. [runtime/test/escape_agrees.ml] checks it. *)
+Extract Constant str_rewrite =>
+  "(fun f s -> let b = Buffer.create (String.length s + 16) in
+     String.iter (fun c -> match f c with None -> Buffer.add_char b c | Some t -> Buffer.add_string b t) s;
+     Buffer.contents b)".
+
+(* Splitting on a character and percent-decoding, for the platform's input
+   facts ([Platform.v]); [runtime/test/platform_agrees.ml] checks both against
+   their list-based definitions. *)
+Extract Constant str_split => "(fun c s -> String.split_on_char c s)".
+Extract Constant url_dec =>
+  "(fun plus s ->
+     let n = String.length s in
+     let b = Buffer.create n in
+     let hex c = match c with
+       | '0'..'9' -> Char.code c - 48 | 'a'..'f' -> Char.code c - 87 | 'A'..'F' -> Char.code c - 55
+       | _ -> -1 in
+     let i = ref 0 in
+     while !i < n do
+       (match s.[!i] with
+        | '+' when plus -> Buffer.add_char b ' '
+        | '%' when !i + 2 < n && hex s.[!i + 1] >= 0 && hex s.[!i + 2] >= 0 ->
+            Buffer.add_char b (Char.chr (16 * hex s.[!i + 1] + hex s.[!i + 2])); i := !i + 2
+        | c -> Buffer.add_char b c);
+       incr i
+     done;
+     Buffer.contents b)".
+
+(* String length and the conversion of a length to an integer, as OCaml's
+   own operations instead of the definitions' unary recursion (which would
+   take time quadratic in the length, and stack linear in it). Strings are
+   byte strings and nat is extracted to int, so these are the same functions;
+   [runtime/test/platform_agrees.ml] checks them on random strings. *)
+Extract Inlined Constant String.length => "String.length".
+Extract Inlined Constant Z.of_nat => "Big_int_Z.big_int_of_int".
+Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.code c - 48) else None)".
+
+(* Keep integer constants as top-level values, built once. *)
+Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
+
+Extraction "runtime/core/oc_core.ml"
+  wf_prog tick key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
+  generative chars_cmp
+  props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
+  inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
+  encode decode wire_ty platform_names digit_of_ref
+  snapshot_texts sync_texts apply_text add_name del_name import_rule wire_ok mkRule
+  next_ok next_wf.

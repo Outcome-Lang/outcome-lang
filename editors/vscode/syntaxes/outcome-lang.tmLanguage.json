@@ -1,0 +1,121 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "outcome-lang",
+  "scopeName": "source.ol",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#declaration" },
+    { "include": "#string" },
+    { "include": "#expression" }
+  ],
+  "repository": {
+    "comment": {
+      "match": "//.*$",
+      "name": "comment.line.double-slash.ol"
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*\\b(input|state|view|output)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.role.ol" },
+            "2": { "name": "entity.name.type.relation.ol" }
+          }
+        },
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.ol" },
+            "2": { "name": "entity.name.function.ol" }
+          }
+        },
+        {
+          "match": "^\\s*\\b(from|to)\\s+(client|server)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.message.ol" },
+            "2": { "name": "storage.modifier.peer.ol" },
+            "3": { "name": "entity.name.type.relation.message.ol" }
+          }
+        },
+        {
+          "match": "^\\s*\\b(shared)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.role.ol" },
+            "2": { "name": "entity.name.type.relation.ol" }
+          }
+        },
+        {
+          "match": "^\\s*\\b(share)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.share.ol" },
+            "2": { "name": "entity.name.type.relation.ol" }
+          }
+        },
+        {
+          "match": "^\\s*\\b(serve)\\s+(client)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.serve.ol" },
+            "2": { "name": "storage.modifier.peer.ol" }
+          }
+        },
+        {
+          "match": "^\\s*\\b(key|always)(?=\\s+[A-Za-z_])",
+          "name": "keyword.other.outcome.ol"
+        },
+        {
+          "match": "\\b(answers|by)\\b",
+          "name": "keyword.other.outcome.ol"
+        },
+        {
+          "match": "\\binit\\b",
+          "name": "keyword.other.init.ol"
+        },
+        {
+          "match": "\\bnext\\b",
+          "name": "storage.modifier.next.ol"
+        }
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "name": "string.quoted.triple.ol"
+        },
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.ol",
+          "patterns": [
+            { "match": "\\\\[nt\"\\\\]", "name": "constant.character.escape.ol" },
+            { "match": "\\\\.", "name": "invalid.illegal.escape.ol" }
+          ]
+        }
+      ]
+    },
+    "expression": {
+      "patterns": [
+        { "match": "\\b(if|then|else|let|in|fold|from|with)\\b", "name": "keyword.control.ol" },
+        { "match": "\\bnot\\b", "name": "keyword.operator.logical.not.ol" },
+        { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.ol" },
+        { "match": "\\bnil\\b", "name": "constant.language.nil.ol" },
+        { "match": "\\b(show|escape|len|join|int|starts_with|collect)(?=\\s*\\()", "name": "support.function.builtin.ol" },
+        { "match": "\\b(int|str|bool|unit|list)\\b", "name": "support.type.ol" },
+        { "match": "\\b_\\b", "name": "variable.language.wildcard.ol" },
+        { "match": "\\b[0-9]+\\b", "name": "constant.numeric.integer.ol" },
+        { "match": "\\.[0-9]+", "name": "variable.other.member.projection.ol" },
+        { "match": ":-", "name": "keyword.operator.neck.ol" },
+        { "match": "=>", "name": "keyword.operator.arrow.ol" },
+        { "match": "::|\\+\\+", "name": "keyword.operator.list.ol" },
+        { "match": "==|!=|<=|>=|<|>", "name": "keyword.operator.comparison.ol" },
+        { "match": "&&|\\|\\||!", "name": "keyword.operator.logical.ol" },
+        { "match": "[-+*/%]", "name": "keyword.operator.arithmetic.ol" },
+        { "match": "=", "name": "keyword.operator.assignment.ol" },
+        { "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()", "name": "entity.name.function.call.ol" },
+        { "match": "[A-Za-z_][A-Za-z0-9_]*", "name": "variable.other.ol" },
+        { "match": "\\.", "name": "punctuation.terminator.ol" }
+      ]
+    }
+  }
+}

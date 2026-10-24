@@ -1,0 +1,229 @@
+(* Durable storage for program state, in SQLite.
+
+   Each [state] relation is a table with one column per declared column and a
+   primary key over all of them, so a table holds exactly the relation's set
+   of facts. After each tick only the difference between the old and new
+   state is written, in one transaction, before the response goes out.
+
+   This is part of the trusted platform: the verified core only ever sees the
+   facts that are loaded here and hands back the next state to store. *)
+
+open Oc_core
+
+type rel_store = {
+  name : string;
+  cols : (string * Ast.sty) list;
+  insert : Sqlite3.stmt;
+  delete : Sqlite3.stmt;
+}
+
+type t = { db : Sqlite3.db; rels : rel_store list }
+
+exception Error of string
+
+let fail fmt = Printf.ksprintf (fun s -> raise (Error s)) fmt
+
+let quote s = "\"" ^ String.concat "\"\"" (String.split_on_char '"' s) ^ "\""
+
+let check db rc what =
+  match rc with
+  | Sqlite3.Rc.OK | Sqlite3.Rc.DONE | Sqlite3.Rc.ROW -> ()
+  | rc -> fail "sqlite: %s failed: %s (%s)" what (Sqlite3.Rc.to_string rc) (Sqlite3.errmsg db)
+
+let exec db sql = check db (Sqlite3.exec db sql) sql
+
+(* ---------- values <-> columns ---------- *)
+
+let sql_type = function Ast.TyInt | Ast.TyBool -> "INTEGER" | _ -> "TEXT"
+
+(* Compound values (unit, pairs, sums, lists) are stored as text in a small
+   length-prefixed encoding. *)
+let rec encode b = function
+  | VUnit -> Buffer.add_char b 'u'
+  | VBool x -> Buffer.add_char b (if x then 't' else 'f')
+  | VInt z -> Buffer.add_string b (Printf.sprintf "i%d;" (Zint.int_of_z z))
+  | VStr s -> Buffer.add_string b (Printf.sprintf "s%d:" (String.length s)); Buffer.add_string b s
+  | VPair (x, y) -> Buffer.add_char b 'p'; encode b x; encode b y
+  | VInl x -> Buffer.add_char b 'l'; encode b x
+  | VInr x -> Buffer.add_char b 'r'; encode b x
+  | VNil -> Buffer.add_char b 'n'
+  | VCons (x, y) -> Buffer.add_char b 'c'; encode b x; encode b y
+
+let decode (s : string) : value =
+  let pos = ref 0 in
+  let upto c =
+    let j = String.index_from s !pos c in
+    let x = String.sub s !pos (j - !pos) in
+    pos := j + 1;
+    x
+  in
+  let rec go () =
+    let c = s.[!pos] in
+    incr pos;
+    match c with
+    | 'u' -> VUnit
+    | 't' -> VBool true
+    | 'f' -> VBool false
+    | 'i' -> VInt (Zint.z_of_int (int_of_string (upto ';')))
+    | 's' ->
+        let n = int_of_string (upto ':') in
+        let x = String.sub s !pos n in
+        pos := !pos + n;
+        VStr x
+    | 'p' -> let x = go () in let y = go () in VPair (x, y)
+    | 'l' -> VInl (go ())
+    | 'r' -> VInr (go ())
+    | 'n' -> VNil
+    | 'c' -> let x = go () in let y = go () in VCons (x, y)
+    | _ -> fail "corrupt stored value %S" s
+  in
+  go ()
+
+let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
+  match (ty, v) with
+  | Ast.TyInt, VInt z -> Sqlite3.Data.INT (Int64.of_int (Zint.int_of_z z))
+  | Ast.TyBool, VBool b -> Sqlite3.Data.INT (if b then 1L else 0L)
+  | Ast.TyStr, VStr s -> Sqlite3.Data.TEXT s
+  | _ ->
+      let b = Buffer.create 32 in
+      encode b v;
+      Sqlite3.Data.TEXT (Buffer.contents b)
+
+let of_data (ty : Ast.sty) (d : Sqlite3.Data.t) : value =
+  match (ty, d) with
+  | Ast.TyInt, Sqlite3.Data.INT n -> VInt (Zint.z_of_int (Int64.to_int n))
+  | Ast.TyBool, Sqlite3.Data.INT n -> VBool (n <> 0L)
+  | Ast.TyStr, Sqlite3.Data.TEXT s -> VStr s
+  | _, Sqlite3.Data.TEXT s -> decode s
+  | _ -> fail "unexpected stored value %s" (Sqlite3.Data.to_string_debug d)
+
+(* ---------- opening ---------- *)
+
+let state_rels (p : Elab.program) =
+  List.filter_map
+    (fun (name, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some (name, ri.Elab.cols) else None)
+    p.Elab.rels
+
+let schema_of rels =
+  String.concat ";"
+    (List.map (fun (n, cols) ->
+         n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ Ast.show_sty t) cols) ^ ")")
+       rels)
+
+let meta_get db key =
+  let st = Sqlite3.prepare db "SELECT value FROM ol_meta WHERE key = ?" in
+  check db (Sqlite3.bind st 1 (Sqlite3.Data.TEXT key)) "bind";
+  let r =
+    match Sqlite3.step st with
+    | Sqlite3.Rc.ROW -> (match Sqlite3.column st 0 with Sqlite3.Data.TEXT v -> Some v | _ -> None)
+    | _ -> None
+  in
+  ignore (Sqlite3.finalize st);
+  r
+
+let meta_set db key value =
+  let st = Sqlite3.prepare db "INSERT OR REPLACE INTO ol_meta(key, value) VALUES (?, ?)" in
+  check db (Sqlite3.bind st 1 (Sqlite3.Data.TEXT key)) "bind";
+  check db (Sqlite3.bind st 2 (Sqlite3.Data.TEXT value)) "bind";
+  check db (Sqlite3.step st) "meta write";
+  ignore (Sqlite3.finalize st)
+
+let run_stmt db st (args : Sqlite3.Data.t list) what =
+  ignore (Sqlite3.reset st);
+  List.iteri (fun i a -> check db (Sqlite3.bind st (i + 1) a) "bind") args;
+  check db (Sqlite3.step st) what
+
+let args_of cols (vs : value list) = List.map2 (fun (_, t) v -> to_data t v) cols vs
+
+(* Opens (or creates) the database. Returns the store, the stored state, the
+   last request id, and whether the database was just created. *)
+let open_db (path : string) (p : Elab.program) : t * db * int * bool =
+  let db = Sqlite3.db_open path in
+  (* Rollback journal, full sync: every commit lands in the database file
+     itself. WAL mode keeps commits in a side file indexed through shared
+     memory, which is not reliable on every filesystem (it lost committed
+     ticks on a Docker Desktop bind mount); this works anywhere. *)
+  exec db "PRAGMA journal_mode=DELETE";
+  exec db "PRAGMA synchronous=FULL";
+  exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
+  let rels = state_rels p in
+  let schema = schema_of rels in
+  let fresh = meta_get db "schema" = None in
+  (match meta_get db "schema" with
+   | Some s when s <> schema ->
+       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file)"
+         path s schema
+   | _ -> ());
+  List.iter
+    (fun (n, cols) ->
+      exec db
+        (Printf.sprintf "CREATE TABLE IF NOT EXISTS %s (%s, PRIMARY KEY (%s)) WITHOUT ROWID" (quote n)
+           (String.concat ", " (List.map (fun (c, t) -> quote c ^ " " ^ sql_type t ^ " NOT NULL") cols))
+           (String.concat ", " (List.map (fun (c, _) -> quote c) cols))))
+    rels;
+  if fresh then meta_set db "schema" schema;
+  let stores =
+    List.map
+      (fun (n, cols) ->
+        let qs = String.concat ", " (List.map (fun _ -> "?") cols) in
+        let where = String.concat " AND " (List.map (fun (c, _) -> quote c ^ " = ?") cols) in
+        {
+          name = n;
+          cols;
+          insert = Sqlite3.prepare db (Printf.sprintf "INSERT OR IGNORE INTO %s VALUES (%s)" (quote n) qs);
+          delete = Sqlite3.prepare db (Printf.sprintf "DELETE FROM %s WHERE %s" (quote n) where);
+        })
+      rels
+  in
+  let facts =
+    List.concat_map
+      (fun (n, cols) ->
+        let st =
+          Sqlite3.prepare db
+            (Printf.sprintf "SELECT %s FROM %s" (String.concat ", " (List.map (fun (c, _) -> quote c) cols)) (quote n))
+        in
+        let acc = ref [] in
+        while Sqlite3.step st = Sqlite3.Rc.ROW do
+          acc := (n, List.mapi (fun i (_, t) -> of_data t (Sqlite3.column st i)) cols) :: !acc
+        done;
+        ignore (Sqlite3.finalize st);
+        !acc)
+      rels
+  in
+  let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
+  ({ db; rels = stores }, facts, last_rid, fresh)
+
+(* ---------- writing ---------- *)
+
+(* Facts in [a] but not [b], and in [b] but not [a]; both strictly sorted. *)
+let diff (a : db) (b : db) : db * db =
+  let rec go a b dels adds =
+    match (a, b) with
+    | [], [] -> (List.rev dels, List.rev adds)
+    | x :: a', [] -> go a' [] (x :: dels) adds
+    | [], y :: b' -> go [] b' dels (y :: adds)
+    | x :: a', y :: b' -> (
+        match fact_cmp x y with
+        | Eq -> go a' b' dels adds
+        | Lt -> go a' b (x :: dels) adds
+        | Gt -> go a b' dels (y :: adds))
+  in
+  go a b [] []
+
+let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
+  let dels, adds = diff old_state new_state in
+  if dels = [] && adds = [] then (0, 0) else
+  let find n = List.find (fun r -> r.name = n) s.rels in
+  exec s.db "BEGIN IMMEDIATE";
+  (try
+     List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.delete (args_of r.cols vs) "delete") dels;
+     List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.insert (args_of r.cols vs) "insert") adds;
+     meta_set s.db "last_rid" (string_of_int last_rid);
+     exec s.db "COMMIT"
+   with e ->
+     ignore (Sqlite3.exec s.db "ROLLBACK");
+     raise e);
+  (List.length dels, List.length adds)
+
+(* Stores a whole state into a fresh database (initial facts, or an import). *)
+let write_all (s : t) (state : db) ~last_rid = ignore (write s ~old_state:[] ~new_state:state ~last_rid)

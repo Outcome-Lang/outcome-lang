@@ -1,0 +1,4 @@
+(library
+ (name ollang)
+ (wrapped false)
+ (libraries oc_core zarith))
