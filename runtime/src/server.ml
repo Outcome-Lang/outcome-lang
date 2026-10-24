@@ -314,6 +314,40 @@ let commit ?(unchanged = false) st (state', out) : outcome =
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
 
+(* OL_PLOCAL=1: serial ticks run on the partitions they may touch
+   ([Plocal], a prototype: trusted, not proved); OL_PLOCAL=check: also the
+   full tick, and stop if they differ. *)
+let plocal_mode : [ `Off | `On | `Check ] ref =
+  ref (match Sys.getenv_opt "OL_PLOCAL" with Some "check" -> `Check | Some ("1" | "on") -> `On | _ -> `Off)
+
+let plocal : Plocal.t option ref = ref None
+let plocal_checked = ref 0
+
+let serial_tick st inputs =
+  let full () = tick (fuel ()) st.program.Elab.prog st.db inputs in
+  if !plocal_mode = `Off || st.program.Elab.pspec = [] then full ()
+  else begin
+    let pl =
+      match !plocal with
+      | Some pl when pl.Plocal.prog == st.program -> pl
+      | _ ->
+          let pl = Plocal.create st.program st.db in
+          plocal := Some pl;
+          pl
+    in
+    let r = Plocal.tick pl st.db inputs in
+    incr plocal_checked;
+    if !plocal_mode = `Check then begin
+      match (full (), r) with
+      | Some (s1, o1), Some (s2, o2) when db_eqb s1 s2 && db_eqb o1 o2 -> ()
+      | None, None -> ()
+      | _ ->
+          Printf.printf "Plocal: the tick on the partitions it may touch differs from the full tick\n%!";
+          exit 3
+    end;
+    r
+  end
+
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
@@ -325,7 +359,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  match tick (fuel ()) st.program.Elab.prog st.db inputs with
+  match serial_tick st inputs with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (state', out) -> (
       match violations st.program inputs state' out with

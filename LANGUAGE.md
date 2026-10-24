@@ -1240,6 +1240,7 @@ l is str, but S's is int: a partition column has one type`.
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
+| with `OL_PLOCAL=1` only (a prototype, off by default): running a serial local tick on just the partitions it may touch (`runtime/src/plocal.ml`) | `Partition.tick_part` is proved; that the other partitions keep their state and make no outputs (the frame lemma in `plocal.ml`) is trusted; `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
