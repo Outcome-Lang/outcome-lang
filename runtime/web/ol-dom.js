@@ -10,9 +10,27 @@
 //   attr(kind, key, name, value)             an attribute
 //
 // and this file makes the DOM match them. It turns a click on a button, link,
-// checkbox or [data-click] element into click(kind, key), and a form's
-// submission into submitted(kind, key) plus field(name, value) for each named
-// field. Messages to and from the server go over the platform's WebSocket,
+// checkbox or [data-click] element into click(kind, key) (a link with an href
+// is followed instead, unless it has data-click), and a form's submission into
+// submitted(kind, key) plus field(name, value) for each named field.
+//
+// Text fields, keys and files, for editors:
+//
+//   edited(kind, key, value, start, end)   a field drawn with data-edit: its text and
+//                                          selection, offsets in UTF-8 bytes like ol's
+//                                          strings (after a pause in typing, and
+//                                          always before any other event)
+//   keydown(kind, key, combo)              a key the element lists in data-keys
+//                                          ("mod+b enter shift+tab", mod being Ctrl or
+//                                          Cmd); the key does nothing else, and the
+//                                          tick also has the element's edited fact
+//   file(kind, key, name, data, w, h)      a file chosen in an <input type=file>, or
+//                                          pasted or dropped on a [data-files] element,
+//                                          as a data: URL; with data-max-px, a larger
+//                                          image is scaled down to JPEG (w, h: its size)
+//   output set_text(kind, key, value, start, end)
+//                                          replace a field's text and selection (the
+//                                          part that differs, so undo still works) Messages to and from the server go over the platform's WebSocket,
 // encoded and decoded by the verified core (ol.js), not here.
 //
 // A program that declares them also gets, on every tick:
@@ -177,18 +195,152 @@
       return;
     }
     render(r.out || {});
+    for (const row of (r.out && r.out.set_text) || []) setText(row);
     // the program's own state changed in this tick (a toggle, a selection):
     // draw what it now shows at once, rather than at the next event
     if (r.changed && !again) { again = true; try { handle(prog.tick(env())); } finally { again = false; } }
   }
   let again = false;
   let resync = false;
-  const act = inputs => { if (prog) handle(prog.tick(Object.assign(env(), inputs))); };
+  const act = inputs => {
+    if (!prog) return;
+    if (!inputs.edited) flushEdit(); // the program never acts on stale text
+    handle(prog.tick(Object.assign(env(), inputs)));
+  };
+
+  // ---- text fields: edited, keydown, set_text ----
+  const enc = new TextEncoder();
+  const u8 = s => enc.encode(s).length;
+  // the UTF-16 index of UTF-8 byte offset n in s
+  const fromU8 = (s, n) => {
+    let b = 0, i = 0;
+    while (i < s.length && b < n) {
+      const c = s.codePointAt(i);
+      b += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      i += c >= 0x10000 ? 2 : 1;
+    }
+    return i;
+  };
+  const editFact = el => {
+    const v = el.value, s = el.selectionStart == null ? v.length : el.selectionStart;
+    const e = el.selectionEnd == null ? s : el.selectionEnd;
+    return [el._ol[0], el._ol[1], v, u8(v.slice(0, s)), u8(v.slice(0, e))];
+  };
+  const factKey = f => f.slice(2).join("\u0000");
+  const lastEdit = new WeakMap();
+  const EDIT_MS = 150;
+  let editTimer = null, editEl = null;
+  function dropPending(el) { if (editEl === el) { clearTimeout(editTimer); editTimer = null; editEl = null; } }
+  function flushEdit() {
+    const el = editEl;
+    if (!el) return;
+    dropPending(el);
+    if (!el.isConnected || !el._ol) return;
+    const f = editFact(el);
+    if (lastEdit.get(el) === factKey(f)) return;
+    lastEdit.set(el, factKey(f));
+    act({ edited: [f] });
+  }
+  function noteEdit(e) {
+    const el = e.target;
+    if (!el || !el._ol || !el.hasAttribute || !el.hasAttribute("data-edit") || e.isComposing) return;
+    if (editEl && editEl !== el) flushEdit();
+    editEl = el;
+    clearTimeout(editTimer);
+    editTimer = setTimeout(flushEdit, EDIT_MS);
+  }
+  for (const ev of ["input", "select", "keyup", "mouseup", "focusin", "compositionend"]) app.addEventListener(ev, noteEdit);
+  app.addEventListener("focusout", e => { if (e.target === editEl) flushEdit(); });
+
+  app.addEventListener("keydown", e => {
+    const el = e.target;
+    if (!el || !el._ol || !el.dataset || !el.dataset.keys || e.isComposing) return;
+    let k = e.key.toLowerCase();
+    if (k === " ") k = "space";
+    const mod = e.ctrlKey || e.metaKey;
+    const combo = (mod ? "mod+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey && (mod || e.altKey || k.length > 1) ? "shift+" : "") + k;
+    if (!el.dataset.keys.split(/\s+/).includes(combo)) return;
+    e.preventDefault();
+    if (editEl && editEl !== el) flushEdit();
+    dropPending(el);
+    const edited = [];
+    if (el.hasAttribute("data-edit")) { const f = editFact(el); lastEdit.set(el, factKey(f)); edited.push(f); }
+    act({ keydown: [[el._ol[0], el._ol[1], combo]], edited });
+  });
+
+  function setText(row) {
+    const [kind, key, value0, s, e] = row;
+    const el = els.get(ident(kind, key));
+    if (!el || !("value" in el)) return;
+    const value = String(value0), old = el.value;
+    el.focus();
+    if (old !== value) {
+      let a = 0;
+      while (a < old.length && a < value.length && old[a] === value[a]) a++;
+      let b = 0;
+      while (b < old.length - a && b < value.length - a && old[old.length - 1 - b] === value[value.length - 1 - b]) b++;
+      el.setSelectionRange(a, old.length - b);
+      // through the browser's editing, so it lands on the undo stack
+      if (!document.execCommand("insertText", false, value.slice(a, value.length - b)) || el.value !== value) el.value = value;
+    }
+    if (el.setSelectionRange) el.setSelectionRange(fromU8(value, s), fromU8(value, e));
+    dropPending(el);
+    lastEdit.set(el, factKey(editFact(el)));
+  }
+
+  // ---- files ----
+  const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  async function readFile(el, f) {
+    const url = await new Promise((ok, no) => {
+      const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(f);
+    });
+    if (!f.type.startsWith("image/")) return [f.name, url, 0, 0];
+    let img;
+    try { img = await loadImg(url); } catch (_) { return [f.name, url, 0, 0]; }
+    let w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+    const max = +(el.dataset.maxPx || 0);
+    if (max > 0 && w > 0 && h > 0 && (w > max || h > max || f.size > 500000)) {
+      const k = Math.min(1, max / Math.max(w, h));
+      w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      return [f.name, c.toDataURL("image/jpeg", 0.86), w, h];
+    }
+    return [f.name, url, w, h];
+  }
+  async function sendFiles(el, files) {
+    for (const f of files) {
+      let r;
+      try { r = await readFile(el, f); } catch (err) { console.warn("ol-dom: could not read", f.name, err); continue; }
+      if (el._ol) act({ file: [[el._ol[0], el._ol[1], ...r]] });
+    }
+  }
+  app.addEventListener("change", e => {
+    const el = e.target;
+    if (el && el._ol && el.type === "file" && el.files && el.files.length) { const fs = [...el.files]; el.value = ""; sendFiles(el, fs); }
+  });
+  const dropTarget = t => { const el = t && t.closest ? t.closest("[data-files]") : null; return el && el._ol && app.contains(el) ? el : null; };
+  app.addEventListener("paste", e => {
+    const el = dropTarget(e.target);
+    const fs = el ? [...((e.clipboardData && e.clipboardData.files) || [])] : [];
+    if (fs.length) { e.preventDefault(); sendFiles(el, fs); }
+  });
+  app.addEventListener("dragover", e => {
+    if (dropTarget(e.target) && [...e.dataTransfer.types].includes("Files")) e.preventDefault();
+  });
+  app.addEventListener("drop", e => {
+    const el = dropTarget(e.target);
+    const fs = el ? [...e.dataTransfer.files] : [];
+    if (fs.length) { e.preventDefault(); sendFiles(el, fs); }
+  });
 
   app.addEventListener("click", e => {
     const t = e.target.closest("button, a, input[type=checkbox], input[type=radio], [data-click]");
     if (!t || !t._ol || !app.contains(t)) return;
-    if (t.tagName === "A") e.preventDefault();
+    if (t.tagName === "A") {
+      if (t.hasAttribute("href") && !t.hasAttribute("data-click")) return; // a link: the browser follows it
+      e.preventDefault();
+    }
     if (t.tagName === "BUTTON" && t.form && t.type === "submit") return; // its form's submission follows
     act({ click: [[t._ol[0], t._ol[1]]] });
   });

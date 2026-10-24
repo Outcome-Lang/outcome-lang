@@ -108,6 +108,19 @@ let state_rels (p : Elab.program) =
     (fun (name, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some (name, ri.Elab.cols) else None)
     p.Elab.rels
 
+(* The relations a new schema adds to an old one, if it only adds: every stored
+   relation is still there, declared exactly as before. *)
+let additions old_schema new_schema =
+  let defs str =
+    List.filter_map
+      (fun d -> match String.index_opt d '(' with Some i -> Some (String.sub d 0 i, d) | None -> None)
+      (String.split_on_char ';' str)
+  in
+  let old = defs old_schema and now = defs new_schema in
+  if List.for_all (fun (n, d) -> List.assoc_opt n now = Some d) old then
+    Some (List.filter_map (fun (n, _) -> if List.mem_assoc n old then None else Some n) now)
+  else None
+
 let schema_of rels =
   String.concat ";"
     (List.map (fun (n, cols) ->
@@ -176,6 +189,13 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
              exec db (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote n))
            end)
          old;
+       meta_set db "schema" schema
+   | Some s when s <> schema && additions s schema <> None ->
+       (* only new relations: their tables start empty, and nothing stored is touched *)
+       (match additions s schema with
+        | Some added -> Printf.printf "%s: new relations %s (empty)
+%!" path (String.concat ", " added)
+        | None -> ());
        meta_set db "schema" schema
    | Some s when s <> schema ->
        fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file, or ol run --dev, which drops changed relations)"

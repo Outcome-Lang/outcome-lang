@@ -1302,11 +1302,11 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
 (* What the browser runtime gives a client program, by construction (ol.js
    and ol-dom.js, trusted like the server's I/O): each tick has one id, at
    most one click, one form submission, one clock reading, one connection
-   event and one batch of random bits, and one value per URL parameter and
-   per stored key. *)
+   event and one batch of random bits, one value per URL parameter and per
+   stored key, and at most one edited field, key press and file. *)
 let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []) ]
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
 
 (* ---------- the cost of proving ---------- *)
 

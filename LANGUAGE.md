@@ -16,7 +16,8 @@ before the response is sent. The database uses SQLite's rollback journal with fu
 (not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
 Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
-schema is refused rather than misread.
+schema is refused rather than misread, except one that only lacks relations the program adds:
+those start empty, and nothing stored is touched.
 
 ## Relations
 
@@ -632,8 +633,9 @@ verified checker like any others, and errors point back into the template.
 
 The renderer, `ol-dom.js` (served with `ol.js`), makes the DOM match the facts and
 reports a click on a button, link, checkbox or `[data-click]` element as `click`, and a
-form's submission as `submitted` plus a `field` for each named field. It holds no
-application logic: a page needs no JavaScript of its own.
+form's submission as `submitted` plus a `field` for each named field. A link with an
+`href` is followed like any link (unless it has `data-click`). It holds no application
+logic: a page needs no JavaScript of its own.
 
 A client program that declares them also gets, on every tick:
 
@@ -646,9 +648,21 @@ A client program that declares them also gets, on every tick:
 | `random(rid: int, hex: str)` | 128 fresh random bits from the browser's crypto |
 | `connected(rid: int)` | the connection to the server opened, or reopened |
 
-The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `connected` and
-`random` fact per tick, and one `param` or `stored` value per name; the checker uses these
-as keys of the inputs. When a tick changes the program's own state (a toggle, a
+For editors, a program can also follow text fields, keys and files:
+
+| relation | contents |
+|---|---|
+| `edited(rid: int, kind: str, key: int, value: str, start: int, end: int)` | the text and selection of a field drawn with `data-edit`, after a pause in typing (150 ms) and always before any other event, so a tick never sees stale text |
+| `keydown(rid: int, kind: str, key: int, combo: str)` | a key the element lists in `data-keys` (`"mod+b enter shift+tab"`; `mod` is Ctrl, or Cmd on a Mac). The key does nothing else, and the tick also has the element's `edited` fact |
+| `file(rid: int, kind: str, key: int, name: str, data: str, w: int, h: int)` | a file chosen in an `<input type=file>`, or pasted or dropped on a `[data-files]` element, as a `data:` URL; with `data-max-px="N"`, an image larger than N pixels (or 500 kB) is scaled down to a JPEG. `w` and `h` are an image's size, 0 otherwise |
+| `output set_text(rid: int, kind: str, key: int, value: str, start: int, end: int)` | replace a field's text and selection; only the part that differs is replaced, through the browser's own editing, so undo still works |
+
+Selections are byte offsets into the UTF-8 text, the way `sub`-style folds over `chars`
+count, not JavaScript's UTF-16 indices.
+
+The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `connected`,
+`random`, `edited`, `keydown` and `file` fact per tick, and one `param` or `stored` value
+per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
 Repeated elements follow their keys; `order={e}` (0 to 999999) orders them otherwise, for
@@ -1206,7 +1220,7 @@ l is str, but S's is int: a partition column has one type`.
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
-| `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 250 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
+| `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 400 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
 | the browser inputs' keys (one click, submission, clock reading per tick; one value per URL parameter and stored key) | trusted, by construction of `ol.js` and `ol-dom.js` |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
