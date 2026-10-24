@@ -14,7 +14,7 @@ for i in $(seq 1 "$reps"); do
     "MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus=3 -v '$host':/work -w /work rust:1.82-slim ./bench/rust/target/release/suite </dev/null" \
     >> scratch/suite-rust.txt 2>&1
   benchq -Kind headless -Cores 2 -Name "ol-suite-ol-$i" -- bash -c \
-    "MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus=3 -v '$host':/work -w /work ol-dev:1 ./runtime/_build/default/bench/suite.exe bench </dev/null" \
+    "MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus=3 -v '$host':/work -w /work ol-dev:par ./runtime/_build/default/bench/suite.exe bench </dev/null" \
     >> scratch/suite-ol.txt 2>&1
 done
 python bench/suite_score.py

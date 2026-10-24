@@ -104,6 +104,8 @@ type decl =
       (* [share cell.]: replicate a state relation to clients; [share player to viewer by lobby.]:
          only the facts whose [lobby] some [viewer(conn, lobby)] fact lets the connection see *)
   | DShared of string * (string * sty) list * pos (* [shared cell(...)]: a client's copy *)
+  | DPartition of (string * pos) list * string * pos
+      (* [partition lobby, stage by l.]: these state relations are partitioned by their column [l] *)
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)

@@ -20,7 +20,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow.
+From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow Parallel Partition.
 
 Extraction Language OCaml.
 
@@ -94,4 +94,6 @@ Extraction "runtime/core/oc_core.ml"
   gave_up
   ob_ok prop_ob pair_ob ans_ob props_ok_c next_ok_c key_rules_ok_c derived_keys_ok_c state_keys_ok_c answers_ok_c
   lcheck live_ok entails trc trcs_all src_map persist_goals start_kn gamma tm_bnd typed
-  flow_check rule_flow flow_ok inputs_ok init_ok sink_ok lits_ok src_plab.
+  flow_check rule_flow flow_ok inputs_ok init_ok sink_ok lits_ok src_plab
+  step after commit_count db_eqb
+  tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head.

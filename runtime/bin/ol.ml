@@ -9,6 +9,8 @@
                                       dev tools (tick history, why, time travel) at /_ol/debug
      ol run FILE ... --record LOG     also record every event to LOG
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
+                                      1: one at a time, as in dev mode); see theories/Parallel.v
      ol replay FILE LOG [--against OLD.ol]
                                       run LOG's events through FILE again (and OLD.ol, comparing)
 
@@ -155,6 +157,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
         pr "  %-4d %s   (%d rule%s)\n" d.ppos.line d.ptext n (if n = 1 then "" else "s"))
       p.Elab.prop_report
   end;
+  List.iter (fun l -> pr "%s\n" l) p.Elab.part_report;
   if p.Elab.keys_report <> [] then begin
     pr "keys and answers:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
@@ -398,6 +401,7 @@ let () =
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
         | "--record" :: _ :: r -> opts port db import r
+        | "--workers" :: _ :: r -> opts port db import r
         | [] -> (port, db, import)
         | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
       in
@@ -421,14 +425,23 @@ let () =
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
         | "--record" :: _ :: r -> opts port db import r
+        | "--workers" :: _ :: r -> opts port db import r
         | [] -> (port, db, import)
         | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
       in
       let port, db_path, import = opts 8080 None None rest in
-      (try Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+      let rec workers = function
+        | "--workers" :: n :: _ -> (
+            match int_of_string_opt n with
+            | Some k when k >= 1 -> k
+            | _ -> Printf.eprintf "--workers takes a positive number\n"; exit 2)
+        | _ :: r -> workers r
+        | [] -> min 8 (Pool.recommended ())
+      in
+      (try Server.serve p ~workers:(workers rest) ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--strict] [--sandbox] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

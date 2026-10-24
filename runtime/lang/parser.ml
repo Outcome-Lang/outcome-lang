@@ -358,6 +358,14 @@ let rec parse_decl s =
       in
       ignore (end_decl s p);
       DShare (name, scope, p)
+  | IDENT "partition" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* like "share", only a keyword at the start of a declaration *)
+      advance s;
+      let names = sep_by s (fun s -> let q = pos s in let n = ident s in (n, q)) "," in
+      expect s (KW "by");
+      let col = ident s in
+      ignore (end_decl s p);
+      DPartition (names, col, p)
   | IDENT "shared" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in

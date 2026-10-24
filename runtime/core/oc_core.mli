@@ -1461,3 +1461,84 @@ val flow_check :
   string list -> (rel * int) list -> (rel * value) list -> (rel * value
   option) list -> ((rel * value option) * int) list -> labeling -> prog -> db
   -> rel -> int list -> bool
+
+val step :
+  (db -> db -> db -> bool) -> int -> prog -> db -> db -> (db * db) option
+
+val after : db -> (db * db) option -> db
+
+val db_eqb : db -> db -> bool
+
+val commit_count : db -> (db * db) option list -> int
+
+type pspec = (rel * int) list
+
+val pcol : pspec -> rel -> int option
+
+val part_of : pspec -> fact -> value option
+
+val lit_atom : literal -> (rel * pat list) option
+
+val body_var : pspec -> literal list -> string option option
+
+val rule_local : pspec -> rule -> bool
+
+val pos_rels : literal list -> rel list
+
+val blocked : rel list -> rule -> bool
+
+val live_step : rule list -> rel list -> rel list
+
+val live_iter : int -> rule list -> rel list -> rel list
+
+val all_rules : prog -> rule list
+
+val state_rels : reldecl list -> rel list
+
+val live0 : prog -> db -> rel list
+
+val closed_b : rel list -> rule list -> bool
+
+val body_rels : literal list -> rel list
+
+val proj_head : pspec -> prog -> rel -> bool
+
+val tick_local : pspec -> prog -> db -> bool
+
+val part_restrict : pspec -> value -> db -> db
+
+val inst_part : pspec -> rule -> env -> value option
+
+val proj_sel : pspec -> (value option -> bool) -> db -> rule -> db
+
+val proj_out : pspec -> prog -> (value option -> bool) -> db -> db
+
+val tick_d : int -> prog -> db -> db -> (db * (db * db)) option
+
+val step_d :
+  (db -> db -> db -> bool) -> int -> prog -> db -> db -> db
+  option * (db * db) option
+
+val parts_of : pspec -> db -> value list option
+
+val dirty : pspec -> db -> db -> value list option
+
+val in_vals : value -> value list -> bool
+
+val outside : pspec -> value list -> fact -> bool
+
+val part_is : pspec -> value -> fact -> bool
+
+val outside_sel : value list -> value option -> bool
+
+val at_sel : value -> value option -> bool
+
+val splice : pspec -> value list -> db -> (value * db) list -> db
+
+val part_runs :
+  int -> prog -> pspec -> value list -> db -> db ->
+  (value * (db * (db * db))) list option
+
+val resolve :
+  (db -> db -> db -> bool) -> int -> prog -> pspec -> bool -> db -> db -> db
+  -> db option -> (db * db) option -> (db * db) option option

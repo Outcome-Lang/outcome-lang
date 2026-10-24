@@ -81,3 +81,57 @@ and per-row expression work (an experiment compiling expressions to closures gai
 nothing). Closing most of the rest needs *incremental* evaluation
 (keep indexed state between ticks and process only what changed), which can also be
 proved against the existing declarative semantics.
+
+## Ticks in parallel
+
+`bench/par.sh` serves `app.ol` over HTTP and loads it with 16 closed-loop clients
+(`runtime/bench/parload.ml`; a client sends its next request when the last is
+answered), in Docker on 8 pinned CPUs: the server on 4, the clients on the other 4,
+4 seconds per run, queued through `benchq`. `--workers 1` is the serial runtime.
+Requests per second, median of 3 runs:
+
+| load | workers 1 | workers 2 | workers 4 |
+|---|---|---|---|
+| GET, 100 todos | 7,313 | 8,504 | **10,369** (1.4x) |
+| GET, 1000 todos | 766 | 1,208 | **1,394** (1.8x) |
+| 10% POST, 1000 todos, SQLite | 482 | 562 | 578 (1.2x) |
+| 10% POST, 1000 todos, in memory | 713 | 899 | **1,087** (1.5x) |
+| 10% POST, 100 todos, SQLite | 876 | 913 | 909 |
+
+Reads scale until the main domain's share (sockets, logging, committing in order)
+and OCaml 5's stop-the-world minor collections take over: `runtime/bench/parcpu.ml`,
+the same GET ticks with no I/O at all, does about 1,400, 2,300 and 3,300 ticks per
+second on 1, 2 and 4 domains. Writes serialize, and with SQLite each write is a
+fully synced transaction (in a container, about 10 ms), which bounds every mixed load.
+
+`bench/par_rooms.sh` does the same for writes to partitioned state: `rooms.ol` over
+WebSockets, each message adding a note to the sender's room (`partition ... by
+room`), 16 connections, in memory. Messages per second, median of 3 runs:
+
+| rooms | workers 1 | workers 2 | workers 4 | not partitioned, workers 4 |
+|---|---|---|---|---|
+| 16 rooms, one connection each | 426 | 565 | **738** (1.7x) | 402 |
+| 1 room for all 16 | 10,698 | | 7,776 (0.7x) | 6,442 |
+
+With 16 rooms about half of the committed ticks were brought up to date on the room
+another tick of their batch had changed, and none had to run again; without the
+partition declaration every write ends its batch, and the ticks after it run again
+(about 4,000 of them in a run). When every message goes to one room, parallel ticks
+only add work: each is run again on that room; the runtime then takes fewer ticks per
+batch (0.7x to 0.8x of serial in later runs, against 0.6x to 0.7x with full batches). With SQLite, 16 rooms give 87
+messages per second serially and 98 with 4 workers: the synced commit of every write
+dominates.
+
+`bench/par_hrooms.sh` is the same over HTTP (`http_rooms.ol`: the reply to `GET
+/r/ROOM` reads one room, though a response has no column for it), 16 clients each
+reading its own room, 20% of requests adding a note, in memory: 2,950 requests per
+second serially, 3,047 with 4 workers, and 2,506 with 4 workers without the
+partition declaration. Its ticks are cheap, so the main domain's share (sockets,
+logging, committing) bounds it; partitions only keep the writes from making the
+other requests run again.
+
+`runtime/bench/parcheck.ml FILE RUNS EVENTS` runs random messages through any
+WebSocket program both ways and compares every output and the final state.
+
+Timings were taken with other work running on the machine (another session was
+building and testing); repeats of the same run differ by up to 30%.

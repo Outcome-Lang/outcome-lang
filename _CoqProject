@@ -20,6 +20,8 @@ theories/Answers.v
 theories/Cache.v
 theories/Live.v
 theories/Flow.v
+theories/Parallel.v
+theories/Partition.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

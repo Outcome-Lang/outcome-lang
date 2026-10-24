@@ -280,6 +280,40 @@ let after_commit : (db -> db -> unit) ref = ref (fun _ _ -> ())
    facts to its handler (below). *)
 let to_ports : (db -> unit) ref = ref (fun _ -> ())
 
+(* Makes a tick's result current: stores the state change, then hands the
+   outputs on. With [unchanged] (the new state is known to equal the old one:
+   [Parallel.commit_count] compared them), there is nothing to store or to
+   send to replicas. *)
+let commit ?(unchanged = false) st (state', out) : outcome =
+  if unchanged then begin
+    st.written <- (0, 0);
+    st.ticks <- st.ticks + 1;
+    !to_ports out;
+    Committed out
+  end
+  else
+  match persist st state' with
+  | exception e when !Elab.sandbox ->
+      (* a sandboxed server never drops a tick quietly: whether it did could
+         depend on what the program may not reveal *)
+      Printf.printf "  storing the tick failed: %s; a sandboxed server stops rather than drop it
+%!"
+        (Printexc.to_string e);
+      exit 1
+  | exception Storage.Error e ->
+      Printf.printf "  storage failed: %s (tick rolled back)\n" e;
+      Failed "storage failed, so this tick was rolled back\n"
+  | () ->
+      let old = st.db in
+      st.db <- state';
+      st.ticks <- st.ticks + 1;
+      !after_commit old state';
+      !to_ports out;
+      Committed out
+
+(* no log lines for rolled-back ticks (for tests) *)
+let quiet = ref false
+
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
@@ -296,26 +330,187 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   | Some (state', out) -> (
       match violations st.program inputs state' out with
       | _ :: _ as errs ->
-          List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
+          if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> (
-          match persist st state' with
-          | exception e when !Elab.sandbox ->
-              (* a sandboxed server never drops a tick quietly: whether it did could
-                 depend on what the program may not reveal *)
-              Printf.printf "  storing the tick failed: %s; a sandboxed server stops rather than drop it\n%!"
-                (Printexc.to_string e);
-              exit 1
-          | exception Storage.Error e ->
-              Printf.printf "  storage failed: %s (tick rolled back)\n" e;
-              failed "storage failed, so this tick was rolled back\n"
-          | () ->
-              let old = st.db in
-              st.db <- state';
-              st.ticks <- st.ticks + 1;
-              !after_commit old state';
-              !to_ports out;
-              Committed out))
+      | [] -> ( match commit st (state', out) with Failed msg -> failed msg | res -> res))
+
+(* ---------- parallel ticks ----------
+
+   Events wait here in rid order, each with its inputs (and so its rid) fixed,
+   and with what to do with the tick's outcome once it is committed (send the
+   response, deliver the messages, log). [drain] runs them.
+
+   With worker domains ([ol run --workers N]), [drain] runs a batch of them at
+   once, all on the current state, with the verified core's [Parallel.step]
+   (as [Partition.step_d], which also keeps the tick's derived facts),
+   and then commits them in order, as long as each one's result is what a
+   serial run would have computed:
+   - without partitions, [Parallel.commit_count] says how many: every tick
+     up to and including the first that changes the state
+     ([Parallel.commit_serial]);
+   - with partitions ([partition ... by l.]), [Partition.resolve] brings each
+     tick up to date with the state the ticks before it left: unchanged if
+     the state is, rerun on just the partitions that changed if the tick is
+     local and no global fact changed ([Partition.resolve_correct],
+     [Partition.sched_serial]).
+   The others run again, in the next batch. Only running [step] on several
+   domains is trusted here: the batches, the commits, SQLite and all other
+   I/O stay on this domain. *)
+
+(* [abort]: what to do if computing the tick raises (as running it alone
+   would, serially) *)
+type item = { rid : int; inputs : db; what : string; finish : outcome -> unit; abort : exn -> unit }
+
+let waiting : item Queue.t = Queue.create ()
+
+let log_error e = Printf.printf "error: %s\n%!" (Printexc.to_string e)
+
+let enqueue_inputs ?(abort = log_error) ~what ~rid inputs finish = Queue.add { rid; inputs; what; finish; abort } waiting
+
+let enqueue ?abort st ~what ~rid ev finish = enqueue_inputs ?abort ~what ~rid (event_inputs st ev) finish
+
+let pool : Pool.t option ref = ref None
+
+(* batches run, ticks committed, ticks brought up to date on the partitions
+   that changed, and ticks run again *)
+let batches_n = ref 0
+let committed_n = ref 0
+let patched_n = ref 0
+let rerun_n = ref 0
+
+(* [Partition.tick_local], remembered for each set of input relations
+   ([Partition.tick_local_set]: it depends on nothing else) *)
+let local_memo : (string list, bool) Hashtbl.t = Hashtbl.create 16
+let local_prog : prog option ref = ref None
+
+let local_tick (p : Elab.program) inputs =
+  if !local_prog != Some p.Elab.prog then begin
+    Hashtbl.reset local_memo;
+    local_prog := Some p.Elab.prog
+  end;
+  let names = List.sort_uniq compare (List.map fst inputs) in
+  match Hashtbl.find_opt local_memo names with
+  | Some b -> b
+  | None ->
+      let b = tick_local p.Elab.pspec p.Elab.prog inputs in
+      Hashtbl.replace local_memo names b;
+      b
+
+(* How many ticks a batch takes: as many as there are domains, unless
+   bringing ticks up to date or running them again wastes, on average, more
+   than half of what running them in parallel took (every message to one
+   room, say); then fewer, trying more again after a while. A matter of speed
+   only: a batch of any width commits a serial run. *)
+let width = ref 0
+let waste = ref 0.
+let calm = ref 0
+let adaptive = ref (Sys.getenv_opt "OL_PAR_FIXED" = None)
+
+let adapt maxw ~ran ~wasted =
+  if !width = 0 || not !adaptive then width := maxw
+  else begin
+    waste := (0.9 *. !waste) +. (0.1 *. (if ran > 0. then wasted /. ran else 0.));
+    if !waste > 0.6 && !width > 1 then begin
+      width := !width / 2;
+      calm := 0
+    end
+    else if !waste < 0.3 then begin
+      incr calm;
+      if !calm >= 32 && !width < maxw then begin
+        width := min maxw (!width * 2);
+        calm := 0
+      end
+    end
+  end
+
+let drain st =
+  match !pool with
+  | None ->
+      while not (Queue.is_empty waiting) do
+        let it = Queue.pop waiting in
+        incr committed_n;
+        match run_tick ~what:it.what st it.inputs with
+        | res -> it.finish res
+        | exception e -> it.abort e
+      done
+  | Some pl ->
+      while not (Queue.is_empty waiting) do
+        if !width = 0 then width := Pool.size pl;
+        let n = min !width (Queue.length waiting) in
+        let batch = Array.init n (fun _ -> Queue.pop waiting) in
+        let s = st.db and p = st.program in
+        let ok inputs state' out = violations p inputs state' out = [] in
+        (* [Some (d, r)]: [Partition.step_d]'s result (the tick's derived
+           facts, and [Parallel.step]'s result: [Partition.step_d_step]);
+           [None]: it raised, so it runs alone below *)
+        let results = Array.make n None in
+        let t0 = Unix.gettimeofday () in
+        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        let ran = Unix.gettimeofday () -. t0 in
+        let fixing = ref 0. in
+        (* the results before the first that raised *)
+        let rec computed i = if i < n then match results.(i) with Some r -> r :: computed (i + 1) | None -> [] else [] in
+        let rds = Array.of_list (computed 0) in
+        let rs = Array.map snd rds in
+        incr batches_n;
+        (* commits [r], the result of tick [i] on the current state; a failed
+           tick runs again alone on that state, to say why (ticks are
+           deterministic) *)
+        let commit_item i r ~unchanged =
+          let it = batch.(i) in
+          incr committed_n;
+          match (match r with Some r -> commit ~unchanged st r | None -> run_tick ~what:it.what st it.inputs) with
+          | res -> it.finish res
+          | exception e -> it.abort e
+        in
+        let k =
+          if Array.length rs = 0 then begin
+            (* the first one raised: alone, as it would serially *)
+            commit_item 0 None ~unchanged:false;
+            1
+          end
+          else if p.Elab.pspec = [] then begin
+            let k = commit_count s (Array.to_list rs) in
+            let rec go i =
+              if i >= k then i
+              else begin
+                let r = rs.(i) in
+                commit_item i r ~unchanged:(i < k - 1 || (match r with Some (st', _) -> db_eqb st' s | None -> true));
+                (* a tick taken as read-only must have left the state as it was *)
+                if i < k - 1 && st.db != s && not (db_eqb st.db s) then i + 1 else go (i + 1)
+              end
+            in
+            go 0
+          end
+          else begin
+            let rec go i =
+              if i >= Array.length rs then i
+              else begin
+                let it = batch.(i) and cur = st.db in
+                let loc = cur != s && local_tick p it.inputs in
+                let t1 = Unix.gettimeofday () in
+                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
+                if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
+                match res with
+                | None -> i
+                | Some r ->
+                    if cur != s && not (db_eqb cur s) then incr patched_n;
+                    commit_item i r ~unchanged:(match r with Some (st', _) -> db_eqb st' cur | None -> true);
+                    go (i + 1)
+              end
+            in
+            go 0
+          end
+        in
+        adapt (Pool.size pl) ~ran ~wasted:(!fixing +. (ran *. float (n - k) /. float n));
+        if k < n then begin
+          rerun_n := !rerun_n + (n - k);
+          let rest = Queue.create () in
+          for i = k to n - 1 do Queue.add batch.(i) rest done;
+          Queue.transfer waiting rest;
+          Queue.transfer rest waiting
+        end
+      done
 
 (* The output facts of one tick (their first column is the tick's id). *)
 let mine rid out = List.filter (fun (_, vs) -> match vs with VInt z :: _ -> Zint.int_of_z z = rid | _ -> false) out
@@ -325,13 +520,9 @@ let stored_note st =
   st.written <- (0, 0);
   if dels + adds > 0 then Printf.sprintf ", stored +%d -%d" adds dels else ""
 
-let handle st (req : request) : int * (string * string) list * string =
-  let t0 = Unix.gettimeofday () in
-  let rid = next_rid st in
-  let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
-  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body)) in
-  let status, headers, body =
-    match run_tick ~what:(req.meth ^ " " ^ req.target) st inputs with
+(* The reply to request [rid], from its tick's outcome. *)
+let respond rid res : int * (string * string) list * string =
+    match res with
     | Failed msg -> (500, [ ("Content-Type", "text/plain; charset=utf-8") ], msg)
     | Committed out -> (
         let mine = mine rid out in
@@ -362,11 +553,23 @@ let handle st (req : request) : int * (string * string) list * string =
               [ ("Content-Type", "text/plain") ],
               "the program produced several responses for this request:\n"
               ^ String.concat "\n" (List.map Zint.show_fact mine) ^ "\n" ))
-  in
-  Printf.printf "[tick %d] %s %s -> %d  (%d input facts, %d state facts%s, %.1f ms)\n%!" st.ticks
-    req.meth req.target status (List.length inputs) (List.length st.db) (stored_note st)
-    ((Unix.gettimeofday () -. t0) *. 1000.);
-  (status, headers, body)
+
+(* An HTTP request is one tick; its reply is sent once the tick is committed. *)
+let handle st fd (req : request) =
+  let t0 = Unix.gettimeofday () in
+  let rid = next_rid st in
+  let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
+  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body)) in
+  let close () = try Unix.close fd with _ -> () in
+  enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
+    ~abort:(fun e -> log_error e; close ())
+    (fun res ->
+      let status, headers, body = respond rid res in
+      Printf.printf "[tick %d] %s %s -> %d  (%d input facts, %d state facts%s, %.1f ms)\n%!" st.ticks req.meth
+        req.target status (List.length inputs) (List.length st.db) (stored_note st)
+        ((Unix.gettimeofday () -. t0) *. 1000.);
+      (try send fd status headers body with e -> log_error e);
+      close ())
 
 (* ---------- WebSockets ----------
 
@@ -411,19 +614,21 @@ let deliver st rid out =
       | _ -> ())
     (mine rid out)
 
-(* Message ticks are only logged when they store something or fail. *)
-let ws_tick st ~what ~quiet rid ev =
+(* Any other event's tick: its messages are delivered once it is committed,
+   then [and_then] runs. Message ticks are only logged when they store
+   something or fail. *)
+let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
   let t0 = Unix.gettimeofday () in
-  let inputs = event_inputs st ev in
-  let res = run_tick ~what st inputs in
-  (match res with Committed out -> deliver st rid out | Failed _ -> ());
-  let note = stored_note st in
-  match res with
-  | Failed msg -> Printf.printf "[tick %d] %s -> failed: %s\n%!" st.ticks what msg
-  | Committed _ when note <> "" || not quiet ->
-      Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length st.db) note
-        ((Unix.gettimeofday () -. t0) *. 1000.)
-  | Committed _ -> ()
+  enqueue st ~what ~rid ev (fun res ->
+      (match res with Committed out -> deliver st rid out | Failed _ -> ());
+      let note = stored_note st in
+      (match res with
+       | Failed msg -> Printf.printf "[tick %d] %s -> failed: %s\n%!" st.ticks what msg
+       | Committed _ when note <> "" || not quiet ->
+           Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length st.db) note
+             ((Unix.gettimeofday () -. t0) *. 1000.)
+       | Committed _ -> ());
+      and_then ())
 
 let ws_message st c text =
   let rid = next_rid st in
@@ -442,20 +647,23 @@ let view_of st r c db =
   | Some (v, i) -> scoped (Lexer.intern r) (Lexer.intern v) i (Zint.z_of_int c) db
   | None -> db
 
-let ws_open st fd key =
+let ws_open ?(and_then = ignore) st fd key =
   write_all fd (Websocket.handshake_response key);
   let c = next_rid st in
   Hashtbl.replace conns c { fd; buf = ""; frag = Buffer.create 64; frag_op = 1; synced = false };
-  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, Zint.z_of_int c));
-  (* Shared state (Replica.v): every fact now, then the changes of each later
-     tick (sent by [after_commit] to synced connections only). *)
-  match Hashtbl.find_opt conns c with
-  | Some w ->
-      List.iter
-        (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c st.db)))
-        st.program.Elab.shares;
-      w.synced <- true
-  | None -> ()
+  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, Zint.z_of_int c))
+    ~and_then:(fun () ->
+      (* Shared state (Replica.v): every fact right after this tick, then the
+         changes of each later tick (sent by [after_commit] to synced
+         connections only). *)
+      (match Hashtbl.find_opt conns c with
+       | Some w ->
+           List.iter
+             (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c st.db)))
+             st.program.Elab.shares;
+           w.synced <- true
+       | None -> ());
+      and_then c)
 
 let install_sharing st =
   let open_rels, scoped_rels =
@@ -771,7 +979,7 @@ let swap st ~db_path (p : Elab.program) =
   st.program <- p;
   st.db <- db
 
-let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~client =
+let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -779,6 +987,23 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
+     tick history records each tick with the state before it. *)
+  if workers > 1 && dev = None then begin
+    if Pool.available then begin
+      pool := Some (Pool.create workers);
+      Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers
+        (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial");
+      Sys.set_signal Sys.sigterm
+        (Sys.Signal_handle
+           (fun _ ->
+             Printf.printf
+               "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
+               !batches_n !committed_n !patched_n !rerun_n;
+             exit 0))
+    end
+    else Printf.printf "parallel ticks need OCaml 5; running one tick at a time\n%!"
+  end;
   install_sharing st;
   start_ports st.program ~dir;
   to_ports := (fun out -> send_ports st.program out);
@@ -841,6 +1066,7 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
   Unix.listen sock 64;
+  Unix.set_nonblock sock;
   Printf.printf "listening on http://localhost:%d\n%!" port;
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
   (* Accepted sockets wait here until their request arrives, so a browser's
@@ -871,6 +1097,7 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
               body;
           Unix.close fd
       | Some req when dev <> None && String.length req.target >= 5 && String.sub req.target 0 5 = "/_ol/" ->
+          drain st;
           let path, query =
             match String.index_opt req.target '?' with
             | Some i -> (String.sub req.target 0 i, String.sub req.target (i + 1) (String.length req.target - i - 1))
@@ -926,13 +1153,10 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
           else
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
-              ws_open st fd key;
-              if dev <> None && !dev_status <> "" then send_ws st.last_rid (dev_prefix ^ !dev_status)
+              ws_open st fd key ~and_then:(fun c ->
+                  if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
           | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; Unix.close fd)
-      | Some req ->
-          let status, headers, body = handle st req in
-          send fd status headers body;
-          Unix.close fd
+      | Some req -> handle st fd req
       | None -> send fd 400 [] "bad request\n"; Unix.close fd
     with e ->
       Printf.printf "error: %s\n%!" (Printexc.to_string e);
@@ -1018,6 +1242,8 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
       let rid = next_rid st in
       ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid))
     end;
+    (* every tick waiting so far, before waiting for more *)
+    drain st;
     let ws_fds = Hashtbl.fold (fun c w acc -> (w.fd, c) :: acc) conns [] in
     let prover_fd = match !prover with Some (_, fd, _) -> [ fd ] | None -> [] in
     let port_fds = List.map (fun h -> h.from_h) !ports in
@@ -1028,12 +1254,21 @@ let serve ?dev ?record ?(dir = ".") (p : Elab.program) ~port ~db_path ~import ~c
     List.iter
       (fun fd ->
         if fd = sock then begin
-          let c, _ = Unix.accept sock in
-          (try
-             Unix.setsockopt_float c Unix.SO_RCVTIMEO 5.;
-             Unix.setsockopt_float c Unix.SO_SNDTIMEO 5.
-           with _ -> ());
-          pending := c :: !pending
+          (* every connection waiting, so that their requests can be ticks
+             of one batch *)
+          let rec accept_all () =
+            match Unix.accept sock with
+            | c, _ ->
+                (try
+                   Unix.clear_nonblock c;
+                   Unix.setsockopt_float c Unix.SO_RCVTIMEO 5.;
+                   Unix.setsockopt_float c Unix.SO_SNDTIMEO 5.
+                 with _ -> ());
+                pending := c :: !pending;
+                accept_all ()
+            | exception Unix.Unix_error _ -> ()
+          in
+          accept_all ()
         end
         else if List.mem fd port_fds then begin
           match List.find_opt (fun h -> h.from_h = fd) !ports with

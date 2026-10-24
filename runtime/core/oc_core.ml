@@ -8054,3 +8054,378 @@ let flow_check lits keys parts rows0 colsrc l0 p init s js =
         (inputs_ok p.decls keys parts rows0 colsrc l0))
       (init_ok (lits_ok lits) l0 init))
     (sink_ok l0 s js)
+
+(** val step :
+    (db -> db -> db -> bool) -> int -> prog -> db -> db -> (db * db) option **)
+
+let step ok fuel p st inp =
+  match tick fuel p st inp with
+  | Some p0 ->
+    let (st', out) = p0 in if ok inp st' out then Some (st', out) else None
+  | None -> None
+
+(** val after : db -> (db * db) option -> db **)
+
+let after st = function
+| Some p0 -> let (st', _) = p0 in st'
+| None -> st
+
+(** val db_eqb : db -> db -> bool **)
+
+let rec db_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | f :: a' ->
+    (match b with
+     | [] -> false
+     | g :: b' -> (match fact_cmp f g with
+                   | Eq -> db_eqb a' b'
+                   | _ -> false))
+
+(** val commit_count : db -> (db * db) option list -> int **)
+
+let rec commit_count st = function
+| [] -> 0
+| r :: rs' ->
+  if db_eqb (after st r) st
+  then Stdlib.Int.succ (commit_count st rs')
+  else Stdlib.Int.succ 0
+
+type pspec = (rel * int) list
+
+(** val pcol : pspec -> rel -> int option **)
+
+let pcol =
+  lookup
+
+(** val part_of : pspec -> fact -> value option **)
+
+let part_of sp f =
+  match pcol sp (fst f) with
+  | Some i -> nth_error (snd f) i
+  | None -> None
+
+(** val lit_atom : literal -> (rel * pat list) option **)
+
+let lit_atom = function
+| LPos (x, ps) -> Some (x, ps)
+| LNeg (x, ps) -> Some (x, ps)
+| _ -> None
+
+(** val body_var : pspec -> literal list -> string option option **)
+
+let rec body_var sp = function
+| [] -> Some None
+| l0 :: ls' ->
+  (match body_var sp ls' with
+   | Some v ->
+     (match lit_atom l0 with
+      | Some p ->
+        let (x, ps) = p in
+        (match pcol sp x with
+         | Some i ->
+           (match nth_error ps i with
+            | Some p0 ->
+              (match p0 with
+               | PVar y ->
+                 (match v with
+                  | Some z0 ->
+                    if (fun (a : string) b -> a == b || String.equal a b) y z0
+                    then Some v
+                    else None
+                  | None -> Some (Some y))
+               | _ -> None)
+            | None -> None)
+         | None -> Some v)
+      | None -> Some v)
+   | None -> None)
+
+(** val rule_local : pspec -> rule -> bool **)
+
+let rule_local sp r =
+  match body_var sp r.body with
+  | Some o ->
+    (match o with
+     | Some x ->
+       (match pcol sp r.head with
+        | Some i ->
+          (match nth_error r.head_args i with
+           | Some e ->
+             (match e with
+              | EVar y ->
+                (fun (a : string) b -> a == b || String.equal a b) y x
+              | _ -> false)
+           | None -> false)
+        | None -> false)
+     | None -> true)
+  | None -> false
+
+(** val pos_rels : literal list -> rel list **)
+
+let pos_rels ls =
+  flat_map (fun l0 -> match l0 with
+                      | LPos (x, _) -> x :: []
+                      | _ -> []) ls
+
+(** val blocked : rel list -> rule -> bool **)
+
+let blocked l0 r =
+  existsb (fun x -> negb (mem x l0)) (pos_rels r.body)
+
+(** val live_step : rule list -> rel list -> rel list **)
+
+let live_step rs l0 =
+  fold_left (fun acc r ->
+    if (||) (blocked acc r) (mem r.head acc) then acc else r.head :: acc) rs
+    l0
+
+(** val live_iter : int -> rule list -> rel list -> rel list **)
+
+let rec live_iter n0 rs l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> l0)
+    (fun n' ->
+    let l' = live_step rs l0 in
+    if (=) (length l') (length l0) then l0 else live_iter n' rs l')
+    n0
+
+(** val all_rules : prog -> rule list **)
+
+let all_rules p =
+  app (concat p.strata) p.next_rules
+
+(** val state_rels : reldecl list -> rel list **)
+
+let state_rels d =
+  map (fun r -> r.rname) (filter (fun d0 -> role_eqb d0.rrole State) d)
+
+(** val live0 : prog -> db -> rel list **)
+
+let live0 p inp =
+  live_iter (Stdlib.Int.succ (length (all_rules p))) (all_rules p)
+    (app (map fst inp) (state_rels p.decls))
+
+(** val closed_b : rel list -> rule list -> bool **)
+
+let closed_b l0 rs =
+  forallb (fun r -> (||) (blocked l0 r) (mem r.head l0)) rs
+
+(** val body_rels : literal list -> rel list **)
+
+let body_rels ls =
+  flat_map (fun l0 ->
+    match lit_atom l0 with
+    | Some p -> let (x, _) = p in x :: []
+    | None -> []) ls
+
+(** val proj_head : pspec -> prog -> rel -> bool **)
+
+let proj_head sp p h =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&) (has_role p.decls Output (h, []))
+            (negb (mem h (state_rels p.decls))))
+          (match pcol sp h with
+           | Some _ -> false
+           | None -> true))
+        (forallb (fun r -> negb (mem h (body_rels r.body))) (all_rules p)))
+      (forallb (fun r ->
+        negb ((fun (a : string) b -> a == b || String.equal a b) r.head h))
+        p.next_rules))
+    (forallb (fun r ->
+      (||)
+        (negb ((fun (a : string) b -> a == b || String.equal a b) r.head h))
+        (match r.ragg with
+         | Some _ -> false
+         | None -> true))
+      (concat p.strata))
+
+(** val tick_local : pspec -> prog -> db -> bool **)
+
+let tick_local sp p inp =
+  let l0 = live0 p inp in
+  (&&)
+    ((&&) (closed_b l0 (all_rules p))
+      (forallb (fun r ->
+        (||)
+          ((||) (rule_local sp r)
+            ((&&) (proj_head sp p r.head)
+              (match body_var sp r.body with
+               | Some _ -> true
+               | None -> false)))
+          (blocked l0 r))
+        (all_rules p)))
+    (forallb (fun x -> negb (proj_head sp p x)) (map fst inp))
+
+(** val part_restrict : pspec -> value -> db -> db **)
+
+let part_restrict sp q st =
+  filter (fun f ->
+    match part_of sp f with
+    | Some v -> value_eqb v q
+    | None -> true) st
+
+(** val inst_part : pspec -> rule -> env -> value option **)
+
+let inst_part sp r s =
+  match body_var sp r.body with
+  | Some o -> (match o with
+               | Some x -> lookup s x
+               | None -> None)
+  | None -> None
+
+(** val proj_sel : pspec -> (value option -> bool) -> db -> rule -> db **)
+
+let proj_sel sp sel d r =
+  flat_map (fun e ->
+    if sel (inst_part sp r e)
+    then (match eval_exprs e r.head_args with
+          | Some vs -> (r.head, vs) :: []
+          | None -> [])
+    else []) (sols d r)
+
+(** val proj_out : pspec -> prog -> (value option -> bool) -> db -> db **)
+
+let proj_out sp p sel d =
+  flat_map (fun r ->
+    if proj_head sp p r.head then proj_sel sp sel d r else [])
+    (concat p.strata)
+
+(** val tick_d : int -> prog -> db -> db -> (db * (db * db)) option **)
+
+let tick_d fuel p st inp =
+  match run_strata fuel p.strata (add_facts inp st) with
+  | Some d ->
+    Some (d, ((fst (apply_all d p.next_rules [])), (outputs p.decls d)))
+  | None -> None
+
+(** val step_d :
+    (db -> db -> db -> bool) -> int -> prog -> db -> db -> db
+    option * (db * db) option **)
+
+let step_d ok fuel p st inp =
+  match tick_d fuel p st inp with
+  | Some p0 ->
+    let (d, p1) = p0 in
+    let (st', out) = p1 in
+    ((Some d), (if ok inp st' out then Some (st', out) else None))
+  | None -> (None, None)
+
+(** val parts_of : pspec -> db -> value list option **)
+
+let rec parts_of sp = function
+| [] -> Some []
+| f :: fs' ->
+  (match part_of sp f with
+   | Some v ->
+     (match parts_of sp fs' with
+      | Some vs -> Some (v :: vs)
+      | None -> None)
+   | None -> None)
+
+(** val dirty : pspec -> db -> db -> value list option **)
+
+let dirty sp s cur =
+  option_map canon (parts_of sp (app (fresh s cur) (fresh cur s)))
+
+(** val in_vals : value -> value list -> bool **)
+
+let in_vals v ds =
+  existsb (value_eqb v) ds
+
+(** val outside : pspec -> value list -> fact -> bool **)
+
+let outside sp ds f =
+  match part_of sp f with
+  | Some v -> negb (in_vals v ds)
+  | None -> true
+
+(** val part_is : pspec -> value -> fact -> bool **)
+
+let part_is sp q f =
+  match part_of sp f with
+  | Some v -> value_eqb v q
+  | None -> false
+
+(** val outside_sel : value list -> value option -> bool **)
+
+let outside_sel ds = function
+| Some v -> negb (in_vals v ds)
+| None -> true
+
+(** val at_sel : value -> value option -> bool **)
+
+let at_sel q = function
+| Some v -> value_eqb v q
+| None -> false
+
+(** val splice : pspec -> value list -> db -> (value * db) list -> db **)
+
+let splice sp ds full parts =
+  add_facts
+    (flat_map (fun qd -> filter (part_is sp (fst qd)) (snd qd)) parts)
+    (filter (outside sp ds) full)
+
+(** val part_runs :
+    int -> prog -> pspec -> value list -> db -> db ->
+    (value * (db * (db * db))) list option **)
+
+let rec part_runs fuel p sp ds cur inp =
+  match ds with
+  | [] -> Some []
+  | q :: ds' ->
+    (match tick_d fuel p (part_restrict sp q cur) inp with
+     | Some r ->
+       (match part_runs fuel p sp ds' cur inp with
+        | Some rs -> Some ((q, r) :: rs)
+        | None -> None)
+     | None -> None)
+
+(** val resolve :
+    (db -> db -> db -> bool) -> int -> prog -> pspec -> bool -> db -> db ->
+    db -> db option -> (db * db) option -> (db * db) option option **)
+
+let resolve ok fuel p sp loc s cur inp dS r =
+  if db_eqb cur s
+  then Some r
+  else if negb loc
+       then None
+       else (match r with
+             | Some p0 ->
+               let (st, out) = p0 in
+               (match dS with
+                | Some d ->
+                  (match dirty sp s cur with
+                   | Some ds ->
+                     (match part_runs fuel p sp ds cur inp with
+                      | Some rs ->
+                        let st' =
+                          splice sp ds st
+                            (map (fun x -> ((fst x), (fst (snd (snd x))))) rs)
+                        in
+                        let out' =
+                          add_facts
+                            (app
+                              (flat_map (fun x ->
+                                filter (part_is sp (fst x))
+                                  (snd (snd (snd x))))
+                                rs)
+                              (app (proj_out sp p (outside_sel ds) d)
+                                (flat_map (fun x ->
+                                  proj_out sp p (at_sel (fst x)) (fst (snd x)))
+                                  rs)))
+                            (filter (fun f ->
+                              (&&) (outside sp ds f)
+                                (negb (proj_head sp p (fst f))))
+                              out)
+                        in
+                        Some
+                        (if ok inp st' out' then Some (st', out') else None)
+                      | None -> None)
+                   | None -> None)
+                | None -> None)
+             | None -> None)

@@ -77,6 +77,8 @@ type program = {
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
   nets : net_info list; (* outbound requests *)
   egress_report : string list; (* each request's contract, proved *)
+  pspec : (string * int) list; (* partitioned relations and their partition columns (Partition.v) *)
+  part_report : string list; (* what runs in parallel *)
 }
 
 let rec core_ty = function
@@ -1758,6 +1760,196 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
    report)
 
+(* ---------- partitions ----------
+
+   [partition lobby, stage by l.]: those state relations are partitioned by
+   their column [l]. The core gets a partition spec (theories/Partition.v):
+   each partitioned relation with its partition column. The named state
+   relations are the start; a view or output whose rules read partitioned
+   facts with one partition variable, and keep it in one of its columns,
+   follows them. This is untrusted guessing: the verified [rule_local] and
+   [tick_local] decide what may run in parallel. A rule that reads across
+   partitions is fine when it reacts to an event (it needs an input fact that
+   only some ticks have); those ticks run alone. One that can fire in every
+   tick is an error, since then no tick could run in parallel. *)
+
+let show_pat = function
+  | C.PVar x when String.length x > 0 && x.[0] = '%' -> "(an expression)"
+  | C.PVar x -> x
+  | C.PWild -> "_"
+  | C.PConst v -> Zint.show_value v
+
+let show_atom (x, ps) = x ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
+
+let show_var x = if String.length x > 0 && x.[0] = '%' then "an expression" else x
+
+(* Why a rule is not local (Partition.rule_local), for the message. *)
+let cross_reason (spec : (string * int) list) (rels : (string * rel_info) list) (r : C.rule) : string =
+  let col_name rel i =
+    match List.assoc_opt rel rels with
+    | Some ri -> (match List.nth_opt ri.cols i with Some (cn, _) -> cn | None -> string_of_int i)
+    | None -> string_of_int i
+  in
+  let atoms =
+    List.filter_map
+      (fun l ->
+        match l with
+        | C.LPos (x, ps) | C.LNeg (x, ps) -> (
+            match List.assoc_opt x spec with
+            | Some i -> Some ((x, ps), i, (match l with C.LNeg _ -> "not " | _ -> ""))
+            | None -> None)
+        | _ -> None)
+      r.C.body
+  in
+  match List.find_opt (fun (( _, ps), i, _) -> match List.nth_opt ps i with Some (C.PVar _) -> false | _ -> true) atoms with
+  | Some (((x, ps) as a), i, neg) ->
+      Printf.sprintf "it reads %s%s without naming one partition: its partition column %s is %s there" neg (show_atom a)
+        (col_name x i)
+        (match List.nth_opt ps i with Some C.PWild -> "_" | Some (C.PConst _) -> "a constant" | _ -> "missing")
+  | None -> (
+      let var (((_, ps), i, _) : (string * C.pat list) * int * string) =
+        match List.nth_opt ps i with Some (C.PVar y) -> y | _ -> ""
+      in
+      match List.sort_uniq compare (List.map var atoms) with
+      | a :: b :: _ ->
+          let at v = List.find (fun x -> var x = v) atoms in
+          let (aa, _, na) = at a and (ab, _, nb) = at b in
+          Printf.sprintf "it reads %s%s and %s%s, which are in two partitions (%s and %s)" na (show_atom aa) nb
+            (show_atom ab) (show_var a) (show_var b)
+      | [ x ] -> (
+          let (a, _, _) = List.hd atoms in
+          match List.assoc_opt r.C.head spec with
+          | None ->
+              Printf.sprintf
+                "it makes %s facts from facts of one partition (%s, partition %s), but %s has no column for the partition: give %s one that holds %s"
+                r.C.head (show_atom a) (show_var x) r.C.head r.C.head (show_var x)
+          | Some i ->
+              Printf.sprintf "its head does not put the partition variable %s in %s's partition column %s" (show_var x)
+                r.C.head (col_name r.C.head i))
+      | [] -> "it reads across partitions")
+
+let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : (C.rule * pos) list) (prog : C.prog)
+    : (string * int) list * string list =
+  match List.filter_map (function DPartition (rs, col, p) -> Some (rs, col, p) | _ -> None) decls with
+  | [] -> ([], [])
+  | _ :: (_, _, p) :: _ -> error p "only one partition declaration is allowed: list every partitioned relation in it"
+  | [ (names, col, _) ] ->
+      let ty = ref None in
+      let named =
+        List.map
+          (fun (n, q) ->
+            if List.length (List.filter (fun (m, _) -> m = n) names) > 1 then error q "%s is named twice" n;
+            match List.assoc_opt n rels with
+            | None -> error q "unknown relation %s" n
+            | Some ri when ri.role <> RState ->
+                error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
+            | Some ri ->
+                let rec idx i = function
+                  | [] -> error q "%s has no column %s to partition it by" n col
+                  | (cn, t) :: rest -> if cn = col then (i, t) else idx (i + 1) rest
+                in
+                let i, t = idx 0 ri.cols in
+                (match !ty with
+                 | None -> ty := Some (n, t)
+                 | Some (m, t0) when t0 <> t ->
+                     error q "%s's column %s is %s, but %s's is %s: a partition column has one type" n col (show_sty t)
+                       m (show_sty t0)
+                 | Some _ -> ());
+                (n, i))
+          names
+      in
+      (* views and outputs that follow the partitioned relations *)
+      let spec = ref named in
+      let derived = List.filter_map (fun (n, ri) -> if ri.role = RView || ri.role = ROutput then Some n else None) rels in
+      let changed = ref true in
+      while !changed do
+        changed := false;
+        List.iter
+          (fun n ->
+            if not (List.mem_assoc n !spec) then
+              let cols =
+                List.filter_map
+                  (fun ((r : C.rule), _) ->
+                    if r.C.head <> n then None
+                    else
+                      match C.body_var !spec r.C.body with
+                      | Some (Some x) ->
+                          let rec find i = function
+                            | [] -> Some (-1)
+                            | C.EVar y :: _ when y = x -> Some i
+                            | _ :: rest -> find (i + 1) rest
+                          in
+                          find 0 r.C.head_args
+                      | _ -> None)
+                  rules
+              in
+              match cols with
+              | j :: rest when j >= 0 && List.for_all (( = ) j) rest ->
+                  spec := !spec @ [ (n, j) ];
+                  changed := true
+              | _ -> ())
+          derived
+      done;
+      let spec = !spec in
+      let tick_names = if List.mem_assoc "tick" rels then [ "tick" ] else [] in
+      let fake names = List.map (fun n -> (n, [])) names in
+      (* a rule making an output from one partition without naming it
+         (Partition.proj_head): local too *)
+      let proj_rule (r : C.rule) = C.proj_head spec prog r.C.head && C.body_var spec r.C.body <> None in
+      (* a rule that reads across partitions and can fire in every tick *)
+      let always = C.live0 prog (fake tick_names) in
+      List.iter
+        (fun ((r : C.rule), rp) ->
+          if (not (C.rule_local spec r)) && (not (proj_rule r)) && not (C.blocked always r) then
+            error rp
+              "this rule reads more than one partition (partition by %s), and it can fire in every tick:\n    %s\n  %s.\n  Give it one partition variable, or make it react to an event (an input fact only some ticks have, such as a message): those ticks run alone, the others in parallel."
+              col (Option.value ~default:"" (span_of rp)) (cross_reason spec rels r))
+        rules;
+      (* which kinds of tick run alone *)
+      let has n = List.mem_assoc n rels in
+      let inputs_of_role f = List.filter_map (fun (n, ri) -> if ri.role = RInput && f n then Some n else None) rels in
+      let platform = [ "request"; "segment"; "form"; "tick"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ] in
+      let msgs = List.filter_map (function DMsg (true, _, name, _, _) -> Some name | _ -> None) decls in
+      let others = inputs_of_role (fun n -> not (List.mem n platform) && not (List.mem n msgs)) in
+      let ws = List.filter has [ "ws_msg"; "ws_arg" ] in
+      let events =
+        (if has "request" then [ ("HTTP requests", List.filter has [ "request"; "segment"; "form" ]) ] else [])
+        @ List.map (fun m -> (m, ws @ [ m ])) msgs
+        @ (if ws <> [] then [ ("other messages", ws) ] else [])
+        @ List.filter_map
+            (fun (n, what) -> if has n then Some (what, [ n ]) else None)
+            [ ("ws_open", "connections opening"); ("ws_close", "connections closing"); ("boot", "boot"); ("clock", "clock") ]
+        @ List.map (fun n -> (n, [ n ])) others
+      in
+      let alone, parallel =
+        List.partition_map
+          (fun (what, names) ->
+            let inp = fake (tick_names @ names) in
+            if C.tick_local spec prog inp then Right what
+            else
+              let l = C.live0 prog inp in
+              let lines =
+                List.sort_uniq compare
+                  (List.filter_map
+                     (fun ((r : C.rule), rp) ->
+                       if (not (C.rule_local spec r)) && (not (proj_rule r)) && not (C.blocked l r)
+                       then Some rp.line else None)
+                     rules)
+              in
+              Left (Printf.sprintf "%s (line%s %s)" what (if List.length lines = 1 then "" else "s")
+                      (String.concat ", " (List.map string_of_int lines))))
+          events
+      in
+      let followers = List.length spec - List.length named in
+      let report =
+        [ Printf.sprintf "partitioned by %s (theories/Partition.v): %d state relation%s, and %d view%s and outputs that follow them"
+            col (List.length named) (if List.length named = 1 then "" else "s") followers (if followers = 1 then "" else "s") ]
+        @ (if parallel <> [] then [ "  ticks of different partitions run in parallel: " ^ String.concat ", " parallel ] else [])
+        @ (if alone <> [] then [ "  ticks that read across partitions, and run alone: " ^ String.concat ", " alone ] else [])
+        @ if parallel = [] then [ "WARNING: no kind of tick can run in parallel with another" ] else []
+      in
+      (spec, report)
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
@@ -2780,7 +2972,8 @@ let compile ?(file = "") (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
-  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
+  let pspec, part_report = partitioning decls rels rules prog in
+  { prog; init; pspec; part_report; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;

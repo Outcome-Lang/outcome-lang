@@ -1,4 +1,14 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof)
+ (modules :standard \ parload parcpu parcheck)
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc unix))
+
+; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
+; and parallel against serial ticks on any program (all need OCaml 5)
+(executables
+ (names parload parcpu parcheck)
+ (modules parload parcpu parcheck)
+ (enabled_if (>= %{ocaml_version} 5.0))
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix))

@@ -168,6 +168,8 @@ sources contain no `Admitted`.
 | `theories/Outcomes.v` | `key_holds`, `answers_holds`, `never_holds`; executable `key_check`, `answers_check`, `never_check`; runs (`reachable`) | checkers decide their properties exactly (`*_check_correct`); `invariant_principle` for runs |
 | `examples/Examples.v` | static server and reverse proxy | checker accepts/rejects the right programs; concrete ticks |
 | `examples/ServerProof.v` | server fixed with a 405 rule | `server2_exactly_one`: for **every** state and input batch, each request gets exactly one response. `server2_always_answers`: the same on every run |
+| `theories/Parallel.v` | a batch of ticks run on one state and committed in `rid` order (`step`, `commit_count`) | `commit_serial`: the committed results are exactly those of a serial run. `commit_progress`: every batch commits a tick. `serial_outputs`, `commit_outputs`: each committed tick is a tick of a reachable state |
+| `theories/Partition.v` | partitioned state: local rules and ticks (`rule_local`, `proj_head`, `tick_local`), a tick brought up to date on the partitions that changed (`dirty`, `proj_out`, `resolve`), the scheduler (`sched`) | `tick_part`, `run_part`, `tick_decompose`: a local tick restricted to a partition is the tick of the state restricted to it. `proj_facts`, `patch_out`: outputs made from one partition without naming it. `resolve_correct`: the brought-up-to-date tick is the tick on the current state. `sched_serial`, `sched_outputs`: a batch commits a serial run |
 
 ### What the server proof assumes
 

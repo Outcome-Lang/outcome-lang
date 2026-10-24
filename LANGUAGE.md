@@ -1051,6 +1051,124 @@ c.on("welcome", w => console.log(w.code));  // typed messages from the server
 So an existing TypeScript or JavaScript front end (or a mobile app) can use an ol server.
 The generated code uses only erasable TypeScript syntax, and passes `tsc --strict`.
 
+## Ticks in parallel
+
+`ol run` runs several ticks at once on worker domains (`--workers N`; by default the
+machine's cores, at most 8; `--workers 1`, and dev mode, run one at a time). The
+runtime is built with OCaml 5 for this (the `ol-dev:par` image, `docker/par`; with
+OCaml 4 every tick runs on the main thread). Whatever runs in parallel, what clients
+see is a serial run in `rid` order: every reply, message, stored fact and replica
+update is the one that running the ticks one at a time would have produced.
+
+Each event gets its `rid` when it arrives, so its inputs are fixed before its tick
+runs. Waiting events are taken in `rid` order, a batch at a time, and all ticks of a
+batch run on the current state. They are then committed in order, as long as each
+one computed what it would have computed serially:
+
+- a tick that left the state as it was (a GET, a message that is only answered)
+  commits as it is, and so does the first tick that changes the state;
+- the ticks after one that changed the state started from a state that is no longer
+  current, so they run again, in the next batch (unless the state is partitioned,
+  below).
+
+`Parallel.commit_serial` (`theories/Parallel.v`) proves that the committed results are
+exactly those of a serial run of the same events, and `Parallel.serial_outputs` that
+each is a tick of a state `Platform.reach_ev` covers, so every property holds of
+everything a parallel run stores and sends. The scheduler's decision
+(`commit_count`) is that extracted function.
+
+So reads scale with cores, and writes serialize: a program that changes its state on
+almost every tick gains nothing, unless its state is partitioned. When running ticks
+again wastes, on average, more than half of what running them in parallel took, the
+runtime takes fewer at a time, and tries more again after a while (`OL_PAR_FIXED=1`
+keeps every batch as wide as the workers); this only changes speed, never results.
+
+### Partitions
+
+```
+partition lobby, stage, pname, at, viewer by l.
+```
+
+says that each fact of these state relations belongs to the partition its column `l`
+names: here, a lobby. Every relation listed must be state, with a column `l`, of the
+same type in all of them. The views and outputs that follow from them are found by
+the compiler: one whose rules read the facts of one partition, and keep its value in
+one of their columns, is in that partition too. Everything else is global: inputs,
+the state not listed, and the other views.
+
+A rule is *local* when every partitioned fact it reads (with or without `not`) is in
+one partition, named by one variable in their partition columns, and its head is in
+that partition too; or when it reads no partitioned facts at all. An output that no
+rule reads, such as a reply to a request or a message to a connection, may also be
+made from one partition without naming it:
+`response(rid, 200, "text/html", page(rows)) :- items(rid, room, rows)` is local
+although `response` has no column for the room. A tick is local when every rule that
+can fire in it is local; a rule cannot fire when it reads, positively, a relation
+that has no facts in this tick (an input this event does not have, or a view only
+such rules make). So a rule may read across partitions as long
+as it reacts to an event: in Friendzi, joining checks that the connection is in no
+lobby (`not at(c, _, _)`), but only on ticks with a `join` message.
+
+Ticks of different partitions run in parallel. A local tick computed on a state that
+others have changed since is brought up to date by running it again on just the
+partitions that changed, each alone with the global facts (`Partition.resolve`),
+which costs little when partitions are small. A tick that changes a global fact makes
+the ticks after it in its batch run again in full, and a tick that is not local
+commits only when nothing changed before it in its batch. Neither is ever wrong; it
+is only slower.
+
+What is proved (`theories/Partition.v`):
+
+- `tick_decompose`: for a local tick, the tick restricted to a partition (and the
+  global facts) is the tick of the state restricted to that partition, restricted to
+  it, for the next state and the outputs alike (except the outputs made from one
+  partition without naming it, which `patch_out` covers); `tick_part` and `run_part`
+  say the same for any set of partitions.
+- `resolve_correct`: a tick brought up to date this way is exactly the tick on the
+  current state.
+- `sched_serial`: what a batch commits is a serial run of its ticks in `rid` order;
+  `sched_outputs`: each committed tick is a tick of a reachable state, so the
+  properties hold of everything it stores and sends.
+
+The last two assume that the ticks of that serial run finish within the fuel bound
+(`Termination.tick_terminates`: every tick does, for a large enough bound; the
+runtime's bound of 100000 rounds is never reached in practice). The partitions a
+tick is run again on, and whether it is local, are computed by the same extracted
+functions (`dirty`, `tick_local`).
+
+The compiler reports what runs in parallel:
+
+```
+partitioned by r (theories/Partition.v): 3 state relations, and 3 views and outputs that follow them
+  ticks of different partitions run in parallel: say, make, other messages, clock
+```
+
+and rejects a rule that reads across partitions and can fire in every tick, since
+then no tick could run in parallel:
+
+```
+rooms.ol:20:1: this rule reads more than one partition (partition by r), and it can fire in every tick:
+    owners(o) :- room(r, o).
+  it makes owners facts from facts of one partition (room(r, o), partition r), but owners has no column for the partition: give owners one that holds r.
+  Give it one partition variable, or make it react to an event (an input fact only some ticks have, such as a message): those ticks run alone, the others in parallel.
+```
+
+A view, unlike such an output, must keep the partition in a column when it is made
+from one partition, since rules read it: here `owners(r, o) :- room(r, o).`, with
+`view owners(r: str, o: int)`.
+
+An output made from one partition without naming it is brought up to date by the
+partition each instance of its rules read: the instances that read a partition that
+changed are made again on that partition alone, the others are kept
+(`Partition.proj_out`; `patch_out` proves the result is the tick's outputs on the
+current state).
+
+The other errors of a `partition` declaration name the relation: `only one partition
+declaration is allowed: list every partitioned relation in it`, `unknown relation R`,
+`R is named twice`, `only state relations are partitioned; R is not state (views and
+outputs follow from their rules)`, `R has no column l to partition it by`, `R's column
+l is str, but S's is int: a partition column has one type`.
+
 ## What is trusted
 
 | part | status |
@@ -1085,6 +1203,10 @@ The generated code uses only erasable TypeScript syntax, and passes `tsc --stric
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
+| scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
+| guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
+| running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
+| OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
