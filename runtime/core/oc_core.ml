@@ -5736,6 +5736,57 @@ let scoped r v i c st =
   let xs = scope_vals v c st in
   filter (fun f -> sees_in xs i (snd f)) (rows_of r st)
 
+(** val same_vals : value list -> value list -> bool **)
+
+let same_vals xs ys =
+  (&&) (forallb (fun x -> existsb (value_eqb x) ys) xs)
+    (forallb (fun y -> existsb (value_eqb y) xs) ys)
+
+(** val view_rows : int -> value list -> db -> db **)
+
+let view_rows i xs d =
+  filter (fun f -> sees_in xs i (snd f)) d
+
+(** val rel_prep : rel -> db -> db -> ((db * db) * db) * db **)
+
+let rel_prep r old new0 =
+  ((((rows_of r old), (rows_of r new0)), (removed r old new0)),
+    (added r old new0))
+
+(** val conn_scope :
+    rel -> Big_int_Z.big_int -> db -> db -> (value list * value list) * bool **)
+
+let conn_scope v c vo vn =
+  let xo = scope_vals v c vo in
+  let xn = scope_vals v c vn in ((xo, xn), (same_vals xo xn))
+
+(** val conn_sync :
+    rel -> int -> ((value list * value list) * bool) ->
+    (((db * db) * db) * db) -> string list **)
+
+let conn_sync r i sc prep0 =
+  let (p, same) = sc in
+  let (xo, xn) = p in
+  let (p0, add0) = prep0 in
+  let (p1, rem) = p0 in
+  let (ro, rn) = p1 in
+  if same
+  then (match rem with
+        | [] ->
+          (match add0 with
+           | [] -> []
+           | _ :: _ ->
+             app
+               (map (fun f -> encode (del_name r) (snd f))
+                 (view_rows i xn rem))
+               (map (fun f -> encode (add_name r) (snd f))
+                 (view_rows i xn add0)))
+        | _ :: _ ->
+          app
+            (map (fun f -> encode (del_name r) (snd f)) (view_rows i xn rem))
+            (map (fun f -> encode (add_name r) (snd f)) (view_rows i xn add0)))
+  else sync_texts r (view_rows i xo ro) (view_rows i xn rn)
+
 (** val import_rule : rel -> rel -> string list -> rule **)
 
 let import_rule imp r xs =

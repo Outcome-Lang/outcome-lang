@@ -702,7 +702,10 @@ connection sees exactly the `player` facts whose `lobby` column holds a value it
 switches lobby); the platform sends each connection the facts that came into or left its
 view. `Replica.scoped_correct` proves that each connection's copy is exactly its view of
 the server's state, and `Replica.scoped_props` that it satisfies the server's
-properties. Relations that are not shared, such as secrets, are never sent.
+properties. Relations that are not shared, such as secrets, are never sent. The server
+diffs each shared relation once per tick and routes the changes to the connections whose
+scope they are in (`Replica.conn_sync_correct`: exactly the same messages), so with many
+lobbies a tick's sharing costs about one pass over the state, not one per connection.
 
 A client keeps a copy:
 
@@ -1241,6 +1244,8 @@ l is str, but S's is int: a partition column has one type`.
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
 | with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
+| each connection's share of a tick's changes, computed once for all connections (`rel_prep`, `conn_scope`, `conn_sync`): the same messages as each connection's `sync_texts` of its `scoped` views, on sorted states (checked with `sorted_b`) | proved in Rocq (`Replica.conn_sync_correct`), extracted to OCaml |
+| the glue around it (`Server.share_texts`): calling those per relation and connection in `shares` order, falling back to the definition on unsorted states, skipping a relation whose diff is empty while its scope relation is unchanged | trusted, small; `runtime/test/share_agrees.ml` checks it against the definition on 20k random ticks |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,

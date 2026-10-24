@@ -1044,6 +1044,19 @@ val sees_in : value list -> int -> value list -> bool
 
 val scoped : rel -> rel -> int -> Big_int_Z.big_int -> db -> db
 
+val same_vals : value list -> value list -> bool
+
+val view_rows : int -> value list -> db -> db
+
+val rel_prep : rel -> db -> db -> ((db * db) * db) * db
+
+val conn_scope :
+  rel -> Big_int_Z.big_int -> db -> db -> (value list * value list) * bool
+
+val conn_sync :
+  rel -> int -> ((value list * value list) * bool) -> (((db * db) * db) * db)
+  -> string list
+
 val import_rule : rel -> rel -> string list -> rule
 
 val next_wf : reldecl list -> (rel * prop) -> bool
