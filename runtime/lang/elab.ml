@@ -3056,8 +3056,20 @@ let compile ?(file = "") (src : string) : program =
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
     nets; egress_report }
 
+(* The rules of a program that make facts of [n], and how many read it. *)
+let rules_of (p : program) = List.concat p.prog.C.strata @ p.prog.C.next_rules
+let makes (p : program) (n : string) = List.exists (fun (r : C.rule) -> r.C.head = n) (rules_of p)
+let readers (p : program) (n : string) =
+  List.length
+    (List.filter
+       (fun (r : C.rule) -> List.exists (function C.LPos (x, _) | C.LNeg (x, _) -> x = n | _ -> false) r.C.body)
+       (rules_of p))
+
 (* A server and the client program it serves must agree on every message:
-   what one sends, the other receives, with the same field types. *)
+   what one sends, the other receives, with the same field types. And a
+   message one of them declares it sends must be sent by some rule of it:
+   otherwise the other's rules for it can never fire (a page waiting for an
+   answer to a request it never makes waits forever). *)
 let check_agreement (server : program) (client : program) : string list =
   let show ts =
     String.concat ", " (List.map (function C.TInt -> "int" | C.TStr -> "str" | _ -> "bool") ts)
@@ -3085,6 +3097,20 @@ let check_agreement (server : program) (client : program) : string list =
         if List.mem_assoc n server.msgs_out then None
         else Some (Printf.sprintf "the client receives %s(%s) but the server never sends it" n (show ts)))
       client.msgs_in
+  @ (let unsent who other sender receiver =
+       List.filter_map
+         (fun (n, ts) ->
+           if makes sender n then None
+           else
+             let k = readers receiver n in
+             Some
+               (Printf.sprintf "%s declares that it sends %s(%s), but no rule of it makes %s facts, so it never sends it%s" who n
+                  (show ts) n
+                  (if k = 0 then ""
+                   else Printf.sprintf ": the %d %s %s that react to it can never fire" k other (if k = 1 then "rule" else "rules"))))
+         sender.msgs_out
+     in
+     unsent "the client" "server" client server @ unsent "the server" "client" server client)
 
 (* ---------- checking a server and its client against each other ---------- *)
 

@@ -740,6 +740,11 @@ keeps the client's properties.
 `ol check` on a server that serves a client also checks the pair:
 
 - the protocol: the same messages, with the same field types, both ways;
+- every message a side declares it sends is sent by some rule of it. Otherwise the other
+  side’s rules for it can never fire, and a page that waits for the answer to a request
+  it never makes waits forever:
+  `the client declares that it sends open_post(int), but no rule of it makes open_post
+  facts, so it never sends it: the 2 server rules that react to it can never fire`;
 - the shared relations: the same columns;
 - the client's properties of its copies, proved from the server's;
 - the sender's properties decide every condition the receiving program's rules put on a
