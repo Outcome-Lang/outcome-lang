@@ -379,6 +379,317 @@ let rec parse_decl s =
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 
+(* ---------- page templates ----------
+
+   page {
+     <main>
+       <h1>todo</h1>
+       <ul #list>
+         {for todo(i, t, d)}
+           <li #row[i] class={if d then "done" else "open"}>{t}</li>
+         {/for}
+       </ul>
+     </main>
+   }
+
+   is a set of rules for the page's facts: each element is a node fact, each
+   attribute an attr fact, and the text inside an element (literal text and
+   {expressions}) its text fact. [#name] names an element (its kind) and
+   [#name[expr]] gives it a key; an unnamed element gets a kind from its
+   position and its parent's key. {for literals} ... {/for} adds a rule body
+   (atoms, not, conditions) to everything inside it, and {if cond} ... {/if}
+   a condition ({if c then a else b}, with then, is an expression). Nothing here is checked by itself: the rules go through the
+   compiler and the verified checker like any others. *)
+
+type tattr = TStr of string | TExpr of expr | TFlag
+
+type titem =
+  | TElem of telem
+  | TText of string
+  | TTextExpr of expr
+  | TFor of literal list * titem list
+
+and telem = {
+  tag : string;
+  tkind : string option;
+  tkey : expr option;
+  tattrs : (string * tattr) list;
+  kids : titem list;
+  tpos : pos;
+  tsrc : string; (* the opening tag, for messages *)
+}
+
+let void_tags = [ "input"; "br"; "hr"; "img"; "area"; "col"; "source"; "wbr" ]
+
+(* The page's relations, declared by a program that has a page block. *)
+let page_rels =
+  [ (ROutput, "node", [ ("kind", TyStr); ("key", TyInt); ("parent", TyStr); ("pkey", TyInt); ("pos", TyInt); ("tag", TyStr) ]);
+    (ROutput, "text", [ ("kind", TyStr); ("key", TyInt); ("value", TyStr) ]);
+    (ROutput, "attr", [ ("kind", TyStr); ("key", TyInt); ("name", TyStr); ("value", TyStr) ]);
+    (RInput, "click", [ ("rid", TyInt); ("kind", TyStr); ("key", TyInt) ]);
+    (RInput, "submitted", [ ("rid", TyInt); ("kind", TyStr); ("key", TyInt) ]);
+    (RInput, "field", [ ("rid", TyInt); ("name", TyStr); ("value", TyStr) ]) ]
+
+(* the tokens of a piece of the template, at its place in the file *)
+let sub_state (text : string) (p : pos) : st =
+  let toks =
+    Array.map
+      (fun (t, (q : pos)) ->
+        (t, if q.line = 1 then { line = p.line; col = p.col + q.col - 1 } else { q with line = p.line + q.line - 1 }))
+      (Lexer.tokenize text)
+  in
+  { toks; i = 0; slice = (fun _ _ -> text) }
+
+let at_end s what = if peek s <> EOF then error (pos s) "unexpected %s in %s" (show_token (peek s)) what
+
+let parse_page (raw : string) (base : pos) : decl list =
+  let n = String.length raw in
+  let i = ref 0 in
+  let line = ref base.line and col = ref base.col in
+  let here () = { line = !line; col = !col } in
+  let adv () =
+    if !i < n then begin
+      if raw.[!i] = '\n' then (incr line; col := 1) else incr col;
+      incr i
+    end
+  in
+  let peekc k = if !i + k < n then Some raw.[!i + k] else None in
+  let skip_ws () = while !i < n && String.contains " \n\t\r" raw.[!i] do adv () done in
+  let name () =
+    let start = !i in
+    while
+      !i < n
+      && match raw.[!i] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | ':' -> true | _ -> false
+    do
+      adv ()
+    done;
+    if !i = start then error (here ()) "expected a name";
+    String.sub raw start (!i - start)
+  in
+  (* up to the matching close, past it; returns the text inside and where it starts *)
+  let delimited opening closing =
+    adv ();
+    let p = here () in
+    let start = !i in
+    let depth = ref 1 in
+    while !depth > 0 do
+      if !i >= n then error p "unclosed %c" opening;
+      let c = raw.[!i] in
+      if c = '"' then begin
+        adv ();
+        while !i < n && raw.[!i] <> '"' do
+          if raw.[!i] = '\\' then adv ();
+          adv ()
+        done
+      end
+      else if c = opening then incr depth
+      else if c = closing then decr depth;
+      if !depth > 0 then adv ()
+    done;
+    let text = String.sub raw start (!i - start) in
+    adv ();
+    (text, p)
+  in
+  let expr_of text p =
+    let s = sub_state text p in
+    let e = parse_expr s in
+    at_end s "{...}";
+    e
+  in
+  let rec items (close : string) : titem list =
+    (* close: "" at the end of the page, "</tag>", "{/for}" or "{/if}" *)
+    let acc = ref [] in
+    let text = Buffer.create 16 in
+    let flush () =
+      if Buffer.length text > 0 then begin
+        acc := TText (Buffer.contents text) :: !acc;
+        Buffer.clear text
+      end
+    in
+    let fin = ref false in
+    while not !fin do
+      if !i >= n then begin
+        if close <> "" then error (here ()) "missing %s" close;
+        fin := true
+      end
+      else if raw.[!i] = '<' && peekc 1 = Some '/' then begin
+        flush ();
+        let p = here () in
+        adv ();
+        adv ();
+        let t = String.lowercase_ascii (name ()) in
+        skip_ws ();
+        if peekc 0 <> Some '>' then error (here ()) "expected > after </%s" t;
+        adv ();
+        if close <> "</" ^ t ^ ">" then
+          error p "</%s> does not close anything here%s" t (if close = "" then "" else " (expected " ^ close ^ ")");
+        fin := true
+      end
+      else if raw.[!i] = '<' then begin
+        flush ();
+        acc := TElem (element ()) :: !acc
+      end
+      else if raw.[!i] = '{' then begin
+        flush ();
+        let body, p = delimited '{' '}' in
+        let t = String.trim body in
+        let starts kw = String.length t > String.length kw && String.sub t 0 (String.length kw) = kw in
+        if t = "/for" || t = "/if" then begin
+          if close <> "{" ^ t ^ "}" then error p "{%s} does not close anything here" t;
+          fin := true
+        end
+        else if starts "for " || starts "for\n" then begin
+          let s = sub_state body p in
+          advance s;
+          let ls = sep_by s parse_literal "," in
+          at_end s "{for ...}";
+          acc := TFor (ls, items "{/for}") :: !acc
+        end
+        else if (starts "if " || starts "if\n")
+                && not (Array.exists (fun (tok, _) -> tok = KW "then") (sub_state body p).toks) then begin
+          (* {if cond} ... {/if}; an {if c then a else b} is an expression *)
+          let s = sub_state body p in
+          advance s;
+          let e = parse_expr s in
+          at_end s "{if ...}";
+          acc := TFor ([ LExpr e ], items "{/if}") :: !acc
+        end
+        else acc := TTextExpr (expr_of body p) :: !acc
+      end
+      else begin
+        Buffer.add_char text raw.[!i];
+        adv ()
+      end
+    done;
+    flush ();
+    List.rev !acc
+  and element () : telem =
+    let p = here () in
+    let start = !i in
+    adv ();
+    let tag = String.lowercase_ascii (name ()) in
+    let kind = ref None and key = ref None and attrs = ref [] in
+    let rec attributes () =
+      skip_ws ();
+      match peekc 0 with
+      | Some '>' -> adv (); false
+      | Some '/' when peekc 1 = Some '>' -> adv (); adv (); true
+      | Some '#' ->
+          adv ();
+          kind := Some (name ());
+          if peekc 0 = Some '[' then begin
+            let t, kp = delimited '[' ']' in
+            key := Some (expr_of t kp)
+          end;
+          attributes ()
+      | Some _ ->
+          let a = name () in
+          skip_ws ();
+          (if peekc 0 = Some '=' then begin
+             adv ();
+             skip_ws ();
+             match peekc 0 with
+             | Some '"' ->
+                 adv ();
+                 let b = Buffer.create 8 in
+                 while !i < n && raw.[!i] <> '"' do
+                   Buffer.add_char b raw.[!i];
+                   adv ()
+                 done;
+                 if !i >= n then error p "unclosed \" in <%s>" tag;
+                 adv ();
+                 attrs := (a, TStr (Buffer.contents b)) :: !attrs
+             | Some '{' ->
+                 let t, tp = delimited '{' '}' in
+                 attrs := (a, TExpr (expr_of t tp)) :: !attrs
+             | _ -> error (here ()) "expected \"...\" or {...} after %s=" a
+           end
+           else attrs := (a, TFlag) :: !attrs);
+          attributes ()
+      | None -> error p "unclosed <%s" tag
+    in
+    let self_closed = attributes () in
+    let src = String.sub raw start (!i - start) in
+    let kids = if self_closed || List.mem tag void_tags then [] else items ("</" ^ tag ^ ">") in
+    { tag; tkind = !kind; tkey = !key; tattrs = List.rev !attrs; kids; tpos = p; tsrc = src }
+  in
+  let top = items "" in
+  (* ---- the rules ---- *)
+  let rules = ref [] in
+  let add rel args conds (p : pos) src =
+    Hashtbl.replace spans (p.line, p.col) src;
+    rules := DRule (false, { hname = rel; hargs = args; hagg = None; hpos = p }, conds) :: !rules
+  in
+  let str s p = { e = EStr s; pos = p } in
+  (* the text inside an element: runs of white space are one space, and the
+     ends are trimmed; text under {for} / {if} is a text fact of its own *)
+  let squeeze s =
+    let b = Buffer.create (String.length s) in
+    let sp = ref false in
+    String.iter
+      (fun c ->
+        if String.contains " \n\t\r" c then sp := true
+        else begin
+          if !sp then Buffer.add_char b ' ';
+          sp := false;
+          Buffer.add_char b c
+        end)
+      s;
+    if !sp then Buffer.add_char b ' ';
+    Buffer.contents b
+  in
+  let rec texts (kind, key) conds kids p src =
+    (* white space across a line break is layout, not text *)
+    let layout s = String.trim s = "" && String.contains s '\n' in
+    let pieces =
+      List.filter_map
+        (function TText s when not (layout s) -> Some (`S (squeeze s)) | TTextExpr e -> Some (`E e) | _ -> None)
+        kids
+    in
+    let lstrip s = if String.length s > 0 && s.[0] = ' ' then String.sub s 1 (String.length s - 1) else s in
+    let rstrip s = let k = String.length s in if k > 0 && s.[k - 1] = ' ' then String.sub s 0 (k - 1) else s in
+    let pieces = match pieces with `S s :: r -> `S (lstrip s) :: r | l -> l in
+    let pieces = match List.rev pieces with `S s :: r -> List.rev (`S (rstrip s) :: r) | _ -> pieces in
+    let pieces = List.filter (function `S "" -> false | _ -> true) pieces in
+    (match pieces with
+     | [] -> ()
+     | first :: rest ->
+         let ex = function `S s -> str s p | `E e -> e in
+         let e = List.fold_left (fun acc x -> { e = EBin ("++", acc, ex x); pos = p }) (ex first) rest in
+         add "text" [ kind; key; e ] conds p src);
+    List.iter (function TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src | _ -> ()) kids
+  in
+  let counter = ref 0 in
+  let rec walk ~inside (parent : expr * expr) keyed conds (kids : titem list) =
+    List.iter
+      (function
+        | TElem el ->
+            let p = el.tpos in
+            let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
+            let key, keyed =
+              match el.tkey with Some k -> (k, true) | None -> (snd parent, keyed)
+            in
+            if not keyed then
+              error p "<%s> is repeated by {for ...}: give it a key, like <%s #item[i]>" el.tag el.tag;
+            let me = (str kind p, key) in
+            add "node" [ fst me; key; fst parent; snd parent; { e = EInt !counter; pos = p }; str el.tag p ] conds p el.tsrc;
+            incr counter;
+            List.iter
+              (fun (a, v) ->
+                let ve = match v with TStr s -> str s p | TExpr e -> e | TFlag -> str "" p in
+                add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
+              el.tattrs;
+            texts me conds el.kids p el.tsrc;
+            walk ~inside:true me keyed conds el.kids
+        | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body
+        (* an element's text is its text fact (see texts) *)
+        | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
+        | TTextExpr e -> if not inside then error e.pos "text outside an element")
+      kids
+  in
+  walk ~inside:false (str "root" base, { e = EInt 0; pos = base }) true [] top;
+  List.rev !rules
+
 let parse_program (src : string) : decl list =
   let starts =
     let l = ref [ 0 ] in
@@ -404,5 +715,24 @@ let parse_program (src : string) : decl list =
     Buffer.contents buf
   in
   let s = { toks = Lexer.tokenize src; i = 0; slice } in
-  let rec loop acc = if peek s = EOF then List.rev acc else loop (parse_decl s :: acc) in
-  loop []
+  let has_page = ref false in
+  let rec loop acc =
+    match (peek s, peek2 s) with
+    | EOF, _ -> List.rev acc
+    | IDENT "page", TEMPLATE raw ->
+        advance s;
+        let p = pos s in
+        advance s;
+        has_page := true;
+        loop (List.rev_append (parse_page raw p) acc)
+    | _ -> loop (parse_decl s :: acc)
+  in
+  let decls = loop [] in
+  (* a page block declares the page's relations (unless the program does) *)
+  if not !has_page then decls
+  else
+    let declared = List.filter_map (function DRel (_, n, _, _) -> Some n | _ -> None) decls in
+    List.filter_map
+      (fun (role, n, cols) -> if List.mem n declared then None else Some (DRel (role, Lexer.intern n, cols, { line = 1; col = 1 })))
+      page_rels
+    @ decls

@@ -9,6 +9,7 @@ type token =
   | STRING of string
   | PROJ of int (* ".0", ".1" *)
   | SYM of string (* punctuation and operators *)
+  | TEMPLATE of string (* the raw text of [page { ... }], parsed by Parser.parse_page *)
   | EOF
 
 let keywords =
@@ -28,6 +29,7 @@ let show_token = function
   | STRING s -> Printf.sprintf "%S" s
   | PROJ n -> "." ^ string_of_int n
   | SYM s -> s
+  | TEMPLATE _ -> "a page template"
   | EOF -> "end of file"
 
 (* Identifiers are interned: every occurrence of a name is the same string, so
@@ -105,6 +107,32 @@ let tokenize (src : string) : (token * pos) array =
       if !i >= n then error p "unterminated string";
       incr i;
       emit (STRING (Buffer.contents b)) p
+    end
+    else if c = '{' && (match !toks with (IDENT "page", _) :: _ -> true | _ -> false) then begin
+      (* page { ... }: everything up to the matching brace, braces inside
+         double-quoted strings aside *)
+      incr i;
+      let p = pos_at !i in
+      let start = !i in
+      let depth = ref 1 in
+      while !depth > 0 do
+        if !i >= n then error p "unclosed page { ... }";
+        (match src.[!i] with
+         | '"' ->
+             incr i;
+             while !i < n && src.[!i] <> '"' do
+               if src.[!i] = '\\' then incr i;
+               if !i < n && src.[!i] = '\n' then (incr line; bol := !i + 1);
+               incr i
+             done
+         | '{' -> incr depth
+         | '}' -> decr depth
+         | '\n' -> incr line; bol := !i + 1
+         | _ -> ());
+        if !depth > 0 then incr i
+      done;
+      emit (TEMPLATE (String.sub src start (!i - start))) p;
+      incr i
     end
     else if c = '.' && !i + 1 < n && is_digit src.[!i + 1] then begin
       let p = pos_at !i in

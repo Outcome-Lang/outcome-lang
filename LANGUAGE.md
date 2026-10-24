@@ -451,6 +451,53 @@ text("label", i, t) :- todo(i, t, _).
 toggle(rid, i) :- click(rid, "check", i), todo(i, _, _).
 ```
 
+Writing those rules by hand is tedious, so a page is usually a template, which the
+compiler turns into exactly such rules:
+
+```
+page {
+  <main>
+    <h1>todo</h1>
+    <form #new class="add">
+      <input name="title" placeholder="What needs doing?" maxlength="200">
+      <button>Add</button>
+    </form>
+    <ul>
+      {for todo(i, t, d)}
+        <li #row[i] class={if d then "done" else "open"}>
+          <button #check[i] class="check">{if d then "✓" else ""}</button>
+          <span class="title">{t}</span>
+        </li>
+      {/for}
+    </ul>
+    <footer>
+      <span>
+        {for open_ids(ids)}{show(count(ids))} open{/for}
+        {for not open_ids(_)}nothing open{/for}
+      </span>
+    </footer>
+  </main>
+}
+```
+
+- `#name` gives an element its kind, the name rules use for it (`click(rid, "check", i)`);
+  `#name[expr]` also gives it a key. An unnamed element gets a kind from its place in
+  the file and its parent's key.
+- `{for literals} ... {/for}` puts a rule body in front of everything inside it: atoms,
+  `not`, and conditions, as after `:-`. `{if cond} ... {/if}` adds a condition (with
+  `then`, `{if c then a else b}` is an ordinary expression). An element repeated by a
+  `{for}` must have a key, and the compiler says so if it has none.
+- `attr="text"` or `attr={expression}`; an attribute with no value is `""`.
+- Text and `{expression}`s inside an element are its text: runs of white space are one
+  space, the ends are trimmed, and white space across a line break is layout. Text under
+  a `{for}` is a text fact of its own, so alternatives like the two in the footer are
+  fine as long as the checker can tell they never hold at once (here: a fact exists, or
+  it does not).
+- A program with a `page` block gets the six page relations declared for it.
+
+The template is only a shorthand: the rules it makes go through the compiler and the
+verified checker like any others, and errors point back into the template.
+
 The renderer, `ol-dom.js` (served with `ol.js`), makes the DOM match the facts and
 reports a click on a button, link, checkbox or `[data-click]` element as `click`, and a
 form's submission as `submitted` plus a `field` for each named field. It holds no
