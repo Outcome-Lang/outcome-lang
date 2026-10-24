@@ -1055,6 +1055,65 @@ let compile (src : string) : program =
         (List.filter (fun k -> not (List.mem k keys)) kd)
     @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k) runtime_keys
   in
+  (* answers: proved at compile time (Answers.v) where possible *)
+  let proved_answers, runtime_answers =
+    List.partition (fun (src, k, targets) -> C.answer_ok cdecls props src k targets defs) answers
+  in
+  if not (C.answers_ok prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
+    error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the answers";
+  let answer_text (src, k, targets) =
+    let col r i =
+      match List.assoc_opt r rels with
+      | Some ri -> (match List.nth_opt ri.cols i with Some (c, _) -> c | None -> string_of_int i)
+      | None -> string_of_int i
+    in
+    Printf.sprintf "answers %s(%s) by %s" src (col src k)
+      (String.concat ", " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
+  in
+  (* why an answer is not proved: a case of the request no rule answers *)
+  let answer_why (src, k, targets) =
+    match C.answer_case cdecls props src k targets defs with
+    | None -> ""
+    | Some (lits, qs) ->
+        let cols = match List.assoc_opt src rels with Some ri -> List.map fst ri.cols | None -> [] in
+        let rec name = function
+          | C.AF (0, i) -> (match List.nth_opt cols i with Some c -> c | None -> string_of_int i)
+          | C.AE j -> (
+              match List.nth_opt qs j with
+              | Some (r, args) ->
+                  Printf.sprintf "%s(%s)" r
+                    (String.concat ", "
+                       (List.map (function Some t -> show_tm name t | None -> "_") args))
+              | None -> "?")
+          | _ -> "?"
+        in
+        let show = function
+          | C.LTrue (C.TA (C.AE j)) -> "there is " ^ name (C.AE j)
+          | C.LFalse (C.TA (C.AE j)) -> "there is no " ^ name (C.AE j)
+          | l -> show_lit name l
+        in
+        (* constants on the right; a column equal to a constant needs no "!=" *)
+        let orient = function
+          | C.LTrue (C.TBin (C.OEq, (C.TC _ as c), (C.TA _ as a))) -> C.LTrue (C.TBin (C.OEq, a, c))
+          | C.LFalse (C.TBin (C.OEq, (C.TC _ as c), (C.TA _ as a))) -> C.LFalse (C.TBin (C.OEq, a, c))
+          | l -> l
+        in
+        let lits = List.map orient (List.rev lits) in
+        let fixed = List.filter_map (function C.LTrue (C.TBin (C.OEq, C.TA a, C.TC _)) -> Some a | _ -> None) lits in
+        let lits =
+          List.filter (function C.LFalse (C.TBin (C.OEq, C.TA a, C.TC _)) -> not (List.mem a fixed) | _ -> true) lits
+        in
+        let is_fact = function C.LTrue (C.TA (C.AE _)) | C.LFalse (C.TA (C.AE _)) -> true | _ -> false in
+        let lits = List.filter (fun l -> not (is_fact l)) lits @ List.filter is_fact lits in
+        let shown = List.fold_left (fun acc l -> let s = show l in if List.mem s acc then acc else acc @ [ s ]) [] lits in
+        if shown = [] then "" else "
+         no rule answers a " ^ src ^ " where: " ^ String.concat ", " shown
+  in
+  let keys_report =
+    keys_report
+    @ List.map (fun a -> "proved: " ^ answer_text a) proved_answers
+    @ List.map (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ answer_why a) runtime_answers
+  in
   let msgs dir =
     List.filter_map
       (function
@@ -1102,7 +1161,7 @@ let compile (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
-  { prog; init; rels; keys = runtime_keys; answers; nrules = List.length rules; props; platform; prop_report; keys_report;
+  { prog; init; rels; keys = runtime_keys; answers = runtime_answers; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; shared; imports;
     rules_at = rules }

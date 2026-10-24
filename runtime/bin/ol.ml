@@ -57,7 +57,7 @@ let summary ?(indent = "") (p : Elab.program) =
       p.Elab.prop_report
   end;
   if p.Elab.keys_report <> [] then begin
-    pr "keys:\n";
+    pr "keys and answers:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
   end;
   if p.Elab.next_report <> [] then begin

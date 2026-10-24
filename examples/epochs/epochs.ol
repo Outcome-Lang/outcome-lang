@@ -230,6 +230,8 @@ fn page(es: list<(int, (int, (str, (int, (int, (int, int))))))>, suite: str) =
 
 response(rid, 200, "text/html; charset=utf-8", page(es, suite_section(ss, rows))) :-
   history(rid, es), request(rid, "GET", "/"), scores(rid, ss), bench_rows(rid, rows).
+response(rid, 200, "text/html; charset=utf-8", page(es, suite_section(ss, nil<(str, str)>))) :-
+  history(rid, es), request(rid, "GET", "/"), scores(rid, ss), not bench_rows(rid, _).
 response(rid, 200, "text/html; charset=utf-8", page(es, "")) :-
   history(rid, es), request(rid, "GET", "/"), not scores(rid, _).
 
@@ -251,6 +253,8 @@ response(rid, 200, "text/html; charset=utf-8", "<!doctype html><title>epochs</ti
   request(rid, "GET", "/"), not history(rid, _).
 response(rid, 404, "text/plain; charset=utf-8", "not found") :-
   request(rid, "GET", p), p != "/", p != "/status".
+response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
+  request(rid, m, _), m != "GET", m != "POST".
 
 // ---------- style ----------
 

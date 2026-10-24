@@ -6034,3 +6034,329 @@ let state_keys_ok p i k ks =
       (key_rules_ok p.decls i k (concat p.strata) (fst rk) (snd rk)
         p.next_rules))
     ks
+
+(** val value_ty : value -> ty option **)
+
+let value_ty = function
+| VUnit -> Some TUnit
+| VBool _ -> Some TBool
+| VInt _ -> Some TInt
+| VStr _ -> Some TStr
+| _ -> None
+
+(** val tdef : aenv -> tm -> ty option **)
+
+let rec tdef g = function
+| TA a -> g a
+| TC v -> value_ty v
+| TUn (o, a) -> (match tdef g a with
+                 | Some ta -> unop_ty o ta
+                 | None -> None)
+| TBin (o, a, b) ->
+  (match tdef g a with
+   | Some ta ->
+     (match tdef g b with
+      | Some tb -> binop_ty o ta tb
+      | None -> None)
+   | None -> None)
+| TIf (c, a, b) ->
+  (match tdef g c with
+   | Some t1 ->
+     (match t1 with
+      | TBool ->
+        (match tdef g a with
+         | Some ta ->
+           (match tdef g b with
+            | Some tb -> if ty_eqb ta tb then Some ta else None
+            | None -> None)
+         | None -> None)
+      | _ -> None)
+   | None -> None)
+
+(** val args_eqb : tm option list -> tm option list -> bool **)
+
+let rec args_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b with
+     | [] -> false
+     | y :: b' ->
+       (&&)
+         (match x with
+          | Some t0 -> (match y with
+                        | Some u -> tm_eqb t0 u
+                        | None -> false)
+          | None -> (match y with
+                     | Some _ -> false
+                     | None -> true))
+         (args_eqb a' b'))
+
+(** val q_eqb : query -> query -> bool **)
+
+let q_eqb q q' =
+  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst q) (fst q'))
+    (args_eqb (snd q) (snd q'))
+
+(** val qfind : query list -> query -> int -> int option **)
+
+let rec qfind qs q i =
+  match qs with
+  | [] -> None
+  | x :: r -> if q_eqb x q then Some i else qfind r q (Stdlib.Int.succ i)
+
+(** val qadd : query list -> query -> int * query list **)
+
+let qadd qs q =
+  match qfind qs q 0 with
+  | Some i -> (i, qs)
+  | None -> ((length qs), (app qs (q :: [])))
+
+(** val src_split :
+    rel -> literal list -> (pat list * literal list) option **)
+
+let rec src_split src = function
+| [] -> None
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (x, ps) ->
+     if (fun (a : string) b -> a == b || String.equal a b) x src
+     then Some (ps, ls')
+     else (match src_split src ls' with
+           | Some p ->
+             let (ps0, rest) = p in Some (ps0, ((LPos (x, ps)) :: rest))
+           | None -> None)
+   | _ ->
+     (match src_split src ls' with
+      | Some p -> let (ps0, rest) = p in Some (ps0, (l0 :: rest))
+      | None -> None))
+
+(** val pvar_count : string -> pat list -> int **)
+
+let rec pvar_count y = function
+| [] -> 0
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     add
+       (if (fun (a : string) b -> a == b || String.equal a b) x y
+        then Stdlib.Int.succ 0
+        else 0)
+       (pvar_count y ps')
+   | _ -> pvar_count y ps')
+
+(** val ex_arg : tmap -> pat list -> pat -> tm option option **)
+
+let ex_arg m ps = function
+| PVar y ->
+  (match m y with
+   | Some t0 -> Some (Some t0)
+   | None ->
+     if (=) (pvar_count y ps) (Stdlib.Int.succ 0) then Some None else None)
+| PWild -> Some None
+| PConst c -> Some (Some (TC c))
+
+(** val neg_arg : tmap -> pat -> tm option option **)
+
+let neg_arg m = function
+| PVar y -> (match m y with
+             | Some t0 -> Some (Some t0)
+             | None -> None)
+| PWild -> Some None
+| PConst c -> Some (Some (TC c))
+
+(** val pos_pats : literal list -> pat list **)
+
+let rec pos_pats = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (_, ps) -> app ps (pos_pats ls')
+   | _ -> pos_pats ls')
+
+(** val fire_rest :
+    tmap -> pat list -> literal list -> query list -> (tm list * query list)
+    option **)
+
+let rec fire_rest m allps ls qs =
+  match ls with
+  | [] -> Some ([], qs)
+  | l0 :: ls' ->
+    (match l0 with
+     | LPos (x, ps) ->
+       (match all_some (map (ex_arg m allps) ps) with
+        | Some args ->
+          let (k, qs1) = qadd qs (x, args) in
+          (match fire_rest m allps ls' qs1 with
+           | Some p -> let (cs, qs2) = p in Some (((TA (AE k)) :: cs), qs2)
+           | None -> None)
+        | None -> None)
+     | LNeg (x, ps) ->
+       (match all_some (map (neg_arg m) ps) with
+        | Some args ->
+          let (k, qs1) = qadd qs (x, args) in
+          (match fire_rest m allps ls' qs1 with
+           | Some p ->
+             let (cs, qs2) = p in
+             Some (((TUn (ONot, (TA (AE k)))) :: cs), qs2)
+           | None -> None)
+        | None -> None)
+     | LBind (_, _) -> None
+     | LGuard e ->
+       (match tr m e with
+        | Some t0 ->
+          (match fire_rest m allps ls' qs with
+           | Some p -> let (cs, qs2) = p in Some ((t0 :: cs), qs2)
+           | None -> None)
+        | None -> None))
+
+(** val fire_src :
+    rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
+    list) * literal list) option **)
+
+let fire_src src kr ek ls =
+  match src_split src ls with
+  | Some p ->
+    let (ps0, rest) = p in
+    Some (((first_vars ps0), (match_conds 0 0 (first_vars ps0) ps0)), rest)
+  | None ->
+    (match ek with
+     | EVar x -> Some ((((x, kr) :: []), []), ls)
+     | _ -> None)
+
+(** val fire :
+    rel -> int -> int -> rule -> query list -> (tm list * query list) option **)
+
+let fire src kr ko ra qs =
+  match ra.ragg with
+  | Some _ -> None
+  | None ->
+    (match nth_error ra.head_args ko with
+     | Some ek ->
+       (match fire_src src kr ek ra.body with
+        | Some p ->
+          let (p0, rest) = p in
+          let (fvs, eqs) = p0 in
+          (match fire_rest (fv_map 0 fvs) (pos_pats rest) rest qs with
+           | Some p1 ->
+             let (cs, qs1) = p1 in
+             (match tr (fv_map 0 fvs) ek with
+              | Some tk ->
+                Some
+                  ((app (map (fun ab -> TBin (OEq, (fst ab), (snd ab))) eqs)
+                     (app cs ((TBin (OEq, tk, (TA (AF (0, kr))))) :: []))),
+                  qs1)
+              | None -> None)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+
+(** val fires :
+    rel -> int -> (rel * int) list -> rule list -> query list ->
+    ((rule * int) * tm list) list * query list **)
+
+let rec fires src kr targets rs qs =
+  match rs with
+  | [] -> ([], qs)
+  | ra :: rs' ->
+    (match find (fun t0 ->
+             (fun (a : string) b -> a == b || String.equal a b) (fst t0)
+               ra.head)
+             targets with
+     | Some p ->
+       let (_, ko) = p in
+       (match fire src kr ko ra qs with
+        | Some p0 ->
+          let (cs, qs1) = p0 in
+          let (fs, qs2) = fires src kr targets rs' qs1 in
+          ((((ra, ko), cs) :: fs), qs2)
+        | None -> fires src kr targets rs' qs)
+     | None -> fires src kr targets rs' qs)
+
+(** val ans_aenv : ty list -> int -> aenv **)
+
+let ans_aenv ts n0 = function
+| AF (j, i) ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> nth_error ts i)
+     (fun _ -> None)
+     j)
+| AE k -> if Nat.ltb k n0 then Some TBool else None
+| _ -> None
+
+(** val gconds : aenv -> tm list -> gf **)
+
+let gconds g cs =
+  if forallb (fun c ->
+       match tdef g c with
+       | Some t0 -> (match t0 with
+                     | TBool -> true
+                     | _ -> false)
+       | None -> false) cs
+  then fold_right (fun c acc -> GA ((GL c), acc)) GT cs
+  else GF
+
+(** val answer_goal : aenv -> ((rule * int) * tm list) list -> gf **)
+
+let answer_goal g fs =
+  fold_right (fun f acc -> GO ((gconds g (snd f)), acc)) GF fs
+
+(** val answer_ok :
+    reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
+    bool **)
+
+let answer_ok d i src kr targets defs =
+  match cols d src with
+  | Some ts ->
+    (&&) (Nat.ltb kr (length ts))
+      (let (fs, qs) = fires src kr targets defs [] in
+       let g = ans_aenv ts (length qs) in
+       (match refute refute_fuel g []
+                (app
+                  (app
+                    (map (fun pr ->
+                      pf_hyp (col_map (fun x -> AF (0, x)) pr.pvars0) pr.pbody)
+                      (props_of i src))
+                    (app
+                      (inst_query_hyps ((src,
+                        (map (fun _ -> PWild) ts)) :: []) qs)
+                      (cover_hyps qs)))
+                  ((neg_goal (answer_goal g fs)) :: [])) with
+        | Some _ -> false
+        | None -> true))
+  | None -> false
+
+(** val answer_case :
+    reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
+    (lit list * query list) option **)
+
+let answer_case d i src kr targets defs =
+  match cols d src with
+  | Some ts ->
+    let (fs, qs) = fires src kr targets defs [] in
+    let g = ans_aenv ts (length qs) in
+    (match refute refute_fuel g []
+             (app
+               (app
+                 (map (fun pr ->
+                   pf_hyp (col_map (fun x -> AF (0, x)) pr.pvars0) pr.pbody)
+                   (props_of i src))
+                 (app
+                   (inst_query_hyps ((src, (map (fun _ -> PWild) ts)) :: [])
+                     qs)
+                   (cover_hyps qs)))
+               ((neg_goal (answer_goal g fs)) :: [])) with
+     | Some lits -> Some (lits, qs)
+     | None -> None)
+  | None -> None
+
+(** val answers_ok :
+    prog -> props -> ((rel * int) * (rel * int) list) list -> bool **)
+
+let answers_ok p i a =
+  forallb (fun a0 ->
+    let (y, targets) = a0 in
+    let (src, kr) = y in answer_ok p.decls i src kr targets (concat p.strata))
+    a

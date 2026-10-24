@@ -172,8 +172,14 @@ voxel.ol:54:1: cannot prove this property:
 ```
 
 There are two fixes. Add the missing condition to the rule, or state a property of
-something the rule reads. Properties of views in between (`always edit(...)`,
-`always joined(...)` in the voxel game) are the intermediate lemmas.
+something the rule reads.
+
+**Lemmas about views are inferred.** Before checking, the compiler guesses a property
+for each view from its rules: the conditions each rule puts on the head's columns, and
+what is known of the facts it reads. The verified checker then proves each guess like
+any stated property; guesses it cannot prove are dropped. `ol check` lists the ones it
+proved under "inferred". Stating a property of a view by hand is only needed when the
+inferred one is too weak.
 
 State the bounds themselves in a property rather than calling the function that
 enforces them: a property that says `in_world(x, y, z)` changes whenever `in_world`
@@ -181,16 +187,72 @@ does.
 
 `ol check` lists every property with the number of rules that prove it.
 
-## Outcomes
+### Properties across ticks
 
-Outcomes are the older, run-time form of a promise. The extracted, verified checkers
-check them on every tick. If one fails, the tick is rolled back and the client gets a 500
-naming the broken outcome. Prefer properties, which are proved before the program runs.
+`always next` relates a new state fact to the tick that made it:
+
+```
+always next cell(x, y, z, k) => cell(x, y, z, k) || edit(_, x, y, z, k).
+always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
+```
+
+The left side is a fact of the next state. The right side is read in the tick that
+produced it: the old state, the inputs and every view. The first line says a cell only
+changes through an `edit`; the second says a todo's title never changes once set. Each
+`@next` rule writing the relation is checked against the property, with the same
+decision procedure and the same `always` facts as above (`theories/Temporal.v`,
+`reach_next`).
+
+## Outcomes: keys and answers
 
 ```
 key todo(id).                                    // at most one todo per id
 key response(rid).                               // at most one response per request
 answers request(rid) by response(rid), redirect(rid).   // every request is answered
+```
+
+`key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d), ...` says
+every `S` fact of a tick has a fact of one of the targets in the same tick with the same
+value in that column.
+
+The compiler tries to prove each one; `ol check` lists it under "keys and answers" as
+proved, or as checked on every tick instead. Only the unproved ones are checked at run
+time, by extracted, verified monitors: if one fails, the tick is rolled back and the
+client gets a 500 naming it.
+
+**Keys** (`theories/Static.v`). For two rules that make `R` facts, the checker assumes
+two solutions with equal key columns and derives that the facts are equal. It uses
+everything the property checker uses, plus the keys of the inputs (each event makes one
+`request`, one `ws_open`, ...), the keys already proved, and which facts must be absent
+(`not` literals). It also proves "at most one fact per tick" for views that need no key
+columns. Keys of state are proved by induction over ticks (`tick_keys`).
+
+**Answers** (`theories/Answers.v`, `tick_answers`). For a request fact, the checker
+writes down when each target rule fires for it:
+
+- the rule's pattern matched against the request, its conditions, and its `not`
+  literals as facts that must be absent;
+- the other facts it reads, as facts that must exist (each with its own variables);
+- for a rule that does not read the request, its head's key variable equal to the
+  request's column.
+
+It then proves that one of these conditions always holds. In the todo app:
+
+```
+response(...) :- items(rid, rows).                                   // GET /, some todos
+response(...) :- request(rid, "GET", "/"), not items(rid, _).        // GET /, none
+response(...) :- request(rid, "GET", p), p != "/".                   // 404
+response(...) :- request(rid, m, _), m != "GET", m != "POST".        // 405
+redirect(rid, "/") :- request(rid, "POST", _).
+```
+
+`items(rid, _)` either exists or not, and every method is GET, POST or something else.
+When the proof fails, `ol check` names a request no rule answers. For an earlier version
+of the epochs tracker, which had no 405 rule:
+
+```
+not proved, checked on every tick instead: answers request(rid) by response(rid), redirect(rid)
+  no rule answers a request where: method != "POST", method != "GET"
 ```
 
 ## The HTTP platform
@@ -353,6 +415,8 @@ program. Run it with
 |---|---|
 | checker (`wf_prog`), `tick`, monitors | proved in Rocq, extracted to OCaml |
 | property checker (`props_ok`, `inv_check`) | proved sound in Rocq (`theories/Props.v`), extracted to OCaml |
+| `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
+| guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
 | compiler (parser, types, strata) | untrusted; its output must pass the verified checker |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |

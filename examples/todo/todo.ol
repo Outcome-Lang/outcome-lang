@@ -11,7 +11,7 @@ output redirect(rid: int, location: str)
 
 state  todo(id: int, title: str, done: bool)
 
-// Outcomes, checked on every tick by the verified monitors.
+// Outcomes: proved by the compiler where it can (answers is), checked on every tick otherwise.
 key todo(id).
 key response(rid).
 answers request(rid) by response(rid), redirect(rid).

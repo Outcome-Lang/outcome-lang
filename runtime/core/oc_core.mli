@@ -1113,3 +1113,56 @@ val derived_keys_ok :
 
 val state_keys_ok :
   prog -> props -> (rel * int list) list -> (rel * int list) list -> bool
+
+val value_ty : value -> ty option
+
+val tdef : aenv -> tm -> ty option
+
+val args_eqb : tm option list -> tm option list -> bool
+
+val q_eqb : query -> query -> bool
+
+val qfind : query list -> query -> int -> int option
+
+val qadd : query list -> query -> int * query list
+
+val src_split : rel -> literal list -> (pat list * literal list) option
+
+val pvar_count : string -> pat list -> int
+
+val ex_arg : tmap -> pat list -> pat -> tm option option
+
+val neg_arg : tmap -> pat -> tm option option
+
+val pos_pats : literal list -> pat list
+
+val fire_rest :
+  tmap -> pat list -> literal list -> query list -> (tm list * query list)
+  option
+
+val fire_src :
+  rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
+  list) * literal list) option
+
+val fire :
+  rel -> int -> int -> rule -> query list -> (tm list * query list) option
+
+val fires :
+  rel -> int -> (rel * int) list -> rule list -> query list ->
+  ((rule * int) * tm list) list * query list
+
+val ans_aenv : ty list -> int -> aenv
+
+val gconds : aenv -> tm list -> gf
+
+val answer_goal : aenv -> ((rule * int) * tm list) list -> gf
+
+val answer_ok :
+  reldecl list -> props -> rel -> int -> (rel * int) list -> rule list -> bool
+
+val answer_case :
+  reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
+  (lit list * query list) option
+
+val answers_ok :
+  prog -> props -> ((rel * int) * (rel * int) list) list -> bool
