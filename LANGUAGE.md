@@ -88,8 +88,8 @@ Pure and total: every expression terminates.
 - `if c then a else b`, `let x = e in body`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
-- Strings `"..."` take `
- 	 \" \` escapes; `"""..."""` is raw (no escapes, any lines),
+- Strings `"..."` take the escapes `\n`, `\t`, `\"` and `\\`; `"""..."""` is raw (no
+  escapes, any lines),
   handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
