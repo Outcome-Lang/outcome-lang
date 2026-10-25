@@ -69,7 +69,7 @@ vs 11 (Rust appends to a vector; ol rebuilds the next state); reach-200 247,121 
 (45.2x); report 686,228 vs 21,609 (31.8x). Timings were taken with other work running on
 the machine.
 
-Proofs for these changes: `show_int_eq` and `escape_eq` (Expr.v); `build_index_spec`,
+Proofs for these changes: `show_int_eq` and `escape_eq` (Expr.v); `build_kindex_spec` (was `build_index_spec`),
 `sat_loop_eq`, `sat_split_eq`, `saturate_eq`, `filter_rel_eq`, `norm_spec` (Safety.v).
 The trusted pieces are listed in LANGUAGE.md ("What is trusted").
 
@@ -82,6 +82,42 @@ and per-row expression work (an experiment compiling expressions to closures gai
 nothing). Closing most of the rest needs *incremental* evaluation
 (keep indexed state between ticks and process only what changed), which can also be
 proved against the existing declarative semantics.
+
+## A large program: Friendzi
+
+Friendzi (`friendzi-ol/friendzi.ol`, about 1,000 lines: 106 strata, 246 rules, 56
+`next` rules) under `runtime/bench/fzprof.ml` (`FZ_NOSHARE=1 fzprof friendzi.ol L 8 2`:
+L lobbies of 8 players, sharing off so only the tick is timed). Tick ms per event,
+median of 3 runs alternating old and new binaries, one pinned core, through `benchq`:
+
+| lobbies (state facts) | report, before | report, after | clock, before | clock, after | all events, mean |
+|---|---|---|---|---|---|
+| 10 (691) | 6.45 | **0.73** | 6.42 | **0.65** | 3.54 → 0.48 |
+| 25 (1,729) | 28.4 | **1.92** | 29.2 | **2.05** | 14.5 → 1.18 |
+| 50 (3,460) | 101.2 | **3.83** | 99.8 | **4.11** | 49.8 → 2.27 |
+
+The tick was super-linear in the state: every stratum rebuilt its join index from
+the whole database, a negated literal scanned the whole database for every
+environment (`next secret(l,p,s) :- secret(l,p,s), not out(l,p)` was
+O(|secret| x |db|)), and a positive literal with nothing bound scanned the whole
+database. Now (all proved, `tick_eq` in Safety.v ties the new `tick` to the
+reference one):
+
+| change | proof |
+|---|---|
+| negated literals and unbound positive literals look up their relation's facts (or, with a bound first argument, the first-key index) instead of scanning the database | `cands_sound`, `cands_complete`, `cands_exists`, `eval_body_ix_iff`, `sols_iff`, `sols_c_iff` |
+| indexes are relation maps (verified AVL maps from relation to facts), with first-key indexes built only for relations some rule looks up by first argument | `build_kindex_spec`, `build_rmap_ok`, `rm_index_ok`, `rm_first_spec`, `rm_ix_ok`, `build_index_ok` |
+| strata that read none of their own relations run against one relation map of the whole database, kept up to date with each stratum's new facts; the new facts are merged into the database once, after the last stratum (recursive strata still use `saturate`) | `run_strata_p_spec`, `strata_m_spec`, `rm_add_ok`, `flat_out_iff`, `saturate_ref_grow` |
+| the next state from the final relation map, rules ordered by head relation so merges mostly prepend; copy rules take their relation's slice | `next_state_m_eq`, `fast_out_iff` |
+| `lower`/`upper` work on the character's bits instead of converting through `nat` | `low_char_eq`, `up_char_eq` (Expr.v) |
+
+The suite is unchanged within noise (todo-post-1000 is faster, 46 → 30 µs, since the
+next state's copy rule now takes the relation's slice). At 50 lobbies the tick is
+now about linear in the state; what remains: building the next state (`next_state_m`,
+about a quarter of the tick, mostly copy-like rules such as the one above, which
+re-derive every state fact), building first-key indexes for the relations read by
+first argument (about a fifth), rule evaluation, and GC (a third of all samples).
+Timings were taken with other work running on the machine.
 
 ## Ticks in parallel
 

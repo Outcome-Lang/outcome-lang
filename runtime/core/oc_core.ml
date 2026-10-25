@@ -71,11 +71,23 @@ let bool_dec b1 b2 =
 let eqb b1 b2 =
   if b1 then b2 else if b2 then false else true
 
+module type EqLtLe =
+ sig
+  type t
+ end
+
 module type TotalLeBool' =
  sig
   type t
 
   val leb : t -> t -> bool
+ end
+
+module MakeOrderTac =
+ functor (O:EqLtLe) ->
+ functor (P:sig
+ end) ->
+ struct
  end
 
 module Nat =
@@ -731,6 +743,11 @@ module Z =
 
   let eqb = Big_int_Z.eq_big_int
 
+  (** val max :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let max = Big_int_Z.max_big_int
+
   (** val to_nat : Big_int_Z.big_int -> int **)
 
   let to_nat z0 =
@@ -1035,6 +1052,185 @@ let rec lookup l0 x =
     then Some a
     else lookup l' x
 
+type 'x compare0 =
+| LT
+| EQ
+| GT
+
+module type OrderedType =
+ sig
+  type t
+
+  val compare : t -> t -> t compare0
+
+  val eq_dec : t -> t -> bool
+ end
+
+module OrderedTypeFacts =
+ functor (O:OrderedType) ->
+ struct
+  module TO =
+   struct
+    type t = O.t
+   end
+
+  module IsTO =
+   struct
+   end
+
+  module OrderTac = MakeOrderTac(TO)(IsTO)
+
+  (** val eq_dec : O.t -> O.t -> bool **)
+
+  let eq_dec =
+    O.eq_dec
+
+  (** val lt_dec : O.t -> O.t -> bool **)
+
+  let lt_dec x y =
+    match O.compare x y with
+    | LT -> true
+    | _ -> false
+
+  (** val eqb : O.t -> O.t -> bool **)
+
+  let eqb x y =
+    if eq_dec x y then true else false
+ end
+
+module KeyOrderedType =
+ functor (O:OrderedType) ->
+ struct
+  module MO = OrderedTypeFacts(O)
+ end
+
+module type Int =
+ sig
+  type t
+
+  val i2z : t -> Big_int_Z.big_int
+
+  val _0 : t
+
+  val _1 : t
+
+  val _2 : t
+
+  val _3 : t
+
+  val add : t -> t -> t
+
+  val opp : t -> t
+
+  val sub : t -> t -> t
+
+  val mul : t -> t -> t
+
+  val max : t -> t -> t
+
+  val eqb : t -> t -> bool
+
+  val ltb : t -> t -> bool
+
+  val leb : t -> t -> bool
+
+  val gt_le_dec : t -> t -> bool
+
+  val ge_lt_dec : t -> t -> bool
+
+  val eq_dec : t -> t -> bool
+ end
+
+module Z_as_Int =
+ struct
+  type t = Big_int_Z.big_int
+
+  (** val _0 : Big_int_Z.big_int **)
+
+  let _0 =
+    Big_int_Z.zero_big_int
+
+  (** val _1 : Big_int_Z.big_int **)
+
+  let _1 =
+    Big_int_Z.unit_big_int
+
+  (** val _2 : Big_int_Z.big_int **)
+
+  let _2 =
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+
+  (** val _3 : Big_int_Z.big_int **)
+
+  let _3 =
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)
+
+  (** val add :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let add =
+    Z.add
+
+  (** val opp : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let opp =
+    Z.opp
+
+  (** val sub :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let sub =
+    Z.sub
+
+  (** val mul :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let mul =
+    Z.mul
+
+  (** val max :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let max =
+    Z.max
+
+  (** val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eqb =
+    Z.eqb
+
+  (** val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let ltb =
+    Z.ltb
+
+  (** val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let leb =
+    Z.leb
+
+  (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eq_dec =
+    Z.eq_dec
+
+  (** val gt_le_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let gt_le_dec i j =
+    let b = Z.ltb j i in if b then true else false
+
+  (** val ge_lt_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let ge_lt_dec i j =
+    let b = Z.ltb i j in if b then false else true
+
+  (** val i2z : t -> Big_int_Z.big_int **)
+
+  let i2z n0 =
+    n0
+ end
+
 module Sort =
  functor (X:TotalLeBool') ->
  struct
@@ -1091,6 +1287,655 @@ module Sort =
      | Some l0 -> app l0 (flatten_stack stack')
      | None -> flatten_stack stack')
  end
+
+module Raw =
+ functor (X:OrderedType) ->
+ struct
+  module MX = OrderedTypeFacts(X)
+
+  module PX = KeyOrderedType(X)
+
+  type key = X.t
+
+  type 'elt t = (X.t * 'elt) list
+
+  (** val empty : 'a1 t **)
+
+  let empty =
+    []
+
+  (** val is_empty : 'a1 t -> bool **)
+
+  let is_empty = function
+  | [] -> true
+  | _ :: _ -> false
+
+  (** val mem : key -> 'a1 t -> bool **)
+
+  let rec mem k = function
+  | [] -> false
+  | p :: l0 ->
+    let (k', _) = p in
+    (match X.compare k k' with
+     | LT -> false
+     | EQ -> true
+     | GT -> mem k l0)
+
+  (** val find : key -> 'a1 t -> 'a1 option **)
+
+  let rec find k = function
+  | [] -> None
+  | p :: s' ->
+    let (k', x) = p in
+    (match X.compare k k' with
+     | LT -> None
+     | EQ -> Some x
+     | GT -> find k s')
+
+  (** val add : key -> 'a1 -> 'a1 t -> 'a1 t **)
+
+  let rec add k x s = match s with
+  | [] -> (k, x) :: []
+  | p :: l0 ->
+    let (k', y) = p in
+    (match X.compare k k' with
+     | LT -> (k, x) :: s
+     | EQ -> (k, x) :: l0
+     | GT -> (k', y) :: (add k x l0))
+
+  (** val remove : key -> 'a1 t -> 'a1 t **)
+
+  let rec remove k s = match s with
+  | [] -> []
+  | p :: l0 ->
+    let (k', x) = p in
+    (match X.compare k k' with
+     | LT -> s
+     | EQ -> l0
+     | GT -> (k', x) :: (remove k l0))
+
+  (** val elements : 'a1 t -> 'a1 t **)
+
+  let elements m =
+    m
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2 **)
+
+  let rec fold f m acc =
+    match m with
+    | [] -> acc
+    | p :: m' -> let (k, e) = p in fold f m' (f k e acc)
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool **)
+
+  let rec equal cmp m m' =
+    match m with
+    | [] -> (match m' with
+             | [] -> true
+             | _ :: _ -> false)
+    | p :: l0 ->
+      let (x, e) = p in
+      (match m' with
+       | [] -> false
+       | p0 :: l' ->
+         let (x', e') = p0 in
+         (match X.compare x x' with
+          | EQ -> (&&) (cmp e e') (equal cmp l0 l')
+          | _ -> false))
+
+  (** val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let rec map f = function
+  | [] -> []
+  | p :: m' -> let (k, e) = p in (k, (f e)) :: (map f m')
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let rec mapi f = function
+  | [] -> []
+  | p :: m' -> let (k, e) = p in (k, (f k e)) :: (mapi f m')
+
+  (** val option_cons :
+      key -> 'a1 option -> (key * 'a1) list -> (key * 'a1) list **)
+
+  let option_cons k o l0 =
+    match o with
+    | Some e -> (k, e) :: l0
+    | None -> l0
+
+  (** val map2_l :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a3 t **)
+
+  let rec map2_l f = function
+  | [] -> []
+  | p :: l0 -> let (k, e) = p in option_cons k (f (Some e) None) (map2_l f l0)
+
+  (** val map2_r :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a2 t -> 'a3 t **)
+
+  let rec map2_r f = function
+  | [] -> []
+  | p :: l' ->
+    let (k, e') = p in option_cons k (f None (Some e')) (map2_r f l')
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t **)
+
+  let rec map2 f m = match m with
+  | [] -> map2_r f
+  | p :: l0 ->
+    let (k, e) = p in
+    let rec map2_aux m' = match m' with
+    | [] -> map2_l f m
+    | p0 :: l' ->
+      let (k', e') = p0 in
+      (match X.compare k k' with
+       | LT -> option_cons k (f (Some e) None) (map2 f l0 m')
+       | EQ -> option_cons k (f (Some e) (Some e')) (map2 f l0 l')
+       | GT -> option_cons k' (f None (Some e')) (map2_aux l'))
+    in map2_aux
+
+  (** val combine : 'a1 t -> 'a2 t -> ('a1 option * 'a2 option) t **)
+
+  let rec combine m = match m with
+  | [] -> map (fun e' -> (None, (Some e')))
+  | p :: l0 ->
+    let (k, e) = p in
+    let rec combine_aux m' = match m' with
+    | [] -> map (fun e0 -> ((Some e0), None)) m
+    | p0 :: l' ->
+      let (k', e') = p0 in
+      (match X.compare k k' with
+       | LT -> (k, ((Some e), None)) :: (combine l0 m')
+       | EQ -> (k, ((Some e), (Some e'))) :: (combine l0 l')
+       | GT -> (k', (None, (Some e'))) :: (combine_aux l'))
+    in combine_aux
+
+  (** val fold_right_pair :
+      ('a1 -> 'a2 -> 'a3 -> 'a3) -> ('a1 * 'a2) list -> 'a3 -> 'a3 **)
+
+  let fold_right_pair f l0 i =
+    fold_right (fun p -> f (fst p) (snd p)) i l0
+
+  (** val map2_alt :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t ->
+      (key * 'a3) list **)
+
+  let map2_alt f m m' =
+    let m0 = combine m m' in
+    let m1 = map (fun p -> f (fst p) (snd p)) m0 in
+    fold_right_pair option_cons m1 []
+
+  (** val at_least_one :
+      'a1 option -> 'a2 option -> ('a1 option * 'a2 option) option **)
+
+  let at_least_one o o' =
+    match o with
+    | Some _ -> Some (o, o')
+    | None -> (match o' with
+               | Some _ -> Some (o, o')
+               | None -> None)
+
+  (** val at_least_one_then_f :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 option -> 'a2 option ->
+      'a3 option **)
+
+  let at_least_one_then_f f o o' =
+    match o with
+    | Some _ -> f o o'
+    | None -> (match o' with
+               | Some _ -> f o o'
+               | None -> None)
+ end
+
+module Coq_Raw =
+ functor (I:Int) ->
+ functor (X:OrderedType) ->
+ struct
+  type key = X.t
+
+  type 'elt tree =
+  | Leaf
+  | Node of 'elt tree * key * 'elt * 'elt tree * I.t
+
+  (** val tree_rect :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> I.t -> 'a2)
+      -> 'a1 tree -> 'a2 **)
+
+  let rec tree_rect f f0 = function
+  | Leaf -> f
+  | Node (t1, k, y, t2, t3) ->
+    f0 t1 (tree_rect f f0 t1) k y t2 (tree_rect f f0 t2) t3
+
+  (** val tree_rec :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> I.t -> 'a2)
+      -> 'a1 tree -> 'a2 **)
+
+  let rec tree_rec f f0 = function
+  | Leaf -> f
+  | Node (t1, k, y, t2, t3) ->
+    f0 t1 (tree_rec f f0 t1) k y t2 (tree_rec f f0 t2) t3
+
+  (** val height : 'a1 tree -> I.t **)
+
+  let height = function
+  | Leaf -> I._0
+  | Node (_, _, _, _, h) -> h
+
+  (** val cardinal : 'a1 tree -> int **)
+
+  let rec cardinal = function
+  | Leaf -> 0
+  | Node (l0, _, _, r, _) -> Stdlib.Int.succ (add (cardinal l0) (cardinal r))
+
+  (** val empty : 'a1 tree **)
+
+  let empty =
+    Leaf
+
+  (** val is_empty : 'a1 tree -> bool **)
+
+  let is_empty = function
+  | Leaf -> true
+  | Node (_, _, _, _, _) -> false
+
+  (** val mem : X.t -> 'a1 tree -> bool **)
+
+  let rec mem x = function
+  | Leaf -> false
+  | Node (l0, y, _, r, _) ->
+    (match X.compare x y with
+     | LT -> mem x l0
+     | EQ -> true
+     | GT -> mem x r)
+
+  (** val find : X.t -> 'a1 tree -> 'a1 option **)
+
+  let rec find x = function
+  | Leaf -> None
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT -> find x l0
+     | EQ -> Some d
+     | GT -> find x r)
+
+  (** val create : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let create l0 x e r =
+    Node (l0, x, e, r, (I.add (I.max (height l0) (height r)) I._1))
+
+  (** val assert_false : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let assert_false =
+    create
+
+  (** val bal : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let bal l0 x d r =
+    let hl = height l0 in
+    let hr = height r in
+    if I.gt_le_dec hl (I.add hr I._2)
+    then (match l0 with
+          | Leaf -> assert_false l0 x d r
+          | Node (ll, lx, ld, lr, _) ->
+            if I.ge_lt_dec (height ll) (height lr)
+            then create ll lx ld (create lr x d r)
+            else (match lr with
+                  | Leaf -> assert_false l0 x d r
+                  | Node (lrl, lrx, lrd, lrr, _) ->
+                    create (create ll lx ld lrl) lrx lrd (create lrr x d r)))
+    else if I.gt_le_dec hr (I.add hl I._2)
+         then (match r with
+               | Leaf -> assert_false l0 x d r
+               | Node (rl, rx, rd, rr, _) ->
+                 if I.ge_lt_dec (height rr) (height rl)
+                 then create (create l0 x d rl) rx rd rr
+                 else (match rl with
+                       | Leaf -> assert_false l0 x d r
+                       | Node (rll, rlx, rld, rlr, _) ->
+                         create (create l0 x d rll) rlx rld
+                           (create rlr rx rd rr)))
+         else create l0 x d r
+
+  (** val add : key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let rec add x d = function
+  | Leaf -> Node (Leaf, x, d, Leaf, I._1)
+  | Node (l0, y, d', r, h) ->
+    (match X.compare x y with
+     | LT -> bal (add x d l0) y d' r
+     | EQ -> Node (l0, y, d, r, h)
+     | GT -> bal l0 y d' (add x d r))
+
+  (** val remove_min :
+      'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree * (key * 'a1) **)
+
+  let rec remove_min l0 x d r =
+    match l0 with
+    | Leaf -> (r, (x, d))
+    | Node (ll, lx, ld, lr, _) ->
+      let (l', m) = remove_min ll lx ld lr in ((bal l' x d r), m)
+
+  (** val merge : 'a1 tree -> 'a1 tree -> 'a1 tree **)
+
+  let merge s1 s2 =
+    match s1 with
+    | Leaf -> s2
+    | Node (_, _, _, _, _) ->
+      (match s2 with
+       | Leaf -> s1
+       | Node (l2, x2, d2, r2, _) ->
+         let (s2', p) = remove_min l2 x2 d2 r2 in
+         let (x, d) = p in bal s1 x d s2')
+
+  (** val remove : X.t -> 'a1 tree -> 'a1 tree **)
+
+  let rec remove x = function
+  | Leaf -> Leaf
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT -> bal (remove x l0) y d r
+     | EQ -> merge l0 r
+     | GT -> bal l0 y d (remove x r))
+
+  (** val join : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let rec join l0 = match l0 with
+  | Leaf -> add
+  | Node (ll, lx, ld, lr, lh) ->
+    (fun x d ->
+      let rec join_aux r = match r with
+      | Leaf -> add x d l0
+      | Node (rl, rx, rd, rr, rh) ->
+        if I.gt_le_dec lh (I.add rh I._2)
+        then bal ll lx ld (join lr x d r)
+        else if I.gt_le_dec rh (I.add lh I._2)
+             then bal (join_aux rl) rx rd rr
+             else create l0 x d r
+      in join_aux)
+
+  type 'elt triple = { t_left : 'elt tree; t_opt : 'elt option;
+                       t_right : 'elt tree }
+
+  (** val t_left : 'a1 triple -> 'a1 tree **)
+
+  let t_left t0 =
+    t0.t_left
+
+  (** val t_opt : 'a1 triple -> 'a1 option **)
+
+  let t_opt t0 =
+    t0.t_opt
+
+  (** val t_right : 'a1 triple -> 'a1 tree **)
+
+  let t_right t0 =
+    t0.t_right
+
+  (** val split : X.t -> 'a1 tree -> 'a1 triple **)
+
+  let rec split x = function
+  | Leaf -> { t_left = Leaf; t_opt = None; t_right = Leaf }
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT ->
+       let { t_left = ll; t_opt = o; t_right = rl } = split x l0 in
+       { t_left = ll; t_opt = o; t_right = (join rl y d r) }
+     | EQ -> { t_left = l0; t_opt = (Some d); t_right = r }
+     | GT ->
+       let { t_left = rl; t_opt = o; t_right = rr } = split x r in
+       { t_left = (join l0 y d rl); t_opt = o; t_right = rr })
+
+  (** val concat : 'a1 tree -> 'a1 tree -> 'a1 tree **)
+
+  let concat m1 m2 =
+    match m1 with
+    | Leaf -> m2
+    | Node (_, _, _, _, _) ->
+      (match m2 with
+       | Leaf -> m1
+       | Node (l2, x2, d2, r2, _) ->
+         let (m2', xd) = remove_min l2 x2 d2 r2 in
+         join m1 (fst xd) (snd xd) m2')
+
+  (** val elements_aux : (key * 'a1) list -> 'a1 tree -> (key * 'a1) list **)
+
+  let rec elements_aux acc = function
+  | Leaf -> acc
+  | Node (l0, x, d, r, _) -> elements_aux ((x, d) :: (elements_aux acc r)) l0
+
+  (** val elements : 'a1 tree -> (key * 'a1) list **)
+
+  let elements m =
+    elements_aux [] m
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2 **)
+
+  let rec fold f m a =
+    match m with
+    | Leaf -> a
+    | Node (l0, x, d, r, _) -> fold f r (f x d (fold f l0 a))
+
+  type 'elt enumeration =
+  | End
+  | More of key * 'elt * 'elt tree * 'elt enumeration
+
+  (** val enumeration_rect :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2 **)
+
+  let rec enumeration_rect f f0 = function
+  | End -> f
+  | More (k, e0, t0, e1) -> f0 k e0 t0 e1 (enumeration_rect f f0 e1)
+
+  (** val enumeration_rec :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2 **)
+
+  let rec enumeration_rec f f0 = function
+  | End -> f
+  | More (k, e0, t0, e1) -> f0 k e0 t0 e1 (enumeration_rec f f0 e1)
+
+  (** val cons : 'a1 tree -> 'a1 enumeration -> 'a1 enumeration **)
+
+  let rec cons m e =
+    match m with
+    | Leaf -> e
+    | Node (l0, x, d, r, _) -> cons l0 (More (x, d, r, e))
+
+  (** val equal_more :
+      ('a1 -> 'a1 -> bool) -> X.t -> 'a1 -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool **)
+
+  let equal_more cmp x1 d1 cont = function
+  | End -> false
+  | More (x2, d2, r2, e3) ->
+    (match X.compare x1 x2 with
+     | EQ -> if cmp d1 d2 then cont (cons r2 e3) else false
+     | _ -> false)
+
+  (** val equal_cont :
+      ('a1 -> 'a1 -> bool) -> 'a1 tree -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool **)
+
+  let rec equal_cont cmp m1 cont e2 =
+    match m1 with
+    | Leaf -> cont e2
+    | Node (l1, x1, d1, r1, _) ->
+      equal_cont cmp l1 (equal_more cmp x1 d1 (equal_cont cmp r1 cont)) e2
+
+  (** val equal_end : 'a1 enumeration -> bool **)
+
+  let equal_end = function
+  | End -> true
+  | More (_, _, _, _) -> false
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 tree -> 'a1 tree -> bool **)
+
+  let equal cmp m1 m2 =
+    equal_cont cmp m1 equal_end (cons m2 End)
+
+  (** val map : ('a1 -> 'a2) -> 'a1 tree -> 'a2 tree **)
+
+  let rec map f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, h) -> Node ((map f l0), x, (f d), (map f r), h)
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 tree -> 'a2 tree **)
+
+  let rec mapi f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, h) -> Node ((mapi f l0), x, (f x d), (mapi f r), h)
+
+  (** val map_option : (key -> 'a1 -> 'a2 option) -> 'a1 tree -> 'a2 tree **)
+
+  let rec map_option f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, _) ->
+    (match f x d with
+     | Some d' -> join (map_option f l0) x d' (map_option f r)
+     | None -> concat (map_option f l0) (map_option f r))
+
+  (** val map2_opt :
+      (key -> 'a1 -> 'a2 option -> 'a3 option) -> ('a1 tree -> 'a3 tree) ->
+      ('a2 tree -> 'a3 tree) -> 'a1 tree -> 'a2 tree -> 'a3 tree **)
+
+  let rec map2_opt f mapl mapr m1 m2 =
+    match m1 with
+    | Leaf -> mapr m2
+    | Node (l1, x1, d1, r1, _) ->
+      (match m2 with
+       | Leaf -> mapl m1
+       | Node (_, _, _, _, _) ->
+         let { t_left = l2'; t_opt = o2; t_right = r2' } = split x1 m2 in
+         (match f x1 d1 o2 with
+          | Some e ->
+            join (map2_opt f mapl mapr l1 l2') x1 e
+              (map2_opt f mapl mapr r1 r2')
+          | None ->
+            concat (map2_opt f mapl mapr l1 l2') (map2_opt f mapl mapr r1 r2')))
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 tree -> 'a2 tree -> 'a3
+      tree **)
+
+  let map2 f =
+    map2_opt (fun _ d o -> f (Some d) o)
+      (map_option (fun _ d -> f (Some d) None))
+      (map_option (fun _ d' -> f None (Some d')))
+
+  module Proofs =
+   struct
+    module MX = OrderedTypeFacts(X)
+
+    module PX = KeyOrderedType(X)
+
+    module L = Raw(X)
+
+    (** val fold' : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2 **)
+
+    let fold' f s =
+      L.fold f (elements s)
+
+    (** val flatten_e : 'a1 enumeration -> (key * 'a1) list **)
+
+    let rec flatten_e = function
+    | End -> []
+    | More (x, e0, t0, r) -> (x, e0) :: (app (elements t0) (flatten_e r))
+   end
+ end
+
+module IntMake =
+ functor (I:Int) ->
+ functor (X:OrderedType) ->
+ struct
+  module E = X
+
+  module Raw = Coq_Raw(I)(X)
+
+  type 'elt bst =
+    'elt Raw.tree
+    (* singleton inductive, whose constructor was Bst *)
+
+  (** val this : 'a1 bst -> 'a1 Raw.tree **)
+
+  let this b =
+    b
+
+  type 'elt t = 'elt bst
+
+  type key = E.t
+
+  (** val empty : 'a1 t **)
+
+  let empty =
+    Raw.empty
+
+  (** val is_empty : 'a1 t -> bool **)
+
+  let is_empty =
+    Raw.is_empty
+
+  (** val add : key -> 'a1 -> 'a1 t -> 'a1 t **)
+
+  let add =
+    Raw.add
+
+  (** val remove : key -> 'a1 t -> 'a1 t **)
+
+  let remove =
+    Raw.remove
+
+  (** val mem : key -> 'a1 t -> bool **)
+
+  let mem =
+    Raw.mem
+
+  (** val find : key -> 'a1 t -> 'a1 option **)
+
+  let find =
+    Raw.find
+
+  (** val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let map =
+    Raw.map
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let mapi =
+    Raw.mapi
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t **)
+
+  let map2 =
+    Raw.map2
+
+  (** val elements : 'a1 t -> (key * 'a1) list **)
+
+  let elements =
+    Raw.elements
+
+  (** val cardinal : 'a1 t -> int **)
+
+  let cardinal =
+    Raw.cardinal
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2 **)
+
+  let fold =
+    Raw.fold
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool **)
+
+  let equal =
+    Raw.equal
+ end
+
+module Make =
+ functor (X:OrderedType) ->
+ IntMake(Z_as_Int)(X)
 
 (** val chars_cmp : char list -> char list -> comparison **)
 
@@ -1234,6 +2079,26 @@ let canon l0 =
 let rec list_to_value = function
 | [] -> VNil
 | h :: t0 -> VCons (h, (list_to_value t0))
+
+module ValueOTF =
+ struct
+  type t = value
+
+  (** val compare : value -> value -> value compare0 **)
+
+  let compare x y =
+    let c = value_cmp x y in (match c with
+                              | Eq -> EQ
+                              | Lt -> LT
+                              | Gt -> GT)
+
+  (** val eq_dec : value -> value -> bool **)
+
+  let eq_dec =
+    value_eq_dec
+ end
+
+module VMap = Make(ValueOTF)
 
 type unop =
 | ONot
@@ -1632,162 +2497,61 @@ let rec chars_val = function
 
     (c, ""))), (chars_val r))
 
+(** val letter_bits :
+    bool -> bool -> bool -> bool -> bool -> bool -> bool -> bool **)
+
+let letter_bits b0 b1 b2 b3 b4 b6 b7 =
+  (&&) ((&&) ((&&) (negb b7) b6) ((||) ((||) ((||) ((||) b0 b1) b2) b3) b4))
+    (negb ((&&) ((&&) b4 b3) ((||) b2 ((&&) b1 b0))))
+
 (** val low_char : char -> string option **)
 
 let low_char c =
-  let n0 = nat_of_ascii c in
-  if (&&)
-       ((<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ
-         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-         n0)
-       ((<=) n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-  then Some
-         ((* If this appears, you're using String internals. Please don't *)
+  (* If this appears, you're using Ascii internals. Please don't *)
+ (fun f c ->
+  let n = Char.code c in
+  let h i = (n land (1 lsl i)) <> 0 in
+  f (h 0) (h 1) (h 2) (h 3) (h 4) (h 5) (h 6) (h 7))
+    (fun b0 b1 b2 b3 b4 b5 b6 b7 ->
+    if (&&) (letter_bits b0 b1 b2 b3 b4 b6 b7) (negb b5)
+    then Some
+           ((* If this appears, you're using String internals. Please don't *)
   (fun (c, s) -> String.make 1 c ^ s)
 
-         ((ascii_of_nat
-            (add n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ
-              0)))))))))))))))))))))))))))))))))),
-         ""))
-  else None
+           (((* If this appears, you're using Ascii internals. Please don't *)
+ (fun (b0,b1,b2,b3,b4,b5,b6,b7) ->
+  let f b i = if b then 1 lsl i else 0 in
+  Char.chr (f b0 0 + f b1 1 + f b2 2 + f b3 3 + f b4 4 + f b5 5 + f b6 6 + f b7 7))
+           (b0, b1, b2, b3, b4, true, b6, b7)), ""))
+    else None)
+    c
+
+(** val up_char : char -> string option **)
+
+let up_char c =
+  (* If this appears, you're using Ascii internals. Please don't *)
+ (fun f c ->
+  let n = Char.code c in
+  let h i = (n land (1 lsl i)) <> 0 in
+  f (h 0) (h 1) (h 2) (h 3) (h 4) (h 5) (h 6) (h 7))
+    (fun b0 b1 b2 b3 b4 b5 b6 b7 ->
+    if (&&) (letter_bits b0 b1 b2 b3 b4 b6 b7) b5
+    then Some
+           ((* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+           (((* If this appears, you're using Ascii internals. Please don't *)
+ (fun (b0,b1,b2,b3,b4,b5,b6,b7) ->
+  let f b i = if b then 1 lsl i else 0 in
+  Char.chr (f b0 0 + f b1 1 + f b2 2 + f b3 3 + f b4 4 + f b5 5 + f b6 6 + f b7 7))
+           (b0, b1, b2, b3, b4, false, b6, b7)), ""))
+    else None)
+    c
 
 (** val lower : string -> string **)
 
 let lower s =
   str_rewrite low_char s
-
-(** val up_char : char -> string option **)
-
-let up_char c =
-  let n0 = nat_of_ascii c in
-  if (&&)
-       ((<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ
-         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-         n0)
-       ((<=) n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-  then Some
-         ((* If this appears, you're using String internals. Please don't *)
-  (fun (c, s) -> String.make 1 c ^ s)
-
-         ((ascii_of_nat
-            (sub n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              (Stdlib.Int.succ (Stdlib.Int.succ
-              0)))))))))))))))))))))))))))))))))),
-         ""))
-  else None
 
 (** val upper : string -> string **)
 
@@ -2440,9 +3204,9 @@ let check_rule d r =
 let heads rs =
   map (fun r -> r.head) rs
 
-(** val mem : rel -> rel list -> bool **)
+(** val mem0 : rel -> rel list -> bool **)
 
-let mem r l0 =
+let mem0 r l0 =
   existsb ((fun (a : string) b -> a == b || String.equal a b) r) l0
 
 (** val copy_arg : expr -> bool **)
@@ -2472,9 +3236,9 @@ let strat_ok_rule here later r =
   forallb (fun l0 ->
     match l0 with
     | LPos (x, _) ->
-      (&&) (negb (mem x later))
-        ((||) (negb (generative r)) (negb (mem x here)))
-    | LNeg (x, _) -> (&&) (negb (mem x later)) (negb (mem x here))
+      (&&) (negb (mem0 x later))
+        ((||) (negb (generative r)) (negb (mem0 x here)))
+    | LNeg (x, _) -> (&&) (negb (mem0 x later)) (negb (mem0 x here))
     | _ -> true) r.body
 
 (** val strat_ok : rule list list -> bool **)
@@ -2570,12 +3334,38 @@ let rec eval_exprs e = function
       | None -> None)
    | None -> None)
 
+(** val filter_rel_go :
+    (rel -> bool) -> (fact -> bool) -> rel -> bool -> db -> db **)
+
+let rec filter_rel_go p q last b = function
+| [] -> []
+| f :: d' ->
+  let b' =
+    if (fun (a : string) b -> a == b || String.equal a b) (fst f) last
+    then b
+    else p (fst f)
+  in
+  if (&&) b' (q f)
+  then f :: (filter_rel_go p q (fst f) b' d')
+  else filter_rel_go p q (fst f) b' d'
+
+(** val filter_rel : (rel -> bool) -> (fact -> bool) -> db -> db **)
+
+let filter_rel p q d = match d with
+| [] -> []
+| f :: _ -> filter_rel_go p q (fst f) (p (fst f)) d
+
 (** val first_key : fact -> value **)
 
 let first_key f =
   VPair ((VStr (fst f)), (match snd f with
                           | [] -> VUnit
                           | v :: _ -> v))
+
+(** val rel_key : fact -> value **)
+
+let rel_key f =
+  VStr (fst f)
 
 type ixt =
 | IxLeaf
@@ -2624,18 +3414,18 @@ let rec ixt_mk fuel n0 l0 =
       n0)
     fuel
 
-(** val key_runs : db -> (value * fact list) list **)
+(** val key_runs : (fact -> value) -> db -> (value * fact list) list **)
 
-let rec key_runs = function
+let rec key_runs key0 = function
 | [] -> []
 | f :: d' ->
-  (match key_runs d' with
-   | [] -> ((first_key f), (f :: [])) :: []
+  (match key_runs key0 d' with
+   | [] -> ((key0 f), (f :: [])) :: []
    | p :: rs ->
      let (k, fs) = p in
-     (match value_cmp (first_key f) k with
+     (match value_cmp (key0 f) k with
       | Eq -> (k, (f :: fs)) :: rs
-      | _ -> ((first_key f), (f :: [])) :: ((k, fs) :: rs)))
+      | _ -> ((key0 f), (f :: [])) :: ((k, fs) :: rs)))
 
 (** val keys_sorted : (value * fact list) list -> bool **)
 
@@ -2651,24 +3441,98 @@ let rec keys_sorted = function
       | Lt -> keys_sorted t0
       | _ -> false))
 
-type index =
+type kindex =
 | IxTree of ixt * (value * fact list) list
 | IxRuns of (value * fact list) list
 
-(** val build_index : db -> index **)
+(** val build_kindex : (fact -> value) -> db -> kindex **)
 
-let build_index d =
-  let rs = key_runs d in
+let build_kindex key0 d =
+  let rs = key_runs key0 d in
   if keys_sorted rs
   then let n0 = length rs in
        let (t0, rest) = ixt_mk n0 n0 rs in IxTree (t0, rest)
   else IxRuns rs
 
-(** val ix_find : value -> index -> fact list **)
+(** val kix_find : value -> kindex -> fact list **)
 
-let ix_find k = function
+let kix_find k = function
 | IxTree (t0, rest) -> app (ixt_find k t0) (runs_find k rest)
 | IxRuns l0 -> runs_find k l0
+
+type rentry = fact list * kindex option
+
+type rmap = rentry VMap.t
+
+(** val rm_get : rmap -> value -> fact list **)
+
+let rm_get m k =
+  match VMap.find k m with
+  | Some e -> fst e
+  | None -> []
+
+(** val rm_first : rmap -> value -> fact list **)
+
+let rm_first m k = match k with
+| VPair (rk, _) ->
+  (match VMap.find rk m with
+   | Some r ->
+     let (fs, o) = r in
+     (match o with
+      | Some ki -> kix_find k ki
+      | None -> filter (fun f -> value_eqb (first_key f) k) fs)
+   | None -> [])
+| _ -> []
+
+(** val rm_put : rmap -> (value * fact list) -> rmap **)
+
+let rm_put m kr =
+  VMap.add (fst kr)
+    ((match rm_get m (fst kr) with
+      | [] -> snd kr
+      | f :: l0 -> app (snd kr) (f :: l0)),
+    None) m
+
+(** val build_rmap : db -> rmap **)
+
+let build_rmap d =
+  fold_left rm_put (key_runs rel_key d) VMap.empty
+
+(** val rm_index1 : rmap -> rel -> rmap **)
+
+let rm_index1 m r =
+  match VMap.find (VStr r) m with
+  | Some r0 ->
+    let (fs, o) = r0 in
+    (match o with
+     | Some _ -> m
+     | None -> VMap.add (VStr r) (fs, (Some (build_kindex first_key fs))) m)
+  | None -> m
+
+(** val rm_index : rel list -> rmap -> rmap **)
+
+let rm_index rels m =
+  fold_left rm_index1 rels m
+
+type index = { ix_map : rmap; ix_srels : rel list }
+
+(** val build_index : rel list -> rel list -> db -> index **)
+
+let build_index rels srels d =
+  { ix_map =
+    (rm_index rels
+      (build_rmap (filter_rel (fun x -> mem0 x srels) (fun _ -> true) d)));
+    ix_srels = srels }
+
+(** val ix_find : value -> index -> fact list **)
+
+let ix_find k ix =
+  rm_first ix.ix_map k
+
+(** val rel_find : rel -> index -> fact list **)
+
+let rel_find r ix =
+  rm_get ix.ix_map (VStr r)
 
 (** val bound_val : env -> pat -> value option **)
 
@@ -2685,6 +3549,17 @@ let rec pat_vars = function
                | PVar x -> x :: (pat_vars ps')
                | _ -> pat_vars ps')
 
+(** val first_bound : string list -> pat list -> bool **)
+
+let first_bound bound = function
+| [] -> false
+| p :: _ ->
+  (match p with
+   | PVar x ->
+     existsb ((fun (a : string) b -> a == b || String.equal a b) x) bound
+   | PWild -> false
+   | PConst _ -> true)
+
 (** val ix_rels : string list -> literal list -> rel list **)
 
 let rec ix_rels bound = function
@@ -2692,93 +3567,75 @@ let rec ix_rels bound = function
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) ->
-     let here =
-       match ps with
-       | [] -> []
-       | p :: _ ->
-         (match p with
-          | PVar x ->
-            if existsb ((fun (a : string) b -> a == b || String.equal a b) x)
-                 bound
-            then r :: []
-            else []
-          | PWild -> []
-          | PConst _ -> r :: [])
-     in
-     app here (ix_rels (app (pat_vars ps) bound) ls')
+     app (if first_bound bound ps then r :: [] else [])
+       (ix_rels (app (pat_vars ps) bound) ls')
+   | LNeg (r, ps) ->
+     app (if first_bound bound ps then r :: [] else []) (ix_rels bound ls')
    | LBind (x, _) -> ix_rels (x :: bound) ls'
-   | _ -> ix_rels bound ls')
+   | LGuard _ -> ix_rels bound ls')
+
+(** val body_rels : literal list -> rel list **)
+
+let rec body_rels = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, _) -> r :: (body_rels ls')
+   | LNeg (r, _) -> r :: (body_rels ls')
+   | _ -> body_rels ls')
+
+(** val cands :
+    rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list **)
+
+let cands rels srels ix d e r ps =
+  match if mem0 r rels
+        then (match ps with
+              | [] -> None
+              | p0 :: _ -> bound_val e p0)
+        else None with
+  | Some v -> ix_find (VPair ((VStr r), v)) ix
+  | None -> if mem0 r srels then rel_find r ix else d
 
 (** val eval_body_ix :
-    rel list -> index -> db -> literal list -> env -> env list **)
+    rel list -> rel list -> index -> db -> literal list -> env -> env list **)
 
-let rec eval_body_ix rels ix d ls e =
+let rec eval_body_ix rels srels ix d ls e =
   match ls with
   | [] -> e :: []
   | l0 :: ls' ->
     (match l0 with
      | LPos (r, ps) ->
-       let cands =
-         if mem r rels
-         then (match ps with
-               | [] -> d
-               | p0 :: _ ->
-                 (match bound_val e p0 with
-                  | Some v -> ix_find (VPair ((VStr r), v)) ix
-                  | None -> d))
-         else d
-       in
        flat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match match_pats e ps (snd f) with
-               | Some e' -> eval_body_ix rels ix d ls' e'
+               | Some e' -> eval_body_ix rels srels ix d ls' e'
                | None -> [])
-         else []) cands
+         else []) (cands rels srels ix d e r ps)
      | LNeg (r, ps) ->
-       if existsb (matches e r ps) d then [] else eval_body_ix rels ix d ls' e
+       if existsb (matches e r ps) (cands rels srels ix d e r ps)
+       then []
+       else eval_body_ix rels srels ix d ls' e
      | LBind (x, e0) ->
        (match eval e e0 with
-        | Some v -> eval_body_ix rels ix d ls' ((x, v) :: e)
+        | Some v -> eval_body_ix rels srels ix d ls' ((x, v) :: e)
         | None -> [])
      | LGuard e0 ->
        (match eval e e0 with
         | Some v ->
           (match v with
-           | VBool b -> if b then eval_body_ix rels ix d ls' e else []
+           | VBool b -> if b then eval_body_ix rels srels ix d ls' e else []
            | _ -> [])
         | None -> []))
-
-(** val filter_rel_go :
-    (rel -> bool) -> (fact -> bool) -> rel -> bool -> db -> db **)
-
-let rec filter_rel_go p q last b = function
-| [] -> []
-| f :: d' ->
-  let b' =
-    if (fun (a : string) b -> a == b || String.equal a b) (fst f) last
-    then b
-    else p (fst f)
-  in
-  if (&&) b' (q f)
-  then f :: (filter_rel_go p q (fst f) b' d')
-  else filter_rel_go p q (fst f) b' d'
-
-(** val filter_rel : (rel -> bool) -> (fact -> bool) -> db -> db **)
-
-let filter_rel p q d = match d with
-| [] -> []
-| f :: _ -> filter_rel_go p q (fst f) (p (fst f)) d
 
 (** val sols : db -> rule -> env list **)
 
 let sols d r =
-  match ix_rels [] r.body with
+  match body_rels r.body with
   | [] -> eval_body d r.body []
   | r0 :: l0 ->
-    let rels = r0 :: l0 in
-    eval_body_ix rels
-      (build_index (filter_rel (fun x -> mem x rels) (fun _ -> true) d)) d
-      r.body []
+    let srels = r0 :: l0 in
+    let rels = ix_rels [] r.body in
+    eval_body_ix rels srels (build_index rels srels d) d r.body []
 
 (** val apply_plain : db -> rule -> db **)
 
@@ -3042,8 +3899,8 @@ let reads_own rs =
   existsb (fun r ->
     existsb (fun l0 ->
       match l0 with
-      | LPos (x, _) -> mem x (heads rs)
-      | LNeg (x, _) -> mem x (heads rs)
+      | LPos (x, _) -> mem0 x (heads rs)
+      | LNeg (x, _) -> mem0 x (heads rs)
       | _ -> false) r.body)
     rs
 
@@ -3062,7 +3919,7 @@ let rec saturate_ref fuel rs d =
 (** val frozen_rel : rule list -> rel -> bool **)
 
 let frozen_rel rs x =
-  negb (mem x (heads rs))
+  negb (mem0 x (heads rs))
 
 (** val body_frozen : rule list -> rule -> bool **)
 
@@ -3077,6 +3934,11 @@ let body_frozen rs r =
 
 let stratum_ix_rels rs =
   filter (frozen_rel rs) (flat_map (fun r -> ix_rels [] r.body) rs)
+
+(** val stratum_rd_rels : rule list -> rel list **)
+
+let stratum_rd_rels rs =
+  filter (frozen_rel rs) (flat_map (fun r -> body_rels r.body) rs)
 
 (** val plain_of : env list -> rule -> db **)
 
@@ -3106,15 +3968,27 @@ let rule_of sl r =
 (** val sols_c : rel list -> index -> db -> rule -> env list **)
 
 let sols_c rels ix d r =
-  match filter (fun x -> mem x rels) (ix_rels [] r.body) with
-  | [] -> eval_body d r.body []
-  | r0 :: l0 -> eval_body_ix (r0 :: l0) ix d r.body []
+  match filter (fun x -> mem0 x rels) (ix_rels [] r.body) with
+  | [] ->
+    (match filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body) with
+     | [] -> eval_body d r.body []
+     | r0 :: l0 -> eval_body_ix [] (r0 :: l0) ix d r.body [])
+  | r0 :: l0 ->
+    eval_body_ix (r0 :: l0)
+      (filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body)) ix d r.body []
+
+(** val copy_out_ix : index -> db -> rel -> int -> db **)
+
+let copy_out_ix ix src x n0 =
+  if mem0 x ix.ix_srels
+  then filter (fun f -> (=) (length (snd f)) n0) (rel_find x ix)
+  else copy_out src x n0
 
 (** val fast_out : rel list -> index -> db -> rule -> db **)
 
 let fast_out rels ix src r =
   match copy_of r with
-  | Some p -> let (x, n0) = p in copy_out src x n0
+  | Some p -> let (x, n0) = p in copy_out_ix ix src x n0
   | None -> rule_of (sols_c rels ix src r) r
 
 (** val count_own : (rel -> bool) -> literal list -> int **)
@@ -3137,7 +4011,7 @@ let own_neg own ls =
 (** val linear : rule list -> rule -> bool **)
 
 let linear rs r =
-  let own = fun x -> mem x (heads rs) in
+  let own = fun x -> mem0 x (heads rs) in
   (match r.ragg with
    | Some _ -> false
    | None ->
@@ -3213,7 +4087,7 @@ let rec sat_split fuel rels ix rs frz delta own =
 
 let saturate fuel rs d =
   let rels = stratum_ix_rels rs in
-  let ix = build_index (filter_rel (fun x -> mem x rels) (fun _ -> true) d) in
+  let ix = build_index rels (stratum_rd_rels rs) d in
   if reads_own rs
   then if sorted_b d
        then sat_split fuel rels ix rs
@@ -3232,6 +4106,90 @@ let rec run_strata fuel ss d =
      | Some d' -> run_strata fuel ss' d'
      | None -> None)
 
+(** val rm_merge : rmap -> (value * fact list) -> rmap **)
+
+let rm_merge m kr =
+  VMap.add (fst kr) ((fst (merge0 (snd kr) (rm_get m (fst kr)))), None) m
+
+(** val rm_add : db -> rmap -> rmap **)
+
+let rm_add fs m =
+  fold_left rm_merge (key_runs rel_key (norm fs)) m
+
+(** val flat_out : rmap -> rule -> db **)
+
+let flat_out m r =
+  match copy_of r with
+  | Some p ->
+    let (x, n0) = p in
+    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+  | None ->
+    rule_of
+      (eval_body_ix (ix_rels [] r.body) (body_rels r.body) { ix_map = m;
+        ix_srels = [] } [] r.body [])
+      r
+
+(** val rules_ix_rels : rule list -> rel list **)
+
+let rules_ix_rels rs =
+  flat_map (fun r -> ix_rels [] r.body) rs
+
+(** val run_strata_p :
+    int -> rule list list -> db -> db -> rmap -> (db * rmap) option **)
+
+let rec run_strata_p fuel ss d0 pend m =
+  match ss with
+  | [] -> Some ((fst (merge0 (norm pend) d0)), m)
+  | s :: ss' ->
+    if reads_own s
+    then (match saturate fuel s (fst (merge0 (norm pend) d0)) with
+          | Some d' ->
+            run_strata_p fuel ss' d' []
+              (rm_add
+                (filter_rel (fun x -> mem0 x (heads s)) (fun _ -> true) d') m)
+          | None -> None)
+    else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+            (fun _ -> None)
+            (fun _ ->
+            let m1 = rm_index (rules_ix_rels s) m in
+            let out = flat_map (flat_out m1) s in
+            run_strata_p fuel ss' d0 (app out pend) (rm_add out m1))
+            fuel)
+
+(** val strata_m : int -> rule list list -> db -> (db * rmap) option **)
+
+let strata_m fuel ss d0 =
+  if sorted_b d0
+  then run_strata_p fuel ss d0 [] (build_rmap d0)
+  else (match run_strata fuel ss d0 with
+        | Some d -> Some (d, (build_rmap d))
+        | None -> None)
+
+module RuleOrder =
+ struct
+  type t = rule
+
+  (** val leb : rule -> rule -> bool **)
+
+  let leb a b =
+    match (fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)
+            b.head a.head with
+    | Gt -> false
+    | _ -> true
+ end
+
+module RuleSort = Sort(RuleOrder)
+
+(** val next_state_m : rule list -> rmap -> db **)
+
+let next_state_m rs m =
+  let m1 = rm_index (rules_ix_rels rs) m in
+  fst
+    (fold_left (fun st r ->
+      let (l0, ch) = st in
+      let (l', ch') = merge0 (norm (flat_out m1 r)) l0 in (l', ((||) ch ch')))
+      (RuleSort.sort rs) ([], false))
+
 (** val has_role : reldecl list -> role -> fact -> bool **)
 
 let has_role d ro f =
@@ -3247,10 +4205,11 @@ let outputs d d0 =
 (** val tick : int -> prog -> db -> db -> (db * db) option **)
 
 let tick fuel p state inputs =
-  match run_strata fuel p.strata (add_facts inputs state) with
-  | Some d ->
+  match strata_m fuel p.strata (add_facts inputs state) with
+  | Some p0 ->
+    let (d, m) = p0 in
     let outs = outputs p.decls d in
-    let state' = fst (apply_all d p.next_rules []) in Some (state', outs)
+    let state' = next_state_m p.next_rules m in Some (state', outs)
   | None -> None
 
 (** val project : int list -> value list -> value option list **)
@@ -4690,7 +5649,7 @@ let rec head_eqs i = function
    | None -> head_eqs (Stdlib.Int.succ i) es')
 
 type gf =
-| GT
+| GT0
 | GF
 | GL of tm
 | GA of gf * gf
@@ -4699,7 +5658,7 @@ type gf =
 (** val neg_goal : gf -> hf **)
 
 let rec neg_goal = function
-| GT -> HF
+| GT0 -> HF
 | GF -> HT
 | GL t0 -> HL (LFalse t0)
 | GA (a, b) -> HO ((neg_goal a), (neg_goal b))
@@ -4708,7 +5667,7 @@ let rec neg_goal = function
 (** val wit_eqs : tmap -> int -> int -> pat list -> gf **)
 
 let rec wit_eqs m j i = function
-| [] -> GT
+| [] -> GT0
 | p :: ps' ->
   (match p with
    | PVar x ->
@@ -5506,7 +6465,7 @@ let message_facts s rid c text =
   match decode s text with
   | Some p ->
     let (name, vs) = p in
-    if mem name platform_names
+    if mem0 name platform_names
     then []
     else (name, ((VInt rid) :: ((VInt c) :: vs))) :: []
   | None -> []
@@ -5521,7 +6480,7 @@ let ext_facts x rid text =
   match decode x text with
   | Some p ->
     let (name, vs) = p in
-    if mem name platform_names then [] else (name, ((VInt rid) :: vs)) :: []
+    if mem0 name platform_names then [] else (name, ((VInt rid) :: vs)) :: []
   | None -> []
 
 (** val expand_event : schema -> event -> db **)
@@ -6554,7 +7513,7 @@ let platform_keys s =
   app
     (map (fun r -> (r, []))
       (app single_rels
-        (filter (fun n0 -> negb (mem n0 platform_names))
+        (filter (fun n0 -> negb (mem0 n0 platform_names))
           (app (map fst s.msgs) (map fst s.exts)))))
     pos_keys
 
@@ -6856,7 +7815,7 @@ let gconds g cs =
                      | TBool -> true
                      | _ -> false)
        | None -> false) cs
-  then fold_right (fun c acc -> GA ((GL c), acc)) GT cs
+  then fold_right (fun c acc -> GA ((GL c), acc)) GT0 cs
   else GF
 
 (** val answer_goal : aenv -> ((rule * int) * tm list) list -> gf **)
@@ -7995,7 +8954,7 @@ let opt_eqb a b =
 
 let src_plab keys parts rows0 colsrc d =
   let r = d.rname in
-  let key = lookup keys r in
+  let key0 = lookup keys r in
   let row_of = fun sel ->
     existsb (fun x ->
       (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst x) r)
@@ -8013,7 +8972,7 @@ let src_plab keys parts rows0 colsrc d =
           ((=) (snd x) i))
         colsrc)
       (match sel with
-       | Some _ -> (match key with
+       | Some _ -> (match key0 with
                     | Some k -> (=) k i
                     | None -> false)
        | None -> false)
@@ -8021,7 +8980,7 @@ let src_plab keys parts rows0 colsrc d =
   let lab = fun sel -> { lrow = (row_of sel); lcols =
     (map (col_of sel) (seq 0 (length d.rcols))) }
   in
-  { pkey = key; pparts =
+  { pkey = key0; pparts =
   (map (fun c -> (c, (lab (Some c))))
     (map snd
       (filter (fun x ->
@@ -8225,13 +9184,13 @@ let pos_rels ls =
 (** val blocked : rel list -> rule -> bool **)
 
 let blocked l0 r =
-  existsb (fun x -> negb (mem x l0)) (pos_rels r.body)
+  existsb (fun x -> negb (mem0 x l0)) (pos_rels r.body)
 
 (** val live_step : rule list -> rel list -> rel list **)
 
 let live_step rs l0 =
   fold_left (fun acc r ->
-    if (||) (blocked acc r) (mem r.head acc) then acc else r.head :: acc) rs
+    if (||) (blocked acc r) (mem0 r.head acc) then acc else r.head :: acc) rs
     l0
 
 (** val live_iter : int -> rule list -> rel list -> rel list **)
@@ -8263,11 +9222,11 @@ let live0 p inp =
 (** val closed_b : rel list -> rule list -> bool **)
 
 let closed_b l0 rs =
-  forallb (fun r -> (||) (blocked l0 r) (mem r.head l0)) rs
+  forallb (fun r -> (||) (blocked l0 r) (mem0 r.head l0)) rs
 
-(** val body_rels : literal list -> rel list **)
+(** val body_rels0 : literal list -> rel list **)
 
-let body_rels ls =
+let body_rels0 ls =
   flat_map (fun l0 ->
     match lit_atom l0 with
     | Some p -> let (x, _) = p in x :: []
@@ -8281,11 +9240,11 @@ let proj_head sp p h =
       ((&&)
         ((&&)
           ((&&) (has_role p.decls Output (h, []))
-            (negb (mem h (state_rels p.decls))))
+            (negb (mem0 h (state_rels p.decls))))
           (match pcol sp h with
            | Some _ -> false
            | None -> true))
-        (forallb (fun r -> negb (mem h (body_rels r.body))) (all_rules p)))
+        (forallb (fun r -> negb (mem0 h (body_rels0 r.body))) (all_rules p)))
       (forallb (fun r ->
         negb ((fun (a : string) b -> a == b || String.equal a b) r.head h))
         p.next_rules))
@@ -8524,7 +9483,7 @@ let rec rel_runs = function
 (** val rels_facts : (rel * db) list -> rel list -> db **)
 
 let rels_facts runs0 xs =
-  flat_map (fun xr -> if mem (fst xr) xs then snd xr else []) runs0
+  flat_map (fun xr -> if mem0 (fst xr) xs then snd xr else []) runs0
 
 (** val rule_src : (rel * db) list -> rule -> db **)
 
@@ -8582,8 +9541,8 @@ let opt_cat a b =
 
 let rule_sel sp runs0 d1 d0 r gas =
   let gx = map fst gas in
-  let d1r = filter_rel (fun x -> mem x gx) (fun _ -> true) d1 in
-  let d0r = filter_rel (fun x -> mem x gx) (fun _ -> true) d0 in
+  let d1r = filter_rel (fun x -> mem0 x gx) (fun _ -> true) d1 in
+  let d0r = filter_rel (fun x -> mem0 x gx) (fun _ -> true) d0 in
   fold_left (fun acc e ->
     if existsb (differs e d1r d0r) gas
     then opt_cat (inst_val sp r e) acc
@@ -8600,20 +9559,21 @@ let changed d1 d0 =
 
 let plan sp rs qfs d1 d0 =
   let ch = changed d1 d0 in
-  let d1c = filter_rel (fun x -> mem x ch) (fun _ -> true) d1 in
-  let d0c = filter_rel (fun x -> mem x ch) (fun _ -> true) d0 in
-  let cands = filter (fun rg -> existsb (fun a -> mem (fst a) ch) (snd rg)) rs
+  let d1c = filter_rel (fun x -> mem0 x ch) (fun _ -> true) d1 in
+  let d0c = filter_rel (fun x -> mem0 x ch) (fun _ -> true) d0 in
+  let cands0 =
+    filter (fun rg -> existsb (fun a -> mem0 (fst a) ch) (snd rg)) rs
   in
-  let need = flat_map (fun rg -> pos_rels (relax (fst rg).body)) cands in
+  let need = flat_map (fun rg -> pos_rels (relax (fst rg).body)) cands0 in
   let runs0 =
     rel_runs
-      (flat_map (filter_rel (fun x -> mem x need) (fun _ -> true))
+      (flat_map (filter_rel (fun x -> mem0 x need) (fun _ -> true))
         (app qfs (d1 :: (d0 :: []))))
   in
   fold_left (fun acc rg ->
-    if existsb (fun a -> mem (fst a) ch) (snd rg)
+    if existsb (fun a -> mem0 (fst a) ch) (snd rg)
     then opt_cat (rule_sel sp runs0 d1c d0c (fst rg) (snd rg)) acc
-    else acc) cands (Some [])
+    else acc) cands0 (Some [])
 
 (** val prep : pspec -> prog -> (rule * (rel * pat list) list) list **)
 
@@ -8727,7 +9687,7 @@ let quiet_part fuel p sp cr q base =
        ((||) (forallb (fun f -> negb (proj_head sp p (fst f))) out)
          (is_nil (proj_out sp p (at_sel q) d)))),
     (part_filter sp (at_sel q)
-      (filter_rel (fun x -> mem x cr) (fun _ -> true) d)))
+      (filter_rel (fun x -> mem0 x cr) (fun _ -> true) d)))
   | None -> (false, [])
 
 (** val keep_in : pspec -> value list -> fact -> bool **)

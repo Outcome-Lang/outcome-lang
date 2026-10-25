@@ -693,7 +693,7 @@ Theorem tick_part : forall sp pi fuel p inp st1 st2 st1' out1 st2' out2,
   (forall f, kept sp pi f -> proj_head sp p (fst f) = false -> (In f out1 <-> In f out2)).
 Proof.
   intros sp pi fuel p inp st1 st2 st1' out1 st2' out2 Hwf Hloc Hs1 Hs2 Hst Ht1 Ht2.
-  unfold tick in Ht1, Ht2.
+  rewrite tick_eq in Ht1, Ht2.
   destruct (run_strata fuel (strata p) (add_facts inp st1)) as [d1|] eqn:Hr1; [| discriminate].
   destruct (run_strata fuel (strata p) (add_facts inp st2)) as [d2|] eqn:Hr2; [| discriminate].
   inversion Ht1; subst. inversion Ht2; subst.
@@ -962,7 +962,7 @@ Definition tick_d (fuel : nat) (p : prog) (st inp : db) : option (db * (db * db)
   end.
 
 Lemma tick_tick_d : forall fuel p st inp, tick fuel p st inp = option_map snd (tick_d fuel p st inp).
-Proof. intros. unfold tick, tick_d. destruct (run_strata fuel (strata p) (add_facts inp st)); reflexivity. Qed.
+Proof. intros. rewrite tick_eq. unfold tick_d. destruct (run_strata fuel (strata p) (add_facts inp st)); reflexivity. Qed.
 
 Definition step_d (ok : db -> db -> db -> bool) (fuel : nat) (p : prog) (st inp : db) : option db * option (db * db) :=
   match tick_d fuel p st inp with
@@ -1118,7 +1118,7 @@ Qed.
 Lemma tick_out_sorted : forall fuel p st inp st' out, StronglySorted flt st ->
   tick fuel p st inp = Some (st', out) -> StronglySorted flt out.
 Proof.
-  unfold tick. intros fuel p st inp st' out Hst Ht.
+  intros fuel p st inp st' out Hst Ht. rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; [| discriminate].
   inversion Ht; subst. rewrite outputs_eq. apply ssorted_filter.
   eapply run_strata_sorted; [apply add_facts_sorted, Hst | exact Hr].

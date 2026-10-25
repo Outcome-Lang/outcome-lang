@@ -1456,7 +1456,7 @@ Proof.
   pose proof Hwf as Hw. unfold wf_prog in Hw. repeat rewrite andb_true_iff in Hw.
   destruct Hw as [[[[Hc _] Hcn] _] Hso].
   destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hdb Hinv].
-  unfold tick in Ht. rewrite Hr in Ht. injection Ht as Hst' _.
+  rewrite tick_eq in Ht. rewrite Hr in Ht. injection Ht as Hst' _.
   split; [split | split].
   - intros r f Hrin Hcq. exact (strata_closed _ _ _ Hm Hso r f Hrin Hcq).
   - intros r f Hrin Hcq. subst st'. rewrite forallb_forall in Hcn.
@@ -1563,7 +1563,7 @@ Proof.
   destruct (live_ok_parts _ _ _ _ Hlive) as [cts [cs [dt [Hcs [Hct' [Hcs' [Hdt [Hlen [Hgb [Hcb [Hdb' [Hpers Hduec]]]]]]]]]]]].
   destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hreach) as [Hst Hist].
   set (inp := inputs_of (decls p) S ev) in *.
-  pose proof Ht as Ht0. unfold tick in Ht0.
+  pose proof Ht as Ht0. rewrite tick_eq in Ht0.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; try discriminate.
   destruct (tick_tick_ok fuel p I st inp st' out d Hwf Hok Hst (inputs_db_ok _ S ev) Hist
               (fun f Hf => inputs_inv _ S U ev f HU Hf) (reach_roles fuel p S init st Hwf Hdb Hro Hreach)
