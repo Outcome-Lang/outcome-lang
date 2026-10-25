@@ -187,10 +187,11 @@ let () =
     acc;
   (match pl with
    | Some pl ->
-       Printf.printf "plocal: %s\n" (Plocal.describe pl.Plocal.an);
+       Printf.printf "plocal: %s\n" (Plocal.describe pl);
        let s = Plocal.stats and n = float (max 1 pl.Plocal.fast) in
-       Printf.printf "plocal fast ticks, ms each: plan %.3f, run %.3f, splice+quiet %.3f\n" (s.t_plan /. n *. 1e3)
-         (s.t_run /. n *. 1e3) (s.t_after /. n *. 1e3);
+       let all = float (max 1 (pl.Plocal.fast + pl.Plocal.full)) in
+       Printf.printf "plocal: pl_tick %.3f ms per fast tick, %.3f per full one; quiet ticks kept up to date: %.3f ms per tick\n"
+         (s.t_run /. n *. 1e3) (s.t_full /. float (max 1 pl.Plocal.full) *. 1e3) (s.t_after /. all *. 1e3);
        Printf.printf "plocal: %d fast, %d full ticks; %d checked against the full tick\n" pl.Plocal.fast pl.Plocal.full
          !checked;
        Hashtbl.iter

@@ -8431,3 +8431,304 @@ let resolve ok fuel p sp loc s cur inp dS r =
                    | None -> None)
                 | None -> None)
              | None -> None)
+
+(** val relax : literal list -> literal list **)
+
+let relax ls =
+  filter (fun l0 -> match l0 with
+                    | LNeg (_, _) -> false
+                    | _ -> true) ls
+
+(** val relax_rule : rule -> rule **)
+
+let relax_rule r =
+  { head = r.head; head_args = r.head_args; rwhen = r.rwhen; body =
+    (relax r.body); ragg = None }
+
+(** val glob_atoms : pspec -> literal list -> (rel * pat list) list **)
+
+let glob_atoms sp ls =
+  flat_map (fun l0 ->
+    match lit_atom l0 with
+    | Some p ->
+      let (x, ps) = p in
+      (match pcol sp x with
+       | Some _ -> []
+       | None -> (x, ps) :: [])
+    | None -> []) ls
+
+(** val rel_runs : db -> (rel * db) list **)
+
+let rec rel_runs = function
+| [] -> []
+| f :: d' ->
+  (match rel_runs d' with
+   | [] -> ((fst f), (f :: [])) :: []
+   | p :: rs ->
+     let (x, fs) = p in
+     if (fun (a : string) b -> a == b || String.equal a b) (fst f) x
+     then (x, (f :: fs)) :: rs
+     else ((fst f), (f :: [])) :: ((x, fs) :: rs))
+
+(** val rels_facts : (rel * db) list -> rel list -> db **)
+
+let rels_facts runs0 xs =
+  flat_map (fun xr -> if mem (fst xr) xs then snd xr else []) runs0
+
+(** val rule_src : (rel * db) list -> rule -> db **)
+
+let rule_src runs0 r =
+  rels_facts runs0 (pos_rels (relax r.body))
+
+(** val differs : env -> db -> db -> (rel * pat list) -> bool **)
+
+let differs e d1 d0 a =
+  negb
+    (eqb (existsb (matches e (fst a) (snd a)) d1)
+      (existsb (matches e (fst a) (snd a)) d0))
+
+(** val inst_val : pspec -> rule -> env -> value list option **)
+
+let inst_val sp r e =
+  match body_var sp r.body with
+  | Some o ->
+    (match o with
+     | Some l0 ->
+       (match lookup e l0 with
+        | Some v -> Some (v :: [])
+        | None -> None)
+     | None ->
+       (match pcol sp r.head with
+        | Some i ->
+          (match nth_error r.head_args i with
+           | Some e0 ->
+             (match eval e e0 with
+              | Some v -> Some (v :: [])
+              | None -> None)
+           | None -> None)
+        | None -> Some []))
+  | None -> None
+
+(** val is_nil : 'a1 list -> bool **)
+
+let is_nil = function
+| [] -> true
+| _ :: _ -> false
+
+(** val opt_cat :
+    value list option -> value list option -> value list option **)
+
+let opt_cat a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> Some (app x y)
+               | None -> None)
+  | None -> None
+
+(** val rule_sel :
+    pspec -> (rel * db) list -> db -> db -> rule -> (rel * pat list) list ->
+    value list option **)
+
+let rule_sel sp runs0 d1 d0 r gas =
+  let gx = map fst gas in
+  let d1r = filter_rel (fun x -> mem x gx) (fun _ -> true) d1 in
+  let d0r = filter_rel (fun x -> mem x gx) (fun _ -> true) d0 in
+  fold_left (fun acc e ->
+    if existsb (differs e d1r d0r) gas
+    then opt_cat (inst_val sp r e) acc
+    else acc) (sols (rule_src runs0 r) (relax_rule r)) (Some [])
+
+(** val changed : db -> db -> rel list **)
+
+let changed d1 d0 =
+  map fst (app (fresh d1 d0) (fresh d0 d1))
+
+(** val plan :
+    pspec -> (rule * (rel * pat list) list) list -> db list -> db -> db ->
+    value list option **)
+
+let plan sp rs qfs d1 d0 =
+  let ch = changed d1 d0 in
+  let d1c = filter_rel (fun x -> mem x ch) (fun _ -> true) d1 in
+  let d0c = filter_rel (fun x -> mem x ch) (fun _ -> true) d0 in
+  let cands = filter (fun rg -> existsb (fun a -> mem (fst a) ch) (snd rg)) rs
+  in
+  let need = flat_map (fun rg -> pos_rels (relax (fst rg).body)) cands in
+  let runs0 =
+    rel_runs
+      (flat_map (filter_rel (fun x -> mem x need) (fun _ -> true))
+        (app qfs (d1 :: (d0 :: []))))
+  in
+  fold_left (fun acc rg ->
+    if existsb (fun a -> mem (fst a) ch) (snd rg)
+    then opt_cat (rule_sel sp runs0 d1c d0c (fst rg) (snd rg)) acc
+    else acc) cands (Some [])
+
+(** val prep : pspec -> prog -> (rule * (rel * pat list) list) list **)
+
+let prep sp p =
+  filter (fun rg -> negb (is_nil (snd rg)))
+    (map (fun r -> (r, (glob_atoms sp r.body))) (all_rules p))
+
+(** val has_glob : pspec -> rule -> bool **)
+
+let has_glob sp r =
+  match glob_atoms sp r.body with
+  | [] -> false
+  | _ :: _ -> true
+
+(** val crels : pspec -> prog -> rel list **)
+
+let crels sp p =
+  flat_map (fun r ->
+    if has_glob sp r
+    then filter (fun x ->
+           match pcol sp x with
+           | Some _ -> true
+           | None -> false) (pos_rels r.body)
+    else []) (all_rules p)
+
+(** val no_part : pspec -> fact -> bool **)
+
+let no_part sp f =
+  match part_of sp f with
+  | Some _ -> false
+  | None -> true
+
+(** val parts_in : pspec -> db -> value list **)
+
+let parts_in sp fs =
+  flat_map (fun f -> match part_of sp f with
+                     | Some v -> v :: []
+                     | None -> [])
+    fs
+
+(** val proj_parts : pspec -> prog -> db -> value list **)
+
+let proj_parts sp p d =
+  flat_map (fun r ->
+    if proj_head sp p r.head
+    then flat_map (fun e ->
+           match inst_part sp r e with
+           | Some v -> v :: []
+           | None -> []) (sols d r)
+    else []) (concat p.strata)
+
+(** val quiet_glob :
+    int -> prog -> pspec -> db -> (db * value list) option **)
+
+let quiet_glob fuel p sp g =
+  match tick_d fuel p g [] with
+  | Some p0 ->
+    let (d, p1) = p0 in
+    let (st, out) = p1 in
+    Some (d,
+    (app (parts_in sp st)
+      (app (parts_in sp out)
+        (if forallb (fun f -> negb (proj_head sp p (fst f))) out
+         then []
+         else proj_parts sp p d))))
+  | None -> None
+
+(** val part_filter_go :
+    pspec -> (value option -> bool) -> rel -> int option -> db -> db **)
+
+let rec part_filter_go sp g last c = function
+| [] -> []
+| f :: d' ->
+  let c' =
+    if (fun (a : string) b -> a == b || String.equal a b) (fst f) last
+    then c
+    else pcol sp (fst f)
+  in
+  if g (match c' with
+        | Some i -> nth_error (snd f) i
+        | None -> None)
+  then f :: (part_filter_go sp g (fst f) c' d')
+  else part_filter_go sp g (fst f) c' d'
+
+(** val part_filter : pspec -> (value option -> bool) -> db -> db **)
+
+let part_filter sp g d = match d with
+| [] -> []
+| f :: _ -> part_filter_go sp g (fst f) (pcol sp (fst f)) d
+
+(** val globals_of : pspec -> db -> db **)
+
+let globals_of sp st =
+  part_filter sp (fun o -> match o with
+                           | Some _ -> false
+                           | None -> true) st
+
+(** val quiet_part :
+    int -> prog -> pspec -> rel list -> value -> db -> bool * db **)
+
+let quiet_part fuel p sp cr q base =
+  match tick_d fuel p base [] with
+  | Some p0 ->
+    let (d, p1) = p0 in
+    let (st, out) = p1 in
+    (((&&)
+       ((&&)
+         (db_eqb (part_filter sp (at_sel q) st)
+           (part_filter sp (at_sel q) base))
+         (forallb (fun f -> negb (part_is sp q f)) out))
+       ((||) (forallb (fun f -> negb (proj_head sp p (fst f))) out)
+         (is_nil (proj_out sp p (at_sel q) d)))),
+    (part_filter sp (at_sel q)
+      (filter_rel (fun x -> mem x cr) (fun _ -> true) d)))
+  | None -> (false, [])
+
+(** val keep_in : pspec -> value list -> fact -> bool **)
+
+let keep_in sp r f =
+  match part_of sp f with
+  | Some v -> in_vals v r
+  | None -> true
+
+(** val sel_in : value list -> value option -> bool **)
+
+let sel_in r = function
+| Some v -> in_vals v r
+| None -> true
+
+(** val pl_tick :
+    int -> prog -> pspec -> (rule * (rel * pat list) list) list -> bool ->
+    bool -> (db * value list) option -> (value * (bool * db)) list -> db ->
+    db -> value list option * (db * db) option **)
+
+let pl_tick fuel p sp rs loc loc0 ge entries s inp =
+  match ge with
+  | Some p0 ->
+    let (d0, extra) = p0 in
+    if (&&) ((&&) loc loc0) (forallb (no_part sp) inp)
+    then (match tick_d fuel p (globals_of sp s) inp with
+          | Some p1 ->
+            let (d1, _) = p1 in
+            (match plan sp rs (map (fun e -> snd (snd e)) entries) d1 d0 with
+             | Some r0 ->
+               let r =
+                 canon
+                   (app r0
+                     (app extra
+                       (map fst
+                         (filter (fun e -> negb (fst (snd e))) entries))))
+               in
+               (match tick_d fuel p (part_filter sp (sel_in r) s) inp with
+                | Some p2 ->
+                  let (dR, p3) = p2 in
+                  let (stR, outR) = p3 in
+                  let pr = filter (fun f -> proj_head sp p (fst f)) outR in
+                  ((Some r), (Some
+                  ((add_facts (filter (keep_in sp r) stR)
+                     (part_filter sp (fun o -> negb (sel_in r o)) s)),
+                  (add_facts
+                    (if is_nil pr then [] else proj_out sp p (sel_in r) dR)
+                    (filter (fun f ->
+                      (&&) (keep_in sp r f) (negb (proj_head sp p (fst f))))
+                      outR)))))
+                | None -> (None, (tick fuel p s inp)))
+             | None -> (None, (tick fuel p s inp)))
+          | None -> (None, (tick fuel p s inp)))
+    else (None, (tick fuel p s inp))
+  | None -> (None, (tick fuel p s inp))

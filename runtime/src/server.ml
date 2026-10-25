@@ -315,7 +315,7 @@ let commit ?(unchanged = false) st (state', out) : outcome =
 let quiet = ref false
 
 (* OL_PLOCAL=1: serial ticks run on the partitions they may touch
-   ([Plocal], a prototype: trusted, not proved); OL_PLOCAL=check: also the
+   ([Plocal]: proved, [PLocal.pl_tick_correct], given its cache); OL_PLOCAL=check: also the
    full tick, and stop if they differ. *)
 let plocal_mode : [ `Off | `On | `Check ] ref =
   ref (match Sys.getenv_opt "OL_PLOCAL" with Some "check" -> `Check | Some ("1" | "on") -> `On | _ -> `Off)

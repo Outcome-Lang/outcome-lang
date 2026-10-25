@@ -38,6 +38,7 @@ work running on the machine; ratios are more reliable than absolute numbers.
 | `join(list<str>)` primitive | linear page building instead of quadratic `++` | `unop_sound` (Expr.v) |
 | decimal printing by double-and-add over bits | no binary long division per digit | (no spec; tested against `string_of_int`) |
 | ticks start from `add_facts inputs state` | no re-deduplication of the whole state | `tick_state_nodup`, `tick_terminates` (Termination.v) |
+| a serial local tick runs on the partitions it may touch, chosen from each partition's remembered quiet tick (`OL_PLOCAL=1`, off by default) | Friendzi, 50 lobbies x 8 players: a report tick 104 → 2.4 ms | `pl_tick_correct` (PLocal.v); the quiet-tick cache it assumes (`cache_ok`) is trusted |
 | **trusted:** `str_cmp` runs as OCaml's native string comparison | fast fact and value ordering | same order as the proved one; `runtime/test/str_cmp_agrees.ml` |
 
 ## Suite epochs (geometric mean of ol/Rust over six benchmarks)

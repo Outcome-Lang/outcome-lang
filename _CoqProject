@@ -22,6 +22,7 @@ theories/Live.v
 theories/Flow.v
 theories/Parallel.v
 theories/Partition.v
+theories/PLocal.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

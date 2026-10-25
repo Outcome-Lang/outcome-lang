@@ -1542,3 +1542,65 @@ val part_runs :
 val resolve :
   (db -> db -> db -> bool) -> int -> prog -> pspec -> bool -> db -> db -> db
   -> db option -> (db * db) option -> (db * db) option option
+
+val relax : literal list -> literal list
+
+val relax_rule : rule -> rule
+
+val glob_atoms : pspec -> literal list -> (rel * pat list) list
+
+val rel_runs : db -> (rel * db) list
+
+val rels_facts : (rel * db) list -> rel list -> db
+
+val rule_src : (rel * db) list -> rule -> db
+
+val differs : env -> db -> db -> (rel * pat list) -> bool
+
+val inst_val : pspec -> rule -> env -> value list option
+
+val is_nil : 'a1 list -> bool
+
+val opt_cat : value list option -> value list option -> value list option
+
+val rule_sel :
+  pspec -> (rel * db) list -> db -> db -> rule -> (rel * pat list) list ->
+  value list option
+
+val changed : db -> db -> rel list
+
+val plan :
+  pspec -> (rule * (rel * pat list) list) list -> db list -> db -> db ->
+  value list option
+
+val prep : pspec -> prog -> (rule * (rel * pat list) list) list
+
+val has_glob : pspec -> rule -> bool
+
+val crels : pspec -> prog -> rel list
+
+val no_part : pspec -> fact -> bool
+
+val parts_in : pspec -> db -> value list
+
+val proj_parts : pspec -> prog -> db -> value list
+
+val quiet_glob : int -> prog -> pspec -> db -> (db * value list) option
+
+val part_filter_go :
+  pspec -> (value option -> bool) -> rel -> int option -> db -> db
+
+val part_filter : pspec -> (value option -> bool) -> db -> db
+
+val globals_of : pspec -> db -> db
+
+val quiet_part : int -> prog -> pspec -> rel list -> value -> db -> bool * db
+
+val keep_in : pspec -> value list -> fact -> bool
+
+val sel_in : value list -> value option -> bool
+
+val pl_tick :
+  int -> prog -> pspec -> (rule * (rel * pat list) list) list -> bool -> bool
+  -> (db * value list) option -> (value * (bool * db)) list -> db -> db ->
+  value list option * (db * db) option
