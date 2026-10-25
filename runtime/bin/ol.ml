@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--check-budget N] [--proof-secs S]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
@@ -21,6 +21,10 @@
    --proof-secs S gives each proof, and each search for an example of a failed
    one, S seconds of wall-clock time (default 60, or OL_PROOF_SECS; 0: no
    limit); running out is not proved, and says so.
+   --deterministic drops every time limit (the one above, and the CPU limit
+   of the search for eventually certificates, OL_LIVE_SECS): only step
+   budgets bound the proofs, so the result does not depend on the machine or
+   its load (for CI). OL_DETERMINISTIC=1 does the same.
    --fix applies the fixes the compiler suggests for failed proofs (each one
    checked by the verified checker) to FILE, and compiles again.
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
@@ -277,6 +281,12 @@ let () =
   in
   secs (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
+  (* --deterministic (or OL_DETERMINISTIC=1): only step budgets, no time
+     limits, so a program is proved or not whatever the machine and its load *)
+  if Array.exists (( = ) "--deterministic") Sys.argv || Sys.getenv_opt "OL_DETERMINISTIC" = Some "1" then begin
+    Elab.proof_secs := 0.;
+    Liveness.no_cpu_limit := true
+  end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
@@ -408,7 +418,7 @@ let () =
            | _ -> [])
       in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox") :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
@@ -432,7 +442,7 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = client_of file p in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox") :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
@@ -456,5 +466,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

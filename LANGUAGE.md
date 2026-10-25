@@ -228,6 +228,15 @@ cannot prove key node(kind, key): gave up looking for an example of why after 60
 that is not proved only looks at pairs of rules that could make the same key (rules that
 write different constants in its columns cannot), as the verified check does.
 
+Time limits make the result depend on the machine: a proof that finishes in 50 seconds
+on a quiet workstation can run out on a loaded CI runner. `--deterministic` (or
+`OL_DETERMINISTIC=1`), on `ol check` or `ol run`, drops every time limit: the one above,
+and the CPU limit of the search for `eventually` certificates (`OL_LIVE_SECS`). Only the
+step budgets bound the proofs, so the same program and the same proof cache give the same
+result anywhere. Use it in CI, with `--fresh` when the cache is not part of the build. (A
+proof the cache remembers was proved by this build's checker, possibly with a larger
+`--check-budget`; failures are only reused under the budget they were found with.)
+
 A key that fails often takes others with it: views read by many rules, and the keys of
 state, are proved assuming each other, so the first error in the list is usually the cause
 and the rest follow from it. Fix it first.
