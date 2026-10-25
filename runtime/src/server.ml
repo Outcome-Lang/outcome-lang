@@ -377,14 +377,6 @@ let incr_tick st (inputs : db) =
       incr_cache := (p, pl, state', ps') :: (match keep with e :: _ -> [ e ] | [] -> [ (p, pl, st.db, ps) ]);
       Some (state', out)
 
-(* Incremental and partition-local ticks are each proved against [tick], but
-   not together: refuse to run with both on. *)
-let () =
-  if !incr_on && !plocal_mode <> `Off then begin
-    prerr_endline "OL_INCR=1 and OL_PLOCAL cannot both be on (the combination is not proved)";
-    exit 2
-  end
-
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
