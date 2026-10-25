@@ -4,6 +4,7 @@
 
 theories/Types.v
 theories/Order.v
+theories/Crypto.v
 theories/Expr.v
 theories/Rules.v
 theories/Safety.v

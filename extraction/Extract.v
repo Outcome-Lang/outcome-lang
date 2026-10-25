@@ -20,7 +20,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow Parallel Partition.
+From OC Require Import Types Crypto Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow Parallel Partition.
 
 Extraction Language OCaml.
 
@@ -79,6 +79,15 @@ Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.
    is for all fuel), so this realization cannot make the checker unsound. *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
+(* SHA-256, HMAC-SHA256 and PBKDF2-HMAC-SHA256 ([Crypto.v]) as the Int32
+   OCaml of runtime/crypto/olcrypto.ml, which runs the same natively and in
+   ol.js. The definitions, extracted as they are ([*_ref]), are what
+   [runtime/test/crypto_agrees.ml] checks the realization against, with the
+   published test vectors. *)
+Extract Constant sha256_hex => "Olcrypto.sha256_hex".
+Extract Constant hmac_hex => "Olcrypto.hmac_hex".
+Extract Constant pbkdf2_hex => "(fun p s c -> Olcrypto.pbkdf2_hex p s (Big_int_Z.int_of_big_int c))".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
 
@@ -88,6 +97,7 @@ Extraction "runtime/core/oc_core.ml"
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
+  sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case

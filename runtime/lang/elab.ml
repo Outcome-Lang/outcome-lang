@@ -241,6 +241,15 @@ and elab_call c env p f args =
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
+  | "sha256" -> arity 1; (C.EUn (C.OSha256, arg 0 TyStr), TyStr)
+  | "hmac_sha256" ->
+      arity 2;
+      let key = arg 0 TyStr in
+      (C.EBin (C.OHmac, key, arg 1 TyStr), TyStr)
+  | "password_hash" ->
+      arity 2;
+      let pw = arg 0 TyStr in
+      (C.EBin (C.OPwHash, pw, arg 1 TyStr), TyStr)
   | "starts_with" ->
       arity 2;
       let s = arg 0 TyStr in
@@ -610,7 +619,7 @@ let atom_name c (r : C.rule) : C.atom -> string =
 let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
-  | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OConcat -> "++" | C.OPrefix -> "starts_with" | C.OHmac -> "hmac_sha256" | C.OPwHash -> "password_hash"
 
 let rec show_tm name (t : C.tm) : string =
   let call f a = f ^ "(" ^ show_tm name a ^ ")" in
@@ -627,7 +636,9 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OChars, a) -> call "chars" a
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
+  | C.TUn (C.OSha256, a) -> call "sha256" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
+  | C.TBin ((C.OHmac | C.OPwHash) as o, a, b) -> binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
@@ -1057,11 +1068,14 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OSha256, a) -> "sha256(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
+  | C.EBin (C.OHmac, a, b) -> "hmac_sha256(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
+  | C.EBin (C.OPwHash, a, b) -> "password_hash(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (o, a, b) ->
       let op = match o with
         | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"

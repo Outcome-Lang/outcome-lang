@@ -1,4 +1,4 @@
 (library
  (name oc_core)
- (libraries zarith ol_budget)
+ (libraries zarith ol_budget olcrypto)
  (flags (:standard -w -a)))

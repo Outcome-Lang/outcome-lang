@@ -1,7 +1,20 @@
 (tests
  (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks)
  (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks)
- (libraries oc_core ollang olc))
+ (libraries oc_core ollang olc digestif.c))
+
+; the crypto operators: digestif against the Rocq definitions and published vectors
+(test
+ (name crypto_agrees)
+ (modules crypto_agrees)
+ (libraries oc_core olcrypto unix digestif.c))
+
+; the same checks on digestif's pure-OCaml implementation, the one ol.js runs
+(rule (copy crypto_agrees.ml crypto_agrees_ocaml.ml))
+(test
+ (name crypto_agrees_ocaml)
+ (modules crypto_agrees_ocaml)
+ (libraries oc_core olcrypto unix digestif.ocaml))
 
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)
 (test
@@ -9,5 +22,5 @@
  (modules par_agrees)
  (enabled_if (>= %{ocaml_version} 5.0))
  (build_if (>= %{ocaml_version} 5.0))
- (libraries oc_core ollang olc unix)
+ (libraries oc_core ollang olc unix digestif.c)
  (action (run %{test} %{dep:../bin/ol.exe})))

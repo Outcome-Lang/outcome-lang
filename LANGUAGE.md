@@ -96,6 +96,15 @@ Pure and total: every expression terminates.
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)`, `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
   `lower(str)` and `upper(str)` (ASCII letters only).
+- Crypto, as lower-case hex: `sha256(s)` (64 digits), `hmac_sha256(key, msg)`
+  (HMAC-SHA256), and `password_hash(password, salt)` (PBKDF2-HMAC-SHA256 with 210000
+  iterations, a 32-byte key: for storing passwords; give each its own salt, such as
+  the id of the tick that sets it). They are defined in `theories/Crypto.v` (FIPS 180-4,
+  RFC 2104, RFC 8018) and computed by digestif. Like any expression they are opaque to the
+  property checker, which only knows that equal inputs give equal outputs. A
+  `password_hash` takes about a third of a second, so hash a password once (when it is
+  set, and when someone logs in), not on every tick; for a session, store
+  `sha256(token)` and compare that.
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
@@ -1224,6 +1233,7 @@ l is str, but S's is int: a partition column has one type`.
 | the browser inputs' keys (one click, submission, clock reading per tick; one value per URL parameter and stored key) | trusted, by construction of `ol.js` and `ol-dom.js` |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
+| `sha256`, `hmac_sha256`, `password_hash` as digestif (its C implementation in `ol`, its OCaml one in `ol.js`), with PBKDF2 as the RFC's loop over its HMAC | trusted; both implementations checked against the definitions in `Crypto.v`, extracted as they are, on 640 random inputs, and against the FIPS 180-4, RFC 4231 and RFC 7914 vectors (`crypto_agrees.ml`) |
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |

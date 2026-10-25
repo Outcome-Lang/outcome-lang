@@ -26,6 +26,14 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val leb : int -> int -> bool
+
+val ltb : int -> int -> bool
+
+val divmod : int -> int -> int -> int -> int * int
+
+val modulo : int -> int -> int
+
 val bool_dec : bool -> bool -> bool
 
 val eqb : bool -> bool -> bool
@@ -58,7 +66,24 @@ module Pos :
 
   val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  type mask =
+  | IsNul
+  | IsPos of Big_int_Z.big_int
+  | IsNeg
+
+  val succ_double_mask : mask -> mask
+
+  val double_mask : mask -> mask
+
+  val double_pred_mask : Big_int_Z.big_int -> mask
+
+  val sub_mask : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
+
+  val sub_mask_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
+
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
 
   val compare_cont :
     comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
@@ -66,6 +91,16 @@ module Pos :
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val coq_Nsucc_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_Ndouble : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val iter_op : ('a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int -> 'a1 -> 'a1
 
@@ -84,25 +119,67 @@ module Coq_Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
 module N :
  sig
+  val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val pos_div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val to_nat : Big_int_Z.big_int -> int
 
   val of_nat : int -> Big_int_Z.big_int
+
+  val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
  end
 
 val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val seq : int -> int -> int list
+
+val repeat : 'a1 -> int -> 'a1 list
 
 val nth : int -> 'a1 list -> 'a1 -> 'a1
 
@@ -227,6 +304,92 @@ val check_values : value list -> ty list -> bool
 
 val lookup : (string * 'a1) list -> string -> 'a1 option
 
+val w32 : Big_int_Z.big_int
+
+val mask32 : Big_int_Z.big_int
+
+val add32 : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val rotr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val shr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ch :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val maj :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val bsig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val bsig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val k : Big_int_Z.big_int list
+
+val h0 : Big_int_Z.big_int list
+
+val bytes_of : string -> Big_int_Z.big_int list
+
+val string_of : Big_int_Z.big_int list -> string
+
+val be_bytes : Big_int_Z.big_int -> Big_int_Z.big_int list
+
+val be_word :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int
+
+val words : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val pad : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val blocks : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list list
+
+val sched : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val round :
+  Big_int_Z.big_int list -> (Big_int_Z.big_int * Big_int_Z.big_int) ->
+  Big_int_Z.big_int list
+
+val compress :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val sha256 : string -> string
+
+val xor_bytes :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val hmac_key : string -> Big_int_Z.big_int list
+
+val hmac : string -> string -> string
+
+val pbkdf2 : string -> string -> Big_int_Z.big_int -> string
+
+val hex_digit : Big_int_Z.big_int -> char
+
+val hex : string -> string
+
+val sha256_hex_ref : string -> string
+
+val hmac_hex_ref : string -> string -> string
+
+val pbkdf2_hex_ref : string -> string -> Big_int_Z.big_int -> string
+
+val sha256_hex : string -> string
+
+val hmac_hex : string -> string -> string
+
+val pbkdf2_hex : string -> string -> Big_int_Z.big_int -> string
+
+val pw_iterations : Big_int_Z.big_int
+
+val password_hash_hex : string -> string -> string
+
 module Sort :
  functor (X:TotalLeBool') ->
  sig
@@ -296,6 +459,7 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OSha256
 
 val dbl_add : int list -> int -> int list
 
@@ -372,6 +536,8 @@ type binop =
 | OOr
 | OConcat
 | OPrefix
+| OHmac
+| OPwHash
 
 type expr =
 | EVar of string

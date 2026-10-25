@@ -1,7 +1,7 @@
 (** * Pure, total, first-order expressions. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia.
-From OC Require Import Types.
+From OC Require Import Types Crypto.
 Import ListNotations.
 
 Inductive unop : Type :=
@@ -12,7 +12,8 @@ Inductive unop : Type :=
 | OParseInt (* str -> int: optional '-', then leading decimal digits; 0 if none *)
 | OChars    (* str -> list str: the string's characters (bytes), each as a string *)
 | OLower    (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
-| OUpper.   (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
+| OUpper    (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
+| OSha256.  (* str -> str: SHA-256 of the bytes, 64 lower-case hex digits (Crypto.v) *)
 
 (** Decimal printing. Integers are binary ([positive]), so the decimal digits
     are built by "double and add" over the bits, using only [nat] addition and
@@ -316,7 +317,9 @@ Inductive binop : Type :=
 | OEq                                (* t -> t -> bool, structural equality *)
 | OAnd | OOr                         (* bool -> bool -> bool *)
 | OConcat                            (* str -> str -> str *)
-| OPrefix.                           (* str -> str -> bool: is a a prefix of b *)
+| OPrefix                            (* str -> str -> bool: is a a prefix of b *)
+| OHmac                              (* str -> str -> str: HMAC-SHA256 with key a of message b, hex *)
+| OPwHash.                           (* str -> str -> str: PBKDF2-HMAC-SHA256 of password a with salt b, hex *)
 
 (** Constants, [inl]/[inr] and [nil] carry the type annotations needed for
     algorithmic type checking. *)
@@ -356,6 +359,7 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | OChars, TStr => Some (TList TStr)
   | OLower, TStr => Some TStr
   | OUpper, TStr => Some TStr
+  | OSha256, TStr => Some TStr
   | _, _ => None
   end.
 
@@ -372,6 +376,8 @@ Definition binop_ty (o : binop) (a b : ty) : option ty :=
       match a, b with TStr, TStr => Some TStr | _, _ => None end
   | OPrefix =>
       match a, b with TStr, TStr => Some TBool | _, _ => None end
+  | OHmac | OPwHash =>
+      match a, b with TStr, TStr => Some TStr | _, _ => None end
   end.
 
 Fixpoint typeof (G : ctx) (e : expr) : option ty :=
@@ -448,6 +454,7 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | OChars, VStr s => Some (chars_val (list_ascii_of_string s))
   | OLower, VStr s => Some (VStr (lower s))
   | OUpper, VStr s => Some (VStr (upper s))
+  | OSha256, VStr s => Some (VStr (sha256_hex s))
   | OJoin, v => match strs_of v with Some l => Some (VStr (String.concat "" l)) | None => None end
   | _, _ => None
   end.
@@ -466,6 +473,8 @@ Definition eval_binop (o : binop) (a b : value) : option value :=
   | OOr, VBool x, VBool y => Some (VBool (x || y))
   | OConcat, VStr x, VStr y => Some (VStr (String.append x y))
   | OPrefix, VStr x, VStr y => Some (VBool (String.prefix x y))
+  | OHmac, VStr k, VStr m => Some (VStr (hmac_hex k m))
+  | OPwHash, VStr p, VStr s => Some (VStr (password_hash_hex p s))
   | _, _, _ => None
   end.
 
@@ -569,6 +578,8 @@ Proof.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; [reflexivity |].
     induction (list_ascii_of_string s) as [|c l IH]; [reflexivity |]. simpl. exact IH.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
