@@ -1446,7 +1446,7 @@ Proof.
   unfold prog_rel in Hrel. apply andb_true_iff in Hrel as [Hrel Hnr].
   apply andb_true_iff in Hrel as [_ Hsr].
   unfold flow_ok in Hflow. apply andb_true_iff in Hflow as [Hfs Hfn]. apply andb_true_iff in Hfs as [Hwf Hfs].
-  unfold tick in Ht1, Ht2.
+  rewrite tick_eq in Ht1, Ht2.
   destruct (run_strata fuel1 (strata p1) (add_facts inp1 st1)) as [m1|] eqn:Hr1; try discriminate.
   destruct (run_strata fuel2 (strata p2) (add_facts inp2 st2)) as [m2|] eqn:Hr2; try discriminate.
   inversion Ht1; inversion Ht2; subst; clear Ht1 Ht2.
