@@ -276,15 +276,42 @@ Fixpoint chars_val (l : list ascii) : value :=
   | c :: r => VCons (VStr (String c EmptyString)) (chars_val r)
   end.
 
-Definition low_char (c : ascii) : option string :=
+Definition low_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 65 n && Nat.leb n 90)%bool then Some (String (ascii_of_nat (n + 32)) EmptyString) else None.
 
-Definition lower (s : string) : string := str_rewrite low_char s.
-
-Definition up_char (c : ascii) : option string :=
+Definition up_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 97 n && Nat.leb n 122)%bool then Some (String (ascii_of_nat (n - 32)) EmptyString) else None.
+
+(** The same on the character's bits (no conversion through [nat]): a letter
+    has bits 7, 6, 5 = 0, 1, x and a low five bits from 1 to 26; changing
+    case flips bit 5. [low_char_eq] and [up_char_eq] show these are the
+    definitions above. *)
+Definition letter_bits (b0 b1 b2 b3 b4 b6 b7 : bool) : bool :=
+  negb b7 && b6 && (b0 || b1 || b2 || b3 || b4) && negb (b4 && b3 && (b2 || (b1 && b0))).
+
+Definition low_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && negb b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 true b6 b7) EmptyString) else None
+  end.
+
+Definition up_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 false b6 b7) EmptyString) else None
+  end.
+
+Lemma low_char_eq : forall c, low_char c = low_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Lemma up_char_eq : forall c, up_char c = up_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Definition lower (s : string) : string := str_rewrite low_char s.
 
 Definition upper (s : string) : string := str_rewrite up_char s.
 

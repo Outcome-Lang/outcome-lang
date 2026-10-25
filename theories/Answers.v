@@ -1132,7 +1132,7 @@ Theorem tick_answers : forall fuel p I st inp st' out A,
               exists t ko hv, In (t, ko) targets /\ In (t, hv) d /\ nth_error hv ko = nth_error qv kr.
 Proof.
   intros fuel p I st inp st' out A Hwf Hok Hst Hinp Hist Hiinp HA Ht.
-  unfold tick in Ht.
+  rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; try discriminate.
   injection Ht as _ Hout.
   destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hd Hall].

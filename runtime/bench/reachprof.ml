@@ -19,7 +19,7 @@ let () =
       if List.length s = 2 then begin
         (* replay the semi-naive rounds, timing each and its pieces *)
         let rels = C.stratum_ix_rels s in
-        let ix = C.build_index (List.filter (fun f -> C.mem (fst f) rels) !d) in
+        let ix = C.build_index rels (C.stratum_rd_rels s) !d in
         let frz = List.filter (fun f -> C.frozen_rel s (fst f)) !d in
         let r2 = List.nth s 1 in
         let rec go k delta dd =
@@ -56,7 +56,7 @@ let () =
       if List.length s = 2 then begin
         (* one more full round on the final database, piece by piece *)
         let rels = C.stratum_ix_rels s in
-        let ix = C.build_index (List.filter (fun f -> C.mem (fst f) rels) !d) in
+        let ix = C.build_index rels (C.stratum_rd_rels s) !d in
         let r2 = List.nth s 1 in
         measure "reach" "  final-round: sols_c rule2" 0 (fun () -> ignore (Sys.opaque_identity (C.sols_c rels ix !d r2)));
         let out = C.fast_out rels ix !d r2 in

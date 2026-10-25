@@ -782,7 +782,7 @@ Theorem tick_correct : forall fuel p st inp st' out,
   wf_prog p = true -> tick fuel p st inp = Some (st', out) ->
   tick_spec p st inp st' out.
 Proof.
-  unfold tick. intros fuel p st inp st' out Hwf Ht.
+  intros fuel p st inp st' out Hwf Ht. rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr;
     try discriminate.
   inversion Ht; subst st' out; clear Ht. rewrite outputs_eq.
