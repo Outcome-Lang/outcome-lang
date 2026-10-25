@@ -1,9 +1,22 @@
 (executable
  (name olweb)
+ (modules olweb)
  (modes js)
- (libraries olart oc_core zarith js_of_ocaml zarith_stubs_js digestif.ocaml)
+ (libraries olart oc_core olcrypto zarith js_of_ocaml zarith_stubs_js digestif.ocaml)
  ; always minified, without debug info or source maps (the dev profile's
  ; defaults make ol.js 13 times larger); unused core functions are dropped
+ (js_of_ocaml
+  (compilation_mode whole_program)
+  (sourcemap no)
+  (flags (--opt 3))))
+
+; olserve.js: the verified core as a server, for hosts other than ol run
+; (the Durable Object of runtime/cloudflare)
+(executable
+ (name olserve)
+ (modules olserve)
+ (modes js)
+ (libraries olart oc_core olcrypto zarith js_of_ocaml zarith_stubs_js digestif.ocaml)
  (js_of_ocaml
   (compilation_mode whole_program)
   (sourcemap no)

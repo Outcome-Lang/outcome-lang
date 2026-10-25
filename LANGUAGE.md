@@ -1211,6 +1211,61 @@ declaration is allowed: list every partitioned relation in it`, `unknown relatio
 outputs follow from their rules)`, `R has no column l to partition it by`, `R's column
 l is str, but S's is int: a partition column has one type`.
 
+## Hosting on Cloudflare
+
+```
+ol build cloudflare blog.ol deploy/ [--cache-gets]
+cd deploy && npx wrangler deploy
+```
+
+`ol build cloudflare` checks and proves the program (and its client) as `ol check`
+does, then writes it as a Cloudflare Worker with one Durable Object:
+
+| file | what it is |
+|---|---|
+| `worker.js` | the Worker and the Durable Object `OLProgram` (`runtime/cloudflare/worker.js`) |
+| `olserve.js` | the verified core as a server: the same extracted tick as `ol run`, compiled by js_of_ocaml (`runtime/web/olserve.ml`) |
+| `ol-files.js` | the compiled, proved server program, and the static files `ol run` serves (`ol.js`, `ol-dom.js`, `/client.olc`, widgets) |
+| `wrangler.toml` | written only when there is none: the Durable Object, its SQLite storage, the cron trigger. Yours to change; `ol build` never rewrites it |
+
+The Durable Object is the server. It runs every tick, one at a time, as `ol run --workers 1`
+does: HTTP requests and WebSocket messages go to it, and it keeps the connections. The
+state lives in its SQLite storage, one row per fact. Each tick's change is written in one
+transaction before any reply, message or request leaves, and a tick that fails changes
+nothing. When it starts, the Durable Object checks the stored state against the program's
+properties and keys, as `ol run` checks its database, then runs `boot(rid)`. If a new
+version of the program declares a state relation differently, that relation's stored
+facts are dropped.
+
+The rest of the platform maps onto Cloudflare like this:
+
+- **Static files**: the Worker serves them itself, with ETags (a browser that has them gets
+  a 304), and Cloudflare compresses them.
+- **`clock(rid)`**: a cron trigger, once a minute. So `eventually ... by D on clock` is met
+  within a minute of `D`, not within a second.
+- **`to net`**: `fetch()`, built from the contract alone like the net port: no redirects,
+  the 1 MiB cap, secrets taken out of replies. A secret comes from the Worker's secrets
+  (`wrangler secret put NAME`), and `ol build` lists the ones the program needs.
+- **`password_hash`**: the runtime's `node:crypto` PBKDF2 (the `nodejs_compat` flag), about
+  100 ms where digestif's OCaml compiled to JavaScript takes seconds. Its results are
+  the same bytes.
+- **Ports**: a Worker runs no processes, so a program with ports other than `to net` is
+  refused.
+
+**`--cache-gets`**: the Durable Object remembers the reply to a GET that changed nothing,
+sent nothing and made no request, until the next tick that changes the state. Each such
+reply carries an ETag (this build of the program and the state's version) with
+`Cache-Control: no-cache`, so a browser asks again every time and gets a 304 until the
+state changes. Only use the flag when a GET's reply depends on nothing but the request
+and the state. A rule that compares `rid` with a time (say, a page that shows posts once
+their date has passed) would give a stale page. Publishing from a `clock` tick, which
+changes the state, is fine.
+
+WebAssembly would not make things more compatible: the core compiled by js_of_ocaml
+runs on any Workers runtime, and starts in about 0.1 s (decoding a large program is most
+of that). wasm_of_ocaml would make long ticks faster, at the cost of a bigger upload and
+a slower start.
+
 ## What is trusted
 
 | part | status |
@@ -1250,6 +1305,9 @@ l is str, but S's is int: a partition column has one type`.
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
+| `olserve.js` (the core as a server on Cloudflare) | the same proved code, compiled by js_of_ocaml; the tick, the outcome checks, the replies and replica messages are as in `ol run` |
+| the Durable Object (`runtime/cloudflare/worker.js`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`) | trusted, about 250 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
+| `password_hash` through `node:crypto`'s PBKDF2 on Cloudflare | trusted, like digestif; the same function, which the test vectors pin down |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,

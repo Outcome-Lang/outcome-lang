@@ -305,6 +305,13 @@ let () =
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)
+  | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
+      (* a Worker and a Durable Object that run the program (runtime/cloudflare) *)
+      let p = compile file in
+      summary ~cache:!cache_note p;
+      if List.mem "--strict" rest then strict file p;
+      let client = client_of file p in
+      Cloudflare.build ~file ~out ~cache_gets:(List.mem "--cache-gets" rest) p client
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -456,5 +463,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build cloudflare FILE OUTDIR [--cache-gets]";
       exit 2
