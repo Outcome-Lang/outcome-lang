@@ -807,6 +807,36 @@ passes or has nothing more to suggest. A fix is still an edit to read: it can ma
 fire less often than intended (`n + 10 <= 100` keeps scores in bounds by not adding to
 high ones).
 
+### What was proved: `--show-core`
+
+The verified checkers prove what the compiler hands them, and the compiler is not
+verified. So a proof is about the compiler's translation of a property, key or
+`eventually`, not about its text. `ol check FILE --show-core` prints that translation
+exactly, as the checkers got it:
+
+```
+core: properties (props_ok checks each of the program's, and assumes the others)
+  # line 20: always todo(id, title, done) => title != "" && len(title) <= 200.
+  always todo(id, title, done) => (!(title == "") && (len(title) <= 200))
+  # inferred lemma
+  always target(%target.0, %target.1) => !(%target.0 == "")
+core: keys, proved (tick_keys)
+  key todo(id)
+core: answers, proved (tick_answers)
+  answers request(rid) by response(rid), redirect(rid)
+core: rules
+  # line 102
+  next todo(id, t, d) :- todo(id, t, d), not touched(id).
+```
+
+Each entry says where it came from: a line of the program, a platform theorem, an
+inferred lemma, a port's contract or a client's property of its copy. Then come the keys
+assumed of inputs, the keys and `answers` proved, every `eventually` with its goals, and
+every core rule (templates and typed messages included) with its line. Nothing is
+shortened, every operation is parenthesized, and variables keep their core names (one
+the compiler made for an expression starts with `%`). The output depends only on the
+program, so it can be kept beside it and diffed when the compiler changes.
+
 ### The proof cache
 
 Every proof the compiler needs is an obligation that carries only the part of the program
@@ -1220,7 +1250,7 @@ l is str, but S's is int: a partition column has one type`.
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
-| compiler (parser, types, strata) | untrusted; its output must pass the verified checker |
+| compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. Trusted for meaning: the proofs are about its translation of the program's properties, keys, `answers` and `eventually`, which `ol check --show-core` prints |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |

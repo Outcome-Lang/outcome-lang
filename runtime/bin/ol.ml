@@ -1,6 +1,7 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--check-budget N] [--proof-secs S]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core]
+                   [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
@@ -25,6 +26,9 @@
    of the search for eventually certificates, OL_LIVE_SECS): only step
    budgets bound the proofs, so the result does not depend on the machine or
    its load (for CI). OL_DETERMINISTIC=1 does the same.
+   --show-core prints what the verified checkers were handed, exactly: the
+   properties, keys, answers and eventually statements as the compiler
+   translated them, and the core rules (LANGUAGE.md, "What was proved").
    --fix applies the fixes the compiler suggests for failed proofs (each one
    checked by the verified checker) to FILE, and compiles again.
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
@@ -104,6 +108,37 @@ let strict file (p : Elab.program) =
       (if n = 1 then " is" else "s are") (if n = 1 then "it" else "them");
     exit 1
   end
+
+(* --show-core: what the verified checkers were handed, exactly
+   (Elab.core_spec), and the core rules, so a reader can check that the
+   compiler translated the program's outcomes as they meant them. Nothing
+   in it depends on timing, so it can be kept and diffed. *)
+let show_core ?(indent = "") (p : Elab.program) =
+  let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
+  let cs = p.Elab.core_spec in
+  let cols r = match List.assoc_opt r p.Elab.rels with Some ri -> List.map fst ri.Elab.cols | None -> [] in
+  let section title items show =
+    if items <> [] then begin
+      pr "core: %s\n" title;
+      List.iter (fun x -> List.iter (fun l -> pr "  %s\n" l) (show x)) items
+    end
+  in
+  let from (src, x) show = [ "# " ^ src; show x ] in
+  section "properties (props_ok checks each of the program's, and assumes the others)" cs.Elab.cs_props
+    (fun e -> from e Coreshow.prop);
+  section "across ticks (next_ok)" cs.Elab.cs_next (fun e -> from e (Coreshow.prop ~next:true));
+  section "keys of inputs and copies, assumed (platform_keys_hold, import)" cs.Elab.cs_input_keys
+    (fun k -> [ Coreshow.key cols k ]);
+  section "keys, proved (tick_keys)" cs.Elab.cs_keys (fun k -> [ Coreshow.key cols k ]);
+  section "answers, proved (tick_answers)" cs.Elab.cs_answers (fun a -> [ Coreshow.answers cols a ]);
+  section "eventually, proved (lcheck, eventually_met)" cs.Elab.cs_lives (fun e -> from e Coreshow.live);
+  let line r =
+    match List.find_opt (fun (r', _) -> r' == r) p.Elab.rules_at with
+    | Some (_, pos) -> Printf.sprintf "# line %d" pos.Ast.line
+    | None -> "# made by the compiler"
+  in
+  let rules = List.concat p.Elab.prog.Oc_core.strata @ p.Elab.prog.Oc_core.next_rules in
+  section "rules" rules (fun r -> [ line r; Coreshow.rule r ])
 
 let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
@@ -218,6 +253,7 @@ let client_of file (p : Elab.program) =
       Printf.printf "client %s (runs in the browser on ol.js; agrees with the server on every message):\n" path;
       summary ~indent:"  " ~cache c;
       List.iter (fun l -> Printf.printf "  %s\n" l) report;
+      if Array.exists (( = ) "--show-core") Sys.argv then show_core ~indent:"  " c;
       (* the browser gets it compiled and proved: ol.js only runs it *)
       Some c
 
@@ -313,6 +349,7 @@ let () =
   | _ :: "check" :: file :: rest ->
       let p = compile file in
       summary ~cache:!cache_note p;
+      if List.mem "--show-core" rest then show_core p;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)
   | _ :: "gen" :: "ts" :: file :: rest ->
@@ -466,5 +503,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

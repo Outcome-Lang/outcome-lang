@@ -39,8 +39,23 @@ let url_host (url : string) =
   let auth = match String.rindex_opt auth '@' with Some j -> String.sub auth (j + 1) (String.length auth - j - 1) | None -> auth in
   String.lowercase_ascii auth
 
+(* What the verified checkers were handed, exactly as the compiler translated
+   it (`ol check --show-core` prints it): the compiler is untrusted, so this
+   is what was proved, whatever the source says. Each entry says where it
+   came from. Without proving (dev mode), it has no inferred lemmas, proved
+   keys, answers or eventually statements. *)
+type core_spec = {
+  cs_props : (string * (C.rel * C.prop)) list; (* every property props_ok checks or assumes *)
+  cs_next : (string * (C.rel * C.prop)) list; (* always next (next_ok) *)
+  cs_input_keys : (string * int list) list; (* keys of inputs and of copies, assumed (platform_keys_hold) *)
+  cs_keys : (string * int list) list; (* keys proved: of state, then of views and outputs *)
+  cs_answers : ((string * int) * (string * int) list) list; (* answers proved (answers_ok) *)
+  cs_lives : (string * C.live) list; (* eventually, with its checked certificates *)
+}
+
 type program = {
   prog : C.prog;
+  core_spec : core_spec;
   init : C.db;
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
@@ -2269,6 +2284,15 @@ let compile ?(file = "") (src : string) : program =
         kept))
   in
   let props = platform @ contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
+  let src (d : prop_decl) = Printf.sprintf "line %d: %s" d.ppos.line d.ptext in
+  let cs_props =
+    List.map (fun p -> ("a platform theorem (Platform.v)", p)) platform
+    @ List.map (fun (d, p) -> (src d ^ "  [a port's contract: checked on entry]", p)) contract_decls
+    @ List.map (fun (d, p) -> (src d ^ "  [of a copy: proved from the server's properties]", p)) imports
+    @ List.map (fun p -> ("inferred lemma", p)) inferred
+    @ List.map (fun (d, p) -> (src d, p)) elaborated
+  in
+  let cs_next = List.map (fun (d, p) -> (src d, p)) nexts in
   if not (C.no_input_props cdecls (List.map snd elaborated)) then
     error { line = 1; col = 1 } "internal compiler error: a property of an input relation";
   List.iter
@@ -2839,6 +2863,7 @@ let compile ?(file = "") (src : string) : program =
    | [] -> ()
    | (p, _) :: _ -> error p "%s" (String.concat "\n\n" (List.map snd unproved)));
   (* eventually: what must happen, proved with certificates (theories/Live.v) *)
+  let cs_lives = ref [] in
   let live_report =
     let lives = List.filter_map (function DEventually l -> Some l | _ -> None) decls in
     let lives = if !proving then lives else [] in
@@ -2961,6 +2986,7 @@ let compile ?(file = "") (src : string) : program =
             let lv = { lv0 with C.lv_persist = pc; lv_due = dc } in
             if not (timed ("eventually at line " ^ string_of_int ld.lpos.line) (fun () -> C.live_ok cdecls props prog lv)) then
               error ld.lpos "internal compiler error: the verified checker rejects the certificate for this";
+            cs_lives := (Printf.sprintf "line %d: %s" ld.lpos.line ld.ltext, lv) :: !cs_lives;
             "proved: " ^ ld.ltext
         | None, _ ->
             error ld.lpos "cannot prove this:\n    %s%s\n  (a tick before the deadline must keep %s(...) or make %s)" ld.ltext
@@ -3042,7 +3068,11 @@ let compile ?(file = "") (src : string) : program =
       decls
   in
   let pspec, part_report = partitioning decls rels rules prog in
-  { prog; init; pspec; part_report; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
+  let core_spec =
+    { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
+      cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
+  in
+  { prog; core_spec; init; pspec; part_report; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
