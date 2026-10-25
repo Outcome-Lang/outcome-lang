@@ -228,6 +228,8 @@ export class OLProgram {
     const closed = () => {
       if (!this.sockets.has(conn)) return;
       this.sockets.delete(conn);
+      // answer the client's close frame, or its socket waits for one
+      try { server.close(1000, "closed"); } catch (e) { /* already closed */ }
       this.apply(this.ol.close(Date.now(), conn), `ws #${conn} closed`);
     };
     server.addEventListener("close", closed);

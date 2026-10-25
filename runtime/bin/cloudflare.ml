@@ -137,7 +137,12 @@ let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program optio
          (if clock then "\n# clock(rid) ticks: once a minute\n[triggers]\ncrons = [\"* * * * *\"]\n" else ""));
   Printf.printf "wrote %s: worker.js, olserve.js, ol-files.js (the server, %d static files)%s\n" out (List.length statics)
     (if wrote_toml then ", wrangler.toml" else " (wrangler.toml kept)");
-  if clock && not wrote_toml then
+  let has_cron () =
+    let t = read toml in
+    let rec at i = i + 5 <= String.length t && (String.sub t i 5 = "crons" || at (i + 1)) in
+    at 0
+  in
+  if clock && not wrote_toml && not (has_cron ()) then
     Printf.printf "  the program reads clock(rid): wrangler.toml needs a cron trigger ([triggers] crons = [\"* * * * *\"])\n";
   List.iter
     (fun (n : Elab.net_info) ->

@@ -88,7 +88,11 @@ let of_string (src : string) : sx =
         S s
     | _ ->
         let start = !i in
-        while !i < n && not (String.contains " \n()" src.[!i]) do incr i done;
+        (* not String.contains: it raises Not_found inside for every other
+           character, and exceptions are slow in JavaScript (ol.js,
+           olserve.js), very slow with a debugger attached *)
+        let delim = function ' ' | '\n' | '(' | ')' -> true | _ -> false in
+        while !i < n && not (delim src.[!i]) do incr i done;
         A (String.sub src start (!i - start))
   in
   let x = item () in
