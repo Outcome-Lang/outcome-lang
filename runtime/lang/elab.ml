@@ -333,7 +333,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                     x;
                 env := (x, t) :: !env;
                 C.PVar x)
-        | EInt _ | EStr _ | EBool _ | EUnit -> C.PConst (constant_value c a t)
+        | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> C.PConst (constant_value c a t)
         | _ ->
             (* An expression argument: compute it first, then join on it. *)
             let ca, ta = elab c env0 a in
@@ -573,7 +573,7 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
                             (show_sty t);
                         C.PVar x
                     | None -> error a.pos "%s is not a column of %s here; use _ for any value" x d.prel)
-                | EInt _ | EStr _ | EBool _ | EUnit -> C.PConst (constant_value c a t)
+                | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> C.PConst (constant_value c a t)
                 | _ ->
                     error a.pos
                       "the arguments of a required fact are columns of the property, constants or _")

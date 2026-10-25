@@ -584,7 +584,8 @@ type titem =
   | TElem of telem
   | TText of string
   | TTextExpr of expr
-  | TFor of literal list * titem list
+  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
+  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
 
 and telem = {
   tag : string;
@@ -723,13 +724,18 @@ let parse_page (raw : string) (base : pos) : decl list =
           acc := TFor (ls, items "{/for}") :: !acc
         end
         else if (starts "if " || starts "if\n")
-                && not (Array.exists (fun (tok, _) -> tok = KW "then") (sub_state body p).toks) then begin
-          (* {if cond} ... {/if}; an {if c then a else b} is an expression *)
+                && (let s = sub_state body p in
+                    advance s;
+                    ignore (parse_expr s);
+                    (* {if cond} ... {/if} ends after the condition; an
+                       {if c then a else b} is an expression (the condition
+                       may itself hold an if-expression, so look past it) *)
+                    peek s = EOF) then begin
           let s = sub_state body p in
           advance s;
           let e = parse_expr s in
           at_end s "{if ...}";
-          acc := TFor ([ LExpr e ], items "{/if}") :: !acc
+          acc := TIf (e, items "{/if}") :: !acc
         end
         else acc := TTextExpr (expr_of body p) :: !acc
       end
@@ -839,7 +845,12 @@ let parse_page (raw : string) (base : pos) : decl list =
          let ex = function `S s -> str s p | `E e -> e in
          let e = List.fold_left (fun acc x -> { e = EBin ("++", acc, ex x); pos = p }) (ex first) rest in
          add "text" [ kind; key; e ] conds p src);
-    List.iter (function TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src | _ -> ()) kids
+    List.iter
+      (function
+        | TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src
+        | TIf (e, body) -> texts (kind, key) (conds @ [ LExpr e ]) body p src
+        | _ -> ())
+      kids
   in
   let counter = ref 0 in
   let rec walk ~inside (parent : expr * expr) keyed conds (kids : titem list) =
@@ -874,6 +885,8 @@ let parse_page (raw : string) (base : pos) : decl list =
             texts me conds el.kids p el.tsrc;
             walk ~inside:true me keyed conds el.kids
         | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body
+        (* an {if} does not repeat what it holds: a key from above still names it *)
+        | TIf (e, body) -> walk ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")

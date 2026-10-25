@@ -627,8 +627,10 @@ page {
   the file and its parent's key.
 - `{for literals} ... {/for}` puts a rule body in front of everything inside it: atoms,
   `not`, and conditions, as after `:-`. `{if cond} ... {/if}` adds a condition (with
-  `then`, `{if c then a else b}` is an ordinary expression). An element repeated by a
-  `{for}` must have a key, and the compiler says so if it has none.
+  `then` after the condition, `{if c then a else b}` is an ordinary expression; the
+  condition may itself hold one, as in `{if if a then b else c}`). An element repeated
+  by a `{for}` must have a key, and the compiler says so if it has none; an `{if}`
+  repeats nothing, so what it holds needs no key of its own.
 - `attr="text"` or `attr={expression}`; an attribute with no value is `""`.
 - Text and `{expression}`s inside an element are its text: runs of white space are one
   space, the ends are trimmed, and white space across a line break is layout. Text under
@@ -674,8 +676,10 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
-Repeated elements follow their keys; `order={e}` (0 to 999999) orders them otherwise, for
-example by rank.
+Siblings are in the order of the template, and the elements one place in it repeats
+follow their keys; `order={e}` (0 to 999999) orders them otherwise, for example by rank.
+So `{for item(i, t)}<dt #term[i]>...</dt><dd #def[i]>...</dd>{/for}` draws every `dt`,
+then every `dd`: to keep each pair together, put it in one element (`<div #pair[i]>`).
 
 What the compiler proves about a page:
 
@@ -1250,7 +1254,7 @@ l is str, but S's is int: a partition column has one type`.
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
-| compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. Trusted for meaning: the proofs are about its translation of the program's properties, keys, `answers` and `eventually`, which `ol check --show-core` prints |
+| compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. Trusted for meaning: the proofs are about its translation of the program's properties, keys, `answers` and `eventually`, which `ol check --show-core` prints. `runtime/test/spec_agrees.ml` checks that translation against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
