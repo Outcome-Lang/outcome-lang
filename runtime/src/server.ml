@@ -348,6 +348,43 @@ let serial_tick st inputs =
     r
   end
 
+(* OL_INCR=1: serial ticks run incrementally ([Incr.itick], proved to compute
+   [tick] by [IncrProof.itick_spec]): the state's relation map, its first-key
+   indexes and the previous tick's derived facts carry over, strata whose
+   relations did not change are not run again, and the next state is computed
+   as a delta. Trusted glue (off by default): a [pstate] is reused only for
+   the very state list it was made for (physical equality), so a rolled-back
+   tick, a parallel batch or a reload falls back to a fresh [pst_init]. *)
+let incr_on = ref (Sys.getenv_opt "OL_INCR" = Some "1")
+
+(* the last two (program, plan, state list, pstate standing for it) *)
+let incr_cache : (Elab.program * iplan * db * pstate) list ref = ref []
+
+let incr_tick st (inputs : db) =
+  let p = st.program in
+  let pl, ps =
+    match List.find_opt (fun (p0, _, db0, _) -> p0 == p && db0 == st.db) !incr_cache with
+    | Some (_, pl, _, ps) -> (pl, ps)
+    | None ->
+        let pl = match !incr_cache with (p0, pl, _, _) :: _ when p0 == p -> pl | _ -> iplan_of p.Elab.prog in
+        (pl, pst_init st.db)
+  in
+  match itick pl (fuel ()) ps inputs with
+  | None -> None
+  | Some (((ps', _), _), out) ->
+      let state' = pst_db pl ps' in
+      let keep = List.filter (fun (_, _, db0, _) -> db0 == st.db) !incr_cache in
+      incr_cache := (p, pl, state', ps') :: (match keep with e :: _ -> [ e ] | [] -> [ (p, pl, st.db, ps) ]);
+      Some (state', out)
+
+(* Incremental and partition-local ticks are each proved against [tick], but
+   not together: refuse to run with both on. *)
+let () =
+  if !incr_on && !plocal_mode <> `Off then begin
+    prerr_endline "OL_INCR=1 and OL_PLOCAL cannot both be on (the combination is not proved)";
+    exit 2
+  end
+
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
@@ -359,7 +396,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  match serial_tick st inputs with
+  match if !incr_on then incr_tick st inputs else serial_tick st inputs with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (state', out) -> (
       match violations st.program inputs state' out with

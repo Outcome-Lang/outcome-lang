@@ -23,6 +23,8 @@ theories/Flow.v
 theories/Parallel.v
 theories/Partition.v
 theories/PLocal.v
+theories/Incr.v
+theories/IncrProof.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

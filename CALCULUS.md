@@ -210,8 +210,9 @@ runtime (`ol run`); `examples/todo/todo.ol` is a working todo web app.
    fragments statically, so the todo app's outcomes are proved, not just monitored.
 2. **Performance.** See [bench/README.md](bench/README.md): proved optimizations made ticks
    3–9× faster; ol is now 64–176× slower than hand-written Rust on the benchmark app.
-   Next: incremental evaluation (indexed state kept across ticks, only deltas
-   processed), proved against the declarative semantics.
+   Incremental ticks (state map and derived facts kept across ticks, unchanged strata
+   skipped, the next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
+   research_notes/incremental_evaluation.md). Next: fact-level deltas inside strata.
 3. **More platform:** cookies/sessions, headers, time. Outbound HTTP is done: `to net`
    requests under contracts proved by `theories/Flow.v` (see LANGUAGE.md).
 4. **The proxy, proved** across ticks, and runs as ITrees.
