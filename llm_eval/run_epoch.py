@@ -125,6 +125,9 @@ def main():
             hid = os.path.join(out, "hidden_test.json")
             score = json.load(open(hid)) if os.path.exists(hid) else {}
             print(f"{os.path.relpath(out, edir)}: {'ok' if ok else 'INFRA FAILURE'} {secs}s hidden {score.get('passed')}/{score.get('total')}", flush=True)
+            # Keep the tracker current while the epoch runs: summarize the runs done so far.
+            subprocess.run([sys.executable, os.path.join(HERE, "analyze.py"), edir], stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, os.path.join(HERE, "post_tracker.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     meta["finished"] = datetime.datetime.now().isoformat(timespec="seconds")
     json.dump(meta, open(os.path.join(edir, "epoch.json"), "w"), indent=2)
     sh([sys.executable, os.path.join(HERE, "analyze.py"), edir])

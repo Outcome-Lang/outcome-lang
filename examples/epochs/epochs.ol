@@ -351,10 +351,13 @@ fn llm_page(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))
   ++ "<p class=\"sub\">Each epoch changes the language or its docs, then gives small models LANGUAGE.md and three tasks "
   ++ "(bookmarks, polls, and a held-out inventory API), three tries each, scored by hidden tests. "
   ++ "A task is solved when the program proves under <code>ol check --strict</code> and passes every test.</p></header>"
-  ++ "<h2>Mean hidden-test score</h2><div class=\"legend\">" ++ llm_legend(rs) ++ " · bars numbered by epoch</div>"
-  ++ "<div class=\"chart\">" ++ llm_chart(rs, 0) ++ "</div>"
-  ++ "<h2>Median turns to a proved program (lower is better; 40 means never)</h2><div class=\"legend\">" ++ llm_legend(rs) ++ "</div>"
-  ++ "<div class=\"chart\">" ++ llm_chart(rs, 1) ++ "</div>"
+  ++ (if (fold rs from 0 with (r, k) => k + 1) == 0
+      then "<div class=\"card\"><div class=\"k\">No results yet</div><div class=\"note\">The first epoch is still running; "
+        ++ "results appear here as each run finishes (llm_eval/post_tracker.py).</div></div>"
+      else "<h2>Mean hidden-test score</h2><div class=\"legend\">" ++ llm_legend(rs) ++ " · bars numbered by epoch</div>"
+        ++ "<div class=\"chart\">" ++ llm_chart(rs, 0) ++ "</div>"
+        ++ "<h2>Median turns to a proved program (lower is better; 40 means never)</h2><div class=\"legend\">" ++ llm_legend(rs) ++ "</div>"
+        ++ "<div class=\"chart\">" ++ llm_chart(rs, 1) ++ "</div>")
   ++ "<h2>Results</h2><div class=\"scroll\"><table><thead><tr><th>model</th><th>#</th><th>change</th><th>solved</th>"
   ++ "<th>score</th><th>proved</th><th>turns to proved</th><th>cost / run</th><th>time / run</th></tr></thead><tbody>"
   ++ llm_table(rs) ++ "</tbody></table></div>"
