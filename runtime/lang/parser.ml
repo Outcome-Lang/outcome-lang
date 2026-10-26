@@ -875,6 +875,7 @@ let parse_page (raw : string) (base : pos) : decl list =
         | TElem el ->
             let p = el.tpos in
             let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
+            if kind = "root" then error p "#root is the page's own name (its elements' parent); give the element another";
             let key, keyed =
               match el.tkey with Some k -> (k, true) | None -> (snd parent, keyed)
             in
