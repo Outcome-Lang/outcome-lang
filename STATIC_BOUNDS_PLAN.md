@@ -1,72 +1,87 @@
 # Static per-tick bounds: plan
 
-Goal: a sandboxed program's tick has a proved bound on its work and memory, as
-polynomials in the size of its inputs and state, so the runtime needs no
-trusted budget counter. Nothing in the runtime is trusted and unproved.
+Goal: a sandboxed program's tick has a proved bound on its work, computed when
+the server starts from limits on its inputs and state, so the runtime needs no
+budget counter and runs at full speed. Nothing in the runtime is trusted and
+unproved; cost models exist only in the proofs.
 
-Done on this branch (`cost-bounds`):
+## Done
 
 - `Cost.v`: `eval_b`, expressions evaluated within a budget, with an exact cost
   (`eval_b_cost`).
 - `Bound.v`: `ebound`, a bound on an expression's cost and value size from its
-  variables' sizes (`ebound_sound`); per rule (`rule_bound_sound`), per program
-  (`prog_bounded`), printed as polynomials (`rule_poly_sound`). `zwords`
-  computed in Rocq (`zwords_eq`).
+  variables' sizes (`ebound_sound`); per rule, per program (`prog_bounded`,
+  what a sandbox requires), printed as polynomials (`rule_poly_sound`).
+- `TickLimit.v`, `DbSize.v`: what a sandboxed server checks per tick (inputs
+  `within` the limits; the state's growth, `within_next`, `step_length`).
+- Retired (git history, before e983abb): a costed copy of the reference tick
+  (`tick_b`, `CostTick.tick_b_le`). It bounded the wrong evaluator, and its
+  counts were global (a join of `request` and `todo` bounded by total^2,
+  every stratum bounded as recursive), so the todo example's bound was about
+  10^600.
 
-The trusted counter and exception are gone: bounds are checked when a sandboxed
-server starts, and ticks run on the ordinary evaluator (part 3).
+## The bound, rebuilt
 
-## 1. Counts and sizes per tick (evaluator-independent) (done)
+### 1. Per-relation bounds (the analysis)
 
-`Counts.tick_count`, `TickBound.tick_bounds` (proved, no axioms).
+For every relation r, symbolic bounds `c r` (facts) and `z r` (largest value),
+as `bexp` over the limits: symbol 0 the largest value of inputs and state,
+1 an input relation's facts, 2 the state's facts. Derived bounds get symbols
+of their own (a table of definitions, each over earlier symbols), so bounds
+stay small trees and no arithmetic on large numbers happens in extracted code;
+the numbers are computed once, over N (Zarith), when a server starts.
 
-For a database `d`: `length d` (dbs are strictly sorted, so duplicate-free) and
-`maxsize d`, the largest `vsize` of a value in a fact.
+- Base relations: inputs (one fact per event for the platform's singular
+  relations, `--input-facts` otherwise; checked per tick) and state relations
+  (`--state-facts`, checked at commit).
+- A non-recursive stratum is one round: a rule's solutions are at most the
+  product of its positive literals' counts and of its `x in e` lists' lengths
+  (a list's length is at most its size); head values by `ebound` with matched
+  variables at most their relation's `z`; an aggregate's list by its solutions.
+- A recursive stratum: the universe argument (`Termination.v`) over the
+  stratum's own reads.
+- Soundness is local: if every relation a stratum reads is within its bounds,
+  so is everything it defines. No claim about which facts the map holds.
 
-- Per stratum, the least model `M` of base `B` lies in an over-approximating
-  universe (Termination.v's argument, with the value-creating part computed
-  from `eval_body` solutions so its length is countable):
-  `length M <= length B + sum_gen |eval_body B| + sum_copy V^arity`, with
-  `V <= max_arity * (length B + gen) + consts`.
-- `length (eval_body d ls E) <= length d ^ (positive literals)`.
-- Value sizes: a rule-level size analysis (`ebound` with bound variables
-  chained: matched variables at most `maxsize B`, `x = e` at most `e`'s size
-  bound) bounds each value a value-creating rule makes; an aggregate's list at
-  most `pairs * (element size + 1) + 1`. Copying rules make no new values.
-- Strata compose: `(N, S) -> (N', S')`, polynomials. The next state the same
-  way from the final database.
-- Theorem: for a bounded, checked program, inputs and state with at most `N`
-  facts of size at most `S` give a tick whose final database and next state
-  have at most `Pn(N, S)` facts of size at most `Ps(N, S)`.
+### 2. What the running evaluator costs
 
-## 2. Work of a costed evaluator (done)
+Cost functions (nat-valued, proof-only, never extracted) that follow the code
+that runs, step by step, calling the real functions for intermediate results:
+`IncrState.ist_tick` (the server's `Carried.cst_tick`), with IVM off.
 
-`CostEval`, `CostBody`, `CostRule`, `CostTick.tick_b_le`: `tick_b` computes exactly
-`tick` at a cost at most `tick_cost p N A S L` (proved, no axioms). Naive joins and
-insertion: slower than the optimized evaluator.
+- values and facts: comparisons, `merge`, `fresh`, `norm`, `facts_eqb`,
+  `key_runs`, `filter_rel`;
+- relation maps: `VMap`/`ValueSet` operations (at most the number of
+  relations in the map, each a comparison), `rm_get`, `rm_first`, `rm_add`,
+  `rm_index`, `build_rmap`, index trees (`build_kindex`, `kix_find`);
+- plans: `ceval` against `ebound` of the source expression, `exec_cols`,
+  `rexec` (cost at most the product of candidate counts), `heads_out`,
+  aggregation (`ksort`, `runs`, `canon`), `plan_out`;
+- strata: `stratum_mp` (non-recursive; recursive through `saturate_x`),
+  `run_strata_cp`/`run_strata_ivm` with their dirty sets;
+- next step: `rel_delta` (`flat_out` through `eval_body_ix`, `keep_holds`,
+  `in_rmap`), `next_one`, `next_step_q`;
+- `citick_ivm`, `ist_tick`, `cst_tick` (views, keys).
 
-An evaluator written in the budget monad (as `eval_b`): pure, every step paid
-before it is taken, so its cost is part of its definition. Proved to compute
-exactly what `tick` does when it does not give up, and to cost at most a
-static polynomial `Pw(N, S)` given the bounds of part 1. Sandboxed programs run
-on it (no counter: its budget is the static bound, which it never exceeds).
-Start with the reference evaluator (no indexes); cost the optimized one later.
+The invariant that ties them together: in every map a tick builds, every
+relation's entry is within its bounds (carried state relations within the
+quota, derived ones within their analysis bounds, input relations empty
+between ticks).
 
-## 3. Enforcement (done)
+### 3. The theorem and the server
 
-- At startup: `TickLimit.tick_costN` (exact, Zarith) for `--input-facts`,
-  `--state-facts`, `--value-size`; refuse if over `--tick-limit` or if the stored
-  state is over quota. Per tick: `within` on the inputs, and the state's growth
-  from the facts added (`within_next`, `step_length`). No costed evaluator at
-  run time: ticks run on the ordinary (incremental) evaluator.
-- The counter, the exception and `--tick-budget` are removed; `LANGUAGE.md` updated.
+- `sandbox_ok i inputs` (extracted): inputs within the per-relation limits,
+  and the conditions under which `ist_tick` takes its incremental path
+  (`db_okb`, `itick_ok`, a sorted typed state), so that the fallback full
+  tick never runs in a sandbox.
+- Theorem: on a carried state within its bounds, with `sandbox_ok`, the cost
+  of `cst_tick` is at most `W`, and the next carried state is within its
+  bounds when the state is within the quota.
+- The server computes W at startup (`tick_limit`), refuses to run a sandbox
+  with IVM on (`ivm_enabled`), runs ticks incrementally, checks `sandbox_ok`
+  per tick and the quota at commit.
 
-## 4. Open
+### 4. Then
 
-- Tight bounds: per-relation counts (a join is bounded by the product of its
-  literals' relations, not total^k), one round for non-recursive strata. Today
-  the todo example's bound is about 10^600 even with a 2-fact quota.
-- The bound is on `tick_b`'s work, not the ordinary evaluator's: cost the
-  incremental evaluator (a proof-only costed mirror, as `tick_b` is of `tick`),
-  so the proved bound is about the code that runs.
-- Then merge into `main`.
+- Measure W against real ticks (work counts) on the examples.
+- Update `LANGUAGE.md`; merge into `main`.

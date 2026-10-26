@@ -38,6 +38,10 @@ theories/IvmTick.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
+theories/CostSort.v
+theories/CostBase.v
+theories/CostMap.v
+theories/CostRmap.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
