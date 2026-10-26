@@ -35,7 +35,7 @@ Proof. intros A b. reflexivity. Qed.
 Lemma spend_costs : forall A c' (k : nat -> res A) o c,
   costs k o c -> costs (fun b => spend c' b k) o (c' + c).
 Proof.
-  intros A c' k o c Hk b. unfold spend, bleft, run.
+  intros A c' k o c Hk b. unfold spend, run.
   destruct (Nat.leb c' b) eqn:H1.
   - apply Nat.leb_le in H1. rewrite Hk. unfold run.
     destruct (Nat.leb c (b - c')) eqn:H2.
@@ -56,7 +56,7 @@ Lemma rbind_some_costs : forall A B (f : nat -> res A) (k : A -> nat -> res B) a
 Proof.
   intros A B f k a c1 r c2 Hf Hk.
   assert (E : forall b, rbind (f b) k = spend c1 b (k a)).
-  { intro b. rewrite Hf. unfold run, spend, bleft. destruct (Nat.leb c1 b); reflexivity. }
+  { intro b. rewrite Hf. unfold run, spend. destruct (Nat.leb c1 b); reflexivity. }
   intro b. rewrite E. apply spend_costs. exact Hk.
 Qed.
 

@@ -516,13 +516,9 @@ Arguments ROk {A} a b.
 Arguments RStuck {A}.
 Arguments ROver {A}.
 
-(** The budget left after paying [c] from [b]; [spend] uses it only when
-    [c <= b], so it runs as machine subtraction (no clamping at 0). *)
-Definition bleft (b c : nat) : nat := b - c.
-
 (** Pays [c] from [b] and continues with what is left. *)
 Definition spend {A} (c b : nat) (k : nat -> res A) : res A :=
-  if Nat.leb c b then k (bleft b c) else ROver.
+  if Nat.leb c b then k (b - c) else ROver.
 
 Definition rbind {A B} (r : res A) (k : A -> nat -> res B) : res B :=
   match r with
@@ -531,20 +527,59 @@ Definition rbind {A B} (r : res A) (k : A -> nat -> res B) : res B :=
   | ROver => ROver
   end.
 
-(** The machine words of an integer. [zwords] runs as Zarith's [numbits];
-    [runtime/test/cost_agrees.ml] checks it against [zwords_ref]. *)
-Definition zwords_ref (z : Z) : nat := S (Z.to_nat (Z.log2 (Z.abs z) + 1) / 64).
-Definition zwords (z : Z) : nat := zwords_ref z.
+(** The machine words of an integer: [zwords_def] is the definition, and
+    [zwords] computes it ([Bound.zwords_eq]) without [Z.log2], which would
+    take time quadratic in the integer's length: an integer below [2^62] has
+    one word, and a larger one is measured by shifting it, doubling the
+    number of words tried and then bisecting. *)
+Definition zwords_def (z : Z) : nat := S (Z.to_nat (Z.log2 (Z.abs z) + 1) / 64).
+
+(* Constants, built once by the extracted code. *)
+Definition z62 : Z := 4611686018427387904.
+Definition n64 : N := 64%N.
+Definition fuel64 : nat := 8 * 8.
+
+(** Is [x] below [2^(64 k - 1)]? *)
+Definition below (x k : N) : bool := N.eqb (N.shiftr x (N.sub (N.mul n64 k) 1)) 0.
+
+(** The first of [k], [2 k], [4 k], ... that [x] is below. *)
+Fixpoint wup (fuel : nat) (x k : N) : option N :=
+  match fuel with
+  | O => None
+  | S f => if below x k then Some k else wup f x (N.mul 2 k)
+  end.
+
+(** The least [k] in [(lo, hi]] that [x] is below, when it is below [hi]
+    and not below [lo]. *)
+Fixpoint wbin (fuel : nat) (x lo hi : N) : option N :=
+  match fuel with
+  | O => None
+  | S f =>
+      if N.eqb (N.add lo 1) hi then Some hi
+      else
+        let mid := N.div (N.add lo hi) 2 in
+        if below x mid then wbin f x lo mid else wbin f x mid hi
+  end.
+
+Definition zwords (z : Z) : nat :=
+  if Z.ltb (Z.abs z) z62 then 1
+  else
+    let x := Z.to_N (Z.abs z) in
+    match wup fuel64 x 1 with
+    | Some hi => match wbin fuel64 x (N.div hi 2) hi with Some k => N.to_nat k | None => zwords_def z end
+    | None => zwords_def z
+    end.
 
 (** Decimal printing of an integer of [w] words: about 19 digits per word, each
     found by a pass over the bits. *)
-Definition k_show1 : nat := 100.
-Definition k_show : nat := 1300.
+Definition k_show1 : nat := 10 * 10.
+Definition k_show : nat := 10 * 10 * 13.
 
 Definition show_cost (w : nat) : nat := if Nat.leb w 1 then k_show1 else k_show * w * w.
 
 (** Parsing [n] digits: one multiply-add per digit, over the words read so far. *)
-Definition parse_cost (n : nat) : nat := 3 * n + n * (n / 16 + 1).
+Definition k16 : nat := 4 * 4.
+Definition parse_cost (n : nat) : nat := 3 * n + n * (n / k16 + 1).
 
 (** Structural equality, paying one unit per node and the size of each integer
     or string compared. *)

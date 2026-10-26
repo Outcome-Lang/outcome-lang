@@ -2147,9 +2147,10 @@ let compile ?(file = "") (src : string) : program =
     | (_, p) :: _ -> error p "internal compiler error: the verified checker rejects this rule"
     | [] -> error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the strata"
   end;
-  (* a sandbox needs a bound on what every rule costs (Bound.ebound_sound):
-     no fold may grow its accumulator by more than a fixed amount per step *)
-  if !sandbox then
+  (* a sandbox needs a bound on what every rule costs (Bound.prog_bounded,
+     rule_bound_sound): no fold may grow its accumulator by more than a fixed
+     amount per step *)
+  if !sandbox && not (C.prog_bounded prog) then
     List.iter
       (fun ((r : C.rule), p) ->
         match Bounds.rule r with

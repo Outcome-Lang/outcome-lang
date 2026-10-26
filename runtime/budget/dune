@@ -1,7 +1,7 @@
 (library
  (name ol_budget)
  (modules ol_budget tick_budget)
- (libraries zarith))
+)
 
 ; The evaluation budget is per domain with OCaml 5 (ticks run on worker
 ; domains); with OCaml 4 there is one.

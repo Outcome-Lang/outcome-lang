@@ -13,8 +13,8 @@
     that big lets it finish, [Cost.eval_b_cost]) and its value is no bigger
     than the size bound. *)
 
-From Stdlib Require Import ZArith String Ascii List Bool Lia.
-From OC Require Import Types Expr Cost.
+From Stdlib Require Import ZArith NArith String Ascii List Bool Lia.
+From OC Require Import Types Expr Cost Rules.
 Import ListNotations.
 
 (** ** Sizes of values *)
@@ -204,6 +204,88 @@ Proof.
     + inversion H; subst. simpl. rewrite F1, F2. reflexivity.
 Qed.
 
+
+(** ** The words of an integer, as computed *)
+
+Lemma below_iff : forall x k, (0 < x)%N -> below x k = true <-> (N.log2 x + 1 < 64 * k)%N.
+Proof.
+  intros x k Hx. unfold below, n64. rewrite N.eqb_eq, N.shiftr_eq_0_iff. split.
+  - intros [H0 | [Hp Hl]]; lia.
+  - intro H. right. split; lia.
+Qed.
+
+Lemma wup_spec : forall fuel x k hi, (0 < x)%N -> (1 <= k)%N -> wup fuel x k = Some hi ->
+  below x hi = true /\ (1 <= hi)%N /\ (hi = k \/ below x (N.div hi 2) = false).
+Proof.
+  induction fuel as [|f IH]; intros x k hi Hx Hk H; simpl in H; [discriminate |].
+  destruct (below x k) eqn:Bk.
+  - inversion H; subst. auto.
+  - destruct (IH x (N.mul 2 k) hi Hx ltac:(lia) H) as [B [L [E | E]]].
+    + subst. split; [exact B |]. split; [lia |]. right.
+      rewrite N.mul_comm, N.div_mul by lia. exact Bk.
+    + split; [exact B |]. split; [lia | right; exact E].
+Qed.
+
+Lemma half : forall a, exists q r, a = (2 * q + r)%N /\ (r < 2)%N /\ N.div a 2 = q.
+Proof.
+  intro a. exists (N.div a 2), (N.modulo a 2).
+  split; [apply N.div_mod; lia |]. split; [apply N.mod_lt; lia | reflexivity].
+Qed.
+
+Lemma wbin_spec : forall fuel x lo hi r, (0 < x)%N -> below x lo = false -> below x hi = true ->
+  (lo < hi)%N -> wbin fuel x lo hi = Some r ->
+  below x r = true /\ below x (r - 1) = false /\ (1 <= r)%N.
+Proof.
+  induction fuel as [|f IH]; intros x lo hi r Hx Bl Bh Hlt H; simpl in H; [discriminate |].
+  destruct (N.eqb (N.add lo 1) hi) eqn:E.
+  - apply N.eqb_eq in E. inversion H; subst. split; [exact Bh |].
+    replace (lo + 1 - 1)%N with lo by lia. split; [exact Bl | lia].
+  - apply N.eqb_neq in E.
+    destruct (half (N.add lo hi)) as [q [rm [Hq [Hr Hd]]]]. rewrite Hd in H.
+    destruct (below x q) eqn:Bq.
+    + eapply IH; [exact Hx | exact Bl | exact Bq | lia | exact H].
+    + eapply IH; [exact Hx | exact Bq | exact Bh | lia | exact H].
+Qed.
+
+Lemma log2_of_N : forall x, Z.log2 (Z.of_N x) = Z.of_N (N.log2 x).
+Proof. intros [|p]; [reflexivity |]. destruct p; reflexivity. Qed.
+
+Lemma zwords_eq : forall z, zwords z = zwords_def z.
+Proof.
+  intro z. unfold zwords. destruct (Z.ltb (Z.abs z) z62) eqn:E.
+  - unfold zwords_def. apply Z.ltb_lt in E.
+    replace z62 with (2 ^ 62)%Z in E by reflexivity.
+    assert (L : (Z.log2 (Z.abs z) < 62)%Z).
+    { destruct (Z.eq_dec (Z.abs z) 0) as [E0|E0].
+      - rewrite E0. simpl. lia.
+      - apply Z.log2_lt_pow2; [pose proof (Z.abs_nonneg z); lia | exact E]. }
+    pose proof (Z.log2_nonneg (Z.abs z)).
+    rewrite Nat.div_small; [reflexivity |]. lia.
+  - apply Z.ltb_ge in E. replace z62 with (2 ^ 62)%Z in E by reflexivity.
+    set (x := Z.to_N (Z.abs z)).
+    assert (Ex : Z.abs z = Z.of_N x) by (unfold x; rewrite Z2N.id; [reflexivity | apply Z.abs_nonneg]).
+    assert (Hx : (0 < x)%N) by lia.
+    destruct (wup fuel64 x 1) as [hi|] eqn:W; [| reflexivity].
+    destruct (wbin fuel64 x (N.div hi 2) hi) as [r|] eqn:B; [| reflexivity].
+    destruct (wup_spec fuel64 x 1 hi Hx ltac:(lia) W) as [Bh [Hh1 Hlo]].
+    assert (Blo : below x (N.div hi 2) = false).
+    { destruct Hlo as [Hlo | Hlo]; [| exact Hlo]. subst hi.
+      replace (N.div 1 2) with 0%N by reflexivity.
+      destruct (below x 0) eqn:B0; [| reflexivity]. apply below_iff in B0; [lia | exact Hx]. }
+    assert (Hlt : (N.div hi 2 < hi)%N).
+    { destruct (half hi) as [q [rm [Hq [Hr Hd]]]]. rewrite Hd. lia. }
+    destruct (wbin_spec _ _ _ _ _ Hx Blo Bh Hlt B) as [Br [Br1 Hr1]].
+    apply below_iff in Br; [| exact Hx].
+    assert (Nr : ~ (N.log2 x + 1 < 64 * (r - 1))%N).
+    { intro C. apply below_iff in C; [congruence | exact Hx]. }
+    unfold zwords_def. rewrite Ex, log2_of_N.
+    replace (Z.to_nat (Z.of_N (N.log2 x) + 1)) with (N.to_nat (N.log2 x) + 1) by lia.
+    set (a := N.to_nat (N.log2 x) + 1).
+    assert (A1 : a < 64 * N.to_nat r) by (unfold a; lia).
+    assert (A2 : 64 * (N.to_nat r - 1) <= a) by (unfold a; lia).
+    rewrite <- (Nat.div_unique a 64 (N.to_nat r - 1) (a - 64 * (N.to_nat r - 1))); lia.
+Qed.
+
 (** ** Sizes of integers *)
 
 Lemma div64_add : forall a b, (a + b) / 64 <= a / 64 + b / 64 + 1.
@@ -224,7 +306,7 @@ Lemma zwords_le_sum : forall z a b,
   (Z.log2 (Z.abs z) <= Z.log2 (Z.abs a) + Z.log2 (Z.abs b) + 1)%Z ->
   zwords z <= zwords a + zwords b.
 Proof.
-  intros z a b H. unfold zwords, zwords_ref.
+  intros z a b H. rewrite !zwords_eq. unfold zwords_def.
   pose proof (Z.log2_nonneg (Z.abs z)). pose proof (Z.log2_nonneg (Z.abs a)).
   pose proof (Z.log2_nonneg (Z.abs b)).
   assert (H3 : Z.to_nat (Z.log2 (Z.abs z) + 1) <=
@@ -237,13 +319,13 @@ Qed.
 
 Lemma zwords_mono : forall a b, (Z.abs a <= Z.abs b)%Z -> zwords a <= zwords b.
 Proof.
-  intros a b H. unfold zwords, zwords_ref. apply le_n_S. apply Nat.div_le_mono; [lia |].
+  intros a b H. rewrite !zwords_eq. unfold zwords_def. apply le_n_S. apply Nat.div_le_mono; [lia |].
   pose proof (Z.log2_le_mono _ _ H). pose proof (Z.log2_nonneg (Z.abs a)).
   apply Z2Nat.inj_le; lia.
 Qed.
 
 Lemma zwords_opp : forall z, zwords (- z) = zwords z.
-Proof. intro z. unfold zwords, zwords_ref. rewrite Z.abs_opp. reflexivity. Qed.
+Proof. intro z. rewrite !zwords_eq. unfold zwords_def. rewrite Z.abs_opp. reflexivity. Qed.
 
 Lemma zwords_tri : forall z a b, (Z.abs z <= Z.abs a + Z.abs b)%Z -> zwords z <= zwords a + zwords b.
 Proof.
@@ -295,7 +377,7 @@ Qed.
 
 Lemma zwords_of_nat : forall n, zwords (Z.of_nat n) <= S n.
 Proof.
-  intro n. unfold zwords, zwords_ref. apply le_n_S.
+  intro n. rewrite zwords_eq. unfold zwords_def. apply le_n_S.
   destruct n as [|n].
   - simpl. lia.
   - rewrite Z.abs_eq by lia.
@@ -310,7 +392,7 @@ Qed.
 (** An integer below [10^n] has at most [n + 1] words. *)
 Lemma zwords_pow10 : forall z n, (Z.abs z < 10 ^ Z.of_nat n)%Z -> zwords z <= S n.
 Proof.
-  intros z n H. unfold zwords, zwords_ref. apply le_n_S.
+  intros z n H. rewrite zwords_eq. unfold zwords_def. apply le_n_S.
   destruct (Z.eq_dec (Z.abs z) 0) as [E|E].
   - rewrite E. simpl. lia.
   - assert (P : (10 ^ Z.of_nat n <= 2 ^ (4 * Z.of_nat n))%Z).
@@ -427,7 +509,7 @@ Qed.
 
 Lemma show_len : forall z, String.length (show_int z) <= 1 + 64 * zwords z.
 Proof.
-  intro z. rewrite show_int_eq. unfold show_int_ref, zwords, zwords_ref.
+  intro z. rewrite show_int_eq, zwords_eq. unfold show_int_ref, zwords_def.
   set (L := fun p => Z.to_nat (Z.log2 (Z.abs (Zpos p)) + 1)).
   assert (D : forall p, List.length (pos_digits p) <= 64 * S (L p / 64)).
   { intro p. pose proof (pos_digits_len p).
@@ -591,7 +673,7 @@ Proof. intro w. unfold show_cost. destruct (Nat.leb w 1); nia. Qed.
 
 Lemma parse_cost_le : forall n, parse_cost n <= 4 * n + n * n.
 Proof.
-  intro n. unfold parse_cost. pose proof (Nat.div_le_upper_bound n 16 n ltac:(lia) ltac:(lia)). nia.
+  intro n. unfold parse_cost, k16. change (4 * 4) with 16. pose proof (Nat.div_le_upper_bound n 16 n ltac:(lia) ltac:(lia)). nia.
 Qed.
 
 Lemma unop_le : forall o v s sg, vsize v <= beval sg s ->
@@ -1629,4 +1711,237 @@ Proof.
   rewrite Hk. unfold run.
   replace (Nat.leb k b) with true by (symmetry; apply Nat.leb_le; lia).
   destruct (eval E e); discriminate.
+Qed.
+
+(** ** Rules
+
+    A rule's bound: every expression it evaluates (bindings, guards, head
+    arguments, its aggregate), each variable of the rule a symbol of its own,
+    and the costs added up. [rule_bound_sound]: whenever the rule's variables
+    have values, evaluating all of its expressions costs no more than the
+    bound, with each symbol the size of its variable's value. A program is
+    bounded when every rule is ([prog_bounded]). *)
+
+Fixpoint fvs (bound : list string) (e : expr) : list string :=
+  match e with
+  | EVar x => if existsb (String.eqb x) bound then [] else [x]
+  | EConst _ _ | ENil _ => []
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => fvs bound a
+  | EBin _ a b | EPair a b | ECons a b => fvs bound a ++ fvs bound b
+  | EIf c a b => fvs bound c ++ fvs bound a ++ fvs bound b
+  | ECase a x l y r => fvs bound a ++ fvs (x :: bound) l ++ fvs (y :: bound) r
+  | ELet x a b => fvs bound a ++ fvs (x :: bound) b
+  | EFold l i x acc b => fvs bound l ++ fvs bound i ++ fvs (x :: acc :: bound) b
+  end.
+
+Definition lit_exprs (l : literal) : list expr :=
+  match l with LBind _ e | LGuard e => [e] | _ => [] end.
+
+Definition rule_exprs (r : rule) : list expr :=
+  flat_map lit_exprs (body r) ++ head_args r ++ match ragg r with Some e => [e] | None => [] end.
+
+Definition lit_vars (l : literal) : list string :=
+  match l with LPos _ ps => pat_vars ps | LBind x _ => [x] | _ => [] end.
+
+Definition rule_vars (r : rule) : list string :=
+  flat_map lit_vars (body r) ++ flat_map (fvs []) (rule_exprs r).
+
+Fixpoint gsyms (k : nat) (xs : list string) : list (string * shape) :=
+  match xs with [] => [] | x :: xs' => (x, SL (BV k)) :: gsyms (S k) xs' end.
+
+Fixpoint sum_costs (n : nat) (G : list (string * shape)) (es : list expr) : option bexp :=
+  match es with
+  | [] => Some (BC 0)
+  | e :: es' =>
+      match ebound n G e, sum_costs n G es' with
+      | Some (_, c), Some t => Some (BAdd c t)
+      | _, _ => None
+      end
+  end.
+
+Definition rule_bound (r : rule) : option bexp :=
+  let xs := rule_vars r in sum_costs (List.length xs) (gsyms 0 xs) (rule_exprs r).
+
+Definition rules_of (p : prog) : list rule := concat (strata p) ++ next_rules p.
+
+Definition prog_bounded (p : prog) : bool :=
+  forallb (fun r => match rule_bound r with Some _ => true | None => false end) (rules_of p).
+
+(** The sizes of the values of the variables [xs], as symbols [0, 1, ...]. *)
+Definition rsg (E : env) (xs : list string) : nat -> nat :=
+  fun i => match lookup E (nth i xs ""%string) with Some v => vsize v | None => 0 end.
+
+Lemma gsyms_lookup : forall xs k x p, lookup (gsyms k xs) x = Some p ->
+  exists i, p = SL (BV (k + i)) /\ nth i xs ""%string = x /\ i < List.length xs.
+Proof.
+  induction xs as [|y xs IH]; simpl; intros k x p H; [discriminate |].
+  destruct (String.eqb x y) eqn:E.
+  - apply String.eqb_eq in E. subst. inversion H; subst. exists 0. split; [f_equal; f_equal; lia | split; [reflexivity | lia]].
+  - destruct (IH (S k) x p H) as [i [-> [N L]]]. exists (S i). split; [f_equal; f_equal; lia | split; [exact N | lia]].
+Qed.
+
+Lemma gsyms_in : forall xs k x p, In (x, p) (gsyms k xs) -> exists i, p = SL (BV (k + i)) /\ i < List.length xs.
+Proof.
+  induction xs as [|y xs IH]; simpl; intros k x p H; [contradiction |].
+  destruct H as [H | H].
+  - inversion H; subst. exists 0. split; [f_equal; f_equal; lia | lia].
+  - destruct (IH (S k) x p H) as [i [-> L]]. exists (S i). split; [f_equal; f_equal; lia | lia].
+Qed.
+
+Lemma gsyms_fresh : forall xs, gfresh (List.length xs) (gsyms 0 xs).
+Proof.
+  intros xs x p H. destruct (gsyms_in xs 0 x p H) as [i [-> L]]. simpl. apply Nat.ltb_lt. lia.
+Qed.
+
+Lemma gsyms_envb : forall xs E, (forall x, In x xs -> exists v, lookup E x = Some v) ->
+  envb (gsyms 0 xs) E (rsg E xs).
+Proof.
+  intros xs E H x p Hx. destruct (gsyms_lookup xs 0 x p Hx) as [i [-> [N L]]].
+  assert (In x xs) by (rewrite <- N; apply nth_In; exact L).
+  destruct (H x H0) as [v Hv]. exists v. split; [exact Hv |].
+  simpl. unfold rsg. rewrite N, Hv. lia.
+Qed.
+
+Lemma sum_costs_sound : forall es n G T, sum_costs n G es = Some T -> gfresh n G ->
+  forall E sg, envb G E sg ->
+  exists cs, Forall2 (fun e c => costs (eval_b E e) (eval E e) c) es cs /\ list_sum cs <= beval sg T.
+Proof.
+  induction es as [|e es IH]; simpl; intros n G T H HG E sg HE.
+  - inversion H; subst. exists []. split; [constructor | simpl; lia].
+  - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
+    destruct (sum_costs n G es) as [t|] eqn:Ht; [| discriminate].
+    inversion H; subst.
+    destruct (ebound_sound e n G s c He HG E sg HE) as [[k [Hk Hle]] _].
+    destruct (IH n G t Ht HG E sg HE) as [cs [F S]].
+    exists (k :: cs). split; [constructor; assumption | simpl; lia].
+Qed.
+
+(** Evaluating all of a bounded rule's expressions, in any environment where
+    its variables have values, costs no more than its bound. *)
+Theorem rule_bound_sound : forall r C, rule_bound r = Some C ->
+  forall E, (forall x, In x (rule_vars r) -> exists v, lookup E x = Some v) ->
+  exists cs, Forall2 (fun e c => costs (eval_b E e) (eval E e) c) (rule_exprs r) cs /\
+    list_sum cs <= beval (rsg E (rule_vars r)) C.
+Proof.
+  intros r C H E HE. unfold rule_bound in H.
+  eapply sum_costs_sound; [exact H | apply gsyms_fresh | apply gsyms_envb; exact HE].
+Qed.
+
+Corollary prog_bounded_rules : forall p, prog_bounded p = true ->
+  forall r, In r (rules_of p) -> exists C, rule_bound r = Some C.
+Proof.
+  intros p H r Hr. unfold prog_bounded in H. rewrite forallb_forall in H.
+  specialize (H r Hr). destruct (rule_bound r) as [C|]; [eauto | discriminate].
+Qed.
+
+(** ** Bounds as polynomials
+
+    What [ol check --bounds] prints: a bound as a sum of monomials, a maximum
+    counted as the sum of its sides, equal monomials merged.
+    [rule_poly_sound]: the polynomial is at least the bound. *)
+
+Definition mono := list nat.
+Definition poly := list (mono * nat).
+
+Fixpoint meval (sg : nat -> nat) (m : mono) : nat :=
+  match m with [] => 1 | i :: m' => sg i * meval sg m' end.
+
+Definition peval (sg : nat -> nat) (p : poly) : nat :=
+  list_sum (map (fun t => snd t * meval sg (fst t)) p).
+
+Fixpoint minsert (i : nat) (m : mono) : mono :=
+  match m with
+  | [] => [i]
+  | j :: m' => if Nat.leb i j then i :: m else j :: minsert i m'
+  end.
+
+Fixpoint mmul (a b : mono) : mono :=
+  match a with [] => b | i :: a' => minsert i (mmul a' b) end.
+
+Lemma minsert_eval : forall sg i m, meval sg (minsert i m) = sg i * meval sg m.
+Proof.
+  induction m as [|j m IH]; simpl; [reflexivity |].
+  destruct (Nat.leb i j); simpl; [reflexivity |]. rewrite IH. lia.
+Qed.
+
+Lemma mmul_eval : forall sg a b, meval sg (mmul a b) = meval sg a * meval sg b.
+Proof. induction a as [|i a IH]; intros b; simpl; [lia |]. rewrite minsert_eval, IH. lia. Qed.
+
+Lemma peval_app : forall sg p q, peval sg (p ++ q) = peval sg p + peval sg q.
+Proof. intros. unfold peval. rewrite map_app, list_sum_app. reflexivity. Qed.
+
+Definition pmul (p q : poly) : poly :=
+  flat_map (fun t => map (fun u => (mmul (fst t) (fst u), snd t * snd u)) q) p.
+
+Lemma peval_scale : forall sg m c q,
+  peval sg (map (fun u => (mmul m (fst u), c * snd u)) q) = c * meval sg m * peval sg q.
+Proof.
+  induction q as [|u q IH]; simpl; unfold peval in *; simpl; [lia |].
+  rewrite IH, mmul_eval. nia.
+Qed.
+
+Lemma peval_mul : forall sg p q, peval sg (pmul p q) = peval sg p * peval sg q.
+Proof.
+  induction p as [|t p IH]; intros q; unfold pmul in *; simpl; [reflexivity |].
+  rewrite peval_app, IH, peval_scale. unfold peval. simpl. nia.
+Qed.
+
+Fixpoint bpoly (b : bexp) : poly :=
+  match b with
+  | BC 0 => []
+  | BC k => [([], k)]
+  | BV i => [([i], 1)]
+  | BAdd p q | BMax p q => bpoly p ++ bpoly q
+  | BMul p q => pmul (bpoly p) (bpoly q)
+  end.
+
+Lemma bpoly_le : forall b sg, beval sg b <= peval sg (bpoly b).
+Proof.
+  induction b as [c|j|p IHp q IHq|p IHp q IHq|p IHp q IHq]; intros sg; simpl.
+  - destruct c; unfold peval; simpl; lia.
+  - unfold peval. simpl. lia.
+  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
+  - rewrite peval_mul. apply Nat.mul_le_mono; auto.
+  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
+Qed.
+
+Definition mono_eqb (a b : mono) : bool := if list_eq_dec Nat.eq_dec a b then true else false.
+
+Fixpoint padd1 (t : mono * nat) (p : poly) : poly :=
+  match p with
+  | [] => [t]
+  | u :: p' => if mono_eqb (fst t) (fst u) then (fst u, snd t + snd u) :: p' else u :: padd1 t p'
+  end.
+
+Lemma padd1_eval : forall sg t p, peval sg (padd1 t p) = snd t * meval sg (fst t) + peval sg p.
+Proof.
+  induction p as [|u p IH]; simpl; unfold peval in *; simpl; [lia |].
+  unfold mono_eqb. destruct (list_eq_dec Nat.eq_dec (fst t) (fst u)) as [E|E]; simpl.
+  - rewrite E. lia.
+  - rewrite IH. lia.
+Qed.
+
+Definition pnorm (p : poly) : poly :=
+  filter (fun t => negb (Nat.eqb (snd t) 0)) (fold_right padd1 [] p).
+
+Lemma pnorm_eval : forall sg p, peval sg (pnorm p) = peval sg p.
+Proof.
+  intros sg p. unfold pnorm.
+  assert (F : forall q, peval sg (filter (fun t => negb (Nat.eqb (snd t) 0)) q) = peval sg q).
+  { induction q as [|u q IH]; [reflexivity |]. simpl.
+    destruct (Nat.eqb (snd u) 0) eqn:E; simpl; unfold peval in *; simpl.
+    - apply Nat.eqb_eq in E. rewrite E, IH. lia.
+    - rewrite IH. reflexivity. }
+  rewrite F. induction p as [|t p IH]; [reflexivity |]. simpl. rewrite padd1_eval, IH.
+  unfold peval. simpl. reflexivity.
+Qed.
+
+Definition rule_poly (r : rule) : option poly :=
+  match rule_bound r with Some C => Some (pnorm (bpoly C)) | None => None end.
+
+Theorem rule_poly_sound : forall r p, rule_poly r = Some p ->
+  exists C, rule_bound r = Some C /\ forall sg, beval sg C <= peval sg p.
+Proof.
+  intros r p H. unfold rule_poly in H. destruct (rule_bound r) as [C|]; [| discriminate].
+  inversion H; subst. exists C. split; [reflexivity |]. intro sg. rewrite pnorm_eval. apply bpoly_le.
 Qed.

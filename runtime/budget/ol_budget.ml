@@ -31,5 +31,3 @@ let with_budget b f =
   | r -> let l = !c in c := saved; (r, l)
   | exception e -> c := saved; raise e
 
-(* Expr.zwords: the machine words of an integer, S (log2 |z| + 1) / 64 *)
-let zwords z = 1 + Z.numbits z lsr 6

@@ -345,6 +345,104 @@ module Pos =
       (fun _ -> Big_int_Z.unit_big_int)
       x
 
+  type mask =
+  | IsNul
+  | IsPos of Big_int_Z.big_int
+  | IsNeg
+
+  (** val succ_double_mask : mask -> mask **)
+
+  let succ_double_mask = function
+  | IsNul -> IsPos Big_int_Z.unit_big_int
+  | IsPos p ->
+    IsPos ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      p)
+  | IsNeg -> IsNeg
+
+  (** val double_mask : mask -> mask **)
+
+  let double_mask = function
+  | IsPos p -> IsPos (Big_int_Z.mult_int_big_int 2 p)
+  | x0 -> x0
+
+  (** val double_pred_mask : Big_int_Z.big_int -> mask **)
+
+  let double_pred_mask x =
+    (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+      (fun p -> IsPos (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 p)))
+      (fun p -> IsPos (Big_int_Z.mult_int_big_int 2
+      (pred_double p)))
+      (fun _ -> IsNul)
+      x
+
+  (** val sub_mask : Big_int_Z.big_int -> Big_int_Z.big_int -> mask **)
+
+  let rec sub_mask x y =
+    (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+      (fun p ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun q -> double_mask (sub_mask p q))
+        (fun q -> succ_double_mask (sub_mask p q))
+        (fun _ -> IsPos (Big_int_Z.mult_int_big_int 2 p))
+        y)
+      (fun p ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun q -> succ_double_mask (sub_mask_carry p q))
+        (fun q -> double_mask (sub_mask p q))
+        (fun _ -> IsPos (pred_double p))
+        y)
+      (fun _ ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun _ -> IsNeg)
+        (fun _ -> IsNeg)
+        (fun _ -> IsNul)
+        y)
+      x
+
+  (** val sub_mask_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> mask **)
+
+  and sub_mask_carry x y =
+    (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+      (fun p ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun q -> succ_double_mask (sub_mask_carry p q))
+        (fun q -> double_mask (sub_mask p q))
+        (fun _ -> IsPos (pred_double p))
+        y)
+      (fun p ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun q -> double_mask (sub_mask_carry p q))
+        (fun q -> succ_double_mask (sub_mask_carry p q))
+        (fun _ -> double_pred_mask p)
+        y)
+      (fun _ -> IsNeg)
+      x
+
   (** val mul :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -357,6 +455,18 @@ module Pos =
       (fun p -> Big_int_Z.mult_int_big_int 2 (mul p y))
       (fun _ -> y)
       x
+
+  (** val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1 **)
+
+  let rec iter f x n0 =
+    (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+      (fun n' -> f (iter f (iter f x n') n'))
+      (fun n' -> iter f (iter f x n') n')
+      (fun _ -> f x)
+      n0
 
   (** val compare_cont :
       comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison **)
@@ -576,10 +686,74 @@ module Coq_Pos =
 
 module N =
  struct
+  (** val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let succ_double x =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ -> Big_int_Z.unit_big_int)
+      (fun p ->
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x)) p))
+      x
+
+  (** val double : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let double n0 =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ -> Big_int_Z.zero_big_int)
+      (fun p -> (Big_int_Z.mult_int_big_int 2 p))
+      n0
+
+  (** val sub :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let sub = (fun n m -> Big_int_Z.max_big_int Big_int_Z.zero_big_int
+  (Big_int_Z.sub_big_int n m))
+
   (** val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison **)
 
   let compare = (fun x y -> let s = Big_int_Z.compare_big_int x y in
   if s = 0 then Eq else if s < 0 then Lt else Gt)
+
+  (** val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let leb x y =
+    match compare x y with
+    | Gt -> false
+    | _ -> true
+
+  (** val pos_div_eucl :
+      Big_int_Z.big_int -> Big_int_Z.big_int ->
+      Big_int_Z.big_int * Big_int_Z.big_int **)
+
+  let rec pos_div_eucl a b =
+    (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+      (fun a' ->
+      let (q, r) = pos_div_eucl a' b in
+      let r' = succ_double r in
+      if leb b r' then ((succ_double q), (sub r' b)) else ((double q), r'))
+      (fun a' ->
+      let (q, r) = pos_div_eucl a' b in
+      let r' = double r in
+      if leb b r' then ((succ_double q), (sub r' b)) else ((double q), r'))
+      (fun _ ->
+      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+        (fun _ -> (Big_int_Z.zero_big_int, Big_int_Z.unit_big_int))
+        (fun p ->
+        (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+          (fun _ -> (Big_int_Z.zero_big_int,
+          Big_int_Z.unit_big_int))
+          (fun _ -> (Big_int_Z.zero_big_int,
+          Big_int_Z.unit_big_int))
+          (fun _ -> (Big_int_Z.unit_big_int, Big_int_Z.zero_big_int))
+          p)
+        b)
+      a
 
   (** val add :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
@@ -590,6 +764,57 @@ module N =
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
   let mul = Big_int_Z.mult_big_int
+
+  (** val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eqb n0 m =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ ->
+      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+        (fun _ -> true)
+        (fun _ -> false)
+        m)
+      (fun p ->
+      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+        (fun _ -> false)
+        (fun q -> Pos.eqb p q)
+        m)
+      n0
+
+  (** val div2 : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let div2 n0 =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ -> Big_int_Z.zero_big_int)
+      (fun p0 ->
+      (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+        (fun p -> p)
+        (fun p -> p)
+        (fun _ -> Big_int_Z.zero_big_int)
+        p0)
+      n0
+
+  (** val div_eucl :
+      Big_int_Z.big_int -> Big_int_Z.big_int ->
+      Big_int_Z.big_int * Big_int_Z.big_int **)
+
+  let div_eucl = Big_int_Z.(fun x y ->
+    if eq_big_int zero_big_int y then (zero_big_int, x) else
+    quomod_big_int x y)
+
+  (** val div :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let div = (fun a b -> if Big_int_Z.eq_big_int b Big_int_Z.zero_big_int
+  then Big_int_Z.zero_big_int else Big_int_Z.div_big_int a b)
+
+  (** val shiftr :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let shiftr = Big_int_Z.(fun x y -> shift_right_big_int x (int_of_big_int y))
 
   (** val to_nat : Big_int_Z.big_int -> int **)
 
@@ -958,6 +1183,10 @@ module Z =
   (** val abs : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
   let abs = Big_int_Z.abs_big_int
+
+  (** val to_N : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let to_N = Big_int_Z.(fun p -> if sign_big_int p < 0 then zero_big_int else p)
 
   (** val log2 : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -4100,9 +4329,9 @@ type 'a res =
 | RStuck
 | ROver
 
-(** val zwords_ref : Big_int_Z.big_int -> int **)
+(** val zwords_def : Big_int_Z.big_int -> int **)
 
-let zwords_ref z0 =
+let zwords_def z0 =
   Stdlib.Int.succ
     (Nat.div (Z.to_nat (Z.add (Z.log2 (Z.abs z0)) Big_int_Z.unit_big_int))
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -4123,30 +4352,160 @@ let zwords_ref z0 =
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
+(** val z62 : Big_int_Z.big_int **)
+
+let z62 =
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+(** val n64 : Big_int_Z.big_int **)
+
+let n64 =
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))))
+
+(** val fuel64 : int **)
+
+let fuel64 =
+  mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+
+(** val below : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+let below x k =
+  N.eqb (N.shiftr x (N.sub (N.mul n64 k) Big_int_Z.unit_big_int))
+    Big_int_Z.zero_big_int
+
+(** val wup :
+    int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int option **)
+
+let rec wup fuel x k =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun f ->
+    if below x k
+    then Some k
+    else wup f x
+           (N.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) k))
+    fuel
+
+(** val wbin :
+    int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int option **)
+
+let rec wbin fuel x lo hi =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun f ->
+    if N.eqb (N.add lo Big_int_Z.unit_big_int) hi
+    then Some hi
+    else let mid =
+           N.div (N.add lo hi) (Big_int_Z.mult_int_big_int 2
+             Big_int_Z.unit_big_int)
+         in
+         if below x mid then wbin f x lo mid else wbin f x mid hi)
+    fuel
+
+(** val zwords : Big_int_Z.big_int -> int **)
+
+let zwords z0 =
+  if Z.ltb (Z.abs z0) z62
+  then Stdlib.Int.succ 0
+  else let x = Z.to_N (Z.abs z0) in
+       (match wup fuel64 x Big_int_Z.unit_big_int with
+        | Some hi ->
+          (match wbin fuel64 x
+                   (N.div hi (Big_int_Z.mult_int_big_int 2
+                     Big_int_Z.unit_big_int))
+                   hi with
+           | Some k -> N.to_nat k
+           | None -> zwords_def z0)
+        | None -> zwords_def z0)
+
+(** val k_show1 : int **)
+
+let k_show1 =
+  mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))))
+
+(** val k_show : int **)
+
+let k_show =
+  mul
+    (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))))))))))))
+
 (** val show_cost : int -> int **)
 
 let show_cost w =
-  if (<=) w (Stdlib.Int.succ 0) then 100 else mul (mul 1300 w) w
+  if (<=) w (Stdlib.Int.succ 0) then k_show1 else mul (mul k_show w) w
+
+(** val k16 : int **)
+
+let k16 =
+  mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))
 
 (** val parse_cost : int -> int **)
 
 let parse_cost n0 =
   add (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) n0)
-    (mul n0
-      (add
-        (Nat.div n0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ 0)))))))))))))))))
-        (Stdlib.Int.succ 0)))
+    (mul n0 (add (Nat.div n0 k16) (Stdlib.Int.succ 0)))
 
 (** val veq_b : value -> value -> int -> bool res **)
 
 let rec veq_b x y b =
   let c = Stdlib.Int.succ 0 in
   if (<=) c b
-  then let b0 = (-) b c in
+  then let b0 = sub b c in
        (match x with
         | VUnit ->
           (match y with
@@ -4159,8 +4518,8 @@ let rec veq_b x y b =
         | VInt p ->
           (match y with
            | VInt q ->
-             let c0 = Ol_budget.zwords p in
-             if (<=) c0 b0 then ROk ((Z.eqb p q), ((-) b0 c0)) else ROver
+             let c0 = zwords p in
+             if (<=) c0 b0 then ROk ((Z.eqb p q), (sub b0 c0)) else ROver
            | _ -> ROk (false, b0))
         | VStr s ->
           (match y with
@@ -4169,7 +4528,7 @@ let rec veq_b x y b =
              if (<=) c0 b0
              then ROk
                     (((fun (a : string) b -> a == b || String.equal a b) s t0),
-                    ((-) b0 c0))
+                    (sub b0 c0))
              else ROver
            | _ -> ROk (false, b0))
         | VPair (a1, a2) ->
@@ -4206,7 +4565,7 @@ let rec veq_b x y b =
 let rec strs_of_b v b =
   let c = Stdlib.Int.succ 0 in
   if (<=) c b
-  then let b0 = (-) b c in
+  then let b0 = sub b c in
        (match v with
         | VNil -> ROk ([], b0)
         | VCons (h, t0) ->
@@ -4214,7 +4573,7 @@ let rec strs_of_b v b =
            | VStr s ->
              let c0 = String.length s in
              if (<=) c0 b0
-             then (match strs_of_b t0 ((-) b0 c0) with
+             then (match strs_of_b t0 (sub b0 c0) with
                    | ROk (a, b1) -> ROk ((s :: a), b1)
                    | RStuck -> RStuck
                    | ROver -> ROver)
@@ -4233,8 +4592,8 @@ let unop_b o v b =
   | ONeg ->
     (match v with
      | VInt z0 ->
-       let c = Ol_budget.zwords z0 in
-       if (<=) c b then ROk ((VInt (Z.opp z0)), ((-) b c)) else ROver
+       let c = zwords z0 in
+       if (<=) c b then ROk ((VInt (Z.opp z0)), (sub b c)) else ROver
      | _ -> RStuck)
   | OStrLen ->
     (match v with
@@ -4243,14 +4602,14 @@ let unop_b o v b =
   | OShow ->
     (match v with
      | VInt z0 ->
-       let c = show_cost (Ol_budget.zwords z0) in
-       if (<=) c b then ROk ((VStr (show_int z0)), ((-) b c)) else ROver
+       let c = show_cost (zwords z0) in
+       if (<=) c b then ROk ((VStr (show_int z0)), (sub b c)) else ROver
      | _ -> RStuck)
   | OEscape ->
     (match v with
      | VStr s ->
        let c = mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (String.length s) in
-       if (<=) c b then ROk ((VStr (escape s)), ((-) b c)) else ROver
+       if (<=) c b then ROk ((VStr (escape s)), (sub b c)) else ROver
      | _ -> RStuck)
   | OJoin ->
     (match strs_of_b v b with
@@ -4261,7 +4620,7 @@ let unop_b o v b =
     (match v with
      | VStr s ->
        let c = parse_cost (String.length s) in
-       if (<=) c b then ROk ((VInt (parse_int s)), ((-) b c)) else ROver
+       if (<=) c b then ROk ((VInt (parse_int s)), (sub b c)) else ROver
      | _ -> RStuck)
   | OChars ->
     (match v with
@@ -4276,20 +4635,20 @@ let unop_b o v b =
        then ROk
               ((chars_val
                  ((fun s -> List.init (String.length s) (fun i -> s.[i])) s)),
-              ((-) b c))
+              (sub b c))
        else ROver
      | _ -> RStuck)
   | OLower ->
     (match v with
      | VStr s ->
        let c = mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (String.length s) in
-       if (<=) c b then ROk ((VStr (lower s)), ((-) b c)) else ROver
+       if (<=) c b then ROk ((VStr (lower s)), (sub b c)) else ROver
      | _ -> RStuck)
   | OUpper ->
     (match v with
      | VStr s ->
        let c = mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (String.length s) in
-       if (<=) c b then ROk ((VStr (upper s)), ((-) b c)) else ROver
+       if (<=) c b then ROk ((VStr (upper s)), (sub b c)) else ROver
      | _ -> RStuck)
 
 (** val binop_b : binop -> value -> value -> int -> value res **)
@@ -4301,8 +4660,8 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c = add (Ol_budget.zwords p) (Ol_budget.zwords q) in
-          if (<=) c b then ROk ((VInt (Z.add p q)), ((-) b c)) else ROver
+          let c = add (zwords p) (zwords q) in
+          if (<=) c b then ROk ((VInt (Z.add p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OSub ->
@@ -4310,8 +4669,8 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c = add (Ol_budget.zwords p) (Ol_budget.zwords q) in
-          if (<=) c b then ROk ((VInt (Z.sub p q)), ((-) b c)) else ROver
+          let c = add (zwords p) (zwords q) in
+          if (<=) c b then ROk ((VInt (Z.sub p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OMul ->
@@ -4319,13 +4678,9 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c =
-            add
-              (add (mul (Ol_budget.zwords p) (Ol_budget.zwords q))
-                (Ol_budget.zwords p))
-              (Ol_budget.zwords q)
+          let c = add (add (mul (zwords p) (zwords q)) (zwords p)) (zwords q)
           in
-          if (<=) c b then ROk ((VInt (Z.mul p q)), ((-) b c)) else ROver
+          if (<=) c b then ROk ((VInt (Z.mul p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | ODiv ->
@@ -4333,13 +4688,9 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c =
-            add
-              (add (mul (Ol_budget.zwords p) (Ol_budget.zwords q))
-                (Ol_budget.zwords p))
-              (Ol_budget.zwords q)
+          let c = add (add (mul (zwords p) (zwords q)) (zwords p)) (zwords q)
           in
-          if (<=) c b then ROk ((VInt (Z.div p q)), ((-) b c)) else ROver
+          if (<=) c b then ROk ((VInt (Z.div p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OMod ->
@@ -4347,13 +4698,9 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c =
-            add
-              (add (mul (Ol_budget.zwords p) (Ol_budget.zwords q))
-                (Ol_budget.zwords p))
-              (Ol_budget.zwords q)
+          let c = add (add (mul (zwords p) (zwords q)) (zwords p)) (zwords q)
           in
-          if (<=) c b then ROk ((VInt (Z.modulo p q)), ((-) b c)) else ROver
+          if (<=) c b then ROk ((VInt (Z.modulo p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OLt ->
@@ -4361,8 +4708,8 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c = add (Ol_budget.zwords p) (Ol_budget.zwords q) in
-          if (<=) c b then ROk ((VBool (Z.ltb p q)), ((-) b c)) else ROver
+          let c = add (zwords p) (zwords q) in
+          if (<=) c b then ROk ((VBool (Z.ltb p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OLe ->
@@ -4370,8 +4717,8 @@ let binop_b o x y b =
      | VInt p ->
        (match y with
         | VInt q ->
-          let c = add (Ol_budget.zwords p) (Ol_budget.zwords q) in
-          if (<=) c b then ROk ((VBool (Z.leb p q)), ((-) b c)) else ROver
+          let c = add (zwords p) (zwords q) in
+          if (<=) c b then ROk ((VBool (Z.leb p q)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OEq ->
@@ -4399,7 +4746,7 @@ let binop_b o x y b =
        (match y with
         | VStr t0 ->
           let c = add (String.length s) (String.length t0) in
-          if (<=) c b then ROk ((VStr ((^) s t0)), ((-) b c)) else ROver
+          if (<=) c b then ROk ((VStr ((^) s t0)), (sub b c)) else ROver
         | _ -> RStuck)
      | _ -> RStuck)
   | OPrefix ->
@@ -4414,7 +4761,7 @@ let binop_b o x y b =
      let l1 = String.length s1 and l2 = String.length s2 in
      l1 <= l2 && String.sub s2 0 l1 = s1)
                    s t0)),
-                 ((-) b c))
+                 (sub b c))
           else ROver
         | _ -> RStuck)
      | _ -> RStuck)
@@ -4426,9 +4773,9 @@ let rec fold_b ev vi v b =
   let c = Stdlib.Int.succ 0 in
   if (<=) c b
   then (match v with
-        | VNil -> ROk (vi, ((-) b c))
+        | VNil -> ROk (vi, (sub b c))
         | VCons (h, t0) ->
-          (match fold_b ev vi t0 ((-) b c) with
+          (match fold_b ev vi t0 (sub b c) with
            | ROk (a, b0) -> ev h a b0
            | RStuck -> RStuck
            | ROver -> ROver)
@@ -4443,16 +4790,16 @@ let rec eval_b e e0 b =
   then (match e0 with
         | EVar x ->
           (match lookup e x with
-           | Some v -> ROk (v, ((-) b c))
+           | Some v -> ROk (v, (sub b c))
            | None -> RStuck)
-        | EConst (v, _) -> ROk (v, ((-) b c))
+        | EConst (v, _) -> ROk (v, (sub b c))
         | EUn (o, a) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) -> unop_b o a0 b0
            | RStuck -> RStuck
            | ROver -> ROver)
         | EBin (o, a, c0) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) ->
              (match eval_b e c0 b0 with
               | ROk (a1, b1) -> binop_b o a0 a1 b1
@@ -4461,7 +4808,7 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | EPair (a, c0) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) ->
              (match eval_b e c0 b0 with
               | ROk (a1, b1) -> ROk ((VPair (a0, a1)), b1)
@@ -4470,7 +4817,7 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | EFst a ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) ->
              (match a0 with
               | VPair (va, _) -> ROk (va, b0)
@@ -4478,7 +4825,7 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | ESnd a ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) ->
              (match a0 with
               | VPair (_, vc) -> ROk (vc, b0)
@@ -4486,17 +4833,17 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | EInl (_, a) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) -> ROk ((VInl a0), b0)
            | RStuck -> RStuck
            | ROver -> ROver)
         | EInr (_, a) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) -> ROk ((VInr a0), b0)
            | RStuck -> RStuck
            | ROver -> ROver)
         | ECase (a, x, l0, y, r) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) ->
              (match a0 with
               | VInl w -> eval_b ((x, w) :: e) l0 b0
@@ -4505,7 +4852,7 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | EIf (c0, a, d) ->
-          (match eval_b e c0 ((-) b c) with
+          (match eval_b e c0 (sub b c) with
            | ROk (a0, b0) ->
              (match a0 with
               | VBool b1 -> if b1 then eval_b e a b0 else eval_b e d b0
@@ -4513,13 +4860,13 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | ELet (x, a, c0) ->
-          (match eval_b e a ((-) b c) with
+          (match eval_b e a (sub b c) with
            | ROk (a0, b0) -> eval_b ((x, a0) :: e) c0 b0
            | RStuck -> RStuck
            | ROver -> ROver)
-        | ENil _ -> ROk (VNil, ((-) b c))
+        | ENil _ -> ROk (VNil, (sub b c))
         | ECons (h, tl) ->
-          (match eval_b e h ((-) b c) with
+          (match eval_b e h (sub b c) with
            | ROk (a, b0) ->
              (match eval_b e tl b0 with
               | ROk (a0, b1) -> ROk ((VCons (a, a0)), b1)
@@ -4528,7 +4875,7 @@ let rec eval_b e e0 b =
            | RStuck -> RStuck
            | ROver -> ROver)
         | EFold (l0, i, x, acc, body0) ->
-          (match eval_b e l0 ((-) b c) with
+          (match eval_b e l0 (sub b c) with
            | ROk (a, b0) ->
              (match eval_b e i b0 with
               | ROk (a0, b1) ->
@@ -4634,445 +4981,6 @@ let rec eval = (fun env ex ->
      | ROk (v, b) -> Ol_budget.set b; Some v
      | RStuck -> None
      | ROver -> raise Ol_budget.Over)
-
-(** val vsize : value -> int **)
-
-let rec vsize = function
-| VInt z0 -> Stdlib.Int.succ (Ol_budget.zwords z0)
-| VStr s -> Stdlib.Int.succ (String.length s)
-| VPair (a, b) -> Stdlib.Int.succ (add (vsize a) (vsize b))
-| VInl a -> Stdlib.Int.succ (vsize a)
-| VInr a -> Stdlib.Int.succ (vsize a)
-| VCons (a, b) -> Stdlib.Int.succ (add (vsize a) (vsize b))
-| _ -> Stdlib.Int.succ 0
-
-type bexp =
-| BC of int
-| BV of int
-| BAdd of bexp * bexp
-| BMul of bexp * bexp
-| BMax of bexp * bexp
-
-(** val bment : int -> bexp -> bool **)
-
-let rec bment i = function
-| BC _ -> false
-| BV j -> (=) i j
-| BAdd (p0, q) -> (||) (bment i p0) (bment i q)
-| BMul (p0, q) -> (||) (bment i p0) (bment i q)
-| BMax (p0, q) -> (||) (bment i p0) (bment i q)
-
-(** val bfresh : int -> bexp -> bool **)
-
-let rec bfresh n0 = function
-| BC _ -> true
-| BV j -> Nat.ltb j n0
-| BAdd (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
-| BMul (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
-| BMax (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
-
-(** val lin : int -> bexp -> bexp option **)
-
-let rec lin i p =
-  if negb (bment i p)
-  then Some p
-  else (match p with
-        | BV _ -> Some (BC 0)
-        | BAdd (a, b) ->
-          if bment i a
-          then if bment i b
-               then None
-               else (match lin i a with
-                     | Some r -> Some (BAdd (r, b))
-                     | None -> None)
-          else (match lin i b with
-                | Some r -> Some (BAdd (a, r))
-                | None -> None)
-        | BMax (a, b) ->
-          (match lin i a with
-           | Some r1 ->
-             (match lin i b with
-              | Some r2 -> Some (BMax (r1, r2))
-              | None -> None)
-           | None -> None)
-        | _ -> None)
-
-(** val usize : unop -> bexp -> bexp **)
-
-let usize o s =
-  match o with
-  | ONot -> BC (Stdlib.Int.succ 0)
-  | OStrLen -> BAdd (s, (BC (Stdlib.Int.succ 0)))
-  | OShow ->
-    BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul ((BC
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))), s)))
-  | OEscape ->
-    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), s)
-  | OParseInt -> BAdd (s, (BC (Stdlib.Int.succ 0)))
-  | OChars ->
-    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s)
-  | _ -> s
-
-(** val ucost : unop -> bexp -> bexp **)
-
-let ucost o s =
-  match o with
-  | ONot -> BC 0
-  | ONeg -> s
-  | OStrLen -> BC 0
-  | OShow -> BAdd ((BC 100), (BMul ((BC 1300), (BMul (s, s)))))
-  | OJoin -> s
-  | OParseInt ->
-    BAdd ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ 0))))), s)), (BMul (s, s)))
-  | OChars ->
-    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))), s)
-  | _ -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
-
-(** val bsize : binop -> bexp -> bexp -> bexp **)
-
-let bsize o s1 s2 =
-  match o with
-  | OAdd -> BAdd (s1, s2)
-  | OSub -> BAdd (s1, s2)
-  | OMul -> BAdd (s1, s2)
-  | ODiv -> BAdd (s1, s2)
-  | OMod -> BAdd (s1, s2)
-  | OConcat -> BAdd (s1, s2)
-  | _ -> BC (Stdlib.Int.succ 0)
-
-(** val bcost : binop -> bexp -> bexp -> bexp **)
-
-let bcost o s1 s2 =
-  match o with
-  | OMul -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
-  | ODiv -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
-  | OMod -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
-  | OEq -> s1
-  | OAnd -> BC 0
-  | OOr -> BC 0
-  | OPrefix -> s1
-  | _ -> BAdd (s1, s2)
-
-type shape =
-| SL of bexp
-| SP of shape * shape
-
-(** val flat : shape -> bexp **)
-
-let rec flat = function
-| SL b -> b
-| SP (a, c) -> BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat a), (flat c))))
-
-(** val join0 : shape -> shape -> shape **)
-
-let rec join0 s t0 =
-  match s with
-  | SL _ -> SL (BMax ((flat s), (flat t0)))
-  | SP (s1, s2) ->
-    (match t0 with
-     | SL _ -> SL (BMax ((flat s), (flat t0)))
-     | SP (t1, t2) -> SP ((join0 s1 t1), (join0 s2 t2)))
-
-(** val shape_of : value -> shape **)
-
-let rec shape_of v = match v with
-| VPair (a, c) -> SP ((shape_of a), (shape_of c))
-| _ -> SL (BC (vsize v))
-
-(** val sfst : shape -> shape **)
-
-let sfst = function
-| SL b -> SL b
-| SP (a, _) -> a
-
-(** val ssnd : shape -> shape **)
-
-let ssnd = function
-| SL b -> SL b
-| SP (_, c) -> c
-
-(** val nleaves : shape -> int **)
-
-let rec nleaves = function
-| SL _ -> Stdlib.Int.succ 0
-| SP (a, c) -> add (nleaves a) (nleaves c)
-
-(** val leaves : shape -> bexp list **)
-
-let rec leaves = function
-| SL b -> b :: []
-| SP (a, c) -> app (leaves a) (leaves c)
-
-(** val absh : shape -> int -> shape **)
-
-let rec absh s k =
-  match s with
-  | SL _ -> SL (BV k)
-  | SP (a, c) -> SP ((absh a k), (absh c (add k (nleaves a))))
-
-(** val comps : shape -> shape -> bexp list option **)
-
-let rec comps s t0 =
-  match s with
-  | SL _ -> Some ((flat t0) :: [])
-  | SP (a, c) ->
-    (match t0 with
-     | SL _ -> None
-     | SP (t1, t2) ->
-       (match comps a t1 with
-        | Some l1 ->
-          (match comps c t2 with
-           | Some l2 -> Some (app l1 l2)
-           | None -> None)
-        | None -> None))
-
-(** val fill : shape -> bexp list -> shape **)
-
-let rec fill s l0 =
-  match s with
-  | SL _ -> SL (nth 0 l0 (BC 0))
-  | SP (a, c) ->
-    SP ((fill a (firstn (nleaves a) l0)), (fill c (skipn (nleaves a) l0)))
-
-(** val msubst : int -> bexp list -> bexp -> bexp **)
-
-let rec msubst n0 f = function
-| BC k -> BC k
-| BV i ->
-  if (&&) ((<=) n0 i) (Nat.ltb i (add n0 (length f)))
-  then nth (sub i n0) f (BC 0)
-  else BV i
-| BAdd (a, b) -> BAdd ((msubst n0 f a), (msubst n0 f b))
-| BMul (a, b) -> BMul ((msubst n0 f a), (msubst n0 f b))
-| BMax (a, b) -> BMax ((msubst n0 f a), (msubst n0 f b))
-
-(** val lins : int -> int -> bexp list -> bexp list option **)
-
-let rec lins n0 k = function
-| [] -> Some []
-| c0 :: c' ->
-  (match lin (add n0 k) c0 with
-   | Some r ->
-     (match lins n0 (Stdlib.Int.succ k) c' with
-      | Some r0 -> Some (r :: r0)
-      | None -> None)
-   | None -> None)
-
-(** val fstep :
-    int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list **)
-
-let fstep n0 bl i r f =
-  map (fun k -> BAdd ((nth k i (BC 0)), (BMul (bl,
-    (msubst n0 f (nth k r (BC 0))))))) (seq 0 (length i))
-
-(** val iter : int -> (bexp list -> bexp list) -> bexp list -> bexp list **)
-
-let rec iter k f x =
-  (fun fO fS n -> if n=0 then fO () else fS (n-1))
-    (fun _ -> x)
-    (fun k' -> iter k' f (f x))
-    k
-
-(** val bexp_eq_dec : bexp -> bexp -> bool **)
-
-let rec bexp_eq_dec b x =
-  match b with
-  | BC k -> (match x with
-             | BC k0 -> (=) k k0
-             | _ -> false)
-  | BV i -> (match x with
-             | BV i0 -> (=) i i0
-             | _ -> false)
-  | BAdd (p, q) ->
-    (match x with
-     | BAdd (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
-     | _ -> false)
-  | BMul (p, q) ->
-    (match x with
-     | BMul (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
-     | _ -> false)
-  | BMax (p, q) ->
-    (match x with
-     | BMax (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
-     | _ -> false)
-
-(** val bexps_eqb : bexp list -> bexp list -> bool **)
-
-let bexps_eqb a b =
-  if list_eq_dec bexp_eq_dec a b then true else false
-
-(** val fcheck :
-    int -> bexp -> bexp list -> bexp list -> bexp list -> bool **)
-
-let fcheck n0 bl i r f =
-  (&&) (forallb (bfresh n0) f) (bexps_eqb f (fstep n0 bl i r f))
-
-(** val ebound :
-    int -> (string * shape) list -> expr -> (shape * bexp) option **)
-
-let rec ebound n0 g = function
-| EVar x ->
-  (match lookup g x with
-   | Some p -> Some (p, (BC (Stdlib.Int.succ 0)))
-   | None -> None)
-| EConst (v, _) -> Some ((shape_of v), (BC (Stdlib.Int.succ 0)))
-| EUn (o, a) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     Some ((SL (usize o (flat sa))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-     (ca, (ucost o (flat sa)))))))
-   | None -> None)
-| EBin (o, a, d) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     (match ebound n0 g d with
-      | Some p0 ->
-        let (sd, cd) = p0 in
-        Some ((SL (bsize o (flat sa) (flat sd))), (BAdd ((BC (Stdlib.Int.succ
-        0)), (BAdd (ca, (BAdd (cd, (bcost o (flat sa) (flat sd)))))))))
-      | None -> None)
-   | None -> None)
-| EPair (a, d) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     (match ebound n0 g d with
-      | Some p0 ->
-        let (sd, cd) = p0 in
-        Some ((SP (sa, sd)), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
-        cd)))))
-      | None -> None)
-   | None -> None)
-| EFst a ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     Some ((sfst sa), (BAdd ((BC (Stdlib.Int.succ 0)), ca)))
-   | None -> None)
-| ESnd a ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     Some ((ssnd sa), (BAdd ((BC (Stdlib.Int.succ 0)), ca)))
-   | None -> None)
-| EInl (_, a) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (flat sa)))), (BAdd ((BC
-     (Stdlib.Int.succ 0)), ca)))
-   | None -> None)
-| EInr (_, a) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (flat sa)))), (BAdd ((BC
-     (Stdlib.Int.succ 0)), ca)))
-   | None -> None)
-| ECase (a, x, l0, y, r) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     (match ebound n0 ((x, (SL (flat sa))) :: g) l0 with
-      | Some p0 ->
-        let (sl, cl) = p0 in
-        (match ebound n0 ((y, (SL (flat sa))) :: g) r with
-         | Some p1 ->
-           let (sr, cr) = p1 in
-           Some ((join0 sl sr), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
-           (BMax (cl, cr)))))))
-         | None -> None)
-      | None -> None)
-   | None -> None)
-| EIf (c, a, d) ->
-  (match ebound n0 g c with
-   | Some p ->
-     let (_, cc) = p in
-     (match ebound n0 g a with
-      | Some p0 ->
-        let (sa, ca) = p0 in
-        (match ebound n0 g d with
-         | Some p1 ->
-           let (sd, cd) = p1 in
-           Some ((join0 sa sd), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (cc,
-           (BMax (ca, cd)))))))
-         | None -> None)
-      | None -> None)
-   | None -> None)
-| ELet (x, a, d) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     (match ebound n0 ((x, sa) :: g) d with
-      | Some p0 ->
-        let (sd, cd) = p0 in
-        Some (sd, (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
-      | None -> None)
-   | None -> None)
-| ENil _ -> Some ((SL (BC (Stdlib.Int.succ 0))), (BC (Stdlib.Int.succ 0)))
-| ECons (a, d) ->
-  (match ebound n0 g a with
-   | Some p ->
-     let (sa, ca) = p in
-     (match ebound n0 g d with
-      | Some p0 ->
-        let (sd, cd) = p0 in
-        Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat sa),
-        (flat sd)))))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
-      | None -> None)
-   | None -> None)
-| EFold (l0, i, x, acc, body0) ->
-  (match ebound n0 g l0 with
-   | Some p ->
-     let (sl, cl) = p in
-     (match ebound n0 g i with
-      | Some p0 ->
-        let (si, ci) = p0 in
-        let m = nleaves si in
-        let bl = flat sl in
-        (match ebound (add n0 m) ((x, (SL bl)) :: ((acc, (absh si n0)) :: g))
-                 body0 with
-         | Some p1 ->
-           let (sb, cb) = p1 in
-           (match comps si sb with
-            | Some c ->
-              (match lins n0 0 c with
-               | Some r ->
-                 let i0 = leaves si in
-                 let f = iter (Stdlib.Int.succ m) (fstep n0 bl i0 r) i0 in
-                 if fcheck n0 bl i0 r f
-                 then Some ((fill si f), (BAdd ((BC (Stdlib.Int.succ
-                        (Stdlib.Int.succ 0))), (BAdd (cl, (BAdd (ci, (BMul
-                        (bl, (BAdd ((BC (Stdlib.Int.succ 0)),
-                        (msubst n0 f cb))))))))))))
-                 else None
-               | None -> None)
-            | None -> None)
-         | None -> None)
-      | None -> None)
-   | None -> None)
 
 type rel = string
 
@@ -6295,6 +6203,595 @@ let tick fuel p state inputs =
     let state' = next_state_m p.next_rules m in Some (state', outs)
   | None -> None
 
+(** val vsize : value -> int **)
+
+let rec vsize = function
+| VInt z0 -> Stdlib.Int.succ (zwords z0)
+| VStr s -> Stdlib.Int.succ (String.length s)
+| VPair (a, b) -> Stdlib.Int.succ (add (vsize a) (vsize b))
+| VInl a -> Stdlib.Int.succ (vsize a)
+| VInr a -> Stdlib.Int.succ (vsize a)
+| VCons (a, b) -> Stdlib.Int.succ (add (vsize a) (vsize b))
+| _ -> Stdlib.Int.succ 0
+
+type bexp =
+| BC of int
+| BV of int
+| BAdd of bexp * bexp
+| BMul of bexp * bexp
+| BMax of bexp * bexp
+
+(** val bment : int -> bexp -> bool **)
+
+let rec bment i = function
+| BC _ -> false
+| BV j -> (=) i j
+| BAdd (p0, q) -> (||) (bment i p0) (bment i q)
+| BMul (p0, q) -> (||) (bment i p0) (bment i q)
+| BMax (p0, q) -> (||) (bment i p0) (bment i q)
+
+(** val bfresh : int -> bexp -> bool **)
+
+let rec bfresh n0 = function
+| BC _ -> true
+| BV j -> Nat.ltb j n0
+| BAdd (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
+| BMul (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
+| BMax (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
+
+(** val lin : int -> bexp -> bexp option **)
+
+let rec lin i p =
+  if negb (bment i p)
+  then Some p
+  else (match p with
+        | BV _ -> Some (BC 0)
+        | BAdd (a, b) ->
+          if bment i a
+          then if bment i b
+               then None
+               else (match lin i a with
+                     | Some r -> Some (BAdd (r, b))
+                     | None -> None)
+          else (match lin i b with
+                | Some r -> Some (BAdd (a, r))
+                | None -> None)
+        | BMax (a, b) ->
+          (match lin i a with
+           | Some r1 ->
+             (match lin i b with
+              | Some r2 -> Some (BMax (r1, r2))
+              | None -> None)
+           | None -> None)
+        | _ -> None)
+
+(** val usize : unop -> bexp -> bexp **)
+
+let usize o s =
+  match o with
+  | ONot -> BC (Stdlib.Int.succ 0)
+  | OStrLen -> BAdd (s, (BC (Stdlib.Int.succ 0)))
+  | OShow ->
+    BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul ((BC
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))), s)))
+  | OEscape ->
+    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), s)
+  | OParseInt -> BAdd (s, (BC (Stdlib.Int.succ 0)))
+  | OChars ->
+    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s)
+  | _ -> s
+
+(** val ucost : unop -> bexp -> bexp **)
+
+let ucost o s =
+  match o with
+  | ONot -> BC 0
+  | ONeg -> s
+  | OStrLen -> BC 0
+  | OShow -> BAdd ((BC k_show1), (BMul ((BC k_show), (BMul (s, s)))))
+  | OJoin -> s
+  | OParseInt ->
+    BAdd ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))), s)), (BMul (s, s)))
+  | OChars ->
+    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))), s)
+  | _ -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
+
+(** val bsize : binop -> bexp -> bexp -> bexp **)
+
+let bsize o s1 s2 =
+  match o with
+  | OAdd -> BAdd (s1, s2)
+  | OSub -> BAdd (s1, s2)
+  | OMul -> BAdd (s1, s2)
+  | ODiv -> BAdd (s1, s2)
+  | OMod -> BAdd (s1, s2)
+  | OConcat -> BAdd (s1, s2)
+  | _ -> BC (Stdlib.Int.succ 0)
+
+(** val bcost : binop -> bexp -> bexp -> bexp **)
+
+let bcost o s1 s2 =
+  match o with
+  | OMul -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
+  | ODiv -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
+  | OMod -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
+  | OEq -> s1
+  | OAnd -> BC 0
+  | OOr -> BC 0
+  | OPrefix -> s1
+  | _ -> BAdd (s1, s2)
+
+type shape =
+| SL of bexp
+| SP of shape * shape
+
+(** val flat : shape -> bexp **)
+
+let rec flat = function
+| SL b -> b
+| SP (a, c) -> BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat a), (flat c))))
+
+(** val join0 : shape -> shape -> shape **)
+
+let rec join0 s t0 =
+  match s with
+  | SL _ -> SL (BMax ((flat s), (flat t0)))
+  | SP (s1, s2) ->
+    (match t0 with
+     | SL _ -> SL (BMax ((flat s), (flat t0)))
+     | SP (t1, t2) -> SP ((join0 s1 t1), (join0 s2 t2)))
+
+(** val shape_of : value -> shape **)
+
+let rec shape_of v = match v with
+| VPair (a, c) -> SP ((shape_of a), (shape_of c))
+| _ -> SL (BC (vsize v))
+
+(** val sfst : shape -> shape **)
+
+let sfst = function
+| SL b -> SL b
+| SP (a, _) -> a
+
+(** val ssnd : shape -> shape **)
+
+let ssnd = function
+| SL b -> SL b
+| SP (_, c) -> c
+
+(** val nleaves : shape -> int **)
+
+let rec nleaves = function
+| SL _ -> Stdlib.Int.succ 0
+| SP (a, c) -> add (nleaves a) (nleaves c)
+
+(** val leaves : shape -> bexp list **)
+
+let rec leaves = function
+| SL b -> b :: []
+| SP (a, c) -> app (leaves a) (leaves c)
+
+(** val absh : shape -> int -> shape **)
+
+let rec absh s k =
+  match s with
+  | SL _ -> SL (BV k)
+  | SP (a, c) -> SP ((absh a k), (absh c (add k (nleaves a))))
+
+(** val comps : shape -> shape -> bexp list option **)
+
+let rec comps s t0 =
+  match s with
+  | SL _ -> Some ((flat t0) :: [])
+  | SP (a, c) ->
+    (match t0 with
+     | SL _ -> None
+     | SP (t1, t2) ->
+       (match comps a t1 with
+        | Some l1 ->
+          (match comps c t2 with
+           | Some l2 -> Some (app l1 l2)
+           | None -> None)
+        | None -> None))
+
+(** val fill : shape -> bexp list -> shape **)
+
+let rec fill s l0 =
+  match s with
+  | SL _ -> SL (nth 0 l0 (BC 0))
+  | SP (a, c) ->
+    SP ((fill a (firstn (nleaves a) l0)), (fill c (skipn (nleaves a) l0)))
+
+(** val msubst : int -> bexp list -> bexp -> bexp **)
+
+let rec msubst n0 f = function
+| BC k -> BC k
+| BV i ->
+  if (&&) ((<=) n0 i) (Nat.ltb i (add n0 (length f)))
+  then nth (sub i n0) f (BC 0)
+  else BV i
+| BAdd (a, b) -> BAdd ((msubst n0 f a), (msubst n0 f b))
+| BMul (a, b) -> BMul ((msubst n0 f a), (msubst n0 f b))
+| BMax (a, b) -> BMax ((msubst n0 f a), (msubst n0 f b))
+
+(** val lins : int -> int -> bexp list -> bexp list option **)
+
+let rec lins n0 k = function
+| [] -> Some []
+| c0 :: c' ->
+  (match lin (add n0 k) c0 with
+   | Some r ->
+     (match lins n0 (Stdlib.Int.succ k) c' with
+      | Some r0 -> Some (r :: r0)
+      | None -> None)
+   | None -> None)
+
+(** val fstep :
+    int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list **)
+
+let fstep n0 bl i r f =
+  map (fun k -> BAdd ((nth k i (BC 0)), (BMul (bl,
+    (msubst n0 f (nth k r (BC 0))))))) (seq 0 (length i))
+
+(** val iter0 : int -> (bexp list -> bexp list) -> bexp list -> bexp list **)
+
+let rec iter0 k f x =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> x)
+    (fun k' -> iter0 k' f (f x))
+    k
+
+(** val bexp_eq_dec : bexp -> bexp -> bool **)
+
+let rec bexp_eq_dec b x =
+  match b with
+  | BC k -> (match x with
+             | BC k0 -> (=) k k0
+             | _ -> false)
+  | BV i -> (match x with
+             | BV i0 -> (=) i i0
+             | _ -> false)
+  | BAdd (p, q) ->
+    (match x with
+     | BAdd (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
+     | _ -> false)
+  | BMul (p, q) ->
+    (match x with
+     | BMul (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
+     | _ -> false)
+  | BMax (p, q) ->
+    (match x with
+     | BMax (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
+     | _ -> false)
+
+(** val bexps_eqb : bexp list -> bexp list -> bool **)
+
+let bexps_eqb a b =
+  if list_eq_dec bexp_eq_dec a b then true else false
+
+(** val fcheck :
+    int -> bexp -> bexp list -> bexp list -> bexp list -> bool **)
+
+let fcheck n0 bl i r f =
+  (&&) (forallb (bfresh n0) f) (bexps_eqb f (fstep n0 bl i r f))
+
+(** val ebound :
+    int -> (string * shape) list -> expr -> (shape * bexp) option **)
+
+let rec ebound n0 g = function
+| EVar x ->
+  (match lookup g x with
+   | Some p -> Some (p, (BC (Stdlib.Int.succ 0)))
+   | None -> None)
+| EConst (v, _) -> Some ((shape_of v), (BC (Stdlib.Int.succ 0)))
+| EUn (o, a) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     Some ((SL (usize o (flat sa))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+     (ca, (ucost o (flat sa)))))))
+   | None -> None)
+| EBin (o, a, d) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     (match ebound n0 g d with
+      | Some p0 ->
+        let (sd, cd) = p0 in
+        Some ((SL (bsize o (flat sa) (flat sd))), (BAdd ((BC (Stdlib.Int.succ
+        0)), (BAdd (ca, (BAdd (cd, (bcost o (flat sa) (flat sd)))))))))
+      | None -> None)
+   | None -> None)
+| EPair (a, d) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     (match ebound n0 g d with
+      | Some p0 ->
+        let (sd, cd) = p0 in
+        Some ((SP (sa, sd)), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
+        cd)))))
+      | None -> None)
+   | None -> None)
+| EFst a ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     Some ((sfst sa), (BAdd ((BC (Stdlib.Int.succ 0)), ca)))
+   | None -> None)
+| ESnd a ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     Some ((ssnd sa), (BAdd ((BC (Stdlib.Int.succ 0)), ca)))
+   | None -> None)
+| EInl (_, a) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (flat sa)))), (BAdd ((BC
+     (Stdlib.Int.succ 0)), ca)))
+   | None -> None)
+| EInr (_, a) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (flat sa)))), (BAdd ((BC
+     (Stdlib.Int.succ 0)), ca)))
+   | None -> None)
+| ECase (a, x, l0, y, r) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     (match ebound n0 ((x, (SL (flat sa))) :: g) l0 with
+      | Some p0 ->
+        let (sl, cl) = p0 in
+        (match ebound n0 ((y, (SL (flat sa))) :: g) r with
+         | Some p1 ->
+           let (sr, cr) = p1 in
+           Some ((join0 sl sr), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
+           (BMax (cl, cr)))))))
+         | None -> None)
+      | None -> None)
+   | None -> None)
+| EIf (c, a, d) ->
+  (match ebound n0 g c with
+   | Some p ->
+     let (_, cc) = p in
+     (match ebound n0 g a with
+      | Some p0 ->
+        let (sa, ca) = p0 in
+        (match ebound n0 g d with
+         | Some p1 ->
+           let (sd, cd) = p1 in
+           Some ((join0 sa sd), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (cc,
+           (BMax (ca, cd)))))))
+         | None -> None)
+      | None -> None)
+   | None -> None)
+| ELet (x, a, d) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     (match ebound n0 ((x, sa) :: g) d with
+      | Some p0 ->
+        let (sd, cd) = p0 in
+        Some (sd, (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
+      | None -> None)
+   | None -> None)
+| ENil _ -> Some ((SL (BC (Stdlib.Int.succ 0))), (BC (Stdlib.Int.succ 0)))
+| ECons (a, d) ->
+  (match ebound n0 g a with
+   | Some p ->
+     let (sa, ca) = p in
+     (match ebound n0 g d with
+      | Some p0 ->
+        let (sd, cd) = p0 in
+        Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat sa),
+        (flat sd)))))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
+      | None -> None)
+   | None -> None)
+| EFold (l0, i, x, acc, body0) ->
+  (match ebound n0 g l0 with
+   | Some p ->
+     let (sl, cl) = p in
+     (match ebound n0 g i with
+      | Some p0 ->
+        let (si, ci) = p0 in
+        let m = nleaves si in
+        let bl = flat sl in
+        (match ebound (add n0 m) ((x, (SL bl)) :: ((acc, (absh si n0)) :: g))
+                 body0 with
+         | Some p1 ->
+           let (sb, cb) = p1 in
+           (match comps si sb with
+            | Some c ->
+              (match lins n0 0 c with
+               | Some r ->
+                 let i0 = leaves si in
+                 let f = iter0 (Stdlib.Int.succ m) (fstep n0 bl i0 r) i0 in
+                 if fcheck n0 bl i0 r f
+                 then Some ((fill si f), (BAdd ((BC (Stdlib.Int.succ
+                        (Stdlib.Int.succ 0))), (BAdd (cl, (BAdd (ci, (BMul
+                        (bl, (BAdd ((BC (Stdlib.Int.succ 0)),
+                        (msubst n0 f cb))))))))))))
+                 else None
+               | None -> None)
+            | None -> None)
+         | None -> None)
+      | None -> None)
+   | None -> None)
+
+(** val fvs : string list -> expr -> string list **)
+
+let rec fvs bound = function
+| EVar x ->
+  if existsb ((fun (a : string) b -> a == b || String.equal a b) x) bound
+  then []
+  else x :: []
+| EUn (_, a) -> fvs bound a
+| EBin (_, a, b) -> app (fvs bound a) (fvs bound b)
+| EPair (a, b) -> app (fvs bound a) (fvs bound b)
+| EFst a -> fvs bound a
+| ESnd a -> fvs bound a
+| EInl (_, a) -> fvs bound a
+| EInr (_, a) -> fvs bound a
+| ECase (a, x, l0, y, r) ->
+  app (fvs bound a) (app (fvs (x :: bound) l0) (fvs (y :: bound) r))
+| EIf (c, a, b) -> app (fvs bound c) (app (fvs bound a) (fvs bound b))
+| ELet (x, a, b) -> app (fvs bound a) (fvs (x :: bound) b)
+| ECons (a, b) -> app (fvs bound a) (fvs bound b)
+| EFold (l0, i, x, acc, b) ->
+  app (fvs bound l0) (app (fvs bound i) (fvs (x :: (acc :: bound)) b))
+| _ -> []
+
+(** val lit_exprs : literal -> expr list **)
+
+let lit_exprs = function
+| LBind (_, e) -> e :: []
+| LGuard e -> e :: []
+| _ -> []
+
+(** val rule_exprs : rule -> expr list **)
+
+let rule_exprs r =
+  app (flat_map lit_exprs r.body)
+    (app r.head_args (match r.ragg with
+                      | Some e -> e :: []
+                      | None -> []))
+
+(** val lit_vars : literal -> string list **)
+
+let lit_vars = function
+| LPos (_, ps) -> pat_vars ps
+| LBind (x, _) -> x :: []
+| _ -> []
+
+(** val rule_vars : rule -> string list **)
+
+let rule_vars r =
+  app (flat_map lit_vars r.body) (flat_map (fvs []) (rule_exprs r))
+
+(** val gsyms : int -> string list -> (string * shape) list **)
+
+let rec gsyms k = function
+| [] -> []
+| x :: xs' -> (x, (SL (BV k))) :: (gsyms (Stdlib.Int.succ k) xs')
+
+(** val sum_costs :
+    int -> (string * shape) list -> expr list -> bexp option **)
+
+let rec sum_costs n0 g = function
+| [] -> Some (BC 0)
+| e :: es' ->
+  (match ebound n0 g e with
+   | Some p ->
+     let (_, c) = p in
+     (match sum_costs n0 g es' with
+      | Some t0 -> Some (BAdd (c, t0))
+      | None -> None)
+   | None -> None)
+
+(** val rule_bound : rule -> bexp option **)
+
+let rule_bound r =
+  let xs = rule_vars r in sum_costs (length xs) (gsyms 0 xs) (rule_exprs r)
+
+(** val rules_of : prog -> rule list **)
+
+let rules_of p =
+  app (concat p.strata) p.next_rules
+
+(** val prog_bounded : prog -> bool **)
+
+let prog_bounded p =
+  forallb (fun r -> match rule_bound r with
+                    | Some _ -> true
+                    | None -> false)
+    (rules_of p)
+
+type mono = int list
+
+type poly = (mono * int) list
+
+(** val minsert : int -> mono -> mono **)
+
+let rec minsert i m = match m with
+| [] -> i :: []
+| j :: m' -> if (<=) i j then i :: m else j :: (minsert i m')
+
+(** val mmul : mono -> mono -> mono **)
+
+let rec mmul a b =
+  match a with
+  | [] -> b
+  | i :: a' -> minsert i (mmul a' b)
+
+(** val pmul : poly -> poly -> poly **)
+
+let pmul p q =
+  flat_map (fun t0 ->
+    map (fun u -> ((mmul (fst t0) (fst u)), (mul (snd t0) (snd u)))) q) p
+
+(** val bpoly : bexp -> poly **)
+
+let rec bpoly = function
+| BC k ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> [])
+     (fun _ -> ([], k) :: [])
+     k)
+| BV i -> ((i :: []), (Stdlib.Int.succ 0)) :: []
+| BAdd (p, q) -> app (bpoly p) (bpoly q)
+| BMul (p, q) -> pmul (bpoly p) (bpoly q)
+| BMax (p, q) -> app (bpoly p) (bpoly q)
+
+(** val mono_eqb : mono -> mono -> bool **)
+
+let mono_eqb a b =
+  if list_eq_dec (=) a b then true else false
+
+(** val padd1 : (mono * int) -> poly -> poly **)
+
+let rec padd1 t0 = function
+| [] -> t0 :: []
+| u :: p' ->
+  if mono_eqb (fst t0) (fst u)
+  then ((fst u), (add (snd t0) (snd u))) :: p'
+  else u :: (padd1 t0 p')
+
+(** val pnorm : poly -> poly **)
+
+let pnorm p =
+  filter (fun t0 -> negb ((=) (snd t0) 0)) (fold_right padd1 [] p)
+
+(** val rule_poly : rule -> poly option **)
+
+let rule_poly r =
+  match rule_bound r with
+  | Some c -> Some (pnorm (bpoly c))
+  | None -> None
+
 (** val project : int list -> value list -> value option list **)
 
 let project ks vs =
@@ -6766,25 +7263,25 @@ let diseq_clash cls lits =
        | _ -> false))
     lits
 
-type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
+type poly0 = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
-(** val padd : poly -> poly -> poly **)
+(** val padd : poly0 -> poly0 -> poly0 **)
 
 let padd p q =
   ((app (fst p) (fst q)), (Z.add (snd p) (snd q)))
 
-(** val pscale : Big_int_Z.big_int -> poly -> poly **)
+(** val pscale : Big_int_Z.big_int -> poly0 -> poly0 **)
 
 let pscale c p =
   ((map (fun tk -> ((fst tk), (Z.mul c (snd tk)))) (fst p)),
     (Z.mul c (snd p)))
 
-(** val pvar : tm -> poly **)
+(** val pvar : tm -> poly0 **)
 
 let pvar t0 =
   (((t0, Big_int_Z.unit_big_int) :: []), Big_int_Z.zero_big_int)
 
-(** val lin0 : tm -> poly **)
+(** val lin0 : tm -> poly0 **)
 
 let rec lin0 t0 = match t0 with
 | TC v -> (match v with
@@ -6822,26 +7319,26 @@ let rec ins0 t0 k = function
   let (u, c) = p in
   if tm_eqb t0 u then (u, (Z.add c k)) :: ks' else (u, c) :: (ins0 t0 k ks')
 
-(** val pnorm : poly -> poly **)
+(** val pnorm0 : poly0 -> poly0 **)
 
-let pnorm p =
+let pnorm0 p =
   ((filter (fun tk -> negb (Z.eqb (snd tk) Big_int_Z.zero_big_int))
      (fold_right (fun tk acc -> ins0 (fst tk) (snd tk) acc) [] (fst p))),
     (snd p))
 
-(** val coef : tm -> poly -> Big_int_Z.big_int **)
+(** val coef : tm -> poly0 -> Big_int_Z.big_int **)
 
 let coef t0 p =
   fold_right (fun tk acc ->
     if tm_eqb t0 (fst tk) then Z.add (snd tk) acc else acc)
     Big_int_Z.zero_big_int (fst p)
 
-(** val combine_c : tm -> poly -> poly -> poly **)
+(** val combine_c : tm -> poly0 -> poly0 -> poly0 **)
 
 let combine_c t0 p q =
-  pnorm (padd (pscale (Z.opp (coef t0 q)) p) (pscale (coef t0 p) q))
+  pnorm0 (padd (pscale (Z.opp (coef t0 q)) p) (pscale (coef t0 p) q))
 
-(** val fm_elim : tm -> poly list -> poly list **)
+(** val fm_elim : tm -> poly0 list -> poly0 list **)
 
 let fm_elim t0 cs =
   app (filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs)
@@ -6850,10 +7347,10 @@ let fm_elim t0 cs =
         (filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs))
       (filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
 
-(** val p_absurd : poly -> bool **)
+(** val p_absurd : poly0 -> bool **)
 
 let p_absurd p =
-  match fst (pnorm p) with
+  match fst (pnorm0 p) with
   | [] -> Z.ltb (snd p) Big_int_Z.zero_big_int
   | _ :: _ -> false
 
@@ -7362,7 +7859,7 @@ let fm_limit =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
-(** val fm_run : tm list -> poly list -> bool **)
+(** val fm_run : tm list -> poly0 list -> bool **)
 
 let rec fm_run vars cs =
   (||) (existsb p_absurd cs)
@@ -7372,14 +7869,14 @@ let rec fm_run vars cs =
        let cs' = fm_elim t0 cs in
        if Nat.ltb fm_limit (length cs') then false else fm_run vs cs')
 
-(** val sub_p : tm -> tm -> Big_int_Z.big_int -> poly **)
+(** val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0 **)
 
 let sub_p a b k =
   padd (lin0 b)
     (padd (pscale (Big_int_Z.minus_big_int Big_int_Z.unit_big_int) (lin0 a))
       ([], k))
 
-(** val lit_cons : lit -> poly list **)
+(** val lit_cons : lit -> poly0 list **)
 
 let lit_cons = function
 | LTrue t0 ->
@@ -7401,7 +7898,7 @@ let lit_cons = function
       | _ -> [])
    | _ -> [])
 
-(** val cls_cons : aenv -> tm list -> poly list **)
+(** val cls_cons : aenv -> tm list -> poly0 list **)
 
 let cls_cons g c = match c with
 | [] -> []
@@ -7424,7 +7921,7 @@ let rec dedup0 = function
 
 let fm_contra g cls lits =
   let cs =
-    map pnorm (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls))
+    map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls))
   in
   fm_run (dedup0 (flat_map (fun p -> map fst (fst p)) cs)) cs
 
@@ -9076,29 +9573,30 @@ let first_vars ps =
 
 (** val fv_map : int -> (string * int) list -> tmap **)
 
-let fv_map j fvs x =
-  match lookup fvs x with
+let fv_map j fvs0 x =
+  match lookup fvs0 x with
   | Some i -> Some (TA (AF (j, i)))
   | None -> None
 
 (** val match_conds :
     int -> int -> (string * int) list -> pat list -> (tm * tm) list **)
 
-let rec match_conds j i fvs = function
+let rec match_conds j i fvs0 = function
 | [] -> []
 | p :: ps' ->
   (match p with
    | PVar x ->
-     (match lookup fvs x with
+     (match lookup fvs0 x with
       | Some i0 ->
         if (=) i0 i
-        then match_conds j (Stdlib.Int.succ i) fvs ps'
+        then match_conds j (Stdlib.Int.succ i) fvs0 ps'
         else ((TA (AF (j, i0))), (TA (AF (j,
-               i)))) :: (match_conds j (Stdlib.Int.succ i) fvs ps')
-      | None -> match_conds j (Stdlib.Int.succ i) fvs ps')
-   | PWild -> match_conds j (Stdlib.Int.succ i) fvs ps'
+               i)))) :: (match_conds j (Stdlib.Int.succ i) fvs0 ps')
+      | None -> match_conds j (Stdlib.Int.succ i) fvs0 ps')
+   | PWild -> match_conds j (Stdlib.Int.succ i) fvs0 ps'
    | PConst c ->
-     ((TC c), (TA (AF (j, i)))) :: (match_conds j (Stdlib.Int.succ i) fvs ps'))
+     ((TC c), (TA (AF (j,
+       i)))) :: (match_conds j (Stdlib.Int.succ i) fvs0 ps'))
 
 (** val head_q : tmap -> expr -> tm option option **)
 
@@ -9159,13 +9657,13 @@ let closure_entry j r ps0 rq =
     let (s, ps) = p0 in
     if (&&) ((fun (a : string) b -> a == b || String.equal a b) s r)
          ((=) (length ps) (length ps0))
-    then let fvs = first_vars ps in
-         let m = fv_map j fvs in
+    then let fvs0 = first_vars ps in
+         let m = fv_map j fvs0 in
          (match all_some (map (head_q m) rq.head_args) with
           | Some args ->
             (match all_some (map (tr m) gs) with
              | Some ts ->
-               Some (((rq.head, args), (match_conds j 0 fvs ps)), ts)
+               Some (((rq.head, args), (match_conds j 0 fvs0 ps)), ts)
              | None -> None)
           | None -> None)
     else None
@@ -9841,11 +10339,11 @@ let fire src kr ko ra qs =
        (match fire_src src kr ek ra.body with
         | Some p ->
           let (p0, rest) = p in
-          let (fvs, eqs) = p0 in
-          (match fire_rest (fv_map 0 fvs) (pos_pats rest) rest qs with
+          let (fvs0, eqs) = p0 in
+          (match fire_rest (fv_map 0 fvs0) (pos_pats rest) rest qs with
            | Some p1 ->
              let (cs, qs1) = p1 in
-             (match tr (fv_map 0 fvs) ek with
+             (match tr (fv_map 0 fvs0) ek with
               | Some tk ->
                 Some
                   ((app (map (fun ab -> TBin (OEq, (fst ab), (snd ab))) eqs)

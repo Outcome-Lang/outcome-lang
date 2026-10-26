@@ -164,7 +164,24 @@ module Pos :
 
   val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  type mask =
+  | IsNul
+  | IsPos of Big_int_Z.big_int
+  | IsNeg
+
+  val succ_double_mask : mask -> mask
+
+  val double_mask : mask -> mask
+
+  val double_pred_mask : Big_int_Z.big_int -> mask
+
+  val sub_mask : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
+
+  val sub_mask_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
+
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
 
   val compare_cont :
     comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
@@ -197,11 +214,35 @@ module Coq_Pos :
 
 module N :
  sig
+  val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val pos_div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
 
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val to_nat : Big_int_Z.big_int -> int
 
@@ -289,6 +330,8 @@ module Z :
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val abs : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val to_N : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -2637,9 +2680,32 @@ type 'a res =
 | RStuck
 | ROver
 
-val zwords_ref : Big_int_Z.big_int -> int
+val zwords_def : Big_int_Z.big_int -> int
+
+val z62 : Big_int_Z.big_int
+
+val n64 : Big_int_Z.big_int
+
+val fuel64 : int
+
+val below : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val wup :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int option
+
+val wbin :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int option
+
+val zwords : Big_int_Z.big_int -> int
+
+val k_show1 : int
+
+val k_show : int
 
 val show_cost : int -> int
+
+val k16 : int
 
 val parse_cost : int -> int
 
@@ -2659,69 +2725,6 @@ val eval_b : env -> expr -> int -> value res
 val eval_u : env -> expr -> value option
 
 val eval : env -> expr -> value option
-
-val vsize : value -> int
-
-type bexp =
-| BC of int
-| BV of int
-| BAdd of bexp * bexp
-| BMul of bexp * bexp
-| BMax of bexp * bexp
-
-val bment : int -> bexp -> bool
-
-val bfresh : int -> bexp -> bool
-
-val lin : int -> bexp -> bexp option
-
-val usize : unop -> bexp -> bexp
-
-val ucost : unop -> bexp -> bexp
-
-val bsize : binop -> bexp -> bexp -> bexp
-
-val bcost : binop -> bexp -> bexp -> bexp
-
-type shape =
-| SL of bexp
-| SP of shape * shape
-
-val flat : shape -> bexp
-
-val join0 : shape -> shape -> shape
-
-val shape_of : value -> shape
-
-val sfst : shape -> shape
-
-val ssnd : shape -> shape
-
-val nleaves : shape -> int
-
-val leaves : shape -> bexp list
-
-val absh : shape -> int -> shape
-
-val comps : shape -> shape -> bexp list option
-
-val fill : shape -> bexp list -> shape
-
-val msubst : int -> bexp list -> bexp -> bexp
-
-val lins : int -> int -> bexp list -> bexp list option
-
-val fstep : int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list
-
-val iter : int -> (bexp list -> bexp list) -> bexp list -> bexp list
-
-val bexp_eq_dec : bexp -> bexp -> bool
-
-val bexps_eqb : bexp list -> bexp list -> bool
-
-val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
-
-val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
 
 type rel = string
 
@@ -3071,6 +3074,109 @@ val outputs : reldecl list -> db -> db
 
 val tick : int -> prog -> db -> db -> (db * db) option
 
+val vsize : value -> int
+
+type bexp =
+| BC of int
+| BV of int
+| BAdd of bexp * bexp
+| BMul of bexp * bexp
+| BMax of bexp * bexp
+
+val bment : int -> bexp -> bool
+
+val bfresh : int -> bexp -> bool
+
+val lin : int -> bexp -> bexp option
+
+val usize : unop -> bexp -> bexp
+
+val ucost : unop -> bexp -> bexp
+
+val bsize : binop -> bexp -> bexp -> bexp
+
+val bcost : binop -> bexp -> bexp -> bexp
+
+type shape =
+| SL of bexp
+| SP of shape * shape
+
+val flat : shape -> bexp
+
+val join0 : shape -> shape -> shape
+
+val shape_of : value -> shape
+
+val sfst : shape -> shape
+
+val ssnd : shape -> shape
+
+val nleaves : shape -> int
+
+val leaves : shape -> bexp list
+
+val absh : shape -> int -> shape
+
+val comps : shape -> shape -> bexp list option
+
+val fill : shape -> bexp list -> shape
+
+val msubst : int -> bexp list -> bexp -> bexp
+
+val lins : int -> int -> bexp list -> bexp list option
+
+val fstep : int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list
+
+val iter0 : int -> (bexp list -> bexp list) -> bexp list -> bexp list
+
+val bexp_eq_dec : bexp -> bexp -> bool
+
+val bexps_eqb : bexp list -> bexp list -> bool
+
+val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
+
+val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
+
+val fvs : string list -> expr -> string list
+
+val lit_exprs : literal -> expr list
+
+val rule_exprs : rule -> expr list
+
+val lit_vars : literal -> string list
+
+val rule_vars : rule -> string list
+
+val gsyms : int -> string list -> (string * shape) list
+
+val sum_costs : int -> (string * shape) list -> expr list -> bexp option
+
+val rule_bound : rule -> bexp option
+
+val rules_of : prog -> rule list
+
+val prog_bounded : prog -> bool
+
+type mono = int list
+
+type poly = (mono * int) list
+
+val minsert : int -> mono -> mono
+
+val mmul : mono -> mono -> mono
+
+val pmul : poly -> poly -> poly
+
+val bpoly : bexp -> poly
+
+val mono_eqb : mono -> mono -> bool
+
+val padd1 : (mono * int) -> poly -> poly
+
+val pnorm : poly -> poly
+
+val rule_poly : rule -> poly option
+
 val project : int list -> value list -> value option list
 
 val ov_eq_dec : value option -> value option -> bool
@@ -3168,39 +3274,39 @@ val same_cls : tm list list -> tm -> tm -> bool
 
 val diseq_clash : tm list list -> lit list -> bool
 
-type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
+type poly0 = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
-val padd : poly -> poly -> poly
+val padd : poly0 -> poly0 -> poly0
 
-val pscale : Big_int_Z.big_int -> poly -> poly
+val pscale : Big_int_Z.big_int -> poly0 -> poly0
 
-val pvar : tm -> poly
+val pvar : tm -> poly0
 
-val lin0 : tm -> poly
+val lin0 : tm -> poly0
 
 val ins0 :
   tm -> Big_int_Z.big_int -> (tm * Big_int_Z.big_int) list ->
   (tm * Big_int_Z.big_int) list
 
-val pnorm : poly -> poly
+val pnorm0 : poly0 -> poly0
 
-val coef : tm -> poly -> Big_int_Z.big_int
+val coef : tm -> poly0 -> Big_int_Z.big_int
 
-val combine_c : tm -> poly -> poly -> poly
+val combine_c : tm -> poly0 -> poly0 -> poly0
 
-val fm_elim : tm -> poly list -> poly list
+val fm_elim : tm -> poly0 list -> poly0 list
 
-val p_absurd : poly -> bool
+val p_absurd : poly0 -> bool
 
 val fm_limit : int
 
-val fm_run : tm list -> poly list -> bool
+val fm_run : tm list -> poly0 list -> bool
 
-val sub_p : tm -> tm -> Big_int_Z.big_int -> poly
+val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0
 
-val lit_cons : lit -> poly list
+val lit_cons : lit -> poly0 list
 
-val cls_cons : aenv -> tm list -> poly list
+val cls_cons : aenv -> tm list -> poly0 list
 
 val dedup0 : tm list -> tm list
 

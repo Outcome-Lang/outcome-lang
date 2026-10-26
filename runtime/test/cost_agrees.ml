@@ -1,26 +1,29 @@
-(* Checks the realization of Expr.zwords (Zarith's numbits) against the
-   definition, and that the evaluation budget stops runaway expressions. *)
+(* The extracted zwords against its definition, the evaluation budget
+   stopping runaway expressions, and the static bounds in a sandbox. *)
 module Zz = Z (* Zarith's, before Oc_core's Z hides it *)
 open Oc_core
 
 let () =
   Random.init 11;
+  (* zwords is proved equal to zwords_def (Bound.zwords_eq); this checks the
+     extracted code agrees, around the word boundaries where it switches
+     from one path to the other *)
   let check z =
-    let got = Ol_budget.zwords z and want = zwords_ref z in
+    let got = zwords z and want = zwords_def z in
     if got <> want then failwith (Printf.sprintf "zwords %s gave %d, not %d" (Zz.to_string z) got want)
   in
-  let edges = [ 0; 1; 2; 63; 64; 65; 127; 128; 129; 4095; 4096; 4097 ] in
+  let edges = [ 0; 1; 2; 61; 62; 63; 64; 65; 127; 128; 129; 4095; 4096; 4097 ] in
   List.iter
     (fun k ->
       let p = Zz.shift_left Zz.one k in
       List.iter check [ p; Zz.pred p; Zz.succ p; Zz.neg p; Zz.neg (Zz.pred p) ])
     edges;
   check Zz.zero;
-  for _ = 1 to 20_000 do
-    let z = Zz.shift_left (Zz.of_int (Random.bits ())) (Random.int 300) in
+  for _ = 1 to 2_000 do
+    let z = Zz.shift_left (Zz.of_int (Random.bits ())) (Random.int 3000) in
     check (if Random.bool () then z else Zz.neg z)
   done;
-  print_endline "zwords: agrees with zwords_ref on 20000 integers and the word boundaries";
+  print_endline "zwords: the extracted code agrees with zwords_def on 2000 integers and the word boundaries";
   (* fold chars(s) from 2 with (c, n) => n * n: about 2^|s| bits *)
   let square s =
     EFold (EUn (OChars, EConst (VStr s, TStr)), EConst (VInt (Zz.of_int 2), TInt), "c", "n",

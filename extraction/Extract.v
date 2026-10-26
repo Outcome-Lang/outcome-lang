@@ -94,24 +94,15 @@ Extract Constant eval =>
      | RStuck -> None
      | ROver -> raise Ol_budget.Over)".
 
-(* The cost model's sizes: machine words of an integer (Zarith's numbits,
-   checked against the definition by runtime/test/cost_agrees.ml) and two
-   constants, as literals instead of unary nats. *)
-Extract Inlined Constant zwords => "Ol_budget.zwords".
-
 (* The budget's plumbing, inlined so that [eval_b] runs as direct matches
-   with no closure per step; [bleft b c] is only taken when [c <= b]
-   ([spend]), where machine subtraction is nat subtraction. *)
+   with no closure per step. *)
 Extraction Inline spend rbind.
-Extract Inlined Constant bleft => "(-)".
-Extract Inlined Constant k_show1 => "100".
-Extract Inlined Constant k_show => "1300".
 
 (* Keep integer constants as top-level values, built once. *)
-Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
+Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16.
 
 Extraction "runtime/core/oc_core.ml"
-  wf_prog tick eval_b eval_u zwords_ref ebound vsize key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
+  wf_prog tick eval_b eval_u zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
