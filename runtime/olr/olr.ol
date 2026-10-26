@@ -270,35 +270,35 @@ cc(ri, si, ci, j, false, ty, a, b) :- ccond(ri, si, ci, j, ty, a, b), ty != "not
 cc(ri, si, ci, j, true, ity, line1(ab), line2(ab)) :- ccond(ri, si, ci, j, "not", ity, ab).
 
 // an element a compound is tried on meets its condition j (before a :not)
-view meets(ri: int, si: int, ci: int, j: int, k: str, y: int)
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
+view meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
+meets(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
   not etext(k, y, _).
 
-view holds(ri: int, si: int, ci: int, j: int, k: str, y: int)
-holds(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, false, _, _, _), meets(ri, si, ci, j, k, y).
-holds(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _, _, _), not meets(ri, si, ci, j, k, y).
+view holds(k: str, y: int, ri: int, si: int, ci: int, j: int)
+holds(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, false, _, _, _), meets(k, y, ri, si, ci, j).
+holds(k, y, ri, si, ci, j) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _, _, _), not meets(k, y, ri, si, ci, j).
 
-view fails(ri: int, si: int, ci: int, k: str, y: int)
-fails(ri, si, ci, k, y) :- cand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not holds(ri, si, ci, j, k, y).
+view fails(k: str, y: int, ri: int, si: int, ci: int)
+fails(k, y, ri, si, ci) :- cand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not holds(k, y, ri, si, ci, j).
 
 // (by element first: a selector's compounds are checked against an element's ancestors)
 view good(k: str, y: int, ri: int, si: int, ci: int)
-good(k, y, ri, si, ci) :- cand(ri, si, ci, k, y), not fails(ri, si, ci, k, y).
+good(k, y, ri, si, ci) :- cand(ri, si, ci, k, y), not fails(k, y, ri, si, ci).
 
 // compounds 0..i of selector (ri, si) match with (sk, sy) as the subject,
 // compound i at (k, y): one relation per compound (selectors of more than
@@ -349,39 +349,39 @@ dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, "tag", a), etag(k, y, a)
 dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _).
 dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y).
 
-view dmeets(ri: int, si: int, ci: int, j: int, k: str, y: int)
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
+view dmeets(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
-dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
+dmeets(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
   not etext(k, y, _).
 
-view dholds(ri: int, si: int, ci: int, j: int, k: str, y: int)
-dholds(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, false, _, _, _), dmeets(ri, si, ci, j, k, y).
-dholds(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _, _, _), not dmeets(ri, si, ci, j, k, y).
+view dholds(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dholds(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, false, _, _, _), dmeets(k, y, ri, si, ci, j).
+dholds(k, y, ri, si, ci, j) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _, _, _), not dmeets(k, y, ri, si, ci, j).
 
-view dfails(ri: int, si: int, ci: int, k: str, y: int)
-dfails(ri, si, ci, k, y) :- dcand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not dholds(ri, si, ci, j, k, y).
+view dfails(k: str, y: int, ri: int, si: int, ci: int)
+dfails(k, y, ri, si, ci) :- dcand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not dholds(k, y, ri, si, ci, j).
 
 // (by element first: a selector's compounds are checked against an element's ancestors)
 view dgood(k: str, y: int, ri: int, si: int, ci: int)
-dgood(k, y, ri, si, ci) :- dcand(ri, si, ci, k, y), not dfails(ri, si, ci, k, y).
+dgood(k, y, ri, si, ci) :- dcand(ri, si, ci, k, y), not dfails(k, y, ri, si, ci).
 
 view dchain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain0(ri, si, k, y, k, y) :- dgood(k, y, ri, si, 0).
