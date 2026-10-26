@@ -1137,10 +1137,27 @@ fcand(fk, fy, d) :- press(_, _, _), hitel(k, y), selfanc(k, y, fk, fy), focusabl
 view fdeep(d: int)
 fdeep(max(d)) :- fcand(_, _, d).
 next focused(k, y) :- fcand(k, y, d), fdeep(d).
-next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not keypress(_, "escape").
+next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not keypress(_, "escape"), not tab_moves(1).
 view any_focus(n: int)
 any_focus(1) :- focused(_, _).
-next focused(k, y) :- eattr(k, y, "autofocus", _), not any_focus(1), not press(_, _, _).
+next focused(k, y) :- eattr(k, y, "autofocus", _), not any_focus(1), not press(_, _, _), not tab_moves(1).
+
+// Tab moves the focus to the next element that can take it, Shift+Tab to
+// the one before (in document order), unless the element with the focus
+// lists the key in data-keys or is a widget (a terminal takes its Tab)
+view tabbable(k: str, y: int, j: int)
+tabbable(k, y, j) :- focusable(k, y), oi(k, y, j), shown(k, y), not eattr(k, y, "disabled", _),
+  not eattr(k, y, "tabindex", "-1").
+view tab_from(i: int, back: bool)
+tab_from(i, c == "shift+tab") :- keypress(_, c), c == "tab" || c == "shift+tab", focused(k, y), oi(k, y, i),
+  not listed_key(k, y, c), not widget(k, y).
+tab_from(-1, false) :- keypress(_, "tab"), not any_focus(1).
+view tab_to(j: int)
+tab_to(min(j)) :- tab_from(i, false), tabbable(_, _, j), j > i.
+tab_to(max(j)) :- tab_from(i, true), tabbable(_, _, j), j < i.
+view tab_moves(n: int)
+tab_moves(1) :- tab_to(_).
+next focused(k, y) :- tab_to(j), tabbable(k, y, j).
 
 // typing into the field with the focus
 view fval(k: str, y: int, v: str)
@@ -1254,7 +1271,8 @@ always widget_key(k, y, c) => focused(k, y) && widget(k, y).
 // The focus moves only to an element that can take it, or one drawn with
 // autofocus; otherwise it stays where it was.
 always fcand(k, y, d) => focusable(k, y).
-always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "autofocus", _).
+always tabbable(k, y, j) => focusable(k, y).
+always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "autofocus", _) || tabbable(k, y, _).
 
 // A scroll offset is never negative.
 always next scrolled(b, y, off) => off >= 0.

@@ -198,4 +198,13 @@ let () =
   check "typing: submitted" (List.mem ("app_submitted", [ s "f"; i 0 ]) apps) "not submitted";
   check "typing: field" (List.mem ("app_field", [ s "q"; s "hi" ]) apps) "no field";
   ignore out;
+  (* Tab moves the focus to the next field *)
+  let els =
+    [ el "input" "a" ~attrs:[ ("data-edit", "") ]; el "input" "b" ~attrs:[ ("data-edit", "") ] ]
+  in
+  let _, apps =
+    render (reset ^ "input { display: block; height: 20px; width: 100px }") els
+      ~events:[ ("press", [ i 5; i 5 ]); ("release", [ i 5; i 5 ]); ("keypress", [ s "tab" ]); ("typed", [ s "x" ]) ]
+  in
+  check "tab" (List.mem ("app_edited", [ s "b"; i 0; s "x"; i 1; i 1 ]) apps) "the second field did not get the text";
   if !failures > 0 then (Printf.printf "%d failed\n" !failures; exit 1) else print_endline "all passed"

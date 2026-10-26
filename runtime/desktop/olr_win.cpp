@@ -386,6 +386,24 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     bool ctrl = GetKeyState(VK_CONTROL) & 0x8000, shift = GetKeyState(VK_SHIFT) & 0x8000,
          alt = GetKeyState(VK_MENU) & 0x8000;
     bool special = k.size() > 1;
+    // Ctrl+V: what the clipboard holds, as if typed
+    if (ctrl && !alt && !shift && wp == 'V') {
+      std::string text;
+      if (OpenClipboard(h)) {
+        if (HANDLE d = GetClipboardData(CF_UNICODETEXT)) {
+          if (const wchar_t *p = (const wchar_t *)GlobalLock(d)) {
+            std::wstring ws(p);
+            GlobalUnlock(d);
+            std::wstring clean;
+            for (wchar_t c : ws) if (c != L'\r') clean += c;
+            text = utf8_of(clean.data(), (int)clean.size());
+          }
+        }
+        CloseClipboard();
+      }
+      if (!text.empty()) nw_event(w->wid, NW_TYPED, 0, 0, 0, text);
+      return 0;
+    }
     if (!k.empty() && (special || ctrl || alt)) {
       std::string combo = std::string(ctrl ? "mod+" : "") + (alt ? "alt+" : "") + (shift ? "shift+" : "") + k;
       nw_event(w->wid, NW_KEY, 0, 0, 0, combo);
