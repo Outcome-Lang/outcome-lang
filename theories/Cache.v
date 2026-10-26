@@ -495,11 +495,13 @@ Definition props_ok_c (c : cache) (p : prog) (I : props) : bool :=
   forallb (prop_wf (decls p)) I
   && forallb (fun r =>
        match check_body (decls p) [] (body r) with
-       | Some _ => forallb (fun pr => cached c (prop_ob (decls p) I r pr)) (props_of I (head r))
+       | Some _ =>
+           (* an aggregate's sum or count is not a cached obligation: Props.alt_ok *)
+           forallb (fun pr => cached c (prop_ob (decls p) I r pr) || alt_ok (decls p) I r pr) (props_of I (head r))
        | None => false
        end) (concat (strata p) ++ next_rules p).
 
-Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+Lemma prop_obs_sound0 : forall c D I r prs, cache_ok c ->
   match check_body D [] (body r) with
   | Some _ => forallb (fun pr => cached c (prop_ob D I r pr)) prs
   | None => false
@@ -512,6 +514,24 @@ Proof.
   intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
   rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
   apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H. exact H.
+Qed.
+
+Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+  match check_body D [] (body r) with
+  | Some _ => forallb (fun pr => cached c (prop_ob D I r pr) || alt_ok D I r pr) prs
+  | None => false
+  end = true ->
+  match check_body D [] (body r) with
+  | Some G => forallb (fun pr => match prove_prop D I r G pr with None => true | Some _ => alt_ok D I r pr end) prs
+  | None => false
+  end = true.
+Proof.
+  intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
+  rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
+  apply orb_true_iff in H as [H | H].
+  - apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H.
+    destruct (prove_prop D I r G pr); [discriminate | reflexivity].
+  - destruct (prove_prop D I r G pr); [exact H | reflexivity].
 Qed.
 
 Theorem props_ok_c_sound : forall c p I, cache_ok c -> props_ok_c c p I = true -> props_ok p I = true.
@@ -533,7 +553,7 @@ Theorem next_ok_c_sound : forall c p I N, cache_ok c -> next_ok_c c p I N = true
 Proof.
   intros c p I N Hc H. unfold next_ok_c in H. apply andb_true_iff in H as [Hwf Hr].
   unfold next_ok. rewrite Hwf. simpl. rewrite forallb_forall in *. intros r Hin.
-  exact (prop_obs_sound c _ I r _ Hc (Hr r Hin)).
+  exact (prop_obs_sound0 c _ I r _ Hc (Hr r Hin)).
 Qed.
 
 Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (rel * list nat))

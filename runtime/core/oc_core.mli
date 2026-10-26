@@ -3273,11 +3273,55 @@ val rule_aenv : reldecl list -> ctx -> (rel * pat list) list -> rel -> aenv
 val prove_prop :
   reldecl list -> props -> rule -> ctx -> prop -> lit list option
 
-val rule_props_ok : reldecl list -> props -> rule -> bool
+val rule_props_ok0 : reldecl list -> props -> rule -> bool
 
 val pf_wf : reldecl list -> ctx -> pf -> bool
 
 val prop_wf : reldecl list -> (rel * prop) -> bool
+
+val elem_rel : rel
+
+val elem_decl : reldecl
+
+val elem_prop : prop
+
+val pfst : expr -> expr
+
+val psnd : expr -> expr
+
+val subst_path : string -> expr -> expr -> expr option
+
+val fold_shape :
+  prop ->
+  (((((string * Big_int_Z.big_int) * Big_int_Z.big_int) * string) * string) * expr)
+  option
+
+val last_is : string -> string list -> bool
+
+val const_nonneg : expr -> bool
+
+val elem_ok : reldecl list -> props -> rule -> expr -> string -> expr -> bool
+
+val agg_fold_ok : reldecl list -> props -> rule -> prop -> bool
+
+val pat_vars0 : pat list -> string list option
+
+val pexpr_eq_dec : expr -> expr -> bool
+
+val is_const_int : expr -> bool
+
+val elem_term : string -> expr -> bool
+
+val fold_rule_shape :
+  rule -> prop -> ((((((((rel * pat
+  list) * string) * Big_int_Z.big_int) * string) * string) * expr) * Big_int_Z.big_int) * string)
+  option
+
+val fold_rule_ok : props -> rule -> prop -> bool
+
+val alt_ok : reldecl list -> props -> rule -> prop -> bool
+
+val rule_props_ok : reldecl list -> props -> rule -> bool
 
 val props_ok : prog -> props -> bool
 

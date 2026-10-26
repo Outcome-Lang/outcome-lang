@@ -9414,9 +9414,9 @@ let prove_prop d i r g pr =
       ((neg_goal
          (pf_goal (col_map (fun x -> AH x) pr.pvars0) (insts r.body) pr.pbody)) :: []))
 
-(** val rule_props_ok : reldecl list -> props -> rule -> bool **)
+(** val rule_props_ok0 : reldecl list -> props -> rule -> bool **)
 
-let rule_props_ok d i r =
+let rule_props_ok0 d i r =
   match check_body d [] r.body with
   | Some g ->
     forallb (fun pr ->
@@ -9450,6 +9450,423 @@ let prop_wf d rp =
       ((&&) ((=) (length (snd rp).pvars0) (length d0.rcols))
         (pf_wf d (combine (snd rp).pvars0 d0.rcols) (snd rp).pbody))
       ((||) (negb (role_eqb d0.rrole State)) (pf_pure (snd rp).pbody))
+  | None -> false
+
+(** val elem_rel : rel **)
+
+let elem_rel =
+  "%elem"
+
+(** val elem_decl : reldecl **)
+
+let elem_decl =
+  { rname = elem_rel; rcols = (TInt :: []); rrole = Derived }
+
+(** val elem_prop : prop **)
+
+let elem_prop =
+  { pvars0 = ("v" :: []); pbody = (PfGuard (EBin (OLe, (EConst ((VInt
+    Big_int_Z.zero_big_int), TInt)), (EVar "v")))) }
+
+(** val pfst : expr -> expr **)
+
+let pfst e = match e with
+| EPair (a, _) -> a
+| _ -> EFst e
+
+(** val psnd : expr -> expr **)
+
+let psnd e = match e with
+| EPair (_, b) -> b
+| _ -> ESnd e
+
+(** val subst_path : string -> expr -> expr -> expr option **)
+
+let rec subst_path x e = function
+| EVar y ->
+  if (fun (a : string) b -> a == b || String.equal a b) y x
+  then Some e
+  else None
+| EFst a -> option_map pfst (subst_path x e a)
+| ESnd a -> option_map psnd (subst_path x e a)
+| _ -> None
+
+(** val fold_shape :
+    prop ->
+    (((((string * Big_int_Z.big_int) * Big_int_Z.big_int) * string) * string) * expr)
+    option **)
+
+let fold_shape pr =
+  match pr.pbody with
+  | PfGuard e ->
+    (match e with
+     | EBin (o, a0, b) ->
+       (match o with
+        | OLe ->
+          (match a0 with
+           | EConst (v, t0) ->
+             (match v with
+              | VInt z0 ->
+                (match t0 with
+                 | TInt ->
+                   (match b with
+                    | EFold (l0, i, x, a, b0) ->
+                      (match l0 with
+                       | EVar l1 ->
+                         (match i with
+                          | EConst (v0, t1) ->
+                            (match v0 with
+                             | VInt c ->
+                               (match t1 with
+                                | TInt ->
+                                  (match b0 with
+                                   | EBin (o0, a1, t2) ->
+                                     (match o0 with
+                                      | OAdd ->
+                                        (match a1 with
+                                         | EVar a' ->
+                                           if (&&)
+                                                ((&&)
+                                                  ((fun (a : string) b -> a == b || String.equal a b)
+                                                    a a')
+                                                  (negb
+                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                      x a)))
+                                                (Z.leb z0 c)
+                                           then Some (((((l1, z0), c), x),
+                                                  a), t2)
+                                           else None
+                                         | _ -> None)
+                                      | _ -> None)
+                                   | _ -> None)
+                                | _ -> None)
+                             | _ -> None)
+                          | _ -> None)
+                       | _ -> None)
+                    | _ -> None)
+                 | _ -> None)
+              | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
+
+(** val last_is : string -> string list -> bool **)
+
+let last_is l0 vs =
+  match rev vs with
+  | [] -> false
+  | y :: rest ->
+    (&&) ((fun (a : string) b -> a == b || String.equal a b) y l0)
+      (negb
+        (existsb ((fun (a : string) b -> a == b || String.equal a b) l0) rest))
+
+(** val const_nonneg : expr -> bool **)
+
+let const_nonneg = function
+| EConst (v, t1) ->
+  (match v with
+   | VInt k ->
+     (match t1 with
+      | TInt -> Z.leb Big_int_Z.zero_big_int k
+      | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val elem_ok :
+    reldecl list -> props -> rule -> expr -> string -> expr -> bool **)
+
+let elem_ok d i r e x t0 =
+  match subst_path x e t0 with
+  | Some te ->
+    (match find_decl d elem_rel with
+     | Some _ -> false
+     | None ->
+       (match check_body (app d (elem_decl :: [])) [] r.body with
+        | Some g' ->
+          (&&)
+            ((&&)
+              (match typeof g' te with
+               | Some t1 -> (match t1 with
+                             | TInt -> true
+                             | _ -> false)
+               | None -> false)
+              (forallb (prop_wf (app d (elem_decl :: [])))
+                (app i ((elem_rel, elem_prop) :: []))))
+            (rule_props_ok0 (app d (elem_decl :: []))
+              (app i ((elem_rel, elem_prop) :: [])) { head = elem_rel;
+              head_args = (te :: []); rwhen = Now; body = r.body; ragg =
+              None })
+        | None -> false))
+  | None -> false
+
+(** val agg_fold_ok : reldecl list -> props -> rule -> prop -> bool **)
+
+let agg_fold_ok d i r pr =
+  match r.ragg with
+  | Some e ->
+    (match fold_shape pr with
+     | Some p ->
+       let (p0, t0) = p in
+       let (p1, _) = p0 in
+       let (p2, x) = p1 in
+       let (p3, _) = p2 in
+       let (l0, _) = p3 in
+       (&&) (last_is l0 pr.pvars0)
+         ((||) (const_nonneg t0) (elem_ok d i r e x t0))
+     | None -> false)
+  | None -> false
+
+(** val pat_vars0 : pat list -> string list option **)
+
+let rec pat_vars0 = function
+| [] -> Some []
+| p :: ps' ->
+  (match p with
+   | PVar x -> option_map (fun x0 -> x :: x0) (pat_vars0 ps')
+   | _ -> None)
+
+(** val pexpr_eq_dec : expr -> expr -> bool **)
+
+let rec pexpr_eq_dec e x =
+  match e with
+  | EVar x0 -> (match x with
+                | EVar x1 -> String.equal x0 x1
+                | _ -> false)
+  | EConst (v, t0) ->
+    (match x with
+     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | EUn (o, a) ->
+    (match x with
+     | EUn (o0, a0) -> if unop_eq_dec o o0 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EBin (o, a, b) ->
+    (match x with
+     | EBin (o0, a0, b0) ->
+       if binop_eq_dec o o0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | EPair (a, b) ->
+    (match x with
+     | EPair (a0, b0) ->
+       if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+     | _ -> false)
+  | EFst a -> (match x with
+               | EFst a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | ESnd a -> (match x with
+               | ESnd a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | EInl (tr0, a) ->
+    (match x with
+     | EInl (tr1, a0) ->
+       if ty_eq_dec tr0 tr1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EInr (tl0, a) ->
+    (match x with
+     | EInr (tl1, a0) ->
+       if ty_eq_dec tl0 tl1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | ECase (a, x0, l0, y, r) ->
+    (match x with
+     | ECase (a0, x1, l1, y0, r0) ->
+       if pexpr_eq_dec a a0
+       then if String.equal x0 x1
+            then if pexpr_eq_dec l0 l1
+                 then if String.equal y y0 then pexpr_eq_dec r r0 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | EIf (c, a, b) ->
+    (match x with
+     | EIf (c0, a0, b0) ->
+       if pexpr_eq_dec c c0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ELet (x0, a, b) ->
+    (match x with
+     | ELet (x1, a0, b0) ->
+       if String.equal x0 x1
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ENil t0 -> (match x with
+                | ENil t1 -> ty_eq_dec t0 t1
+                | _ -> false)
+  | ECons (h, tl0) ->
+    (match x with
+     | ECons (h0, tl1) ->
+       if pexpr_eq_dec h h0 then pexpr_eq_dec tl0 tl1 else false
+     | _ -> false)
+  | EFold (l0, i, x0, acc, b) ->
+    (match x with
+     | EFold (l1, i0, x1, acc0, b0) ->
+       if pexpr_eq_dec l0 l1
+       then if pexpr_eq_dec i i0
+            then if String.equal x0 x1
+                 then if String.equal acc acc0
+                      then pexpr_eq_dec b b0
+                      else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+
+(** val is_const_int : expr -> bool **)
+
+let is_const_int = function
+| EConst (v, t1) ->
+  (match v with
+   | VInt _ -> (match t1 with
+                | TInt -> true
+                | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val elem_term : string -> expr -> bool **)
+
+let elem_term x t0 =
+  (||) (is_const_int t0)
+    (match subst_path x (EVar x) t0 with
+     | Some _ -> true
+     | None -> false)
+
+(** val fold_rule_shape :
+    rule -> prop -> ((((((((rel * pat
+    list) * string) * Big_int_Z.big_int) * string) * string) * expr) * Big_int_Z.big_int) * string)
+    option **)
+
+let fold_rule_shape r pr =
+  match r.ragg with
+  | Some _ -> None
+  | None ->
+    (match r.body with
+     | [] -> None
+     | l0 :: l1 ->
+       (match l0 with
+        | LPos (a, ps) ->
+          (match l1 with
+           | [] ->
+             (match rev r.head_args with
+              | [] -> None
+              | e :: _ ->
+                (match e with
+                 | EFold (l2, i, x, a0, b) ->
+                   (match l2 with
+                    | EVar xr ->
+                      (match i with
+                       | EConst (v, t0) ->
+                         (match v with
+                          | VInt c ->
+                            (match t0 with
+                             | TInt ->
+                               (match b with
+                                | EBin (o, a1, t1) ->
+                                  (match o with
+                                   | OAdd ->
+                                     (match a1 with
+                                      | EVar a' ->
+                                        (match pr.pbody with
+                                         | PfGuard e0 ->
+                                           (match e0 with
+                                            | EBin (o0, a2, b0) ->
+                                              (match o0 with
+                                               | OLe ->
+                                                 (match a2 with
+                                                  | EConst (v0, t2) ->
+                                                    (match v0 with
+                                                     | VInt z0 ->
+                                                       (match t2 with
+                                                        | TInt ->
+                                                          (match b0 with
+                                                           | EVar sv ->
+                                                             if (fun (a : string) b -> a == b || String.equal a b)
+                                                                  a0 a'
+                                                             then Some
+                                                                    ((((((((a,
+                                                                    ps), xr),
+                                                                    c), x),
+                                                                    a0), t1),
+                                                                    z0), sv)
+                                                             else None
+                                                           | _ -> None)
+                                                        | _ -> None)
+                                                     | _ -> None)
+                                                  | _ -> None)
+                                               | _ -> None)
+                                            | _ -> None)
+                                         | _ -> None)
+                                      | _ -> None)
+                                   | _ -> None)
+                                | _ -> None)
+                             | _ -> None)
+                          | _ -> None)
+                       | _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ :: _ -> None)
+        | _ -> None))
+
+(** val fold_rule_ok : props -> rule -> prop -> bool **)
+
+let fold_rule_ok i r pr =
+  match fold_rule_shape r pr with
+  | Some p ->
+    let (p0, sv) = p in
+    let (p1, z0) = p0 in
+    let (p2, t0) = p1 in
+    let (p3, a) = p2 in
+    let (p4, x) = p3 in
+    let (p5, c) = p4 in
+    let (p6, xr) = p5 in
+    let (a0, ps) = p6 in
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            (negb ((fun (a : string) b -> a == b || String.equal a b) x a))
+            (elem_term x t0))
+          (last_is sv pr.pvars0))
+        (match pat_vars0 ps with
+         | Some ys -> last_is xr ys
+         | None -> false))
+      (existsb (fun pa ->
+        match fold_shape pa with
+        | Some p7 ->
+          let (p8, t') = p7 in
+          let (p9, a2) = p8 in
+          let (p10, x') = p9 in
+          let (p11, c') = p10 in
+          let (l0, z1) = p11 in
+          (&&)
+            ((&&)
+              ((&&)
+                ((&&) ((&&) (last_is l0 pa.pvars0) (Z.eqb c c'))
+                  ((fun (a : string) b -> a == b || String.equal a b) x x'))
+                ((fun (a : string) b -> a == b || String.equal a b) a a2))
+              (if pexpr_eq_dec t0 t' then true else false))
+            (Z.leb z0 z1)
+        | None -> false) (props_of i a0))
+  | None -> false
+
+(** val alt_ok : reldecl list -> props -> rule -> prop -> bool **)
+
+let alt_ok d i r pr =
+  (||) (agg_fold_ok d i r pr) (fold_rule_ok i r pr)
+
+(** val rule_props_ok : reldecl list -> props -> rule -> bool **)
+
+let rule_props_ok d i r =
+  match check_body d [] r.body with
+  | Some g ->
+    forallb (fun pr ->
+      match prove_prop d i r g pr with
+      | Some _ -> alt_ok d i r pr
+      | None -> true) (props_of i r.head)
   | None -> false
 
 (** val props_ok : prog -> props -> bool **)
@@ -13575,7 +13992,8 @@ let props_ok_c c p i =
     (forallb (fun r ->
       match check_body p.decls [] r.body with
       | Some _ ->
-        forallb (fun pr -> cached c (prop_ob p.decls i r pr))
+        forallb (fun pr ->
+          (||) (cached c (prop_ob p.decls i r pr)) (alt_ok p.decls i r pr))
           (props_of i r.head)
       | None -> false) (app (concat p.strata) p.next_rules))
 

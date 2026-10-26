@@ -109,6 +109,29 @@ let state_rels (p : Elab.program) =
     (fun (name, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some (name, ri.Elab.cols) else None)
     p.Elab.rels
 
+(* How a column is stored: a newtype or refinement as its base type, an enum
+   with values as structured text (TyUnit stands for "not a plain value"). *)
+let rec store_ty (p : Elab.program) (t : Ast.sty) =
+  match t with
+  | Ast.TyEnum n when List.mem_assoc n p.Elab.nominal_tys -> store_ty p (List.assoc n p.Elab.nominal_tys)
+  | Ast.TyEnum n when List.mem_assoc n p.Elab.union_tys -> Ast.TyUnit
+  | t -> t
+
+let store_cols p cols = List.map (fun (c, t) -> (c, store_ty p t)) cols
+
+(* the enums a schema lists, with the cases (and values) of enums with values *)
+let schema_enums (p : Elab.program) =
+  p.Elab.enums
+  @ List.map
+      (fun (n, cs) ->
+        ( n,
+          List.map
+            (fun (x, fs) ->
+              if fs = [] then x else x ^ "(" ^ String.concat "," (List.map (fun (f, t) -> f ^ ":" ^ Ast.show_sty t) fs) ^ ")")
+            cs ))
+      p.Elab.union_tys
+  @ List.map (fun (n, b) -> (n, [ "=" ^ Ast.show_sty b ])) p.Elab.nominal_tys
+
 (* The relations a new schema adds to an old one, if it only adds: every stored
    relation is still there, declared exactly as before. *)
 let additions old_schema new_schema =
@@ -181,7 +204,8 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   exec db "PRAGMA synchronous=FULL";
   exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
   let rels = state_rels p in
-  let schema = schema_of ~enums:p.Elab.enums rels in
+  let schema = schema_of ~enums:(schema_enums p) rels in
+  let rels = List.map (fun (n, cols) -> (n, store_cols p cols)) rels in
   let fresh = meta_get db "schema" = None in
   (match meta_get db "schema" with
    | Some s when s <> schema && migrate ->
@@ -287,13 +311,14 @@ let migration (path : string) (p : Elab.program) : migration option =
     | None -> close (); None
     | Some s ->
         let rels = state_rels p in
-        let schema = schema_of ~enums:p.Elab.enums rels in
+        let schema = schema_of ~enums:(schema_enums p) rels in
+        let rels = List.map (fun (n, cols) -> (n, store_cols p cols)) rels in
         if s = schema || additions s schema <> None then (close (); None)
         else begin
           let old = defs_of s and now = defs_of schema in
           let changed = List.filter (fun (n, d) -> List.assoc_opt n now <> Some d) old in
           let input_of table = List.find_opt (fun (_, t) -> t = table) p.Elab.stored in
-          let cols_of r = match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
+          let cols_of r = match List.assoc_opt r p.Elab.rels with Some ri -> store_cols p ri.Elab.cols | None -> [] in
           (* each changed table is read by an input of exactly its old shape *)
           List.iter
             (fun (n, d) ->
@@ -304,7 +329,10 @@ let migration (path : string) (p : Elab.program) : migration option =
                     "%s stores %s, which the program %s; to migrate it, declare an input that reads it in that shape, as in\n  input old_%s(...) from stored %s\nand next rules that make the new state from it"
                     path d (if List.mem_assoc n now then "now declares as " ^ List.assoc n now else "no longer has") n n
               | Some (inp, _) ->
-                  let want = schema_of ~enums:p.Elab.enums [ (n, cols_of inp) ] in
+                  let want =
+                    schema_of ~enums:(schema_enums p)
+                      [ (n, match List.assoc_opt inp p.Elab.rels with Some ri -> ri.Elab.cols | None -> []) ]
+                  in
                   if want <> d then begin
                     close ();
                     fail "%s stores %s, but the input %s reads it as %s: declare it with exactly the stored columns" path d inp want

@@ -52,6 +52,7 @@ type sty =
   | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
   | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
   | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyResult of sty * sty (* result<T, E>: ok(x) or err(e) *)
   | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
@@ -64,6 +65,7 @@ let rec show_sty = function
   | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
   | TyEnum n -> n
   | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyResult (a, b) -> "result<" ^ show_sty a ^ ", " ^ show_sty b ^ ">"
   | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
@@ -89,6 +91,11 @@ and expr_desc =
   | EField of expr * string (* r.title *)
   | ENone of sty (* none<T> *)
   | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
+  | EMatchCases of expr * (string * string list * expr * pos) list
+      (* match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases, every
+         case once (Elab.match_plan) *)
+  | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
+  | EErr of sty * expr (* err<T>(e): a result<T, E> *)
 
 type literal =
   | LNot of string * expr list * pos
@@ -108,6 +115,10 @@ type decl =
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DUnion of string * (string * (string * sty) list) list * pos
+      (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
+  | DNominal of string * sty * expr option * pos
+      (* [newtype UserId = int.], [refine Title = str where len(value) > 0.] *)
   | DUpdate of string * head * literal list
       (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
          relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)

@@ -132,7 +132,7 @@ Extraction "runtime/core/oc_core.ml"
   ob_ok prop_ob pair_ob ans_ob props_ok_c next_ok_c key_rules_ok_c derived_keys_ok_c state_keys_ok_c answers_ok_c
   lcheck live_ok entails trc trcs_all src_map persist_goals start_kn gamma tm_bnd typed
   flow_check rule_flow flow_ok inputs_ok init_ok sink_ok lits_ok src_plab
-  step after commit_count db_eqb keep_rule
+  step after commit_count db_eqb keep_rule alt_ok
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l

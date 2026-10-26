@@ -104,6 +104,12 @@ let unproved (p : Elab.program) = List.length p.Elab.keys + List.length p.Elab.a
 
 let strict file (p : Elab.program) =
   let n = unproved p in
+  if p.Elab.div_report <> [] then begin
+    Printf.eprintf "%s: --strict: %d division%s whose divisor may be 0:\n" file (List.length p.Elab.div_report)
+      (if List.length p.Elab.div_report = 1 then "" else "s");
+    List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.div_report;
+    exit 1
+  end;
   if n > 0 then begin
     Printf.eprintf "%s: --strict: %d outcome%s not proved (marked checked); prove %s or drop --strict\n" file n
       (if n = 1 then " is" else "s are") (if n = 1 then "it" else "them");
@@ -277,6 +283,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
    if n > 0 then
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
+  List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" l) p.Elab.div_report;
   if p.Elab.live_report <> [] then begin
     pr
       "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";

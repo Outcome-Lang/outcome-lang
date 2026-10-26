@@ -690,6 +690,7 @@ Proof.
       assert (ws = vs) as -> by (destruct Hq as [Hq | Hq]; injection Hq; auto).
       apply (inv_fact_pure I (r, vs) P Q); [exact Hpr | exact Hinv].
     - unfold head_val. simpl. exact He.
+    - unfold agg_elems. simpl. trivial.
     - exists ts. split; assumption. }
   apply (inv_fact_pure I (imp, vs) Q P'); [exact Hpi | exact Hiq].
 Qed.

@@ -10,9 +10,27 @@
 
 (* An int is exact, as in ol.js: a number when it is a safe integer, a
    bigint beyond that; going to the server, also a decimal string. *)
-let ts_ty = function Ast.TyInt -> "Int" | Ast.TyBool -> "boolean" | _ -> "string"
-let ts_ty_in = function Ast.TyInt -> "IntIn" | t -> ts_ty t
-let kind_ty = function Ast.TyInt -> "int" | Ast.TyBool -> "bool" | _ -> "str"
+(* A newtype keeps its name in TypeScript too: a branded type (UserId and
+   TodoId are both ints, but one is not the other). *)
+let nominals : (string * Ast.sty) list ref = ref []
+
+let ts_ty = function
+  | Ast.TyInt -> "Int"
+  | Ast.TyBool -> "boolean"
+  | Ast.TyEnum n when List.mem_assoc n !nominals -> n
+  | _ -> "string"
+
+let ts_ty_in = function
+  | Ast.TyInt -> "IntIn"
+  | Ast.TyEnum n when List.mem_assoc n !nominals -> n
+  | t -> ts_ty t
+
+let kind_ty = function
+  | Ast.TyEnum n when List.mem_assoc n !nominals -> (
+      match List.assoc n !nominals with Ast.TyInt -> "int" | Ast.TyBool -> "bool" | _ -> "str")
+  | Ast.TyInt -> "int"
+  | Ast.TyBool -> "bool"
+  | _ -> "str"
 
 let camel s =
   String.concat ""
@@ -23,6 +41,7 @@ let kinds fs = "[" ^ String.concat ", " (List.map (fun (_, t) -> Printf.sprintf 
 let names fs = "[" ^ String.concat ", " (List.map (fun (n, _) -> Printf.sprintf "%S" n) fs) ^ "]"
 
 let generate ~(file : string) (p : Elab.program) : string =
+  nominals := p.Elab.nominal_tys;
   let b = Buffer.create 8192 in
   let pr fmt = Printf.bprintf b fmt in
   let to_server = List.filter_map (fun (inc, n, fs) -> if inc then Some (n, fs) else None) p.Elab.msg_decls in
@@ -42,6 +61,12 @@ let generate ~(file : string) (p : Elab.program) : string =
   pr "export type Int = number | bigint;\n";
   pr "/** An int going to the server: a safe-integer number, a bigint, or a decimal string. */\n";
   pr "export type IntIn = number | bigint | string;\n\n";
+  List.iter
+    (fun (n, b) ->
+      pr "/** The server's %s: a %s it keeps apart from other %ss (make one with as%s). */\n" n (Ast.show_sty b) (Ast.show_sty b) n;
+      pr "export type %s = %s & { readonly __ol: %S };\n" n (ts_ty b) n;
+      pr "export const as%s = (v: %s): %s => v as %s;\n\n" n (ts_ty_in b) n n)
+    !nominals;
   pr "/** What the client may send the server. */\nexport interface ToServer {\n";
   List.iter (fun (n, fs) -> pr "  %s: { %s };\n" n (fields_ts ~ty:ts_ty_in fs)) to_server;
   pr "}\n\n/** What the server may send the client. */\nexport interface FromServer {\n";
