@@ -208,3 +208,34 @@ are small next to that. What would help instead, from these runs:
   (`inline_binds`, written, not yet built: the machine ran out of memory for the link);
 - the recipe saying when not to use routes, or showing a hand-routed stateful endpoint
   next to the routed ones.
+
+## Epoch 6: routes that fit lookups (7aae6f0, with 06014ef)
+
+From epochs 4-5's slow runs: a route's `#bad` fact now carries the route's `str` path
+values (`add#bad(rid, name)`), so a reply can look up what the request names before
+saying what was wrong (404 before 400); each route's view has `key name()` (one a tick),
+so an update from a route's values proves its key; `x = e` in a reply rule is written in
+where `x` is used (the verified answer checker refuses rules that bind); `answers ...
+else` beside routes works (06014ef); and the recipe says not to write `answers request`
+beside routes, and to put replies that depend on one fact's value in one rule.
+
+| epoch | bookmarks | polls | inventory | reservations | tickets | mean | median | solved | used routes |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 | 2, 0, 2 | 1, 5, 1 | 2, 2, 1 | 2, 2, 1 | 6, 7, 2 | 2.4 | 2 | 15/15 | 0 |
+| 4 | 1, 1, 2 | 2, 2, 2 | 7, 1, 3 | 3, 12, 7 | 8, 2, 3 | 3.7 | 2 | 15/15 | 10 |
+| 5 | 1, 2, 1 | 1, 1, 3 | 12, 7, 15 | 12, 8, 1 | 2, 4, 2 | 4.8 | 2 | 14/15 | 10 |
+| 6 | 0, 0, 1 | 0, 2, 1 | 2, 5, 7 | 13, 4, 14 | 0, 0, 1 | 3.3 | **1** | 15/15 | 13 |
+
+Seven of fifteen runs proved on the first or second check (no epoch before had more
+than five), bookmarks and tickets went to 0-1, and inventory came back from 7-15 to
+2-7 with routes. Reservations did not: its replies join two kinds of state on the
+room's name (`room(name, cap, n)` with `booking(name, who)`), and the verified answer
+checker (Answers.v, `fire`) cannot use a rule whose facts share a variable the request
+does not give. Every slow reservations run in every epoch hit that, and rewrote around
+it (one state fact per rule, the other negated, or a view per request). That is a limit
+of the proof, not of the docs or the compiler, and the next thing to fix is in Rocq.
+
+What else the runs ran into, smaller: helper views between a route's view and the reply
+hide the route again (two runs went back to hand routing over it); int path values are
+not in `#bad` (one run typed its poll id `str` to keep it); the checker does not know
+`length(s) >= 0` (`length(n) == 0` leaves a gap that `< 1` closes).
