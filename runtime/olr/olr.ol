@@ -1074,13 +1074,17 @@ moved(1) :- leave(_).
 next pointer(x, yy) :- at(x, yy).
 
 // the box under the pointer: the last painted that is shown there, inside its clip
-view under(b: str, y: int, z: int)
-under(b, y, z) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1), not ipv(b, y, "pointer-events", "none"),
+// (with the pointer, the box and its clip, for what is proved of it below)
+view under(b: str, y: int, z: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
+under(b, y, z, px0, py0, x, yy, w, h, x0, y0, x1, y1) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1),
+  not ipv(b, y, "pointer-events", "none"),
   px0 >= x, px0 < x + w, py0 >= yy, py0 < yy + h, px0 >= x0, px0 < x1, py0 >= y0, py0 < y1.
 view topz(z: int)
-topz(max(z)) :- under(_, _, z).
+topz(max(z)) :- under(_, _, z, _, _, _, _, _, _, _, _, _, _).
+view hit_at(b: str, y: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
+hit_at(b, y, px, py, x, yy, w, h, x0, y0, x1, y1) :- under(b, y, z, px, py, x, yy, w, h, x0, y0, x1, y1), topz(z).
 view hit(b: str, y: int)
-hit(b, y) :- under(b, y, z), topz(z).
+hit(b, y) :- hit_at(b, y, _, _, _, _, _, _, _, _, _, _).
 view hitel(k: str, y: int)
 hitel(k, y) :- hit(b, y), box(b, y, k, _).
 
@@ -1402,6 +1406,14 @@ always widget_pointer(k, y, ph, x, yy) => widget(k, y).
 always fcand(k, y, d) => focusable(k, y).
 always tabbable(k, y, j) => focusable(k, y).
 always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "autofocus", _) || tabbable(k, y, _).
+
+// The box the pointer is on contains it, inside every clip above the box
+// (and only a box that is drawn, the last drawn there, is under it).
+always under(b, y, z, px, py, x, yy, w, h, x0, y0, x1, y1) =>
+  px >= x && px < x + w && py >= yy && py < yy + h && px >= x0 && px < x1 && py >= y0 && py < y1
+  && drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1).
+always hit_at(b, y, px, py, x, yy, w, h, x0, y0, x1, y1) =>
+  px >= x && px < x + w && py >= yy && py < yy + h && px >= x0 && px < x1 && py >= y0 && py < y1.
 
 // A scroll offset is never negative.
 always next scrolled(b, y, off) => off >= 0.

@@ -102,6 +102,8 @@ styles (the host runs it at once).
 
 - Only what is on the page is drawn: every box belongs to an element whose
   parents lead to the root.
+- The box the pointer is on contains the pointer and lies, there, inside every
+  clip above it (proved from the hit test's arithmetic).
 - The app hears of a click only on a clickable element (a button, a link, a
   checkbox, a `[data-click]` element) that the button went down on or inside,
   when it comes up over it or over something inside it.
