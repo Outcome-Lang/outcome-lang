@@ -2045,7 +2045,7 @@ Proof.
   intros D S ev f Hf. unfold inputs_of in Hf. apply filter_In in Hf as [_ Hf].
   apply andb_true_iff in Hf as [Hf _]. unfold input_ok in Hf. unfold has_role.
   destruct (find_decl D (fst f)) as [dcl|]; try discriminate.
-  apply andb_true_iff in Hf as [Hf _]. apply andb_true_iff in Hf as [Hf _]. exact Hf.
+  repeat (apply andb_true_iff in Hf as [Hf _]). exact Hf.
 Qed.
 
 Lemma reach_ev_db_ok : forall fuel p S init st, wf_prog p = true ->

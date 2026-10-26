@@ -11,7 +11,8 @@
     end of this file is the whole interface.
 
     [itick], [iplan_of], [pst_init] and [pst_db] are extracted for the bench
-    and test tools ([runtime/bench/incrcheck.ml], [fzprof.ml]) only: called
+    and test tools ([runtime/bench/incrcheck.ml], [incrprobe.ml], [fzprof.ml],
+    [suite.ml]) only: called
     directly, they bypass the checks [ist_tick] makes before an incremental
     tick (a well-formed program, a sorted, well-typed state, well-typed
     inputs), which [IncrProof.itick_spec] assumes. The server goes through
