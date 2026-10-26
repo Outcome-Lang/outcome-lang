@@ -956,15 +956,23 @@ let term_pad_y = 6
 (* a monospace cell's width, in 1/100 px *)
 let cell_w = lazy (nw_measure 2 "M" * term_fs / 10)
 
-let palette =
-  [| 0x1b2028; 0xf2777a; 0x99cc99; 0xffcc66; 0x6699cc; 0xcc99cc; 0x66cccc; 0xd3d0c8;
-     0x5c6370; 0xff8f91; 0xb5e3a8; 0xffd98a; 0x8fb8e8; 0xe0b3e0; 0x8fe3e3; 0xf2f0ec |]
+(* term.js's themes: the palette, the text and the background *)
+let dark =
+  ( [| 0x1b2028; 0xf2777a; 0x99cc99; 0xffcc66; 0x6699cc; 0xcc99cc; 0x66cccc; 0xd3d0c8;
+       0x5c6370; 0xff8f91; 0xb5e3a8; 0xffd98a; 0x8fb8e8; 0xe0b3e0; 0x8fe3e3; 0xf2f0ec |],
+    0xd6dbe4, 0x0e1116 )
 
-let term_fg = 0xd6dbe4
-let term_bg = 0x0e1116
+let light =
+  ( [| 0x1f2430; 0xc8323c; 0x2e8a4a; 0xa86f0c; 0x2f63b4; 0x9a44a8; 0x1f8790; 0x8a909c;
+       0x5c6370; 0xe0454f; 0x3aa35c; 0xc4841a; 0x4479cc; 0xb25cc0; 0x2aa1ab; 0xb8bdc7 |],
+    0x1f2430, 0xfbfbfc )
 
-(* a color of the screen as #rrggbb (-1, 256, 257: the defaults) *)
-let rgb c ~fg =
+(* the terminals drawn in the light theme (their element's theme="light") *)
+let light_terms : (int, unit) Hashtbl.t = Hashtbl.create 4
+
+(* a color of terminal id's screen as #rrggbb (-1, 256, 257: the defaults) *)
+let rgb ?(id = 0) c ~fg =
+  let palette, term_fg, term_bg = if Hashtbl.mem light_terms id then light else dark in
   let v =
     if c < 0 || c = 256 || c = 257 then (if (fg && c <> 256) || c = 257 then term_fg else term_bg)
     else if c >= 0x1000000 then c - 0x1000000
@@ -989,7 +997,7 @@ let term_ops id ~z ~x ~y ~clip:(c0, c1, c2, c3) =
   (* the box's own padding box clips it too *)
   let clip = Printf.sprintf "%d %d %d %d" (max c0 x) (max c1 y) c2 c3 in
   let col = ref 0 and ops = ref [] in
-  let color c ~fg = 0xFF000000 lor int_of_string ("0x" ^ String.sub (rgb c ~fg) 1 6) in
+  let color c ~fg = 0xFF000000 lor int_of_string ("0x" ^ String.sub (rgb ~id c ~fg) 1 6) in
   List.iteri
     (fun r runs ->
       col := 0;
@@ -1032,11 +1040,19 @@ let terms_in page =
 (* the terminals' boxes, each drawn by the host, with what the element shows
    behind it *)
 let with_terms page =
+  let ts = terms_in page in
+  List.iter
+    (fun ((k, y), id) ->
+      if List.mem ("pattr", [ C.VStr k; C.VInt y; C.VStr "theme"; C.VStr "light" ]) page then Hashtbl.replace light_terms id ()
+      else Hashtbl.remove light_terms id)
+    ts;
   page
   @ List.map
-      (fun ((k, y), _) ->
-        ("pattr", [ C.VStr k; C.VInt y; vstr "style"; vstr (Printf.sprintf "background-color: %s; color: %s" (rgb (-1) ~fg:false) (rgb (-1) ~fg:true)) ]))
-      (terms_in page)
+      (fun ((k, y), id) ->
+        ( "pattr",
+          [ C.VStr k; C.VInt y; vstr "style";
+            vstr (Printf.sprintf "background-color: %s; color: %s" (rgb ~id (-1) ~fg:false) (rgb ~id (-1) ~fg:true)) ] ))
+      ts
 
 (* what the renderer said of the terminals: their sizes, and what was typed into them *)
 let term_outputs page out =
@@ -1187,9 +1203,7 @@ let olr_draw wid ~size ~page ~event =
   go 0 event []
 
 (* a display list, as olr_win.cpp reads it: operations in paint order *)
-let rec display_list out = String.concat "\n" (List.map snd (display_ops out))
-
-and display_ops out =
+let display_ops out =
   let num = function C.VInt z -> Z.to_string z | C.VBool b -> if b then "1" else "0" | _ -> "0" in
   let ops =
     List.filter_map
@@ -1213,28 +1227,41 @@ let cursor_of out =
   | Some c -> c
   | None -> "default"
 
-(* draw window w, after an event (or none: the app's page changed); the
-   app's events that gives *)
 (* what each window shows: the renderer's display list, and its terminals
    (process id, paint order, where, clip) *)
 let shown : (int, ((Z.t * int) * string) list * (int * Z.t * int * int * (int * int * int * int)) list) Hashtbl.t =
   Hashtbl.create 4
 
-let paint wid =
-  match Hashtbl.find_opt shown wid with
-  | None -> ()
-  | Some (ops, terms) ->
-      let tops =
-        List.concat_map
-          (fun (id, z, x, y, clip) -> List.map (fun ((_, layer), l) -> ((z, layer), l)) (term_ops id ~z:0 ~x ~y ~clip))
-          terms
-      in
-      let all = List.stable_sort (fun (a, _) (b, _) -> compare a b) (ops @ tops) in
-      nw_paint wid (String.concat "\n" (List.map snd all))
+(* the terminals the renderer placed on a page *)
+let placed_terms page rout =
+  let ts = terms_in page in
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; _; _; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
+        -> (
+          match List.assoc_opt (k, y) ts with
+          | Some id -> Some (id, z, Z.to_int x, Z.to_int yy, (Z.to_int c0, Z.to_int c1, Z.to_int c2, Z.to_int c3))
+          | None -> None)
+      | _ -> None)
+    rout
+
+(* the display list with each terminal's screen in its place *)
+let compose (ops, terms) =
+  let tops =
+    List.concat_map
+      (fun (id, z, x, y, clip) -> List.map (fun ((_, layer), l) -> ((z, layer), l)) (term_ops id ~z:0 ~x ~y ~clip))
+      terms
+  in
+  String.concat "\n" (List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare a b) (ops @ tops)))
+
+let paint wid = match Hashtbl.find_opt shown wid with Some sh -> nw_paint wid (compose sh) | None -> ()
 
 (* the terminals printed: each window shows them again, as they are now *)
 let repaint_terms () = Hashtbl.iter (fun wid _ -> paint wid) shown
 
+(* draw window w, after an event (or none: the app's page changed); the
+   app's events that gives *)
 let native_render ?(event = []) ?(set_text = []) (w : win) =
   match compute ~boot:false ~viewer:w.wid [] with
   | None -> []
@@ -1242,20 +1269,7 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
       let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
-      let ts = terms_in page in
-      let terms =
-        List.filter_map
-          (fun ((r, vs) : C.fact) ->
-            match (r, vs) with
-            | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; _; _; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
-              -> (
-                match List.assoc_opt (k, y) ts with
-                | Some id -> Some (id, z, Z.to_int x, Z.to_int yy, (Z.to_int c0, Z.to_int c1, Z.to_int c2, Z.to_int c3))
-                | None -> None)
-            | _ -> None)
-          rout
-      in
-      Hashtbl.replace shown w.wid (display_ops rout, terms);
+      Hashtbl.replace shown w.wid (display_ops rout, placed_terms page rout);
       paint w.wid;
       nw_cursor w.wid (cursor_of rout);
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
@@ -1680,8 +1694,10 @@ let screenshot out =
           match compute ~boot:false ~viewer:wid given with Some (st', _) -> state := st' | None -> ())
         (app_events evs))
     evs;
-  let _, o = draw [] in
-  if nw_screenshot (display_list o) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
+  let pg = page () in
+  let _, o = olr_draw wid ~size:(w, h) ~page:pg ~event:[] in
+  term_outputs pg (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") o);
+  if nw_screenshot (compose (display_ops o, placed_terms pg o)) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
   else (prerr_endline "could not write the screenshot"; exit 1)
 
 (* OCaml is entered from the windows' loop, and from loops that run inside
