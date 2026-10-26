@@ -55,6 +55,8 @@ external wv_set_icon : string -> unit = "ol_wv_set_icon"
 external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
 external wv_window : int -> string -> unit = "ol_wv_window"
 external open_url : string -> unit = "ol_open_url"
+external wv_navigate : int -> string -> unit = "ol_wv_navigate"
+external wv_quit : unit -> unit = "ol_wv_quit"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
 external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
 external pty_write : int -> string -> unit = "ol_pty_write"
@@ -754,6 +756,41 @@ let render ?(set_text = []) (w : win) =
 
 let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windows
 
+(* Browser windows: browser(id, url) facts say which are open, at which page
+   (a window of the system's web view, not the app's page; the user can go
+   elsewhere in it). Their window ids are apart from the app's windows'. *)
+let browser_base = 1_000_000_000_000_000
+let browsers : (int, string) Hashtbl.t = Hashtbl.create 4
+
+let reconcile_browsers out =
+  let want =
+    List.filter_map
+      (function
+        | [ C.VInt id; C.VStr u ] ->
+            let low = String.lowercase_ascii u in
+            let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
+            if starts "http://" || starts "https://" then Some (Z.to_int id, u) else None
+        | _ -> None)
+      (rows_of out "browser")
+  in
+  List.iter
+    (fun (b, u) ->
+      match Hashtbl.find_opt browsers b with
+      | Some u0 when u0 = u -> ()
+      | Some _ -> Hashtbl.replace browsers b u; wv_navigate (browser_base + b) u
+      | None ->
+          Hashtbl.replace browsers b u;
+          wv_create (browser_base + b) (flag "--debug") u false;
+          wv_navigate (browser_base + b) u)
+    want;
+  Hashtbl.iter
+    (fun b _ ->
+      if not (List.mem_assoc b want) then begin
+        wv_close (browser_base + b);
+        Hashtbl.remove browsers b
+      end)
+    (Hashtbl.copy browsers)
+
 (* the windows the app's window facts ask for: new ones first, so the last
    one open is never closed before its successor opens *)
 let reconcile_windows out =
@@ -830,6 +867,7 @@ let tick ?viewer (given : (string * C.value list) list) =
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
       reconcile_windows out;
+      reconcile_browsers out;
       List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");
       render_all ~set_text:(rows "set_text") ()
 
@@ -881,8 +919,17 @@ and drain () =
       else if kind = ev_notice then Queue.add ("notice_clicked", [ vint code ]) pending
       else if kind = ev_picked then Queue.add ("folder_picked", [ vint code; vstr data ]) pending
       else if kind = ev_closed then begin
-        Hashtbl.remove windows code;
-        if not !legacy then Queue.add ("window_closed", [ vint code ]) pending
+        let wid = match int_of_string_opt data with Some w -> w | None -> min_int in
+        if wid >= browser_base / 2 then begin
+          Hashtbl.remove browsers (wid - browser_base);
+          Queue.add ("browser_closed", [ vint (wid - browser_base) ]) pending
+        end
+        else if wid <> min_int then begin
+          Hashtbl.remove windows wid;
+          (* the app's last window closed while browsers were open: they go too *)
+          if Hashtbl.length windows = 0 then wv_quit ()
+          else if not !legacy then Queue.add ("window_closed", [ vint wid ]) pending
+        end
       end
       else if kind = ev_exec then
         match Hashtbl.find_opt jobs h with

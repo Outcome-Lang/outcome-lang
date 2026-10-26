@@ -75,6 +75,12 @@
 // The OS:
 //   open_url(rid, url)               open a web page (http or https only) in the
 //                                    system's browser
+//   browser(id, url)                 a browser window of the app's own (the
+//                                    OS's web view), at url, drawn like
+//                                    windows: it opens when the fact appears,
+//                                    goes to a new url when it changes, and
+//                                    closes when it goes
+//   browser_closed(rid, id)          the user closed one
 //   notify(rid, key, title, body)    show an OS notification; clicking it
 //                                    gives notice_clicked (and raises the
 //                                    window the tick names with raise_window,
@@ -108,6 +114,8 @@ input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)
+output browser(id: int, url: str)
+input  browser_closed(rid: int, id: int)
 input  piped(rid: int, id: int, code: int)
 
 output pick_folder(rid: int, key: int, title: str)

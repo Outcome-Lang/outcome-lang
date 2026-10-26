@@ -45,6 +45,13 @@ extern char **environ;
 
 static const int EV_CLOSED = 6;
 
+// a window the user closed: its id, as text (an id may not fit an int)
+static void push_closed(intnat wid) {
+  char buf[32];
+  int n = snprintf(buf, sizeof buf, "%lld", (long long)wid);
+  ol_push_event(EV_CLOSED, 0, buf, (size_t)n, 0);
+}
+
 static std::map<intnat, webview_t> wins; // the open windows, by the app's id for them
 static webview_t first_wv = nullptr;   // the first window made (dispatch, off Windows)
 static bool blocking = false;          // the runtime is released: the windows' loop is running
@@ -210,7 +217,7 @@ static LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT
     webview_t w = win_of(wid);
     if (w) {
       wins.erase(wid);
-      ol_push_event(EV_CLOSED, 0, nullptr, 0, (int)wid);
+      push_closed(wid);
       PostMessageW(msg_hwnd, MSG_FREE, 0, (LPARAM)w);
     }
   }
@@ -327,7 +334,7 @@ static void os_notify(const char *title, const char *body, int, const char *) {
 static void closed_by_user(intnat wid) {
   if (wins.size() > 1 && wins.count(wid)) {
     wins.erase(wid);
-    ol_push_event(EV_CLOSED, 0, nullptr, 0, (int)wid);
+    push_closed(wid);
   }
 }
 
@@ -585,6 +592,18 @@ extern "C" value ol_stamp_icon(value exe, value png) {
   (void)png;
   return Val_false;
 #endif
+}
+
+// a window shows a web page (a browser window, not the app's page)
+extern "C" value ol_wv_navigate(value vwid, value url) {
+  if (webview_t w = win_of(Long_val(vwid))) webview_navigate(w, String_val(url));
+  return Val_unit;
+}
+
+// every window closes: the app ends
+extern "C" value ol_wv_quit(value unit) {
+  if (webview_t w = any_win()) webview_terminate(w);
+  return unit;
 }
 
 // a web page in the system's browser (the caller checks it is http or https)
