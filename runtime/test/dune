@@ -11,3 +11,9 @@
  (build_if (>= %{ocaml_version} 5.0))
  (libraries oc_core ollang olc unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
+
+; migrations: a database of one version of a program opened by the next
+(test
+ (name migrate_checks)
+ (modules migrate_checks)
+ (libraries oc_core ollang olc unix))

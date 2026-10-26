@@ -92,6 +92,9 @@ type program = {
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
   nets : net_info list; (* outbound requests *)
   enums : (string * string list) list; (* each enum and its cases *)
+  stored : (string * string) list;
+      (* inputs that read a stored table when the database is migrated: input, table *)
+  stored_keys : (string * int list) list; (* their keys: checked on the stored facts *)
   egress_report : string list; (* each request's contract, proved *)
   pspec : (string * int) list; (* partitioned relations and their partition columns (Partition.v) *)
   part_report : string list; (* what runs in parallel *)
@@ -2376,6 +2379,16 @@ let compile ?(file = "") (src : string) : program =
         ri.cols)
     rels;
   List.iter (fun (_, (params, _, p)) -> List.iter (fun (_, t) -> check_sty c p t) params) fns;
+  (* an input that reads a stored table, when the database is migrated *)
+  List.iter
+    (function
+      | DStored (r, t, p) ->
+          if List.exists (function DStored (r', t', _) -> r' <> r && t' = t | _ -> false) decls then
+            error p "two inputs read the stored table %s" t;
+          if List.exists (function DPort (r', _, _, _) -> r' = r | _ -> false) decls then
+            error p "%s reads a stored table, so it is not also a port's" r
+      | _ -> ())
+    decls;
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
   let rules =
@@ -2528,12 +2541,16 @@ let compile ?(file = "") (src : string) : program =
         dom_keys
   in
   let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
-  let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names)) keys_c in
+  (* keys of the inputs that read stored tables: assumed, and checked on the
+     stored facts when the database is migrated (no other tick has such facts) *)
+  let stored_names = List.filter_map (function DStored (r, _, _) -> Some r | _ -> None) decls in
+  let stored_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r stored_names then Some (r, ks) else None) keys_c in
+  let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names) && not (List.mem r stored_names)) keys_c in
   let keys = List.map (fun (k, _, _) -> k) keys_c in
   let answers = List.map (fun (a, _, _) -> a) answers_c in
   (* Properties: proved here, by the verified checker, or the program is rejected. *)
   let elaborated =
-    let contracts = List.filter_map (function DPort (r, true, _, _) -> Some r | _ -> None) decls in
+    let contracts = List.filter_map (function DPort (r, true, _, _) | DStored (r, _, _) -> Some r | _ -> None) decls in
     List.filter_map (function DProp d -> Some (d, elab_prop ~contracts c d) | _ -> None) decls
   in
   (* What the platform proves about its input facts (Platform.v), for the
@@ -2544,7 +2561,11 @@ let compile ?(file = "") (src : string) : program =
   (* a property of what a port sends is its contract: checked on entry
      (Platform.inputs_of drops a message that breaks it), so it holds *)
   let contract_decls, elaborated =
-    List.partition (fun (d, _) -> List.exists (fun (r, inc, _, _) -> inc && r = d.prel) ports) elaborated
+    List.partition
+      (fun (d, _) ->
+        List.exists (fun (r, inc, _, _) -> inc && r = d.prel) ports
+        || List.exists (function DStored (r, _, _) -> r = d.prel | _ -> false) decls)
+      elaborated
   in
   List.iter
     (fun (d, (_, (pr : C.prop))) ->
@@ -2693,7 +2714,7 @@ let compile ?(file = "") (src : string) : program =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts }
        @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
-    @ imported_keys
+    @ imported_keys @ stored_keys
   in
   if trace then
     Printf.eprintf "      keys of inputs: %s
@@ -3383,7 +3404,8 @@ let compile ?(file = "") (src : string) : program =
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
-    nets; egress_report; enums = c.enums }
+    nets; egress_report; enums = c.enums;
+    stored = List.filter_map (function DStored (r, t, _) -> Some (r, t) | _ -> None) decls; stored_keys }
 
 (* A server and the client program it serves must agree on every message:
    what one sends, the other receives, with the same field types. *)

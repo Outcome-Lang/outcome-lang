@@ -139,6 +139,11 @@ let schema_of ?(enums = []) rels =
          n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ schema_ty enums t) cols) ^ ")")
        rels)
 
+let defs_of str =
+  List.filter_map
+    (fun d -> match String.index_opt d '(' with Some i -> Some (String.sub d 0 i, d) | None -> None)
+    (String.split_on_char ';' str)
+
 let meta_get db key =
   let st = Sqlite3.prepare db "SELECT value FROM ol_meta WHERE key = ?" in
   check db (Sqlite3.bind st 1 (Sqlite3.Data.TEXT key)) "bind";
@@ -210,7 +215,7 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
         | None -> ());
        meta_set db "schema" schema
    | Some s when s <> schema ->
-       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file, or ol run --dev, which drops changed relations)"
+       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(to migrate it, declare an input that reads each changed table in its old shape, input old_t(...) from stored t, and next rules that make the new state from it: LANGUAGE.md, "Migrations"; or use a new database file, or ol run --dev, which drops changed relations)"
          path s schema
    | _ -> ());
   List.iter
@@ -251,6 +256,115 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   in
   let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
   ({ db; rels = stores }, facts, last_rid, fresh)
+
+(* ---------- migrating ----------
+
+   A database written for another shape of the program's state is migrated
+   when the program says how: [input old_todo(...) from stored todo] reads
+   the stored table [todo] in its old shape (Elab.program.stored), and the
+   program's next rules make the new state from it. [migration] reads, and
+   changes nothing: the state relations whose shape did not change, and the
+   old facts of the changed ones as facts of those inputs. The server runs one
+   tick on them (Server.migrate); [commit] then writes the new state and the
+   new schema in one transaction, so a crash leaves the old database as it
+   was. Nothing is migrated without a declaration for it: a stored table whose
+   shape changed and that no input reads is refused, as before. *)
+
+type migration = {
+  kept : db; (* the stored facts of the relations whose shape did not change *)
+  old : db; (* the stored facts of the others, as facts of the inputs that read them *)
+  changed : string list; (* the tables read in their old shape *)
+  last_rid : int; (* the stored last tick id *)
+  commit : db -> int -> unit; (* writes the new state, schema and last tick id *)
+}
+
+let migration (path : string) (p : Elab.program) : migration option =
+  if p.Elab.stored = [] || not (Sys.file_exists path) then None
+  else
+    let db = Sqlite3.db_open path in
+    let close () = ignore (Sqlite3.db_close db) in
+    match (try meta_get db "schema" with _ -> None) with
+    | None -> close (); None
+    | Some s ->
+        let rels = state_rels p in
+        let schema = schema_of ~enums:p.Elab.enums rels in
+        if s = schema || additions s schema <> None then (close (); None)
+        else begin
+          let old = defs_of s and now = defs_of schema in
+          let changed = List.filter (fun (n, d) -> List.assoc_opt n now <> Some d) old in
+          let input_of table = List.find_opt (fun (_, t) -> t = table) p.Elab.stored in
+          let cols_of r = match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
+          (* each changed table is read by an input of exactly its old shape *)
+          List.iter
+            (fun (n, d) ->
+              match input_of n with
+              | None ->
+                  close ();
+                  fail
+                    "%s stores %s, which the program %s; to migrate it, declare an input that reads it in that shape, as in\n  input old_%s(...) from stored %s\nand next rules that make the new state from it"
+                    path d (if List.mem_assoc n now then "now declares as " ^ List.assoc n now else "no longer has") n n
+              | Some (inp, _) ->
+                  let want = schema_of ~enums:p.Elab.enums [ (n, cols_of inp) ] in
+                  if want <> d then begin
+                    close ();
+                    fail "%s stores %s, but the input %s reads it as %s: declare it with exactly the stored columns" path d inp want
+                  end)
+            changed;
+          let read table rel cols =
+            let st =
+              Sqlite3.prepare db
+                (Printf.sprintf "SELECT %s FROM %s" (String.concat ", " (List.map (fun (c, _) -> quote c) cols)) (quote table))
+            in
+            let acc = ref [] in
+            while Sqlite3.step st = Sqlite3.Rc.ROW do
+              acc := (rel, List.mapi (fun i (_, t) -> of_data t (Sqlite3.column st i)) cols) :: !acc
+            done;
+            ignore (Sqlite3.finalize st);
+            !acc
+          in
+          let kept =
+            List.concat_map (fun (n, cols) -> if List.mem_assoc n changed || not (List.mem_assoc n old) then [] else read n n cols) rels
+          in
+          let olds =
+            List.concat_map
+              (fun (n, _) -> match input_of n with Some (inp, _) -> read n inp (cols_of inp) | None -> [])
+              changed
+          in
+          let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
+          close ();
+          let commit (state : db) (last_rid : int) =
+            let db = Sqlite3.db_open path in
+            exec db "PRAGMA journal_mode=DELETE";
+            exec db "PRAGMA synchronous=FULL";
+            exec db "BEGIN IMMEDIATE";
+            (try
+               List.iter (fun (n, _) -> exec db (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote n))) changed;
+               List.iter
+                 (fun (n, cols) ->
+                   exec db
+                     (Printf.sprintf "CREATE TABLE IF NOT EXISTS %s (%s, PRIMARY KEY (%s)) WITHOUT ROWID" (quote n)
+                        (String.concat ", " (List.map (fun (c, t) -> quote c ^ " " ^ sql_type t ^ " NOT NULL") cols))
+                        (String.concat ", " (List.map (fun (c, _) -> quote c) cols)));
+                   exec db (Printf.sprintf "DELETE FROM %s" (quote n));
+                   let ins =
+                     Sqlite3.prepare db
+                       (Printf.sprintf "INSERT OR IGNORE INTO %s VALUES (%s)" (quote n)
+                          (String.concat ", " (List.map (fun _ -> "?") cols)))
+                   in
+                   List.iter (fun (r, vs) -> if r = n then run_stmt db ins (args_of cols vs) "insert") state;
+                   ignore (Sqlite3.finalize ins))
+                 rels;
+               meta_set db "schema" schema;
+               meta_set db "last_rid" (string_of_int last_rid);
+               exec db "COMMIT"
+             with e ->
+               ignore (Sqlite3.exec db "ROLLBACK");
+               ignore (Sqlite3.db_close db);
+               raise e);
+            ignore (Sqlite3.db_close db)
+          in
+          Some { kept; old = olds; changed = List.map fst changed; last_rid; commit }
+        end
 
 (* ---------- writing ---------- *)
 

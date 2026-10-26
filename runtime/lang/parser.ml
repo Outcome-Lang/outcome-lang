@@ -356,6 +356,14 @@ let rec parse_decl s =
       (* a port: [input r(...) from media], [output r(...) to media] *)
       let port_name t = match t with IDENT x when x <> "client" && x <> "server" && x <> "net" -> Some x | _ -> None in
       (match (peek s, port_name (peek2 s)) with
+       | KW "from", Some "stored" ->
+           (* [input old_todo(...) from stored todo]: a stored table, read in its
+              old shape when the database is migrated *)
+           advance s;
+           advance s;
+           let table = ident s in
+           if role <> RInput then error p "only an input reads a stored table";
+           extra := DStored (name, table, p) :: !extra
        | KW "from", Some port | IDENT "to", Some port ->
            let incoming = peek s = KW "from" in
            advance s;

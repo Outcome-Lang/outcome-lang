@@ -104,6 +104,9 @@ type decl =
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DStored of string * string * pos
+      (* [input old_todo(...) from stored todo]: the input that holds, when the database is
+         migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)

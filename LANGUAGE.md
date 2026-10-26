@@ -20,7 +20,7 @@ commit fails, every tick in it is rolled back and answered with a 500.
 (not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
 Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
-schema is refused rather than misread, except one that only lacks relations the program adds:
+schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
 
 ## Relations
@@ -918,6 +918,40 @@ every core rule (templates and typed messages included) with its line. Nothing i
 shortened, every operation is parenthesized, and variables keep their core names (one
 the compiler made for an expression starts with `%`). The output depends only on the
 program, so it can be kept beside it and diffed when the compiler changes.
+
+### Migrations: when the state changes shape
+
+A database is written for the shape of the program's state relations, and a program
+whose state has another shape (a new column, a renamed one, a relation split in two)
+says how to make the new state from the old:
+
+```
+// the stored table todo, read in its old shape
+input old_todo(id: int, title: str, done: bool) from stored todo
+always old_todo(id, title, done) => title != "" && len(title) <= 200.
+key old_todo(id).
+
+state todo(id: int, title: str, done: bool, prio: int)
+next todo(id, t, d, 0) :- old_todo(id, t, d).
+next todo(id, t, d, p) :- todo(id, t, d, p), not touched(id), not old_todo(id, _, _).
+```
+
+An input `from stored T` reads the stored table `T` in its old shape (declare it with
+exactly the stored columns). When `ol run --db` opens a database whose schema differs, it
+runs one tick: the state is the relations whose shape did not change, the inputs are the
+old facts, and the program's `next` rules make the new state. In every other tick these
+inputs have no facts, so those rules never fire. What the program says of an old input
+(`always`, `key`) is assumed by the proofs and checked on the stored facts before
+anything is migrated; the new state is then checked like any stored state, and written,
+with the new schema, in one transaction (a crash leaves the old database as it was).
+
+So the migration is proved like any rule: a migration that breaks a property or a key is
+a compile error (`next todo(id, t, d, -1) :- old_todo(id, t, d).` breaks a `prio >= 0`).
+The carry-over rule needs `not old_todo(id, _, _)` for the key to be proved, since the
+checker cannot know the new relation is empty when the old one is read; `ol check` suggests
+it. A stored table whose shape changed and that no input reads is refused, as before, and
+so are stored facts that break what the program says of them. `runtime/test/migrate_checks.ml`
+checks all of this.
 
 ### The proof cache
 

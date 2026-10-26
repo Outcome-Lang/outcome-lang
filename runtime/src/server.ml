@@ -1006,6 +1006,51 @@ let ws_read st c w =
       in
       try frames () with Websocket.Protocol _ -> drop c)
 
+(* A database written for another shape of the state (Storage.migration):
+   one tick, from the state relations that did not change, with the old facts
+   of the others as inputs ([input old_todo(...) from stored todo]); the
+   program's next rules make the new state. Its properties are proved for
+   those rules like for any (given what the program says of the old facts,
+   which is checked here first), and load_state checks the result as it checks
+   any stored state. *)
+let migrate (p : Elab.program) path =
+  match Storage.migration path p with
+  | None -> ()
+  | Some m ->
+      let decls = p.Elab.prog.decls in
+      let bad = List.filter (fun f -> not (db_okb decls [ f ] && inv_check p.Elab.contracts (norm m.Storage.old) [ f ])) m.Storage.old in
+      if bad <> [] then begin
+        Printf.eprintf "%s: the stored facts break what the program says of them (always ... of the inputs that read them); %d fact%s, e.g.:\n"
+          path (List.length bad) (if List.length bad = 1 then "" else "s");
+        List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) bad;
+        exit 1
+      end;
+      List.iter
+        (fun (r, ks) ->
+          if not (key_check (norm m.Storage.old) r ks) then begin
+            Printf.eprintf "%s: the stored facts break key %s, which the program says they meet: two facts share it\n" path r;
+            exit 1
+          end)
+        p.Elab.stored_keys;
+      let rid = m.Storage.last_rid + 1 in
+      let z = Zint.z_of_int rid in
+      let declared r = List.mem_assoc r p.Elab.rels in
+      let inputs =
+        m.Storage.old
+        @ (if declared "tick" then [ ("tick", [ VInt z ]) ] else [])
+        @ if declared "time" then [ ("time", [ VInt z; VInt (Zint.z_of_int (int_of_float (Unix.gettimeofday () *. 1000.))) ]) ] else []
+      in
+      match tick 100_000 p.Elab.prog (add_facts m.Storage.kept []) (add_facts inputs []) with
+      | None ->
+          Printf.eprintf "%s: migrating it did not reach a fixpoint\n" path;
+          exit 1
+      | Some (state', _) ->
+          m.Storage.commit state' rid;
+          let count r db = List.length (List.filter (fun (r', _) -> r' = r) db) in
+          Printf.printf "%s: migrated %s (%d old facts read; now %s)\n%!" path (String.concat ", " m.Storage.changed)
+            (List.length m.Storage.old)
+            (String.concat ", " (List.map (fun t -> Printf.sprintf "%d %s" (count t state') t) m.Storage.changed))
+
 (* [tick] works on a strictly sorted state and keeps it so
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
 let load_state (p : Elab.program) ~db_path ~import =
@@ -1036,6 +1081,7 @@ let load_state (p : Elab.program) ~db_path ~import =
   match db_path with
   | None -> mk p.Elab.init 0 None
   | Some path ->
+      migrate p path;
       let store, stored, last_rid, fresh = Storage.open_db path p in
       if fresh then begin
         (* A new database starts from the program's init facts, or from an
