@@ -47,9 +47,14 @@ Fixpoint facts_eqb (a b : list fact) : bool :=
 
 Definition nonempty {A} (l : list A) : bool := match l with [] => false | _ => true end.
 
-(** Every fact of a map (of the relations [keep] accepts), sorted. *)
+(** Every fact of a map (of the relations [keep] accepts), sorted. The
+    relations are taken in key order, which is the order of their names, so
+    the list is already sorted when each relation's facts are (they always
+    are in a map built by [rm_add]): [norm] then only checks it, instead of
+    sorting the whole state on every tick. *)
 Definition rm_facts (keep : rel -> bool) (m : rmap) : db :=
-  norm (VMap.fold (fun k e acc => match k with VStr r => if keep r then fst e ++ acc else acc | _ => acc end) m []).
+  norm (flat_map (fun p => match fst p with VStr r => if keep r then fst (snd p) else [] | _ => [] end)
+                 (VMap.elements m)).
 
 (** ** Strata, re-evaluated only when what they read changed *)
 

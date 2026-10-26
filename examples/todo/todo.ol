@@ -98,9 +98,12 @@ view cleared(id: int)
 cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
 
 // Toggled todos flip, deleted and cleared ones go, and the rest are kept.
-change todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+// (The checker cannot see that a toggle and a clear never come in one tick,
+// so the program says which wins: a deleted todo is not also toggled.)
+update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
 delete todo(id, _, _) :- target("delete", id).
 delete todo(id, _, _) :- cleared(id).
+prefer delete todo.
 keep todo.
 
 redirect(rid, "/") :- request(rid, "POST", _).

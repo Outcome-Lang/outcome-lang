@@ -43,7 +43,7 @@ new_epoch(n, l, a, b, c, d) :-
   form(rid, "get10", sa), form(rid, "get100", sb), form(rid, "get1000", sc), form(rid, "post1000", sd),
   some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd).
 
-change epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
+upsert epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
 keep epoch.
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
@@ -51,7 +51,7 @@ view new_score(n: int, geo: int)
 new_score(n, g) :-
   request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
   some(n) = int(sn), some(g) = int(sg).
-change score(n, g) :- new_score(n, g).
+upsert score(n, g) :- new_score(n, g).
 keep score.
 
 view new_result(n: int, bench: str, ol: int, rust: int)
@@ -59,7 +59,7 @@ new_result(n, b, o, r) :-
   request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, sn), segment(rid, 2, b),
   segment(rid, 3, so), segment(rid, 4, sr),
   some(n) = int(sn), some(o) = int(so), some(r) = int(sr).
-change result(n, b, o, r) :- new_result(n, b, o, r).
+upsert result(n, b, o, r) :- new_result(n, b, o, r).
 keep result.
 
 redirect(rid, "/") :- request(rid, "POST", _).

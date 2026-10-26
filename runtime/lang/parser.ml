@@ -788,17 +788,26 @@ let rec parse_decl s =
   | KW "next" ->
       advance s;
       rule_rest s p true (parse_head s)
-  (* change R(...) :- ..., delete R(...) :- ..., add R(...) :- ..., keep R. *)
-  | IDENT (("change" | "delete" | "add") as k) when (match peek2 s with IDENT _ -> true | _ -> false) -> (
+  (* update R(...) :- ..., upsert ..., delete ..., add ..., keep R., rebuild R., prefer delete R. *)
+  | IDENT "change" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      error p
+        "change is now update (the key must have a fact: an update of a missing key does nothing, and R#missing says so) or upsert (makes the fact if the key has none)"
+  | IDENT (("update" | "upsert" | "delete" | "add") as k) when (match peek2 s with IDENT _ -> true | _ -> false) -> (
       advance s;
       match rule_rest s p true (parse_head s) with
       | DRule (_, h, body) -> DUpdate (k, h, body)
       | d -> d)
-  | IDENT "keep" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+  | IDENT (("keep" | "rebuild") as k) when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let r = ident s in
       expect_sym s ".";
-      DKeep (r, p)
+      if k = "keep" then DKeep (r, p) else DRebuild (r, p)
+  | IDENT "prefer" when (match peek2 s with IDENT ("delete" | "update") -> true | _ -> false) ->
+      advance s;
+      let k = ident s in
+      let r = ident s in
+      expect_sym s ".";
+      DPrefer (k, r, p)
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 

@@ -2,7 +2,8 @@
 
     [eventually R(xs), conds => Q1(..) | Q2(..) by D] says: whenever the
     state has a fact [R(xs)] meeting [conds], one of the goal facts is made
-    no later than the first tick whose time ([rid]) is at least [D]. A goal
+    no later than the first tick of the trigger event ([tick] by default, or
+    e.g. [clock]) whose time ([rid]) is at least [D]. A goal
     is a fact of a tick (a view, an output, an input) or of the next state.
 
     It rests on two obligations about one tick, each shown by a certificate
@@ -18,7 +19,25 @@
     body holds (the tick's facts are closed under its rules, and the next
     state holds every consequence of the next rules); use the properties of
     a known fact. Main results: [lcheck_sound] (one tick) and
-    [eventually_met] (a run of ticks). *)
+    [eventually_met] (a run of ticks).
+
+    What is assumed. [eventually_met] is about a run in which every tick
+    succeeds ([run]; a tick that runs out of fuel, or that the runtime rolls
+    back, is not in it), and it assumes the run contains an event at or past
+    the deadline whose inputs hold the trigger fact ([lv_trig], e.g.
+    [clock(rid)]). What is guaranteed: a goal is met at that tick at the
+    latest, because every earlier tick keeps the source fact or meets a
+    goal, and a tick at or past the deadline with the trigger meets one,
+    given the source fact is still there. Nothing here proves that such a
+    tick ever arrives: that is the platform's job (its clock sends a [clock]
+    event every second), outside the verified core.
+
+    A goal may name an input relation, and the deadline obligation starts
+    from the facts [tick(rid)] and the trigger's fact. A goal on either of
+    those relations is met trivially, by the trigger
+    tick itself, and says nothing about the program. The checker accepts
+    such a goal (it is true, just empty); rejecting it belongs in the
+    compiler, which can explain why. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static Answers.
@@ -1661,10 +1680,17 @@ Proof.
 Qed.
 
 (** The theorem: from a reachable state with a source fact meeting the
-    conditions, in any run, a goal is met by the first tick at or past the
-    deadline (at the latest): the first whose time ([time(rid, ms)]) is at or past
-    it, of the event named. With the platform's clock tick every second,
-    that is within about a second of the deadline. *)
+    conditions, take any run of successful ticks ([run]) in which the [k]-th
+    event is at or past the deadline ([dl <= ev_time ev], its time: [time(rid, ms)]) and carries the
+    trigger fact [lv_trig(rid)]. Then a goal is met in one of the first
+    [k + 1] ticks: at the [k]-th at the latest, or earlier (while the source
+    fact persists, every tick either keeps it or meets a goal).
+
+    Assumed, not proved: that such an event exists in the run, and that the
+    ticks up to it succeed. The arrival of a trigger tick after the deadline
+    is the platform's job: with its clock event every second, the first is
+    within about a second of the deadline. A goal on [tick] or the trigger
+    relation itself is met trivially by that tick (see the header). *)
 Theorem eventually_met : forall fuel p S U init lv k st evs ev vs dl,
   let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->

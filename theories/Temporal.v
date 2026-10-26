@@ -15,7 +15,8 @@
       only as a goal (the [@next] properties are never hypotheses: they say
       something about two consecutive ticks, not about one).
     - [tick_next]: one tick: every fact of the next state satisfies its
-      [@next] properties in that tick's facts.
+      [@next] properties in that tick's facts (the [d] with
+      [run_strata fuel (strata p) (add_facts inp st) = Some d]).
     - [reach_next]: for every tick of every run, under no assumptions. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
@@ -140,15 +141,18 @@ Proof.
 Qed.
 
 (** Each fact of the next state satisfies its [@next] properties in [d], the
-    facts of the tick that produced it (which include the old state and the
-    inputs). *)
+    facts of the tick that produced it: [d] is what the strata compute from
+    the old state and the inputs (the [run_strata] equation pins it), so it
+    holds exactly the old state, the inputs and what the rules derive from
+    them, and nothing else. *)
 Theorem tick_next : forall fuel p I N st inp st' out,
   wf_prog p = true -> props_ok p I = true -> next_ok p I N = true ->
   db_ok (decls p) st -> db_ok (decls p) inp ->
   (forall f, In f st -> inv_fact I (in_db st) f) ->
   (forall f, In f inp -> inv_fact I (in_db inp) f) ->
   tick fuel p st inp = Some (st', out) ->
-  exists d, (forall f, In f st -> In f d) /\ (forall f, In f inp -> In f d) /\
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+    (forall f, In f st -> In f d) /\ (forall f, In f inp -> In f d) /\
     (forall f, In f st' -> forall pr, In (fst f, pr) N -> prop_holds (in_db d) pr (snd f)).
 Proof.
   intros fuel p I N st inp st' out Hwf Hok Hn Hst Hinp Hist Hiinp Ht.
@@ -162,7 +166,7 @@ Proof.
   assert (Hm : strata_model (strata p) (in_db (add_facts inp st)) (in_db d))
     by (eapply run_strata_model; eauto using wf_strata_ok).
   assert (Hbase : sub (in_db (add_facts inp st)) (in_db d)) by (eapply strata_model_sub; eauto).
-  exists d. split; [| split].
+  exists d. split; [reflexivity |]. split; [| split].
   - intros f Hf. apply Hbase. apply add_facts_keep. exact Hf.
   - intros f Hf. apply Hbase. apply add_facts_in. exact Hf.
   - intros f Hf pr Hpr. pose proof Hf as Hf0. rewrite <- Hst'e in Hf.
@@ -209,7 +213,8 @@ Theorem reach_next : forall fuel p S U N init st ev st' out,
   no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
-  exists d, (forall f, In f st -> In f d) /\ (forall f, In f (inputs_of (decls p) S ev) -> In f d) /\
+  exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+    (forall f, In f st -> In f d) /\ (forall f, In f (inputs_of (decls p) S ev) -> In f d) /\
     (forall f, In f st' -> forall pr, In (fst f, pr) N -> prop_holds (in_db d) pr (snd f)).
 Proof.
   intros fuel p S U N init st ev st' out I Hwf Hok Hn HU Hdb Hinit Hr Ht.

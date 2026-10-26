@@ -12,7 +12,15 @@
     - [saturate_least_model]: the evaluator's fixpoint is the least model.
     - [least_model_supported]: every derived fact has a reason.
     - [tick_correct], [tick_spec_functional]: [tick] computes the declarative
-      semantics, and that semantics determines the outputs and next state. *)
+      semantics, and that semantics determines the outputs and next state.
+
+    Each stratum's model is closed under that stratum's rules only. That the
+    final facts of a tick are closed under every rule of the program, an
+    earlier stratum's included, is a separate theorem,
+    [Static.strata_closed]: it needs the half of [strat_ok] that says no rule
+    reads (positively or negatively) a relation defined in a later stratum,
+    so a later stratum cannot add facts that would make an earlier rule
+    fire. *)
 
 From Stdlib Require Import String List Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety.
@@ -774,12 +782,7 @@ Proof.
     econstructor; eauto using saturate_least_model.
 Qed.
 
-Lemma mem_In : forall x l, mem x l = true <-> In x l.
-Proof.
-  unfold mem. intros x l. rewrite existsb_exists. split.
-  - intros [y [Hy Heq]]. apply String.eqb_eq in Heq. subst. auto.
-  - intros H. exists x. rewrite String.eqb_refl. auto.
-Qed.
+(* [mem_In] is [Safety.mem_In]. *)
 
 Lemma wf_strata_ok : forall p, wf_prog p = true -> strata_ok (decls p) (strata p).
 Proof.

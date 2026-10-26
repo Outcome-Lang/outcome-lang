@@ -15,7 +15,26 @@
     The cached checks ([*_c]) take that memory as an oracle and are proved to
     imply the original checks, assuming only that the oracle never says an
     obligation holds when it does not ([cache_ok]). The main theorems are
-    unchanged: they still take [props_ok p I = true] and so on. *)
+    unchanged: they still take [props_ok p I = true] and so on.
+
+    Two gaps between [cache_ok] and what the compiler does:
+    - The decision procedure's step budget. Here [Props.refute_fuel] is one
+      constant, so [ob_ok] is a fixed function. The extracted code reads it
+      from a mutable budget instead ([Ol_budget.fuel ()], see
+      [extraction/Extract.v]), which [ol --check-budget N] sets, and which the
+      compiler varies within a compile (for inferred lemmas) and which can
+      differ between compiles. So a remembered [true] may have been computed
+      at another budget than the one [ob_ok] names: the compiler's cache
+      satisfies "the obligation holds at some budget", not [cache_ok] as
+      stated. This is harmless: [ob_ok] at any budget is sound (every
+      soundness lemma, [refute_sound] first, holds for all fuel), so what a
+      cached [true] promises is still true. Stating it in Rocq would need
+      [refute_fuel] as a parameter of the checks, which lives in [Props.v].
+    - The file. Between compiles the cache is read back from
+      [.ol-cache/FILE.proofs] with no integrity check: it is trusted like
+      the compiler itself, and anyone who can write it can make the compiler
+      accept an obligation that does not hold. Delete the directory (or use
+      [ol check --fresh]) to check everything again. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static Answers.

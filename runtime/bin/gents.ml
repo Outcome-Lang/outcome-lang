@@ -8,14 +8,17 @@
    existing TypeScript or JavaScript front end can talk to an ol server
    without ol's own browser runtime. *)
 
-let ts_ty = function Ast.TyInt -> "number" | Ast.TyBool -> "boolean" | _ -> "string"
+(* An int is exact, as in ol.js: a number when it is a safe integer, a
+   bigint beyond that; going to the server, also a decimal string. *)
+let ts_ty = function Ast.TyInt -> "Int" | Ast.TyBool -> "boolean" | _ -> "string"
+let ts_ty_in = function Ast.TyInt -> "IntIn" | t -> ts_ty t
 let kind_ty = function Ast.TyInt -> "int" | Ast.TyBool -> "bool" | _ -> "str"
 
 let camel s =
   String.concat ""
     (List.map String.capitalize_ascii (List.filter (( <> ) "") (String.split_on_char '_' s)))
 
-let fields_ts fs = String.concat "; " (List.map (fun (n, t) -> Printf.sprintf "%s: %s" n (ts_ty t)) fs)
+let fields_ts ?(ty = ts_ty) fs = String.concat "; " (List.map (fun (n, t) -> Printf.sprintf "%s: %s" n (ty t)) fs)
 let kinds fs = "[" ^ String.concat ", " (List.map (fun (_, t) -> Printf.sprintf "%S" (kind_ty t)) fs) ^ "]"
 let names fs = "[" ^ String.concat ", " (List.map (fun (n, _) -> Printf.sprintf "%S" n) fs) ^ "]"
 
@@ -35,8 +38,12 @@ let generate ~(file : string) (p : Elab.program) : string =
   pr "// state arrives as one message per row added or removed (theories/Replica.v).\n\n";
   pr "/* eslint-disable */\n\n";
   (* types *)
+  pr "/** An ol int, exactly: a number when it is a safe integer (|n| < 2^53), a bigint beyond. */\n";
+  pr "export type Int = number | bigint;\n";
+  pr "/** An int going to the server: a safe-integer number, a bigint, or a decimal string. */\n";
+  pr "export type IntIn = number | bigint | string;\n\n";
   pr "/** What the client may send the server. */\nexport interface ToServer {\n";
-  List.iter (fun (n, fs) -> pr "  %s: { %s };\n" n (fields_ts fs)) to_server;
+  List.iter (fun (n, fs) -> pr "  %s: { %s };\n" n (fields_ts ~ty:ts_ty_in fs)) to_server;
   pr "}\n\n/** What the server may send the client. */\nexport interface FromServer {\n";
   List.iter (fun (n, fs) -> pr "  %s: { %s };\n" n (fields_ts fs)) to_client;
   pr "}\n\n";
@@ -61,8 +68,11 @@ const fromUtf8 = new TextDecoder();
 
 function encodeValue(kind: Kind, v: unknown): string {
   if (kind === "int") {
-    if (typeof v !== "number" || !Number.isSafeInteger(v)) throw new TypeError("expected an integer, got " + String(v));
-    return String(v);
+    // exact or refused, never rounded to some other integer (as ol.js)
+    if (typeof v === "bigint") return v.toString();
+    if (typeof v === "number" && Number.isSafeInteger(v)) return String(v);
+    if (typeof v === "string" && /^-?[0-9]+$/.test(v)) return BigInt(v).toString();
+    throw new TypeError("expected an integer (a safe-integer number, a bigint or a decimal string), got " + String(v));
   }
   if (kind === "bool") return v ? "t" : "f";
   const s = String(v);
@@ -72,6 +82,14 @@ function encodeValue(kind: Kind, v: unknown): string {
 /** The wire text of a message (Protocol.encode). */
 export function encode(name: string, kinds: Kind[], values: unknown[]): string {
   return name + values.map((v, i) => " " + encodeValue(kinds[i], v)).join("");
+}
+
+const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** An int from its decimal digits, exactly: a number if it is safe, else a bigint. */
+export function toInt(digits: string): Int {
+  const b = BigInt(digits);
+  return b <= maxSafe && b >= -maxSafe ? Number(b) : b;
 }
 
 /** The fields of a message whose name and kinds are known, or null. */
@@ -92,7 +110,7 @@ export function decodeFields(bytes: Uint8Array, at: number, kinds: Kind[]): unkn
     while (j < bytes.length && bytes[j] >= 48 && bytes[j] <= 57) j++;
     const digits = fromUtf8.decode(bytes.subarray(i, j));
     if (digits === "" || digits === "-") return null;
-    if (kind === "int") { out.push(Number(digits)); i = j; continue; }
+    if (kind === "int") { out.push(toInt(digits)); i = j; continue; }
     if (bytes[j] !== 58) return null;
     const n = Number(digits);
     out.push(fromUtf8.decode(bytes.subarray(j + 1, j + 1 + n)));
@@ -197,7 +215,9 @@ export class OlClient {
     const sign = m.name[0];
     if (sign === "+" || sign === "-") {
       const rows = this.rows.get(m.name.slice(1))!;
-      const key = JSON.stringify(m.values);
+      // a row is named by its wire text without the sign (one encoding per
+      // row; JSON cannot hold a bigint)
+      const key = text.slice(1);
       if (sign === "+") rows.set(key, m.values); else rows.delete(key);
       // a burst of rows (a snapshot) is one change
       if (!this.pending) { this.pending = true; queueMicrotask(() => { this.pending = false; this.publish(); }); }

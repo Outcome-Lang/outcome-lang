@@ -230,7 +230,14 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
         pr "port %s (runs %s): sends it %s; it sends %s\n" port cmd (names p.Elab.ports_out) (names p.Elab.ports_in))
     p.Elab.externs;
   if p.Elab.egress_report <> [] then begin
-    pr "requests to the network, each carrying only what its contract allows (theories/Flow.v, flow_check_sound):\n";
+    (* [flow_check_sound] is about runs in which every tick commits; only a
+       sandbox makes sure that whether a tick is rolled back cannot depend on
+       a secret (no run-time checked outcomes, no fuel limit) *)
+    if !Elab.sandbox then
+      pr "requests to the network, each carrying only what its contract allows (theories/Flow.v, flow_check_sound):\n"
+    else
+      pr
+        "requests to the network, each carrying only what its contract allows in the ticks that commit (theories/Flow.v, flow_check_sound); without --sandbox, whether a tick is rolled back (a checked outcome that fails, running out of fuel, a failed write) can depend on anything, and a rolled-back tick sends nothing:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.egress_report
   end;
   if !Elab.sandbox then
@@ -271,7 +278,8 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
   if p.Elab.live_report <> [] then begin
-    pr "proved to happen (theories/Live.v; by the first tick at or after the deadline, or of the event named):\n";
+    pr
+      "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.live_report
   end;
   if p.Elab.next_report <> [] then begin
@@ -284,7 +292,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
 
 (* The client program a server serves, compiled and checked like the server,
    and checked to agree with it on every message. *)
-let client_of file (p : Elab.program) =
+let client_of ?(strict_ = false) file (p : Elab.program) =
   match p.Elab.client_file with
   | None -> None
   | Some (f, pos) ->
@@ -294,6 +302,9 @@ let client_of file (p : Elab.program) =
         exit 1
       end;
       let c = compile path in
+      (* --strict covers the client too: checking it alone or through its
+         server gives the same answer *)
+      if strict_ then strict path c;
       let cache = !cache_note in
       let errs, report = Elab.check_pair p c in
       if errs <> [] then begin
@@ -336,7 +347,7 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
           match tick 100_000 p.Elab.prog !state inputs with
           | None -> Error "no fixpoint"
           | Some (st', out) -> (
-              match Server.violations p inputs st' out with
+              match Server.violations p ~before:!state inputs st' out with
               | [] ->
                   state := st';
                   Ok (List.sort compare (List.map Zint.show_fact (Server.mine rid out)))
@@ -435,7 +446,7 @@ let () =
       cost_report file p;
       if List.mem "--show-core" rest then show_core p;
       if List.mem "--strict" rest then strict file p;
-      ignore (client_of file p)
+      ignore (client_of ~strict_:(List.mem "--strict" rest) file p)
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -571,7 +582,7 @@ let () =
       let p = compile file in
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
-      let client = client_of file p in
+      let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->

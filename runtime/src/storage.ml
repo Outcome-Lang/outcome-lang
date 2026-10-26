@@ -413,8 +413,10 @@ let end_group (s : t) =
   (try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
   if changes <> [] then !on_commit changes !group_rid
 
-let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
-  let dels, adds = diff old_state new_state in
+(* Writes a state change given as the facts removed and added (the server
+   passes a step's delta, proved to be the difference of its two states:
+   Carried.step_ok; it is [diff old new] for the sorted states ticks make). *)
+let write_delta (s : t) ~(dels : db) ~(adds : db) ~(last_rid : int) : int * int =
   if dels = [] && adds = [] then (0, 0) else
   let find n = List.find (fun r -> r.name = n) s.rels in
   let start, finish, undo =
@@ -436,6 +438,10 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
   end
   else !on_commit [ (dels, adds) ] last_rid;
   (List.length dels, List.length adds)
+
+let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
+  let dels, adds = diff old_state new_state in
+  write_delta s ~dels ~adds ~last_rid
 
 let close (s : t) =
   List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;

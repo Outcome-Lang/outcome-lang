@@ -29,6 +29,8 @@ theories/PLocal.v
 theories/Incr.v
 theories/IncrProof.v
 theories/IncrState.v
+theories/Carried.v
+theories/Keep.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

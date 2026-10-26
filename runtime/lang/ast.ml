@@ -109,9 +109,11 @@ type decl =
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
   | DUpdate of string * head * literal list
-      (* [change R(...) :- ...], [delete R(...) :- ...], [add R(...) :- ...]: next rules for a
-         state relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
+      (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
+         relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
   | DKeep of string * pos (* [keep R.] *)
+  | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)

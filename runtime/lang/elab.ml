@@ -2057,6 +2057,8 @@ let rename_head f h =
   { h with hname = f h.hname; hargs = List.map (rename_expr f) h.hargs; hagg = Option.map (rename_expr f) h.hagg }
 
 let rec rename_decl f (d : decl) : decl =
+  (* todo#missing is one of todo's views: it follows todo's name *)
+  let f n = match String.index_opt n '#' with Some i -> f (String.sub n 0 i) ^ String.sub n i (String.length n - i) | None -> f n in
   let r = rename_expr f in
   match d with
   | DRel (role, n, cols, p) -> DRel (role, f n, cols, p)
@@ -2065,6 +2067,8 @@ let rec rename_decl f (d : decl) : decl =
   | DInit (n, es, p) -> DInit (f n, List.map r es, p)
   | DFn (n, ps, body, p) -> DFn (f n, ps, r body, p)
   | DKeep (n, p) -> DKeep (f n, p)
+  | DRebuild (n, p) -> DRebuild (f n, p)
+  | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
   | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
   | DChecked (d, p) -> DChecked (rename_decl f d, p)
@@ -2083,7 +2087,8 @@ let rec rename_decl f (d : decl) : decl =
   | d -> d
 
 let decl_pos = function
-  | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DKey (_, _, p) | DAnswers (_, _, _, p)
+  | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
+  | DKey (_, _, p) | DAnswers (_, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p) ->
@@ -2786,30 +2791,57 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
       in
       (spec, report)
 
-(* change, delete, add and keep: the usual next rules of a state relation
-   with a key, written as what they do. For R with key columns K:
+(* update, upsert, delete, add, keep and rebuild: the usual next rules of a
+   state relation with a key, written as what they do. For R with key
+   columns K:
 
-     change R(args) :- body.   R#changed(K args) :- body.
-                               next R(args) :- body, R#changed(K args).
-     delete R(args) :- body.   R#deleted(K args) :- body.
-     add R(args) :- body.      next R(args) :- body, not R(K args, _ ...), not R#changed(K args).
-     keep R.                   next R(xs) :- R(xs), not R#changed(K xs), not R#deleted(K xs).
+     update R(args) :- body.   R#updated(K) :- body, R(K, _ ...).
+                               next R(args) :- body, R(K, _ ...), R#updated(K).
+     upsert R(args) :- body.   R#updated(K) :- body.
+                               next R(args) :- body, R#updated(K).
+     delete R(args) :- body.   R#deleted(K) :- body.
+     add R(args) :- body.      next R(args) :- body, not R(K, _ ...), not R#updated(K).
+     keep R.                   next R(xs) :- R(xs), not R#updated(K xs), not R#deleted(K xs).
+     rebuild R.                (nothing: R's next state is only what its rules make)
 
-   So a changed or deleted fact is not also carried over, and an added one
-   has a key no fact has. A change rule reads its own R#changed fact (which
-   its body implies anyway), so it and the carry-over rule read the same fact,
-   one with not: the key's proof follows from the rules' shape. The expansion
-   is ordinary rules, proved like any. *)
+   A relation written this way must say what happens to the facts nothing
+   touches: [keep R.] carries them over (proved: Keep.tick_keeps, found in
+   the compiled program by the verified Keep.keep_rule), [rebuild R.] drops
+   them. It may not also have [next R] rules of its own, except a
+   migration's (from an input [from stored R], when [keep] carries over
+   only while that input is empty).
+
+   An update and a delete of one key in one tick must not both apply: the
+   compiler proves they cannot, as the key of a view [R#op(K, o)] made from
+   both bodies, unless the program says which wins ([prefer delete R.]: the
+   update does not apply; [prefer update R.]: the delete does not).
+
+   The program may read what was accepted, and what was not, for its
+   answers: [R#updated(K)], [R#deleted(K)], [R#missing(K)] (an update or a
+   delete of a key with no fact), [R#exists(K)] (an add of a key that has
+   one). The last two are made only when the program reads them.
+
+   So no fact is both carried over and changed, an added fact has a new key,
+   and the key's proof follows from the rules' shape: only two updates of
+   one key, or two adds, can still clash. The expansion is ordinary rules,
+   proved like any. *)
+(* [keep R.] of the last program desugared: R and the relations its rule's
+   [not] literals are on, for Keep.keep_rule *)
+let last_kept : (string * string list) list ref = ref []
+
 let desugar_updates (decls : decl list) : decl list =
+  last_kept := [];
   let uses = List.filter_map (function DUpdate (k, h, _) -> Some (k, h.hname) | _ -> None) decls in
   let kept = List.filter_map (function DKeep (r, p) -> Some (r, p) | _ -> None) decls in
-  if uses = [] && kept = [] then decls
+  let rebuilt = List.filter_map (function DRebuild (r, p) -> Some (r, p) | _ -> None) decls in
+  let prefers = List.filter_map (function DPrefer (k, r, p) -> Some (r, (k, p)) | _ -> None) decls in
+  if uses = [] && kept = [] && rebuilt = [] && prefers = [] then decls
   else
     let cols_of r = List.find_map (function DRel (RState, n, cols, _) when n = r -> Some cols | _ -> None) decls in
     let key_of r p =
       match List.find_map (function DKey (n, ks, _) | DChecked (DKey (n, ks, _), _) when n = r -> Some ks | _ -> None) decls with
       | Some ks -> ks
-      | None -> error p "change, delete, add and keep need a key of %s: declare one (key %s(...).)" r r
+      | None -> error p "update, upsert, delete, add and keep need a key of %s: declare one (key %s(...).)" r r
     in
     let cols_or p r = match cols_of r with Some c -> c | None -> error p "%s is not a state relation" r in
     let key_args p r (args : expr list) =
@@ -2827,47 +2859,161 @@ let desugar_updates (decls : decl list) : decl list =
     in
     let key_tys p r = let cols = cols_or p r in List.map (fun k -> (k, List.assoc k cols)) (key_of r p) in
     let has kind r = List.mem (kind, r) uses in
+    let updates r = has "update" r || has "upsert" r in
     let wild p = { e = EWild; pos = p } in
+    (* R(K args, _ ...): the key has a fact *)
+    let key_atom p r (args : expr list) =
+      let ks = key_of r p in
+      let cols = cols_or p r in
+      List.map2 (fun (c, _) a -> if List.mem c ks then a else wild p) cols args
+    in
+    (* the names the program's rules read *)
+    let read = Hashtbl.create 16 in
+    let rec read_expr (x : expr) =
+      match x.e with
+      | ECall (n, args) -> Hashtbl.replace read n (); List.iter read_expr args
+      | _ -> ()
+    in
+    List.iter
+      (function
+        | DRule (_, _, lits) | DUpdate (_, _, lits) ->
+            List.iter (function LExpr x -> read_expr x | LNot (n, _, _) -> Hashtbl.replace read n () | _ -> ()) lits
+        | _ -> ())
+      decls;
+    let reads n = Hashtbl.mem read n in
+    let rels = List.sort_uniq compare (List.map snd uses @ List.map fst kept @ List.map fst rebuilt @ List.map fst prefers) in
+    (* each relation written this way says what happens to untouched facts, once *)
+    List.iter
+      (fun r ->
+        let pos = match List.assoc_opt r kept with Some p -> Some p | None -> List.assoc_opt r rebuilt in
+        let p = match pos with Some p -> p | None -> { line = 1; col = 1 } in
+        ignore (cols_or p r);
+        (match (List.filter (fun (r', _) -> r' = r) kept, List.filter (fun (r', _) -> r' = r) rebuilt) with
+         | [ _ ], [] | [], [ _ ] -> ()
+         | [], [] ->
+             let p =
+               List.find_map (function DUpdate (_, h, _) when h.hname = r -> Some h.hpos | _ -> None) decls
+               |> Option.value ~default:p
+             in
+             error p
+               "say what happens to the %s facts nothing updates or deletes: `keep %s.` carries them over, `rebuild %s.` drops them"
+               r r r
+         | _ -> error p "%s says what happens to its untouched facts more than once (keep or rebuild, once)" r);
+        (* no next rules of its own beside these, except a migration's *)
+        List.iter
+          (function
+            | DRule (true, h, lits) when h.hname = r ->
+                let migration =
+                  List.exists
+                    (function
+                      | LExpr { e = ECall (n, _); _ } ->
+                          List.exists (function DStored (n', t, _) -> n' = n && t = r | _ -> false) decls
+                      | _ -> false)
+                    lits
+                in
+                if not migration then
+                  error h.hpos
+                    "%s is written with update, upsert, delete and add, so it cannot also have `next %s` rules: use those (or drop them for next rules only)"
+                    r r
+            | _ -> ())
+          decls;
+        match List.assoc_opt r prefers with
+        | Some (_, p) when not (updates r && has "delete" r) ->
+            error p "prefer is for a relation with both an update (or upsert) and a delete; %s does not have both" r
+        | _ -> ())
+      rels;
+    let prefer r = Option.map fst (List.assoc_opt r prefers) in
+    let pos_of r = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
     let extra =
-      (* the views that say which keys change or go *)
+      (* the views that say which keys are updated, deleted, missing or taken *)
       List.concat_map
         (fun r ->
-          let p = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
-          (if has "change" r then [ DRel (RView, r ^ "#changed", key_tys p r, p) ] else [])
-          @ if has "delete" r then [ DRel (RView, r ^ "#deleted", key_tys p r, p) ] else [])
-        (List.sort_uniq compare (List.map snd uses @ List.map fst kept))
+          let p = pos_of r in
+          (if updates r then [ DRel (RView, r ^ "#updated", key_tys p r, p) ] else [])
+          @ (if has "delete" r then [ DRel (RView, r ^ "#deleted", key_tys p r, p) ] else [])
+          @ (if reads (r ^ "#missing") && (has "update" r || has "delete" r) then [ DRel (RView, r ^ "#missing", key_tys p r, p) ] else [])
+          @ (if reads (r ^ "#exists") && has "add" r then [ DRel (RView, r ^ "#exists", key_tys p r, p) ] else [])
+          @
+          (* an update and a delete of one key: proved not to meet, as a key *)
+          if updates r && has "delete" r && prefer r = None then
+            [ DRel (RView, r ^ "#op", key_tys p r @ [ ("op", TyInt) ], p); DKey (r ^ "#op", key_of r p, p) ]
+          else [])
+        rels
     in
+    let not_lit p n ks = LNot (n, ks, p) in
+    let pos_lit p n args = LExpr { e = ECall (n, args); pos = p } in
+    let op_rule p r ks body o =
+      DRule (false, { hname = r ^ "#op"; hargs = ks @ [ { e = EInt o; pos = p } ]; hagg = None; hpos = p }, body)
+    in
+    let conflict r = updates r && has "delete" r && prefer r = None in
     let expand = function
-      | DUpdate ("change", h, body) ->
+      | DUpdate ((("update" | "upsert") as kind), h, body) ->
           let p = h.hpos in
-          let ks = key_args p h.hname h.hargs in
-          [ DRule (true, h, body @ [ LExpr { e = ECall (h.hname ^ "#changed", ks); pos = p } ]);
-            DRule (false, { h with hname = h.hname ^ "#changed"; hargs = ks; hagg = None }, body) ]
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
+          let body =
+            (if kind = "update" then body @ [ pos_lit p r (key_atom p r h.hargs) ] else body)
+            @ if prefer r = Some "delete" then [ not_lit p (r ^ "#deleted") ks ] else []
+          in
+          [ DRule (true, h, body @ [ pos_lit p (r ^ "#updated") ks ]);
+            DRule (false, { h with hname = r ^ "#updated"; hargs = ks; hagg = None }, body) ]
+          @ (if kind = "update" && reads (r ^ "#missing") then
+               [ DRule
+                   ( false,
+                     { h with hname = r ^ "#missing"; hargs = ks; hagg = None },
+                     List.filter (function LExpr { e = ECall (n, _); _ } when n = r -> false | _ -> true) body
+                     @ [ LNot (r, key_atom p r h.hargs, p) ] ) ]
+             else [])
+          @ if conflict r then [ op_rule p r ks body 1 ] else []
       | DUpdate ("delete", h, body) ->
           let p = h.hpos in
-          [ DRule (false, { h with hname = h.hname ^ "#deleted"; hargs = key_args p h.hname h.hargs; hagg = None }, body) ]
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
+          let body' = body @ if prefer r = Some "update" then [ not_lit p (r ^ "#updated") ks ] else [] in
+          [ DRule (false, { h with hname = r ^ "#deleted"; hargs = ks; hagg = None }, body') ]
+          @ (if reads (r ^ "#missing") then
+               [ DRule (false, { h with hname = r ^ "#missing"; hargs = ks; hagg = None }, body @ [ LNot (r, key_atom p r h.hargs, p) ]) ]
+             else [])
+          @ if conflict r then [ op_rule p r ks body 2 ] else []
       | DUpdate (_, h, body) ->
           (* add: only for a key no fact has *)
           let p = h.hpos in
-          let ks = key_of h.hname p in
-          let cols = cols_or p h.hname in
-          let absent = List.map2 (fun (c, _) a -> if List.mem c ks then a else wild p) cols h.hargs in
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
           [ DRule
               ( true,
                 h,
-                body @ [ LNot (h.hname, absent, p) ]
-                @ if has "change" h.hname then [ LNot (h.hname ^ "#changed", key_args p h.hname h.hargs, p) ] else [] ) ]
+                body @ [ LNot (r, key_atom p r h.hargs, p) ]
+                @ if updates r then [ not_lit p (r ^ "#updated") ks ] else [] ) ]
+          @
+          if reads (r ^ "#exists") then
+            [ DRule (false, { h with hname = r ^ "#exists"; hargs = ks; hagg = None }, body @ [ pos_lit p r (key_atom p r h.hargs) ]) ]
+          else []
       | DKeep (r, p) ->
           let cols = cols_or p r in
           let xs = List.map (fun (c, _) -> { e = EVar ("%k" ^ c); pos = p }) cols in
           let keys = key_args p r xs in
           let head = { hname = r; hargs = xs; hagg = None; hpos = p } in
-          [ DRule
-              ( true,
-                head,
-                (LExpr { e = ECall (r, xs); pos = p }
-                 :: (if has "change" r then [ LNot (r ^ "#changed", keys, p) ] else []))
-                @ if has "delete" r then [ LNot (r ^ "#deleted", keys, p) ] else [] ) ]
+          (* while a migration's input of R's old facts has any, the old facts make R *)
+          let migrations =
+            List.filter_map
+              (function
+                | DStored (n, t, _) when t = r ->
+                    let ncols =
+                      List.find_map (function DRel (RInput, n', c, _) when n' = n -> Some (List.length c) | _ -> None) decls
+                    in
+                    Option.map (fun k -> LNot (n, List.init k (fun _ -> wild p), p)) ncols
+                | _ -> None)
+              decls
+          in
+          let negs =
+            (if updates r then [ not_lit p (r ^ "#updated") keys ] else [])
+            @ (if has "delete" r then [ not_lit p (r ^ "#deleted") keys ] else [])
+            @ migrations
+          in
+          last_kept := (r, List.map (function LNot (n, _, _) -> n | _ -> "") negs) :: !last_kept;
+          [ DRule (true, head, pos_lit p r xs :: negs) ]
+      | DRebuild _ | DPrefer _ -> []
       | d -> [ d ]
     in
     List.concat_map expand decls @ extra
@@ -3720,8 +3866,16 @@ let compile ?(file = "") (src : string) : program =
         (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state)
         rules
     in
-    let text = Printf.sprintf "cannot prove key %s" (key_text k) in
-    let fix = Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) in
+    let text, fix =
+      match String.index_opt r '#' with
+      | Some i when String.sub r i (String.length r - i) = "#op" ->
+          let base = String.sub r 0 i in
+          ( Printf.sprintf "an update and a delete of %s could both apply to one key in one tick" base,
+            Printf.sprintf "  Make their conditions exclusive, or say which wins: `prefer delete %s.` or `prefer update %s.`" base base )
+      | _ ->
+          ( Printf.sprintf "cannot prove key %s" (key_text k),
+            Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) )
+    in
     let line_text rp = Printf.sprintf "line %d: %s" rp.line (match span_of rp with Some t -> t | None -> "(rule)") in
     match List.find_opt (fun ((ru : C.rule), _) -> ru.C.ragg <> None) writers with
     | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.\n%s" text (line_text rp) fix
@@ -3845,6 +3999,8 @@ let compile ?(file = "") (src : string) : program =
             let case =
               case
               ^
+              if String.ends_with ~suffix:"#op" r then ""
+              else
               match key_fix cdecls props kctx defs ks r1 r2 with
               | Some (y, lit) -> (
                   match List.find_opt (fun ((x : C.rule), _) -> x == y) rules with
@@ -3956,8 +4112,29 @@ let compile ?(file = "") (src : string) : program =
     let lits = match C.answer_case cdecls props src k targets defs with Some (l, _) -> l | None -> [] in
     unusable @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
   in
+  (* keep R.: the compiled program has the copy rule Keep.tick_keeps is about *)
+  let keep_report =
+    List.rev_map
+      (fun (r, negs) ->
+        if not (C.keep_rule prog r negs) then
+          error { line = 1; col = 1 } "internal: keep %s did not compile to a rule that carries %s over" r r;
+        Printf.sprintf "proved: keep %s: every %s fact whose key no update or delete accepted is carried over (Keep.tick_keeps)" r r)
+      !last_kept
+  in
+  (* the view R#op is the compiler's: an update and a delete of one key *)
+  let op_text l =
+    match String.index_opt l '#' with
+    | Some i when String.length l > i + 3 && String.sub l i 4 = "#op(" ->
+        let start = String.rindex_from l i ' ' + 1 in
+        let r = String.sub l start (i - start) in
+        if String.length l >= 7 && String.sub l 0 7 = "proved:" then
+          Printf.sprintf "proved: no update and delete of %s apply to one key in one tick" r
+        else Printf.sprintf "%s (an update and a delete of %s in one tick)" l r
+    | _ -> l
+  in
   let keys_report =
-    keys_report
+    keep_report
+    @ List.map op_text keys_report
     @ List.map (fun a -> "proved: " ^ answer_text a) proved_answers
     @ List.map
         (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ if !proving then answer_why a else "")
