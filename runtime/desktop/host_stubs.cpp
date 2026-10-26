@@ -126,25 +126,73 @@ static void pick_now(pick_req *r);
 static void raise_hwnd(HWND hwnd);
 
 // A window torn off (opened at the mouse while its button is down) follows
-// the mouse until the button is let go, then comes to the front.
+// the mouse until the button is let go, then comes to the front. Over the
+// window it was torn from, it hides, and that page shows the drag's label
+// again (olhost._drag in oldesk.js); let go there, it closes (as if the user
+// closed it), and the tear-off is undone.
 static const UINT_PTR FOLLOW_TIMER = 7;
-static HWND follow_hwnd = nullptr;
+static HWND follow_hwnd = nullptr, follow_src = nullptr;
+static intnat follow_wid = 0;
+static bool follow_hidden = false;
 static const int FOLLOW_DX = 150, FOLLOW_DY = 18; // the mouse on the title bar
+
+static bool button_down() {
+  return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000;
+}
+
+static webview_t win_of_hwnd(HWND h) {
+  for (auto &kv : wins)
+    if ((HWND)webview_get_window(kv.second) == h) return kv.second;
+  return nullptr;
+}
+
+static void follow_stop() {
+  KillTimer(msg_hwnd, FOLLOW_TIMER);
+  follow_hwnd = follow_src = nullptr;
+  follow_hidden = false;
+}
 
 static void follow_step() {
   if (!follow_hwnd || !IsWindow(follow_hwnd)) {
-    KillTimer(msg_hwnd, FOLLOW_TIMER);
-    follow_hwnd = nullptr;
+    follow_stop();
     return;
   }
   POINT p;
   GetCursorPos(&p);
-  SetWindowPos(follow_hwnd, HWND_TOP, p.x - FOLLOW_DX, p.y - FOLLOW_DY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-  if (!(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
-    KillTimer(msg_hwnd, FOLLOW_TIMER);
-    raise_hwnd(follow_hwnd);
-    follow_hwnd = nullptr;
+  bool down = button_down();
+  webview_t src = follow_src ? win_of_hwnd(follow_src) : nullptr;
+  RECT sr;
+  bool over_src = src && !IsIconic(follow_src) && GetWindowRect(follow_src, &sr) && PtInRect(&sr, p);
+  if (over_src) {
+    if (!follow_hidden) {
+      ShowWindow(follow_hwnd, SW_HIDE);
+      follow_hidden = true;
+    }
+    POINT c = p;
+    ScreenToClient(follow_src, &c);
+    char js[96];
+    snprintf(js, sizeof js, "olhost._drag&&olhost._drag('in',%ld,%ld)", (long)c.x, (long)c.y);
+    if (down) webview_eval(src, js);
+  } else {
+    if (follow_hidden) {
+      ShowWindow(follow_hwnd, SW_SHOWNOACTIVATE);
+      follow_hidden = false;
+      if (src) webview_eval(src, "olhost._drag&&olhost._drag('out')");
+    }
+    SetWindowPos(follow_hwnd, HWND_TOP, p.x - FOLLOW_DX, p.y - FOLLOW_DY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
   }
+  if (down) return;
+  if (follow_hidden) {
+    if (src) webview_eval(src, "olhost._drag&&olhost._drag('end')");
+    webview_t w = win_of(follow_wid);
+    if (w && wins.size() > 1) {
+      wins.erase(follow_wid);
+      ol_push_event(EV_CLOSED, 0, nullptr, 0, (int)follow_wid);
+      PostMessageW(msg_hwnd, MSG_FREE, 0, (LPARAM)w);
+    }
+  } else
+    raise_hwnd(follow_hwnd);
+  follow_stop();
 }
 
 // the app's icon, from its PNG (Vista and later read PNG icons)
@@ -424,6 +472,7 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   bool mouse = Bool_val(at_mouse);
 #ifdef _WIN32
   ensure_msg_window();
+  HWND before = GetForegroundWindow(); // the window a torn-off one comes from
 #endif
   webview_t w = webview_create(Bool_val(debug), nullptr);
   if (!w) caml_failwith("could not create the window (on Windows, the WebView2 runtime is needed)");
@@ -451,9 +500,12 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
     if (x < mi.rcWork.left) x = mi.rcWork.left;
     if (y < mi.rcWork.top) y = mi.rcWork.top;
     SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    if (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) {
+    if (button_down()) {
       // still being dragged: it follows the mouse until it is dropped
       follow_hwnd = hwnd;
+      follow_wid = wid;
+      follow_src = win_of_hwnd(before) ? before : nullptr;
+      follow_hidden = false;
       SetWindowPos(hwnd, HWND_TOP, p.x - FOLLOW_DX, p.y - FOLLOW_DY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
       SetTimer(msg_hwnd, FOLLOW_TIMER, 10, nullptr);
     } else
