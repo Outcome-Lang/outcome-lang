@@ -118,7 +118,7 @@ Lemma ix_ok_agree : forall rels srels srels0 m d, rm_wf m ->
   (forall x, mem x rels = true -> mem x srels = true) ->
   agree_on (fun x => mem x srels = true) m d -> ix_ok2 rels srels (mk_index m srels0) d.
 Proof.
-  intros rels srels srels0 m d W Hsub A. split.
+  intros rels srels srels0 m d W Hsub A. split; [| split; [| exact W]].
   - intros r v f Hm. unfold ix_find. cbn [ix_map]. rewrite (rm_first_spec m r v f W), (A r f (Hsub r Hm)).
     split; [intros [[Hf _] Hk]; auto |].
     intros [Hf Hk]. split; [| exact Hk]. split; [exact Hf |].

@@ -108,7 +108,7 @@ Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (
     let O := flat_map (rfacts m) (uniq (sp_heads sp)) in
       let m0 := rm_clear (sp_heads sp) m in
       let m1 := sp_index sp m0 in
-      let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
+      let chs := filter (fun x => rs_mem x D) (uniq (sp_reads sp)) in
       let dl := dl_of P m1 chs in
       let lim := Nat.max (S (Nat.div (length O) ivm_ratio)) ivm_min in
       if negb (at_least lim dl) then
@@ -191,7 +191,7 @@ Proof.
   assert (K1 : keyed (sp_index (splan_of s) (rm_clear (heads s) m))) by (apply keyed_sp_index, keyed_clear, Km).
   set (reads := flat_map (fun r => body_rels (body r)) s) in *.
   set (m1 := sp_index (splan_of s) (rm_clear (heads s) m)) in *.
-  set (chs := filter (fun x => rs_mem x D) reads) in *.
+  set (chs := filter (fun x => rs_mem x D) (uniq reads)) in *.
   assert (Hm1 : forall x, In x reads -> rm_get m1 (VStr x) = rm_get m (VStr x)).
   { intros x Hx. unfold m1. rewrite rm_get_sp_index, rm_get_clear.
     destruct (mem x (heads s)) eqn:E; [| reflexivity]. exfalso. apply (reads_not_heads s x Hown Hx), mem_iff, E. }
@@ -199,10 +199,10 @@ Proof.
   assert (An : agree_on (fun x => In x reads) m1 dnew) by (apply db_of_agree, K1).
   assert (Ao : agree_on (fun x => In x reads) P dold) by (apply db_of_agree, KP).
   assert (Hq : forall r x, In r s -> In x (body_rels (body r)) -> In x reads) by (intros r x Hr Hx; apply in_flat_map; eauto).
-  assert (Hch : forall x, In x chs -> In x reads) by (intros x Hx; apply filter_In in Hx; apply Hx).
+  assert (Hch : forall x, In x chs -> In x reads) by (intros x Hx; apply filter_In in Hx; apply uniq_In, Hx).
   assert (Hsm : forall x f', In x reads -> ~ In x chs -> (In f' (rm_get P (VStr x)) <-> In f' (rm_get m1 (VStr x)))).
   { intros x f' Hx Hn. rewrite Hm1 by exact Hx. apply Hsame; [exact Hx |].
-    destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. auto. }
+    destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. split; [apply uniq_In, Hx | exact E]. }
   assert (HOall : forall f', In f' (flat_map (rfacts m) (uniq (heads s))) <-> In f' (flat_map (rule_out dold) s)).
   { intros f'. transitivity (In f' (flat_map (rfacts P) (heads s))); [| exact (Hcons f')]. rewrite !in_flat_map. unfold rfacts.
     split; intros [h [Hh Hf]]; exists h.

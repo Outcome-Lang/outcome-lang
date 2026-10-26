@@ -95,9 +95,10 @@ Definition sort_rels (l : list rel) : list rel := fold_left (fun acc x => ins_re
 
 (** *** The columns a stratum's atoms are looked up by
 
-    Maintaining a stratum (IvmTick) evaluates each rule's body with some
-    variables bound first: the head's (to recheck a candidate), or one
-    atom's (a changed fact it matches, to find candidates). Each atom is
+    A rule's body is evaluated with nothing bound first (a stratum
+    computed), and, maintaining a stratum (IvmTick), with some variables
+    bound first: the head's (to recheck a candidate), or one atom's (a
+    changed fact it matches, to find candidates). Each atom is
     then looked up by the positions of its patterns that are bound; an
     index by those columns finds just its facts. Only a choice of indexes:
     any lookup finds the same facts with or without one. *)
@@ -131,7 +132,7 @@ Definition head_vars (r : rule) : list string :=
   flat_map (fun e => match e with EVar x => [x] | _ => [] end) (head_args r).
 
 Definition rule_cols (r : rule) : list (rel * list nat) :=
-  body_cols (head_vars r) None (body r) ++
+  body_cols [] None (body r) ++ body_cols (head_vars r) None (body r) ++
   flat_map (fun k => match nth_error (body r) k with
                      | Some (LPos _ ps) | Some (LNeg _ ps) => body_cols (pat_vars ps) (Some k) (body r)
                      | _ => []

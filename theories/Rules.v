@@ -622,10 +622,36 @@ Fixpoint body_rels (ls : list literal) : list rel :=
 (** The facts a literal on [r] with patterns [ps] has to look at: through
     the first-key index when its first argument is bound, else the
     relation's slice, else the whole database. *)
+(** The facts of [r] with first value [v0], from its entry: when the
+    second value is known too ([o1]) and the entry has an index by both
+    first columns, just the facts with both. *)
+Definition first2_e (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  let k0 := VPair (VStr r) v0 in
+  match e with
+  | Some (_, Some ix) =>
+      match o1 with
+      | Some v1 =>
+          match kix_cols [0; 1] ix with
+          | Some t => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find k0 ix
+          end
+      | None => kix_find k0 ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) k0) fs
+  | None => []
+  end.
+
+Definition first2 (m : rmap) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  first2_e (RMap.find (VStr r) m) r v0 o1.
+
+(** The second pattern's value, when bound. *)
+Definition second_val (E : env) (ps : list pat) : option value :=
+  match ps with _ :: p1 :: _ => bound_val E p1 | _ => None end.
+
 Definition cands (rels srels : list rel) (ix : index) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => ix_find (VPair (VStr r) v) ix
+  | Some v => first2 (ix_map ix) r v (second_val E ps)
   | None => if mem r srels then rel_find r ix else d
   end.
 

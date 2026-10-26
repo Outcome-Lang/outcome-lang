@@ -252,58 +252,6 @@ Proof.
 Qed.
 
 
-(** What an index answers correctly: first-key lookups for [rels], relation
-    slices for [srels]. *)
-Definition ix_ok2 (rels srels : list rel) (ix : index) (d : db) : Prop :=
-  (forall r v f, mem r rels = true ->
-    (In f (ix_find (VPair (VStr r) v) ix) <-> In f d /\ first_key f = VPair (VStr r) v)) /\
-  (forall r f, mem r srels = true -> (In f (rel_find r ix) <-> In f d /\ fst f = r)).
-
-Definition ix_ok (rels : list rel) (ix : index) (d : db) : Prop := ix_ok2 rels (ix_srels ix) ix d.
-
-Lemma ix_ok2_sub : forall rels srels rels' srels' ix d, ix_ok2 rels srels ix d ->
-  (forall x, mem x rels' = true -> mem x rels = true) ->
-  (forall x, mem x srels' = true -> mem x srels = true) -> ix_ok2 rels' srels' ix d.
-Proof.
-  intros rels srels rels' srels' ix d [H1 H2] Hr Hs. split.
-  - intros r v f Hm. apply H1, Hr, Hm.
-  - intros r f Hm. apply H2, Hs, Hm.
-Qed.
-
-(** An index stays right for any database with the same facts of its
-    relations. *)
-Lemma ix_ok2_same : forall rels srels ix d1 d2,
-  (forall x vs, mem x rels = true \/ mem x srels = true -> (In (x, vs) d1 <-> In (x, vs) d2)) ->
-  ix_ok2 rels srels ix d1 -> ix_ok2 rels srels ix d2.
-Proof.
-  intros rels srels ix d1 d2 H [H1 H2]. split.
-  - intros r v f Hm. rewrite (H1 r v f Hm). destruct f as [fr fvs].
-    split; intros [Hf Hk]; split; auto; unfold first_key in Hk; simpl in Hk;
-      injection Hk as Hk _; subst fr; apply (H r fvs); auto.
-  - intros r f Hm. rewrite (H2 r f Hm). destruct f as [fr fvs].
-    split; intros [Hf Hk]; split; auto; simpl in Hk; subst fr; apply (H r fvs); auto.
-Qed.
-
-Lemma filter_rel_go_eq : forall p q d last b, b = p last ->
-  filter_rel_go p q last b d = filter (fun f => p (fst f) && q f) d.
-Proof.
-  intros p q. induction d as [|f d IH]; intros last b Hb; [reflexivity |].
-  cbn [filter_rel_go filter].
-  assert (Hb' : (if String.eqb (fst f) last then b else p (fst f)) = p (fst f)).
-  { destruct (String.eqb (fst f) last) eqn:E; [apply String.eqb_eq in E; congruence | reflexivity]. }
-  rewrite Hb'. destruct (p (fst f) && q f); rewrite (IH (fst f) (p (fst f)) eq_refl); reflexivity.
-Qed.
-
-Lemma filter_rel_eq : forall p q d, filter_rel p q d = filter (fun f => p (fst f) && q f) d.
-Proof. intros p q [|f d]; [reflexivity |]. apply filter_rel_go_eq. reflexivity. Qed.
-
-Lemma filter_rel_eq1 : forall p d, filter_rel p (fun _ => true) d = filter (fun f => p (fst f)) d.
-Proof.
-  intros p d. rewrite filter_rel_eq. apply filter_ext. intros f. apply andb_true_r.
-Qed.
-
-(** *** Relation maps *)
-
 (** An index of facts [fs]: by first key it finds the facts with that key,
     and so does each of its indexes by columns ([cols_key]). *)
 Definition kix_ok (fs : list fact) (ix : kindex) : Prop :=
@@ -341,6 +289,61 @@ Proof.
     destruct (list_eq_dec Nat.eq_dec cs' cs) as [-> | _]; [injection H as <-; exact Ht |].
     apply (Hc cs' t'). exact H.
 Qed.
+
+(** What an index answers correctly: first-key lookups for [rels], relation
+    slices for [srels]. *)
+Definition ix_ok2 (rels srels : list rel) (ix : index) (d : db) : Prop :=
+  (forall r v f, mem r rels = true ->
+    (In f (ix_find (VPair (VStr r) v) ix) <-> In f d /\ first_key f = VPair (VStr r) v)) /\
+  (forall r f, mem r srels = true -> (In f (rel_find r ix) <-> In f d /\ fst f = r)) /\
+  rm_wf (ix_map ix).
+
+Definition ix_ok (rels : list rel) (ix : index) (d : db) : Prop := ix_ok2 rels (ix_srels ix) ix d.
+
+Lemma ix_ok2_sub : forall rels srels rels' srels' ix d, ix_ok2 rels srels ix d ->
+  (forall x, mem x rels' = true -> mem x rels = true) ->
+  (forall x, mem x srels' = true -> mem x srels = true) -> ix_ok2 rels' srels' ix d.
+Proof.
+  intros rels srels rels' srels' ix d [H1 [H2 H3]] Hr Hs. split; [| split; [| exact H3]].
+  - intros r v f Hm. apply H1, Hr, Hm.
+  - intros r f Hm. apply H2, Hs, Hm.
+Qed.
+
+(** An index stays right for any database with the same facts of its
+    relations. *)
+Lemma ix_ok2_same : forall rels srels ix d1 d2,
+  (forall x vs, mem x rels = true \/ mem x srels = true -> (In (x, vs) d1 <-> In (x, vs) d2)) ->
+  ix_ok2 rels srels ix d1 -> ix_ok2 rels srels ix d2.
+Proof.
+  intros rels srels ix d1 d2 H [H1 [H2 H3]]. split; [| split; [| exact H3]].
+  - intros r v f Hm. rewrite (H1 r v f Hm). destruct f as [fr fvs].
+    split; intros [Hf Hk]; split; auto; unfold first_key in Hk; simpl in Hk;
+      injection Hk as Hk _; subst fr; apply (H r fvs); auto.
+  - intros r f Hm. rewrite (H2 r f Hm). destruct f as [fr fvs].
+    split; intros [Hf Hk]; split; auto; simpl in Hk; subst fr; apply (H r fvs); auto.
+Qed.
+
+Lemma filter_rel_go_eq : forall p q d last b, b = p last ->
+  filter_rel_go p q last b d = filter (fun f => p (fst f) && q f) d.
+Proof.
+  intros p q. induction d as [|f d IH]; intros last b Hb; [reflexivity |].
+  cbn [filter_rel_go filter].
+  assert (Hb' : (if String.eqb (fst f) last then b else p (fst f)) = p (fst f)).
+  { destruct (String.eqb (fst f) last) eqn:E; [apply String.eqb_eq in E; congruence | reflexivity]. }
+  rewrite Hb'. destruct (p (fst f) && q f); rewrite (IH (fst f) (p (fst f)) eq_refl); reflexivity.
+Qed.
+
+Lemma filter_rel_eq : forall p q d, filter_rel p q d = filter (fun f => p (fst f) && q f) d.
+Proof. intros p q [|f d]; [reflexivity |]. apply filter_rel_go_eq. reflexivity. Qed.
+
+Lemma filter_rel_eq1 : forall p d, filter_rel p (fun _ => true) d = filter (fun f => p (fst f)) d.
+Proof.
+  intros p d. rewrite filter_rel_eq. apply filter_ext. intros f. apply andb_true_r.
+Qed.
+
+(** *** Relation maps *)
+
+
 
 Definition rm_ok (m : rmap) (d : db) : Prop :=
   rm_wf m /\ forall r f, In f (rm_get m (VStr r)) <-> In f d /\ fst f = r.
@@ -491,7 +494,7 @@ Qed.
 (** A relation map of the whole database is a right index for any relations. *)
 Lemma rm_ix_ok : forall rels srels srels0 m d, rm_ok m d -> ix_ok2 rels srels (mk_index m srels0) d.
 Proof.
-  intros rels srels srels0 m d [W H]. split.
+  intros rels srels srels0 m d [W H]. split; [| split; [| exact W]].
   - intros r v f _. unfold ix_find. cbn [ix_map]. rewrite (rm_first_spec m r v f W), H.
     split; [intros [[Hf _] Hk]; auto |].
     intros [Hf Hk]. split; [| exact Hk]. split; [exact Hf |].
@@ -505,7 +508,7 @@ Lemma build_index_ok : forall rels srels d,
 Proof.
   intros rels srels d Hsub. unfold build_index.
   destruct (rm_index_ok rels _ _ (build_rmap_ok (filter_rel (fun x => mem x srels) (fun _ => true) d)))
-    as [W H0]. split.
+    as [W H0]. split; [| split; [| exact W]].
   - intros r v f Hm. unfold ix_find. cbn [ix_map].
     rewrite (rm_first_spec _ r v f W), H0, filter_rel_eq1, filter_In. split.
     + intros [[[Hf _] _] Hk]. auto.
@@ -528,25 +531,69 @@ Proof.
     apply value_eqb_eq in E2. subst. eauto.
 Qed.
 
+(** A lookup by the first two columns finds facts the first-key lookup
+    finds, and every one of those with the second value. *)
+Lemma first2_sub : forall m r v o f, rm_wf m ->
+  In f (first2 m r v o) -> In f (rm_first m (VPair (VStr r) v)).
+Proof.
+  intros m r v o f W H. unfold first2, first2_e in H. unfold rm_first.
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| exact H | exact H].
+  destruct o as [v1|]; [| exact H].
+  destruct (kix_cols [0; 1] ix) as [t|] eqn:Ht; [| exact H].
+  pose proof (W _ _ _ He) as [Hb Hc]. apply (Hc _ _ Ht) in H as [Hf Hk]. apply Hb. split; [exact Hf |].
+  unfold cols_key in Hk. destruct f as [fr fvs]. cbn in Hk. injection Hk as Hr Hv. subst fr.
+  unfold first_key. cbn. rewrite <- Hv. destruct fvs; reflexivity.
+Qed.
+
+Lemma first2_complete : forall m r v o f, rm_wf m ->
+  In f (rm_first m (VPair (VStr r) v)) -> (forall v1, o = Some v1 -> nth 1 (snd f) VUnit = v1) ->
+  In f (first2 m r v o).
+Proof.
+  intros m r v o f W H Ho. unfold first2, first2_e. unfold rm_first in H.
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| exact H | exact H].
+  destruct o as [v1|]; [| exact H].
+  destruct (kix_cols [0; 1] ix) as [t|] eqn:Ht; [| exact H].
+  pose proof (W _ _ _ He) as [Hb Hc]. apply Hb in H as [Hf Hk]. apply (Hc _ _ Ht). split; [exact Hf |].
+  specialize (Ho v1 eq_refl). unfold first_key in Hk. unfold cols_key. destruct f as [fr fvs]. cbn in *.
+  injection Hk as Hr Hv. subst fr. rewrite <- Ho. destruct fvs as [|w ws]; cbn in Hv |- *; subst; reflexivity.
+Qed.
+
+(** A pattern list matching values has, at a bound second position, its value. *)
+Lemma match_second : forall E p0 p1 ps vs E1 v1, match_pats E (p0 :: p1 :: ps) vs = Some E1 ->
+  (exists v0, bound_val E p0 = Some v0) -> bound_val E p1 = Some v1 -> nth 1 vs VUnit = v1.
+Proof.
+  intros E p0 p1 ps vs E1 v1 Hm [v0 H0] H1.
+  destruct vs as [|w0 [|w1 ws]]; [destruct p0; discriminate | destruct p0, p1; cbn in Hm;
+    repeat (destruct (lookup _ _)); repeat (destruct (value_eqb _ _)); discriminate |].
+  cbn. assert (Hm' : match_pats E (p1 :: ps) (w1 :: ws) = Some E1).
+  { destruct p0 as [x | | c]; cbn in Hm, H0; try discriminate.
+    - rewrite H0 in Hm. destruct (value_eqb v0 w0); [exact Hm | discriminate].
+    - destruct (value_eqb c w0); [exact Hm | discriminate]. }
+  destruct (match_first _ _ _ _ _ _ Hm' H1) as [vs' Hvs]. injection Hvs as -> _. reflexivity.
+Qed.
+
 Lemma cands_sound : forall rels srels ix d E r ps f, ix_ok2 rels srels ix d ->
   In f (cands rels srels ix d E r ps) -> In f d.
 Proof.
-  intros rels srels ix d E r ps f [H1 H2]. unfold cands.
+  intros rels srels ix d E r ps f [H1 [H2 W]]. unfold cands.
   destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|]] |].
-  all: try (intros Hf; apply (H1 r v f Hm) in Hf; tauto).
+  all: try (intros Hf; apply (first2_sub _ _ _ _ _ W) in Hf; apply (H1 r v f Hm) in Hf; tauto).
   all: destruct (mem r srels) eqn:Hs; [intros Hf; apply (H2 r f Hs) in Hf; tauto | auto].
 Qed.
 
 Lemma cands_complete : forall rels srels ix d E r ps f E1, ix_ok2 rels srels ix d ->
   In f d -> fst f = r -> match_pats E ps (snd f) = Some E1 -> In f (cands rels srels ix d E r ps).
 Proof.
-  intros rels srels ix d E r ps f E1 [H1 H2] Hf Hr Hmp. unfold cands.
+  intros rels srels ix d E r ps f E1 [H1 [H2 W]] Hf Hr Hmp. unfold cands.
   assert (Hsl : (if mem r srels then rel_find r ix else d) = (if mem r srels then rel_find r ix else d))
     by reflexivity.
   destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|] eqn:Hb] |].
-  2: { apply (H1 r v f Hm). split; auto.
-       destruct (match_first _ _ _ _ _ _ Hmp Hb) as [vs' Hvs].
-       destruct f as [fr fvs]. unfold first_key. simpl in *. subst. reflexivity. }
+  2: { apply (first2_complete _ _ _ _ _ W).
+       - apply (H1 r v f Hm). split; auto.
+         destruct (match_first _ _ _ _ _ _ Hmp Hb) as [vs' Hvs].
+         destruct f as [fr fvs]. unfold first_key. simpl in *. subst. reflexivity.
+       - intros v1 Hv1. unfold second_val in Hv1. destruct ps' as [|p1 ps'']; [discriminate |].
+         exact (match_second E p0 p1 ps'' (snd f) E1 v1 Hmp (ex_intro _ v Hb) Hv1). }
   all: destruct (mem r srels) eqn:Hs; [apply (H2 r f Hs); auto | exact Hf].
 Qed.
 
@@ -1565,7 +1612,7 @@ Proof.
   intros rels ix src r f Hix. unfold fast_out, rule_out.
   destruct (copy_of r) as [[x n]|].
   { unfold copy_out_ix. destruct (mem x (ix_srels ix)) eqn:Hm; [| tauto].
-    unfold copy_out. rewrite filter_In, filter_rel_eq, filter_In, ((proj2 Hix) x f Hm).
+    unfold copy_out. rewrite filter_In, filter_rel_eq, filter_In, ((proj1 (proj2 Hix)) x f Hm).
     rewrite andb_true_iff, String.eqb_eq. tauto. }
   rewrite apply_rule_of. apply rule_of_ext. intros E.
   rewrite (sols_c_iff rels ix src r E Hix). symmetry. apply sols_iff.

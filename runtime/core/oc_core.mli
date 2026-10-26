@@ -3193,8 +3193,6 @@ type index = { ix_map : rmap; ix_srels : rel list }
 
 val build_index : rel list -> rel list -> db -> index
 
-val ix_find : value -> index -> fact list
-
 val rel_find : rel -> index -> fact list
 
 val bound_val : env -> pat -> value option
@@ -3206,6 +3204,12 @@ val first_bound : string list -> pat list -> bool
 val ix_rels : string list -> literal list -> rel list
 
 val body_rels : literal list -> rel list
+
+val first2_e : rentry option -> rel -> value -> value option -> fact list
+
+val first2 : rmap -> rel -> value -> value option -> fact list
+
+val second_val : env -> pat list -> value option
 
 val cands :
   rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list
@@ -4994,8 +4998,13 @@ type kref =
 | KNone
 | KConst of value
 | KSlot of int
+| K2 of kref * kref
 
 val kval : value list -> kref -> value option
+
+val kval2 : value list -> kref -> value option
+
+val pkref : string list -> pat -> kref
 
 val ckey : rel list -> string list -> rel -> pat list -> kref
 
