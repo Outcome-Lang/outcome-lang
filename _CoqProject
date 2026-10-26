@@ -12,6 +12,7 @@ theories/CostEval.v
 theories/CostBody.v
 theories/CostRule.v
 theories/CostTick.v
+theories/TickLimit.v
 theories/Rules.v
 theories/Safety.v
 theories/Semantics.v
