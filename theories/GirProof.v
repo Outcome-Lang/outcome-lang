@@ -644,3 +644,372 @@ Proof.
     cbn [kvals kval]. rewrite Ev. cbn [tsrc]. rewrite filter_and. symmetry. apply filter_map_snd.
     intros f Hf. reflexivity.
 Qed.
+
+(** ** Plans *)
+
+(** Every fact of a relation has the arity of its declared columns. *)
+Definition arity_ok (C : cctx) (d : db) : Prop :=
+  forall r ts f, tyof C r = Some ts -> In f (slice d r) -> length (snd f) = length ts.
+
+Lemma exec_cols_length : forall os sv vs sv', exec_cols os sv vs = Some sv' -> length sv' = length sv + nbinds os.
+Proof.
+  unfold nbinds. induction os as [|o os IH]; intros sv vs sv' H; destruct vs as [|v vs]; cbn in H; try discriminate.
+  - injection H as <-. cbn. lia.
+  - destruct o as [| c | j |]; cbn [filter length].
+    + apply IH in H. exact H.
+    + destruct (value_eqb c v); [apply IH in H; exact H | discriminate].
+    + destruct (nth_error sv j); [destruct (value_eqb v0 v); [apply IH in H; exact H | discriminate] | discriminate].
+    + apply IH in H. cbn in H. lia.
+Qed.
+
+Lemma gevals_app : forall G rho a b, gevals G rho (a ++ b) =
+  match gevals G rho a, gevals G rho b with Some x, Some y => Some (x ++ y) | _, _ => None end.
+Proof.
+  intros G rho a b. induction a as [|e a IH]; cbn.
+  - destruct (gevals G rho b); reflexivity.
+  - rewrite IH. destruct (geval G rho e), (gevals G rho a), (gevals G rho b); reflexivity.
+Qed.
+
+Lemma gevals_vars : forall G rho b k, b + k <= length rho ->
+  gevals G rho (map (fun j => XVar (b + j)) (seq 0 k)) = Some (firstn k (skipn b rho)).
+Proof.
+  intros G rho b k. revert b. induction k as [|k IH]; intros b H; [reflexivity |].
+  cbn [seq map gevals]. rewrite PeanoNat.Nat.add_0_r.
+  cbn [geval]. rewrite (nth_error_nth rho b) by lia.
+  rewrite <- seq_shift, map_map.
+  replace (map (fun x => XVar (b + S x)) (seq 0 k)) with (map (fun j => XVar (S b + j)) (seq 0 k))
+    by (apply map_ext; intros; f_equal; lia).
+  rewrite IH by lia. f_equal.
+  rewrite (skipn_nth rho b) by lia. reflexivity.
+Qed.
+
+Lemma Forall2_flat_map : forall {A B C} (R : B -> C -> Prop) (g : A -> list B) (xs : list A) outss,
+  Forall2 (fun x outs => Forall2 R (g x) outs) xs outss -> Forall2 R (flat_map g xs) (concat outss).
+Proof.
+  intros A B C R g xs outss F. induction F as [| x outs xs outss H F IH]; [constructor |].
+  cbn. apply Forall2_app; assumption.
+Qed.
+
+Lemma Forall2_all_some : forall {A B C} (f : A -> option B) (Q : B -> C -> Prop) xs ys zs,
+  all_some (map f xs) = Some ys -> Forall2 (fun x z => exists y, f x = Some y /\ Q y z) xs zs -> Forall2 Q ys zs.
+Proof.
+  intros A B C f Q xs ys zs H F. revert ys H. induction F as [| x z xs zs Hx F IH]; intros ys H; cbn in H.
+  - injection H as <-. constructor.
+  - destruct Hx as [y [Ey Qy]]. rewrite Ey in H. destruct (all_some (map f xs)) as [ys'|] eqn:E; [| discriminate].
+    injection H as <-. constructor; [exact Qy | apply IH; reflexivity].
+Qed.
+
+Lemma Forall2_decR_length : forall svn sv, Forall2 decR svn sv -> length svn = length sv.
+Proof. intros svn sv F. induction F; cbn; auto. Qed.
+
+Lemma elems_list : forall vs, elems (list_to_value vs) = vs.
+Proof. induction vs as [|v vs IH]; cbn; [reflexivity | rewrite IH; reflexivity]. Qed.
+
+Lemma Forall2_decs : forall l vs, decs l = Some vs -> Forall2 decR l vs.
+Proof.
+  induction l as [|g l IH]; intros vs H.
+  - apply decs_nil in H. subst. constructor.
+  - apply decs_cons in H as [v [vs' [-> [Dg Dl]]]]. constructor; [exact Dg | apply IH, Dl].
+Qed.
+
+Lemma decs_Forall2 : forall l vs, Forall2 decR l vs -> decs l = Some vs.
+Proof.
+  intros l vs F. induction F as [| g v l vs Hg F IH]; [reflexivity |].
+  unfold decs in *. cbn. rewrite Hg, IH. reflexivity.
+Qed.
+
+(** The scan of the rows of a table, in order, with the column actions of an
+    atom: what each row adds. *)
+Definition scan_out (os : list colop) (sv : list value) (rest : list value -> list (list value)) (vs : list value)
+  : list (list value) :=
+  match exec_cols os sv vs with Some sv' => rest sv' | None => [] end.
+
+Lemma Forall2_concat_split : forall {A B} (R : A -> list B -> Prop) (g : list value -> list A) (xs : list (list value)) (outs : list (list B)),
+  Forall2 (fun vs out => exists outs', out = concat outs' /\ Forall2 R (g vs) outs') xs outs ->
+  exists outss, outs = map (@concat B) outss /\ Forall2 (fun vs outs' => Forall2 R (g vs) outs') xs outss.
+Proof.
+  intros A B R g xs outs F. induction F as [| x out xs outs [outs' [-> H]] F [outss [-> IH]]].
+  - exists []. split; [reflexivity | constructor].
+  - exists (outs' :: outss). split; [reflexivity | constructor; assumption].
+Qed.
+
+Lemma concat_map_concat : forall {A} (l : list (list (list A))), concat (map (@concat A) l) = concat (concat l).
+Proof. intros A l. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite concat_app, IH. reflexivity. Qed.
+
+Lemma rows_fold_bool : forall G rho b (m : gv -> bool) xs bf g,
+  (forall i x b0 res', In (i, x) xs -> geval G (x :: GI i :: GB b0 :: rho) b = Some res' -> res' = GB (m x || b0)) ->
+  rows_fold G rho b (GB bf) xs = Some g -> g = GB (existsb m (map snd xs) || bf).
+Proof.
+  intros G rho b m xs bf. induction xs as [|[i x] xs IH]; intros g Hb Hf; cbn in Hf.
+  - injection Hf as <-. reflexivity.
+  - destruct (rows_fold G rho b (GB bf) xs) as [a|] eqn:Ea; [| discriminate].
+    rewrite (IH a (fun i' x' b0 r' Hin => Hb i' x' b0 r' (or_intror Hin)) eq_refl) in Hf.
+    rewrite (Hb i x _ g (or_introl eq_refl) Hf). cbn. rewrite orb_assoc. reflexivity.
+Qed.
+
+Lemma in_irows : forall gs lo k i x, In (i, x) (irows gs lo k) -> In x gs.
+Proof.
+  intros gs lo k i x H. unfold irows in H. apply in_combine_r in H.
+  assert (F : forall (l : list gv) n, In x (firstn n l) -> In x l).
+  { induction l as [|y l IHl]; intros [|n] Hn; cbn in Hn; try contradiction.
+    destruct Hn as [Hn | Hn]; [left; exact Hn | right; apply (IHl n Hn)]. }
+  assert (Sk : forall (l : list gv) n, In x (skipn n l) -> In x l).
+  { induction l as [|y l IHl]; intros [|n] Hn; cbn in Hn; try contradiction; [exact Hn | right; apply (IHl n Hn)]. }
+  apply (Sk gs lo), (F _ k), H.
+Qed.
+
+Lemma decs_length : forall l vs, decs l = Some vs -> length l = length vs.
+Proof. intros l vs H. unfold decs in H. rewrite (all_some_length _ _ H), length_map. reflexivity. Qed.
+
+Lemma cands_gcands : forall d sv r ks, gcands (tsrc d) sv r ks = map (fun vs => (r, vs)) (cands_of d sv r ks).
+Proof. intros. unfold cands_of. symmetry. apply map_pair_snd. apply gcands_fst. Qed.
+
+Lemma all_some_in : forall {A B} (f : A -> option B) l ys x, all_some (map f l) = Some ys -> In x l ->
+  exists y, f x = Some y /\ In y ys.
+Proof.
+  intros A B f l. induction l as [|a l IH]; intros ys x H Hx; [destruct Hx |]. cbn in H.
+  destruct (f a) as [b|] eqn:Ea; [| discriminate]. destruct (all_some (map f l)) as [bs|] eqn:El; [| discriminate].
+  injection H as <-. destruct Hx as [<- | Hx]; [exists b; split; [exact Ea | left; reflexivity] |].
+  destruct (IH bs x eq_refl Hx) as [y [Ey Iy]]. exists y. split; [exact Ey | right; exact Iy].
+Qed.
+
+Lemma existsb_all_some : forall {A B} (f : A -> option B) (p : B -> bool) l ys, all_some (map f l) = Some ys ->
+  existsb (fun x => match f x with Some y => p y | None => false end) l = existsb p ys.
+Proof.
+  intros A B f p l. induction l as [|a l IH]; intros ys H; cbn in H; [injection H as <-; reflexivity |].
+  destruct (f a) as [b|] eqn:Ea; [| discriminate]. destruct (all_some (map f l)) as [bs|] eqn:El; [| discriminate].
+  injection H as <-. cbn. rewrite Ea, (IH bs eq_refl). reflexivity.
+Qed.
+
+Lemma gevals_vars' : forall G rho b k, b + k <= length rho ->
+  gevals G rho (map (fun j => XVar (j + b)) (seq 0 k)) = Some (firstn k (skipn b rho)).
+Proof.
+  intros G rho b k H. rewrite <- (gevals_vars G rho b k H). f_equal. apply map_ext. intros j. f_equal. lia.
+Qed.
+
+Lemma gevals_with_scan : forall G ext x i acc' acc svn ns, length svn = ns ->
+  gevals G (ext ++ x :: GI i :: GL acc' :: GL acc :: svn)
+    (XVar (length ext + 2) :: map XVar (seq 0 (length ext)) ++ map (fun j => XVar (length ext + 4 + j)) (seq 0 ns)) =
+  Some (GL acc' :: ext ++ svn).
+Proof.
+  intros G ext x i acc' acc svn ns Hl. cbn [gevals geval].
+  rewrite nth_error_app2 by lia. replace (length ext + 2 - length ext) with 2 by lia. cbn [nth_error].
+  rewrite gevals_app.
+  change (map XVar (seq 0 (length ext))) with (map (fun j => XVar (0 + j)) (seq 0 (length ext))).
+  rewrite gevals_vars by (rewrite length_app; lia).
+  rewrite gevals_vars by (rewrite length_app; cbn; lia).
+  cbn [skipn]. rewrite firstn_app, PeanoNat.Nat.sub_diag, firstn_all. cbn [firstn]. rewrite app_nil_r.
+  rewrite skipn_app, skipn_all2 by lia. replace (length ext + 4 - length ext) with 4 by lia.
+  cbn [app skipn]. rewrite <- Hl, firstn_all. reflexivity.
+Qed.
+
+Lemma existsb_map : forall {A B} (f : B -> bool) (g : A -> B) l, existsb f (map g l) = existsb (fun x => f (g x)) l.
+Proof. intros A B f g l. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite IH. reflexivity. Qed.
+
+Lemma matches_c_pair : forall r os sv vs,
+  matches_c r os sv (r, vs) = match exec_cols os sv vs with Some _ => true | None => false end.
+Proof. intros. unfold matches_c. cbn [fst snd]. rewrite String.eqb_refl. reflexivity. Qed.
+
+(** The slots of a scan or a negated atom's loop body: past the row, the
+    index, the loop's accumulator and the plan's accumulator. *)
+Lemma slots_at4 : forall svn sv ns (a b c e : gv), length svn = ns -> Forall2 decR svn sv ->
+  forall m, m < ns -> exists g, nth_error (a :: b :: c :: e :: svn) (0 + 4 + m) = Some g /\ dec g = nth_error sv m.
+Proof.
+  intros svn sv ns a b c e Hl F m Hm. cbn [nth_error Nat.add].
+  destruct (nth_error svn m) as [g|] eqn:Em; [| apply nth_error_None in Em; lia].
+  exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv m g F Em) as [v [Ev Dv]].
+  rewrite Ev. exact Dv.
+Qed.
+
+(** The rows of a table window and what the loop over them sees. *)
+Lemma window_rows : forall G C d r T ts gs l h,
+  tabof C r = Some T -> tyof C r = Some ts -> arity_ok C d -> nth_error G T = Some (GA gs) ->
+  all_some (map row_args gs) = Some (map snd (slice d r)) ->
+  forall i x, In (i, x) (irows gs l h) ->
+  exists row vs, x = GT row /\ decs row = Some vs /\ length row = length ts /\ length vs = length ts.
+Proof.
+  intros G C d r T ts gs l h ET Ets Ha Hgt Hv i x Hin.
+  assert (Hx : In x gs) by (eapply in_irows; eauto).
+  destruct (all_some_in row_args gs _ x Hv Hx) as [vs [Rx Inv]].
+  destruct x as [| | | | row | | | | |]; try discriminate. cbn [row_args] in Rx.
+  assert (Hvl : length vs = length ts).
+  { apply in_map_iff in Inv as [f [<- Hf]]. exact (Ha r ts f Ets Hf). }
+  exists row, vs. split; [reflexivity |]. split; [exact Rx |]. split; [rewrite (decs_length _ _ Rx); exact Hvl | exact Hvl].
+Qed.
+
+Theorem cg_plan_ok : forall p C ns hd code,
+  cg_plan C ns p hd = Some code ->
+  forall G d (HR : list value -> list gv -> Prop),
+  tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
+  (forall sv svn acc res hc, Forall2 decR svn sv -> hd (length sv) = Some hc ->
+     geval G (GL acc :: svn) hc = Some res -> exists out, res = GL (out ++ acc) /\ HR sv out) ->
+  forall svn sv acc res, length svn = ns -> Forall2 decR svn sv ->
+  geval G (GL acc :: svn) code = Some res ->
+  exists outs, res = GL (concat outs ++ acc) /\ Forall2 HR (gexec (tsrc d) p sv) outs.
+Proof.
+  induction p as [|st p IH]; intros C ns hd code Hc G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg.
+  - cbn [cg_plan] in Hc. rewrite <- Hl, (Forall2_decR_length _ _ F) in Hc.
+    destruct (Hhd sv svn acc res code F Hc Hg) as [out [-> Ho]].
+    exists [out]. cbn. rewrite app_nil_r. split; [reflexivity | constructor; [exact Ho | constructor]].
+  - assert (Hsl : length sv = ns) by (rewrite <- Hl; symmetry; apply Forall2_decR_length, F).
+    destruct st as [r ks os | r ks os | e | e | e]; cbn [cg_plan] in Hc.
+    + (* scan *)
+      destruct (tabof C r) as [T|] eqn:ET; [| discriminate]. cbn [obind] in Hc.
+      destruct (tyof C r) as [ts|] eqn:Ets; [| discriminate]. cbn [obind] in Hc.
+      destruct (Nat.eqb (length os) (length ts)) eqn:Elen; [| discriminate]. cbn [negb] in Hc.
+      apply PeanoNat.Nat.eqb_eq in Elen.
+      destruct (cg_plan C (ns + nbinds os) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_cols (length ts) 0 0 ns 4 os _ _) as [body|] eqn:Eb; [| discriminate]. cbn [obind] in Hc.
+      destruct (key_code ns ks) as [kx|] eqn:Ek; [| discriminate]. cbn [obind] in Hc.
+      injection Hc as <-.
+      destruct (Ht r T ET) as [g [Hgt [gs [-> Hv]]]].
+      rewrite geval_range in Hg.
+      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | |]|] eqn:Glo;
+        try discriminate.
+      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | |]|] eqn:Ghi;
+        try discriminate.
+      cbn [geval nth_error] in Hg.
+      destruct (cand_ok G T gs d r ns ks kx (length ts) svn sv acc l h Hgt Hv Sd Ek Hl F Glo Ghi) as [L0 [Llh [Lh Hc']]].
+      assert (Ek' : Z.to_nat (h - l) = Z.to_nat h - Z.to_nat l) by lia.
+      rewrite Ek' in Hg. rewrite <- (Z2Nat.id h) in Hg at 1 by lia.
+      rewrite (range_go_get G (GL acc :: svn) T gs body (GL acc) (Z.to_nat h) (Z.to_nat h - Z.to_nat l) Hgt) in Hg by lia.
+      replace (Z.to_nat h - (Z.to_nat h - Z.to_nat l)) with (Z.to_nat l) in Hg by lia.
+      set (Q := fun vs out => exists outs', out = concat outs' /\ Forall2 HR (scan_out os sv (gexec (tsrc d) p) vs) outs').
+      destruct (rows_fold_concat G (GL acc :: svn) body (fun x out => exists vs, row_args x = Some vs /\ Q vs out)
+                (irows gs (Z.to_nat l) (Z.to_nat h - Z.to_nat l)) acc res)
+        as [outs [-> Fo]]; [| exact Hg |].
+      * intros i x acc' res' Hin Hb.
+        destruct (window_rows G C d r T ts gs _ _ ET Ets Ha Hgt Hv i x Hin) as [row [vs [-> [Rx [Hrl Hvl]]]]].
+        destruct (cg_cols_ok os (length ts) 0 0 ns 4 _ _ body Eb G (GT row :: GI i :: GL acc' :: GL acc :: svn)
+                    row [] sv vs res' eq_refl Hrl Rx
+                    ltac:(lia) eq_refl ltac:(intros; lia) Hsl (slots_at4 svn sv ns _ _ _ _ Hl F) Hb)
+          as [[Hn [ext Hf]] | [ext [bv' [He [Hel [Fe Hs]]]]]].
+        -- cbv beta in Hf. rewrite PeanoNat.Nat.add_0_l in Hf. cbn [geval] in Hf.
+           rewrite nth_error_app2 in Hf by lia. replace (length ext + 2 - length ext) with 2 in Hf by lia.
+           cbn in Hf. injection Hf as <-. exists []. split; [reflexivity |]. exists vs. split; [exact Rx |].
+           exists []. split; [reflexivity |]. unfold scan_out. cbn [app] in Hn. rewrite Hn. constructor.
+        -- cbv beta in Hs. rewrite PeanoNat.Nat.add_0_l in Hs.
+           rewrite geval_with, (gevals_with_scan G ext (GT row) i acc' acc svn ns Hl) in Hs.
+           cbn [app] in He.
+           assert (Hbl : length bv' = nbinds os).
+           { apply exec_cols_length in He. rewrite length_app in He. lia. }
+           destruct (IH C (ns + nbinds os) hd rest Er G d HR Ht Ha Sd Hhd (ext ++ svn) (bv' ++ sv) acc' res'
+                       ltac:(rewrite length_app; lia) (Forall2_app Fe F) Hs) as [outs' [-> Fo']].
+           exists (concat outs'). split; [reflexivity |]. exists vs. split; [exact Rx |].
+           exists outs'. split; [reflexivity |]. unfold scan_out. rewrite He. exact Fo'.
+      * rewrite irows_snd in Fo by lia.
+        pose proof (Forall2_all_some row_args Q _ _ _ Hc' Fo) as FQ.
+        destruct (Forall2_concat_split HR (scan_out os sv (gexec (tsrc d) p)) _ _ FQ) as [outss [-> Fs]].
+        exists (concat outss). rewrite concat_map_concat. split; [reflexivity |].
+        cbn [gexec]. rewrite cands_gcands, flat_map_map.
+        rewrite (flat_map_ext _ (scan_out os sv (gexec (tsrc d) p)))
+          by (intros vs; cbn [fst snd]; rewrite String.eqb_refl; reflexivity).
+        apply Forall2_flat_map. exact Fs.
+    + (* negated atom *)
+      destruct (tabof C r) as [T|] eqn:ET; [| discriminate]. cbn [obind] in Hc.
+      destruct (tyof C r) as [ts|] eqn:Ets; [| discriminate]. cbn [obind] in Hc.
+      destruct (Nat.eqb (length os) (length ts)) eqn:Elen; [| discriminate]. cbn [negb] in Hc.
+      apply PeanoNat.Nat.eqb_eq in Elen.
+      destruct (cg_plan C ns p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_cols (length ts) 0 0 ns 4 os _ _) as [test|] eqn:Eb; [| discriminate]. cbn [obind] in Hc.
+      destruct (key_code ns ks) as [kx|] eqn:Ek; [| discriminate]. cbn [obind] in Hc.
+      injection Hc as <-.
+      destruct (Ht r T ET) as [g [Hgt [gs [-> Hv]]]].
+      rewrite geval_if in Hg.
+      destruct (geval G (GL acc :: svn) (XRange _ _ _ _)) as [gb|] eqn:Gr; [| discriminate].
+      rewrite geval_range in Gr.
+      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | |]|] eqn:Glo;
+        try discriminate.
+      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | |]|] eqn:Ghi;
+        try discriminate.
+      cbn [geval] in Gr.
+      destruct (cand_ok G T gs d r ns ks kx (length ts) svn sv acc l h Hgt Hv Sd Ek Hl F Glo Ghi) as [L0 [Llh [Lh Hc']]].
+      assert (Ek' : Z.to_nat (h - l) = Z.to_nat h - Z.to_nat l) by lia.
+      rewrite Ek' in Gr. rewrite <- (Z2Nat.id h) in Gr at 1 by lia.
+      rewrite (range_go_get G (GL acc :: svn) T gs test (GB false) (Z.to_nat h) (Z.to_nat h - Z.to_nat l) Hgt) in Gr by lia.
+      replace (Z.to_nat h - (Z.to_nat h - Z.to_nat l)) with (Z.to_nat l) in Gr by lia.
+      set (m := fun x => match row_args x with
+                         | Some vs => match exec_cols os sv vs with Some _ => true | None => false end
+                         | None => false end).
+      assert (Hm : forall i x b0 res', In (i, x) (irows gs (Z.to_nat l) (Z.to_nat h - Z.to_nat l)) ->
+                     geval G (x :: GI i :: GB b0 :: GL acc :: svn) test = Some res' -> res' = GB (m x || b0)).
+      { intros i x b0 res' Hin Hb.
+        destruct (window_rows G C d r T ts gs _ _ ET Ets Ha Hgt Hv i x Hin) as [row [vs [-> [Rx [Hrl Hvl]]]]].
+        destruct (cg_cols_ok os (length ts) 0 0 ns 4 _ _ test Eb G (GT row :: GI i :: GB b0 :: GL acc :: svn)
+                    row [] sv vs res' eq_refl Hrl Rx
+                    ltac:(lia) eq_refl ltac:(intros; lia) Hsl (slots_at4 svn sv ns _ _ _ _ Hl F) Hb)
+          as [[Hn [ext Hf]] | [ext [bv' [He [Hel [Fe Hs]]]]]].
+        - cbv beta in Hf. rewrite PeanoNat.Nat.add_0_l in Hf. cbn [geval] in Hf.
+          rewrite nth_error_app2 in Hf by lia. replace (length ext + 2 - length ext) with 2 in Hf by lia.
+          cbn in Hf. injection Hf as <-. unfold m. cbn [row_args]. rewrite Rx. cbn [app] in Hn. rewrite Hn. reflexivity.
+        - cbv beta in Hs. cbn in Hs. injection Hs as <-. unfold m. cbn [row_args]. rewrite Rx. cbn [app] in He.
+          rewrite He. reflexivity. }
+      rewrite (rows_fold_bool G (GL acc :: svn) test m _ false gb Hm Gr) in Hg.
+      rewrite irows_snd in Hg by lia. rewrite orb_false_r in Hg. unfold m in Hg.
+      rewrite (existsb_all_some row_args (fun vs => match exec_cols os sv vs with Some _ => true | None => false end) _ _ Hc') in Hg.
+      cbn [gexec]. rewrite cands_gcands, existsb_map.
+      rewrite (existsb_ext _ (fun vs => match exec_cols os sv vs with Some _ => true | None => false end))
+        by (intros vs; apply matches_c_pair).
+      destruct (existsb _ (cands_of d sv r ks)).
+      * cbn in Hg. injection Hg as <-. exists []. split; [reflexivity | constructor].
+      * exact (IH C ns hd rest Er G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg).
+    + (* x = e *)
+      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_plan C (S ns) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
+      injection Hc as <-.
+      rewrite geval_with in Hg. cbn [gevals] in Hg. cbn [geval nth_error] in Hg.
+      destruct (geval G (GL acc :: svn) e') as [ge'|] eqn:Ge; [| discriminate].
+      assert (Hr : envr ns S (GL acc :: svn) sv).
+      { split; [exact Hsl |]. intros i Hi. cbn [nth_error].
+        destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
+        exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
+        rewrite Ev. exact Dv. }
+      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
+      change (map (fun j => XVar (S j)) (seq 0 ns)) with (map (fun j => XVar (1 + j)) (seq 0 ns)) in Hg.
+      rewrite gevals_vars in Hg by (cbn; lia). cbn [skipn] in Hg. rewrite <- Hl, firstn_all in Hg.
+      cbn [gexec]. rewrite Cv.
+      exact (IH C (S ns) hd rest Er G d HR Ht Ha Sd Hhd (ge' :: svn) (v :: sv) acc res
+               ltac:(cbn; lia) (Forall2_cons _ _ Dv F) Hg).
+    + (* guard e *)
+      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_plan C ns p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
+      injection Hc as <-.
+      rewrite geval_if in Hg.
+      destruct (geval G (GL acc :: svn) e') as [ge'|] eqn:Ge; [| discriminate].
+      assert (Hr : envr ns S (GL acc :: svn) sv).
+      { split; [exact Hsl |]. intros i Hi. cbn [nth_error].
+        destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
+        exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
+        rewrite Ev. exact Dv. }
+      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
+      cbn [gexec]. rewrite Cv.
+      destruct ge' as [| [|] | | | | | | | |]; try discriminate; cbn in Dv; injection Dv as <-.
+      * exact (IH C ns hd rest Er G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg).
+      * cbn in Hg. injection Hg as <-. exists []. split; [reflexivity | constructor].
+    + (* x in e *)
+      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_plan C (S ns) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
+      injection Hc as <-.
+      rewrite geval_foldr in Hg.
+      destruct (geval G (GL acc :: svn) e') as [[| | | | | | | xs | |]|] eqn:Ge; try discriminate.
+      cbn [geval nth_error] in Hg.
+      assert (Hr : envr ns S (GL acc :: svn) sv).
+      { split; [exact Hsl |]. intros i Hi. cbn [nth_error].
+        destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
+        exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
+        rewrite Ev. exact Dv. }
+      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv _ Ee Hr Ge) as [v [Dv Cv]].
+      destruct (dec_list_inv xs v Dv) as [vs [Dxs ->]].
+      cbn [gexec]. rewrite Cv, elems_list.
+      clear Ge Dv Cv. revert res Hg vs Dxs. induction xs as [|x xs IHx]; intros res Hg vs Dxs.
+      * cbn in Hg. injection Hg as <-. apply decs_nil in Dxs. subst vs. exists []. split; [reflexivity | constructor].
+      * cbn [foldr_go] in Hg. destruct (foldr_go G (GL acc :: svn) _ (GL acc) xs) as [a|] eqn:Ea; [| discriminate].
+        apply decs_cons in Dxs as [vx [vs' [-> [Dx Dxs']]]].
+        destruct (IHx a eq_refl vs' Dxs') as [outs1 [-> F1]].
+        rewrite geval_with in Hg. cbn [gevals geval nth_error] in Hg.
+        rewrite gevals_vars' in Hg by (cbn; lia). cbn [skipn] in Hg. rewrite <- Hl, firstn_all in Hg.
+        destruct (IH C (S ns) hd rest Er G d HR Ht Ha Sd Hhd (x :: svn) (vx :: sv) (concat outs1 ++ acc) res
+                    ltac:(cbn; lia) (Forall2_cons _ _ Dx F) Hg) as [outs2 [-> F2]].
+        exists (outs2 ++ outs1). rewrite concat_app, <- app_assoc. split; [reflexivity |].
+        cbn [flat_map]. apply Forall2_app; assumption.
+Qed.
