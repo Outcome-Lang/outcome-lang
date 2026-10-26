@@ -510,7 +510,7 @@ Definition eval_binop (o : binop) (a b : value) : option value :=
 
 Inductive res (A : Type) : Type :=
 | ROk (a : A) (b : nat)   (* the result, and the budget left *)
-| RStuck                  (* [eval] gives [None] *)
+| RStuck (b : nat)         (* [eval] gives [None]; the budget left *)
 | ROver.                  (* the budget ran out *)
 Arguments ROk {A} a b.
 Arguments RStuck {A}.
@@ -523,7 +523,7 @@ Definition spend {A} (c b : nat) (k : nat -> res A) : res A :=
 Definition rbind {A B} (r : res A) (k : A -> nat -> res B) : res B :=
   match r with
   | ROk a b => k a b
-  | RStuck => RStuck
+  | RStuck b => RStuck b
   | ROver => ROver
   end.
 
@@ -607,7 +607,7 @@ Fixpoint strs_of_b (v : value) (b : nat) : res (list string) :=
   | VNil => ROk [] b
   | VCons (VStr s) t =>
       spend (String.length s) b (fun b => rbind (strs_of_b t b) (fun l b => ROk (s :: l) b))
-  | _ => RStuck
+  | _ => RStuck b
   end).
 
 Definition unop_b (o : unop) (v : value) (b : nat) : res value :=
@@ -623,7 +623,7 @@ Definition unop_b (o : unop) (v : value) (b : nat) : res value :=
   | OLower, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (lower s)) b)
   | OUpper, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (upper s)) b)
   | OJoin, v => rbind (strs_of_b v b) (fun l b => ROk (VStr (String.concat "" l)) b)
-  | _, _ => RStuck
+  | _, _ => RStuck b
   end.
 
 Definition binop_b (o : binop) (x y : value) (b : nat) : res value :=
@@ -644,7 +644,7 @@ Definition binop_b (o : binop) (x y : value) (b : nat) : res value :=
   | OConcat, VStr s, VStr t =>
       spend (String.length s + String.length t) b (fun b => ROk (VStr (String.append s t)) b)
   | OPrefix, VStr s, VStr t => spend (String.length s) b (fun b => ROk (VBool (String.prefix s t)) b)
-  | _, _, _ => RStuck
+  | _, _, _ => RStuck b
   end.
 
 (** A right fold, paying one unit per element; [ev h acc] is the body. *)
@@ -653,19 +653,19 @@ Fixpoint fold_b (ev : value -> value -> nat -> res value) (vi v : value) (b : na
   match v with
   | VNil => ROk vi b
   | VCons h t => rbind (fold_b ev vi t b) (ev h)
-  | _ => RStuck
+  | _ => RStuck b
   end).
 
 Fixpoint eval_b (E : env) (e : expr) (b : nat) {struct e} : res value :=
   spend 1 b (fun b =>
   match e with
-  | EVar x => match lookup E x with Some v => ROk v b | None => RStuck end
+  | EVar x => match lookup E x with Some v => ROk v b | None => RStuck b end
   | EConst v _ => ROk v b
   | EUn o a => rbind (eval_b E a b) (unop_b o)
   | EBin o a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (binop_b o va))
   | EPair a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (fun vc b => ROk (VPair va vc) b))
-  | EFst a => rbind (eval_b E a b) (fun v b => match v with VPair va _ => ROk va b | _ => RStuck end)
-  | ESnd a => rbind (eval_b E a b) (fun v b => match v with VPair _ vc => ROk vc b | _ => RStuck end)
+  | EFst a => rbind (eval_b E a b) (fun v b => match v with VPair va _ => ROk va b | _ => RStuck b end)
+  | ESnd a => rbind (eval_b E a b) (fun v b => match v with VPair _ vc => ROk vc b | _ => RStuck b end)
   | EInl _ a => rbind (eval_b E a b) (fun v b => ROk (VInl v) b)
   | EInr _ a => rbind (eval_b E a b) (fun v b => ROk (VInr v) b)
   | ECase a x l y r =>
@@ -673,14 +673,14 @@ Fixpoint eval_b (E : env) (e : expr) (b : nat) {struct e} : res value :=
         match v with
         | VInl w => eval_b ((x, w) :: E) l b
         | VInr w => eval_b ((y, w) :: E) r b
-        | _ => RStuck
+        | _ => RStuck b
         end)
   | EIf c a d =>
       rbind (eval_b E c b) (fun v b =>
         match v with
         | VBool true => eval_b E a b
         | VBool false => eval_b E d b
-        | _ => RStuck
+        | _ => RStuck b
         end)
   | ELet x a c => rbind (eval_b E a b) (fun v b => eval_b ((x, v) :: E) c b)
   | ENil _ => ROk VNil b

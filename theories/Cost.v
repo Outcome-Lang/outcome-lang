@@ -21,7 +21,7 @@ Import ListNotations.
     [costs f o c]: the budgeted computation [f] has answer [o] and cost [c]. *)
 
 Definition run {A} (o : option A) (c b : nat) : res A :=
-  if Nat.leb c b then match o with Some a => ROk a (b - c) | None => RStuck end else ROver.
+  if Nat.leb c b then match o with Some a => ROk a (b - c) | None => RStuck (b - c) end else ROver.
 
 Definition costs {A} (f : nat -> res A) (o : option A) (c : nat) : Prop :=
   forall b, f b = run o c b.
@@ -29,8 +29,8 @@ Definition costs {A} (f : nat -> res A) (o : option A) (c : nat) : Prop :=
 Lemma ok_costs : forall A (a : A), costs (fun b => ROk a b) (Some a) 0.
 Proof. intros A a b. unfold run. simpl. f_equal. lia. Qed.
 
-Lemma stuck_costs : forall A, costs (fun _ : nat => @RStuck A) None 0.
-Proof. intros A b. reflexivity. Qed.
+Lemma stuck_costs : forall A, costs (fun b => @RStuck A b) None 0.
+Proof. intros A b. unfold run. simpl. f_equal. lia. Qed.
 
 Lemma spend_costs : forall A c' (k : nat -> res A) o c,
   costs k o c -> costs (fun b => spend c' b k) o (c' + c).
@@ -41,7 +41,7 @@ Proof.
     destruct (Nat.leb c (b - c')) eqn:H2.
     + apply Nat.leb_le in H2.
       replace (Nat.leb (c' + c) b) with true by (symmetry; apply Nat.leb_le; lia).
-      destruct o; [f_equal; lia | reflexivity].
+      destruct o; f_equal; lia.
     + apply Nat.leb_gt in H2.
       replace (Nat.leb (c' + c) b) with false by (symmetry; apply Nat.leb_gt; lia).
       reflexivity.
@@ -334,7 +334,7 @@ Qed.
 
 Theorem eval_b_cost : forall E e, exists c, forall b,
   eval_b E e b =
-  if Nat.leb c b then match eval E e with Some v => ROk v (b - c) | None => RStuck end
+  if Nat.leb c b then match eval E e with Some v => ROk v (b - c) | None => RStuck (b - c) end
   else ROver.
 Proof. intros E e. destruct (eval_b_costs e E) as [c H]. exists c. exact H. Qed.
 
@@ -345,9 +345,9 @@ Proof.
   destruct (eval E e); inversion H; subst. split; [reflexivity | lia].
 Qed.
 
-Corollary eval_b_stuck : forall E e b, eval_b E e b = RStuck -> eval E e = None.
+Corollary eval_b_stuck : forall E e b b', eval_b E e b = RStuck b' -> eval E e = None.
 Proof.
-  intros E e b H. destruct (eval_b_cost E e) as [c Hc]. rewrite Hc in H.
+  intros E e b b' H. destruct (eval_b_cost E e) as [c Hc]. rewrite Hc in H.
   destruct (Nat.leb c b); [| discriminate].
   destruct (eval E e); [discriminate | reflexivity].
 Qed.
@@ -366,13 +366,13 @@ Qed.
 Corollary eval_b_realizes : forall E e b,
   match eval_b E e b with
   | ROk v _ => eval E e = Some v
-  | RStuck => eval E e = None
+  | RStuck _ => eval E e = None
   | ROver => True
   end.
 Proof.
   intros E e b. destruct (eval_b E e b) eqn:H; auto.
   - apply (eval_b_ok _ _ _ _ _ H).
-  - apply (eval_b_stuck _ _ _ H).
+  - apply (eval_b_stuck _ _ _ _ H).
 Qed.
 
 (** The unbudgeted copy is [eval]. *)

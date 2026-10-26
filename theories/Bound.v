@@ -568,7 +568,7 @@ Proof. intros A f o C C' [c [H1 H2]] H. exists c. split; [exact H1 | lia]. Qed.
 Lemma ok_le : forall A (a : A), costs_le (fun b => ROk a b) (Some a) 0.
 Proof. intros. exists 0. split; [apply ok_costs | lia]. Qed.
 
-Lemma stuck_le : forall A, costs_le (fun _ : nat => @RStuck A) None 0.
+Lemma stuck_le : forall A, costs_le (fun b => @RStuck A b) None 0.
 Proof. intros. exists 0. split; [apply stuck_costs | lia]. Qed.
 
 Lemma spend_le : forall A c (k : nat -> res A) o C,

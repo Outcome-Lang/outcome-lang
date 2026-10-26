@@ -91,7 +91,7 @@ Extract Constant eval =>
      if not !Ol_budget.active then eval_u env ex else
      match eval_b env ex (Ol_budget.left ()) with
      | ROk (v, b) -> Ol_budget.set b; Some v
-     | RStuck -> None
+     | RStuck _ -> None
      | ROver -> raise Ol_budget.Over)".
 
 (* The budget's plumbing, inlined so that [eval_b] runs as direct matches
