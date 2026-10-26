@@ -83,6 +83,9 @@ Inductive sexpr : Type :=
 | SNil (t : ty)
 | SCons (h tl : sexpr)
 | SFold (l i : sexpr) (x acc : string) (b : sexpr)
+| SInl (t : ty) (a : sexpr)          (* none, as inl () *)
+| SInr (t : ty) (a : sexpr)          (* some(a), as inr a *)
+| SCase (a : sexpr) (x : string) (l : sexpr) (y : string) (r : sexpr)   (* match *)
 | SCall (f : string) (args : sargs)
 with sargs : Type :=
 | SANil
@@ -191,6 +194,14 @@ Fixpoint seval (n : nat) (E : env) (e : sexpr) {struct n} : option value :=
           | Some vl, Some vi => fold_go (fun h va => seval n ((x, h) :: (acc, va) :: E) b) vi vl
           | _, _ => None
           end
+      | SInl _ a => match seval n E a with Some v => Some (VInl v) | None => None end
+      | SInr _ a => match seval n E a with Some v => Some (VInr v) | None => None end
+      | SCase a x l y r =>
+          match seval n E a with
+          | Some (VInl v) => seval n ((x, v) :: E) l
+          | Some (VInr v) => seval n ((y, v) :: E) r
+          | _ => None
+          end
       | SCall f args =>
           match lookup F f with
           | Some (ps, body) =>
@@ -228,6 +239,9 @@ Fixpoint sfv (e : sexpr) : list string :=
   | SLet x a b => sfv a ++ filter (fun y => negb (String.eqb y x)) (sfv b)
   | SFold l i x acc b =>
       sfv l ++ sfv i ++ filter (fun y => negb (String.eqb y x) && negb (String.eqb y acc)) (sfv b)
+  | SInl _ a | SInr _ a => sfv a
+  | SCase a x l y r =>
+      sfv a ++ filter (fun z => negb (String.eqb z x)) (sfv l) ++ filter (fun z => negb (String.eqb z y)) (sfv r)
   | SCall _ args => sfv_args args
   end
 with sfv_args (a : sargs) : list string :=
@@ -280,6 +294,11 @@ Proof.
       rewrite (IH _ _ _ (agree_app_l _ _ _ _ H')).
       destruct (seval n E2 e1), (seval n E2 e2); try reflexivity.
       apply fold_go_ext. intros h va. apply IH, agree_cons2, (agree_app_r _ _ _ _ H').
+    + rewrite (IH _ _ _ (agree_app_l _ _ _ _ H)).
+      pose proof (agree_app_r _ _ _ _ H) as H'.
+      match goal with |- context [seval n E2 ?a] => destruct (seval n E2 a) as [[] |] end; try reflexivity.
+      * apply IH, agree_cons, (agree_app_l _ _ _ _ H').
+      * apply IH, agree_cons, (agree_app_r _ _ _ _ H').
     + rewrite (IHa _ _ _ H). reflexivity.
   - intros a E1 E2 H. destruct a; simpl in H |- *; [reflexivity |].
     rewrite (IH _ _ _ (agree_app_l _ _ _ _ H)), (IHa _ _ _ (agree_app_r _ _ _ _ H)). reflexivity.
@@ -311,6 +330,12 @@ Proof.
     + destruct (seval n E e1) eqn:Q1; [| discriminate]. destruct (seval n E e2) eqn:Q2; [| discriminate].
       rewrite (IHe _ _ _ Q1), (IHe _ _ _ Q2).
       eapply fold_go_mono; [| exact H]. intros h va r Hr. apply IHe. exact Hr.
+    + match goal with H : context [seval n E ?a] |- _ => destruct (seval n E a) eqn:Q end; [| discriminate].
+      rewrite (IHe _ _ _ Q). exact H.
+    + match goal with H : context [seval n E ?a] |- _ => destruct (seval n E a) eqn:Q end; [| discriminate].
+      rewrite (IHe _ _ _ Q). exact H.
+    + match goal with H : context [seval n E ?a] |- _ => destruct (seval n E a) as [w |] eqn:Q end; [| discriminate].
+      rewrite (IHe _ _ _ Q). destruct w; try discriminate; apply IHe; exact H.
     + destruct (lookup F f) as [[ps body] |]; [| discriminate].
       destruct (seval_args n E args) eqn:Q; [| discriminate].
       rewrite (IHa _ _ _ Q). destruct (Nat.eqb _ _); [apply IHe; exact H | discriminate].
@@ -392,6 +417,15 @@ Fixpoint sxtr (n : nat) (e : sexpr) {struct n} : option expr :=
             | _, _, _ => None
             end
           else None
+      | SInl t a => match sxtr n a with Some a' => Some (EInl t a') | None => None end
+      | SInr t a => match sxtr n a with Some a' => Some (EInr t a') | None => None end
+      | SCase a x l y r =>
+          if user_name x && user_name y then
+            match sxtr n a, sxtr n l, sxtr n r with
+            | Some a', Some l', Some r' => Some (ECase a' x l' y r')
+            | _, _, _ => None
+            end
+          else None
       | SCall f args =>
           match lookup F f with
           | Some (ps, body) =>
@@ -427,7 +461,7 @@ Proof.
   induction n as [| n [IH IHa]]; [split; discriminate |].
   split.
   - intros e ce H x Hx.
-    destruct e as [y | v t | o a | o a b | a b | a b | a | a | c a b | y a b | t | a b | a b y z c | f args];
+    destruct e as [y | v t | o a | o a b | a b | a b | a | a | c a b | y a b | t | a b | a b y z c | t a | t a | a y b z c | f args];
       simpl in H, Hx.
     + destruct Hx as [-> | []]. destruct (user_name x); [reflexivity | discriminate].
     + contradiction.
@@ -457,6 +491,14 @@ Proof.
       apply in_app_or in Hx. destruct Hx as [Hx | Hx]; [exact (IH _ _ Q1 x Hx) |].
       apply in_app_or in Hx. destruct Hx as [Hx | Hx]; [exact (IH _ _ Q2 x Hx) |].
       apply filter_In in Hx as [Hx _]. exact (IH _ _ Q3 x Hx).
+    + destruct (sxtr n a) eqn:Q; [| discriminate]. exact (IH _ _ Q x Hx).
+    + destruct (sxtr n a) eqn:Q; [| discriminate]. exact (IH _ _ Q x Hx).
+    + destruct (user_name y && user_name z); [| discriminate].
+      destruct (sxtr n a) eqn:Q1; [| discriminate]. destruct (sxtr n b) eqn:Q2; [| discriminate].
+      destruct (sxtr n c) eqn:Q3; [| discriminate].
+      apply in_app_or in Hx. destruct Hx as [Hx | Hx]; [exact (IH _ _ Q1 x Hx) |].
+      apply in_app_or in Hx. destruct Hx as [Hx | Hx]; apply filter_In in Hx as [Hx _];
+        [exact (IH _ _ Q2 x Hx) | exact (IH _ _ Q3 x Hx)].
     + destruct (lookup F f) as [[ps body] |]; [| discriminate].
       destruct (_ && _); [| discriminate].
       destruct (sxtr n body); [| discriminate].
@@ -593,7 +635,7 @@ Proof.
     apply (proj1 (seval_agree n)). intros x Hx. apply Hu. exact (proj1 (tr_user n) _ _ H x Hx). }
   split; [| split].
   - intros e ce H E.
-    destruct e as [y | v t | o a | o a b | a b | a b | a | a | c a b | y a b | t | a b | a b y z c | f args];
+    destruct e as [y | v t | o a | o a b | a b | a b | a | a | c a b | y a b | t | a b | a b y z c | t a | t a | a y b z c | f args];
       simpl in H |- *.
     + destruct (user_name y); inversion H; reflexivity.
     + inversion H; reflexivity.
@@ -620,6 +662,12 @@ Proof.
       rewrite eval_fold, (IH _ _ Q1), (IH _ _ Q2).
       destruct (seval n E a) as [vl |], (seval n E b) as [vi |]; try reflexivity.
       apply fold_go_ext. intros h va. apply (IH _ _ Q3).
+    + destruct (sxtr n a) eqn:Q; inversion H; subst. simpl. rewrite (IH _ _ Q). reflexivity.
+    + destruct (sxtr n a) eqn:Q; inversion H; subst. simpl. rewrite (IH _ _ Q). reflexivity.
+    + destruct (user_name y && user_name z); [| discriminate].
+      destruct (sxtr n a) eqn:Q1, (sxtr n b) eqn:Q2, (sxtr n c) eqn:Q3; inversion H; subst. simpl.
+      rewrite (IH _ _ Q1).
+      destruct (seval n E a) as [[] |]; try reflexivity; [apply (IH _ _ Q2) | apply (IH _ _ Q3)].
     + destruct (lookup F f) as [[ps body] |]; [| discriminate].
       destruct (forallb user_name ps && closed_in ps body) eqn:Qc; [| discriminate].
       apply andb_true_iff in Qc as [Up Cl].

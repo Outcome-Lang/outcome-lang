@@ -2500,6 +2500,9 @@ type sexpr =
 | SNil of ty
 | SCons of sexpr * sexpr
 | SFold of sexpr * sexpr * string * string * sexpr
+| SInl of ty * sexpr
+| SInr of ty * sexpr
+| SCase of sexpr * string * sexpr * string * sexpr
 | SCall of string * sargs
 and sargs =
 | SANil

@@ -86,7 +86,7 @@ let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
   (* beyond a machine int: exact, as tagged text (bare digits would become a lossy REAL) *)
   | Ast.TyInt, VInt z -> Sqlite3.Data.TEXT ("z" ^ Big_int_Z.string_of_big_int z)
   | Ast.TyBool, VBool b -> Sqlite3.Data.INT (if b then 1L else 0L)
-  | Ast.TyStr, VStr s -> Sqlite3.Data.TEXT s
+  | (Ast.TyStr | Ast.TyEnum _), VStr s -> Sqlite3.Data.TEXT s
   | _ ->
       let b = Buffer.create 32 in
       encode b v;
@@ -122,10 +122,21 @@ let additions old_schema new_schema =
     Some (List.filter_map (fun (n, _) -> if List.mem_assoc n old then None else Some n) now)
   else None
 
-let schema_of rels =
+(* A column's type as the schema records it: an enum with its cases, so a
+   database written when the enum had other cases is not read as this one. *)
+let rec schema_ty (enums : (string * string list) list) (t : Ast.sty) =
+  match t with
+  | Ast.TyEnum n -> n ^ "{" ^ String.concat "|" (Option.value ~default:[] (List.assoc_opt n enums)) ^ "}"
+  | Ast.TyList t -> "list<" ^ schema_ty enums t ^ ">"
+  | Ast.TyOpt t -> "option<" ^ schema_ty enums t ^ ">"
+  | Ast.TyPair (a, b) -> "(" ^ schema_ty enums a ^ ", " ^ schema_ty enums b ^ ")"
+  | Ast.TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ schema_ty enums t) fs) ^ ")"
+  | t -> Ast.show_sty t
+
+let schema_of ?(enums = []) rels =
   String.concat ";"
     (List.map (fun (n, cols) ->
-         n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ Ast.show_sty t) cols) ^ ")")
+         n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ schema_ty enums t) cols) ^ ")")
        rels)
 
 let meta_get db key =
@@ -165,7 +176,7 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   exec db "PRAGMA synchronous=FULL";
   exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
   let rels = state_rels p in
-  let schema = schema_of rels in
+  let schema = schema_of ~enums:p.Elab.enums rels in
   let fresh = meta_get db "schema" = None in
   (match meta_get db "schema" with
    | Some s when s <> schema && migrate ->

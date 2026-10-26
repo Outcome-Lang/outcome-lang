@@ -49,6 +49,9 @@ type sty =
   | TyUnit
   | TyList of sty
   | TyPair of sty * sty
+  | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
+  | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
+  | TyOpt of sty (* option<T>: none or some(x) *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -57,6 +60,9 @@ let rec show_sty = function
   | TyUnit -> "unit"
   | TyList t -> "list<" ^ show_sty t ^ ">"
   | TyPair (a, b) -> "(" ^ show_sty a ^ ", " ^ show_sty b ^ ")"
+  | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
+  | TyEnum n -> n
+  | TyOpt t -> "option<" ^ show_sty t ^ ">"
 
 type expr = { e : expr_desc; pos : pos }
 
@@ -77,10 +83,15 @@ and expr_desc =
   | EIf of expr * expr * expr
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
+  | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EField of expr * string (* r.title *)
+  | ENone of sty (* none<T> *)
+  | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
 
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
+  | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
 
 type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos }
@@ -92,6 +103,7 @@ type decl =
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
+  | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)

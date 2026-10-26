@@ -1,6 +1,6 @@
 (tests
- (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees)
- (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees)
+ (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees)
+ (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees)
  (libraries oc_core ollang olc))
 
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)

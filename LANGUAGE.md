@@ -32,8 +32,35 @@ view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
 
-Types: `int`, `str`, `bool`, `unit`, `list<T>`, and tuples `(T, U)`. Longer tuples nest
-to the right: `(a, b, c)` is `(a, (b, c))`, so its parts are `.0`, `.1.0`, `.1.1`.
+Types: `int`, `str`, `bool`, `unit`, `list<T>`, tuples `(T, U)`, records, enums and
+`option<T>`. Longer tuples nest to the right: `(a, b, c)` is `(a, (b, c))`, so its parts
+are `.0`, `.1.0`, `.1.1`.
+
+**Records** name their parts: `(id: int, title: str)` is a type, `(id: 1, title: "x")` a
+value, and `r.title` a part of one (written right after it, with no space). A record is
+only equal, as a type, to a record with the same fields in the same order.
+
+**Enums** are types with a fixed set of cases:
+
+```
+enum action = Toggle | Delete | Clear.
+view target(act: action, id: int)
+target(Toggle, id) :- request(rid, "POST", _), segment(rid, 0, "toggle"), ...
+next todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
+```
+
+Cases start with a capital letter and variables do not, so a mistyped case
+(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. Cases
+of one enum only compare with each other. In SQLite a case is stored as its name, and the
+stored schema lists the cases, so a database written when the enum had other cases is
+refused. Inputs cannot have enum columns (a decoder could hand the program any string).
+The compiler guesses, for every column of an enum type, that it holds one of the cases,
+and the checker proves it like any inferred lemma; so properties can split on the cases
+(`always open_out(rid, id, a) => a == Toggle || a == Delete` after `a != Clear`).
+
+**Options**: `option<T>` is `none<T>` or `some(x)`. `match o with none => a | some(x) => b`
+takes one apart in an expression, and the body literal `some(x) = e` has a solution only
+when `e` is `some(v)`, binding `x` to `v`.
 
 ## Rules
 
@@ -51,6 +78,7 @@ Body literals:
 | `todo(id + 1, _, _)` | an expression argument is computed first, then joined on |
 | `not touched(id)` | no such fact (variables must already be bound) |
 | `html = "<li>" ++ t` | bind a new name to a value |
+| `some(n) = int(s)` | `int(s)` is `some(v)`: bind `n` to `v` (no solution if it is `none`) |
 | `t != ""` | a condition |
 
 Nothing persists by accident: state is exactly what the `next` rules derive. Keeping,
@@ -89,6 +117,9 @@ the strata the compiler picks.
 Pure and total: every expression terminates.
 
 - Arithmetic `+ - * / %`, comparisons `== != < <= > >=`, `&& || !`, string `++`.
+  Division rounds down, and `x / 0` is `0` and `x % 0` is `x` (as in Lean, Isabelle and
+  Rocq): every expression has a value. Guard a divisor that may be zero (`d != 0`), and
+  the checker can then use it.
 - `if c then a else b`, `let x = e in body`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
@@ -97,7 +128,10 @@ Pure and total: every expression terminates.
   handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
-  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)`, `chars(str)` (the
+  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
+  `some(n)` only when the text is `n` written out, as `show(n)` writes it, so `"12x"`,
+  `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
+  `s == show(n)`), `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
   `lower(str)` and `upper(str)` (ASCII letters only).
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`

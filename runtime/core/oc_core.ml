@@ -5920,6 +5920,9 @@ type sexpr =
 | SNil of ty
 | SCons of sexpr * sexpr
 | SFold of sexpr * sexpr * string * string * sexpr
+| SInl of ty * sexpr
+| SInr of ty * sexpr
+| SCase of sexpr * string * sexpr * string * sexpr
 | SCall of string * sargs
 and sargs =
 | SANil
@@ -6106,6 +6109,22 @@ let seval f =
                 vi vl
             | None -> None)
          | None -> None)
+      | SInl (_, a) ->
+        (match seval0 n1 e a with
+         | Some v -> Some (VInl v)
+         | None -> None)
+      | SInr (_, a) ->
+        (match seval0 n1 e a with
+         | Some v -> Some (VInr v)
+         | None -> None)
+      | SCase (a, x, l0, y, r) ->
+        (match seval0 n1 e a with
+         | Some v0 ->
+           (match v0 with
+            | VInl v -> seval0 n1 ((x, v) :: e) l0
+            | VInr v -> seval0 n1 ((y, v) :: e) r
+            | _ -> None)
+         | None -> None)
       | SCall (f0, args) ->
         (match lookup f f0 with
          | Some p ->
@@ -6158,6 +6177,17 @@ let rec sfv = function
         (&&) (negb ((fun (a : string) b -> a == b || String.equal a b) y x))
           (negb ((fun (a : string) b -> a == b || String.equal a b) y acc)))
         (sfv b)))
+| SInl (_, a) -> sfv a
+| SInr (_, a) -> sfv a
+| SCase (a, x, l0, y, r) ->
+  app (sfv a)
+    (app
+      (filter (fun z0 ->
+        negb ((fun (a : string) b -> a == b || String.equal a b) z0 x))
+        (sfv l0))
+      (filter (fun z0 ->
+        negb ((fun (a : string) b -> a == b || String.equal a b) z0 y))
+        (sfv r)))
 | SCall (_, args) -> sfv_args args
 | _ -> []
 
@@ -6285,6 +6315,26 @@ let sxtr f =
                  | Some i' ->
                    (match sxtr0 n1 b with
                     | Some b' -> Some (EFold (l', i', x, acc, b'))
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+        else None
+      | SInl (t0, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EInl (t0, a'))
+         | None -> None)
+      | SInr (t0, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EInr (t0, a'))
+         | None -> None)
+      | SCase (a, x, l0, y, r) ->
+        if (&&) (user_name x) (user_name y)
+        then (match sxtr0 n1 a with
+              | Some a' ->
+                (match sxtr0 n1 l0 with
+                 | Some l' ->
+                   (match sxtr0 n1 r with
+                    | Some r' -> Some (ECase (a', x, l', y, r'))
                     | None -> None)
                  | None -> None)
               | None -> None)

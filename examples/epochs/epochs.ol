@@ -34,26 +34,31 @@ fn stall_limit() = 3.
 // ---------- recording ----------
 
 // A posted epoch replaces the one with its number; the others carry over.
+// int(s) is some(n) only when s is n written out, so a field that is not a
+// number posts nothing.
 view new_epoch(n: int, label: str, get10: int, get100: int, get1000: int, post1000: int)
-new_epoch(int(n), l, int(a), int(b), int(c), int(d)) :-
+new_epoch(n, l, a, b, c, d) :-
   request(rid, "POST", "/epoch"),
-  form(rid, "n", n), form(rid, "label", l),
-  form(rid, "get10", a), form(rid, "get100", b), form(rid, "get1000", c), form(rid, "post1000", d).
+  form(rid, "n", sn), form(rid, "label", l),
+  form(rid, "get10", sa), form(rid, "get100", sb), form(rid, "get1000", sc), form(rid, "post1000", sd),
+  some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd).
 
 next epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
 next epoch(n, l, a, b, c, d) :- epoch(n, l, a, b, c, d), not new_epoch(n, _, _, _, _, _).
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
 view new_score(n: int, geo: int)
-new_score(int(n), int(g)) :-
-  request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n), segment(rid, 2, g).
+new_score(n, g) :-
+  request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
+  some(n) = int(sn), some(g) = int(sg).
 next score(n, g) :- new_score(n, g).
 next score(n, g) :- score(n, g), not new_score(n, _).
 
 view new_result(n: int, bench: str, ol: int, rust: int)
-new_result(int(n), b, int(o), int(r)) :-
-  request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, n), segment(rid, 2, b),
-  segment(rid, 3, o), segment(rid, 4, r).
+new_result(n, b, o, r) :-
+  request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, sn), segment(rid, 2, b),
+  segment(rid, 3, so), segment(rid, 4, sr),
+  some(n) = int(sn), some(o) = int(so), some(r) = int(sr).
 next result(n, b, o, r) :- new_result(n, b, o, r).
 next result(n, b, o, r) :- result(n, b, o, r), not new_result(n, b, _, _).
 

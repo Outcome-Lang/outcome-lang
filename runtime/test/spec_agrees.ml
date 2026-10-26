@@ -35,6 +35,7 @@ type g =
   | If of g * g * g
   | Let of string * g * g
   | Atom of string * arg list (* a required fact, only on a property's right-hand side *)
+  | IntOr of g (* match int(s) with none => -1 | some(v) => v *)
 
 and arg = AVar of string | AWild | AConst of g
 
@@ -110,6 +111,10 @@ let rec eval env = function
   | Call (f, args) -> fn_meaning f (List.map (eval env) args)
   | If (c, a, b) -> (match eval env c with VB true -> eval env a | VB false -> eval env b | _ -> assert false)
   | Let (x, a, b) -> eval ((x, eval env a) :: env) b
+  | IntOr a -> (
+      match eval env a with
+      | VS s -> let n = parse_int s in VI (if string_of_int n = s then n else -1)
+      | _ -> assert false)
   | Atom _ -> failwith "reference: a fact inside an expression"
 
 let core_value = function VI n -> C.VInt (Big_int_Z.big_int_of_int n) | VS s -> C.VStr s | VB b -> C.VBool b
@@ -185,6 +190,7 @@ let rec pr need e =
         let la, lb = if l = 3 then (4, 4) else (l, l + 1) in
         pr la a ^ " " ^ o ^ " " ^ pr lb b
     | Call (f, args) -> f ^ "(" ^ String.concat ", " (List.map (pr 0) args) ^ ")"
+    | IntOr a -> "(match int(" ^ pr 0 a ^ ") with none => -1 | some(v) => v)"
     | If (c, a, b) -> "if " ^ pr 0 c ^ " then " ^ pr 0 a ^ " else " ^ pr 0 b
     | Let (x, a, b) -> "let " ^ x ^ " = " ^ pr 0 a ^ " in " ^ pr 0 b
     | Atom (r, args) ->
@@ -213,7 +219,7 @@ let rec gen vars t d =
           [ (fun () -> Bin (pick [ "+"; "-"; "*"; "/"; "%" ], sub I, sub I));
             (fun () -> Un ("-", sub I));
             (fun () -> Call ("len", [ sub S ]));
-            (fun () -> Call ("int", [ sub S ]));
+            (fun () -> IntOr (sub S));
             (fun () -> Call ("f1", [ sub I; sub S ]));
             (fun () -> Call ("f3", [ sub I; sub I ]));
             (fun () -> Call ("f4", [ sub B; sub I ])) ]

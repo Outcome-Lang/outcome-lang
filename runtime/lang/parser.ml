@@ -37,6 +37,18 @@ let rec nest = function
   | [ t ] -> t
   | t :: ts -> TyPair (t, nest ts)
 
+(* at "(", the parts that follow are named ("(id: ..."): a record *)
+let named_parts s =
+  s.i + 2 < Array.length s.toks
+  && match (fst s.toks.(s.i + 1), fst s.toks.(s.i + 2)) with IDENT _, SYM ":" -> true | _ -> false
+
+let record_type p fs =
+  List.iteri
+    (fun i (f, _) ->
+      if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error p "the record names %s twice" f)
+    fs;
+  TyRec fs
+
 let rec parse_type s =
   let p = pos s in
   match peek s with
@@ -50,11 +62,31 @@ let rec parse_type s =
       let t = parse_type s in
       expect_sym s ">";
       TyList t
-  | SYM "(" ->
+  | IDENT "option" ->
+      advance s;
+      expect_sym s "<";
+      let t = parse_type s in
+      expect_sym s ">";
+      TyOpt t
+  | SYM "(" when not (named_parts s) ->
       advance s;
       let ts = list_until s parse_type ")" in
       expect_sym s ")";
       nest ts
+  | SYM "(" ->
+      (* (id: int, title: str): a record *)
+      advance s;
+      let fs =
+        list_until s
+          (fun s ->
+            let f = ident s in
+            expect_sym s ":";
+            (f, parse_type s))
+          ")"
+      in
+      expect_sym s ")";
+      record_type p fs
+  | IDENT n -> advance s; TyEnum n
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
@@ -78,6 +110,32 @@ let rec parse_expr s =
       expect s (KW "in");
       let b = parse_expr s in
       mk (ELet (x, a, b)) p
+  | KW "match" ->
+      (* match e with none => a | some(x) => b   (either case first) *)
+      advance s;
+      let e = parse_expr s in
+      expect s (KW "with");
+      let case () =
+        match peek s with
+        | KW "none" ->
+            advance s;
+            expect_sym s "=>";
+            `None (parse_expr s)
+        | IDENT "some" ->
+            advance s;
+            expect_sym s "(";
+            let x = ident s in
+            expect_sym s ")";
+            expect_sym s "=>";
+            `Some (x, parse_expr s)
+        | t -> error (pos s) "expected none => ... or some(x) => ... but found %s" (show_token t)
+      in
+      let c1 = case () in
+      expect_sym s "|";
+      let c2 = case () in
+      (match (c1, c2) with
+       | `None a, `Some (x, b) | `Some (x, b), `None a -> mk (EMatch (e, a, x, b)) p
+       | _ -> error p "a match has one none case and one some case")
   | KW "fold" ->
       advance s;
       let l = parse_expr s in
@@ -146,6 +204,10 @@ and parse_postfix s =
         let p = pos s in
         advance s;
         loop (mk (EProj (a, n)) p)
+    | FIELD f ->
+        let p = pos s in
+        advance s;
+        loop (mk (EField (a, f)) p)
     | _ -> a
   in
   loop (parse_primary s)
@@ -163,6 +225,26 @@ and parse_primary s =
       let t = parse_type s in
       expect_sym s ">";
       mk (ENil t) p
+  | KW "none" ->
+      advance s;
+      expect_sym s "<";
+      let t = parse_type s in
+      expect_sym s ">";
+      mk (ENone t) p
+  | SYM "(" when named_parts s ->
+      (* (id: 1, title: "x"): a record *)
+      advance s;
+      let fs =
+        list_until s
+          (fun s ->
+            let f = ident s in
+            expect_sym s ":";
+            (f, parse_expr s))
+          ")"
+      in
+      expect_sym s ")";
+      ignore (record_type p (List.map (fun (f, _) -> (f, TyUnit)) fs));
+      mk (ERecord fs) p
   | IDENT "_" -> advance s; mk EWild p
   | IDENT x ->
       advance s;
@@ -212,6 +294,18 @@ let parse_literal s =
       advance s;
       advance s;
       LBind (x, parse_expr s, p)
+  | IDENT "some", SYM "("
+    when s.i + 4 < Array.length s.toks
+         && (match (fst s.toks.(s.i + 2), fst s.toks.(s.i + 3), fst s.toks.(s.i + 4)) with
+             | IDENT _, SYM ")", SYM "=" -> true
+             | _ -> false) ->
+      (* some(x) = e *)
+      advance s;
+      advance s;
+      let x = ident s in
+      advance s;
+      advance s;
+      LSome (x, parse_expr s, p)
   | _ -> LExpr (parse_expr s)
 
 (* Records the text from [p] to the "." that ends the declaration. *)
@@ -295,6 +389,22 @@ let rec parse_decl s =
       expect_sym s ")";
       expect_sym s ".";
       DInit (name, args, p)
+  | KW "enum" ->
+      (* enum action = Toggle | Delete | Clear. *)
+      advance s;
+      let name = ident s in
+      expect_sym s "=";
+      let rec ctors acc =
+        let q = pos s in
+        let c = ident s in
+        if not (c.[0] >= 'A' && c.[0] <= 'Z') then
+          error q "the cases of an enum start with a capital letter (%s), so they never look like variables"
+            (String.capitalize_ascii c);
+        if peek s = SYM "|" then (advance s; ctors (c :: acc)) else List.rev (c :: acc)
+      in
+      let cs = ctors [] in
+      expect_sym s ".";
+      DEnum (name, cs, p)
   | KW "fn" ->
       advance s;
       let name = ident s in
@@ -439,6 +549,11 @@ let rec parse_decl s =
         | IDENT r -> (
             advance s;
             match (peek s, peek2 s) with
+            | FIELD c, _ ->
+                (* relation.column, lexed as a field *)
+                advance s;
+                let e = elem s in
+                (SCol (r, c, e), sp)
             | SYM ".", IDENT c when next_to 1 && (pos s).line = sp.line && (pos s).col = sp.col + String.length r ->
                 advance s;
                 advance s;

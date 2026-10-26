@@ -91,6 +91,7 @@ type program = {
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
   nets : net_info list; (* outbound requests *)
+  enums : (string * string list) list; (* each enum and its cases *)
   egress_report : string list; (* each request's contract, proved *)
   pspec : (string * int) list; (* partitioned relations and their partition columns (Partition.v) *)
   part_report : string list; (* what runs in parallel *)
@@ -103,6 +104,14 @@ let rec core_ty = function
   | TyUnit -> C.TUnit
   | TyList t -> C.TList (core_ty t)
   | TyPair (a, b) -> C.TProd (core_ty a, core_ty b)
+  (* a record nests like the tuple of its parts *)
+  | TyRec fs ->
+      let rec nest = function [] -> C.TUnit | [ (_, t) ] -> core_ty t | (_, t) :: r -> C.TProd (core_ty t, nest r) in
+      nest fs
+  (* an enum's value is its case's name *)
+  | TyEnum _ -> C.TStr
+  (* none is inl (), some(x) is inr x *)
+  | TyOpt t -> C.TSum (C.TUnit, core_ty t)
 
 let core_role = function
   | RInput -> C.Input
@@ -114,6 +123,7 @@ type ctx = {
   rels : (string * rel_info) list;
   shared_names : string list; (* a client's copies of server state *)
   fns : (string * ((string * sty) list * expr * pos)) list;
+  enums : (string * string list) list; (* each enum and its cases *)
   mutable fresh : int;
   mutable calling : string list; (* functions being expanded, to reject recursion *)
 }
@@ -121,6 +131,55 @@ type ctx = {
 let fresh c base =
   c.fresh <- c.fresh + 1;
   Printf.sprintf "%%%s%d" base c.fresh
+
+(* int(s): some(n) when s is n's decimal text, none otherwise *)
+let int_of_str s =
+  let n = C.EUn (C.OParseInt, s) in
+  C.EIf (C.EBin (C.OEq, C.EUn (C.OShow, n), s), C.EInr (C.TUnit, n), C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)))
+
+(* A value of each type, for the branch of some(x) = e that its guard rules out. *)
+let rec default_value c = function
+  | TyInt -> C.VInt (Zint.z_of_int 0)
+  | TyStr -> C.VStr ""
+  | TyBool -> C.VBool false
+  | TyUnit -> C.VUnit
+  | TyList _ -> C.VNil
+  | TyPair (a, b) -> C.VPair (default_value c a, default_value c b)
+  | TyRec fs ->
+      let rec go = function [] -> C.VUnit | [ (_, t) ] -> default_value c t | (_, t) :: r -> C.VPair (default_value c t, go r) in
+      go fs
+  | TyEnum n -> C.VStr (match List.assoc_opt n c.enums with Some (x :: _) -> x | _ -> "")
+  | TyOpt _ -> C.VInl C.VUnit
+
+(* the enum a case belongs to *)
+let enum_of c x = List.find_map (fun (n, cs) -> if List.mem x cs then Some n else None) c.enums
+
+(* Capitalized names are enum cases, never variables, so a mistyped case
+   is an error rather than a new variable that matches anything. *)
+let not_a_case c p x =
+  if x <> "" && x.[0] >= 'A' && x.[0] <= 'Z' && enum_of c x = None then
+    error p "%s is not a case of any enum%s (names that start with a capital letter are enum cases; variables start lower-case)" x
+      (match List.find_opt (fun (_, cs) -> List.exists (fun y -> String.lowercase_ascii y = String.lowercase_ascii x) cs) c.enums with
+       | Some (n, cs) -> Printf.sprintf "; %s has %s" n (String.concat ", " cs)
+       | None -> "")
+
+(* A type a program writes: its enums must be declared. *)
+let rec check_sty c p = function
+  | TyEnum n when not (List.mem_assoc n c.enums) -> error p "unknown type %s (declare it: enum %s = A | B.)" n n
+  | TyList t | TyOpt t -> check_sty c p t
+  | TyPair (a, b) -> check_sty c p a; check_sty c p b
+  | TyRec fs -> List.iter (fun (_, t) -> check_sty c p t) fs
+  | _ -> ()
+
+(* [.f] of a record, as the projections of its nest of pairs *)
+let field_proj fs f ce =
+  let n = List.length fs in
+  let rec index i = function [] -> None | (g, _) :: r -> if g = f then Some i else index (i + 1) r in
+  match index 0 fs with
+  | None -> None
+  | Some i ->
+      let rec snds k e = if k = 0 then e else snds (k - 1) (C.ESnd e) in
+      Some ((if i = n - 1 then snds i ce else C.EFst (snds i ce)), snd (List.nth fs i), i)
 
 (* ---------- expressions ---------- *)
 
@@ -136,11 +195,40 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | EStr s -> (C.EConst (C.VStr s, C.TStr), TyStr)
   | EBool b -> (C.EConst (C.VBool b, C.TBool), TyBool)
   | EUnit -> (C.EConst (C.VUnit, C.TUnit), TyUnit)
+  | EVar x when enum_of c x <> None -> (C.EConst (C.VStr x, C.TStr), TyEnum (Option.get (enum_of c x)))
   | EVar x -> (
       match List.assoc_opt x env with
       | Some t -> (C.EVar x, t)
-      | None -> error p "unbound variable %s" x)
+      | None -> not_a_case c p x; error p "unbound variable %s" x)
   | EWild -> error p "_ can only be an argument of a relation"
+  | ERecord fs ->
+      let parts = List.map (fun (f, a) -> (f, elab c env a)) fs in
+      let rec go = function
+        | [ (_, (ca, _)) ] -> ca
+        | (_, (ca, _)) :: r -> C.EPair (ca, go r)
+        | [] -> C.EConst (C.VUnit, C.TUnit)
+      in
+      (go parts, TyRec (List.map (fun (f, (_, t)) -> (f, t)) parts))
+  | EField (a, f) -> (
+      let ca, ta = elab c env a in
+      match ta with
+      | TyRec fs -> (
+          match field_proj fs f ca with
+          | Some (ce, t, _) -> (ce, t)
+          | None -> error p "%s has no field %s (its fields: %s)" (show_sty ta) f (String.concat ", " (List.map fst fs)))
+      | _ -> error p "only records have fields, but this is a %s" (show_sty ta))
+  | ENone t ->
+      check_sty c p t;
+      (C.EInl (core_ty t, C.EConst (C.VUnit, C.TUnit)), TyOpt t)
+  | EMatch (x, a, y, b) -> (
+      let cx, tx = elab c env x in
+      match tx with
+      | TyOpt t ->
+          let ca, ta = elab c env a in
+          let cb, tb = elab c ((y, t) :: env) b in
+          if ta <> tb then error b.pos "the cases of a match must have one type, but none gives %s and some gives %s" (show_sty ta) (show_sty tb);
+          (C.ECase (cx, "_", ca, y, cb), ta)
+      | _ -> error x.pos "match needs an option, but this is a %s" (show_sty tx))
   | EUn ("!", a) -> (C.EUn (C.ONot, want TyBool (elab c env a) a), TyBool)
   | EUn ("-", a) -> (C.EUn (C.ONeg, want TyInt (elab c env a) a), TyInt)
   | EUn (op, _) -> error p "unknown operator %s" op
@@ -252,7 +340,16 @@ and elab_call c env p f args =
   | "escape" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyStr)
   | "len" -> arity 1; (C.EUn (C.OStrLen, arg 0 TyStr), TyInt)
   | "join" -> arity 1; (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr)
-  | "int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
+  | "int" ->
+      (* some(n) only for n's own decimal text (show(n) == s): "12x", "007",
+         "-0" and "" are none, not a number made up from part of them *)
+      arity 1;
+      let s = arg 0 TyStr in
+      (int_of_str s, TyOpt TyInt)
+  | "some" ->
+      arity 1;
+      let ca, ta = elab c env (List.hd args) in
+      (C.EInr (C.TUnit, ca), TyOpt ta)
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
@@ -313,7 +410,7 @@ let surf_bin = function
 
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
-  | "int" -> Some C.OParseInt | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper
+  | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper
   | _ -> None
 
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
@@ -323,7 +420,28 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
   | EStr x -> C.SConst (C.VStr x, C.TStr)
   | EBool b -> C.SConst (C.VBool b, C.TBool)
   | EUnit -> C.SConst (C.VUnit, C.TUnit)
+  | EVar x when enum_of c x <> None -> C.SConst (C.VStr x, C.TStr)
   | EVar x -> C.SVar x
+  | ERecord fs ->
+      let rec go = function [ (_, a) ] -> s a | (_, a) :: r -> C.SPair (s a, go r) | [] -> C.SConst (C.VUnit, C.TUnit) in
+      go fs
+  | EField (a, f) -> (
+      match snd (elab c env a) with
+      | TyRec fs ->
+          let n = List.length fs in
+          let i = let rec go k = function (g, _) :: r -> if g = f then k else go (k + 1) r | [] -> assert false in go 0 fs in
+          let rec snds k e = if k = 0 then e else snds (k - 1) (C.SSnd e) in
+          if i = n - 1 then snds i (s a) else C.SFst (snds i (s a))
+      | _ -> assert false)
+  | ENone t -> C.SInl (core_ty t, C.SConst (C.VUnit, C.TUnit))
+  | EMatch (x, a, y, b) -> (
+      match snd (elab c env x) with
+      | TyOpt t -> C.SCase (s x, "_", s a, y, surf c ((y, t) :: env) b)
+      | _ -> assert false)
+  | ECall ("int", [ a ]) ->
+      let n = C.SUn (C.OParseInt, s a) in
+      C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), s a), C.SInr (C.TUnit, n), C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)))
+  | ECall ("some", [ a ]) -> C.SInr (C.TUnit, s a)
   | EUn ("!", a) -> C.SUn (C.ONot, s a)
   | EUn (_, a) -> C.SUn (C.ONeg, s a)
   | EBin ("::", a, b) -> C.SCons (s a, s b)
@@ -380,6 +498,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
       (fun (cname, t) (a : expr) ->
         match a.e with
         | EWild -> C.PWild
+        | EVar x when enum_of c x <> None -> C.PConst (constant_value c a t)
         | EVar x -> (
             match List.assoc_opt x !env with
             | Some t' ->
@@ -388,6 +507,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                     name (show_sty t);
                 C.PVar x
             | None ->
+                not_a_case c a.pos x;
                 if negated then
                   error a.pos
                     "%s must be bound by an earlier literal before it is used under 'not' (use _ for \"any value\")"
@@ -419,8 +539,30 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
               if t <> t' then error p "%s is a %s but is compared with a %s" x (show_sty t') (show_sty t);
               emit (C.LGuard (C.EBin (C.OEq, C.EVar x, ce)))
           | None ->
+              not_a_case c p x;
               emit (C.LBind (x, ce));
               env := (x, t) :: !env)
+      | LSome (x, e, p) -> (
+          not_a_case c p x;
+          (* some(x) = e: no solution when e is none *)
+          let ce, t = elab c !env e in
+          match t with
+          | TyOpt t' ->
+              if List.mem_assoc x !env then error p "%s is already bound; some(x) = e names a new variable" x;
+              let o = fresh c "o" and y = fresh c "v" in
+              let fls = C.EConst (C.VBool false, C.TBool) and tru = C.EConst (C.VBool true, C.TBool) in
+              emit (C.LBind (o, ce));
+              emit (C.LGuard (C.ECase (C.EVar o, "_", fls, "_", tru)));
+              emit (C.LBind (x, C.ECase (C.EVar o, "_", C.EConst (default_value c t', core_ty t'), y, C.EVar y)));
+              (* some(n) = int(s) says s is n written out: say it in a form the
+                 checker reasons with (it cannot see into the option) *)
+              (match e.e with
+               | ECall ("int", [ a ]) ->
+                   let ca, _ = elab c !env a in
+                   emit (C.LGuard (C.EBin (C.OEq, C.EUn (C.OShow, C.EVar x), ca)))
+               | _ -> ());
+              env := (x, t') :: !env
+          | _ -> error p "some(x) = e needs an option, but this is a %s" (show_sty t))
       | LExpr ({ e = ECall (r, args); pos } : expr) when List.mem_assoc r c.rels ->
           let pats = atom_args r args pos ~negated:false in
           emit (C.LPos (r, pats))
@@ -626,6 +768,7 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
               (fun (cn, t) (a : expr) ->
                 match a.e with
                 | EWild -> C.PWild
+                | EVar x when enum_of c x <> None -> C.PConst (constant_value c a t)
                 | EVar x -> (
                     match List.assoc_opt x env with
                     | Some t' ->
@@ -669,6 +812,7 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
               (fun (_, t) (a : expr) ->
                 match a.e with
                 | EWild -> C.SAWild
+                | EVar x when enum_of c x <> None -> C.SAConst (constant_value c a t)
                 | EVar x -> C.SAVar x
                 | _ -> C.SAConst (constant_value c a t))
               ri'.cols args )
@@ -969,6 +1113,31 @@ let rec simp (env : (string * C.expr) list) (e : C.expr) : C.expr =
    reads, translated through their patterns; a view's candidate is the
    disjunction over its rules. These are only candidates: [settle] keeps the
    ones the verified checker proves. *)
+(* An enum column holds one of its cases: a guess for each enum column of a
+   state relation, view or output (for state, by induction over ticks), so
+   the checker can split on the cases. Like every
+   guess it is kept only if the verified checker proves it. *)
+let enum_candidates (rels : (string * rel_info) list) (enums : (string * string list) list) : (string * C.prop) list =
+  List.concat_map
+    (fun (h, ri) ->
+      if ri.role = RInput then []
+      else
+        let ps = List.mapi (fun i _ -> Printf.sprintf "%%%s.%d" h i) ri.cols in
+        List.concat
+          (List.mapi
+             (fun i (_, t) ->
+               match t with
+               | TyEnum n -> (
+                   match List.assoc_opt n enums with
+                   | Some (x :: xs) ->
+                       let is y = C.EBin (C.OEq, C.EVar (List.nth ps i), C.EConst (C.VStr y, C.TStr)) in
+                       let body = List.fold_left (fun acc y -> C.EBin (C.OOr, acc, is y)) (is x) xs in
+                       [ (h, { C.pvars0 = ps; pbody = C.PfGuard body }) ]
+                   | _ -> [])
+               | _ -> [])
+             ri.cols))
+    rels
+
 let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list list)
     (known : (string * C.prop) list) : (string * C.prop) list =
   let inferred = ref [] in
@@ -2169,7 +2338,44 @@ let compile ?(file = "") (src : string) : program =
           error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
       | _ -> ())
     dom_rels;
-  let c = { rels; shared_names; fns; fresh = 0; calling = [] } in
+  let enums =
+    List.fold_left
+      (fun acc d ->
+        match d with
+        | DEnum (n, cs, p) ->
+            if List.mem_assoc n acc then error p "enum %s is declared twice" n;
+            List.iter
+              (fun x ->
+                match List.find_opt (fun (_, cs') -> List.mem x cs') acc with
+                | Some (m, _) -> error p "%s is already a case of enum %s" x m
+                | None -> ())
+              cs;
+            List.iteri (fun i x -> if List.mem x (List.filteri (fun j _ -> j < i) cs) then error p "%s is named twice" x) cs;
+            acc @ [ (n, cs) ]
+        | _ -> acc)
+      [] decls
+  in
+  let c = { rels; shared_names; fns; enums; fresh = 0; calling = [] } in
+  (* every type a declaration writes is known; enums are not inputs: a
+     decoder could hand the program any string as one *)
+  List.iter
+    (fun (n, ri) ->
+      List.iter
+        (fun (cn, t) ->
+          check_sty c ri.rpos t;
+          let rec has_enum = function
+            | TyEnum _ -> true
+            | TyList t | TyOpt t -> has_enum t
+            | TyPair (a, b) -> has_enum a || has_enum b
+            | TyRec fs -> List.exists (fun (_, t) -> has_enum t) fs
+            | _ -> false
+          in
+          if ri.role = RInput && has_enum t then
+            error ri.rpos "%s is an input, so its column %s cannot be an enum (%s): inputs come from outside the program" n cn
+              (show_sty t))
+        ri.cols)
+    rels;
+  List.iter (fun (_, (params, _, p)) -> List.iter (fun (_, t) -> check_sty c p t) params) fns;
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
   let rules =
@@ -2359,7 +2565,7 @@ let compile ?(file = "") (src : string) : program =
     infer_budget := min full small;
     Ol_budget.steps := !infer_budget;
     Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
-      timed "inferring lemmas about views" (fun () -> let cands = infer_candidates rels strata base in
+      timed "inferring lemmas about views" (fun () -> let cands = infer_candidates rels strata base @ enum_candidates rels c.enums in
         if trace then Printf.eprintf "      %d candidate lemmas
 %!" (List.length cands);
         let kept = settle cdecls rules base cands in
@@ -3173,7 +3379,7 @@ let compile ?(file = "") (src : string) : program =
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
-    nets; egress_report }
+    nets; egress_report; enums = c.enums }
 
 (* A server and the client program it serves must agree on every message:
    what one sends, the other receives, with the same field types. *)
