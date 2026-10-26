@@ -25,6 +25,12 @@ jobs:
         working-directory: runtime
         run: OL_DESKTOP=1 opam exec -- dune build desktop/ol_desktop.exe
 
+      # the natives round trip (ptys, commands, the event queue, tickets,
+      # the environment, the command line), without a window
+      - name: self-test
+        working-directory: runtime
+        run: ./_build/default/desktop/ol_desktop.exe --selftest
+
       - name: package
         run: |
           mkdir -p out

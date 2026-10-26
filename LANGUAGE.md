@@ -1974,8 +1974,85 @@ l is str, but S's is int: a partition column has one type`.
 | interning the shared relations' names and pairing `share_all`'s results with the connection numbers (`Server.share_texts`) | trusted, small; `runtime/test/share_agrees.ml` also checks the whole against the definition on 20k random ticks |
 | incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
+| the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
 semi-naive rounds, decimal printing, grouping) is proved equal to a plain reference
 definition: see `bench/README.md` for the list.
+
+### The desktop host (`runtime/desktop`)
+
+A desktop app's ticks run on the proved core, but what it asks of the OS goes through a
+native shim that is trusted, not proved: `ol_desktop.ml` and the C/C++ natives it calls
+(`pty_stubs.c`: terminals, commands, the event queue; `cli_stubs.c`: the command line;
+`host_stubs.cpp`: windows, web views, dialogs, notifications, the clipboard). Each native
+has the contract below. `ol-desktop --selftest` (and `runtime/desktop/shim_check.ml` in
+`dune test`) checks the ones marked *tested* round trip with edge values, opening no window;
+the macOS workflow runs it after its build.
+
+Rules for all of them:
+
+- **OCaml only runs on the main thread.** Natives are called there. Threads of the shim
+  (a reader per terminal, plus a waiter on Windows; a reader and an input feeder per
+  command; the command line's acceptor; a folder dialog's thread off Windows) never call
+  OCaml: they push events (kind, handle, code, bytes) on one queue and wake the main thread.
+  `pty_poll` takes them all, oldest first, in the order pushed (so in order for each handle);
+  consecutive output of one terminal comes as one event. An event is lost only if `malloc`
+  fails.
+- **Integers.** OCaml `int` arguments are read as `intnat` and range-checked before any
+  narrowing: a handle or connection number out of range does nothing (it is never taken
+  modulo 2^32 for another). Event codes are C `int`s. An app's ids and keys are exact
+  integers: the host keeps ids of terminals, commands, files and connections as OCaml ints
+  and leaves out a fact whose id is beyond ±2^62, and window and browser ids only within
+  ±5·10^17 (`browser_base + id` names a browser). Pages carry terminal ids as JavaScript
+  numbers, so a terminal addressed from a page needs an id below 2^53. Keys that come back
+  from a native (a dialog's, a notification's) go through the ticket table
+  (`Shim.ticket`/`redeem`): the native carries a ticket (1, 2, ...), the host the key, so
+  any key comes back unchanged (*tested*: 2^31, 2^53+1, -2^63, 2^100).
+- **Strings to the OS** (commands, folders, variables, titles, URLs) are C strings. A
+  command, its folder or one of its variables with a NUL byte is refused (`Failure`);
+  elsewhere a NUL cuts the string. On Windows they are converted from UTF-8 to UTF-16
+  (invalid bytes become U+FFFD); elsewhere they go as bytes. **Strings from the OS**
+  (output, paths, the clipboard) are bytes, or on Windows UTF-16 converted to UTF-8; the host
+  hands the program only valid UTF-8 (`utf8_fix`, the core's `utf8_valid`).
+- **Children** get the host's environment without the variables the call sets, then those
+  (names compared case-insensitively on Windows); the environment is built before `fork`,
+  so a child execs without allocating. They inherit no descriptor or handle of the host's
+  but their standard ones (close-on-exec pipes, terminals and sockets; on Windows a
+  command's handle list), so no child holds another job's input or a command line
+  connection open. Started from inside an agent's session (`CLAUDECODE` set), the host
+  removes that session's variables (`Shim.agent_vars`, among them `NO_COLOR` and
+  `GIT_TERMINAL_PROMPT`) from its own environment first (*tested*).
+- **Exit codes**: on Windows the process's exit code as a signed 32-bit int (an NTSTATUS is
+  negative: -1073741510 when its console closed); elsewhere the exit status, 128 + the
+  signal that ended it, 127 when `/bin/sh` could not run the command, or -1.
+
+| native (`ol_desktop.ml` / `Shim`) | OCaml type → C | contract | Windows / macOS / Linux |
+|---|---|---|---|
+| `pty_spawn cmd cwd env cols rows` | `string -> string -> string list -> int -> int -> int`; C strings, `intnat` sizes | starts `cmd` in a new terminal of `cols`×`rows` (clamped to 1..9999: Windows' console host ends at 32767 columns) in `cwd` ("" = the host's), with `env` (`NAME=value`) over the host's environment; returns a handle 1..4095, never reused (a host can start 4095 terminals); its output comes as events 0, then exactly one event 1 with its exit code. `Failure`: a NUL byte, too many terminals, no ConPTY, the OS refusing (Windows: the error number) (*tested*: UTF-8, 4 MB burst, exits 0 and 3) | ConPTY, `CreateProcessW` of the command line (no shell), no inherited handles / `forkpty`, `/bin/sh -c`, own session |
+| `pty_write h bytes` | `int -> string -> unit`; length-delimited | writes all of `bytes` (any bytes) to the terminal's input; nothing on an ended or unknown handle. Blocks the main thread until the terminal takes them (a process that reads no input can hold it once the terminal's buffer is full) | `WriteFile` / `write` |
+| `pty_resize h cols rows` | `int -> int -> int -> unit` | the new size, clamped to 1..9999; nothing on an ended or unknown handle (*tested*: 0, -7, 100000, 9999) | `ResizePseudoConsole` / `TIOCSWINSZ` |
+| `pty_kill h` | `int -> unit` | ends the process: its exit event still comes (the host then gives the app `pty_stopped`); nothing on an unknown handle (*tested*) | closes the pseudo console, on a thread of its own (every process attached ends) / `SIGHUP` to its process group, never after its pid is reaped (a process ignoring `SIGHUP` lives on) |
+| `pty_free h` | `int -> unit` | after its exit event: the host's handles to it go | |
+| `pty_poll ()` | `unit -> (int * int * int * string) list` | every event since the last poll, oldest first: (kind, handle, code, bytes); kinds 0 output, 1 exit, 2 notification click, 4 command done, 5 folder picked, 6 window closed (its id as text), 7 command line request (*tested*: 8 threads × 40000 events, nothing lost or reordered) | a mutex (critical section) queue; the wake is `PostMessage` to the host's message window / `webview_dispatch` |
+| `exec_spawn cmd cwd env input` | `string -> string -> string list -> string -> int` | runs `cmd` to completion, its standard input `input` (any bytes, fed on a thread; none: empty), standard output and error together; returns a job handle (numbered apart from terminals) and later one event 4 with what it printed (at most 4 MB kept, the rest read and dropped; `Shim.exec_text` cuts where a character ends and drops carriage returns) and its exit code. A command that exits without reading its input is fine (no `SIGPIPE`). `Failure`: a NUL byte, the OS refusing (Windows) (*tested*: exact bytes, 1 MB in and out, 8 MB unread, the 4 MB cut, UTF-8 folder, exits 3 and 255) | `CreateProcessW`, no window, a handle list of its standard handles / `fork`, `/bin/sh -c`, `/dev/null` as input when there is none |
+| `unsetenv name` | `string -> unit` | removes the variable from the host's environment, which children inherit | both the OS's and the C runtime's copies / `unsetenv` |
+| `cli_start ()` | `unit -> int` | listens on 127.0.0.1 (a port the OS picks, returned); each connection's first line (at most 1 MB, without its line end) is an event 7 numbered 0..63; one that sends no line in 10 s is dropped, a 65th waiting is closed. `Failure`: already listening, or no socket (*tested*) | Winsock / BSD sockets, an acceptor thread |
+| `cli_reply conn text` | `int -> string -> unit` | sends all of `text`, then closes; nothing for a number out of 0..63 or answered already; a client that has gone does not end the host (*tested*: 8 MB to a closed client) | `send` with `MSG_NOSIGNAL` (Linux), `SO_NOSIGPIPE` (macOS) |
+| `wv_create wid debug title at_mouse` | `int -> bool -> string -> bool -> unit`; `wid` an `intnat`, kept exactly | opens a window with the app's page's web view; at the mouse when the app runs already. `Failure`: no web view (Windows: no WebView2 runtime) | WebView2 / WKWebView / WebKitGTK (`vendor/webview.h`) |
+| `wv_close wid`, `wv_raise wid`, `wv_set_title wid t`, `wv_navigate wid url`, `wv_window wid action` | `int -> ...`; strings as C strings | on the window with that id, nothing when there is none; `wv_close` never closes the last window; `action` is "min", "max", "close" or "drag" (while the mouse button is down) | |
+| `wv_set_html wid html`, `wv_eval wid js`, `wv_bind wid name`, `wv_return wid id status result` | strings as C strings | the page, a script run in it, a function `name` of the page that calls the host (as "WID/NAME", on the main thread, from the windows' loop), and its answer | |
+| `wv_run ()` | `unit -> unit` | runs the windows' loop on the main thread, the runtime released, until the last window closes; first wakes the host for events pushed before any window could be woken | the thread's message loop / `webview_run` |
+| `wv_quit ()` | `unit -> unit` | ends the loop | |
+| `wv_set_icon png`, `wv_set_frameless on` | `string -> unit` (bytes), `bool -> unit` | for the windows opened from then on | |
+| `wv_notify title body ticket app` | `string -> string -> int -> string -> unit`; `ticket` a C `int` | an OS notification; a click is an event 2 with the ticket | a balloon of the notification area (title cut to 63 UTF-16 units, body to 255; a click names the latest one) / `osascript display notification`, `notify-send` (no clicks), the command reaped on a thread |
+| `wv_pick_folder wid ticket title` | `int -> int -> string -> unit` | the OS's folder dialog over that window (or any); an event 5 with the ticket and the folder (UTF-8; "" when cancelled), after the tick | `IFileOpenDialog`, from the loop / `osascript choose folder`, `zenity` or `kdialog`, on a thread (quotes and backslashes taken out of the title) |
+| `clipboard_text ()` | `unit -> string` | the clipboard's text ("" when none; cut at a NUL), on the main thread | `CF_UNICODETEXT` / `NSPasteboard` / `gtk_clipboard_wait_for_text` |
+| `open_url url` | `string -> unit` | opens it in the system's browser; the host passes only `http`/`https` URLs without control characters | `ShellExecuteW` / `open`, `xdg-open`, reaped on a thread |
+| `stamp_icon exe png` | `string -> string -> bool` | sets the PNG as the executable's icon; whether it worked (false off Windows) (*tested* on a copy) | `UpdateResourceW` |
+
+Not tested by the self-test, since they would open windows or dialogs, notify, or read the
+clipboard: the `wv_*` natives, `clipboard_text` and `open_url` (the tickets that carry a
+dialog's or notification's key are tested through the event queue, as a native pushes
+them).
