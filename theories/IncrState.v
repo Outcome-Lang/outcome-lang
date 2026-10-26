@@ -62,6 +62,23 @@ Definition ist_full (i : ist) (inputs : db) : option (ist * db * db * db) :=
   | None => None
   end.
 
+(** The state [s] with the facts [adds] added and [dels] removed. On sorted
+    lists it walks [s] only up to the last fact that changes and shares the
+    rest: a tick that changes nothing (most clock ticks) costs nothing here,
+    where listing the state from the [pstate] ([pst_db]) costs the whole
+    state. *)
+Definition apply_delta (s adds dels : db) : db := fst (merge adds (fresh s dels)).
+
+Lemma apply_delta_spec : forall s s', StronglySorted flt s -> StronglySorted flt s' ->
+  apply_delta s (fresh s' s) (fresh s s') = s'.
+Proof.
+  intros s s' Ss Ss'. unfold apply_delta.
+  assert (Sd : StronglySorted flt (fresh s s')) by (apply fresh_sorted, Ss).
+  apply fsorted_unique; [apply merge_sorted; apply fresh_sorted; assumption | exact Ss' |].
+  intros z. rewrite (proj1 (merge_spec _ _)), (fresh_iff _ _ _ Ss' Ss), (fresh_iff _ _ _ Ss Sd), (fresh_iff _ _ _ Ss Ss').
+  destruct (in_dec fact_eq_dec z s); destruct (in_dec fact_eq_dec z s'); tauto.
+Qed.
+
 (** One reaction: the next carried state, the facts the state gained and
     lost, and the outputs. *)
 Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
@@ -70,7 +87,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
     | Some ps =>
         match itick (ist_plan i) (ist_fuel i) ps inputs with
         | Some (ps', adds, dels, outs) =>
-            Some (mk_ist (ist_plan i) (ist_fuel i) (ist_wf i) (pst_db (ist_plan i) ps') (Some ps'), adds, dels, outs)
+            Some (mk_ist (ist_plan i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels) (Some ps'), adds, dels, outs)
         | None => None
         end
     | None => ist_full i inputs
@@ -139,7 +156,8 @@ Proof.
   destruct Hok as [Hp [Hw _]]. rewrite <- Hp in Hi.
   destruct (itick (ist_plan i) (ist_fuel i) ps inputs) as [[[[ps' adds] dels] outs]|]; [| exact Hi].
   destruct Hi as [s' [Ht [Hps' [Ha Hd]]]].
-  assert (Hdb' : pst_db (ist_plan i) ps' = s') by (rewrite Hp; eapply pst_db_spec; exact Hps').
+  assert (Hdb' : apply_delta (ist_db i) adds dels = s').
+  { rewrite Ha, Hd. apply apply_delta_spec; [exact (proj1 Hps) | eapply tick_sorted'; exact Ht]. }
   cbn [ist_db]. rewrite Hdb'.
   split; [exact Ht |]. refine (conj _ (conj eq_refl (conj eq_refl (conj Ha Hd)))).
   unfold ist_ok, ist_prog in *. cbn [ist_plan ist_wf ist_ps ist_db ist_fuel].

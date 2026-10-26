@@ -11452,6 +11452,11 @@ let ist_full i inputs =
     Some ((((ist_with i s'), (fresh s' i.ist_db)), (fresh i.ist_db s')), outs)
   | None -> None
 
+(** val apply_delta : db -> db -> db -> db **)
+
+let apply_delta s adds dels =
+  fst (merge0 adds (fresh s dels))
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
@@ -11464,8 +11469,8 @@ let ist_tick i inputs =
              let (p1, dels) = p0 in
              let (ps', adds) = p1 in
              Some ((({ ist_plan = i.ist_plan; ist_fuel = i.ist_fuel; ist_wf =
-             i.ist_wf; ist_db = (pst_db i.ist_plan ps'); ist_ps = (Some
-             ps') }, adds), dels), outs)
+             i.ist_wf; ist_db = (apply_delta i.ist_db adds dels); ist_ps =
+             (Some ps') }, adds), dels), outs)
            | None -> None)
         | None -> ist_full i inputs)
   else ist_full i inputs
