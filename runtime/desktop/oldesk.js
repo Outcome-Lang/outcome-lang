@@ -57,6 +57,9 @@
       },
       write(id, text) { __ol_pty_input(id, String(text)); },
       resize(id, cols, rows) { __ol_pty_resize(id, cols | 0, rows | 0); },
+      // the text a terminal shows (and its scrollback), as plain lines: kept
+      // by the host, and shown again when the app next starts
+      snapshot(id, text) { __ol_pty_snapshot(id, String(text)); },
     },
   };
   window.olhost = host;

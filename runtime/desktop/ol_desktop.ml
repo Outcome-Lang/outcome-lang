@@ -450,6 +450,41 @@ let page_data id bytes =
   let js = data_js id bytes in
   Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
 
+(* What each terminal printed, kept across runs: saved in the data directory
+   when the app quits (and every minute), and shown again, above a line,
+   when it starts. Its processes start afresh; only what they printed stays. *)
+let scroll_dir () = Filename.concat data_dir "scrollback"
+let last_scroll_save = ref (Unix.gettimeofday ())
+
+(* a terminal's text as its widget last drew it (olhost.pty.snapshot): what
+   is saved, when there is one; otherwise what the process printed, which a
+   program that redraws the screen (ConPTY does) makes a jumble of *)
+let snapshots : (int, string) Hashtbl.t = Hashtbl.create 8
+
+let save_scrollback () =
+  last_scroll_save := Unix.gettimeofday ();
+  try
+    let d = scroll_dir () in
+    mkdir_p d;
+    Array.iter (fun f -> try Sys.remove (Filename.concat d f) with Sys_error _ -> ()) (try Sys.readdir d with Sys_error _ -> [||]);
+    Hashtbl.iter
+      (fun id (q, _) ->
+        match Hashtbl.find_opt snapshots id with
+        | Some t -> write_file (Filename.concat d (string_of_int id ^ ".txt")) t
+        | None -> write_file (Filename.concat d (string_of_int id ^ ".log")) (String.concat "" (List.of_seq (Queue.to_seq q))))
+      hist
+  with Sys_error m -> Printf.eprintf "could not save the scrollback: %s\n%!" m
+
+(* a terminal's old output (raw: its modes reset, since a program may have
+   left the alternate screen on, or the cursor hidden; a snapshot is plain
+   lines), a line under it, and enough new lines to scroll it all into the
+   scrollback: the new process's first clear of the screen (ConPTY's, a
+   TUI's) then leaves it there *)
+let restored ~raw s =
+  s ^ (if raw then "\027[?1049l\027[0m\027[?25h" else "")
+  ^ "\r\n\027[2m\xe2\x94\x80\xe2\x94\x80 what it printed before terminol restarted \xe2\x94\x80\xe2\x94\x80\027[0m"
+  ^ String.concat "" (List.init 120 (fun _ -> "\r\n"))
+
 (* what the last command of each pipe id printed, for the pages (olhost.text) *)
 let texts : (int, string) Hashtbl.t = Hashtbl.create 8
 let text_js id s = Printf.sprintf "olhost._text(%d,\"%s\")" id (base64 s)
@@ -463,6 +498,24 @@ let prime (w : win) =
       hist;
     Hashtbl.iter (fun id s -> wv_eval w.wid (text_js id s)) texts
   end
+
+let load_scrollback () =
+  let d = scroll_dir () in
+  Array.iter
+    (fun f ->
+      match int_of_string_opt (Filename.remove_extension f) with
+      | Some id -> (
+          match read_file (Filename.concat d f) with
+          | s when s <> "" ->
+              let s = if String.length s > hist_max then String.sub s (String.length s - hist_max) hist_max else s in
+              (* a snapshot is plain lines *)
+              let snap = Filename.check_suffix f ".txt" in
+              let s = if snap then String.concat "\r\n" (String.split_on_char '\n' s) else s in
+              page_data id (restored ~raw:(not snap) s)
+          | _ -> ()
+          | exception Sys_error _ -> ())
+      | None -> ())
+    (try Sys.readdir d with Sys_error _ -> [||])
 
 let spawn id cmd cwd =
   let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
@@ -521,7 +574,7 @@ let reconcile (want : (int * (string * string)) list) =
       match List.assoc_opt id want with
       | Some (cmd, cwd) when cmd = p.cmd && cwd = p.cwd -> ()
       | Some _ -> kill p
-      | None -> kill p; Hashtbl.remove hist id)
+      | None -> kill p; Hashtbl.remove hist id; Hashtbl.remove snapshots id)
     (Hashtbl.copy procs);
   List.iter (fun (id, (cmd, cwd)) -> if not (Hashtbl.mem procs id) then spawn id cmd cwd) want
 
@@ -623,7 +676,7 @@ let page () =
 
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
-  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_window" ];
+  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
   wv_set_html wid (page ())
 
@@ -779,6 +832,7 @@ let pump () =
   if not !pumping then begin
     pumping := true;
     Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
+        if Unix.gettimeofday () -. !last_scroll_save > 60. then save_scrollback ();
         flush_titles ();
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
@@ -894,6 +948,8 @@ let on_call wid name id req =
              p.last_input <- now ();
              pty_write p.h text
          | _ -> ())
+     | "__ol_pty_snapshot", JArr [ JNum id; JStr text ] ->
+         if Hashtbl.mem procs (int_of_float id) then Hashtbl.replace snapshots (int_of_float id) text
      | "__ol_pty_resize", JArr [ JNum id; JNum cols; JNum rows ] -> (
          if cols >= 2. && rows >= 1. then Hashtbl.replace sizes (int_of_float id) (int_of_float cols, int_of_float rows);
          match Hashtbl.find_opt procs (int_of_float id) with
@@ -980,8 +1036,10 @@ let () =
   Callback.register "ol_wv_wake" (fun () -> guarded on_wake);
   Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
   Printf.printf "state in %s\n%!" data_dir;
+  load_scrollback ();
   guarded open_initial_windows;
   started := true;
   wv_run ();
+  save_scrollback ();
   (* the last window closed: no process outlives the app *)
   Hashtbl.iter (fun _ p -> if p.alive then pty_kill p.h) procs
