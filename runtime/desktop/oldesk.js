@@ -138,6 +138,14 @@
     e.preventDefault();
     __ol_term(+el.dataset.term, "paste", e.clipboardData ? e.clipboardData.getData("text") : "");
   }, true);
+  // ctrl+click on a web address a terminal shows (drawn with data-url): opened in the browser
+  document.addEventListener("click", e => {
+    const u = e.target && e.target.closest ? e.target.closest("[data-term] [data-url]") : null;
+    if (!u || !u.dataset.url || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    host.open(u.dataset.url);
+  }, true);
   // the wheel: lines up (positive) or down, three a notch
   document.addEventListener("wheel", e => {
     const el = termOf(e.target);

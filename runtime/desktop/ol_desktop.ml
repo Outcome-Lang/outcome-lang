@@ -758,6 +758,10 @@ let plain_tail raw n =
   String.concat "\n" (List.rev (take n (drop_blank (squash (List.map String.trim !lines))))) ^ "\n"
 
 (* a request: the token, then the words *)
+(* what a terminal drawn by the terminal program shows, its scrollback first
+   (set with the terminals, below) *)
+let term_text : (int -> string option) ref = ref (fun _ -> None)
+
 let cli_request conn line =
   match String.split_on_char '\t' line with
   | tok :: words when tok = !cli_token && !cli_token <> "" -> (
@@ -765,6 +769,9 @@ let cli_request conn line =
       | [ "read"; id ] -> (
           match int_of_string_opt id with
           | Some id -> (
+              match !term_text id with
+              | Some t -> cli_reply conn t
+              | None ->
               match Hashtbl.find_opt snapshots id with
               | Some t when not (Hashtbl.mem printed_since_snap id) -> cli_reply conn (t ^ "\n")
               | _ -> (
@@ -1074,6 +1081,9 @@ let term_fuel = 100_000
    terminal program no longer has the shape of is not loaded *)
 let term_file id = Filename.concat (scroll_dir ()) (string_of_int id ^ ".term")
 
+(* the shapes of its state relations: a saved state is loaded only when it has them *)
+let term_state_decls (tp : Olart.t) = List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State) tp.Olart.prog.C.decls
+
 let save_terms () =
   match !app.Olart.terminal with
   | None -> ()
@@ -1085,7 +1095,7 @@ let save_terms () =
             write_file (term_file id)
               (Olart.to_string
                  (Olart.L
-                    [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx tp.Olart.prog.C.decls);
+                    [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
                       Olart.L (List.map Olart.fact_sx t.ist.C.ist_db) ]))
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
@@ -1094,21 +1104,43 @@ let load_term (tp : Olart.t) id =
   match Olart.of_string (read_file (term_file id)) with
   | Olart.L [ Olart.A "ol-term-1"; Olart.L decls; Olart.L facts ] ->
       let had = List.map Olart.sx_decl decls in
-      if had = tp.Olart.prog.C.decls then Some (C.add_facts (List.map Olart.sx_fact facts) []) else None
+      if List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State) had = term_state_decls tp then Some (C.add_facts (List.map Olart.sx_fact facts) []) else None
   | _ -> None
   | exception (Sys_error _ | Olart.Bad _) -> None
 
-let vterm id =
-  match Hashtbl.find_opt vterms id with
-  | Some t -> Some t
-  | None -> (
-      match !app.Olart.terminal with
+(* its rows as text: sb(n, text, _) then row(y, text, _), in order, without
+   the placeholders after wide characters, white space at their ends dropped *)
+let () =
+  term_text :=
+    fun id ->
+      match Hashtbl.find_opt vterms id with
       | None -> None
-      | Some tp ->
-          let db = match load_term tp id with Some db -> db | None -> C.add_facts tp.Olart.init [] in
-          let t = { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = "" } in
-          Hashtbl.replace vterms id t;
-          Some t)
+      | Some t ->
+          let pad = "\xe2\x80\x8b" in
+          let strip s =
+            let b = Buffer.create (String.length s) in
+            let n = String.length s in
+            let i = ref 0 in
+            while !i < n do
+              if !i + 3 <= n && String.sub s !i 3 = pad then i := !i + 3 else (Buffer.add_char b s.[!i]; incr i)
+            done;
+            let s = Buffer.contents b in
+            let e = ref (String.length s) in
+            while !e > 0 && s.[!e - 1] = ' ' do decr e done;
+            String.sub s 0 !e
+          in
+          let lines rel =
+            List.sort compare
+              (List.filter_map
+                 (fun ((r, vs) : C.fact) ->
+                   match vs with
+                   | [ C.VInt k; C.VStr text; _ ] when r = rel -> Some (Z.to_int k, strip text)
+                   | _ -> None)
+                 t.ist.C.ist_db)
+          in
+          let all = List.map snd (lines "sb" @ lines "row") in
+          let rec drop_blank = function "" :: r -> drop_blank r | l -> l in
+          Some (String.concat "\n" (List.rev (drop_blank (List.rev all))) ^ "\n")
 
 let term_declared name = match !app.Olart.terminal with Some tp -> List.mem_assoc name tp.Olart.inputs | None -> false
 
@@ -1142,6 +1174,21 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
         match Hashtbl.find_opt procs id with
         | Some p when p.alive -> pty_write p.h (String.concat "" bytes)
         | _ -> ()
+
+let vterm id =
+  match Hashtbl.find_opt vterms id with
+  | Some t -> Some t
+  | None -> (
+      match !app.Olart.terminal with
+      | None -> None
+      | Some tp ->
+          let saved = load_term tp id in
+          let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
+          let t = { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = "" } in
+          Hashtbl.replace vterms id t;
+          (* what it showed before goes to its scrollback: the new process starts on a clear screen *)
+          if saved <> None then term_tick id t [ ("resume", []) ];
+          Some t)
 
 let term_feed id data =
   match vterm id with

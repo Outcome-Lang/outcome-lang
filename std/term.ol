@@ -36,6 +36,8 @@ input data(rid: int, bytes: str)
 input size(rid: int, cols: int, rows: int)
 input draw(rid: int)                    // a tick for the page: only it works out the spans
 input peek(rid: int)                    // a tick that wants the rows as text (line)
+input resume(rid: int)                  // the state came back from an earlier run: what the
+                                        // screen showed goes to the scrollback, under a line
 output line(rid: int, row: int, text: str)
 output span(rid: int, row: int, k: int, col: int, text: str, style: str)
 output reply(rid: int, bytes: str)
@@ -488,9 +490,25 @@ view new_size(c: int, r: int)
 new_size(s.0, s.1) :- sizes(l), s = fold l from (0, 0) with (e, acc) => e.
 key new_size().
 
+// a run that starts again: the screen's lines (to its last line with
+// anything on it) and a line saying so go to the scrollback; the screen is
+// cleared, the cursor at its top, the modes as at the start
+fn blank_line(l: ln) = trim_r(join(split(l.t, " "))) == "".
+fn resumed(v: vt, ls: list<ln>) =
+  let n = fold enumerate(ls) from 0 with (e, m) => if m == 0 && !blank_line(e.1) then e.0 + 1 else m in
+  let used = fold enumerate(ls) from nil<ln> with (e, acc) => if e.0 < n then e.1 :: acc else acc in
+  let h = from_byte(226) ++ from_byte(148) ++ from_byte(128) in
+  let note = h ++ h ++ " what it printed before the app restarted " ++ h ++ h in
+  let sep = put(blank(v.cols, penc(pen0())), v.cols, 0, slice_chars(note, 0, v.cols), min2(length(note), v.cols),
+                penc(pen0() with (fl: 2))) in
+  let gone = app_l(used, [sep]) in
+  (v: vt0(v.cols, v.rows) with (title: v.title, sbn: v.sbn + count_l(gone)),
+   ls: screen(v.rows, v.cols, penc(pen0())), gone: gone, sv: nil<ln>).
+
 view out(o: scr)
-out(run(v, l, a, b)) :- chunk(b), vt_now(v), ls_now(l), sv_now(a), not new_size(_, _).
-out(resize(v, l, a, c, r)) :- new_size(c, r), c > 0, r > 0, vt_now(v), ls_now(l), sv_now(a).
+out(run(v, l, a, b)) :- chunk(b), vt_now(v), ls_now(l), sv_now(a), not new_size(_, _), not resume(_).
+out(resize(v, l, a, c, r)) :- new_size(c, r), c > 0, r > 0, vt_now(v), ls_now(l), sv_now(a), not resume(_).
+out(resumed(v, l)) :- resume(_), vt_now(v), ls_now(l).
 key out().
 
 next term(o.v) :- out(o).
@@ -624,11 +642,31 @@ fn style_of(pc: str, cursor: bool) =
       else if has_bit(p.fl, 128) then "text-decoration:line-through;" else "")
   ++ (if has_bit(p.fl, 64) then "visibility:hidden;" else "").
 
+// the web addresses in a row's text (up to 8): their columns, start and end
+type span2 = (a: int, b: int).
+fn url_at(t: str, at: int) =
+  let h1 = find(t, "https://", at) in let h2 = find(t, "http://", at) in
+  if h1 < 0 then h2 else if h2 < 0 then h1 else min2(h1, h2).
+fn url_end(t: str, i: int) =
+  let sp = find(t, " ", i) in
+  let e0 = if sp < 0 then len(t) else sp in
+  // a closing mark right after an address is not part of it
+  fold times(3, 3) from e0 with (c, e) => if closing_mark(slice(t, e - 1, 1)) && e > 0 then e - 1 else e.
+fn closing_mark(c: str) = c == ")" || c == "." || c == "," || c == "'" || c == "\"" || c == ";" || c == ":" || c == "]".
+fn urls(t: str) =
+  (fold times(8, 8) from (at: 0, out: nil<span2>) with (c, acc) =>
+     let i = url_at(t, acc.at) in
+     if acc.at < 0 || i < 0 then acc with (at: -1)
+     else let e = url_end(t, i) in
+       (at: e, out: (a: length(slice(t, 0, i)), b: length(slice(t, 0, e))) :: acc.out)).out.
+fn in_url(c: int, us: list<span2>) = fold us from false with (u, f) => f || (c >= u.a && c < u.b).
+
 // the runs of a row, left to right; the cursor (at column cx, -1 for none)
-// is a run of its own
+// is a run of its own, and so is each web address
 fn runs(l: ln, cols: int, cx: int) =
+  let us = if find(l.t, "http", 0) < 0 then nil<span2> else urls(l.t) in
   let r = fold enumerate(times(cols, 10000)) from (rs: nil<run>, cur: (at: cols, n: 0, pc: "")) with (e, a) =>
-            let pc = slice(l.s, e.0 * pw(), pw()) ++ (if e.0 == cx then "#" else "") in
+            let pc = slice(l.s, e.0 * pw(), pw()) ++ (if e.0 == cx then "#" else "") ++ (if in_url(e.0, us) then "@" else "") in
             if a.cur.n > 0 && pc == a.cur.pc then a with (cur: a.cur with (at: e.0, n: a.cur.n + 1))
             else (rs: if a.cur.n > 0 then a.cur :: a.rs else a.rs, cur: (at: e.0, n: 1, pc: pc)) in
   if r.cur.n > 0 then r.cur :: r.rs else r.rs.
@@ -648,18 +686,18 @@ vis(y, t, s) :- sb(n, t, s), voff_now(off), off > 0, vt_now(v), sbn_now(b), y = 
 key vis(y).
 
 // the spans of each row: k-th run of row y, its text and style
-view cell_run(y: int, k: int, text: str, style: str)
-cell_run(y, k, join(split(slice_chars(t, r.at, r.n), pad())), style_of(slice(r.pc, 0, pw()), ends_with_hash(r.pc))) :-
+view cell_run(y: int, k: int, text: str, style: str, url: bool)
+cell_run(y, k, join(split(slice_chars(t, r.at, r.n), pad())), style_of(slice(r.pc, 0, pw()), find(r.pc, "#", 0) >= 0),
+         find(r.pc, "@", 0) >= 0) :-
   draw(_), vis(y, t, s), vt_now(v), cursor_at(cx0, cy0), voff_now(off), cx = cx0, cy = cy0 + off, (k, r) in enumerate(runs((t: t, s: s), v.cols, if cy == y then cx else -1)),
   k >= 0, k < 1000, y >= 0.
 key cell_run(y, k).
-fn ends_with_hash(s: str) = len(s) > pw().
 
 page {
   <div #tscreen[0] class="tscreen">
     {for vis(y, _, _)}
       <div #trow[y] class="trow" order={y}>
-        {for cell_run(y, k, ct, cs)}<span #tsp[y * 1000 + k] style={cs} order={k}>{ct}</span>{/for}
+        {for cell_run(y, k, ct, cs, cu)}<span #tsp[y * 1000 + k] style={cs} order={k} data-url={if cu then ct else ""}>{ct}</span>{/for}
       </div>
     {/for}
   </div>
