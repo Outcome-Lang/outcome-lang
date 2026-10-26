@@ -477,13 +477,15 @@ Record prule : Type := mk_prule {
   pr_args : list cexpr;
   pr_agg : option cexpr;
   pr_ivm : bool;                   (* maintainable incrementally ([Ivm.ivm_ok]) *)
-  pr_join : bool                   (* joins two atoms or more (worth maintaining) *)
+  pr_join : bool                   (* joins two atoms or more, or computes (worth maintaining) *)
 }.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
   mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)) (ivm_ok r)
-    (match body_rels (body r) with _ :: _ :: _ => true | _ => false end).
+    ((match body_rels (body r) with _ :: _ :: _ => true | _ => false end)
+     || negb (forallb copy_arg (head_args r)) || existsb is_bind (body r)
+     || match ragg r with Some _ => true | None => false end).
 
 (** The head of a compiled rule over its body's slot lists. *)
 Definition heads_out (pr : prule) (sl : list (list value)) : db :=
