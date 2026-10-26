@@ -12828,6 +12828,136 @@ let same_bind_hyps g1 g2 r1 r2 =
       else []) (binds r2.body))
     (binds r1.body)
 
+(** val enum_step : string -> string -> expr **)
+
+let enum_step x a =
+  EPair ((EBin (OSub, (EFst (EVar a)), (EConst ((VInt
+    Big_int_Z.unit_big_int), TInt)))), (ECons ((EPair ((EFst (EVar a)), (EVar
+    x))), (ESnd (EVar a)))))
+
+(** val enum_shape : expr -> bool **)
+
+let rec enum_shape = function
+| ESnd a0 ->
+  (match a0 with
+   | EFold (_, i, x, a, b) ->
+     (match i with
+      | EPair (_, b0) ->
+        (match b0 with
+         | ENil _ ->
+           (&&)
+             (negb ((fun (a : string) b -> a == b || String.equal a b) x a))
+             (if expr_eq_dec b (enum_step x a) then true else false)
+         | _ -> false)
+      | _ -> false)
+   | _ -> false)
+| ELet (_, _, b) -> enum_shape b
+| _ -> false
+
+(** val path_of : string -> expr -> bool list option **)
+
+let rec path_of el = function
+| EVar y ->
+  if (fun (a : string) b -> a == b || String.equal a b) y el
+  then Some []
+  else None
+| EFst a -> option_map (fun x -> true :: x) (path_of el a)
+| ESnd a -> option_map (fun x -> false :: x) (path_of el a)
+| _ -> None
+
+(** val ins1 : literal list -> (string * expr) list **)
+
+let ins1 ls =
+  flat_map (fun l0 -> match l0 with
+                      | LIn (x, e) -> (x, e) :: []
+                      | _ -> []) ls
+
+(** val vars_eq : ctx -> expr -> (tm * tm) list **)
+
+let vars_eq g1 e =
+  map (fun xt -> ((TA (AV (fst xt))), (TA (AW (fst xt))))) (restrict g1 e)
+
+(** val reads_same : ctx -> ctx -> expr -> bool **)
+
+let reads_same g1 g2 e =
+  (&&)
+    (forallb (fun xt ->
+      match lookup g2 (fst xt) with
+      | Some t0 -> ty_eqb t0 (snd xt)
+      | None -> false) (restrict g1 e))
+    (match typeof (restrict g1 e) e with
+     | Some _ -> true
+     | None -> false)
+
+(** val at_eq : string -> string -> hf **)
+
+let at_eq y1 y2 =
+  HL (LTrue (TBin (OEq, (TA (AV y1)), (TA (AW y2)))))
+
+(** val same_pos_hyps : ctx -> ctx -> rule -> rule -> hf list **)
+
+let same_pos_hyps g1 g2 r1 r2 =
+  let b1 = binds r1.body in
+  let b2 = binds r2.body in
+  flat_map (fun xe1 ->
+    flat_map (fun xe2 ->
+      let (el1, e) = xe1 in
+      let (el2, e2) = xe2 in
+      if expr_eq_dec e e2
+      then if (&&) (enum_shape e) (reads_same g1 g2 e)
+           then flat_map (fun kb1 ->
+                  flat_map (fun kb2 ->
+                    if expr_eq_dec (snd kb1) (EFst (EVar el1))
+                    then if expr_eq_dec (snd kb2) (EFst (EVar el2))
+                         then let pre =
+                                app (vars_eq g1 e) (((TA (AV (fst kb1))), (TA
+                                  (AW (fst kb2)))) :: [])
+                              in
+                              (implied pre (at_eq el1 el2)) :: (flat_map
+                                                                 (fun yb1 ->
+                                                                 flat_map
+                                                                   (fun yb2 ->
+                                                                   match 
+                                                                   path_of
+                                                                    el1
+                                                                    (snd yb1) with
+                                                                   | Some p1 ->
+                                                                    (match 
+                                                                    path_of
+                                                                    el2
+                                                                    (snd yb2) with
+                                                                    | Some p2 ->
+                                                                    if 
+                                                                    list_eq_dec
+                                                                    bool_dec
+                                                                    p1 p2
+                                                                    then 
+                                                                    if 
+                                                                    list_eq_dec
+                                                                    bool_dec
+                                                                    p1
+                                                                    (true :: [])
+                                                                    then []
+                                                                    else 
+                                                                    (implied
+                                                                    pre
+                                                                    (at_eq
+                                                                    (fst yb1)
+                                                                    (fst yb2))) :: []
+                                                                    else []
+                                                                    | None ->
+                                                                    [])
+                                                                   | None ->
+                                                                    [])
+                                                                   b2)
+                                                                 b1)
+                         else []
+                    else []) b2)
+                  b1
+           else []
+      else []) (ins1 r2.body))
+    (ins1 r1.body)
+
 (** val key_pair0 :
     reldecl list -> props -> (rel * int list) list -> rule list -> int list
     -> rule -> rule -> lit list option **)
@@ -12869,7 +12999,8 @@ let key_pair0 d i k defs ks r1 r2 =
                               (app (cover_hyps qs)
                                 (app (closure_hyps (length negs) cl)
                                   (app (same_col_hyps g1 g2 r1 r2 h2)
-                                    (same_bind_hyps g1 g2 r1 r2))))))))))))
+                                    (app (same_bind_hyps g1 g2 r1 r2)
+                                      (same_pos_hyps g1 g2 r1 r2)))))))))))))
               ((hor
                  (map (fun i0 -> LFalse (TBin (OEq, (TA (AH i0)), (TA (AF
                    (h2, i0)))))) (seq 0 (length ts)))

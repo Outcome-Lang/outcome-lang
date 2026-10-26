@@ -3708,6 +3708,22 @@ val binds : literal list -> (string * expr) list
 
 val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list
 
+val enum_step : string -> string -> expr
+
+val enum_shape : expr -> bool
+
+val path_of : string -> expr -> bool list option
+
+val ins1 : literal list -> (string * expr) list
+
+val vars_eq : ctx -> expr -> (tm * tm) list
+
+val reads_same : ctx -> ctx -> expr -> bool
+
+val at_eq : string -> string -> hf
+
+val same_pos_hyps : ctx -> ctx -> rule -> rule -> hf list
+
 val key_pair0 :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
   rule -> rule -> lit list option

@@ -446,12 +446,18 @@ and elab_call c env p f args =
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
   | "enumerate" -> (
       (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
-         as two folds (fold takes a list from its last element) *)
+         as two folds (fold takes a list from its last element). The key
+         checker knows this shape (Static.enum_shape: positions are unique,
+         so a position determines its element). Its names are always the
+         same, so enumerate of the same list in two rules is the same
+         expression; none of them can capture a name of the list's
+         expression (user names and fresh ones never are these, and an
+         inner enumerate binds its own). *)
       arity 1;
       let cl, tl = elab c env (List.hd args) in
       match tl with
       | TyList te ->
-          let n = fresh c "n" and x = fresh c "x" and a = fresh c "a" in
+          let n = "%en" and x = "%ex" and a = "%ea" in
           let int k = C.EConst (C.VInt (Z.of_int k), C.TInt) in
           let count = C.EFold (cl, int 0, x, a, C.EBin (C.OAdd, C.EVar a, int 1)) in
           let pairs =
