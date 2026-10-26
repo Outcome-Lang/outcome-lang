@@ -421,28 +421,28 @@ applies(k, y, "", x.0, r, x.1) :- eattr(k, y, "style", s), (di, d0) in enumerate
   d.0 != "", (j, x) in enumerate(longhands(d.0, d.1.0)),
   r = (if d.1.1 then 1000000000000000 else 0) + 10000000000000 + di * 100 + j.
 
-view best(k: str, y: int, pe: str, prop: str, rank: int)
-best(k, y, pe, prop, max(r)) :- applies(k, y, pe, prop, r, _).
+view best(prop: str, k: str, y: int, pe: str, rank: int)
+best(prop, k, y, pe, max(r)) :- applies(k, y, pe, prop, r, _).
 
 // the same of the dynamic selectors
 view dapplies(k: str, y: int, pe: str, prop: str, rank: int, value: str)
 dapplies(k, y, pe, prop, r, v) :- dmatched(ri, si, k, y), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
   r = (if imp then 1000000000000000 else 0) + spec * 100000000 + ri * 10000 + o.
-view dbest(k: str, y: int, pe: str, prop: str, rank: int)
-dbest(k, y, pe, prop, max(r)) :- dapplies(k, y, pe, prop, r, _).
+view dbest(prop: str, k: str, y: int, pe: str, rank: int)
+dbest(prop, k, y, pe, max(r)) :- dapplies(k, y, pe, prop, r, _).
 
 // where a dynamic declaration wins
 view dover(k: str, y: int, pe: str, prop: str)
-dover(k, y, pe, prop) :- dbest(k, y, pe, prop, r), best(k, y, pe, prop, r0), r > r0.
-dover(k, y, pe, prop) :- dbest(k, y, pe, prop, _), not best(k, y, pe, prop, _).
+dover(k, y, pe, prop) :- dbest(prop, k, y, pe, r), best(prop, k, y, pe, r0), r > r0.
+dover(k, y, pe, prop) :- dbest(prop, k, y, pe, _), not best(prop, k, y, pe, _).
 
 // what wins without :hover, :active and :focus, worked out apart from them
 // (the pointer moving changes only which of these a dynamic rule overrides)
 view swin(k: str, y: int, pe: str, prop: str, value: str)
-swin(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(k, y, pe, prop, r).
+swin(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(prop, k, y, pe, r).
 view win(k: str, y: int, pe: str, prop: str, value: str)
 win(k, y, pe, prop, v) :- swin(k, y, pe, prop, v), not dover(k, y, pe, prop).
-win(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(k, y, pe, prop, r), dover(k, y, pe, prop).
+win(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(prop, k, y, pe, r), dover(k, y, pe, prop).
 
 // ---------- the pointer and the focus, as :hover, :active, :focus read them ----------
 
@@ -789,7 +789,8 @@ view lrk(l: list<(str, str)>, t: str, kind: int)
 lrk(l, t, kind) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y).
 view lrm(l: list<(str, str)>, t: str, kind: int, r: lrec_t)
 lrm(l, t, kind, lrec(l, t, kind, 0, 0)) :- lrk(l, t, kind).
-blr0(b, y, lrec(nil<(str, str)>, t, kind, 0, 0)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _).
+blr0(b, y, r) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _), lrm(nil<(str, str)>, t, kind, r).
+lrk(nil<(str, str)>, t, kind) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _).
 view blrv(b: str, y: int, r: lrec_t)
 blrv(b, y, lrec(l, t, kind, w, h)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), vdep(b, y), vp(w, h).
 view blr(b: str, y: int, r: lrec_t)
