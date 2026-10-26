@@ -360,3 +360,224 @@ Proof.
         -- destruct Hx' as [Hx' | Hx']; [apply Hh; cbn [flat_map]; apply in_app_iff; left; exact Hx' |].
            apply (dirty_some D _ Hdi x Hx').
 Qed.
+
+(** ** The next step keeps relations it does not change, and keyed maps *)
+
+Lemma apply_agg_ps_head : forall h ps f, In f (apply_agg_ps h ps) -> fst f = h.
+Proof.
+  intros h ps f H. unfold apply_agg_ps in H. destruct ps as [|[k0 v0] ps]; [destruct H |].
+  destruct (forallb _ _); [destruct H as [<- | []]; reflexivity |].
+  apply in_map_iff in H as [kvs [<- _]]. reflexivity.
+Qed.
+
+Lemma flat_out_head : forall m r f, keyed m -> In f (flat_out m r) -> fst f = head r.
+Proof.
+  intros m r f K H. unfold flat_out in H. destruct (copy_of r) as [[x n]|] eqn:Hc.
+  - apply filter_In in H as [H _]. rewrite (K x f H).
+    unfold copy_of in Hc. destruct (ragg r); [discriminate |]. destruct (body r) as [|[y ps| | | |] [|]]; try discriminate.
+    destruct (Rules.pvars ps) as [l|]; [| discriminate]. destruct (Rules.evars (head_args r)); [| discriminate].
+    destruct (String.eqb (head r) y && Rules.distinct l && _) eqn:E; [| discriminate].
+    injection Hc as <- _. apply andb_true_iff in E as [E _]. apply andb_true_iff in E as [E _].
+    symmetry. apply String.eqb_eq, E.
+  - unfold rule_of in H. destruct (ragg r) as [e|].
+    + apply (apply_agg_ps_head _ _ _ H).
+    + unfold plain_of in H. apply in_flat_map in H as [E [_ H]].
+      destruct (eval_exprs E (head_args r)); [destruct H as [<- | []]; reflexivity | destruct H].
+Qed.
+
+Lemma next_fold_props : forall rs m xs acc ad rm ch acc' ad' rm' ch', keyed m ->
+  fold_left (next_one m) (map (nplan_of rs) xs) (acc, ad, rm, ch) = (acc', ad', rm', ch') ->
+  (forall x, In x ch -> In x ch') /\
+  (forall x, In x ch' -> In x ch \/ In x xs) /\
+  (forall x, ~ In x ch' -> rm_get acc' (VStr x) = rm_get acc (VStr x)) /\
+  (rm_wf acc -> rm_wf acc') /\ (keyed acc -> keyed acc').
+Proof.
+  intros rs m. induction xs as [|x xs IH]; intros acc ad rm ch acc' ad' rm' ch' K H.
+  { cbn in H. injection H as <- <- <- <-. split; [auto |]. split; [auto |]. split; [auto |]. split; auto. }
+  cbn [map fold_left] in H. unfold next_one at 2 in H.
+  destruct (rel_delta m (nplan_of rs x)) as [a r] eqn:Hd.
+  destruct (nonempty a || nonempty r) eqn:Hn.
+  - destruct (IH _ _ _ _ _ _ _ _ K H) as [M [C [F [W Kp]]]].
+    cbn [np_rel nplan_of] in *.
+    split; [intros y Hy; apply M; right; exact Hy |].
+    split; [intros y Hy; destruct (C y Hy) as [[<- | Hy'] | Hy']; [right; left; reflexivity | left; exact Hy' | right; right; exact Hy'] |].
+    split.
+    + intros y Hy. rewrite (F y Hy). rewrite rm_get_set. destruct (String.eqb x y) eqn:E; [| reflexivity].
+      exfalso. apply Hy, M. left. apply String.eqb_eq, E.
+    + split; [intros Wa; apply W, rm_wf_set, Wa |].
+      intros Ka. apply Kp. intros y f Hf. rewrite rm_get_set in Hf. destruct (String.eqb x y) eqn:E; [| exact (Ka y f Hf)].
+      apply String.eqb_eq in E. subst y.
+      apply (proj1 (merge_spec _ _)) in Hf as [Hf | Hf].
+      * unfold rel_delta in Hd. injection Hd as <- _. apply filter_In in Hf as [Hf _].
+        apply (proj1 (proj1 (norm_spec _) f)) in Hf. apply in_flat_map in Hf as [g [Hg Hf]].
+        rewrite (flat_out_head m g f K Hf). apply np_gens_iff in Hg. apply Hg.
+      * apply fresh_incl in Hf. apply (proj1 (proj1 (norm_spec _) f)) in Hf. unfold rfacts in Hf. exact (K x f Hf).
+  - destruct (IH _ _ _ _ _ _ _ _ K H) as [M [C [F [W Kp]]]].
+    split; [exact M |]. split; [intros y Hy; destruct (C y Hy) as [Hy' | Hy']; [left; exact Hy' | right; right; exact Hy'] |].
+    split; [exact F |]. split; assumption.
+Qed.
+
+(** ** Incremental ticks that maintain strata *)
+
+Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstate) (inputs : db)
+    : option (pstate * db * db * db * rmap) :=
+  let pl := cp_ip cp in
+  let irs := fact_rels inputs in
+  let junk := junk_of pl ps in
+  let m := rm_add inputs (ps_map ps) in
+  let dirty := option_map (fun ch => rs_of (irs ++ ch)) (ps_dirty ps) in
+  match (match Po, dirty with
+         | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P m
+         | _, _ => run_strata_cp fuel (cp_strata cp) dirty m
+         end) with
+  | Some mf =>
+      let m1 := rm_index (ip_nix pl) mf in
+      let '(m2, ad, rm, ch) := next_step m1 (ip_next pl) m1 in
+      Some (mk_pst (rm_clear (junk ++ irs) m2) (Some (junk ++ ch ++ irs)), norm ad,
+            norm (flat_map (rfacts (ps_map ps)) junk ++ rm), norm (flat_map (rfacts mf) (ip_outs pl)), mf)
+  | None => None
+  end.
+
+(** One reaction, with the previous final map when there is one; also the
+    final map for the next reaction ([None] after a full tick). *)
+Definition citick_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstate) (inputs : db)
+    : option (pstate * db * db * db * option rmap) :=
+  if itick_ok (cp_ip cp) ps inputs then
+    match citick_go_ivm cp Po fuel ps inputs with
+    | Some (ps', a, d, o, mf) =>
+        (* without a previous map, strata skipped as clean may not be models of it *)
+        Some (ps', a, d, o, match Po, ps_dirty ps with None, Some _ => None | _, _ => Some mf end)
+    | None => None
+    end
+  else
+    match itick_full (cp_ip cp) fuel ps inputs with
+    | Some (ps', a, d, o) => Some (ps', a, d, o, None)
+    | None => None
+    end.
+
+Definition drop5 {A B C E F} (x : option (A * B * C * E * F)) : option (A * B * C * E) :=
+  match x with Some (a, b, c, e, _) => Some (a, b, c, e) | None => None end.
+
+(** What the carried previous map must satisfy. *)
+Definition cinv (p : prog) (P : rmap) (ps : pstate) : Prop :=
+  rm_wf (ps_map ps) /\ keyed (ps_map ps) /\
+  match ps_dirty ps with
+  | Some ch =>
+      rm_wf P /\ keyed P /\
+      (forall s, In s (strata p) -> sp_ivm (splan_of s) = true -> consistent P (splan_of s)) /\
+      (forall x, In x ch -> ~ In x (flat_map heads (strata p))) /\
+      (forall x, srels (strata p) x -> ~ In x ch ->
+         forall f, In f (rm_get (ps_map ps) (VStr x)) <-> In f (rm_get P (VStr x)))
+  | None => True
+  end.
+
+Lemma itick_ok_parts : forall p ps inputs, itick_ok (iplan_of p) ps inputs = true ->
+  strata_sep (strata p) (uniq (heads (next_rules p))) = true /\
+  (forall x, In x (fact_rels inputs) -> ~ In x (flat_map heads (strata p)) /\ ~ In x (uniq (heads (next_rules p)))) /\
+  (ps_dirty ps = None -> forall x, In x (flat_map heads (strata p)) -> rfacts (ps_map ps) x = []).
+Proof.
+  intros p ps inputs H. unfold itick_ok in H. apply andb_true_iff in H as [H Hb]. apply andb_true_iff in H as [Hs Hi].
+  split; [exact Hs |]. split.
+  - intros x Hx. apply negb_true_iff in Hi. split; intros C;
+      (assert (existsb (fun r => mem r (ip_hs (iplan_of p)) || mem r (ip_nh (iplan_of p))) (fact_rels inputs) = true)
+         by (apply existsb_exists; exists x; split; [exact Hx |]; apply orb_true_iff; (left + right); apply mem_iff; exact C));
+      congruence.
+  - intros Hd x Hx. rewrite Hd in Hb. apply negb_true_iff in Hb.
+    destruct (rfacts (ps_map ps) x) eqn:E; [reflexivity | exfalso].
+    assert (existsb (fun r => nonempty (rfacts (ps_map ps) r)) (ip_hs (iplan_of p)) = true).
+    { apply existsb_exists. exists x. split; [exact Hx | rewrite E; reflexivity]. }
+    congruence.
+Qed.
+
+(** The run of the strata, at the start of a tick. *)
+Lemma tick_inv_r : forall p P ps inputs ch, itick_ok (iplan_of p) ps inputs = true -> cinv p P ps ->
+  ps_dirty ps = Some ch -> inv_r P (rs_of (fact_rels inputs ++ ch)) (rm_add inputs (ps_map ps)) (strata p).
+Proof.
+  intros p P ps inputs ch Hok [Wm [Km Hc]] Hd. rewrite Hd in Hc. destruct Hc as [WP [KP [Hcons [Hch Hx]]]].
+  destruct (itick_ok_parts p ps inputs Hok) as [_ [Hirs _]].
+  split; [exact WP |]. split; [apply rm_wf_add, Wm |]. split; [exact KP |]. split; [apply keyed_add; assumption |].
+  split; [exact Hcons |]. split.
+  - intros x Hx0 C. apply rs_of_In, in_app_iff in C as [C | C]; [apply (proj1 (Hirs x C)), Hx0 | apply (Hch x C), Hx0].
+  - intros x Hs HD f. rewrite rs_of_In, in_app_iff in HD.
+    rewrite (in_rm_add inputs (ps_map ps) x f Wm). rewrite <- (Hx x Hs) by tauto.
+    split; [intros [H | [Hf Hfx]]; [exact H | exfalso; apply HD; left; apply fact_rels_In; exists f; auto] | auto].
+Qed.
+
+Theorem citick_ivm_eq : forall p Po fuel ps inputs, (match Po with Some P => cinv p P ps | None => True end) ->
+  drop5 (citick_ivm (cplan_of p) Po fuel ps inputs) = citick (cplan_of p) fuel ps inputs.
+Proof.
+  intros p Po fuel ps inputs HP. unfold citick_ivm, citick. cbn [cp_ip cplan_of].
+  destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
+  2: { destruct (itick_full (iplan_of p) fuel ps inputs) as [[[[? ?] ?] ?]|]; reflexivity. }
+  unfold citick_go_ivm, citick_go. cbn [cp_ip cp_strata cplan_of].
+  assert (Hrun : match Po, option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) with
+                 | Some P, Some D => run_strata_ivm fuel (plans_of (ip_strata (iplan_of p))) D P (rm_add inputs (ps_map ps))
+                 | _, _ => run_strata_cp fuel (plans_of (ip_strata (iplan_of p))) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))
+                 end = run_strata_cp fuel (plans_of (ip_strata (iplan_of p))) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))).
+  { destruct Po as [P|]; [| reflexivity]. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map].
+    destruct (itick_ok_parts p ps inputs Hok) as [Hsep _].
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+  rewrite Hrun.
+  destruct (run_strata_cp _ _ _ _) as [mf|]; [| reflexivity].
+  destruct (next_step _ _ _) as [[[m2 ad] rm] ch]. reflexivity.
+Qed.
+
+(** After a maintaining tick, its final map may serve the next one. *)
+Theorem citick_ivm_next : forall p Po fuel ps inputs ps' a d o P',
+  rm_wf (ps_map ps) -> keyed (ps_map ps) ->
+  (match Po with Some P => cinv p P ps | None => True end) ->
+  citick_ivm (cplan_of p) Po fuel ps inputs = Some (ps', a, d, o, Some P') -> cinv p P' ps'.
+Proof.
+  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. cbn [cp_ip cplan_of] in H.
+  destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
+  2: { destruct (itick_full _ _ _ _) as [[[[? ?] ?] ?]|]; discriminate. }
+  destruct (citick_go_ivm (cplan_of p) Po fuel ps inputs) as [[[[[ps1 a1] d1] o1] mf]|] eqn:Hg; [| discriminate].
+  assert (HPo : Po = None -> ps_dirty ps = None).
+  { intros E. subst Po. destruct (ps_dirty ps); [discriminate | reflexivity]. }
+  assert (Hmf : mf = P') by (destruct Po, (ps_dirty ps); injection H; auto; discriminate).
+  injection H as <- _ _ _ _. subst P'.
+  destruct (itick_ok_parts p ps inputs Hok) as [Hsep [Hirs Hbase]].
+  set (m := rm_add inputs (ps_map ps)) in *.
+  assert (W0 : rm_wf m) by (apply rm_wf_add, Wm).
+  assert (K0 : keyed m) by (apply keyed_add; assumption).
+  set (dirty := option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)).
+  assert (Hrun_eq : match Po, dirty with
+                    | Some P, Some D => run_strata_ivm fuel (plans_of (map splan_of (strata p))) D P m
+                    | _, _ => run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m
+                    end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
+  { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map].
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cplan_of] in Hg.
+  change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
+  destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
+  set (nh := uniq (heads (next_rules p))) in *.
+  change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
+  destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))
+    as [[[m2 ad] rm] ch] eqn:Hn.
+  injection Hg as <- _ _ _ <-.
+  destruct (run_cons fuel (strata p) nh dirty (match Po with Some P => P | None => mf' end) m mf' Hsep W0 K0) as [Wf [Kf [Ff Cf]]].
+  { intros D HD. destruct Po as [P|].
+    - unfold dirty in HD. destruct (ps_dirty ps) as [ch0|] eqn:Hd; [| discriminate]. cbn in HD. injection HD as <-.
+      exact (tick_inv_r p P ps inputs ch0 Hok HP Hd).
+    - unfold dirty in HD. rewrite (HPo eq_refl) in HD. discriminate. }
+  { exact Hr. }
+  set (m1 := rm_index (ip_nix (iplan_of p)) mf') in *.
+  assert (K1 : keyed m1) by (apply keyed_index, Kf).
+  assert (W1 : rm_wf m1) by (apply rm_wf_index, Wf).
+  destruct (next_fold_props (next_rules p) m1 nh m1 [] [] [] m2 ad rm ch K1 Hn) as [_ [Cn [Fn [Wn Kn]]]].
+  unfold cinv. cbn [ps_map ps_dirty].
+  split; [apply rm_wf_clear, Wn, W1 |]. split; [apply keyed_clear, Kn, K1 |].
+  split; [exact Wf |]. split; [exact Kf |]. split; [exact Cf |]. split.
+  - intros x Hx Hh. apply in_app_iff in Hx as [Hx | Hx].
+    + unfold junk_of in Hx. destruct (ps_dirty ps) eqn:Hd; [destruct Hx |].
+      apply filter_In in Hx as [_ Hx]. apply andb_true_iff in Hx as [_ Hx].
+      rewrite (Hbase eq_refl x Hh) in Hx. discriminate.
+    + apply in_app_iff in Hx as [Hx | Hx].
+      * destruct (Cn x Hx) as [[] | Hx']. apply (strata_sep_nh _ _ _ Hsep Hh), Hx'.
+      * apply (proj1 (Hirs x Hx)), Hh.
+  - intros x Hs Hx f. rewrite rm_get_clear.
+    destruct (mem x (junk_of (iplan_of p) ps ++ fact_rels inputs)) eqn:E.
+    + exfalso. apply mem_iff, in_app_iff in E. apply Hx, in_app_iff. destruct E as [E | E]; [left | right; apply in_app_iff; right]; exact E.
+    + rewrite Fn by (intros C; apply Hx, in_app_iff; right; apply in_app_iff; left; exact C).
+      unfold m1. rewrite rm_get_index. reflexivity.
+Qed.
