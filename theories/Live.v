@@ -3,7 +3,7 @@
     [eventually R(xs), conds => Q1(..) | Q2(..) by D] says: whenever the
     state has a fact [R(xs)] meeting [conds], one of the goal facts is made
     no later than the first tick of the trigger event ([tick] by default, or
-    e.g. [clock]) whose time ([rid]) is at least [D]. A goal
+    the one named by [on], e.g. [clock]) whose time is at least [D]. A goal
     is a fact of a tick (a view, an output, an input) or of the next state.
 
     It rests on two obligations about one tick, each shown by a certificate
@@ -33,8 +33,8 @@
     event every second), outside the verified core.
 
     A goal may name an input relation, and the deadline obligation starts
-    from the facts [tick(rid)] and the trigger's fact. A goal on either of
-    those relations is met trivially, by the trigger
+    from the facts [tick(rid)], [time(rid, ms)] and the trigger's fact. A
+    goal on one of those three relations is met trivially, by the trigger
     tick itself, and says nothing about the program. The checker accepts
     such a goal (it is true, just empty); rejecting it belongs in the
     compiler, which can explain why. *)
@@ -1689,8 +1689,8 @@ Qed.
     Assumed, not proved: that such an event exists in the run, and that the
     ticks up to it succeed. The arrival of a trigger tick after the deadline
     is the platform's job: with its clock event every second, the first is
-    within about a second of the deadline. A goal on [tick] or the trigger
-    relation itself is met trivially by that tick (see the header). *)
+    within about a second of the deadline. A goal on [tick], [time] or the
+    trigger relation itself is met trivially by that tick (see the header). *)
 Theorem eventually_met : forall fuel p S U init lv k st evs ev vs dl,
   let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->

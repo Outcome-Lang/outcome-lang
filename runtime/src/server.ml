@@ -916,7 +916,7 @@ let grouping = Sys.getenv_opt "OL_GROUP_COMMIT" <> Some "0"
 let in_group st f =
   match st.store with
   | Some s when grouping && !deferred = None ->
-      let q = Queue.create () and before = st.cur and ticks = st.ticks in
+      let q = Queue.create () and before = st.cur and ticks = st.ticks and nfacts = st.nfacts in
       let flush () =
         Queue.iter (function Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res) q
       in
@@ -940,6 +940,7 @@ let in_group st f =
            Printf.printf "  storage failed: %s (the %d ticks of the batch rolled back)\n%!" e (st.ticks - ticks);
            st.cur <- before;
            st.ticks <- ticks;
+           st.nfacts <- nfacts;
            Queue.iter
              (function
                | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
@@ -1700,6 +1701,7 @@ let swap st ~db_path (p : Elab.program) =
 let serve_worker (p : Elab.program) ~port ~workers =
   Gcconf.apply ();
   let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
+  (* the outcomes of a tick on state [before] *)
   let ok before inputs state' out = violations p ~before inputs state' out = [] in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
@@ -1814,7 +1816,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
         when !Metrics.enabled && req.target = "/_ol/metrics"
              && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
           let gauges =
-            [ ("ol_state_facts", "gauge", float (List.length (db_of st)));
+            [ ("ol_state_facts", "gauge", float st.nfacts);
               ("ol_http_connections", "gauge", float (Hashtbl.length hconns));
               ("ol_ws_connections", "gauge", float (Hashtbl.length conns));
               ("ol_batches_total", "counter", float !batches_n);

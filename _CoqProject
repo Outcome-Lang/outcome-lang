@@ -28,6 +28,9 @@ theories/Partition.v
 theories/PLocal.v
 theories/Incr.v
 theories/IncrProof.v
+theories/Ivm.v
+theories/Plan.v
+theories/IvmTick.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v

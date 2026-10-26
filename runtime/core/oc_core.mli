@@ -37,7 +37,9 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val divmod : int -> int -> int -> int -> int * int
 
+val div : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
 
@@ -156,6 +158,8 @@ module Nat :
   val div : int -> int -> int
 
   val modulo : int -> int -> int
+
+  val div2 : int -> int
  end
 
 module Pos :
@@ -2831,28 +2835,15 @@ module KeyOrder :
   val leb : t -> t -> bool
  end
 
-module KeySort :
- sig
-  val merge :
-    (value list * value) list -> (value list * value) list -> (value
-    list * value) list
+val kmerge :
+  (value list * value) list -> (value list * value) list -> (value
+  list * value) list
 
-  val merge_list_to_stack :
-    (value list * value) list option list -> (value list * value) list ->
-    (value list * value) list option list
+val kpairs : (value list * value) list list -> (value list * value) list list
 
-  val merge_stack :
-    (value list * value) list option list -> (value list * value) list
+val kall : int -> (value list * value) list list -> (value list * value) list
 
-  val iter_merge :
-    (value list * value) list option list -> (value list * value) list ->
-    (value list * value) list
-
-  val sort : (value list * value) list -> (value list * value) list
-
-  val flatten_stack :
-    (value list * value) list option list -> (value list * value) list
- end
+val ksort : (value list * value) list -> (value list * value) list
 
 val runs : (value list * value) list -> (value list * value list) list
 
@@ -4454,8 +4445,217 @@ val itick_go :
 
 val itick : iplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
-type ist = { ist_plan : iplan; ist_fuel : int; ist_wf : bool; ist_db : 
-             db; ist_ps : pstate option }
+val escoped : string list -> expr -> bool
+
+val bscoped : string list -> literal list -> string list option
+
+val hpat : expr -> pat
+
+val ivm_ok : rule -> bool
+
+val evd_c :
+  (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
+  -> env -> env list
+
+val cands_rm : rmap -> env -> rel -> pat list -> fact list
+
+val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_of : rmap -> rmap -> rel list -> db
+
+val recheck_m : rmap -> rule -> fact -> bool
+
+val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
+
+val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
+
+val slot_of : string list -> string -> int option
+
+type cexpr =
+| CVar of int
+| CNone
+| CConst of value
+| CUn of unop * cexpr
+| CBin of binop * cexpr * cexpr
+| CPair of cexpr * cexpr
+| CFst of cexpr
+| CSnd of cexpr
+| CInl of cexpr
+| CInr of cexpr
+| CCase of cexpr * cexpr * cexpr
+| CIf of cexpr * cexpr * cexpr
+| CLet of cexpr * cexpr
+| CNil
+| CCons of cexpr * cexpr
+| CFold of cexpr * cexpr * cexpr
+
+val ceval : value list -> cexpr -> value option
+
+val cexp : string list -> expr -> cexpr
+
+val ceval_list : value list -> cexpr list -> value list option
+
+type colop =
+| OSkip
+| OConst of value
+| OSlot of int
+| OBind
+
+val exec_cols : colop list -> value list -> value list -> value list option
+
+val ccols : string list -> pat list -> colop list * string list
+
+type kref =
+| KNone
+| KConst of value
+| KSlot of int
+
+val kval : value list -> kref -> value option
+
+val ckey : rel list -> string list -> rel -> pat list -> kref
+
+type pstep =
+| PScan of rel * kref * colop list
+| PNot of rel * kref * colop list
+| PLet of cexpr
+| PIf of cexpr
+| PIn of cexpr
+
+type pplan = pstep list
+
+val pcands : rmap -> value list -> rel -> kref -> fact list
+
+val matches_c : rel -> colop list -> value list -> fact -> bool
+
+val exec : rmap -> pplan -> value list -> value list list
+
+val cbody : rel list -> string list -> literal list -> pplan * string list
+
+type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
+               pplan; pr_args : cexpr list; pr_agg : cexpr option;
+               pr_ivm : bool; pr_join : bool }
+
+val compile_rule : rule -> prule
+
+val heads_out : prule -> value list list -> db
+
+type rstep =
+| RScan of rel * rentry option * kref * colop list
+| RNot of rel * rentry option * kref * colop list
+| RLet of cexpr
+| RIf of cexpr
+| RIn of cexpr
+
+val resolve_plan : rmap -> pplan -> rstep list
+
+val ecands : rentry option -> value list -> rel -> kref -> fact list
+
+val rexec : rstep list -> value list -> value list list
+
+val entry_empty : rentry option -> bool
+
+val rp_empty : rstep list -> bool
+
+val plan_out : rmap -> prule -> db
+
+type xstep =
+| XScan of rel * kref * bool * colop list
+| XNot of rel * kref * bool * colop list
+| XLet of cexpr
+| XIf of cexpr
+| XIn of cexpr
+
+val xcands : index -> db -> value list -> rel -> kref -> bool -> fact list
+
+val xexec : index -> db -> xstep list -> value list -> value list list
+
+val xbody :
+  rel list -> rel list -> string list -> literal list -> xstep list * string
+  list
+
+type xrule = { xr_rule : rule; xr_plan : xstep list; xr_args : cexpr list;
+               xr_agg : cexpr option }
+
+val xcompile : rel list -> rel list -> rule -> xrule
+
+val xheads : xrule -> value list list -> db
+
+val xout : index -> db -> xrule -> db
+
+val xfall : xstep list -> rel list
+
+val xlean : rule list -> rel list -> xrule -> bool
+
+type srule = { sr_x : xrule; sr_frozen : bool; sr_linear : bool;
+               sr_lean : bool }
+
+val scompile : rule list -> rel list -> rel list -> rule -> srule
+
+val contrib_x : index -> db -> db option -> db -> srule -> db option
+
+val sn_stepx :
+  (srule -> db option) -> ((db * bool) * db) -> srule -> (db * bool) * db
+
+val sat_split_x :
+  int -> index -> srule list -> db -> db option -> db -> db option
+
+val saturate_x : int -> rule list -> db -> db option
+
+val stratum_mp : int -> splan -> prule list -> rmap -> rmap option
+
+val run_strata_cp :
+  int -> (splan * prule list) list -> rset option -> rmap -> rmap option
+
+val plans_of : splan list -> (splan * prule list) list
+
+type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
+
+val cplan_of : prog -> cplan
+
+val citick_go :
+  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+val citick :
+  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+val at_least : int -> 'a1 list -> bool
+
+val ivm_min : int
+
+val ivm_ratio : int
+
+val ivm_enabled : bool
+
+val sp_ivm_p : splan -> prule list -> bool
+
+val stratum_ivm :
+  int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option
+
+val run_strata_ivm :
+  int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
+
+val np_reads : nplan -> rel list
+
+val next_step_q :
+  (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
+  list
+
+val skip_q : rmap -> rel list -> rmap -> nplan -> bool
+
+val nskip : rmap option -> pstate -> rmap -> nplan -> bool
+
+val citick_go_ivm :
+  cplan -> rmap option -> int -> pstate -> db ->
+  ((((pstate * db) * db) * db) * rmap) option
+
+val citick_ivm :
+  cplan -> rmap option -> int -> pstate -> db ->
+  ((((pstate * db) * db) * db) * rmap option) option
+
+type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
+             db; ist_ps : pstate option; ist_prev : rmap option }
+
+val ist_plan : ist -> iplan
 
 val ist_prog : ist -> prog
 
@@ -4468,6 +4668,8 @@ val ist_start : ist -> pstate option
 val ist_full : ist -> db -> (((ist * db) * db) * db) option
 
 val apply_delta : db -> db -> db -> db
+
+val ist_po : ist -> rmap option
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 

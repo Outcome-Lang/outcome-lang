@@ -28,8 +28,11 @@ let body_of out =
    keeps the state; otherwise (programs whose state no next rule keeps) on
    the state alone, with no previous tick. OL_INCR=ist times the tick the
    server runs ([IncrState.ist_tick]: also checks the inputs' types and
-   builds the next state's list), from the carried state of such a tick. *)
-let incr = Sys.getenv_opt "OL_INCR" = Some "1"
+   builds the next state's list), from the carried state of such a tick.
+   OL_INCR=plan times the incremental tick with non-recursive strata
+   evaluated through compiled plans ([Plan.citick], proved equal to itick). *)
+let incr_plan = Sys.getenv_opt "OL_INCR" = Some "plan"
+let incr = Sys.getenv_opt "OL_INCR" = Some "1" || incr_plan
 let incr_ist = Sys.getenv_opt "OL_INCR" = Some "ist"
 
 let run name file state inputs =
@@ -54,6 +57,8 @@ let run name file state inputs =
     else if not incr then fun () -> Option.map snd (C.tick fuel p.Elab.prog state inputs)
     else begin
       let pl = C.iplan_of p.Elab.prog in
+      let cp = C.cplan_of p.Elab.prog in
+      let itick pl fuel ps inputs = if incr_plan then C.citick cp fuel ps inputs else C.itick pl fuel ps inputs in
       let cold = C.pst_init state in
       let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
       let ps =
@@ -61,10 +66,11 @@ let run name file state inputs =
         | Some (((ps, _), _), _) when C.db_eqb (C.pst_db pl ps) state -> Printf.printf "suite %s incremental, warm\n" name; ps
         | _ -> Printf.printf "suite %s incremental, cold\n" name; cold
       in
-      (match (C.tick fuel p.Elab.prog state inputs, C.itick pl fuel ps inputs) with
+      (match (C.tick fuel p.Elab.prog state inputs, itick pl fuel ps inputs) with
        | Some (s', out), Some (((ps', _), _), out') when C.db_eqb s' (C.pst_db pl ps') && C.db_eqb out out' -> ()
        | _ -> failwith "incremental tick differs");
-      fun () -> Option.map snd (C.itick pl fuel ps inputs)
+      if incr_plan then Printf.printf "suite %s through plans\n" name;
+      fun () -> Option.map snd (itick pl fuel ps inputs)
     end
   in
   let body =

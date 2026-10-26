@@ -13,6 +13,12 @@
  (libraries oc_core ollang olc unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
 
+; a starting state: state facts only (forks, so it needs Unix)
+(test
+ (name load_checks)
+ (modules load_checks)
+ (libraries oc_core ollang olc unix))
+
 ; migrations: a database of one version of a program opened by the next
 (test
  (name migrate_checks)
@@ -27,8 +33,3 @@
  (build_if (>= %{ocaml_version} 5.0))
  (libraries unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
-; a starting state: state facts only (forks, so it needs Unix)
-(test
- (name load_checks)
- (modules load_checks)
- (libraries oc_core ollang olc unix))
