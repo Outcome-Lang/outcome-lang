@@ -2857,6 +2857,8 @@ val fact_eq_dec : fact -> fact -> bool
 
 val fact_eqb : fact -> fact -> bool
 
+val fact_cmp_def : fact -> fact -> comparison
+
 val fact_cmp : fact -> fact -> comparison
 
 val sorted_b : db -> bool

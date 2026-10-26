@@ -33,6 +33,9 @@
     is the same order. [runtime/test/str_cmp_agrees.ml] checks the two agree.
     [ceq] (character equality via bytes) runs as [Char.equal];
     [runtime/test/ceq_agrees.ml] checks it against [N_of_ascii] on all pairs.
+    [fact_cmp] runs as [fact_cmp_def] after a physical equality test: a fact
+    compared with itself (the same object) is [Eq] ([fact_cmp_refl]);
+    [runtime/test/fact_cmp_agrees.ml] checks the two agree.
     [str_rewrite] (character-wise rewriting, defined over character lists) runs
     as a buffer loop; it is used by [escape] and by the [lower] and [upper]
     built-ins; [runtime/test/escape_agrees.ml] checks [escape] against the
@@ -68,6 +71,7 @@ Extract Constant str_rewrite =>
 (* Splitting on a character and percent-decoding, for the platform's input
    facts ([Platform.v]); [runtime/test/platform_agrees.ml] checks both against
    their list-based definitions. *)
+Extract Constant fact_cmp => "(fun f g -> if f == g then Eq else fact_cmp_def f g)".
 Extract Constant str_split => "(fun c s -> String.split_on_char c s)".
 Extract Constant url_dec =>
   "(fun plus s ->
@@ -146,4 +150,4 @@ Extraction "runtime/core/oc_core.ml"
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
-  citick cplan_of plan_out compile_rule exec cbody.
+  citick cplan_of plan_out compile_rule exec cbody fact_cmp_def.
