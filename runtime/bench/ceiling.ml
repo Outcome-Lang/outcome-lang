@@ -711,6 +711,86 @@ module B = struct
     end
 end
 
+(* ---------- what expression rewriting could gain (todo's row) ---------- *)
+
+(* [let x = y in b] with [y] a variable: [b] with [x] renamed to [y] (the
+   elaborator's names are fresh, so no capture here) *)
+let rec subst x y (e : C.expr) : C.expr =
+  let s = subst x y in
+  match e with
+  | C.EVar z -> if z = x then C.EVar y else e
+  | C.EConst _ | C.ENil _ -> e
+  | C.EUn (o, a) -> C.EUn (o, s a) | C.EBin (o, a, b) -> C.EBin (o, s a, s b) | C.EPair (a, b) -> C.EPair (s a, s b)
+  | C.EFst a -> C.EFst (s a) | C.ESnd a -> C.ESnd (s a) | C.EInl (t, a) -> C.EInl (t, s a) | C.EInr (t, a) -> C.EInr (t, s a)
+  | C.ECase (a, u, l, v, r) -> C.ECase (s a, u, (if u = x then l else s l), v, (if v = x then r else s r))
+  | C.EIf (c, a, b) -> C.EIf (s c, s a, s b)
+  | C.ELet (z, a, b) -> C.ELet (z, s a, if z = x then b else s b)
+  | C.ECons (h, t) -> C.ECons (s h, s t)
+  | C.EFold (l, i, u, v, b) -> C.EFold (s l, s i, u, v, if u = x || v = x then b else s b)
+
+let rec unalias (e : C.expr) : C.expr =
+  match e with
+  | C.ELet (x, C.EVar y, b) -> unalias (subst x y b)
+  | C.EUn (o, a) -> C.EUn (o, unalias a) | C.EBin (o, a, b) -> C.EBin (o, unalias a, unalias b)
+  | C.EPair (a, b) -> C.EPair (unalias a, unalias b) | C.EIf (c, a, b) -> C.EIf (unalias c, unalias a, unalias b)
+  | C.ELet (x, a, b) -> C.ELet (x, unalias a, unalias b)
+  | _ -> e
+
+let rec concat_parts (e : C.expr) : C.expr list =
+  match e with C.EBin (C.OConcat, a, b) -> concat_parts a @ concat_parts b | _ -> [ e ]
+
+let exprs dir =
+  let p = Elab.compile (read_file (dir ^ "/app.ol")) in
+  let pl = C.iplan_of p.Elab.prog in
+  let ps = warm_pst pl (C.add_facts (todos 1000) []) in
+  let m = C.rm_add (get "/") ps.C.ps_map in
+  let r = List.hd (List.hd p.Elab.prog.C.strata) in
+  let agg = Option.get r.C.ragg in
+  let envs = C.eval_body_ix (C.ix_rels [] r.C.body) (C.body_rels r.C.body) { C.ix_map = m; C.ix_srels = [] } [] r.C.body [] in
+  let plan, cx = C.cbody (C.ix_rels [] r.C.body) [] r.C.body in
+  let slots = C.exec m plan [] in
+  let c0 = C.cexp cx agg in
+  let c1 = C.cexp cx (unalias agg) in
+  (* the pair's second component, a chain of ++, built in one concatenation *)
+  let parts = match unalias agg with C.EPair (k, v) -> (C.cexp cx k, List.map (C.cexp cx) (concat_parts v)) | _ -> failwith "agg" in
+  let c2 sv =
+    let k, ps = parts in
+    match C.ceval sv k with
+    | Some kv -> Some (C.VPair (kv, C.VStr (String.concat "" (List.map (fun e -> match C.ceval sv e with Some (C.VStr s) -> s | _ -> raise Exit) ps))))
+    | None -> None
+  in
+  let a = List.map (fun e -> C.eval e agg) envs in
+  assert (List.map (fun sv -> C.ceval sv c0) slots = a);
+  assert (List.map (fun sv -> C.ceval sv c1) slots = a);
+  assert (List.map c2 slots = a);
+  Printf.printf "todo row: %s
+  unaliased: %s
+" (se agg) (se (unalias agg));
+  med "todo-get-1000 row exprs: eval over environments (evaluator)" (fun () -> List.map (fun e -> C.eval e agg) envs);
+  med "todo-get-1000 row exprs: ceval over slots (Plan.v)" (fun () -> List.map (fun sv -> C.ceval sv c0) slots);
+  med "todo-get-1000 row exprs: + alias lets removed" (fun () -> List.map (fun sv -> C.ceval sv c1) slots);
+  med "todo-get-1000 row exprs: + ++ chain in one concat" (fun () -> List.map c2 slots);
+  let ids = List.init 1000 (fun i -> Zint.z_of_int (i + 1)) and titles = List.init 1000 (fun i -> Benchlib.title (i + 1)) in
+  med "1000 x show_int (Zarith, proved)" (fun () -> List.map C.show_int ids);
+  med "1000 x string_of_int" (fun () -> List.map (fun z -> string_of_int (Zint.int_of_z z)) ids);
+  med "1000 x escape (as extracted)" (fun () -> List.map C.escape titles);
+  med "1000 x escape (one Bytes pass)" (fun () -> List.map (fun t ->
+      let n = ref 0 in
+      String.iter (fun c -> n := !n + (match c with '<' | '>' -> 4 | '&' -> 5 | '"' -> 6 | '\'' -> 5 | _ -> 1)) t;
+      if !n = String.length t then t else begin
+        let b = Bytes.create !n in
+        let j = ref 0 in
+        let put s = Bytes.blit_string s 0 b !j (String.length s); j := !j + String.length s in
+        String.iter (fun c -> match c with
+            | '<' -> put "&lt;" | '>' -> put "&gt;" | '&' -> put "&amp;" | '"' -> put "&quot;" | '\'' -> put "&#39;"
+            | c -> Bytes.unsafe_set b !j c; incr j) t;
+        Bytes.unsafe_to_string b end) titles);
+  med "todo-get-1000 row exprs: native (B's row)" (fun () ->
+      List.map (fun (_, vs) -> match vs with
+          | [ C.VInt n; C.VStr t; C.VBool d ] ->
+              String.concat "" [ "<li id=\"t"; string_of_int (Zint.int_of_z n); (if d then "\" class=\"done\">" else "\" class=\"open\">"); C.escape t; "</li>" ]
+          | _ -> "") (C.rfacts m (rel "todo")))
+
 (* ---------- the ceiling table ---------- *)
 
 let ceiling dir =
@@ -766,4 +846,5 @@ let () =
   end;
   if mode = "breakdown" then List.iter breakdown (workloads dir);
   if mode = "fz" then fz_breakdown Sys.argv.(3) Sys.argv.(4);
-  if mode = "ceiling" then ceiling dir
+  if mode = "ceiling" then ceiling dir;
+  if mode = "exprs" then exprs dir
