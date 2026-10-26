@@ -1066,6 +1066,7 @@ The standard modules are in `std/` (`use "std/..."`):
 | `std/ws.ol` | `said(rid, conn, what)`: the tick's message by its first word (one per tick, so rules reacting to different messages never fire together); `now(t)`; `conn_closed(conn)` |
 | `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
 | `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
+| `std/money.ol` | money as whole cents (exact ints): `cents(s)` (`"12.34"` as `some(1234)`, `none` for anything that is not an amount), `money(c)` (`1234` as `"12.34"`), `percent(c, bp)` (basis points, rounded to the cent), `times(c, n)`; `examples/shop/shop.ol` uses them |
 
 A module's rules and properties are proved with the program that uses it (and, through
 the proof cache, only once).
