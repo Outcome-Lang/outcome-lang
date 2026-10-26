@@ -79,8 +79,42 @@ let check file =
     | Some f -> f
     | None -> failwith (file ^ ": no printed module for this program (regenerate it)")
   in
-  let ran = ref 0 and bailed = ref 0 and ticked = ref 0 in
+  let k = match genc fuel p with Some k -> k | None -> failwith (file ^ ": genc does not cover it") in
+  let reg q = match List.assoc_opt (Obj.repr q) !Gir_hook.table with
+    | Some f -> f | None -> failwith (file ^ ": no printed carried-state module (regenerate it)") in
+  let fstep = reg k.gk_step and fload = reg k.gk_load and fdump = reg k.gk_dump in
+  let ran = ref 0 and bailed = ref 0 and ticked = ref 0 and cran = ref 0 and cticked = ref 0 in
   for _ = 1 to rounds do
+    (* carried state: the compiled load, step and dump against the GIR
+       semantics' (their tables differ in representation, so compare what
+       comes out: rows and dumps), then genc_tick against tick *)
+    (let state = norm (rnd_facts p.decls State) and inputs = rnd_facts p.decls Input in
+     let sins = split_rels k.gk_states state and iins = split_rels k.gk_rels (norm inputs) in
+     let c_load : Obj.t list option = Obj.obj (fload (Obj.repr sins)) in
+     let r_load = ir_load_ref k.gk_load sins in
+     let dump_c t : value list list list option = Obj.obj (fdump (Obj.repr t)) in
+     match (c_load, r_load) with
+     | None, None -> ()
+     | Some tc, Some tr ->
+         if dump_c tc <> ir_dump_ref k.gk_dump tr then failwith (file ^ ": compiled load/dump and GIR semantics differ");
+         let c_step : (value list list list * Obj.t list) option = Obj.obj (fstep (Obj.repr (iins, tc))) in
+         let r_step = ir_step_ref k.gk_step iins tr in
+         (match (c_step, r_step) with
+          | None, None -> ()
+          | Some (rc, tc'), Some (rr, tr') ->
+              if rc <> rr || dump_c tc' <> ir_dump_ref k.gk_dump tr' then
+                failwith (file ^ ": compiled step and GIR semantics differ");
+              incr cran
+          | _ -> failwith (file ^ ": compiled step and GIR semantics differ (one bailed)"));
+         (match genc_tick k tr inputs with
+          | None -> ()
+          | Some (((tr', a), d), o) -> (
+              match (tick fuel p state inputs, genc_dump k tr') with
+              | Some (s, o'), Some s2
+                when same_db s s2 && same_db o o' && same_db a (fresh s state) && same_db d (fresh state s) ->
+                  incr cticked
+              | _ -> failwith (file ^ ": a generated tick (carried state) differs from tick")))
+     | _ -> failwith (file ^ ": compiled load and GIR semantics differ (one bailed)"));
     let state = norm (rnd_facts p.decls State) and inputs = rnd_facts p.decls Input in
     let ins = split_rels g.gc_rels (add_facts inputs state) in
     let compiled : value list list list option = Obj.obj (f (Obj.repr ins)) in
@@ -94,10 +128,10 @@ let check file =
         | Some (s, o) when same_db s s' && same_db o outs -> incr ticked
         | _ -> failwith (file ^ ": a generated tick differs from tick"))
   done;
-  Printf.printf "gen: %s: %d random ticks, printed code = GIR semantics on all (%d ran, %d bailed), %d = tick\n"
-    (Filename.basename file) rounds !ran !bailed !ticked;
+  Printf.printf "gen: %s: %d random ticks, printed code = GIR semantics on all (%d ran, %d bailed), %d = tick; carried state: %d ran, %d = tick\n"
+    (Filename.basename file) rounds !ran !bailed !ticked !cran !cticked;
   flush stdout;
-  if !ran = 0 then failwith (file ^ ": no random tick ran to the end")
+  if !ran = 0 || !cran = 0 then failwith (file ^ ": no random tick ran to the end")
 
 let () =
   Random.init (match Sys.getenv_opt "GEN_AGREES_SEED" with Some s -> int_of_string s | None -> 20261026);

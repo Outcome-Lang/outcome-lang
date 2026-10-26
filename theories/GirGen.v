@@ -556,3 +556,122 @@ Definition gen_tick (g : gcode) (state inputs : db) : option (db * db * db * db)
   | Some (s', outs) => Some (s', fresh s' state, fresh state s', outs)
   | None => None
   end.
+
+(** ** Carried native state (M4)
+
+    The state between ticks kept as the generated code's own tables (one
+    sorted array of native rows per state relation), so a tick neither
+    encodes the whole state nor decodes the whole next state: three GIR
+    programs per ol program.
+    - [gk_step]: inputs, the input facts' arguments of each relation, then
+      the carried table of each state relation; each state relation's table
+      for the tick is the carried one merged with that relation's input rows
+      (just the carried one when there are none). Results: the output
+      relations' rows, then each state relation's added rows, then its
+      removed rows (next table minus carried one, and back, natively; only
+      these are decoded), then the next tables.
+    - [gk_load]: a state's facts to tables; [gk_dump]: tables to facts. *)
+
+Definition enc_rows (i : nat) (ts : list ty) : ge :=
+  XFoldR (XGlob i) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1)).
+
+Definition dec_rows (e : ge) (ts : list ty) : ge :=
+  XFoldR e XNil (XCons (XPrim (PRowDec ts) [XVar 0]) (XVar 1)).
+
+Record gcodec : Type := mk_gcodec {
+  gk_step : gprog;
+  gk_load : gprog;
+  gk_dump : gprog;
+  gk_rels : list rel;     (* the step's row inputs, one per declared relation *)
+  gk_outs : list rel;
+  gk_states : list rel    (* the carried tables, one per state relation *)
+}.
+
+Definition genc (fuel : nat) (p : prog) : option gcodec :=
+  let D := decls p in
+  let R := rsort (map rname D) in
+  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
+  let n := length R in
+  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
+  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
+  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
+  let k := length states in
+  do stys <- all_some (map (lookup tys) states);
+  let cidx := combine states (seq n k) in
+  let C0 := mk_cctx (combine R (seq (n + k) n)) tys in
+  let encs := map (fun ir => match lookup tys (fst ir) with
+                             | Some ts =>
+                                 match lookup cidx (fst ir) with
+                                 | Some c => XMatchL (XGlob (snd ir)) (XGlob c)
+                                               (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob c]; enc_rows (snd ir) ts]])
+                                 | None => XPrim PArr [enc_rows (snd ir) ts]
+                                 end
+                             | None => XBail
+                             end) (combine R (seq 0 n)) in
+  let s0 := mk_gstate encs (n + k + n) C0 in
+  do s1 <- cg_strata fuel s0 (strata p);
+  do s2n <- cg_next (gs_ctx s1) (next_rules p) states s1 [];
+  let (s2, nexts) := s2n in
+  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
+                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
+  let nc := combine nexts (seq n k) in
+  let added := map (fun tc => dec_rows (XPrim (PMinusRows (snd (fst tc)))
+                                          [XPrim PToList [XGlob (fst (fst tc))]; XPrim PToList [XGlob (snd tc)]])
+                                       (snd (fst tc))) nc in
+  let removed := map (fun tc => dec_rows (XPrim (PMinusRows (snd (fst tc)))
+                                            [XPrim PToList [XGlob (snd tc)]; XPrim PToList [XGlob (fst (fst tc))]])
+                                         (snd (fst tc))) nc in
+  let step := mk_gprog (gs_defs s2)
+                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt ++ added ++ removed ++ map (fun tt => XGlob (fst tt)) nexts)) in
+  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys))
+                       (XTup (map XGlob (seq k k))) in
+  let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
+  Some (mk_gcodec step load dump R outs states).
+
+Definition raw_rows (rows : list (list value)) : gv := GL (map (fun vs => GL (map GRaw vs)) rows).
+
+(** The carried tables, as the GIR semantics sees them. Extraction runs the
+    compiled forms of the three programs when they are linked (all three or
+    none: one printed module registers them together), and then these
+    values are that module's own arrays, which only it reads. *)
+Definition ctabs := list gv.
+
+Definition ir_step_ref (p : gprog) (ins : list (list (list value))) (tabs : ctabs)
+    : option (list (list (list value)) * ctabs) :=
+  match run_prog p (map raw_rows ins ++ tabs) with
+  | Some (GT res) =>
+      let nr := length res - length tabs in
+      match all_some (map unrows (firstn nr res)) with
+      | Some rows => Some (rows, skipn nr res)
+      | None => None
+      end
+  | _ => None
+  end.
+
+Definition ir_load_ref (p : gprog) (ins : list (list (list value))) : option ctabs :=
+  match run_prog p (map raw_rows ins) with Some (GT tabs) => Some tabs | _ => None end.
+
+Definition ir_dump_ref (p : gprog) (tabs : ctabs) : option (list (list (list value))) :=
+  match run_prog p tabs with Some (GT res) => all_some (map unrows res) | _ => None end.
+
+Definition ir_step (p : gprog) (ins : list (list (list value))) (tabs : ctabs) := ir_step_ref p ins tabs.
+Definition ir_load (p : gprog) (ins : list (list (list value))) := ir_load_ref p ins.
+Definition ir_dump (p : gprog) (tabs : ctabs) := ir_dump_ref p tabs.
+
+(** A state's carried tables, and back. *)
+Definition genc_load (g : gcodec) (s : db) : option ctabs := ir_load (gk_load g) (split_rels (gk_states g) s).
+
+Definition genc_dump (g : gcodec) (tabs : ctabs) : option db :=
+  option_map (facts_of (gk_states g)) (ir_dump (gk_dump g) tabs).
+
+(** One tick on carried tables: the next tables, the facts the state gained
+    and lost, and the outputs. *)
+Definition genc_tick (g : gcodec) (tabs : ctabs) (inputs : db) : option (ctabs * db * db * db) :=
+  match ir_step (gk_step g) (split_rels (gk_rels g) (norm inputs)) tabs with
+  | Some (rows, tabs') =>
+      let no := length (gk_outs g) in
+      let k := length (gk_states g) in
+      Some (tabs', facts_of (gk_states g) (firstn k (skipn no rows)),
+            facts_of (gk_states g) (skipn (no + k) rows), facts_of (gk_outs g) (firstn no rows))
+  | None => None
+  end.

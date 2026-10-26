@@ -213,6 +213,20 @@ Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
 Extract Constant ir_exec =>
   "(fun p ins -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
 
+(* The carried-state programs ([GirGen.genc]: step, load, dump), the same
+   way. TRUSTED as [ir_exec], and in one more way: the carried tables
+   ([ctabs]) a compiled load or step returns are that module's own OCaml
+   arrays, not [gv] values; only that module's step and dump read them. One
+   printed module registers all three programs together, and the registry
+   is fixed once modules are initialized, so for a given program either all
+   three run compiled or none does. *)
+Extract Constant ir_step =>
+  "(fun p ins tabs -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr (ins, tabs)))) | None -> ir_step_ref p ins tabs)".
+Extract Constant ir_load =>
+  "(fun p ins -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_load_ref p ins)".
+Extract Constant ir_dump =>
+  "(fun p tabs -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr tabs))) | None -> ir_dump_ref p tabs)".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
 
@@ -240,4 +254,5 @@ Extraction "runtime/core/oc_core.ml"
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody
-  gen gen_run gen_tick ir_exec_ref run_prog geval.
+  gen gen_run gen_tick ir_exec_ref run_prog geval
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref.
