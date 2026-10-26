@@ -1886,7 +1886,12 @@ let () =
         | a' -> app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; wv_set_html w.wid (page ())) windows);
+       if native then begin
+         (* new renderers: the stylesheet may be new *)
+         Hashtbl.reset rwins;
+         render_all ()
+       end
+       else Hashtbl.iter (fun _ w -> w.primed <- false; wv_set_html w.wid (page ())) windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->
@@ -1906,6 +1911,13 @@ let () =
   if native then begin
     Callback.register "ol_nw_clock" (fun () ->
         guarded (fun () ->
+            (* --watch: a rebuilt app is loaded (a page's tick checks, in the web view) *)
+            (if flag "--watch" then
+               let m = try (Unix.stat app_file).Unix.st_mtime with Unix.Unix_error _ -> !app_mtime in
+               if m <> !app_mtime then begin
+                 app_mtime := m;
+                 !reload ()
+               end);
             drain ();
             flush_titles ();
             tick [];
