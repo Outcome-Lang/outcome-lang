@@ -141,8 +141,22 @@ let () =
       let mf = go 0 ipl.ip_strata dirty (rm_add inputs ps.ps_map) in
       let t1 = Unix.gettimeofday () in
       let m1 = rm_index ipl.ip_nix mf in
+      let t1' = Unix.gettimeofday () in
       ignore (next_step m1 ipl.ip_next m1);
       let t2 = Unix.gettimeofday () in
+      if Sys.getenv_opt "FZ_NEXT_V" <> None then begin
+        Printf.printf "    next: index %.3f ms\n" ((t1' -. t1) *. 1e3);
+        List.iter
+          (fun np ->
+            let ta = Unix.gettimeofday () in
+            let a, r = rel_delta m1 np in
+            let dt = Unix.gettimeofday () -. ta in
+            if dt > 2e-6 then
+              Printf.printf "    next %s: %.3f ms, mode %s, %d facts, +%d -%d\n" np.np_rel (dt *. 1e3)
+                (match np.np_mode with KAll -> "all" | KAnti _ -> "anti" | KScan -> "scan")
+                (List.length (rfacts m1 np.np_rel)) (List.length a) (List.length r))
+          ipl.ip_next
+      end;
       s_next := !s_next +. (t2 -. t1);
       last_prof := Printf.sprintf " [strata %.3f, next step %.3f, %d strata run]" ((t1 -. t0) *. 1e3) ((t2 -. t1) *. 1e3) !nrun;
       s_all := !s_all +. (t2 -. t0)
