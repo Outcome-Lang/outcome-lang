@@ -30,6 +30,7 @@ theories/Incr.v
 theories/IncrProof.v
 theories/Plan.v
 theories/Ivm.v
+theories/IvmTick.v
 theories/IncrState.v
 theories/Carried.v
 examples/Examples.v
