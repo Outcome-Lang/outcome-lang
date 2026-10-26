@@ -725,3 +725,124 @@ Section DeltaThm.
         intros f Hf'. apply fresh_incl in Hf'. apply Ff, Hf'.
   Qed.
 End DeltaThm.
+
+Section StepThm.
+  Variable ct sz : rel -> bexp.
+  Variables A L MCc n : nat.
+  Variable lg : bexp.
+  Variable sg : nat -> nat.
+  Variable KS : list value.
+  Hypothesis HKL : forall k, In k KS -> vsize k <= L.
+  Hypothesis Hz : forall x, bfresh n (sz x) = true.
+
+  (** What [rel_delta_le] needs of a relation's plan. *)
+  Definition np_ok (np : nplan) : Prop :=
+    In (VStr (np_rel np)) KS /\
+    rules_ok ct sz A L MCc n lg sg KS (np_rel np) (np_gens np) /\
+    (forall gs, gbounds ct sz A L MCc n lg (np_gens np) = Some gs -> logk (beval sg (gcnt gs)) <= beval sg lg) /\
+    (forall cs, np_mode np = KAnti cs -> rules_ok ct sz A L MCc n lg sg KS (np_rel np) cs /\
+       forall gc, gbounds ct sz A L MCc n lg cs = Some gc -> logk (beval sg (gcnt gc)) <= beval sg lg /\ bfresh n (gsz gc) = true) /\
+    (forall k y, In k (np_keeps np) -> In y (body_rels (snd k)) -> In (VStr y) KS).
+
+  Theorem next_one_le : forall m np c na nr F acc ad rm ch,
+    dbound ct sz A L MCc n lg np = Some (c, na, nr, F) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> np_ok np -> keys_in KS acc ->
+    next_one_c m (acc, ad, rm, ch) np <=
+      beval sg c + (2 * MCc + 6) + (beval sg (ct (np_rel np)) + 1) * (beval sg F + 1) +
+      (beval sg (ct (np_rel np)) + beval sg nr + 1) * (beval sg F + 1) +
+      (beval sg na + (beval sg (ct (np_rel np)) + 1)) * (beval sg F + 1) + (beval sg na + beval sg nr) /\
+    forall acc' ad' rm' ch', next_one m (acc, ad, rm, ch) np = (acc', ad', rm', ch') ->
+    keys_in KS acc' /\ length ad' <= beval sg na + length ad /\ length rm' <= beval sg nr + length rm /\
+    (forall f, In f ad' -> In f ad \/ (In f (fst (rel_delta m np)) /\ fsize f <= beval sg F)) /\
+    (forall f, In f rm' -> In f rm \/ (In f (snd (rel_delta m np)) /\ fsize f <= beval sg F)) /\
+    length ch' <= 1 + length ch.
+  Proof.
+    intros m np c na nr F acc ad rm ch Hb Hm Hso [Kx [Hg [Hlg [Hc Hk]]]] Hka.
+    destruct (rel_delta_le ct sz A L MCc n lg sg KS HKL Hz m np c na nr F Hb Hm Hso Kx Hg Hlg Hc Hk)
+      as [Cd [La [Lr [Fa [Fr Fe]]]]].
+    pose proof Hm as [Hk0 [W [HMC Hrel]]].
+    set (x := np_rel np) in *.
+    unfold next_one_c, next_one. fold x. destruct (rel_delta m np) as [a r] eqn:Erd. cbn [fst snd] in *.
+    destruct (Hrel x) as [Hn _].
+    destruct (nonempty a || nonempty r); (split; [| intros acc' ad' rm' ch' Eq; injection Eq as <- <- <- <-]).
+    - destruct (norm_c_sorted (rfacts m x) (Hso x)) as [Ne Ee]. rewrite Ee, Ne. unfold rfacts, rfacts_c.
+      pose proof (rm_set_c_le KS L HKL acc x Hka Kx) as Cs.
+      pose proof (rm_get_c_le KS L m (VStr x) Hk0 (HKL _ Kx)) as Cg.
+      pose proof (sorted_c_le _ _ Fe) as Sc.
+      pose proof (fresh_c_le _ _ _ Fe Fr) as Cf.
+      pose proof (fresh_length_le (rm_get m (VStr x)) r) as Lf.
+      assert (Ff : fbd (beval sg F) (fresh (rm_get m (VStr x)) r)) by (apply fresh_fbd, Fe).
+      pose proof (merge_c_le _ _ _ Fa Ff) as Cm.
+      assert ((length (rm_get m (VStr x)) + 1) * (beval sg F + 1) <= (beval sg (ct x) + 1) * (beval sg F + 1))
+        by (apply Nat.mul_le_mono_r; lia).
+      assert ((length (rm_get m (VStr x)) + length r + 1) * (beval sg F + 1) <= (beval sg (ct x) + beval sg nr + 1) * (beval sg F + 1))
+        by (apply Nat.mul_le_mono_r; lia).
+      assert ((length a + length (fresh (rm_get m (VStr x)) r) + 1) * (beval sg F + 1) <=
+              (beval sg na + (beval sg (ct x) + 1)) * (beval sg F + 1)) by (apply Nat.mul_le_mono_r; lia).
+      unfold MC in *. lia.
+    - split; [apply keys_in_set; auto |]. rewrite !length_app.
+      split; [lia |]. split; [lia |].
+      split; [intros f Hf; apply in_app_or in Hf as [Hf | Hf]; [right; split; [exact Hf | apply Fa, Hf] | left; exact Hf] |].
+      split; [intros f Hf; apply in_app_or in Hf as [Hf | Hf]; [right; split; [exact Hf | apply Fr, Hf] | left; exact Hf] |].
+      cbn [length]. lia.
+    - lia.
+    - split; [exact Hka |]. split; [lia |]. split; [lia |].
+      split; [intros f Hf; left; exact Hf |]. split; [intros f Hf; left; exact Hf | lia].
+  Qed.
+End StepThm.
+
+Section StepsThm.
+  Variable ct sz : rel -> bexp.
+  Variables A L MCc n : nat.
+  Variable lg : bexp.
+  Variable sg : nat -> nat.
+  Variable KS : list value.
+  Hypothesis HKL : forall k, In k KS -> vsize k <= L.
+  Hypothesis Hz : forall x, bfresh n (sz x) = true.
+  Variable nb : nplan -> bexp * bexp * bexp * bexp.
+
+  Definition nb_c (np : nplan) : nat :=
+    let '(c, na, nr, F) := nb np in
+    beval sg c + (2 * MCc + 6) + (beval sg (ct (np_rel np)) + 1) * (beval sg F + 1) +
+    (beval sg (ct (np_rel np)) + beval sg nr + 1) * (beval sg F + 1) +
+    (beval sg na + (beval sg (ct (np_rel np)) + 1)) * (beval sg F + 1) + (beval sg na + beval sg nr).
+  Definition nb_a (np : nplan) : nat := let '(_, na, _, _) := nb np in beval sg na.
+  Definition nb_r (np : nplan) : nat := let '(_, _, nr, _) := nb np in beval sg nr.
+  Definition nb_f (np : nplan) : nat := let '(_, _, _, F) := nb np in beval sg F.
+
+  Theorem next_steps_le : forall (q : nplan -> bool) (qc : nplan -> nat) (m : rmap) (nps : list nplan) (acc : rmap) (ad rm : db) (ch : list rel) (FM : nat),
+    (forall np, In np nps -> dbound ct sz A L MCc n lg np = Some (nb np) /\ np_ok ct sz A L MCc n lg sg KS np /\ nb_f np <= FM) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> keys_in KS acc ->
+    fold_c (fun st np => qc np + if q np then 0 else next_one_c m st np)
+           (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) <=
+      1 + list_sum (map (fun np => qc np + nb_c np) nps) /\
+    let '(acc', ad', rm', ch') := fold_left (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) in
+    keys_in KS acc' /\ length ad' <= list_sum (map nb_a nps) + length ad /\ length rm' <= list_sum (map nb_r nps) + length rm /\
+    (forall f, In f ad' -> In f ad \/ fsize f <= FM) /\ (forall f, In f rm' -> In f rm \/ fsize f <= FM) /\
+    length ch' <= length nps + length ch.
+  Proof.
+    intros q qc m nps. induction nps as [|np nps IH]; intros acc ad rm ch FM Hn Hm Hso Hk.
+    - cbn. split; [lia |]. split; [exact Hk |]. split; [lia |]. split; [lia |]. split; [auto |]. split; [auto | lia].
+    - destruct (Hn np (or_introl eq_refl)) as [Hd [Hok HF]].
+      cbn [fold_c fold_left map]. rewrite !lsum_cons.
+      destruct (nb np) as [[[c na] nr] F] eqn:Enb.
+      destruct (next_one_le ct sz A L MCc n lg sg KS HKL Hz m np c na nr F acc ad rm ch Hd Hm Hso Hok Hk) as [C1 C2].
+      destruct (q np).
+      + destruct (IH acc ad rm ch FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hk) as [I1 I2].
+        split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; lia |].
+        destruct (fold_left _ nps (acc, ad, rm, ch)) as [[[acc' ad'] rm'] ch'].
+        destruct I2 as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
+        split; [exact K1 |]. split; [lia |]. split; [lia |]. split; [exact K4 |]. split; [exact K5 | cbn [length]; lia].
+      + destruct (next_one m (acc, ad, rm, ch) np) as [[[acc1 ad1] rm1] ch1] eqn:Eno.
+        destruct (C2 acc1 ad1 rm1 ch1 Eno) as [N1 [N2 [N3 [N4 [N5 N6]]]]].
+        destruct (IH acc1 ad1 rm1 ch1 FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso N1) as [I1 I2].
+        unfold nb_f in HF. rewrite Enb in HF.
+        split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; eapply Nat.le_trans; [apply Nat.add_le_mono; [apply Nat.add_le_mono_l; exact C1 | exact I1] |]; lia |].
+        destruct (fold_left _ nps (acc1, ad1, rm1, ch1)) as [[[acc' ad'] rm'] ch'].
+        destruct I2 as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
+        split; [exact K1 |]. split; [lia |]. split; [lia |].
+        split; [intros f Hf; destruct (K4 f Hf) as [H | H]; [destruct (N4 f H) as [H' | [_ H']]; [left; exact H' | right; lia] | right; exact H] |].
+        split; [intros f Hf; destruct (K5 f Hf) as [H | H]; [destruct (N5 f H) as [H' | [_ H']]; [left; exact H' | right; lia] | right; exact H] |].
+        cbn [length]. lia.
+  Qed.
+End StepsThm.
