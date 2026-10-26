@@ -47,7 +47,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen.
 
 Extraction Language OCaml.
 
@@ -202,6 +202,17 @@ Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
    sound; off unless OL_IVM=1. *)
 Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
 
+(* The generated program of a tick ([GirGen.ir_exec], defined as
+   [ir_exec_ref], the GIR semantics): when a compiled module printed from
+   this very program is linked ([runtime/gen/gir_hook.ml] holds the modules
+   by the program they were printed from, compared structurally), it runs
+   instead. TRUSTED (opt-in, OL_GEN only): the printed module computes
+   [ir_exec_ref] of its program, or raises [Bail], which gives [None]
+   (research_notes/codegen.md lists what the printer and its runtime
+   assume). *)
+Extract Constant ir_exec =>
+  "(fun p ins -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
 
@@ -228,4 +239,5 @@ Extraction "runtime/core/oc_core.ml"
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
-  citick cplan_of plan_out compile_rule exec cbody.
+  citick cplan_of plan_out compile_rule exec cbody
+  gen gen_run gen_tick ir_exec_ref run_prog geval.

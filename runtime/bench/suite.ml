@@ -35,6 +35,23 @@ let incr_plan = Sys.getenv_opt "OL_INCR" = Some "plan"
 let incr = Sys.getenv_opt "OL_INCR" = Some "1" || incr_plan
 let incr_ist = Sys.getenv_opt "OL_INCR" = Some "ist"
 
+(* OL_INCR=gen times the generated program (GirGen.gen_tick: the next state,
+   its delta and the outputs), compiled from the printed modules linked
+   below when OL_GEN=1 or OL_GEN=check, else interpreted (the GIR
+   semantics). Its result is checked against ist_tick before timing; with
+   OL_GEN=check, on every timed tick too. *)
+let incr_gen = Sys.getenv_opt "OL_INCR" = Some "gen"
+let gen_check = Sys.getenv_opt "OL_GEN" = Some "check"
+let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
+
+(* Each benchmark's response, as bench/rust's suite gives it (byte-identical by
+   design, bench/suite.sh): a tick that renders something else, or nothing,
+   is not timed. *)
+let expected =
+  [ ("todo-get-10", (671, 0x81b48c5489d81138L)); ("todo-get-100", (6793, 0x1b2c615d5c494172L));
+    ("todo-get-1000", (69795, 0x01519b348c895290L)); ("todo-post-1000", (10, 0x3a16827d2bbad5e4L));
+    ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L)) ]
+
 let run name file state inputs =
   let p = Elab.compile (read_file file) in
   let state = C.add_facts state [] in
@@ -42,7 +59,7 @@ let run name file state inputs =
   let tick =
     if incr_ist then begin
       let cold = C.ist_new fuel p.Elab.prog state in
-      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
       let i =
         match C.ist_tick cold warm_in with
         | Some (((i, _), _), _) when C.db_eqb i.C.ist_db state ->
@@ -54,13 +71,36 @@ let run name file state inputs =
        | _ -> failwith "incremental tick differs");
       fun () -> Option.map snd (C.ist_tick i inputs)
     end
+    else if incr_gen then begin
+      let g = match C.gen fuel p.Elab.prog with Some g -> g | None -> failwith "the generator does not cover this program" in
+      let cold = C.ist_new fuel p.Elab.prog state in
+      let reference () =
+        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
+      let same r =
+        match (r, reference ()) with
+        | Some (s, a, d, o), Some (s', a', d', o') -> C.db_eqb s s' && C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
+        | None, None -> true
+        | _ -> false
+      in
+      let gt () =
+        match C.gen_tick g state inputs with
+        | Some (((s, a), d), o) -> Some (s, a, d, o)
+        | None -> None
+      in
+      (match gt () with
+       | Some r when same (Some r) -> Printf.printf "suite %s generated (OL_GEN=%s)\n" name (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _ -> failwith "generated tick differs from ist_tick"
+       | None -> failwith "generated tick bailed");
+      if gen_check then fun () -> (let r = gt () in if not (same r) then failwith "generated tick differs"; Option.map (fun (_, _, _, o) -> o) r)
+      else fun () -> Option.map (fun (_, _, _, o) -> o) (gt ())
+    end
     else if not incr then fun () -> Option.map snd (C.tick fuel p.Elab.prog state inputs)
     else begin
       let pl = C.iplan_of p.Elab.prog in
       let cp = C.cplan_of p.Elab.prog in
       let itick pl fuel ps inputs = if incr_plan then C.citick cp fuel ps inputs else C.itick pl fuel ps inputs in
       let cold = C.pst_init state in
-      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
       let ps =
         match C.itick pl fuel cold warm_in with
         | Some (((ps, _), _), _) when C.db_eqb (C.pst_db pl ps) state -> Printf.printf "suite %s incremental, warm\n" name; ps
@@ -79,6 +119,12 @@ let run name file state inputs =
     | None -> "<out of fuel>"
   in
   Printf.printf "suite %s hash bytes=%d fnv=%016Lx\n%!" name (String.length body) (fnv body);
+  (match List.assoc_opt name expected with
+   | Some (bytes, hash) when bytes <> String.length body || hash <> fnv body ->
+       Printf.eprintf "suite %s: WRONG RESPONSE: bytes=%d fnv=%016Lx, expected bytes=%d fnv=%016Lx (bench/rust's)\n%!" name
+         (String.length body) (fnv body) bytes hash;
+       exit 1
+   | _ -> ());
   measure "suite" name 0 (fun () -> ignore (Sys.opaque_identity (tick ())));
   (* OL_LOOP_SECS=S keeps ticking for S seconds, for an external profiler *)
   match Sys.getenv_opt "OL_LOOP_SECS" with
@@ -99,13 +145,16 @@ let () =
   let dir = Sys.argv.(1) in
   let only = if Array.length Sys.argv > 2 then Some Sys.argv.(2) else None in
   let want n = match only with None -> true | Some o -> o = n in
-  let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]) ] in
+  (* the platform's tick(rid) beside each request (Platform.expand_event): the
+     compiler ties requests to it (Elab.tie_ticks), so without it no rule that
+     reads a request through a view fires *)
+  let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]); (rel "tick", [ rid ]) ] in
   if want "todo-get-10" then run "todo-get-10" (dir ^ "/app.ol") (todos 10) (get "/");
   if want "todo-get-100" then run "todo-get-100" (dir ^ "/app.ol") (todos 100) (get "/");
   if want "todo-get-1000" then run "todo-get-1000" (dir ^ "/app.ol") (todos 1000) (get "/");
   if want "todo-post-1000" then
     run "todo-post-1000" (dir ^ "/app.ol") (todos 1000)
-      [ (rel "request", [ rid; vstr "POST"; vstr "/add" ]); (rel "form", [ rid; vstr "title"; vstr "New item" ]) ];
+      [ (rel "request", [ rid; vstr "POST"; vstr "/add" ]); (rel "form", [ rid; vstr "title"; vstr "New item" ]); (rel "tick", [ rid ]) ];
   if want "reach-200" then begin
     let n = 200 in
     let edges =

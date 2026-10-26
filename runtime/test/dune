@@ -41,3 +41,20 @@
  (modules term_conform)
  (deps (source_tree term_conf))
  (libraries oc_core ollang olc str))
+
+; printed GIR programs (runtime/gen) against the GIR semantics they are
+; printed from, and generated ticks against tick, on random states
+(test
+ (name gen_agrees)
+ (modules gen_agrees gen_t_ops gen_t_app gen_t_reach gen_t_report gen_t_rooms gen_t_timers gen_t_shop gen_t_csi)
+ (deps gen_ops.ol)
+ (libraries oc_core ollang olc girrt gir_hook zarith))
+
+(rule (targets gen_t_ops.ml) (action (run %{exe:../gen/olgen.exe} %{dep:gen_ops.ol} %{targets})))
+(rule (targets gen_t_app.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/app.ol %{targets})))
+(rule (targets gen_t_reach.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/reach.ol %{targets})))
+(rule (targets gen_t_report.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/report.ol %{targets})))
+(rule (targets gen_t_rooms.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/rooms.ol %{targets})))
+(rule (targets gen_t_timers.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/timers.ol %{targets})))
+(rule (targets gen_t_shop.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/shop/shop.ol %{targets})))
+(rule (targets gen_t_csi.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/textproc/csi.ol %{targets})))
