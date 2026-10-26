@@ -122,9 +122,11 @@
     // copy what is selected; paste what is copied
     const sel = String(window.getSelection && window.getSelection());
     if (mod && k === "c" && sel) return;
+    // (the host reads the system's clipboard: a page's clipboard API is
+    // refused in some web views, macOS's among them)
     if ((mod && k === "v") || (e.shiftKey && k === "insert")) {
       e.preventDefault();
-      if (navigator.clipboard) navigator.clipboard.readText().then(t => __ol_term(+el.dataset.term, "paste", String(t)), () => {});
+      __ol_term(+el.dataset.term, "paste_clipboard");
       return;
     }
     if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;

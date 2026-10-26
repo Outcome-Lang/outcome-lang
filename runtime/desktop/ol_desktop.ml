@@ -57,6 +57,7 @@ external wv_set_icon : string -> unit = "ol_wv_set_icon"
 external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
 external wv_window : int -> string -> unit = "ol_wv_window"
 external open_url : string -> unit = "ol_open_url"
+external clipboard_text : unit -> string = "ol_clipboard_text"
 external wv_navigate : int -> string -> unit = "ol_wv_navigate"
 external wv_quit : unit -> unit = "ol_wv_quit"
 external cli_start : unit -> int = "ol_cli_start"
@@ -1624,6 +1625,9 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "key"; JStr key; JNum mods; JStr text ] ->
          term_event (int_of_float id) [ ("key", [ vstr key; vint (int_of_float mods); vstr text ]) ]
      | "__ol_term", JArr [ JNum id; JStr "paste"; JStr text ] -> term_event (int_of_float id) [ ("paste", [ vstr text ]) ]
+     (* a paste key in a terminal: the system's clipboard, read here *)
+     | "__ol_term", JArr [ JNum id; JStr "paste_clipboard" ] -> (
+         match clipboard_text () with "" -> () | t -> term_event (int_of_float id) [ ("paste", [ vstr t ]) ])
      | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines; JNum col; JNum row ] ->
          term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines); vint (int_of_float col); vint (int_of_float row) ]) ]
      | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]

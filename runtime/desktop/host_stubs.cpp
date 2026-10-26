@@ -723,6 +723,39 @@ extern "C" value ol_wv_quit(value unit) {
 }
 
 // a web page in the system's browser (the caller checks it is http or https)
+// The text on the system's clipboard ("": none), for a paste into a
+// terminal: a page's own clipboard API is not allowed everywhere (WKWebView
+// refuses it to a page loaded from a string).
+extern "C" value ol_clipboard_text(value unit) {
+  CAMLparam1(unit);
+  std::string out;
+#ifdef _WIN32
+  if (OpenClipboard(nullptr)) {
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+      if (const wchar_t *w = (const wchar_t *)GlobalLock(h)) {
+        out = utf8(w);
+        GlobalUnlock(h);
+      }
+    }
+    CloseClipboard();
+  }
+#elif defined(__APPLE__)
+  id pb = msg<id>(cls("NSPasteboard"), "generalPasteboard");
+  id type = msg<id>(cls("NSString"), "stringWithUTF8String:", "public.utf8-plain-text");
+  id s = msg<id>(pb, "stringForType:", type);
+  if (s) {
+    const char *c = msg<const char *>(s, "UTF8String");
+    if (c) out = c;
+  }
+#else
+  if (gchar *t = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD))) {
+    out = t;
+    g_free(t);
+  }
+#endif
+  CAMLreturn(caml_copy_string(out.c_str()));
+}
+
 extern "C" value ol_open_url(value url) {
 #ifdef _WIN32
   ShellExecuteW(nullptr, L"open", wide(String_val(url)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
