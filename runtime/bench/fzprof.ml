@@ -44,6 +44,8 @@ let () =
   let db_path = if Array.length Sys.argv > 5 then Some Sys.argv.(5) else None in
   Gcconf.apply ();
   Server.quiet := true;
+  (* FZ_NOPROVE=1: skip the checker's proofs (the program as written, evaluated as usual) *)
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
   let p = Elab.compile ~file (read file) in
   let st = Server.load_state p ~db_path ~import:None in
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;

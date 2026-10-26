@@ -197,6 +197,7 @@ let breakdown (name, file, state, inputs) =
 (* Friendzi: two consecutive report ticks dumped by fzprof (FZ_DUMP); the
    first one makes the carried state the second one starts from. *)
 let fz_breakdown file dump =
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
   let p = Elab.compile ~file (read_file file) in
   let pl = C.iplan_of p.Elab.prog in
   let ic = open_in_bin dump in
