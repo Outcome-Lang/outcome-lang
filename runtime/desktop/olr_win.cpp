@@ -422,10 +422,27 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(h, m, wp, lp);
 }
 
+// the pages' clock: a page in the web view ticks every second (ol-dom.js);
+// drawn natively, the host does
+static void native_clock() {
+  with_runtime([] {
+    static const value *cb = nullptr;
+    if (!cb) cb = caml_named_value("ol_nw_clock");
+    if (!cb) return;
+    value r = caml_callback_exn(*cb, Val_unit);
+    if (Is_exception_result(r)) fprintf(stderr, "ol-desktop: the clock tick raised an exception\n");
+  });
+}
+
 extern "C" value ol_nw_create(value vwid, value title, value at_mouse) {
   CAMLparam3(vwid, title, at_mouse);
   ensure_msg_window();
   ensure_d2d();
+  static bool clock = false;
+  if (!clock) {
+    SetTimer(msg_hwnd, CLOCK_TIMER, 1000, nullptr);
+    clock = true;
+  }
   static bool registered = false;
   if (!registered) {
     WNDCLASSEXW wc{};

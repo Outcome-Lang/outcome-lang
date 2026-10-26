@@ -6,7 +6,7 @@
 (executable
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
- (modules ol_desktop assets)
+ (modules ol_desktop assets vt)
  (libraries oc_core olart zarith unix)
  (foreign_stubs
   (language c)

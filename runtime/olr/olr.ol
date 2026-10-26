@@ -1024,6 +1024,7 @@ app_field(n, v) :- submit_form(fk, fy), anc(k, y, fk, fy), eattr(k, y, "name", n
 fn focus_tag(t: str) = t == "input" || t == "textarea" || t == "select" || t == "button" || t == "a".
 view focusable(k: str, y: int)
 focusable(k, y) :- etag(k, y, t), focus_tag(t).
+focusable(k, y) :- widget(k, y).
 focusable(k, y) :- eattr(k, y, "tabindex", _).
 view fcand(k: str, y: int, d: int)
 fcand(fk, fy, d) :- press(_, _, _), hitel(k, y), selfanc(k, y, fk, fy), focusable(fk, fy), depth(fk, fy, d).
@@ -1058,7 +1059,23 @@ app_edited(k, y, v, len(v), len(v)) :- new_edit(k, y, v), eattr(k, y, "data-edit
 
 // keys an element with the focus lists in data-keys
 output app_keydown(kind: str, key: int, combo: str)
-app_keydown(k, y, c) :- keypress(_, c), focused(k, y), eattr(k, y, "data-keys", ks), w in words(ks), w == c.
+app_keydown(k, y, c) :- keypress(_, c), listed_key(k, y, c).
+view listed_key(k: str, y: int, c: str)
+listed_key(k, y, c) :- keypress(_, c), focused(k, y), eattr(k, y, "data-keys", ks), w in words(ks), w == c.
+
+// Widgets (custom elements, like ol-term) are drawn by the host into the
+// page; it hears where each is, and what is typed while one has the focus
+// (keys it lists in data-keys stay the app's).
+view widget(k: str, y: int)
+widget(k, y) :- etag(k, y, t), contains(t, "-").
+// where it is, its place in the paint order (the host draws it over the
+// element's own background, under what is painted after it) and its clip
+output widget_geo(kind: str, key: int, z: int, x: int, y: int, w: int, h: int, cx0: int, cy0: int, cx1: int, cy1: int)
+widget_geo(k, y, z, x, yy, w, h, x0, y0, x1, y1) :- widget(k, y), drawn(k, y, z, x, yy, w, h, _, x0, y0, x1, y1).
+output widget_typed(kind: str, key: int, s: str)
+widget_typed(k, y, s) :- typed(_, s), focused(k, y), widget(k, y).
+output widget_key(kind: str, key: int, combo: str)
+widget_key(k, y, c) :- keypress(_, c), focused(k, y), widget(k, y), not listed_key(k, y, c).
 
 // the wheel scrolls the nearest box under the pointer that has more content than room
 view scand(b: str, y: int, d: int)
@@ -1085,8 +1102,10 @@ again(1) :- hovered(k, y), not hitel(k, y).
 again(1) :- press(_, _, _).
 again(1) :- release(_, _, _).
 again(1) :- leave(_).
-again(1) :- typed(_, _).
-again(1) :- keypress(_, _).
+again(1) :- typed(_, _), not widget_focus(1).
+again(1) :- keypress(_, _), not widget_focus(1).
+view widget_focus(n: int)
+widget_focus(1) :- focused(k, y), widget(k, y).
 again(1) :- wheel(_, _, _, _).
 again(1) :- settext(_, _, _, _).
 
@@ -1121,7 +1140,10 @@ always app_submitted(k, y) => submit_form(k, y) && etag(k, y, "form").
 always fval(k, y, v) => focused(k, y) && textfield(k, y).
 always new_edit(k, y, v) => fval(k, y, _) || settext(_, k, y, v).
 always app_edited(k, y, v, s, e) => new_edit(k, y, v) && eattr(k, y, "data-edit", _).
-always app_keydown(k, y, c) => focused(k, y) && keypress(_, c).
+always app_keydown(k, y, c) => listed_key(k, y, c) && keypress(_, c).
+always listed_key(k, y, c) => focused(k, y).
+always widget_typed(k, y, s) => focused(k, y) && widget(k, y).
+always widget_key(k, y, c) => focused(k, y) && widget(k, y).
 
 // The focus moves only to an element that can take it, or one drawn with
 // autofocus; otherwise it stays where it was.
@@ -1137,3 +1159,4 @@ always drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x
 always fill(z, x, y, w, h, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always stroke(z, x, y, w, h, bw, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always text_run(z, x, y, lh, s, f, sz, c, esc, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always widget_geo(k, y, z, x, yy, w, h, x0, y0, x1, y1) => widget(k, y) && x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.

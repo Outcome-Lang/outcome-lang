@@ -131,6 +131,8 @@ struct pick_req {
 static HWND msg_hwnd = nullptr;
 static const UINT MSG_WAKE = WM_APP + 1, MSG_PICK = WM_APP + 2, MSG_FREE = WM_APP + 3;
 static void pick_now(pick_req *r);
+static const UINT_PTR CLOCK_TIMER = 9; // --native: the pages' clock, every second
+static void native_clock();
 static void raise_hwnd(HWND hwnd);
 
 // A window torn off (opened at the mouse while its button is down) follows
@@ -175,6 +177,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_TIMER:
     if (wp == FOLLOW_TIMER) follow_step();
+    if (wp == CLOCK_TIMER) native_clock();
     return 0;
   }
   return DefWindowProcW(h, m, wp, lp);
