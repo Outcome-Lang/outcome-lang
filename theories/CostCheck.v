@@ -19,17 +19,6 @@ Local Open Scope N_scope.
 
 Definition logkN (x : N) : N := N.log2 x + 2.
 
-Lemma log2_of_nat : forall k, N.log2 (N.of_nat k) = N.of_nat (Nat.log2 k).
-Proof.
-  intros k. destruct k as [|k]; [reflexivity |].
-  destruct (Nat.log2_spec (S k) ltac:(lia)) as [Hlo Hhi].
-  apply N.log2_unique; [lia |].
-  assert (E1 : 2 ^ N.of_nat (Nat.log2 (Datatypes.S k)) = N.of_nat (2 ^ Nat.log2 (Datatypes.S k))) by (rewrite Nat2N.inj_pow; reflexivity).
-  assert (E2 : 2 ^ N.succ (N.of_nat (Nat.log2 (Datatypes.S k))) = N.of_nat (2 ^ Datatypes.S (Nat.log2 (Datatypes.S k))))
-    by (rewrite Nat2N.inj_pow, (Nat2N.inj_succ (Nat.log2 _)); reflexivity).
-  rewrite E1, E2. lia.
-Qed.
-
 Lemma logkN_eq : forall k, logkN (N.of_nat k) = N.of_nat (logk k).
 Proof. intros k. unfold logkN, logk. rewrite log2_of_nat. lia. Qed.
 

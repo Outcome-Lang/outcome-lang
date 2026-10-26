@@ -238,6 +238,8 @@ module N :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
     Big_int_Z.big_int * Big_int_Z.big_int
 
+  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
@@ -3111,6 +3113,7 @@ type bexp =
 | BAdd of bexp * bexp
 | BMul of bexp * bexp
 | BMax of bexp * bexp
+| BW of bexp
 
 val bment : int -> bexp -> bool
 
@@ -3135,6 +3138,7 @@ val bcost : binop -> bexp -> bexp -> bexp
 type shape =
 | SL of bexp
 | SP of shape * shape
+| SN of bexp
 
 val flat : shape -> bexp
 
@@ -3145,6 +3149,8 @@ val shape_of : value -> shape
 val sfst : shape -> shape
 
 val ssnd : shape -> shape
+
+val desn : shape -> shape
 
 val nleaves : shape -> int
 
@@ -3169,6 +3175,15 @@ val bexp_eq_dec : bexp -> bexp -> bool
 val bexps_eqb : bexp list -> bexp list -> bool
 
 val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
+
+val ushape : unop -> shape -> shape
+
+val bshape : binop -> shape -> shape -> shape
+
+val fold_try :
+  int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
+  string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+  (shape * bexp) option
 
 val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
 
@@ -3223,6 +3238,8 @@ val nmax : db -> int
 val within : db -> int -> int -> int -> int -> bool
 
 val db_fits : db -> int -> int -> int -> bool
+
+val wdsN : Big_int_Z.big_int -> Big_int_Z.big_int
 
 val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int
 

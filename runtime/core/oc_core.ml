@@ -809,6 +809,10 @@ module N =
         b)
       a
 
+  (** val succ : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let succ = Big_int_Z.succ_big_int
+
   (** val add :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -8637,6 +8641,7 @@ type bexp =
 | BAdd of bexp * bexp
 | BMul of bexp * bexp
 | BMax of bexp * bexp
+| BW of bexp
 
 (** val bment : int -> bexp -> bool **)
 
@@ -8646,6 +8651,7 @@ let rec bment i = function
 | BAdd (p0, q) -> (||) (bment i p0) (bment i q)
 | BMul (p0, q) -> (||) (bment i p0) (bment i q)
 | BMax (p0, q) -> (||) (bment i p0) (bment i q)
+| BW p0 -> bment i p0
 
 (** val bfresh : int -> bexp -> bool **)
 
@@ -8655,6 +8661,7 @@ let rec bfresh n0 = function
 | BAdd (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
 | BMul (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
 | BMax (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
+| BW p0 -> bfresh n0 p0
 
 (** val bsubst : int -> bexp -> bexp -> bexp **)
 
@@ -8664,6 +8671,7 @@ let rec bsubst i q = function
 | BAdd (a, b) -> BAdd ((bsubst i q a), (bsubst i q b))
 | BMul (a, b) -> BMul ((bsubst i q a), (bsubst i q b))
 | BMax (a, b) -> BMax ((bsubst i q a), (bsubst i q b))
+| BW a -> BW (bsubst i q a)
 
 (** val lin : int -> bexp -> bexp option **)
 
@@ -8729,7 +8737,8 @@ let rec ldec i p =
               | Some p1 ->
                 let (a2, b2) = p1 in Some ((BMax (a1, a2)), (BMax (b1, b2)))
               | None -> None)
-           | None -> None))
+           | None -> None)
+        | BW _ -> None)
 
 (** val ldsplit : int -> bexp -> bexp -> bexp * bexp **)
 
@@ -8819,12 +8828,14 @@ let bcost o s1 s2 =
 type shape =
 | SL of bexp
 | SP of shape * shape
+| SN of bexp
 
 (** val flat : shape -> bexp **)
 
 let rec flat = function
 | SL b -> b
 | SP (a, c) -> BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat a), (flat c))))
+| SN b -> BAdd ((BC (Stdlib.Int.succ 0)), (BW b))
 
 (** val join0 : shape -> shape -> shape **)
 
@@ -8833,12 +8844,17 @@ let rec join0 s t0 =
   | SL _ -> SL (BMax ((flat s), (flat t0)))
   | SP (s1, s2) ->
     (match t0 with
-     | SL _ -> SL (BMax ((flat s), (flat t0)))
-     | SP (t1, t2) -> SP ((join0 s1 t1), (join0 s2 t2)))
+     | SP (t1, t2) -> SP ((join0 s1 t1), (join0 s2 t2))
+     | _ -> SL (BMax ((flat s), (flat t0))))
+  | SN b ->
+    (match t0 with
+     | SN c -> SN (BMax (b, c))
+     | _ -> SL (BMax ((flat s), (flat t0))))
 
 (** val shape_of : value -> shape **)
 
 let rec shape_of v = match v with
+| VInt z0 -> SN (BC (Z.to_nat (Z.abs z0)))
 | VPair (a, c) -> SP ((shape_of a), (shape_of c))
 | _ -> SL (BC (vsize v))
 
@@ -8847,24 +8863,34 @@ let rec shape_of v = match v with
 let sfst = function
 | SL b -> SL b
 | SP (a, _) -> a
+| SN _ -> SL (BC 0)
 
 (** val ssnd : shape -> shape **)
 
 let ssnd = function
 | SL b -> SL b
 | SP (_, c) -> c
+| SN _ -> SL (BC 0)
+
+(** val desn : shape -> shape **)
+
+let rec desn = function
+| SL b -> SL b
+| SP (a, c) -> SP ((desn a), (desn c))
+| SN b -> SL (flat (SN b))
 
 (** val nleaves : shape -> int **)
 
 let rec nleaves = function
-| SL _ -> Stdlib.Int.succ 0
 | SP (a, c) -> add (nleaves a) (nleaves c)
+| _ -> Stdlib.Int.succ 0
 
 (** val leaves : shape -> bexp list **)
 
 let rec leaves = function
 | SL b -> b :: []
 | SP (a, c) -> app (leaves a) (leaves c)
+| SN b -> b :: []
 
 (** val absh : shape -> int -> shape **)
 
@@ -8872,6 +8898,7 @@ let rec absh s k =
   match s with
   | SL _ -> SL (BV k)
   | SP (a, c) -> SP ((absh a k), (absh c (add k (nleaves a))))
+  | SN _ -> SN (BV k)
 
 (** val comps : shape -> shape -> bexp list option **)
 
@@ -8880,14 +8907,17 @@ let rec comps s t0 =
   | SL _ -> Some ((flat t0) :: [])
   | SP (a, c) ->
     (match t0 with
-     | SL _ -> None
      | SP (t1, t2) ->
        (match comps a t1 with
         | Some l1 ->
           (match comps c t2 with
            | Some l2 -> Some (app l1 l2)
            | None -> None)
-        | None -> None))
+        | None -> None)
+     | _ -> None)
+  | SN _ -> (match t0 with
+             | SN b -> Some (b :: [])
+             | _ -> None)
 
 (** val fill : shape -> bexp list -> shape **)
 
@@ -8896,6 +8926,7 @@ let rec fill s l0 =
   | SL _ -> SL (nth 0 l0 (BC 0))
   | SP (a, c) ->
     SP ((fill a (firstn (nleaves a) l0)), (fill c (skipn (nleaves a) l0)))
+  | SN _ -> SN (nth 0 l0 (BC 0))
 
 (** val msubst : int -> bexp list -> bexp -> bexp **)
 
@@ -8908,6 +8939,7 @@ let rec msubst n0 f = function
 | BAdd (a, b) -> BAdd ((msubst n0 f a), (msubst n0 f b))
 | BMul (a, b) -> BMul ((msubst n0 f a), (msubst n0 f b))
 | BMax (a, b) -> BMax ((msubst n0 f a), (msubst n0 f b))
+| BW a -> BW (msubst n0 f a)
 
 (** val lins : int -> int -> bexp list -> bexp list option **)
 
@@ -8958,6 +8990,9 @@ let rec bexp_eq_dec b x =
     (match x with
      | BMax (p0, q0) -> if bexp_eq_dec p p0 then bexp_eq_dec q q0 else false
      | _ -> false)
+  | BW p -> (match x with
+             | BW p0 -> bexp_eq_dec p p0
+             | _ -> false)
 
 (** val bexps_eqb : bexp list -> bexp list -> bool **)
 
@@ -8969,6 +9004,91 @@ let bexps_eqb a b =
 
 let fcheck n0 bl i r f =
   (&&) (forallb (bfresh n0) f) (bexps_eqb f (fstep n0 bl i r f))
+
+(** val ushape : unop -> shape -> shape **)
+
+let ushape o sa =
+  match o with
+  | ONeg -> (match sa with
+             | SN m -> SN m
+             | _ -> SL (usize o (flat sa)))
+  | OStrLen -> SN (flat sa)
+  | OCharLen -> SN (flat sa)
+  | _ -> SL (usize o (flat sa))
+
+(** val bshape : binop -> shape -> shape -> shape **)
+
+let bshape o sa sd =
+  match o with
+  | OAdd ->
+    (match sa with
+     | SN a ->
+       (match sd with
+        | SN d -> SN (BAdd (a, d))
+        | _ -> SL (bsize o (flat sa) (flat sd)))
+     | _ -> SL (bsize o (flat sa) (flat sd)))
+  | OSub ->
+    (match sa with
+     | SN a ->
+       (match sd with
+        | SN d -> SN (BAdd (a, d))
+        | _ -> SL (bsize o (flat sa) (flat sd)))
+     | _ -> SL (bsize o (flat sa) (flat sd)))
+  | OMul ->
+    (match sa with
+     | SN a ->
+       (match sd with
+        | SN d -> SN (BMul (a, d))
+        | _ -> SL (bsize o (flat sa) (flat sd)))
+     | _ -> SL (bsize o (flat sa) (flat sd)))
+  | ODiv ->
+    (match sa with
+     | SN a ->
+       (match sd with
+        | SN d -> SN (BAdd (a, d))
+        | _ -> SL (bsize o (flat sa) (flat sd)))
+     | _ -> SL (bsize o (flat sa) (flat sd)))
+  | OMod ->
+    (match sa with
+     | SN a ->
+       (match sd with
+        | SN d -> SN (BAdd (a, d))
+        | _ -> SL (bsize o (flat sa) (flat sd)))
+     | _ -> SL (bsize o (flat sa) (flat sd)))
+  | _ -> SL (bsize o (flat sa) (flat sd))
+
+(** val fold_try :
+    int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string
+    -> string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+    (shape * bexp) option **)
+
+let fold_try n0 g sl cl s0 ci x acc eb =
+  let m = nleaves s0 in
+  let bl = flat sl in
+  (match eb (Stdlib.Int.succ (add n0 m)) ((x, (SL (BV (add n0 m)))) :: ((acc,
+           (absh s0 n0)) :: g)) with
+   | Some p ->
+     let (sb, cb) = p in
+     (match comps s0 sb with
+      | Some c ->
+        (match lins n0 0 c with
+         | Some r ->
+           let d =
+             map (fun r0 -> BAdd ((fst (ldsplit (add n0 m) bl r0)),
+               (snd (ldsplit (add n0 m) bl r0)))) r
+           in
+           let i = leaves s0 in
+           let f = iter0 (Stdlib.Int.succ m) (fstep n0 bl i d) i in
+           if fcheck n0 bl i d f
+           then Some ((fill s0 f), (BAdd ((BC (Stdlib.Int.succ
+                  (Stdlib.Int.succ 0))), (BAdd (cl, (BAdd (ci, (BMul (bl,
+                  (BAdd ((BC (Stdlib.Int.succ 0)),
+                  (msubst n0 f (BAdd ((fst (ldsplit (add n0 m) bl cb)),
+                    (snd (ldsplit (add n0 m) bl cb))))))))))))))))
+           else None
+         | None -> None)
+      | None -> None)
+   | None -> None)
 
 (** val ebound :
     int -> (string * shape) list -> expr -> (shape * bexp) option **)
@@ -8983,8 +9103,8 @@ let rec ebound n0 g = function
   (match ebound n0 g a with
    | Some p ->
      let (sa, ca) = p in
-     Some ((SL (usize o (flat sa))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-     (ca, (ucost o (flat sa)))))))
+     Some ((ushape o sa), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
+     (ucost o (flat sa)))))))
    | None -> None)
 | EBin (o, a, d) ->
   (match ebound n0 g a with
@@ -8993,8 +9113,8 @@ let rec ebound n0 g = function
      (match ebound n0 g d with
       | Some p0 ->
         let (sd, cd) = p0 in
-        Some ((SL (bsize o (flat sa) (flat sd))), (BAdd ((BC (Stdlib.Int.succ
-        0)), (BAdd (ca, (BAdd (cd, (bcost o (flat sa) (flat sd)))))))))
+        Some ((bshape o sa sd), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
+        (BAdd (cd, (bcost o (flat sa) (flat sd)))))))))
       | None -> None)
    | None -> None)
 | EPair (a, d) ->
@@ -9093,32 +9213,12 @@ let rec ebound n0 g = function
      (match ebound n0 g i with
       | Some p0 ->
         let (si, ci) = p0 in
-        let m = nleaves si in
-        let bl = flat sl in
-        (match ebound (Stdlib.Int.succ (add n0 m)) ((x, (SL (BV
-                 (add n0 m)))) :: ((acc, (absh si n0)) :: g)) body0 with
-         | Some p1 ->
-           let (sb, cb) = p1 in
-           (match comps si sb with
-            | Some c ->
-              (match lins n0 0 c with
-               | Some r ->
-                 let d =
-                   map (fun r0 -> BAdd ((fst (ldsplit (add n0 m) bl r0)),
-                     (snd (ldsplit (add n0 m) bl r0)))) r
-                 in
-                 let i0 = leaves si in
-                 let f = iter0 (Stdlib.Int.succ m) (fstep n0 bl i0 d) i0 in
-                 if fcheck n0 bl i0 d f
-                 then Some ((fill si f), (BAdd ((BC (Stdlib.Int.succ
-                        (Stdlib.Int.succ 0))), (BAdd (cl, (BAdd (ci, (BMul
-                        (bl, (BAdd ((BC (Stdlib.Int.succ 0)),
-                        (msubst n0 f (BAdd ((fst (ldsplit (add n0 m) bl cb)),
-                          (snd (ldsplit (add n0 m) bl cb))))))))))))))))
-                 else None
-               | None -> None)
-            | None -> None)
-         | None -> None)
+        (match fold_try n0 g sl cl si ci x acc (fun n' g' ->
+                 ebound n' g' body0) with
+         | Some r -> Some r
+         | None ->
+           fold_try n0 g sl cl (desn si) ci x acc (fun n' g' ->
+             ebound n' g' body0))
       | None -> None)
    | None -> None)
 
@@ -9245,6 +9345,7 @@ let rec bpoly = function
 | BAdd (p, q) -> app (bpoly p) (bpoly q)
 | BMul (p, q) -> pmul (bpoly p) (bpoly q)
 | BMax (p, q) -> app (bpoly p) (bpoly q)
+| BW p -> ([], (Stdlib.Int.succ 0)) :: (bpoly p)
 
 (** val mono_eqb : mono -> mono -> bool **)
 
@@ -9304,6 +9405,16 @@ let within d n0 a s l0 =
 let db_fits d a s l0 =
   (&&) ((&&) ((<=) (amax d) a) ((<=) (dsize d) s)) ((<=) (nmax d) l0)
 
+(** val wdsN : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let wdsN x =
+  N.succ
+    (N.div (N.add (N.log2 x) Big_int_Z.unit_big_int)
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))))))
+
 (** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
 
 let rec bevalN sg = function
@@ -9312,6 +9423,7 @@ let rec bevalN sg = function
 | BAdd (p0, q) -> N.add (bevalN sg p0) (bevalN sg q)
 | BMul (p0, q) -> N.mul (bevalN sg p0) (bevalN sg q)
 | BMax (p0, q) -> N.max (bevalN sg p0) (bevalN sg q)
+| BW p0 -> wdsN (bevalN sg p0)
 
 (** val project : int list -> value list -> value option list **)
 

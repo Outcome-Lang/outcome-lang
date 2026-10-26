@@ -109,6 +109,14 @@ Qed.
 
 Local Open Scope N_scope.
 
+(** [Bound.wds], over binary naturals. *)
+Definition wdsN (x : N) : N := N.succ ((N.log2 x + 1) / 64).
+
+Lemma wdsN_eq : forall k, wdsN (N.of_nat k) = N.of_nat (wds k).
+Proof.
+  intros k. unfold wdsN, wds. rewrite log2_of_nat, Nat2N.inj_succ, Nat2N.inj_div, Nat2N.inj_add. reflexivity.
+Qed.
+
 Fixpoint bevalN (sg : nat -> N) (p : bexp) : N :=
   match p with
   | BC k => N.of_nat k
@@ -116,12 +124,14 @@ Fixpoint bevalN (sg : nat -> N) (p : bexp) : N :=
   | BAdd p q => bevalN sg p + bevalN sg q
   | BMul p q => bevalN sg p * bevalN sg q
   | BMax p q => N.max (bevalN sg p) (bevalN sg q)
+  | BW p => wdsN (bevalN sg p)
   end.
 
 Lemma bevalN_eq : forall p sgN sg, (forall i, sgN i = N.of_nat (sg i)) ->
   bevalN sgN p = N.of_nat (beval sg p).
 Proof.
-  induction p; intros sgN sg H; simpl; auto; rewrite (IHp1 sgN sg H), (IHp2 sgN sg H);
+  induction p; intros sgN sg H; simpl; auto; try (rewrite (IHp sgN sg H); apply wdsN_eq);
+    rewrite (IHp1 sgN sg H), (IHp2 sgN sg H);
     [rewrite Nat2N.inj_add | rewrite Nat2N.inj_mul | rewrite Nat2N.inj_max]; reflexivity.
 Qed.
 
