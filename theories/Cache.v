@@ -523,21 +523,24 @@ Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (
   agg_key_ok R ks rs
   || forallb (fun r1 =>
        forallb (fun r2 =>
-         negb (String.eqb (head r1) R && String.eqb (head r2) R)
-         || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-             && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2))))
-       rs) rs.
+         match ragg r1, ragg r2 with None, None => true | _, _ => false end
+         && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2)))
+       (filter (fun r => String.eqb (head r) R) rs)) (filter (fun r => String.eqb (head r) R) rs).
 
+(** Only the pairs of rules writing [R] are looked at (not every pair of
+    the program's rules, most of which write something else). *)
 Theorem key_rules_ok_c_sound : forall c D I K defs R ks rs, cache_ok c ->
   key_rules_ok_c c D I K defs R ks rs = true -> key_rules_ok D I K defs R ks rs = true.
 Proof.
   intros c D I K defs R ks rs Hc H. unfold key_rules_ok_c in H. unfold key_rules_ok.
   apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
   apply orb_true_iff. right. unfold key_rules_pairs_ok.
-  rewrite forallb_forall in *. intros r1 H1. specialize (H r1 H1).
-  rewrite forallb_forall in *. intros r2 H2. specialize (H r2 H2).
-  apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
-  apply orb_true_iff. right. apply andb_true_iff in H as [Ha H]. rewrite Ha. simpl.
+  rewrite forallb_forall. intros r1 H1. rewrite forallb_forall. intros r2 H2.
+  destruct (String.eqb (head r1) R) eqn:E1; [| reflexivity].
+  destruct (String.eqb (head r2) R) eqn:E2; [| reflexivity]. cbn [andb negb orb].
+  rewrite forallb_forall in H. specialize (H r1 (proj2 (filter_In _ _ _) (conj H1 E1))).
+  rewrite forallb_forall in H. specialize (H r2 (proj2 (filter_In _ _ _) (conj H2 E2))).
+  apply andb_true_iff in H as [Ha H]. rewrite Ha. cbn [andb].
   apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
   apply (cached_ok c _ Hc) in H. rewrite pair_ob_ok in H. rewrite H. apply orb_true_r.
 Qed.

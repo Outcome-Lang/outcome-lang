@@ -13498,21 +13498,18 @@ let key_rules_ok_c c d i k defs r ks rs =
   (||) (agg_key_ok r ks rs)
     (forallb (fun r1 ->
       forallb (fun r2 ->
-        (||)
-          (negb
-            ((&&)
-              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-          ((&&)
-            (match r1.ragg with
-             | Some _ -> false
-             | None -> (match r2.ragg with
-                        | Some _ -> false
-                        | None -> true))
-            ((||) (const_clash ks r1 r2)
-              (cached c (pair_ob d i k defs ks r1 r2)))))
-        rs)
-      rs)
+        (&&)
+          (match r1.ragg with
+           | Some _ -> false
+           | None -> (match r2.ragg with
+                      | Some _ -> false
+                      | None -> true))
+          ((||) (const_clash ks r1 r2)
+            (cached c (pair_ob d i k defs ks r1 r2))))
+        (filter (fun r0 ->
+          (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
+      (filter (fun r0 ->
+        (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
 
 (** val derived_keys_ok_c :
     cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
