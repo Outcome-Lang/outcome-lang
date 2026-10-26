@@ -2831,6 +2831,99 @@ let unfold_views (decls : decl list) : decl list =
   let rec go n decls = if n = 0 then decls else let d' = pass decls in if d' = decls then d' else go (n - 1) d' in
   go 4 decls
 
+(* Names bound with = in the rules that answer requests, written in where they are used.
+   The answer checker (Answers.v, fire) cannot use a target rule that binds a name with =,
+   and replies often do ([nq = q + k], [page = render(rows)]). Expressions are pure and
+   total, so [x = e, ... x ...] says what [... e ...] says; the bind is dropped and [e]
+   written in each place [x] was (a relation's argument becomes an expression argument,
+   computed and then joined on). Only a bind that names a new name (not used before it)
+   is written in, and none whose name or whose expression's names a let, fold or match
+   inside the rule binds again. Nothing here is trusted: the checker proves the result. *)
+let inline_binds (decls : decl list) : decl list =
+  let outputs = List.filter_map (function DRel (ROutput, n, _, _) -> Some n | _ -> None) decls in
+  let is_target n = List.mem n outputs || (String.length n > 7 && String.sub n 0 7 = "answer_") in
+  let exception Skip in
+  let rec names acc (e : expr) =
+    match e.e with
+    | EVar y -> y :: acc
+    | ECall (_, a) | ETuple a | EList a -> List.fold_left names acc a
+    | EBin (_, a, b) -> names (names acc a) b
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> names acc a
+    | EIf (a, b, c) -> names (names (names acc a) b) c
+    | ELet (y, a, b) -> names (names (y :: acc) a) b
+    | EFold (a, b, y, z, c) -> names (names (names (y :: z :: acc) a) b) c
+    | ERecord fs -> List.fold_left (fun acc (_, v) -> names acc v) acc fs
+    | EMatch (a, b, y, c) -> names (names (names (y :: acc) a) b) c
+    | EMatchCases (a, cs) -> List.fold_left (fun acc (_, vs, b, _) -> names (vs @ acc) b) (names acc a) cs
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+  in
+  (* [by] in place of [x]; Skip where a binder inside would capture or shadow *)
+  let subst x (by : expr) =
+    let fv = names [] by in
+    let binder y = if y = x || List.mem y fv then raise Skip in
+    let rec s (e : expr) =
+      let d =
+        match e.e with
+        | EVar y when y = x -> by.e
+        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> e.e
+        | ECall (f, a) -> ECall (f, List.map s a)
+        | EBin (o, a, b) -> EBin (o, s a, s b)
+        | EUn (o, a) -> EUn (o, s a)
+        | ETuple a -> ETuple (List.map s a)
+        | EProj (a, i) -> EProj (s a, i)
+        | EList a -> EList (List.map s a)
+        | EIf (a, b, c) -> EIf (s a, s b, s c)
+        | ELet (y, a, b) -> binder y; ELet (y, s a, s b)
+        | EFold (a, b, y, z, c) -> binder y; binder z; EFold (s a, s b, y, z, s c)
+        | ERecord fs -> ERecord (List.map (fun (n, v) -> (n, s v)) fs)
+        | EField (a, f) -> EField (s a, f)
+        | EMatch (a, b, y, c) -> binder y; EMatch (s a, s b, y, s c)
+        | EMatchCases (a, cs) ->
+            List.iter (fun (_, vs, _, _) -> List.iter binder vs) cs;
+            EMatchCases (s a, List.map (fun (n, vs, b, p) -> (n, vs, s b, p)) cs)
+        | EOk (t, a) -> EOk (t, s a)
+        | EErr (t, a) -> EErr (t, s a)
+      in
+      { e with e = d }
+    in
+    s
+  in
+  let lit_names acc = function
+    | LNot (_, a, _) -> List.fold_left names acc a
+    | LBind (y, e, _) -> names (y :: acc) e
+    | LSome (y, e, _) -> names (y :: acc) e
+    | LIn (ys, e, _) -> names (ys @ acc) e
+    | LExpr e -> names acc e
+  in
+  let subst_lit x by = function
+    | LNot (r, a, p) -> LNot (r, List.map (subst x by) a, p)
+    | LBind (y, e, p) -> if y = x then raise Skip else LBind (y, subst x by e, p)
+    | LSome (y, e, p) -> if y = x then raise Skip else LSome (y, subst x by e, p)
+    | LIn (ys, e, p) -> if List.mem x ys then raise Skip else LIn (ys, subst x by e, p)
+    | LExpr e -> LExpr (subst x by e)
+  in
+  (* write in the first bind that can be, then the rest *)
+  let rec inline (h : head) body =
+    let rec go before = function
+      | [] -> None
+      | (LBind (x, by, _) as l) :: after when not (List.mem x (List.fold_left lit_names [] (List.rev before))) -> (
+          try
+            let after' = List.map (subst_lit x by) after in
+            let h' = { h with hargs = List.map (subst x by) h.hargs; hagg = Option.map (subst x by) h.hagg } in
+            Some (h', List.rev before @ after')
+          with Skip -> go (l :: before) after)
+      | l :: after -> go (l :: before) after
+    in
+    match go [] body with Some (h', body') -> inline h' body' | None -> (h, body)
+  in
+  List.map
+    (function
+      | DRule (false, h, body) when is_target h.hname && List.exists (function LBind _ -> true | _ -> false) body ->
+          let h', body' = inline h body in
+          DRule (false, h', body')
+      | d -> d)
+    decls
+
 (* One request per tick, said where the checker can use it. The platform makes
    [request], [segment] and [form] facts with the event's id, the same id [tick] gets
    (Platform.expand_event, ev_rid), and [tick] has one fact per tick (a proved platform
@@ -4055,7 +4148,11 @@ let refinement_props (decls : decl list) : decl list =
      toggle(rid, id, note)   ... and every value decodes: an int from its
                              decimal text, a newtype from its base, a
                              refinement only when its condition holds
-     toggle#bad(rid)         the shape, but a value that does not decode
+     toggle#bad(rid, ...)    the shape, but a value that does not decode; with
+                             the route's str path values, which always do, so a
+                             reply can look up what the request names
+                             (route POST "/items/{name: str}/add/{n: int}" => add:
+                             add#bad(rid, name) when n is not an int)
      unrouted(rid)           a request of no route's shape
 
    with [key toggle(rid)], and outcomes the program must prove: every
@@ -4097,6 +4194,8 @@ let expand_routes (decls : decl list) : decl list =
     let expand (meth, segs, form, name, p) =
       List.iter (fun n -> if declared n then error p "%s is a route's; it cannot be declared too" n) [ name; name ^ "#bad" ];
       let params = List.filter_map (function RParam (x, t) -> Some (x, t) | RLit _ -> None) segs @ form in
+      (* what a #bad fact carries: the str path values, which decode from any segment *)
+      let carried = List.filter_map (function RParam (x, TyStr) -> Some (x, TyStr) | _ -> None) segs in
       let seen = Hashtbl.create 8 in
       List.iter
         (fun (x, _) ->
@@ -4159,16 +4258,19 @@ let expand_routes (decls : decl list) : decl list =
             ptext = Printf.sprintf "every %s fact is a %s /%s request (route %s)" rel meth shape_text name }
       in
       [ says name (List.map fst params);
-        says (name ^ "#bad") [];
+        says (name ^ "#bad") (List.map fst carried);
         (* a request of some route's shape (so unrouted is not, and every
            route's facts say so: they read it) *)
         rule p "route#any" [ rid ] shape;
         DRel (RView, name, ("rid", TyInt) :: params, p);
         rule p name (rid :: List.map (fun (x, _) -> v p (dec x)) params) (bound_shape @ List.map (fun (f, _) -> read_form f) form @ decodes);
         DKey (name, [ "rid" ], p);
-        DRel (RView, name ^ "#bad", [ ("rid", TyInt) ], p) ]
+        (* and at most one per tick (a tick has one request), so rules that read a
+           route's values (update R(k, v) :- add(_, k, n), ...) are proved one per tick *)
+        DKey (name, [], p);
+        DRel (RView, name ^ "#bad", ("rid", TyInt) :: carried, p) ]
       (* the shape, and a value that does not decode: one rule for each way it can fail *)
-      @ List.map (fun body -> rule p (name ^ "#bad") [ rid ] body) bad_bodies
+      @ List.map (fun body -> rule p (name ^ "#bad") (rid :: List.map (fun (x, _) -> v p (raw x)) carried) body) bad_bodies
       @
       if answer_by = [] then []
       else
@@ -4289,6 +4391,7 @@ let compile ?(file = "") (src : string) : program =
   let decls = answers_else (refinement_props decls) in
   let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
+  let decls = if Sys.getenv_opt "OL_NO_INLINE" = None then inline_binds decls else decls in
   let rels =
     List.fold_left
       (fun acc -> function

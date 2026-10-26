@@ -114,3 +114,55 @@ let () =
   rejects "a type a path cannot have" (http ^ "route GET \"/{x: bool}\" => b.\n") "a route decodes int, str";
   rejects "form without its input" (http ^ "route POST \"/a\" form(t: str) => a.\n") "declare input form";
   print_endline "route: clashing names, undecodable types and missing inputs are compile errors"
+;;
+
+(* A #bad fact carries the route's str path values, so a reply can look up
+   what the request names (404 for a missing item before 400 for a bad
+   amount); a route's view is one a tick, so an update of a value from it
+   proves its key; and a reply that binds with = proves (Elab.inline_binds). *)
+let () =
+  let src =
+    {|input request(rid: int, method: str, path: str)
+input segment(rid: int, pos: int, seg: str)
+output response(rid: int, status: int, ctype: str, body: str)
+key response(rid).
+state item(name: str, qty: int)
+key item(name).
+keep item.
+always item(n, q) => q >= 0 && q <= 100.
+route POST "/items/{name: str}/add/{n: int}" => add_req.
+update item(name, q + n) :- add_req(_, name, n), item(name, q), n >= 1, q + n <= 100.
+response(rid, (if nq <= 100 then 200 else 409), "text/plain", (if nq <= 100 then show(nq) else "too many")) :-
+  add_req(rid, name, n), item(name, q), n >= 1, nq = q + n.
+response(rid, 400, "text/plain", "invalid amount") :- add_req(rid, name, n), item(name, _), n < 1.
+response(rid, 404, "text/plain", "not found") :- add_req(rid, name, _), not item(name, _).
+response(rid, 404, "text/plain", "not found") :- add_req#bad(rid, name), not item(name, _).
+response(rid, 400, "text/plain", "invalid amount") :- add_req#bad(rid, name), item(name, _).
+response(rid, 404, "text/plain", "not found") :- unrouted(rid).
+|}
+  in
+  let p = Elab.compile ~file:"bad_values.ol" src in
+  if p.Elab.keys <> [] || p.Elab.answers <> [] then failwith "#bad with values: an outcome is left to run time";
+  let z n = C.VInt (Zint.z_of_int n) in
+  let st = C.add_facts [ ("item", [ C.VStr "tea"; z 5 ]) ] [] in
+  let status rid path =
+    let segs = List.filter (( <> ) "") (String.split_on_char '/' path) in
+    let inputs =
+      C.norm
+        (("tick", [ z rid ]) :: ("request", [ z rid; C.VStr "POST"; C.VStr path ])
+        :: List.mapi (fun i s -> ("segment", [ z rid; z i; C.VStr s ])) segs)
+    in
+    match C.tick 1000 p.Elab.prog st inputs with
+    | Some (_, out) -> (
+        match List.find_map (function ("response", C.VInt _ :: C.VInt s :: _) -> Some (Zint.int_of_z s) | _ -> None) out with
+        | Some s -> s
+        | None -> failwith "no response")
+    | None -> failwith "tick failed"
+  in
+  List.iter
+    (fun (rid, path, want) ->
+      let got = status rid path in
+      if got <> want then failwith (Printf.sprintf "%s: %d, not %d" path got want))
+    [ (1, "/items/tea/add/3", 200); (2, "/items/tea/add/99", 409); (3, "/items/tea/add/x", 400);
+      (4, "/items/milk/add/x", 404); (5, "/items/milk/add/3", 404); (6, "/items/tea/add/0", 400) ];
+  print_endline "route: a #bad fact carries the str path values; 404 before 400, keys and answers proved"

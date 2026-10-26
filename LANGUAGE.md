@@ -77,8 +77,10 @@ What makes it prove:
 - **Declare the platform's relations** you use (`input request(...)`, `output
   response(...)`, ...; the table is in "The HTTP platform"). They exist only when declared.
 - **One `route` per endpoint.** A route decodes a request into a view of its values
-  (`pin(rid, id)`), a `#bad` view for one whose values do not decode, and `unrouted` for
-  the rest, and the compiler proves each gets a reply. Reply rules that read different
+  (`pin(rid, id)`), a `#bad` view for one whose values do not decode (with the route's
+  `str` path values: `add#bad(rid, name)` for `/items/{name: str}/add/{n: int}`, so a
+  reply can still look the item up), and `unrouted` for the rest, and the compiler proves
+  each gets a reply. Do not also write `answers request(...)`: the routes' answers say it. Reply rules that read different
   routes' views are proved never to answer one request twice. Matching `segment(rid, 0,
   "notes")` by hand instead leaves that proof to you: each reply rule must then restate
   its whole route, since a rule that reads a view sees only the view's columns.
@@ -87,6 +89,12 @@ What makes it prove:
 - **A `refine`d type** for checked input (`Text`): the property holds of every column of
   that type, proved.
 - **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
+- **Replies that depend on one fact's value go in one rule.** The checker reads each
+  rule's facts on their own, so a 200 rule and a 409 rule that both read `item(name, q)`
+  and split on `q` do not prove every request answered; one rule with `if` in the head
+  does: `response(rid, (if q + n <= 100 then 200 else 409), ...) :- add(rid, name, n),
+  item(name, q).` For "exists but not in this state", read `item(id, _), not item(id,
+  Open)` rather than `item(id, s), s != Open`.
 - **405 through a view read with and without `not`** (`odd_method`): a rule reading
   `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
   not relate `unrouted(rid)` to the request it stands for.
@@ -991,8 +999,19 @@ is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any seg
 a newtype or refinement its base, with the refinement's condition. The view
 `toggle#bad(rid)` holds a request of its method and shape whose values do not (a missing
 form field, a value that is not an int, a title too long), and `unrouted(rid)` a request
-of no route's shape (another path, or another method). Each route's view has the key
-`rid`, proved. When the program declares its replies (`output response(...)`, and
+of no route's shape (another path, or another method). A `#bad` fact also carries the
+route's `str` path values, which decode from any segment, so a reply can look up what the
+request names before saying what was wrong with it:
+
+```
+route POST "/items/{name: str}/add/{n: int}" => add.
+response(rid, 404, "text/plain", "no such item") :- add#bad(rid, name), not item(name, _).
+response(rid, 400, "text/plain", "invalid amount") :- add#bad(rid, name), item(name, _).
+```
+
+Each route's view has the keys `rid` and `()` (at most one fact a tick, since a tick has
+one request), proved; so `update item(name, q + n) :- add(_, name, n), item(name, q).`
+proves its key. When the program declares its replies (`output response(...)`, and
 `redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid),
 redirect(rid).` for each route's view, its `#bad` view (when it has a value to decode)
 and `unrouted`, proved like any:
