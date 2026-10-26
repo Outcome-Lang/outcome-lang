@@ -50,6 +50,7 @@ theories/CostStratum.v
 theories/CostStrata.v
 theories/CostIx.v
 theories/CostNext.v
+theories/CostIncr.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
