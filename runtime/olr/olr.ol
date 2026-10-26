@@ -28,13 +28,14 @@ type kagg_t = (n: int, smax: int, mmax: int, mmin: int, smin: int, sih: int, mih
   cb: int, g: int, srb: int, scb: int, ninl: int).
 type txt_t = (rwords: list<(str, int)>, total: int, min: int, space: int, lh: int).
 type item2_t = (b: str, y: int, d: int, r: lrec_t, fs: int, txt: txt_t).
-type item3_t = (b: str, y: int, d: int, r: lrec_t, fs: int, inh: inh_t, sz: (int, int, int), k: kagg_t, txt: txt_t).
+type item3_t = (b: str, y: int, d: int, r: lrec_t, fs: int, inh: inh_t, sz: (int, int, int), k: kagg_t, txt: txt_t,
+  tag: str).
 type entry_t = (b: str, y: int, x: int, w: int, h: int, align: int, autoh: bool, mt: int, mb: int).
 type absent_t = (b: str, y: int, w: int, h: int, ins: (int, int, int, int), ml: int, mt: int).
 type fixed_t = (d: int, b: str, y: int, mode: int, role: int, x: int, yy: int, w: int, hdef: int, cl: int, ct: int,
   cw: int, pbv: int, ml: int, mr: int, mt: int, mb: int, minh: int, maxh: int, align: int, autoh: bool, ai: int,
   ji: int, ta: int, rgap: int, cgap: int, free: int, sgrow: int, sshrink: int, jgap: int, ins: (int, int, int, int),
-  bl: int, br: int, bt: int, bb: int, scroll: bool).
+  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool).
 type cur_t = (cx: int, cy: int, lineh: int, line: list<entry_t>, n: int, gcol: int, grow: int, rowy: int, rowh: int,
   abs: list<absent_t>).
 type frame_t = (f: fixed_t, c: cur_t, cols: list<(int, int)>, rows: list<(int, int)>).
@@ -79,8 +80,7 @@ hr { border: 1px solid #808080; margin: 0.5em 0 }
 center { text-align: center }
 button, input, select, textarea { display: inline-block; font-size: 13.33px; font-family: sans-serif; font-weight: normal;
   line-height: normal; color: #000; letter-spacing: normal; text-transform: none }
-button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default;
-  display: inline-flex; align-items: center; justify-content: center }
+button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default }
 input, select { padding: 1px 2px; border: 2px solid #767676; background-color: #fff; width: 150px; white-space: pre }
 textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px; height: 36px }
 input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; margin: 3px 3px 3px 4px }
@@ -789,8 +789,8 @@ isz(b, y, s, k) :- p2l(l), (b, y, s, k) in pass2(l).
 
 // pass 3, top down: the boxes
 view p3l(l: list<(int, item3_t)>)
-p3l(collect((0 - i, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t)))) :- oi(b, y, i), bdepth(b, y, d),
-  blr(b, y, r), fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t).
+p3l(collect((0 - i, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)))) :- oi(b, y, i), bdepth(b, y, d),
+  blr(b, y, r), fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t), btag(b, y, g).
 
 input viewport(rid: int, w: int, h: int)   // the window's size, px
 view vp(w: int, h: int)
@@ -1022,6 +1022,15 @@ shadow_rect(b, y, x + w - sp, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, 
 
 fill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1) :- shadow_rect(b, y, sx, sy, sw, sh, c),
   drawn(b, y, z, _, _, _, _, o, x0, y0, x1, y1).
+
+// outer shadows, softened: three rounded rectangles under the box, each a
+// third of the blur wider and fainter
+view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
+outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), !sh.inset,
+  sh.color.0, alpha_of(sh.color.1) > 0.
+fill(z - 1, x + sx - e, yy + sy - e, w + 2 * e, h + 2 * e, fade(with_alpha(c, alpha_of(c) * (4 - k) / 6), o), r + e, x0, y0, x1, y1) :-
+  outer_shadow(b, y, sx, sy, blur, spread, c), k in [1, 2, 3], e = spread + blur * k / 4,
+  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 // a scroll bar's thumb, where a box's content is taller than it
 fill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1) :-

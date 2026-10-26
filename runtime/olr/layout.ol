@@ -165,13 +165,13 @@ fn cur0(cx: int, cy: int) =
   (cx: cx, cy: cy, lineh: 0, line: nil<entry_t>, n: 0, gcol: 0, grow: 0, rowy: 0, rowh: 0, abs: nil<absent_t>).
 
 // the line of a flow box ends: its items aligned (text-align across, their
-// bottoms down), the cursor at the next line
-fn flush_flow(p: frame_t, o: out_t) =
+// bottoms down, and extra lower still), the cursor at the next line
+fn flush_flow(p: frame_t, o: out_t, extra: int) =
   let c = p.c in
   if c.line == nil<entry_t> then (p, o)
   else
     let dx = if p.f.ta == 1 then (p.f.cw - c.cx) / 2 else if p.f.ta == 2 then p.f.cw - c.cx else 0 in
-    let o2 = fold c.line from o with (e, acc) => add_shift(acc, e.b, e.y, dx, c.lineh - (e.h + e.mt + e.mb)) in
+    let o2 = fold c.line from o with (e, acc) => add_shift(acc, e.b, e.y, dx, c.lineh - (e.h + e.mt + e.mb) + extra) in
     (with_cur(p, (cx: 0, cy: c.cy + c.lineh, lineh: 0, line: nil<entry_t>, n: c.n, gcol: c.gcol, grow: c.grow,
                   rowy: c.rowy, rowh: c.rowh, abs: c.abs)), o2).
 
@@ -216,8 +216,9 @@ fn total_ints(l: list<int>) = fold l from 0 with (x, a) => a + (if x < 0 then 0 
 fn close_one(p: frame_t, o0: out_t) =
   let f = p.f in
   let c = p.c in
-  // the last line or row
-  let fl = if f.mode == 0 then flush_flow(p, o0) else (p, o0) in
+  // the last line or row (a button's line in the middle of its height)
+  let extra = if f.vcenter && f.hdef >= 0 then max2(0, (f.hdef - (c.cy + c.lineh)) / 2) else 0 in
+  let fl = if f.mode == 0 then flush_flow(p, o0, extra) else (p, o0) in
   let c1 = fl.0.c in
   let o1 = fl.1 in
   let measured =
@@ -349,11 +350,11 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
     else if pf.mode == 0 && is_inline(r.disp) then
       let w = clamp_w(if ew >= 0 then ew else stf, lo, hi) in
       let brk = p0.c.cx > 0 && (p0.c.cx + ml + w + mr > cbw || (r.disp == 10 && smax > cbw - p0.c.cx)) in
-      let fl = if brk then flush_flow(p0, o0) else (p0, o0) in
+      let fl = if brk then flush_flow(p0, o0, 0) else (p0, o0) in
       (p: fl.0, o: fl.1, role: 1, x: pf.cl + fl.0.c.cx + ml, yy: pf.ct + fl.0.c.cy + mt, w: w, hbb: eh, align: 1,
        autoh: eh < 0, ml: ml)
     else if pf.mode == 0 then
-      let fl = flush_flow(p0, o0) in
+      let fl = flush_flow(p0, o0, 0) in
       let w = clamp_w(if ew >= 0 then ew else avail, lo, hi) in
       // auto margins take what the width (or max-width) leaves
       let mlx = if w < avail && r.ml.0 == u_auto() && r.mr.0 == u_auto() then (cbw - w) / 2
@@ -471,7 +472,8 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                 cl: r.bl + pl, ct: r.bt + pt, cw: cw, pbv: pb + r.bb, ml: pl0.ml, mr: mr, mt: mt, mb: mb,
                 minh: minh, maxh: maxh, align: pl0.align, autoh: pl0.autoh, ai: r.ai, ji: r.ji, ta: x.inh.ta,
                 rgap: rgap, cgap: cgap, free: free, sgrow: k.g, sshrink: (if mode == 1 then k.srb else k.scb),
-                jgap: jgap, ins: ins, bl: r.bl, br: r.br, bt: r.bt, bb: r.bb, scroll: r.ovy == 2 || r.ovx == 2),
+                jgap: jgap, ins: ins, bl: r.bl, br: r.br, bt: r.bt, bb: r.bb, scroll: r.ovy == 2 || r.ovx == 2,
+                vcenter: x.tag == "button" || x.tag == "select"),
             c: cur0(if mode == 1 then jstart else 0, if mode == 2 then jstart else 0),
             cols: cols, rows: rows) in
   (pl0.p, me, o1).
@@ -481,7 +483,7 @@ fn root_frame(vw: int, vh: int) =
   (f: (d: -1, b: "", y: 0, mode: 0, role: 0, x: 0, yy: 0, w: vw, hdef: vh, cl: 0, ct: 0, cw: vw, pbv: 0, ml: 0, mr: 0,
        mt: 0, mb: 0, minh: 0, maxh: -1, align: 1, autoh: false, ai: 0, ji: 0, ta: 0, rgap: 0, cgap: 0, free: 0,
        sgrow: 0, sshrink: 0, jgap: 0, ins: (auto_i(), auto_i(), auto_i(), auto_i()), bl: 0, br: 0, bt: 0, bb: 0,
-       scroll: false),
+       scroll: false, vcenter: false),
    c: cur0(0, 0), cols: nil<(int, int)>, rows: nil<(int, int)>).
 
 fn pass3(l: list<(int, item3_t)>, vw: int, vh: int) =
