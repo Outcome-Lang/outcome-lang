@@ -1,0 +1,223 @@
+(* The GIR printer (TRUSTED; listed in research_notes/codegen.md): a GIR
+   program, as the proved generator builds it ([GirGen.gen]), to the OCaml
+   module that computes it. Each construct prints to the OCaml construct of
+   the same meaning (Gir.geval), each primitive to a Rt function or OCaml
+   operator computing Gir.prim_sem. Locals are de Bruijn indexes in GIR;
+   here they become fresh names, so no printed name ever shadows one still
+   in use. GIR evaluates every subexpression before combining them, and
+   fails (bails) if any fails; the printed code binds every operator's
+   arguments with [let] first, so it does too (GIR has no other effects, so
+   evaluation order is otherwise unobservable). *)
+
+module C = Oc_core
+
+exception Unprintable of string
+
+let counter = ref 0
+let fresh p = incr counter; Printf.sprintf "%s%d" p !counter
+
+let bail = "(raise Rt.Bail)"
+
+(* ---- types: converters and comparisons ---- *)
+
+let rec cmp_ty (t : C.ty) : string =
+  match t with
+  | C.TUnit -> "(fun () () -> 0)"
+  | C.TBool -> "Bool.compare"
+  | C.TInt -> "Int.compare"
+  | C.TStr -> "String.compare"
+  | C.TProd (a, b) ->
+      Printf.sprintf "(fun (a1, b1) (a2, b2) -> let c = %s a1 a2 in if c <> 0 then c else %s b1 b2)" (cmp_ty a) (cmp_ty b)
+  | C.TSum (a, b) -> Printf.sprintf "(Rt.either_cmp %s %s)" (cmp_ty a) (cmp_ty b)
+  | C.TList a -> Printf.sprintf "(Rt.list_cmp %s)" (cmp_ty a)
+
+(* a row of column types [ts]: () for none, the value for one, a tuple otherwise *)
+let row_pat (xs : string list) = match xs with [] -> "()" | [ x ] -> x | _ -> "(" ^ String.concat ", " xs ^ ")"
+
+let cmp_row (ts : C.ty list) : string =
+  match ts with
+  | [] -> "(fun () () -> 0)"
+  | [ t ] -> cmp_ty t
+  | _ ->
+      let xs = List.mapi (fun i _ -> Printf.sprintf "x%d" i) ts and ys = List.mapi (fun i _ -> Printf.sprintf "y%d" i) ts in
+      let rec chain = function
+        | [] -> "0"
+        | [ (t, x, y) ] -> Printf.sprintf "%s %s %s" (cmp_ty t) x y
+        | (t, x, y) :: r -> Printf.sprintf "(let c = %s %s %s in if c <> 0 then c else %s)" (cmp_ty t) x y (chain r)
+      in
+      Printf.sprintf "(fun %s %s -> %s)" (row_pat xs) (row_pat ys) (chain (List.map2 (fun (t, x) y -> (t, x, y)) (List.combine ts xs) ys))
+
+let rec enc_ty (t : C.ty) : string =
+  match t with
+  | C.TUnit -> "(function Oc_core.VUnit -> () | _ -> raise Rt.Bail)"
+  | C.TBool -> "(function Oc_core.VBool b -> b | _ -> raise Rt.Bail)"
+  | C.TInt -> "Rt.int_of_v"
+  | C.TStr -> "(function Oc_core.VStr s -> s | _ -> raise Rt.Bail)"
+  | C.TProd (a, b) -> Printf.sprintf "(function Oc_core.VPair (x, y) -> let x = %s x in let y = %s y in (x, y) | _ -> raise Rt.Bail)" (enc_ty a) (enc_ty b)
+  | C.TSum (a, b) ->
+      Printf.sprintf "(function Oc_core.VInl x -> Either.Left (%s x) | Oc_core.VInr y -> Either.Right (%s y) | _ -> raise Rt.Bail)" (enc_ty a) (enc_ty b)
+  | C.TList a -> Printf.sprintf "(Rt.list_of %s)" (enc_ty a)
+
+let rec dec_ty (t : C.ty) : string =
+  match t with
+  | C.TUnit -> "(fun () -> Oc_core.VUnit)"
+  | C.TBool -> "(fun b -> Oc_core.VBool b)"
+  | C.TInt -> "Rt.v_of_int"
+  | C.TStr -> "(fun s -> Oc_core.VStr s)"
+  | C.TProd (a, b) -> Printf.sprintf "(fun (x, y) -> Oc_core.VPair (%s x, %s y))" (dec_ty a) (dec_ty b)
+  | C.TSum (a, b) -> Printf.sprintf "(function Either.Left x -> Oc_core.VInl (%s x) | Either.Right y -> Oc_core.VInr (%s y))" (dec_ty a) (dec_ty b)
+  | C.TList a -> Printf.sprintf "(Rt.list_to %s)" (dec_ty a)
+
+let row_enc (ts : C.ty list) : string =
+  let xs = List.mapi (fun i _ -> Printf.sprintf "v%d" i) ts in
+  Printf.sprintf "(function [%s] -> %s%s | _ -> raise Rt.Bail)" (String.concat "; " xs)
+    (String.concat "" (List.map2 (fun t x -> Printf.sprintf "let %s = %s %s in " x (enc_ty t) x) ts xs))
+    (row_pat xs)
+
+let row_dec (ts : C.ty list) : string =
+  let xs = List.mapi (fun i _ -> Printf.sprintf "v%d" i) ts in
+  Printf.sprintf "(fun %s -> [%s])" (row_pat xs) (String.concat "; " (List.map2 (fun t x -> Printf.sprintf "%s %s" (dec_ty t) x) ts xs))
+
+(* ---- constants ---- *)
+
+let rec const (g : C.gv) : string =
+  match g with
+  | C.GU -> "()"
+  | C.GB b -> string_of_bool b
+  | C.GI n ->
+      if not (Big_int_Z.is_int_big_int n) then raise (Unprintable "integer constant out of range");
+      "(" ^ Big_int_Z.string_of_big_int n ^ ")"
+  | C.GS s -> Printf.sprintf "%S" s
+  | C.GT1 l -> row_pat (List.map const l)
+  | C.GInl a -> "(Either.Left " ^ const a ^ ")"
+  | C.GInr a -> "(Either.Right " ^ const a ^ ")"
+  | C.GL0 l -> "[" ^ String.concat "; " (List.map const l) ^ "]"
+  | C.GA0 l -> "[|" ^ String.concat "; " (List.map const l) ^ "|]"
+  | C.GRaw _ -> raise (Unprintable "boxed constant")
+
+(* ---- primitives: arguments already bound to the names [a] ---- *)
+
+let unop (o : C.unop) a =
+  match o with
+  | C.ONot -> "not " ^ a
+  | C.ONeg -> "Rt.neg " ^ a
+  | C.OStrLen -> "String.length " ^ a
+  | C.OShow -> "string_of_int " ^ a
+  | C.OEscape -> "Oc_core.escape " ^ a
+  | C.OJoin -> "String.concat \"\" " ^ a
+  | C.OParseInt -> "Rt.parse_int " ^ a
+  | C.OChars -> "Rt.chars " ^ a
+  | C.OLower -> "Oc_core.lower " ^ a
+  | C.OUpper -> "Oc_core.upper " ^ a
+  | C.OCharLen -> "Oc_core.char_count " ^ a
+  | C.OFromByte -> "Rt.from_byte " ^ a
+  | C.ORev -> "List.rev " ^ a
+
+let binop (o : C.binop) a b =
+  let f name = Printf.sprintf "%s %s %s" name a b in
+  match o with
+  | C.OAdd -> f "Rt.add" | C.OSub -> f "Rt.sub" | C.OMul -> f "Rt.mul" | C.ODiv -> f "Rt.div" | C.OMod -> f "Rt.md"
+  | C.OLt -> f "Rt.lt" | C.OLe -> f "Rt.le"
+  | C.OEq -> Printf.sprintf "%s = %s" a b
+  | C.OAnd -> Printf.sprintf "%s && %s" a b
+  | C.OOr -> Printf.sprintf "%s || %s" a b
+  | C.OConcat -> Printf.sprintf "%s ^ %s" a b
+  | C.OPrefix -> f "Rt.prefix" | C.OSlice -> f "Rt.slice" | C.OByte -> f "Rt.byte" | C.OFind -> f "Rt.find"
+  | C.OSplit -> f "Rt.split" | C.ORepeat -> f "Rt.repeat" | C.OSliceChars -> f "Rt.slice_chars"
+
+let prim (p : C.prim) (args : string list) : string =
+  let xs = List.map (fun _ -> fresh "a") args in
+  let body =
+    match p, xs with
+    | C.PUn o, [ a ] -> unop o a
+    | C.PBin o, [ a; b ] -> binop o a b
+    | C.PCmp, [ a; b ] -> Printf.sprintf "Rt.sign (compare %s %s)" a b
+    | C.PSortRows ts, [ l ] -> Printf.sprintf "Rt.sort_dedup %s %s" (cmp_row ts) l
+    | C.PSortPairs (ts, t), [ l ] ->
+        Printf.sprintf "Rt.sort_dedup (fun (k1, v1) (k2, v2) -> let c = %s k1 k2 in if c <> 0 then c else %s v1 v2) %s" (cmp_row ts) (cmp_ty t) l
+    | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
+    | C.PArr, [ l ] -> "Array.of_list " ^ l
+    | C.PToList, [ a ] -> "Array.to_list " ^ a
+    | C.PLen, [ a ] -> "Array.length " ^ a
+    | C.PGet, [ a; i ] -> Printf.sprintf "Rt.get %s %s" a i
+    | C.PRowEnc ts, [ l ] -> Printf.sprintf "%s %s" (row_enc ts) l
+    | C.PRowDec ts, [ r ] -> Printf.sprintf "%s %s" (row_dec ts) r
+    | _ -> bail
+  in
+  "(" ^ String.concat "" (List.map2 (fun x a -> Printf.sprintf "let %s = %s in " x a) xs args) ^ body ^ ")"
+
+(* ---- expressions: [ng] globals, locals named by [env] ---- *)
+
+let rec expr (ng : int) (env : string list) (e : C.ge) : string =
+  let ex = expr ng env in
+  match e with
+  | C.XVar i -> (match List.nth_opt env i with Some x -> x | None -> bail)
+  | C.XGlob i -> if i < ng then Printf.sprintf "g%d" i else bail
+  | C.XConst c -> const c
+  | C.XLet0 (a, b) -> let x = fresh "l" in Printf.sprintf "(let %s = %s in %s)" x (ex a) (expr ng (x :: env) b)
+  | C.XWith (es, b) ->
+      let xs = List.map (fun _ -> fresh "w") es in
+      "(" ^ String.concat "" (List.map2 (fun x e -> Printf.sprintf "let %s = %s in " x (ex e)) xs es) ^ expr ng xs b ^ ")"
+  | C.XIf0 (c, a, b) -> Printf.sprintf "(if %s then %s else %s)" (ex c) (ex a) (ex b)
+  | C.XTup es ->
+      let xs = List.map (fun _ -> fresh "t") es in
+      "(" ^ String.concat "" (List.map2 (fun x e -> Printf.sprintf "let %s = %s in " x (ex e)) xs es) ^ row_pat xs ^ ")"
+  | C.XProj (n, i, a) ->
+      if n = 1 && i = 0 then ex a
+      else if n >= 2 && i < n then begin
+        let x = fresh "p" in
+        Printf.sprintf "(match %s with %s -> %s)" (ex a) (row_pat (List.init n (fun j -> if j = i then x else "_"))) x
+      end
+      else Printf.sprintf "(let _ = %s in %s)" (ex a) bail
+  | C.XInl a -> "(Either.Left " ^ ex a ^ ")"
+  | C.XInr a -> "(Either.Right " ^ ex a ^ ")"
+  | C.XCase (a, l, r) ->
+      let x = fresh "c" in
+      Printf.sprintf "(match %s with Either.Left %s -> %s | Either.Right %s -> %s)" (ex a) x (expr ng (x :: env) l) x (expr ng (x :: env) r)
+  | C.XNil -> "[]"
+  | C.XCons (h, t) -> let x = fresh "h" and y = fresh "r" in Printf.sprintf "(let %s = %s in let %s = %s in %s :: %s)" x (ex h) y (ex t) x y
+  | C.XFoldR (l, i, b) ->
+      let xl = fresh "fl" and xi = fresh "fi" and x = fresh "e" and acc = fresh "acc" in
+      Printf.sprintf "(let %s = %s in let %s = %s in List.fold_right (fun %s %s -> %s) %s %s)" xl (ex l) xi (ex i) x acc
+        (expr ng (x :: acc :: env) b) xl xi
+  | C.XRange (lo, hi, i, b) ->
+      let xlo = fresh "lo" and xhi = fresh "hi" and xi = fresh "ri" and go = fresh "go" and k = fresh "k" and acc = fresh "acc" in
+      Printf.sprintf
+        "(let %s = %s in let %s = %s in let %s = %s in let rec %s %s %s = let %s = %s in if %s = %s then %s else %s (%s - 1) %s in if %s <= %s then %s else %s (%s - 1) %s)"
+        xlo (ex lo) xhi (ex hi) xi (ex i) go k acc acc (expr ng (k :: acc :: env) b) k xlo acc go k acc xhi xlo xi go xhi xi
+  | C.XWhile (n, s, c, b) ->
+      let xn = fresh "n" and xs = fresh "s" and go = fresh "loop" and k = fresh "k" and st = fresh "st" in
+      Printf.sprintf "(let %s = %s in let %s = %s in let rec %s %s %s = if %s <= 0 then raise Rt.Bail else if %s then %s (%s - 1) %s else %s in %s %s %s)"
+        xn (ex n) xs (ex s) go k st k (expr ng (st :: env) c) go k (expr ng (st :: env) b) st go xn xs
+  | C.XGLet (a, b) -> Printf.sprintf "(let g%d = %s in %s)" ng (ex a) (expr (ng + 1) env b)
+  | C.XMatchL (l, n, c) ->
+      let h = fresh "mh" and t = fresh "mt" in
+      Printf.sprintf "(match %s with [] -> %s | %s :: %s -> %s)" (ex l) (ex n) h t (expr ng (h :: t :: env) c)
+  | C.XPrim (p, es) -> prim p (List.map ex es)
+  | C.XBail -> bail
+
+(* ---- the module ---- *)
+
+let program ~(source : string) (p : C.gprog) (ninputs : int) : string =
+  counter := 0;
+  let b = Buffer.create 65536 in
+  let pr fmt = Printf.bprintf b fmt in
+  pr "(* Generated by olgen from %s: do not edit. The GIR program it was printed\n   from is [ir]; Gir_hook runs [run] for that program only. *)\n\n" source;
+  pr "[@@@warning \"-a\"]\n\n";
+  pr "let ir : Oc_core.gprog = Marshal.from_string %S 0\n\n" (Marshal.to_string p []);
+  pr "let run (ins : Oc_core.value list list list) : Oc_core.value list list list option =\n";
+  pr "  match ins with\n";
+  pr "  | [%s] ->\n" (String.concat "; " (List.init ninputs (fun i -> Printf.sprintf "g%d" i)));
+  pr "    (try\n";
+  let ng = ref ninputs in
+  List.iter (fun d ->
+      pr "      let g%d = %s in\n" !ng (expr !ng [] d);
+      incr ng) p.C.gp_defs;
+  (match p.C.gp_main with
+   | C.XTup es -> pr "      Some [%s]\n" (String.concat ";\n        " (List.map (expr !ng []) es))
+   | _ -> raise (Unprintable "main is not a tuple"));
+  pr "    with Rt.Bail -> None)\n";
+  pr "  | _ -> None\n\n";
+  pr "let () = Gir_hook.register (Obj.repr ir) (fun x -> Obj.repr (run (Obj.obj x)))\n";
+  pr "let registered = ()\n";
+  Buffer.contents b

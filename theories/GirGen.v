@@ -1,0 +1,503 @@
+(** * The code generator: ol programs to GIR, and its correctness
+
+    A program is compiled into one GIR program ([gen]) that computes a whole
+    tick: its inputs are the facts of every declared relation (as lists of
+    boxed arguments), it converts them into native tables (sorted arrays of
+    rows), evaluates each stratum's rules as loops over the tables, and
+    returns the output and next-state relations' rows. [gen_run_spec]: when
+    the generated program returns, it returns exactly [tick]'s next state
+    and outputs.
+
+    Rule bodies are compiled from the plans of [Plan.gbody], whose solutions
+    are proved to be the reference solutions over any sound candidate
+    source ([Plan.gbody_iff]); here the source is a table, and the GIR loops
+    compute exactly [Plan.gexec] over it. *)
+
+From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
+From OC Require Import Types Order Expr Rules Safety Plan Gir GirFacts.
+Import ListNotations.
+
+Definition obind {A B} (o : option A) (f : A -> option B) : option B :=
+  match o with Some x => f x | None => None end.
+
+Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
+  (at level 200, x name, a at level 100, b at level 200).
+
+(** ** Expressions *)
+
+Definition lift (pos : nat -> nat) (i : nat) : nat := match i with O => O | S j => S (pos j) end.
+
+Fixpoint cg_expr (ns : nat) (pos : nat -> nat) (e : cexpr) : option ge :=
+  match e with
+  | CVar i => Some (if Nat.ltb i ns then XVar (pos i) else XBail)
+  | CNone => Some XBail
+  | CConst v => match enc v with Some g => Some (XConst g) | None => None end
+  | CUn o a => do a' <- cg_expr ns pos a; Some (XPrim (PUn o) [a'])
+  | CBin o a b => do a' <- cg_expr ns pos a; do b' <- cg_expr ns pos b; Some (XPrim (PBin o) [a'; b'])
+  | CPair a b => do a' <- cg_expr ns pos a; do b' <- cg_expr ns pos b; Some (XTup [a'; b'])
+  | CFst a => do a' <- cg_expr ns pos a; Some (XProj 2 0 a')
+  | CSnd a => do a' <- cg_expr ns pos a; Some (XProj 2 1 a')
+  | CInl a => do a' <- cg_expr ns pos a; Some (XInl a')
+  | CInr a => do a' <- cg_expr ns pos a; Some (XInr a')
+  | CCase a l r =>
+      do a' <- cg_expr ns pos a; do l' <- cg_expr (S ns) (lift pos) l; do r' <- cg_expr (S ns) (lift pos) r;
+      Some (XCase a' l' r')
+  | CIf c a b => do c' <- cg_expr ns pos c; do a' <- cg_expr ns pos a; do b' <- cg_expr ns pos b; Some (XIf c' a' b')
+  | CLet a b => do a' <- cg_expr ns pos a; do b' <- cg_expr (S ns) (lift pos) b; Some (XLet a' b')
+  | CNil => Some XNil
+  | CCons h t => do h' <- cg_expr ns pos h; do t' <- cg_expr ns pos t; Some (XCons h' t')
+  | CFold l i b =>
+      do l' <- cg_expr ns pos l; do i' <- cg_expr ns pos i; do b' <- cg_expr (S (S ns)) (lift (lift pos)) b;
+      Some (XFoldR l' i' b')
+  end.
+
+(** A native local environment standing for a slot list. *)
+Definition envr (ns : nat) (pos : nat -> nat) (rho : list gv) (sv : list value) : Prop :=
+  length sv = ns /\ forall i, i < ns -> exists g, nth_error rho (pos i) = Some g /\ dec g = nth_error sv i.
+
+Lemma envr_lift : forall ns pos rho sv g v, envr ns pos rho sv -> dec g = Some v ->
+  envr (S ns) (lift pos) (g :: rho) (v :: sv).
+Proof.
+  intros ns pos rho sv g v [Hl H] Hg. split; [cbn; f_equal; exact Hl |].
+  intros [|i] Hi; cbn [lift nth_error]; [exists g; auto |]. apply H. lia.
+Qed.
+
+Ltac obind_inv :=
+  repeat match goal with
+  | H : obind ?o _ = Some _ |- _ =>
+      let x := fresh "x" in let E := fresh "E" in destruct o as [x|] eqn:E; [cbn [obind] in H | discriminate H]
+  | H : Some _ = Some _ |- _ => injection H as <-
+  end.
+
+Lemma dec_list_inv : forall xs v, dec (GL xs) = Some v ->
+  exists vs, decs xs = Some vs /\ v = list_to_value vs.
+Proof.
+  intros xs v H. rewrite dec_gl in H. destruct (decs xs) as [vs|]; [| discriminate].
+  injection H as <-. eauto.
+Qed.
+
+Theorem cg_expr_ok : forall e ns pos x G rho sv g,
+  cg_expr ns pos e = Some x -> envr ns pos rho sv -> geval G rho x = Some g ->
+  exists v, dec g = Some v /\ ceval sv e = Some v.
+Proof.
+  induction e as [i | | v | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa | a IHa | a IHa
+                 | a IHa l IHl r IHr | c IHc a IHa b IHb | a IHa b IHb | | h IHh t IHt | l IHl i IHi b IHb];
+    intros ns pos x G rho sv g Hc Hr Hg; cbn [cg_expr] in Hc; obind_inv; cbn [ceval].
+  - pose proof Hr as Hr0. destruct (Nat.ltb i ns) eqn:Hi; [| discriminate].
+    apply PeanoNat.Nat.ltb_lt in Hi. destruct Hr as [_ Hr]. destruct (Hr i Hi) as [g' [Hn Hd]].
+    cbn in Hg. rewrite Hn in Hg. injection Hg as <-.
+    destruct (nth_error sv i) as [vi|] eqn:En; [exists vi; auto |].
+    apply nth_error_None in En. destruct Hr0 as [Hl _]. lia.
+  - discriminate.
+  - destruct (enc v) as [g'|] eqn:Ev; [| discriminate]. injection Hc as <-. cbn in Hg. injection Hg as <-.
+    exists v. split; [apply enc_dec, Ev | reflexivity].
+  - rewrite geval_prim in Hg. cbn [gevals] in Hg.
+    destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
+    cbn [prim_sem] in Hg. rewrite Da in Hg. destruct (eval_unop o va) as [r|]; [| discriminate].
+    exists r. split; [apply enc_dec, Hg | reflexivity].
+  - rewrite geval_prim in Hg. cbn [gevals] in Hg.
+    destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    destruct (geval G rho x1) as [gb|] eqn:Gb; [| discriminate].
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. destruct (IHb _ _ _ _ _ _ _ E0 Hr Gb) as [vb [Db Cb]].
+    rewrite Ca, Cb. cbn [prim_sem] in Hg. rewrite Da, Db in Hg. destruct (eval_binop o va vb) as [r|]; [| discriminate].
+    exists r. split; [apply enc_dec, Hg | reflexivity].
+  - rewrite geval_tup in Hg. cbn [gevals] in Hg.
+    destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    destruct (geval G rho x1) as [gb|] eqn:Gb; [| discriminate]. injection Hg as <-.
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. destruct (IHb _ _ _ _ _ _ _ E0 Hr Gb) as [vb [Db Cb]].
+    rewrite Ca, Cb. exists (VPair va vb). cbn. rewrite Da, Db. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
+    destruct (PeanoNat.Nat.eqb (length l) 2) eqn:Hl; [| discriminate]. apply PeanoNat.Nat.eqb_eq in Hl.
+    destruct l as [| p [| q [| ? ?]]]; try discriminate. cbn in Hg. injection Hg as <-.
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
+    cbn [dec] in Da. destruct (dec p) as [x|] eqn:Dx; [| discriminate].
+    destruct (dec q) as [y|] eqn:Dy; [| discriminate]. injection Da as <-. exists x. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
+    destruct (PeanoNat.Nat.eqb (length l) 2) eqn:Hl; [| discriminate]. apply PeanoNat.Nat.eqb_eq in Hl.
+    destruct l as [| p [| q [| ? ?]]]; try discriminate. cbn in Hg. injection Hg as <-.
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
+    cbn [dec] in Da. destruct (dec p) as [x|] eqn:Dx; [| discriminate].
+    destruct (dec q) as [y|] eqn:Dy; [| discriminate]. injection Da as <-. exists y. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInl va). cbn. rewrite Da. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInr va). cbn. rewrite Da. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
+    destruct ga as [| | | | | ga | ga | | |]; try discriminate.
+    + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
+      exact (IHl _ _ _ _ _ _ _ E0 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
+    + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
+      exact (IHr _ _ _ _ _ _ _ E1 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [gc|] eqn:Gc; [| discriminate].
+    destruct (IHc _ _ _ _ _ _ _ E Hr Gc) as [vc [Dc Cc]]. rewrite Cc.
+    destruct gc as [| [|] | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
+    + exact (IHa _ _ _ _ _ _ _ E0 Hr Hg).
+    + exact (IHb _ _ _ _ _ _ _ E1 Hr Hg).
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
+    exact (IHb _ _ _ _ _ _ _ E0 (envr_lift _ _ _ _ _ _ Hr Da) Hg).
+  - cbn in Hg. injection Hg as <-. exists VNil. auto.
+  - cbn [geval] in Hg. destruct (geval G rho x0) as [gh|] eqn:Gh; [| discriminate].
+    destruct (geval G rho x1) as [[]|] eqn:Gt; try discriminate. injection Hg as <-.
+    destruct (IHh _ _ _ _ _ _ _ E Hr Gh) as [vh [Dh Ch]]. destruct (IHt _ _ _ _ _ _ _ E0 Hr Gt) as [vt [Dt Ct]].
+    rewrite Ch, Ct. exists (VCons vh vt). split; [| reflexivity].
+    change (match dec gh, dec (GL l) with Some x, Some y => Some (VCons x y) | _, _ => None end = Some (VCons vh vt)).
+    rewrite Dh, Dt. reflexivity.
+  - rewrite geval_foldr in Hg.
+    destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ?]|] eqn:Gl; try discriminate.
+    destruct (geval G rho x1) as [gi|] eqn:Gi; [| discriminate].
+    destruct (IHl _ _ _ _ _ _ _ E Hr Gl) as [vl [Dl Cl]]. destruct (IHi _ _ _ _ _ _ _ E0 Hr Gi) as [vi [Di Ci]].
+    rewrite Cl, Ci. clear Cl Gl. revert g vl Dl Hg.
+    induction xs as [| gx xs IHxs]; intros g vl Dl Hg.
+    + cbn in Hg. injection Hg as <-. cbn in Dl. injection Dl as <-. exists vi. auto.
+    + cbn [foldr_go] in Hg. destruct (foldr_go G rho x2 gi xs) as [ga|] eqn:Ga; [| discriminate].
+      change (match dec gx, dec (GL xs) with Some x, Some y => Some (VCons x y) | _, _ => None end = Some vl) in Dl.
+      destruct (dec gx) as [vx|] eqn:Dx; [| discriminate].
+      destruct (dec (GL xs)) as [vr|] eqn:Dr; [| discriminate]. injection Dl as <-.
+      destruct (IHxs ga _ eq_refl eq_refl) as [va [Da Ca]].
+      rewrite Ca.
+      exact (IHb _ _ _ _ _ _ _ E1 (envr_lift _ _ _ _ _ _ (envr_lift _ _ _ _ _ _ Hr Da) Dx) Hg).
+Qed.
+
+(** ** Compilation context: where each relation's current table is, and its column types *)
+
+Record cctx : Type := mk_cctx {
+  cc_tab : list (rel * nat);
+  cc_ty : list (rel * list ty)
+}.
+
+Definition tabof (C : cctx) (r : rel) : option nat := lookup (cc_tab C) r.
+Definition tyof (C : cctx) (r : rel) : option (list ty) := lookup (cc_ty C) r.
+
+(** Atoms are looked up by their first column when it is known. *)
+Definition sel0 (r : rel) (ks : keys) : keys :=
+  match find (fun k => Nat.eqb (fst k) 0) ks with Some k => [k] | None => [] end.
+
+(** The key of a lookup, in the scan's environment (accumulator, then slots). *)
+Definition key_code (ns : nat) (ks : keys) : option (option ge) :=
+  match ks with
+  | [] => Some None
+  | [(O, KConst c)] => match enc c with Some g => Some (Some (XConst g)) | None => None end
+  | [(O, KSlot j)] => Some (Some (if Nat.ltb j ns then XVar (S j) else XBail))
+  | _ => None
+  end.
+
+(** Binary search in table [T] (rows of [n] columns, sorted), with the key
+    as local 0: the first row whose first column is at least the key
+    ([upper = false]) or greater than it ([upper = true]). *)
+Definition bsearch (T n : nat) (upper : bool) : ge :=
+  XProj 2 0 (XWhile (XConst (GI 64)) (XTup [XConst (GI 0); XPrim PLen [XGlob T]])
+    (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)])
+    (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
+      (XIf (XPrim (PBin (if upper then OLe else OLt))
+              [XPrim PCmp [XProj n 0 (XPrim PGet [XGlob T; XVar 0]); XVar 2]; XConst (GI 0)])
+           (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
+           (XTup [XProj 2 0 (XVar 1); XVar 0])))).
+
+(** The index range of an atom's candidates. *)
+Definition cand_range (T n : nat) (kx : option ge) : ge * ge :=
+  match kx with
+  | Some k => (XLet k (bsearch T n false), XLet k (bsearch T n true))
+  | None => (XConst (GI 0), XPrim PLen [XGlob T])
+  end.
+
+(** The column actions of an atom on the row at local [nb], after [nb]
+    columns bound; slot [j] is at [j] if bound by this atom, else at
+    [j + off]. [fl nb]: no match; [sc nb]: matched. *)
+Fixpoint cg_cols (n i nb ns off : nat) (os : list colop) (fl sc : nat -> ge) : option ge :=
+  match os with
+  | [] => Some (sc nb)
+  | o :: os' =>
+      let col := XProj n i (XVar nb) in
+      match o with
+      | OSkip => cg_cols n (S i) nb ns off os' fl sc
+      | OConst c =>
+          match enc c with
+          | Some g => do r <- cg_cols n (S i) nb ns off os' fl sc;
+                      Some (XIf (XPrim (PBin OEq) [col; XConst g]) r (fl nb))
+          | None => None
+          end
+      | OSlot j =>
+          do r <- cg_cols n (S i) nb ns off os' fl sc;
+          Some (if Nat.ltb j (nb + ns)
+                then XIf (XPrim (PBin OEq) [col; XVar (if Nat.ltb j nb then j else j + off)]) r (fl nb)
+                else fl nb)
+      | OBind => do r <- cg_cols n (S i) (S nb) ns off os' fl sc; Some (XLet col r)
+      end
+  end.
+
+Definition nbinds (os : list colop) : nat := length (filter (fun o => match o with OBind => true | _ => false end) os).
+
+(** A plan, in an environment of the accumulator then [ns] slots; [hd ns]
+    adds the head's rows to the accumulator. *)
+Fixpoint cg_plan (C : cctx) (ns : nat) (p : gplan) (hd : nat -> option ge) : option ge :=
+  match p with
+  | [] => hd ns
+  | GScan r ks os :: p' =>
+      do T <- tabof C r; do ts <- tyof C r;
+      if negb (Nat.eqb (length os) (length ts)) then None else
+      do rest <- cg_plan C (ns + nbinds os) p' hd;
+      do body <- cg_cols (length ts) 0 0 ns 4 os (fun nb => XVar (nb + 2))
+                   (fun nb => XWith (XVar (nb + 2) :: map XVar (seq 0 nb) ++ map (fun j => XVar (nb + 4 + j)) (seq 0 ns)) rest);
+      do kx <- key_code ns ks;
+      Some (XRange (fst (cand_range T (length ts) kx)) (snd (cand_range T (length ts) kx)) (XVar 0)
+              (XLet (XPrim PGet [XGlob T; XVar 0]) body))
+  | GNot r ks os :: p' =>
+      do T <- tabof C r; do ts <- tyof C r;
+      if negb (Nat.eqb (length os) (length ts)) then None else
+      do rest <- cg_plan C ns p' hd;
+      do test <- cg_cols (length ts) 0 0 ns 4 os (fun nb => XVar (nb + 2)) (fun _ => XConst (GB true));
+      do kx <- key_code ns ks;
+      Some (XIf (XRange (fst (cand_range T (length ts) kx)) (snd (cand_range T (length ts) kx)) (XConst (GB false))
+                   (XLet (XPrim PGet [XGlob T; XVar 0]) test))
+                (XVar 0) rest)
+  | GLet e :: p' =>
+      do e' <- cg_expr ns S e; do rest <- cg_plan C (S ns) p' hd;
+      Some (XWith (XVar 0 :: e' :: map (fun j => XVar (S j)) (seq 0 ns)) rest)
+  | GIf e :: p' =>
+      do e' <- cg_expr ns S e; do rest <- cg_plan C ns p' hd; Some (XIf e' rest (XVar 0))
+  | GIn e :: p' =>
+      do e' <- cg_expr ns S e; do rest <- cg_plan C (S ns) p' hd;
+      Some (XFoldR e' (XVar 0) (XWith (XVar 1 :: XVar 0 :: map (fun j => XVar (j + 3)) (seq 0 ns)) rest))
+  end.
+
+(** ** Rules *)
+
+(** Sorted (key row, value) pairs into groups (key row, values), then rows. *)
+Definition group_code (sorted : ge) : ge :=
+  XFoldR sorted XNil
+    (XMatchL (XVar 1)
+       (XCons (XTup [XProj 2 0 (XVar 0); XCons (XProj 2 1 (XVar 0)) XNil]) XNil)
+       (XIf (XPrim PRowEq [XProj 2 0 (XVar 0); XProj 2 0 (XVar 2)])
+            (XCons (XTup [XProj 2 0 (XVar 0); XCons (XProj 2 1 (XVar 2)) (XProj 2 1 (XVar 0))]) (XVar 1))
+            (XCons (XTup [XProj 2 0 (XVar 2); XCons (XProj 2 1 (XVar 2)) XNil]) (XCons (XVar 0) (XVar 1))))).
+
+Definition rows_of_groups (nk : nat) (groups : ge) : ge :=
+  XFoldR groups XNil
+    (XCons (XTup (map (fun i => XProj nk i (XProj 2 0 (XVar 0))) (seq 0 nk) ++ [XProj 2 1 (XVar 0)])) (XVar 1)).
+
+Definition elem_ty (t : ty) : ty := match t with TList te => te | _ => TUnit end.
+
+(** A rule's code, in the environment [acc]: [acc] with the rule's rows added. *)
+Definition cg_rule (C : cctx) (r : rule) : option ge :=
+  let (p, cx) := gbody sel0 [] (body r) in
+  do ts <- tyof C (head r);
+  match ragg r with
+  | None =>
+      if negb (Nat.eqb (length (head_args r)) (length ts)) then None else
+      cg_plan C 0 p (fun ns =>
+        do args <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
+        Some (XCons (XTup args) (XVar 0)))
+  | Some e =>
+      let nk := length (head_args r) in
+      if negb (Nat.eqb (S nk) (length ts)) then None else
+      do pc <- cg_plan C 0 p (fun ns =>
+        do ks <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
+        do v <- cg_expr ns S (cexp cx e);
+        Some (XCons (XTup [XTup ks; v]) (XVar 0)));
+      Some (XFoldR (rows_of_groups nk (group_code (XPrim (PSortPairs (firstn nk ts) (elem_ty (last ts TUnit)))
+                                                    [XWith [XNil] pc])))
+                   (XVar 0) (XCons (XVar 0) (XVar 1)))
+  end.
+
+(** The rules [rs], one after the other, from the list [base]. *)
+Fixpoint cg_chain (C : cctx) (rs : list rule) (base : ge) : option ge :=
+  match rs with
+  | [] => Some base
+  | r :: rs' => do c <- cg_rule C r; cg_chain C rs' (XWith [base] c)
+  end.
+
+(** A head's new table: its rules' rows and [base], sorted. *)
+Definition cg_head (C : cctx) (rs : list rule) (h : rel) (base : ge) : option ge :=
+  do ts <- tyof C h;
+  do ch <- cg_chain C (filter (fun r => String.eqb (head r) h) rs) base;
+  Some (XPrim PArr [XPrim (PSortRows ts) [ch]]).
+
+Fixpoint dedup_rels (l : list rel) : list rel :=
+  match l with
+  | [] => []
+  | x :: r => if mem x r then dedup_rels r else x :: dedup_rels r
+  end.
+
+(** ** Programs *)
+
+(** The generator's state: the definitions so far, and the context. *)
+Record gstate : Type := mk_gstate {
+  gs_defs : list ge;
+  gs_ng : nat;         (* globals so far: inputs and definitions *)
+  gs_ctx : cctx
+}.
+
+Definition add_def (s : gstate) (d : ge) : gstate :=
+  mk_gstate (gs_defs s ++ [d]) (S (gs_ng s)) (gs_ctx s).
+
+Definition set_tab (C : cctx) (r : rel) (i : nat) : cctx := mk_cctx ((r, i) :: cc_tab C) (cc_ty C).
+
+(** A stratum that reads none of its heads: each head's table once. *)
+Fixpoint cg_heads (C0 : cctx) (rs : list rule) (hs : list rel) (s : gstate) : option gstate :=
+  match hs with
+  | [] => Some s
+  | h :: hs' =>
+      do T <- tabof C0 h;
+      do d <- cg_head C0 rs h (XPrim PToList [XGlob T]);
+      cg_heads C0 rs hs' (mk_gstate (gs_defs s ++ [d]) (S (gs_ng s)) (set_tab (gs_ctx s) h (gs_ng s)))
+  end.
+
+(** A recursive stratum: rounds over the heads' tables until none grows. *)
+Fixpoint xglets (k i : nat) (b : ge) : ge :=
+  match i with
+  | O => b
+  | S i' => XGLet (XProj (S k) (k - i') (XVar 0)) (xglets k i' b)
+  end.
+
+Fixpoint changed_code (k : nat) (old : list nat) (j : nat) : ge :=
+  match old with
+  | [] => XConst (GB false)
+  | g :: old' =>
+      XIf (XPrim (PBin OEq) [XPrim PLen [XVar (k - S j)]; XPrim PLen [XGlob g]])
+          (changed_code k old' (S j)) (XConst (GB true))
+  end.
+
+Fixpoint round_lets (C : cctx) (rs : list rule) (hs : list rel) (olds : list nat) (k : nat) (old_all : list nat) : option ge :=
+  match hs, olds with
+  | [], [] => Some (XTup (changed_code k old_all 0 :: map (fun j => XVar (k - S j)) (seq 0 k)))
+  | h :: hs', g :: olds' =>
+      do d <- cg_head C rs h (XPrim PToList [XGlob g]);
+      do rest <- round_lets C rs hs' olds' k old_all;
+      Some (XLet d rest)
+  | _, _ => None
+  end.
+
+Definition cg_rec (fuel : nat) (rs : list rule) (hs : list rel) (s : gstate) : option gstate :=
+  let k := length hs in
+  let ng := gs_ng s in
+  let olds := seq ng k in
+  let C' := mk_cctx (combine hs olds ++ cc_tab (gs_ctx s)) (cc_ty (gs_ctx s)) in
+  do inits <- all_some (map (fun h => option_map XGlob (tabof (gs_ctx s) h)) hs);
+  do round <- round_lets C' rs hs olds k olds;
+  let loop := XWhile (XConst (GI (Z.of_nat (S fuel)))) (XTup (XConst (GB true) :: inits))
+                     (XProj (S k) 0 (XVar 0)) (xglets k k round) in
+  let s1 := add_def s loop in
+  Some (fold_left (fun st (hi : rel * nat) =>
+          mk_gstate (gs_defs st ++ [XProj (S k) (S (snd hi)) (XGlob ng)]) (S (gs_ng st)) (set_tab (gs_ctx st) (fst hi) (gs_ng st)))
+        (combine hs (seq 0 k)) s1).
+
+Definition cg_stratum (fuel : nat) (s : gstate) (rs : list rule) : option gstate :=
+  let hs := dedup_rels (map head rs) in
+  if reads_own rs then cg_rec fuel rs hs s else cg_heads (gs_ctx s) rs hs s.
+
+Fixpoint cg_strata (fuel : nat) (s : gstate) (ss : list (list rule)) : option gstate :=
+  match ss with
+  | [] => Some s
+  | rs :: ss' => do s' <- cg_stratum fuel s rs; cg_strata fuel s' ss'
+  end.
+
+(** Relation names in [str_cmp] order (the order of a sorted database). *)
+Fixpoint rins (x : rel) (l : list rel) : list rel :=
+  match l with
+  | [] => [x]
+  | y :: r => match str_cmp x y with Gt => y :: rins x r | _ => x :: l end
+  end.
+
+Definition rsort (l : list rel) : list rel := fold_right rins [] l.
+
+Fixpoint rstrict (l : list rel) : bool :=
+  match l with
+  | x :: ((y :: _) as r) => match str_cmp x y with Lt => rstrict r | _ => false end
+  | _ => true
+  end.
+
+Definition grole_of (D : list reldecl) (r : rel) : option role := option_map rrole (find_decl D r).
+
+(** A table as the facts' arguments, in order. *)
+Definition dec_table (T : nat) (ts : list ty) : ge :=
+  XRange (XConst (GI 0)) (XPrim PLen [XGlob T]) XNil
+    (XCons (XPrim (PRowDec ts) [XPrim PGet [XGlob T; XVar 0]]) (XVar 1)).
+
+Record gcode : Type := mk_gcode {
+  gc_prog : gprog;
+  gc_rels : list rel;     (* the inputs, one per declared relation *)
+  gc_outs : list rel;     (* the results: output relations, then state relations *)
+  gc_states : list rel
+}.
+
+Fixpoint cg_next (C : cctx) (rs : list rule) (hs : list rel) (s : gstate) (acc : list (nat * list ty))
+    : option (gstate * list (nat * list ty)) :=
+  match hs with
+  | [] => Some (s, acc)
+  | h :: hs' =>
+      do ts <- tyof C h; do d <- cg_head C rs h XNil;
+      cg_next C rs hs' (add_def s d) (acc ++ [(gs_ng s, ts)])
+  end.
+
+Definition gen (fuel : nat) (p : prog) : option gcode :=
+  let D := decls p in
+  let R := rsort (map rname D) in
+  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
+  let n := length R in
+  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
+  let C0 := mk_cctx (combine R (seq n n)) tys in
+  let encs := map (fun ir => match lookup tys (fst ir) with
+                             | Some ts => XPrim PArr [XFoldR (XGlob (snd ir)) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1))]
+                             | None => XBail
+                             end) (combine R (seq 0 n)) in
+  let s0 := mk_gstate encs (n + n) C0 in
+  do s1 <- cg_strata fuel s0 (strata p);
+  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
+  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
+  do s2n <- cg_next (gs_ctx s1) (next_rules p) states s1 [];
+  let (s2, nexts) := s2n in
+  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
+                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
+  Some (mk_gcode (mk_gprog (gs_defs s2) (XTup (map (fun tt => dec_table (fst tt) (snd tt)) (outt ++ nexts))))
+                 R outs states).
+
+(** ** Running it *)
+
+(** The facts of [r] in [d], as the generated program takes them. *)
+Definition rel_args (r : rel) (d : db) : list (list value) :=
+  map snd (filter (fun f => String.eqb (fst f) r) d).
+
+Definition unrows (g : gv) : option (list (list value)) :=
+  match g with
+  | GL rows => all_some (map (fun row => match row with GL l => raws l | _ => None end) rows)
+  | _ => None
+  end.
+
+(** The generated program on plain data: the facts' arguments of each input
+    relation in, those of each result relation out. Extraction runs the
+    compiled form of [p] when one is linked for it, else this definition
+    ([runtime/gen/gir_hook.ml]). *)
+Definition ir_exec_ref (p : gprog) (ins : list (list (list value))) : option (list (list (list value))) :=
+  match run_prog p (map (fun rows => GL (map (fun vs => GL (map GRaw vs)) rows)) ins) with
+  | Some (GT outs) => all_some (map unrows outs)
+  | _ => None
+  end.
+
+Definition ir_exec (p : gprog) (ins : list (list (list value))) : option (list (list (list value))) :=
+  ir_exec_ref p ins.
+
+Fixpoint facts_of (rs : list rel) (rows : list (list (list value))) : db :=
+  match rs, rows with
+  | r :: rs', vs :: rows' => map (fun a => (r, a)) vs ++ facts_of rs' rows'
+  | _, _ => []
+  end.
+
+(** One tick through the generated program: the next state and the outputs. *)
+Definition gen_run (g : gcode) (state inputs : db) : option (db * db) :=
+  let d := add_facts inputs state in
+  match ir_exec (gc_prog g) (map (fun r => rel_args r d) (gc_rels g)) with
+  | Some res =>
+      let no := length (gc_outs g) in
+      Some (facts_of (gc_states g) (skipn no res), facts_of (gc_outs g) (firstn no res))
+  | None => None
+  end.
+
+(** As the server needs it: also the facts the state gained and lost. *)
+Definition gen_tick (g : gcode) (state inputs : db) : option (db * db * db * db) :=
+  match gen_run g state inputs with
+  | Some (s', outs) => Some (s', fresh s' state, fresh state s', outs)
+  | None => None
+  end.

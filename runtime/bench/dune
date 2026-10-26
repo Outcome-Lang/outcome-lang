@@ -2,7 +2,7 @@
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof fzprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
  (modules :standard \ parload parcpu parcheck)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix))
+ (libraries ollang olc unix girrt gir_hook))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)
@@ -11,4 +11,19 @@
  (modules parload parcpu parcheck)
  (enabled_if (>= %{ocaml_version} 5.0))
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix))
+ (libraries ollang olc unix girrt gir_hook))
+
+; The suite programs' generated modules (research_notes/codegen.md), printed
+; by olgen from the proved generator's output. The .ol files are outside the
+; dune project, so they are read by path (relative to _build/default/bench).
+(rule
+ (targets gen_app.ml)
+ (action (run %{exe:../gen/olgen.exe} ../../../../bench/app.ol %{targets})))
+
+(rule
+ (targets gen_reach.ml)
+ (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/reach.ol %{targets})))
+
+(rule
+ (targets gen_report.ml)
+ (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/report.ol %{targets})))
