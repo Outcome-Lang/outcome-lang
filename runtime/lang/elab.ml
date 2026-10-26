@@ -1872,6 +1872,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("pty_write", (ROutput, [ TyInt; TyInt; TyStr ]), "output pty_write(rid: int, id: int, text: str)");
     ("pty_output", (RInput, [ TyInt; TyInt ]), "input pty_output(rid: int, id: int)");
     ("pty_exit", (RInput, [ TyInt; TyInt; TyInt ]), "input pty_exit(rid: int, id: int, code: int)");
+    ("pty_stopped", (RInput, [ TyInt; TyInt ]), "input pty_stopped(rid: int, id: int)");
     ("pty_title", (RInput, [ TyInt; TyInt; TyStr ]), "input pty_title(rid: int, id: int, title: str)");
     ("pty_bell", (RInput, [ TyInt; TyInt ]), "input pty_bell(rid: int, id: int)");
     ("pty_notify", (RInput, [ TyInt; TyInt; TyStr; TyStr ]), "input pty_notify(rid: int, id: int, title: str, body: str)");
@@ -1912,7 +1913,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
    like ol-dom.js): one event per tick, so at most one fact of each of these,
    and one host fact. *)
 let desktop_keys =
-  [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
+  [ ("pty_output", []); ("pty_exit", []); ("pty_stopped", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
     ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
     ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
 

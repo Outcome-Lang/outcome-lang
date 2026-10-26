@@ -73,13 +73,14 @@ external unsetenv : string -> unit = "ol_unsetenv"
    would pass that session's markers on to everything its terminals run, and
    an agent started there would take itself for that session's child (Claude
    Code then keeps no transcript, so the session cannot be resumed). The app
-   is a program of its own: the markers go. *)
+   is a program of its own: the markers go, and so do the settings that
+   session's shell makes for an agent (no colors, git never prompting). *)
 let () =
   if Sys.getenv_opt "CLAUDECODE" <> None then
     List.iter unsetenv
       [ "CLAUDECODE"; "CLAUDE_CODE_CHILD_SESSION"; "CLAUDE_CODE_SESSION_ID"; "CLAUDE_CODE_ENTRYPOINT"; "CLAUDE_CODE_EXECPATH";
         "CLAUDE_CODE_SESSION_ATTENDED"; "CLAUDE_CODE_MESSAGING_SOCKET"; "CLAUDE_CODE_MESSAGING_TOKEN"; "CLAUDE_PID";
-        "CLAUDE_EFFORT"; "AI_AGENT" ]
+        "CLAUDE_EFFORT"; "AI_AGENT"; "NO_COLOR"; "GIT_TERMINAL_PROMPT" ]
 
 let ev_data = 0
 let ev_exit = 1
@@ -1428,6 +1429,7 @@ and drain () =
             Hashtbl.remove by_handle h;
             p.alive <- false;
             if current p then Queue.add ("pty_exit", [ vint p.id; vint code ]) pending
+            else Queue.add ("pty_stopped", [ vint p.id ]) pending
         | None -> ()
       end
       else if kind = ev_notice then Queue.add ("notice_clicked", [ vint code ]) pending

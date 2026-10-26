@@ -16,6 +16,9 @@
 //   pty_output(rid, id)              it printed something not caused by typing
 //                                    (at most once a second per process)
 //   pty_exit(rid, id, code)          it ended
+//   pty_stopped(rid, id)             a process the app stopped (its pty fact
+//                                    gone, or changed) has ended: its files
+//                                    and folder are free
 //   pty_title(rid, id, title)        it set its title (OSC 0 or 2)
 //   pty_bell(rid, id)                it rang the bell
 //   pty_notify(rid, id, title, body) it asked for a notification (OSC 9, OSC 777)
@@ -137,6 +140,7 @@ output pty(id: int, cmd: str, cwd: str)
 output pty_write(rid: int, id: int, text: str)
 input  pty_output(rid: int, id: int)
 input  pty_exit(rid: int, id: int, code: int)
+input  pty_stopped(rid: int, id: int)
 input  pty_title(rid: int, id: int, title: str)
 input  pty_bell(rid: int, id: int)
 input  pty_notify(rid: int, id: int, title: str, body: str)
