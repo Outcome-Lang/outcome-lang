@@ -243,6 +243,17 @@ let next_rid st =
    program may not reveal, so it gets as much as it needs. *)
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
+(* [ol run --tick-budget N]: the evaluation budget of a tick. Every
+   expression a tick evaluates pays for its steps from it ([Expr.eval_b]:
+   one unit per node, plus the operands' words or bytes for arithmetic and
+   string operations), and a tick that runs out raises [Ol_budget.Over]
+   instead of going on. The budget only ever stops a tick: whenever an
+   evaluation finishes, its answer is [eval]'s ([Cost.eval_b_cost]).
+   Unlimited by default. *)
+let tick_budget = ref max_int
+
+let budgeted f = fst (Ol_budget.with_budget !tick_budget f)
+
 let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
@@ -414,11 +425,23 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  let next =
+  let next () =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.with_db st.cur state', out)) (serial_tick st inputs)
   in
-  match next with
+  match budgeted next with
+  | exception Ol_budget.Over when !Elab.sandbox ->
+      (* as with storage: whether a tick ran out could depend on what the
+         program may not reveal, so a sandboxed server stops instead *)
+      Printf.printf "  a tick ran out of its budget (--tick-budget %d); a sandboxed server stops rather than roll it back
+%!"
+        !tick_budget;
+      exit 1
+  | exception Ol_budget.Over ->
+      if not !quiet then Printf.printf "  tick ran out of its budget (tick rolled back)
+";
+      failed (Printf.sprintf "This tick ran out of its budget (--tick-budget %d), so it was rolled back
+" !tick_budget)
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (next, out) -> (
       let state' = Cur.db next in
@@ -539,7 +562,7 @@ let drain st =
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
-        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        Pool.run pl n (fun i -> results.(i) <- (try Some (budgeted (fun () -> step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs)) with _ -> None));
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
         (* the results before the first that raised *)
@@ -583,7 +606,11 @@ let drain st =
                 let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
-                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
+                (* out of budget: it runs again first in the next batch, and alone from there *)
+                let res =
+                  try budgeted (fun () -> resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i))
+                  with Ol_budget.Over -> None
+                in
                 if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
                 match res with
                 | None -> i

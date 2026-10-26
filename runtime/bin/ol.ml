@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--check-budget N] [--proof-secs S]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--bounds] [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
@@ -27,7 +27,13 @@
    proof's result depends only on what it is kept under); --fresh proves
    everything again.
    --sandbox is for untrusted programs: the network only through their to net
-   contracts (no ports or widgets), and pages that only talk to this server. *)
+   contracts (no ports or widgets), and pages that only talk to this server.
+   --bounds prints each rule's cost bound: what one solution of its body costs
+   to evaluate, as a polynomial in the sizes of the values it matched
+   (theories/Bound.v). A sandbox refuses a rule with no such bound.
+   --tick-budget N gives each tick N steps of expression evaluation (see
+   theories/Cost.v); a tick that runs out is rolled back (in a sandbox, the
+   server stops). Unlimited by default. *)
 
 open Olc
 
@@ -101,6 +107,9 @@ let strict file (p : Elab.program) =
     exit 1
   end
 
+(* --bounds: print each rule's cost bound *)
+let show_bounds = ref false
+
 let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
   pr "ok: %d relations, %d rules in %d strata (+%d next rules); verified checker accepted\n"
@@ -145,6 +154,32 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   end;
   if !Elab.sandbox then
     pr "sandboxed: the network only through those requests; pages may only load from and link to this server\n";
+  (* cost bounds of the rules (theories/Bound.v, ebound_sound) *)
+  let bounds = List.map (fun ((r : Oc_core.rule), (pos : Ast.pos)) -> (r, pos, Bounds.rule r)) p.Elab.rules_at in
+  let unbounded = List.filter_map (fun (_, pos, b) -> match b with Error f -> Some (pos, f) | Ok _ -> None) bounds in
+  let degree =
+    List.fold_left (fun d (_, _, b) -> match b with Ok (c, _) -> max d (Bounds.degree_of c) | Error _ -> d) 0 bounds
+  in
+  if unbounded = [] then
+    pr "cost of each rule bounded by a polynomial of degree %d in the sizes of what it matched (theories/Bound.v)%s\n"
+      degree (if !show_bounds then ":" else "; --bounds shows them")
+  else
+    List.iter
+      (fun ((pos : Ast.pos), (f : Bounds.failure)) ->
+        pr "warning: line %d: no bound on this rule's cost%s; a sandbox refuses it\n" pos.line
+          (match f.Bounds.acc with
+           | Some a ->
+               Printf.sprintf " (a fold can make its accumulator %s more than a fixed amount bigger at each step)"
+                 (Bounds.visible a)
+           | None -> ""))
+      unbounded;
+  if !show_bounds then
+    List.iter
+      (fun ((r : Oc_core.rule), (pos : Ast.pos), b) ->
+        match b with
+        | Ok (c, names) -> pr "  %-4d %s: %s\n" pos.line r.Oc_core.head (Bounds.show c names)
+        | Error _ -> ())
+      bounds;
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
     List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report
@@ -275,10 +310,22 @@ let () =
     | _ :: r -> secs r
     | [] -> ()
   in
+  (* --tick-budget N, wherever it is *)
+  let rec tick_budget = function
+    | "--tick-budget" :: n :: _ -> (
+        match int_of_string_opt n with
+        | Some k when k > 0 -> Server.tick_budget := k
+        | _ -> Printf.eprintf "--tick-budget takes a positive number of steps
+"; exit 2)
+    | _ :: r -> tick_budget r
+    | [] -> ()
+  in
+  tick_budget (Array.to_list Sys.argv);
   secs (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
      for one host. A sandboxed program gets no others. *)
   (match Array.to_list Sys.argv with
@@ -409,7 +456,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--tick-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -432,8 +479,8 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = client_of file p in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--bounds") :: r -> opts port db import r
+        | ("--check-budget" | "--tick-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r

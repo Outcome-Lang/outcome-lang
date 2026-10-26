@@ -496,6 +496,224 @@ Definition eval_binop (o : binop) (a b : value) : option value :=
   | _, _, _ => None
   end.
 
+(** ** Evaluation within a budget
+
+    [eval_b E e b] evaluates [e] as [eval] does, but pays for every step from
+    the budget [b] before taking it, and gives up ([ROver]) as soon as a step
+    costs more than is left. A step's cost is known before it runs, from the
+    sizes of its operands, and bounds both its work and what it allocates: one
+    unit for every expression node and fold iteration, plus, for arithmetic and
+    string operations, a cost from the operands' machine words or bytes.
+    [Cost.v] shows that it computes exactly what [eval] does whenever it does
+    not give up, that every evaluation has one fixed cost, and that any budget
+    at least that cost suffices. *)
+
+Inductive res (A : Type) : Type :=
+| ROk (a : A) (b : nat)   (* the result, and the budget left *)
+| RStuck                  (* [eval] gives [None] *)
+| ROver.                  (* the budget ran out *)
+Arguments ROk {A} a b.
+Arguments RStuck {A}.
+Arguments ROver {A}.
+
+(** The budget left after paying [c] from [b]; [spend] uses it only when
+    [c <= b], so it runs as machine subtraction (no clamping at 0). *)
+Definition bleft (b c : nat) : nat := b - c.
+
+(** Pays [c] from [b] and continues with what is left. *)
+Definition spend {A} (c b : nat) (k : nat -> res A) : res A :=
+  if Nat.leb c b then k (bleft b c) else ROver.
+
+Definition rbind {A B} (r : res A) (k : A -> nat -> res B) : res B :=
+  match r with
+  | ROk a b => k a b
+  | RStuck => RStuck
+  | ROver => ROver
+  end.
+
+(** The machine words of an integer. [zwords] runs as Zarith's [numbits];
+    [runtime/test/cost_agrees.ml] checks it against [zwords_ref]. *)
+Definition zwords_ref (z : Z) : nat := S (Z.to_nat (Z.log2 (Z.abs z) + 1) / 64).
+Definition zwords (z : Z) : nat := zwords_ref z.
+
+(** Decimal printing of an integer of [w] words: about 19 digits per word, each
+    found by a pass over the bits. *)
+Definition k_show1 : nat := 100.
+Definition k_show : nat := 1300.
+
+Definition show_cost (w : nat) : nat := if Nat.leb w 1 then k_show1 else k_show * w * w.
+
+(** Parsing [n] digits: one multiply-add per digit, over the words read so far. *)
+Definition parse_cost (n : nat) : nat := 3 * n + n * (n / 16 + 1).
+
+(** Structural equality, paying one unit per node and the size of each integer
+    or string compared. *)
+Fixpoint veq_b (x y : value) (b : nat) {struct x} : res bool :=
+  spend 1 b (fun b =>
+  match x, y with
+  | VUnit, VUnit => ROk true b
+  | VBool p, VBool q => ROk (Bool.eqb p q) b
+  | VInt p, VInt q => spend (zwords p) b (fun b => ROk (Z.eqb p q) b)
+  | VStr s, VStr t => spend (String.length s) b (fun b => ROk (String.eqb s t) b)
+  | VPair a1 a2, VPair c1 c2 =>
+      rbind (veq_b a1 c1 b) (fun r b => if r then veq_b a2 c2 b else ROk false b)
+  | VCons a1 a2, VCons c1 c2 =>
+      rbind (veq_b a1 c1 b) (fun r b => if r then veq_b a2 c2 b else ROk false b)
+  | VInl a, VInl c => veq_b a c b
+  | VInr a, VInr c => veq_b a c b
+  | VNil, VNil => ROk true b
+  | _, _ => ROk false b
+  end).
+
+(** [strs_of], paying for each string as it goes (for [join]). *)
+Fixpoint strs_of_b (v : value) (b : nat) : res (list string) :=
+  spend 1 b (fun b =>
+  match v with
+  | VNil => ROk [] b
+  | VCons (VStr s) t =>
+      spend (String.length s) b (fun b => rbind (strs_of_b t b) (fun l b => ROk (s :: l) b))
+  | _ => RStuck
+  end).
+
+Definition unop_b (o : unop) (v : value) (b : nat) : res value :=
+  match o, v with
+  | ONot, VBool x => ROk (VBool (negb x)) b
+  | ONeg, VInt z => spend (zwords z) b (fun b => ROk (VInt (- z)) b)
+  | OStrLen, VStr s => ROk (VInt (Z.of_nat (String.length s))) b
+  | OShow, VInt z => spend (show_cost (zwords z)) b (fun b => ROk (VStr (show_int z)) b)
+  | OEscape, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (escape s)) b)
+  | OParseInt, VStr s => spend (parse_cost (String.length s)) b (fun b => ROk (VInt (parse_int s)) b)
+  | OChars, VStr s =>
+      spend (10 * String.length s) b (fun b => ROk (chars_val (list_ascii_of_string s)) b)
+  | OLower, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (lower s)) b)
+  | OUpper, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (upper s)) b)
+  | OJoin, v => rbind (strs_of_b v b) (fun l b => ROk (VStr (String.concat "" l)) b)
+  | _, _ => RStuck
+  end.
+
+Definition binop_b (o : binop) (x y : value) (b : nat) : res value :=
+  match o, x, y with
+  | OAdd, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VInt (p + q)) b)
+  | OSub, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VInt (p - q)) b)
+  | OMul, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p * q)) b)
+  | ODiv, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p / q)) b)
+  | OMod, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p mod q)) b)
+  | OLt, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VBool (p <? q)%Z) b)
+  | OLe, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VBool (p <=? q)%Z) b)
+  | OEq, x, y => rbind (veq_b x y b) (fun r b => ROk (VBool r) b)
+  | OAnd, VBool p, VBool q => ROk (VBool (p && q)) b
+  | OOr, VBool p, VBool q => ROk (VBool (p || q)) b
+  | OConcat, VStr s, VStr t =>
+      spend (String.length s + String.length t) b (fun b => ROk (VStr (String.append s t)) b)
+  | OPrefix, VStr s, VStr t => spend (String.length s) b (fun b => ROk (VBool (String.prefix s t)) b)
+  | _, _, _ => RStuck
+  end.
+
+(** A right fold, paying one unit per element; [ev h acc] is the body. *)
+Fixpoint fold_b (ev : value -> value -> nat -> res value) (vi v : value) (b : nat) : res value :=
+  spend 1 b (fun b =>
+  match v with
+  | VNil => ROk vi b
+  | VCons h t => rbind (fold_b ev vi t b) (ev h)
+  | _ => RStuck
+  end).
+
+Fixpoint eval_b (E : env) (e : expr) (b : nat) {struct e} : res value :=
+  spend 1 b (fun b =>
+  match e with
+  | EVar x => match lookup E x with Some v => ROk v b | None => RStuck end
+  | EConst v _ => ROk v b
+  | EUn o a => rbind (eval_b E a b) (unop_b o)
+  | EBin o a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (binop_b o va))
+  | EPair a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (fun vc b => ROk (VPair va vc) b))
+  | EFst a => rbind (eval_b E a b) (fun v b => match v with VPair va _ => ROk va b | _ => RStuck end)
+  | ESnd a => rbind (eval_b E a b) (fun v b => match v with VPair _ vc => ROk vc b | _ => RStuck end)
+  | EInl _ a => rbind (eval_b E a b) (fun v b => ROk (VInl v) b)
+  | EInr _ a => rbind (eval_b E a b) (fun v b => ROk (VInr v) b)
+  | ECase a x l y r =>
+      rbind (eval_b E a b) (fun v b =>
+        match v with
+        | VInl w => eval_b ((x, w) :: E) l b
+        | VInr w => eval_b ((y, w) :: E) r b
+        | _ => RStuck
+        end)
+  | EIf c a d =>
+      rbind (eval_b E c b) (fun v b =>
+        match v with
+        | VBool true => eval_b E a b
+        | VBool false => eval_b E d b
+        | _ => RStuck
+        end)
+  | ELet x a c => rbind (eval_b E a b) (fun v b => eval_b ((x, v) :: E) c b)
+  | ENil _ => ROk VNil b
+  | ECons h tl => rbind (eval_b E h b) (fun vh b => rbind (eval_b E tl b) (fun vt b => ROk (VCons vh vt) b))
+  | EFold l i x acc body =>
+      rbind (eval_b E l b) (fun vl b =>
+      rbind (eval_b E i b) (fun vi b =>
+        fold_b (fun h va => eval_b ((x, h) :: (acc, va) :: E) body) vi vl b))
+  end).
+
+(** [eval], once more: what the runtime runs when no evaluation budget is set
+    (the realization of [eval] in [Extract.v]). [Cost.eval_u_eq] shows it is
+    [eval]. *)
+Fixpoint eval_u (E : env) (e : expr) : option value :=
+  match e with
+  | EVar x => lookup E x
+  | EConst v _ => Some v
+  | EUn o a => match eval_u E a with Some va => eval_unop o va | None => None end
+  | EBin o a b =>
+      match eval_u E a, eval_u E b with
+      | Some va, Some vb => eval_binop o va vb
+      | _, _ => None
+      end
+  | EPair a b =>
+      match eval_u E a, eval_u E b with
+      | Some va, Some vb => Some (VPair va vb)
+      | _, _ => None
+      end
+  | EFst a => match eval_u E a with Some (VPair va _) => Some va | _ => None end
+  | ESnd a => match eval_u E a with Some (VPair _ vb) => Some vb | _ => None end
+  | EInl _ a => match eval_u E a with Some va => Some (VInl va) | None => None end
+  | EInr _ a => match eval_u E a with Some va => Some (VInr va) | None => None end
+  | ECase a x l y r =>
+      match eval_u E a with
+      | Some (VInl v) => eval_u ((x, v) :: E) l
+      | Some (VInr v) => eval_u ((y, v) :: E) r
+      | _ => None
+      end
+  | EIf c a b =>
+      match eval_u E c with
+      | Some (VBool true) => eval_u E a
+      | Some (VBool false) => eval_u E b
+      | _ => None
+      end
+  | ELet x a b => match eval_u E a with Some va => eval_u ((x, va) :: E) b | None => None end
+  | ENil _ => Some VNil
+  | ECons h tl =>
+      match eval_u E h, eval_u E tl with
+      | Some vh, Some vt => Some (VCons vh vt)
+      | _, _ => None
+      end
+  | EFold l i x acc b =>
+      match eval_u E l, eval_u E i with
+      | Some vl, Some vi =>
+          (fix go (v : value) : option value :=
+             match v with
+             | VNil => Some vi
+             | VCons h t =>
+                 match go t with
+                 | Some va => eval_u ((x, h) :: (acc, va) :: E) b
+                 | None => None
+                 end
+             | _ => None
+             end) vl
+      | _, _ => None
+      end
+  end.
+
 Fixpoint eval (E : env) (e : expr) : option value :=
   match e with
   | EVar x => lookup E x

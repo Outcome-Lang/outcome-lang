@@ -190,6 +190,8 @@ module Coq_Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val size : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
@@ -285,6 +287,10 @@ module Z :
   val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val abs : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
@@ -2626,7 +2632,96 @@ val eval_unop : unop -> value -> value option
 
 val eval_binop : binop -> value -> value -> value option
 
+type 'a res =
+| ROk of 'a * int
+| RStuck
+| ROver
+
+val zwords_ref : Big_int_Z.big_int -> int
+
+val show_cost : int -> int
+
+val parse_cost : int -> int
+
+val veq_b : value -> value -> int -> bool res
+
+val strs_of_b : value -> int -> string list res
+
+val unop_b : unop -> value -> int -> value res
+
+val binop_b : binop -> value -> value -> int -> value res
+
+val fold_b :
+  (value -> value -> int -> value res) -> value -> value -> int -> value res
+
+val eval_b : env -> expr -> int -> value res
+
+val eval_u : env -> expr -> value option
+
 val eval : env -> expr -> value option
+
+val vsize : value -> int
+
+type bexp =
+| BC of int
+| BV of int
+| BAdd of bexp * bexp
+| BMul of bexp * bexp
+| BMax of bexp * bexp
+
+val bment : int -> bexp -> bool
+
+val bfresh : int -> bexp -> bool
+
+val lin : int -> bexp -> bexp option
+
+val usize : unop -> bexp -> bexp
+
+val ucost : unop -> bexp -> bexp
+
+val bsize : binop -> bexp -> bexp -> bexp
+
+val bcost : binop -> bexp -> bexp -> bexp
+
+type shape =
+| SL of bexp
+| SP of shape * shape
+
+val flat : shape -> bexp
+
+val join0 : shape -> shape -> shape
+
+val shape_of : value -> shape
+
+val sfst : shape -> shape
+
+val ssnd : shape -> shape
+
+val nleaves : shape -> int
+
+val leaves : shape -> bexp list
+
+val absh : shape -> int -> shape
+
+val comps : shape -> shape -> bexp list option
+
+val fill : shape -> bexp list -> shape
+
+val msubst : int -> bexp list -> bexp -> bexp
+
+val lins : int -> int -> bexp list -> bexp list option
+
+val fstep : int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list
+
+val iter : int -> (bexp list -> bexp list) -> bexp list -> bexp list
+
+val bexp_eq_dec : bexp -> bexp -> bool
+
+val bexps_eqb : bexp list -> bexp list -> bool
+
+val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
+
+val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
 
 type rel = string
 
@@ -3081,7 +3176,7 @@ val pscale : Big_int_Z.big_int -> poly -> poly
 
 val pvar : tm -> poly
 
-val lin : tm -> poly
+val lin0 : tm -> poly
 
 val ins0 :
   tm -> Big_int_Z.big_int -> (tm * Big_int_Z.big_int) list ->

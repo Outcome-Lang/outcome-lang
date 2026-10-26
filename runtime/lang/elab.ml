@@ -2147,6 +2147,25 @@ let compile ?(file = "") (src : string) : program =
     | (_, p) :: _ -> error p "internal compiler error: the verified checker rejects this rule"
     | [] -> error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the strata"
   end;
+  (* a sandbox needs a bound on what every rule costs (Bound.ebound_sound):
+     no fold may grow its accumulator by more than a fixed amount per step *)
+  if !sandbox then
+    List.iter
+      (fun ((r : C.rule), p) ->
+        match Bounds.rule r with
+        | Ok _ -> ()
+        | Error f ->
+            let why =
+              match f.Bounds.acc with
+              | Some a ->
+                  let a = Bounds.visible a in
+                  Printf.sprintf
+                    "a fold can make its accumulator %s more than a fixed amount bigger at each step (as %s * %s or %s ++ %s would), so its cost can grow exponentially with the length of its list"
+                    a a a a a
+              | None -> "the analysis cannot bound one of its expressions"
+            in
+            error p "a sandboxed program needs a bound on what each rule costs, and this one has none: %s" why)
+      rules;
   let init_at =
     List.filter_map
       (function

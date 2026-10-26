@@ -5,6 +5,8 @@
 theories/Types.v
 theories/Order.v
 theories/Expr.v
+theories/Cost.v
+theories/Bound.v
 theories/Rules.v
 theories/Safety.v
 theories/Semantics.v
