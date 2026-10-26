@@ -1,8 +1,10 @@
 // Outbound requests under a contract.
 //
 // POST /ask with q=...: the question is kept and sent to an answering
-// service. The answer comes back on a later tick, as the event
-// answer_reply, and is kept with the question. GET / lists both.
+// service. The reply comes back on a later tick, as the event answer_reply;
+// its body is JSON, and the field the contract declares (reply json(...))
+// comes with it as answer_data, decoded by the verified decoder
+// (theories/Json.v). The answer is kept with the question. GET / lists both.
 //
 // The contract of `answer` says exactly what may leave: the question's text
 // and the instruction in front of it, and only when a question is posted.
@@ -27,7 +29,8 @@ to net answer(id: int, question: str, model = "small")
   header "Authorization" = "Bearer " ++ secret ANSWER_KEY
   id from request.rid
   question from form.value[key = "q"], "Answer briefly: "
-  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST".
+  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST"
+  reply json(answer: str).
 
 state asked(id: int, q: str)
 state answered(id: int, text: str)
@@ -46,9 +49,11 @@ next asked(id, q) :- asked(id, q), not posted(id, _).
 answer(rid, rid, "Answer briefly: " ++ q) :- posted(rid, q).
 redirect(rid, "/") :- request(rid, "POST", "/ask").
 
-// the reply, when it comes, for a question that was asked
-next answered(id, b) :- answer_reply(_, id, _, 200, b), asked(id, _), not answered(id, _).
-next answered(id, "(the service failed)") :- answer_reply(_, id, _, s, _), s != 200, asked(id, _), not answered(id, _).
+// the reply, when it comes, for a question that was asked: its answer field,
+// or, for a failed request or a body without one, a note that it failed
+next answered(id, a) :- answer_data(_, id, _, a), asked(id, _), not answered(id, _).
+next answered(id, "(the service failed)") :-
+  answer_reply(_, id, _, _, _), not answer_data(_, id, _, _), asked(id, _), not answered(id, _).
 next answered(id, t) :- answered(id, t).
 
 fn row(q: str, a: str) = "<li><b>" ++ escape(q) ++ "</b> " ++ escape(a) ++ "</li>".

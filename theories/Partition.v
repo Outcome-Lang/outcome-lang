@@ -440,7 +440,7 @@ Lemma lit_transfer : forall sp pi P Q s l,
   (forall x ps vs, l = LNeg x ps -> kept sp pi (x, vs) -> Q (x, vs) -> P (x, vs)) ->
   holds P s l -> holds Q s l.
 Proof.
-  intros sp pi P Q s l Hk Hpos Hneg H. destruct l as [x ps | x ps | y e | e]; simpl in *; auto.
+  intros sp pi P Q s l Hk Hpos Hneg H. destruct l as [x ps | x ps | y e | e | y e]; simpl in *; auto.
   - destruct H as [ws [Hw Hm]]. exists ws. split; [| exact Hm].
     eapply Hpos; [reflexivity | eapply Hk; [reflexivity | exact Hm] | exact Hw].
   - intros [ws [Hw Hm]]. apply H. exists ws. split; [| exact Hm].
@@ -848,7 +848,7 @@ Lemma check_body_ext : forall D ls G G', check_body D G ls = Some G' -> ctx_ext 
 Proof.
   intros D. induction ls as [|l ls IH]; intros G G' H; simpl in H.
   - inversion H; subst. intros x t Hx. exact Hx.
-  - destruct l as [r ps | r ps | x e | e].
+  - destruct l as [r ps | r ps | x e | e | x e].
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_pats G ps ts) as [G1|] eqn:Hp; [| discriminate].
       destruct (check_pats_ext _ _ _ _ Hp) as [He _]. intros y t Hy. apply (IH G1 G' H), He, Hy.
@@ -858,6 +858,10 @@ Proof.
       intros y ty Hy. apply (IH _ G' H). simpl. destruct (String.eqb y x) eqn:E; [| exact Hy].
       apply String.eqb_eq in E. subst. congruence.
     + destruct (typeof G e) as [[]|]; try discriminate. apply (IH G G' H).
+    + destruct (lookup G x) eqn:Hx; [discriminate |].
+      destruct (typeof G e) as [[| | | | ? ? | ? ? | t]|]; try discriminate.
+      intros y ty Hy. apply (IH _ G' H). simpl. destruct (String.eqb y x) eqn:E; [| exact Hy].
+      apply String.eqb_eq in E. subst. congruence.
 Qed.
 
 Lemma check_body_bound : forall D ls G G', check_body D G ls = Some G' ->
@@ -865,7 +869,7 @@ Lemma check_body_bound : forall D ls G G', check_body D G ls = Some G' ->
 Proof.
   intros D. induction ls as [|l0 ls IH]; intros G G' H l y ps Hl Ha x Hx; [destruct Hl |]. simpl in H.
   destruct Hl as [<- | Hl].
-  - destruct l0 as [r qs | r qs | z e | e]; simpl in Ha; inversion Ha; subst.
+  - destruct l0 as [r qs | r qs | z e | e | z e]; simpl in Ha; inversion Ha; subst.
     + destruct (cols D y) as [ts|]; [| discriminate].
       destruct (check_pats G ps ts) as [G1|] eqn:Hp; [| discriminate].
       destruct (check_pats_ext _ _ _ _ Hp) as [_ Hv]. specialize (Hv x Hx).
@@ -876,13 +880,15 @@ Proof.
       pose proof (check_neg_bound _ _ _ Hn x Hx) as Hb.
       destruct (lookup G x) as [t|] eqn:Hlx; [| contradiction].
       rewrite (check_body_ext _ _ _ _ H x t Hlx). discriminate.
-  - destruct l0 as [r qs | r qs | z e | e].
+  - destruct l0 as [r qs | r qs | z e | e | z e].
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_pats G qs ts) as [G1|]; [| discriminate]. eapply IH; eauto.
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_neg_pats G qs ts); [| discriminate]. eapply IH; eauto.
     + destruct (lookup G z); [discriminate |]. destruct (typeof G e); [| discriminate]. eapply IH; eauto.
     + destruct (typeof G e) as [[]|]; try discriminate. eapply IH; eauto.
+    + destruct (lookup G z); [discriminate |].
+      destruct (typeof G e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eapply IH; eauto.
 Qed.
 
 Lemma body_var_occurs : forall sp ls x, body_var sp ls = Some (Some x) ->

@@ -217,6 +217,7 @@ Fixpoint body_hyps_n (I : props) (j : nat) (ls : list literal) : list hf :=
       | Some t => guard_hf nmap e :: body_hyps_n I j ls'
       | None => guard_hf nmap e :: body_hyps_n I j ls'
       end
+  | LIn _ _ :: ls' => body_hyps_n I j ls' (* an element of a list: nothing more is known of it *)
   end.
 
 Fixpoint head_eqs_n (mkh : nat -> atom) (i : nat) (es : list expr) : list hf :=
@@ -267,7 +268,7 @@ Proof.
   inversion Hall as [|l' ls' Hl Hls]; subst.
   assert (Hinv' : body_inv I P Q s ls).
   { intros x ps vs Hin. apply Hinv. right. exact Hin. }
-  destruct l as [r ps | r ps | x e | e]; simpl in Hf.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl in Hf.
   - apply Forall_app. split.
     + destruct (Hf 0 r ps eq_refl) as [vs [Hp [Hm Hc]]].
       rewrite Nat.add_0_r in Hc. unfold inst_hyps_n. apply Forall_app. split.
@@ -286,6 +287,7 @@ Proof.
     simpl. rewrite (Hs x v Hx), (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
   - destruct (tr nmap e); constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
+  - apply IH; auto.
 Qed.
 
 Lemma head_eqs_n_hold : forall mkh V s es i k,
@@ -332,7 +334,7 @@ Lemma insts_facts_len : forall P s ls, Forall (holds P s) ls ->
 Proof.
   intros P s ls H. induction H as [|l ls Hl Hls IH]; simpl.
   - exists []. split; [reflexivity |]. intros k r ps Hn. destruct k; discriminate.
-  - destruct IH as [fs [Hlen IH]]. destruct l as [r ps | r ps | x e | e]; try (exists fs; split; [exact Hlen | exact IH]).
+  - destruct IH as [fs [Hlen IH]]. destruct l as [r ps | r ps | x e | e | x e]; try (exists fs; split; [exact Hlen | exact IH]).
     destruct Hl as [vs [Hf Hm]]. exists (vs :: fs). split; [simpl; f_equal; exact Hlen |].
     intros [|k] r' ps' Hn; simpl in Hn.
     + inversion Hn; subst. simpl. auto.
@@ -623,7 +625,7 @@ Lemma check_body_keeps : forall ls D G0 G, check_body D G0 ls = Some G ->
 Proof.
   induction ls as [|l ls IH]; intros D G0 G Hc x t Hx; simpl in Hc.
   - inversion Hc; subst. exact Hx.
-  - destruct l as [r ps | r ps | y e | e].
+  - destruct l as [r ps | r ps | y e | e | y e].
     + destruct (cols D r) as [ts|]; try discriminate.
       destruct (check_pats G0 ps ts) as [G1|] eqn:Hp; try discriminate.
       destruct (check_pats_ext _ _ _ _ Hp) as [Hext _]. eapply IH; eauto.
@@ -633,6 +635,10 @@ Proof.
       eapply IH; [exact Hc |]. simpl. destruct (String.eqb x y) eqn:E; [| exact Hx].
       apply String.eqb_eq in E. subst. congruence.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eapply IH; eauto.
+    + destruct (lookup G0 y) eqn:Hy; try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate.
+      eapply IH; [exact Hc |]. simpl. destruct (String.eqb x y) eqn:E; [| exact Hx].
+      apply String.eqb_eq in E. subst. congruence.
 Qed.
 
 Lemma neg_vars_bound : forall ls D G0 G, check_body D G0 ls = Some G ->
@@ -645,11 +651,13 @@ Proof.
     pose proof (check_neg_bound _ _ _ Hn x Hx) as Hb.
     destruct (lookup G0 x) as [t|] eqn:Hx0; [| contradiction].
     rewrite (check_body_keeps _ _ _ _ Hc x t Hx0). discriminate.
-  - destruct l as [r' ps' | r' ps' | y e | e].
+  - destruct l as [r' ps' | r' ps' | y e | e | y e].
     + destruct (cols D r'); try discriminate. destruct (check_pats G0 ps' l); try discriminate. eauto.
     + destruct (cols D r'); try discriminate. destruct (check_neg_pats G0 ps' l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e); try discriminate. eauto.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma args_pats : forall mkv V s ps vs,
@@ -687,11 +695,12 @@ Proof.
     destruct (HE x t HG) as [v [Hv _]]. eauto. }
   clear Hall.
   induction ls as [|l ls IH] in Hq, Hneg |- *; [contradiction |].
-  destruct l as [r ps | r ps | x e | e]; simpl in Hq.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl in Hq.
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - destruct Hq as [<- | Hq].
     + apply Hneg; [left; reflexivity | left; reflexivity].
     + apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | right; exact Hin].
+  - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
 Qed.
@@ -956,7 +965,7 @@ Proof.
   inversion He; subst q eqs ts'. clear He.
   set (fvs := first_vars ps) in *. set (s := fire_env fvs vs).
   unfold closure_of in Hco. destruct (ragg rq) eqn:Hagg; try discriminate.
-  destruct (body rq) as [|[s0 ps' | | |] rest] eqn:Hb; try discriminate.
+  destruct (body rq) as [|[s0 ps' | | | |] rest] eqn:Hb; try discriminate.
   destruct (guards_of rest) as [gs'|] eqn:Hg; try discriminate.
   inversion Hco; subst s0 ps' gs'. clear Hco.
   pose proof (guards_of_spec _ _ Hg) as Hrest.
@@ -1249,7 +1258,7 @@ Lemma binds_holds : forall P s ls x e, Forall (holds P s) ls -> In (x, e) (binds
 Proof.
   intros P s ls x e Hf Hin. unfold binds in Hin. apply in_flat_map in Hin as [l [Hl Hx]].
   rewrite Forall_forall in Hf. pose proof (Hf l Hl) as H.
-  destruct l as [r ps | r ps | y e' | e']; simpl in Hx; try contradiction.
+  destruct l as [r ps | r ps | y e' | e' | y e']; simpl in Hx; try contradiction.
   destruct Hx as [E | []]. injection E as <- <-. exact H.
 Qed.
 
@@ -1291,7 +1300,7 @@ Proof.
     simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
-Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
   | Some G1, Some G2, Some ts =>
@@ -1317,7 +1326,7 @@ Lemma neg_queries_simple : forall mkv ls, (forall x, simple (TA (mkv x)) = true)
   forallb q_simple (neg_queries mkv ls) = true.
 Proof.
   intros mkv ls Hm. induction ls as [|l ls IH]; [reflexivity |].
-  destruct l as [r ps | r ps | x e | e]; simpl; auto.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl; auto.
   rewrite IH, andb_true_r. unfold q_simple. simpl. apply forallb_forall. intros a Ha.
   apply in_map_iff in Ha as [p [<- _]]. destruct p as [x| |c]; simpl; auto. exact (Hm x).
 Qed.
@@ -1343,8 +1352,8 @@ Qed.
 Lemma in_seq_lt : forall i n, In i (seq 0 n) -> i < n.
 Proof. intros i n H. apply in_seq in H. lia. Qed.
 
-Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
-  key_pair D I K defs ks r1 r2 = None ->
+Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair0 D I K defs ks r1 r2 = None ->
   cols D (head r1) = Some ts ->
   typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
   (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
@@ -1356,7 +1365,7 @@ Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
   project ks vs1 = project ks vs2 -> vs1 = vs2.
 Proof.
   intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl Hb1 Hb2 He1 He2 Ht1 Ht2 Hp.
-  unfold key_pair in Hk.
+  unfold key_pair0 in Hk.
   destruct (check_body D [] (body r1)) as [G1|] eqn:Hg1; try discriminate.
   destruct (check_body D [] (body r2)) as [G2|] eqn:Hg2; try discriminate.
   rewrite Hc in Hk.
@@ -1474,6 +1483,42 @@ Proof.
       apply value_eqb_eq in Eb. contradiction.
 Qed.
 
+(** The pair check proper. Its closures (a one-atom rule firing forward
+    from a fact the pair reads) only ever meet a contradiction through a
+    fact the two rules ask about with [not]: nothing else says that a fact
+    asked about is missing. So only the rules making a relation the pair
+    negates are offered, and the rest are left out, which is always sound
+    (fewer hypotheses). With many one-atom rules reading what the pair reads
+    (many rules for one reply, each on its own path), this keeps one pair's
+    proof from growing with the program. *)
+Definition neg_rels (ls : list literal) : list rel :=
+  flat_map (fun l => match l with LNeg r _ => [r] | _ => [] end) ls.
+
+Definition closure_rules (b1 b2 : list literal) (defs : list rule) : list rule :=
+  filter (fun rq => existsb (String.eqb (head rq)) (neg_rels b1 ++ neg_rels b2)) defs.
+
+Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+    (ks : list nat) (r1 r2 : rule) : option (list lit) :=
+  key_pair0 D I K (closure_rules (body r1) (body r2) defs) ks r1 r2.
+
+Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair D I K defs ks r1 r2 = None ->
+  cols D (head r1) = Some ts ->
+  typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
+  (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
+  (forall rq, In rq defs -> check_rule D rq = true) ->
+  (forall rq f, In rq defs -> consequence (in_db d) rq f -> In f d) ->
+  Forall (holds (in_db d) s1) (body r1) -> Forall (holds (in_db d) s2) (body r2) ->
+  eval_exprs s1 (head_args r1) = Some vs1 -> eval_exprs s2 (head_args r2) = Some vs2 ->
+  check_values vs1 ts = true -> check_values vs2 ts = true ->
+  project ks vs1 = project ks vs2 -> vs1 = vs2.
+Proof.
+  intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl.
+  eapply key_pair0_sound; [exact Hk | exact Hc | exact Hty | exact Hall | exact HK | |].
+  - intros rq Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hdefs rq Hrq).
+  - intros rq f Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hcl rq f Hrq).
+Qed.
+
 (** ** Every derived fact has a rule that made it *)
 
 Theorem strata_supported : forall ss B M, strata_model ss B M -> strat_ok ss = true ->
@@ -1513,15 +1558,47 @@ Definition const_clash (ks : list nat) (r1 r2 : rule) : bool :=
                     | _, _ => false
                     end) ks.
 
+(** Each unordered pair of [rs] once: a rule with itself, and with each
+    rule after it. A key is symmetric (two facts that agree on it are the
+    same, whichever came from which rule), so one order of each pair is
+    enough. *)
+Fixpoint tri_ok (f : rule -> rule -> bool) (rs : list rule) : bool :=
+  match rs with
+  | [] => true
+  | r :: rest => f r r && forallb (f r) rest && tri_ok f rest
+  end.
+
+Lemma tri_ok_pair : forall f rs r1 r2, tri_ok f rs = true -> In r1 rs -> In r2 rs -> f r1 r2 = true \/ f r2 r1 = true.
+Proof.
+  intros f. induction rs as [|r rest IH]; intros r1 r2 H H1 H2; [contradiction |].
+  simpl in H. apply andb_true_iff in H as [H Ht]. apply andb_true_iff in H as [Hrr Hf].
+  rewrite forallb_forall in Hf.
+  destruct H1 as [<- | H1]; destruct H2 as [<- | H2].
+  - left. exact Hrr.
+  - left. apply Hf, H2.
+  - right. apply Hf, H1.
+  - apply IH; assumption.
+Qed.
+
+Lemma tri_ok_mono : forall (f g : rule -> rule -> bool) rs, (forall a b, g a b = true -> f a b = true) ->
+  tri_ok g rs = true -> tri_ok f rs = true.
+Proof.
+  intros f g. induction rs as [|r rest IH]; intros Hfg H; [reflexivity |].
+  simpl in *. apply andb_true_iff in H as [H Ht]. apply andb_true_iff in H as [Hrr Hg].
+  rewrite (Hfg _ _ Hrr), (IH Hfg Ht). simpl.
+  rewrite forallb_forall in Hg. rewrite andb_true_r. apply forallb_forall. intros x Hx. apply Hfg, Hg, Hx.
+Qed.
+
+Definition key_pair_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+    (R : rel) (ks : list nat) (r1 r2 : rule) : bool :=
+  negb (String.eqb (head r1) R && String.eqb (head r2) R)
+  || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
+      && (const_clash ks r1 r2
+          || match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end)).
+
 Definition key_rules_pairs_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (R : rel) (ks : list nat) (rs : list rule) : bool :=
-  forallb (fun r1 =>
-    forallb (fun r2 =>
-      negb (String.eqb (head r1) R && String.eqb (head r2) R)
-      || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-          && (const_clash ks r1 r2
-              || match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end)))
-      rs) rs.
+  tri_ok (key_pair_ok D I K defs R ks) rs.
 
 
 
@@ -1592,16 +1669,28 @@ Proof.
   unfold value_eqb in Hc. destruct (value_eq_dec v2 v2); [discriminate | contradiction].
 Qed.
 
-Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
-  key_rules_pairs_ok D I K defs R ks rs = true -> In r1 rs -> In r2 rs -> head r1 = R -> head r2 = R ->
+Lemma key_pair_ok_parts : forall D I K defs R ks r1 r2,
+  key_pair_ok D I K defs R ks r1 r2 = true -> head r1 = R -> head r2 = R ->
   ragg r1 = None /\ ragg r2 = None /\ (const_clash ks r1 r2 = true \/ key_pair D I K defs ks r1 r2 = None).
 Proof.
-  intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
-  rewrite forallb_forall in H. specialize (H r1 H1). rewrite forallb_forall in H. specialize (H r2 H2).
+  intros D I K defs R ks r1 r2 H E1 E2. unfold key_pair_ok in H.
   rewrite E1, E2, !String.eqb_refl in H. simpl in H.
   destruct (ragg r1), (ragg r2); try discriminate.
   destruct (const_clash ks r1 r2); [auto |].
   destruct (key_pair D I K defs ks r1 r2); try discriminate. auto.
+Qed.
+
+(** For two rules of [rs], one order of the pair was checked. *)
+Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
+  key_rules_pairs_ok D I K defs R ks rs = true -> In r1 rs -> In r2 rs -> head r1 = R -> head r2 = R ->
+  ragg r1 = None /\ ragg r2 = None /\
+  ((const_clash ks r1 r2 = true \/ key_pair D I K defs ks r1 r2 = None) \/
+   (const_clash ks r2 r1 = true \/ key_pair D I K defs ks r2 r1 = None)).
+Proof.
+  intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
+  destruct (tri_ok_pair _ _ r1 r2 H H1 H2) as [Hp | Hp].
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E1 E2) as [A1 [A2 Hk]]. auto.
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E2 E1) as [A2 [A1 Hk]]. auto.
 Qed.
 
 (** Two facts of [R], each made by one of [rs] in the facts [d], agree on
@@ -1639,8 +1728,13 @@ Proof.
   unfold consequence in Hc1, Hc2. rewrite A1 in Hc1. rewrite A2 in Hc2.
   destruct Hc1 as [s1 [w1 [Hb1 [He1 Hf1]]]]. destruct Hc2 as [s2 [w2 [Hb2 [He2 Hf2]]]].
   injection Hf1 as _ <-. injection Hf2 as _ <-.
-  destruct Hk as [Hk | Hk]; [exfalso; exact (const_clash_sound ks r1 r2 s1 s2 _ _ Hk He1 He2 Hp) |].
-  eapply key_pair_sound; eauto. rewrite <- E1. exact Hc.
+  destruct Hk as [[Hk | Hk] | [Hk | Hk]].
+  - exfalso. exact (const_clash_sound ks r1 r2 s1 s2 _ _ Hk He1 He2 Hp).
+  - eapply key_pair_sound; eauto. rewrite <- E1. exact Hc.
+  - exfalso. exact (const_clash_sound ks r2 r1 s2 s1 _ _ Hk He2 He1 (eq_sym Hp)).
+  - symmetry. eapply key_pair_sound; [exact Hk | | exact Hty | exact Hall | exact HK | exact Hdefs | exact Hcl
+                                     | exact Hb2 | exact Hb1 | exact He2 | exact He1 | exact Ht2 | exact Ht1 | exact (eq_sym Hp)].
+    rewrite <- E2. exact Hc.
 Qed.
 
 (** ** What the platform guarantees about keys
@@ -1700,18 +1794,20 @@ Proof.
   rewrite (Hf x y Hx Hy E), E. reflexivity.
 Qed.
 
-Definition pos_keys : list (rel * list nat) := [("segment", [0; 1]); ("ws_arg", [0; 1]); ("form", [0; 1])].
+Definition pos_keys : list (rel * list nat) :=
+  [("segment", [0; 1]); ("ws_arg", [0; 1]); ("form", [0; 1]); ("header", [0; 1]); ("cookie", [0; 1])].
 
 Ltac not_there H :=
   match type of H with
   | False => contradiction
   | _ = _ => discriminate H
   | _ \/ _ => let H' := fresh in destruct H as [H' | H']; not_there H'
+  | In _ (hdr_facts _ _ _) => unfold hdr_facts in H; not_there H
   | In _ (_ ++ _) => apply in_app_or in H; not_there H
   | In _ (map _ _) => let x := fresh in let E := fresh in let Hx := fresh in
                       apply in_map_iff in H as [x [E Hx]]; discriminate E
   | In _ (message_facts _ _ _ _) => apply message_facts_name in H; simpl in H; discriminate H
-  | In _ (ext_facts _ _ _) => apply ext_facts_name in H; simpl in H; discriminate H
+  | In _ (ext_facts _ _ _ _) => apply ext_facts_name in H; simpl in H; discriminate H
   | In _ (_ :: _) => simpl in H; not_there H
   end.
 
@@ -1720,14 +1816,18 @@ Proof.
   intros D S ev r k Hin vs1 vs2 H1 H2 Hp.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
   destruct H1 as [Et | H1].
-  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   destruct H2 as [Et | H2].
-  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
+  destruct H1 as [Et | H1].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
+  destruct H2 as [Et | H2].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   assert (E1 : nth_error vs1 1 = nth_error vs2 1).
-  { simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-; simpl in Hp;
+  { simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-; simpl in Hp;
       injection Hp as _ Hp; exact Hp. }
-  simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-;
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
+  simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-;
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2;
     try (exfalso; destruct (str_cut "?"%char t); not_there H1; fail);
     try (exfalso; not_there H1; fail).
   - (* segment *)
@@ -1752,18 +1852,84 @@ Proof.
     destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
     apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
     apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
     eapply (map_key_fun "form" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
+      [| exact H1 | exact H2 | exact E1].
+    intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
+    eapply first_keys_fun; eauto.
+  - (* header: the first value of each name *)
+    destruct (str_cut "?"%char t) as [rp q].
+    destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    unfold hdr_facts in H1, H2.
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
+    eapply (map_key_fun "header" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
+      [| exact H1 | exact H2 | exact E1].
+    intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
+    eapply first_keys_fun; eauto.
+  - (* cookie: the first value of each name *)
+    destruct (str_cut "?"%char t) as [rp q].
+    destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    unfold hdr_facts in H1, H2.
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
+    eapply (map_key_fun "cookie" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
       [| exact H1 | exact H2 | exact E1].
     intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
     eapply first_keys_fun; eauto.
 Qed.
 
 Definition platform_keys (S : schema) : list (rel * list nat) :=
-  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst (msgs S) ++ map fst (exts S)))
-  ++ pos_keys.
+  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names))
+    (map fst (msgs S) ++ map fst (exts S) ++ map (fun j => fst (snd j)) (jsons S)))
+  ++ pos_keys ++ [("random", []); ("time", [])].
 
 Lemma key_nil_iff : forall P r, key_holds P r [] <-> (forall vs1 vs2, P (r, vs1) -> P (r, vs2) -> vs1 = vs2).
 Proof. unfold key_holds. intros P r. split; intros H vs1 vs2 H1 H2; [apply H; auto | intros _; apply H; auto]. Qed.
+
+(** One [random] fact per tick: an HTTP request's. *)
+Lemma random_key_hold : forall D S ev, key_holds (in_db (inputs_of D S ev)) "random" [].
+Proof.
+  intros D S ev. apply key_nil_iff. intros vs1 vs2 H1 H2.
+  unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [E1 | [E1 | H1]]; [discriminate E1 | discriminate E1 |].
+  destruct H2 as [E2 | [E2 | H2]]; [discriminate E2 | discriminate E2 |].
+  destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2;
+    try (exfalso; not_there H1; fail).
+  destruct (str_cut "?"%char t) as [rp q].
+  destruct H1 as [E1 | H1]; [discriminate E1 |]. destruct H2 as [E2 | H2]; [discriminate E2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  unfold hdr_facts in H1, H2.
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
+Qed.
+
+(** One [time] fact per tick. *)
+Lemma time_key_hold : forall D S ev, key_holds (in_db (inputs_of D S ev)) "time" [].
+Proof.
+  intros D S ev. apply key_nil_iff. intros vs1 vs2 H1 H2.
+  unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [E1 | [E1 | H1]]; [discriminate E1 | | exfalso; exact (expand_event_no_time S ev _ H1 eq_refl)].
+  destruct H2 as [E2 | [E2 | H2]]; [discriminate E2 | | exfalso; exact (expand_event_no_time S ev _ H2 eq_refl)].
+  congruence.
+Qed.
 
 Lemma message_facts_one : forall S rid c text f g,
   In f (message_facts S rid c text) -> In g (message_facts S rid c text) -> f = g.
@@ -1778,24 +1944,34 @@ Lemma platform_keys_hold : forall D S ev r k, In (r, k) (platform_keys S) ->
   key_holds (in_db (inputs_of D S ev)) r k.
 Proof.
   intros D S ev r k Hin. unfold platform_keys in Hin.
-  apply in_app_or in Hin as [Hin | Hin]; [| exact (pos_keys_hold D S ev r k Hin)].
+  apply in_app_or in Hin as [Hin | Hin];
+    [| apply in_app_or in Hin as [Hin | [E | [E | []]]];
+       [exact (pos_keys_hold D S ev r k Hin) | injection E as <- <-; apply random_key_hold
+       | injection E as <- <-; apply time_key_hold]].
   apply in_map_iff in Hin as [r' [E Hr]].
   injection E as <- <-. apply key_nil_iff. intros vs1 vs2 H1 H2.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
-  destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2];
+  (* the tick and time facts: one each, and "time" is not a single relation *)
+  assert (Nt : r' <> "time").
+  { intros ->. simpl in Hr. repeat (destruct Hr as [Hr | Hr]; [discriminate Hr |]).
+    apply filter_In in Hr as [_ Hn]. discriminate Hn. }
+  destruct H1 as [E1 | [E1 | H1]]; [| exfalso; injection E1 as Er _; exact (Nt (eq_sym Er)) |];
+  (destruct H2 as [E2 | [E2 | H2]]; [| exfalso; injection E2 as Er _; exact (Nt (eq_sym Er)) |]);
     [ congruence
     | exfalso; injection E1 as Er _; apply (expand_event_no_tick S ev _ H2); simpl; congruence
     | exfalso; injection E2 as Er _; apply (expand_event_no_tick S ev _ H1); simpl; congruence
     | ].
   apply in_app_or in Hr as [Hr | Hr].
   - (* one of the single relations: one fact per event *)
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
       * inversion E1; inversion E2; subst. reflexivity.
-      * inversion E1; subst. apply in_app_or in H2 as [H2 | H2]; apply in_map_iff in H2 as [x [E _]]; discriminate.
-      * inversion E2; subst. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; discriminate.
-      * exfalso. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
+      * exfalso. inversion E1; subst. not_there H2.
+      * exfalso. inversion E2; subst. not_there H1.
+      * exfalso. unfold hdr_facts in H1.
+        repeat (apply in_app_or in H1; destruct H1 as [H1 | H1]);
+          first [apply in_map_iff in H1 as [x [E _]] | destruct H1 as [E | []]]; inversion E; subst;
           simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [discriminate Hr |]); exact Hr.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
@@ -1818,12 +1994,13 @@ Proof.
       simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [subst; discriminate H1 |]); exact Hr.
   - (* a declared message: at most one *)
     apply filter_In in Hr as [_ Hn]. apply negb_true_iff in Hn.
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       exfalso. destruct H1 as [E1 | H1].
       * inversion E1; subst. discriminate Hn.
-      * apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
-          discriminate Hn.
+      * unfold hdr_facts in H1.
+        repeat (apply in_app_or in H1; destruct H1 as [H1 | H1]);
+          first [apply in_map_iff in H1 as [x [E _]] | destruct H1 as [E | []]]; inversion E; subst; discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
@@ -1833,7 +2010,7 @@ Proof.
       apply in_app_or in H2 as [H2 | H2]; [exfalso; apply in_map_iff in H2 as [x [E _]]; inversion E; subst; discriminate Hn |].
       pose proof (message_facts_one _ _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
-    + pose proof (ext_facts_one _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
+    + pose proof (ext_facts_one _ _ _ _ _ _ H1 H2 eq_refl) as E. inversion E. reflexivity.
 Qed.
 
 (** ** Keys for a whole tick

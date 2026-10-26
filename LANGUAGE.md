@@ -1,4 +1,8 @@
-# outcome-lang: the surface language
+# outcome-lang: the reference
+
+This is the reference: every construct, the platform's relations, the tools, and what is
+trusted. New to the language? Start with [GUIDE.md](GUIDE.md), which runs the todo app
+and changes it.
 
 A program declares relations and states rules about them. Each HTTP request is one
 *tick*: the platform adds facts about the request, the rules say what is true of the
@@ -11,13 +15,27 @@ OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 
 
 State persists in SQLite: one table per `state` relation (one column per declared
 column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
-shows it. After each tick only the facts that changed are written, in one transaction,
-before the response is sent. The database uses SQLite's rollback journal with full sync
+shows it. After each tick only the facts that changed are written, and nothing the tick
+sends (its response, messages, replica updates, port requests) goes out before they are
+stored. Ticks that wait together share one transaction (group commit, up to 64 ticks,
+each tick's writes a savepoint of its own), so a burst of writes costs one sync; if that
+commit fails, every tick in it is rolled back and answered with a 500.
+`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's rollback journal with full sync
 (not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
 Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
-schema is refused rather than misread, except one that only lacks relations the program adds:
+schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
+
+The whole state is also in memory, and must fit there. SQLite is where it is kept, not
+where ticks read it. A tick is a function of the whole state (that is what the proofs
+are about), and the server evaluates it on the facts in memory. A fact like
+`todo(id, title, done)` with a 20-byte title takes about 200 bytes of heap. So a million
+such facts take about 200 MB, and the server needs headroom beyond that for the facts a
+tick derives (`runtime/bench/statemem.ml` measures it). Keeping cold relations only in
+SQLite and paging them in would need to know which facts a tick can read before running
+it, which is what incremental evaluation provides. Until then, the limit is the
+machine's memory.
 
 ## Relations
 
@@ -28,8 +46,35 @@ view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
 
-Types: `int`, `str`, `bool`, `unit`, `list<T>`, and tuples `(T, U)`. Longer tuples nest
-to the right: `(a, b, c)` is `(a, (b, c))`, so its parts are `.0`, `.1.0`, `.1.1`.
+Types: `int`, `str`, `bool`, `unit`, `list<T>`, tuples `(T, U)`, records, enums and
+`option<T>`. Longer tuples nest to the right: `(a, b, c)` is `(a, (b, c))`, so its parts
+are `.0`, `.1.0`, `.1.1`.
+
+**Records** name their parts: `(id: int, title: str)` is a type, `(id: 1, title: "x")` a
+value, and `r.title` a part of one (written right after it, with no space). A record is
+only equal, as a type, to a record with the same fields in the same order.
+
+**Enums** are types with a fixed set of cases:
+
+```
+enum action = Toggle | Delete | Clear.
+view target(act: action, id: int)
+target(Toggle, id) :- request(rid, "POST", _), segment(rid, 0, "toggle"), ...
+next todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
+```
+
+Cases start with a capital letter and variables do not, so a mistyped case
+(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. Cases
+of one enum only compare with each other. In SQLite a case is stored as its name, and the
+stored schema lists the cases, so a database written when the enum had other cases is
+refused. Inputs cannot have enum columns (a decoder could hand the program any string).
+The compiler guesses, for every column of an enum type, that it holds one of the cases,
+and the checker proves it like any inferred lemma; so properties can split on the cases
+(`always open_out(rid, id, a) => a == Toggle || a == Delete` after `a != Clear`).
+
+**Options**: `option<T>` is `none<T>` or `some(x)`. `match o with none => a | some(x) => b`
+takes one apart in an expression, and the body literal `some(x) = e` has a solution only
+when `e` is `some(v)`, binding `x` to `v`.
 
 ## Rules
 
@@ -47,6 +92,7 @@ Body literals:
 | `todo(id + 1, _, _)` | an expression argument is computed first, then joined on |
 | `not touched(id)` | no such fact (variables must already be bound) |
 | `html = "<li>" ++ t` | bind a new name to a value |
+| `some(n) = int(s)` | `int(s)` is `some(v)`: bind `n` to `v` (no solution if it is `none`) |
 | `t != ""` | a condition |
 
 Nothing persists by accident: state is exactly what the `next` rules derive. Keeping,
@@ -61,6 +107,25 @@ next todo(id, t, !d) :- todo(id, t, d), target("toggle", id). // flip
 New entities are named by the id of the request that created them:
 `next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t).`
 
+For a state relation with a key, the usual rules can be written as what they do:
+
+```
+key todo(id).
+add todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t), t != "".
+change todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
+delete todo(id, _, _) :- target(Delete, id).
+keep todo.
+```
+
+`add` makes a fact only for a key no fact has; `change` replaces the fact of a key (or
+makes it); `delete` drops it; `keep R.` carries every other fact over. They expand to
+ordinary rules: `keep` is `next todo(id, t, d) :- todo(id, t, d), not todo#changed(id),
+not todo#deleted(id).`, with the views `todo#changed` and `todo#deleted` made by the
+change and delete rules, and each change rule also reads its own `todo#changed` fact
+(which its body implies anyway). So no fact is both carried over and changed, an added
+fact has a new key, and the key's proof follows from the rules' shape: only two change
+rules for one key, or two adds, can still clash.
+
 ### Aggregation
 
 `collect(e)` as the last head argument groups the body's solutions by the other head
@@ -73,6 +138,33 @@ items(rid, collect((id, title))) :- request(rid, "GET", "/"), todo(id, title, _)
 
 An empty group produces no fact, so handle "nothing found" with `not items(rid, _)`.
 
+Because the list has no duplicates, `collect(price)` over two orders of the same price
+holds that price once. To count or add things up, use `count()`, `sum(e)`, `min(e)` or
+`max(e)` (of ints) as the last head argument. These count every solution of the body,
+so equal values from different facts all count:
+
+```
+view total(rid: int, t: int)
+total(rid, sum(price)) :- request(rid, "GET", "/cart"), line(_, _, price).
+view open(n: int)
+open(count()) :- todo(_, _, false).
+```
+
+Two solutions are different when any variable of the body differs, and a `_` in a
+positive atom counts as a variable here. So `sum(price)` above adds one price per `line`
+fact. As with `collect`, a group exists only when something matches. A `count()` or
+`sum(...)` with no group columns (`open` above) is 0 when nothing matches, so it always
+has a fact.
+
+The compiler writes each of these as `collect` over one tuple per solution (the value,
+then every variable of the body), and then a `fold` over that list
+(`Elab.expand_aggregates`). So what runs, and what the checker sees, is the verified
+`collect`. The group columns are a key without being declared. The checker cannot see
+into a `fold`, though, so a property of the result (`always total(rid, t) => t >= 0`)
+is not proved. The same holds for the existence of a group-less count: when a response
+depends on one, answer the empty case with its own rule. `runtime/test/aggregates_agree.ml`
+compares the four aggregates with direct counts over the matching facts on random data.
+
 ### Recursion and strata
 
 Rules may be recursive (reachability, role hierarchies), and the compiler orders them
@@ -80,27 +172,75 @@ into strata automatically. It rejects recursion *through* negation, aggregation 
 computed value, since those have no well-defined meaning. The verified checker re-checks
 the strata the compiler picks.
 
+### One solution per element: `x in e`
+
+`x in e` in a rule's body gives one solution per element of the list `e`. `(k, x) in e`
+names the parts of each element when they are tuples or records. With `enumerate(l)`,
+whose elements are `(position, element)` pairs counted from 0, and `lines(s)` from
+`std/text.ol`, a program can turn a block of text into a fact per line:
+
+```
+use "std/text.ol".
+new_repo(rid * 100 + k, p, x) :- scanned(rid, p, out), (k, x) in enumerate(lines(out)).
+```
+
+This is not recursion, so there is nothing to prove about it stopping: a list is finite.
+It is a body literal of the verified core (`Rules.LIn`), and the evaluator, the type
+checker and the checkers all handle it:
+
+- Evaluation is sound and complete against `x in e`'s declarative meaning (some
+  element equals `x`: `Semantics.eval_body_sound`, `eval_body_complete`).
+- A rule with it makes values, like `x = e` does, so recursion through it is rejected.
+  `n(y) :- n(x), y in [x + 1]` would never stop, and is a compile error.
+- For data flow (`to net` contracts), the list must be public, like a guard's condition,
+  because how many solutions there are depends on it (`Flow.body_ni`).
+
+The checker knows nothing about an element beyond its type. So a property or key that
+depends on an element's value is not proved from the rule alone: state a property of
+the facts the elements come from, or of a view built from them.
+`runtime/test/in_agrees.ml` checks lines, `enumerate` and lists of numbers against direct
+computations on random states.
+
 ## Expressions
 
 Pure and total: every expression terminates.
 
 - Arithmetic `+ - * / %`, comparisons `== != < <= > >=`, `&& || !`, string `++`.
+  Division rounds down, and `x / 0` is `0` and `x % 0` is `x` (as in Lean, Isabelle and
+  Rocq): every expression has a value. Guard a divisor that may be zero (`d != 0`), and
+  the checker can then use it.
 - `if c then a else b`, `let x = e in body`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
-- Strings `"..."` take `
- 	 \" \` escapes; `"""..."""` is raw (no escapes, any lines),
+- Strings `"..."` take the escapes `\n`, `\t`, `\"` and `\\`; `"""..."""` is raw (no
+  escapes, any lines),
   handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
-  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)`, `chars(str)` (the
+  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
+  `some(n)` only when the text is `n` written out, as `show(n)` writes it, so `"12x"`,
+  `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
+  `s == show(n)`), `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
-  `lower(str)` and `upper(str)` (ASCII letters only).
+  `lower(str)` and `upper(str)` (ASCII letters only), and `length(str)`: the number of
+  characters (code points), where `len(str)` is the number of bytes. Every string a
+  program receives is UTF-8 (`Platform.text_ok`: an input fact whose text is not is no
+  fact, and a request whose text is not gets a 400), so `length(name) <= 16` limits a
+  name to 16 characters however they are written.
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
 - Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
   may not recurse.
+- **HTML** is a type of its own, `html`, so a page cannot take text from outside without
+  escaping it. An `html` value is made from text the program itself writes (string
+  literals, joined with `++` or chosen by `if`), `text(s)` (`s` escaped), `raw(s)` (`s`
+  as it is: HTML the program says it trusts, in plain sight for a reviewer), and `++`
+  and `join` of `html` values. `"<li>" ++ title`, with `title` a `str`, is a type error
+  that says to write `text(title)`. Declare a reply's body as `html`
+  (`output response(rid: int, status: int, ctype: str, body: html)`, as
+  `examples/todo/todo.ol` does) and every page it sends is built this way. In the core an
+  `html` value is a string; inputs cannot have `html` columns.
 
 ## Properties
 
@@ -206,13 +346,72 @@ cannot prove key cell(x, y, z): gave up proving it for the rules at lines 129 an
   smaller: split the relation, or state narrower properties of what it reads.
 ```
 
+Two kinds of program that used to make the case split explode no longer do:
+
+- **Arithmetic over values with `||` properties.** Suppose `always s(x) => x == 1 || x
+  == 2 || x == 3` holds for six relations and a rule adds their values up. The checker
+  once split into every combination (3^6) and gave up after a minute. It now first takes
+  in the bounds each disjunction implies, whichever option holds (here `1 <= x` and
+  `x <= 3`: `Props.new_bounds`). Comparisons with constants usually settle the
+  arithmetic with no split at all. Twelve such values take 0.3 s.
+- **Many rules writing one relation.** A key proof for two rules used to take in every
+  one-atom rule in the program reading the same facts, so each pair's proof grew with
+  the number of rules. It now takes only the rules that make a relation the two rules
+  negate (`Static.key_pair`), since only those can matter. 60 rules for one reply went
+  from 45 s to 0.2 s, and 150 from giving up to 2 s. A key is symmetric, so each pair of
+  rules is checked in one order only (`Static.tri_ok`). Each pair's obligation also
+  carries only those rules (`Cache.pair_ob`), so its key in the proof cache stays small.
+  The 150 rules now take 0.3 s.
+- **Differences.** `y == z || y == z + 2` bounds the difference `y - z` (to 0..2), the
+  same way bounds of a value are taken in (`Props.diff_bound`). For `==` this is done
+  only when the checker knows the sides are ints. Ten such values summed went from 2.5 s
+  to under 1 s.
+- **Independent parts.** Before splitting, the checker sets aside the disjunctions that
+  share no terms with the one it is about to split, and searches each group on its own
+  (`Props.split_comp`). Properties of facts a proof does not need then add to its cost
+  instead of multiplying it.
+- **In parallel.** Batches of 32 or more proofs (the pairs of a key with many rules, the
+  properties of many rules) are computed on worker domains first, and the checks after
+  them find the results in the proof cache. `OL_PROOF_WORKERS=1` turns this off. It only
+  pays off for large batches. A single heavy proof gains nothing, and runs slower on
+  another domain, so smaller batches stay on one.
+
+Fourier–Motzkin elimination, which decides the arithmetic, is what remains costly in
+the hardest searches. Choosing at each step the variable whose elimination adds the
+fewest constraints was tried, and measured slower overall: choosing costs more than it
+saves.
+
+`ol check` also predicts what each proof will cost before any runs, from the program's
+shape (`Elab.estimate_costs`):
+- the pairs of rules writing a relation, and their `not`s;
+- the `||` alternatives of what each rule reads;
+- the values one expression ties together, when their alternatives are ones the bounds
+  above cannot settle (`x == y || x == y + 2`);
+- the size of each rule.
+
+It warns, before proving, about a proof predicted to take 2 s or more (`OL_WARN_SECS`),
+or one with a rule of 5000 or more expression nodes (`OL_WARN_NODES`):
+
+```
+WARNING: likely slow to prove: property at line 45 (rule at line 44) (45:1), predicted 2.56 s of CPU;
+  from properties of s0 with 2 cases (||); ...; arithmetic over 10 values with || properties (line 44)
+```
+
+`ol check FILE --estimate` proves nothing and lists every proof by its predicted time,
+next to the time it took the last time it ran (from `.ol-cache/FILE.costs`). The
+predictions are calibrated on programs built to make each kind of proof grow, and come
+within about 2× of the measured times, but they are only predictions.
+
 When it can, the message names the largest sources ("18 rules write response", "3
 properties of player with ||"). If an inferred lemma about a view was dropped for lack of
 steps, later failures say so, since that lemma may be what was missing.
 
 `ol check` reports the CPU time all proofs took and the slowest one, and warns about any
 single proof that takes 2 seconds or more (`OL_SLOW_SECS` changes the threshold), so a
-proof that is growing gets noticed before it gives up. `--check-budget N` on `ol check`
+proof that is growing gets noticed before it gives up. It also keeps each proof's time in
+`.ol-cache/FILE.costs` and warns about one that now takes at least 0.5 s
+(`OL_GROW_SECS`) and four times as long as it did the last time it ran: a refactor that
+made a cheap proof's case split much larger shows up on the compile it happened in. `--check-budget N` on `ol check`
 or `ol run` sets the budget: lower it in CI to fail fast, raise it for a hard proof.
 
 Steps bound the size of a case split, not its time: one step can be slow when the rules are
@@ -230,9 +429,28 @@ cannot prove key node(kind, key): gave up looking for an example of why after 60
 that is not proved only looks at pairs of rules that could make the same key (rules that
 write different constants in its columns cannot), as the verified check does.
 
+Time limits make the result depend on the machine: a proof that finishes in 50 seconds
+on a quiet workstation can run out on a loaded CI runner. `--deterministic` (or
+`OL_DETERMINISTIC=1`), on `ol check` or `ol run`, drops every time limit: the one above,
+and the CPU limit of the search for `eventually` certificates (`OL_LIVE_SECS`). Only the
+step budgets bound the proofs, so the same program and the same proof cache give the same
+result anywhere. Use it in CI, with `--fresh` when the cache is not part of the build. (A
+proof the cache remembers was proved by this build's checker, possibly with a larger
+`--check-budget`; failures are only reused under the budget they were found with.)
+
 A key that fails often takes others with it: views read by many rules, and the keys of
-state, are proved assuming each other, so the first error in the list is usually the cause
-and the rest follow from it. Fix it first.
+state, are proved assuming each other. So the compiler shows in full only the keys that
+fail even when every other declared key holds (the root causes), and lists the others
+after them in one line:
+
+```
+cascade.ol:4:1: cannot prove key user(id): two user facts could agree on it and still differ.
+  ...
+and 2 more keys that would be proved if the one above were: uname(id), greet(rid, id)
+```
+
+Fix the ones shown in full. (When every failure depends on another, they form a cycle,
+and all are shown.)
 
 `OL_TRACE=1 ol check ...` shows on stderr what the checker works on: every proof as it
 starts, the lemmas it guessed about views (kept and dropped), and for a key that takes
@@ -381,13 +599,13 @@ eventually waiting(id, since) => words(id, _) || uncounted(id) by since + 10000 
 ```
 
 Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncounted(id)`
-fact is made no later than the first `clock` tick whose time is at least `since + 10000`
-and that commits (`eventually_met` is about the ticks that happen; it does not make one
-happen). The platform sends a clock tick every second to a program that declares
-`input clock(rid: int)`, so while those ticks commit, that is within about a second of the
-deadline. Without `on clock`, the deadline is met by the first tick of any kind at or after
-it that commits, and nothing makes such a tick come: with no events, a goal may never be
-made. A tick that is rolled back (a `checked` outcome that fails, out of fuel, a failed
+fact is made no later than the first `clock` tick whose time (`time(rid, ms)`) is at least
+`since + 10000` and that commits (`eventually_met` is about the ticks that happen; it does
+not make one happen). The platform sends a clock tick every second to a program that
+declares `input clock(rid: int)`, so while those ticks commit, that is within about a second
+of the deadline. Without `on clock`, the deadline is met by the first tick of any kind at or
+after it that commits, and nothing makes such a tick come: with no events, a goal may never
+be made. A tick that is rolled back (a `checked` outcome that fails, out of fuel, a failed
 write) makes nothing, so it does not count.
 
 The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on EVENT].`:
@@ -396,8 +614,9 @@ The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on 
   conditions are about them.
 - Each goal is a fact of the tick (a view, an output) or of the next state (for a state
   relation). Its columns are expressions of `R`'s columns, or `_`.
-- The deadline is a time in milliseconds, computed from `R`'s columns. The program must
-  declare `input tick(rid: int)` (as `std/ws.ol` does).
+- The deadline is a time in milliseconds, computed from `R`'s columns, and is compared
+  with the time of a tick (`time(rid, ms)`), not its id. The program must
+  declare `input tick(rid: int)` and `input time(rid: int, ms: int)` (as `std/ws.ol` does).
 
 The compiler proves two things about every tick, then `theories/Live.v` composes them over
 any run of ticks (`eventually_met`):
@@ -466,15 +685,50 @@ content type and body, or a WebSocket message, opening or closing. The core
 parses the query string and url-encoded body, and splits messages into words. Only
 reading and writing bytes, HTTP headers, and WebSocket framing stay outside it.
 
+The server waits on its connections with epoll (Linux), so it holds as many as the
+system allows, and a message costs the same with ten thousand connections open as with
+a hundred (0.14 ms against 0.12 ms, one after another on one connection). It never waits
+on one client: a request is read as its bytes come, and handled once it is whole; a
+reply is written as the socket takes it. Connections stay open between requests
+(HTTP/1.1 keep-alive) unless a request or reply says `Connection: close`. Limits: a
+request's head is at most 64 KiB (431), its body `OL_MAX_BODY` bytes (8 MiB by default;
+413); a request must arrive within 10 s of its first byte (408); an idle connection lasts
+30 s, and a reply must be taken within 30 s; at most `OL_MAX_CONNS` connections (10000)
+are open, and past that a new one is closed at once.
+
 | relation | role | contents |
 |---|---|---|
 | `request(rid: int, method: str, path: str)` | input | one per HTTP request; `rid` is unique forever |
 | `segment(rid: int, pos: int, seg: str)` | input | non-empty path segments, from 0 |
 | `form(rid: int, key: str, value: str)` | input | query string and url-encoded body fields; a field given twice keeps its first value |
+| `header(rid: int, name: str, value: str)` | input | the request's headers, by lower-case name; a header given twice keeps its first value |
+| `cookie(rid: int, name: str, value: str)` | input | the cookies of its `Cookie` headers (`name=value`, separated by `;`); the first value of a name counts |
+| `random(rid: int, hex: str)` | input | 128 bits the platform draws for the request (32 hex digits), for session tokens; part of the event, so a replay sees the same bits |
 | `response(rid: int, status: int, ctype: str, body: str)` | output | the reply |
 | `redirect(rid: int, location: str)` | output | a 303 redirect |
+| `response_header(rid: int, name: str, value: str)` | output | a header to add to the reply (`Set-Cookie`, `Cache-Control`, ...); several of one name are sent as several lines |
 
-A request with no reply gets a 500, and so does one with several replies.
+A request with no reply gets a 500, and so does one with several replies. `Platform.v`
+computes `header`, `cookie` and `random` from the event, and `platform_keys_hold` proves
+their keys: one value per header name and per cookie name, one `random` per tick. A
+reply may not set the headers the platform sets itself (its length, type, location,
+framing and the sandbox's policy); a header that breaks this, or whose value is not one
+line, makes the reply a 500 that says why. In a sandbox, a program may only add headers
+that cannot send anything elsewhere: `set-cookie`, `cache-control`, `expires`, `vary`,
+`content-language`, `content-disposition`, `last-modified`, `x-frame-options`,
+`permissions-policy` and `etag` (no CORS, `Refresh` or `Link`). Like any input, a header or
+cookie is a source a `to net` contract has to list to let it leave
+(`header.value[name = "authorization"]`, `cookie.value[name = "sid"]`).
+
+`examples/notes/notes.ol` keeps a session per browser: signing in stores
+`session(token, user)` with a fresh `random` token, set as an `HttpOnly` cookie, and
+`viewer(rid, user)` is the session a request's cookie names. Its properties prove that a
+page only shows its viewer's notes, and that no request changes another user's:
+
+```
+always shown(rid, id, owner, text) => viewer(rid, owner) && note(id, owner, text).
+always next note(id, owner, text) => note(id, owner, text) || written(id, owner, text).
+```
 
 ### WebSockets
 
@@ -491,11 +745,16 @@ of the tick that opened it:
 | `ws_send(rid: int, conn: int, text: str)` | output | a message to deliver, after the tick's state is stored |
 | `boot(rid: int)` | input | the first tick after the server starts (no connection survives a restart) |
 | `tick(rid: int)` | input | every tick, whatever the event: one fact, so rules of different events can share it |
+| `time(rid: int, ms: int)` | input | every tick: the platform's clock, in milliseconds, when the event arrived |
 | `clock(rid: int)` | input | a tick every second, if declared |
 
-A tick's `rid` is the time in milliseconds when it ran (never behind the clock, and
-increasing), so timers are rules: store a deadline, and compare it with the `rid` of a
-`clock` tick.
+A tick's `rid` names it: ids count up by one (from the clock's milliseconds when the state was
+first made, so they never meet the small ids `init` facts use, then from where the stored
+state left off), so
+they are unique forever, but they are not the time and do not say when what they name
+was made. The time is `time(rid, ms)` (one per tick; `Platform.ev_time`), and several
+ticks can share one. Timers are rules: store a deadline (a time), and compare it with
+the time of a `clock` tick (`late(id) :- clock(r), time(r, t), waiting(id, s), t >= s + 10000.`).
 
 ### Typed messages
 
@@ -564,6 +823,12 @@ prog.state("other")                        // rows of a state relation
 `receive` decodes with it. So both ends of the wire run the code `Protocol.v` proves.
 The page's own JavaScript is left with drawing and with reading the mouse and keyboard.
 
+Integers keep their exact meaning on the way in and out. An `int` comes back as a
+JavaScript number when it is a safe integer (below 2^53 in size), and as a `BigInt`
+beyond that. Going in, an `int` can be a safe-integer number, a `BigInt`, or a decimal
+string. Anything else (`1.5`, `2 ** 60` as a double, `NaN`) throws instead of being
+rounded to some other integer.
+
 The voxel client proves, for example, that every request it makes is one the server
 accepts: edits inside the world, names of 1 to 16 bytes, chat of 1 to 300 bytes, and
 only once it is in the game. A server must still check everything itself, because
@@ -629,8 +894,10 @@ page {
   the file and its parent's key.
 - `{for literals} ... {/for}` puts a rule body in front of everything inside it: atoms,
   `not`, and conditions, as after `:-`. `{if cond} ... {/if}` adds a condition (with
-  `then`, `{if c then a else b}` is an ordinary expression). An element repeated by a
-  `{for}` must have a key, and the compiler says so if it has none.
+  `then` after the condition, `{if c then a else b}` is an ordinary expression; the
+  condition may itself hold one, as in `{if if a then b else c}`). An element repeated
+  by a `{for}` must have a key, and the compiler says so if it has none; an `{if}`
+  repeats nothing, so what it holds needs no key of its own.
 - `attr="text"` or `attr={expression}`; an attribute with no value is `""`.
 - Text and `{expression}`s inside an element are its text: runs of white space are one
   space, the ends are trimmed, and white space across a line break is layout. Text under
@@ -676,8 +943,10 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
-Repeated elements follow their keys; `order={e}` (0 to 999999) orders them otherwise, for
-example by rank.
+Siblings are in the order of the template, and the elements one place in it repeats
+follow their keys; `order={e}` (0 to 999999) orders them otherwise, for example by rank.
+So `{for item(i, t)}<dt #term[i]>...</dt><dd #def[i]>...</dd>{/for}` draws every `dt`,
+then every `dd`: to keep each pair together, put it in one element (`<div #pair[i]>`).
 
 What the compiler proves about a page:
 
@@ -812,6 +1081,110 @@ passes or has nothing more to suggest. A fix is still an edit to read: it can ma
 fire less often than intended (`n + 10 <= 100` keeps scores in bounds by not adding to
 high ones).
 
+### What was proved: `--show-core`
+
+The verified checkers prove what the compiler hands them, and the compiler is not
+verified. So a proof is about the compiler's translation of a property, key or
+`eventually`, not about its text. `ol check FILE --show-core` prints that translation
+exactly, as the checkers got it:
+
+```
+core: properties (props_ok checks each of the program's, and assumes the others)
+  # line 20: always todo(id, title, done) => title != "" && len(title) <= 200.
+  always todo(id, title, done) => (!(title == "") && (len(title) <= 200))
+  # inferred lemma
+  always target(%target.0, %target.1) => !(%target.0 == "")
+core: keys, proved (tick_keys)
+  key todo(id)
+core: answers, proved (tick_answers)
+  answers request(rid) by response(rid), redirect(rid)
+core: rules
+  # line 102
+  next todo(id, t, d) :- todo(id, t, d), not touched(id).
+```
+
+Each entry says where it came from: a line of the program, a platform theorem, an
+inferred lemma, a port's contract or a client's property of its copy. Then come the keys
+assumed of inputs, the keys and `answers` proved, every `eventually` with its goals, and
+every core rule (templates and typed messages included) with its line. Nothing is
+shortened, every operation is parenthesized, and variables keep their core names (one
+the compiler made for an expression starts with `%`). The output depends only on the
+program, so it can be kept beside it and diffed when the compiler changes.
+
+### Watching a running server
+
+`ol run FILE --metrics` answers `GET /_ol/metrics`, to clients on the same machine only
+(anyone else's request for that path is the program's, like any other), with the
+server's counters in Prometheus's text format: ticks by kind (`http`, `ws_msg`,
+`clock`, ...) and outcome, a histogram of how long they took, replies by status class,
+commits and the time they took, batches, ticks run again or brought up to date, open
+HTTP and WebSocket connections, and the state's size. `OL_LOG=json` writes the log as
+one JSON object per tick (`{"tick":2,"kind":"http","what":"POST /login","status":303,"ms":0.171,...}`)
+instead of a line of text.
+
+### A standby: replication and failover
+
+A second server can keep a copy of the stored state and take over when the first one
+is gone:
+
+```
+ol run app.ol --db standby.sqlite --standby 9100 --port 8081
+ol run app.ol --db app.sqlite --replicate-to otherhost:9100 --port 8080
+```
+
+When the primary connects, it sends its whole state. After that it sends the changes of
+every commit: one tick's, or a whole batch's under group commit (the facts deleted and
+added, as `Storage.write` stores them). It then waits until the standby says it has
+stored them, and only then does anything those ticks send go out: replies, messages,
+port output. So every tick whose reply anyone has seen is in the standby's database too.
+Killing the primary loses no tick that was answered. `runtime/test/failover_check.ml`
+kills a primary in the middle of traffic and checks this.
+
+The standby applies the changes. It does not run the ticks again, so time, random
+numbers and outbound requests stay the primary's. When the primary's connection ends,
+the standby starts serving on its `--port` from the state it has, with a `boot` tick
+first, as after any restart. Clients have to be pointed at it: there is no shared
+address and no election between servers. The standby refuses a primary whose state
+relations differ from its own. If the standby goes away, the primary prints that and
+goes on alone, without a copy.
+
+Each commit waits one round trip to the standby, and the standby's own synced write.
+Group commit amortizes this the way it amortizes the primary's sync.
+
+### Migrations: when the state changes shape
+
+A database is written for the shape of the program's state relations, and a program
+whose state has another shape (a new column, a renamed one, a relation split in two)
+says how to make the new state from the old:
+
+```
+// the stored table todo, read in its old shape
+input old_todo(id: int, title: str, done: bool) from stored todo
+always old_todo(id, title, done) => title != "" && len(title) <= 200.
+key old_todo(id).
+
+state todo(id: int, title: str, done: bool, prio: int)
+next todo(id, t, d, 0) :- old_todo(id, t, d).
+next todo(id, t, d, p) :- todo(id, t, d, p), not touched(id), not old_todo(id, _, _).
+```
+
+An input `from stored T` reads the stored table `T` in its old shape (declare it with
+exactly the stored columns). When `ol run --db` opens a database whose schema differs, it
+runs one tick: the state is the relations whose shape did not change, the inputs are the
+old facts, and the program's `next` rules make the new state. In every other tick these
+inputs have no facts, so those rules never fire. What the program says of an old input
+(`always`, `key`) is assumed by the proofs and checked on the stored facts before
+anything is migrated; the new state is then checked like any stored state, and written,
+with the new schema, in one transaction (a crash leaves the old database as it was).
+
+So the migration is proved like any rule: a migration that breaks a property or a key is
+a compile error (`next todo(id, t, d, -1) :- old_todo(id, t, d).` breaks a `prio >= 0`).
+The carry-over rule needs `not old_todo(id, _, _)` for the key to be proved, since the
+checker cannot know the new relation is empty when the old one is read; `ol check` suggests
+it. A stored table whose shape changed and that no input reads is refused, as before, and
+so are stored facts that break what the program says of them. `runtime/test/migrate_checks.ml`
+checks all of this.
+
 ### The proof cache
 
 Every proof the compiler needs is an obligation that carries only the part of the program
@@ -872,10 +1245,51 @@ The standard modules are in `std/` (`use "std/..."`):
 |---|---|
 | `std/ws.ol` | `said(rid, conn, what)`: the tick's message by its first word (one per tick, so rules reacting to different messages never fire together); `now(t)`; `conn_closed(conn)` |
 | `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
-| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
+| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code), `lines(s)` (split at newlines, for `x in lines(s)`) |
+| `std/money.ol` | money as whole cents (exact ints): `cents(s)` (`"12.34"` as `some(1234)`, `none` for anything that is not an amount), `money(c)` (`1234` as `"12.34"`), `percent(c, bp)` (basis points, rounded to the cent), `times(c, n)`; `examples/shop/shop.ol` uses them |
+| `std/ratelimit.ol` (an instance) | at most `limit` attempts per key in any `window` ms, over a relation of attempts the program gives: `NAME.allowed(rid, key)`, `NAME.refused(rid, key)`, `NAME.used(key, n)` |
 
 A module's rules and properties are proved with the program that uses it (and, through
 the proof cache, only once).
+
+#### Instances
+
+A module with parameters is used as an instance. Each instance is a copy of the module,
+with a name of its own and the relations and values the program gives it:
+
+```
+use "std/ratelimit.ol" as per_name with attempt = by_name, limit = 3, window = 60000.
+use "std/ratelimit.ol" as overall with attempt = by_all, limit = 20, window = 10000.
+
+accepted(rid, n, t) :- signing(rid, n, t), per_name.allowed(rid, n), overall.allowed(rid, "all").
+```
+
+The module declares its parameters and what it exports:
+
+```
+param attempt(rid: int, key: str).   // a relation the program gives, with these column types
+param limit: int = 5.                // a value, with a default
+export allowed, refused, used.
+```
+
+- An instance's state, views and functions are named `NAME.x`, so two instances never
+  share state, and neither clashes with the program's own names. Its state is stored
+  under those names too (`per_name.hit`).
+- A relation parameter becomes the relation the program gives. It must have the declared
+  column types (the names may differ), and it may be a view, an input or state. A value
+  parameter becomes a function `NAME.limit()` of the value given, or of the default.
+- The program names only what the module exports (`per_name.allowed(rid, n)`). Naming
+  anything else (`per_name.hit(...)`) is an error: the rest is private to the module.
+- The module's inputs and outputs keep their names. They are the program's own, from
+  the platform or to it, and are merged with the program's declarations of them (which
+  must be the same).
+- An instance cannot declare messages, shared state, ports, widgets, requests to the
+  network or enums. Those belong to the program.
+
+`examples/guestbook/guestbook.ol` uses two instances of the rate limiter, each with its
+own limit, and its proofs name each one's keys (`key per_name.hit(rid, key)`).
+`runtime/test/module_checks.ml` checks that two instances keep separate state, and that
+the misuses above are compile errors.
 
 ## Extending: ports, widgets and other front ends
 
@@ -925,16 +1339,32 @@ to net answer(id: int, question: str, model = "small")
   header "Authorization" = "Bearer " ++ secret ANSWER_KEY
   id from request.rid
   question from form.value[key = "q"], "Answer briefly: "
-  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST".
+  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST"
+  reply json(answer: str, tokens: int).
 
 answer(rid, rid, "Answer briefly: " ++ q) :- request(rid, "POST", "/ask"), form(rid, "q", q), q != "".
-next answered(id, b) :- answer_reply(_, id, _, 200, b), asked(id, _), not answered(id, _).
+next answered(id, a) :- answer_data(_, id, _, a, _), asked(id, _), not answered(id, _).
 ```
 
 `answer` is an output relation, `answer(rid, id, question)`: the tick, then the fields the
 program fills in. Each of its facts is a request. The reply comes back on a later tick as
 the input `answer_reply(rid, id, question, status, body)`, with the fields exactly as they
 were sent. Status 0 means there was no reply, and the body says why.
+
+`reply json(...)` declares the shape of a successful reply. When the status is 2xx and the
+body is a JSON object with those fields, of those types (`int`, `str`, `bool`), the same
+tick also gets `answer_data(rid, id, question, answer, tokens)`: the request's fields, then
+the reply's. A body that is not JSON, lacks a field, has one of another type (an `int`
+field takes an integer: `3`, not `3.0` or `"3"`), or names a declared field twice gives no
+`answer_data` fact; `answer_reply` still comes. Other fields of the body, and anything
+nested, are left out. The verified JSON decoder in `theories/Json.v` does the decoding,
+as part of the platform's inputs (`Platform.ext_facts`). Strings come in as UTF-8, with
+every escape decoded, and an escape for half a surrogate pair is refused. The decoder is
+proved to give values of the declared types, exactly the declared fields of the object
+the body parses to, and to decode the canonical encoding of any record.
+`runtime/test/json_agrees.ml` compares it with Python's `json` module on random
+documents. A program no longer has to pull fields out of a body with `fold` over
+`chars`.
 
 The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
 except the fields from the contract alone:
@@ -1136,6 +1566,32 @@ again wastes, on average, more than half of what running them in parallel took, 
 runtime takes fewer at a time, and tries more again after a while (`OL_PAR_FIXED=1`
 keeps every batch as wide as the workers); this only changes speed, never results.
 
+### Workers on other machines
+
+```
+ol worker app.ol --listen 9200 --workers 8                      # on each worker machine
+ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200
+```
+
+A batch can also be computed partly on other machines. Each remote worker keeps a copy
+of the state. For each batch it is sent the changes since its last batch and its share
+of the inputs. It computes each tick on the batch's state with the same verified core
+(`Partition.step_d`) and sends the results back. The server commits the whole batch as
+it does for its own domains, through `Partition.sched` (or `Parallel.commit_count`).
+`sched_serial` holds whoever computed each result, as long as it was computed on the
+batch's state, so clients still see a serial run. The worker checks that its copy has
+the size of the server's state, and refuses a server running another program (by a
+digest of the compiled core). A worker that fails or goes away only means its ticks run
+again here.
+
+This spreads the work of computing ticks, not the state: the server holds the state
+and orders every tick, like a sequencer. Splitting the state itself across machines (a
+shard per group of partitions, which needs local ticks on disjoint partitions to be
+proved to commute) is not done. Remote workers pay off when ticks are expensive
+compared to a round trip and the size of a batch's changes. `parcheck` takes
+`OL_REMOTE=host:port`: run against a worker in another container, its parallel runs of
+`bench/rooms.ol` agree with serial ones.
+
 ### Partitions
 
 ```
@@ -1148,6 +1604,25 @@ same type in all of them. The views and outputs that follow from them are found 
 the compiler: one whose rules read the facts of one partition, and keep its value in
 one of their columns, is in that partition too. Everything else is global: inputs,
 the state not listed, and the other views.
+
+A program can have several partition declarations, for groups of relations that are
+partitioned independently:
+
+```
+partition player by conn.
+partition lobby, line by lobby.
+```
+
+A tick that renames a player touches only that player's partition. A tick that talks in
+a lobby touches only that lobby's. So ticks of different players and lobbies run in
+parallel (`examples/arena/arena.ol`). Each declaration has its own column, and the
+relations in one declaration have one type for it. A relation is in at most one
+declaration. All the declarations make one spec for the verified checks: a fact's
+partition is the value in its partition column, whatever group it is in. So a player
+and a lobby whose partition values are equal (both `5`, say) count as one partition,
+and their ticks take turns. That costs parallelism, never correctness. A rule that reads
+a player and that player's lobby reads two partitions, like a rule that reads two
+lobbies.
 
 A rule is *local* when every partitioned fact it reads (with or without `not`) is in
 one partition, named by one variable in their partition columns, and its head is in
@@ -1192,7 +1667,7 @@ functions (`dirty`, `tick_local`).
 The compiler reports what runs in parallel:
 
 ```
-partitioned by r (theories/Partition.v): 3 state relations, and 3 views and outputs that follow them
+partitioned (theories/Partition.v): room, note, member by r; 3 views and outputs follow them
   ticks of different partitions run in parallel: say, make, other messages, clock
 ```
 
@@ -1231,13 +1706,17 @@ l is str, but S's is int: a partition column has one type`.
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
-| compiler (parser, types, strata) | untrusted; its output must pass the verified checker |
+| compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. For meaning, the proofs are about its translation of the program's outcomes, which `ol check --show-core` prints |
+| translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
+| the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
-| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
+| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage, replication to a standby (`runtime/src/replication.ml`) | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets; `failover_check.ml` kills a primary and finds every answered tick on its standby) |
+| the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
+| JSON reply decoder (`json_get`, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields, decodes every canonical encoding); `json_agrees.ml` compares it with Python's `json` on 20k random documents |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
-| `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
+| `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
 | `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 400 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |
@@ -1250,7 +1729,7 @@ l is str, but S's is int: a partition column has one type`.
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
-| a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it (and on those ticks committing) to turn "the first clock tick at or after the deadline that commits" into time; without `on clock`, nothing makes a tick come |
+| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick at or after the deadline that commits" into about a second after it; without `on clock`, nothing makes a tick come |
 | port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
 | outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`, about runs in which every tick commits: the whole guarantee only under `--sandbox`, which keeps rollbacks from depending on secrets), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
@@ -1258,7 +1737,7 @@ l is str, but S's is int: a partition column has one type`.
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
-| running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
+| running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
 | with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
 | each connection's share of a tick's changes, computed once for all connections (`Share.share_all`: each scoped relation diffed once with `rel_prep`, each connection's scope found once per scope relation with `conn_scope`, the diff routed with `conn_sync`, falling back to the definition on states `sorted_b` rejects, skipping a relation whose diff is empty while its scope relation is unchanged): the same messages, in the same order, as each connection's `sync_texts` of the open relations and of its `scoped` views, for all states | proved in Rocq (`Share.share_all_correct`, built on `Replica.conn_sync_correct`), extracted to OCaml |

@@ -225,22 +225,22 @@ let todo_events n =
   List.init n (fun i ->
       let tag = string_of_int (Random.int 50) in
       match Random.int 10 with
-      | 0 | 1 | 2 -> fun _ -> Some (fun rid -> EvHttp (z rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag))
-      | 3 -> fun _ -> Some (fun rid -> EvHttp (z rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag))
-      | 4 -> fun _ -> Some (fun rid -> EvHttp (z rid, "POST", "/noop", "", ""))
-      | 5 -> fun _ -> Some (fun rid -> EvHttp (z rid, "GET", "/x" ^ string_of_int i, "", ""))
-      | _ -> fun _ -> Some (fun rid -> EvHttp (z rid, "GET", "/", "", "")))
+      | 0 | 1 | 2 -> fun _ -> Some (fun rid -> EvHttp (z rid, z rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag, [], ""))
+      | 3 -> fun _ -> Some (fun rid -> EvHttp (z rid, z rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag, [], ""))
+      | 4 -> fun _ -> Some (fun rid -> EvHttp (z rid, z rid, "POST", "/noop", "", "", [], ""))
+      | 5 -> fun _ -> Some (fun rid -> EvHttp (z rid, z rid, "GET", "/x" ^ string_of_int i, "", "", [], ""))
+      | _ -> fun _ -> Some (fun rid -> EvHttp (z rid, z rid, "GET", "/", "", "", [], "")))
 
 let rooms_events n =
   List.init n (fun _ ->
       let room = Printf.sprintf "r%d" (Random.int 5) and c = 2 + Random.int 8 in
       let note = "note" ^ string_of_int (Random.int 100) in
-      let msg name vs rid = EvWsMsg (z rid, z c, encode name vs) in
+      let msg name vs rid = EvWsMsg (z rid, z rid, z c, encode name vs) in
       match Random.int 30 with
       | 0 | 1 -> fun _ -> Some (msg "make" [ VStr room ])
       | 2 | 3 | 4 -> fun _ -> Some (msg "enter" [ VStr room ])
-      | 5 -> fun _ -> Some (fun rid -> EvClock (z rid))
-      | 6 -> fun _ -> Some (fun rid -> EvWsClose (z rid, z c))
+      | 5 -> fun _ -> Some (fun rid -> EvClock (z rid, z rid))
+      | 6 -> fun _ -> Some (fun rid -> EvWsClose (z rid, z rid, z c))
       | 7 -> fun _ -> None
       | _ -> fun _ -> Some (msg "add" [ VStr note ]))
 
@@ -250,14 +250,14 @@ let timers_events n =
   List.init n (fun _ ->
       let name = Printf.sprintf "t%d" (Random.int 12) and c = 2 + Random.int 6 in
       let gap = Random.int 2000 and after = Random.int 5000 - 100 in
-      let msg name vs rid = EvWsMsg (z rid, z c, encode name vs) in
+      let msg name vs rid = EvWsMsg (z rid, z rid, z c, encode name vs) in
       let ev =
         match Random.int 12 with
         | 0 | 1 | 2 -> Some (msg "arm" [ VStr name; VInt (z after) ])
         | 3 -> Some (msg "disarm" [ VStr name ])
         | 4 | 5 -> Some (msg "renew" [ VInt (z (Random.int 4000)) ])
-        | 6 -> Some (fun rid -> EvWsClose (z rid, z c))
-        | _ -> Some (fun rid -> EvClock (z rid))
+        | 6 -> Some (fun rid -> EvWsClose (z rid, z rid, z c))
+        | _ -> Some (fun rid -> EvClock (z rid, z rid))
       in
       fun st -> st.Server.last_rid <- st.Server.last_rid + gap; ev)
 

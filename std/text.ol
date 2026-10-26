@@ -33,3 +33,15 @@ fn letter(i: int) =
 fn code_of(x: int) =
   letter(x % 36) ++ letter((x / 36) % 36) ++ letter((x / 1296) % 36)
   ++ letter((x / 46656) % 36) ++ letter((x / 1679616) % 36).
+
+// The lines of s, split at "\n" (a last "\n" does not start another line):
+// lines("a\nb\n") is ["a", "b"], lines("a\n\nb") is ["a", "", "b"]. With
+// x in lines(s) in a rule's body, the rule fires once per line, and
+// (k, x) in enumerate(lines(s)) gives each line's number too.
+fn lines(s: str) =
+  // from the end: the line so far, the lines after it, and whether this is
+  // still the end of s (where a "\n" ends the last line instead of starting one)
+  let parts = fold chars(s) from ("", nil<str>, true) with (c, acc) =>
+    if c == "\n" then ("", (if acc.1.1 then acc.1.0 else acc.0 :: acc.1.0), false)
+    else (c ++ acc.0, acc.1.0, false) in
+  if s == "" then nil<str> else parts.0 :: parts.1.0.

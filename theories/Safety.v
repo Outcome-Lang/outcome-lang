@@ -53,7 +53,7 @@ Lemma eval_body_ok : forall ls D G G' E d E',
 Proof.
   induction ls as [|l ls IH]; intros D G G' E d E' Hc HE Hd Hin; simpl in *.
   - inversion Hc; subst. destruct Hin as [<- | []]. auto.
-  - destruct l as [r ps | r ps | x e | e].
+  - destruct l as [r ps | r ps | x e | e | x e].
     + (* positive atom *)
       destruct (cols D r) as [ts|] eqn:Hcols; try discriminate.
       destruct (check_pats G ps ts) as [G1|] eqn:Hps; try discriminate.
@@ -81,6 +81,13 @@ Proof.
       destruct (eval_sound e G E TBool Ht HE) as [v [Hv Hvt]].
       destruct (canon_bool v Hvt) as [[|] ->]; rewrite Hv in Hin; [|contradiction].
       eapply IH; eauto.
+    + (* an element of a list *)
+      destruct (lookup G x); try discriminate.
+      destruct (typeof G e) as [t|] eqn:Ht; try discriminate.
+      destruct t as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct (eval_sound e G E (TList t) Ht HE) as [v [Hv Hvt]].
+      rewrite Hv in Hin. apply in_flat_map in Hin as [w [Hw Hin]].
+      eapply IH; eauto using env_ok_cons, elems_typed.
 Qed.
 
 Lemma eval_exprs_ok : forall es ts G E,
@@ -466,7 +473,7 @@ Lemma eval_body_ix_iff : forall rels srels ix d, ix_ok2 rels srels ix d ->
   forall ls E E', In E' (eval_body_ix rels srels ix d ls E) <-> In E' (eval_body d ls E).
 Proof.
   intros rels srels ix d Hix. induction ls as [|l ls IH]; intros E E'; simpl; [tauto |].
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - rewrite !in_flat_map. split.
     + intros [f [Hf Hin]]. exists f. split; [eapply cands_sound; eauto |].
       destruct (String.eqb (fst f) r); [| contradiction].
@@ -480,6 +487,8 @@ Proof.
     destruct (existsb (matches E r ps) d); [tauto | apply IH].
   - destruct (eval E e); [apply IH | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    split; intros [w [Hw Hin]]; exists w; split; auto; apply IH; exact Hin.
 Qed.
 
 (** A tick's outputs are its facts of output relations. *)
@@ -491,11 +500,12 @@ Qed.
 Lemma ix_rels_body : forall ls bound x, In x (ix_rels bound ls) -> In x (body_rels ls).
 Proof.
   induction ls as [|l ls IH]; intros bound x H; [exact H |].
-  destruct l as [r ps | r ps | y e | e]; cbn [ix_rels body_rels] in *.
+  destruct l as [r ps | r ps | y e | e | y e]; cbn [ix_rels body_rels] in *.
   - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
     right. eapply IH; eauto.
   - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
     right. eapply IH; eauto.
+  - eapply IH; eauto.
   - eapply IH; eauto.
   - eapply IH; eauto.
 Qed.
@@ -1094,7 +1104,7 @@ Lemma rule_out_iff : forall src r f, In f (rule_out src r) <-> In f (apply_rule 
 Proof.
   intros src r f. unfold rule_out, copy_of.
   destruct (ragg r) as [e|] eqn:Hagg; [tauto |].
-  destruct (body r) as [|[R ps| | |] [|l ls]] eqn:Hb; try tauto.
+  destruct (body r) as [|[R ps| | | |] [|l ls]] eqn:Hb; try tauto.
   destruct (pvars ps) as [xs|] eqn:Hps; [| tauto].
   destruct (evars (head_args r)) as [ys|] eqn:Hes; [| tauto].
   destruct (String.eqb (head r) R) eqn:Hh; [| tauto].
@@ -1310,7 +1320,7 @@ Proof.
   assert (Hd' : forall x ps vs, In (LPos x ps) ls \/ In (LNeg x ps) ls ->
                                 (In (x, vs) d1 <-> In (x, vs) d2)).
   { intros x ps vs [H | H]; apply (Hd x ps vs); simpl; auto. }
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - assert (Hr : forall vs, In (r, vs) d1 <-> In (r, vs) d2).
     { intros vs. apply (Hd r ps vs). left. simpl. auto. }
     rewrite !in_flat_map. split; intros [[fr fvs] [Hf Hin]]; exists (fr, fvs); cbn [fst snd] in *;
@@ -1341,6 +1351,8 @@ Proof.
     rewrite He. destruct (existsb (matches E r ps) d2); [tauto | apply IH; auto].
   - destruct (eval E e); [apply IH; auto | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH; auto | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    split; intros [w [Hw Hin]]; exists w; split; auto; apply IH; auto.
 Qed.
 
 Lemma sols_c_iff : forall rels ix d r E, ix_ok rels ix d ->
@@ -1599,7 +1611,7 @@ Proof.
     by (intros; eapply Hp; simpl; eauto).
   assert (Hn' : forall x ps vs, In (LNeg x ps) ls -> (In (x, vs) d1 <-> In (x, vs) d2))
     by (intros; eapply Hn; simpl; eauto).
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - rewrite !in_flat_map. intros [[fr fvs] [Hf Hin]]. cbn [fst snd] in Hin.
     destruct (String.eqb fr r) eqn:Hfr; [| contradiction]. apply String.eqb_eq in Hfr. subst fr.
     exists (r, fvs). cbn [fst snd]. rewrite String.eqb_refl.
@@ -1609,6 +1621,8 @@ Proof.
     destruct (existsb (matches E r ps) d2); [tauto | apply IH; auto].
   - destruct (eval E e); [apply IH; auto | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH; auto | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    intros [w [Hw Hin]]. exists w. split; [exact Hw | apply (IH _ _ Hp' Hn'); exact Hin].
 Qed.
 
 (** A solution whose single own-relation fact is not in [dl] lives in [dp]. *)
@@ -1635,7 +1649,7 @@ Proof.
           end))). exact H. }
       split; apply Hag; intros x vs Hx; apply (Hother x vs Hx). }
     simpl in Hin |- *.
-    destruct l as [r ps | r ps | x e | e].
+    destruct l as [r ps | r ps | x e | e | x e].
     + simpl in Hcnt. rewrite in_flat_map in Hin. destruct Hin as [[fr fvs] [Hf Hin]].
       cbn [fst snd] in Hin.
       destruct (String.eqb fr r) eqn:Hfr; [| contradiction]. apply String.eqb_eq in Hfr. subst fr.
@@ -1658,6 +1672,9 @@ Proof.
       apply IH; auto.
     + destruct (eval E e); [apply IH; auto | contradiction].
     + destruct (eval E e) as [[]|]; try contradiction. destruct b; [apply IH; auto | contradiction].
+    + destruct (eval E e) as [l|]; [| contradiction]. rewrite in_flat_map in Hin. destruct Hin as [w [Hw Hin]].
+      simpl in Hcnt. rewrite !in_flat_map.
+      destruct (IH _ E' Hother Hown Hneg' Hcnt Hin) as [H | H]; [left | right]; exists w; auto.
 Qed.
 
 Lemma linear_parts : forall rs r, linear rs r = true ->
@@ -2150,7 +2167,7 @@ Lemma eval_body_ix_cov : forall rels srels ix d1 d2 ls E,
   eval_body_ix rels srels ix d1 ls E = eval_body_ix rels srels ix d2 ls E.
 Proof.
   intros rels srels ix d1 d2. induction ls as [|l ls IH]; intros E H; [reflexivity |].
-  destruct l as [r ps | r ps | x e | e]; cbn [eval_body_ix body_rels] in *.
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [eval_body_ix body_rels] in *.
   - rewrite (cands_cov rels srels ix d1 d2 E r ps (H r (or_introl eq_refl))).
     apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
     destruct (match_pats E ps (snd f)) as [E1|]; [| reflexivity].
@@ -2160,6 +2177,7 @@ Proof.
     apply IH. intros x Hx. apply H. right. exact Hx.
   - destruct (eval E e); [apply IH; exact H | reflexivity].
   - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH; exact H | reflexivity].
+  - destruct (eval E e); [apply flat_map_ext; intros w; apply IH; exact H | reflexivity].
 Qed.
 
 (** A rule's output through a relation map of the database is its output. *)

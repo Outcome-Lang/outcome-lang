@@ -145,6 +145,8 @@ module OrderedTypeFacts :
 
 module Nat :
  sig
+  val sub : int -> int -> int
+
   val ltb : int -> int -> bool
 
   val compare : int -> int -> comparison
@@ -152,6 +154,8 @@ module Nat :
   val divmod : int -> int -> int -> int -> int * int
 
   val div : int -> int -> int
+
+  val modulo : int -> int -> int
  end
 
 module Pos :
@@ -220,6 +224,8 @@ val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
 
 val nth_error : 'a1 list -> int -> 'a1 option
 
+val rev : 'a1 list -> 'a1 list
+
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
 val concat : 'a1 list list -> 'a1 list
@@ -272,6 +278,8 @@ module Z :
 
   val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val min : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val to_nat : Big_int_Z.big_int -> int
 
   val pos_div_eucl :
@@ -285,6 +293,10 @@ module Z :
   val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
@@ -2514,6 +2526,19 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OCharLen
+
+val in_range : int -> int -> int -> bool
+
+val cont : char -> bool
+
+val utf8_bytes : char list -> bool
+
+val utf8_valid : string -> bool
+
+val char_count_l : char list -> int
+
+val char_count : string -> int
 
 val dbl_add : int list -> int -> int list
 
@@ -2640,6 +2665,9 @@ type literal =
 | LNeg of rel * pat list
 | LBind of string * expr
 | LGuard of expr
+| LIn of string * expr
+
+val elems : value -> value list
 
 type when0 =
 | Now
@@ -3153,6 +3181,53 @@ val width : hf -> int
 
 val pick_small : hf list -> hf list
 
+type bnd = (tm * Big_int_Z.big_int option) * Big_int_Z.big_int option
+
+val const_int : tm -> Big_int_Z.big_int option
+
+val right_bound : bool -> binop -> tm -> Big_int_Z.big_int -> bnd option
+
+val left_bound : bool -> binop -> Big_int_Z.big_int -> tm -> bnd option
+
+val split_off : tm -> tm * Big_int_Z.big_int
+
+val diff_bound : aenv -> bool -> binop -> tm -> tm -> bnd option
+
+val cmp_bound : aenv -> bool -> binop -> tm -> tm -> bnd option
+
+val bmin :
+  Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+  option
+
+val bmax :
+  Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+  option
+
+val bfind : tm -> bnd list -> bnd option
+
+val bjoin : bnd list -> bnd list -> bnd list
+
+val tm_bound : aenv -> bool -> tm -> bnd list
+
+val lit_bound : aenv -> lit -> bnd list
+
+val hull : aenv -> hf -> bnd list
+
+val bnd_lits : bnd -> lit list
+
+val lit_eqb : lit -> lit -> bool
+
+val new_bounds : aenv -> lit list -> hf list -> lit list
+
+val hf_atoms : hf -> atom list
+
+val touches_h : atom list -> hf -> bool
+
+val comp_reach : int -> atom list -> lit list -> hf list -> atom list
+
+val split_comp :
+  lit list -> hf list -> ((lit list * hf list) * hf list) option
+
 val refute_go :
   int -> int -> aenv -> lit list -> hf list -> lit list option * int
 
@@ -3212,6 +3287,102 @@ val inv_check : props -> db -> db -> bool
 
 val db_okb : reldecl list -> db -> bool
 
+val user_name : string -> bool
+
+val ticks : int -> string
+
+val tmp : int -> string
+
+val wild : int -> string
+
+type sbin =
+| SAdd
+| SSub
+| SMul
+| SDiv
+| SMod
+| SLt
+| SLe
+| SGt
+| SGe
+| SEq
+| SNe
+| SAnd
+| SOr
+| SConcat
+
+type sexpr =
+| SVar of string
+| SConst of value * ty
+| SUn of unop * sexpr
+| SBin of sbin * sexpr * sexpr
+| SStarts of sexpr * sexpr
+| SPair of sexpr * sexpr
+| SFst of sexpr
+| SSnd of sexpr
+| SIf of sexpr * sexpr * sexpr
+| SLet of string * sexpr * sexpr
+| SNil of ty
+| SCons of sexpr * sexpr
+| SFold of sexpr * sexpr * string * string * sexpr
+| SInl of ty * sexpr
+| SInr of ty * sexpr
+| SCase of sexpr * string * sexpr * string * sexpr
+| SCall of string * sargs
+and sargs =
+| SANil
+| SACons of sexpr * sargs
+
+type sfns = (string * (string list * sexpr)) list
+
+val sbin_eval : sbin -> value -> value -> value option
+
+val fold_go :
+  (value -> value -> value option) -> value -> value -> value option
+
+val seval : sfns -> int -> env -> sexpr -> value option
+
+val sfv : sexpr -> string list
+
+val sfv_args : sargs -> string list
+
+val tr_bin : sbin -> expr -> expr -> expr
+
+val bind_tmps : int -> expr list -> expr -> expr
+
+val bind_params : int -> string list -> expr -> expr
+
+val closed_in : string list -> sexpr -> bool
+
+val sxtr : sfns -> int -> sexpr -> expr option
+
+type sarg =
+| SAVar of string
+| SAWild
+| SAConst of value
+
+type spf =
+| SPGuard of sexpr
+| SPAtom of rel * sarg list
+| SPAnd of spf * spf
+| SPOr of spf * spf
+
+type sprop = string option list * spf
+
+val tr_sarg : sarg -> pat option
+
+val tr_sargs : sarg list -> pat list option
+
+val tr_spf : sfns -> int -> spf -> pf option
+
+val col_names : int -> string option list -> string list
+
+val tr_sprop : sfns -> int -> sprop -> prop option
+
+val col_index : string list -> string -> int option
+
+val tr_cols : string list -> string list -> int list option
+
 val l : string -> char list
 
 val wire_ty : ty -> bool
@@ -3242,7 +3413,85 @@ val take_name : char list -> char list * char list
 
 val decode : (string * ty list) list -> string -> (string * value list) option
 
+val int_chars : Big_int_Z.big_int -> char list
+
 val name_ok : string -> bool
+
+type json =
+| JNull
+| JBool of bool
+| JNum of Big_int_Z.big_int option
+| JStr of string
+| JArr of json list
+| JObj of (string * json) list
+
+val is_ws : char -> bool
+
+val ws : char list -> char list
+
+val code : char -> Big_int_Z.big_int
+
+val hexv : char -> Big_int_Z.big_int option
+
+val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option
+
+val byte : Big_int_Z.big_int -> char
+
+val utf8_of : Big_int_Z.big_int -> char list
+
+val simple_esc : char -> char option
+
+val cons_all :
+  char list -> (char list * char list) option -> (char list * char list)
+  option
+
+val high : Big_int_Z.big_int -> bool
+
+val low : Big_int_Z.big_int -> bool
+
+val pstr : char list -> (char list * char list) option
+
+val int_part : char list -> (Big_int_Z.big_int * char list) option
+
+val digits1 : char list -> char list option
+
+val frac_exp : char list -> (bool * char list) option
+
+val pnum : char list -> (json * char list) option
+
+val lit0 : char list -> char list -> char list option
+
+val opens : char -> bool
+
+val pv : int -> char list -> (json * char list) option
+
+val pel : int -> char list -> json list -> (json * char list) option
+
+val pmem :
+  int -> char list -> (string * json) list -> (json * char list) option
+
+val jparse : string -> json option
+
+val jval : ty -> json -> value option
+
+val named : string -> (string * json) list -> (string * json) list
+
+val json_fields :
+  (string * ty) list -> (string * json) list -> value list option
+
+val json_get : (string * ty) list -> string -> value list option
+
+val hexd : int -> char
+
+val esc_char0 : char -> char list
+
+val str_chars : string -> char list
+
+val val_chars : value -> char list
+
+val mem_chars : string list -> value list -> char list
+
+val json_enc : (string * ty) list -> value list -> string
 
 val split_chars : char -> char list -> char list list
 
@@ -3252,7 +3501,7 @@ val str_split : char -> string -> string list
 
 val str_cut : char -> string -> string * string
 
-val hexv : char -> int option
+val hexv0 : char -> int option
 
 val dec_chars : bool -> char list -> char list
 
@@ -3261,13 +3510,15 @@ val url_dec_ref : bool -> string -> string
 val url_dec : bool -> string -> string
 
 type event =
-| EvHttp of Big_int_Z.big_int * string * string * string * string
-| EvBoot of Big_int_Z.big_int
-| EvClock of Big_int_Z.big_int
-| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
-| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
-| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
-| EvExtern of Big_int_Z.big_int * string
+| EvHttp of Big_int_Z.big_int * Big_int_Z.big_int * string * string * 
+   string * string * (string * string) list * string
+| EvBoot of Big_int_Z.big_int * Big_int_Z.big_int
+| EvClock of Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+   * string
+| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * Big_int_Z.big_int * string
 
 val numbered : int -> 'a1 list -> (int * 'a1) list
 
@@ -3278,6 +3529,18 @@ val form_pairs : string -> (string * string) list
 val first_keys :
   string list -> (string * string) list -> (string * string) list
 
+val lower_key : (string * string) -> string * string
+
+val ltrim_chars : char list -> char list
+
+val ltrim : string -> string
+
+val cookie_piece : string -> (string * string) list
+
+val cookie_pairs : (string * string) list -> (string * string) list
+
+val hdr_facts : Big_int_Z.big_int -> (string * string) list -> string -> db
+
 val max_words : int
 
 val platform_names : string list
@@ -3287,15 +3550,28 @@ val message_facts :
   -> db
 
 type schema = { msgs : (string * ty list) list;
-                exts : (string * ty list) list; contract : props }
+                exts : (string * ty list) list; contract : props;
+                jsons : (string * (string * (string * ty) list)) list }
 
-val ext_facts : (string * ty list) list -> Big_int_Z.big_int -> string -> db
+val last2 : value list -> ((value list * value) * value) option
+
+val json_facts :
+  (string * (string * (string * ty) list)) list -> string ->
+  Big_int_Z.big_int -> value list -> db
+
+val ext_facts :
+  (string * ty list) list -> (string * (string * (string * ty) list)) list ->
+  Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
+
+val text_ok : value -> bool
 
 val input_ok : reldecl list -> fact -> bool
 
 val ev_rid : event -> Big_int_Z.big_int
+
+val ev_time : event -> Big_int_Z.big_int
 
 val contract_ok : props -> fact -> bool
 
@@ -3445,6 +3721,14 @@ val binds : literal list -> (string * expr) list
 
 val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list
 
+val key_pair0 :
+  reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
+  rule -> rule -> lit list option
+
+val neg_rels : literal list -> rel list
+
+val closure_rules : literal list -> literal list -> rule list -> rule list
+
 val key_pair :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
   rule -> rule -> lit list option
@@ -3452,6 +3736,12 @@ val key_pair :
 val head_const : rule -> int -> value option
 
 val const_clash : int list -> rule -> rule -> bool
+
+val tri_ok : (rule -> rule -> bool) -> rule list -> bool
+
+val key_pair_ok :
+  reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+  list -> rule -> rule -> bool
 
 val key_rules_pairs_ok :
   reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
@@ -3681,6 +3971,8 @@ val trcs_all : tmap -> expr list -> tm list option
 
 val start_kn : live -> sfact list
 
+val live_ats : live -> rel list
+
 val persist_goals : live -> goal list
 
 val live_ok : reldecl list -> props -> prog -> live -> bool
@@ -3691,7 +3983,7 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-val high : rlab
+val high0 : rlab
 
 val plab_of : labeling -> rel -> plab
 

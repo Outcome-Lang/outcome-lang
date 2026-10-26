@@ -147,7 +147,7 @@ Lemma src_split_perm : forall src ls ps0 rest, src_split src ls = Some (ps0, res
   Permutation ls (LPos src ps0 :: rest).
 Proof.
   intros src ls. induction ls as [|l ls IH]; intros ps0 rest H; simpl in H; [discriminate |].
-  destruct l as [x ps | x ps | y e | e].
+  destruct l as [x ps | x ps | y e | e | y e].
   - destruct (String.eqb x src) eqn:E.
     + injection H as <- <-. apply String.eqb_eq in E. subst. reflexivity.
     + destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
@@ -158,10 +158,12 @@ Proof.
     eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
   - destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
     eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
+  - destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
+    eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
 Qed.
 
 Definition is_pos (l : literal) : bool := match l with LPos _ _ => true | _ => false end.
-Definition is_bind (l : literal) : bool := match l with LBind _ _ => true | _ => false end.
+Definition is_bind (l : literal) : bool := match l with LBind _ _ | LIn _ _ => true | _ => false end.
 
 Fixpoint pvar_count (y : string) (ps : list pat) : nat :=
   match ps with
@@ -231,7 +233,7 @@ Fixpoint fire_rest (m : tmap) (allps : list pat) (ls : list literal) (Qs : list 
       | Some t, Some (cs, Qs2) => Some (t :: cs, Qs2)
       | _, _ => None
       end
-  | LBind _ _ :: _ => None
+  | LBind _ _ :: _ | LIn _ _ :: _ => None
   end.
 
 (** How a target rule meets the request: by reading it (the first literal of
@@ -412,11 +414,13 @@ Proof.
   destruct Hin as [-> | Hin].
   - destruct (typeof G0 e) as [[]|] eqn:Ht; try discriminate.
     exists G0. split; [exact Ht |]. intros x t H. eapply check_body_keeps; eauto.
-  - destruct l as [r ps | r ps | y e' | e'].
+  - destruct l as [r ps | r ps | y e' | e' | y e'].
     + destruct (cols D r); try discriminate. destruct (check_pats G0 ps l); try discriminate. eauto.
     + destruct (cols D r); try discriminate. destruct (check_neg_pats G0 ps l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e'); try discriminate. eauto.
     + destruct (typeof G0 e') as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e') as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma check_body_pos : forall ls D G0 G, check_body D G0 ls = Some G -> forallb (fun l => negb (is_bind l)) ls = true ->
@@ -424,10 +428,11 @@ Lemma check_body_pos : forall ls D G0 G, check_body D G0 ls = Some G -> forallb 
 Proof.
   induction ls as [|l ls IH]; intros D G0 G Hc Hb; simpl in *; [exact Hc |].
   apply andb_true_iff in Hb as [Hb Hbs].
-  destruct l as [r ps | r ps | y e | e]; simpl in *; try discriminate.
+  destruct l as [r ps | r ps | y e | e | y e]; simpl in *; try discriminate.
   - destruct (cols D r); try discriminate. destruct (check_pats G0 ps l); try discriminate. eauto.
   - destruct (cols D r); try discriminate. destruct (check_neg_pats G0 ps l); try discriminate. eauto.
   - destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+  all: match goal with |- ?g => idtac "OPEN" g end.
 Qed.
 
 Lemma holds_filter : forall P s ls, Forall (holds P s) ls -> Forall (holds P s) (filter is_pos ls).
@@ -457,7 +462,7 @@ Lemma fire_rest_spec : forall m allps ls Qs cs Qs', fire_rest m allps ls Qs = So
 Proof.
   intros m allps ls. induction ls as [|l ls IH]; intros Qs cs Qs' H; simpl in H.
   - injection H as <- <-. split; [constructor | split; auto].
-  - destruct l as [x ps | x ps | y e | e].
+  - destruct l as [x ps | x ps | y e | e | y e].
     + destruct (all_some (map (ex_arg m allps) ps)) as [args|] eqn:Ea; try discriminate.
       destruct (qadd Qs (x, args)) as [k Qs1] eqn:Eq.
       destruct (fire_rest m allps ls Qs1) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as <- <-.
@@ -473,6 +478,7 @@ Proof.
       destruct (fire_rest m allps ls Qs) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as <- <-.
       destruct (IH _ _ _ Er) as [Hf [Hm2 Hb]].
       split; [constructor; [econstructor; eauto | exact Hf] | split; [exact Hm2 | exact Hb]].
+    + discriminate.
 Qed.
 
 Lemma pos_typed : forall ls D G0 G r ps, check_body D G0 ls = Some G -> In (LPos r ps) ls ->
@@ -482,11 +488,13 @@ Proof.
   destruct Hin as [-> | Hin].
   - simpl in Hc. destruct (cols D r) as [ts|]; try discriminate.
     destruct (check_pats G0 ps ts) as [G1|] eqn:Hp; try discriminate. eauto.
-  - destruct l as [r' ps' | r' ps' | y e | e].
+  - destruct l as [r' ps' | r' ps' | y e | e | y e].
     + destruct (cols D r'); try discriminate. destruct (check_pats G0 ps' l); try discriminate. eauto.
     + destruct (cols D r'); try discriminate. destruct (check_neg_pats G0 ps' l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e); try discriminate. eauto.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma oeq_true : forall V a b, tsem V (TBin OEq a b) = Some (VBool true) -> tsem V a = tsem V b.
@@ -608,7 +616,7 @@ Proof.
   induction ls as [|l ls IH]; intros x ps y Hl Hy; [contradiction |].
   destruct Hl as [-> | Hl].
   - simpl. rewrite pvar_count_app. pose proof (pvar_count_in y ps Hy). lia.
-  - specialize (IH x ps y Hl Hy). destruct l as [x' ps' | | |]; simpl; try rewrite pvar_count_app; lia.
+  - specialize (IH x ps y Hl Hy). destruct l as [x' ps' | | | |]; simpl; try rewrite pvar_count_app; lia.
 Qed.
 
 Lemma fresh_env_binds : forall m ps wv y v, In (y, v) (fresh_env m ps wv) -> m y = None /\ In (PVar y) ps.
@@ -683,8 +691,8 @@ Proof.
   - assert (Hq' : forall x ps, In (LPos x ps) ls -> exists args wv, all_some (map (ex_arg m allps) ps) = Some args /\
                     In (x, wv) d /\ args_ok V0 args wv = true)
       by (intros x ps Hin; apply Hq; right; exact Hin).
-    destruct l as [x ps | x ps | y e | e]; simpl in Hle |- *.
-    2-4: destruct (IH Hle Hq') as [wenv [Hw1 Hw2]]; exists wenv; split; [exact Hw1 |];
+    destruct l as [x ps | x ps | y e | e | y e]; simpl in Hle |- *.
+    2-5: destruct (IH Hle Hq') as [wenv [Hw1 Hw2]]; exists wenv; split; [exact Hw1 |];
          intros x' ps' [E | Hin]; [discriminate | exact (Hw2 x' ps' Hin)].
     assert (Hle' : forall y, pvar_count y (pos_pats ls) <= pvar_count y allps).
     { intros y. specialize (Hle y). rewrite pvar_count_app in Hle. lia. }
@@ -791,7 +799,7 @@ Proof.
   { eapply holds_env_ok; [apply (check_body_pos _ _ _ _ Hb Hnb) | intros y t Hy; simpl in Hy; discriminate
                          | exact Hty |].
     apply Forall_forall. intros l Hl. apply filter_In in Hl as [Hl Hp].
-    destruct l as [x ps | | |]; try discriminate. apply Hposh. exact Hl. }
+    destruct l as [x ps | | | |]; try discriminate. apply Hposh. exact Hl. }
   assert (Hguard : forall e, In (LGuard e) rest -> eval s e = Some (VBool true)).
   { intros e Hin. destruct (Forall2_in_l _ _ _ _ _ Hconds Hrest_true Hin) as [c [Hrc Hct]].
     pose proof (rest_cond_guard _ _ _ _ _ Hrc) as Htr.
@@ -812,11 +820,12 @@ Proof.
     rewrite Hqh in Hct. discriminate. }
   assert (Hbody : Forall (holds (in_db d) s) (body ra)).
   { apply Forall_forall. intros l Hl. destruct (Hin_body _ Hl) as [Hl' | Hl']; [exact (Hpre_holds _ Hl') |].
-    destruct l as [x ps | x ps | y e | e].
+    destruct l as [x ps | x ps | y e | e | y e].
     - apply Hposh. exact Hl.
     - apply Hneg. exact Hl'.
     - exfalso. rewrite forallb_forall in Hnbr. specialize (Hnbr _ Hl'). simpl in Hnbr. discriminate.
-    - simpl. apply Hguard. exact Hl'. }
+    - simpl. apply Hguard. exact Hl'.
+    - exfalso. rewrite forallb_forall in Hnbr. specialize (Hnbr _ Hl'). simpl in Hnbr. discriminate. }
   (* the head *)
   destruct (eval_exprs_ok _ _ _ _ Hhead HE) as [hv [Hev _]].
   exists hv. split.
@@ -969,7 +978,7 @@ Lemma fire_rest_simple : forall m allps ls Qs cs Qs', (forall y t, m y = Some t 
 Proof.
   intros m allps ls. induction ls as [|l ls IH]; intros Qs cs Qs' Hm H Hs; simpl in H.
   - injection H as _ <-. exact Hs.
-  - destruct l as [x ps | x ps | y e | e].
+  - destruct l as [x ps | x ps | y e | e | y e].
     + destruct (all_some (map (ex_arg m allps) ps)) as [args|] eqn:Ea; try discriminate.
       destruct (qadd Qs (x, args)) as [k Qs1] eqn:Eq.
       destruct (fire_rest m allps ls Qs1) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as _ <-.
@@ -985,6 +994,7 @@ Proof.
     + discriminate.
     + destruct (tr m e) as [t|]; try discriminate.
       destruct (fire_rest m allps ls Qs) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as _ <-. eauto.
+    + discriminate.
 Qed.
 
 Lemma fire_simple : forall src kr ko ra Qa cs Qb, fire src kr ko ra Qa = Some (cs, Qb) ->

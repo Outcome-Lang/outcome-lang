@@ -166,8 +166,8 @@ storage and sharing. Timings were taken with other work running on the machine.
 
 ### Clock ticks
 
-Time enters a program only as input facts: `tick(rid)` on every event and `clock(rid)`
-once a second (`Platform.inputs_of`); `now`, deadlines and timers are ordinary rules
+Time enters a program only as input facts: `tick(rid)` and `time(rid, ms)` on every
+event and `clock(rid)` once a second (`Platform.inputs_of`); `now`, deadlines and timers are ordinary rules
 and comparisons over them (`eventually ... on clock` is checked statically, `Live.v`,
 and does nothing at run time). So a clock tick re-runs the strata that read `clock`
 (on Friendzi `due(l) :- clock(t), stage(l, _, _, e), e > 0, t >= e`, `expired`,
@@ -226,8 +226,20 @@ Requests per second, median of 3 runs:
 Reads scale until the main domain's share (sockets, logging, committing in order)
 and OCaml 5's stop-the-world minor collections take over: `runtime/bench/parcpu.ml`,
 the same GET ticks with no I/O at all, does about 1,400, 2,300 and 3,300 ticks per
-second on 1, 2 and 4 domains. Writes serialize, and with SQLite each write is a
-fully synced transaction (in a container, about 10 ms), which bounds every mixed load.
+second on 1, 2 and 4 domains. Writes serialize, and with SQLite a fully synced commit
+takes about 10 ms in a container. With one transaction per tick that bounded every
+mixed load; ticks that wait together now share one commit (group commit, up to 64
+ticks; `OL_GROUP_COMMIT=0` turns it off). Same build, `bench/par.sh 100 "1 4" "10 50"`,
+SQLite, two runs each (requests per second, p50 latency):
+
+| load | workers | one commit per tick | group commit |
+|---|---|---|---|
+| 10% POST | 1 | 894, 917 (15.5 ms) | 1,145, 1,161 (13.6 ms) |
+| 10% POST | 4 | 961, 973 (15.1 ms) | 1,367, 1,327 (11.9 ms) |
+| 50% POST | 1 | 220, 233 (71 ms) | 742, 770 (21 ms) |
+| 50% POST | 4 | 221, 227 (71 ms) | 711, 678 (22 ms) |
+
+Timings were taken with other work running on the machine.
 
 `bench/par_rooms.sh` does the same for writes to partitioned state: `rooms.ol` over
 WebSockets, each message adding a note to the sender's room (`partition ... by
