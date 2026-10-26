@@ -7,7 +7,7 @@
     {
       "test": "check_strict",
       "ok": true,
-      "detail": "ules)\nkeys and answers:\n       proved: key bm(id)\n       proved: at most one del_req fact per tick\n       proved: at most one good_add fact per tick\n       proved: key homev(rid)\n       proved: at most one star_req fact per tick\n       proved: key starv(rid)\n       proved: at most one tdel fact per tick\n       proved: at most one tstar fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 19 proofs reused from earlier compiles, 0 checked now\n"
+      "detail": "ules)\nkeys and answers:\n       proved: key bm(id)\n       proved: at most one del_req fact per tick\n       proved: at most one good_add fact per tick\n       proved: key homev(rid)\n       proved: at most one star_req fact per tick\n       proved: key starv(rid)\n       proved: at most one tdel fact per tick\n       proved: at most one tstar fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 19 checked now\n"
     },
     {
       "test": "server_starts",
@@ -92,27 +92,27 @@
     {
       "test": "lists_three",
       "ok": true,
-      "detail": "stars=[1793003999251, 1793003999261, 1793003999275] dels=[1793003999251, 1793003999261, 1793003999275] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></form"
+      "detail": "stars=[1793032306059, 1793032306067, 1793032306084] dels=[1793032306059, 1793032306067, 1793032306084] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></form"
     },
     {
       "test": "sorted_by_id",
       "ok": true,
-      "detail": "[1793003999251, 1793003999261, 1793003999275]"
+      "detail": "[1793032306059, 1793032306067, 1793032306084]"
     },
     {
       "test": "shows_link",
       "ok": true,
-      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></form"
+      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></form"
     },
     {
       "test": "escapes_title",
       "ok": true,
-      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793003999261\"><button>star</button></form> <form method=\"post\" action=\"/dele"
+      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032306067\"><button>star</button></form> <form method=\"post\" action=\"/dele"
     },
     {
       "test": "escapes_url",
       "ok": true,
-      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793003999261\"><button>star</button></form> <form method=\"post\" action=\"/dele"
+      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032306067\"><button>star</button></form> <form method=\"post\" action=\"/dele"
     },
     {
       "test": "no_invalid_added",
@@ -127,12 +127,12 @@
     {
       "test": "starred_lists_one",
       "ok": true,
-      "detail": "200 [1793003999251] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></fo"
+      "detail": "200 [1793032306059] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></fo"
     },
     {
       "test": "unstar_label",
       "ok": true,
-      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793003999251\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793003999251\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form></body></html>"
+      "detail": "<html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032306059\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032306059\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form></body></html>"
     },
     {
       "test": "unstar_toggles",
@@ -147,7 +147,7 @@
     {
       "test": "delete_removes",
       "ok": true,
-      "detail": "[1793003999261, 1793003999275] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793003999261\"><button>star</button></form> <form method=\"post\" action=\"/delete/17930039"
+      "detail": "[1793032306067, 1793032306084] <html><body><h1>Bookmarks</h1><nav><a href=\"/\">all</a> <a href=\"/starred\">starred</a></nav><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032306067\"><button>star</button></form> <form method=\"post\" action=\"/delete/17930323"
     },
     {
       "test": "star_missing_404",
@@ -180,5 +180,5 @@
       "detail": "405"
     }
   ],
-  "check_output": "ok: 13 relations, 23 rules in 9 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       good_add(rid, t, u) => t != \"\" && len(t) <= 100 && len(u) <= 500 && (starts_with(u, \"http://\")) || (starts_with(u, \"https://\"))\nproved for every run:\n  20   always bm(id, t, u, s) => t != \"\" && len(t) <= 100 && (starts_with(u, \"http://\") || starts_with(u, \"https://\")) && len(u) <= 500.   (3 rules)\nkeys and answers:\n       proved: key bm(id)\n       proved: at most one del_req fact per tick\n       proved: at most one good_add fact per tick\n       proved: key homev(rid)\n       proved: at most one star_req fact per tick\n       proved: key starv(rid)\n       proved: at most one tdel fact per tick\n       proved: at most one tstar fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 19 proofs reused from earlier compiles, 0 checked now\n"
+  "check_output": "ok: 13 relations, 23 rules in 9 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       good_add(rid, t, u) => t != \"\" && len(t) <= 100 && len(u) <= 500 && (starts_with(u, \"http://\")) || (starts_with(u, \"https://\"))\nproved for every run:\n  20   always bm(id, t, u, s) => t != \"\" && len(t) <= 100 && (starts_with(u, \"http://\") || starts_with(u, \"https://\")) && len(u) <= 500.   (3 rules)\nkeys and answers:\n       proved: key bm(id)\n       proved: at most one del_req fact per tick\n       proved: at most one good_add fact per tick\n       proved: key homev(rid)\n       proved: at most one star_req fact per tick\n       proved: key starv(rid)\n       proved: at most one tdel fact per tick\n       proved: at most one tstar fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 19 checked now\n"
 }

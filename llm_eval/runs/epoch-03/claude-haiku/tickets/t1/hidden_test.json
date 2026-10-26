@@ -7,7 +7,7 @@
     {
       "test": "check_strict",
       "ok": true,
-      "detail": "  proved: key one(rid)\n       proved: key moved(rid)\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 133 proofs reused from earlier compiles, 43 checked now\nproved across ticks (each new state, against the tick that made it):\n  82   always next ticket(id, t, s) => ticket(id, t, _) || newt(id, t).   (3 rules)\n"
+      "detail": "   proved: key one(rid)\n       proved: key moved(rid)\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 176 checked now\nproved across ticks (each new state, against the tick that made it):\n  82   always next ticket(id, t, s) => ticket(id, t, _) || newt(id, t).   (3 rules)\n"
     },
     {
       "test": "server_starts",
@@ -37,22 +37,22 @@
     {
       "test": "create Write the spec",
       "ok": true,
-      "detail": "201 '1793029204034'"
+      "detail": "201 '1793032243699'"
     },
     {
       "test": "create Prove <it>",
       "ok": true,
-      "detail": "201 '1793029204035'"
+      "detail": "201 '1793032243700'"
     },
     {
       "test": "create Ship",
       "ok": true,
-      "detail": "201 '1793029204036'"
+      "detail": "201 '1793032243701'"
     },
     {
       "test": "ids_distinct",
       "ok": true,
-      "detail": "[1793029204034, 1793029204035, 1793029204036]"
+      "detail": "[1793032243699, 1793032243700, 1793032243701]"
     },
     {
       "test": "bad_empty",
@@ -72,12 +72,12 @@
     {
       "test": "create_boundary",
       "ok": true,
-      "detail": "201 '1793029204040'"
+      "detail": "201 '1793032243705'"
     },
     {
       "test": "get_one",
       "ok": true,
-      "detail": "200 '1793029204034 open Write the spec'"
+      "detail": "200 '1793032243699 open Write the spec'"
     },
     {
       "test": "get_missing",
@@ -117,7 +117,7 @@
     {
       "test": "get_done",
       "ok": true,
-      "detail": "200 '1793029204034 done Write the spec'"
+      "detail": "200 '1793032243699 done Write the spec'"
     },
     {
       "test": "start_missing",
@@ -132,22 +132,22 @@
     {
       "test": "list",
       "ok": true,
-      "detail": "200 '1793029204034 done Write the spec\\n1793029204035 doing Prove <it>\\n1793029204036 open Ship\\n1793029204040 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+      "detail": "200 '1793032243699 done Write the spec\\n1793032243700 doing Prove <it>\\n1793032243701 open Ship\\n1793032243705 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
     },
     {
       "test": "filter_open",
       "ok": true,
-      "detail": "200 '1793029204036 open Ship\\n1793029204040 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+      "detail": "200 '1793032243701 open Ship\\n1793032243705 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
     },
     {
       "test": "filter_doing",
       "ok": true,
-      "detail": "200 '1793029204035 doing Prove <it>\\n'"
+      "detail": "200 '1793032243700 doing Prove <it>\\n'"
     },
     {
       "test": "filter_done",
       "ok": true,
-      "detail": "200 '1793029204034 done Write the spec\\n'"
+      "detail": "200 '1793032243699 done Write the spec\\n'"
     },
     {
       "test": "reopen",
@@ -157,7 +157,7 @@
     {
       "test": "get_reopened",
       "ok": true,
-      "detail": "200 '1793029204034 open Write the spec'"
+      "detail": "200 '1793032243699 open Write the spec'"
     },
     {
       "test": "get_404",
@@ -175,5 +175,5 @@
       "detail": "405"
     }
   ],
-  "check_output": "ok: 14 relations, 25 rules in 9 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       act(rid, id, a) => a != \"\" && ((a == \"finish\") || (a == \"reopen\")) || (a == \"start\")\n       newt(rid, t) => 1 <= length(t) && length(t) <= 100\n       pick(rid, id, t, s) => 1 <= length(t) && length(t) <= 100 && ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       moved(rid, id, s) => ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       answer_response(rid, status, ctype, body) => (((((status == 200 && ctype == \"text/plain; charset=utf-8\") || (status == 201 && ctype == \"text/plain; charset=utf-8\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\")) || (status == 400 && ctype == \"text/plain; charset=utf-8\" && body == \"invalid ticket\")) || (status == 404 && ctype == \"text/plain; charset=utf-8\" && body == \"not found\")) || (status == 405 && ctype == \"text/plain; charset=utf-8\" && body == \"method not allowed\")\nproved for every run:\n  80   always ticket(id, t, s) => s == \"open\" || s == \"doing\" || s == \"done\".   (3 rules)\n  81   always ticket(id, t, s) => length(t) >= 1 && length(t) <= 100.   (3 rules)\nkeys and answers:\n       proved: keep ticket: every ticket fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key ticket(id)\n       proved: key act(rid)\n       proved: key newt(rid)\n       proved: key one(rid)\n       proved: key moved(rid)\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 133 proofs reused from earlier compiles, 43 checked now\nproved across ticks (each new state, against the tick that made it):\n  82   always next ticket(id, t, s) => ticket(id, t, _) || newt(id, t).   (3 rules)\n"
+  "check_output": "ok: 14 relations, 25 rules in 9 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       act(rid, id, a) => a != \"\" && ((a == \"finish\") || (a == \"reopen\")) || (a == \"start\")\n       newt(rid, t) => 1 <= length(t) && length(t) <= 100\n       pick(rid, id, t, s) => 1 <= length(t) && length(t) <= 100 && ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       moved(rid, id, s) => ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       answer_response(rid, status, ctype, body) => (((((status == 200 && ctype == \"text/plain; charset=utf-8\") || (status == 201 && ctype == \"text/plain; charset=utf-8\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\")) || (status == 400 && ctype == \"text/plain; charset=utf-8\" && body == \"invalid ticket\")) || (status == 404 && ctype == \"text/plain; charset=utf-8\" && body == \"not found\")) || (status == 405 && ctype == \"text/plain; charset=utf-8\" && body == \"method not allowed\")\nproved for every run:\n  80   always ticket(id, t, s) => s == \"open\" || s == \"doing\" || s == \"done\".   (3 rules)\n  81   always ticket(id, t, s) => length(t) >= 1 && length(t) <= 100.   (3 rules)\nkeys and answers:\n       proved: keep ticket: every ticket fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key ticket(id)\n       proved: key act(rid)\n       proved: key newt(rid)\n       proved: key one(rid)\n       proved: key moved(rid)\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 176 checked now\nproved across ticks (each new state, against the tick that made it):\n  82   always next ticket(id, t, s) => ticket(id, t, _) || newt(id, t).   (3 rules)\n"
 }

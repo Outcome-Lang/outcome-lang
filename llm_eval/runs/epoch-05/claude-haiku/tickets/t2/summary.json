@@ -1,0 +1,11 @@
+{
+  "model": "claude-code/claude-haiku",
+  "task": "tickets",
+  "turns": 25,
+  "finished": true,
+  "summary": "",
+  "usage": {},
+  "seconds": 247,
+  "infra_error": null,
+  "harness": "claude-code subagent; one olbox call = one turn"
+}

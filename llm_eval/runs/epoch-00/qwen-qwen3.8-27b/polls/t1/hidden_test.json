@@ -42,12 +42,12 @@
     {
       "test": "create_redirects",
       "ok": true,
-      "detail": "303 /poll/1793030923455 "
+      "detail": "303 /poll/1793032182665 "
     },
     {
       "test": "create2",
       "ok": true,
-      "detail": "303 /poll/1793030923464"
+      "detail": "303 /poll/1793032182694"
     },
     {
       "test": "poll_empty",
@@ -67,12 +67,12 @@
     {
       "test": "home_lists",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793030923455\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793030923464\">Tabs or spaces</a></li></ul></body></html>"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793032182665\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032182694\">Tabs or spaces</a></li></ul></body></html>"
     },
     {
       "test": "home_escapes",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793030923455\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793030923464\">Tabs or spaces</a></li></ul></body></html>"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793032182665\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032182694\">Tabs or spaces</a></li></ul></body></html>"
     },
     {
       "test": "home_sorted",

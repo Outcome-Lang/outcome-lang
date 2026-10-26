@@ -166,3 +166,45 @@ tickets, not in inventory or reservations, and the reasons are specific:
 Epoch 4 shows that putting the recipe first gets routes used, but not that it makes
 programs prove sooner. The next changes are in the compiler: say `.value` in that type
 error, and say why `answers request` beside routes is not needed.
+
+## Epoch 5: two messages (07670c4), and three trials of epochs 3 to 5
+
+Epoch 5 is epoch 4 with two messages: a refined value where its base type goes says
+`x.value`, and `answers request` beside routes, when it fails, says the routes' own
+answers already cover every request (both had cost epoch 4 runs a check).
+
+With three Haiku runs per task (failed checks before a proof; a run that never proved
+counts all its checks):
+
+| epoch | bookmarks | polls | inventory | reservations | tickets | mean | median | solved |
+|---|---|---|---|---|---|---|---|---|
+| 3 | 2, 0, 2 | 1, 5, 1 | 2, 2, 1 | 2, 2, 1 | 6, 7, 2 | **2.4** | 2 | 15/15 |
+| 4 | 1, 1, 2 | 2, 2, 2 | 7, 1, 3 | 3, 12, 7 | 8, 2, 3 | 3.7 | 2 | 15/15 |
+| 5 | 1, 2, 1 | 1, 1, 3 | 12, 7, 15 | 12, 8, 1 | 2, 4, 2 | 4.8 | 2 | 14/15 |
+
+The typical run is the same in all three (median 2). What differs is the tail, and it is
+all in the two held-out tasks with state that a request both reads and changes
+(inventory, reservations): epoch 3 never took more than 2 checks on them, epochs 4 and 5
+took 7 to 15 in five of twelve runs, and epoch 5 has the first unsolved run since epoch 0
+(inventory t3: 15 failed checks, did not prove).
+
+The reports say why. With the routes recipe first, runs start with routes, and on these
+two tasks routes do not fit: a reply must look up state by a decoded value before
+deciding between 404, 400 and 409, `#bad(rid)` has none of the decoded values, and
+`answers ... else` beside routes broke the routes' answers (a bug in epoch 2's rewrite,
+fixed after epoch 5 in 06014ef). The runs that took longest tried routes, fought them, and
+went back to matching segments by hand; most final programs on these tasks have no route.
+On the HTML tasks (bookmarks, polls, tickets) routes were used and cheap.
+
+So putting routes first made the easy tasks no easier and the hard ones harder. The
+message fixes in epoch 5 worked where they applied (runs quote them and act on them) but
+are small next to that. What would help instead, from these runs:
+
+- routes that fit lookups: `#bad` keeping the values that decoded, and the 404 / 400
+  order of a route with a state lookup written once;
+- `answers ... else` and routes together (fixed, unmeasured);
+- `=` bindings in reply rules, which the verified answer checker cannot use (several
+  runs moved bindings into views to get around it): a compile-time rewrite writes them in
+  (`inline_binds`, written, not yet built: the machine ran out of memory for the link);
+- the recipe saying when not to use routes, or showing a hand-routed stateful endpoint
+  next to the routed ones.

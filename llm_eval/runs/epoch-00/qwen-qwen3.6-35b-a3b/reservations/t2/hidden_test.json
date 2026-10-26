@@ -117,7 +117,7 @@
     {
       "test": "book_missing_who",
       "ok": false,
-      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nrequest(1793004684693, \"POST\", \"/rooms/attic/book\") is not answered\\n'"
+      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nrequest(1793032212359, \"POST\", \"/rooms/attic/book\") is not answered\\n'"
     },
     {
       "test": "book_no_room",

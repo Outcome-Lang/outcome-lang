@@ -42,12 +42,12 @@
     {
       "test": "create_redirects",
       "ok": true,
-      "detail": "303 /poll/1793030931816 "
+      "detail": "303 /poll/1793032252730 "
     },
     {
       "test": "create2",
       "ok": true,
-      "detail": "303 /poll/1793030931817"
+      "detail": "303 /poll/1793032252731"
     },
     {
       "test": "poll_empty",
@@ -67,12 +67,12 @@
     {
       "test": "home_lists",
       "ok": true,
-      "detail": "<!doctype html><title>polls</title><h1>polls</h1><ul><li><a href=\"/poll/1793030931816\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793030931817\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form>"
+      "detail": "<!doctype html><title>polls</title><h1>polls</h1><ul><li><a href=\"/poll/1793032252730\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032252731\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form>"
     },
     {
       "test": "home_escapes",
       "ok": true,
-      "detail": "<!doctype html><title>polls</title><h1>polls</h1><ul><li><a href=\"/poll/1793030931816\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793030931817\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form>"
+      "detail": "<!doctype html><title>polls</title><h1>polls</h1><ul><li><a href=\"/poll/1793032252730\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032252731\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form>"
     },
     {
       "test": "home_sorted",
@@ -82,12 +82,12 @@
     {
       "test": "poll_page",
       "ok": true,
-      "detail": "200 <!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793030931816/options\"><input name=\"label\"><button>add option</button></form>"
+      "detail": "200 <!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793032252730/options\"><input name=\"label\"><button>add option</button></form>"
     },
     {
       "test": "poll_option_form",
       "ok": true,
-      "detail": "<!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793030931816/options\"><input name=\"label\"><button>add option</button></form>"
+      "detail": "<!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793032252730/options\"><input name=\"label\"><button>add option</button></form>"
     },
     {
       "test": "poll_missing_404",
@@ -97,7 +97,7 @@
     {
       "test": "add_option_redirects",
       "ok": true,
-      "detail": "303 /poll/1793030931816 "
+      "detail": "303 /poll/1793032252730 "
     },
     {
       "test": "option_empty",
@@ -122,32 +122,32 @@
     {
       "test": "options_listed",
       "ok": true,
-      "detail": "[(1793030931824, 'Rocq', 0), (1793030931825, '&lt;Lean&gt;', 0)] <!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793030931816/vote/1793030931824\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793030931816/vote/1793030931825\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793030931816/options\"><input name=\"label\"><button>add option</button></f"
+      "detail": "[(1793032252738, 'Rocq', 0), (1793032252739, '&lt;Lean&gt;', 0)] <!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032252730/vote/1793032252738\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032252730/vote/1793032252739\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793032252730/options\"><input name=\"label\"><button>add option</button></f"
     },
     {
       "test": "options_sorted",
       "ok": true,
-      "detail": "[(1793030931824, 'Rocq', 0), (1793030931825, '&lt;Lean&gt;', 0)]"
+      "detail": "[(1793032252738, 'Rocq', 0), (1793032252739, '&lt;Lean&gt;', 0)]"
     },
     {
       "test": "option_escaped",
       "ok": true,
-      "detail": "<!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793030931816/vote/1793030931824\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793030931816/vote/1793030931825\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793030931816/options\"><input name=\"label\"><button>add option</button></form>"
+      "detail": "<!doctype html><title>poll</title><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032252730/vote/1793032252738\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032252730/vote/1793032252739\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793032252730/options\"><input name=\"label\"><button>add option</button></form>"
     },
     {
       "test": "options_per_poll",
       "ok": true,
-      "detail": "[(1793030931826, 'Tabs', 0)]"
+      "detail": "[(1793032252740, 'Tabs', 0)]"
     },
     {
       "test": "vote_redirects",
       "ok": true,
-      "detail": "303 /poll/1793030931816"
+      "detail": "303 /poll/1793032252730"
     },
     {
       "test": "votes_counted",
       "ok": true,
-      "detail": "{1793030931824: 2, 1793030931825: 1}"
+      "detail": "{1793032252738: 2, 1793032252739: 1}"
     },
     {
       "test": "vote_wrong_poll_404",

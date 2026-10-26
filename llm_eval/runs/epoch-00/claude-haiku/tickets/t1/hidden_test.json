@@ -7,7 +7,7 @@
     {
       "test": "check_strict",
       "ok": true,
-      "detail": "id)\n       proved: key response(rid)\n       proved: at most one gid fact per tick\n       proved: at most one verb fact per tick\n       proved: key listing(rid)\n       proved: at most one gt fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 199 proofs reused from earlier compiles, 0 checked now\nproved across ticks (each new state, against the tick that made it):\n  26   always next ticket(id, t, s) => ticket(id, t, _) || form(id, \"title\", t).   (5 rules)\n"
+      "detail": "id)\n       proved: key response(rid)\n       proved: at most one gid fact per tick\n       proved: at most one verb fact per tick\n       proved: key listing(rid)\n       proved: at most one gt fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 199 checked now\nproved across ticks (each new state, against the tick that made it):\n  26   always next ticket(id, t, s) => ticket(id, t, _) || form(id, \"title\", t).   (5 rules)\n"
     },
     {
       "test": "server_starts",
@@ -37,22 +37,22 @@
     {
       "test": "create Write the spec",
       "ok": true,
-      "detail": "201 '1793004875919'"
+      "detail": "201 '1793032214000'"
     },
     {
       "test": "create Prove <it>",
       "ok": true,
-      "detail": "201 '1793004875994'"
+      "detail": "201 '1793032214017'"
     },
     {
       "test": "create Ship",
       "ok": true,
-      "detail": "201 '1793004876012'"
+      "detail": "201 '1793032214027'"
     },
     {
       "test": "ids_distinct",
       "ok": true,
-      "detail": "[1793004875919, 1793004875994, 1793004876012]"
+      "detail": "[1793032214000, 1793032214017, 1793032214027]"
     },
     {
       "test": "bad_empty",
@@ -72,12 +72,12 @@
     {
       "test": "create_boundary",
       "ok": true,
-      "detail": "201 '1793004876033'"
+      "detail": "201 '1793032214040'"
     },
     {
       "test": "get_one",
       "ok": true,
-      "detail": "200 '1793004875919 open Write the spec'"
+      "detail": "200 '1793032214000 open Write the spec'"
     },
     {
       "test": "get_missing",
@@ -117,7 +117,7 @@
     {
       "test": "get_done",
       "ok": true,
-      "detail": "200 '1793004875919 done Write the spec'"
+      "detail": "200 '1793032214000 done Write the spec'"
     },
     {
       "test": "start_missing",
@@ -132,22 +132,22 @@
     {
       "test": "list",
       "ok": true,
-      "detail": "200 '1793004875919 done Write the spec\\n1793004875994 doing Prove <it>\\n1793004876012 open Ship\\n1793004876033 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+      "detail": "200 '1793032214000 done Write the spec\\n1793032214017 doing Prove <it>\\n1793032214027 open Ship\\n1793032214040 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
     },
     {
       "test": "filter_open",
       "ok": true,
-      "detail": "200 '1793004876012 open Ship\\n1793004876033 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+      "detail": "200 '1793032214027 open Ship\\n1793032214040 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
     },
     {
       "test": "filter_doing",
       "ok": true,
-      "detail": "200 '1793004875994 doing Prove <it>\\n'"
+      "detail": "200 '1793032214017 doing Prove <it>\\n'"
     },
     {
       "test": "filter_done",
       "ok": true,
-      "detail": "200 '1793004875919 done Write the spec\\n'"
+      "detail": "200 '1793032214000 done Write the spec\\n'"
     },
     {
       "test": "reopen",
@@ -157,7 +157,7 @@
     {
       "test": "get_reopened",
       "ok": true,
-      "detail": "200 '1793004875919 open Write the spec'"
+      "detail": "200 '1793032214000 open Write the spec'"
     },
     {
       "test": "get_404",
@@ -175,5 +175,5 @@
       "detail": "405"
     }
   ],
-  "check_output": "ok: 13 relations, 27 rules in 9 strata (+5 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       shown(rid, id, t, s) => 1 <= len(t) && len(t) <= 100 && ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       verb(rid, id, v) => v != \"\" && ((v == \"finish\") || (v == \"reopen\")) || (v == \"start\")\n       gt(rid, id, t, st) => 1 <= len(t) && len(t) <= 100 && ((st == \"doing\") || (st == \"done\")) || (st == \"open\")\n       verb_ref(rid, id, v) => v != \"\" && ((v == \"finish\") || (v == \"reopen\")) || (v == \"start\")\n       move(rid, id, to) => ((to == \"doing\") || (to == \"done\")) || (to == \"open\")\nproved for every run:\n  25   always ticket(id, t, s) => len(t) >= 1 && len(t) <= 100 && (s == \"open\" || s == \"doing\" || s == \"done\").   (5 rules)\nkeys and answers:\n       proved: key ticket(id)\n       proved: key tv(rid)\n       proved: key verb_ref(rid)\n       proved: key move(rid)\n       proved: key response(rid)\n       proved: at most one gid fact per tick\n       proved: at most one verb fact per tick\n       proved: key listing(rid)\n       proved: at most one gt fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 199 proofs reused from earlier compiles, 0 checked now\nproved across ticks (each new state, against the tick that made it):\n  26   always next ticket(id, t, s) => ticket(id, t, _) || form(id, \"title\", t).   (5 rules)\n"
+  "check_output": "ok: 13 relations, 27 rules in 9 strata (+5 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       shown(rid, id, t, s) => 1 <= len(t) && len(t) <= 100 && ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       verb(rid, id, v) => v != \"\" && ((v == \"finish\") || (v == \"reopen\")) || (v == \"start\")\n       gt(rid, id, t, st) => 1 <= len(t) && len(t) <= 100 && ((st == \"doing\") || (st == \"done\")) || (st == \"open\")\n       verb_ref(rid, id, v) => v != \"\" && ((v == \"finish\") || (v == \"reopen\")) || (v == \"start\")\n       move(rid, id, to) => ((to == \"doing\") || (to == \"done\")) || (to == \"open\")\nproved for every run:\n  25   always ticket(id, t, s) => len(t) >= 1 && len(t) <= 100 && (s == \"open\" || s == \"doing\" || s == \"done\").   (5 rules)\nkeys and answers:\n       proved: key ticket(id)\n       proved: key tv(rid)\n       proved: key verb_ref(rid)\n       proved: key move(rid)\n       proved: key response(rid)\n       proved: at most one gid fact per tick\n       proved: at most one verb fact per tick\n       proved: key listing(rid)\n       proved: at most one gt fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 199 checked now\nproved across ticks (each new state, against the tick that made it):\n  26   always next ticket(id, t, s) => ticket(id, t, _) || form(id, \"title\", t).   (5 rules)\n"
 }

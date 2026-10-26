@@ -97,7 +97,7 @@
     {
       "test": "bad_missing",
       "ok": false,
-      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nrequest(1793004094697, \"POST\", \"/items\") is not answered\\n'"
+      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nrequest(1793032198635, \"POST\", \"/items\") is not answered\\n'"
     },
     {
       "test": "list",
@@ -117,7 +117,7 @@
     {
       "test": "add",
       "ok": false,
-      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094701, 200, \"text/plain; charset=utf-8\", \"15\")\\nresponse(1793004094701, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793032198639, 200, \"text/plain; charset=utf-8\", \"15\")\\nresponse(1793032198639, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
     },
     {
       "test": "add_too_many",
@@ -127,12 +127,12 @@
     {
       "test": "add_zero",
       "ok": false,
-      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094709, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793004094709, 404, \"text/plain; charset=utf-8\", \"not foun'"
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793032198649, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793032198649, 404, \"text/plain; charset=utf-8\", \"not foun'"
     },
     {
       "test": "add_junk",
       "ok": false,
-      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094710, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793004094710, 404, \"text/plain; charset=utf-8\", \"not foun'"
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793032198650, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793032198650, 404, \"text/plain; charset=utf-8\", \"not foun'"
     },
     {
       "test": "add_missing",
@@ -142,7 +142,7 @@
     {
       "test": "take",
       "ok": false,
-      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094712, 200, \"text/plain; charset=utf-8\", \"0\")\\nresponse(1793004094712, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793032198652, 200, \"text/plain; charset=utf-8\", \"0\")\\nresponse(1793032198652, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
     },
     {
       "test": "take_not_enough",

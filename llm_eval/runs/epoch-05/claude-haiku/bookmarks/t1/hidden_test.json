@@ -7,7 +7,7 @@
     {
       "test": "check_strict",
       "ok": true,
-      "detail": ")\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers toggle(rid) by response(rid), redirect(rid)\n       proved: answers toggle#bad(rid) by response(rid), redirect(rid)\n       proved: answers remove(rid) by response(rid), redirect(rid)\n       proved: answers remove#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 182 proofs reused from earlier compiles, 63 checked now\n"
+      "detail": "d)\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers toggle(rid) by response(rid), redirect(rid)\n       proved: answers toggle#bad(rid) by response(rid), redirect(rid)\n       proved: answers remove(rid) by response(rid), redirect(rid)\n       proved: answers remove#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 245 checked now\n"
     },
     {
       "test": "server_starts",
@@ -92,27 +92,27 @@
     {
       "test": "lists_three",
       "ok": true,
-      "detail": "stars=[1793030880389, 1793030880390, 1793030880396] dels=[1793030880389, 1793030880390, 1793030880396] <!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">"
+      "detail": "stars=[1793032326052, 1793032326053, 1793032326059] dels=[1793032326052, 1793032326053, 1793032326059] <!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">"
     },
     {
       "test": "sorted_by_id",
       "ok": true,
-      "detail": "[1793030880389, 1793030880390, 1793030880396]"
+      "detail": "[1793032326052, 1793032326053, 1793032326059]"
     },
     {
       "test": "shows_link",
       "ok": true,
-      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">"
+      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">"
     },
     {
       "test": "escapes_title",
       "ok": true,
-      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793030880390\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880390\"><button>delete</button></form></li"
+      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032326053\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326053\"><button>delete</button></form></li"
     },
     {
       "test": "escapes_url",
       "ok": true,
-      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793030880390\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880390\"><button>delete</button></form></li"
+      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032326053\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326053\"><button>delete</button></form></li"
     },
     {
       "test": "no_invalid_added",
@@ -127,12 +127,12 @@
     {
       "test": "starred_lists_one",
       "ok": true,
-      "detail": "200 [1793030880389] <!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" a"
+      "detail": "200 [1793032326052] <!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" a"
     },
     {
       "test": "unstar_label",
       "ok": true,
-      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793030880389\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793030880389\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form>"
+      "detail": "<!doctype html><title>bookmarks</title><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032326052\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032326052\"><button>delete</button></form></li></ul><p>1 bookmarks</p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form>"
     },
     {
       "test": "unstar_toggles",
@@ -147,7 +147,7 @@
     {
       "test": "delete_removes",
       "ok": true,
-      "detail": "[1793030880390, 1793030880396] <!doctype html><title>bookmarks</title><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793030880390\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793030880390\"><button>delete</button></form></li><li><a hre"
+      "detail": "[1793032326053, 1793032326059] <!doctype html><title>bookmarks</title><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032326053\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032326053\"><button>delete</button></form></li><li><a hre"
     },
     {
       "test": "star_missing_404",
@@ -180,5 +180,5 @@
       "detail": "405"
     }
   ],
-  "check_output": "ok: 24 relations, 39 rules in 17 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\nproved for every run:\n  16   always bookmark(id, t, u, s) => length(t.value) > 0 && length(t.value) <= 100.   (3 rules)\n  17   always bookmark(id, t, u, s) => starts_with(u.value, \"http://\") || starts_with(u.value, \"https://\").   (3 rules)\n  31   every home fact is a GET / request (route home)   (1 rule)\n  31   every home#bad fact is a GET / request (route home)   (0 rules)\n  32   every starred_page fact is a GET /starred request (route starred_page)   (1 rule)\n  32   every starred_page#bad fact is a GET /starred request (route starred_page)   (0 rules)\n  33   every create fact is a POST /add request (route create)   (1 rule)\n  33   every create#bad fact is a POST /add request (route create)   (4 rules)\n  34   every toggle fact is a POST /star/{id} request (route toggle)   (1 rule)\n  34   every toggle#bad fact is a POST /star/{id} request (route toggle)   (1 rule)\n  35   every remove fact is a POST /delete/{id} request (route remove)   (1 rule)\n  35   every remove#bad fact is a POST /delete/{id} request (route remove)   (1 rule)\n  11   every bookmark's title is a Title (refine Title)   (3 rules)\n  11   every bookmark's url is a Url (refine Url)   (3 rules)\n  33   every create's title is a Title (refine Title)   (1 rule)\n  33   every create's url is a Url (refine Url)   (1 rule)\nkeys and answers:\n       proved: keep bookmark: every bookmark fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key bookmark(id)\n       proved: key home(rid)\n       proved: key starred_page(rid)\n       proved: key create(rid)\n       proved: key toggle(rid)\n       proved: key remove(rid)\n       proved: key response(rid)\n       proved: at most one odd_method fact per tick\n       proved: at most one route#any fact per tick\n       proved: at most one create#bad fact per tick\n       proved: at most one toggle#bad fact per tick\n       proved: at most one remove#bad fact per tick\n       proved: at most one unrouted fact per tick\n       proved: key all_rows(rid)\n       proved: key starred_rows(rid)\n       proved: at most one home#bad fact per tick\n       proved: at most one starred_page#bad fact per tick\n       proved: answers home(rid) by response(rid), redirect(rid)\n       proved: answers starred_page(rid) by response(rid), redirect(rid)\n       proved: answers create(rid) by response(rid), redirect(rid)\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers toggle(rid) by response(rid), redirect(rid)\n       proved: answers toggle#bad(rid) by response(rid), redirect(rid)\n       proved: answers remove(rid) by response(rid), redirect(rid)\n       proved: answers remove#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 182 proofs reused from earlier compiles, 63 checked now\n"
+  "check_output": "ok: 24 relations, 39 rules in 17 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\nproved for every run:\n  16   always bookmark(id, t, u, s) => length(t.value) > 0 && length(t.value) <= 100.   (3 rules)\n  17   always bookmark(id, t, u, s) => starts_with(u.value, \"http://\") || starts_with(u.value, \"https://\").   (3 rules)\n  31   every home fact is a GET / request (route home)   (1 rule)\n  31   every home#bad fact is a GET / request (route home)   (0 rules)\n  32   every starred_page fact is a GET /starred request (route starred_page)   (1 rule)\n  32   every starred_page#bad fact is a GET /starred request (route starred_page)   (0 rules)\n  33   every create fact is a POST /add request (route create)   (1 rule)\n  33   every create#bad fact is a POST /add request (route create)   (4 rules)\n  34   every toggle fact is a POST /star/{id} request (route toggle)   (1 rule)\n  34   every toggle#bad fact is a POST /star/{id} request (route toggle)   (1 rule)\n  35   every remove fact is a POST /delete/{id} request (route remove)   (1 rule)\n  35   every remove#bad fact is a POST /delete/{id} request (route remove)   (1 rule)\n  11   every bookmark's title is a Title (refine Title)   (3 rules)\n  11   every bookmark's url is a Url (refine Url)   (3 rules)\n  33   every create's title is a Title (refine Title)   (1 rule)\n  33   every create's url is a Url (refine Url)   (1 rule)\nkeys and answers:\n       proved: keep bookmark: every bookmark fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key bookmark(id)\n       proved: key home(rid)\n       proved: key starred_page(rid)\n       proved: key create(rid)\n       proved: key toggle(rid)\n       proved: key remove(rid)\n       proved: key response(rid)\n       proved: at most one odd_method fact per tick\n       proved: at most one route#any fact per tick\n       proved: at most one create#bad fact per tick\n       proved: at most one toggle#bad fact per tick\n       proved: at most one remove#bad fact per tick\n       proved: at most one unrouted fact per tick\n       proved: key all_rows(rid)\n       proved: key starred_rows(rid)\n       proved: at most one home#bad fact per tick\n       proved: at most one starred_page#bad fact per tick\n       proved: answers home(rid) by response(rid), redirect(rid)\n       proved: answers starred_page(rid) by response(rid), redirect(rid)\n       proved: answers create(rid) by response(rid), redirect(rid)\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers toggle(rid) by response(rid), redirect(rid)\n       proved: answers toggle#bad(rid) by response(rid), redirect(rid)\n       proved: answers remove(rid) by response(rid), redirect(rid)\n       proved: answers remove#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 245 checked now\n"
 }

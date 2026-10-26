@@ -92,27 +92,27 @@
     {
       "test": "lists_three",
       "ok": true,
-      "detail": "stars=[1793029848314, 1793029848315, 1793029848321] dels=[1793029848314, 1793029848315, 1793029848321] <!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793029848314"
+      "detail": "stars=[1793032319108, 1793032319109, 1793032319115] dels=[1793032319108, 1793032319109, 1793032319115] <!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032319108"
     },
     {
       "test": "sorted_by_id",
       "ok": true,
-      "detail": "[1793029848314, 1793029848315, 1793029848321]"
+      "detail": "[1793032319108, 1793032319109, 1793032319115]"
     },
     {
       "test": "shows_link",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793029848314"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032319108"
     },
     {
       "test": "escapes_title",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793029848314\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793029848315\"><button>star</button></form> <f"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032319108\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032319109\"><button>star</button></form> <f"
     },
     {
       "test": "escapes_url",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793029848314\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793029848315\"><button>star</button></form> <f"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793032319108\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032319109\"><button>star</button></form> <f"
     },
     {
       "test": "no_invalid_added",
@@ -127,12 +127,12 @@
     {
       "test": "starred_lists_one",
       "ok": true,
-      "detail": "200 [1793029848314] <!doctype html><html><head><meta charset=\"utf-8\"><title>starred</title></head><body><h1>starred</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793029848314\">"
+      "detail": "200 [1793032319108] <!doctype html><html><head><meta charset=\"utf-8\"><title>starred</title></head><body><h1>starred</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032319108\">"
     },
     {
       "test": "unstar_label",
       "ok": true,
-      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>starred</title></head><body><h1>starred</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793029848314\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793029848314\"><button>delete</button></form></li></ul><p><a href=\"/\">all</a> <a href=\"/starred\">starred</a></p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form></bo"
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>starred</title></head><body><h1>starred</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793032319108\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793032319108\"><button>delete</button></form></li></ul><p><a href=\"/\">all</a> <a href=\"/starred\">starred</a></p><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form></bo"
     },
     {
       "test": "unstar_toggles",
@@ -147,7 +147,7 @@
     {
       "test": "delete_removes",
       "ok": true,
-      "detail": "[1793029848315, 1793029848321] <!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>2 bookmarks</p><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793029848315\"><button>star</button></form> <form method="
+      "detail": "[1793032319109, 1793032319115] <!doctype html><html><head><meta charset=\"utf-8\"><title>bookmarks</title></head><body><h1>bookmarks</h1><p>2 bookmarks</p><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793032319109\"><button>star</button></form> <form method="
     },
     {
       "test": "star_missing_404",
