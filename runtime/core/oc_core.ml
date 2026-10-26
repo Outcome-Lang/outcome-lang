@@ -19503,12 +19503,20 @@ let route m xs =
 let full_entries o n0 wo wn r i ch = match ch with
 | [] -> []
 | _ :: _ ->
-  let mo = rindex i (cst_rows o r) in
-  let mn = rindex i (cst_rows n0 r) in
-  map (fun c -> (c,
-    (sync_texts r (route mo (mget wo.vw_fwd (VInt c)))
-      (route mn (mget wn.vw_fwd (VInt c))))))
-    ch
+  let ro = cst_rows o r in
+  let rn = cst_rows n0 r in
+  if (<=) (length ch) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ 0))))
+  then map (fun c -> (c,
+         (sync_texts r (view_rows i (mget wo.vw_fwd (VInt c)) ro)
+           (view_rows i (mget wn.vw_fwd (VInt c)) rn))))
+         ch
+  else let mo = rindex i ro in
+       let mn = rindex i rn in
+       map (fun c -> (c,
+         (sync_texts r (route mo (mget wo.vw_fwd (VInt c)))
+           (route mn (mget wn.vw_fwd (VInt c))))))
+         ch
 
 (** val part_entries :
     view -> rel -> int -> db -> db -> Big_int_Z.big_int list ->

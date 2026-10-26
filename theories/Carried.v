@@ -671,13 +671,22 @@ Proof.
 Qed.
 
 (** A connection whose view changed: its view's diff. *)
+(* With few changed connections (a player joining), each one filters the
+   relation's facts directly ([view_rows]); building [rindex] for the whole
+   relation, old and new, costs more than a few filters. *)
 Definition full_entries (o n : cst) (wo wn : view) (r : rel) (i : nat) (ch : list Z) : list (Z * list string) :=
   match ch with
   | [] => []
   | _ :: _ =>
-      let mo := rindex i (cst_rows o r) in
-      let mn := rindex i (cst_rows n r) in
-      map (fun c => (c, sync_texts r (route mo (mget (vw_fwd wo) (VInt c))) (route mn (mget (vw_fwd wn) (VInt c))))) ch
+      let ro := cst_rows o r in
+      let rn := cst_rows n r in
+      if Nat.leb (length ch) 4 then
+        map (fun c => (c, sync_texts r (view_rows i (mget (vw_fwd wo) (VInt c)) ro)
+                                       (view_rows i (mget (vw_fwd wn) (VInt c)) rn))) ch
+      else
+        let mo := rindex i ro in
+        let mn := rindex i rn in
+        map (fun c => (c, sync_texts r (route mo (mget (vw_fwd wo) (VInt c))) (route mn (mget (vw_fwd wn) (VInt c))))) ch
   end.
 
 (** A connection whose view did not change: the changed facts it sees. *)
@@ -767,7 +776,8 @@ Lemma full_entries_eq : forall o n wo wn r i ch,
   map (fun c => (c, sync_texts r (view_rows i (mget (vw_fwd wo) (VInt c)) (cst_rows o r))
                                  (view_rows i (mget (vw_fwd wn) (VInt c)) (cst_rows n r)))) ch.
 Proof.
-  intros o n wo wn r i ch Ho Hn So Sn. destruct ch as [|c0 ch]; [reflexivity |]. unfold full_entries.
+  intros o n wo wn r i ch Ho Hn So Sn. destruct ch as [|c0 ch]; [reflexivity |]. unfold full_entries. cbv zeta.
+  destruct (Nat.leb (length (c0 :: ch)) 4); [reflexivity |].
   apply map_ext. intros c. rewrite !route_spec; [reflexivity | |];
     rewrite cst_rows_spec by assumption; apply sorted_filter; assumption.
 Qed.

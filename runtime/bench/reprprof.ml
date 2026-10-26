@@ -48,6 +48,7 @@ let () =
   in
   (* the first event starts cold; leave it out *)
   let evs = Array.of_list (List.tl evs) in
+  let evs = match Sys.getenv_opt "REPR_EVFROM" with Some k -> let k = int_of_string k in Array.sub evs k (Array.length evs - k) | None -> evs in
   let n = Array.length evs in
   match Sys.getenv_opt "REPR_LOOP" with
   | _ when Sys.getenv_opt "REPR_CST" <> None ->
@@ -77,9 +78,20 @@ let () =
           (match C.ist_tick i0 inputs with Some (((i', _), _), _) -> ist := i' | None -> failwith "tick failed");
           (kind, i0, inputs)) l in
       let ists = Array.of_list (List.tl ists) in
+      let from = match Sys.getenv_opt "REPR_FROM" with Some k -> int_of_string k | None -> 0 in
+      let ists = Array.sub ists (min from (Array.length ists)) (Array.length ists - min from (Array.length ists)) in
       let n = Array.length ists in
       let loops = match Sys.getenv_opt "REPR_IST_LOOP" with Some k -> int_of_string k | None -> 0 in
-      if loops > 0 then
+      if Sys.getenv_opt "REPR_IST_EACH" <> None then
+        (* each event's time (median of REPS), in order *)
+        Array.iteri (fun k (kind, i0, inputs) ->
+            let a = Array.init reps (fun _ ->
+                let t0 = Unix.gettimeofday () in ignore (Sys.opaque_identity (C.ist_tick i0 inputs)); Unix.gettimeofday () -. t0) in
+            Array.sort compare a;
+            let c = match i0.C.ist_c with C.CNone0 -> "none" | C.COld _ -> "old" | C.CId (_, _, _, None) -> "id" | C.CId _ -> "id+P" in
+            Printf.printf "event %d %s %.1f %s\n" k kind (a.(reps / 2) *. 1e6) c)
+          ists
+      else if loops > 0 then
         for _ = 1 to loops do Array.iter (fun (_, i0, inputs) -> ignore (Sys.opaque_identity (C.ist_tick i0 inputs))) ists done
       else begin
         let tots = Array.init reps (fun _ ->
@@ -107,6 +119,7 @@ let () =
       let pl = cp.C.cp_ip in
       let names = [| "itick_ok"; "rm_add inputs"; "strata"; "  of which dirty strata"; "  of which change tests"; "rm_index nix"; "next_step_q"; "norms+pst" |] in
       let acc = Array.make_matrix reps (Array.length names) 0. in
+      let per_st : (string, float) Hashtbl.t = Hashtbl.create 64 in
       let t f = let t0 = Unix.gettimeofday () in let x = f () in (x, Unix.gettimeofday () -. t0) in
       for r = 0 to reps - 1 do
         let a = acc.(r) in
@@ -131,6 +144,8 @@ let () =
                               if C.dirty_in (Some d) sp.C.sp_reads then begin
                                 let m1, dt = t (fun () -> Option.get (C.stratum_ivm fuel sp prs p d m)) in
                                 a.(3) <- a.(3) +. dt;
+                                (if r = 0 then begin let key = String.concat "," sp.C.sp_heads in
+                                   Hashtbl.replace per_st key (dt +. (try Hashtbl.find per_st key with Not_found -> 0.)) end);
                                 let ch, dt = t (fun () -> List.filter (fun r -> not (C.facts_eqb (C.rfacts m r) (C.rfacts m1 r))) sp.C.sp_heads) in
                                 a.(4) <- a.(4) +. dt;
                                 go sps' (C.rs_add_all ch d) m1
@@ -160,7 +175,9 @@ let () =
           let col = Array.init reps (fun r -> acc.(r).(i)) in
           Array.sort compare col;
           Printf.printf "%-26s %.1f us/event\n" nm (col.(reps / 2) *. 1e6 /. float n))
-        names
+        names;
+      let l = List.sort (fun (_, a) (_, b) -> compare b a) (Hashtbl.fold (fun k v acc -> (k, v) :: acc) per_st []) in
+      List.iteri (fun i (k, v) -> if i < 12 then Printf.printf "  stratum %-50s %.1f us/event\n" k (v *. 1e6 /. float n)) l
   | Some k ->
       for _ = 1 to int_of_string k do
         Array.iter (fun (_, ps0, po, inputs) -> ignore (Sys.opaque_identity (C.citick_ivm cp po fuel ps0 inputs))) evs
