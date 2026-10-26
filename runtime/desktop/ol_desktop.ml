@@ -5,6 +5,8 @@
      ol-desktop APP.olapp --package OUT.exe     the app as a program of its own: this
                                                 host as OUT.exe, with the app's icon (on
                                                 Windows), and the app beside it as OUT.olapp
+     ol-desktop APP.olapp --package OUT.app     a Mac app (a bundle, with its icon)
+     ... --host FILE                            package that host (one built for another OS)
 
    An app is a page drawn from facts (like a client program), compiled and
    proved by `ol build`. This host runs its ticks on the verified core
@@ -263,7 +265,7 @@ let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt 
    command line's words *)
 let positionals =
   let rec values = function
-    | ("--data" | "--package") :: _ :: r -> values r
+    | ("--data" | "--package" | "--host") :: _ :: r -> values r
     | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
@@ -311,6 +313,47 @@ let on_path exe =
 let shell =
   if os = "windows" then if on_path "pwsh.exe" then "pwsh.exe" else "powershell.exe"
   else match getenv "SHELL" with Some s -> s | None -> "/bin/sh"
+
+(* Opened from the Finder or the Dock, a Mac app gets the system's PATH only
+   (/usr/bin:/bin:/usr/sbin:/sbin), not the one the user's login shell sets
+   up (Homebrew, ~/.local/bin): what its terminals run would not be found.
+   The login shell's PATH is taken, once, at start (at most 3 seconds). *)
+let () =
+  if os = "macos" && not (Array.mem "--package" Sys.argv) then
+    try
+      let mark = "__ol_path__" in
+      let r, w = Unix.pipe ~cloexec:true () in
+      let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
+      let pid =
+        Unix.create_process shell [| shell; "-l"; "-c"; "printf '" ^ mark ^ "%s" ^ mark ^ "' \"$PATH\"" |] null w null
+      in
+      Unix.close w;
+      Unix.close null;
+      let b = Buffer.create 512 and chunk = Bytes.create 4096 in
+      let until = Unix.gettimeofday () +. 3. in
+      let rec go () =
+        let left = until -. Unix.gettimeofday () in
+        if left > 0. then
+          match Unix.select [ r ] [] [] left with
+          | [], _, _ -> ()
+          | _ ->
+              let n = Unix.read r chunk 0 (Bytes.length chunk) in
+              if n > 0 then (Buffer.add_subbytes b chunk 0 n; go ())
+      in
+      go ();
+      Unix.close r;
+      (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+      ignore (Unix.waitpid [] pid);
+      (* between the marks: what a profile printed around it is not the PATH *)
+      let s = Buffer.contents b and ml = String.length mark in
+      let rec find i = if i + ml > String.length s then None else if String.sub s i ml = mark then Some i else find (i + 1) in
+      match find 0 with
+      | Some i -> (
+          match find (i + ml) with
+          | Some j when j > i + ml -> Unix.putenv "PATH" (String.sub s (i + ml) (j - i - ml))
+          | _ -> ())
+      | None -> ()
+    with Unix.Unix_error _ | Sys_error _ -> ()
 
 let data_dir =
   match opt "--data" args with
@@ -1582,24 +1625,79 @@ let open_initial_windows () =
       open_window 0 t
   | ws -> List.iter (fun (wid, t) -> open_window wid t) ws
 
-(* --package OUT: this executable, renamed, with the app beside it (and the
-   libraries beside this one), which runs it when started with no arguments *)
+(* --package OUT: this executable (or the host --host names: one built for
+   another OS), renamed, with the app beside it (and the libraries beside
+   the host), which runs it when started with no arguments. OUT.app is a Mac
+   app: the same, in a bundle (Contents/MacOS), with its Info.plist and its
+   icon, so the Finder and the Dock open it as an app of its own. *)
+
+(* the app's icon (a PNG) as a Mac icon file, of the one size it has *)
+let icns png =
+  let be32 n = String.init 4 (fun i -> Char.chr ((n lsr (8 * (3 - i))) land 0xff)) in
+  let size = if String.length png >= 24 then (Char.code png.[18] lsl 8) lor Char.code png.[19] else 0 in
+  match List.assoc_opt size [ (16, "icp4"); (32, "icp5"); (64, "icp6"); (128, "ic07"); (256, "ic08"); (512, "ic09"); (1024, "ic10") ] with
+  | None -> None
+  | Some kind -> Some ("icns" ^ be32 (8 + 8 + String.length png) ^ kind ^ be32 (8 + String.length png) ^ png)
+
+let info_plist name =
+  let esc s = String.concat "&amp;" (String.split_on_char '&' s) |> String.split_on_char '<' |> String.concat "&lt;" in
+  let id = String.map (fun c -> match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-' -> c | _ -> '-') name in
+  Printf.sprintf
+    {|<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>%s</string>
+  <key>CFBundleIdentifier</key><string>dev.outcome-lang.%s</string>
+  <key>CFBundleName</key><string>%s</string>
+  <key>CFBundleDisplayName</key><string>%s</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>%s</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+|}
+    (esc name) id (esc name) (esc name) (esc name)
+
 let package out =
   let copy src dst = write_file dst (read_file src) in
-  let base = Filename.remove_extension out in
-  let exe = if os = "windows" then base ^ ".exe" else base in
-  copy Sys.executable_name exe;
-  if os <> "windows" then Unix.chmod exe 0o755;
+  let host = match opt "--host" args with Some h -> h | None -> Sys.executable_name in
+  let bundle = Filename.check_suffix out ".app" in
+  let base =
+    if bundle then begin
+      let name = Filename.basename (Filename.remove_extension out) in
+      let contents = Filename.concat out "Contents" in
+      mkdir_p (Filename.concat contents "MacOS");
+      mkdir_p (Filename.concat contents "Resources");
+      write_file (Filename.concat contents "Info.plist") (info_plist name);
+      (match icns !app.Olart.icon with
+       | Some i -> write_file (Filename.concat (Filename.concat contents "Resources") (name ^ ".icns")) i
+       | None -> if !app.Olart.icon <> "" then prerr_endline "the icon is not 16, 32, 64, 128, 256, 512 or 1024 pixels square: the app has none");
+      Filename.concat (Filename.concat contents "MacOS") name
+    end
+    else Filename.remove_extension out
+  in
+  let exe = if Filename.check_suffix host ".exe" then base ^ ".exe" else base in
+  copy host exe;
+  (try Unix.chmod exe 0o755 with Unix.Unix_error _ -> ());
   copy app_file (base ^ ".olapp");
-  let dir = Filename.dirname Sys.executable_name and dest = Filename.dirname exe in
+  let dir = Filename.dirname host and dest = Filename.dirname exe in
   let same a b = try Unix.realpath a = Unix.realpath b with _ -> false in
   if not (same dir dest) then
     Array.iter
-      (fun f -> if Filename.check_suffix f ".dll" then copy (Filename.concat dir f) (Filename.concat dest f))
+      (fun f ->
+        if Filename.check_suffix f ".dll" || Filename.check_suffix f ".dylib" || Filename.check_suffix f ".so" then
+          copy (Filename.concat dir f) (Filename.concat dest f))
       (try Sys.readdir dir with Sys_error _ -> [||]);
   let icon = !app.Olart.icon in
-  if icon <> "" && os = "windows" && not (stamp_icon exe icon) then prerr_endline "could not set the program's icon";
-  Printf.printf "wrote %s and %s\n%!" exe (base ^ ".olapp")
+  if icon <> "" && os = "windows" && Filename.check_suffix exe ".exe" && not (stamp_icon exe icon) then
+    prerr_endline "could not set the program's icon";
+  Printf.printf "wrote %s
+%!" (if bundle then out else exe ^ " and " ^ base ^ ".olapp")
 
 let () =
   (match opt "--package" args with Some out -> package out; exit 0 | None -> ());

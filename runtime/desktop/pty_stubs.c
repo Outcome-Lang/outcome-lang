@@ -16,6 +16,7 @@
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -433,16 +434,30 @@ struct pty {
 static struct pty ptys[MAX_PTY];
 static int next_h = 1;
 
+/* What a process prints comes in pieces as small as it writes them (a
+   shell's prompt: dozens), and the host draws its terminal after each event.
+   So a piece waits up to 3 ms for the next, and they go as one (as Windows'
+   console host does). */
 static void *reader(void *p) {
   struct pty *t = p;
   int h = (int)(t - ptys);
-  char buf[16384];
+  static const size_t cap = 65536;
+  char *buf = malloc(cap);
   for (;;) {
-    ssize_t n = read(t->fd, buf, sizeof buf);
-    if (n > 0) { ol_push_event(EV_DATA, h, buf, (size_t)n, 0); continue; }
+    ssize_t n = read(t->fd, buf, cap);
     if (n < 0 && errno == EINTR) continue;
-    break; /* EIO once the last process holding the terminal is gone */
+    if (n <= 0) break; /* EIO once the last process holding the terminal is gone */
+    size_t len = (size_t)n;
+    struct pollfd pf = { t->fd, POLLIN, 0 };
+    while (len < cap && poll(&pf, 1, 3) > 0 && (pf.revents & POLLIN)) {
+      ssize_t m = read(t->fd, buf + len, cap - len);
+      if (m < 0 && errno == EINTR) continue;
+      if (m <= 0) break;
+      len += (size_t)m;
+    }
+    ol_push_event(EV_DATA, h, buf, len, 0);
   }
+  free(buf);
   int st = 0, code = -1;
   if (waitpid(t->pid, &st, 0) == t->pid) code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
   t->gone = 1;

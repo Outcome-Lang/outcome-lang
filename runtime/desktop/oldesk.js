@@ -270,6 +270,10 @@
   // moves the window (a double click maximizes it), and buttons with
   // data-window="min", "max" or "close" do that. While the window is
   // maximized, the page's root element has the class ol-maximized.
+  // On macOS a frameless window keeps the OS's own buttons, over the page's
+  // top left: the root has the class ol-mac, so a page's title bar leaves
+  // them room and draws no min, max or close of its own.
+  if (/Mac/.test(navigator.platform || navigator.userAgent)) document.documentElement.classList.add("ol-mac");
   host.maximized = false;
   host._maximized = m => { host.maximized = m; document.documentElement.classList.toggle("ol-maximized", m); };
   document.addEventListener("mousedown", e => {

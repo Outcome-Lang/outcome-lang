@@ -438,6 +438,119 @@ static void pick_folder(pick_req *r) {
 }
 #endif
 
+#ifdef __APPLE__
+// ---------- macOS: the title bar, dragging, the menus ----------
+
+// frameless: the page fills the window to its top edge, under a title bar
+// with no title or background; the window's own buttons stay, over the
+// page's top left (the page's root has the class ol-mac, oldesk.js)
+static void mac_frameless(id win) {
+  unsigned long mask = msg<unsigned long>(win, "styleMask");
+  msg<void>(win, "setStyleMask:", mask | (1UL << 15)); // NSWindowStyleMaskFullSizeContentView
+  msg<void>(win, "setTitlebarAppearsTransparent:", (BOOL)YES);
+  msg<void>(win, "setTitleVisibility:", (long)1); // NSWindowTitleHidden
+}
+
+static CGRect frame_of(id win) {
+#if defined(__x86_64__)
+  CGRect r;
+  ((void (*)(CGRect *, id, SEL))objc_msgSend_stret)(&r, win, sel_registerName("frame"));
+  return r;
+#else
+  return msg<CGRect>(win, "frame");
+#endif
+}
+
+// The page's title bar pressed: the window follows the mouse until the
+// button is up (the page gets the press, so the window cannot start a drag
+// of its own).
+static id drag_monitor = nullptr;
+static void mac_drag(id win) {
+#if __has_extension(blocks)
+  if (drag_monitor || !(msg<unsigned long>(cls("NSEvent"), "pressedMouseButtons") & 1)) return;
+  CGPoint start = msg<CGPoint>(cls("NSEvent"), "mouseLocation");
+  CGPoint origin = frame_of(win).origin;
+  id (^handler)(id) = ^id(id e) {
+    if (msg<unsigned long>(e, "type") == 2) { // NSEventTypeLeftMouseUp
+      if (drag_monitor) msg<void>(cls("NSEvent"), "removeMonitor:", drag_monitor);
+      drag_monitor = nullptr;
+      return e;
+    }
+    CGPoint p = msg<CGPoint>(cls("NSEvent"), "mouseLocation");
+    msg<void>(win, "setFrameOrigin:", CGPointMake(origin.x + p.x - start.x, origin.y + p.y - start.y));
+    return e;
+  };
+  // left mouse dragged and up
+  drag_monitor = msg<id>(cls("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:", (unsigned long)((1UL << 6) | (1UL << 2)),
+                         (id)(void *)handler);
+  if (drag_monitor) msg<id>(drag_monitor, "retain");
+#else
+  (void)win;
+#endif
+}
+
+// The menus a Mac app has: the app's (hide, quit), Edit (so the shortcuts
+// for cut, copy, paste, undo and select all reach the page's text) and
+// Window. Quit ends the windows' loop, as closing the last window does: the
+// host saves what it keeps before it exits.
+static void menu_quit(id, SEL, id) {
+  if (webview_t w = any_win()) webview_terminate(w);
+}
+
+static id menu_item(id menu, const char *title, const char *action, const char *key, id target = nullptr) {
+  id t = msg<id>(cls("NSString"), "stringWithUTF8String:", title);
+  id k = msg<id>(cls("NSString"), "stringWithUTF8String:", key);
+  id item = msg<id>(msg<id>(cls("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", t, sel_registerName(action), k);
+  if (target) msg<void>(item, "setTarget:", target);
+  msg<void>(menu, "addItem:", item);
+  return item;
+}
+
+static id submenu(id bar, const char *title) {
+  id t = msg<id>(cls("NSString"), "stringWithUTF8String:", title);
+  id item = msg<id>(msg<id>(cls("NSMenuItem"), "alloc"), "init");
+  id menu = msg<id>(msg<id>(cls("NSMenu"), "alloc"), "initWithTitle:", t);
+  msg<void>(item, "setSubmenu:", menu);
+  msg<void>(bar, "addItem:", item);
+  return menu;
+}
+
+// named after the program (a packaged app's name)
+static void mac_menus() {
+  static bool made = false;
+  if (made) return;
+  made = true;
+  id pname = msg<id>(msg<id>(cls("NSProcessInfo"), "processInfo"), "processName");
+  std::string name = msg<const char *>(pname, "UTF8String");
+  Class tc = objc_allocateClassPair((Class)cls("NSObject"), "OLMenuTarget", 0);
+  class_addMethod(tc, sel_registerName("olQuit:"), (IMP)menu_quit, "v@:@");
+  objc_registerClassPair(tc);
+  id target = msg<id>(msg<id>((id)tc, "alloc"), "init");
+  id bar = msg<id>(msg<id>(cls("NSMenu"), "alloc"), "init");
+  id app = submenu(bar, name.c_str());
+  menu_item(app, ("Hide " + name).c_str(), "hide:", "h");
+  id others = menu_item(app, "Hide Others", "hideOtherApplications:", "h");
+  msg<void>(others, "setKeyEquivalentModifierMask:", (unsigned long)((1UL << 20) | (1UL << 19))); // command + option
+  menu_item(app, "Show All", "unhideAllApplications:", "");
+  msg<void>(app, "addItem:", msg<id>(cls("NSMenuItem"), "separatorItem"));
+  menu_item(app, ("Quit " + name).c_str(), "olQuit:", "q", target);
+  id edit = submenu(bar, "Edit");
+  menu_item(edit, "Undo", "undo:", "z");
+  menu_item(edit, "Redo", "redo:", "Z");
+  msg<void>(edit, "addItem:", msg<id>(cls("NSMenuItem"), "separatorItem"));
+  menu_item(edit, "Cut", "cut:", "x");
+  menu_item(edit, "Copy", "copy:", "c");
+  menu_item(edit, "Paste", "paste:", "v");
+  menu_item(edit, "Select All", "selectAll:", "a");
+  id window = submenu(bar, "Window");
+  menu_item(window, "Minimize", "performMiniaturize:", "m");
+  menu_item(window, "Zoom", "performZoom:", "");
+  id nsapp = msg<id>(cls("NSApplication"), "sharedApplication");
+  msg<void>(nsapp, "setMainMenu:", bar);
+  msg<void>(nsapp, "setWindowsMenu:", window);
+}
+#endif
+
 // ---------- for OCaml ----------
 
 // a new window, with the app's id for it; one opened while the app runs (a
@@ -492,6 +605,8 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   }
 #elif defined(__APPLE__)
   watch_close(w, wid);
+  mac_menus();
+  if (frameless) mac_frameless((id)webview_get_window(w));
   if (!app_icon.empty()) {
     id data = msg<id>(cls("NSData"), "dataWithBytes:length:", (const void *)app_icon.data(), (unsigned long)app_icon.size());
     id img = msg<id>(msg<id>(cls("NSImage"), "alloc"), "initWithData:", data);
@@ -544,6 +659,7 @@ extern "C" value ol_wv_window(value vwid, value action) {
   if (a == "min") msg<void>(win, "miniaturize:", (id) nullptr);
   else if (a == "max") msg<void>(win, "zoom:", (id) nullptr);
   else if (a == "close") msg<void>(win, "performClose:", (id) nullptr);
+  else if (a == "drag") mac_drag(win);
 #else
   GtkWindow *gw = GTK_WINDOW(webview_get_window(w));
   if (a == "min") gtk_window_iconify(gw);
