@@ -16,6 +16,8 @@
 
   const host = {
     inputs: () => OL_INPUTS,
+    // a web page (http or https) in the system's browser
+    open: url => { __ol_open(String(url)); },
     tick: inputs => { __ol_tick(inputs); },
     handle: null, // set by ol-dom.js
     act: null,    // set by ol-dom.js

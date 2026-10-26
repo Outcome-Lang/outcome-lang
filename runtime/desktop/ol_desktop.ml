@@ -54,6 +54,7 @@ external wv_pick_folder : int -> int -> string -> unit = "ol_wv_pick_folder"
 external wv_set_icon : string -> unit = "ol_wv_set_icon"
 external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
 external wv_window : int -> string -> unit = "ol_wv_window"
+external open_url : string -> unit = "ol_open_url"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
 external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
 external pty_write : int -> string -> unit = "ol_pty_write"
@@ -676,7 +677,7 @@ let page () =
 
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
-  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window" ];
+  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
   wv_set_html wid (page ())
 
@@ -942,6 +943,11 @@ let on_call wid name id req =
              else tick ~viewer:wid facts;
              pump ())
      | "__ol_window", JArr [ JStr action ] -> wv_window wid action
+     (* a link a page (a terminal) was asked to open: only web pages *)
+     | "__ol_open", JArr [ JStr url ] ->
+         let low = String.lowercase_ascii url in
+         let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
+         if (starts "https://" || starts "http://") && not (String.exists (fun c -> Char.code c < 32) url) then open_url url
      | "__ol_pty_input", JArr [ JNum id; JStr text ] -> (
          match Hashtbl.find_opt procs (int_of_float id) with
          | Some p when p.alive ->

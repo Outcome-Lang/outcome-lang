@@ -587,6 +587,25 @@ extern "C" value ol_stamp_icon(value exe, value png) {
 #endif
 }
 
+// a web page in the system's browser (the caller checks it is http or https)
+extern "C" value ol_open_url(value url) {
+#ifdef _WIN32
+  ShellExecuteW(nullptr, L"open", wide(String_val(url)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+#ifdef __APPLE__
+  const char *argv[] = {"open", String_val(url), nullptr};
+#else
+  const char *argv[] = {"xdg-open", String_val(url), nullptr};
+#endif
+  pid_t pid;
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) {
+    int st;
+    waitpid(pid, &st, WNOHANG);
+  }
+#endif
+  return Val_unit;
+}
+
 // closed by the app (never the last window: the host keeps that one)
 extern "C" value ol_wv_close(value vwid) {
   intnat wid = Long_val(vwid);
