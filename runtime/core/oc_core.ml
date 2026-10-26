@@ -5669,13 +5669,6 @@ let z_8 =
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
 
-(** val z_9 : Big_int_Z.big_int **)
-
-let z_9 =
-  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    Big_int_Z.unit_big_int)))
-
 (** val z_ten : Big_int_Z.big_int **)
 
 let z_ten =
@@ -5686,28 +5679,33 @@ let z_ten =
 (** val digit_char_z : Big_int_Z.big_int -> char **)
 
 let digit_char_z d =
-  if Z.ltb d z_5
-  then if Z.ltb d z_2
-       then if Z.ltb d z_1 then '0' else '1'
-       else if Z.ltb d z_3 then '2' else if Z.ltb d z_4 then '3' else '4'
-  else if Z.ltb d z_7
-       then if Z.ltb d z_6 then '5' else '6'
-       else if Z.ltb d z_8 then '7' else if Z.ltb d z_9 then '8' else '9'
+  if Z.eqb d Big_int_Z.zero_big_int
+  then '0'
+  else if Z.eqb d z_1
+       then '1'
+       else if Z.eqb d z_2
+            then '2'
+            else if Z.eqb d z_3
+                 then '3'
+                 else if Z.eqb d z_4
+                      then '4'
+                      else if Z.eqb d z_5
+                           then '5'
+                           else if Z.eqb d z_6
+                                then '6'
+                                else if Z.eqb d z_7
+                                     then '7'
+                                     else if Z.eqb d z_8 then '8' else '9'
 
-(** val dec_str : int -> Big_int_Z.big_int -> string -> string **)
+(** val dec_digits : int -> Big_int_Z.big_int -> char list -> char list **)
 
-let rec dec_str fuel n0 acc =
+let rec dec_digits fuel n0 acc =
   (fun fO fS n -> if n=0 then fO () else fS (n-1))
     (fun _ -> acc)
     (fun f ->
     let qr = Z.div_eucl n0 z_ten in
-    let acc' =
-      (* If this appears, you're using String internals. Please don't *)
-  (fun (c, s) -> String.make 1 c ^ s)
-
-      ((digit_char_z (snd qr)), acc)
-    in
-    if Z.ltb n0 z_ten then acc' else dec_str f (fst qr) acc')
+    let acc' = (digit_char_z (snd qr)) :: acc in
+    if Z.ltb n0 z_ten then acc' else dec_digits f (fst qr) acc')
     fuel
 
 (** val dec_bound : Big_int_Z.big_int **)
@@ -5764,12 +5762,16 @@ let dec_bound =
 
 let show_pos p =
   if Z.ltb p dec_bound
-  then dec_str (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-         0))))))))))))))))))) p ""
+  then (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+         (dec_digits (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ 0))))))))))))))))))) p [])
   else digits_str (pos_digits p)
 
 (** val show_int : Big_int_Z.big_int -> string **)

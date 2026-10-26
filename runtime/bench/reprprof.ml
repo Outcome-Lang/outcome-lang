@@ -1,0 +1,136 @@
+(* The representation stage's measuring tool: a Friendzi trace (fzprof
+   FZ_TRACE) replayed through the server's incremental tick
+   (IvmTick.citick_ivm, as IncrState.ist_tick calls it), each event from the
+   carried state the previous one left.
+
+     reprprof FILE TRACE [REPS]
+
+   Prints the median over REPS (default 7) replays of the total time per
+   event kind and the sum over the trace. REPR_LOOP=N instead replays N
+   times without timing (for perf). Unproved bench code, never used by the
+   server. *)
+
+open Olc [@@warning "-33"]
+module C = Oc_core
+
+let read_file f =
+  let ic = open_in_bin f in
+  let s = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  s
+
+let fuel = 1_000_000
+
+let () =
+  Gcconf.apply ();
+  let file = Sys.argv.(1) and trace = Sys.argv.(2) in
+  let reps = if Array.length Sys.argv > 3 then int_of_string Sys.argv.(3) else 7 in
+  Elab.proving := false;
+  let p = Elab.compile ~file (read_file file) in
+  let cp = C.cplan_of p.Elab.prog in
+  let ic = open_in_bin trace in
+  let l : (string * C.db * C.db) list = Marshal.from_channel ic in
+  close_in ic;
+  (* each event's arguments, from one replay *)
+  let ps = ref None and pm = ref None in
+  let evs =
+    List.map (fun (kind, s, inputs) ->
+        let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
+        let po = match !ps with Some _ -> !pm | None -> None in
+        (match C.citick_ivm cp po fuel ps0 inputs with
+         | Some ((((ps', _), _), _), p') -> ps := Some ps'; pm := p'
+         | None -> failwith "tick failed");
+        (kind, ps0, po, inputs))
+      l
+  in
+  (* the first event starts cold; leave it out *)
+  let evs = Array.of_list (List.tl evs) in
+  let n = Array.length evs in
+  match Sys.getenv_opt "REPR_LOOP" with
+  | _ when Sys.getenv_opt "REPR_PARTS" <> None ->
+      (* the pieces of citick_go_ivm (an untrusted copy), summed over the trace, median of REPS *)
+      let pl = cp.C.cp_ip in
+      let names = [| "itick_ok"; "rm_add inputs"; "strata"; "  of which dirty strata"; "  of which change tests"; "rm_index nix"; "next_step_q"; "norms+pst" |] in
+      let acc = Array.make_matrix reps (Array.length names) 0. in
+      let t f = let t0 = Unix.gettimeofday () in let x = f () in (x, Unix.gettimeofday () -. t0) in
+      for r = 0 to reps - 1 do
+        let a = acc.(r) in
+        Array.iter (fun (_, (ps : C.pstate), po, inputs) ->
+            let ok, dt = t (fun () -> C.itick_ok pl ps inputs) in
+            a.(0) <- a.(0) +. dt;
+            if ok then begin
+              let irs = C.fact_rels inputs in
+              let junk = C.junk_of pl ps in
+              let m, dt = t (fun () -> C.rm_add inputs ps.C.ps_map) in
+              a.(1) <- a.(1) +. dt;
+              let dirty = Option.map (fun ch -> C.rs_of (irs @ ch)) ps.C.ps_dirty in
+              let mf, dt =
+                t (fun () ->
+                    match (po, dirty) with
+                    | Some p, Some d ->
+                        (* run_strata_ivm, with its two parts timed *)
+                        let rec go sps d m =
+                          match sps with
+                          | [] -> m
+                          | ((sp : C.splan), prs) :: sps' ->
+                              if C.dirty_in (Some d) sp.C.sp_reads then begin
+                                let m1, dt = t (fun () -> Option.get (C.stratum_ivm fuel sp prs p d m)) in
+                                a.(3) <- a.(3) +. dt;
+                                let ch, dt = t (fun () -> List.filter (fun r -> not (C.facts_eqb (C.rfacts m r) (C.rfacts m1 r))) sp.C.sp_heads) in
+                                a.(4) <- a.(4) +. dt;
+                                go sps' (C.rs_add_all ch d) m1
+                              end
+                              else go sps' d m
+                        in
+                        go cp.C.cp_strata d m
+                    | _ -> Option.get (C.run_strata_cp fuel cp.C.cp_strata dirty m))
+              in
+              a.(2) <- a.(2) +. dt;
+              let m1, dt = t (fun () -> C.rm_index pl.C.ip_nix mf) in
+              a.(5) <- a.(5) +. dt;
+              let res, dt = t (fun () -> C.next_step_q (C.nskip po ps mf) m1 pl.C.ip_next m1) in
+              a.(6) <- a.(6) +. dt;
+              let (((m2, ad), rm), ch) = res in
+              let _, dt =
+                t (fun () ->
+                    ( C.rm_clear (junk @ irs) m2, Some (junk @ ch @ irs), C.norm ad,
+                      C.norm (List.concat_map (C.rfacts ps.C.ps_map) junk @ rm),
+                      C.norm (List.concat_map (C.rfacts mf) pl.C.ip_outs) ))
+              in
+              a.(7) <- a.(7) +. dt
+            end)
+          evs
+      done;
+      Array.iteri (fun i nm ->
+          let col = Array.init reps (fun r -> acc.(r).(i)) in
+          Array.sort compare col;
+          Printf.printf "%-26s %.1f us/event\n" nm (col.(reps / 2) *. 1e6 /. float n))
+        names
+  | Some k ->
+      for _ = 1 to int_of_string k do
+        Array.iter (fun (_, ps0, po, inputs) -> ignore (Sys.opaque_identity (C.citick_ivm cp po fuel ps0 inputs))) evs
+      done
+  | None ->
+      let kinds = List.sort_uniq compare (Array.to_list (Array.map (fun (k, _, _, _) -> k) evs)) in
+      let samples = Hashtbl.create 8 in
+      let words = ref 0. in
+      for r = 1 to reps do
+        let per = Hashtbl.create 8 in
+        let w0 = Gc.minor_words () in
+        Array.iter (fun (kind, ps0, po, inputs) ->
+            let t0 = Unix.gettimeofday () in
+            ignore (Sys.opaque_identity (C.citick_ivm cp po fuel ps0 inputs));
+            let dt = Unix.gettimeofday () -. t0 in
+            Hashtbl.replace per kind (dt +. try Hashtbl.find per kind with Not_found -> 0.))
+          evs;
+        if r = 1 then words := Gc.minor_words () -. w0;
+        Hashtbl.iter (fun k v -> Hashtbl.replace samples k (v :: try Hashtbl.find samples k with Not_found -> [])) per
+      done;
+      let med l = let a = Array.of_list l in Array.sort compare a; a.(Array.length a / 2) in
+      let count k = Array.fold_left (fun c (k', _, _, _) -> if k = k' then c + 1 else c) 0 evs in
+      List.iter (fun k ->
+          let c = count k in
+          Printf.printf "%-10s n=%4d  per event %.1f us\n" k c (med (Hashtbl.find samples k) *. 1e6 /. float c))
+        kinds;
+      let tots = List.init reps (fun i -> List.fold_left (fun a k -> a +. List.nth (Hashtbl.find samples k) i) 0. kinds) in
+      Printf.printf "all        n=%4d  per event %.1f us, %.0f words/event\n" n (med tots *. 1e6 /. float n) (!words /. float n)

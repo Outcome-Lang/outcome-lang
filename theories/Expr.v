@@ -109,29 +109,31 @@ Definition z_4 : Z := 4.  Definition z_5 : Z := 5.  Definition z_6 : Z := 6.
 Definition z_7 : Z := 7.  Definition z_8 : Z := 8.  Definition z_9 : Z := 9.
 Definition z_ten : Z := 10.
 
-(* A digit by binary search: about three comparisons. *)
+(* A digit by equality tests: [Z.eqb] is cheaper than an ordered comparison
+   on native big integers, so this beats a binary search on [Z.ltb]. *)
 Definition digit_char_z (d : Z) : ascii :=
-  if Z.ltb d z_5 then
-    if Z.ltb d z_2 then (if Z.ltb d z_1 then "0" else "1")
-    else if Z.ltb d z_3 then "2" else if Z.ltb d z_4 then "3" else "4"
-  else
-    if Z.ltb d z_7 then (if Z.ltb d z_6 then "5" else "6")
-    else if Z.ltb d z_8 then "7" else if Z.ltb d z_9 then "8" else "9".
+  if Z.eqb d 0 then "0" else if Z.eqb d z_1 then "1" else if Z.eqb d z_2 then "2"
+  else if Z.eqb d z_3 then "3" else if Z.eqb d z_4 then "4" else if Z.eqb d z_5 then "5"
+  else if Z.eqb d z_6 then "6" else if Z.eqb d z_7 then "7" else if Z.eqb d z_8 then "8"
+  else "9".
 
-Fixpoint dec_str (fuel : nat) (n : Z) (acc : string) : string :=
+(* The digits as a character list, turned into a string once at the end
+   ([string_of_list_ascii], native after extraction): one allocation instead
+   of two per digit. *)
+Fixpoint dec_digits (fuel : nat) (n : Z) (acc : list ascii) : list ascii :=
   match fuel with
   | O => acc
   | S f =>
       (* quotient and remainder from one division *)
       let qr := Z.div_eucl n z_ten in
-      let acc' := String (digit_char_z (snd qr)) acc in
-      if Z.ltb n z_ten then acc' else dec_str f (fst qr) acc'
+      let acc' := digit_char_z (snd qr) :: acc in
+      if Z.ltb n z_ten then acc' else dec_digits f (fst qr) acc'
   end.
 
 Definition dec_bound : Z := 10000000000000000000.
 
 Definition show_pos (p : positive) : string :=
-  if Z.ltb (Zpos p) dec_bound then dec_str 19 (Zpos p) EmptyString
+  if Z.ltb (Zpos p) dec_bound then string_of_list_ascii (dec_digits 19 (Zpos p) [])
   else digits_str (pos_digits p).
 
 Definition show_int (z : Z) : string :=
@@ -226,11 +228,12 @@ Proof.
     split; [apply cd_cons; [lia | exact C] |]. cbn [lval]. rewrite L. lia.
 Qed.
 
-Lemma dec_str_fold : forall fuel n acc,
-  dec_str fuel n acc = fold_left (fun acc d => String (digit_char_z d) acc) (zdig fuel n) acc.
+Lemma dec_digits_fold : forall fuel n acc,
+  string_of_list_ascii (dec_digits fuel n acc) =
+  fold_left (fun acc d => String (digit_char_z d) acc) (zdig fuel n) (string_of_list_ascii acc).
 Proof.
   induction fuel as [|f IH]; intros n acc; [reflexivity |].
-  cbn [dec_str zdig]. unfold z_ten.
+  cbn [dec_digits zdig]. unfold z_ten.
   change (snd (Z.div_eucl n 10)) with (Z.modulo n 10). change (fst (Z.div_eucl n 10)) with (Z.div n 10).
   destruct (Z.ltb n 10); [reflexivity |]. simpl. apply IH.
 Qed.
@@ -253,7 +256,7 @@ Proof.
   assert (Hb : dec_bound = 10 ^ Z.of_nat 19) by reflexivity. rewrite Hb in B.
   destruct (zdig_ok 19 (Zpos p) (conj (eq_refl : 0 < Zpos p) B)) as [Cz Lz].
   destruct (pos_digits_ok p) as [Cp Lp].
-  rewrite dec_str_fold, (canon_d_unique _ _ Cz Cp (eq_trans Lz (eq_sym Lp))).
+  rewrite dec_digits_fold, (canon_d_unique _ _ Cz Cp (eq_trans Lz (eq_sym Lp))).
   unfold digits_str. apply fold_digits, canon_d_digits, Cp.
 Qed.
 

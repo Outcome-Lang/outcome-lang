@@ -2578,13 +2578,11 @@ val z_7 : Big_int_Z.big_int
 
 val z_8 : Big_int_Z.big_int
 
-val z_9 : Big_int_Z.big_int
-
 val z_ten : Big_int_Z.big_int
 
 val digit_char_z : Big_int_Z.big_int -> char
 
-val dec_str : int -> Big_int_Z.big_int -> string -> string
+val dec_digits : int -> Big_int_Z.big_int -> char list -> char list
 
 val dec_bound : Big_int_Z.big_int
 
