@@ -41,7 +41,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Plan.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Plan IvmTick.
 
 Extraction Language OCaml.
 
@@ -114,6 +114,12 @@ Extract Constant char_count =>
    what the runtime's cache satisfies, though every cached [true] is still
    sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
+
+(* Whether incremental ticks maintain non-recursive strata instead of
+   recomputing them ([IvmTick.stratum_ivm]). Both give the same map
+   ([IvmTick.stratum_ivm_eq] holds for either value), so any boolean is
+   sound; off unless OL_IVM=1. *)
+Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
 
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.

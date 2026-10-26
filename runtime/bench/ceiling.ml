@@ -893,6 +893,59 @@ let ceiling dir =
       Option.iter (fun f -> med (name ^ " both, items fused into the page (B+)") f) fused)
     (workloads dir)
 
+(* A Friendzi trace (fzprof FZ_TRACE): each event ticked in order, with the
+   carried previous map (maintained strata) and without (recomputation);
+   median time per event kind. Checks both give the same outputs. *)
+let fz_trace file trace =
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
+  let p = Elab.compile ~file (read_file file) in
+  let cp = C.cplan_of p.Elab.prog in
+  let ic = open_in_bin trace in
+  let l : (string * C.db * C.db) list = Marshal.from_channel ic in
+  close_in ic;
+  let times : (string, float list * float list) Hashtbl.t = Hashtbl.create 8 in
+  let per : (int, float * float * int) Hashtbl.t = Hashtbl.create 8 in
+  let ps = ref None and pm = ref None in
+  List.iter (fun (kind, s, inputs) ->
+      let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
+      let po = match !ps with Some _ -> !pm | None -> None in
+      let ti = time1 (fun () -> C.citick_ivm cp po fuel ps0 inputs) in
+      let tc = time1 (fun () -> C.citick cp fuel ps0 inputs) in
+      let a, b = try Hashtbl.find times kind with Not_found -> ([], []) in
+      Hashtbl.replace times kind (ti :: a, tc :: b);
+      (* per stratum *)
+      (match (po, ps0.C.ps_dirty) with
+       | Some pmap, Some ch ->
+           let d = ref (C.rs_of (C.fact_rels inputs @ ch)) and m = ref (C.rm_add inputs ps0.C.ps_map) in
+           List.iteri (fun k ((sp : C.splan), prs) ->
+               if C.dirty_in (Some !d) sp.C.sp_reads then begin
+                 let t_i = time1 (fun () -> C.stratum_ivm fuel sp prs pmap !d !m) in
+                 let t_m = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
+                 let (a, b, n) = try Hashtbl.find per k with Not_found -> (0., 0., 0) in
+                 Hashtbl.replace per k (a +. t_i, b +. t_m, n + 1);
+                 let m1 = Option.get (C.stratum_ivm fuel sp prs pmap !d !m) in
+                 let chh = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
+                 d := C.rs_add_all chh !d; m := m1
+               end) cp.C.cp_strata
+       | _ -> ());
+      match (C.citick_ivm cp po fuel ps0 inputs, C.citick cp fuel ps0 inputs) with
+      | Some ((((ps', _), _), o1), p'), Some (_, o2) ->
+          if not (C.db_eqb o1 o2) then failwith "outputs differ";
+          ps := Some ps'; pm := p'
+      | _ -> failwith "tick failed")
+    l;
+  let med l = let a = Array.of_list l in Array.sort compare a; a.(Array.length a / 2) in
+  let tot l = List.fold_left ( +. ) 0. l in
+  Hashtbl.iter (fun k (a, b) ->
+      Printf.printf "trace %-10s n=%3d  maintained: median %.1f us total %.0f us | recomputed: median %.1f us total %.0f us\n"
+        k (List.length a) (med a) (tot a) (med b) (tot b)) times;
+  let rows = Hashtbl.fold (fun k (a, b, n) acc -> (a -. b, k, a, b, n) :: acc) per [] in
+  let rows = List.sort (fun (x, _, _, _, _) (y, _, _, _, _) -> compare (abs_float y) (abs_float x)) rows in
+  List.iteri (fun i (_, k, a, b, n) ->
+      if i < 15 then
+        Printf.printf "  stratum %3d (ivm=%b) runs %3d: maintained %.0f us, recomputed %.0f us\n" k
+          (C.sp_ivm (fst (List.nth cp.C.cp_strata k))) n a b) rows
+
 let () =
   Gcconf.apply ();
   let dir = Sys.argv.(1) in
@@ -903,5 +956,6 @@ let () =
   if mode = "breakdown" then List.iter breakdown (workloads dir);
   if mode = "fz" then fz_breakdown Sys.argv.(3) Sys.argv.(4);
   if mode = "ceiling" then ceiling dir;
+  if mode = "fztrace" then fz_trace Sys.argv.(3) Sys.argv.(4);
   if mode = "exprs" then exprs dir;
   if mode = "agg" then agg dir

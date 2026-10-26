@@ -80,7 +80,25 @@ let rec mul = ( * )
 
 let rec sub = fun n m -> Stdlib.max 0 (n-m)
 
+(** val divmod : int -> int -> int -> int -> int * int **)
 
+let rec divmod x y q u =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> (q, u))
+    (fun x' ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> divmod x' y (Stdlib.Int.succ q) y)
+      (fun u' -> divmod x' y q u')
+      u)
+    x
+
+(** val div : int -> int -> int **)
+
+let div x y =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> y)
+    (fun y' -> fst (divmod x y' 0 y'))
+    y
 
 (** val bool_dec : bool -> bool -> bool **)
 
@@ -16520,24 +16538,6 @@ let dl_of p m chs =
     let o = norm (rm_get p (VStr x)) in
     let n0 = norm (rm_get m (VStr x)) in app (fresh o n0) (fresh n0 o)) chs
 
-(** val cand_rule_m : rmap -> rmap -> db -> rel list -> rule -> db **)
-
-let cand_rule_m p m dl chs r =
-  flat_map (fun k ->
-    match nth_error r.body k with
-    | Some l0 ->
-      (match l0 with
-       | LPos (x, _) ->
-         if mem0 x chs
-         then plain_of (evd_c (cU2 p m) dl (Some k) r.body []) r
-         else []
-       | LNeg (x, _) ->
-         if mem0 x chs
-         then plain_of (evd_c (cU2 p m) dl (Some k) r.body []) r
-         else []
-       | _ -> [])
-    | None -> []) (seq 0 (length r.body))
-
 (** val recheck_m : rmap -> rule -> fact -> bool **)
 
 let recheck_m m r h =
@@ -16552,11 +16552,43 @@ let recheck_m m r h =
            ix_srels = [] } [] r.body e0)
      | None -> false)
 
-(** val ivm_out_m : rmap -> rmap -> rel list -> rule list -> db -> db **)
+(** val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db **)
 
-let ivm_out_m p m chs rs o =
-  let dl = dl_of p m chs in
-  let c = flat_map (cand_rule_m p m dl chs) rs in
+let cand_rule_s p m dl chs r =
+  flat_map (fun k ->
+    match nth_error r.body k with
+    | Some l0 ->
+      (match l0 with
+       | LPos (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | LNeg (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | _ -> [])
+    | None -> []) (seq 0 (length r.body))
+
+(** val ivm_out_dl :
+    rmap -> rmap -> db -> rel list -> rule list -> db -> db **)
+
+let ivm_out_dl p m dl chs rs o =
+  let c = flat_map (cand_rule_s p m dl chs) rs in
   app (filter (fun h -> negb (existsb (fact_eqb h) c)) o)
     (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
 
@@ -16588,22 +16620,34 @@ let ivm_min =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))))))))))))))))))))))))
 
+(** val ivm_ratio : int **)
+
+let ivm_ratio =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+
+(** val ivm_enabled : bool **)
+
+let ivm_enabled = (Sys.getenv_opt "OL_IVM" = Some "1")
+
 (** val stratum_ivm :
     int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option **)
 
 let stratum_ivm fuel sp prs p d m =
-  if (&&) (sp_ivm sp) (at_least ivm_min (flat_map (rfacts m) sp.sp_heads))
-  then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-          (fun _ -> None)
-          (fun _ ->
-          let m0 = rm_clear sp.sp_heads m in
-          let m1 = rm_index sp.sp_ix m0 in
-          let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
-          Some
-          (rm_add
-            (ivm_out_m p m1 chs sp.sp_rules (flat_map (rfacts m) sp.sp_heads))
-            m1))
-          fuel)
+  let o = flat_map (rfacts m) sp.sp_heads in
+  if (&&) ((&&) ivm_enabled (sp_ivm sp)) (at_least ivm_min o)
+  then let m0 = rm_clear sp.sp_heads m in
+       let m1 = rm_index sp.sp_ix m0 in
+       let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
+       let dl = dl_of p m1 chs in
+       if negb (at_least (Stdlib.Int.succ (div (length o) ivm_ratio)) dl)
+       then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+               (fun _ -> None)
+               (fun _ -> Some
+               (rm_add (ivm_out_dl p m1 dl chs sp.sp_rules o) m1))
+               fuel)
+       else stratum_mp fuel sp prs m0
   else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
 
 (** val run_strata_ivm :

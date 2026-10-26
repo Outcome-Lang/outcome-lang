@@ -71,16 +71,28 @@ Fixpoint at_least {A} (n : nat) (l : list A) : bool :=
     chooses. *)
 Definition ivm_min : nat := 32.
 
+(** Maintenance pays when the stratum's previous output is large and few
+    facts it reads changed (at most one per [ivm_ratio] of its output). *)
+Definition ivm_ratio : nat := 8.
+
+(** Whether to maintain strata at all. Every theorem here holds for either
+    value: it only chooses between two computations of the same map. The
+    extracted code reads it from the environment (OL_IVM=1 turns it on). *)
+Definition ivm_enabled : bool := false.
+
 Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (D : rset) (m : rmap) : option rmap :=
-  if sp_ivm sp && at_least ivm_min (flat_map (rfacts m) (sp_heads sp)) then
-    match fuel with
-    | O => None
-    | S _ =>
-        let m0 := rm_clear (sp_heads sp) m in
-        let m1 := rm_index (sp_ix sp) m0 in
-        let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
-        Some (rm_add (ivm_out_m P m1 chs (sp_rules sp) (flat_map (rfacts m) (sp_heads sp))) m1)
-    end
+  let O := flat_map (rfacts m) (sp_heads sp) in
+  if ivm_enabled && sp_ivm sp && at_least ivm_min O then
+    let m0 := rm_clear (sp_heads sp) m in
+    let m1 := rm_index (sp_ix sp) m0 in
+    let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
+    let dl := dl_of P m1 chs in
+    if negb (at_least (S (Nat.div (length O) ivm_ratio)) dl) then
+      match fuel with
+      | O => None
+      | S _ => Some (rm_add (ivm_out_dl P m1 dl chs (sp_rules sp) O) m1)
+      end
+    else stratum_mp fuel sp prs m0
   else stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
 
 Lemma rm_add_norm : forall nd1 nd2 m, (forall f, In f nd1 <-> In f nd2) -> rm_add nd1 m = rm_add nd2 m.
@@ -122,8 +134,11 @@ Theorem stratum_ivm_eq : forall fuel s P D m,
   stratum_mp fuel (splan_of s) (map compile_rule s) (rm_clear (heads s) m).
 Proof.
   intros fuel s P D m WP Wm KP Km Hc. unfold stratum_ivm.
+  destruct ivm_enabled; [| reflexivity]. cbn [andb].
   destruct (sp_ivm (splan_of s)) eqn:Hiv; [| reflexivity]. cbn [andb].
-  destruct (at_least ivm_min _); [| reflexivity].
+  destruct (at_least ivm_min _); [| reflexivity]. cbv zeta.
+  destruct (negb (at_least _ _)); [| reflexivity].
+  change (ivm_out_dl P ?m1 (dl_of P ?m1 ?chs) ?chs ?rs ?O) with (ivm_out_m P m1 chs rs O).
   destruct (Hc eq_refl) as [Hcons [Hsame Hheads]]. clear Hc.
   unfold sp_ivm in Hiv. apply andb_true_iff in Hiv as [Hown Hok]. apply negb_true_iff in Hown.
   cbn [sp_own sp_rules sp_heads sp_reads sp_ix splan_of] in *.

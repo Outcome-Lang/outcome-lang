@@ -843,13 +843,6 @@ Definition dl_of (P m : rmap) (chs : list rel) : db :=
   flat_map (fun x => let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in
                      fresh o n ++ fresh n o) chs.
 
-Definition cand_rule_m (P m : rmap) (dl : db) (chs : list rel) (r : rule) : db :=
-  flat_map (fun k => match nth_error (body r) k with
-                     | Some (LPos x _) | Some (LNeg x _) =>
-                         if mem x chs then plain_of (evd_c (cU2 P m) dl (Some k) (body r) []) r else []
-                     | _ => []
-                     end) (seq 0 (length (body r))).
-
 Definition recheck_m (m : rmap) (r : rule) (h : fact) : bool :=
   String.eqb (fst h) (head r) &&
   match match_pats [] (map hpat (head_args r)) (snd h) with
@@ -858,11 +851,6 @@ Definition recheck_m (m : rmap) (r : rule) (h : fact) : bool :=
               (eval_body_ix (body_rels (body r)) (body_rels (body r)) (mk_index m []) [] (body r) E0)
   | None => false
   end.
-
-Definition ivm_out_m (P m : rmap) (chs : list rel) (rs : list rule) (O : db) : db :=
-  let dl := dl_of P m chs in
-  let C := flat_map (cand_rule_m P m dl chs) rs in
-  filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C.
 
 Lemma existsb_In_ext : forall {A} (g : A -> bool) l1 l2, (forall x, In x l1 <-> In x l2) -> existsb g l1 = existsb g l2.
 Proof.
@@ -883,16 +871,281 @@ Proof.
   intros x f Hx. apply A, Hq, mem_iff, Hx.
 Qed.
 
-Lemma cand_rule_sub : forall P m (qs : list rel) U dl chs r h, srcs_ok (fun x => In x qs) (cU2 P m) U ->
-  (forall x, In x (body_rels (body r)) -> In x qs) -> In h (cand_rule U dl chs r) -> In h (cand_rule_m P m dl chs r).
+
+
+(** *** Seeded candidates
+
+    Evaluating the body from the empty environment with one atom reading
+    the changed facts scans the atoms before it in full. Instead, each
+    changed fact the delta atom matches seeds the evaluation: its pattern's
+    variables are bound first ([match_pats []]), so the atoms before it are
+    looked up by their bound first arguments. A body solution found the
+    plain way is found from its seed too ([evd_corr], [evd_seed]). *)
+
+Lemma evd_keeps : forall U dl ls i B B' E E', bscoped B ls = Some B' ->
+  (forall y, lookup E y <> None -> In y B) -> In E' (evd U dl i ls E) ->
+  forall y v, lookup E y = Some v -> lookup E' y = Some v.
 Proof.
-  intros P m qs U dl chs r h Hs Hq H. unfold cand_rule, cand_rule_m in *.
-  apply in_flat_map in H as [k [Hk H]]. apply in_flat_map. exists k. split; [exact Hk |].
-  destruct (nth_error (body r) k) as [l|]; [| exact H].
-  destruct l as [x ps | x ps | y e | e | y e]; try exact H; destruct (mem x chs); try exact H;
-    unfold plain_of in *; apply in_flat_map in H as [E1 [HE1 H]]; apply in_flat_map; exists E1;
-    (split; [apply (evd_c_iff _ _ U dl (body r) (Some k) [] E1 Hs Hq); exact HE1 | exact H]).
+  intros U dl. induction ls as [|l ls IH]; intros i B B' E E' Hs HB H y v Hy.
+  { cbn in H. destruct H as [<- | []]. exact Hy. }
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [bscoped evd] in *.
+  - apply in_flat_map in H as [f [_ H]]. destruct (String.eqb (fst f) r); [| contradiction].
+    destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [| contradiction].
+    eapply (IH _ _ B' E1 E' Hs); [| exact H | exact (match_pats_ext ps (snd f) E E1 Hm y v Hy)].
+    intros z Hz. apply in_app_iff.
+    destruct (match_pats_dom ps (snd f) E E1 z Hm Hz) as [Hz' | Hz']; [right; apply HB, Hz' | left; exact Hz'].
+  - destruct (forallb _ _); [| discriminate].
+    destruct i as [[|k]|]; [destruct (existsb _ _); [| contradiction] | |]; eapply IH; eassumption.
+  - destruct (negb (mem x B) && escoped B e) eqn:Hc; [| discriminate].
+    apply andb_true_iff in Hc as [Hx _]. apply negb_true_iff in Hx.
+    destruct (eval E e) as [w|]; [| contradiction].
+    eapply (IH _ _ B' _ E' Hs); [| exact H |].
+    + intros z Hz. cbn in Hz. destruct (String.eqb z x) eqn:Ezx; [left; symmetry; apply String.eqb_eq, Ezx | right; apply HB, Hz].
+    + cbn. destruct (String.eqb y x) eqn:Eyx; [| exact Hy].
+      apply String.eqb_eq in Eyx. subst y. exfalso.
+      assert (In x B) by (apply HB; congruence). apply mem_In in H0. congruence.
+  - destruct (escoped B e); [| discriminate].
+    destruct (eval E e) as [[]|]; try contradiction. destruct b; [eapply IH; eassumption | contradiction].
+  - destruct (negb (mem x B) && escoped B e) eqn:Hc; [| discriminate].
+    apply andb_true_iff in Hc as [Hx _]. apply negb_true_iff in Hx.
+    destruct (eval E e) as [l|]; [| contradiction]. apply in_flat_map in H as [w [_ H]].
+    eapply (IH _ _ B' _ E' Hs); [| exact H |].
+    + intros z Hz. cbn in Hz. destruct (String.eqb z x) eqn:Ezx; [left; symmetry; apply String.eqb_eq, Ezx | right; apply HB, Hz].
+    + cbn. destruct (String.eqb y x) eqn:Eyx; [| exact Hy].
+      apply String.eqb_eq in Eyx. subst y. exfalso.
+      assert (In x B) by (apply HB; congruence). apply mem_In in H0. congruence.
 Qed.
+
+(** A solution from the empty environment, paired with one from a seed. *)
+Lemma evd_corr : forall E0 U dl ls i B B' E F E', bscoped B ls = Some B' -> Rel E0 B E F ->
+  In E' (evd U dl i ls E) -> compat E0 E' -> exists F', In F' (evd U dl i ls F) /\ Rel E0 B' E' F'.
+Proof.
+  intros E0 U dl. induction ls as [|l ls IH]; intros i B B' E F E' Hs H HE Hc.
+  { cbn in Hs, HE |- *. injection Hs as <-. destruct HE as [<- | []]. exists F. split; [left; reflexivity | exact H]. }
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [bscoped evd] in *.
+  - apply in_flat_map in HE as [f [Hf HE]].
+    destruct (String.eqb (fst f) r) eqn:Hr; [| contradiction].
+    destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [| contradiction].
+    assert (Hdom1 : forall y, lookup E1 y <> None -> In y (pat_vars ps ++ B)).
+    { intros y Hy. apply in_app_iff. destruct (match_pats_dom ps (snd f) E E1 y Hm Hy) as [Hy' | Hy'];
+        [right; apply (Rel_dom E0 B E F H y Hy') | left; exact Hy']. }
+    pose proof (compat_keep E0 E1 E' Hc (evd_keeps U dl ls _ _ B' E1 E' Hs Hdom1 HE)) as Hc1.
+    destruct (proj1 (pats_corr E0 ps B E F (snd f) H) E1 Hm Hc1) as [F1 [HF1 R1]].
+    destruct (IH _ _ B' E1 F1 E' Hs R1 HE Hc) as [F' [HF' R']].
+    exists F'. split; [| exact R']. apply in_flat_map. exists f. split; [exact Hf |]. rewrite Hr, HF1. exact HF'.
+  - destruct (forallb (fun x => mem x B) (pat_vars ps)) eqn:Hv; [| discriminate].
+    destruct i as [[|k]|].
+    + assert (Hx : existsb (matches E r ps) dl = existsb (matches F r ps) dl).
+      { apply existsb_ext_local. intros f. unfold matches. destruct (String.eqb (fst f) r); [cbn | reflexivity].
+        assert (Hb : forall x, In x (pat_vars ps) -> lookup E x <> None /\ lookup E x = lookup F x).
+        { intros x Hx. rewrite forallb_forall in Hv. pose proof (proj1 (mem_In x B) (Hv x Hx)) as Hv'.
+          destruct (proj1 (H x) Hv') as [Hn He]. split; [exact Hn | symmetry; exact He]. }
+        pose proof (match_pats_bound ps (snd f) E F Hb) as Bm.
+        destruct (match_pats E ps (snd f)) eqn:M1, (match_pats F ps (snd f)) eqn:M2; try reflexivity; exfalso.
+        - discriminate (proj2 Bm eq_refl).
+        - discriminate (proj1 Bm eq_refl). }
+      rewrite Hx in HE. destruct (existsb (matches F r ps) dl); [| contradiction].
+      exact (IH None B B' E F E' Hs H HE Hc).
+    + exact (IH _ B B' E F E' Hs H HE Hc).
+    + exact (IH _ B B' E F E' Hs H HE Hc).
+  - destruct (negb (mem x B) && escoped B e) eqn:Hcx; [| discriminate].
+    apply andb_true_iff in Hcx as [Hx He]. apply negb_true_iff in Hx.
+    rewrite (eval_agree e B E F He (Rel_agree E0 B E F H)) in HE.
+    destruct (eval F e) as [v|]; [| contradiction].
+    assert (Hxn : ~ In x B) by (intros C; apply mem_In in C; congruence).
+    exact (IH _ (x :: B) B' _ _ E' Hs (Rel_cons E0 B E F x v H Hxn) HE Hc).
+  - destruct (escoped B e) eqn:He; [| discriminate].
+    rewrite (eval_agree e B E F He (Rel_agree E0 B E F H)) in HE.
+    destruct (eval F e) as [[]|]; try contradiction. destruct b; [| contradiction].
+    exact (IH _ B B' E F E' Hs H HE Hc).
+  - destruct (negb (mem x B) && escoped B e) eqn:Hcx; [| discriminate].
+    apply andb_true_iff in Hcx as [Hx He]. apply negb_true_iff in Hx.
+    rewrite (eval_agree e B E F He (Rel_agree E0 B E F H)) in HE.
+    destruct (eval F e) as [l|]; [| contradiction].
+    assert (Hxn : ~ In x B) by (intros C; apply mem_In in C; congruence).
+    apply in_flat_map in HE as [v [Hv HE]].
+    destruct (IH _ (x :: B) B' _ _ E' Hs (Rel_cons E0 B E F x v H Hxn) HE Hc) as [F' [HF' R']].
+    exists F'. split; [apply in_flat_map; exists v; split; assumption | exact R'].
+Qed.
+
+(** Matching from the empty environment binds what the pattern binds. *)
+Lemma match_from_empty : forall ps vs A A1, match_pats A ps vs = Some A1 ->
+  forall C, (forall y u, lookup C y = Some u -> lookup A1 y = Some u) ->
+  exists C1, match_pats C ps vs = Some C1 /\ (forall y u, lookup C1 y = Some u -> lookup A1 y = Some u).
+Proof.
+  induction ps as [|p ps IH]; intros vs A A1 Hm C HC.
+  - destruct vs; cbn in Hm; [injection Hm as <-; exists C; split; [reflexivity | exact HC] | discriminate].
+  - destruct vs as [|v vs]; [destruct p; discriminate |]. destruct p as [x | | c]; cbn in Hm |- *.
+    + destruct (lookup C x) as [w|] eqn:Cx.
+      * assert (Hw : lookup A1 x = Some w) by (apply HC, Cx).
+        destruct (lookup A x) as [u|] eqn:Ax.
+        -- destruct (value_eqb u v) eqn:Huv; [| discriminate]. apply value_eqb_eq in Huv. subst u.
+           pose proof (match_pats_ext ps vs A A1 Hm x v Ax) as Hx. rewrite Hw in Hx. injection Hx as ->.
+           rewrite veqb_refl. exact (IH vs A A1 Hm C HC).
+        -- pose proof (match_pats_ext ps vs ((x, v) :: A) A1 Hm x v) as Hx. cbn in Hx. rewrite String.eqb_refl in Hx.
+           rewrite (Hx eq_refl) in Hw. injection Hw as ->. rewrite veqb_refl. exact (IH vs _ A1 Hm C HC).
+      * assert (Hv : lookup A1 x = Some v).
+        { destruct (lookup A x) as [u|] eqn:Ax.
+          - destruct (value_eqb u v) eqn:Huv; [| discriminate]. apply value_eqb_eq in Huv. subst u.
+            exact (match_pats_ext ps vs A A1 Hm x v Ax).
+          - apply (match_pats_ext ps vs ((x, v) :: A) A1 Hm x v). cbn. rewrite String.eqb_refl. reflexivity. }
+        apply (IH vs (match lookup A x with Some _ => A | None => (x, v) :: A end) A1).
+        -- destruct (lookup A x) as [u|]; [destruct (value_eqb u v); [exact Hm | discriminate] | exact Hm].
+        -- intros y u Hy. cbn in Hy. destruct (String.eqb y x) eqn:Eyx; [injection Hy as <-; apply String.eqb_eq in Eyx; subst y; exact Hv | exact (HC y u Hy)].
+    + exact (IH vs A A1 Hm C HC).
+    + destruct (value_eqb c v); [exact (IH vs A A1 Hm C HC) | discriminate].
+Qed.
+
+Lemma match_pats_binds : forall ps vs E E1, match_pats E ps vs = Some E1 ->
+  forall y, In y (pat_vars ps) -> lookup E1 y <> None.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E1 Hm y Hy; [destruct Hy |].
+  destruct vs as [|v vs]; [destruct p; discriminate |]. destruct p as [x | | c]; cbn in Hm, Hy.
+  - destruct (lookup E x) as [w|] eqn:Ex.
+    + destruct (value_eqb w v); [| discriminate]. destruct Hy as [<- | Hy].
+      * rewrite (match_pats_ext ps vs E E1 Hm x w Ex). discriminate.
+      * exact (IH vs E E1 Hm y Hy).
+    + destruct Hy as [<- | Hy].
+      * rewrite (match_pats_ext ps vs ((x, v) :: E) E1 Hm x v) by (cbn; rewrite String.eqb_refl; reflexivity). discriminate.
+      * exact (IH vs _ E1 Hm y Hy).
+  - exact (IH vs E E1 Hm y Hy).
+  - destruct (value_eqb c v); [exact (IH vs E E1 Hm y Hy) | discriminate].
+Qed.
+
+Lemma match_bound_same : forall ps vs E E1, (forall x, In x (pat_vars ps) -> lookup E x <> None) ->
+  match_pats E ps vs = Some E1 -> E1 = E.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E1 Hb Hm.
+  - destruct vs; cbn in Hm; [injection Hm as <-; reflexivity | discriminate].
+  - destruct vs as [|v vs]; [destruct p; discriminate |]. destruct p as [x | | c]; cbn in Hm.
+    + destruct (lookup E x) as [w|] eqn:Ex; [| exfalso; apply (Hb x (or_introl eq_refl)), Ex].
+      destruct (value_eqb w v); [| discriminate]. apply (IH vs E E1); [intros y Hy; apply Hb; right; exact Hy | exact Hm].
+    + exact (IH vs E E1 Hb Hm).
+    + destruct (value_eqb c v); [exact (IH vs E E1 Hb Hm) | discriminate].
+Qed.
+
+(** A solution found with the delta atom at [k] has a seed: a changed fact
+    the atom matches, whose bindings agree with the solution. *)
+Lemma evd_seed : forall U dl ls k x ps B B' E E', bscoped B ls = Some B' ->
+  (forall y, lookup E y <> None <-> In y B) ->
+  (nth_error ls k = Some (LPos x ps) \/ nth_error ls k = Some (LNeg x ps)) ->
+  In E' (evd U dl (Some k) ls E) ->
+  exists f E0, In f dl /\ fst f = x /\ match_pats [] ps (snd f) = Some E0 /\
+    (forall y u, lookup E0 y = Some u -> lookup E' y = Some u).
+Proof.
+  intros U dl. induction ls as [|l ls IH]; intros k x ps B B' E E' Hs HB Hn H.
+  { destruct k; destruct Hn as [Hn | Hn]; discriminate. }
+  destruct k as [|k].
+  - cbn in Hn. destruct Hn as [Hn | Hn]; injection Hn as Hl; subst l; cbn [bscoped evd] in Hs, H.
+    + apply in_flat_map in H as [f [Hf H]]. destruct (String.eqb (fst f) x) eqn:Hx; [| contradiction].
+      destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [| contradiction].
+      assert (Hdom1 : forall y, lookup E1 y <> None -> In y (pat_vars ps ++ B)).
+      { intros y Hy. apply in_app_iff. destruct (match_pats_dom ps (snd f) E E1 y Hm Hy) as [Hy' | Hy'];
+          [right; apply HB, Hy' | left; exact Hy']. }
+      pose proof (evd_keeps U dl ls None _ B' E1 E' Hs Hdom1 H) as Hk.
+      destruct (match_from_empty ps (snd f) E E1 Hm [] (fun y u Hy => ltac:(discriminate Hy))) as [E0 [Hm0 H0]].
+      exists f, E0. split; [exact Hf |]. split; [apply String.eqb_eq, Hx |]. split; [exact Hm0 |].
+      intros y u Hy. apply Hk, H0, Hy.
+    + destruct (forallb (fun y => mem y B) (pat_vars ps)) eqn:Hv; [| discriminate].
+      destruct (existsb (matches E x ps) dl) eqn:He; [| contradiction].
+      apply existsb_exists in He as [f [Hf Hmf]]. unfold matches in Hmf. apply andb_true_iff in Hmf as [Hx Hmf].
+      destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [| discriminate].
+      assert (HE1 : E1 = E).
+      { apply (match_bound_same ps (snd f) E E1); [| exact Hm].
+        intros y Hy. rewrite forallb_forall in Hv. apply HB, mem_In, Hv, Hy. }
+      subst E1.
+      pose proof (evd_keeps U dl ls None B B' E E' Hs (fun y => proj1 (HB y)) H) as Hk.
+      destruct (match_from_empty ps (snd f) E E Hm [] (fun y u Hy => ltac:(discriminate Hy))) as [E0 [Hm0 H0]].
+      exists f, E0. split; [exact Hf |]. split; [apply String.eqb_eq, Hx |]. split; [exact Hm0 |].
+      intros y u Hy. apply Hk, H0, Hy.
+  - cbn in Hn. destruct l as [r qs | r qs | y e | e | y e]; cbn [bscoped evd] in Hs, H.
+    + apply in_flat_map in H as [f [_ H]]. destruct (String.eqb (fst f) r); [| contradiction].
+      destruct (match_pats E qs (snd f)) as [E1|] eqn:Hm; [| contradiction].
+      apply (IH k x ps _ B' E1 E' Hs); [| exact Hn | exact H].
+      intros z. rewrite in_app_iff. split.
+      * intros Hz. destruct (match_pats_dom qs (snd f) E E1 z Hm Hz) as [Hz' | Hz']; [right; apply HB, Hz' | left; exact Hz'].
+      * intros [Hz | Hz]; [apply (match_pats_binds qs (snd f) E E1 Hm z Hz) |].
+        intros C. apply HB in Hz. destruct (lookup E z) as [w|] eqn:Ez; [| apply Hz; reflexivity].
+        rewrite (match_pats_ext qs (snd f) E E1 Hm z w Ez) in C. discriminate.
+    + destruct (forallb _ _); [| discriminate]. exact (IH k x ps B B' E E' Hs HB Hn H).
+    + destruct (negb (mem y B) && escoped B e); [| discriminate].
+      destruct (eval E e) as [v|]; [| contradiction].
+      apply (IH k x ps (y :: B) B' ((y, v) :: E) E' Hs); [| exact Hn | exact H].
+      intros z. cbn. destruct (String.eqb z y) eqn:Ezy.
+      * apply String.eqb_eq in Ezy. subst z. split; [intros _; left; reflexivity | intros _; discriminate].
+      * rewrite HB. split; [intros Hz; right; exact Hz | intros [C | Hz]; [subst z; rewrite String.eqb_refl in Ezy; discriminate | exact Hz]].
+    + destruct (escoped B e); [| discriminate].
+      destruct (eval E e) as [[]|]; try contradiction. destruct b; [| contradiction].
+      exact (IH k x ps B B' E E' Hs HB Hn H).
+    + destruct (negb (mem y B) && escoped B e); [| discriminate].
+      destruct (eval E e) as [l|]; [| contradiction]. apply in_flat_map in H as [v [_ H]].
+      apply (IH k x ps (y :: B) B' ((y, v) :: E) E' Hs); [| exact Hn | exact H].
+      intros z. cbn. destruct (String.eqb z y) eqn:Ezy.
+      * apply String.eqb_eq in Ezy. subst z. split; [intros _; left; reflexivity | intros _; discriminate].
+      * rewrite HB. split; [intros Hz; right; exact Hz | intros [C | Hz]; [subst z; rewrite String.eqb_refl in Ezy; discriminate | exact Hz]].
+Qed.
+
+(** The candidates of a rule, seeded by the changed facts. *)
+Definition cand_rule_s (P m : rmap) (dl : db) (chs : list rel) (r : rule) : db :=
+  flat_map (fun k => match nth_error (body r) k with
+                     | Some (LPos x ps) | Some (LNeg x ps) =>
+                         if mem x chs then
+                           flat_map (fun f =>
+                             if String.eqb (fst f) x then
+                               match match_pats [] ps (snd f) with
+                               | Some E0 => plain_of (evd_c (cU2 P m) dl (Some k) (body r) E0) r
+                               | None => []
+                               end
+                             else []) dl
+                         else []
+                     | _ => []
+                     end) (seq 0 (length (body r))).
+
+Lemma empty_bound : forall y, lookup ([] : env) y <> None <-> In y ([] : list string).
+Proof. intros y. split; [intros H; exfalso; apply H; reflexivity | intros []]. Qed.
+
+Lemma cand_rule_seed : forall P m (qs : list rel) U dl chs r h, ivm_ok r = true ->
+  srcs_ok (fun x => In x qs) (cU2 P m) U -> (forall x, In x (body_rels (body r)) -> In x qs) ->
+  In h (cand_rule U dl chs r) -> In h (cand_rule_s P m dl chs r).
+Proof.
+  intros P m qs U dl chs r h Hok Hs Hq H.
+  unfold ivm_ok in Hok. apply andb_true_iff in Hok as [_ Hsc].
+  destruct (bscoped [] (body r)) as [B'|] eqn:Hb; [| discriminate].
+  assert (R0 : forall E0, Rel E0 [] [] E0) by (intros E0 y; split; [intros [] | intros _; split; reflexivity]).
+  unfold cand_rule, cand_rule_s in *. apply in_flat_map in H as [k [Hk H]]. apply in_flat_map. exists k. split; [exact Hk |].
+  destruct (nth_error (body r) k) as [l|] eqn:Hn; [| exact H].
+  assert (Hcase : forall x ps, (nth_error (body r) k = Some (LPos x ps) \/ nth_error (body r) k = Some (LNeg x ps)) ->
+            In h (plain_of (evd U dl (Some k) (body r) []) r) ->
+            In h (flat_map (fun f => if String.eqb (fst f) x then
+                                       match match_pats [] ps (snd f) with
+                                       | Some E0 => plain_of (evd_c (cU2 P m) dl (Some k) (body r) E0) r
+                                       | None => [] end else []) dl)).
+  { intros x ps Hnk Hh. unfold plain_of in Hh. apply in_flat_map in Hh as [E' [HE' Hh]].
+    destruct (eval_exprs E' (head_args r)) as [vs|] eqn:Hvs; [| contradiction].
+    destruct (evd_seed U dl (body r) k x ps [] B' [] E' Hb empty_bound Hnk HE')
+      as [f [E0 [Hf [Hfx [Hm H0]]]]].
+    assert (Hc : compat E0 E') by (intros y u Hy _; apply H0, Hy).
+    destruct (evd_corr E0 U dl (body r) (Some k) [] B' [] E0 E' Hb (R0 E0) HE' Hc) as [F' [HF' R']].
+    apply in_flat_map. exists f. split; [exact Hf |].
+    assert (Hx1 : String.eqb (@fst string (list value) f) x = true) by (apply String.eqb_eq; exact Hfx).
+    change (match_pats [] ps (@snd string (list value) f) = Some E0) in Hm.
+    rewrite Hx1, Hm.
+    unfold plain_of. apply in_flat_map. exists F'. split.
+    - apply (evd_c_iff _ _ U dl (body r) (Some k) E0 F' Hs Hq). exact HF'.
+    - rewrite <- (eval_exprs_agree (head_args r) B' E' F' Hsc (Rel_agree E0 B' E' F' R')), Hvs. exact Hh. }
+  destruct l as [x ps | x ps | | |]; try exact H; destruct (mem x chs); try exact H;
+    apply (Hcase x ps); [left; exact Hn | exact H | right; exact Hn | exact H].
+Qed.
+
+(** *** Delete and rederive on relation maps, with seeded candidates *)
+
+(** With the changed facts [dl] already computed ([dl_of]). *)
+Definition ivm_out_dl (P m : rmap) (dl : db) (chs : list rel) (rs : list rule) (O : db) : db :=
+  let C := flat_map (cand_rule_s P m dl chs) rs in
+  filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C.
+
+Definition ivm_out_m (P m : rmap) (chs : list rel) (rs : list rule) (O : db) : db :=
+  ivm_out_dl P m (dl_of P m chs) chs rs O.
 
 Theorem ivm_m_spec : forall rs P m (dold dnew : db) (qs chs : list rel) O,
   forallb ivm_ok rs = true -> rm_wf P -> rm_wf m ->
@@ -940,17 +1193,17 @@ Proof.
   assert (HUo : forall f, In f dqo -> In f U) by (intros f Hf; apply in_app_iff; left; apply Hdqo, Hf).
   assert (HUn : forall f, In f dqn -> In f U) by (intros f Hf; apply in_app_iff; right; apply Hdqn, Hf).
   assert (Hsrc : srcs_ok (fun x => In x qs) (cU2 P m) U) by (apply cU2_ok; assumption).
-  set (C := flat_map (cand_rule_m P m dl chs) rs).
+  set (C := flat_map (cand_rule_s P m dl chs) rs).
   assert (HC : cand_ok dqo dqn rs C).
   { intros r E' vs Hr Hvs Hd. unfold C. apply in_flat_map. exists r. split; [exact Hr |].
-    apply (cand_rule_sub P m qs U dl chs r (head r, vs) Hsrc (fun x Hx => Hq r x Hr Hx)).
+    apply (cand_rule_seed P m qs U dl chs r (head r, vs)); [rewrite forallb_forall in Hok; exact (Hok r Hr) | exact Hsrc | intros x Hx; exact (Hq r x Hr Hx) |].
     destruct Hd as [[H1 H2] | [H1 H2]];
       [exact (cand_complete dqo dqn U dl chs r E' vs HUo Hon Hno Hdlr H1 H2 Hvs) |
        exact (cand_complete dqn dqo U dl chs r E' vs HUn Hno Hon Hdlr H1 H2 Hvs)]. }
   assert (HOq : forall f, In f O <-> In f (flat_map (rule_out dqo) rs)).
   { intros f. rewrite HO, !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto; apply (Hro r f Hr); auto. }
   pose proof (ivm_spec_c rs dqo dqn O C Hok HC HOq) as Hspec.
-  intros f. unfold ivm_out_m. fold dl. fold C.
+  intros f. unfold ivm_out_m, ivm_out_dl. fold dl. fold C.
   assert (Hfil : filter (fun h => existsb (fun r => recheck_m m r h) rs) C = filter (fun h => existsb (fun r => recheck dqn r h) rs) C).
   { apply filter_ext_in_local. intros h _. apply existsb_ext_in_local. intros r Hr.
     apply (recheck_m_eq m qs dqn r h Wm AQn). intros x Hx. apply (Hq r x Hr Hx). }

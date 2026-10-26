@@ -37,7 +37,9 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val divmod : int -> int -> int -> int -> int * int
 
+val div : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
 
@@ -4459,17 +4461,21 @@ val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
 
 val dl_of : rmap -> rmap -> rel list -> db
 
-val cand_rule_m : rmap -> rmap -> db -> rel list -> rule -> db
-
 val recheck_m : rmap -> rule -> fact -> bool
 
-val ivm_out_m : rmap -> rmap -> rel list -> rule list -> db -> db
+val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
+
+val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
 
 val sp_ivm : splan -> bool
 
 val at_least : int -> 'a1 list -> bool
 
 val ivm_min : int
+
+val ivm_ratio : int
+
+val ivm_enabled : bool
 
 val stratum_ivm :
   int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option

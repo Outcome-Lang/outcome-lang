@@ -72,7 +72,8 @@ let () =
   (* the next carried state of an incremental tick, committed with it *)
   let pending = ref None in
   let iticks = ref 0 and ichecked = ref 0 in
-  let dump_n = ref 0 and dumped = ref [] in
+  let dump_n = ref 0 and dumped_prev = ref None in
+  let rounds_started = ref false and traced = ref [] and trace_written = ref false in
   at_exit (fun () ->
       if incr_mode <> None then
         Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
@@ -218,18 +219,38 @@ let () =
     let inputs = Server.event_inputs st ev in
     let before = Server.db_of st in
     profile_strata kind inputs;
-    (* FZ_DUMP=FILE: the state and inputs of two consecutive report ticks
-       (the 100th and 101st), for bench/ceiling.exe *)
-    (match Sys.getenv_opt "FZ_DUMP" with
-     | Some f when kind = "report" ->
-         incr dump_n;
-         if !dump_n = 100 || !dump_n = 101 then dumped := (Server.db_of st, inputs) :: !dumped;
-         if !dump_n = 101 then begin
+    (* FZ_DUMP=FILE: the state and inputs of the event before the Nth event
+       of kind K (FZ_DUMP_KIND, default report; FZ_DUMP_N, default 101) and
+       of that event, for bench/ceiling.exe *)
+    (* FZ_TRACE=FILE: every event's state and inputs from the first event of
+       the rounds (FZ_TRACE_FROM events after setup, default 0) for FZ_TRACE_LEN
+       events (default 300), with each event's kind, for bench/ceiling.exe *)
+    (match Sys.getenv_opt "FZ_TRACE" with
+     | Some f when !rounds_started ->
+         let len = Option.value ~default:300 (Option.bind (Sys.getenv_opt "FZ_TRACE_LEN") int_of_string_opt) in
+         if List.length !traced < len then traced := (kind, Server.db_of st, inputs) :: !traced;
+         if List.length !traced = len && not !trace_written then begin
+           trace_written := true;
            let oc = open_out_bin f in
-           Marshal.to_channel oc (List.rev !dumped : (db * db) list) [];
+           Marshal.to_channel oc (List.rev !traced : (string * db * db) list) [];
            close_out oc
          end
      | _ -> ());
+    (match Sys.getenv_opt "FZ_DUMP" with
+     | Some f ->
+         let dk = Option.value ~default:"report" (Sys.getenv_opt "FZ_DUMP_KIND") in
+         let dn = Option.value ~default:101 (Option.bind (Sys.getenv_opt "FZ_DUMP_N") int_of_string_opt) in
+         let cur = (Server.db_of st, inputs) in
+         if kind = dk then begin
+           incr dump_n;
+           if !dump_n = dn then begin
+             let oc = open_out_bin f in
+             Marshal.to_channel oc ([ Option.get !dumped_prev; cur ] : (db * db) list) [];
+             close_out oc
+           end
+         end;
+         dumped_prev := Some cur
+     | None -> ());
     let t0 = Unix.gettimeofday () in
     let r = run_tick kind inputs in
     let t0' = Unix.gettimeofday () in
@@ -301,6 +322,7 @@ let () =
     hosts;
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
+  rounds_started := true;
   Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do
