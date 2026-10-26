@@ -331,7 +331,18 @@ let checks () =
         check (Printf.sprintf "exit code %d" code) (code = 0);
         let got = output h in
         if windows then check (Printf.sprintf "the end, in %d bytes" (String.length got)) (contains (plain got) "END-OF-BURST")
-        else check (Printf.sprintf "%d bytes, not the %d it printed" (String.length (crlf_to_lf got)) (String.length s)) (crlf_to_lf got = s) );
+        else begin
+          let g = crlf_to_lf got in
+          (* where it first differs, and what is around it *)
+          let n = min (String.length g) (String.length s) in
+          let rec first i = if i < n && g.[i] = s.[i] then first (i + 1) else i in
+          let i = first 0 in
+          let around x = show (String.sub x (max 0 (i - 40)) (min 120 (String.length x - max 0 (i - 40)))) in
+          check
+            (Printf.sprintf "%d bytes, not the %d it printed; first difference at %d: got %s, printed %s" (String.length g)
+               (String.length s) i (around g) (around s))
+            (g = s)
+        end );
     ( "pty: exit code 3",
       fun () ->
         let h = pty_spawn (run [ "exit"; "3" ]) "" [] 80 24 in
