@@ -123,6 +123,7 @@ output raise_window(rid: int, id: int)
 input  dragged_out(rid: int, kind: str, key: int)
 
 input  widget(rid: int, kind: str, key: int, name: str, value: str)
+input  edited(rid: int, kind: str, key: int, value: str, start: int, end: int)
 input  keydown(rid: int, kind: str, key: int, combo: str)
 output set_text(rid: int, kind: str, key: int, value: str, start: int, end: int)
 

@@ -13,6 +13,7 @@
 // checkbox or [data-click] element into click(kind, key) (a link with an href
 // is followed instead, unless it has data-click), and a form's submission into
 // submitted(kind, key) plus field(name, value) for each named field.
+// An element drawn with autofocus takes the focus when it appears.
 //
 // Text fields, keys and files, for editors:
 //
@@ -121,10 +122,11 @@
       if (!w || !reach.get(i) || w.tag !== el.tagName.toLowerCase()) { el.remove(); els.delete(i); }
     }
     // create the new ones; bring text and attributes up to date
+    const fresh = [];
     for (const [i, w] of want) {
       if (!reach.get(i)) continue;
       let el = els.get(i);
-      if (!el) { el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); }
+      if (!el) { el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el); }
       for (const a of [...el.attributes]) if (!w.attrs.has(a.name)) el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
@@ -162,6 +164,10 @@
       for (const i of list) place(els.get(i), i);
     };
     place(app, ROOT);
+    // a new element drawn with autofocus takes the focus (the browser only
+    // does that for the page it loads)
+    const af = fresh.find(el => el.hasAttribute("autofocus"));
+    if (af) af.focus();
   }
 
   // what the browser tells every tick, for the inputs the program declares
