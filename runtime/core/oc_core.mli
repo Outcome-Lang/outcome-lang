@@ -4397,16 +4397,28 @@ val exec : rmap -> pplan -> value list -> value list list
 val cbody : rel list -> string list -> literal list -> pplan * string list
 
 type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
-               pplan; pr_args : cexpr list; pr_agg : cexpr option;
-               pr_pos : rel list }
-
-val pos_rels0 : literal list -> rel list
+               pplan; pr_args : cexpr list; pr_agg : cexpr option }
 
 val compile_rule : rule -> prule
 
-val rel_empty : rmap -> rel -> bool
+val heads_out : prule -> value list list -> db
 
-val plan_out_go : rmap -> prule -> db
+type rstep =
+| RScan of rel * rentry option * kref * colop list
+| RNot of rel * rentry option * kref * colop list
+| RLet of cexpr
+| RIf of cexpr
+| RIn of cexpr
+
+val resolve_plan : rmap -> pplan -> rstep list
+
+val ecands : rentry option -> value list -> rel -> kref -> fact list
+
+val rexec : rstep list -> value list -> value list list
+
+val entry_empty : rentry option -> bool
+
+val rp_empty : rstep list -> bool
 
 val plan_out : rmap -> prule -> db
 

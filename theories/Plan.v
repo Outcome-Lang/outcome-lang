@@ -475,133 +475,186 @@ Record prule : Type := mk_prule {
   pr_copy : option (rel * nat);    (* a copy rule: its relation and arity *)
   pr_plan : pplan;
   pr_args : list cexpr;
-  pr_agg : option cexpr;
-  pr_pos : list rel                (* the relations of its positive atoms *)
+  pr_agg : option cexpr
 }.
-
-Fixpoint pos_rels (ls : list literal) : list rel :=
-  match ls with
-  | [] => []
-  | LPos r _ :: ls' => r :: pos_rels ls'
-  | _ :: ls' => pos_rels ls'
-  end.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
-  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r))
-    (pos_rels (body r)).
+  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)).
 
-(** A relation with no facts in a map, decided from its entry alone (an
-    empty slice, with no index or the index of no facts). *)
-Definition rel_empty (m : rmap) (r : rel) : bool :=
-  match VMap.find (VStr r) m with
+(** The head of a compiled rule over its body's slot lists. *)
+Definition heads_out (pr : prule) (sl : list (list value)) : db :=
+  match pr_agg pr with
+  | None =>
+      flat_map (fun sv => match ceval_list sv (pr_args pr) with
+                          | Some vs => [(pr_head pr, vs)]
+                          | None => []
+                          end) sl
+  | Some ce =>
+      apply_agg_ps (pr_head pr)
+        (flat_map (fun sv => match ceval_list sv (pr_args pr), ceval sv ce with
+                             | Some k, Some v => [(k, v)]
+                             | _, _ => []
+                             end) sl)
+  end.
+
+(** A compiled rule's output from a relation map, by [exec] (as [flat_out]:
+    copy rules take their relation's facts). *)
+Definition plan_out_go (m : rmap) (pr : prule) : db :=
+  match pr_copy pr with
+  | Some (x, n) => filter (fun f => PeanoNat.Nat.eqb (length (snd f)) n) (rm_get m (VStr x))
+  | None => heads_out pr (exec m (pr_plan pr) [])
+  end.
+
+(** *** Plans with their relations looked up once
+
+    [exec] finds an atom's relation in the map for every candidate lookup.
+    Before running a rule, every atom's map entry is looked up once
+    ([resolve_plan]); a rule with an atom whose relation has no facts (decided
+    from its entry alone) is not run at all. *)
+
+Inductive rstep : Type :=
+| RScan (r : rel) (e : option rentry) (k : kref) (os : list colop)
+| RNot (r : rel) (e : option rentry) (k : kref) (os : list colop)
+| RLet (e : cexpr)
+| RIf (e : cexpr)
+| RIn (e : cexpr).
+
+Definition resolve_plan (m : rmap) (p : pplan) : list rstep :=
+  map (fun st => match st with
+                 | PScan r k os => RScan r (VMap.find (VStr r) m) k os
+                 | PNot r k os => RNot r (VMap.find (VStr r) m) k os
+                 | PLet e => RLet e
+                 | PIf e => RIf e
+                 | PIn e => RIn e
+                 end) p.
+
+(** [pcands], from the relation's entry. *)
+Definition ecands (e : option rentry) (sv : list value) (r : rel) (k : kref) : list fact :=
+  match kval sv k with
+  | Some v =>
+      match e with
+      | Some (_, Some ki) => kix_find (VPair (VStr r) v) ki
+      | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v)) fs
+      | None => []
+      end
+  | None => match e with Some (fs, _) => fs | None => [] end
+  end.
+
+Fixpoint rexec (p : list rstep) (sv : list value) : list (list value) :=
+  match p with
+  | [] => [sv]
+  | RScan r e k os :: p' =>
+      flat_map (fun f =>
+        if String.eqb (fst f) r then
+          match exec_cols os sv (snd f) with
+          | Some sv' => rexec p' sv'
+          | None => []
+          end
+        else []) (ecands e sv r k)
+  | RNot r e k os :: p' =>
+      if existsb (matches_c r os sv) (ecands e sv r k) then [] else rexec p' sv
+  | RLet e :: p' =>
+      match ceval sv e with
+      | Some v => rexec p' (v :: sv)
+      | None => []
+      end
+  | RIf e :: p' =>
+      match ceval sv e with
+      | Some (VBool true) => rexec p' sv
+      | _ => []
+      end
+  | RIn e :: p' =>
+      match ceval sv e with
+      | Some l => flat_map (fun v => rexec p' (v :: sv)) (elems l)
+      | None => []
+      end
+  end.
+
+(** An entry with no facts: an empty slice, with no index or the index of
+    no facts. *)
+Definition entry_empty (e : option rentry) : bool :=
+  match e with
   | None => true
   | Some ([], None) => true
   | Some ([], Some (IxTree IxLeaf [])) => true
   | _ => false
   end.
 
-(** A compiled rule's output from a relation map, when all of its positive
-    atoms' relations have facts (as [flat_out]: copy rules take their
-    relation's facts). *)
-Definition plan_out_go (m : rmap) (pr : prule) : db :=
+Definition rp_empty (p : list rstep) : bool :=
+  existsb (fun st => match st with RScan _ e _ _ => entry_empty e | _ => false end) p.
+
+Definition plan_out (m : rmap) (pr : prule) : db :=
   match pr_copy pr with
   | Some (x, n) => filter (fun f => PeanoNat.Nat.eqb (length (snd f)) n) (rm_get m (VStr x))
   | None =>
-      let sl := exec m (pr_plan pr) [] in
-      match pr_agg pr with
-      | None =>
-          flat_map (fun sv => match ceval_list sv (pr_args pr) with
-                              | Some vs => [(pr_head pr, vs)]
-                              | None => []
-                              end) sl
-      | Some ce =>
-          apply_agg_ps (pr_head pr)
-            (flat_map (fun sv => match ceval_list sv (pr_args pr), ceval sv ce with
-                                 | Some k, Some v => [(k, v)]
-                                 | _, _ => []
-                                 end) sl)
-      end
+      let rp := resolve_plan m (pr_plan pr) in
+      if rp_empty rp then [] else heads_out pr (rexec rp [])
   end.
 
-(** A rule one of whose positive atoms has no facts derives nothing: it is
-    not evaluated at all. *)
-Definition plan_out (m : rmap) (pr : prule) : db :=
-  if existsb (rel_empty m) (pr_pos pr) then [] else plan_out_go m pr.
-
-Lemma rel_empty_get : forall m r, rel_empty m r = true ->
-  rm_get m (VStr r) = [] /\ forall v, rm_first m (VPair (VStr r) v) = [].
+Lemma ecands_find : forall m sv r k, ecands (VMap.find (VStr r) m) sv r k = pcands m sv r k.
 Proof.
-  intros m r H. unfold rel_empty in H. unfold rm_get, rm_first.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|]; [| | split; [reflexivity | intros; reflexivity]].
+  intros m sv r k. unfold ecands, pcands, rm_first, rm_get.
+  destruct (kval sv k); destruct (VMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
+Qed.
+
+Lemma rexec_resolve : forall m p sv, rexec (resolve_plan m p) sv = exec m p sv.
+Proof.
+  intros m p. induction p as [|st p IH]; intros sv; [reflexivity |].
+  destruct st as [r k os | r k os | e | e | e]; cbn [resolve_plan map rexec exec]; fold (resolve_plan m p).
+  - rewrite ecands_find. apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+    destruct (exec_cols os sv (snd f)); [apply IH | reflexivity].
+  - rewrite ecands_find. destruct (existsb _ _); [reflexivity | apply IH].
+  - destruct (ceval sv e); [apply IH | reflexivity].
+  - destruct (ceval sv e) as [[]|]; try reflexivity. destruct b; [apply IH | reflexivity].
+  - destruct (ceval sv e); [| reflexivity]. apply flat_map_ext. intros w. apply IH.
+Qed.
+
+Lemma entry_empty_cands : forall e sv r k, entry_empty e = true -> ecands e sv r k = [].
+Proof.
+  intros e sv r k H. unfold entry_empty in H. unfold ecands.
+  destruct e as [[fs [ki|]]|]; [| | destruct (kval sv k); reflexivity].
   - destruct fs; [| discriminate]. destruct ki as [t rest | l]; [| discriminate].
-    destruct t; [| discriminate]. destruct rest; [| discriminate].
-    split; [reflexivity | intros; reflexivity].
-  - destruct fs; [| discriminate]. split; [reflexivity | intros; reflexivity].
+    destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); reflexivity.
+  - destruct fs; [| discriminate]. destruct (kval sv k); reflexivity.
 Qed.
 
-Lemma eval_body_ix_empty : forall m rels srels ls E x ps,
-  In (LPos x ps) ls -> rel_empty m x = true ->
-  eval_body_ix rels srels (mk_index m []) [] ls E = [].
+Lemma rexec_empty : forall p sv, rp_empty p = true -> rexec p sv = [].
 Proof.
-  intros m rels srels ls. induction ls as [|l ls IH]; intros E x ps Hin He; [contradiction |].
-  destruct Hin as [Hl | Hin].
-  - subst l. cbn [eval_body_ix].
-    assert (C : cands rels srels (mk_index m []) [] E x ps = []).
-    { destruct (rel_empty_get m x He) as [G F]. unfold cands, ix_find, rel_find. cbn [ix_map].
-      destruct (if mem x rels then _ else None); [apply F |]. destruct (mem x srels); [exact G | reflexivity]. }
-    rewrite C. reflexivity.
-  - destruct l as [r ps' | r ps' | y e | e | y e]; cbn [eval_body_ix].
+  induction p as [|st p IH]; intros sv H; [discriminate |].
+  cbn [rp_empty existsb] in H. fold (rp_empty p) in H.
+  destruct st as [r e k os | r e k os | c | c | c]; cbn [rexec]; cbn in H.
+  - destruct (entry_empty e) eqn:Ee.
+    + rewrite entry_empty_cands by exact Ee. reflexivity.
     + apply flat_map_nil_in. intros f _. destruct (String.eqb (fst f) r); [| reflexivity].
-      destruct (match_pats E ps' (snd f)); [eapply IH; eassumption | reflexivity].
-    + destruct (existsb _ _); [reflexivity | eapply IH; eassumption].
-    + destruct (eval E e); [eapply IH; eassumption | reflexivity].
-    + destruct (eval E e) as [[]|]; try reflexivity. destruct b; [eapply IH; eassumption | reflexivity].
-    + destruct (eval E e); [| reflexivity]. apply flat_map_nil_in. intros w _. eapply IH; eassumption.
+      destruct (exec_cols os sv (snd f)); [apply IH, H | reflexivity].
+  - destruct (existsb _ _); [reflexivity | apply IH, H].
+  - destruct (ceval sv c); [apply IH, H | reflexivity].
+  - destruct (ceval sv c) as [[]|]; try reflexivity. destruct b; [apply IH, H | reflexivity].
+  - destruct (ceval sv c); [| reflexivity]. apply flat_map_nil_in. intros w _. apply IH, H.
 Qed.
 
-Lemma pos_rels_in : forall ls x, In x (pos_rels ls) -> exists ps, In (LPos x ps) ls.
-Proof.
-  induction ls as [|l ls IH]; intros x H; [contradiction |].
-  destruct l as [r ps | r ps | y e | e | y e]; cbn in H.
-  - destruct H as [<- | H]; [exists ps; left; reflexivity |].
-    destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
-  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
-  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
-  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
-  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
-Qed.
+Lemma heads_out_nil : forall pr, heads_out pr [] = [].
+Proof. intros pr. unfold heads_out. destruct (pr_agg pr); reflexivity. Qed.
 
-(** What [plan_out]'s shortcut assumes: such a rule outputs nothing. *)
-Lemma flat_out_empty : forall m r x, In x (pos_rels (body r)) -> rel_empty m x = true -> flat_out m r = [].
+Lemma plan_out_go_eq : forall m pr, plan_out m pr = plan_out_go m pr.
 Proof.
-  intros m r x Hx He. destruct (pos_rels_in _ _ Hx) as [ps Hin]. unfold flat_out.
-  destruct (copy_of r) as [[y n]|] eqn:Hc.
-  - unfold copy_of in Hc. destruct (ragg r); [discriminate |].
-    destruct (body r) as [|[y' ps'| | | |] [|]]; try discriminate.
-    destruct (Rules.pvars ps') as [l|]; [| discriminate]. destruct (Rules.evars (head_args r)); [| discriminate].
-    destruct (String.eqb (head r) y' && Rules.distinct l && _); [| discriminate].
-    injection Hc as <- _. destruct Hin as [Hin | []]. injection Hin as <- _.
-    rewrite (proj1 (rel_empty_get _ _ He)). reflexivity.
-  - rewrite (eval_body_ix_empty m _ _ (body r) [] x ps Hin He). unfold rule_of.
-    destruct (ragg r); reflexivity.
+  intros m pr. unfold plan_out, plan_out_go. destruct (pr_copy pr) as [[x n]|]; [reflexivity |].
+  destruct (rp_empty (resolve_plan m (pr_plan pr))) eqn:He.
+  - rewrite <- rexec_resolve, (rexec_empty _ _ He), heads_out_nil. reflexivity.
+  - rewrite rexec_resolve. reflexivity.
 Qed.
 
 (** The compiled rule computes exactly what the evaluator computes for the
     rule, on any relation map. *)
 Theorem plan_out_eq : forall m r, plan_out m (compile_rule r) = flat_out m r.
 Proof.
-  intros m r. unfold plan_out.
-  destruct (existsb (rel_empty m) (pr_pos (compile_rule r))) eqn:Hx.
-  { apply existsb_exists in Hx as [x [Hin He]].
-    unfold compile_rule in Hin. destruct (cbody (ix_rels [] (body r)) [] (body r)). cbn [pr_pos] in Hin.
-    symmetry. exact (flat_out_empty m r x Hin He). }
-  clear Hx. unfold compile_rule, flat_out.
+  intros m r. rewrite plan_out_go_eq. unfold compile_rule, flat_out.
   destruct (cbody_correct (body r) (ix_rels [] (body r)) (body_rels (body r)) m [] [] eq_refl
               (fun x Hx => mem_in x _ Hx)) as [E F].
   cbn [combine] in E.
   destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hb. cbn [fst snd] in E, F.
-  unfold plan_out_go. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
+  unfold plan_out_go, heads_out. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
   destruct (copy_of r) as [[x n]|]; [reflexivity |].
   rewrite E. rewrite Forall_forall in F. unfold rule_of. destruct (ragg r) as [e|]; cbn [option_map].
   - f_equal. unfold pairs_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.

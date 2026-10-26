@@ -100,7 +100,7 @@ let () =
         | None -> None)
   in
   (* FZ_STRATA=KIND: on every KIND event, the incremental tick's strata
-     again (an untrusted copy of Incr.run_strata_c, timed per stratum), on a
+     again (an untrusted copy of Plan.run_strata_cp, timed per stratum), on a
      pstate of its own kept up to date with Incr.itick on every event *)
   let strata_kind = Sys.getenv_opt "FZ_STRATA" in
   let ipl = iplan_of p.Elab.prog in
@@ -120,10 +120,10 @@ let () =
       let rec go i sps dirty m =
         match sps with
         | [] -> m
-        | sp :: sps' ->
+        | (sp, prs) :: sps' ->
             if dirty_in dirty sp.sp_reads then begin
               let ta = Unix.gettimeofday () in
-              match stratum_m fuel sp (rm_clear sp.sp_heads m) with
+              match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
               | Some m1 ->
                   let ch = List.filter (fun r -> not (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads in
                   s_time.(i) <- s_time.(i) +. (Unix.gettimeofday () -. ta);
@@ -139,7 +139,7 @@ let () =
             end
             else go (i + 1) sps' dirty m
       in
-      let mf = go 0 ipl.ip_strata dirty (rm_add inputs ps.ps_map) in
+      let mf = go 0 (plans_of ipl.ip_strata) dirty (rm_add inputs ps.ps_map) in
       let t1 = Unix.gettimeofday () in
       let m1 = rm_index ipl.ip_nix mf in
       let t1' = Unix.gettimeofday () in

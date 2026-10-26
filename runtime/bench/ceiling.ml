@@ -133,8 +133,9 @@ let stratum_pieces ?(quiet = false) tag (sp : C.splan) m0 =
           | Some e -> let ps = C.pairs_of sl r e in (time1 (fun () -> C.pairs_of sl r e), time1 (fun () -> C.apply_agg_ps r.C.head ps)) in
         let out = C.flat_out m1 r in
         let tr = time1 (fun () -> C.rm_add out m1) in
+        let tp = time1 (fun () -> C.plan_out m1 (C.compile_rule r)) -. time1 (fun () -> C.compile_rule r) in
         tot := (tb, th, ta, tr) :: !tot;
-        if not quiet then Printf.printf "%s: body %.1f  head %.1f  agg %.1f  rm_add %.1f us\n" t tb th ta tr)
+        if not quiet then Printf.printf "%s: body %.1f  head %.1f  agg %.1f  rm_add %.1f us; plan_out %.1f us\n" t tb th ta tr tp)
       sp.C.sp_rules;
     List.fold_left (fun (a, b, c, d) (w, x, y, z) -> (a +. w, b +. x, c +. y, d +. z)) (0., 0., 0., 0.) !tot
   end
@@ -143,20 +144,22 @@ let stratum_pieces ?(quiet = false) tag (sp : C.splan) m0 =
 (* Re-runs an incremental tick's strata (run_strata_c), timing each
    re-evaluated stratum and its rules. *)
 let breakdown_ps ?(top = max_int) name (pl : C.iplan) (ps : C.pstate) inputs =
+  let cp = { C.cp_ip = pl; C.cp_strata = C.plans_of pl.C.ip_strata } in
   med (name ^ " itick") (fun () -> C.itick pl fuel ps inputs);
-  Printf.printf "ceiling %s itick minor_words=%.0f\n" name (words (fun () -> C.itick pl fuel ps inputs));
+  med (name ^ " citick (plans)") (fun () -> C.citick cp fuel ps inputs);
+  Printf.printf "ceiling %s citick minor_words=%.0f\n" name (words (fun () -> C.citick cp fuel ps inputs));
   Printf.printf "%s  rm_add inputs %.1f us\n" name (time1 (fun () -> C.rm_add inputs ps.C.ps_map));
   let irs = C.fact_rels inputs in
   let dirty = ref (Option.map (fun ch -> C.rs_of (irs @ ch)) ps.C.ps_dirty) in
   let m = ref (C.rm_add inputs ps.C.ps_map) in
   let rows = ref [] in
   let sum = ref (0., 0., 0., 0., 0.) in
-  List.iteri (fun i (sp : C.splan) ->
+  List.iteri (fun i ((sp : C.splan), prs) ->
       if C.dirty_in !dirty sp.C.sp_reads then begin
         let m0 = C.rm_clear sp.C.sp_heads !m in
-        let ts = time1 (fun () -> C.stratum_m fuel sp m0) in
+        let ts = time1 (fun () -> C.stratum_mp fuel sp prs m0) in
         rows := (ts, i, sp, m0) :: !rows;
-        let m1 = match C.stratum_m fuel sp m0 with Some m' -> m' | None -> failwith "fuel" in
+        let m1 = match C.stratum_mp fuel sp prs m0 with Some m' -> m' | None -> failwith "fuel" in
         let ch = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
         dirty := Option.map (C.rs_add_all ch) !dirty;
         let b, h, a, r = stratum_pieces ~quiet:true "" sp m0 in
@@ -164,7 +167,7 @@ let breakdown_ps ?(top = max_int) name (pl : C.iplan) (ps : C.pstate) inputs =
         sum := (s0 +. ts, b0 +. b, h0 +. h, a0 +. a, r0 +. r);
         m := m1
       end)
-    pl.C.ip_strata;
+    cp.C.cp_strata;
   let (s0, b0, h0, a0, r0) = !sum in
   Printf.printf "%s  %d strata re-evaluated of %d: %.1f us (non-recursive rules: body %.1f, head exprs %.1f, group/canon %.1f, rm_add %.1f)\n"
     name (List.length !rows) (List.length pl.C.ip_strata) s0 b0 h0 a0 r0;
@@ -204,6 +207,15 @@ let fz_breakdown file dump =
       let ps1 = match C.itick pl fuel (C.pst_init s0) in0 with
         | Some (((ps, _), _), _) when C.db_eqb (C.pst_db pl ps) s1 -> ps
         | _ -> failwith "dump: second state is not the first tick's" in
+      (* CEIL_FZLOOP=SECS: cold citick in a loop, for perf *)
+      (match Sys.getenv_opt "CEIL_FZLOOP" with
+       | Some secs ->
+           let cp = C.cplan_of p.Elab.prog in
+           let cold = C.pst_init s1 in
+           let stop = Unix.gettimeofday () +. float_of_string secs in
+           while Unix.gettimeofday () < stop do ignore (Sys.opaque_identity (C.citick cp fuel cold in1)) done;
+           exit 0
+       | None -> ());
       Printf.printf "--- friendzi report tick: %d state facts, %d strata, %d rules\n%!" (List.length s1)
         (List.length pl.C.ip_strata) (List.length (List.concat p.Elab.prog.C.strata));
       let i1 = match C.ist_tick (C.ist_new fuel p.Elab.prog s0) in0 with Some (((i, _), _), _) -> i | None -> failwith "ist" in
@@ -739,6 +751,25 @@ let rec unalias (e : C.expr) : C.expr =
 let rec concat_parts (e : C.expr) : C.expr list =
   match e with C.EBin (C.OConcat, a, b) -> concat_parts a @ concat_parts b | _ -> [ e ]
 
+(* report's grouping (1500 pairs, 300 groups), piece by piece *)
+let agg dir =
+  let p = Elab.compile (read_file (dir ^ "/suite/report.ol")) in
+  let pl = C.iplan_of p.Elab.prog in
+  let ps = C.pst_init (C.add_facts (report_state 300 1500) []) in
+  let m = C.rm_add (get "/report") ps.C.ps_map in
+  let r = List.hd (List.hd p.Elab.prog.C.strata) in
+  ignore pl;
+  let e = Option.get r.C.ragg in
+  let sl = C.eval_body_ix (C.ix_rels [] r.C.body) (C.body_rels r.C.body) { C.ix_map = m; C.ix_srels = [] } [] r.C.body [] in
+  let prs = C.pairs_of sl r e in
+  let sorted = C.KeySort.sort prs in
+  let rs = C.runs sorted in
+  med "report agg: apply_agg_ps (all)" (fun () -> C.apply_agg_ps r.C.head prs);
+  med "report agg: KeySort.sort" (fun () -> C.KeySort.sort prs);
+  med "report agg: runs" (fun () -> C.runs sorted);
+  med "report agg: canon per group" (fun () -> List.map (fun (k, vs) -> C.list_to_value (C.canon vs) :: k) rs);
+  med "report agg: OCaml stable_sort on vals_cmp" (fun () -> List.stable_sort (fun (a, _) (b, _) -> match C.vals_cmp a b with C.Lt -> -1 | C.Eq -> 0 | C.Gt -> 1) prs)
+
 let exprs dir =
   let p = Elab.compile (read_file (dir ^ "/app.ol")) in
   let pl = C.iplan_of p.Elab.prog in
@@ -847,4 +878,5 @@ let () =
   if mode = "breakdown" then List.iter breakdown (workloads dir);
   if mode = "fz" then fz_breakdown Sys.argv.(3) Sys.argv.(4);
   if mode = "ceiling" then ceiling dir;
-  if mode = "exprs" then exprs dir
+  if mode = "exprs" then exprs dir;
+  if mode = "agg" then agg dir

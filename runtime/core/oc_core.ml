@@ -16168,77 +16168,142 @@ let rec cbody rels cx = function
      (((PIn (cexp cx e)) :: p), cx2))
 
 type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
-               pplan; pr_args : cexpr list; pr_agg : cexpr option;
-               pr_pos : rel list }
-
-(** val pos_rels0 : literal list -> rel list **)
-
-let rec pos_rels0 = function
-| [] -> []
-| l0 :: ls' ->
-  (match l0 with
-   | LPos (r, _) -> r :: (pos_rels0 ls')
-   | _ -> pos_rels0 ls')
+               pplan; pr_args : cexpr list; pr_agg : cexpr option }
 
 (** val compile_rule : rule -> prule **)
 
 let compile_rule r =
   let (p, cx) = cbody (ix_rels [] r.body) [] r.body in
   { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
-  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
-  pr_pos = (pos_rels0 r.body) }
+  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg) }
 
-(** val rel_empty : rmap -> rel -> bool **)
+(** val heads_out : prule -> value list list -> db **)
 
-let rel_empty m r =
-  match VMap.find (VStr r) m with
-  | Some r0 ->
-    let (l0, o) = r0 in
-    (match l0 with
-     | [] ->
-       (match o with
+let heads_out pr sl =
+  match pr.pr_agg with
+  | Some ce ->
+    apply_agg_ps pr.pr_head
+      (flat_map (fun sv ->
+        match ceval_list sv pr.pr_args with
         | Some k ->
-          (match k with
-           | IxTree (t0, rest) ->
-             (match t0 with
-              | IxLeaf -> (match rest with
-                           | [] -> true
-                           | _ :: _ -> false)
-              | IxNode (_, _, _, _) -> false)
-           | IxRuns _ -> false)
-        | None -> true)
-     | _ :: _ -> false)
-  | None -> true
+          (match ceval sv ce with
+           | Some v -> (k, v) :: []
+           | None -> [])
+        | None -> []) sl)
+  | None ->
+    flat_map (fun sv ->
+      match ceval_list sv pr.pr_args with
+      | Some vs -> (pr.pr_head, vs) :: []
+      | None -> []) sl
 
-(** val plan_out_go : rmap -> prule -> db **)
+type rstep =
+| RScan of rel * rentry option * kref * colop list
+| RNot of rel * rentry option * kref * colop list
+| RLet of cexpr
+| RIf of cexpr
+| RIn of cexpr
 
-let plan_out_go m pr =
+(** val resolve_plan : rmap -> pplan -> rstep list **)
+
+let resolve_plan m p =
+  map (fun st ->
+    match st with
+    | PScan (r, k, os) -> RScan (r, (VMap.find (VStr r) m), k, os)
+    | PNot (r, k, os) -> RNot (r, (VMap.find (VStr r) m), k, os)
+    | PLet e -> RLet e
+    | PIf e -> RIf e
+    | PIn e -> RIn e) p
+
+(** val ecands : rentry option -> value list -> rel -> kref -> fact list **)
+
+let ecands e sv r k =
+  match kval sv k with
+  | Some v ->
+    (match e with
+     | Some r0 ->
+       let (fs, o) = r0 in
+       (match o with
+        | Some ki -> kix_find (VPair ((VStr r), v)) ki
+        | None ->
+          filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v))) fs)
+     | None -> [])
+  | None -> (match e with
+             | Some r0 -> let (fs, _) = r0 in fs
+             | None -> [])
+
+(** val rexec : rstep list -> value list -> value list list **)
+
+let rec rexec p sv =
+  match p with
+  | [] -> sv :: []
+  | r0 :: p' ->
+    (match r0 with
+     | RScan (r, e, k, os) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> rexec p' sv'
+               | None -> [])
+         else []) (ecands e sv r k)
+     | RNot (r, e, k, os) ->
+       if existsb (matches_c r os sv) (ecands e sv r k)
+       then []
+       else rexec p' sv
+     | RLet e ->
+       (match ceval sv e with
+        | Some v -> rexec p' (v :: sv)
+        | None -> [])
+     | RIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then rexec p' sv else []
+           | _ -> [])
+        | None -> [])
+     | RIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> rexec p' (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val entry_empty : rentry option -> bool **)
+
+let entry_empty = function
+| Some r ->
+  let (l0, o) = r in
+  (match l0 with
+   | [] ->
+     (match o with
+      | Some k ->
+        (match k with
+         | IxTree (t0, rest) ->
+           (match t0 with
+            | IxLeaf -> (match rest with
+                         | [] -> true
+                         | _ :: _ -> false)
+            | IxNode (_, _, _, _) -> false)
+         | IxRuns _ -> false)
+      | None -> true)
+   | _ :: _ -> false)
+| None -> true
+
+(** val rp_empty : rstep list -> bool **)
+
+let rp_empty p =
+  existsb (fun st ->
+    match st with
+    | RScan (_, e, _, _) -> entry_empty e
+    | _ -> false) p
+
+(** val plan_out : rmap -> prule -> db **)
+
+let plan_out m pr =
   match pr.pr_copy with
   | Some p ->
     let (x, n0) = p in
     filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
   | None ->
-    let sl = exec m pr.pr_plan [] in
-    (match pr.pr_agg with
-     | Some ce ->
-       apply_agg_ps pr.pr_head
-         (flat_map (fun sv ->
-           match ceval_list sv pr.pr_args with
-           | Some k ->
-             (match ceval sv ce with
-              | Some v -> (k, v) :: []
-              | None -> [])
-           | None -> []) sl)
-     | None ->
-       flat_map (fun sv ->
-         match ceval_list sv pr.pr_args with
-         | Some vs -> (pr.pr_head, vs) :: []
-         | None -> []) sl)
-
-(** val plan_out : rmap -> prule -> db **)
-
-let plan_out m pr =
-  if existsb (rel_empty m) pr.pr_pos then [] else plan_out_go m pr
+    let rp = resolve_plan m pr.pr_plan in
+    if rp_empty rp then [] else heads_out pr (rexec rp [])
 
 (** val stratum_mp : int -> splan -> prule list -> rmap -> rmap option **)
 
