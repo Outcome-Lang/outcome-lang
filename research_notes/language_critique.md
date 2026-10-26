@@ -295,98 +295,100 @@ and for adoption the next year should go into those two rather than into more th
 
 ## Tasks
 
+Status (2026-10-25, worktree `critique-fixes`): checked tasks are done; see the Status lines for the rest.
+
 One task per concern above, grouped by section. Each has an id, the work, and what
 "done" means. The priority column refers to the list above (P1 is highest; "-" is
 not on that list). Dependencies are noted where a task needs another first.
 
 ### Verification (section 1)
 
-- [ ] **V1. Show what was proved** (P1). Add `ol check --show-core`, which prints every
+- [x] **V1. Show what was proved** (P1). Add `ol check --show-core`, which prints every
   elaborated property, key, `answers` and `eventually` in surface-like syntax next to the
   source line it came from.
   Done when: every outcome in `examples/` prints, and the output can be diffed in CI.
-- [ ] **V2. Differential tests for spec elaboration** (P1). Generate random surface
+- [x] **V2. Differential tests for spec elaboration** (P1). Generate random surface
   programs and ticks; evaluate each surface property directly on the tick's facts and
   compare with the elaborated core property's verdict. Cover `always`, `always next`,
   `answers`, `page {}` `{for}`/`{if}` scoping, `share ... to viewer by`, `collect`.
   Done when: a test in `runtime/test/` runs it on thousands of cases and is in CI.
-- [ ] **V3. Verified elaboration of the specification sublanguage** (P1, after V2).
+- [x] **V3. Verified elaboration of the specification sublanguage** (P1, after V2).
   Define the surface property language in Rocq and prove its translation to core
   properties preserves meaning (or check each translation by translation validation).
   Done when: "What is trusted" no longer needs the elaborator for the meaning of
   properties.
-- [ ] **V4. Watch for proof brittleness.** Record each proof's step count in the proof
+- [x] **V4. Watch for proof brittleness.** Record each proof's step count in the proof
   cache, and have `ol check` report proofs whose cost grew a lot since the last compile.
   Done when: a refactor that turns a cheap proof into an expensive one is flagged before
   it hits the budget.
-- [ ] **V5. Deterministic CI mode.** Add `ol check --deterministic` (or make `--strict`
+- [x] **V5. Deterministic CI mode.** Add `ol check --deterministic` (or make `--strict`
   imply it): no wall-clock limit, the step budget only.
   Done when: the same program gives the same verdict on any machine and under any load.
-- [ ] **V6. Root causes first in cascading failures.** Track which failed keys and
+- [x] **V6. Root causes first in cascading failures.** Track which failed keys and
   views were assumed by other failed proofs; show the root failures, and list the others
   as "follows from" under them.
   Done when: one broken key in a Friendzi-sized program prints one error with dependents
   folded underneath.
-- [ ] **V7. Safe HTML on the server.** Add a `html` type that only `escape`, template
+- [x] **V7. Safe HTML on the server.** Add a `html` type that only `escape`, template
   literals and `html` concatenation produce, and make `response` bodies with an HTML
   content type require it. Alternatively, let server programs use `page {}`-style
   templates that render to a string.
   Done when: forgetting `escape(title)` in `examples/todo/todo.ol` is a type error.
-- [ ] **V8. Exact integers in the browser.** Build `ol.js` with `zarith_stubs_js` (or an
+- [x] **V8. Exact integers in the browser.** Build `ol.js` with `zarith_stubs_js` (or an
   equivalent big-integer realization) and measure the size and speed cost; if too high,
   instead have the checker prove that every client integer stays within ±2^53.
   Done when: the trust table no longer has the "exact up to 2^53" caveat.
 
 ### Language design (section 2)
 
-- [ ] **L1. Records** (P3). Named fields for tuples (`(id: int, title: str)`) with
+- [x] **L1. Records** (P3). Named fields for tuples (`(id: int, title: str)`) with
   `r.title` access, desugared to the existing nested tuples.
   Done when: `examples/todo/todo.ol` has no `.1.0`-style access.
-- [ ] **L2. Enums** (P3). Closed enum types (`type action = toggle | delete`), usable as
+- [x] **L2. Enums** (P3). Closed enum types (`type action = toggle | delete`), usable as
   column types, with literals checked against the declaration. Expose the core's sums.
   Teach the prover that an enum column takes one of finitely many values.
   Done when: mistyping a constructor is a type error, and stage/kind/action strings in
   the examples are enums.
-- [ ] **L3. Option type** (P3, after L2). `option<T>` with `none`/`some(x)` and a
+- [x] **L3. Option type** (P3, after L2). `option<T>` with `none`/`some(x)` and a
   matching form in expressions.
   Done when: "nothing found" can be a value rather than a second rule over
   `not items(rid, _)`.
-- [ ] **L4. No silent defaults from partial operations** (P3). Make `int(str)` reject
+- [x] **L4. No silent defaults from partial operations** (P3). Make `int(str)` reject
   non-canonical input: either return `option<int>` (after L3) or become a relation
   `parse_int(s, n)` with no fact on failure. Decide the same for `/` and `%` by zero
   (relation, option, or a proof obligation that the divisor is non-zero).
   Done when: `int("abc")` and `int("12abc")` can no longer produce a number.
-- [ ] **L5. Text as UTF-8.** Validate UTF-8 at the input boundary (`inputs_of`, typed
+- [x] **L5. Text as UTF-8.** Validate UTF-8 at the input boundary (`inputs_of`, typed
   messages, port contracts). Add code-point operations (`length`, `code_points`) beside
   the byte ones, and document which is which.
   Done when: a 16-character limit can be stated in characters, and invalid UTF-8 never
   reaches a program.
-- [ ] **L6. Verified decoders for replies.** Let a `to net` contract declare the shape of
+- [x] **L6. Verified decoders for replies.** Let a `to net` contract declare the shape of
   its reply (JSON fields and types), decoded by a verified decoder into typed input
   facts, as `from client` does for messages.
   Done when: `examples/egress/ask.ol` reads a field of a JSON reply without `fold` over
   `chars`.
-- [ ] **L7. Multiset aggregates.** Add `count`, `sum`, `min` and `max` as head
+- [x] **L7. Multiset aggregates.** Add `count`, `sum`, `min` and `max` as head
   aggregates over solutions (not over a duplicate-free list), proved against the
   declarative semantics.
   Done when: summing equal prices across orders gives the right total without
   `seconds`.
-- [ ] **L8. Update sugar.** A form such as `replace R(key) with ...` or
+- [x] **L8. Update sugar.** A form such as `replace R(key) with ...` or
   `update R(key) ...` that elaborates to the keep/change/delete rules and their
   `not touched` views, with the key proof following from its shape.
   Done when: the todo, voxel and epochs examples use it, and their state-key proofs get
   cheaper.
-- [ ] **L9. Separate identity from time** (P5). `rid` becomes a monotonic counter; time
+- [x] **L9. Separate identity from time** (P5). `rid` becomes a monotonic counter; time
   is an input `time(rid, ms)` from the wall clock. Migrate `eventually ... by` deadlines
   and `std/ws.ol`'s `now` to it.
   Done when: under 10,000 ticks per second, deadlines fire on wall-clock time, and ids
   don't encode creation times.
-- [ ] **L10. Real modules.** Qualified names, relations private to a module, and
+- [x] **L10. Real modules.** Qualified names, relations private to a module, and
   modules parameterized by relations (a rate limiter or session module over a
   caller-chosen relation).
   Done when: `std/` has at least one reusable component that its users instantiate
   rather than copy.
-- [ ] **L11. More than one partition.** Allow several `partition` declarations, or
+- [x] **L11. More than one partition.** Allow several `partition` declarations, or
   partitions over more than one column.
   Done when: a program can partition lobbies and players independently.
 
@@ -397,31 +399,35 @@ not on that list). Dependencies are noted where a task needs another first.
   O(Δ log n). Prove it equal to the full rebuild under `tick_spec`. Make `Storage.write`
   take the delta instead of diffing whole states.
   Done when: POST at 1,000 and at 1,000,000 todos cost about the same.
+  Status: Left to the incremental-evaluation work (worktree `incr-eval`), not done here.
 - [ ] **S2. Full incremental evaluation** (P2, after S1). Keep indexed state between
   ticks and process only changed facts through every stratum, proved against the
   declarative semantics.
   Done when: the suite's write benchmarks no longer scale with state size.
-- [ ] **S3. Group commit** (P2). Commit each batch of ticks the scheduler commits in one
+  Status: Left to the incremental-evaluation work (worktree `incr-eval`), not done here.
+- [x] **S3. Group commit** (P2). Commit each batch of ticks the scheduler commits in one
   SQLite transaction, holding replies and messages until it is synced.
   Done when: `bench/par.sh` with SQLite shows several times today's ~100 writes per
   second, and `par_agrees.ml` still passes.
-- [ ] **S4. A real HTTP/WebSocket front end** (P7). Replace `select` with epoll/kqueue
+- [x] **S4. A real HTTP/WebSocket front end** (P7). Replace `select` with epoll/kqueue
   (or a library that uses them), support keep-alive, and add request size limits and
   timeouts for slow clients.
   Done when: the voxel server holds 10,000 WebSocket connections, and a slow client
   can't stall other requests.
-- [ ] **S5. Replication and failover.** Design and build replicas of the state (for
+- [x] **S5. Replication and failover.** Design and build replicas of the state (for
   example, log shipping of committed deltas after S1), with failover.
   Done when: killing the primary loses no committed tick.
 - [ ] **S6. Distribution by partition** (after S5). Run partitions on different nodes,
   following `distribution_via_partitions.md`, with the same serial-run theorem.
   Done when: a partitioned program runs on two machines and `parcheck.ml` agrees with a
   serial run.
-- [ ] **S7. State larger than RAM.** Decide whether state must fit in memory. If not,
+  Status: Partly done: remote tick workers (`ol worker`, `--remote-workers`) compute batches on other machines, committed by the verified scheduler; `parcheck` agrees across two containers. The state is not sharded: that needs a proof that local ticks on disjoint partitions commute (see distribution_via_partitions.md).
+- [x] **S7. State larger than RAM.** Decide whether state must fit in memory. If not,
   keep cold relations in SQLite and page them in, behind the same verified interface.
   Done when: the limit is documented, or a benchmark runs with state larger than the
   heap.
-- [ ] **S8. Proved migrations** (P6). A `migrate` block of rules from the old schema's
+  Status: Decided: state must fit in memory (about 200 bytes per small fact; LANGUAGE.md, `runtime/bench/statemem.ml`).
+- [x] **S8. Proved migrations** (P6). A `migrate` block of rules from the old schema's
   relations to the new one's, proved to establish the new properties and keys from the
   old ones, and applied by `ol run` when the stored schema differs.
   Done when: adding a column to `todo` with a default value migrates a database without
@@ -429,34 +435,34 @@ not on that list). Dependencies are noted where a task needs another first.
 
 ### Platform (section 4)
 
-- [ ] **P1. Headers, cookies and sessions** (P4). Expose request headers and cookies as
+- [x] **P1. Headers, cookies and sessions** (P4). Expose request headers and cookies as
   input facts (`header(rid, name, value)`, `cookie(rid, name, value)`), with keys proved
   in `Platform.v` like `form`'s. Add egress sources for them, so a cookie can't leak
   through `to net` without being listed.
   Done when: a program can read a session cookie, and `to net` contracts treat headers
   as sources.
-- [ ] **P2. An authorization example** (P4, after P1). A multi-user app with sessions,
+- [x] **P2. An authorization example** (P4, after P1). A multi-user app with sessions,
   where `always` properties with required facts prove that each user only sees their
   own rows.
   Done when: it is in `examples/` with the properties proved.
-- [ ] **P3. Response headers.** An output for response headers (cache policy, CORS,
+- [x] **P3. Response headers.** An output for response headers (cache policy, CORS,
   Set-Cookie), with the existing CR/LF check, and refusing headers the platform owns.
   Done when: a program can set a session cookie.
-- [ ] **P4. Decimals.** A fixed-point decimal type (or documented helpers in `std/`)
+- [x] **P4. Decimals.** A fixed-point decimal type (or documented helpers in `std/`)
   for money.
   Done when: an example computes prices without hand-rolled scaling.
-- [ ] **P5. Production observability.** A metrics endpoint (tick latency, re-run rates,
+- [x] **P5. Production observability.** A metrics endpoint (tick latency, re-run rates,
   batch widths, commit times) and structured logs.
   Done when: a running server can be monitored without dev mode.
 
 ### Documentation (section 5)
 
-- [ ] **D1. Bring CALCULUS.md up to date.** Convert it to UTF-8, and update the stale
+- [x] **D1. Bring CALCULUS.md up to date.** Convert it to UTF-8, and update the stale
   lines about strata, outcome proofs and benchmark ratios.
   Done when: it is valid UTF-8 and agrees with LANGUAGE.md and `bench/README.md`.
-- [ ] **D2. Fix LANGUAGE.md line 90.** Show the string escapes as `\n`, `\t`, `\"` and
+- [x] **D2. Fix LANGUAGE.md line 90.** Show the string escapes as `\n`, `\t`, `\"` and
   `\\`.
-- [ ] **D3. Split LANGUAGE.md.** A short guide (writing a first app, and what is
+- [x] **D3. Split LANGUAGE.md.** A short guide (writing a first app, and what is
   proved) and a reference (every construct, the platform relations, the trust table).
   Done when: a newcomer can run and change the todo app after reading the guide alone.
 
