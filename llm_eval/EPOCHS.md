@@ -239,3 +239,32 @@ What else the runs ran into, smaller: helper views between a route's view and th
 hide the route again (two runs went back to hand routing over it); int path values are
 not in `#bad` (one run typed its poll id `str` to keep it); the checker does not know
 `length(s) >= 0` (`length(n) == 0` leaves a gap that `< 1` closes).
+
+## Epoch 7: the answer checker reads looked-up facts' columns (66c956f)
+
+Every slow reservations run of every epoch had the same cause: a reply such as
+`book(rid, name, who), room(name, cap, n), n < cap` could not be used by the verified
+answer checker (Answers.v, `fire`), since `cap` and `n` come from the room fact, not the
+request; the runs rewrote around it for 5 to 14 checks. Now each fact a reply looks up
+has a witness, the first fact that answers its query, whose columns are atoms of the
+checker (`AF (S k) i`, typed from the query's relation for base types), and a rule whose
+conditions hold of the witnesses fires with them. The soundness proof (`fire_core`,
+`answer_sound`, and everything above) goes through with no new axiom; the proof cache's
+slice keeps the relations a reply looks up. Messages name the case in those columns
+(`no rule answers a book where: room.n >= room.cap, there is room(name, _, _), there is no
+booking(name, who)`) and no longer list rules that answer another route.
+
+| epoch | bookmarks | polls | inventory | reservations | tickets | mean | median | held-out mean | used routes |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 | 2, 0, 2 | 1, 5, 1 | 2, 2, 1 | 2, 2, 1 | 6, 7, 2 | 2.4 | 2 | 2.8 | 0 |
+| 6 | 0, 0, 1 | 0, 2, 1 | 2, 5, 7 | 13, 4, 14 | 0, 0, 1 | 3.3 | 1 | 5.1 | 13 |
+| 7 | 0, 1, 2 | 1, 1, 0 | 2, 5, 7 | 5, 4, 4 | 2, 1, 2 | 2.5 | 2 | 3.6 | 15 |
+
+All fifteen runs used routes and all solved; reservations went from 13, 4, 14 to 5, 4, 4,
+and no run took more than 7. What the runs still spent checks on: an update from one
+route and another from a second route clashing on a key (each run found the checker's
+own suggestion `not book(_, name, _)`), now added by the compiler (6286903, after epoch
+7); a reply reading a `collect` view without its route view (the suggested fix points
+elsewhere); `length(name) == 0` leaving `length < 0` open (the checker does not know a
+length is never negative); refined values needing `.value`; and several runs typed an
+int id `{id: str}` to keep it in `#bad`.
