@@ -195,11 +195,28 @@ checker and the checkers all handle it:
 - For data flow (`to net` contracts), the list must be public, like a guard's condition,
   because how many solutions there are depends on it (`Flow.body_ni`).
 
-The checker knows nothing about an element beyond its type. So a property or key that
-depends on an element's value is not proved from the rule alone: state a property of
-the facts the elements come from, or of a view built from them.
+The checker knows nothing about an element beyond its type, with one exception: in
+`enumerate`, a position determines its element. Two solutions of `(k, x) in
+enumerate(e)` that read the same list (the variables `e` reads are equal) and have the
+same position `k` have the same element, so the same `x` (and the same parts of it, as in
+`(k, a, b) in enumerate(pairs)`). That is what makes a key like this one provable, with
+`scanned` and `tick` keyed `()`:
+
+```
+new_repo(rid * 100 + k, p, x) :- scanned(p, out), (k, x) in enumerate(lines(out)),
+  k >= 0, k < 100, tick(rid), rid > 0, x != "", not repo(rid * 100 + k, _, _).
+key new_repo(id).
+```
+
+Equal ids give equal `rid` and `k`, and the same `out`, so the same line `x`. The key
+checker proves it (`Static.same_pos_hyps_hold`, from `enum_shape_unique`: the positions
+in a list `enumerate` makes are distinct). Over any other list, two elements may agree on
+a part and differ on the rest: `(k, x) in pairs` gives no key on `k`. So a property or
+key that depends on an element's value otherwise is not proved from the rule alone:
+state a property of the facts the elements come from, or of a view built from them.
 `runtime/test/in_agrees.ml` checks lines, `enumerate` and lists of numbers against direct
-computations on random states.
+computations on random states, and that keys on positions in `enumerate` are proved and
+ambiguous ones are not.
 
 ## Expressions
 
