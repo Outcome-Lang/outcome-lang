@@ -3,11 +3,15 @@
 
    Each process gets a reader thread that turns what it prints, and its exit,
    into events on one queue, then wakes the host's main thread
-   (ol_wake, in host_stubs.cpp: webview_dispatch). The main thread drains the
-   queue with ol_pty_poll; OCaml only ever runs there. Handles are never
-   reused, so an event of a process that is gone names a handle the host no
-   longer knows. */
+   (the wake host_stubs.cpp registers with ol_set_wake: a message to its
+   window, or webview_dispatch). The main thread drains the queue with
+   ol_pty_poll; OCaml only ever runs there. Handles are never reused, so an
+   event of a process that is gone names a handle the host no longer knows.
+   The contracts: LANGUAGE.md, "What is trusted", the desktop host. */
 
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* pipe2 */
+#endif
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -30,6 +34,7 @@
 #endif
 #endif
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,7 +73,14 @@ static void lock(void) { pthread_mutex_lock(&q_lock); }
 static void unlock(void) { pthread_mutex_unlock(&q_lock); }
 #endif
 
-extern void ol_wake(void); /* host_stubs.cpp */
+/* what wakes the host's main thread (host_stubs.cpp sets it when it is
+   linked; without it, as in the self-test, the queue is only polled) */
+static void (*volatile wake_hook)(void) = NULL;
+void ol_set_wake(void (*f)(void)) { wake_hook = f; }
+static void ol_wake(void) {
+  void (*f)(void) = wake_hook;
+  if (f) f();
+}
 
 /* from any thread */
 void ol_push_event(int kind, int h, const char *data, size_t len, int code) {
@@ -143,9 +155,129 @@ value ol_pty_poll(value unit) {
   CAMLreturn(list);
 }
 
+/* ---------- for the self-test (Shim_selftest) ---------- */
+
+/* one event, as a native would push it (its key or ticket through a C int) */
+value ol_shim_push(value kind, value h, value data, value code) {
+  ol_push_event(Int_val(kind), Int_val(h), String_val(data), caml_string_length(data), Int_val(code));
+  return Val_unit;
+}
+
+/* [threads] threads at once, each pushing [per] notices (kind 2, its handle
+   base + t, code i) and [per] pieces of output (kind 0, handle base + threads
+   + t, the bytes "i,"), interleaved; returns at once */
+struct burst { int base, t, threads, per; };
+
+#ifdef _WIN32
+static DWORD WINAPI burst_thread(LPVOID p)
+#else
+static void *burst_thread(void *p)
+#endif
+{
+  struct burst *b = p;
+  char buf[32];
+  for (int i = 0; i < b->per; i++) {
+    ol_push_event(EV_NOTICE, b->base + b->t, NULL, 0, i);
+    int n = snprintf(buf, sizeof buf, "%d,", i);
+    ol_push_event(EV_DATA, b->base + b->threads + b->t, buf, (size_t)n, 0);
+  }
+  free(b);
+#ifdef _WIN32
+  return 0;
+#else
+  return NULL;
+#endif
+}
+
+value ol_shim_burst(value base, value threads, value per) {
+  int n = Int_val(threads);
+  for (int t = 0; t < n; t++) {
+    struct burst *b = malloc(sizeof *b);
+    if (!b) caml_failwith("out of memory");
+    b->base = Int_val(base); b->t = t; b->threads = n; b->per = Int_val(per);
+#ifdef _WIN32
+    HANDLE th = CreateThread(NULL, 0, burst_thread, b, 0, NULL);
+    if (!th) caml_failwith("CreateThread");
+    CloseHandle(th);
+#else
+    pthread_t th;
+    if (pthread_create(&th, NULL, burst_thread, b) != 0) caml_failwith("pthread_create");
+    pthread_detach(th);
+#endif
+  }
+  return Val_unit;
+}
+
+/* the self-test's helper, run in a terminal: its output is UTF-8 (a
+   console's code page is the OEM one otherwise), and the terminal's size */
+value ol_shim_console_utf8(value unit) {
+#ifdef _WIN32
+  SetConsoleOutputCP(CP_UTF8);
+  SetConsoleCP(CP_UTF8);
+#endif
+  return unit;
+}
+
+value ol_shim_term_size(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal1(r);
+  int cols = -1, rows = -1;
+#ifdef _WIN32
+  CONSOLE_SCREEN_BUFFER_INFO bi;
+  HANDLE out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+  if (out != INVALID_HANDLE_VALUE) {
+    if (GetConsoleScreenBufferInfo(out, &bi)) {
+      cols = bi.srWindow.Right - bi.srWindow.Left + 1;
+      rows = bi.srWindow.Bottom - bi.srWindow.Top + 1;
+    }
+    CloseHandle(out);
+  }
+#else
+  struct winsize ws;
+  if (ioctl(0, TIOCGWINSZ, &ws) == 0) { cols = ws.ws_col; rows = ws.ws_row; }
+#endif
+  r = caml_alloc_tuple(2);
+  Store_field(r, 0, Val_int(cols));
+  Store_field(r, 1, Val_int(rows));
+  CAMLreturn(r);
+}
+
 /* ---------- processes ---------- */
 
 #define MAX_PTY 4096
+
+/* a terminal's size in cells: both OSes keep it in 16 bits (a Windows
+   COORD's SHORT, a winsize's unsigned short), and Windows' console host ends
+   itself, and the process in it, at 32767 columns; out of 1..9999 it is
+   clamped, never wrapped */
+#define MAX_CELLS 9999
+static int cells(value v) {
+  intnat n = Long_val(v);
+  return n < 1 ? 1 : n > MAX_CELLS ? MAX_CELLS : (int)n;
+}
+
+/* a terminal's handle, as OCaml's int: out of range is 0 (none), never a
+   handle it is equal to modulo 2^32 */
+static int handle(value v) {
+  intnat n = Long_val(v);
+  return n > 0 && n < MAX_PTY ? (int)n : 0;
+}
+
+/* the strings a process is started with go to the OS as C strings: one with
+   a NUL byte in it would be cut there (and run something else) */
+static void c_safe(value s, const char *what) {
+  if (!caml_string_is_c_safe(s)) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "the %s has a NUL byte in it", what);
+    caml_failwith(msg);
+  }
+}
+static void c_safe_all(value cmd, value cwd, value extra) {
+  c_safe(cmd, "command");
+  c_safe(cwd, "folder");
+  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) c_safe(Field(l, 0), "environment");
+}
 
 #ifdef _WIN32
 
@@ -236,6 +368,7 @@ static wchar_t *env_block(value extra) {
 
 value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
   CAMLparam5(cmd, cwd, extra, cols, rows);
+  c_safe_all(cmd, cwd, extra);
   if (!create_pc) {
     HMODULE k = GetModuleHandleW(L"kernel32.dll");
     create_pc = (create_pc_t)(void *)GetProcAddress(k, "CreatePseudoConsole");
@@ -250,7 +383,7 @@ value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
   HANDLE in_r, out_w;
   if (!CreatePipe(&in_r, &t->in_w, NULL, 0)) caml_failwith("CreatePipe");
   if (!CreatePipe(&t->out_r, &out_w, NULL, 0)) caml_failwith("CreatePipe");
-  COORD size = { (SHORT)Int_val(cols), (SHORT)Int_val(rows) };
+  COORD size = { (SHORT)cells(cols), (SHORT)cells(rows) };
   if (FAILED(create_pc(size, in_r, out_w, 0, &t->pc))) caml_failwith("CreatePseudoConsole");
   STARTUPINFOEXW si;
   memset(&si, 0, sizeof si);
@@ -293,7 +426,7 @@ value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
 }
 
 value ol_pty_write(value vh, value data) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].closed) return Val_unit;
   DWORD n;
   const char *p = String_val(data);
@@ -303,9 +436,9 @@ value ol_pty_write(value vh, value data) {
 }
 
 value ol_pty_resize(value vh, value cols, value rows) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].closed) return Val_unit;
-  COORD size = { (SHORT)Int_val(cols), (SHORT)Int_val(rows) };
+  COORD size = { (SHORT)cells(cols), (SHORT)cells(rows) };
   resize_pc(ptys[h].pc, size);
   return Val_unit;
 }
@@ -313,7 +446,7 @@ value ol_pty_resize(value vh, value cols, value rows) {
 /* closing the console ends every process attached to it; on its own
    thread, since it can wait for the reader to drain */
 value ol_pty_kill(value vh) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used) return Val_unit;
   CloseHandle(CreateThread(NULL, 0, closer, &ptys[h], 0, NULL));
   return Val_unit;
@@ -321,7 +454,7 @@ value ol_pty_kill(value vh) {
 
 /* after its exit event: the handles the main thread still holds */
 value ol_pty_free(value vh) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used) return Val_unit;
   ptys[h].used = 0;
   CloseHandle(ptys[h].in_w);
@@ -376,6 +509,7 @@ static DWORD WINAPI job_reader(LPVOID p) {
 
 value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
   CAMLparam4(cmd, cwd, extra, input);
+  c_safe_all(cmd, cwd, extra);
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
   HANDLE out_r, out_w, in_r = NULL, in_w = NULL;
   if (!CreatePipe(&out_r, &out_w, &sa, 0)) caml_failwith("CreatePipe");
@@ -387,17 +521,33 @@ value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
     SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
   } else
     nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
-  STARTUPINFOW si;
+  STARTUPINFOEXW si;
   memset(&si, 0, sizeof si);
-  si.cb = sizeof si;
-  si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = ilen > 0 ? in_r : nul; si.hStdOutput = out_w; si.hStdError = out_w;
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  HANDLE std_in = ilen > 0 ? in_r : nul;
+  si.StartupInfo.hStdInput = std_in; si.StartupInfo.hStdOutput = out_w; si.StartupInfo.hStdError = out_w;
+  /* the command inherits its standard handles and nothing else: every other
+     inheritable handle of the host (another job's pipe, the command line's
+     sockets, a library's) would otherwise go to it too, and keep a pipe or
+     a connection open while it runs */
+  HANDLE inherit[2] = { out_w, std_in };
+  SIZE_T bytes = 0;
+  InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+  si.lpAttributeList = malloc(bytes);
+  InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
+  UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020002 /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST */, inherit,
+                            (std_in != INVALID_HANDLE_VALUE ? 2 : 1) * sizeof(HANDLE), NULL, NULL);
   wchar_t *wcmd = wide(String_val(cmd));
   wchar_t *wcwd = caml_string_length(cwd) ? wide(String_val(cwd)) : NULL;
   wchar_t *env = env_block(extra);
   PROCESS_INFORMATION pi;
-  BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env, wcwd, &si, &pi);
+  BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE,
+                           CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, env, wcwd,
+                           &si.StartupInfo, &pi);
   DWORD err = GetLastError();
+  DeleteProcThreadAttributeList(si.lpAttributeList);
+  free(si.lpAttributeList);
   free(wcmd); free(wcwd); free(env);
   CloseHandle(out_w);
   if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
@@ -425,6 +575,67 @@ value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
 }
 
 #else /* ---------- POSIX ---------- */
+
+extern char **environ;
+
+/* how a process ended: its exit status, 128 + the signal that ended it, or
+   -1 (it could not be waited for) */
+static int reap(pid_t pid) {
+  int st = 0;
+  pid_t r;
+  while ((r = waitpid(pid, &st, 0)) < 0 && errno == EINTR) {}
+  if (r != pid) return -1;
+  return WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
+}
+
+static size_t name_len(const char *e) {
+  const char *q = strchr(e, '=');
+  return q ? (size_t)(q - e) : strlen(e);
+}
+
+/* A child's environment, built before fork: the host's, without the
+   variables [extra] sets, then [extra]. (The child of a process with threads
+   may make only async-signal-safe calls until it execs; putenv may
+   allocate, and a lock another thread held at the fork is never let go.) */
+static char **child_env(value extra) {
+  size_t n = 0, k = 0, m = 0;
+  for (char **e = environ; *e; e++) n++;
+  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) k++;
+  char **out = calloc(n + k + 1, sizeof *out);
+  if (!out) caml_failwith("out of memory");
+  for (char **e = environ; *e; e++) {
+    size_t len = name_len(*e);
+    int skip = 0;
+    for (value l = extra; l != Val_emptylist; l = Field(l, 1)) {
+      const char *x = String_val(Field(l, 0));
+      if (name_len(x) == len && strncmp(x, *e, len) == 0) skip = 1;
+    }
+    if (!skip) out[m++] = strdup(*e);
+  }
+  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) out[m++] = strdup(String_val(Field(l, 0)));
+  out[m] = NULL;
+  return out;
+}
+
+static void free_env(char **env) {
+  for (char **e = env; *e; e++) free(*e);
+  free(env);
+}
+
+/* the host's own ends of pipes and terminals go to no child */
+static void cloexec(int fd) { fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) | FD_CLOEXEC); }
+static int pipe_cloexec(int p[2]) {
+#ifdef __linux__
+  return pipe2(p, O_CLOEXEC); /* at once: a dialog's popen may fork on another thread */
+#else
+  if (pipe(p) != 0) return -1;
+  cloexec(p[0]); cloexec(p[1]);
+  return 0;
+#endif
+}
+
+/* ol_pty_kill against the reader's reaping */
+static pthread_mutex_t kill_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct pty {
   int used, fd;
@@ -458,49 +669,57 @@ static void *reader(void *p) {
     ol_push_event(EV_DATA, h, buf, len, 0);
   }
   free(buf);
-  int st = 0, code = -1;
-  if (waitpid(t->pid, &st, 0) == t->pid) code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+  /* ended, not yet reaped: from here ol_pty_kill sends nothing (once it is
+     reaped its pid, and so its group's, may be another process's) */
+  siginfo_t si;
+  while (waitid(P_PID, t->pid, &si, WEXITED | WNOWAIT) != 0 && errno == EINTR) {}
+  pthread_mutex_lock(&kill_lock);
   t->gone = 1;
-  ol_push_event(EV_EXIT, h, NULL, 0, code);
+  pthread_mutex_unlock(&kill_lock);
+  ol_push_event(EV_EXIT, h, NULL, 0, reap(t->pid));
   return NULL;
 }
 
 value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
   CAMLparam5(cmd, cwd, extra, cols, rows);
+  c_safe_all(cmd, cwd, extra);
   if (next_h >= MAX_PTY) caml_failwith("too many processes");
-  /* everything the child needs, copied before fork */
+  /* everything the child needs, made before fork */
   char *c = strdup(String_val(cmd));
   char *d = strdup(String_val(cwd));
-  int n = 0;
-  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) n++;
-  char **env = calloc(n + 1, sizeof *env);
-  n = 0;
-  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) env[n++] = strdup(String_val(Field(l, 0)));
-  struct winsize ws = { (unsigned short)Int_val(rows), (unsigned short)Int_val(cols), 0, 0 };
+  char **env = child_env(extra);
+  char *argv[] = { "sh", "-c", c, NULL };
+  struct winsize ws = { (unsigned short)cells(rows), (unsigned short)cells(cols), 0, 0 };
   int fd;
   pid_t pid = forkpty(&fd, NULL, NULL, &ws);
-  if (pid < 0) caml_failwith("forkpty failed");
   if (pid == 0) {
     if (d[0]) (void)chdir(d);
-    for (int i = 0; env[i]; i++) putenv(env[i]);
     signal(SIGPIPE, SIG_DFL);
-    execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+    execve("/bin/sh", argv, env);
     _exit(127);
   }
-  free(c); free(d);
-  for (int i = 0; env[i]; i++) free(env[i]);
-  free(env);
+  free(c); free(d); free_env(env);
+  if (pid < 0) caml_failwith("forkpty failed");
+  /* no later child (another terminal, a command) holds this terminal open */
+  cloexec(fd);
   int h = next_h++;
   struct pty *t = &ptys[h];
   t->used = 1; t->fd = fd; t->pid = pid; t->gone = 0;
   pthread_t th;
-  pthread_create(&th, NULL, reader, t);
+  if (pthread_create(&th, NULL, reader, t) != 0) {
+    /* nothing would read it, or report its end */
+    kill(-pid, SIGKILL);
+    close(fd);
+    t->used = 0;
+    reap(pid);
+    caml_failwith("could not start a thread for the terminal");
+  }
   pthread_detach(th);
   CAMLreturn(Val_int(h));
 }
 
 value ol_pty_write(value vh, value data) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].gone) return Val_unit;
   const char *p = String_val(data);
   size_t left = caml_string_length(data);
@@ -514,23 +733,25 @@ value ol_pty_write(value vh, value data) {
 }
 
 value ol_pty_resize(value vh, value cols, value rows) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].gone) return Val_unit;
-  struct winsize ws = { (unsigned short)Int_val(rows), (unsigned short)Int_val(cols), 0, 0 };
+  struct winsize ws = { (unsigned short)cells(rows), (unsigned short)cells(cols), 0, 0 };
   ioctl(ptys[h].fd, TIOCSWINSZ, &ws);
   return Val_unit;
 }
 
 /* the child leads its own session (forkpty): hang up its whole group */
 value ol_pty_kill(value vh) {
-  int h = Int_val(vh);
-  if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].gone) return Val_unit;
-  kill(-ptys[h].pid, SIGHUP);
+  int h = handle(vh);
+  if (h <= 0 || h >= MAX_PTY || !ptys[h].used) return Val_unit;
+  pthread_mutex_lock(&kill_lock);
+  if (!ptys[h].gone) kill(-ptys[h].pid, SIGHUP);
+  pthread_mutex_unlock(&kill_lock);
   return Val_unit;
 }
 
 value ol_pty_free(value vh) {
-  int h = Int_val(vh);
+  int h = handle(vh);
   if (h <= 0 || h >= MAX_PTY || !ptys[h].used) return Val_unit;
   ptys[h].used = 0;
   close(ptys[h].fd);
@@ -556,21 +777,32 @@ static void *job_reader(void *p) {
     if (n <= 0) break;
     size_t k = (size_t)n;
     if (len + k > EXEC_MAX) k = EXEC_MAX > len ? EXEC_MAX - len : 0;
-    if (len + k > cap) { while (len + k > cap) cap *= 2; buf = realloc(buf, cap); }
-    memcpy(buf + len, tmp, k); len += k;
+    if (buf && len + k > cap) {
+      while (len + k > cap) cap *= 2;
+      char *b = realloc(buf, cap);
+      if (!b) { free(buf); buf = NULL; }
+      else buf = b;
+    }
+    if (buf) { memcpy(buf + len, tmp, k); len += k; }
   }
   close(j->fd);
-  int st = 0, code = -1;
-  if (waitpid(j->pid, &st, 0) == j->pid) code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
-  ol_push_event(EV_EXEC, j->h, buf, len, code);
+  int code = reap(j->pid);
+  ol_push_event(EV_EXEC, j->h, buf, buf ? len : 0, code);
   free(buf); free(j);
   return NULL;
 }
 
 struct feed { int fd; char *data; size_t len; };
 
+/* A command that exits without reading all its input: the write fails with
+   EPIPE rather than SIGPIPE ending the host (the signal, blocked in this
+   thread, goes with it). */
 static void *job_feeder(void *p) {
   struct feed *f = p;
+  sigset_t pipe_sig;
+  sigemptyset(&pipe_sig);
+  sigaddset(&pipe_sig, SIGPIPE);
+  pthread_sigmask(SIG_BLOCK, &pipe_sig, NULL);
   size_t off = 0;
   while (off < f->len) {
     ssize_t n = write(f->fd, f->data + off, f->len - off);
@@ -585,52 +817,67 @@ static void *job_feeder(void *p) {
 
 value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
   CAMLparam4(cmd, cwd, extra, input);
+  c_safe_all(cmd, cwd, extra);
   size_t ilen = caml_string_length(input);
-  int ins[2] = { -1, -1 };
-  if (ilen > 0 && pipe(ins) != 0) caml_failwith("pipe failed");
+  int ins[2] = { -1, -1 }, fds[2];
+  if (ilen > 0 && pipe_cloexec(ins) != 0) caml_failwith("pipe failed");
+  if (pipe_cloexec(fds) != 0) {
+    if (ilen > 0) { close(ins[0]); close(ins[1]); }
+    caml_failwith("pipe failed");
+  }
   char *c = strdup(String_val(cmd));
   char *d = strdup(String_val(cwd));
-  int n = 0;
-  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) n++;
-  char **env = calloc(n + 1, sizeof *env);
-  n = 0;
-  for (value l = extra; l != Val_emptylist; l = Field(l, 1)) env[n++] = strdup(String_val(Field(l, 0)));
-  int fds[2];
-  if (pipe(fds) != 0) caml_failwith("pipe failed");
+  char **env = child_env(extra);
+  char *argv[] = { "sh", "-c", c, NULL };
   pid_t pid = fork();
-  if (pid < 0) caml_failwith("fork failed");
   if (pid == 0) {
-    if (ilen > 0) { dup2(ins[0], 0); close(ins[0]); close(ins[1]); }
+    /* dup2 leaves the new descriptors open across exec; every other of the
+       host's is close-on-exec */
+    if (ilen > 0) dup2(ins[0], 0);
     else { int nul = open("/dev/null", O_RDONLY); if (nul >= 0) dup2(nul, 0); }
     dup2(fds[1], 1); dup2(fds[1], 2);
-    close(fds[0]); close(fds[1]);
     if (d[0]) (void)chdir(d);
-    for (int i = 0; env[i]; i++) putenv(env[i]);
-    execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+    signal(SIGPIPE, SIG_DFL);
+    execve("/bin/sh", argv, env);
     _exit(127);
   }
+  free(c); free(d); free_env(env);
   close(fds[1]);
-  if (ilen > 0) {
-    close(ins[0]);
-    struct feed *f = malloc(sizeof *f);
-    f->fd = ins[1]; f->len = ilen; f->data = malloc(ilen);
-    memcpy(f->data, String_val(input), ilen);
-    pthread_t th;
-    if (pthread_create(&th, NULL, job_feeder, f) == 0) pthread_detach(th);
-    else { close(ins[1]); free(f->data); free(f); }
+  if (ilen > 0) close(ins[0]);
+  if (pid < 0) {
+    close(fds[0]);
+    if (ilen > 0) close(ins[1]);
+    caml_failwith("fork failed");
   }
-  free(c); free(d);
-  for (int i = 0; env[i]; i++) free(env[i]);
-  free(env);
-  struct job *j = malloc(sizeof *j);
+  if (ilen > 0) {
+    struct feed *f = malloc(sizeof *f);
+    char *data = malloc(ilen);
+    pthread_t th;
+    if (f && data) {
+      memcpy(data, String_val(input), ilen);
+      f->fd = ins[1]; f->len = ilen; f->data = data;
+    }
+    if (!f || !data || pthread_create(&th, NULL, job_feeder, f) != 0) { close(ins[1]); free(data); free(f); }
+    else pthread_detach(th);
+  }
   pthread_mutex_lock(&job_lock);
-  j->h = next_job++;
+  int h = next_job++;
   pthread_mutex_unlock(&job_lock);
-  j->fd = fds[0]; j->pid = pid;
-  int h = j->h;
+  struct job *j = malloc(sizeof *j);
   pthread_t th;
-  pthread_create(&th, NULL, job_reader, j);
-  pthread_detach(th);
+  int started = 0;
+  if (j) {
+    j->h = h; j->fd = fds[0]; j->pid = pid;
+    started = pthread_create(&th, NULL, job_reader, j) == 0;
+  }
+  if (started) pthread_detach(th);
+  else {
+    /* nothing would read it: it ends, and its end is still an event */
+    kill(pid, SIGKILL);
+    close(fds[0]);
+    free(j);
+    ol_push_event(EV_EXEC, h, NULL, 0, reap(pid));
+  }
   CAMLreturn(Val_int(h));
 }
 

@@ -32,8 +32,9 @@
 //   exec(rid, id, cmd, cwd)          run cmd (as a pty's command is run) in cwd;
 //                                    it gets no input, and GIT_OPTIONAL_LOCKS=0
 //   exec_done(rid, id, code, out)    it ended with this code, having printed out
-//                                    (standard output and error, at most 64 kB,
-//                                    carriage returns dropped); code -1: it
+//                                    (standard output and error, at most 4 MB,
+//                                    cut where a character ends, carriage
+//                                    returns dropped); code -1: it
 //                                    could not be started, and out says why
 //
 //   exec_input(rid, id, cmd, cwd, stdin)  the same, with stdin as its standard

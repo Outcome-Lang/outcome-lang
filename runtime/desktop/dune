@@ -7,11 +7,7 @@
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (modules ol_desktop assets)
- (libraries oc_core olart zarith unix)
- (foreign_stubs
-  (language c)
-  (names pty_stubs cli_stubs)
-  (flags (:standard (:include c_flags.sexp))))
+ (libraries oc_core olart ol_shim zarith unix)
  (foreign_stubs
   (language cxx)
   (names host_stubs)
@@ -23,6 +19,37 @@
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (targets c_flags.sexp cxx_flags.sexp link_flags.sexp)
  (action (run config/discover.exe)))
+
+; The host's natives for processes, commands, the event queue and the
+; command line (pty_stubs.c, cli_stubs.c), apart from the windows: built
+; everywhere (C only), so their self-test runs in `dune test` too.
+(library
+ (name ol_shim)
+ (modules shim shim_selftest)
+ (libraries zarith unix)
+ (foreign_stubs
+  (language c)
+  (names pty_stubs cli_stubs))
+ (c_library_flags (:include shim_link.sexp)))
+
+(rule
+ (enabled_if (= %{system} linux))
+ (action (with-stdout-to shim_link.sexp (echo "(-lutil -lpthread)"))))
+
+(rule
+ (enabled_if (or (= %{system} mingw64) (= %{system} mingw) (= %{system} win64) (= %{system} win32)))
+ (action (with-stdout-to shim_link.sexp (echo "(-lws2_32)"))))
+
+(rule
+ (enabled_if
+  (and (<> %{system} linux) (<> %{system} mingw64) (<> %{system} mingw) (<> %{system} win64) (<> %{system} win32)))
+ (action (with-stdout-to shim_link.sexp (echo "()"))))
+
+; the natives' self-test (Shim_selftest), without the windows
+(test
+ (name shim_check)
+ (modules shim_check)
+ (libraries ol_shim))
 
 ; the page's scripts, built in: the host's bridge and the renderer
 (rule

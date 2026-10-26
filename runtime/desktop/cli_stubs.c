@@ -16,13 +16,18 @@ typedef SOCKET sock_t;
 #define close_sock closesocket
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 typedef int sock_t;
 #define BAD_SOCK (-1)
 #define close_sock close
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0 /* macOS: SO_NOSIGPIPE, set on each connection */
 #endif
 #include <stdlib.h>
 #include <string.h>
@@ -50,9 +55,39 @@ static void lock(void) { pthread_mutex_lock(&lk); }
 static void unlock(void) { pthread_mutex_unlock(&lk); }
 #endif
 
+/* A socket of the command line goes to no child: a process started while a
+   request waits for its answer (a terminal the request opens) would hold the
+   connection open, and the client would wait for that process to end. */
+static void no_inherit(sock_t s) {
+#ifdef _WIN32
+  SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+#else
+  fcntl(s, F_SETFD, fcntl(s, F_GETFD) | FD_CLOEXEC);
+#endif
+}
+
+/* a connection: a client that sends no line holds the command line up for
+   at most 10 s; one that has gone away does not end the host (SIGPIPE) */
+static void conn_opts(sock_t c) {
+  no_inherit(c);
+#ifdef _WIN32
+  DWORD ms = 10000;
+  setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof ms);
+#else
+  struct timeval tv = { 10, 0 };
+  setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#ifdef SO_NOSIGPIPE
+  int one = 1;
+  setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+#endif
+}
+
 /* one connection: its request line, as an event */
 static void serve(sock_t c) {
+  conn_opts(c);
   char *buf = malloc(MAX_LINE);
+  if (!buf) { close_sock(c); return; }
   size_t len = 0;
   int got_line = 0;
   while (len < MAX_LINE - 1) {
@@ -100,19 +135,29 @@ static void *acceptor(void *p) {
 /* listens on 127.0.0.1, a port the OS picks; returns it */
 value ol_cli_start(value unit) {
   CAMLparam1(unit);
+  if (srv != BAD_SOCK) caml_failwith("the command line is already listening");
 #ifdef _WIN32
-  WSADATA w;
-  WSAStartup(MAKEWORD(2, 2), &w);
-  InitializeCriticalSection(&lk);
+  static int ready = 0;
+  if (!ready) {
+    WSADATA w;
+    WSAStartup(MAKEWORD(2, 2), &w);
+    InitializeCriticalSection(&lk);
+    ready = 1;
+  }
 #endif
   srv = socket(AF_INET, SOCK_STREAM, 0);
   if (srv == BAD_SOCK) caml_failwith("socket");
+  no_inherit(srv);
   struct sockaddr_in a;
   memset(&a, 0, sizeof a);
   a.sin_family = AF_INET;
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   a.sin_port = 0;
-  if (bind(srv, (struct sockaddr *)&a, sizeof a) != 0 || listen(srv, 8) != 0) caml_failwith("bind");
+  if (bind(srv, (struct sockaddr *)&a, sizeof a) != 0 || listen(srv, 8) != 0) {
+    close_sock(srv);
+    srv = BAD_SOCK;
+    caml_failwith("bind");
+  }
   socklen_t al = sizeof a;
   getsockname(srv, (struct sockaddr *)&a, &al);
 #ifdef _WIN32
@@ -127,7 +172,8 @@ value ol_cli_start(value unit) {
 
 /* the answer to a connection's request; then it closes */
 value ol_cli_reply(value vid, value text) {
-  int id = Int_val(vid);
+  intnat lid = Long_val(vid); /* an int of OCaml: no narrowing before the range check */
+  int id = lid >= 0 && lid < MAX_CONNS ? (int)lid : -1;
   if (id < 0 || id >= MAX_CONNS) return Val_unit;
   lock();
   sock_t c = conn_used[id] ? conns[id] : BAD_SOCK;
@@ -137,7 +183,7 @@ value ol_cli_reply(value vid, value text) {
   const char *p = String_val(text);
   size_t left = caml_string_length(text);
   while (left > 0) {
-    int n = send(c, p, (int)(left > 65536 ? 65536 : left), 0);
+    int n = send(c, p, (int)(left > 65536 ? 65536 : left), MSG_NOSIGNAL);
     if (n <= 0) break;
     p += n;
     left -= (size_t)n;

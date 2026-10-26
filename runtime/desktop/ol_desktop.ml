@@ -39,7 +39,9 @@
 
 module C = Oc_core
 
-(* ---------- natives (host_stubs.cpp, pty_stubs.c) ---------- *)
+(* ---------- natives (host_stubs.cpp; pty_stubs.c and cli_stubs.c are
+   Ol_shim.Shim's). Their contracts: LANGUAGE.md, "What is trusted", the
+   desktop host. ---------- *)
 
 (* windows are named by the app's ids for them *)
 external wv_create : int -> bool -> string -> bool -> unit = "ol_wv_create"
@@ -60,49 +62,41 @@ external open_url : string -> unit = "ol_open_url"
 external clipboard_text : unit -> string = "ol_clipboard_text"
 external wv_navigate : int -> string -> unit = "ol_wv_navigate"
 external wv_quit : unit -> unit = "ol_wv_quit"
-external cli_start : unit -> int = "ol_cli_start"
-external cli_reply : int -> string -> unit = "ol_cli_reply"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
-external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
-external pty_write : int -> string -> unit = "ol_pty_write"
-external pty_resize : int -> int -> int -> unit = "ol_pty_resize"
-external pty_kill : int -> unit = "ol_pty_kill"
-external pty_free : int -> unit = "ol_pty_free"
-external pty_poll : unit -> (int * int * int * string) list = "ol_pty_poll"
-external exec_spawn : string -> string -> string list -> string -> int = "ol_exec_spawn"
-external unsetenv : string -> unit = "ol_unsetenv"
 
-(* Started from inside an agent's session (Claude Code's shell), the app
-   would pass that session's markers on to everything its terminals run, and
-   an agent started there would take itself for that session's child (Claude
-   Code then keeps no transcript, so the session cannot be resumed). The app
-   is a program of its own: the markers go, and so do the settings that
-   session's shell makes for an agent (no colors, git never prompting). *)
+open Ol_shim.Shim
+
+(* `ol-desktop --selftest`: the natives, round trip, without a window
+   (Shim_selftest); --shim-helper is what its checks run *)
 let () =
-  if Sys.getenv_opt "CLAUDECODE" <> None then
-    List.iter unsetenv
-      [ "CLAUDECODE"; "CLAUDE_CODE_CHILD_SESSION"; "CLAUDE_CODE_SESSION_ID"; "CLAUDE_CODE_ENTRYPOINT"; "CLAUDE_CODE_EXECPATH";
-        "CLAUDE_CODE_SESSION_ATTENDED"; "CLAUDE_CODE_MESSAGING_SOCKET"; "CLAUDE_CODE_MESSAGING_TOKEN"; "CLAUDE_PID";
-        "CLAUDE_EFFORT"; "AI_AGENT"; "NO_COLOR"; "GIT_TERMINAL_PROMPT" ]
+  if Array.mem "--shim-helper" Sys.argv then Ol_shim.Shim_selftest.helper ();
+  if Array.mem "--selftest" Sys.argv then
+    exit
+      (Ol_shim.Shim_selftest.run
+         ~extra:
+           [ ( "stamp_icon on a copy of this program (Windows; elsewhere it says it did not)",
+               fun () ->
+                 let copy = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "ol-shim-icon-%d.exe" (Unix.getpid ())) in
+                 let ic = open_in_bin Sys.executable_name in
+                 let s = really_input_string ic (in_channel_length ic) in
+                 close_in ic;
+                 let oc = open_out_bin copy in
+                 output_string oc s;
+                 close_out oc;
+                 let png = "\x89PNG\r\n\x1a\n" ^ String.make 64 '\000' in
+                 let ok = stamp_icon copy png in
+                 (try Sys.remove copy with Sys_error _ -> ());
+                 if ok <> (Sys.os_type = "Win32") then failwith (Printf.sprintf "stamp_icon said %b" ok) ) ]
+         ())
 
-let ev_data = 0
-let ev_exit = 1
-let ev_notice = 2
+(* see Shim.agent_vars *)
+let () = scrub_agent_env ()
 
-(* The keys natives carry back (a folder dialog's, a notification's): an
-   app's keys are any integers (its ids are tick ids, wider than the natives'
-   C ints), so a native carries a small ticket, and the host the key. *)
-let tickets : (int, Z.t) Hashtbl.t = Hashtbl.create 8
-let next_ticket = ref 0
-
-let ticket k =
-  incr next_ticket;
-  Hashtbl.replace tickets !next_ticket k;
-  !next_ticket
-let ev_exec = 4
-let ev_picked = 5
-let ev_closed = 6
-let ev_cli = 7
+(* An app's ids and keys are any integers; the host keeps those of windows,
+   processes, commands and connections as OCaml ints. One that does not fit
+   (beyond 2^62) names nothing the host can have: its fact is left out,
+   rather than Z.to_int raising in the middle of a tick's effects. *)
+let small z = if Z.fits_int z then Some (Z.to_int z) else None
 
 (* ---------- JSON, as much as the page sends ---------- *)
 
@@ -667,17 +661,6 @@ let spawn id cmd asked =
    whether what it prints goes to the pages (pipe) rather than to a tick *)
 let jobs : (int, int * bool) Hashtbl.t = Hashtbl.create 8
 
-(* what a command prints, as text: at most 64 kB, without carriage returns *)
-let exec_text s =
-  let max = 4 * 1024 * 1024 in
-  let s =
-    if String.length s <= max then s
-    else
-      let rec back i = if i > 0 && Char.code s.[i] land 0xC0 = 0x80 then back (i - 1) else i in
-      String.sub s 0 (back max)
-  in
-  String.concat "" (String.split_on_char '\r' s)
-
 let exec ?(input = "") ?(to_page = false) id cmd cwd =
   let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
   (* git status takes no index lock beside the agents' own git commands *)
@@ -1048,6 +1031,12 @@ let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windo
 let browser_base = 1_000_000_000_000_000
 let browsers : (int, string) Hashtbl.t = Hashtbl.create 4
 
+(* A window's or browser's id, as the host keeps it: below 5 * 10^17 in
+   magnitude, so that browser_base + id is a browser's (and a closed window
+   with an id of browser_base / 2 or more is taken for one); others are left
+   out. *)
+let window_id z = match small z with Some w when w > - browser_base / 2 && w < browser_base / 2 -> Some w | _ -> None
+
 let reconcile_browsers out =
   let want =
     List.filter_map
@@ -1055,7 +1044,7 @@ let reconcile_browsers out =
         | [ C.VInt id; C.VStr u ] ->
             let low = String.lowercase_ascii u in
             let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
-            if starts "http://" || starts "https://" then Some (Z.to_int id, u) else None
+            if starts "http://" || starts "https://" then Option.map (fun id -> (id, u)) (window_id id) else None
         | _ -> None)
       (rows_of out "browser")
   in
@@ -1089,7 +1078,9 @@ let reconcile_windows out =
     | _ -> ())
   else
     let want =
-      List.filter_map (function [ C.VInt id; C.VStr t ] -> Some (Z.to_int id, t) | _ -> None) (rows_of out "window")
+      List.filter_map
+        (function [ C.VInt id; C.VStr t ] -> Option.map (fun id -> (id, t)) (window_id id) | _ -> None)
+        (rows_of out "window")
     in
     if want <> [] then begin
       List.iter
@@ -1126,12 +1117,14 @@ let tick ?viewer (given : (string * C.value list) list) =
       let rows = rows_of out in
       reconcile
         (List.filter_map
-           (function [ C.VInt id; C.VStr cmd; C.VStr cwd ] -> Some (Z.to_int id, (cmd, cwd)) | _ -> None)
+           (function
+             | [ C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.map (fun id -> (id, (cmd, cwd))) (small id)
+             | _ -> None)
            (rows "pty"));
       List.iter
         (function
           | [ _; C.VInt id; C.VStr text ] -> (
-              match Hashtbl.find_opt procs (Z.to_int id) with
+              match Option.bind (small id) (Hashtbl.find_opt procs) with
               | Some p when p.alive -> p.last_input <- now (); pty_write p.h text
               | _ -> ())
           | _ -> ())
@@ -1142,15 +1135,17 @@ let tick ?viewer (given : (string * C.value list) list) =
           | _ -> ())
         (rows "notify");
       List.iter
-        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> exec (Z.to_int id) cmd cwd | _ -> ())
+        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec id cmd cwd) (small id) | _ -> ())
         (rows "exec");
       List.iter
         (function
-          | [ _; C.VInt id; C.VStr cmd; C.VStr cwd; C.VStr input ] -> exec ~input (Z.to_int id) cmd cwd
+          | [ _; C.VInt id; C.VStr cmd; C.VStr cwd; C.VStr input ] -> Option.iter (fun id -> exec ~input id cmd cwd) (small id)
           | _ -> ())
         (rows "exec_input");
       List.iter
-        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> exec ~to_page:true (Z.to_int id) cmd cwd | _ -> ())
+        (function
+          | [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec ~to_page:true id cmd cwd) (small id)
+          | _ -> ())
         (rows "pipe");
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
@@ -1159,12 +1154,14 @@ let tick ?viewer (given : (string * C.value list) list) =
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
       List.iter
-        (function [ _; C.VInt conn; C.VStr t ] -> cli_answered := true; cli_reply (Z.to_int conn) t | _ -> ())
+        (function
+          | [ _; C.VInt conn; C.VStr t ] -> cli_answered := true; Option.iter (fun conn -> cli_reply conn t) (small conn)
+          | _ -> ())
         (rows "cli_reply");
       (* files: read to the pages (like a pipe), written from the app *)
       List.iter
         (function
-          | [ _; C.VInt id; C.VStr path ] ->
+          | [ _; C.VInt id; C.VStr path ] when small id <> None ->
               let id = Z.to_int id in
               (match read_file path with
                | s when String.length s <= 4 * 1024 * 1024 ->
@@ -1198,7 +1195,7 @@ let tick ?viewer (given : (string * C.value list) list) =
         (rows "write_text");
       reconcile_windows out;
       reconcile_browsers out;
-      List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");
+      List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
       render_all ~set_text:(rows "set_text") ()
 
 (* ---------- terminals drawn by an OL program ----------
@@ -1293,22 +1290,6 @@ let () =
           Some (String.concat "\n" (List.rev (drop_blank (List.rev all))) ^ "\n")
 
 let term_declared name = match !app.Olart.terminal with Some tp -> List.mem_assoc name tp.Olart.inputs | None -> false
-
-(* where s stops being whole characters: a sequence its last bytes start
-   but do not finish waits for the next chunk *)
-let utf8_cut s =
-  let n = String.length s in
-  let rec back i k =
-    if i < 0 || k > 3 then n
-    else
-      let c = Char.code s.[i] in
-      if c land 0xC0 = 0x80 then back (i - 1) (k + 1)
-      else if c >= 0xC0 then
-        let need = if c >= 0xF0 then 4 else if c >= 0xE0 then 3 else 2 in
-        if n - i < need then i else n
-      else n
-  in
-  back (n - 1) 0
 
 (* one tick of a terminal's program; what it sends goes to its process *)
 let term_tick id (t : vterm) (given : (string * C.value list) list) =
@@ -1526,12 +1507,10 @@ and drain () =
         | None -> ()
       end
       else if kind = ev_notice then
-        (match Hashtbl.find_opt tickets code with Some k -> Queue.add ("notice_clicked", [ C.VInt k ]) pending | None -> ())
+        (match redeem ~keep:true code with Some k -> Queue.add ("notice_clicked", [ C.VInt k ]) pending | None -> ())
       else if kind = ev_picked then (
-        match Hashtbl.find_opt tickets code with
-        | Some k ->
-            Hashtbl.remove tickets code;
-            Queue.add ("folder_picked", [ C.VInt k; vstr data ]) pending
+        match redeem code with
+        | Some k -> Queue.add ("folder_picked", [ C.VInt k; vstr data ]) pending
         | None -> ())
       else if kind = ev_cli then cli_request h data
       else if kind = ev_closed then begin
@@ -1554,7 +1533,7 @@ and drain () =
             Queue.add ("exec_done", [ vint id; vint code; vstr (exec_text data) ]) pending
         | Some (id, true) ->
             Hashtbl.remove jobs h;
-            let text = String.concat "" (String.split_on_char '\r' data) in
+            let text = exec_text data in
             Hashtbl.replace texts id text;
             let js = text_js id text in
             Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows;
@@ -1677,7 +1656,9 @@ let guarded f =
    facts name, or else the one window of an app without them *)
 let open_initial_windows () =
   let out = match compute ~boot:false [] with Some (_, _, out) -> out | None -> [] in
-  match List.filter_map (function [ C.VInt id; C.VStr t ] -> Some (Z.to_int id, t) | _ -> None) (rows_of out "window") with
+  match
+    List.filter_map (function [ C.VInt id; C.VStr t ] -> Option.map (fun id -> (id, t)) (window_id id) | _ -> None) (rows_of out "window")
+  with
   | [] ->
       legacy := true;
       let t = match rows_of out "window_title" with [ C.VStr t ] :: _ -> t | _ -> !app.Olart.app_name in
