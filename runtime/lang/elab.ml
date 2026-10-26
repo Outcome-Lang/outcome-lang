@@ -4287,6 +4287,64 @@ let expand_routes (decls : decl list) : decl list =
     in
     List.concat_map (function DRoute _ -> [] | d -> [ d ]) decls @ List.concat_map expand routes @ unrouted
 
+(* Routes that cannot both match, said where the checkers can use it. A request
+   has one shape, so two routes whose shapes differ (another method, another
+   number of segments, another word at one position) never both decode it, and a
+   route's view and its #bad view never both hold for it; a tick has one request
+   (Platform.expand_event), so they never hold together in one tick either. The
+   checkers do not know that of views they do not see into (a route's view is the
+   subject of its own answers, so it stays a view), and an update read from one
+   route and another from a second route, or a reply from a route and its #bad,
+   are then two facts that could clash. So a rule that reads a route's view also
+   reads that the other routes' views (and its own #bad) do not hold, where it
+   does not name the request (an update from a route's values). On the ticks
+   the platform runs these say nothing new; the checker proves the result. *)
+let route_exclusions (written : decl list) (decls : decl list) : decl list =
+  let routes = List.filter_map (function DRoute (m, segs, form, name, _) -> Some (m, segs, form, name) | _ -> None) written in
+  if routes = [] then decls
+  else
+    let disjoint (m1, s1, _, _) (m2, s2, _, _) =
+      m1 <> m2 || List.length s1 <> List.length s2
+      || List.exists2 (fun a b -> match (a, b) with RLit x, RLit y -> x <> y | _ -> false) s1 s2
+    in
+    let nparams (_, segs, form, _) = List.length (List.filter (function RParam _ -> true | RLit _ -> false) segs) + List.length form in
+    let ncarried (_, segs, _, _) = List.length (List.filter (function RParam (_, TyStr) -> true | _ -> false) segs) in
+    let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
+    (* each route's views and their arities *)
+    let views ((_, _, _, name) as r) =
+      (name, 1 + nparams r) :: (if declared (name ^ "#bad") then [ (name ^ "#bad", 1 + ncarried r) ] else [])
+    in
+    let route_of v = List.find_opt (fun r -> List.mem_assoc v (views r)) routes in
+    let own = List.concat_map (fun r -> List.map fst (views r)) routes @ [ "unrouted"; "route#any" ] in
+    let extra p body =
+      List.concat_map
+        (function
+          (* only where the rule does not name the request (an update from a route's
+             values): a reply that names it is answered for its own route, and the
+             answers checker would have to show the others do not hold *)
+          | LExpr { e = ECall (v, { e = EWild; _ } :: _); _ } -> (
+              match route_of v with
+              | None -> []
+              | Some r ->
+                  let rid' = { e = EWild; pos = p } in
+                  let wild = { e = EWild; pos = p } in
+                  let others =
+                    List.concat_map (fun s -> if s == r then [] else if disjoint r s then views s else []) routes
+                    @ List.filter (fun (n, _) -> n <> v) (views r)
+                  in
+                  List.map (fun (n, ar) -> LNot (n, rid' :: List.init (ar - 1) (fun _ -> wild), p)) others)
+          | _ -> [])
+        body
+    in
+    let has body l = List.exists (fun l' -> l' = l) body in
+    List.map
+      (function
+        | DRule (nx, h, body) when not (List.mem h.hname own) ->
+            let add = List.fold_left (fun acc l -> if has body l || has acc l then acc else acc @ [ l ]) [] (extra h.hpos body) in
+            if add = [] then DRule (nx, h, body) else DRule (nx, h, body @ add)
+        | d -> d)
+      decls
+
 (* The requirements report: for each state relation, what keeps its facts
    across ticks, what wins when an update and a delete meet, its key, and the
    properties about it; for requests and routes, whether each is answered and
@@ -4388,6 +4446,7 @@ let compile ?(file = "") (src : string) : program =
   let written = expand_uses file (Parser.parse_program src) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
+  let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
   let decls = answers_else (refinement_props decls) in
   let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
