@@ -1,0 +1,179 @@
+{
+  "passed": 34,
+  "total": 34,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "ne created fact per tick\n       proved: at most one listreq fact per tick\n       proved: at most one single fact per tick\n       proved: key listing(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 106 checked now\nproved across ticks (each new state, against the tick that made it):\n  55   always next ticket(id, t, s) => ticket(id, t, _) || created(id, t).   (3 rules)\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "d: key listing(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 99 proofs reused from earlier compiles, 0 checked now\nproved across ticks (each new state, against the tick that made it):\n  55   always next ticket(id, t, s) => ticket(id, t, _) || created(id, t).   (3 rules)\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_always_next",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create Write the spec",
+      "ok": true,
+      "detail": "201 '1793032246644'"
+    },
+    {
+      "test": "create Prove <it>",
+      "ok": true,
+      "detail": "201 '1793032246645'"
+    },
+    {
+      "test": "create Ship",
+      "ok": true,
+      "detail": "201 '1793032246646'"
+    },
+    {
+      "test": "ids_distinct",
+      "ok": true,
+      "detail": "[1793032246644, 1793032246645, 1793032246646]"
+    },
+    {
+      "test": "bad_empty",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "bad_long",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "create_boundary",
+      "ok": true,
+      "detail": "201 '1793032246650'"
+    },
+    {
+      "test": "get_one",
+      "ok": true,
+      "detail": "200 '1793032246644 open Write the spec'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "finish_open",
+      "ok": true,
+      "detail": "409 'cannot finish'"
+    },
+    {
+      "test": "reopen_open",
+      "ok": true,
+      "detail": "409 'cannot reopen'"
+    },
+    {
+      "test": "start",
+      "ok": true,
+      "detail": "200 'doing'"
+    },
+    {
+      "test": "start_doing",
+      "ok": true,
+      "detail": "409 'cannot start'"
+    },
+    {
+      "test": "finish",
+      "ok": true,
+      "detail": "200 'done'"
+    },
+    {
+      "test": "start_b",
+      "ok": true,
+      "detail": "200 'doing'"
+    },
+    {
+      "test": "get_done",
+      "ok": true,
+      "detail": "200 '1793032246644 done Write the spec'"
+    },
+    {
+      "test": "start_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "bad_action",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "list",
+      "ok": true,
+      "detail": "200 '1793032246644 done Write the spec\\n1793032246645 doing Prove <it>\\n1793032246646 open Ship\\n1793032246650 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+    },
+    {
+      "test": "filter_open",
+      "ok": true,
+      "detail": "200 '1793032246646 open Ship\\n1793032246650 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+    },
+    {
+      "test": "filter_doing",
+      "ok": true,
+      "detail": "200 '1793032246645 doing Prove <it>\\n'"
+    },
+    {
+      "test": "filter_done",
+      "ok": true,
+      "detail": "200 '1793032246644 done Write the spec\\n'"
+    },
+    {
+      "test": "reopen",
+      "ok": true,
+      "detail": "200 'open'"
+    },
+    {
+      "test": "get_reopened",
+      "ok": true,
+      "detail": "200 '1793032246644 open Write the spec'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "delete_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 15 relations, 32 rules in 10 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       created(id, t) => 1 <= length(t) && length(t) <= 100\n       move(rid, id, act) => ((act == \"finish\") || (act == \"reopen\")) || (act == \"start\")\n       filt(rid, id, s, t) => 1 <= length(t) && length(t) <= 100 && ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       change(rid, id, s) => ((s == \"doing\") || (s == \"done\")) || (s == \"open\")\n       answer_response(rid, status, ctype, body) => (((((((status == 200 && ctype == \"text/plain; charset=utf-8\") || (status == 201 && ctype == \"text/plain; charset=utf-8\")) || (status == 400 && ctype == \"text/plain; charset=utf-8\" && body == \"invalid ticket\")) || (status == 404 && ctype == \"text/plain; charset=utf-8\" && body == \"not found\")) || (status == 405 && ctype == \"text/plain; charset=utf-8\" && body == \"method not allowed\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"cannot finish\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"cannot reopen\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"cannot start\")\nproved for every run:\n  53   always ticket(id, t, s) => s == \"open\" || s == \"doing\" || s == \"done\".   (3 rules)\n  54   always ticket(id, t, s) => length(t) >= 1 && length(t) <= 100.   (3 rules)\nkeys and answers:\n       proved: keep ticket: every ticket fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key ticket(id)\n       proved: key change()\n       proved: at most one created fact per tick\n       proved: at most one listreq fact per tick\n       proved: at most one single fact per tick\n       proved: key listing(rid)\n       proved: at most one ticket#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 106 checked now\nproved across ticks (each new state, against the tick that made it):\n  55   always next ticket(id, t, s) => ticket(id, t, _) || created(id, t).   (3 rules)\n"
+}

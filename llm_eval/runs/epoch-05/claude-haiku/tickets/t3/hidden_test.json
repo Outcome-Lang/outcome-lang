@@ -1,0 +1,179 @@
+{
+  "passed": 34,
+  "total": 34,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "      proved: answers reopen#bad(rid) by response(rid)\n       proved: answers listing(rid) by response(rid)\n       proved: answers one(rid) by response(rid)\n       proved: answers one#bad(rid) by response(rid)\n       proved: answers unrouted(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 596 checked now\nproved across ticks (each new state, against the tick that made it):\n  27   always next ticket(id, t, s) => ticket(id, t, _) || create(id, t).   (5 rules)\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "rid) by response(rid)\n       proved: answers one#bad(rid) by response(rid)\n       proved: answers unrouted(rid) by response(rid)\nproofs took 0.0 s of CPU; 367 proofs reused from earlier compiles, 0 checked now\nproved across ticks (each new state, against the tick that made it):\n  27   always next ticket(id, t, s) => ticket(id, t, _) || create(id, t).   (5 rules)\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_always_next",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create Write the spec",
+      "ok": true,
+      "detail": "201 '1793032288019'"
+    },
+    {
+      "test": "create Prove <it>",
+      "ok": true,
+      "detail": "201 '1793032288020'"
+    },
+    {
+      "test": "create Ship",
+      "ok": true,
+      "detail": "201 '1793032288021'"
+    },
+    {
+      "test": "ids_distinct",
+      "ok": true,
+      "detail": "[1793032288019, 1793032288020, 1793032288021]"
+    },
+    {
+      "test": "bad_empty",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "bad_long",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": true,
+      "detail": "400 'invalid ticket'"
+    },
+    {
+      "test": "create_boundary",
+      "ok": true,
+      "detail": "201 '1793032288025'"
+    },
+    {
+      "test": "get_one",
+      "ok": true,
+      "detail": "200 '1793032288019 open Write the spec'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "finish_open",
+      "ok": true,
+      "detail": "409 'cannot finish'"
+    },
+    {
+      "test": "reopen_open",
+      "ok": true,
+      "detail": "409 'cannot reopen'"
+    },
+    {
+      "test": "start",
+      "ok": true,
+      "detail": "200 'doing'"
+    },
+    {
+      "test": "start_doing",
+      "ok": true,
+      "detail": "409 'cannot start'"
+    },
+    {
+      "test": "finish",
+      "ok": true,
+      "detail": "200 'done'"
+    },
+    {
+      "test": "start_b",
+      "ok": true,
+      "detail": "200 'doing'"
+    },
+    {
+      "test": "get_done",
+      "ok": true,
+      "detail": "200 '1793032288019 done Write the spec'"
+    },
+    {
+      "test": "start_missing",
+      "ok": true,
+      "detail": "404 'no such ticket'"
+    },
+    {
+      "test": "bad_action",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "list",
+      "ok": true,
+      "detail": "200 '1793032288019 done Write the spec\\n1793032288020 doing Prove <it>\\n1793032288021 open Ship\\n1793032288025 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+    },
+    {
+      "test": "filter_open",
+      "ok": true,
+      "detail": "200 '1793032288021 open Ship\\n1793032288025 open tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\\n'"
+    },
+    {
+      "test": "filter_doing",
+      "ok": true,
+      "detail": "200 '1793032288020 doing Prove <it>\\n'"
+    },
+    {
+      "test": "filter_done",
+      "ok": true,
+      "detail": "200 '1793032288019 done Write the spec\\n'"
+    },
+    {
+      "test": "reopen",
+      "ok": true,
+      "detail": "200 'open'"
+    },
+    {
+      "test": "get_reopened",
+      "ok": true,
+      "detail": "200 '1793032288019 open Write the spec'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "delete_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 26 relations, 56 rules in 20 strata (+5 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       wanted(rid, s) => ((s == \"Doing\") || (s == \"Done\")) || (s == \"Open\")\n       ticket(id, title, status) => ((status == \"Open\") || (status == \"Doing\")) || (status == \"Done\")\n       wanted(rid, s) => ((s == \"Open\") || (s == \"Doing\")) || (s == \"Done\")\nproved for every run:\n  25   always ticket(id, t, s) => length(t.value) >= 1 && length(t.value) <= 100.   (5 rules)\n  26   always ticket(id, t, s) => s == Open || s == Doing || s == Done.   (5 rules)\n  14   every create fact is a POST /tickets request (route create)   (1 rule)\n  14   every create#bad fact is a POST /tickets request (route create)   (2 rules)\n  15   every start fact is a POST /tickets/{id}/start request (route start)   (1 rule)\n  15   every start#bad fact is a POST /tickets/{id}/start request (route start)   (1 rule)\n  16   every finish fact is a POST /tickets/{id}/finish request (route finish)   (1 rule)\n  16   every finish#bad fact is a POST /tickets/{id}/finish request (route finish)   (1 rule)\n  17   every reopen fact is a POST /tickets/{id}/reopen request (route reopen)   (1 rule)\n  17   every reopen#bad fact is a POST /tickets/{id}/reopen request (route reopen)   (1 rule)\n  18   every listing fact is a GET /tickets request (route listing)   (1 rule)\n  18   every listing#bad fact is a GET /tickets request (route listing)   (0 rules)\n  19   every one fact is a GET /tickets/{id} request (route one)   (1 rule)\n  19   every one#bad fact is a GET /tickets/{id} request (route one)   (1 rule)\n  10   every ticket's title is a Title (refine Title)   (5 rules)\n  14   every create's title is a Title (refine Title)   (1 rule)\nkeys and answers:\n       proved: keep ticket: every ticket fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key ticket(id)\n       proved: key create(rid)\n       proved: key start(rid)\n       proved: key finish(rid)\n       proved: key reopen(rid)\n       proved: key listing(rid)\n       proved: key one(rid)\n       proved: key response(rid)\n       proved: at most one odd_method fact per tick\n       proved: at most one route#any fact per tick\n       proved: at most one create#bad fact per tick\n       proved: at most one start#bad fact per tick\n       proved: at most one finish#bad fact per tick\n       proved: at most one reopen#bad fact per tick\n       proved: at most one one#bad fact per tick\n       proved: at most one unrouted fact per tick\n       proved: at most one filtered fact per tick\n       proved: key rows(rid)\n       proved: at most one listing#bad fact per tick\n       proved: answers create(rid) by response(rid)\n       proved: answers create#bad(rid) by response(rid)\n       proved: answers start(rid) by response(rid)\n       proved: answers start#bad(rid) by response(rid)\n       proved: answers finish(rid) by response(rid)\n       proved: answers finish#bad(rid) by response(rid)\n       proved: answers reopen(rid) by response(rid)\n       proved: answers reopen#bad(rid) by response(rid)\n       proved: answers listing(rid) by response(rid)\n       proved: answers one(rid) by response(rid)\n       proved: answers one#bad(rid) by response(rid)\n       proved: answers unrouted(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 596 checked now\nproved across ticks (each new state, against the tick that made it):\n  27   always next ticket(id, t, s) => ticket(id, t, _) || create(id, t).   (5 rules)\n"
+}

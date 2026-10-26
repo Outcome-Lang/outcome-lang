@@ -1,0 +1,194 @@
+{
+  "passed": 27,
+  "total": 37,
+  "proved": false,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": false,
+      "detail": "(name, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    post_items_valid(1, \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1)\n  the rule at line 202 makes item(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1), which breaks it\n  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):\n    line 202: add `0 <= qty`\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "name, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    post_items_valid(1, \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1)\n  the rule at line 202 makes item(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1), which breaks it\n  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):\n    line 202: add `0 <= qty`\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_qty_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_max",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_exists",
+      "ok": true,
+      "detail": "409 'exists'"
+    },
+    {
+      "test": "bad_empty_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_long_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_neg",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_plus",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_lead_zero",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_junk",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_empty_qty",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_big",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": false,
+      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nrequest(1793004094697, \"POST\", \"/items\") is not answered\\n'"
+    },
+    {
+      "test": "list",
+      "ok": false,
+      "detail": "200 'red apple 10\\ncherry 1000000\\nbanana 0\\n'"
+    },
+    {
+      "test": "get",
+      "ok": true,
+      "detail": "200 'red apple 10'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "add",
+      "ok": false,
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094701, 200, \"text/plain; charset=utf-8\", \"15\")\\nresponse(1793004094701, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
+    },
+    {
+      "test": "add_too_many",
+      "ok": false,
+      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nitem(\"cherry\", 1000001) breaks a property\\n'"
+    },
+    {
+      "test": "add_zero",
+      "ok": false,
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094709, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793004094709, 404, \"text/plain; charset=utf-8\", \"not foun'"
+    },
+    {
+      "test": "add_junk",
+      "ok": false,
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094710, 400, \"text/plain; charset=utf-8\", \"invalid amount\")\\nresponse(1793004094710, 404, \"text/plain; charset=utf-8\", \"not foun'"
+    },
+    {
+      "test": "add_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "take",
+      "ok": false,
+      "detail": "500 'the program produced several responses for this request:\\nresponse(1793004094712, 200, \"text/plain; charset=utf-8\", \"0\")\\nresponse(1793004094712, 404, \"text/plain; charset=utf-8\", \"not found\")\\n'"
+    },
+    {
+      "test": "take_not_enough",
+      "ok": false,
+      "detail": "500 'Outcome violated, so this tick was rolled back:\\n\\nitem(\"red apple\", -1) breaks a property\\n'"
+    },
+    {
+      "test": "take_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "unchanged_after_409",
+      "ok": true,
+      "detail": "200 'cherry 1000000'"
+    },
+    {
+      "test": "delete",
+      "ok": true,
+      "detail": "200 'deleted'"
+    },
+    {
+      "test": "delete_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "list_after",
+      "ok": false,
+      "detail": "200 'red apple 0\\ncherry 1000000\\n'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "put_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "/work/app.ol:9:1: cannot prove this property:\n    always item(name, qty) => name != \"\" && len(name) <= 40 && qty >= 0 && qty <= 1000000.\n  The rule at line 202 produces item facts:\n    next item(name, qty) :- post_items_valid(rid, name, qty), not item(name, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    post_items_valid(1, \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1)\n  the rule at line 202 makes item(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", -1), which breaks it\n  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):\n    line 202: add `0 <= qty`\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n"
+}

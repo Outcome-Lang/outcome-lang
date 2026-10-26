@@ -1,0 +1,20 @@
+{
+  "model": "qwen/qwen3.6-35b-a3b",
+  "task": "inventory",
+  "turns": 40,
+  "finished": false,
+  "summary": null,
+  "tool_counts": {
+    "write_file": 19,
+    "ol_check": 5,
+    "read_file": 6,
+    "list_files": 1
+  },
+  "usage": {
+    "prompt_tokens": 1923505,
+    "completion_tokens": 340022,
+    "cost": 0.4299938
+  },
+  "seconds": 2749,
+  "infra_error": null
+}

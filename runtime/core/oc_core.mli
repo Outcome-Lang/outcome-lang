@@ -4281,7 +4281,17 @@ val qfind : query list -> query -> int -> int option
 
 val qadd : query list -> query -> int * query list
 
+val base_ty : ty -> bool
+
+val pos_of : string -> pat list -> int -> int option
+
+val wext : pat list -> int -> tmap -> tmap
+
+val mw : tmap -> tmap -> tmap
+
 val src_split : rel -> literal list -> (pat list * literal list) option
+
+val is_pos : literal -> bool
 
 val pvar_count : string -> pat list -> int
 
@@ -4291,9 +4301,11 @@ val neg_arg : tmap -> pat -> tm option option
 
 val pos_pats : literal list -> pat list
 
+val pos_first : literal list -> literal list
+
 val fire_rest :
-  tmap -> pat list -> literal list -> query list -> (tm list * query list)
-  option
+  tmap -> tmap -> pat list -> literal list -> query list -> (tm list * query
+  list) option
 
 val fire_src :
   rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
@@ -4306,7 +4318,9 @@ val fires :
   rel -> int -> (rel * int) list -> rule list -> query list ->
   ((rule * int) * tm list) list * query list
 
-val ans_aenv : ty list -> int -> aenv
+val wit_ty : ty list option list -> int -> int -> ty option
+
+val ans_aenv : ty list -> ty list option list -> int -> aenv
 
 val gconds : aenv -> tm list -> gf
 
@@ -4331,6 +4345,8 @@ val memr : rel list -> rel -> bool
 val restrict_defs : rel list -> rule list -> rule list
 
 val targeted : (rel * int) list -> rule -> bool
+
+val ans_rels : rel -> (rel * int) list -> rule list -> rel list
 
 val restrict_D : rel list -> reldecl list -> reldecl list
 

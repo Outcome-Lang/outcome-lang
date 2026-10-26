@@ -40,7 +40,9 @@ let () =
   if not (List.mem_assoc "two" p.Elab.keys) then failwith "key two(rid) should be left to run time";
   if List.length p.Elab.answers <> 2 then failwith "both answers should be left to run time";
   let run before m =
-    let inputs = add_facts [ (Lexer.intern "request", [ z 5; VStr m; VStr "/" ]) ] [] in
+    (* with the tick fact the platform gives every event (Platform.expand_event):
+       the compiler reads [tick(rid)] beside [request(rid, ...)] (Elab.tie_ticks) *)
+    let inputs = add_facts [ (Lexer.intern "request", [ z 5; VStr m; VStr "/" ]); (Lexer.intern "tick", [ z 5 ]) ] [] in
     match tick 100_000 p.Elab.prog before inputs with
     | Some (st', out) -> Server.violations p ~before inputs st' out
     | None -> failwith "out of fuel"

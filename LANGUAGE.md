@@ -8,6 +8,101 @@ A program declares relations and states rules about them. Each HTTP request is o
 *tick*: the platform adds facts about the request, the rules say what is true of the
 response and of the next state, and the verified core computes it.
 
+## Writing a server: start here
+
+Most programs are HTTP servers, and this shape proves as written: every request
+answered, one reply each, keys and properties of the state. Start from it.
+
+```
+input  request(rid: int, method: str, path: str)
+input  segment(rid: int, pos: int, seg: str)
+input  form(rid: int, key: str, value: str)
+output response(rid: int, status: int, ctype: str, body: str)
+output redirect(rid: int, location: str)
+key response(rid).
+
+// A note's text: checked where a note is made, and then proved of every note.
+refine Text = str where length(value) > 0 && length(value) <= 280.
+state note(id: int, text: Text, pinned: bool)
+key note(id).
+keep note.
+
+// Each route is a view of the requests it decodes: home(rid), create(rid, text),
+// pin(rid, id), remove(rid, id). A request of a route's shape whose values do not
+// decode is create#bad(rid) (and so on); a request of no route's shape is unrouted(rid).
+// The compiler proves each of them gets a reply.
+route GET "/" => home.
+route POST "/notes" form(text: Text) => create.
+route POST "/notes/{id: int}/pin" => pin.
+route POST "/notes/{id: int}/delete" => remove.
+
+fn page(rows: list<(int, str)>) =
+  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
+  ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
+
+// GET /: a collect has no fact when there is nothing to collect, so the empty page is
+// its own rule.
+view rows(rid: int, rows: list<(int, str)>)
+rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
+  home(rid), note(id, t, p).
+response(rid, 200, "text/html; charset=utf-8", page(rs)) :- home(rid), rows(rid, rs).
+response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- home(rid), not rows(rid, _).
+
+// POST /notes: the new note's id is the request's id, which no note has yet.
+add note(rid, t, false) :- create(rid, t).
+redirect(rid, "/") :- create(rid, _).
+response(rid, 400, "text/plain; charset=utf-8", "invalid note") :- create#bad(rid).
+
+// POST /notes/ID/pin and /notes/ID/delete
+update note(id, t, !p) :- pin(_, id), note(id, t, p).
+redirect(rid, "/") :- pin(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin#bad(rid).
+
+delete note(id, _, _) :- remove(_, id).
+redirect(rid, "/") :- remove(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove#bad(rid).
+
+// Anything else: 404, or 405 for a method no route uses. The method test is a view, read
+// once with not and once without, so the checker sees the two rules never meet.
+view odd_method(rid: int)
+odd_method(rid) :- request(rid, m, _), m != "GET", m != "POST".
+response(rid, 404, "text/plain; charset=utf-8", "not found") :- unrouted(rid), not odd_method(rid).
+response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- unrouted(rid), odd_method(rid).
+```
+
+What makes it prove:
+
+- **Declare the platform's relations** you use (`input request(...)`, `output
+  response(...)`, ...; the table is in "The HTTP platform"). They exist only when declared.
+- **One `route` per endpoint.** A route decodes a request into a view of its values
+  (`pin(rid, id)`), a `#bad` view for one whose values do not decode (with the route's
+  `str` path values: `add#bad(rid, name)` for `/items/{name: str}/add/{n: int}`, so a
+  reply can still look the item up), and `unrouted` for the rest, and the compiler proves
+  each gets a reply. Do not also write `answers request(...)`: the routes' answers say it. Reply rules that read different
+  routes' views are proved never to answer one request twice. Matching `segment(rid, 0,
+  "notes")` by hand instead leaves that proof to you: each reply rule must then restate
+  its whole route, since a rule that reads a view sees only the view's columns.
+- **`add`, `update`, `delete` and `keep`** for keyed state: no `next` rules to write,
+  and the key proves from their shape. A new entity's id is the request's `rid`.
+- **A `refine`d type** for checked input (`Text`): the property holds of every column of
+  that type, proved.
+- **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
+- **Replies that split on a stored fact read it the same way.** Rules that read
+  `room(name, cap, n)` (with `name` the request's) and split on its columns prove every
+  request answered: `... room(name, cap, n), n < cap.` for 200 and `... room(name, cap,
+  n), n >= cap.` for 409, plus `not room(name, _, _)` for 404. Write the split as
+  conditions on the same pattern (`ticket(id, _, s), s == Open` and `ticket(id, _, s), s
+  != Open`), not as a constant in one rule and a condition in the other.
+- **405 through a view read with and without `not`** (`odd_method`): a rule reading
+  `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
+  not relate `unrouted(rid)` to the request it stands for.
+- **`some(n) = int(s)`** to read a number from text yourself (routes do it for
+  `{id: int}`): `int(s)` is `none` unless `s` is a number written plainly.
+
+## Running a program, and where its state lives
+
 ```
 bash ol.sh check examples/todo/todo.ol
 OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
@@ -20,9 +115,17 @@ sends (its response, messages, replica updates, port requests) goes out before t
 stored. Ticks that wait together share one transaction (group commit, up to 64 ticks,
 each tick's writes a savepoint of its own), so a burst of writes costs one sync; if that
 commit fails, every tick in it is rolled back and answered with a 500.
-`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's rollback journal with full sync
-(not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
-Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
+`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's
+WAL journal with full sync: every commit is synced before the tick's sends go out, with
+one fsync per commit. The database is then three files (`todo.sqlite`, `-wal`, `-shm`):
+back it up with `sqlite3 todo.sqlite ".backup copy.sqlite"` (or copy all three with the
+server stopped), delete all three together, and don't open it read-only.
+`OL_SQLITE_MODE=delete` uses the rollback journal with full sync instead, for network or
+read-only filesystems, or when another machine opens the database while the server runs
+(such as the Windows side of a Docker Desktop bind mount, where WAL's shared-memory index
+is not coherent). `OL_SQLITE_MODE=walnormal` skips the sync at commit: a process crash
+still loses nothing, but a power or OS crash can lose the last acknowledged ticks.
+A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
@@ -45,6 +148,8 @@ state  todo(id: int, title: str, done: bool)       // carried between ticks
 view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
+
+A declaration may end with `.` like a rule does (`state todo(id: int, title: str, done: bool).`).
 
 Types: `int`, `str`, `bool`, `unit`, `list<T>`, tuples `(T, U)`, records, enums and
 `option<T>`. Longer tuples nest to the right: `(a, b, c)` is `(a, (b, c))`, so its parts
@@ -387,12 +492,14 @@ Pure and total: every expression terminates.
   division it cannot prove is a `WARNING` naming its line, and `--strict` rejects it.
   `safe_div(x, d)` and `safe_mod(x, d)` are `option<int>`: `none` when `d` is 0, so the
   program says what that means.
-- `if c then a else b`, `let x = e in body`.
+- `if c then a else b`, `let x = e in body`. Inside a larger expression, `if`, `let` and
+  `fold` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
-- Strings `"..."` take the escapes `\n`, `\t`, `\r`, `\e` (escape, for terminal sequences), `\"` and `\\`; `"""..."""` is raw (no
-  escapes, any lines),
-  handy for embedding a page or script.
+- Strings `"..."` or `'...'` (the same string either way) take the escapes `\n`, `\t`, `\r`,
+  `\e` (escape, for terminal sequences), `\"`, `\'` and `\\`. Single quotes suit HTML, whose
+  attributes use double quotes: `'<a href="/n/' ++ show(id) ++ '">'`.
+  `"""..."""` is raw (no escapes, any lines), handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
@@ -679,6 +786,16 @@ What keeps proofs cheap, in practice:
   says why: the message it handles (`said(rid, c, "join")` from `ws_msg` and
   `ws_arg(rid, 0, name)`, one per tick), or the absence of what it creates
   (`not lobby(l, _, _)` beside a new lobby).
+
+  The compiler does this for the common case itself: a view made of one rule (no
+  `collect`, its head's arguments distinct names), read by a reply or a `next` rule, is
+  unfolded there, so `adding(rid)` in a reply rule reads as the `request(rid, "POST",
+  "/notes")` it stands for. A view read under `not`, named by a property, or read by
+  another view keeps its name, since the checker relates those uses by it. Likewise
+  next to `request(x, ...)`, `segment(x, ...)` and `form(x, ...)` the compiler adds
+  `tick(x)` (the platform makes one `tick` per tick, with the request's id), so two rules
+  that read requests are known to read the same one. `OL_NO_UNFOLD=1` and `OL_NO_TIE=1`
+  turn these off. Neither is trusted: the checker proves the program they produce.
 - **Bind computed values** (`nm = squash(n)`) and put conditions on the name: the checker
   knows two bindings of the same expression to equal variables are equal, even when it
   cannot see into the expression.
@@ -715,6 +832,20 @@ answers request(rid) by response(rid), redirect(rid).   // every request is answ
 `key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d), ...` says
 every `S` fact of a tick has a fact of one of the targets in the same tick with the same
 value in that column.
+
+**A default answer.** `answers ... else` names the fact for a request no rule answers:
+
+```
+answers request(rid) by response(rid), redirect(rid)
+  else response(rid, 404, "text/plain; charset=utf-8", "not found").
+```
+
+Then every request is answered by construction, there is no catch-all rule to keep in
+step with the routes, and routes can be written however reads best. The compiler routes
+the program's own `response` and `redirect` rules through views (`answer_response`,
+`answer_redirect`: their keys are `key response(rid)`'s, and messages name them), and the
+default answers a request that has none. What is left to prove is that no two of the
+program's rules answer one request differently.
 
 Like properties, they are proved at compile time, and one that cannot be proved is a
 compile error that shows two facts that could share the key, or a request no rule
@@ -812,7 +943,8 @@ carry the old one over only if there is no new one:
 
 ```
 view new_score(n: int, geo: int)
-new_score(int(n), int(g)) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n), segment(rid, 2, g).
+new_score(n, g) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
+  some(n) = int(sn), some(g) = int(sg).
 next score(n, g) :- new_score(n, g).
 next score(n, g) :- score(n, g), not new_score(n, _).
 ```
@@ -822,7 +954,12 @@ writes down when each target rule fires for it:
 
 - the rule's pattern matched against the request, its conditions, and its `not`
   literals as facts that must be absent;
-- the other facts it reads, as facts that must exist (each with its own variables);
+- the other facts it reads, as facts that must exist, and its conditions on their
+  columns: for each fact asked about, the checker takes the first that answers it (its
+  witness), and a rule whose conditions hold of the witnesses fires with them, so
+  `room(name, cap, n), n < cap` is a condition on the room the request names
+  (`room.n < room.cap` in messages). A variable the request does not give may appear in
+  one fact only (two facts joined on it are not checked);
 - for a rule that does not read the request, its head's key variable equal to the
   request's column.
 
@@ -1006,8 +1143,19 @@ is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any seg
 a newtype or refinement its base, with the refinement's condition. The view
 `toggle#bad(rid)` holds a request of its method and shape whose values do not (a missing
 form field, a value that is not an int, a title too long), and `unrouted(rid)` a request
-of no route's shape (another path, or another method). Each route's view has the key
-`rid`, proved. When the program declares its replies (`output response(...)`, and
+of no route's shape (another path, or another method). A `#bad` fact also carries the
+route's `str` path values, which decode from any segment, so a reply can look up what the
+request names before saying what was wrong with it:
+
+```
+route POST "/items/{name: str}/add/{n: int}" => add.
+response(rid, 404, "text/plain", "no such item") :- add#bad(rid, name), not item(name, _).
+response(rid, 400, "text/plain", "invalid amount") :- add#bad(rid, name), item(name, _).
+```
+
+Each route's view has the keys `rid` and `()` (at most one fact a tick, since a tick has
+one request), proved; so `update item(name, q + n) :- add(_, name, n), item(name, q).`
+proves its key. When the program declares its replies (`output response(...)`, and
 `redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid),
 redirect(rid).` for each route's view, its `#bad` view (when it has a value to decode)
 and `unrouted`, proved like any:

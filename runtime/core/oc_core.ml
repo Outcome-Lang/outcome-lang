@@ -14662,6 +14662,44 @@ let qadd qs q =
   | Some i -> (i, qs)
   | None -> ((length qs), (app qs (q :: [])))
 
+(** val base_ty : ty -> bool **)
+
+let base_ty = function
+| TProd (_, _) -> false
+| TSum (_, _) -> false
+| TList _ -> false
+| _ -> true
+
+(** val pos_of : string -> pat list -> int -> int option **)
+
+let rec pos_of y ps j =
+  match ps with
+  | [] -> None
+  | p :: ps' ->
+    (match p with
+     | PVar x ->
+       if (fun (a : string) b -> a == b || String.equal a b) x y
+       then Some j
+       else pos_of y ps' (Stdlib.Int.succ j)
+     | _ -> pos_of y ps' (Stdlib.Int.succ j))
+
+(** val wext : pat list -> int -> tmap -> tmap **)
+
+let wext ps k w y =
+  match w y with
+  | Some t0 -> Some t0
+  | None ->
+    (match pos_of y ps 0 with
+     | Some i -> Some (TA (AF ((Stdlib.Int.succ k), i)))
+     | None -> None)
+
+(** val mw : tmap -> tmap -> tmap **)
+
+let mw m w y =
+  match m y with
+  | Some t0 -> Some t0
+  | None -> w y
+
 (** val src_split :
     rel -> literal list -> (pat list * literal list) option **)
 
@@ -14680,6 +14718,12 @@ let rec src_split src = function
      (match src_split src ls' with
       | Some p -> let (ps0, rest) = p in Some (ps0, (l0 :: rest))
       | None -> None))
+
+(** val is_pos : literal -> bool **)
+
+let is_pos = function
+| LPos (_, _) -> true
+| _ -> false
 
 (** val pvar_count : string -> pat list -> int **)
 
@@ -14724,11 +14768,16 @@ let rec pos_pats = function
    | LPos (_, ps) -> app ps (pos_pats ls')
    | _ -> pos_pats ls')
 
-(** val fire_rest :
-    tmap -> pat list -> literal list -> query list -> (tm list * query list)
-    option **)
+(** val pos_first : literal list -> literal list **)
 
-let rec fire_rest m allps ls qs =
+let pos_first ls =
+  app (filter is_pos ls) (filter (fun l0 -> negb (is_pos l0)) ls)
+
+(** val fire_rest :
+    tmap -> tmap -> pat list -> literal list -> query list -> (tm
+    list * query list) option **)
+
+let rec fire_rest m w allps ls qs =
   match ls with
   | [] -> Some ([], qs)
   | l0 :: ls' ->
@@ -14737,7 +14786,7 @@ let rec fire_rest m allps ls qs =
        (match all_some (map (ex_arg m allps) ps) with
         | Some args ->
           let (k, qs1) = qadd qs (x, args) in
-          (match fire_rest m allps ls' qs1 with
+          (match fire_rest m (wext ps k w) allps ls' qs1 with
            | Some p -> let (cs, qs2) = p in Some (((TA (AE k)) :: cs), qs2)
            | None -> None)
         | None -> None)
@@ -14745,16 +14794,16 @@ let rec fire_rest m allps ls qs =
        (match all_some (map (neg_arg m) ps) with
         | Some args ->
           let (k, qs1) = qadd qs (x, args) in
-          (match fire_rest m allps ls' qs1 with
+          (match fire_rest m w allps ls' qs1 with
            | Some p ->
              let (cs, qs2) = p in
              Some (((TUn (ONot, (TA (AE k)))) :: cs), qs2)
            | None -> None)
         | None -> None)
      | LGuard e ->
-       (match tr m e with
+       (match tr (mw m w) e with
         | Some t0 ->
-          (match fire_rest m allps ls' qs with
+          (match fire_rest m w allps ls' qs with
            | Some p -> let (cs, qs2) = p in Some ((t0 :: cs), qs2)
            | None -> None)
         | None -> None)
@@ -14787,7 +14836,8 @@ let fire src kr ko ra qs =
         | Some p ->
           let (p0, rest) = p in
           let (fvs, eqs) = p0 in
-          (match fire_rest (fv_map 0 fvs) (pos_pats rest) rest qs with
+          (match fire_rest (fv_map 0 fvs) (fun _ -> None)
+                   (pos_pats (pos_first rest)) (pos_first rest) qs with
            | Some p1 ->
              let (cs, qs1) = p1 in
              (match tr (fv_map 0 fvs) ek with
@@ -14823,13 +14873,26 @@ let rec fires src kr targets rs qs =
         | None -> fires src kr targets rs' qs)
      | None -> fires src kr targets rs' qs)
 
-(** val ans_aenv : ty list -> int -> aenv **)
+(** val wit_ty : ty list option list -> int -> int -> ty option **)
 
-let ans_aenv ts n0 = function
+let wit_ty qcs k i =
+  match nth_error qcs k with
+  | Some o ->
+    (match o with
+     | Some ts ->
+       (match nth_error ts i with
+        | Some t0 -> if base_ty t0 then Some t0 else None
+        | None -> None)
+     | None -> None)
+  | None -> None
+
+(** val ans_aenv : ty list -> ty list option list -> int -> aenv **)
+
+let ans_aenv ts qcs n0 = function
 | AF (j, i) ->
   ((fun fO fS n -> if n=0 then fO () else fS (n-1))
      (fun _ -> nth_error ts i)
-     (fun _ -> None)
+     (fun k -> wit_ty qcs k i)
      j)
 | AE k -> if Nat.ltb k n0 then Some TBool else None
 | _ -> None
@@ -14860,7 +14923,7 @@ let answer_ok d i src kr targets defs =
   | Some ts ->
     (&&) (Nat.ltb kr (length ts))
       (let (fs, qs) = fires src kr targets defs [] in
-       let g = ans_aenv ts (length qs) in
+       let g = ans_aenv ts (map (fun q -> cols d (fst q)) qs) (length qs) in
        (match refute (Ol_budget.fuel ()) g []
                 (app
                   (app
@@ -14884,7 +14947,7 @@ let answer_case d i src kr targets defs =
   match cols d src with
   | Some ts ->
     let (fs, qs) = fires src kr targets defs [] in
-    let g = ans_aenv ts (length qs) in
+    let g = ans_aenv ts (map (fun q -> cols d (fst q)) qs) (length qs) in
     (match refute (Ol_budget.fuel ()) g []
              (app
                (app
@@ -14949,6 +15012,12 @@ let targeted targets ra =
     (fun (a : string) b -> a == b || String.equal a b) (fst t0) ra.head)
     targets
 
+(** val ans_rels : rel -> (rel * int) list -> rule list -> rel list **)
+
+let ans_rels src targets defs =
+  src :: (flat_map (fun r -> lit_rels r.body)
+           (filter (targeted targets) defs))
+
 (** val restrict_D : rel list -> reldecl list -> reldecl list **)
 
 let restrict_D s d =
@@ -15009,8 +15078,9 @@ let pair_ob d i k defs ks r1 r2 =
     oblig **)
 
 let ans_ob d i src kr targets defs =
-  OAns ((restrict_D (src :: []) d), (restrict_I (src :: []) i), src, kr,
-    targets, (filter (targeted targets) defs))
+  OAns ((restrict_D (ans_rels src targets defs) d),
+    (restrict_I (src :: []) i), src, kr, targets,
+    (filter (targeted targets) defs))
 
 type cache = oblig -> bool option
 

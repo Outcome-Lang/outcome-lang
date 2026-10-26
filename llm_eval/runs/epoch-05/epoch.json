@@ -1,0 +1,25 @@
+{
+  "n": 5,
+  "label": "messages: x.value for refined values; answers request beside routes explained",
+  "commit": "07670c4",
+  "dirty": false,
+  "harness": 1,
+  "models": [
+    "claude-haiku",
+    "claude-sonnet"
+  ],
+  "tasks": [
+    "bookmarks",
+    "polls",
+    "inventory",
+    "reservations",
+    "tickets"
+  ],
+  "trials": 1,
+  "trials_by_model": {
+    "claude-haiku": 1,
+    "claude-sonnet": 1
+  },
+  "max_turns": 40,
+  "started": "2026-10-26T10:04:23"
+}

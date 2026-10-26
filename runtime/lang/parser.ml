@@ -17,10 +17,26 @@ let expect s t =
 
 let expect_sym s x = expect s (SYM x)
 
+(* The "." that ends a rule, fn, init, key or property. *)
+let expect_dot s what =
+  if peek s = SYM "." then advance s
+  else
+    error (pos s) "expected . to end the %s, but found %s (rules, fn, init, key, answers and always end with .)"
+      what (show_token (peek s))
+
 let ident s =
   match peek s with
   | IDENT x -> advance s; x
   | t -> error (pos s) "expected a name but found %s" (show_token t)
+
+(* A column or parameter's name, up to its type: [name:]. *)
+let typed_name s what =
+  let x = ident s in
+  (match peek s with
+   | SYM ":" -> advance s
+   | SYM ("," | ")") -> error (pos s) "the %s %s needs a type, like %s: int or %s: str" what x x x
+   | t -> error (pos s) "expected : and a type after %s but found %s" x (show_token t));
+  x
 
 let sep_by s f sep =
   let first = f s in
@@ -279,6 +295,8 @@ and parse_primary s =
   | KW "false" -> advance s; mk (EBool false) p
   | KW "nil" ->
       advance s;
+      if peek s <> SYM "<" then
+        error (pos s) "write an empty list with its element type, like nil<str> or nil<(int, str)>";
       expect_sym s "<";
       let t = parse_type s in
       expect_sym s ">";
@@ -348,6 +366,10 @@ and parse_primary s =
       let es = sep_by s parse_expr "," in
       expect_sym s "]";
       mk (EList es) p
+  | KW (("if" | "let" | "fold") as k) ->
+      error p "%s inside a larger expression needs parentheses: write (%s ...)%s" k k
+        (if k = "if" then ", e.g. \"a\" ++ (if c then \"x\" else \"y\") ++ \"b\"" else "")
+  | KW "not" -> error p "not is for rule bodies (not fact(...)); in an expression write !(condition)"
   | t -> error p "unexpected %s in an expression" (show_token t)
 
 let parse_head s =
@@ -391,7 +413,11 @@ let parse_literal s =
       let e = parse_primary s in
       match e.e with
       | ECall (r, args) -> LNot (r, args, p)
-      | _ -> error p "expected a relation after 'not'")
+      | _ ->
+          error p
+            "not takes one fact, like not form(rid, \"title\", _); for a condition write !(...). \
+             To say one of several facts is missing, write one rule per fact, or define a view \
+             that holds when all are present and write not of that view")
   | IDENT x, SYM "=" ->
       advance s;
       advance s;
@@ -435,6 +461,9 @@ let rule_rest s p next h =
     if peek s = SYM ":-" then (advance s; sep_by s parse_literal ",") else []
   in
   let dot = pos s in
+  if peek s <> SYM "." then
+    error (pos s) "expected . to end the rule, but found %s (a rule is head :- literal, literal, ... .)"
+      (show_token (peek s));
   let text = end_decl s p in
   (* rules are reported by their head's position *)
   Hashtbl.replace spans (h.hpos.line, h.hpos.col) text;
@@ -461,8 +490,7 @@ let rec parse_decl s =
       let cols =
         list_until s
           (fun s ->
-            let c = ident s in
-            expect_sym s ":";
+            let c = typed_name s "column" in
             (c, parse_type s))
           ")"
       in
@@ -484,6 +512,7 @@ let rec parse_decl s =
            advance s;
            extra := DPort (name, incoming, port, p) :: !extra
        | _ -> ());
+      if peek s = SYM "." then advance s;  (* optional, like the other declarations' *)
       DRel (role, name, cols, p)
   | IDENT "widget" when (match peek2 s with STRING _ -> true | _ -> false) -> (
       advance s;
@@ -509,7 +538,7 @@ let rec parse_decl s =
       expect_sym s "(";
       let args = list_until s parse_expr ")" in
       expect_sym s ")";
-      expect_sym s ".";
+      expect_dot s "init";
       DInit (name, args, p)
   | IDENT "type" when (match (peek_at s 1, peek_at s 2) with IDENT _, SYM "=" -> true | _ -> false) ->
       (* type point = (x: int, y: int). *)
@@ -580,15 +609,14 @@ let rec parse_decl s =
       let params =
         list_until s
           (fun s ->
-            let x = ident s in
-            expect_sym s ":";
+            let x = typed_name s "parameter" in
             (x, parse_type s))
           ")"
       in
       expect_sym s ")";
       expect_sym s "=";
       let body = parse_expr s in
-      expect_sym s ".";
+      expect_dot s "fn";
       DFn (name, params, body, p)
   | IDENT "checked" when (match peek2 s with IDENT "key" | KW "answers" -> true | _ -> false) ->
       (* an outcome allowed to stay a run-time check when the compiler cannot prove it *)
@@ -601,7 +629,7 @@ let rec parse_decl s =
       expect_sym s "(";
       let cols = list_until s ident ")" in
       expect_sym s ")";
-      expect_sym s ".";
+      expect_dot s "key";
       DKey (name, cols, p)
   | KW "answers" ->
       advance s;
@@ -620,8 +648,17 @@ let rec parse_decl s =
             (t, c))
           ","
       in
-      expect_sym s ".";
-      DAnswers (src, k, targets, p)
+      if peek s = KW "else" then begin
+        advance s;
+        let d = parse_head s in
+        if d.hagg <> None then error d.hpos "the default answer is one fact, without collect";
+        expect_dot s "answers";
+        DAnswersElse (src, k, targets, d, p)
+      end
+      else begin
+        expect_dot s "answers";
+        DAnswers (src, k, targets, p)
+      end
   | IDENT "promise" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       (* promise created(rid) => next todo(rid).: every created fact of a tick has a
          todo fact with its rid in the next state (checked on every tick) *)
@@ -731,12 +768,12 @@ let rec parse_decl s =
       let cols =
         list_until s
           (fun s ->
-            let c = ident s in
-            expect_sym s ":";
+            let c = typed_name s "column" in
             (c, parse_type s))
           ")"
       in
       expect_sym s ")";
+      if peek s = SYM "." then advance s;
       DShared (name, cols, p)
   | IDENT "use" when (match peek2 s with STRING _ -> true | _ -> false) -> (
       advance s;
@@ -966,8 +1003,7 @@ let rec parse_decl s =
       let cols =
         list_until s
           (fun s ->
-            let c = ident s in
-            expect_sym s ":";
+            let c = typed_name s "column" in
             (c, parse_type s))
           ")"
       in

@@ -1,0 +1,194 @@
+{
+  "passed": 37,
+  "total": 37,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": " qty) => qty >= 0 && qty <= 1000000 && len(name) >= 1 && len(name) <= 40.   (3 rules)\nkeys and answers:\n       proved: key item(name)\n       proved: key act()\n       proved: key new_item()\n       proved: key amt_ok()\n       proved: key take_ok()\n       proved: key upd()\n       proved: key outcome(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: answers request(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 419 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "      proved: key act()\n       proved: key new_item()\n       proved: key amt_ok()\n       proved: key take_ok()\n       proved: key upd()\n       proved: key outcome(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 419 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_qty_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_max",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_exists",
+      "ok": true,
+      "detail": "409 'exists'"
+    },
+    {
+      "test": "bad_empty_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_long_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_neg",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_plus",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_lead_zero",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_junk",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_empty_qty",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_big",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "list",
+      "ok": true,
+      "detail": "200 'banana 0\\ncherry 1000000\\nred apple 10\\n'"
+    },
+    {
+      "test": "get",
+      "ok": true,
+      "detail": "200 'red apple 10'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "add",
+      "ok": true,
+      "detail": "200 '15'"
+    },
+    {
+      "test": "add_too_many",
+      "ok": true,
+      "detail": "409 'too many'"
+    },
+    {
+      "test": "add_zero",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_junk",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "take",
+      "ok": true,
+      "detail": "200 '0'"
+    },
+    {
+      "test": "take_not_enough",
+      "ok": true,
+      "detail": "409 'not enough'"
+    },
+    {
+      "test": "take_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "unchanged_after_409",
+      "ok": true,
+      "detail": "200 'cherry 1000000'"
+    },
+    {
+      "test": "delete",
+      "ok": true,
+      "detail": "200 'deleted'"
+    },
+    {
+      "test": "delete_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "list_after",
+      "ok": true,
+      "detail": "200 'cherry 1000000\\nred apple 0\\n'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "put_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 12 relations, 36 rules in 8 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       act(rid, kind, name, arg) => (((((name != \"\" && arg != \"\" && kind == \"add\") || (name != \"\" && arg != \"\" && kind == \"take\")) || (name != \"\" && kind == \"del\" && arg == \"\")) || (name != \"\" && kind == \"get\" && arg == \"\")) || (kind == \"create\" && name == \"\" && arg == \"\")) || (kind == \"list\" && name == \"\" && arg == \"\")\n       new_item(rid, name, qty) => qty <= 1000000 && 0 <= qty && 1 <= len(name) && len(name) <= 40\n       amt_ok(rid, name, k) => k <= 1000000 && 1 <= k\n       take_ok(rid, name, k) => k <= 1000000 && 1 <= k\n       upd(name, qty) => 1 <= len(name) && len(name) <= 40\n       outcome(rid, status, body) => (((((((status == 200) || (status == 201 && body == \"created\")) || (status == 400 && body == \"invalid amount\")) || (status == 400 && body == \"invalid item\")) || (status == 404 && body == \"not found\")) || (status == 409 && body == \"exists\")) || (status == 409 && body == \"not enough\")) || (status == 409 && body == \"too many\")\nproved for every run:\n  33   always act(rid, kind, name, arg) => kind == \"list\" || kind == \"get\" || kind == \"create\" || kind == \"add\" || kind == \"take\" || kind == \"del\".   (6 rules)\n  48   always upd(n, q) => q >= 0 && q <= 1000000 && len(n) >= 1 && len(n) <= 40.   (2 rules)\n  57   always item(name, qty) => qty >= 0 && qty <= 1000000 && len(name) >= 1 && len(name) <= 40.   (3 rules)\nkeys and answers:\n       proved: key item(name)\n       proved: key act()\n       proved: key new_item()\n       proved: key amt_ok()\n       proved: key take_ok()\n       proved: key upd()\n       proved: key outcome(rid)\n       proved: key response(rid)\n       proved: key lines(rid)\n       proved: answers request(rid) by response(rid)\nproofs took 0.1 s of CPU; 0 proofs reused from earlier compiles, 419 checked now\n"
+}
