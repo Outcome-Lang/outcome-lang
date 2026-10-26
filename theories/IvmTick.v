@@ -309,3 +309,54 @@ Proof.
     split; [intros x Hx'; apply Hh; cbn [flat_map]; apply in_app_iff; right; exact Hx' |].
     intros x Hx' HD. apply Hx; [| exact HD]. unfold srels in *. cbn [flat_map]. rewrite !in_app_iff. tauto.
 Qed.
+
+(** After the strata, the final map is a model of every maintained stratum:
+    a re-evaluated one was just computed from facts no later stratum
+    changes; a skipped one read nothing that changed since [P], of which it
+    was a model. *)
+Theorem run_cons : forall fuel ss nh Dopt P m mf,
+  strata_sep ss nh = true -> rm_wf m -> keyed m ->
+  (forall D, Dopt = Some D -> inv_r P D m ss) ->
+  run_strata_cp fuel (plans_of (map splan_of ss)) Dopt m = Some mf ->
+  rm_wf mf /\ keyed mf /\
+  (forall x, ~ In x (flat_map heads ss) -> forall f, In f (rm_get mf (VStr x)) <-> In f (rm_get m (VStr x))) /\
+  (forall s, In s ss -> sp_ivm (splan_of s) = true -> consistent mf (splan_of s)).
+Proof.
+  intros fuel ss nh. induction ss as [|s ss IH]; intros Dopt P m mf Hsep W K Hinv Hr.
+  { cbn in Hr. injection Hr as <-. split; [exact W |]. split; [exact K |]. split; [intros; reflexivity | intros s []]. }
+  cbn [map plans_of run_strata_cp] in Hr. fold (plans_of (map splan_of ss)) in Hr.
+  replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) in Hr by reflexivity.
+  destruct (strata_sep_cons s ss nh Hsep) as [Hsh [Hsr Hsep']].
+  assert (Hfr : forall x, In x (heads s) \/ In x (flat_map (fun r => body_rels (body r)) s) -> ~ In x (flat_map heads ss)).
+  { intros x [Hx | Hx]; [apply (Hsh x Hx) | apply (Hsr x Hx)]. }
+  destruct (dirty_in Dopt (sp_reads (splan_of s))) eqn:Hdi.
+  - replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) in Hr by reflexivity.
+    rewrite stratum_mp_eq in Hr.
+    destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| discriminate].
+    destruct (stratum_step fuel s m m1 W K Hs) as [W1 [K1 [F1 C1]]].
+    destruct (IH (option_map (rs_add_all (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (heads s))) Dopt) P m1 mf Hsep' W1 K1) as [Wf [Kf [Ff Cf]]]; [| exact Hr |].
+    + intros D' HD'. destruct Dopt as [D|]; [| discriminate]. cbn in HD'. injection HD' as <-.
+      exact (inv_r_step fuel s ss nh P D m m1 Hsep (Hinv D eq_refl) Hs).
+    + split; [exact Wf |]. split; [exact Kf |]. split.
+      * intros x Hx f. cbn [flat_map] in Hx. rewrite in_app_iff in Hx.
+        rewrite (Ff x) by tauto. apply F1. tauto.
+      * intros s' [<- | Hs'] Hiv; [| exact (Cf s' Hs' Hiv)].
+        apply (consistent_ext s m1 mf K1 Kf); [| apply C1; unfold sp_ivm in Hiv; apply andb_true_iff in Hiv as [H _];
+                                                   apply negb_true_iff in H; exact H].
+        intros x Hx f. symmetry. apply Ff, Hfr, Hx.
+  - destruct Dopt as [D|]; [| discriminate]. pose proof (Hinv D eq_refl) as Hi.
+    pose proof Hi as [WP [_ [KP [_ [Hc [Hh Hx]]]]]].
+    destruct (IH (Some D) P m mf Hsep' W K) as [Wf [Kf [Ff Cf]]]; [| exact Hr |].
+    + intros D' HD'. injection HD' as <-. split; [exact WP |]. split; [exact W |]. split; [exact KP |]. split; [exact K |].
+      split; [intros s' Hs' Hiv; apply Hc; [right; exact Hs' | exact Hiv] |].
+      split; [intros x Hx'; apply Hh; cbn [flat_map]; apply in_app_iff; right; exact Hx' |].
+      intros x Hx' HD. apply Hx; [| exact HD]. unfold srels in *. cbn [flat_map]. rewrite !in_app_iff. tauto.
+    + split; [exact Wf |]. split; [exact Kf |]. split.
+      * intros x Hx' f. apply Ff. intros C. apply Hx'. cbn [flat_map]. apply in_app_iff. right. exact C.
+      * intros s' [<- | Hs'] Hiv; [| exact (Cf s' Hs' Hiv)].
+        apply (consistent_ext s P mf KP Kf); [| apply Hc; [left; reflexivity | exact Hiv]].
+        intros x Hx' f. rewrite (Ff x (Hfr x Hx')). symmetry. apply Hx.
+        -- unfold srels. cbn [flat_map]. rewrite !in_app_iff. tauto.
+        -- destruct Hx' as [Hx' | Hx']; [apply Hh; cbn [flat_map]; apply in_app_iff; left; exact Hx' |].
+           apply (dirty_some D _ Hdi x Hx').
+Qed.
