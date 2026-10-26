@@ -123,3 +123,46 @@ is about 75 lines against the reference's 130, and proved after one change: a 40
 other methods, written `unrouted(rid), request(rid, m, _), m != "GET", m != "POST"`,
 does not prove (the answers checker does not relate `unrouted` to the request it
 stands for); a view `odd_method(rid)` read with and without `not` does.
+
+## Haiku on epochs 2 and 3
+
+Every Haiku run solved its task, so the measure is failed `ol check` runs before the
+first proved program (`analyze.py`: "failed checks before a proof"):
+
+| epoch | bookmarks | polls | inventory | reservations | tickets | mean | runs |
+|---|---|---|---|---|---|---|---|
+| 0 | 7 | 7 | 7 | 12 | 12 | 9.0 | 5 |
+| 2 | 3 | 3 | 8 | 8 | 8 | 6.0 | 5 |
+| 3 | 2, 0 | 1, 5 | 2, 2 | 2, 2 | 6, 7 | 2.9 | 10 |
+
+No Haiku run in epoch 3 used `route`: they routed by hand with `segment`, used `add` /
+`update` / `keep` and `answers ... else`, and spent their failed checks on the same
+thing, proving their reply rules disjoint (restating each route in every reply rule).
+
+## Epoch 4: routes first (9269806)
+
+LANGUAGE.md now opens with a server that proves as written (`examples/notes/server.ol`:
+routes, `refine`, `add`/`update`/`delete`/`keep`, the empty `collect`, 405 through a
+view), with what makes it prove. Errors for an undeclared platform relation print the
+declaration to add, and the rules `answers ... else` makes say what they are instead of
+`(rule)`. (The recipe's notes server, a flag toggled and items deleted, is close to the
+bookmarks dev task; the held-out tasks are the fair test.)
+
+Haiku, one run per task: bookmarks 1, polls 2, inventory 7, reservations 3, tickets 8;
+mean 4.2 against epoch 3's 2.9. So no better, and within the noise of one run per task
+(epoch 3's two tickets runs took 6 and 7). Routes were used in bookmarks, polls and
+tickets, not in inventory or reservations, and the reasons are specific:
+
+- inventory answers 404 for a missing item before 400 for a bad amount, and a route's
+  `#bad(rid)` keeps none of the decoded values (not the item's name), so routes cannot
+  say it; the run routed by hand.
+- reservations tried route views and then gave up on them for hand routing, after
+  answers proofs that failed when a reply rule read a route view together with other
+  conditions.
+- polls and tickets wrote `answers request(rid) by ...` beside their routes, which does
+  not prove (each route's own answers do), and lost a check to it; `length(q)` on a
+  refined `Question` is a type error whose message does not say `q.value`.
+
+Epoch 4 shows that putting the recipe first gets routes used, but not that it makes
+programs prove sooner. The next changes are in the compiler: say `.value` in that type
+error, and say why `answers request` beside routes is not needed.
