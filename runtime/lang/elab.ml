@@ -2579,6 +2579,7 @@ let rec rename_decl f (d : decl) : decl =
   | DKeep (n, p) -> DKeep (f n, p)
   | DRebuild (n, p) -> DRebuild (f n, p)
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
+  | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
   | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
   | DChecked (d, p) -> DChecked (rename_decl f d, p)
@@ -2603,7 +2604,7 @@ let decl_pos = function
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
   | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DDesktop (_, _, _, p)
-  | DTerminal (_, p) ->
+  | DTerminal (_, p) | DOwn (_, _, _, _, _, p) ->
       p
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
   | DProp pd -> pd.ppos
@@ -3413,13 +3414,20 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
    [not] literals are on, for Keep.keep_rule *)
 let last_kept : (string * string list) list ref = ref []
 
+(* [own R(...) by O(...).] of the last program desugared, by position: O, and
+   the positions of R's columns that hold O's key (for the fix a failed proof
+   suggests) *)
+let last_owned : ((int * int) * (string * int list)) list ref = ref []
+
 let desugar_updates (decls : decl list) : decl list =
   last_kept := [];
+  last_owned := [];
   let uses = List.filter_map (function DUpdate (k, h, _) -> Some (k, h.hname) | _ -> None) decls in
   let kept = List.filter_map (function DKeep (r, p) -> Some (r, p) | _ -> None) decls in
   let rebuilt = List.filter_map (function DRebuild (r, p) -> Some (r, p) | _ -> None) decls in
   let prefers = List.filter_map (function DPrefer (k, r, p) -> Some (r, (k, p)) | _ -> None) decls in
-  if uses = [] && kept = [] && rebuilt = [] && prefers = [] then decls
+  let owns = List.filter_map (function DOwn (r, cs, o, ocs, t, p) -> Some (r, cs, o, ocs, t, p) | _ -> None) decls in
+  if uses = [] && kept = [] && rebuilt = [] && prefers = [] && owns = [] then decls
   else
     let cols_of r = List.find_map (function DRel (RState, n, cols, _) when n = r -> Some cols | _ -> None) decls in
     let key_of r p =
@@ -3507,6 +3515,55 @@ let desugar_updates (decls : decl list) : decl list =
         | _ -> ())
       rels;
     let prefer r = Option.map fst (List.assoc_opt r prefers) in
+    (* [own R(cs) by O(ks).]: R's columns cs name a key of O, column by column *)
+    let has_key r = List.exists (function DKey (n, _, _) | DChecked (DKey (n, _, _), _) -> n = r | _ -> false) decls in
+    List.iter
+      (fun (r, cs, o, ocs, _, p) ->
+        let rc = match cols_of r with Some c -> c | None -> error p "own %s: %s is not a state relation (only state is owned)" r r in
+        let oc =
+          match cols_of o with
+          | Some c -> c
+          | None ->
+              if List.exists (function DRel (_, n, _, _) -> n = o | _ -> false) decls then
+                error p "own %s by %s: the owner must be a state relation, and %s is not" r o o
+              else error p "own %s by %s: there is no relation %s" r o o
+        in
+        if r = o then error p "%s cannot own itself" r;
+        if not (has_key o) then error p "own %s by %s: the owner needs a key (key %s(...).), and own names it" r o o;
+        let oks = key_of o p in
+        if cs = [] || List.length cs <> List.length ocs then
+          error p "own %s(...) by %s(...): name as many columns of %s as of %s's key, at least one" r o r o;
+        if List.sort compare ocs <> List.sort compare oks || List.length (List.sort_uniq compare ocs) <> List.length ocs then
+          error p "own %s by %s(%s): the owner's columns must be its key, %s(%s)" r o (String.concat ", " ocs) o (String.concat ", " oks);
+        if List.length (List.sort_uniq compare cs) <> List.length cs then error p "own %s(%s): a column is named twice" r (String.concat ", " cs);
+        List.iter2
+          (fun c k ->
+            let t = match List.assoc_opt c rc with Some t -> t | None -> error p "own %s: %s has no column %s" r r c in
+            let t' = List.assoc k oc in
+            if t <> t' then
+              error p "own %s(%s) by %s(%s): %s is a %s but %s.%s is a %s" r c o k c (show_sty t) o k (show_sty t'))
+          cs ocs;
+        if not (List.mem_assoc r kept || List.mem_assoc r rebuilt) then
+          error p
+            "own %s: %s must be written with add, update, upsert and delete (and keep %s. or rebuild %s.), so its facts can go with their owner's"
+            r r r r)
+      owns;
+    (* the owners of R, each as the columns of R that hold O's key, in the key's order *)
+    let owners r =
+      List.filter_map
+        (fun (r', cs, o, ocs, _, p) ->
+          if r' <> r then None else Some (o, List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p)))
+        owns
+    in
+    (* O#next(K): O's key K has a fact in the next state (the bodies of O's next rules) *)
+    let owner_lits p r (args : expr list) =
+      let cols = cols_or p r in
+      List.map
+        (fun (o, cs) ->
+          LExpr
+            { e = ECall (o ^ "#next", List.map (fun c -> List.assoc c (List.combine (List.map fst cols) args)) cs); pos = p })
+        (owners r)
+    in
     let pos_of r = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
     let extra =
       (* the views that say which keys are updated, deleted, missing or taken *)
@@ -3535,6 +3592,8 @@ let desugar_updates (decls : decl list) : decl list =
           let p = h.hpos in
           let r = h.hname in
           let ks = key_args p r h.hargs in
+          (* an update of an owned fact applies only while its owner stays: it goes with the owner *)
+          let body = if kind = "update" then body @ owner_lits p r h.hargs else body in
           let body =
             (if kind = "update" then body @ [ pos_lit p r (key_atom p r h.hargs) ] else body)
             @ if prefer r = Some "delete" then [ not_lit p (r ^ "#deleted") ks ] else []
@@ -3595,12 +3654,88 @@ let desugar_updates (decls : decl list) : decl list =
             @ (if has "delete" r then [ not_lit p (r ^ "#deleted") keys ] else [])
             @ migrations
           in
-          last_kept := (r, List.map (function LNot (n, _, _) -> n | _ -> "") negs) :: !last_kept;
-          [ DRule (true, head, pos_lit p r xs :: negs) ]
-      | DRebuild _ | DPrefer _ -> []
+          (* an owned fact is carried over only while its owner is: it goes with it *)
+          if owners r = [] then begin
+            last_kept := (r, List.map (function LNot (n, _, _) -> n | _ -> "") negs) :: !last_kept;
+            [ DRule (true, head, pos_lit p r xs :: negs) ]
+          end
+          else [ DRule (true, head, (pos_lit p r xs :: negs) @ owner_lits p r xs) ]
+      | DRebuild _ | DPrefer _ | DOwn _ -> []
       | d -> [ d ]
     in
-    List.concat_map expand decls @ extra
+    let expanded = List.concat_map expand decls @ extra in
+    if owns = [] then expanded
+    else
+      (* O#next: one rule for each of O's next rules, with its body, that names the key it makes *)
+      let owner_rels = List.sort_uniq compare (List.map (fun (_, _, o, _, _, _) -> o) owns) in
+      let next_views =
+        List.concat_map
+          (fun o ->
+            let p = List.find_map (fun (_, _, o', _, _, p) -> if o' = o then Some p else None) owns |> Option.get in
+            DRel (RView, o ^ "#next", key_tys p o, p)
+            :: List.filter_map
+                 (function
+                   | DRule (true, h, body) when h.hname = o ->
+                       if h.hagg <> None then
+                         error h.hpos "%s is an owner (own ... by %s), so its next rules cannot aggregate" o o;
+                       Some (DRule (false, { h with hname = o ^ "#next"; hargs = key_args h.hpos o h.hargs }, body))
+                   | _ -> None)
+                 expanded)
+          owner_rels
+      in
+      (* what is proved: every new fact of R has its owner in the new state *)
+      let cases = List.concat_map (function DEnum (_, cs, _) -> cs | DUnion (_, cs, _) -> List.map fst cs | _ -> []) decls in
+      let props =
+        List.map
+          (fun (r, cs, o, ocs, text, p) ->
+            let vn c = if List.mem c cases then c ^ "_" else c in
+            let v c = { e = EVar (vn c); pos = p } in
+            let ks = List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p) in
+            let names = List.map fst (cols_or p r) in
+            let index c = let rec go i = function [] -> 0 | x :: rest -> if x = c then i else go (i + 1) rest in go 0 names in
+            last_owned := ((p.line, p.col), (o, List.map index ks)) :: !last_owned;
+            DProp
+              { pnext = true;
+                prel = r;
+                pargs = List.map (fun (c, _) -> v c) (cols_or p r);
+                prhs = { e = ECall (o ^ "#next", List.map v ks); pos = p };
+                ppos = p;
+                ptext =
+                  Printf.sprintf "%s  [every new %s fact has its %s after the tick: always next %s(%s) => %s#next(%s)]" text r o r
+                    (String.concat ", " (List.map (fun (c, _) -> vn c) (cols_or p r))) o
+                    (String.concat ", " (List.map vn ks)) })
+          owns
+      in
+      (* the initial facts: an owned one needs its owner's *)
+      let inits r = List.filter_map (function DInit (n, es, p) when n = r -> Some (es, p) | _ -> None) decls in
+      let rec same (a : expr) (b : expr) =
+        match (a.e, b.e) with
+        | EInt x, EInt y -> x = y
+        | EStr x, EStr y -> x = y
+        | EBool x, EBool y -> x = y
+        | EUnit, EUnit -> true
+        | EVar x, EVar y -> x = y
+        | EUn ("-", x), EUn ("-", y) -> same x y
+        | _ -> false
+      in
+      List.iter
+        (fun (r, cs, o, ocs, _, _) ->
+          let rcols = List.map fst (cols_or { line = 1; col = 1 } r) and ocols = List.map fst (cols_or { line = 1; col = 1 } o) in
+          List.iter
+            (fun (es, p) ->
+              if List.length es = List.length rcols then
+                let arg names args c = List.assoc c (List.combine names args) in
+                if
+                  not
+                    (List.exists
+                       (fun (oes, _) ->
+                         List.length oes = List.length ocols
+                         && List.for_all2 (fun c k -> same (arg rcols es c) (arg ocols oes k)) cs ocs)
+                       (inits o))
+                then error p "this initial %s fact has no initial %s fact to own it (own %s by %s)" r o r o)
+            (inits r))
+        owns;
+      expanded @ next_views @ props
 
 (* Divisions whose divisor may be 0. In ol x / 0 is 0 and x % 0 is x (so
    every division has a value, as in Lean), which can quietly make a
@@ -4199,8 +4334,15 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
     let next_rules = List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && ru.C.rwhen = C.Next) rules in
     let kept = has (function DKeep (n, _) -> n = r | _ -> false) in
     let rebuilt = has (function DRebuild (n, _) -> n = r | _ -> false) in
+    let owners = List.filter_map (function DOwn (n, _, o, _, _, _) when n = r -> Some o | _ -> None) written in
     let undeclared, retention =
-      if kept then (false, "keep (proved: every fact no update or delete accepted is carried over, Keep.tick_keeps)")
+      if kept && owners <> [] then
+        ( false,
+          Printf.sprintf "keep while its owner%s stay%s (own: every fact is carried over while no update or delete accepted takes it and %s; proved: every new fact has its owner in the new state)"
+            (if List.length owners = 1 then "" else "s")
+            (if List.length owners = 1 then "s" else "")
+            (String.concat " and " (List.map (fun o -> o ^ "#next has its key") owners)) )
+      else if kept then (false, "keep (proved: every fact no update or delete accepted is carried over, Keep.tick_keeps)")
       else if rebuilt then (false, "rebuild (only what its rules make each tick)")
       else if next_rules = [] then (true, "NONE: no rule carries its facts over, so it is empty after every tick")
       else
@@ -4780,6 +4922,26 @@ let compile ?(file = "") (src : string) : program =
                 | Some lits when gave_up lits ->
                     error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
                                          (blowup_sources rules props [ r ]))
+                | Some lits when List.mem_assoc (d.ppos.line, d.ppos.col) !last_owned ->
+                    (* own R by O: the rule must read O#next of the key it gives its fact (a
+                       view, which a running example does not have, so none is shown) *)
+                    let o, idxs = List.assoc (d.ppos.line, d.ppos.col) !last_owned in
+                    let pats =
+                      List.map
+                        (fun i ->
+                          match List.nth_opt r.C.head_args i with
+                          | Some (C.EVar x) -> Some (C.PVar x)
+                          | Some (C.EConst (v, _)) -> Some (C.PConst v)
+                          | _ -> None)
+                        idxs
+                    in
+                    let why = Printf.sprintf "%s#next(...) holds when the %s has this key after the tick: it stays, or this tick makes it" o o in
+                    let fix =
+                      if List.for_all Option.is_some pats then
+                        fix_text rp [ C.LPos (o ^ "#next", List.map Option.get pats) ] why
+                      else Printf.sprintf "  Read %s#next(...) of the fact's owner key in the rule's body (%s).\n" o why
+                    in
+                    explain_failure ~fix c d r rp lits
                 | Some lits ->
                     let example =
                       Option.value ~default:""

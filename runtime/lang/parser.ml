@@ -1037,6 +1037,20 @@ let rec parse_decl s =
       let r = ident s in
       expect_sym s ".";
       DPrefer (k, r, p)
+  | IDENT "own" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* own agent(id) by tab(id). *)
+      advance s;
+      let r = ident s in
+      expect_sym s "(";
+      let cols = list_until s ident ")" in
+      expect_sym s ")";
+      expect s (KW "by");
+      let o = ident s in
+      expect_sym s "(";
+      let ocols = list_until s ident ")" in
+      expect_sym s ")";
+      let text = end_decl s p in
+      DOwn (r, cols, o, ocols, text, p)
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 
