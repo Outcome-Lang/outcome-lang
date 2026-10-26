@@ -666,11 +666,371 @@ Proof.
     rewrite ceval_list_correct by (apply F, Hin). reflexivity.
 Qed.
 
+(** ** Recursive strata through plans
+
+    A recursive stratum saturates through [Rules.sat_split]: each round
+    evaluates its rules over an index of the frozen relations and a list of
+    facts; a linear rule reads the previous round's new facts appended to
+    all frozen facts ([delta ++ frz]), scanning [frz] for facts of its own
+    relation it never contains. Here each rule is compiled once per
+    saturation ([xcompile]) into a plan with the same access paths as
+    [eval_body_ix] ([xbody_correct]), and a linear rule reads [delta] alone
+    ([xexec_app]): the same rounds, exactly ([saturate_x_eq]). *)
+
+Inductive xstep : Type :=
+| XScan (r : rel) (k : kref) (sr : bool) (os : list colop)
+| XNot (r : rel) (k : kref) (sr : bool) (os : list colop)
+| XLet (e : cexpr)
+| XIf (e : cexpr)
+| XIn (e : cexpr).
+
+(** [Rules.cands], with the literal's choices made when compiled. *)
+Definition xcands (ix : index) (d : db) (sv : list value) (r : rel) (k : kref) (sr : bool) : list fact :=
+  match kval sv k with
+  | Some v => ix_find (VPair (VStr r) v) ix
+  | None => if sr then rel_find r ix else d
+  end.
+
+Fixpoint xexec (ix : index) (d : db) (p : list xstep) (sv : list value) : list (list value) :=
+  match p with
+  | [] => [sv]
+  | XScan r k sr os :: p' =>
+      flat_map (fun f =>
+        if String.eqb (fst f) r then
+          match exec_cols os sv (snd f) with
+          | Some sv' => xexec ix d p' sv'
+          | None => []
+          end
+        else []) (xcands ix d sv r k sr)
+  | XNot r k sr os :: p' =>
+      if existsb (matches_c r os sv) (xcands ix d sv r k sr) then [] else xexec ix d p' sv
+  | XLet e :: p' =>
+      match ceval sv e with
+      | Some v => xexec ix d p' (v :: sv)
+      | None => []
+      end
+  | XIf e :: p' =>
+      match ceval sv e with
+      | Some (VBool true) => xexec ix d p' sv
+      | _ => []
+      end
+  | XIn e :: p' =>
+      match ceval sv e with
+      | Some l => flat_map (fun v => xexec ix d p' (v :: sv)) (elems l)
+      | None => []
+      end
+  end.
+
+Fixpoint xbody (rels srels : list rel) (cx : list string) (ls : list literal) : list xstep * list string :=
+  match ls with
+  | [] => ([], cx)
+  | LPos r ps :: ls' =>
+      let (os, cx1) := ccols cx ps in
+      let (p, cx2) := xbody rels srels cx1 ls' in (XScan r (ckey rels cx r ps) (mem r srels) os :: p, cx2)
+  | LNeg r ps :: ls' =>
+      let (p, cx2) := xbody rels srels cx ls' in (XNot r (ckey rels cx r ps) (mem r srels) (fst (ccols cx ps)) :: p, cx2)
+  | LBind x e :: ls' =>
+      let (p, cx2) := xbody rels srels (x :: cx) ls' in (XLet (cexp cx e) :: p, cx2)
+  | LGuard e :: ls' =>
+      let (p, cx2) := xbody rels srels cx ls' in (XIf (cexp cx e) :: p, cx2)
+  | LIn x e :: ls' =>
+      let (p, cx2) := xbody rels srels (x :: cx) ls' in (XIn (cexp cx e) :: p, cx2)
+  end.
+
+Lemma xcands_correct : forall rels srels ix d cx sv r ps, length sv = length cx ->
+  xcands ix d sv r (ckey rels cx r ps) (mem r srels) = Rules.cands rels srels ix d (combine cx sv) r ps.
+Proof. intros. unfold xcands, Rules.cands. rewrite ckey_correct by assumption. reflexivity. Qed.
+
+Theorem xbody_correct : forall ls rels srels ix d cx sv, length sv = length cx ->
+  eval_body_ix rels srels ix d ls (combine cx sv) =
+    map (combine (snd (xbody rels srels cx ls))) (xexec ix d (fst (xbody rels srels cx ls)) sv) /\
+  Forall (fun sv' => length sv' = length (snd (xbody rels srels cx ls))) (xexec ix d (fst (xbody rels srels cx ls)) sv).
+Proof.
+  induction ls as [|l ls IH]; intros rels srels ix d cx sv H.
+  - cbn. split; [reflexivity | constructor; [exact H | constructor]].
+  - destruct l as [r ps | r ps | x e | e | x e].
+    + cbn [xbody eval_body_ix].
+      destruct (ccols cx ps) as [os cx1] eqn:Hc.
+      destruct (xbody rels srels cx1 ls) as [p cx2] eqn:Hb. cbn [fst snd xexec].
+      rewrite <- (xcands_correct rels srels ix d cx sv r ps H).
+      split.
+      * rewrite map_flat_map. apply flat_map_ext_in. intros f _. destruct (String.eqb (fst f) r); [| reflexivity].
+        destruct (ccols_correct ps cx sv (snd f) H) as [Hm Hl]. rewrite Hc in Hm, Hl. cbn [fst snd] in Hm, Hl.
+        rewrite Hm. destruct (exec_cols os sv (snd f)) as [sv'|]; [| reflexivity]. cbn [option_map].
+        destruct (IH rels srels ix d cx1 sv' (Hl sv' eq_refl)) as [E _]. rewrite Hb in E. exact E.
+      * apply Forall_forall. intros sv2 Hin. apply in_flat_map in Hin as [f [_ Hin]].
+        destruct (String.eqb (fst f) r); [| contradiction].
+        destruct (ccols_correct ps cx sv (snd f) H) as [_ Hl]. rewrite Hc in Hl. cbn [fst snd] in Hl.
+        destruct (exec_cols os sv (snd f)) as [sv'|] eqn:He; [| contradiction].
+        destruct (IH rels srels ix d cx1 sv' (Hl sv' eq_refl)) as [_ F]. rewrite Hb in F.
+        rewrite Forall_forall in F. apply F, Hin.
+    + cbn [xbody eval_body_ix].
+      destruct (xbody rels srels cx ls) as [p cx2] eqn:Hb. cbn [fst snd xexec].
+      rewrite <- (xcands_correct rels srels ix d cx sv r ps H).
+      assert (Hx : existsb (matches (combine cx sv) r ps) (xcands ix d sv r (ckey rels cx r ps) (mem r srels)) =
+                   existsb (matches_c r (fst (ccols cx ps)) sv) (xcands ix d sv r (ckey rels cx r ps) (mem r srels))).
+      { apply existsb_ext. intros f. unfold matches, matches_c.
+        destruct (ccols_correct ps cx sv (snd f) H) as [Hm _]. rewrite Hm.
+        destruct (exec_cols (fst (ccols cx ps)) sv (snd f)); reflexivity. }
+      rewrite Hx. destruct (existsb (matches_c r (fst (ccols cx ps)) sv) (xcands ix d sv r (ckey rels cx r ps) (mem r srels))).
+      { split; [reflexivity | constructor]. }
+      destruct (IH rels srels ix d cx sv H) as [E F]. rewrite Hb in E, F. exact (conj E F).
+    + cbn [xbody eval_body_ix].
+      destruct (xbody rels srels (x :: cx) ls) as [p cx2] eqn:Hb. cbn [fst snd xexec].
+      rewrite cexp_correct by exact H. destruct (eval (combine cx sv) e) as [v|]; [| split; [reflexivity | constructor]].
+      assert (H' : length (v :: sv) = length (x :: cx)) by (cbn; f_equal; exact H).
+      destruct (IH rels srels ix d (x :: cx) (v :: sv) H') as [E F]. rewrite Hb in E, F. exact (conj E F).
+    + cbn [xbody eval_body_ix].
+      destruct (xbody rels srels cx ls) as [p cx2] eqn:Hb. cbn [fst snd xexec].
+      rewrite cexp_correct by exact H.
+      destruct (eval (combine cx sv) e) as [[]|]; try (split; [reflexivity | constructor]).
+      destruct b; [| split; [reflexivity | constructor]].
+      destruct (IH rels srels ix d cx sv H) as [E F]. rewrite Hb in E, F. exact (conj E F).
+    + cbn [xbody eval_body_ix].
+      destruct (xbody rels srels (x :: cx) ls) as [p cx2] eqn:Hb. cbn [fst snd xexec].
+      rewrite cexp_correct by exact H. destruct (eval (combine cx sv) e) as [l|]; [| split; [reflexivity | constructor]].
+      split.
+      * rewrite map_flat_map. apply flat_map_ext_in. intros v _.
+        assert (H' : length (v :: sv) = length (x :: cx)) by (cbn; f_equal; exact H).
+        destruct (IH rels srels ix d (x :: cx) (v :: sv) H') as [E _]. rewrite Hb in E. exact E.
+      * apply Forall_forall. intros sv2 Hin. apply in_flat_map in Hin as [v [_ Hin]].
+        assert (H' : length (v :: sv) = length (x :: cx)) by (cbn; f_equal; exact H).
+        destruct (IH rels srels ix d (x :: cx) (v :: sv) H') as [_ F]. rewrite Hb in F.
+        rewrite Forall_forall in F. apply F, Hin.
+Qed.
+
+Lemma eval_body_ix_nil : forall ix d ls E, eval_body_ix [] [] ix d ls E = eval_body d ls E.
+Proof.
+  intros ix d. induction ls as [|l ls IH]; intros E; [reflexivity |].
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [eval_body_ix eval_body Rules.cands mem existsb].
+  - apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+    destruct (match_pats E ps (snd f)); [apply IH | reflexivity].
+  - destruct (existsb _ _); [reflexivity | apply IH].
+  - destruct (eval E e); [apply IH | reflexivity].
+  - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH | reflexivity].
+  - destruct (eval E e); [| reflexivity]. apply flat_map_ext. intros w. apply IH.
+Qed.
+
+(** A rule compiled for a stratum's saturation. *)
+Record xrule : Type := mk_xrule {
+  xr_rule : rule;
+  xr_plan : list xstep;
+  xr_args : list cexpr;
+  xr_agg : option cexpr
+}.
+
+Definition xcompile (rels srels : list rel) (r : rule) : xrule :=
+  let rels' := filter (fun x => mem x rels) (ix_rels [] (body r)) in
+  let srels' := filter (fun x => mem x srels) (body_rels (body r)) in
+  let (p, cx) := xbody rels' srels' [] (body r) in
+  mk_xrule r p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)).
+
+Definition xheads (xr : xrule) (sl : list (list value)) : db :=
+  match xr_agg xr with
+  | None =>
+      flat_map (fun sv => match ceval_list sv (xr_args xr) with
+                          | Some vs => [(head (xr_rule xr), vs)]
+                          | None => []
+                          end) sl
+  | Some ce =>
+      apply_agg_ps (head (xr_rule xr))
+        (flat_map (fun sv => match ceval_list sv (xr_args xr), ceval sv ce with
+                             | Some k, Some v => [(k, v)]
+                             | _, _ => []
+                             end) sl)
+  end.
+
+(** [Rules.fast_out], compiled. *)
+Definition xout (ix : index) (src : db) (xr : xrule) : db :=
+  match copy_of (xr_rule xr) with
+  | Some (x, n) => copy_out_ix ix src x n
+  | None => xheads xr (xexec ix src (xr_plan xr) [])
+  end.
+
+Lemma sols_c_ix : forall rels ix d r,
+  sols_c rels ix d r = eval_body_ix (filter (fun x => mem x rels) (ix_rels [] (body r)))
+                                    (filter (fun x => mem x (ix_srels ix)) (body_rels (body r))) ix d (body r) [].
+Proof.
+  intros rels ix d r. unfold sols_c.
+  destruct (filter (fun x => mem x rels) (ix_rels [] (body r))); [| reflexivity].
+  destruct (filter (fun x => mem x (ix_srels ix)) (body_rels (body r))); [| reflexivity].
+  symmetry. apply eval_body_ix_nil.
+Qed.
+
+Lemma xout_eq : forall rels ix src r, xout ix src (xcompile rels (ix_srels ix) r) = fast_out rels ix src r.
+Proof.
+  intros rels ix src r. unfold xcompile, fast_out. rewrite sols_c_ix.
+  set (rels' := filter (fun x => mem x rels) (ix_rels [] (body r))).
+  set (srels' := filter (fun x => mem x (ix_srels ix)) (body_rels (body r))).
+  destruct (xbody_correct (body r) rels' srels' ix src [] [] eq_refl) as [E F]. cbn [combine] in E.
+  destruct (xbody rels' srels' [] (body r)) as [p cx] eqn:Hb. cbn [fst snd] in E, F.
+  unfold xout, xheads. cbn [xr_rule xr_plan xr_args xr_agg].
+  destruct (copy_of r) as [[x n]|]; [reflexivity |].
+  rewrite E. rewrite Forall_forall in F. unfold rule_of. destruct (ragg r) as [e|]; cbn [option_map].
+  - f_equal. unfold pairs_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.
+    rewrite ceval_list_correct, cexp_correct by (apply F, Hin). reflexivity.
+  - unfold plain_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.
+    rewrite ceval_list_correct by (apply F, Hin). reflexivity.
+Qed.
+
+(** The relations a plan may read from the fact list. *)
+Definition xfall (p : list xstep) : list rel :=
+  flat_map (fun st => match st with XScan r _ false _ | XNot r _ false _ => [r] | _ => [] end) p.
+
+Lemma xexec_app : forall ix (dl frz : db) p sv, (forall f r, In f frz -> In r (xfall p) -> fst f <> r) ->
+  xexec ix (dl ++ frz) p sv = xexec ix dl p sv.
+Proof.
+  intros ix dl frz. induction p as [|st p IH]; intros sv H; [reflexivity |].
+  assert (H' : forall f r, In f frz -> In r (xfall p) -> fst f <> r).
+  { intros f r Hf Hr. apply (H f r Hf). cbn [xfall flat_map]. apply in_app_iff. right. exact Hr. }
+  destruct st as [r k sr os | r k sr os | e | e | e]; cbn [xexec].
+  - unfold xcands. destruct (kval sv k).
+    + apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+      destruct (exec_cols os sv (snd f)); [apply IH, H' | reflexivity].
+    + destruct sr.
+      * apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+        destruct (exec_cols os sv (snd f)); [apply IH, H' | reflexivity].
+      * rewrite flat_map_app.
+        rewrite (flat_map_nil_in _ frz).
+        -- rewrite app_nil_r. apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+           destruct (exec_cols os sv (snd f)); [apply IH, H' | reflexivity].
+        -- intros f Hf. match goal with |- (if ?c then _ else _) = _ => destruct c eqn:E end; [| reflexivity].
+           exfalso. apply (H f r Hf); [cbn; left; reflexivity | apply String.eqb_eq, E].
+  - unfold xcands. destruct (kval sv k).
+    + destruct (existsb _ _); [reflexivity | apply IH, H'].
+    + destruct sr.
+      * destruct (existsb _ _); [reflexivity | apply IH, H'].
+      * rewrite existsb_app.
+        match goal with |- context [existsb ?g frz] =>
+          assert (Hf : existsb g frz = false); [| rewrite Hf, orb_false_r] end.
+        { match goal with |- ?c = false => destruct c eqn:E end; [| reflexivity].
+          apply existsb_exists in E as [f [Hf Hm]]. unfold matches_c in Hm. apply andb_true_iff in Hm as [Hm _].
+          exfalso. apply (H f r Hf); [cbn; left; reflexivity | apply String.eqb_eq, Hm]. }
+        destruct (existsb (matches_c r os sv) dl); [reflexivity | apply IH, H'].
+  - destruct (ceval sv e); [apply IH, H' | reflexivity].
+  - destruct (ceval sv e) as [[]|]; try reflexivity. destruct b; [apply IH, H' | reflexivity].
+  - destruct (ceval sv e); [| reflexivity]. apply flat_map_ext. intros x. apply IH, H'.
+Qed.
+(** A compiled rule reads no frozen relation from the fact list: frozen
+    facts appended to its source change nothing ([xout_app]). *)
+Definition xlean (rs : list rule) (srels : list rel) (xr : xrule) : bool :=
+  match copy_of (xr_rule xr) with
+  | Some (x, _) => mem x srels || negb (frozen_rel rs x)
+  | None => forallb (fun x => negb (frozen_rel rs x)) (xfall (xr_plan xr))
+  end.
+
+Lemma xout_app : forall rs ix xr (dl frz : db), xlean rs (ix_srels ix) xr = true ->
+  (forall f, In f frz -> frozen_rel rs (fst f) = true) -> xout ix (dl ++ frz) xr = xout ix dl xr.
+Proof.
+  intros rs ix xr dl frz H Hf. unfold xout, xlean in *. destruct (copy_of (xr_rule xr)) as [[x n]|].
+  - unfold copy_out_ix. destruct (mem x (ix_srels ix)) eqn:Em; [reflexivity |]. cbn [orb] in H.
+    unfold copy_out. rewrite !filter_rel_eq, filter_app.
+    cbv beta. match goal with |- _ ++ filter ?g frz = _ => assert (Hn : filter g frz = []) end.
+    { clear Em. induction frz as [|f frz IHf]; [reflexivity |]. cbn [filter]. cbv beta.
+      rewrite IHf by (intros g Hg; apply Hf; right; exact Hg).
+      match goal with |- (if ?c && _ then _ else _) = _ => destruct c eqn:E end; cbn [andb]; [| reflexivity]. apply String.eqb_eq in E.
+      specialize (Hf f (or_introl eq_refl)). subst x. destruct f as [y vs]. cbn in Hf, H. rewrite Hf in H. discriminate. }
+    match goal with |- ?a ++ ?b = _ => replace b with (@nil (rel * list value)) by (symmetry; exact Hn) end. apply app_nil_r.
+  - rewrite xexec_app; [reflexivity |]. intros f r Hin Hr E. specialize (Hf f Hin).
+    rewrite forallb_forall in H. specialize (H r Hr). subst r. destruct f as [y vs]. cbn in Hf, H. rewrite Hf in H. discriminate.
+Qed.
+
+(** A rule compiled for a saturation, with its round decisions. *)
+Record srule : Type := mk_srule {
+  sr_x : xrule;
+  sr_frozen : bool;                (* [body_frozen]: skipped after round one *)
+  sr_linear : bool;                (* [linear]: reads the last round's new facts *)
+  sr_lean : bool                   (* [xlean]: its source leaves out frozen facts *)
+}.
+
+Definition scompile (rs : list rule) (rels srels : list rel) (r : rule) : srule :=
+  let xr := xcompile rels srels r in mk_srule xr (body_frozen rs r) (linear rs r) (xlean rs srels xr).
+
+(** [Rules.contrib] with the stratum's facts in two parts, [own] and [frz]. *)
+Definition contrib_x (ix : index) (frz : db) (delta : option db) (own : db) (s : srule) : option db :=
+  let src := if sr_lean s then own else own ++ frz in
+  match delta with
+  | None => Some (xout ix src (sr_x s))
+  | Some dl =>
+      if sr_frozen s then None
+      else Some (xout ix (if sr_linear s then (if sr_lean s then dl else dl ++ frz) else src) (sr_x s))
+  end.
+
+Definition sn_stepx (c : srule -> option db) (st : db * bool * db) (s : srule) : db * bool * db :=
+  match c s with
+  | None => st
+  | Some x =>
+      let '(l, ch, nd) := st in
+      let out := norm x in
+      let (l', ch') := merge out l in (l', orb ch ch', fresh out l ++ nd)
+  end.
+
+Fixpoint sat_split_x (fuel : nat) (ix : index) (srs : list srule) (frz : db) (delta : option db) (own : db)
+    : option db :=
+  match fuel with
+  | O => None
+  | S n =>
+      let '(own', ch, nd) := fold_left (sn_stepx (contrib_x ix frz delta own)) srs (own, false, []) in
+      if ch then sat_split_x n ix srs frz (Some nd) own' else Some (fst (merge own frz))
+  end.
+
+Definition saturate_x (fuel : nat) (rs : list rule) (d : db) : option db :=
+  let rels := stratum_ix_rels rs in
+  let ix := build_index rels (stratum_rd_rels rs) d in
+  if reads_own rs then
+    if sorted_b d then
+      sat_split_x fuel ix (map (scompile rs rels (ix_srels ix)) rs)
+                  (filter_rel (frozen_rel rs) (fun _ => true) d) None
+                  (filter_rel (fun x => negb (frozen_rel rs x)) (fun _ => true) d)
+    else saturate_ref fuel rs d
+  else sat_loop fuel rels ix rs [] None d.
+
+Lemma fold_sn : forall c c' (g : rule -> srule) (l : list rule) st, (forall r, In r l -> c (g r) = c' r) ->
+  fold_left (sn_stepx c) (map g l) st = fold_left (sn_step c') l st.
+Proof.
+  intros c c' g. induction l as [|a l IH]; intros st H; [reflexivity |]. cbn [map fold_left].
+  replace (sn_stepx c st (g a)) with (sn_step c' st a)
+    by (unfold sn_stepx, sn_step; rewrite H by (left; reflexivity); reflexivity).
+  apply IH. intros r Hr. apply H. right. exact Hr.
+Qed.
+
+Lemma contrib_x_eq : forall rs rels ix frz delta own r, (forall f, In f frz -> frozen_rel rs (fst f) = true) ->
+  contrib_x ix frz delta own (scompile rs rels (ix_srels ix) r) = contrib rels ix rs frz delta (own ++ frz) r.
+Proof.
+  intros rs rels ix frz delta own r Hf. unfold contrib_x, contrib, scompile. cbv zeta. cbn [sr_x sr_frozen sr_linear sr_lean].
+  assert (Hs : forall dl, xout ix (if xlean rs (ix_srels ix) (xcompile rels (ix_srels ix) r) then dl else dl ++ frz)
+                               (xcompile rels (ix_srels ix) r) = fast_out rels ix (dl ++ frz) r).
+  { intros dl. rewrite <- xout_eq. destruct (xlean rs (ix_srels ix) (xcompile rels (ix_srels ix) r)) eqn:E; [| reflexivity].
+    symmetry. apply (xout_app rs); assumption. }
+  destruct delta as [dl|]; [| f_equal; apply Hs].
+  destruct (body_frozen rs r); [reflexivity |]. f_equal. destruct (linear rs r); apply Hs.
+Qed.
+
+Lemma sat_split_x_eq : forall fuel rs rels ix frz delta own, (forall f, In f frz -> frozen_rel rs (fst f) = true) ->
+  sat_split_x fuel ix (map (scompile rs rels (ix_srels ix)) rs) frz delta own = sat_split fuel rels ix rs frz delta own.
+Proof.
+  induction fuel as [|fuel IH]; intros rs rels ix frz delta own Hf; [reflexivity |]. cbn [sat_split_x sat_split].
+  rewrite (fold_sn (contrib_x ix frz delta own) (contrib rels ix rs frz delta (own ++ frz)) (scompile rs rels (ix_srels ix)))
+    by (intros r _; apply contrib_x_eq, Hf).
+  destruct (fold_left _ rs _) as [[own' ch] nd]. destruct ch; [apply IH, Hf | reflexivity].
+Qed.
+
+Theorem saturate_x_eq : forall fuel rs d, saturate_x fuel rs d = saturate fuel rs d.
+Proof.
+  intros fuel rs d. unfold saturate_x, saturate. cbv zeta. destruct (reads_own rs); [| reflexivity].
+  destruct (sorted_b d); [| reflexivity]. apply sat_split_x_eq. intros f Hf.
+  rewrite filter_rel_eq1 in Hf. apply filter_In in Hf. apply Hf.
+Qed.
+
 (** ** Strata and incremental ticks with plans *)
 
-(** A stratum with its rules compiled. Recursive strata saturate as before. *)
+(** A stratum with its rules compiled. Recursive strata saturate through [saturate_x]. *)
 Definition stratum_mp (fuel : nat) (sp : splan) (prs : list prule) (m : rmap) : option rmap :=
-  if sp_own sp then stratum_m fuel sp m
+  if sp_own sp then
+    match saturate_x fuel (sp_rules sp) (norm (flat_map (rfacts m) (sp_all sp))) with
+    | Some ds => Some (rm_add (filter_rel (fun x => mem x (sp_heads sp)) (fun _ => true) ds) m)
+    | None => None
+    end
   else
     match fuel with
     | O => None
@@ -680,7 +1040,7 @@ Definition stratum_mp (fuel : nat) (sp : splan) (prs : list prule) (m : rmap) : 
 Lemma stratum_mp_eq : forall fuel sp m,
   stratum_mp fuel sp (map compile_rule (sp_rules sp)) m = stratum_m fuel sp m.
 Proof.
-  intros fuel sp m. unfold stratum_mp, stratum_m. destruct (sp_own sp); [reflexivity |].
+  intros fuel sp m. unfold stratum_mp, stratum_m. destruct (sp_own sp); [rewrite saturate_x_eq; reflexivity |].
   destruct fuel; [reflexivity |]. rewrite flat_map_map.
   rewrite (flat_map_ext (fun r => plan_out _ (compile_rule r)) (flat_out _)) by (intros r; apply plan_out_eq).
   reflexivity.

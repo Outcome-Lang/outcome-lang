@@ -4451,6 +4451,49 @@ val rp_empty : rstep list -> bool
 
 val plan_out : rmap -> prule -> db
 
+type xstep =
+| XScan of rel * kref * bool * colop list
+| XNot of rel * kref * bool * colop list
+| XLet of cexpr
+| XIf of cexpr
+| XIn of cexpr
+
+val xcands : index -> db -> value list -> rel -> kref -> bool -> fact list
+
+val xexec : index -> db -> xstep list -> value list -> value list list
+
+val xbody :
+  rel list -> rel list -> string list -> literal list -> xstep list * string
+  list
+
+type xrule = { xr_rule : rule; xr_plan : xstep list; xr_args : cexpr list;
+               xr_agg : cexpr option }
+
+val xcompile : rel list -> rel list -> rule -> xrule
+
+val xheads : xrule -> value list list -> db
+
+val xout : index -> db -> xrule -> db
+
+val xfall : xstep list -> rel list
+
+val xlean : rule list -> rel list -> xrule -> bool
+
+type srule = { sr_x : xrule; sr_frozen : bool; sr_linear : bool;
+               sr_lean : bool }
+
+val scompile : rule list -> rel list -> rel list -> rule -> srule
+
+val contrib_x : index -> db -> db option -> db -> srule -> db option
+
+val sn_stepx :
+  (srule -> db option) -> ((db * bool) * db) -> srule -> (db * bool) * db
+
+val sat_split_x :
+  int -> index -> srule list -> db -> db option -> db -> db option
+
+val saturate_x : int -> rule list -> db -> db option
+
 val stratum_mp : int -> splan -> prule list -> rmap -> rmap option
 
 val run_strata_cp :
