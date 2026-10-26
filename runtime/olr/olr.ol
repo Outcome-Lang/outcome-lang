@@ -1049,6 +1049,7 @@ input keypress(rid: int, combo: str)               // a key: "enter", "backspace
 input settext(rid: int, kind: str, key: int, value: str)  // the app set a field's text (its set_text)
 input dblpress(rid: int, x: int, y: int)           // a second press, soon after the first
 input maximized(rid: int)                          // the window is maximized
+input dwell(rid: int)                              // the pointer rested (a while after it last moved)
 
 state pointer(x: int, y: int)     // where the pointer is, 1/100 px
 state hovered(k: str, y: int)     // the element under it (as last drawn)
@@ -1283,6 +1284,7 @@ again(1) :- keypress(_, _), not widget_focus(1).
 view widget_focus(n: int)
 widget_focus(1) :- focused(k, y), widget(k, y).
 again(1) :- wheel(_, _, _, _).
+again(1) :- dwell(_).
 again(1) :- settext(_, _, _, _).
 
 // ---------- dragging ----------
@@ -1362,6 +1364,34 @@ text_run(ghost_z() + 2, px + 2700, py + 2000, 1800, l, 1, 1300, rgba(223, 228, 2
   ghost(l, _), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
 text_run(ghost_z() + 2, px + 2700, py + 3800, 1600, hint, 0, 1100, rgba(154, 163, 178, 255), false, px + 1400, 0, px + 29400, h) :-
   ghost(_, hint), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
+
+// ---------- tooltips ----------
+//
+// The pointer rests: the title of the element under it (or of the nearest
+// element around it that has one) is shown by the pointer until it moves.
+
+state tip(n: int)
+next tip(1) :- dwell(_).
+next tip(1) :- tip(1), not moved(1).
+
+view tip_cand(s: str, d: int)
+tip_cand(s, d) :- hovered(k, y), selfanc(k, y, a, ay), eattr(a, ay, "title", s), s != "", depth(a, ay, d).
+view tip_deep(d: int)
+tip_deep(max(d)) :- tip_cand(_, d).
+view tip_text(s: str)
+tip_text(s) :- tip(1), not dragging(1), tip_cand(s, d), tip_deep(d).
+
+// where: below and right of the pointer, inside the window (its width
+// guessed from its characters: the host has not measured them)
+view tip_box(x: int, y: int, w: int, s: str)
+tip_box(min2(px + 1000, vw - w - 400), min2(py + 2000, vh - 2800), w, s) :- tip_text(s), pointer(px, py), vp(vw, vh),
+  w = min2(length(s) * 640 + 1800, 42000).
+fn tip_z() = 4100000000000.
+fill(tip_z(), x, y, w, 2600, rgba(23, 28, 40, 245), 600, 0, 0, vw, vh) :- tip_box(x, y, w, _), vp(vw, vh), vw > 0, vh > 0.
+stroke(tip_z() + 1, x, y, w, 2600, 100, rgba(74, 90, 120, 255), 600, 0, 0, vw, vh) :- tip_box(x, y, w, _), vp(vw, vh),
+  vw > 0, vh > 0.
+text_run(tip_z() + 2, x + 900, y + 400, 1800, s, 0, 1200, rgba(223, 228, 236, 255), false, 0, 0, vw, vh) :-
+  tip_box(x, y, _, s), vp(vw, vh), vw > 0, vh > 0.
 
 // ---------- what is proved of the renderer ----------
 //

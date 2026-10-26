@@ -248,7 +248,8 @@ static void ensure_target(nwin *w) {
 // ---------- events, to OCaml ----------
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
-                 NW_SIZE = 8, NW_DOUBLE = 9;
+                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10;
+static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
 
 static void nw_event(intnat wid, int kind, int a, int b, int c, const std::string &s) {
   with_runtime([&] {
@@ -357,7 +358,15 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       w->tracking = true;
     }
     nw_event(w->wid, NW_MOVE, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
+    SetTimer(h, DWELL_TIMER, 600, nullptr);
     return 0;
+  case WM_TIMER:
+    if (wp == DWELL_TIMER) {
+      KillTimer(h, DWELL_TIMER);
+      nw_event(w->wid, NW_DWELL, 0, 0, 0, "");
+      return 0;
+    }
+    break;
   case WM_MOUSELEAVE:
     w->tracking = false;
     nw_event(w->wid, NW_LEAVE, 0, 0, 0, "");

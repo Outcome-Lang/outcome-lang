@@ -8,7 +8,7 @@
      ol-desktop APP.olapp --native [...]        its windows drawn by olr, the renderer
                                                 written in ol (runtime/olr), not by the web
                                                 view (Windows so far; OL_NATIVE=1 too)
-     ol-desktop APP.olapp --screenshot OUT.png [--size WxH] [--events "click X Y;type TEXT;key K;..."]
+     ol-desktop APP.olapp --screenshot OUT.png [--size WxH] [--events "click X Y;move X Y;type TEXT;key K;dwell;..."]
                                                 its first window drawn by olr into a PNG,
                                                 headless, after the events (nothing saved,
                                                 started or sent)
@@ -1734,6 +1734,7 @@ let renderer_event kind a b c s =
   | 6 -> [ ("typed", [ vstr s ]) ]
   | 7 -> [ ("keypress", [ vstr s ]) ]
   | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
+  | 10 -> [ ("dwell", []) ]
   | _ -> []
 
 (* the app's events among what the renderer reported, each one tick *)
@@ -1795,6 +1796,7 @@ let screenshot out =
         | "wheel" -> renderer_event 4 (n 1) (n 2) (n 3) ""
         | "type" -> renderer_event 6 0 0 0 (String.concat " " (List.tl ws))
         | "key" -> renderer_event 7 0 0 0 (str 1)
+        | "dwell" -> renderer_event 10 0 0 0 ""
         | _ -> []
       in
       let evs, _ = draw ev in
