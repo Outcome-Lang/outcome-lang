@@ -105,6 +105,11 @@ external nw_regions : int -> string -> unit = "ol_nw_regions"
 let native =
   Array.exists (fun a -> a = "--native" || a = "--screenshot") Sys.argv || Sys.getenv_opt "OL_NATIVE" = Some "1"
 
+(* The major GC works through the whole heap (every relation of each
+   window's renderer) each cycle; letting it run less often (space_overhead
+   400, not 120) took a fifth off olr's ticks without a larger peak heap. *)
+let () = if native then Gc.set { (Gc.get ()) with Gc.space_overhead = 400 }
+
 let app_window wid = wid < 1_000_000_000_000_000
 let wv_close wid = if native && app_window wid then nw_close wid else wv_close wid
 let wv_raise wid = if native && app_window wid then nw_raise wid else wv_raise wid

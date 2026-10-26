@@ -97,6 +97,8 @@ let page_tick app_file state_file viewer =
       print_string ("(" ^ String.concat "\n" (List.map sx facts) ^ ")\n")
 
 let () =
+  (* as ol-desktop --native runs olr *)
+  Gc.set { (Gc.get ()) with Gc.space_overhead = 400 };
   match Array.to_list Sys.argv with
   | _ :: "page" :: app :: rest ->
       let state = match rest with f :: _ when f <> "-" -> Some f | _ -> None in
