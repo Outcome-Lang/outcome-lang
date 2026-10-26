@@ -35,16 +35,16 @@ Proof. intros k. unfold logkN, logk. rewrite log2_of_nat. lia. Qed.
 
 (** ** The symbols *)
 
-Definition updN (sg : nat -> N) (c : cons) : nat -> N :=
+Definition updN (sg : nat -> N) (c : bcon) : nat -> N :=
   match c with
   | CGe i b => let v := N.max (sg i) (bevalN sg b) in fun j => if Nat.eqb j i then v else sg j
   | CLog i b => let v := N.max (sg i) (logkN (bevalN sg b)) in fun j => if Nat.eqb j i then v else sg j
   end.
 
-Fixpoint solveN (cs : list cons) (sg : nat -> N) : nat -> N :=
+Fixpoint solveN (cs : list bcon) (sg : nat -> N) : nat -> N :=
   match cs with [] => sg | c :: cs' => solveN cs' (updN sg c) end.
 
-Definition checkN (cs : list cons) (sg : nat -> N) : bool :=
+Definition checkN (cs : list bcon) (sg : nat -> N) : bool :=
   forallb (fun c => match c with
                     | CGe i b => N.leb (bevalN sg b) (sg i)
                     | CLog i b => N.leb (logkN (bevalN sg b)) (sg i)

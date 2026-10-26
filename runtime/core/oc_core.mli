@@ -244,7 +244,11 @@ module N :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val div_eucl :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -302,6 +306,8 @@ val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
 
 val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list
+
+val list_sum : int list -> int
 
 module Z :
  sig
@@ -3212,6 +3218,8 @@ val within : db -> int -> int -> int -> int -> bool
 
 val db_fits : db -> int -> int -> int -> bool
 
+val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int
+
 val project : int list -> value list -> value option list
 
 val ov_eq_dec : value option -> value option -> bool
@@ -5318,3 +5326,280 @@ val is_neg0 : literal -> bool
 val keep_vars : rule -> string list option
 
 val keep_rule : prog -> rel -> rel list -> bool
+
+val bAL : int
+
+val mC : value list -> int -> int
+
+val bdepth : expr -> int
+
+val fZ : (rel -> bexp) -> int -> rel -> bexp
+
+val eC : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+
+val rOW : (rel -> bexp) -> int -> int -> int -> rel -> bexp
+
+val lbound :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> int ->
+  (string * shape) list -> literal list -> (bexp * bexp) option
+
+val lvars : literal list -> int
+
+val lgamma :
+  (rel -> bexp) -> int -> (string * shape) list -> literal list ->
+  (string * shape) list option
+
+val maxb : bexp list -> bexp
+
+val sumb : bexp list -> bexp
+
+val ebounds :
+  int -> (string * shape) list -> expr list -> (shape * bexp) list option
+
+val rule_K : rule -> int
+
+val rbound :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  -> ((bexp * bexp) * bexp) option
+
+val rsols :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> rule -> bexp
+
+val sM : int -> value list -> int
+
+val emaxn : expr -> int
+
+val pmaxn : pat list -> int
+
+val lmaxn : literal list -> int
+
+val eCI :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> int -> rel ->
+  bexp
+
+val rOWI : (rel -> bexp) -> int -> int -> int -> int -> rel -> bexp
+
+val qI : int -> int -> int
+
+val ibound :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> int -> int ->
+  int -> (string * shape) list -> literal list -> (bexp * bexp) option
+
+val rule_KI : rule -> int
+
+val rule_NL : rule -> int
+
+val isols :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> rule -> bexp
+
+val ircost :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  -> bexp option
+
+val kbound :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp ->
+  (string list * literal list) -> bexp option
+
+val kbounds :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp ->
+  (string list * literal list) list -> bexp option
+
+val gbounds :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  list -> ((bexp * bexp) * bexp) list option
+
+val gcost : ((bexp * bexp) * bexp) list -> bexp
+
+val gcnt : ((bexp * bexp) * bexp) list -> bexp
+
+val gsz : ((bexp * bexp) * bexp) list -> bexp
+
+val fXb : (rel -> bexp) -> int -> int -> rel -> bexp -> bexp
+
+val normb : bexp -> bexp -> bexp -> bexp
+
+val in_rmapb :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp -> bexp
+
+val dbound :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> bexp -> nplan
+  -> (((bexp * bexp) * bexp) * bexp) option
+
+val fast_path : ist -> db -> bool
+
+val index_of : rel -> rel list -> int option
+
+val ctb : rel list -> rel -> bexp
+
+val szb : rel list -> rel -> bexp
+
+val lgsym : rel list -> int
+
+val lgb : rel list -> bexp
+
+val nfresh : rel list -> int
+
+type bcon =
+| CGe of int * bexp
+| CLog of int * bexp
+
+val fSb : int -> int -> bexp -> bexp
+
+val fRb : (rel -> bexp) -> int -> int -> rel -> bexp
+
+val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+
+val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+
+val sKBb :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> bexp -> nplan -> bexp
+
+val nbcB :
+  (rel -> bexp) -> int -> (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan
+  -> bexp
+
+val naB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val nrB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val nfB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val afterB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
+  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
+  -> iplan -> bexp
+
+val stepB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> splan
+  -> bexp -> bexp
+
+val goB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
+  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
+  -> iplan -> (splan * prule list) list -> bexp list -> bexp
+
+val istB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
+  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
+  -> bexp -> reldecl list -> iplan -> (splan * prule list) list -> bexp list
+  -> bexp
+
+val rcB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val rkB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val rzB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val nfS : (rule -> (bexp * bexp) * bexp) -> splan -> bexp
+
+val stratB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> (rule ->
+  (bexp * bexp) * bexp) -> bexp -> splan -> bexp
+
+val rbd : ((bexp * bexp) * bexp) option -> (bexp * bexp) * bexp
+
+val nbd :
+  (((bexp * bexp) * bexp) * bexp) option -> ((bexp * bexp) * bexp) * bexp
+
+val is_some : 'a1 option -> bool
+
+val cands0 : nplan -> rule list
+
+val an_pl : cplan -> iplan
+
+val an_D : cplan -> reldecl list
+
+val an_R : cplan -> rel list
+
+val an_KS : cplan -> value list
+
+val an_L : cplan -> int
+
+val an_MC : cplan -> int
+
+val an_srules : cplan -> rule list
+
+val an_nrules : cplan -> rule list
+
+val an_A : cplan -> int
+
+val an_ct : cplan -> rel -> bexp
+
+val an_sz : cplan -> rel -> bexp
+
+val an_lg : cplan -> bexp
+
+val an_n : cplan -> int
+
+val an_rb : cplan -> rule -> (bexp * bexp) * bexp
+
+val an_nb : cplan -> nplan -> ((bexp * bexp) * bexp) * bexp
+
+val an_scbs : cplan -> bexp list
+
+val an_NI : bexp
+
+val an_NS : bexp
+
+val an_CTM : cplan -> bexp
+
+val an_FM : cplan -> bexp
+
+val an_DL : cplan -> bexp
+
+val an_W : cplan -> bexp
+
+val gcntb : cplan -> rule list -> bexp
+
+val an_TB : cplan -> bexp
+
+val ctc : cplan -> rel -> bexp -> bcon list
+
+val szc : cplan -> rel -> bexp -> bcon list
+
+val an_base : cplan -> bcon list
+
+val an_derived : cplan -> bcon list
+
+val an_cons : cplan -> bcon list
+
+val subR : cplan -> rel list -> bool
+
+val rule_okb : cplan -> rel option -> rule -> bool
+
+val sp_okb : cplan -> splan -> bool
+
+val np_okb : cplan -> nplan -> bool
+
+val an_ok : cplan -> bool
+
+type inputs_ok0 = __
+
+val logkN : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val updN : (int -> Big_int_Z.big_int) -> bcon -> int -> Big_int_Z.big_int
+
+val solveN :
+  bcon list -> (int -> Big_int_Z.big_int) -> int -> Big_int_Z.big_int
+
+val checkN : bcon list -> (int -> Big_int_Z.big_int) -> bool
+
+val limitsN :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> int ->
+  Big_int_Z.big_int
+
+val sandbox_symbols :
+  cplan -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> int
+  -> Big_int_Z.big_int
+
+val sandbox_ok : cplan -> (int -> Big_int_Z.big_int) -> bool
+
+val sandbox_W : cplan -> (int -> Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val vals_okb : (int -> Big_int_Z.big_int) -> value list -> bool
+
+val inputs_okb : cplan -> (int -> Big_int_Z.big_int) -> db -> bool
+
+val commit_okb : (int -> Big_int_Z.big_int) -> db -> db -> bool
+
+val state_okb : cplan -> (int -> Big_int_Z.big_int) -> db -> bool

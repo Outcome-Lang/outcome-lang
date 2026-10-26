@@ -464,6 +464,7 @@ module Cur : sig
   val prog : t -> prog
   val fuel : t -> int
   val carried : t -> bool (* holds a [pstate] *)
+  val fast : t -> db -> bool (* [CostIncr.fast_path]: the tick is incremental *)
   val same : t -> t -> bool
 end = struct
   type t = cst
@@ -486,6 +487,7 @@ end = struct
   let prog = cst_prog
   let fuel = cst_fuel
   let carried = cst_carried
+  let fast c inputs = fast_path c.cs_ist inputs
   let same a b = a == b
 end
 
@@ -559,18 +561,26 @@ let now_z () = Zint.z_of_int (now_ms ())
    program may not reveal, so it gets as much as it needs. *)
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
-(* A sandboxed server limits each tick's inputs and its state
-   ([TickLimit.within]: number of facts, width, largest value, longest
-   relation name). When it starts, it computes what a tick can cost with
-   those limits ([TickLimit.tick_costN], the bound [CostTick.tick_b_le]
-   proves) and refuses to run if that is more than [tick_limit]. Ticks then
-   run on the ordinary evaluator: per tick, only the inputs are checked, and
-   the state's growth from the facts it gained ([TickLimit.within_next],
-   with the count kept by [TickLimit.step_length]). The limits are set by
-   [ol run --sandbox] ([sandbox_limits]). *)
+(* A sandboxed server limits each tick's inputs (how many facts) and its
+   state (how many facts), and the size of every value in them. When it
+   starts, it computes from those limits a bound on what a tick costs
+   (CostCheck: [sandbox_symbols], checked by [sandbox_ok]; the bound
+   [sandbox_W]) and refuses to run if that is more than [tick_limit]. Ticks
+   then run on the ordinary incremental evaluator: per tick, the inputs are
+   checked ([inputs_okb]), the tick must take the incremental path
+   ([fast_path]), and what it commits is checked ([commit_okb]);
+   [CostCheck.sandbox_tick]: such a tick costs at most the bound, and leaves
+   a state the next tick's bound again holds for. The limits are set by
+   [ol run --sandbox] ([sandbox_limits]); width and name are unused (the
+   analysis takes them from the program). *)
 type limits = { in_facts : int; st_facts : int; width : int; vsize : int; name : int }
 
 let limits : limits option ref = ref None
+
+(* the sandbox's plan, its symbols, and its bound *)
+type sbox = { sb_cp : cplan; sb_sg : int -> Big_int_Z.big_int; sb_w : Big_int_Z.big_int }
+
+let sbox : sbox option ref = ref None
 
 (* what [ol run --sandbox] asks for; the width and name come from the
    program's declarations *)
@@ -796,13 +806,15 @@ let serial_tick st inputs =
    nothing until its next incremental tick builds it. *)
 let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
 
-let incr_tick st (inputs : db) : (Cur.step * db) option =
+(* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
+   only ever made for the current ones, but if the program or the fuel were
+   changed without it, start again for them *)
+let sandbox_cur st =
   let p = st.program.Elab.prog and f = fuel () in
-  (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
-     only ever made for the current ones, but if the program or the fuel
-     were changed without it, start again for them *)
   if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
-  Cur.tick st.cur inputs
+  st.cur
+
+let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick (sandbox_cur st) inputs
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
@@ -819,17 +831,16 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  let over_quota l sp =
-    let n = st.nfacts + List.length (Cur.adds sp) - List.length (Cur.dels sp) in
-    n > l.st_facts || not (db_fits (Cur.adds sp) l.width l.vsize l.name)
-  in
-  match !limits with
-  | Some l when not (within inputs l.in_facts l.width l.vsize l.name) ->
+  let over_quota b sp = not (commit_okb b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  match !sbox with
+  | Some b when not (inputs_okb b.sb_cp b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
+  | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
+      failed "This request would take the full evaluator, which a sandbox does not run\n"
   | _ ->
   match next () with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
-  | Some (sp, _) when (match !limits with Some l -> over_quota l sp | None -> false) ->
+  | Some (sp, _) when (match !sbox with Some b -> over_quota b sp | None -> false) ->
       (* whether the state would grow past its quota can depend on what the
          program may not reveal: a sandboxed server stops rather than roll
          the tick back *)
@@ -1761,22 +1772,25 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
   (match replicate_to with Some target -> Replication.connect p target (db_of st) st.last_rid | None -> ());
   (match !sandbox_limits with
    | Some l when !Elab.sandbox ->
-       let decls = p.Elab.prog.decls in
-       let width = List.fold_left (fun m d -> max m (List.length d.rcols)) 0 decls in
-       let name = List.fold_left (fun m d -> max m (String.length d.rname)) 0 decls in
-       let l = { l with width; name } in
-       (* the proved per-tick bound is being rebuilt for the incremental
-          evaluator (STATIC_BOUNDS_PLAN.md): until it is, a sandbox runs
-          nothing *)
-       if !tick_limit >= 0 then begin
-         Printf.printf "a sandbox needs a proved bound on what a tick costs, and none is available yet; a sandbox does not run it\n%!";
-         exit 1
-       end;
-       if not (within (db_of st) l.st_facts width l.vsize name) then begin
-         Printf.printf "the stored state is bigger than its quota (%d facts, values of at most %d)\n%!" l.st_facts l.vsize;
-         exit 1
-       end;
-       limits := Some l
+       let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
+       (* the bound is for incremental ticks with non-recursive strata
+          recomputed ([IvmTick.ivm_enabled] false) *)
+       if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
+       if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
+       let cp = cplan_of p.Elab.prog in
+       if not (an_ok cp) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
+       let n = Big_int_Z.big_int_of_int in
+       let sg = sandbox_symbols cp (n l.vsize) (n l.in_facts) (n l.st_facts) in
+       if not (sandbox_ok cp sg) then refuse "the bound's symbols do not meet its constraints";
+       let w = sandbox_W cp sg in
+       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d\n%!"
+         (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize;
+       if Big_int_Z.gt_big_int w (n !tick_limit) then
+         refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
+       if not (state_okb cp sg (db_of st)) then
+         refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d)" l.st_facts l.vsize);
+       limits := Some l;
+       sbox := Some { sb_cp = cp; sb_sg = sg; sb_w = w }
    | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. A sandbox runs

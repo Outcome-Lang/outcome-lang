@@ -11,7 +11,7 @@
       of facts and its largest value in a tick;
     - after them, [lgs]: [logk] of a bound on every list a tick sorts.
 
-    The relation symbols are defined by constraints ([cons]), each over
+    The relation symbols are defined by constraints ([bcon]), each over
     earlier ones: base relations by the limits, a stratum's relations by its
     rules' bounds. A server computes the symbols' values once, exactly
     (Zarith), checks the constraints ([TickLimit]), and evaluates [W]. *)
@@ -72,11 +72,11 @@ End Syms.
 
 (** ** Constraints *)
 
-Inductive cons : Type :=
+Inductive bcon : Type :=
 | CGe (i : nat) (b : bexp)     (* the symbol is at least the bound *)
 | CLog (i : nat) (b : bexp).   (* at least [logk] of it *)
 
-Definition cok (sg : nat -> nat) (c : cons) : Prop :=
+Definition cok (sg : nat -> nat) (c : bcon) : Prop :=
   match c with CGe i b => beval sg b <= sg i | CLog i b => logk (beval sg b) <= sg i end.
 
 (** ** Freshness of a rule's bounds *)
@@ -454,25 +454,25 @@ Section An.
           sumb (map (fun r => BAdd (isols an_ct an_sz an_A an_L an_MC an_n r) (rsols an_ct an_sz an_A an_L an_MC an_n r)) an_nrules);
           sumb (map (fun np => BAdd (gcntb (np_gens np)) (gcntb (cands np))) (ip_next an_pl))].
 
-  Definition ctc (x : rel) (b : bexp) : list cons :=
+  Definition ctc (x : rel) (b : bexp) : list bcon :=
     match index_of x an_R with Some i => [CGe (3 + 2 * i) b] | None => [] end.
-  Definition szc (x : rel) (b : bexp) : list cons :=
+  Definition szc (x : rel) (b : bexp) : list bcon :=
     match index_of x an_R with Some i => [CGe (4 + 2 * i) b] | None => [] end.
 
   (** Base relations by the limits: a value's size, the inputs' and the
       state's facts. *)
-  Definition an_base : list cons :=
+  Definition an_base : list bcon :=
     flat_map (fun x => szc x (BV 0) ++
                        ctc x (if mem x (ip_nh an_pl) then BV 2 else if mem x (ip_hs an_pl) then BC 0 else BV 1)) an_R.
 
   (** A stratum's relations by its rules' bounds. *)
-  Definition an_derived : list cons :=
+  Definition an_derived : list bcon :=
     flat_map (fun p => let sp := fst p in
                 flat_map (fun h => ctc h (sumb (map (rkB an_rb) (filter (fun r => String.eqb (head r) h) (sp_rules sp))))) (sp_heads sp) ++
                 flat_map (fun r => szc (head r) (rzB an_rb r)) (sp_rules sp)) (cp_strata cp).
 
   (** The constraints on the symbols, in an order a single pass meets. *)
-  Definition an_cons : list cons := an_base ++ an_derived ++ [CLog (lgsym an_R) an_TB].
+  Definition an_cons : list bcon := an_base ++ an_derived ++ [CLog (lgsym an_R) an_TB].
 
   (** What the bounds need of the plan. *)
   Definition subR (l : list rel) : bool := forallb (fun x => mem x an_R) l.
