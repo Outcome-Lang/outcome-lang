@@ -793,7 +793,7 @@ Section IstThm2.
       exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ (ist_prev i' = None \/ ist_prev i' = Some mf) /\
       exists ps', ist_ps i' = Some ps' /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
         (forall r, ~ In r (map np_rel (ip_next pl)) -> rm_get (ps_map ps') (VStr r) = [] \/ rm_get (ps_map ps') (VStr r) = rm_get mf (VStr r)) /\
-        (forall chp, ps_dirty ps' = Some chp -> length chp <= length KS + length (ip_next pl) + NI /\ forall x, In x chp -> In (VStr x) KS).
+        (exists chp, ps_dirty ps' = Some chp /\ length chp <= length KS + length (ip_next pl) + NI /\ forall x, In x chp -> In (VStr x) KS).
   Proof.
     intros i inputs scs pl Hfp Hps HPo HNS HFs HKs Hin HNI HNT Hl Hst Hnix Houts Hhs Hnp HTA HTR HTO.
     unfold fast_path in Hfp. apply andb_true_iff in Hfp as [Hdb Hfp].
@@ -848,7 +848,7 @@ Section IstThm2.
       split; [cbn [ist_prev]; destruct (ist_po i), (ps_dirty ps); auto |].
       eexists. cbn [ist_ps ps_map ps_dirty]. split; [reflexivity |]. split; [exact K2 |]. split; [exact S2 |].
       split; [exact E2 |].
-      intros chp Echp. injection Echp as <-. split; [exact Ld |].
+      eexists. split; [reflexivity |]. split; [exact Ld |].
       intros x Hx. apply in_app_or in Hx as [Hx | Hx].
       + apply (junk_props L MCc KS HMC pl ps (proj1 Hpm)), Hx.
       + apply in_app_or in Hx as [Hx | Hx].
