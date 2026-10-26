@@ -2634,6 +2634,13 @@ let answers_else (decls : decl list) : decl list =
             | DKey (n, kc, kp) when List.mem_assoc n targets -> [ DKey (n, kc, kp); DKey (view n, kc, kp) ]
             | DChecked (DKey (n, kc, kp), cp) when List.mem_assoc n targets ->
                 [ DChecked (DKey (n, kc, kp), cp); DChecked (DKey (view n, kc, kp), cp) ]
+            (* other answers by these targets (a route's, say) are answered by the program's
+               own rules, now the answer_ views: ask that, which is stronger (each answer_
+               fact is copied to its target) and what the checker can see *)
+            | DAnswers (s, kk, ts, ap) when List.exists (fun (t, _) -> List.mem_assoc t targets) ts ->
+                [ DAnswers (s, kk, List.map (fun (t, c) -> if List.mem_assoc t targets then (view t, c) else (t, c)) ts, ap) ]
+            | DChecked (DAnswers (s, kk, ts, ap), cp) when List.exists (fun (t, _) -> List.mem_assoc t targets) ts ->
+                [ DChecked (DAnswers (s, kk, List.map (fun (t, c) -> if List.mem_assoc t targets then (view t, c) else (t, c)) ts, ap), cp) ]
             | DAnswersElse (s, kk, ts, _, ap) -> [ DAnswers (s, kk, ts, ap) ]
             | DChecked (DAnswersElse (s, kk, ts, _, ap), cp) -> [ DChecked (DAnswers (s, kk, ts, ap), cp) ]
             | dd -> [ dd ])

@@ -8,7 +8,7 @@ def run(t):
     src = t.src
     t.rec("states_keys", len(re.findall(r"^\s*key\s+\w+\s*\(", src, re.M)) >= 2)
     t.rec("states_answers", "answers request" in src or re.search(r"^\s*route\s", src, re.M) is not None)  # routes declare (and prove) their answers
-    t.rec("states_count_prop", re.search(r"always\s+\w+\([^)]*\)\s*=>[^.]*<=", src, re.S) is not None)
+    t.rec("states_count_prop", re.search(r"always\s+\w+\([^)]*\)\s*=>(?:(?!\.\s).)*<=", src, re.S) is not None)
 
     def ok(name, got, status, body=None):
         s, h, b = got

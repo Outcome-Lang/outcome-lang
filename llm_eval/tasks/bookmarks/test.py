@@ -10,8 +10,8 @@ def run(t):
     src = t.src
     t.rec("states_key", re.search(r"^\s*key\s+\w+\s*\(", src, re.M) is not None)
     t.rec("states_answers", "answers request" in src or re.search(r"^\s*route\s", src, re.M) is not None)  # routes declare (and prove) their answers
-    t.rec("states_title_prop", re.search(r"(always|refine)[^.]*(len|length)\(", src) is not None)
-    t.rec("states_url_prop", re.search(r"always[^.]*starts_with\(", src, re.S) is not None)
+    t.rec("states_title_prop", re.search(r"(always|refine)(?:(?!\.\s).)*(len|length)\(", src) is not None)
+    t.rec("states_url_prop", re.search(r"(always|refine)(?:(?!\.\s).)*starts_with\(", src, re.S) is not None)
 
     s, h, b = t.req("GET", "/")
     t.rec("get_root_empty", s == 200 and "text/html" in h.get("Content-Type", ""), f"{s} {b[:200]}")
