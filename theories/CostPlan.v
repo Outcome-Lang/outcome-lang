@@ -374,16 +374,6 @@ Section Bound.
     - destruct (HE y p Hy) as [v [Hl Hf]]. exists v. split; [eapply match_pats_ext; eauto | exact Hf].
   Qed.
 
-  Lemma list_sum_mul_le : forall {X : Type} (g : X -> nat) (l : list X) k, (forall x, In x l -> g x <= k) ->
-    list_sum (map g l) <= length l * k.
-  Proof. intros. rewrite <- list_sum_const. apply list_sum_le. exact H. Qed.
-
-  Lemma length_flat_map_le : forall {X Y : Type} (g : X -> list Y) (l : list X) k, (forall x, In x l -> length (g x) <= k) ->
-    length (flat_map g l) <= length l * k.
-  Proof.
-    intros X Y g l k H. rewrite length_flat_map. apply list_sum_mul_le. exact H.
-  Qed.
-
   Theorem rexec_c_le : forall ls KS rels cx sv m G cb sb,
     lbound G ls = Some (cb, sb) -> gfresh n G -> envb G (combine cx sv) sg -> length sv = length cx ->
     mbd KS m -> (forall r, In r (body_rels ls) -> In (VStr r) KS) -> (forall r, bfresh n (sz r) = true) ->

@@ -49,6 +49,16 @@ Qed.
 Lemma list_sum_const : forall {X : Type} (k : nat) (l : list X), list_sum (map (fun _ => k) l) = length l * k.
 Proof. intros X k. induction l; cbn [map length]; [reflexivity | rewrite lsum_cons; lia]. Qed.
 
+Lemma list_sum_mul_le : forall {X : Type} (g : X -> nat) (l : list X) k, (forall x, In x l -> g x <= k) ->
+  list_sum (map g l) <= length l * k.
+Proof. intros. rewrite <- list_sum_const. apply list_sum_le. exact H. Qed.
+
+Lemma length_flat_map_le : forall {X Y : Type} (g : X -> list Y) (l : list X) k, (forall x, In x l -> length (g x) <= k) ->
+  length (flat_map g l) <= length l * k.
+Proof.
+  intros X Y g l k H. rewrite length_flat_map. apply list_sum_mul_le. exact H.
+Qed.
+
 (** ** Index trees *)
 
 Fixpoint ixt_find_c (k : value) (t : ixt) : nat :=
