@@ -391,14 +391,14 @@ textfield(k, y) :- etag(k, y, "input"), eattr(k, y, "type", t), t != "checkbox",
 
 view box(b: str, y: int, k: str, kind: int)
 box(k, y, k, 0) :- el(k, y), not gone(k, y).
-box(k ++ "::before", y, k, 1) :- pbox(k, y, "before").
-box(k ++ "::text", y, k, 2) :- etext(k, y, _), not textfield(k, y), not gone(k, y), not etag(k, y, "select").
-box(k ++ "::text", y, k, 2) :- field_text(k, y, _, _), not gone(k, y).
-box(k ++ "::text", y, k, 2) :- select_text(k, y, _), not gone(k, y).
-box(k ++ "::after", y, k, 3) :- pbox(k, y, "after").
+box(k ++ "::before", y, k, 1) :- pbox(k, y, "before"), el(k, y).
+box(k ++ "::text", y, k, 2) :- etext(k, y, _), el(k, y), not textfield(k, y), not gone(k, y), not etag(k, y, "select").
+box(k ++ "::text", y, k, 2) :- field_text(k, y, _, _), el(k, y), not gone(k, y).
+box(k ++ "::text", y, k, 2) :- select_text(k, y, _), el(k, y), not gone(k, y).
+box(k ++ "::after", y, k, 3) :- pbox(k, y, "after"), el(k, y).
 // a pseudo-element's content: a run of text inside it (kinds 4 and 5)
-box(k ++ "::before::text", y, k, 4) :- pbox(k, y, "before"), pcontent(k, y, "before", s), s != "".
-box(k ++ "::after::text", y, k, 5) :- pbox(k, y, "after"), pcontent(k, y, "after", s), s != "".
+box(k ++ "::before::text", y, k, 4) :- pbox(k, y, "before"), el(k, y), pcontent(k, y, "before", s), s != "".
+box(k ++ "::after::text", y, k, 5) :- pbox(k, y, "after"), el(k, y), pcontent(k, y, "after", s), s != "".
 
 // the pseudo-elements that are drawn
 view pbox(k: str, y: int, pe: str)
@@ -698,7 +698,7 @@ cx1(b, y, min(v)) :- clipc(b, y, _, _, v, _).
 view cy1(b: str, y: int, v: int)
 cy1(b, y, min(v)) :- clipc(b, y, _, _, _, v).
 view clip(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
-clip(b, y, x0, y0, x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx1(b, y, x1), cy1(b, y, y1).
+clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx1(b, y, x1), cy1(b, y, y1).
 
 // ---------- paint ----------
 
@@ -904,17 +904,17 @@ ccand(ck, cy, d) :- pressed(k, y), selfanc(k, y, ck, cy), clickable(ck, cy), dep
 view cdeep(d: int)
 cdeep(max(d)) :- ccand(_, _, d).
 view ctarget(k: str, y: int)
-ctarget(k, y) :- ccand(k, y, d), cdeep(d).
+ctarget(k, y) :- ccand(k, y, d), cdeep(d), clickable(k, y).
 
 view released_on(k: str, y: int)
-released_on(k, y) :- release(_, _, _), ctarget(k, y), hitel(rk, ry), selfanc(rk, ry, k, y).
+released_on(k, y) :- release(_, _, _), ctarget(k, y), clickable(k, y), hitel(rk, ry), selfanc(rk, ry, k, y).
 
 // a link with an href is followed (in the system's browser), unless it has data-click
 view link_out(k: str, y: int)
 link_out(k, y) :- etag(k, y, "a"), eattr(k, y, "href", _), not eattr(k, y, "data-click", _).
 
 output app_click(kind: str, key: int)
-app_click(k, y) :- released_on(k, y), not link_out(k, y).
+app_click(k, y) :- released_on(k, y), clickable(k, y), not link_out(k, y).
 output app_open_url(url: str)
 app_open_url(h) :- released_on(k, y), link_out(k, y), eattr(k, y, "href", h).
 
@@ -925,11 +925,11 @@ submitter(k, y) :- released_on(k, y), etag(k, y, "input"), eattr(k, y, "type", "
 view form_of(k: str, y: int, fk: str, fy: int)
 form_of(k, y, fk, fy) :- anc(k, y, fk, fy), etag(fk, fy, "form").
 view submit_form(fk: str, fy: int)
-submit_form(fk, fy) :- submitter(k, y), form_of(k, y, fk, fy).
-submit_form(fk, fy) :- keypress(_, "enter"), focused(k, y), etag(k, y, "input"), form_of(k, y, fk, fy).
+submit_form(fk, fy) :- submitter(k, y), form_of(k, y, fk, fy), etag(fk, fy, "form").
+submit_form(fk, fy) :- keypress(_, "enter"), focused(k, y), etag(k, y, "input"), form_of(k, y, fk, fy), etag(fk, fy, "form").
 
 output app_submitted(kind: str, key: int)
-app_submitted(fk, fy) :- submit_form(fk, fy).
+app_submitted(fk, fy) :- submit_form(fk, fy), etag(fk, fy, "form").
 view fieldval(k: str, y: int, v: str)
 fieldval(k, y, v) :- textfield(k, y), typed_value(k, y, v).
 fieldval(k, y, "") :- textfield(k, y), not typed_value(k, y, _).
@@ -939,7 +939,7 @@ fieldval(k, y, v) :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr
 fieldval(k, y, "on") :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr(k, y, "checked", c), c != "false",
   not eattr(k, y, "value", _).
 output app_field(name: str, value: str)
-app_field(n, v) :- submit_form(fk, fy), anc(k, y, fk, fy), eattr(k, y, "name", n), fieldval(k, y, v).
+app_field(n, v) :- submit_form(fk, fy), anc(k, y, fk, fy), eattr(k, y, "name", n), fieldval(k, y, v), el(k, y).
 
 // the focus: the focusable element pressed on (or one drawn with autofocus)
 fn focus_tag(t: str) = t == "input" || t == "textarea" || t == "select" || t == "button" || t == "a".
@@ -1010,3 +1010,51 @@ again(1) :- typed(_, _).
 again(1) :- keypress(_, _).
 again(1) :- wheel(_, _, _, _).
 again(1) :- settext(_, _, _, _).
+
+// ---------- what is proved of the renderer ----------
+//
+// ol build proves these for every run, before the host gets the renderer
+// (LANGUAGE.md, "Properties"): whatever page an app draws, and whatever the
+// pointer and keyboard do.
+
+// Only what is on the page is drawn: every box belongs to an element of the
+// page whose parents lead to the root (as ol-dom.js leaves out the others).
+always pbox(k, y, pe) => el(k, y).
+always box(b, y, k, kind) => el(k, y).
+
+// The app hears of a click only on a clickable element (a button, a link, a
+// checkbox, an element drawn with data-click), the one the button went down
+// on or the nearest such one around it, when the button comes up over it or
+// over something inside it.
+always ccand(k, y, d) => clickable(k, y).
+always ctarget(k, y) => clickable(k, y).
+always released_on(k, y) => ctarget(k, y) && clickable(k, y).
+always app_click(k, y) => released_on(k, y) && clickable(k, y).
+
+// A submission is of a form, from its submit button or Enter in its input,
+// and its fields are elements of the page.
+always form_of(k, y, fk, fy) => etag(fk, fy, "form").
+always submit_form(k, y) => etag(k, y, "form").
+always app_submitted(k, y) => submit_form(k, y) && etag(k, y, "form").
+
+// Typed text goes only into the text field that has the focus (or a field
+// whose text the app itself sets), and keys only to the element with the focus.
+always fval(k, y, v) => focused(k, y) && textfield(k, y).
+always new_edit(k, y, v) => fval(k, y, _) || settext(_, k, y, v).
+always app_edited(k, y, v, s, e) => new_edit(k, y, v) && eattr(k, y, "data-edit", _).
+always app_keydown(k, y, c) => focused(k, y) && keypress(_, c).
+
+// The focus moves only to an element that can take it, or one drawn with
+// autofocus; otherwise it stays where it was.
+always fcand(k, y, d) => focusable(k, y).
+always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "autofocus", _).
+
+// A scroll offset is never negative.
+always next scrolled(b, y, off) => off >= 0.
+
+// Everything drawn has a clip that is not empty and starts inside the window.
+always clip(b, y, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0.
+always drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always fill(z, x, y, w, h, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always stroke(z, x, y, w, h, bw, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always text_run(z, x, y, lh, s, f, sz, c, esc, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
