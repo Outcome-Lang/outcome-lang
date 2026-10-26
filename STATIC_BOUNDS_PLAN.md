@@ -17,7 +17,9 @@ Still trusted, to be removed: the runtime `eval` as `eval_b` with a per-domain
 counter and an exception (`extraction/Extract.v`, `runtime/budget`), and the
 server's handling of `Ol_budget.Over`.
 
-## 1. Counts and sizes per tick (evaluator-independent)
+## 1. Counts and sizes per tick (evaluator-independent) (done)
+
+`Counts.tick_count`, `TickBound.tick_bounds` (proved, no axioms).
 
 For a database `d`: `length d` (dbs are strictly sorted, so duplicate-free) and
 `maxsize d`, the largest `vsize` of a value in a fact.
@@ -38,7 +40,11 @@ For a database `d`: `length d` (dbs are strictly sorted, so duplicate-free) and
   facts of size at most `S` give a tick whose final database and next state
   have at most `Pn(N, S)` facts of size at most `Ps(N, S)`.
 
-## 2. Work of a costed evaluator
+## 2. Work of a costed evaluator (done)
+
+`CostEval`, `CostBody`, `CostRule`, `CostTick.tick_b_le`: `tick_b` computes exactly
+`tick` at a cost at most `tick_cost p N A S L` (proved, no axioms). Naive joins and
+insertion: slower than the optimized evaluator.
 
 An evaluator written in the budget monad (as `eval_b`): pure, every step paid
 before it is taken, so its cost is part of its definition. Proved to compute
