@@ -3,7 +3,8 @@
    Each [state] relation is a table with one column per declared column and a
    primary key over all of them, so a table holds exactly the relation's set
    of facts. After each tick only the difference between the old and new
-   state is written, in one transaction, before the response goes out.
+   state is written, before the response goes out: in a transaction of its
+   own, or with the other ticks of its batch in one (group commit, below).
 
    This is part of the trusted platform: the verified core only ever sees the
    facts that are loaded here and hands back the next state to store. *)
@@ -257,18 +258,38 @@ let diff (a : db) (b : db) : db * db =
   in
   go a b [] []
 
+(* Group commit: the ticks of a batch are written in one transaction
+   ([begin_group] ... [end_group]), so they share one synced commit. Each
+   tick's writes are a savepoint of their own, so a tick whose writes fail
+   is undone alone, as it would be in a transaction of its own. Nothing a
+   tick does is sent before [end_group] returns (Server.drain). *)
+let in_group = ref false
+
+let begin_group (s : t) =
+  exec s.db "BEGIN IMMEDIATE";
+  in_group := true
+
+(* Raises [Error] if the commit fails; the whole group is then rolled back. *)
+let end_group (s : t) =
+  in_group := false;
+  try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e
+
 let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
   let dels, adds = diff old_state new_state in
   if dels = [] && adds = [] then (0, 0) else
   let find n = List.find (fun r -> r.name = n) s.rels in
-  exec s.db "BEGIN IMMEDIATE";
+  let start, finish, undo =
+    if !in_group then ("SAVEPOINT tick", "RELEASE tick", "ROLLBACK TO tick; RELEASE tick")
+    else ("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
+  in
+  exec s.db start;
   (try
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.delete (args_of r.cols vs) "delete") dels;
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.insert (args_of r.cols vs) "insert") adds;
      meta_set s.db "last_rid" (string_of_int last_rid);
-     exec s.db "COMMIT"
+     exec s.db finish
    with e ->
-     ignore (Sqlite3.exec s.db "ROLLBACK");
+     ignore (Sqlite3.exec s.db undo);
      raise e);
   (List.length dels, List.length adds)
 

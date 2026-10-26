@@ -11,8 +11,12 @@ OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 
 
 State persists in SQLite: one table per `state` relation (one column per declared
 column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
-shows it. After each tick only the facts that changed are written, in one transaction,
-before the response is sent. The database uses SQLite's rollback journal with full sync
+shows it. After each tick only the facts that changed are written, and nothing the tick
+sends (its response, messages, replica updates, port requests) goes out before they are
+stored. Ticks that wait together share one transaction (group commit, up to 64 ticks,
+each tick's writes a savepoint of its own), so a burst of writes costs one sync; if that
+commit fails, every tick in it is rolled back and answered with a 500.
+`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's rollback journal with full sync
 (not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
 Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
@@ -1283,7 +1287,7 @@ l is str, but S's is int: a partition column has one type`.
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
-| running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
+| running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic

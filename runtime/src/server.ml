@@ -280,6 +280,18 @@ let after_commit : (db -> db -> unit) ref = ref (fun _ _ -> ())
    facts to its handler (below). *)
 let to_ports : (db -> unit) ref = ref (fun _ -> ())
 
+(* Group commit: while [drain] runs a batch in one storage transaction
+   (Storage.begin_group), what committed ticks send (replica updates, port
+   messages, replies) waits in [deferred], and goes out once the batch's
+   writes are synced; if that commit fails, every tick of the batch is
+   rolled back instead and answered as failed. Outside a batch, effects run
+   at once. *)
+type pending = Send of (unit -> unit) | Reply of (outcome -> unit) * outcome * (int * int)
+
+let deferred : pending Queue.t option ref = ref None
+
+let later f = match !deferred with Some q -> Queue.add (Send f) q | None -> f ()
+
 (* Makes a tick's result current: stores the state change, then hands the
    outputs on. With [unchanged] (the new state is known to equal the old one:
    [Parallel.commit_count] compared them), there is nothing to store or to
@@ -288,7 +300,7 @@ let commit ?(unchanged = false) st (state', out) : outcome =
   if unchanged then begin
     st.written <- (0, 0);
     st.ticks <- st.ticks + 1;
-    !to_ports out;
+    later (fun () -> !to_ports out);
     Committed out
   end
   else
@@ -307,8 +319,7 @@ let commit ?(unchanged = false) st (state', out) : outcome =
       let old = st.db in
       st.db <- state';
       st.ticks <- st.ticks + 1;
-      !after_commit old state';
-      !to_ports out;
+      later (fun () -> !after_commit old state'; !to_ports out);
       Committed out
 
 (* no log lines for rolled-back ticks (for tests) *)
@@ -423,18 +434,69 @@ let adapt maxw ~ran ~wasted =
     end
   end
 
-let drain st =
+(* a committed tick's outcome is handed on once its group is stored *)
+let reply st (it : item) res =
+  match !deferred with Some q -> Queue.add (Reply (it.finish, res, st.written)) q | None -> it.finish res
+
+let fail_later (it : item) e = later (fun () -> it.abort e)
+
+(* how many ticks share one storage commit, at most: enough that a burst of
+   writes costs one sync, few enough that the first reply does not wait long *)
+let group_limit = 64
+
+(* OL_GROUP_COMMIT=0: a transaction (and a sync) per tick, as before *)
+let grouping = Sys.getenv_opt "OL_GROUP_COMMIT" <> Some "0"
+
+(* Runs [f] (some ticks) with its storage writes in one transaction, and
+   hands on what the ticks send only once that is committed. *)
+let in_group st f =
+  match st.store with
+  | Some s when grouping && !deferred = None ->
+      let q = Queue.create () and before = st.db and ticks = st.ticks in
+      let flush () =
+        Queue.iter (function Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res) q
+      in
+      Storage.begin_group s;
+      deferred := Some q;
+      (match f () with
+       | () -> deferred := None
+       | exception e ->
+           deferred := None;
+           (try Storage.end_group s with _ -> ());
+           flush ();
+           raise e);
+      (match Storage.end_group s with
+       | () -> flush ()
+       | exception Storage.Error e ->
+           if !Elab.sandbox then begin
+             Printf.printf "  storing a batch of ticks failed: %s; a sandboxed server stops rather than drop them\n%!" e;
+             exit 1
+           end;
+           Printf.printf "  storage failed: %s (the %d ticks of the batch rolled back)\n%!" e (st.ticks - ticks);
+           st.db <- before;
+           st.ticks <- ticks;
+           Queue.iter
+             (function
+               | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
+               | Send _ -> ())
+             q)
+  | _ -> f ()
+
+let drain_some st =
   match !pool with
   | None ->
-      while not (Queue.is_empty waiting) do
+      let k = ref 0 in
+      while not (Queue.is_empty waiting) && !k < group_limit do
         let it = Queue.pop waiting in
+        incr k;
         incr committed_n;
         match run_tick ~what:it.what st it.inputs with
-        | res -> it.finish res
-        | exception e -> it.abort e
+        | res -> reply st it res
+        | exception e -> fail_later it e
       done
   | Some pl ->
-      while not (Queue.is_empty waiting) do
+      let start = !committed_n in
+      while not (Queue.is_empty waiting) && !committed_n - start < group_limit do
         if !width = 0 then width := Pool.size pl;
         let n = min !width (Queue.length waiting) in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
@@ -460,8 +522,8 @@ let drain st =
           let it = batch.(i) in
           incr committed_n;
           match (match r with Some r -> commit ~unchanged st r | None -> run_tick ~what:it.what st it.inputs) with
-          | res -> it.finish res
-          | exception e -> it.abort e
+          | res -> reply st it res
+          | exception e -> fail_later it e
         in
         let k =
           if Array.length rs = 0 then begin
@@ -511,6 +573,9 @@ let drain st =
           Queue.transfer rest waiting
         end
       done
+
+(* Runs every waiting tick, up to [group_limit] of them per storage commit. *)
+let drain st = while not (Queue.is_empty waiting) do in_group st (fun () -> drain_some st) done
 
 (* The output facts of one tick (their first column is the tick's id). *)
 let mine rid out = List.filter (fun (_, vs) -> match vs with VInt z :: _ -> Zint.int_of_z z = rid | _ -> false) out
