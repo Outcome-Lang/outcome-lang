@@ -20,9 +20,17 @@ sends (its response, messages, replica updates, port requests) goes out before t
 stored. Ticks that wait together share one transaction (group commit, up to 64 ticks,
 each tick's writes a savepoint of its own), so a burst of writes costs one sync; if that
 commit fails, every tick in it is rolled back and answered with a 500.
-`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's rollback journal with full sync
-(not WAL: WAL's shared-memory index is unreliable on some filesystems, such as Docker
-Desktop bind mounts, where it lost committed ticks). A new database starts from the program's `init` facts (or
+`OL_GROUP_COMMIT=0` gives each tick a transaction of its own. The database uses SQLite's
+WAL journal with full sync: every commit is synced before the tick's sends go out, with
+one fsync per commit. The database is then three files (`todo.sqlite`, `-wal`, `-shm`):
+back it up with `sqlite3 todo.sqlite ".backup copy.sqlite"` (or copy all three with the
+server stopped), delete all three together, and don't open it read-only.
+`OL_SQLITE_MODE=delete` uses the rollback journal with full sync instead, for network or
+read-only filesystems, or when another machine opens the database while the server runs
+(such as the Windows side of a Docker Desktop bind mount, where WAL's shared-memory index
+is not coherent). `OL_SQLITE_MODE=walnormal` skips the sync at commit: a process crash
+still loses nothing, but a power or OS crash can lose the last acknowledged ticks.
+A new database starts from the program's `init` facts (or
 from an old snapshot with `--import FILE.state`). A database written for a different
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
