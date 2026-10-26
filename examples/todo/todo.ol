@@ -83,10 +83,10 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 
 // ---------- writing ----------
 
-// A new todo is named by the id of the request that created it (unless a
-// todo already has that id).
-next todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200, not todo(rid, _, _).
+// A new todo is named by the id of the request that created it (add: only
+// if no todo has that id).
+add todo(rid, t, false) :-
+  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
 
 // POST /toggle/<id> and POST /delete/<id>
 view target(action: str, id: int)
@@ -97,13 +97,11 @@ target(a, id) :-
 view cleared(id: int)
 cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
 
-view touched(id: int)
-touched(id) :- target(_, id).
-touched(id) :- cleared(id).
-
-// Untouched todos carry over; toggled ones flip; deleted and cleared ones don't.
-next todo(id, t, d) :- todo(id, t, d), not touched(id).
-next todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+// Toggled todos flip, deleted and cleared ones go, and the rest are kept.
+change todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+delete todo(id, _, _) :- target("delete", id).
+delete todo(id, _, _) :- cleared(id).
+keep todo.
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

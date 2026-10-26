@@ -95,8 +95,9 @@ view gone(conn: int)
 gone(c) :- ws_close(_, c).
 gone(c) :- boot(_), player(c, _).
 
-next player(c, n) :- joined(_, c, n).
-next player(c, n) :- player(c, n), not gone(c), not joined(_, c, _).
+add player(c, n) :- joined(_, c, n).
+delete player(c, _) :- gone(c).
+keep player.
 
 // A new player hears who they are and who is here (the world itself is
 // shared state, so it needs no messages).
@@ -123,11 +124,9 @@ view edit(rid: int, x: int, y: int, z: int, k: int)
 edit(rid, x, y, z, k) :-
   set(rid, c, x, y, z, k), player(c, _), in_world(x, y, z), k >= 0, k <= 8.
 
-view edited(x: int, y: int, z: int)
-edited(x, y, z) :- edit(_, x, y, z, _).
 
-next cell(x, y, z, k) :- edit(_, x, y, z, k).
-next cell(x, y, z, k) :- cell(x, y, z, k), not edited(x, y, z).
+change cell(x, y, z, k) :- edit(_, x, y, z, k).
+keep cell.
 
 
 // ---------- chat ----------

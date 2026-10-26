@@ -93,6 +93,25 @@ next todo(id, t, !d) :- todo(id, t, d), target("toggle", id). // flip
 New entities are named by the id of the request that created them:
 `next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t).`
 
+For a state relation with a key, the usual rules can be written as what they do:
+
+```
+key todo(id).
+add todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t), t != "".
+change todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
+delete todo(id, _, _) :- target(Delete, id).
+keep todo.
+```
+
+`add` makes a fact only for a key no fact has; `change` replaces the fact of a key (or
+makes it); `delete` drops it; `keep R.` carries every other fact over. They expand to
+ordinary rules: `keep` is `next todo(id, t, d) :- todo(id, t, d), not todo#changed(id),
+not todo#deleted(id).`, with the views `todo#changed` and `todo#deleted` made by the
+change and delete rules, and each change rule also reads its own `todo#changed` fact
+(which its body implies anyway). So no fact is both carried over and changed, an added
+fact has a new key, and the key's proof follows from the rules' shape: only two change
+rules for one key, or two adds, can still clash.
+
 ### Aggregation
 
 `collect(e)` as the last head argument groups the body's solutions by the other head

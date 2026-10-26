@@ -43,24 +43,24 @@ new_epoch(n, l, a, b, c, d) :-
   form(rid, "get10", sa), form(rid, "get100", sb), form(rid, "get1000", sc), form(rid, "post1000", sd),
   some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd).
 
-next epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
-next epoch(n, l, a, b, c, d) :- epoch(n, l, a, b, c, d), not new_epoch(n, _, _, _, _, _).
+change epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
+keep epoch.
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
 view new_score(n: int, geo: int)
 new_score(n, g) :-
   request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
   some(n) = int(sn), some(g) = int(sg).
-next score(n, g) :- new_score(n, g).
-next score(n, g) :- score(n, g), not new_score(n, _).
+change score(n, g) :- new_score(n, g).
+keep score.
 
 view new_result(n: int, bench: str, ol: int, rust: int)
 new_result(n, b, o, r) :-
   request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, sn), segment(rid, 2, b),
   segment(rid, 3, so), segment(rid, 4, sr),
   some(n) = int(sn), some(o) = int(so), some(r) = int(sr).
-next result(n, b, o, r) :- new_result(n, b, o, r).
-next result(n, b, o, r) :- result(n, b, o, r), not new_result(n, b, _, _).
+change result(n, b, o, r) :- new_result(n, b, o, r).
+keep result.
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

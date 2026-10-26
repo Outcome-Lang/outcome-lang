@@ -677,6 +677,17 @@ let rec parse_decl s =
   | KW "next" ->
       advance s;
       rule_rest s p true (parse_head s)
+  (* change R(...) :- ..., delete R(...) :- ..., add R(...) :- ..., keep R. *)
+  | IDENT (("change" | "delete" | "add") as k) when (match peek2 s with IDENT _ -> true | _ -> false) -> (
+      advance s;
+      match rule_rest s p true (parse_head s) with
+      | DRule (_, h, body) -> DUpdate (k, h, body)
+      | d -> d)
+  | IDENT "keep" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let r = ident s in
+      expect_sym s ".";
+      DKeep (r, p)
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 

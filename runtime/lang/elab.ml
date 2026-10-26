@@ -2309,11 +2309,97 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
       in
       (spec, report)
 
+(* change, delete, add and keep: the usual next rules of a state relation
+   with a key, written as what they do. For R with key columns K:
+
+     change R(args) :- body.   R#changed(K args) :- body.
+                               next R(args) :- body, R#changed(K args).
+     delete R(args) :- body.   R#deleted(K args) :- body.
+     add R(args) :- body.      next R(args) :- body, not R(K args, _ ...), not R#changed(K args).
+     keep R.                   next R(xs) :- R(xs), not R#changed(K xs), not R#deleted(K xs).
+
+   So a changed or deleted fact is not also carried over, and an added one
+   has a key no fact has. A change rule reads its own R#changed fact (which
+   its body implies anyway), so it and the carry-over rule read the same fact,
+   one with not: the key's proof follows from the rules' shape. The expansion
+   is ordinary rules, proved like any. *)
+let desugar_updates (decls : decl list) : decl list =
+  let uses = List.filter_map (function DUpdate (k, h, _) -> Some (k, h.hname) | _ -> None) decls in
+  let kept = List.filter_map (function DKeep (r, p) -> Some (r, p) | _ -> None) decls in
+  if uses = [] && kept = [] then decls
+  else
+    let cols_of r = List.find_map (function DRel (RState, n, cols, _) when n = r -> Some cols | _ -> None) decls in
+    let key_of r p =
+      match List.find_map (function DKey (n, ks, _) | DChecked (DKey (n, ks, _), _) when n = r -> Some ks | _ -> None) decls with
+      | Some ks -> ks
+      | None -> error p "change, delete, add and keep need a key of %s: declare one (key %s(...).)" r r
+    in
+    let cols_or p r = match cols_of r with Some c -> c | None -> error p "%s is not a state relation" r in
+    let key_args p r (args : expr list) =
+      let cols = cols_or p r in
+      if List.length args <> List.length cols then error p "%s has %d columns" r (List.length cols);
+      let ks = key_of r p in
+      List.map
+        (fun k ->
+          let rec find i = function
+            | [] -> error p "%s has no column %s" r k
+            | (c, _) :: rest -> if c = k then List.nth args i else find (i + 1) rest
+          in
+          find 0 cols)
+        ks
+    in
+    let key_tys p r = let cols = cols_or p r in List.map (fun k -> (k, List.assoc k cols)) (key_of r p) in
+    let has kind r = List.mem (kind, r) uses in
+    let wild p = { e = EWild; pos = p } in
+    let extra =
+      (* the views that say which keys change or go *)
+      List.concat_map
+        (fun r ->
+          let p = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
+          (if has "change" r then [ DRel (RView, r ^ "#changed", key_tys p r, p) ] else [])
+          @ if has "delete" r then [ DRel (RView, r ^ "#deleted", key_tys p r, p) ] else [])
+        (List.sort_uniq compare (List.map snd uses @ List.map fst kept))
+    in
+    let expand = function
+      | DUpdate ("change", h, body) ->
+          let p = h.hpos in
+          let ks = key_args p h.hname h.hargs in
+          [ DRule (true, h, body @ [ LExpr { e = ECall (h.hname ^ "#changed", ks); pos = p } ]);
+            DRule (false, { h with hname = h.hname ^ "#changed"; hargs = ks; hagg = None }, body) ]
+      | DUpdate ("delete", h, body) ->
+          let p = h.hpos in
+          [ DRule (false, { h with hname = h.hname ^ "#deleted"; hargs = key_args p h.hname h.hargs; hagg = None }, body) ]
+      | DUpdate (_, h, body) ->
+          (* add: only for a key no fact has *)
+          let p = h.hpos in
+          let ks = key_of h.hname p in
+          let cols = cols_or p h.hname in
+          let absent = List.map2 (fun (c, _) a -> if List.mem c ks then a else wild p) cols h.hargs in
+          [ DRule
+              ( true,
+                h,
+                body @ [ LNot (h.hname, absent, p) ]
+                @ if has "change" h.hname then [ LNot (h.hname ^ "#changed", key_args p h.hname h.hargs, p) ] else [] ) ]
+      | DKeep (r, p) ->
+          let cols = cols_or p r in
+          let xs = List.map (fun (c, _) -> { e = EVar ("%k" ^ c); pos = p }) cols in
+          let keys = key_args p r xs in
+          let head = { hname = r; hargs = xs; hagg = None; hpos = p } in
+          [ DRule
+              ( true,
+                head,
+                (LExpr { e = ECall (r, xs); pos = p }
+                 :: (if has "change" r then [ LNot (r ^ "#changed", keys, p) ] else []))
+                @ if has "delete" r then [ LNot (r ^ "#deleted", keys, p) ] else [] ) ]
+      | d -> [ d ]
+    in
+    List.concat_map expand decls @ extra
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
-  let decls = expand_uses file (Parser.parse_program src) in
+  let decls = desugar_updates (expand_uses file (Parser.parse_program src)) in
   let rels =
     List.fold_left
       (fun acc -> function
