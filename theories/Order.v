@@ -206,19 +206,6 @@ End ValueOT.
 
 Module ValueSet := MSetRBT.Make ValueOT.
 
-Definition set_add_all (l : list value) (s : ValueSet.t) : ValueSet.t :=
-  fold_left (fun s x => ValueSet.add x s) l s.
-
-Lemma set_add_all_spec : forall l s v,
-  ValueSet.In v (set_add_all l s) <-> ValueSet.In v s \/ In v l.
-Proof.
-  unfold set_add_all.
-  induction l as [|h t IH]; intros s v; simpl.
-  - tauto.
-  - rewrite IH, ValueSet.add_spec. unfold ValueOT.eq.
-    split; intros H; intuition (subst; auto).
-Qed.
-
 Fixpoint vsorted_b (l : list value) : bool :=
   match l with
   | x :: ((y :: _) as t) => match value_cmp x y with Lt => vsorted_b t | _ => false end
@@ -328,35 +315,12 @@ Proof.
     [symmetry; apply ValueSort.Permuted_sort | apply ValueSort.Permuted_sort].
 Qed.
 
-Lemma canon_in_old : forall l x, In x (ValueSet.elements (set_add_all l ValueSet.empty)) <-> In x l.
-Proof.
-  intros l x.
-  split.
-  - intros H. assert (Hin : InA ValueOT.eq x (ValueSet.elements (set_add_all l ValueSet.empty))).
-    { apply InA_alt. exists x. split; [reflexivity | exact H]. }
-    rewrite ValueSet.elements_spec1, set_add_all_spec in Hin.
-    destruct Hin as [Hin | Hin]; auto.
-    exfalso. apply (ValueSet.empty_spec Hin).
-  - intros H.
-    assert (Hin : ValueSet.In x (set_add_all l ValueSet.empty))
-      by (apply set_add_all_spec; auto).
-    rewrite <- ValueSet.elements_spec1 in Hin.
-    apply InA_alt in Hin as [y [Hxy Hy]]. unfold ValueOT.eq in Hxy. subst. exact Hy.
-Qed.
-
 Lemma canon_sorted : forall l, StronglySorted vlt (canon l).
 Proof.
   intros l. unfold canon. destruct (vsorted_b l) eqn:Hs; [apply vsorted_b_sorted; auto |].
   apply (dedup_sorted value value_cmp value_cmp_eq value_cmp_antisym).
   apply Sorted_StronglySorted; [intros a b c; apply (cle_trans value value_cmp value_cmp_eq value_cmp_antisym value_cmp_trans) |].
   apply Sorted_LocallySorted_iff. apply ValueSort.LocallySorted_sort.
-Qed.
-
-Lemma canon_sorted_old : forall l, StronglySorted vlt (ValueSet.elements (set_add_all l ValueSet.empty)).
-Proof.
-  intros l. apply Sorted_StronglySorted.
-  - intros x y z. apply value_cmp_trans.
-  - apply ValueSet.elements_spec2.
 Qed.
 
 Lemma sorted_unique : forall l1 l2,

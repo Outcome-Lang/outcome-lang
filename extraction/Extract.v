@@ -1,12 +1,30 @@
 (** * Extraction of the verified core to OCaml.
 
-    What runs is exactly what was proved: the checker ([wf_prog]), one reaction
-    ([tick]) and the outcome monitors. Integers map to exact arbitrary-precision
-    integers (Zarith, via the standard library's [ExtrOcamlZBigInt]); there is
-    no mapping onto machine ints, so arithmetic keeps its proved meaning and
-    cannot overflow; strings map to native OCaml strings via the standard library's
-    [ExtrOcamlNativeString]; [nat] (only used for fuel and lengths) maps to
-    machine ints.
+    What runs is the code that was proved: the checkers ([wf_prog], the
+    property, key, answer, liveness and flow checks, and their cached forms
+    from [Cache.v]), one reaction ([tick]) and the ways of running it that are
+    proved to compute the same thing (the incremental tick through its carried
+    state, [IncrState.ist_tick]; parallel and partition-local ticks,
+    [Parallel.v], [Partition.v], [PLocal.v]), the outcome monitors, the
+    platform's input facts and wire format, and replication ([share_all],
+    [conn_sync] and the rest of [Replica.v] and [Share.v]). The list at the
+    end of this file is the whole interface.
+
+    [itick], [iplan_of], [pst_init] and [pst_db] are extracted for the bench
+    and test tools ([runtime/bench/incrcheck.ml], [fzprof.ml]) only: called
+    directly, they bypass the checks [ist_tick] makes before an incremental
+    tick (a well-formed program, a sorted, well-typed state, well-typed
+    inputs), which [IncrProof.itick_spec] assumes. The server goes through
+    [ist_new], [ist_with] and [ist_tick].
+
+    Integers map to exact arbitrary-precision integers (Zarith, via the
+    standard library's [ExtrOcamlZBigInt]); there is no mapping onto machine
+    ints, so arithmetic keeps its proved meaning and cannot overflow; strings
+    map to native OCaml strings via the standard library's
+    [ExtrOcamlNativeString]; [nat] maps to machine ints. [nat] is used for
+    fuel, step budgets, lengths, list positions, and small digit values
+    ([Protocol.digit_of], [Platform.hexv]: at most 15), none of which come
+    near [max_int].
 
     Trusted realizations beyond the standard library's: [str_cmp] (proved a
     strict total order in [Order.v], as lexicographic comparison of character
@@ -15,8 +33,10 @@
     [ceq] (character equality via bytes) runs as [Char.equal];
     [runtime/test/ceq_agrees.ml] checks it against [N_of_ascii] on all pairs.
     [str_rewrite] (character-wise rewriting, defined over character lists) runs
-    as a buffer loop; [runtime/test/escape_agrees.ml] checks [escape] against
-    the list-based [escape_ref] on random strings. *)
+    as a buffer loop; it is used by [escape] and by the [lower] and [upper]
+    built-ins; [runtime/test/escape_agrees.ml] checks [escape] against the
+    list-based [escape_ref] on random strings. [Props.refute_fuel], a
+    constant in Rocq, runs as a mutable budget (see its realization below). *)
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
@@ -36,8 +56,9 @@ Extract Inlined Constant ceq => "Char.equal".
 Extract Inlined Constant str_cmp =>
   "(fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)".
 
-(* Character-wise string rewriting (used by [escape]) through a buffer: one
-   pass, no intermediate lists. [runtime/test/escape_agrees.ml] checks it. *)
+(* Character-wise string rewriting (used by [escape], [lower] and [upper])
+   through a buffer: one pass, no intermediate lists.
+   [runtime/test/escape_agrees.ml] checks it on [escape]. *)
 Extract Constant str_rewrite =>
   "(fun f s -> let b = Buffer.create (String.length s + 16) in
      String.iter (fun c -> match f c with None -> Buffer.add_char b c | Some t -> Buffer.add_string b t) s;
@@ -76,7 +97,14 @@ Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.
 
 (* The checker's step budget, read when it runs so that [ol --check-budget N]
    can change it. Every soundness theorem holds for any budget (refute_sound
-   is for all fuel), so this realization cannot make the checker unsound. *)
+   is for all fuel), so this realization cannot make the checker unsound.
+   It does mean the extracted checks are not one fixed function: the compiler
+   lowers the budget while it searches for inferred lemmas, and the budget can
+   differ between compiles. So a result remembered in the proof cache may
+   have been computed at another budget than [refute_fuel]; [Cache.cache_ok]
+   as stated (agreement with [ob_ok] at [refute_fuel]) is then not literally
+   what the runtime's cache satisfies, though every cached [true] is still
+   sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
 (* Keep integer constants as top-level values, built once. *)
