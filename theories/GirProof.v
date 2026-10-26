@@ -2162,7 +2162,6 @@ Qed.
 
 (** *** Encoding the inputs *)
 
-Definition raw_rows (rows : list (list value)) : gv := GL (map (fun vs => GL (map GRaw vs)) rows).
 
 Lemma raws_map : forall vs, raws (map GRaw vs) = Some vs.
 Proof. induction vs as [|v vs IH]; [reflexivity |]. unfold raws in *. cbn. rewrite IH. reflexivity. Qed.

@@ -14,7 +14,7 @@
     compute exactly [Plan.gexec] over it. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Plan Keep Gir GirFacts.
+From OC Require Import Types Order Expr Rules Safety Plan Gir GirFacts.
 Import ListNotations.
 
 Definition obind {A B} (o : option A) (f : A -> option B) : option B :=
@@ -587,10 +587,11 @@ Record gcodec : Type := mk_gcodec {
   gk_states : list rel    (* the carried tables, one per state relation *)
 }.
 
-(** A pure copy rule [next R(x1, ..., xn) :- R(x1, ..., xn).] (Keep.keep_vars
-    with no [not] literals): its rows are exactly [R]'s. *)
-Definition pure_copy (r : rule) : bool :=
-  match keep_vars r with Some _ => Nat.eqb (length (body r)) 1 | None => false end.
+(** A copy rule [next R(x1, ..., xn) :- R(x1, ..., xn).] ([Rules.copy_of],
+    which [rule_out] evaluates by filtering) of [R]'s arity [m]: its rows
+    are exactly [R]'s. *)
+Definition copy_n (m : nat) (r : rule) : bool :=
+  match copy_of r with Some (_, n) => Nat.eqb n m | None => false end.
 
 (** Each state relation's next table and its added and removed rows (as
     expressions decoding them). [hs]: each state relation with its carried
@@ -610,8 +611,8 @@ Fixpoint cgc_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s
       do ts <- tyof C h;
       do T <- tabof C h;
       let rh := rules_of rs h in
-      if existsb pure_copy rh then
-        do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (pure_copy r)) rh) XNil;
+      if existsb (copy_n (length ts)) rh then
+        do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
         let gA := gs_ng s in
         let s1 := add_def s da in
         let gN := gs_ng s1 in

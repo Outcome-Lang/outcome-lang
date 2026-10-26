@@ -21378,11 +21378,11 @@ let dec_rows e ts =
 type gcodec = { gk_step : gprog; gk_load : gprog; gk_dump : gprog;
                 gk_rels : rel list; gk_outs : rel list; gk_states : rel list }
 
-(** val pure_copy : rule -> bool **)
+(** val copy_n : int -> rule -> bool **)
 
-let pure_copy r =
-  match keep_vars r with
-  | Some _ -> (=) (length r.body) (Stdlib.Int.succ 0)
+let copy_n m r =
+  match copy_of r with
+  | Some p -> let (_, n0) = p in (=) n0 m
   | None -> false
 
 (** val cgc_next :
@@ -21398,10 +21398,10 @@ let rec cgc_next c rs hs s acc =
     obind (tyof c h) (fun ts ->
       obind (tabof c h) (fun t0 ->
         let rh = rules_of rs h in
-        if existsb pure_copy rh
+        if existsb (copy_n (length ts)) rh
         then obind
                (cg_merge (fun _ -> c) ts
-                 (filter (fun r -> negb (pure_copy r)) rh) XNil)
+                 (filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
                (fun da ->
                let gA = s.gs_ng in
                let s1 = add_def s da in

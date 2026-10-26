@@ -6585,7 +6585,7 @@ val dec_rows : ge -> ty list -> ge
 type gcodec = { gk_step : gprog; gk_load : gprog; gk_dump : gprog;
                 gk_rels : rel list; gk_outs : rel list; gk_states : rel list }
 
-val pure_copy : rule -> bool
+val copy_n : int -> rule -> bool
 
 val cgc_next :
   cctx -> rule list -> (rel * (int * int)) list -> gstate ->
