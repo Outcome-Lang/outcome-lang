@@ -73,6 +73,8 @@
 // ol-maximized while the window is maximized.
 //
 // The OS:
+//   open_url(rid, url)               open a web page (http or https only) in the
+//                                    system's browser
 //   notify(rid, key, title, body)    show an OS notification; clicking it
 //                                    gives notice_clicked (and raises the
 //                                    window the tick names with raise_window,
@@ -105,6 +107,7 @@ output exec(rid: int, id: int, cmd: str, cwd: str)
 input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
+output open_url(rid: int, url: str)
 input  piped(rid: int, id: int, code: int)
 
 output pick_folder(rid: int, key: int, title: str)

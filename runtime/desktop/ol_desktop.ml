@@ -647,6 +647,12 @@ let flush_titles () =
       | _ -> ())
     procs
 
+(* a web page in the system's browser: only http and https *)
+let open_web url =
+  let low = String.lowercase_ascii url in
+  let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
+  if (starts "https://" || starts "http://") && not (String.exists (fun c -> Char.code c < 32) url) then open_url url
+
 (* ---------- the page ---------- *)
 
 let replace_all ~sub ~by s =
@@ -822,6 +828,7 @@ let tick ?viewer (given : (string * C.value list) list) =
        | [ _; C.VInt key; C.VStr t ] :: _ ->
            wv_pick_folder (match viewer with Some w -> w | None -> -1) (Z.to_int key) t
        | _ -> ());
+      List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
       reconcile_windows out;
       List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");
       render_all ~set_text:(rows "set_text") ()
@@ -944,10 +951,7 @@ let on_call wid name id req =
              pump ())
      | "__ol_window", JArr [ JStr action ] -> wv_window wid action
      (* a link a page (a terminal) was asked to open: only web pages *)
-     | "__ol_open", JArr [ JStr url ] ->
-         let low = String.lowercase_ascii url in
-         let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
-         if (starts "https://" || starts "http://") && not (String.exists (fun c -> Char.code c < 32) url) then open_url url
+     | "__ol_open", JArr [ JStr url ] -> open_web url
      | "__ol_pty_input", JArr [ JNum id; JStr text ] -> (
          match Hashtbl.find_opt procs (int_of_float id) with
          | Some p when p.alive ->
