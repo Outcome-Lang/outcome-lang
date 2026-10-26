@@ -824,6 +824,20 @@ module Z =
   | 1 -> mod_big_int x y
   | _ -> add_big_int y (add_int_big_int 1 (mod_big_int (add_int_big_int (-1) x) y)))
 
+  (** val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let geb x y =
+    match compare x y with
+    | Lt -> false
+    | _ -> true
+
+  (** val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let gtb x y =
+    match compare x y with
+    | Gt -> true
+    | _ -> false
+
   (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
 
   let eq_dec = Big_int_Z.eq_big_int
@@ -5831,6 +5845,585 @@ let db_okb d d0 =
     match cols d (fst f) with
     | Some ts -> check_values (snd f) ts
     | None -> false) d0
+
+(** val user_name : string -> bool **)
+
+let user_name x =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ -> true)
+    (fun c _ -> negb ((=) c '%'))
+    x
+
+(** val ticks : int -> string **)
+
+let rec ticks k =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> "")
+    (fun k0 ->
+    (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('\'', (ticks k0)))
+    k
+
+(** val tmp : int -> string **)
+
+let tmp k =
+  (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('%', (ticks k))
+
+(** val wild : int -> string **)
+
+let wild k =
+  (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('%',
+    ((* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('w', (ticks k))))
+
+type sbin =
+| SAdd
+| SSub
+| SMul
+| SDiv
+| SMod
+| SLt
+| SLe
+| SGt
+| SGe
+| SEq
+| SNe
+| SAnd
+| SOr
+| SConcat
+
+type sexpr =
+| SVar of string
+| SConst of value * ty
+| SUn of unop * sexpr
+| SBin of sbin * sexpr * sexpr
+| SStarts of sexpr * sexpr
+| SPair of sexpr * sexpr
+| SFst of sexpr
+| SSnd of sexpr
+| SIf of sexpr * sexpr * sexpr
+| SLet of string * sexpr * sexpr
+| SNil of ty
+| SCons of sexpr * sexpr
+| SFold of sexpr * sexpr * string * string * sexpr
+| SCall of string * sargs
+and sargs =
+| SANil
+| SACons of sexpr * sargs
+
+type sfns = (string * (string list * sexpr)) list
+
+(** val sbin_eval : sbin -> value -> value -> value option **)
+
+let sbin_eval o a b =
+  match o with
+  | SAdd ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.add x y))
+                  | _ -> None)
+     | _ -> None)
+  | SSub ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.sub x y))
+                  | _ -> None)
+     | _ -> None)
+  | SMul ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.mul x y))
+                  | _ -> None)
+     | _ -> None)
+  | SDiv ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.div x y))
+                  | _ -> None)
+     | _ -> None)
+  | SMod ->
+    (match a with
+     | VInt x ->
+       (match b with
+        | VInt y -> Some (VInt (Z.modulo x y))
+        | _ -> None)
+     | _ -> None)
+  | SLt ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.ltb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SLe ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.leb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SGt ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.gtb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SGe ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.geb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SEq -> Some (VBool (value_eqb a b))
+  | SNe -> Some (VBool (negb (value_eqb a b)))
+  | SAnd ->
+    (match a with
+     | VBool x ->
+       (match b with
+        | VBool y -> Some (VBool ((&&) x y))
+        | _ -> None)
+     | _ -> None)
+  | SOr ->
+    (match a with
+     | VBool x ->
+       (match b with
+        | VBool y -> Some (VBool ((||) x y))
+        | _ -> None)
+     | _ -> None)
+  | SConcat ->
+    (match a with
+     | VStr x -> (match b with
+                  | VStr y -> Some (VStr ((^) x y))
+                  | _ -> None)
+     | _ -> None)
+
+(** val fold_go :
+    (value -> value -> value option) -> value -> value -> value option **)
+
+let rec fold_go f vi = function
+| VNil -> Some vi
+| VCons (h, t0) ->
+  (match fold_go f vi t0 with
+   | Some va -> f h va
+   | None -> None)
+| _ -> None
+
+(** val seval : sfns -> int -> env -> sexpr -> value option **)
+
+let seval f =
+  let rec seval0 n0 e e0 =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match e0 with
+      | SVar x -> lookup e x
+      | SConst (v, _) -> Some v
+      | SUn (o, a) ->
+        (match seval0 n1 e a with
+         | Some v -> eval_unop o v
+         | None -> None)
+      | SBin (o, a, b) ->
+        (match seval0 n1 e a with
+         | Some x ->
+           (match seval0 n1 e b with
+            | Some y -> sbin_eval o x y
+            | None -> None)
+         | None -> None)
+      | SStarts (s, p) ->
+        (match seval0 n1 e s with
+         | Some v ->
+           (match v with
+            | VStr s0 ->
+              (match seval0 n1 e p with
+               | Some v0 ->
+                 (match v0 with
+                  | VStr p0 ->
+                    Some (VBool
+                      ((fun s1 s2 ->
+     let l1 = String.length s1 and l2 = String.length s2 in
+     l1 <= l2 && String.sub s2 0 l1 = s1)
+                        p0 s0))
+                  | _ -> None)
+               | None -> None)
+            | _ -> None)
+         | None -> None)
+      | SPair (a, b) ->
+        (match seval0 n1 e a with
+         | Some x ->
+           (match seval0 n1 e b with
+            | Some y -> Some (VPair (x, y))
+            | None -> None)
+         | None -> None)
+      | SFst a ->
+        (match seval0 n1 e a with
+         | Some v -> (match v with
+                      | VPair (x, _) -> Some x
+                      | _ -> None)
+         | None -> None)
+      | SSnd a ->
+        (match seval0 n1 e a with
+         | Some v -> (match v with
+                      | VPair (_, y) -> Some y
+                      | _ -> None)
+         | None -> None)
+      | SIf (c, a, b) ->
+        (match seval0 n1 e c with
+         | Some v ->
+           (match v with
+            | VBool b0 -> if b0 then seval0 n1 e a else seval0 n1 e b
+            | _ -> None)
+         | None -> None)
+      | SLet (x, a, b) ->
+        (match seval0 n1 e a with
+         | Some v -> seval0 n1 ((x, v) :: e) b
+         | None -> None)
+      | SNil _ -> Some VNil
+      | SCons (h, tl) ->
+        (match seval0 n1 e h with
+         | Some x ->
+           (match seval0 n1 e tl with
+            | Some y -> Some (VCons (x, y))
+            | None -> None)
+         | None -> None)
+      | SFold (l0, i, x, acc, b) ->
+        (match seval0 n1 e l0 with
+         | Some vl ->
+           (match seval0 n1 e i with
+            | Some vi ->
+              fold_go (fun h va -> seval0 n1 ((x, h) :: ((acc, va) :: e)) b)
+                vi vl
+            | None -> None)
+         | None -> None)
+      | SCall (f0, args) ->
+        (match lookup f f0 with
+         | Some p ->
+           let (ps, body0) = p in
+           (match seval_args n1 e args with
+            | Some vs ->
+              if (=) (length ps) (length vs)
+              then seval0 n1 (combine ps vs) body0
+              else None
+            | None -> None)
+         | None -> None))
+      n0
+  and seval_args n0 e a =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match a with
+      | SANil -> Some []
+      | SACons (x, r) ->
+        (match seval0 n1 e x with
+         | Some v ->
+           (match seval_args n1 e r with
+            | Some vs -> Some (v :: vs)
+            | None -> None)
+         | None -> None))
+      n0
+  in seval0
+
+(** val sfv : sexpr -> string list **)
+
+let rec sfv = function
+| SVar x -> x :: []
+| SUn (_, a) -> sfv a
+| SBin (_, a, b) -> app (sfv a) (sfv b)
+| SStarts (a, b) -> app (sfv a) (sfv b)
+| SPair (a, b) -> app (sfv a) (sfv b)
+| SFst a -> sfv a
+| SSnd a -> sfv a
+| SIf (c, a, b) -> app (sfv c) (app (sfv a) (sfv b))
+| SLet (x, a, b) ->
+  app (sfv a)
+    (filter (fun y ->
+      negb ((fun (a : string) b -> a == b || String.equal a b) y x)) 
+      (sfv b))
+| SCons (a, b) -> app (sfv a) (sfv b)
+| SFold (l0, i, x, acc, b) ->
+  app (sfv l0)
+    (app (sfv i)
+      (filter (fun y ->
+        (&&) (negb ((fun (a : string) b -> a == b || String.equal a b) y x))
+          (negb ((fun (a : string) b -> a == b || String.equal a b) y acc)))
+        (sfv b)))
+| SCall (_, args) -> sfv_args args
+| _ -> []
+
+(** val sfv_args : sargs -> string list **)
+
+and sfv_args = function
+| SANil -> []
+| SACons (x, r) -> app (sfv x) (sfv_args r)
+
+(** val tr_bin : sbin -> expr -> expr -> expr **)
+
+let tr_bin o a b =
+  match o with
+  | SAdd -> EBin (OAdd, a, b)
+  | SSub -> EBin (OSub, a, b)
+  | SMul -> EBin (OMul, a, b)
+  | SDiv -> EBin (ODiv, a, b)
+  | SMod -> EBin (OMod, a, b)
+  | SLt -> EBin (OLt, a, b)
+  | SLe -> EBin (OLe, a, b)
+  | SGt -> EBin (OLt, b, a)
+  | SGe -> EBin (OLe, b, a)
+  | SEq -> EBin (OEq, a, b)
+  | SNe -> EUn (ONot, (EBin (OEq, a, b)))
+  | SAnd -> EBin (OAnd, a, b)
+  | SOr -> EBin (OOr, a, b)
+  | SConcat -> EBin (OConcat, a, b)
+
+(** val bind_tmps : int -> expr list -> expr -> expr **)
+
+let rec bind_tmps k args b =
+  match args with
+  | [] -> b
+  | a :: r -> ELet ((tmp k), a, (bind_tmps (Stdlib.Int.succ k) r b))
+
+(** val bind_params : int -> string list -> expr -> expr **)
+
+let rec bind_params k ps b =
+  match ps with
+  | [] -> b
+  | p :: r -> bind_params (Stdlib.Int.succ k) r (ELet (p, (EVar (tmp k)), b))
+
+(** val closed_in : string list -> sexpr -> bool **)
+
+let closed_in ps body0 =
+  forallb (fun x ->
+    existsb ((fun (a : string) b -> a == b || String.equal a b) x) ps)
+    (sfv body0)
+
+(** val sxtr : sfns -> int -> sexpr -> expr option **)
+
+let sxtr f =
+  let rec sxtr0 n0 e =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match e with
+      | SVar x -> if user_name x then Some (EVar x) else None
+      | SConst (v, t0) -> Some (EConst (v, t0))
+      | SUn (o, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EUn (o, a'))
+         | None -> None)
+      | SBin (o, a, b) ->
+        (match sxtr0 n1 a with
+         | Some a' ->
+           (match sxtr0 n1 b with
+            | Some b' -> Some (tr_bin o a' b')
+            | None -> None)
+         | None -> None)
+      | SStarts (s, p) ->
+        (match sxtr0 n1 s with
+         | Some s' ->
+           (match sxtr0 n1 p with
+            | Some p' -> Some (EBin (OPrefix, p', s'))
+            | None -> None)
+         | None -> None)
+      | SPair (a, b) ->
+        (match sxtr0 n1 a with
+         | Some a' ->
+           (match sxtr0 n1 b with
+            | Some b' -> Some (EPair (a', b'))
+            | None -> None)
+         | None -> None)
+      | SFst a ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EFst a')
+         | None -> None)
+      | SSnd a ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (ESnd a')
+         | None -> None)
+      | SIf (c, a, b) ->
+        (match sxtr0 n1 c with
+         | Some c' ->
+           (match sxtr0 n1 a with
+            | Some a' ->
+              (match sxtr0 n1 b with
+               | Some b' -> Some (EIf (c', a', b'))
+               | None -> None)
+            | None -> None)
+         | None -> None)
+      | SLet (x, a, b) ->
+        if user_name x
+        then (match sxtr0 n1 a with
+              | Some a' ->
+                (match sxtr0 n1 b with
+                 | Some b' -> Some (ELet (x, a', b'))
+                 | None -> None)
+              | None -> None)
+        else None
+      | SNil t0 -> Some (ENil t0)
+      | SCons (h, tl) ->
+        (match sxtr0 n1 h with
+         | Some h' ->
+           (match sxtr0 n1 tl with
+            | Some t' -> Some (ECons (h', t'))
+            | None -> None)
+         | None -> None)
+      | SFold (l0, i, x, acc, b) ->
+        if (&&) (user_name x) (user_name acc)
+        then (match sxtr0 n1 l0 with
+              | Some l' ->
+                (match sxtr0 n1 i with
+                 | Some i' ->
+                   (match sxtr0 n1 b with
+                    | Some b' -> Some (EFold (l', i', x, acc, b'))
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+        else None
+      | SCall (f0, args) ->
+        (match lookup f f0 with
+         | Some p ->
+           let (ps, body0) = p in
+           if (&&) (forallb user_name ps) (closed_in ps body0)
+           then (match sxtr0 n1 body0 with
+                 | Some body' ->
+                   (match sxtr_args n1 args with
+                    | Some args' ->
+                      if (=) (length ps) (length args')
+                      then Some (bind_tmps 0 args' (bind_params 0 ps body'))
+                      else None
+                    | None -> None)
+                 | None -> None)
+           else None
+         | None -> None))
+      n0
+  and sxtr_args n0 a =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match a with
+      | SANil -> Some []
+      | SACons (x, r) ->
+        (match sxtr0 n1 x with
+         | Some x' ->
+           (match sxtr_args n1 r with
+            | Some r' -> Some (x' :: r')
+            | None -> None)
+         | None -> None))
+      n0
+  in sxtr0
+
+type sarg =
+| SAVar of string
+| SAWild
+| SAConst of value
+
+type spf =
+| SPGuard of sexpr
+| SPAtom of rel * sarg list
+| SPAnd of spf * spf
+| SPOr of spf * spf
+
+type sprop = string option list * spf
+
+(** val tr_sarg : sarg -> pat option **)
+
+let tr_sarg = function
+| SAVar x -> if user_name x then Some (PVar x) else None
+| SAWild -> Some PWild
+| SAConst c -> Some (PConst c)
+
+(** val tr_sargs : sarg list -> pat list option **)
+
+let rec tr_sargs = function
+| [] -> Some []
+| a :: r ->
+  (match tr_sarg a with
+   | Some p ->
+     (match tr_sargs r with
+      | Some ps -> Some (p :: ps)
+      | None -> None)
+   | None -> None)
+
+(** val tr_spf : sfns -> int -> spf -> pf option **)
+
+let rec tr_spf f n0 = function
+| SPGuard e ->
+  (match sxtr f n0 e with
+   | Some e' -> Some (PfGuard e')
+   | None -> None)
+| SPAtom (r, args) ->
+  (match tr_sargs args with
+   | Some ps -> Some (PfAtom (r, ps))
+   | None -> None)
+| SPAnd (a, b) ->
+  (match tr_spf f n0 a with
+   | Some a' ->
+     (match tr_spf f n0 b with
+      | Some b' -> Some (PfAnd (a', b'))
+      | None -> None)
+   | None -> None)
+| SPOr (a, b) ->
+  (match tr_spf f n0 a with
+   | Some a' ->
+     (match tr_spf f n0 b with
+      | Some b' -> Some (PfOr (a', b'))
+      | None -> None)
+   | None -> None)
+
+(** val col_names : int -> string option list -> string list **)
+
+let rec col_names k = function
+| [] -> []
+| o :: cs ->
+  (match o with
+   | Some x -> x :: (col_names (Stdlib.Int.succ k) cs)
+   | None -> (wild k) :: (col_names (Stdlib.Int.succ k) cs))
+
+(** val tr_sprop : sfns -> int -> sprop -> prop option **)
+
+let tr_sprop f n0 p =
+  if forallb (fun c -> match c with
+                       | Some x -> user_name x
+                       | None -> true)
+       (fst p)
+  then (match tr_spf f n0 (snd p) with
+        | Some b -> Some { pvars0 = (col_names 0 (fst p)); pbody = b }
+        | None -> None)
+  else None
+
+(** val col_index : string list -> string -> int option **)
+
+let rec col_index cols0 x =
+  match cols0 with
+  | [] -> None
+  | c :: cs ->
+    if (fun (a : string) b -> a == b || String.equal a b) x c
+    then Some 0
+    else (match col_index cs x with
+          | Some i -> Some (Stdlib.Int.succ i)
+          | None -> None)
+
+(** val tr_cols : string list -> string list -> int list option **)
+
+let rec tr_cols cols0 = function
+| [] -> Some []
+| x :: r ->
+  (match col_index cols0 x with
+   | Some i ->
+     (match tr_cols cols0 r with
+      | Some is -> Some (i :: is)
+      | None -> None)
+   | None -> None)
 
 (** val l : string -> char list **)
 

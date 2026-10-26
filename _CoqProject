@@ -11,6 +11,7 @@ theories/Semantics.v
 theories/Termination.v
 theories/Outcomes.v
 theories/Props.v
+theories/Surface.v
 theories/Protocol.v
 theories/Platform.v
 theories/Replica.v

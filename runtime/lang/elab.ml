@@ -297,6 +297,67 @@ let constant_value c (e : expr) (t : sty) : C.value =
   if t' <> t then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
   match C.eval [] ce with Some v -> v | None -> error e.pos "this constant does not evaluate"
 
+(* ---------- the surface tree, for the verified translation ----------
+
+   A property's conditions go to the checkers through Surface.sxtr, proved to
+   mean what the surface language says (Surface.tr_eval): [surf] only copies
+   the program's tree, with the operators as written and calls not inlined.
+   [elab] has type-checked the expression already; types are only needed for
+   the annotations of constants and empty lists (which the verified checker
+   checks again, with the rest). *)
+let surf_bin = function
+  | "+" -> C.SAdd | "-" -> C.SSub | "*" -> C.SMul | "/" -> C.SDiv | "%" -> C.SMod
+  | "<" -> C.SLt | "<=" -> C.SLe | ">" -> C.SGt | ">=" -> C.SGe | "==" -> C.SEq | "!=" -> C.SNe
+  | "&&" -> C.SAnd | "||" -> C.SOr | "++" -> C.SConcat
+  | op -> failwith ("surf: operator " ^ op)
+
+let builtin_un = function
+  | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
+  | "int" -> Some C.OParseInt | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper
+  | _ -> None
+
+let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
+  let s = surf c env in
+  match e.e with
+  | EInt n -> C.SConst (C.VInt (Zint.z_of_int n), C.TInt)
+  | EStr x -> C.SConst (C.VStr x, C.TStr)
+  | EBool b -> C.SConst (C.VBool b, C.TBool)
+  | EUnit -> C.SConst (C.VUnit, C.TUnit)
+  | EVar x -> C.SVar x
+  | EUn ("!", a) -> C.SUn (C.ONot, s a)
+  | EUn (_, a) -> C.SUn (C.ONeg, s a)
+  | EBin ("::", a, b) -> C.SCons (s a, s b)
+  | EBin (op, a, b) -> C.SBin (surf_bin op, s a, s b)
+  | ETuple es ->
+      let rec go = function [ a ] -> s a | a :: r -> C.SPair (s a, go r) | [] -> assert false in
+      go es
+  | EProj (a, 0) -> C.SFst (s a)
+  | EProj (a, _) -> C.SSnd (s a)
+  | EList es ->
+      let t = core_ty (snd (elab c env (List.hd es))) in
+      List.fold_right (fun a acc -> C.SCons (s a, acc)) es (C.SNil t)
+  | ENil t -> C.SNil (core_ty t)
+  | EIf (x, a, b) -> C.SIf (s x, s a, s b)
+  | ELet (x, a, b) ->
+      let _, ta = elab c env a in
+      C.SLet (x, s a, surf c ((x, ta) :: env) b)
+  | EFold (l, i, x, acc, b) ->
+      let _, tl = elab c env l and _, ti = elab c env i in
+      let te = match tl with TyList te -> te | _ -> assert false in
+      C.SFold (s l, s i, x, acc, surf c ((x, te) :: (acc, ti) :: env) b)
+  | ECall ("starts_with", [ a; p ]) -> C.SStarts (s a, s p)
+  | ECall (f, [ a ]) when builtin_un f <> None -> C.SUn (Option.get (builtin_un f), s a)
+  | ECall (f, args) -> C.SCall (f, List.fold_right (fun a acc -> C.SACons (s a, acc)) args C.SANil)
+  | EWild -> assert false
+
+(* the program's functions, as the surface language has them *)
+let surf_fns (c : ctx) : C.sfns =
+  List.map (fun (f, (params, body, _)) -> (f, (List.map fst params, surf c params body))) c.fns
+
+(* fuel for the verified translation: it spends one unit per node of the
+   inlined tree, and is never short with this much *)
+let surf_fuel = 1 lsl 30
+
 (* ---------- rule bodies ---------- *)
 
 let rel_info c name p =
@@ -591,7 +652,32 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
   if ri.role = RState && (not d.pnext) && mentions_rel c d.prhs then
     error d.ppos
       "a property of state can only constrain its own columns: state carries over to the next tick, the other facts of this tick do not";
-  (d.prel, { C.pvars0 = names; pbody = to_pf d.prhs })
+  (* [to_pf] checks the property and says what is wrong with it; what the
+     checkers get is the verified translation of its surface tree
+     (Surface.tr_sprop_ok: it holds of a fact exactly when the property as
+     written does) *)
+  ignore (to_pf d.prhs);
+  let rec to_spf (e : expr) : C.spf =
+    match e.e with
+    | EBin ("&&", a, b) when mentions_rel c e -> C.SPAnd (to_spf a, to_spf b)
+    | EBin ("||", a, b) when mentions_rel c e -> C.SPOr (to_spf a, to_spf b)
+    | ECall (r, args) when List.mem_assoc r c.rels ->
+        let ri' = rel_info c r e.pos in
+        C.SPAtom
+          ( r,
+            List.map2
+              (fun (_, t) (a : expr) ->
+                match a.e with
+                | EWild -> C.SAWild
+                | EVar x -> C.SAVar x
+                | _ -> C.SAConst (constant_value c a t))
+              ri'.cols args )
+    | _ -> C.SPGuard (surf c env e)
+  in
+  let cols = List.map (fun (a : expr) -> match a.e with EVar x -> Some x | _ -> None) d.pargs in
+  match C.tr_sprop (surf_fns c) surf_fuel (cols, to_spf d.prhs) with
+  | Some pr -> (d.prel, pr)
+  | None -> error d.ppos "internal compiler error: the verified translation (Surface.v) refuses this property"
 
 (* ---------- explaining a property the checker could not prove ---------- *)
 
@@ -2185,14 +2271,17 @@ let compile ?(file = "") (src : string) : program =
       let deps = Egress.infer prog init input_cols (net_elems c rels net_decls) in
       List.split (List.map (net_contract c rels rules prog init deps) net_decls)
   in
-  let col_index name col p =
+  (* the columns named, by the verified Surface.tr_cols (tr_key_ok: each is
+     the column of that name); a name no column has is an error *)
+  let col_indexes name cols p =
     let ri = rel_info c name p in
-    let rec go i = function
-      | [] -> error p "%s has no column %s" name col
-      | (cn, _) :: rest -> if cn = col then i else go (i + 1) rest
-    in
-    go 0 ri.cols
+    match C.tr_cols (List.map fst ri.cols) cols with
+    | Some is -> is
+    | None ->
+        let missing = List.find (fun col -> not (List.mem_assoc col ri.cols)) cols in
+        error p "%s has no column %s" name missing
   in
+  let col_index name col p = List.hd (col_indexes name [ col ] p) in
   (* outcomes, each with whether it may stay a run-time check ([checked ...]) and its position *)
   let outcome_decls =
     List.filter_map
@@ -2208,7 +2297,7 @@ let compile ?(file = "") (src : string) : program =
   let keys_c =
     List.filter_map
       (function
-        | DKey (name, cols, p), chk -> Some ((name, List.map (fun cn -> col_index name cn p) cols), chk, p)
+        | DKey (name, cols, p), chk -> Some ((name, col_indexes name cols p), chk, p)
         | _ -> None)
       outcome_decls
   in

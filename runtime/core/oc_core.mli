@@ -186,6 +186,10 @@ module Z :
 
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
@@ -2457,6 +2461,99 @@ val pf_check : db -> env -> pf -> bool
 val inv_check : props -> db -> db -> bool
 
 val db_okb : reldecl list -> db -> bool
+
+val user_name : string -> bool
+
+val ticks : int -> string
+
+val tmp : int -> string
+
+val wild : int -> string
+
+type sbin =
+| SAdd
+| SSub
+| SMul
+| SDiv
+| SMod
+| SLt
+| SLe
+| SGt
+| SGe
+| SEq
+| SNe
+| SAnd
+| SOr
+| SConcat
+
+type sexpr =
+| SVar of string
+| SConst of value * ty
+| SUn of unop * sexpr
+| SBin of sbin * sexpr * sexpr
+| SStarts of sexpr * sexpr
+| SPair of sexpr * sexpr
+| SFst of sexpr
+| SSnd of sexpr
+| SIf of sexpr * sexpr * sexpr
+| SLet of string * sexpr * sexpr
+| SNil of ty
+| SCons of sexpr * sexpr
+| SFold of sexpr * sexpr * string * string * sexpr
+| SCall of string * sargs
+and sargs =
+| SANil
+| SACons of sexpr * sargs
+
+type sfns = (string * (string list * sexpr)) list
+
+val sbin_eval : sbin -> value -> value -> value option
+
+val fold_go :
+  (value -> value -> value option) -> value -> value -> value option
+
+val seval : sfns -> int -> env -> sexpr -> value option
+
+val sfv : sexpr -> string list
+
+val sfv_args : sargs -> string list
+
+val tr_bin : sbin -> expr -> expr -> expr
+
+val bind_tmps : int -> expr list -> expr -> expr
+
+val bind_params : int -> string list -> expr -> expr
+
+val closed_in : string list -> sexpr -> bool
+
+val sxtr : sfns -> int -> sexpr -> expr option
+
+type sarg =
+| SAVar of string
+| SAWild
+| SAConst of value
+
+type spf =
+| SPGuard of sexpr
+| SPAtom of rel * sarg list
+| SPAnd of spf * spf
+| SPOr of spf * spf
+
+type sprop = string option list * spf
+
+val tr_sarg : sarg -> pat option
+
+val tr_sargs : sarg list -> pat list option
+
+val tr_spf : sfns -> int -> spf -> pf option
+
+val col_names : int -> string option list -> string list
+
+val tr_sprop : sfns -> int -> sprop -> prop option
+
+val col_index : string list -> string -> int option
+
+val tr_cols : string list -> string list -> int list option
 
 val l : string -> char list
 
