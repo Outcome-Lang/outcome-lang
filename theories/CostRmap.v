@@ -318,7 +318,7 @@ Section Bounds.
   Lemma keys_in_set : forall m r fs, keys_in KS m -> In (VStr r) KS -> keys_in KS (rm_set m r fs).
   Proof. intros m r fs H Hk. unfold rm_set. apply keys_in_add; assumption. Qed.
 
-  Lemma keys_in_clear : forall rs m, keys_in KS m -> (forall r, In r rs -> In (VStr r) KS) -> keys_in KS (rm_clear rs m).
+  Lemma keys_in_clear : forall (rs : list rel) m, keys_in KS m -> (forall r, In r rs -> In (VStr r) KS) -> keys_in KS (rm_clear rs m).
   Proof.
     intros rs m H Hr. unfold rm_clear. apply (fold_left_inv (keys_in KS)); [| exact H].
     intros m0 r H0 Hin. apply keys_in_set; auto.
@@ -339,7 +339,7 @@ Section Bounds.
   Lemma rm_set_c_le : forall m r, keys_in KS m -> In (VStr r) KS -> rm_set_c m r <= MC + 1.
   Proof. intros m r H Hr. unfold rm_set_c. pose proof (add_mc m (VStr r) H (HKS _ Hr)). lia. Qed.
 
-  Lemma rm_clear_c_le : forall rs m, keys_in KS m -> (forall r, In r rs -> In (VStr r) KS) ->
+  Lemma rm_clear_c_le : forall (rs : list rel) m, keys_in KS m -> (forall r, In r rs -> In (VStr r) KS) ->
     rm_clear_c rs m <= 1 + length rs * (MC + 1).
   Proof.
     intros rs m H Hr. unfold rm_clear_c. apply (fold_c_const (keys_in KS)); [| exact H].
@@ -376,7 +376,7 @@ Section Bounds.
 
   (** Indexing relations [rels], each with at most [n] facts of size at most
       [F]. *)
-  Lemma rm_index_c_le : forall rels m n F, keys_in KS m -> (forall r, In r rels -> In (VStr r) KS) ->
+  Lemma rm_index_c_le : forall (rels : list rel) m n F, keys_in KS m -> (forall r, In r rels -> In (VStr r) KS) ->
     (forall r, In r rels -> length (rm_get m (VStr r)) <= n /\ fbd F (rm_get m (VStr r))) ->
     rm_index_c rels m <= 1 + length rels * (2 * MC + 3 * (n + 1) * (F + 6)).
   Proof.

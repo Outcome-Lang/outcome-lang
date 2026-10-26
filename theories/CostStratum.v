@@ -165,7 +165,7 @@ Section Stratum.
   Variable KS : list value.
   Hypothesis HKL : forall k, In k KS -> vsize k <= L.
 
-  Lemma rm_index_c_le' : forall rels m, mbd ct sz A L MCc sg KS m -> (forall r, In r rels -> In (VStr r) KS) ->
+  Lemma rm_index_c_le' : forall (rels : list rel) m, mbd ct sz A L MCc sg KS m -> (forall r, In r rels -> In (VStr r) KS) ->
     rm_index_c rels m <= 1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) rels).
   Proof.
     intros rels m Hm Hr. pose proof Hm as [Hk [W [HMC Hrel]]]. unfold rm_index_c.
