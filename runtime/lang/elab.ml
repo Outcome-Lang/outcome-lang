@@ -170,7 +170,13 @@ let fits (e : expr) have want = have = want || (want = TyHtml && have = TyStr &&
 let html_hint want have =
   if want = TyHtml && have = TyStr then
     ": write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust"
-  else ""
+  else
+    match (want, have) with
+    | _, TyEnum n when (match nominal_of n with Some (b, _) -> b = want | None -> false) ->
+        Printf.sprintf ": a %s is not a %s; write x.value for the %s it holds" n (show_sty want) (show_sty want)
+    | TyEnum n, _ when (match nominal_of n with Some (b, _) -> b = have | None -> false) ->
+        Printf.sprintf ": write %s(x) to make a %s from a %s" n n (show_sty have)
+    | _ -> ""
 
 let core_role = function
   | RInput -> C.Input
@@ -5374,9 +5380,13 @@ let compile ?(file = "") (src : string) : program =
                 let why = answer_why a in
                 (* a confirmed example (it ends a line) already says what the case is *)
                 let confirmed = String.length why > 0 && why.[String.length why - 1] = '\n' in
-                Printf.sprintf "cannot prove %s%s%s" (answer_text a) why
+                Printf.sprintf "cannot prove %s%s%s%s" (answer_text a) why
                   (if gave || (confirmed && answer_parts a = []) then ""
-                   else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ()) ))
+                   else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ())
+                  (if src = "request" && List.exists (function DRoute _ -> true | _ -> false) written then
+                     "\nWith routes, this line is not needed: each route's view, its #bad view and unrouted get an \
+                      answers of their own, proved, and together they cover every request. Drop it."
+                   else "") ))
         answers_c
   in
   (match unproved with
