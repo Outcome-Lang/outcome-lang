@@ -518,6 +518,16 @@ let () =
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
+  | _ :: "worker" :: file :: rest ->
+      (* a remote worker for servers of this program (Remote) *)
+      let p = compile file in
+      let rec arg name = function x :: v :: _ when x = name -> Some v | _ :: r -> arg name r | [] -> None in
+      let num name dflt =
+        match arg name rest with
+        | None -> dflt
+        | Some v -> (match int_of_string_opt v with Some k when k >= 1 -> k | _ -> Printf.eprintf "%s takes a positive number\n" name; exit 2)
+      in
+      Server.serve_worker p ~port:(num "--listen" 9200) ~workers:(num "--workers" (min 8 (Pool.recommended ())))
   | _ :: "run" :: file :: rest ->
       let p = compile file in
       summary ~cache:!cache_note p;
@@ -525,7 +535,8 @@ let () =
       let client = client_of file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->
+            opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -550,11 +561,13 @@ let () =
           (arg "--standby" rest)
       in
       (try
-         Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby ~port ~db_path ~import ~client
+         Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
+           ~remote_workers:(match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [])
+           ~port ~db_path ~import ~client
            ?record:(record_opt rest) ~dir:(Filename.dirname file)
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

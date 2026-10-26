@@ -768,7 +768,9 @@ let drain_some st =
       let start = !committed_n in
       while not (Queue.is_empty waiting) && !committed_n - start < group_limit do
         if !width = 0 then width := Pool.size pl;
-        let n = min !width (Queue.length waiting) in
+        (* this machine's domains take [local] ticks, remote workers the rest *)
+        let n = min (!width + Remote.capacity ()) (Queue.length waiting) in
+        let local = min n !width in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
         let s = st.db and p = st.program in
         let ok inputs state' out = violations p inputs state' out = [] in
@@ -777,7 +779,9 @@ let drain_some st =
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
-        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        let jobs = if n > local then Remote.dispatch s (Array.map (fun it -> it.inputs) batch) local else [] in
+        Pool.run pl local (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        Remote.collect jobs results Fun.id;
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
         (* the results before the first that raised *)
@@ -1433,7 +1437,15 @@ let swap st ~db_path (p : Elab.program) =
   st.program <- p;
   st.db <- db
 
-let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby (p : Elab.program) ~port ~db_path ~import ~client =
+(* A remote worker (Remote): computes the ticks of a server's batches. *)
+let serve_worker (p : Elab.program) ~port ~workers =
+  Gcconf.apply ();
+  let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
+  let ok inputs state' out = violations p inputs state' out = [] in
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d ok (fuel ()) p.Elab.prog s inp) with _ -> None)
+
+let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -1452,9 +1464,10 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby (p : E
   (match replicate_to with Some target -> Replication.connect p target st.db st.last_rid | None -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. *)
-  if workers > 1 && dev = None then begin
+  if (workers > 1 || remote_workers <> []) && dev = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
+      Remote.connect p remote_workers;
       Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers
         (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial");
       Sys.set_signal Sys.sigterm

@@ -1448,6 +1448,32 @@ again wastes, on average, more than half of what running them in parallel took, 
 runtime takes fewer at a time, and tries more again after a while (`OL_PAR_FIXED=1`
 keeps every batch as wide as the workers); this only changes speed, never results.
 
+### Workers on other machines
+
+```
+ol worker app.ol --listen 9200 --workers 8                      # on each worker machine
+ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200
+```
+
+A batch can also be computed partly on other machines. Each remote worker keeps a copy
+of the state. For each batch it is sent the changes since its last batch and its share
+of the inputs. It computes each tick on the batch's state with the same verified core
+(`Partition.step_d`) and sends the results back. The server commits the whole batch as
+it does for its own domains, through `Partition.sched` (or `Parallel.commit_count`).
+`sched_serial` holds whoever computed each result, as long as it was computed on the
+batch's state, so clients still see a serial run. The worker checks that its copy has
+the size of the server's state, and refuses a server running another program (by a
+digest of the compiled core). A worker that fails or goes away only means its ticks run
+again here.
+
+This spreads the work of computing ticks, not the state: the server holds the state
+and orders every tick, like a sequencer. Splitting the state itself across machines (a
+shard per group of partitions, which needs local ticks on disjoint partitions to be
+proved to commute) is not done. Remote workers pay off when ticks are expensive
+compared to a round trip and the size of a batch's changes. `parcheck` takes
+`OL_REMOTE=host:port`: run against a worker in another container, its parallel runs of
+`bench/rooms.ol` agree with serial ones.
+
 ### Partitions
 
 ```
