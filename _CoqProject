@@ -48,6 +48,7 @@ theories/CostAgg.v
 theories/CostRule.v
 theories/CostStratum.v
 theories/CostStrata.v
+theories/CostIx.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
