@@ -303,7 +303,10 @@ const PARTITIONS: string[] = [
 async function parity(): Promise<void> {
   const settings = { command: [], root: repo, timeoutMs: 60000 };
   const progs = [
-    ...olFiles(repo).map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined })),
+    // a module with parameters is only compiled through its instances (the built-in checker also checks it on its own)
+    ...olFiles(repo)
+      .map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined }))
+      .filter((p) => !/^(param|export) /m.test(p.src)),
     ...MUTATIONS.map((m, i) => ({ name: `mutation ${i}: ${m.split("\n").join(" / ")}`, src: BASE + m + "\n", file: undefined })),
     ...(existsSync(path.join(repo, "theories", "Partition.v")) ? PARTITIONS : []).map((m, i) => ({
       name: `partition ${i}: ${m.split("\n").join(" / ")}`, src: PBASE + m + "\n", file: undefined,
@@ -422,7 +425,7 @@ function features(): void {
 
   const tsrc = "state s(a: ";
   const tdoc = TextDocument.create("file:///t.ol", "outcome-lang", 1, tsrc);
-  ok(F.completion(tdoc, analyze(tsrc), tsrc.length).map((i) => i.label).join() === "int,str,bool,unit,list", "type completion");
+  ok(F.completion(tdoc, analyze(tsrc), tsrc.length).map((i) => i.label).join() === "int,str,bool,unit,list,option,html", "type completion");
 
   // Error recovery: a broken rule does not hide the rest of the file.
   const bsrc = src.replace("view cleared(id: int)", "view cleared(id: int)\ncleared(id :- oops.");
@@ -458,6 +461,7 @@ function features(): void {
   // share ... to viewer by column; eventually; ports, externs, widgets, to net
   const lsrc = [
     "input tick(rid: int)",
+    "input time(rid: int, ms: int)",
     "input clock(rid: int)",
     "from client go(l: str).",
     "state player(l: str, p: int)",
@@ -491,6 +495,82 @@ function features(): void {
   const ua = analyze(usrc, path.join(repo, "examples", "u.ol"));
   ok(ua.syntaxErrors.length === 0 && ua.check.errors.length === 0, `use std modules: ${JSON.stringify(ua.check.errors)}`);
   ok(analyze("use \"nope.ol\".\n", path.join(repo, "examples", "u.ol")).check.errors[0]?.message === "no module nope.ol", "a missing module");
+
+  // Aggregates: count(), sum(e), min(e), max(e) as the last head argument give an int.
+  const fix = (f: string) => path.join(__dirname, "../../test/fixtures", f);
+  const asrc = readFileSync(fix("aggregates.ol"), "utf8");
+  const aa = analyze(asrc, fix("aggregates.ol"));
+  ok(aa.syntaxErrors.length === 0 && aa.check.errors.length === 0, `aggregates check: ${JSON.stringify([...aa.syntaxErrors, ...aa.check.errors])}`);
+  ok(aa.occurrences.some((o) => o.name === "count" && o.kind === "builtin"), "count() is the builtin aggregate");
+  const adoc = TextDocument.create("file:///a.ol", "outcome-lang", 1, asrc);
+  const sumHover = (F.hover(adoc, aa, at(asrc, "sum(p)", 0, 1))?.contents as { value: string }).value;
+  ok(sumHover.includes("sum(e)"), `hover on sum: ${sumHover}`);
+  ok(firstError(asrc.replace("view open(n: int)", "view open(n: str)"))?.message === "count(...) gives an int, but column n of open is a str", "count gives an int");
+  ok(firstError(asrc.replace("spent(i, sum(p))", "spent(i, sum(i))"))?.message === "sum(...) adds up or compares ints, but this is a str", "sum adds up ints");
+  ok(firstError(asrc.replace("open(count())", "open(1, count())"))?.message === "open has 1 columns but the head gives 2", "an aggregate's head arity");
+  ok(firstError("view v(n: int)\nview w(n: int)\nv(count()) :- w(_).\nw(n) :- v(n).\n")?.message.includes("depends on itself through aggregation"), "aggregates stratify");
+  ok(!firstError("fn max(a: int, b: int) = if a > b then a else b.\nview v(n: int)\nv(max(1, 2)) :- 1 == 1.\n"), "a function called max is not the aggregate");
+
+  // to net ... reply json(...): the reply's fields come in as NAME_data
+  ok(aa.check.rels.get("answer_data")?.cols.map((c) => `${c.name.name}: ${c.ty.t}`).join(", ") === "rid: int, id: int, question: str, answer: str, tokens: int",
+    `NAME_data: ${aa.check.rels.get("answer_data")?.cols.map((c) => c.name.name)}`);
+  ok(aa.occurrences.some((o) => o.name === "answer_data" && o.kind === "rel" && o.target === "rel:answer_data"), "NAME_data resolves");
+  ok(firstError(asrc.replace("reply json(answer: str, tokens: int)", "reply json(answer: str, id: int)"))?.message === "the reply's field id has the name of a column of answer_data (rid, or a request field)", "reply fields: names");
+  ok(firstError(asrc.replace("reply json(answer: str, tokens: int)", "reply json(answer: list<str>)"))?.message === "a reply's JSON fields are int, str or bool; answer is a list<str>", "reply fields: types");
+  ok(firstError(asrc.replace("reply json(answer: str, tokens: int).", "reply json(answer: str) reply json(x: int)."))?.message === "answer has one reply clause", "one reply clause");
+  ok(firstError(asrc.replace("answer_data(_, id, _, a, n)", "answer_data(_, id, _, a)"))?.message.startsWith("answer_data has 5 columns"), "NAME_data's columns");
+
+  // Module instances: use FILE as NAME with ..., qualified names, param, export
+  const isrc = readFileSync(fix("instances.ol"), "utf8");
+  const ia = analyze(isrc, fix("instances.ol"));
+  ok(ia.syntaxErrors.length === 0 && ia.check.errors.length === 0, `instances check: ${JSON.stringify([...ia.syntaxErrors, ...ia.check.errors])}`);
+  ok(ia.check.rels.get("per_name.allowed")?.cols.length === 2 && ia.check.rels.has("overall.refused"), "an instance's exports are relations of the program");
+  ok(ia.occurrences.some((o) => o.name === "per_name.allowed" && o.kind === "rel" && o.target === "rel:per_name.allowed"), "a qualified name resolves");
+  const ierr = (from: string, to: string) => firstError(isrc.replace(from, to), fix("instances.ol"))?.message;
+  ok(ierr("per_name.used(k, n)", "per_name.hit(_, k, n)") === "per_name.hit is private to its module (it exports only what it lists in export ...)", "private names of an instance");
+  ok(ierr("per_name.allowed(rid, n)", "per_name.allowed(rid)") === "per_name.allowed has 2 columns but 1 argument was given", "an instance's relation has its columns");
+  ok(ierr("limit = 3,", "limit = 3, lmit = 4,") === "module per_name has no parameter lmit (its parameters: attempt, limit, window)", "unknown parameter");
+  ok(ierr(" with attempt = by_all", "") === "overall needs attempt = RELATION (a relation of the program with the columns of param attempt)", "missing relation parameter");
+  ok(ierr("view by_all(rid: int, key: str)", "view by_all(rid: int, key: int)")?.startsWith("the module's parameter by_all must have the columns (rid: int, key: str)"), "a parameter's columns");
+  ok(ierr("as overall", "as per_name") === "there is already an instance called per_name", "instances have one name each");
+  ok(firstError("use \"std/ratelimit.ol\".\n", fix("instances.ol"))?.message.startsWith("std/ratelimit.ol has parameters: use it as an instance"), "a module with parameters is used as an instance");
+  // without the module (an unsaved file): qualified names are not reported
+  ok(!firstError(isrc), "instances whose module cannot be read are not checked");
+  // the module itself, on its own: its parameters are what it reads
+  const rl = analyze(readFileSync(path.join(repo, "std", "ratelimit.ol"), "utf8"), path.join(repo, "std", "ratelimit.ol"));
+  ok(rl.check.errors.length === 0 && rl.occurrences.some((o) => o.name === "limit" && o.kind === "fn" && o.target === "fn:limit" && !o.isDef), `a module on its own: ${JSON.stringify(rl.check.errors)}`);
+  ok(firstError("param n: int = \"x\".\n")?.message === "expected int here but this has type str", "a parameter's default has its type");
+  ok(firstError("export nope.\n")?.message === "this module exports nope, which it does not declare (a state, a view or a function)", "exports are declared");
+
+  // Records, enums, options, html, and change / delete / add / keep
+  const rsrc = [
+    "input request(rid: int, method: str, path: str)",
+    "input form(rid: int, key: str, value: str)",
+    "output response(rid: int, status: int, ctype: str, body: html)",
+    "enum mode = Open | Closed.",
+    "state item(id: int, m: mode, p: (n: int, label: str))",
+    "key item(id).",
+    "view parsed(rid: int, n: int)",
+    "parsed(rid, n) :- form(rid, \"n\", s), some(n) = int(s).",
+    "fn label(o: option<int>) = match o with none => \"none\" | some(x) => show(x).",
+    "fn rec(n: int) = (n: n, label: label(some(n))).",
+    "add item(rid, Open, rec(n)) :- parsed(rid, n).",
+    "change item(id, Closed, p) :- request(rid, \"POST\", \"/close\"), item(id, Open, p), parsed(rid, id).",
+    "delete item(id, _, _) :- request(rid, \"POST\", \"/delete\"), parsed(rid, id).",
+    "keep item.",
+    "response(rid, 200, \"text/html\", \"<p>\" ++ text(p.label) ++ \"</p>\") :- request(rid, \"GET\", \"/\"), item(_, _, p), p.n > -1.",
+    "response(rid, 404, \"text/html\", if true then \"<p>no</p>\" else raw(\"<b>\")) :- request(rid, \"GET\", \"/x\").",
+    "",
+  ].join("\n");
+  const ra = analyze(rsrc);
+  ok(ra.syntaxErrors.length === 0 && ra.check.errors.length === 0, `records, enums, options, html, updates: ${JSON.stringify([...ra.syntaxErrors, ...ra.check.errors])}`);
+  ok(firstError(rsrc.replace("item(id, Open, p)", "item(id, Opn, p)"))?.message.startsWith("Opn is not a case of any enum"), "a mistyped enum case");
+  ok(firstError(rsrc.replace("text(p.label)", "p.label"))?.message === "column body of response is a html, but this is a str: write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust", "html: text from elsewhere is escaped");
+  ok(firstError(rsrc.replace("text(p.label)", "text(p.label) ++ p.label"))?.message.startsWith("this is a str, joined to html"), "html: text joined to html is escaped");
+  ok(firstError(rsrc.replace("p.n > -1", "p.m > -1"))?.message === "(n: int, label: str) has no field m (its fields: n, label)", "records: fields");
+  ok(firstError(rsrc.replace("key item(id).\n", ""))?.message === "change, delete, add and keep need a key of item: declare one (key item(...).)", "updates need a key");
+  ok(firstError(rsrc.replace("some(n) = int(s)", "some(n) = s"))?.message === "some(x) = e needs an option, but this is a str", "some(x) = e needs an option");
+  ok(firstError(rsrc.replace("enum mode = Open | Closed.", "enum mode = Open | closed."))?.message.startsWith("the cases of an enum start with a capital letter"), "enum cases are capitalized");
 
   // Page templates: their names resolve, and the page's relations are declared.
   const psrc = [
@@ -684,6 +764,21 @@ async function grammar(): Promise<void> {
   has(s2, "widget", "keyword.other.widget");
   has(s2, "net", "storage.modifier.peer");
   has(s2, "llm", "entity.name.type.relation");
+  const s3 = scopes([
+    "use \"std/ratelimit.ol\" as per_name with attempt = tries.",
+    "param limit: int = 5.",
+    "enum mode = Open | Closed.",
+    "keep item.",
+    "to net ask(q: str) post \"https://x\" reply json(answer: str).",
+    "v(count()) :- w(_).",
+  ].join("\n"));
+  has(s3, "as", "keyword.other.use");
+  has(s3, "per_name", "entity.name.namespace");
+  has(s3, "param", "keyword.other.module");
+  has(s3, "enum", "keyword.other.enum");
+  has(s3, "keep", "storage.modifier.next");
+  has(s3, "reply", "keyword.other.reply");
+  has(s3, "count", "support.function.builtin");
   has(s, "/", "keyword.control");
   has(s, "after", "entity.name.function.call"); // the page ended at its brace
   ok(!(s.get("after") ?? []).some((x) => x.startsWith("meta.page")), "grammar: the page ends at its closing brace");

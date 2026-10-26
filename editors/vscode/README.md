@@ -28,8 +28,19 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   `{for ...}` / `{/for}`, `{if ...}` / `{/if}`, `#kind[key]` and `attr={...}`. The template is
   read into the same rules the compiler makes from it, so its errors, hover, go to definition,
   references and rename work inside it too. The outline lists the page's named elements.
-- **Partitions** (`partition R, S by col.`): the compiler's partition check runs while you type,
+- **Partitions** (`partition R, S by col.`, one or more): the compiler's partition check runs while you type,
   including the "this rule reads more than one partition" error with its reason.
+- **Module instances** (`use "std/ratelimit.ol" as signin with attempt = tries, limit = 5.`):
+  the module is read and checked with its parameters, and what it exports is known to the
+  program as `signin.allowed(...)` and so on (hover, navigation, completion); naming what it
+  does not export is an error, as in the compiler. A module file opened on its own is checked
+  with its `param`s as the relations and values it is given. When the module cannot be read
+  (an unsaved file), rules that name the instance are left to the compiler.
+- **The rest of the language** the built-in checker knows: aggregates in a rule head
+  (`collect(e)`, `count()`, `sum(e)`, `min(e)`, `max(e)`), `to net ... reply json(...)` and its
+  `NAME_reply` / `NAME_data` inputs, records, enums, options (`some(x) = e`, `match`), `html`,
+  `change` / `delete` / `add` / `keep`, and inputs read from a stored table. Proofs and the
+  contracts of `to net` are only checked by the compiler.
 - **Semantic highlighting**: relations get the `relation` token type with an
   `input`/`state`/`view`/`output` modifier, so you can color them by role. For example:
 
@@ -62,6 +73,7 @@ takes about 0.6 s. Settings:
 npm install
 npm test                # built-in checker, features, grammar, LSP smoke test
 npm test -- --parity    # also: the examples and ~200 broken programs give the same first error as `ol check`
+                        # (modules with parameters are left out: the compiler only checks them through an instance)
 OL_REPO=../other-checkout npm test -- --parity   # the same, against another checkout's examples and compiler
 npm run package         # outcome-lang-0.1.0.vsix
 code --install-extension outcome-lang-0.1.0.vsix
