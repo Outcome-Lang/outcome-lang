@@ -190,7 +190,7 @@ let recorder : (out_channel * string) option ref = ref None
 
 let start_recording path (state : db) last_rid =
   let oc = open_out_bin path in
-  Marshal.to_channel oc ("ol recording 1", state, last_rid) [];
+  Marshal.to_channel oc ("ol recording 2", state, last_rid) [];
   flush oc;
   recorder := Some (oc, path)
 
@@ -204,7 +204,8 @@ let record_event rid (ev : event) =
 let load_recording path : recording =
   let ic = open_in_bin path in
   let tag, start, last_rid = (Marshal.from_channel ic : string * db * int) in
-  if tag <> "ol recording 1" then failwith (path ^ " is not an ol recording");
+  if tag = "ol recording 1" then failwith (path ^ " was recorded by an older ol (its HTTP events have no headers); record it again");
+  if tag <> "ol recording 2" then failwith (path ^ " is not an ol recording");
   let events = ref [] in
   (try
      while true do

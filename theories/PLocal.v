@@ -344,13 +344,15 @@ Qed.
 Lemma check_body_relax : forall D ls G G', check_body D G ls = Some G' -> check_body D G (relax ls) = Some G'.
 Proof.
   intros D. induction ls as [|l ls IH]; intros G G' H; simpl in *; [exact H |].
-  destruct l as [r ps | r ps | x e | e]; simpl.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl.
   - destruct (cols D r) as [ts|]; [| discriminate].
     destruct (check_pats G ps ts) as [G1|]; [| discriminate]. apply IH, H.
   - destruct (cols D r) as [ts|]; [| discriminate].
     destruct (check_neg_pats G ps ts); [| discriminate]. apply IH, H.
   - destruct (lookup G x); [discriminate |]. destruct (typeof G e); [| discriminate]. apply IH, H.
   - destruct (typeof G e) as [[]|]; try discriminate. apply IH, H.
+  - destruct (lookup G x); [discriminate |].
+    destruct (typeof G e) as [[| | | | ? ? | ? ? | t]|]; try discriminate. apply IH, H.
 Qed.
 
 Lemma relax_in : forall l ls, In l (relax ls) <-> In l ls /\ match l with LNeg _ _ => False | _ => True end.
@@ -441,7 +443,7 @@ Lemma eval_body_dom : forall D ls G0 G1 E1 d, check_body D G0 ls = Some G1 -> do
 Proof.
   intros D. induction ls as [|l1 ls IH]; intros G0 G1 E1 d Hc HD E2 Hin; simpl in *.
   - inversion Hc; subst. destruct Hin as [<- | []]. exact HD.
-  - destruct l1 as [r1 ps1 | r1 ps1 | x1 e1 | e1].
+  - destruct l1 as [r1 ps1 | r1 ps1 | x1 e1 | e1 | x1 e1].
     + destruct (cols D r1) as [ts|]; [| discriminate].
       destruct (check_pats G0 ps1 ts) as [G2|] eqn:Hp; [| discriminate].
       apply in_flat_map in Hin as [f [_ Hin]]. destruct (String.eqb (fst f) r1); [| destruct Hin].
@@ -455,6 +457,10 @@ Proof.
     + destruct (typeof G0 e1) as [[]|]; try discriminate.
       destruct (eval E1 e1) as [v|]; [| destruct Hin]. destruct v; try destruct Hin.
       destruct b; [| destruct Hin]. eapply IH; eauto.
+    + destruct (lookup G0 x1); [discriminate |].
+      destruct (typeof G0 e1) as [[| | | | ? ? | ? ? | t1]|]; try discriminate.
+      destruct (eval E1 e1) as [v1|]; [| destruct Hin]. apply in_flat_map in Hin as [w [_ Hin]].
+      eapply IH; [exact Hc | apply dom_eq_cons, HD | exact Hin].
 Qed.
 
 (** [rule_sel] finds every instance it is responsible for. *)
@@ -467,7 +473,7 @@ Proof.
   (* the relaxed body holds over the facts [rule_src] picks *)
   assert (Hsrc : Forall (holds (in_db (rule_src (rel_runs dev) r)) s) (relax (body r))).
   { rewrite Forall_forall in *. intros l0 Hl0. specialize (Hrel l0 Hl0).
-    destruct l0 as [y qs | y qs | y e | e]; simpl in *; auto.
+    destruct l0 as [y qs | y qs | y e | e | y e]; simpl in *; auto.
     - destruct Hrel as [vs [Hv Hm]]. exists vs. split; [| exact Hm].
       unfold in_db, rule_src. apply rels_facts_in. split; [exact Hv |]. simpl.
       apply mem_In. eapply pos_rels_in. exact Hl0.
@@ -545,7 +551,7 @@ Proof.
     { intros s Hat Hrel l x ps Hl Ha Hpc. refine (Hsel0 s Hat _ l x ps Hl Ha Hpc).
     (* the facts the relaxed body reads are among those [plan] keeps *)
     rewrite Forall_forall in *. intros l0 Hl0. specialize (Hrel l0 Hl0).
-    destruct l0 as [y qs | y qs | y e | e]; try exact Hrel; [| apply relax_in in Hl0 as [_ []]].
+    destruct l0 as [y qs | y qs | y e | e | y e]; try exact Hrel; [| apply relax_in in Hl0 as [_ []]].
     destruct Hrel as [ws [Hw Hm]]. exists ws. split; [| exact Hm].
     unfold in_db in *. apply in_flat_map.
     assert (Hy : mem y (flat_map (fun rg => pos_rels (relax (body (fst rg))))
@@ -592,7 +598,7 @@ Lemma body_xfer : forall sp q r s (P Q : fset) dX dY,
 Proof.
   intros sp q r s P Q dX dY Hq Hpk Hnk Hpg Hpg' Hng Hng' Hga Hall.
   rewrite Forall_forall in *. intros l Hl. specialize (Hall l Hl).
-  destruct l as [x ps | x ps | y e | e]; simpl in *; auto.
+  destruct l as [x ps | x ps | y e | e | y e]; simpl in *; auto.
   - destruct Hall as [vs [Hv Hm]]. destruct (pcol sp x) as [i|] eqn:Hc.
     + exists vs. split; [| exact Hm]. eapply Hpk; [exact Hl | | exact Hv].
       eapply Hq; [exact Hl | reflexivity | rewrite Hc; discriminate | exact Hm].
@@ -656,7 +662,7 @@ Proof.
   destruct (has_glob sp r) eqn:Hg; [| exfalso; eapply has_glob_false; eauto].
   assert (Hrel : Forall (holds src s) (relax (body r))).
   { rewrite Forall_forall in *. intros l0 Hl0. apply relax_in in Hl0 as [Hl0 Hn].
-    specialize (Hall l0 Hl0). destruct l0 as [y qs | y qs | y e | e]; simpl in *; try contradiction; try exact Hall.
+    specialize (Hall l0 Hl0). destruct l0 as [y qs | y qs | y e | e | y e]; simpl in *; try contradiction; try exact Hall.
     destruct Hall as [vs [Hv Hm]]. exists vs. split; [| exact Hm].
     destruct (pcol sp y) as [i|] eqn:Hcy.
     - apply (HsK y qs); [exact Hl0 | eapply crels_in; eauto; rewrite Hcy; discriminate | | exact Hv].

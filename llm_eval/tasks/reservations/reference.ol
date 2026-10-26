@@ -50,7 +50,7 @@ view create(rid: int, nm: str, c: int)
 create(rid, nm, c) :-
   request(rid, "POST", _), segment(rid, 0, "rooms"), not segment(rid, 1, _),
   form(rid, "name", nm), form(rid, "capacity", s), nm != "", len(nm) <= 30,
-  c = int(s), show(c) == s, c >= 1, c <= 100.
+  some(c) = int(s), show(c) == s, c >= 1, c <= 100.
 
 reply(rid, 400, "invalid room") :-
   request(rid, "POST", _), segment(rid, 0, "rooms"), not segment(rid, 1, _), not create(rid, _, _).

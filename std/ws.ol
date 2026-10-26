@@ -7,12 +7,14 @@
 // different messages never fire together; write the reaction to a message
 // as `..., said(rid, c, "join")` and the checker knows which one it is.
 //
-// now(t): this tick's id, the time in milliseconds (never negative).
+// now(t): the time of this tick, in milliseconds (never negative). A tick's
+// id (rid) only names it: ids count up, and several ticks can share a time.
 //
 // conn_closed(conn): a connection that ended this tick. Every connection
 // also ends when the server restarts, without a close (see below).
 
 input tick(rid: int)
+input time(rid: int, ms: int)
 input ws_msg(rid: int, conn: int, text: str)
 input ws_arg(rid: int, pos: int, arg: str)
 input ws_close(rid: int, conn: int)
@@ -22,7 +24,7 @@ said(rid, c, w) :- ws_msg(rid, c, _), ws_arg(rid, 0, w).
 key said().
 
 view now(t: int)
-now(t) :- tick(t), t >= 0.
+now(t) :- time(_, t), t >= 0.
 key now().
 
 view conn_closed(conn: int)

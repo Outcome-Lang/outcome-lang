@@ -3,7 +3,8 @@
    Each [state] relation is a table with one column per declared column and a
    primary key over all of them, so a table holds exactly the relation's set
    of facts. After each tick only the difference between the old and new
-   state is written, in one transaction, before the response goes out.
+   state is written, before the response goes out: in a transaction of its
+   own, or with the other ticks of its batch in one (group commit, below).
 
    This is part of the trusted platform: the verified core only ever sees the
    facts that are loaded here and hands back the next state to store. *)
@@ -85,7 +86,7 @@ let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
   (* beyond a machine int: exact, as tagged text (bare digits would become a lossy REAL) *)
   | Ast.TyInt, VInt z -> Sqlite3.Data.TEXT ("z" ^ Big_int_Z.string_of_big_int z)
   | Ast.TyBool, VBool b -> Sqlite3.Data.INT (if b then 1L else 0L)
-  | Ast.TyStr, VStr s -> Sqlite3.Data.TEXT s
+  | (Ast.TyStr | Ast.TyEnum _ | Ast.TyHtml), VStr s -> Sqlite3.Data.TEXT s
   | _ ->
       let b = Buffer.create 32 in
       encode b v;
@@ -97,7 +98,7 @@ let of_data (ty : Ast.sty) (d : Sqlite3.Data.t) : value =
   | Ast.TyInt, Sqlite3.Data.TEXT s when String.length s > 1 && s.[0] = 'z' ->
       VInt (Big_int_Z.big_int_of_string (String.sub s 1 (String.length s - 1)))
   | Ast.TyBool, Sqlite3.Data.INT n -> VBool (n <> 0L)
-  | Ast.TyStr, Sqlite3.Data.TEXT s -> VStr s
+  | (Ast.TyStr | Ast.TyEnum _ | Ast.TyHtml), Sqlite3.Data.TEXT s -> VStr s
   | _, Sqlite3.Data.TEXT s -> decode s
   | _ -> fail "unexpected stored value %s" (Sqlite3.Data.to_string_debug d)
 
@@ -107,6 +108,29 @@ let state_rels (p : Elab.program) =
   List.filter_map
     (fun (name, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some (name, ri.Elab.cols) else None)
     p.Elab.rels
+
+(* How a column is stored: a newtype or refinement as its base type, an enum
+   with values as structured text (TyUnit stands for "not a plain value"). *)
+let rec store_ty (p : Elab.program) (t : Ast.sty) =
+  match t with
+  | Ast.TyEnum n when List.mem_assoc n p.Elab.nominal_tys -> store_ty p (List.assoc n p.Elab.nominal_tys)
+  | Ast.TyEnum n when List.mem_assoc n p.Elab.union_tys -> Ast.TyUnit
+  | t -> t
+
+let store_cols p cols = List.map (fun (c, t) -> (c, store_ty p t)) cols
+
+(* the enums a schema lists, with the cases (and values) of enums with values *)
+let schema_enums (p : Elab.program) =
+  p.Elab.enums
+  @ List.map
+      (fun (n, cs) ->
+        ( n,
+          List.map
+            (fun (x, fs) ->
+              if fs = [] then x else x ^ "(" ^ String.concat "," (List.map (fun (f, t) -> f ^ ":" ^ Ast.show_sty t) fs) ^ ")")
+            cs ))
+      p.Elab.union_tys
+  @ List.map (fun (n, b) -> (n, [ "=" ^ Ast.show_sty b ])) p.Elab.nominal_tys
 
 (* The relations a new schema adds to an old one, if it only adds: every stored
    relation is still there, declared exactly as before. *)
@@ -121,11 +145,27 @@ let additions old_schema new_schema =
     Some (List.filter_map (fun (n, _) -> if List.mem_assoc n old then None else Some n) now)
   else None
 
-let schema_of rels =
+(* A column's type as the schema records it: an enum with its cases, so a
+   database written when the enum had other cases is not read as this one. *)
+let rec schema_ty (enums : (string * string list) list) (t : Ast.sty) =
+  match t with
+  | Ast.TyEnum n -> n ^ "{" ^ String.concat "|" (Option.value ~default:[] (List.assoc_opt n enums)) ^ "}"
+  | Ast.TyList t -> "list<" ^ schema_ty enums t ^ ">"
+  | Ast.TyOpt t -> "option<" ^ schema_ty enums t ^ ">"
+  | Ast.TyPair (a, b) -> "(" ^ schema_ty enums a ^ ", " ^ schema_ty enums b ^ ")"
+  | Ast.TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ schema_ty enums t) fs) ^ ")"
+  | t -> Ast.show_sty t
+
+let schema_of ?(enums = []) rels =
   String.concat ";"
     (List.map (fun (n, cols) ->
-         n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ Ast.show_sty t) cols) ^ ")")
+         n ^ "(" ^ String.concat "," (List.map (fun (c, t) -> c ^ ":" ^ schema_ty enums t) cols) ^ ")")
        rels)
+
+let defs_of str =
+  List.filter_map
+    (fun d -> match String.index_opt d '(' with Some i -> Some (String.sub d 0 i, d) | None -> None)
+    (String.split_on_char ';' str)
 
 let meta_get db key =
   let st = Sqlite3.prepare db "SELECT value FROM ol_meta WHERE key = ?" in
@@ -164,7 +204,8 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   exec db "PRAGMA synchronous=FULL";
   exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
   let rels = state_rels p in
-  let schema = schema_of rels in
+  let schema = schema_of ~enums:(schema_enums p) rels in
+  let rels = List.map (fun (n, cols) -> (n, store_cols p cols)) rels in
   let fresh = meta_get db "schema" = None in
   (match meta_get db "schema" with
    | Some s when s <> schema && migrate ->
@@ -198,7 +239,7 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
         | None -> ());
        meta_set db "schema" schema
    | Some s when s <> schema ->
-       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(migrations are not supported yet; use a new database file, or ol run --dev, which drops changed relations)"
+       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(to migrate it, declare an input that reads each changed table in its old shape, input old_t(...) from stored t, and next rules that make the new state from it: LANGUAGE.md, Migrations; or use a new database file, or ol run --dev, which drops changed relations)"
          path s schema
    | _ -> ());
   List.iter
@@ -240,6 +281,119 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
   ({ db; rels = stores }, facts, last_rid, fresh)
 
+(* ---------- migrating ----------
+
+   A database written for another shape of the program's state is migrated
+   when the program says how: [input old_todo(...) from stored todo] reads
+   the stored table [todo] in its old shape (Elab.program.stored), and the
+   program's next rules make the new state from it. [migration] reads, and
+   changes nothing: the state relations whose shape did not change, and the
+   old facts of the changed ones as facts of those inputs. The server runs one
+   tick on them (Server.migrate); [commit] then writes the new state and the
+   new schema in one transaction, so a crash leaves the old database as it
+   was. Nothing is migrated without a declaration for it: a stored table whose
+   shape changed and that no input reads is refused, as before. *)
+
+type migration = {
+  kept : db; (* the stored facts of the relations whose shape did not change *)
+  old : db; (* the stored facts of the others, as facts of the inputs that read them *)
+  changed : string list; (* the tables read in their old shape *)
+  last_rid : int; (* the stored last tick id *)
+  commit : db -> int -> unit; (* writes the new state, schema and last tick id *)
+}
+
+let migration (path : string) (p : Elab.program) : migration option =
+  if p.Elab.stored = [] || not (Sys.file_exists path) then None
+  else
+    let db = Sqlite3.db_open path in
+    let close () = ignore (Sqlite3.db_close db) in
+    match (try meta_get db "schema" with _ -> None) with
+    | None -> close (); None
+    | Some s ->
+        let rels = state_rels p in
+        let schema = schema_of ~enums:(schema_enums p) rels in
+        let rels = List.map (fun (n, cols) -> (n, store_cols p cols)) rels in
+        if s = schema || additions s schema <> None then (close (); None)
+        else begin
+          let old = defs_of s and now = defs_of schema in
+          let changed = List.filter (fun (n, d) -> List.assoc_opt n now <> Some d) old in
+          let input_of table = List.find_opt (fun (_, t) -> t = table) p.Elab.stored in
+          let cols_of r = match List.assoc_opt r p.Elab.rels with Some ri -> store_cols p ri.Elab.cols | None -> [] in
+          (* each changed table is read by an input of exactly its old shape *)
+          List.iter
+            (fun (n, d) ->
+              match input_of n with
+              | None ->
+                  close ();
+                  fail
+                    "%s stores %s, which the program %s; to migrate it, declare an input that reads it in that shape, as in\n  input old_%s(...) from stored %s\nand next rules that make the new state from it"
+                    path d (if List.mem_assoc n now then "now declares as " ^ List.assoc n now else "no longer has") n n
+              | Some (inp, _) ->
+                  let want =
+                    schema_of ~enums:(schema_enums p)
+                      [ (n, match List.assoc_opt inp p.Elab.rels with Some ri -> ri.Elab.cols | None -> []) ]
+                  in
+                  if want <> d then begin
+                    close ();
+                    fail "%s stores %s, but the input %s reads it as %s: declare it with exactly the stored columns" path d inp want
+                  end)
+            changed;
+          let read table rel cols =
+            let st =
+              Sqlite3.prepare db
+                (Printf.sprintf "SELECT %s FROM %s" (String.concat ", " (List.map (fun (c, _) -> quote c) cols)) (quote table))
+            in
+            let acc = ref [] in
+            while Sqlite3.step st = Sqlite3.Rc.ROW do
+              acc := (rel, List.mapi (fun i (_, t) -> of_data t (Sqlite3.column st i)) cols) :: !acc
+            done;
+            ignore (Sqlite3.finalize st);
+            !acc
+          in
+          let kept =
+            List.concat_map (fun (n, cols) -> if List.mem_assoc n changed || not (List.mem_assoc n old) then [] else read n n cols) rels
+          in
+          let olds =
+            List.concat_map
+              (fun (n, _) -> match input_of n with Some (inp, _) -> read n inp (cols_of inp) | None -> [])
+              changed
+          in
+          let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
+          close ();
+          let commit (state : db) (last_rid : int) =
+            let db = Sqlite3.db_open path in
+            exec db "PRAGMA journal_mode=DELETE";
+            exec db "PRAGMA synchronous=FULL";
+            exec db "BEGIN IMMEDIATE";
+            (try
+               List.iter (fun (n, _) -> exec db (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote n))) changed;
+               List.iter
+                 (fun (n, cols) ->
+                   exec db
+                     (Printf.sprintf "CREATE TABLE IF NOT EXISTS %s (%s, PRIMARY KEY (%s)) WITHOUT ROWID" (quote n)
+                        (String.concat ", " (List.map (fun (c, t) -> quote c ^ " " ^ sql_type t ^ " NOT NULL") cols))
+                        (String.concat ", " (List.map (fun (c, _) -> quote c) cols)));
+                   exec db (Printf.sprintf "DELETE FROM %s" (quote n));
+                   let ins =
+                     Sqlite3.prepare db
+                       (Printf.sprintf "INSERT OR IGNORE INTO %s VALUES (%s)" (quote n)
+                          (String.concat ", " (List.map (fun _ -> "?") cols)))
+                   in
+                   List.iter (fun (r, vs) -> if r = n then run_stmt db ins (args_of cols vs) "insert") state;
+                   ignore (Sqlite3.finalize ins))
+                 rels;
+               meta_set db "schema" schema;
+               meta_set db "last_rid" (string_of_int last_rid);
+               exec db "COMMIT"
+             with e ->
+               ignore (Sqlite3.exec db "ROLLBACK");
+               ignore (Sqlite3.db_close db);
+               raise e);
+            ignore (Sqlite3.db_close db)
+          in
+          Some { kept; old = olds; changed = List.map fst changed; last_rid; commit }
+        end
+
 (* ---------- writing ---------- *)
 
 (* Facts in [a] but not [b], and in [b] but not [a]; both strictly sorted. *)
@@ -257,20 +411,65 @@ let diff (a : db) (b : db) : db * db =
   in
   go a b [] []
 
-let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
-  let dels, adds = diff old_state new_state in
+(* Group commit: the ticks of a batch are written in one transaction
+   ([begin_group] ... [end_group]), so they share one synced commit. Each
+   tick's writes are a savepoint of their own, so a tick whose writes fail
+   is undone alone, as it would be in a transaction of its own. Nothing a
+   tick does is sent before [end_group] returns (Server.drain). *)
+let in_group = ref false
+
+(* Called with the changes of each synced commit (one tick's, or a whole
+   group's: deleted and inserted facts, in order) and the last tick id, once
+   it is synced and before anything its ticks send goes out: a standby
+   (Replication) has them before anyone sees their effects. *)
+let on_commit : ((db * db) list -> int -> unit) ref = ref (fun _ _ -> ())
+
+(* the changes of the group so far, newest first, and its last tick id *)
+let group_changes : (db * db) list ref = ref []
+let group_rid = ref 0
+
+let begin_group (s : t) =
+  exec s.db "BEGIN IMMEDIATE";
+  group_changes := [];
+  in_group := true
+
+(* Raises [Error] if the commit fails; the whole group is then rolled back. *)
+let end_group (s : t) =
+  in_group := false;
+  let changes = List.rev !group_changes in
+  group_changes := [];
+  (try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
+  if changes <> [] then !on_commit changes !group_rid
+
+(* Writes a state change given as the facts removed and added (the server
+   passes a step's delta, proved to be the difference of its two states:
+   Carried.step_ok; it is [diff old new] for the sorted states ticks make). *)
+let write_delta (s : t) ~(dels : db) ~(adds : db) ~(last_rid : int) : int * int =
   if dels = [] && adds = [] then (0, 0) else
   let find n = List.find (fun r -> r.name = n) s.rels in
-  exec s.db "BEGIN IMMEDIATE";
+  let start, finish, undo =
+    if !in_group then ("SAVEPOINT tick", "RELEASE tick", "ROLLBACK TO tick; RELEASE tick")
+    else ("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
+  in
+  exec s.db start;
   (try
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.delete (args_of r.cols vs) "delete") dels;
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.insert (args_of r.cols vs) "insert") adds;
      meta_set s.db "last_rid" (string_of_int last_rid);
-     exec s.db "COMMIT"
+     exec s.db finish
    with e ->
-     ignore (Sqlite3.exec s.db "ROLLBACK");
+     ignore (Sqlite3.exec s.db undo);
      raise e);
+  if !in_group then begin
+    group_changes := (dels, adds) :: !group_changes;
+    group_rid := last_rid
+  end
+  else !on_commit [ (dels, adds) ] last_rid;
   (List.length dels, List.length adds)
+
+let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
+  let dels, adds = diff old_state new_state in
+  write_delta s ~dels ~adds ~last_rid
 
 let close (s : t) =
   List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;

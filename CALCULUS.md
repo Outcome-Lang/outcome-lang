@@ -78,8 +78,7 @@ L    ::= R(x1, ..., xm)        positive atom (binds variables)
   (`x = e` feeding the head). Hence each tick only ever derives finitely many facts and
   the fixpoint terminates. Recursion that copies values (reachability, role
   hierarchies) is fine; recursion that counts upward must go through `@next`.
-- Aggregation (`count`, `sum`, `min`, `max`, `collect`) will be added as a stratified
-  literal; deferred from v0.
+- Aggregation: a head may end with `collect(e)` (see "Aggregation" below).
 
 ## Layer 4: ticks and runs
 
@@ -170,6 +169,21 @@ sources contain no `Admitted`.
 | `examples/ServerProof.v` | server fixed with a 405 rule | `server2_exactly_one`: for **every** state and input batch, each request gets exactly one response. `server2_always_answers`: the same on every run |
 | `theories/Parallel.v` | a batch of ticks run on one state and committed in `rid` order (`step`, `commit_count`) | `commit_serial`: the committed results are exactly those of a serial run. `commit_progress`: every batch commits a tick. `serial_outputs`, `commit_outputs`: each committed tick is a tick of a reachable state |
 | `theories/Partition.v` | partitioned state: local rules and ticks (`rule_local`, `proj_head`, `tick_local`), a tick brought up to date on the partitions that changed (`dirty`, `proj_out`, `resolve`), the scheduler (`sched`) | `tick_part`, `run_part`, `tick_decompose`: a local tick restricted to a partition is the tick of the state restricted to it. `proj_facts`, `patch_out`: outputs made from one partition without naming it. `resolve_correct`: the brought-up-to-date tick is the tick on the current state. `sched_serial`, `sched_outputs`: a batch commits a serial run |
+| `theories/Props.v` | the property checker (`props_ok`, `inv_check`): a decision procedure for booleans, equalities, congruence and linear integer arithmetic | properties hold of every fact of every reachable tick |
+| `theories/Surface.v` | the surface language of properties (operators as written, function calls, `_` columns, required facts), its meaning (`seval`, `sprop_holds`), and its translation to the core (`sxtr`, `tr_sprop`, `tr_cols`) | `tr_eval`: a translated expression has the surface value in any environment. `tr_sprop_ok`: a translated property holds exactly when the surface one does. `tr_key_ok`: key and answers columns are the ones named. `seval_mono` |
+| `theories/Temporal.v` | `always next` (`next_ok`) | `reach_next`: every new state fact relates to the tick that made it as stated |
+| `theories/Static.v` | keys (`derived_keys_ok`, `state_keys_ok`) | `tick_keys`: one tick from a state with the state's keys has the keys of views and outputs on its facts (those `run_strata` computes) and the state's on its next state. `reach_keys`: on every run from a checked initial state, every reachable state and every tick has them |
+| `theories/Answers.v` | `answers ... by` (`answers_ok`) | `tick_answers`: in one tick's facts, every fact of the source has a target fact. `reach_answers`: the same for every tick of every run |
+| `theories/Live.v` | `eventually` certificates (`lcheck`) | `eventually_met`: on a run of committed ticks that contains a trigger tick at or past the deadline, a goal is made by that tick (that such a tick comes is the platform's clock, not proved) |
+| `theories/Platform.v` | input facts from raw events (`inputs_of`), port contracts | `reach_ev_props`, `reach_ev_outputs`, `platform_keys_hold`, `inputs_inv` |
+| `theories/Protocol.v` | the typed message codec | `decode_encode`, `encode_decode`, `decode_typed` |
+| `theories/Json.v` | the JSON decoder for `to net` replies | `json_get_typed`, `json_get_spec`, `json_get_enc` |
+| `theories/Replica.v` | shared state and its client copies | `replica_correct`, `replica_props`, `scoped_correct`, `scoped_props`, `import_sound` |
+| `theories/Cache.v` | proof obligations on slices of a program | a sliced obligation holds exactly when it holds of the whole program |
+| `theories/Flow.v` | outbound contracts (`flow_check`) | `flow_check_sound`: requests depend only on what their contract lists |
+| `extraction/Extract.v` | extracts `wf_prog`, `tick`, the checkers and the monitors to `runtime/core/oc_core.ml` | |
+
+LANGUAGE.md's "What is trusted" table lists what each part of the runtime relies on.
 
 ### What the server proof assumes
 
@@ -181,8 +195,6 @@ These are the platform contract, and they are exactly what the proof needed:
 The second one matters. Without it, a GET to a path with two bodies gets two 200
 responses. The proof surfaced that assumption; the run-level theorem shows the server
 itself preserves it.
-
-| `extraction/Extract.v` | extracts `wf_prog`, `tick` and the monitors to `runtime/core/oc_core.ml` | |
 
 ### Aggregation
 
@@ -196,7 +208,8 @@ earlier strata. All theorems above cover them.
 - `x = e` may not rebind a variable that is already bound. That makes "an assignment of
   values to variables" a sound reading of a rule body.
 - `tick` builds its starting database duplicate-free (needed for the termination bound).
-- Strata are still written by hand and checked; inference is future compiler work.
+- Strata are inferred by the (untrusted) compiler, and the verified checker re-checks
+  them (`strat_ok`).
 
 ## Compiler and runtime
 
@@ -205,14 +218,19 @@ runtime (`ol run`); `examples/todo/todo.ol` is a working todo web app.
 
 ## Next steps
 
-1. **Automate outcome proofs.** Generate the per-rule characterizations (`cons_ok`, ...)
-   and the "model of one tick" lemma per program, and decide simple `key`/`answers`
-   fragments statically, so the todo app's outcomes are proved, not just monitored.
-2. **Performance.** See [bench/README.md](bench/README.md): proved optimizations made ticks
-   3–9× faster; ol is now 64–176× slower than hand-written Rust on the benchmark app.
-   Incremental ticks (state map and derived facts kept across ticks, unchanged strata
-   skipped, the next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
-   research_notes/incremental_evaluation.md). Next: fact-level deltas inside strata.
-3. **More platform:** cookies/sessions, headers, time. Outbound HTTP is done: `to net`
-   requests under contracts proved by `theories/Flow.v` (see LANGUAGE.md).
-4. **The proxy, proved** across ticks, and runs as ITrees.
+Outcome proofs are automated (keys, properties, `answers`, `always next` and
+`eventually` are proved by verified checkers at compile time), and outbound HTTP is done
+(`to net`, `theories/Flow.v`). The open work is tracked in
+[research_notes/language_critique.md](research_notes/language_critique.md) ("Tasks").
+The largest items:
+
+1. **Performance.** See [bench/README.md](bench/README.md): proved optimizations brought
+   the six-benchmark suite to 52.7Ã— hand-written Rust (geometric mean). Incremental
+   ticks (state map and derived facts kept across ticks, unchanged strata skipped, the
+   next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
+   research_notes/incremental_evaluation.md) and on by default. Next: fact-level
+   deltas inside strata.
+2. **More platform:** cookies, sessions and headers. Outbound HTTP's contracts
+   (`theories/Flow.v`) are proved about ticks that commit; only `--sandbox` keeps
+   rollbacks from depending on secrets (see LANGUAGE.md).
+3. **The proxy, proved** across ticks, and runs as ITrees.

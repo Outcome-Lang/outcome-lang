@@ -18,7 +18,18 @@ Inductive literal : Type :=
 | LPos (r : rel) (ps : list pat)     (* R(p1, ..., pn): joins and binds *)
 | LNeg (r : rel) (ps : list pat)     (* not R(p1, ..., pn) *)
 | LBind (x : string) (e : expr)      (* x = e *)
-| LGuard (e : expr).                 (* guard e *)
+| LGuard (e : expr)                  (* guard e *)
+| LIn (x : string) (e : expr).       (* x in e: one solution per element of the list e *)
+
+(** The elements of a list value, in order. *)
+Fixpoint elems (v : value) : list value :=
+  match v with VCons h t => h :: elems t | _ => [] end.
+
+Lemma elems_typed : forall l t v, check_value l (TList t) = true -> In v (elems l) -> check_value v t = true.
+Proof.
+  induction l as [| | | | | | | | h IHh tl IHtl]; intros t v Hl Hin; simpl in *; try contradiction; try discriminate.
+  apply andb_true_iff in Hl as [Hh Ht]. destruct Hin as [<- | Hin]; [exact Hh | eapply IHtl; eauto].
+Qed.
 
 Inductive when : Type := Now | Next.
 
@@ -141,6 +152,11 @@ Fixpoint check_body (D : list reldecl) (G : ctx) (ls : list literal) : option ct
           | Some TBool => check_body D G ls'
           | _ => None
           end
+      | LIn x e =>
+          match lookup G x, typeof G e with
+          | None, Some (TList t) => check_body D ((x, t) :: G) ls'
+          | _, _ => None
+          end
       end
   end.
 
@@ -207,7 +223,7 @@ Definition copy_arg (e : expr) : bool :=
   match e with EVar _ | EConst _ _ => true | _ => false end.
 
 Definition is_bind (l : literal) : bool :=
-  match l with LBind _ _ => true | _ => false end.
+  match l with LBind _ _ | LIn _ _ => true | _ => false end.
 
 (** Aggregating rules count as value-creating: like negation, they need their
     whole input to be final, so they may only read earlier strata. *)
@@ -287,6 +303,11 @@ Fixpoint eval_body (d : db) (ls : list literal) (E : env) : list env :=
           match eval E e with
           | Some (VBool true) => eval_body d ls' E
           | _ => []
+          end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body d ls' ((x, v) :: E)) (elems l)
+          | None => []
           end
       end
   end.
@@ -374,7 +395,7 @@ Fixpoint ixt_mk (fuel n : nat) (l : list (value * list fact)) : ixt * list (valu
       match n with
       | O => (IxLeaf, l)
       | S _ =>
-          let nl := Nat.div n 2 in
+          let nl := Nat.div2 n in
           let (lt, rest) := ixt_mk f nl l in
           match rest with
           | [] => (lt, [])
@@ -507,6 +528,7 @@ Fixpoint ix_rels (bound : list string) (ls : list literal) : list rel :=
   | LNeg r ps :: ls' =>
       (if first_bound bound ps then [r] else []) ++ ix_rels bound ls'
   | LBind x _ :: ls' => ix_rels (x :: bound) ls'
+  | LIn x _ :: ls' => ix_rels (x :: bound) ls'
   | _ :: ls' => ix_rels bound ls'
   end.
 
@@ -556,6 +578,11 @@ Fixpoint eval_body_ix (rels srels : list rel) (ix : index) (d : db)
           | Some (VBool true) => eval_body_ix rels srels ix d ls' E
           | _ => []
           end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body_ix rels srels ix d ls' ((x, v) :: E)) (elems l)
+          | None => []
+          end
       end
   end.
 
@@ -604,21 +631,60 @@ Proof.
 Qed.
 
 (** Grouping for aggregation: sort the (key, value) pairs by key with the
-    standard library's verified merge sort, then cut the result into runs of
+    merge sort below ([ksort]), then cut the result into runs of
     equal keys. *)
 Module KeyOrder <: Orders.TotalLeBool'.
   Definition t := (list value * value)%type.
-  (* compares the key lists directly: no value is built per comparison *)
+  (* compares the key lists directly: no value is built per comparison; a
+     key of one integer (the common case) is compared as an integer *)
   Definition leb (a b : t) : bool :=
-    match vals_cmp (fst a) (fst b) with Gt => false | _ => true end.
+    match fst a, fst b with
+    | [VInt x], [VInt y] => Z.leb x y
+    | ka, kb => match vals_cmp ka kb with Gt => false | _ => true end
+    end.
+  Lemma leb_spec : forall a b, leb a b = match vals_cmp (fst a) (fst b) with Gt => false | _ => true end.
+  Proof.
+    intros [ka va] [kb vb]. unfold leb. cbn [fst].
+    destruct ka as [|u ka]; [reflexivity |]. destruct u as [| | x | | | | | |]; try reflexivity. destruct ka; [| reflexivity].
+    destruct kb as [|w kb]; [reflexivity |]. destruct w as [| | y | | | | | |]; try reflexivity. destruct kb; [| reflexivity].
+    cbn [vals_cmp value_cmp]. unfold Z.leb. destruct (Z.compare x y); reflexivity.
+  Qed.
   Theorem leb_total : forall a b, leb a b = true \/ leb b a = true.
   Proof.
-    intros a b. unfold leb. rewrite !vals_cmp_enc. rewrite (value_cmp_antisym (list_to_value (fst a))).
+    intros a b. rewrite !leb_spec. rewrite !vals_cmp_enc. rewrite (value_cmp_antisym (list_to_value (fst a))).
     destruct (value_cmp (list_to_value (fst a)) (list_to_value (fst b))); auto.
   Qed.
 End KeyOrder.
 
-Module KeySort := Sort KeyOrder.
+
+(** A merge sort of (key, value) pairs by key, written out (no functor, so
+    each comparison is a direct call): passes merge neighbouring runs until
+    one is left. [Safety.ksort_perm] and [Safety.ksort_sorted] give what
+    grouping needs. *)
+Fixpoint kmerge (l1 l2 : list (list value * value)) : list (list value * value) :=
+  let fix kmerge_aux (l2 : list (list value * value)) : list (list value * value) :=
+    match l1, l2 with
+    | [], _ => l2
+    | _, [] => l1
+    | a :: l1', b :: l2' => if KeyOrder.leb a b then a :: kmerge l1' l2 else b :: kmerge_aux l2'
+    end
+  in kmerge_aux l2.
+
+Fixpoint kpairs (ls : list (list (list value * value))) : list (list (list value * value)) :=
+  match ls with
+  | a :: b :: rest => kmerge a b :: kpairs rest
+  | _ => ls
+  end.
+
+Fixpoint kall (fuel : nat) (ls : list (list (list value * value))) : list (list value * value) :=
+  match ls with
+  | [] => []
+  | [a] => a
+  | _ => match fuel with O => concat ls | S f => kall f (kpairs ls) end
+  end.
+
+Definition ksort (l : list (list value * value)) : list (list value * value) :=
+  kall (length l) (map (fun x => [x]) l).
 
 Fixpoint runs (ps : list (list value * value)) : list (list value * list value) :=
   match ps with
@@ -638,7 +704,7 @@ Definition apply_agg_ps (h : rel) (ps : list (list value * value)) : db :=
       if forallb (fun kv => vals_eqb (fst kv) k0) ps
       then [(h, k0 ++ [list_to_value (canon (map snd ps))])]
       else map (fun kvs => (h, fst kvs ++ [list_to_value (canon (snd kvs))]))
-               (runs (KeySort.sort ps))
+               (runs (ksort ps))
   end.
 
 Definition apply_agg (d : db) (r : rule) (e : expr) : db := apply_agg_ps (head r) (agg_pairs d r e).

@@ -8,6 +8,7 @@ type token =
   | INT of int
   | STRING of string
   | PROJ of int (* ".0", ".1" *)
+  | FIELD of string (* ".title", written right after what it is a field of *)
   | SYM of string (* punctuation and operators *)
   | TEMPLATE of string (* the raw text of [page { ... }], parsed by Parser.parse_page *)
   | EOF
@@ -15,12 +16,12 @@ type token =
 let keywords =
   [ "input"; "state"; "view"; "output"; "init"; "next"; "not"; "if"; "then"; "else";
     "let"; "in"; "fold"; "from"; "with"; "true"; "false"; "fn"; "answers"; "by";
-    "nil" ]
+    "nil"; "none"; "match"; "enum" ]
 
 (* Longest first, so that "==" wins over "=". *)
 let symbols =
   [ ":-"; "::"; "=="; "!="; "<="; ">="; "=>"; "++"; "&&"; "||"; "("; ")"; "["; "]"; ",";
-    "."; ":"; "="; "<"; ">"; "+"; "-"; "*"; "/"; "%"; "!" ]
+    "."; ":"; "="; "<"; ">"; "+"; "-"; "*"; "/"; "%"; "!"; "|" ]
 
 let show_token = function
   | IDENT s -> s
@@ -28,6 +29,7 @@ let show_token = function
   | INT n -> string_of_int n
   | STRING s -> Printf.sprintf "%S" s
   | PROJ n -> "." ^ string_of_int n
+  | FIELD f -> "." ^ f
   | SYM s -> s
   | TEMPLATE _ -> "a page template"
   | EOF -> "end of file"
@@ -70,6 +72,11 @@ let tokenize (src : string) : (token * pos) array =
       let p = pos_at !i in
       let start = !i in
       while !i < n && is_ident src.[!i] do incr i done;
+      (* todo#missing: a view the compiler makes for todo (Elab.desugar_updates) *)
+      if !i + 1 < n && src.[!i] = '#' && is_ident_start src.[!i + 1] then begin
+        incr i;
+        while !i < n && is_ident src.[!i] do incr i done
+      end;
       let s = String.sub src start (!i - start) in
       emit (if List.mem s keywords then KW s else IDENT (intern s)) p
     end
@@ -147,6 +154,16 @@ let tokenize (src : string) : (token * pos) array =
       let start = !i in
       while !i < n && is_digit src.[!i] do incr i done;
       emit (PROJ (int_of_string (String.sub src start (!i - start)))) p
+    end
+    else if c = '.' && !i > 0 && !i + 1 < n && is_ident_start src.[!i + 1]
+            && (is_ident src.[!i - 1] || src.[!i - 1] = ')') then begin
+      (* r.title: a field, written right after what it is a field of (a "."
+         that ends a declaration is followed by a space or a line break) *)
+      let p = pos_at !i in
+      incr i;
+      let start = !i in
+      while !i < n && is_ident src.[!i] do incr i done;
+      emit (FIELD (intern (String.sub src start (!i - start)))) p
     end
     else begin
       let p = pos_at !i in

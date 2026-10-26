@@ -126,7 +126,7 @@ Lemma copy_of_body : forall r x n, copy_of r = Some (x, n) -> exists ps, body r 
 Proof.
   intros r x n H. unfold copy_of in H.
   destruct (ragg r); [discriminate |].
-  destruct (body r) as [|[y ps| | |] [|l ls]]; try discriminate.
+  destruct (body r) as [|[y ps| | | |] [|l ls]]; try discriminate.
   destruct (pvars ps) as [xs|]; [| discriminate]. destruct (evars (head_args r)) as [ys|]; [| discriminate].
   destruct (String.eqb (head r) y && distinct xs && (if list_eq_dec string_dec xs ys then true else false));
     [| discriminate].
@@ -518,7 +518,7 @@ Proof.
   intros d. induction b as [|l b IH]; intros E E' Hb H; simpl in H.
   - destruct H as [<- | []]. intros z w Hz. exact Hz.
   - cbn [existsb] in Hb. apply orb_false_iff in Hb as [Hl Hb].
-    destruct l as [r ps | r ps | x e | e]; try discriminate.
+    destruct l as [r ps | r ps | x e | e | x e]; try discriminate.
     + apply in_flat_map in H as [g [_ Hg]]. destruct (String.eqb (fst g) r); [| contradiction].
       destruct (match_pats E ps (snd g)) as [E1|] eqn:Hm; [| contradiction].
       intros z w Hz. apply (IH E1 E' Hb Hg). eapply match_pats_ext; eauto.
@@ -583,7 +583,7 @@ Lemma keep_of_parts : forall r xs b, keep_of r = Some (xs, b) ->
   distinct xs = true /\ existsb is_bind b = false.
 Proof.
   intros r xs b H. unfold keep_of in H. destruct (ragg r) eqn:Ha; [discriminate |].
-  destruct (body r) as [|[x ps| | |] b'] eqn:Hb; try discriminate.
+  destruct (body r) as [|[x ps | | | |] b'] eqn:Hb; try discriminate.
   destruct (pvars ps) as [xs'|] eqn:Hp; [| discriminate]. destruct (evars (head_args r)) as [ys|] eqn:He; [| discriminate].
   destruct (String.eqb (head r) x) eqn:Hx; [| discriminate]. destruct (distinct xs') eqn:Hd; [| discriminate].
   destruct (existsb is_bind b') eqn:Hi; [discriminate |].
@@ -632,7 +632,7 @@ Lemma neg_body_iff : forall d b E, forallb is_neg b = true ->
 Proof.
   intros d. induction b as [|l b IH]; intros E Hb; simpl.
   - split; [intros _ y ps [] | intros _; exists E; left; reflexivity].
-  - apply andb_true_iff in Hb as [Hl Hb]. destruct l as [r ps | r ps | x e | e]; try discriminate.
+  - apply andb_true_iff in Hb as [Hl Hb]. destruct l as [r ps | r ps | x e | e | x e]; try discriminate.
     destruct (existsb (matches E r ps) d) eqn:Ee.
     + split; [intros [E' []] |]. intros H. specialize (H r ps (or_introl eq_refl)). congruence.
     + rewrite (IH E Hb). split.
@@ -643,7 +643,7 @@ Qed.
 Lemma cand_sound : forall d x xs b r f, In r (cand_rules x xs b) -> In f (apply_rule d r) -> In f d /\ fst f = x.
 Proof.
   intros d x xs b r f Hr Hf. unfold cand_rules in Hr. apply in_flat_map in Hr as [l [_ Hl]].
-  destruct l as [| y ps | |]; try contradiction. destruct Hl as [<- | []].
+  destruct l as [| y ps | | |]; try contradiction. destruct Hl as [<- | []].
   rewrite plain_rule_iff in Hf by reflexivity. destruct Hf as [E [HE Hf]]. cbn [body head_args head mkRule] in *.
   cbn [eval_body] in HE. apply in_flat_map in HE as [g [_ HE]].
   destruct (String.eqb (fst g) y); [| contradiction].
@@ -831,7 +831,7 @@ Proof.
         -- intros f Hfd Hfx Hn. apply (proj1 (norm_spec _)). apply in_flat_map.
            destruct (keep_match rs x (xs0, b0) f d Hk0 Ha Hfd Hfx) as [E HE]. cbn [fst] in HE.
            destruct (existsb (fun l => match l with LNeg y ps => existsb (matches E y ps) d | _ => false end) b0) eqn:Ew.
-           ++ apply existsb_exists in Ew as [l [Hl Hw]]. destruct l as [| y ps | |]; try discriminate.
+           ++ apply existsb_exists in Ew as [l [Hl Hw]]. destruct l as [| y ps | | |]; try discriminate.
               assert (Hd0 : distinct xs0 = true).
               { apply np_keeps_iff in Hk0 as [r [_ [_ Hr]]]. apply (keep_of_parts r xs0 b0 Hr). }
               destruct (cand_complete d x xs0 b0 y ps f E Hd0 Hl Hfd Hfx HE Hw) as [cr [Hcr Hf]].
@@ -980,29 +980,14 @@ Proof.
   destruct (VMap.find (VStr x) m) as [e|] eqn:E; [| contradiction]. exists e. apply in_elements, E.
 Qed.
 
-Lemma fold_facts_gen : forall (keep : rel -> bool) (l : list (value * rentry)) acc f,
-  In f (fold_left (fun a p => (fun k e acc => match k with VStr r => if keep r then fst e ++ acc else acc | _ => acc end)
-                                (fst p) (snd p) a) l acc) <->
-  In f acc \/ exists r e, In (VStr r, e) l /\ keep r = true /\ In f (fst e).
-Proof.
-  intros keep. induction l as [|[k e] l IH]; intros acc f; simpl.
-  - split; [auto | intros [H | [r [e [[] _]]]]; exact H].
-  - rewrite IH. split.
-    + intros [H | [r [e' [H1 H2]]]]; [| right; exists r, e'; auto].
-      destruct k; try (left; exact H). destruct (keep s) eqn:Ek; [| left; exact H].
-      apply in_app_iff in H as [H | H]; [right; exists s, e; auto | left; exact H].
-    + intros [H | [r [e' [[H1 | H1] [H2 H3]]]]].
-      * left. destruct k; try exact H. destruct (keep s); [apply in_app_iff; right |]; exact H.
-      * injection H1 as -> ->. left. cbn. rewrite H2. apply in_app_iff. left. exact H3.
-      * right. exists r, e'. auto.
-Qed.
-
 Lemma rm_facts_in : forall keep m f, In f (rm_facts keep m) <-> exists r, keep r = true /\ In f (rm_get m (VStr r)).
 Proof.
-  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), VMap.fold_1, fold_facts_gen. split.
-  - intros [[] | [r [e [H1 [H2 H3]]]]]. exists r. split; [exact H2 |]. unfold rm_get. apply in_elements in H1. rewrite H1. exact H3.
-  - intros [r [H1 H2]]. right. unfold rm_get in H2. destruct (VMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
-    exists r, e. split; [apply in_elements, E |]. auto.
+  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), in_flat_map. split.
+  - intros [[k e] [H1 H2]]. cbn [fst snd] in H2. destruct k; try contradiction.
+    destruct (keep s) eqn:Ek; [| contradiction]. exists s. split; [exact Ek |].
+    unfold rm_get. apply in_elements in H1. rewrite H1. exact H2.
+  - intros [r [H1 H2]]. unfold rm_get in H2. destruct (VMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
+    exists (VStr r, e). split; [apply in_elements, E |]. cbn [fst snd]. rewrite H1. exact H2.
 Qed.
 
 Lemma uniq_In : forall l x, In x (uniq l) <-> In x l.

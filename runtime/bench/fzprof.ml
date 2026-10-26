@@ -9,7 +9,11 @@
 
    DB: store the state in SQLite there (default: in memory).
    FZ_INCR=1 times incremental ticks (Incr.itick) instead of tick;
-   FZ_INCR=check runs both on every event and fails if they differ. *)
+   FZ_INCR=check runs both on every event and fails if they differ.
+   FZ_EVENTS=KIND prints each KIND event's tick and commit times and how
+   many state facts it changed; FZ_STRATA=KIND also times the incremental
+   tick's strata on KIND events (per stratum, with FZ_STRATA_V=1 per
+   event too), its next step, and building the state's list (pst_db). *)
 
 open Oc_core
 open Olc
@@ -40,12 +44,14 @@ let () =
   let db_path = if Array.length Sys.argv > 5 then Some Sys.argv.(5) else None in
   Gcconf.apply ();
   Server.quiet := true;
+  (* FZ_NOPROVE=1: skip the checker's proofs (the program as written, evaluated as usual) *)
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
   let p = Elab.compile ~file (read file) in
   let st = Server.load_state p ~db_path ~import:None in
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
-  Server.after_commit := (fun a b -> let t0 = Unix.gettimeofday () in inner a b; share_t := !share_t +. (Unix.gettimeofday () -. t0));
+  Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
   let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
@@ -66,6 +72,8 @@ let () =
   (* the next carried state of an incremental tick, committed with it *)
   let pending = ref None in
   let iticks = ref 0 and ichecked = ref 0 in
+  let dump_n = ref 0 and dumped_prev = ref None in
+  let rounds_started = ref false and traced = ref [] and trace_written = ref false in
   at_exit (fun () ->
       if incr_mode <> None then
         Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
@@ -82,7 +90,7 @@ let () =
         incr iticks;
         match (tick (Server.fuel ()) p.Elab.prog s inputs, Server.incr_tick st inputs) with
         | Some (s', out), Some (next, out') ->
-            if not (db_eqb (Server.Cur.db next) s' && db_eqb out out') then failwith "incremental tick differs";
+            if not (db_eqb (Server.Cur.db (Server.Cur.next next)) s' && db_eqb out out') then failwith "incremental tick differs";
             pending := Some next;
             incr ichecked;
             Some ((fun () -> s'), out)
@@ -91,9 +99,108 @@ let () =
     | None, Some _ -> (
         incr iticks;
         match Server.incr_tick st inputs with
-        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db next), out)
+        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db (Server.Cur.next next)), out)
         | None -> None)
   in
+  (* FZ_STRATA=KIND: on every KIND event, the incremental tick's strata
+     again (an untrusted copy of Plan.run_strata_cp, timed per stratum), on a
+     pstate of its own kept up to date with Incr.itick on every event *)
+  let strata_kind = Sys.getenv_opt "FZ_STRATA" in
+  let ipl = iplan_of p.Elab.prog in
+  let myps = ref (pst_init (Server.db_of st)) in
+  let nstrata = List.length ipl.ip_strata in
+  let s_time = Array.make nstrata 0. and s_runs = Array.make nstrata 0 and s_changed = Array.make nstrata 0 in
+  let s_facts = Array.make nstrata 0 and s_events = ref 0 and s_next = ref 0. and s_all = ref 0. in
+  let last_prof = ref "" and nrun = ref 0 in
+  let profile_strata kind inputs =
+    if strata_kind = Some kind then begin
+      incr s_events;
+      nrun := 0;
+      let ps = !myps in
+      let fuel = Server.fuel () in
+      let t0 = Unix.gettimeofday () in
+      let dirty = Option.map (fun ch -> rs_of (fact_rels inputs @ ch)) ps.ps_dirty in
+      let rec go i sps dirty m =
+        match sps with
+        | [] -> m
+        | (sp, prs) :: sps' ->
+            if dirty_in dirty sp.sp_reads then begin
+              let ta = Unix.gettimeofday () in
+              match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
+              | Some m1 ->
+                  let ch = List.filter (fun r -> not (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads in
+                  s_time.(i) <- s_time.(i) +. (Unix.gettimeofday () -. ta);
+                  s_runs.(i) <- s_runs.(i) + 1;
+                  incr nrun;
+                  if ch <> [] then s_changed.(i) <- s_changed.(i) + 1;
+                  if Sys.getenv_opt "FZ_STRATA_V" <> None then
+                    Printf.printf "    #%d %.3f ms%s: %s\n" i ((Unix.gettimeofday () -. ta) *. 1e3) (if ch <> [] then " CHANGED" else "")
+                      (String.concat " " (List.map (fun r -> Printf.sprintf "%s=%d" r (List.length (rfacts m1 r))) (List.sort_uniq compare sp.sp_heads)));
+                  s_facts.(i) <- s_facts.(i) + List.fold_left (fun n r -> n + List.length (rfacts m1 r)) 0 sp.sp_heads;
+                  go (i + 1) sps' (Option.map (rs_add_all ch) dirty) m1
+              | None -> failwith "fuel"
+            end
+            else go (i + 1) sps' dirty m
+      in
+      let mf = go 0 (plans_of ipl.ip_strata) dirty (rm_add inputs ps.ps_map) in
+      let t1 = Unix.gettimeofday () in
+      let m1 = rm_index ipl.ip_nix mf in
+      let t1' = Unix.gettimeofday () in
+      ignore (next_step m1 ipl.ip_next m1);
+      let t2 = Unix.gettimeofday () in
+      if Sys.getenv_opt "FZ_NEXT_V" <> None then begin
+        Printf.printf "    next: index %.3f ms\n" ((t1' -. t1) *. 1e3);
+        List.iter
+          (fun np ->
+            let ta = Unix.gettimeofday () in
+            let a, r = rel_delta m1 np in
+            let dt = Unix.gettimeofday () -. ta in
+            if dt > 2e-6 then
+              Printf.printf "    next %s: %.3f ms, mode %s, %d facts, +%d -%d\n" np.np_rel (dt *. 1e3)
+                (match np.np_mode with KAll -> "all" | KAnti _ -> "anti" | KScan -> "scan")
+                (List.length (rfacts m1 np.np_rel)) (List.length a) (List.length r))
+          ipl.ip_next
+      end;
+      s_next := !s_next +. (t2 -. t1);
+      last_prof := Printf.sprintf " [strata %.3f, next step %.3f, %d strata run]" ((t1 -. t0) *. 1e3) ((t2 -. t1) *. 1e3) !nrun;
+      s_all := !s_all +. (t2 -. t0)
+    end;
+    if strata_kind <> None then begin
+      let ta = Unix.gettimeofday () in
+      match itick ipl (Server.fuel ()) !myps inputs with
+      | Some (((ps', _), _), _) ->
+          let tb = Unix.gettimeofday () in
+          myps := ps';
+          if strata_kind = Some kind then begin
+            ignore (pst_db ipl ps');
+            let tc = Unix.gettimeofday () in
+            ignore (db_okb p.Elab.prog.decls inputs);
+            let td = Unix.gettimeofday () in
+            last_prof := Printf.sprintf "%s [itick %.3f, then pst_db %.3f, db_okb inputs %.3f]" !last_prof
+                ((tb -. ta) *. 1e3) ((tc -. tb) *. 1e3) ((td -. tc) *. 1e3)
+          end
+      | None -> failwith "fuel"
+    end
+  in
+  at_exit (fun () ->
+      if strata_kind <> None && !s_events > 0 then begin
+        let n = float !s_events in
+        Printf.printf "strata on %d %s events: %.3f ms per event (strata+next), next step %.3f ms\n" !s_events
+          (Option.get strata_kind) (!s_all /. n *. 1e3) (!s_next /. n *. 1e3);
+        let idx = List.init nstrata Fun.id |> List.filter (fun i -> s_runs.(i) > 0) in
+        let idx = List.sort (fun a b -> compare s_time.(b) s_time.(a)) idx in
+        Printf.printf "  %d of %d strata run at least once\n" (List.length idx) nstrata;
+        List.iteri
+          (fun k i ->
+            if k < 25 then
+              let sp = List.nth ipl.ip_strata i in
+              Printf.printf "  #%-3d %7.3f ms  runs %3d changed %3d  facts/run %6.0f  reads [%s] heads [%s]\n" i
+                (s_time.(i) /. n *. 1e3) s_runs.(i) s_changed.(i)
+                (float s_facts.(i) /. float s_runs.(i))
+                (String.concat " " (List.sort_uniq compare sp.sp_reads))
+                (String.concat " " sp.sp_heads))
+          idx
+      end);
   let verify kind inputs r =
     if check then begin
       let full = tick (Server.fuel ()) p.Elab.prog (Server.db_of st) inputs in
@@ -110,6 +217,40 @@ let () =
   (* one event, through the steps of Server.run_tick *)
   let event kind ev rid =
     let inputs = Server.event_inputs st ev in
+    let before = Server.db_of st in
+    profile_strata kind inputs;
+    (* FZ_DUMP=FILE: the state and inputs of the event before the Nth event
+       of kind K (FZ_DUMP_KIND, default report; FZ_DUMP_N, default 101) and
+       of that event, for bench/ceiling.exe *)
+    (* FZ_TRACE=FILE: every event's state and inputs from the first event of
+       the rounds (FZ_TRACE_FROM events after setup, default 0) for FZ_TRACE_LEN
+       events (default 300), with each event's kind, for bench/ceiling.exe *)
+    (match Sys.getenv_opt "FZ_TRACE" with
+     | Some f when !rounds_started ->
+         let len = Option.value ~default:300 (Option.bind (Sys.getenv_opt "FZ_TRACE_LEN") int_of_string_opt) in
+         if List.length !traced < len then traced := (kind, Server.db_of st, inputs) :: !traced;
+         if List.length !traced = len && not !trace_written then begin
+           trace_written := true;
+           let oc = open_out_bin f in
+           Marshal.to_channel oc (List.rev !traced : (string * db * db) list) [];
+           close_out oc
+         end
+     | _ -> ());
+    (match Sys.getenv_opt "FZ_DUMP" with
+     | Some f ->
+         let dk = Option.value ~default:"report" (Sys.getenv_opt "FZ_DUMP_KIND") in
+         let dn = Option.value ~default:101 (Option.bind (Sys.getenv_opt "FZ_DUMP_N") int_of_string_opt) in
+         let cur = (Server.db_of st, inputs) in
+         if kind = dk then begin
+           incr dump_n;
+           if !dump_n = dn then begin
+             let oc = open_out_bin f in
+             Marshal.to_channel oc ([ Option.get !dumped_prev; cur ] : (db * db) list) [];
+             close_out oc
+           end
+         end;
+         dumped_prev := Some cur
+     | None -> ());
     let t0 = Unix.gettimeofday () in
     let r = run_tick kind inputs in
     let t0' = Unix.gettimeofday () in
@@ -119,28 +260,33 @@ let () =
     | None -> failwith "out of fuel"
     | Some (state', out) ->
         let t1 = Unix.gettimeofday () in
-        (* the list of the state, outside the timed tick *)
-        let state' = state' () in
-        let errs = Server.violations p inputs state' out in
+        (* the list of the state, only if a check reads it (as Server.run_tick) *)
+        let errs = match !pending with Some sp -> Server.violations_step p inputs sp out | None -> Server.violations p ~before inputs (state' ()) out in
         let t2 = Unix.gettimeofday () in
         if errs <> [] then failwith (String.concat "; " errs);
         share_t := 0.;
-        ignore (match !pending with Some next -> Server.commit_ist st next out | None -> Server.commit st (state', out));
+        ignore (match !pending with Some sp -> Server.commit_step st sp out | None -> Server.commit st (state' (), out));
         pending := None;
         let t3 = Unix.gettimeofday () in
         Server.deliver st rid out;
         let t4 = Unix.gettimeofday () in
         add kind 0 (t1 -. t0); add kind 1 (t2 -. t1); add kind 2 (t3 -. t2); add kind 3 (t4 -. t3);
+        if Sys.getenv_opt "FZ_EVENTS" = Some kind then begin
+          let after = Server.db_of st in
+          let ch = List.length (fresh after before) + List.length (fresh before after) in
+          Printf.printf "  %s: tick %.3f ms, commit %.3f ms (share %.3f), %d state facts changed, %d outputs%s\n%!" kind
+            ((t1 -. t0) *. 1e3) ((t3 -. t2) *. 1e3) (!share_t *. 1e3) ch (List.length out) !last_prof
+        end;
         add "(share alone)" 2 !share_t; count kind; count "(share alone)"
   in
   let opened () =
     let c = rid () in
     Hashtbl.replace Server.conns c { Server.fd = null; buf = ""; frag = Buffer.create 16; frag_op = 1; synced = false };
-    event "open" (EvWsOpen (z c, z c)) c;
+    event "open" (EvWsOpen (z c, z c, z c)) c;
     (Hashtbl.find Server.conns c).Server.synced <- true;
     c
   in
-  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z c, encode name vs)) r in
+  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z r, z c, encode name vs)) r in
   let secret c = Printf.sprintf "secret-of-connection-%d" c in
   let t_start = Unix.gettimeofday () in
   (* hosts, then every player joining, a few lobbies at a time *)
@@ -176,6 +322,7 @@ let () =
     hosts;
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
+  rounds_started := true;
   Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do
@@ -203,7 +350,7 @@ let () =
     for _ = 1 to 4 do
       clock := !clock + 1000;
       let r = rid () in
-      event "clock" (EvClock (z r)) r
+      event "clock" (EvClock (z r, z r)) r
     done
   done;
   let t_end = Unix.gettimeofday () in

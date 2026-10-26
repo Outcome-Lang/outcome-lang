@@ -46,7 +46,7 @@ reply(rid, 200, "") :-
 
 reply(rid, 200, line(id, t, s)) :-
   request(rid, "GET", _), segment(rid, 0, "tickets"), segment(rid, 1, x), not segment(rid, 2, _),
-  id = int(x), ticket(id, t, s).
+  some(id) = int(x), ticket(id, t, s).
 
 // ---------- POST /tickets ----------
 
@@ -70,32 +70,32 @@ view moved(id: int, s: str)
 key moved(id).
 moved(id, "doing") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "start"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "open").
+  some(id) = int(x), ticket(id, _, "open").
 moved(id, "done") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "finish"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "doing").
+  some(id) = int(x), ticket(id, _, "doing").
 moved(id, "open") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "reopen"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "done").
+  some(id) = int(x), ticket(id, _, "done").
 
 reply(rid, 200, "doing") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "start"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "open").
+  some(id) = int(x), ticket(id, _, "open").
 reply(rid, 200, "done") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "finish"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "doing").
+  some(id) = int(x), ticket(id, _, "doing").
 reply(rid, 200, "open") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "reopen"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, "done").
+  some(id) = int(x), ticket(id, _, "done").
 reply(rid, 409, "cannot start") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "start"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, s), s != "open".
+  some(id) = int(x), ticket(id, _, s), s != "open".
 reply(rid, 409, "cannot finish") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "finish"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, s), s != "doing".
+  some(id) = int(x), ticket(id, _, s), s != "doing".
 reply(rid, 409, "cannot reopen") :-
   request(rid, "POST", _), segment(rid, 0, "tickets"), segment(rid, 1, x), segment(rid, 2, "reopen"), not segment(rid, 3, _),
-  id = int(x), ticket(id, _, s), s != "done".
+  some(id) = int(x), ticket(id, _, s), s != "done".
 
 next ticket(id, t, s) :- ticket(id, t, _), moved(id, s).
 next ticket(id, t, s) :- ticket(id, t, s), not moved(id, _).

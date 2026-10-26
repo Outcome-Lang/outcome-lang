@@ -7,6 +7,7 @@
 
 input  request(rid: int, method: str, path: str)
 input  tick(rid: int)
+input  time(rid: int, ms: int)
 input  clock(rid: int)
 input  form(rid: int, key: str, value: str)
 output response(rid: int, status: int, ctype: str, body: str)
@@ -49,10 +50,11 @@ key waiting(id).
 key uncounted(id).
 always waiting(id, since) => since >= 0.
 
+// the time, in milliseconds (a tick's id only names it)
 view now(t: int)
-now(t) :- tick(t), t >= 0.
+now(t) :- time(_, t), t >= 0.
 view late(id: int)
-late(id) :- clock(t), waiting(id, s), t >= s + 10000.
+late(id) :- clock(r), time(r, t), waiting(id, s), t >= s + 10000.
 view answered(id: int)
 answered(id) :- counted(_, id, _), waiting(id, _).
 

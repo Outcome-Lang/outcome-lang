@@ -43,7 +43,7 @@ view create(rid: int, n: str, q: int)
 create(rid, n, q) :-
   request(rid, "POST", _), segment(rid, 0, "items"), not segment(rid, 1, _),
   form(rid, "name", n), form(rid, "qty", s),
-  n != "", len(n) <= 40, q = int(s), show(q) == s, q >= 0, q <= 1000000.
+  n != "", len(n) <= 40, some(q) = int(s), show(q) == s, q >= 0, q <= 1000000.
 
 reply(rid, 400, "invalid item") :-
   request(rid, "POST", _), segment(rid, 0, "items"), not segment(rid, 1, _), not create(rid, _, _).
@@ -57,22 +57,25 @@ reply(rid, 201, "created") :-
 reply(rid, 404, "not found") :-
   request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, a), segment(rid, 3, _),
   not segment(rid, 4, _), a == "add" || a == "take", not item(n, _).
+// The amount of an add or take, when it is a whole number >= 1.
+view amount(rid: int, k: int)
+amount(rid, k) :- request(rid, "POST", _), segment(rid, 3, s), some(k) = int(s), k >= 1.
 reply(rid, 400, "invalid amount") :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, a), segment(rid, 3, s),
-  not segment(rid, 4, _), a == "add" || a == "take", item(n, _), k = int(s), !(show(k) == s && k >= 1).
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, a), segment(rid, 3, _),
+  not segment(rid, 4, _), a == "add" || a == "take", item(n, _), not amount(rid, _).
 
 reply(rid, 200, show(q + k)) :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, q + k <= 1000000.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), q + k <= 1000000.
 reply(rid, 409, "too many") :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, q + k > 1000000.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), q + k > 1000000.
 reply(rid, 200, show(q - k)) :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, k <= q.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), k <= q.
 reply(rid, 409, "not enough") :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, k > q.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), k > q.
 
 // ---------- POST /items/NAME/delete ----------
 
@@ -90,11 +93,11 @@ view newq(n: str, q: int)
 key newq(n).
 always newq(n, q) => q >= 0 && q <= 1000000.
 newq(n, q + k) :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, q + k <= 1000000.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "add"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), q + k <= 1000000.
 newq(n, q - k) :-
-  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, s),
-  not segment(rid, 4, _), item(n, q), k = int(s), show(k) == s, k >= 1, k <= q.
+  request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "take"), segment(rid, 3, _),
+  not segment(rid, 4, _), item(n, q), amount(rid, k), k <= q.
 
 view gone(n: str)
 gone(n) :- request(rid, "POST", _), segment(rid, 0, "items"), segment(rid, 1, n), segment(rid, 2, "delete"),

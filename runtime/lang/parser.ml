@@ -53,24 +53,79 @@ let rec nest = function
   | [ t ] -> t
   | t :: ts -> TyPair (t, nest ts)
 
-let rec parse_type s =
+(* at "(", the parts that follow are named ("(id: ..."): a record *)
+let named_parts s =
+  s.i + 2 < Array.length s.toks
+  && match (fst s.toks.(s.i + 1), fst s.toks.(s.i + 2)) with IDENT _, SYM ":" -> true | _ -> false
+
+let record_type p fs =
+  List.iteri
+    (fun i (f, _) ->
+      if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error p "the record names %s twice" f)
+    fs;
+  TyRec fs
+
+(* [ok<T>(], [err<T>(]: a result constructor, not a comparison ok < x *)
+let rec result_ctor s =
+  let save = s.i in
+  let r =
+    try
+      advance s;
+      advance s;
+      ignore (parse_type s);
+      peek s = SYM ">" && peek2 s = SYM "("
+    with Error _ -> false
+  in
+  s.i <- save;
+  r
+
+and parse_type s =
   let p = pos s in
   match peek s with
   | IDENT "int" -> advance s; TyInt
   | IDENT "str" -> advance s; TyStr
   | IDENT "bool" -> advance s; TyBool
   | IDENT "unit" -> advance s; TyUnit
+  | IDENT "html" -> advance s; TyHtml
   | IDENT "list" ->
       advance s;
       expect_sym s "<";
       let t = parse_type s in
       expect_sym s ">";
       TyList t
-  | SYM "(" ->
+  | IDENT "option" ->
+      advance s;
+      expect_sym s "<";
+      let t = parse_type s in
+      expect_sym s ">";
+      TyOpt t
+  | IDENT "result" when peek2 s = SYM "<" ->
+      advance s;
+      expect_sym s "<";
+      let a = parse_type s in
+      expect_sym s ",";
+      let b = parse_type s in
+      expect_sym s ">";
+      TyResult (a, b)
+  | SYM "(" when not (named_parts s) ->
       advance s;
       let ts = list_until s parse_type ")" in
       expect_sym s ")";
       nest ts
+  | SYM "(" ->
+      (* (id: int, title: str): a record *)
+      advance s;
+      let fs =
+        list_until s
+          (fun s ->
+            let f = ident s in
+            expect_sym s ":";
+            (f, parse_type s))
+          ")"
+      in
+      expect_sym s ")";
+      record_type p fs
+  | IDENT n -> advance s; TyEnum n
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
@@ -94,6 +149,38 @@ let rec parse_expr s =
       expect s (KW "in");
       let b = parse_expr s in
       mk (ELet (x, a, b)) p
+  | KW "match" ->
+      (* match e with none => a | some(x) => b   (either case first), and by
+         cases: Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d *)
+      advance s;
+      let e = parse_expr s in
+      expect s (KW "with");
+      let case () =
+        let q = pos s in
+        let name =
+          match peek s with
+          | KW "none" -> advance s; "none"
+          | IDENT x -> advance s; x
+          | t -> error q "expected a case (a name, Name(x, ...), none, some(x), ok(x), err(e) or _) but found %s" (show_token t)
+        in
+        let vars =
+          if peek s = SYM "(" then begin
+            advance s;
+            let vs = list_until s ident ")" in
+            expect_sym s ")";
+            vs
+          end
+          else []
+        in
+        expect_sym s "=>";
+        (name, vars, parse_expr s, q)
+      in
+      let rec cases acc = if peek s = SYM "|" then (advance s; cases (case () :: acc)) else List.rev acc in
+      let cs = cases [ case () ] in
+      (match cs with
+       | [ ("none", [], a, _); ("some", [ x ], b, _) ] | [ ("some", [ x ], b, _); ("none", [], a, _) ] ->
+           mk (EMatch (e, a, x, b)) p
+       | _ -> mk (EMatchCases (e, cs)) p)
   | KW "fold" ->
       advance s;
       let l = parse_expr s in
@@ -162,6 +249,10 @@ and parse_postfix s =
         let p = pos s in
         advance s;
         loop (mk (EProj (a, n)) p)
+    | FIELD f ->
+        let p = pos s in
+        advance s;
+        loop (mk (EField (a, f)) p)
     | _ -> a
   in
   loop (parse_primary s)
@@ -181,7 +272,51 @@ and parse_primary s =
       let t = parse_type s in
       expect_sym s ">";
       mk (ENil t) p
+  | KW "none" ->
+      advance s;
+      expect_sym s "<";
+      let t = parse_type s in
+      expect_sym s ">";
+      mk (ENone t) p
+  | IDENT (("ok" | "err") as k) when peek2 s = SYM "<" && result_ctor s ->
+      (* ok<E>(x), err<T>(e): the other side's type is written, as for none<T> *)
+      advance s;
+      expect_sym s "<";
+      let t = parse_type s in
+      expect_sym s ">";
+      expect_sym s "(";
+      let a = parse_expr s in
+      expect_sym s ")";
+      mk (if k = "ok" then EOk (t, a) else EErr (t, a)) p
+  | SYM "(" when named_parts s ->
+      (* (id: 1, title: "x"): a record *)
+      advance s;
+      let fs =
+        list_until s
+          (fun s ->
+            let f = ident s in
+            expect_sym s ":";
+            (f, parse_expr s))
+          ")"
+      in
+      expect_sym s ")";
+      ignore (record_type p (List.map (fun (f, _) -> (f, TyUnit)) fs));
+      mk (ERecord fs) p
   | IDENT "_" -> advance s; mk EWild p
+  | IDENT x
+    when (match peek2 s with FIELD _ -> true | _ -> false)
+         && s.i + 2 < Array.length s.toks
+         && fst s.toks.(s.i + 2) = SYM "(" -> (
+      (* [login.allowed(rid, k)]: a relation or function of a module instance *)
+      advance s;
+      match peek s with
+      | FIELD f ->
+          advance s;
+          advance s;
+          let args = list_until s parse_expr ")" in
+          expect_sym s ")";
+          mk (ECall (x ^ "." ^ f, args)) p
+      | _ -> assert false)
   | IDENT x ->
       advance s;
       if peek s = SYM "(" then begin
@@ -217,9 +352,29 @@ let parse_head s =
   let args, agg =
     match List.rev args with
     | { e = ECall ("collect", [ e ]); _ } :: rest -> (List.rev rest, Some e)
+    (* count(), sum(e), min(e), max(e): aggregates over the body's solutions,
+       marked with a name no program can write (Elab.expand_aggregates) *)
+    | ({ e = ECall (("count" as k), []); _ } as a) :: rest
+    | ({ e = ECall ((("sum" | "min" | "max") as k), [ _ ]); _ } as a) :: rest ->
+        let es = match a.e with ECall (_, es) -> es | _ -> [] in
+        (List.rev rest, Some { a with e = ECall ("%" ^ k, es) })
     | _ -> (args, None)
   in
   { hname = name; hargs = args; hagg = agg; hpos = p }
+
+(* at "(": a list of names, ")" and "in" follow ([(k, x) in e]) *)
+let names_in s =
+  let tok k = if s.i + k < Array.length s.toks then Some (fst s.toks.(s.i + k)) else None in
+  let rec go k =
+    match tok k with
+    | Some (IDENT _) -> (
+        match tok (k + 1) with
+        | Some (SYM ",") -> go (k + 2)
+        | Some (SYM ")") -> tok (k + 2) = Some (KW "in")
+        | _ -> false)
+    | _ -> false
+  in
+  go 1
 
 let parse_literal s =
   let p = pos s in
@@ -238,6 +393,30 @@ let parse_literal s =
       advance s;
       advance s;
       LBind (x, parse_expr s, p)
+  | IDENT "some", SYM "("
+    when s.i + 4 < Array.length s.toks
+         && (match (fst s.toks.(s.i + 2), fst s.toks.(s.i + 3), fst s.toks.(s.i + 4)) with
+             | IDENT _, SYM ")", SYM "=" -> true
+             | _ -> false) ->
+      (* some(x) = e *)
+      advance s;
+      advance s;
+      let x = ident s in
+      advance s;
+      advance s;
+      LSome (x, parse_expr s, p)
+  | IDENT x, KW "in" ->
+      (* x in e: one solution per element of the list e *)
+      advance s;
+      advance s;
+      LIn ([ x ], parse_expr s, p)
+  | SYM "(", IDENT _ when names_in s ->
+      (* (k, x) in e: the parts of each element *)
+      advance s;
+      let xs = sep_by s ident "," in
+      expect_sym s ")";
+      expect s (KW "in");
+      LIn (xs, parse_expr s, p)
   | _ -> LExpr (parse_expr s)
 
 (* Records the text from [p] to the "." that ends the declaration. *)
@@ -290,6 +469,14 @@ let rec parse_decl s =
       (* a port: [input r(...) from media], [output r(...) to media] *)
       let port_name t = match t with IDENT x when x <> "client" && x <> "server" && x <> "net" -> Some x | _ -> None in
       (match (peek s, port_name (peek2 s)) with
+       | KW "from", Some "stored" ->
+           (* [input old_todo(...) from stored todo]: a stored table, read in its
+              old shape when the database is migrated *)
+           advance s;
+           advance s;
+           let table = ident s in
+           if role <> RInput then error p "only an input reads a stored table";
+           extra := DStored (name, table, p) :: !extra
        | KW "from", Some port | IDENT "to", Some port ->
            let incoming = peek s = KW "from" in
            advance s;
@@ -324,6 +511,58 @@ let rec parse_decl s =
       expect_sym s ")";
       expect_dot s "init";
       DInit (name, args, p)
+  | KW "enum" ->
+      (* enum action = Toggle | Delete | Clear.
+         enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.  (cases with values) *)
+      advance s;
+      let name = ident s in
+      expect_sym s "=";
+      let rec ctors acc =
+        let q = pos s in
+        let c = ident s in
+        if not (c.[0] >= 'A' && c.[0] <= 'Z') then
+          error q "the cases of an enum start with a capital letter (%s), so they never look like variables"
+            (String.capitalize_ascii c);
+        let fields =
+          if peek s = SYM "(" then begin
+            advance s;
+            let fs =
+              list_until s
+                (fun s ->
+                  let f = ident s in
+                  expect_sym s ":";
+                  (f, parse_type s))
+                ")"
+            in
+            expect_sym s ")";
+            if fs = [] then error q "%s() has no values: write it %s" c c;
+            fs
+          end
+          else []
+        in
+        if peek s = SYM "|" then (advance s; ctors ((c, fields) :: acc)) else List.rev ((c, fields) :: acc)
+      in
+      let cs = ctors [] in
+      expect_sym s ".";
+      if List.for_all (fun (_, fs) -> fs = []) cs then DEnum (name, List.map fst cs, p) else DUnion (name, cs, p)
+  | IDENT (("newtype" | "refine") as k) when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* newtype UserId = int.   refine Title = str where len(value) > 0 && len(value) <= 200. *)
+      advance s;
+      let q = pos s in
+      let name = ident s in
+      if not (name.[0] >= 'A' && name.[0] <= 'Z') then
+        error q "a %s's name starts with a capital letter (%s), like a type of its own" k (String.capitalize_ascii name);
+      expect_sym s "=";
+      let base = parse_type s in
+      let pred =
+        if k = "refine" then begin
+          (match peek s with IDENT "where" -> advance s | t -> error (pos s) "expected where (the condition its values meet) but found %s" (show_token t));
+          Some (parse_expr s)
+        end
+        else None
+      in
+      expect_sym s ".";
+      DNominal (name, base, pred, p)
   | KW "fn" ->
       advance s;
       let name = ident s in
@@ -381,6 +620,86 @@ let rec parse_decl s =
         expect_dot s "answers";
         DAnswers (src, k, targets, p)
       end
+  | IDENT "promise" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* promise created(rid) => next todo(rid).: every created fact of a tick has a
+         todo fact with its rid in the next state (checked on every tick) *)
+      advance s;
+      let src = ident s in
+      expect_sym s "(";
+      let k = ident s in
+      expect_sym s ")";
+      expect_sym s "=>";
+      expect s (KW "next");
+      let t = ident s in
+      expect_sym s "(";
+      let c = ident s in
+      expect_sym s ")";
+      expect_sym s ".";
+      DChecked (DAnswers (src, k, [ (t, c) ], p), p)
+  | IDENT "route" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* route POST "/toggle/{id: TodoId}" form(note: str) => toggle. *)
+      advance s;
+      let meth = ident s in
+      let q = pos s in
+      let path = match peek s with STRING x -> advance s; x | t -> error q "expected the route's path, a string, but found %s" (show_token t) in
+      if String.length path = 0 || path.[0] <> '/' then error q "a route's path starts with /";
+      let segs =
+        List.filter (( <> ) "") (String.split_on_char '/' path)
+        |> List.map (fun seg ->
+               let n = String.length seg in
+               if n >= 2 && seg.[0] = '{' && seg.[n - 1] = '}' then begin
+                 match String.index_opt seg ':' with
+                 | Some i ->
+                     let name = String.trim (String.sub seg 1 (i - 1)) in
+                     let ty = String.trim (String.sub seg (i + 1) (n - i - 2)) in
+                     let sty =
+                       try parse_type { toks = Lexer.tokenize ty; i = 0; slice = (fun _ _ -> "") }
+                       with Error _ -> error q "%s is not a type" ty
+                     in
+                     RParam (name, sty)
+                 | None -> error q "a path value is written {name: type}"
+               end
+               else if String.contains seg '{' || String.contains seg '}' then error q "a path segment is all text or one {name: type}"
+               else RLit seg)
+      in
+      let form =
+        match peek s with
+        | IDENT "form" when peek2 s = SYM "(" ->
+            advance s;
+            expect_sym s "(";
+            let fs =
+              list_until s
+                (fun s ->
+                  let f = ident s in
+                  expect_sym s ":";
+                  (f, parse_type s))
+                ")"
+            in
+            expect_sym s ")";
+            fs
+        | _ -> []
+      in
+      expect_sym s "=>";
+      let name = ident s in
+      expect_sym s ".";
+      DRoute (meth, segs, form, name, p)
+  | IDENT "foreign" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* foreign tag(id) references todo(id).: every tag fact of the next state
+         has a todo fact with its id; an answers outcome on the next state,
+         checked on every tick (Elab: the static checker reads a state source
+         in the tick, not the next state) *)
+      advance s;
+      let src = ident s in
+      expect_sym s "(";
+      let k = ident s in
+      expect_sym s ")";
+      (match peek s with IDENT "references" -> advance s | t -> error (pos s) "expected references but found %s" (show_token t));
+      let t = ident s in
+      expect_sym s "(";
+      let c = ident s in
+      expect_sym s ")";
+      expect_sym s ".";
+      DChecked (DAnswers (src, k, [ (t, c) ], p), p)
   | IDENT "share" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in
@@ -420,11 +739,59 @@ let rec parse_decl s =
   | IDENT "use" when (match peek2 s with STRING _ -> true | _ -> false) -> (
       advance s;
       match peek s with
+      | STRING f when peek2 s = IDENT "as" ->
+          advance s;
+          advance s;
+          let m = ident s in
+          let args =
+            if peek s = KW "with" then begin
+              advance s;
+              sep_by s
+                (fun s ->
+                  let ap = pos s in
+                  let n = ident s in
+                  expect_sym s "=";
+                  (n, parse_expr s, ap))
+                ","
+            end
+            else []
+          in
+          ignore (end_decl s p);
+          DUseAs (f, m, args, p)
       | STRING f ->
           advance s;
           ignore (end_decl s p);
           DUse (f, p)
       | _ -> assert false)
+  | IDENT "param" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let name = ident s in
+      if peek s = SYM "(" then begin
+        advance s;
+        let cols =
+          list_until s
+            (fun s ->
+              let c = ident s in
+              expect_sym s ":";
+              (c, parse_type s))
+            ")"
+        in
+        expect_sym s ")";
+        ignore (end_decl s p);
+        DParam (name, cols, p)
+      end
+      else begin
+        expect_sym s ":";
+        let t = parse_type s in
+        let default = if peek s = SYM "=" then (advance s; Some (parse_expr s)) else None in
+        ignore (end_decl s p);
+        DParamConst (name, t, default, p)
+      end
+  | IDENT "export" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let names = sep_by s ident "," in
+      ignore (end_decl s p);
+      DExport (names, p)
   | IDENT "serve" when peek2 s = IDENT "client" -> (
       advance s;
       advance s;
@@ -476,6 +843,11 @@ let rec parse_decl s =
         | IDENT r -> (
             advance s;
             match (peek s, peek2 s) with
+            | FIELD c, _ ->
+                (* relation.column, lexed as a field *)
+                advance s;
+                let e = elem s in
+                (SCol (r, c, e), sp)
             | SYM ".", IDENT c when next_to 1 && (pos s).line = sp.line && (pos s).col = sp.col + String.length r ->
                 advance s;
                 advance s;
@@ -492,7 +864,7 @@ let rec parse_decl s =
         | IDENT "secret" -> advance s; NSecret (ident s)
         | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
       in
-      let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None in
+      let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None and reply = ref None in
       let rec clauses () =
         match (peek s, peek2 s) with
         | SYM ".", _ -> ()
@@ -508,6 +880,23 @@ let rec parse_decl s =
             expect_sym s "=";
             headers := (h, sep_by s part "++") :: !headers;
             clauses ()
+        | IDENT "reply", IDENT "json" ->
+            let rp = pos s in
+            if !reply <> None then error rp "%s has one reply clause" nname;
+            advance s;
+            advance s;
+            expect_sym s "(";
+            let fs =
+              list_until s
+                (fun s ->
+                  let f = ident s in
+                  expect_sym s ":";
+                  (f, parse_type s))
+                ")"
+            in
+            expect_sym s ")";
+            reply := Some (fs, rp);
+            clauses ()
         | IDENT "when", _ ->
             if !whn <> None then error (pos s) "%s has one when clause" nname;
             advance s;
@@ -521,7 +910,7 @@ let rec parse_decl s =
             clauses ()
         | t, _ ->
             error (pos s)
-              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., or the end (.) but found %s"
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
               (show_token t)
       in
       clauses ();
@@ -529,7 +918,7 @@ let rec parse_decl s =
       let nmethod, nurl =
         match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
       in
-      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; npos = p }
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nreply = !reply; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;
@@ -589,6 +978,26 @@ let rec parse_decl s =
   | KW "next" ->
       advance s;
       rule_rest s p true (parse_head s)
+  (* update R(...) :- ..., upsert ..., delete ..., add ..., keep R., rebuild R., prefer delete R. *)
+  | IDENT "change" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      error p
+        "change is now update (the key must have a fact: an update of a missing key does nothing, and R#missing says so) or upsert (makes the fact if the key has none)"
+  | IDENT (("update" | "upsert" | "delete" | "add") as k) when (match peek2 s with IDENT _ -> true | _ -> false) -> (
+      advance s;
+      match rule_rest s p true (parse_head s) with
+      | DRule (_, h, body) -> DUpdate (k, h, body)
+      | d -> d)
+  | IDENT (("keep" | "rebuild") as k) when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let r = ident s in
+      expect_sym s ".";
+      if k = "keep" then DKeep (r, p) else DRebuild (r, p)
+  | IDENT "prefer" when (match peek2 s with IDENT ("delete" | "update") -> true | _ -> false) ->
+      advance s;
+      let k = ident s in
+      let r = ident s in
+      expect_sym s ".";
+      DPrefer (k, r, p)
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 
@@ -620,7 +1029,8 @@ type titem =
   | TElem of telem
   | TText of string
   | TTextExpr of expr
-  | TFor of literal list * titem list
+  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
+  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
 
 and telem = {
   tag : string;
@@ -759,13 +1169,18 @@ let parse_page (raw : string) (base : pos) : decl list =
           acc := TFor (ls, items "{/for}") :: !acc
         end
         else if (starts "if " || starts "if\n")
-                && not (Array.exists (fun (tok, _) -> tok = KW "then") (sub_state body p).toks) then begin
-          (* {if cond} ... {/if}; an {if c then a else b} is an expression *)
+                && (let s = sub_state body p in
+                    advance s;
+                    ignore (parse_expr s);
+                    (* {if cond} ... {/if} ends after the condition; an
+                       {if c then a else b} is an expression (the condition
+                       may itself hold an if-expression, so look past it) *)
+                    peek s = EOF) then begin
           let s = sub_state body p in
           advance s;
           let e = parse_expr s in
           at_end s "{if ...}";
-          acc := TFor ([ LExpr e ], items "{/if}") :: !acc
+          acc := TIf (e, items "{/if}") :: !acc
         end
         else acc := TTextExpr (expr_of body p) :: !acc
       end
@@ -875,7 +1290,12 @@ let parse_page (raw : string) (base : pos) : decl list =
          let ex = function `S s -> str s p | `E e -> e in
          let e = List.fold_left (fun acc x -> { e = EBin ("++", acc, ex x); pos = p }) (ex first) rest in
          add "text" [ kind; key; e ] conds p src);
-    List.iter (function TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src | _ -> ()) kids
+    List.iter
+      (function
+        | TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src
+        | TIf (e, body) -> texts (kind, key) (conds @ [ LExpr e ]) body p src
+        | _ -> ())
+      kids
   in
   let counter = ref 0 in
   let rec walk ~inside (parent : expr * expr) keyed conds (kids : titem list) =
@@ -910,6 +1330,8 @@ let parse_page (raw : string) (base : pos) : decl list =
             texts me conds el.kids p el.tsrc;
             walk ~inside:true me keyed conds el.kids
         | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body
+        (* an {if} does not repeat what it holds: a key from above still names it *)
+        | TIf (e, body) -> walk ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")

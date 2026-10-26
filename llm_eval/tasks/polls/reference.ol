@@ -54,7 +54,7 @@ reply(rid, 200, home(nil<(int, str)>)) :- request(rid, "GET", _), not segment(ri
 view option_rows(rid: int, rs: list<(int, str)>)
 option_rows(rid, collect((oid, row))) :-
   request(rid, "GET", _), segment(rid, 0, "poll"), segment(rid, 1, s), not segment(rid, 2, _),
-  pid = int(s), option(oid, pid, l, v),
+  some(pid) = int(s), option(oid, pid, l, v),
   row = "<li>" ++ escape(l) ++ ": " ++ show(v) ++ " votes <form method=\"post\" action=\"/poll/"
     ++ show(pid) ++ "/vote/" ++ show(oid) ++ "\"><button>vote</button></form></li>".
 
@@ -64,10 +64,10 @@ fn poll_page(id: int, q: str, rs: list<(int, str)>) =
 
 reply(rid, 200, poll_page(id, q, rs)) :-
   request(rid, "GET", _), segment(rid, 0, "poll"), segment(rid, 1, s), not segment(rid, 2, _),
-  id = int(s), poll(id, q), option_rows(rid, rs).
+  some(id) = int(s), poll(id, q), option_rows(rid, rs).
 reply(rid, 200, poll_page(id, q, nil<(int, str)>)) :-
   request(rid, "GET", _), segment(rid, 0, "poll"), segment(rid, 1, s), not segment(rid, 2, _),
-  id = int(s), poll(id, q), not option_rows(rid, _).
+  some(id) = int(s), poll(id, q), not option_rows(rid, _).
 
 // ---------- POST /polls ----------
 
@@ -88,7 +88,7 @@ reply(rid, 400, "invalid poll") :-
 view new_option(rid: int, pid: int, l: str)
 new_option(rid, pid, l) :-
   request(rid, "POST", _), segment(rid, 0, "poll"), segment(rid, 1, s), segment(rid, 2, "options"),
-  not segment(rid, 3, _), pid = int(s), poll(pid, _), form(rid, "label", l), l != "", len(l) <= 50.
+  not segment(rid, 3, _), some(pid) = int(s), poll(pid, _), form(rid, "label", l), l != "", len(l) <= 50.
 
 next option(rid, pid, l, 0) :- new_option(rid, pid, l), not option(rid, _, _, _).
 go(rid, "/poll/" ++ s) :-
@@ -96,17 +96,17 @@ go(rid, "/poll/" ++ s) :-
   not segment(rid, 3, _), new_option(rid, _, _).
 reply(rid, 400, "invalid option") :-
   request(rid, "POST", _), segment(rid, 0, "poll"), segment(rid, 1, s), segment(rid, 2, "options"),
-  not segment(rid, 3, _), pid = int(s), poll(pid, _), not new_option(rid, _, _).
+  not segment(rid, 3, _), some(pid) = int(s), poll(pid, _), not new_option(rid, _, _).
 
 // ---------- POST /poll/ID/vote/OID ----------
 
 view vote(pid: int, oid: int)
 vote(pid, oid) :-
   request(rid, "POST", _), segment(rid, 0, "poll"), segment(rid, 1, s), segment(rid, 2, "vote"),
-  segment(rid, 3, o), not segment(rid, 4, _), pid = int(s), oid = int(o), option(oid, pid, _, _).
+  segment(rid, 3, o), not segment(rid, 4, _), some(pid) = int(s), some(oid) = int(o), option(oid, pid, _, _).
 
 next option(oid, pid, l, v + 1) :- option(oid, pid, l, v), vote(pid, oid).
 next option(oid, pid, l, v) :- option(oid, pid, l, v), not vote(_, oid).
 go(rid, "/poll/" ++ s) :-
   request(rid, "POST", _), segment(rid, 0, "poll"), segment(rid, 1, s), segment(rid, 2, "vote"),
-  segment(rid, 3, o), not segment(rid, 4, _), pid = int(s), oid = int(o), option(oid, pid, _, _).
+  segment(rid, 3, o), not segment(rid, 4, _), some(pid) = int(s), some(oid) = int(o), option(oid, pid, _, _).
