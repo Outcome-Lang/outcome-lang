@@ -314,47 +314,6 @@ let shell =
   if os = "windows" then if on_path "pwsh.exe" then "pwsh.exe" else "powershell.exe"
   else match getenv "SHELL" with Some s -> s | None -> "/bin/sh"
 
-(* Opened from the Finder or the Dock, a Mac app gets the system's PATH only
-   (/usr/bin:/bin:/usr/sbin:/sbin), not the one the user's login shell sets
-   up (Homebrew, ~/.local/bin): what its terminals run would not be found.
-   The login shell's PATH is taken, once, at start (at most 3 seconds). *)
-let () =
-  if os = "macos" && not (Array.mem "--package" Sys.argv) then
-    try
-      let mark = "__ol_path__" in
-      let r, w = Unix.pipe ~cloexec:true () in
-      let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
-      let pid =
-        Unix.create_process shell [| shell; "-l"; "-c"; "printf '" ^ mark ^ "%s" ^ mark ^ "' \"$PATH\"" |] null w null
-      in
-      Unix.close w;
-      Unix.close null;
-      let b = Buffer.create 512 and chunk = Bytes.create 4096 in
-      let until = Unix.gettimeofday () +. 3. in
-      let rec go () =
-        let left = until -. Unix.gettimeofday () in
-        if left > 0. then
-          match Unix.select [ r ] [] [] left with
-          | [], _, _ -> ()
-          | _ ->
-              let n = Unix.read r chunk 0 (Bytes.length chunk) in
-              if n > 0 then (Buffer.add_subbytes b chunk 0 n; go ())
-      in
-      go ();
-      Unix.close r;
-      (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
-      ignore (Unix.waitpid [] pid);
-      (* between the marks: what a profile printed around it is not the PATH *)
-      let s = Buffer.contents b and ml = String.length mark in
-      let rec find i = if i + ml > String.length s then None else if String.sub s i ml = mark then Some i else find (i + 1) in
-      match find 0 with
-      | Some i -> (
-          match find (i + ml) with
-          | Some j when j > i + ml -> Unix.putenv "PATH" (String.sub s (i + ml) (j - i - ml))
-          | _ -> ())
-      | None -> ()
-    with Unix.Unix_error _ | Sys_error _ -> ()
-
 let data_dir =
   match opt "--data" args with
   | Some d -> d
@@ -511,6 +470,46 @@ let vstr s = C.VStr (utf8_fix s)
 let now () = Unix.gettimeofday ()
 let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
 
+(* when the host started, for the trace's timings *)
+let boot_time = now ()
+let since t = int_of_float ((now () -. t) *. 1000.)
+
+(* Opened from the Finder or the Dock, a Mac app gets the system's PATH only
+   (/usr/bin:/bin:/usr/sbin:/sbin), not the one the user's login shell sets
+   up (Homebrew, ~/.local/bin): what its terminals run would not be found.
+   The login shell's PATH is kept in the data directory: the one kept last
+   time is used at once, and the login shell asked again, in the background,
+   for the next start. Only the first start waits for it (at most 3 s). *)
+let () =
+  if os = "macos" && not (Array.mem "--package" Sys.argv) then
+    try
+      mkdir_p data_dir;
+      let file = Filename.concat data_dir "login_path" in
+      let kept = try Some (String.trim (read_file file)) with Sys_error _ -> None in
+      let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
+      let pid =
+        Unix.create_process shell
+          [| shell; "-l"; "-c"; "printf '%s' \"$PATH\" > \"$1.new\" && mv \"$1.new\" \"$1\""; "ol"; file |]
+          null null null
+      in
+      Unix.close null;
+      match kept with
+      | Some p when p <> "" ->
+          Unix.putenv "PATH" p;
+          if trace then Printf.printf "PATH: kept from the last start (the login shell asked again)\n%!"
+      | _ ->
+          let t = now () in
+          let rec wait () =
+            match Unix.waitpid [ Unix.WNOHANG ] pid with
+            | 0, _ when now () -. t < 3. -> Unix.sleepf 0.01; wait ()
+            | 0, _ -> (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ())
+            | _ -> ()
+          in
+          wait ();
+          (match String.trim (read_file file) with p when p <> "" -> Unix.putenv "PATH" p | _ -> () | exception Sys_error _ -> ());
+          if trace then Printf.printf "PATH: from the login shell, in %d ms\n%!" (since t)
+    with Unix.Unix_error _ | Sys_error _ -> ()
+
 
 (* each terminal's last size, so a restarted process starts at it *)
 let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
@@ -595,6 +594,7 @@ let prime_terms : (win -> unit) ref = ref (fun _ -> ())
 let prime (w : win) =
   if not w.primed then begin
     w.primed <- true;
+    if trace then Printf.printf "[%d ms] window %d's page runs\n%!" (since boot_time) w.wid;
     !prime_terms w;
     Hashtbl.iter
       (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
@@ -620,6 +620,10 @@ let load_scrollback () =
       | None -> ())
     (try Sys.readdir d with Sys_error _ -> [||])
 
+(* when each terminal's process started (the trace's timings) *)
+let born : (int, float) Hashtbl.t = Hashtbl.create 8
+let first_out : (int, unit) Hashtbl.t = Hashtbl.create 8
+
 let spawn id cmd asked =
   (* the proc keeps the folder asked for, which reconcile compares *)
   let cwd = if asked = "" || not (Sys.file_exists asked) then home else asked in
@@ -629,7 +633,8 @@ let spawn id cmd asked =
   let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
   match pty_spawn cmd cwd env cols rows with
   | h ->
-      if trace then Printf.printf "started %d as handle %d: %s (in %s)\n%!" id h cmd cwd;
+      if trace then Printf.printf "[%d ms] started %d as handle %d: %s (in %s)\n%!" (since boot_time) id h cmd cwd;
+      Hashtbl.replace born id (now ());
 
       let p =
         { id; h; cmd; cwd = asked; alive = true; esc = 0; osc = Buffer.create 64; last_input = now (); last_report = 0.;
@@ -1389,6 +1394,10 @@ let flush_terms () =
       end;
       let page = term_page t in
       if page <> "" && page <> t.drawn then begin
+        if trace && t.drawn = "" then
+          (match Hashtbl.find_opt born id with
+           | Some b -> Printf.printf "[%d ms] %d drawn first, %d ms after it started\n%!" (since boot_time) id (since b)
+           | None -> ());
         t.drawn <- page;
         Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
       end)
@@ -1459,6 +1468,10 @@ and drain () =
         match Hashtbl.find_opt by_handle h with
         | Some p when current p ->
             (* the terminal first: one made now takes what was printed before (hist) *)
+            if trace && Hashtbl.mem born p.id && not (Hashtbl.mem first_out p.id) then begin
+              Hashtbl.replace first_out p.id ();
+              Printf.printf "[%d ms] %d printed first, %d ms after it started\n%!" (since boot_time) p.id (since (Hashtbl.find born p.id))
+            end;
             term_feed p.id data;
             page_data p.id data;
             record p.id data;
@@ -1730,7 +1743,11 @@ let () =
   Printf.printf "state in %s\n%!" data_dir;
   load_scrollback ();
   if declared "cli" then start_cli ();
-  guarded open_initial_windows;
+  (* the first tick before any page has loaded: the app's processes start
+     while the web view starts (it opens the app's windows, if it names
+     them; otherwise the one window opens here) *)
+  guarded (fun () -> tick []);
+  if Hashtbl.length windows = 0 then guarded open_initial_windows;
   started := true;
   wv_run ();
   save_scrollback ();
