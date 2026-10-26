@@ -460,6 +460,46 @@ and elab_call c env p f args =
       arity 2;
       let s = arg 0 TyStr in
       (C.EBin (C.OPrefix, arg 1 TyStr, s), TyBool)
+  (* byte strings: positions count bytes from 0 (Expr.v, "Byte strings") *)
+  | "slice" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSlice, s, C.EPair (i, n)), TyStr)
+  | "slice_chars" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSliceChars, s, C.EPair (i, n)), TyStr)
+  | "byte" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OByte, s, arg 1 TyInt), TyInt)
+  | "from_byte" -> arity 1; (C.EUn (C.OFromByte, arg 0 TyInt), TyStr)
+  | "find" ->
+      (* find(s, sub) is find(s, sub, 0) *)
+      if List.length args <> 2 && List.length args <> 3 then
+        error p "find takes 2 or 3 arguments but %d were given" (List.length args);
+      let s = arg 0 TyStr in
+      let sub = arg 1 TyStr in
+      let from = if List.length args = 3 then arg 2 TyInt else C.EConst (C.VInt (Z.of_int 0), C.TInt) in
+      (C.EBin (C.OFind, s, C.EPair (sub, from)), TyInt)
+  | "split" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OSplit, s, arg 1 TyStr), TyList TyStr)
+  | "repeat" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.ORepeat, s, arg 1 TyInt), TyStr)
+  | "rev" -> (
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList _ -> (C.EUn (C.ORev, cl), tl)
+      | _ -> error p "rev takes a list, but this is a %s" (show_sty tl))
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
   | "enumerate" -> (
       (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
@@ -532,9 +572,15 @@ let surf_bin = function
   | "&&" -> C.SAnd | "||" -> C.SOr | "++" -> C.SConcat
   | op -> failwith ("surf: operator " ^ op)
 
+(* the names [elab_call] takes as built-ins, before the program's functions *)
+let builtin_names =
+  [ "show"; "escape"; "len"; "join"; "text"; "raw"; "int"; "some"; "chars"; "lower"; "upper"; "length";
+    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
+
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
   | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper | "length" -> Some C.OCharLen
+  | "from_byte" -> Some C.OFromByte | "rev" -> Some C.ORev
   | _ -> None
 
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
@@ -591,6 +637,13 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
       let te = match tl with TyList te -> te | _ -> assert false in
       C.SFold (s l, s i, x, acc, surf c ((x, te) :: (acc, ti) :: env) b)
   | ECall ("starts_with", [ a; p ]) -> C.SStarts (s a, s p)
+  | ECall ("slice", [ a; i; n ]) -> C.SBin (C.SOp C.OSlice, s a, C.SPair (s i, s n))
+  | ECall ("slice_chars", [ a; i; n ]) -> C.SBin (C.SOp C.OSliceChars, s a, C.SPair (s i, s n))
+  | ECall ("byte", [ a; i ]) -> C.SBin (C.SOp C.OByte, s a, s i)
+  | ECall ("find", [ a; b ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, C.SConst (C.VInt (Zint.z_of_int 0), C.TInt)))
+  | ECall ("find", [ a; b; f ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, s f))
+  | ECall ("split", [ a; b ]) -> C.SBin (C.SOp C.OSplit, s a, s b)
+  | ECall ("repeat", [ a; n ]) -> C.SBin (C.SOp C.ORepeat, s a, s n)
   | ECall (f, [ a ]) when builtin_un f <> None -> C.SUn (Option.get (builtin_un f), s a)
   | ECall (f, args) -> C.SCall (f, List.fold_right (fun a acc -> C.SACons (s a, acc)) args C.SANil)
   | EWild -> assert false
@@ -1069,6 +1122,8 @@ let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
   | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
+  | C.OSliceChars -> "slice_chars"
 
 let rec show_tm name (t : C.tm) : string =
   let call f a = f ^ "(" ^ show_tm name a ^ ")" in
@@ -1086,7 +1141,11 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
   | C.TUn (C.OCharLen, a) -> call "length" a
+  | C.TUn (C.OFromByte, a) -> call "from_byte" a
+  | C.TUn (C.ORev, a) -> call "rev" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
+  | C.TBin ((C.OSlice | C.OSliceChars | C.OByte | C.OFind | C.OSplit | C.ORepeat) as o, a, b) ->
+      binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
@@ -1544,6 +1603,11 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OFromByte, a) -> "from_byte(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.ORev, a) -> "rev(" ^ pp_expr env a ^ ")"
+  | C.EBin (((C.OSlice | C.OSliceChars | C.OFind) as o), a, C.EPair (b, c)) ->
+      binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ", " ^ pp_expr env c ^ ")"
+  | C.EBin (((C.OByte | C.OSplit | C.ORepeat) as o), a, b) -> binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
@@ -3229,6 +3293,11 @@ let compile ?(file = "") (src : string) : program =
       (function DFn (name, params, body, p) -> Some (name, (params, body, p)) | _ -> None)
       decls
   in
+  (* a call of a built-in's name is the built-in, so a function of that name
+     could never be called *)
+  List.iter
+    (fun (n, (_, _, p)) -> if List.mem n builtin_names then error p "%s is a built-in function; name this function differently" n)
+    fns;
   let shared_names = List.filter_map (function DShared (n, _, _) -> Some n | _ -> None) decls in
   List.iter
     (fun (n, (role, tys)) ->

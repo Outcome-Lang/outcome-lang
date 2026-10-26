@@ -248,6 +248,41 @@ Pure and total: every expression terminates.
   program receives is UTF-8 (`Platform.text_ok`: an input fact whose text is not is no
   fact, and a request whose text is not gets a 400), so `length(name) <= 16` limits a
   name to 16 characters however they are written.
+- Byte strings, for parsing text without a `fold` over `chars` (which builds strings a
+  byte at a time). Positions count bytes from 0; every one gives a value for every input:
+  - `slice(s, i, n)`: the bytes at positions `i` to `i + n - 1` that `s` has (the window
+    cut down to the string), so `slice("hello", 1, 3)` is `"ell"`, `slice("hi", 1, 9)` is
+    `"i"`, `slice("hi", -1, 2)` is `"h"`, and a window outside the string, or `n <= 0`, is
+    `""`. Slices of neighbouring windows join up: `slice(s, i, n) ++ slice(s, i + n, m)` is
+    `slice(s, i, n + m)` for `n, m >= 0`.
+  - `slice_chars(s, i, n)`: the same, counted in characters as `length` counts them (a
+    byte that does not continue a UTF-8 sequence, with the continuation bytes after
+    it), for splicing text at columns: on valid UTF-8 it never cuts a character in half.
+    Stray continuation bytes before the first character belong to none and are dropped.
+  - `byte(s, i)`: the byte at `i`, from 0 to 255, or `-1` if there is none (negative `i`,
+    or at or past the end); `from_byte(n)`: the one-byte string of `n` for 0 to 255, and
+    `""` for any other number. `byte(s, 0) == 27` tests for an escape, as `"\e"` does.
+  - `find(s, sub, from)`: the first position `p >= from` at which `sub` occurs in `s`, or
+    `-1`; `find(s, sub)` is `find(s, sub, 0)`. A negative `from` searches from 0. The empty
+    string occurs at every position from 0 to `len(s)` (the end included), so
+    `find(s, "", k)` is `k` for `0 <= k <= len(s)`.
+  - `split(s, sep)`: the pieces between the occurrences of `sep`, taken left to right
+    without overlapping: one more piece than there are occurrences, so
+    `split("a,,b,", ",")` is `["a", "", "b", ""]` and `split("", ",")` is `[""]`. An empty
+    separator does not split: `split(s, "")` is `[s]`. Joining the pieces with `sep` gives
+    back `s` (`Expr.split_l_join`, proved).
+  - `repeat(s, n)`: `s`, `n` times; `""` for `n <= 0` (for padding: `repeat(" ", w -
+    len(s))`). Its result is `n` times as long as `s`, so bound `n` when it comes from
+    outside.
+  - `rev(list)`: a list reversed (any element type, linear). `fold` takes a list from its
+    last element; `fold rev(l) ...` takes it from its first, for a pass that carries state
+    left to right (a parser's state, a line number), and `rev` of the list it built puts
+    that back in order. `examples/textproc/csi.ol` parses `ESC [ row ; col H` sequences and
+    the fields of lines this way.
+
+  These names are built in: a program's function cannot take one. The property checker
+  treats them as opaque (it knows `byte` and `find` give integers, and evaluates them on
+  constants).
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
@@ -1747,6 +1782,7 @@ l is str, but S's is int: a partition column has one type`.
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
+| the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |

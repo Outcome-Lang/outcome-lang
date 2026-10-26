@@ -65,6 +65,10 @@ type 'a compSpecT = compareSpecT
 let compSpec2Type _ _ =
   compareSpec2Type
 
+(** val pred : int -> int **)
+
+let pred = fun n -> Stdlib.max 0 (n-1)
+
 module Coq__1 = struct
  (** val add : int -> int -> int **)
 
@@ -987,6 +991,10 @@ module Z =
     match compare x y with
     | Gt -> true
     | _ -> false
+
+  (** val to_N : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let to_N = Big_int_Z.(fun p -> if sign_big_int p < 0 then zero_big_int else p)
 
   (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
 
@@ -1948,16 +1956,16 @@ module Make =
     (** val treeify_aux :
         bool -> Big_int_Z.big_int -> elt list -> tree * elt list **)
 
-    let rec treeify_aux pred n0 =
+    let rec treeify_aux pred0 n0 =
       (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
   let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
   if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
         (fun n1 ->
-        treeify_cont (treeify_aux false n1) (treeify_aux pred n1))
+        treeify_cont (treeify_aux false n1) (treeify_aux pred0 n1))
         (fun n1 ->
-        treeify_cont (treeify_aux pred n1) (treeify_aux true n1))
-        (fun _ -> if pred then treeify_zero else treeify_one)
+        treeify_cont (treeify_aux pred0 n1) (treeify_aux true n1))
+        (fun _ -> if pred0 then treeify_zero else treeify_one)
         n0
 
     (** val plength_aux :
@@ -3311,6 +3319,8 @@ type unop =
 | OLower
 | OUpper
 | OCharLen
+| OFromByte
+| ORev
 
 (** val in_range : int -> int -> int -> bool **)
 
@@ -5946,6 +5956,204 @@ let lower s =
 let upper s =
   str_rewrite up_char s
 
+(** val slice_l :
+    char list -> Big_int_Z.big_int -> Big_int_Z.big_int -> char list **)
+
+let rec slice_l l0 i n0 =
+  match l0 with
+  | [] -> []
+  | c :: r ->
+    if (&&) (Z.leb i Big_int_Z.zero_big_int)
+         (Z.ltb Big_int_Z.zero_big_int (Z.add i n0))
+    then c :: (slice_l r (Z.sub i Big_int_Z.unit_big_int) n0)
+    else slice_l r (Z.sub i Big_int_Z.unit_big_int) n0
+
+(** val str_slice :
+    string -> Big_int_Z.big_int -> Big_int_Z.big_int -> string **)
+
+let str_slice = (fun s i n ->
+     let lo = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi = Big_int_Z.min_big_int (Big_int_Z.add_big_int i n) (Big_int_Z.big_int_of_int (String.length s)) in
+     if Big_int_Z.lt_big_int lo hi then
+       let lo = Big_int_Z.int_of_big_int lo in String.sub s lo (Big_int_Z.int_of_big_int hi - lo)
+     else "")
+
+(** val cslice_l :
+    char list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+    -> char list **)
+
+let rec cslice_l l0 k i n0 =
+  match l0 with
+  | [] -> []
+  | c :: r ->
+    let k' = if cont c then k else Z.add k Big_int_Z.unit_big_int in
+    if (&&) ((&&) (Z.leb Big_int_Z.zero_big_int k') (Z.leb i k'))
+         (Z.ltb k' (Z.add i n0))
+    then c :: (cslice_l r k' i n0)
+    else cslice_l r k' i n0
+
+(** val str_slice_chars :
+    string -> Big_int_Z.big_int -> Big_int_Z.big_int -> string **)
+
+let str_slice_chars = (fun s i n ->
+     let len = String.length s in
+     let lo_t = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi_t = Big_int_Z.add_big_int i n in
+     let lim = Big_int_Z.big_int_of_int (len + 1) in
+     if Big_int_Z.le_big_int hi_t lo_t || Big_int_Z.le_big_int lim lo_t then "" else
+     let lo_k = Big_int_Z.int_of_big_int lo_t in
+     let hi_k = if Big_int_Z.lt_big_int hi_t lim then Big_int_Z.int_of_big_int hi_t else len + 1 in
+     let cont c = let b = Char.code c in b >= 128 && b <= 191 in
+     let rec start k j cnt =
+       if j >= len then len
+       else if cont (String.get s j) then start k (j + 1) cnt
+       else if cnt = k then j else start k (j + 1) (cnt + 1) in
+     let lo = start lo_k 0 0 in
+     let hi = start (hi_k - lo_k) lo 0 in
+     String.sub s lo (hi - lo))
+
+(** val byte_l : char list -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let rec byte_l l0 i =
+  match l0 with
+  | [] -> Big_int_Z.minus_big_int Big_int_Z.unit_big_int
+  | c :: r ->
+    if Z.eqb i Big_int_Z.zero_big_int
+    then Big_int_Z.big_int_of_int (nat_of_ascii c)
+    else byte_l r (Z.sub i Big_int_Z.unit_big_int)
+
+(** val str_byte : string -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let str_byte = (fun s i ->
+     if Big_int_Z.sign_big_int i >= 0 && Big_int_Z.lt_big_int i (Big_int_Z.big_int_of_int (String.length s))
+     then Big_int_Z.big_int_of_int (Char.code (String.get s (Big_int_Z.int_of_big_int i)))
+     else Big_int_Z.big_int_of_int (-1))
+
+(** val of_byte_l : Big_int_Z.big_int -> char list **)
+
+let of_byte_l n0 =
+  if (&&) (Z.leb Big_int_Z.zero_big_int n0)
+       (Z.leb n0
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))))))
+  then (ascii_of_N (Z.to_N n0)) :: []
+  else []
+
+(** val str_of_byte : Big_int_Z.big_int -> string **)
+
+let str_of_byte = (fun n ->
+     if Big_int_Z.sign_big_int n >= 0 && Big_int_Z.le_big_int n (Big_int_Z.big_int_of_int 255)
+     then String.make 1 (Char.chr (Big_int_Z.int_of_big_int n)) else "")
+
+(** val pre_l : char list -> char list -> bool **)
+
+let rec pre_l p l0 =
+  match p with
+  | [] -> true
+  | c :: p' ->
+    (match l0 with
+     | [] -> false
+     | d :: l' -> (&&) ((=) c d) (pre_l p' l'))
+
+(** val find_l :
+    char list -> char list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int **)
+
+let rec find_l l0 sub0 from k =
+  if (&&) (Z.leb from k) (pre_l sub0 l0)
+  then k
+  else (match l0 with
+        | [] -> Big_int_Z.minus_big_int Big_int_Z.unit_big_int
+        | _ :: r -> find_l r sub0 from (Z.add k Big_int_Z.unit_big_int))
+
+(** val str_find :
+    string -> string -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let str_find = (fun s sub from ->
+     let n = String.length s and m = String.length sub in
+     let start =
+       if Big_int_Z.sign_big_int from <= 0 then 0
+       else if Big_int_Z.le_big_int from (Big_int_Z.big_int_of_int n) then Big_int_Z.int_of_big_int from
+       else n + 1 in
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sub j && at i (j + 1)) in
+     let rec go i = if i + m > n then -1 else if at i 0 then i else go (i + 1) in
+     Big_int_Z.big_int_of_int (go start))
+
+(** val split_go :
+    char list -> char list -> int -> char list -> char list list **)
+
+let rec split_go sep l0 skip cur =
+  match l0 with
+  | [] -> (rev cur) :: []
+  | c :: r ->
+    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+       (fun _ ->
+       if pre_l sep l0
+       then (rev cur) :: (split_go sep r (pred (length sep)) [])
+       else split_go sep r 0 (c :: cur))
+       (fun k -> split_go sep r k cur)
+       skip)
+
+(** val split_l : char list -> char list -> char list list **)
+
+let split_l sep l0 =
+  match sep with
+  | [] -> l0 :: []
+  | _ :: _ -> split_go sep l0 0 []
+
+(** val str_splits : string -> string -> string list **)
+
+let str_splits = (fun s sep ->
+     let n = String.length s and m = String.length sep in
+     if m = 0 then [s] else
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sep j && at i (j + 1)) in
+     let rec go start i acc =
+       if i + m > n then List.rev (String.sub s start (n - start) :: acc)
+       else if at i 0 then go (i + m) (i + m) (String.sub s start (i - start) :: acc)
+       else go start (i + 1) acc in
+     go 0 0 [])
+
+(** val repeat_l : int -> char list -> char list **)
+
+let rec repeat_l k l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun k' -> app l0 (repeat_l k' l0))
+    k
+
+(** val str_repeat : string -> Big_int_Z.big_int -> string **)
+
+let str_repeat = (fun s n ->
+     let m = String.length s in
+     if m = 0 || Big_int_Z.sign_big_int n <= 0 then ""
+     else if not (Big_int_Z.is_int_big_int n) || Big_int_Z.int_of_big_int n > Sys.max_string_length / m then raise Out_of_memory
+     else begin
+       let k = Big_int_Z.int_of_big_int n in
+       let b = Bytes.create (k * m) in
+       for j = 0 to k - 1 do Bytes.blit_string s 0 b (j * m) m done;
+       Bytes.unsafe_to_string b
+     end)
+
+(** val strs_val : string list -> value **)
+
+let rec strs_val = function
+| [] -> VNil
+| s :: r -> VCons ((VStr s), (strs_val r))
+
+(** val rev_val : value -> value -> value option **)
+
+let rec rev_val v acc =
+  match v with
+  | VNil -> Some acc
+  | VCons (h, t0) -> rev_val t0 (VCons (h, acc))
+  | _ -> None
+
 type binop =
 | OAdd
 | OSub
@@ -5959,6 +6167,12 @@ type binop =
 | OOr
 | OConcat
 | OPrefix
+| OSlice
+| OByte
+| OFind
+| OSplit
+| ORepeat
+| OSliceChars
 
 type expr =
 | EVar of string
@@ -6012,6 +6226,12 @@ let unop_ty o t0 =
   | OCharLen -> (match t0 with
                  | TStr -> Some TInt
                  | _ -> None)
+  | OFromByte -> (match t0 with
+                  | TInt -> Some TStr
+                  | _ -> None)
+  | ORev -> (match t0 with
+             | TList t1 -> Some (TList t1)
+             | _ -> None)
   | _ -> (match t0 with
           | TStr -> Some TStr
           | _ -> None)
@@ -6056,6 +6276,60 @@ let binop_ty o a b =
      | TStr -> (match b with
                 | TStr -> Some TBool
                 | _ -> None)
+     | _ -> None)
+  | OSlice ->
+    (match a with
+     | TStr ->
+       (match b with
+        | TProd (a0, b0) ->
+          (match a0 with
+           | TInt -> (match b0 with
+                      | TInt -> Some TStr
+                      | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | OByte ->
+    (match a with
+     | TStr -> (match b with
+                | TInt -> Some TInt
+                | _ -> None)
+     | _ -> None)
+  | OFind ->
+    (match a with
+     | TStr ->
+       (match b with
+        | TProd (a0, b0) ->
+          (match a0 with
+           | TStr -> (match b0 with
+                      | TInt -> Some TInt
+                      | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | OSplit ->
+    (match a with
+     | TStr -> (match b with
+                | TStr -> Some (TList TStr)
+                | _ -> None)
+     | _ -> None)
+  | ORepeat ->
+    (match a with
+     | TStr -> (match b with
+                | TInt -> Some TStr
+                | _ -> None)
+     | _ -> None)
+  | OSliceChars ->
+    (match a with
+     | TStr ->
+       (match b with
+        | TProd (a0, b0) ->
+          (match a0 with
+           | TInt -> (match b0 with
+                      | TInt -> Some TStr
+                      | _ -> None)
+           | _ -> None)
+        | _ -> None)
      | _ -> None)
   | _ ->
     (match a with
@@ -6219,6 +6493,11 @@ let eval_unop o v =
     (match v with
      | VStr s -> Some (VInt (Big_int_Z.big_int_of_int (char_count s)))
      | _ -> None)
+  | OFromByte ->
+    (match v with
+     | VInt z0 -> Some (VStr (str_of_byte z0))
+     | _ -> None)
+  | ORev -> rev_val v VNil
 
 (** val eval_binop : binop -> value -> value -> value option **)
 
@@ -6298,6 +6577,66 @@ let eval_binop o a b =
      let l1 = String.length s1 and l2 = String.length s2 in
      l1 <= l2 && String.sub s2 0 l1 = s1)
               x y))
+        | _ -> None)
+     | _ -> None)
+  | OSlice ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VPair (a0, b0) ->
+          (match a0 with
+           | VInt i ->
+             (match b0 with
+              | VInt n0 -> Some (VStr (str_slice s i n0))
+              | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | OByte ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VInt i -> Some (VInt (str_byte s i))
+        | _ -> None)
+     | _ -> None)
+  | OFind ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VPair (a0, b0) ->
+          (match a0 with
+           | VStr sub0 ->
+             (match b0 with
+              | VInt from -> Some (VInt (str_find s sub0 from))
+              | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | OSplit ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VStr sep -> Some (strs_val (str_splits s sep))
+        | _ -> None)
+     | _ -> None)
+  | ORepeat ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VInt n0 -> Some (VStr (str_repeat s n0))
+        | _ -> None)
+     | _ -> None)
+  | OSliceChars ->
+    (match a with
+     | VStr s ->
+       (match b with
+        | VPair (a0, b0) ->
+          (match a0 with
+           | VInt i ->
+             (match b0 with
+              | VInt n0 -> Some (VStr (str_slice_chars s i n0))
+              | _ -> None)
+           | _ -> None)
         | _ -> None)
      | _ -> None)
 
@@ -7751,6 +8090,12 @@ let unop_eq_dec a b =
   | OCharLen -> (match b with
                  | OCharLen -> true
                  | _ -> false)
+  | OFromByte -> (match b with
+                  | OFromByte -> true
+                  | _ -> false)
+  | ORev -> (match b with
+             | ORev -> true
+             | _ -> false)
 
 (** val binop_eq_dec : binop -> binop -> bool **)
 
@@ -7792,6 +8137,24 @@ let binop_eq_dec a b =
   | OPrefix -> (match b with
                 | OPrefix -> true
                 | _ -> false)
+  | OSlice -> (match b with
+               | OSlice -> true
+               | _ -> false)
+  | OByte -> (match b with
+              | OByte -> true
+              | _ -> false)
+  | OFind -> (match b with
+              | OFind -> true
+              | _ -> false)
+  | OSplit -> (match b with
+               | OSplit -> true
+               | _ -> false)
+  | ORepeat -> (match b with
+                | ORepeat -> true
+                | _ -> false)
+  | OSliceChars -> (match b with
+                    | OSliceChars -> true
+                    | _ -> false)
 
 (** val atom_eq_dec : atom -> atom -> bool **)
 
@@ -7949,6 +8312,8 @@ let is_int g = function
    | OMul -> true
    | ODiv -> true
    | OMod -> true
+   | OByte -> true
+   | OFind -> true
    | _ -> false)
 | TIf (_, _, _) -> false
 
@@ -9568,6 +9933,7 @@ type sbin =
 | SAnd
 | SOr
 | SConcat
+| SOp of binop
 
 type sexpr =
 | SVar of string
@@ -9674,6 +10040,7 @@ let sbin_eval o a b =
                   | VStr y -> Some (VStr ((^) x y))
                   | _ -> None)
      | _ -> None)
+  | SOp o0 -> eval_binop o0 a b
 
 (** val fold_go :
     (value -> value -> value option) -> value -> value -> value option **)
@@ -9878,6 +10245,7 @@ let tr_bin o a b =
   | SAnd -> EBin (OAnd, a, b)
   | SOr -> EBin (OOr, a, b)
   | SConcat -> EBin (OConcat, a, b)
+  | SOp o0 -> EBin (o0, a, b)
 
 (** val bind_tmps : int -> expr list -> expr -> expr **)
 
@@ -12707,6 +13075,12 @@ let unop_eq_dec0 a b =
   | OCharLen -> (match b with
                  | OCharLen -> true
                  | _ -> false)
+  | OFromByte -> (match b with
+                  | OFromByte -> true
+                  | _ -> false)
+  | ORev -> (match b with
+             | ORev -> true
+             | _ -> false)
 
 (** val binop_eq_dec0 : binop -> binop -> bool **)
 
@@ -12748,6 +13122,24 @@ let binop_eq_dec0 a b =
   | OPrefix -> (match b with
                 | OPrefix -> true
                 | _ -> false)
+  | OSlice -> (match b with
+               | OSlice -> true
+               | _ -> false)
+  | OByte -> (match b with
+              | OByte -> true
+              | _ -> false)
+  | OFind -> (match b with
+              | OFind -> true
+              | _ -> false)
+  | OSplit -> (match b with
+               | OSplit -> true
+               | _ -> false)
+  | ORepeat -> (match b with
+                | ORepeat -> true
+                | _ -> false)
+  | OSliceChars -> (match b with
+                    | OSliceChars -> true
+                    | _ -> false)
 
 (** val expr_eq_dec : expr -> expr -> bool **)
 

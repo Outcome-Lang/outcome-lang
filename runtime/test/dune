@@ -1,6 +1,6 @@
 (tests
- (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes)
- (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes)
+ (names bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes)
+ (modules bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes)
  (libraries oc_core ollang olc))
 
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)

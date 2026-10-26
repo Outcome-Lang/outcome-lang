@@ -60,6 +60,33 @@ let escape s =
 
 let starts_with s p = String.length p <= String.length s && String.sub s 0 (String.length p) = p
 
+(* the byte-string built-ins, written here from their documented meaning *)
+let slice s i n =
+  let lo = max i 0 and hi = min (i + n) (String.length s) in
+  if lo < hi then String.sub s lo (hi - lo) else ""
+
+(* the bytes whose character (a byte 0x00-0x7f or 0xc0-0xff begins one; the
+   bytes before the first belong to none) is one of i .. i+n-1 *)
+let slice_chars s i n =
+  let b = Buffer.create 8 and k = ref (-1) in
+  String.iter
+    (fun c ->
+      let x = Char.code c in
+      if x < 0x80 || x > 0xbf then incr k;
+      if !k >= 0 && !k >= i && !k < i + n then Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
+let byte s i = if i >= 0 && i < String.length s then Char.code s.[i] else -1
+let from_byte n = if n >= 0 && n <= 255 then String.make 1 (Char.chr n) else ""
+
+let find s sub from =
+  let n = String.length s and m = String.length sub in
+  let rec go p = if p + m > n then -1 else if String.sub s p m = sub then p else go (p + 1) in
+  go (max from 0)
+
+let repeat s n = String.concat "" (List.init (max n 0) (fun _ -> s))
+
 (* The program's functions, as source and as their meaning. *)
 let fns_src =
   {|fn f1(x: int, y: str) = if starts_with(y, "a") then x + len(y) else x * 2.
@@ -81,6 +108,13 @@ let rec fn_meaning f args =
   | "upper", [ VS s ] -> VS (String.uppercase_ascii s)
   | "int", [ VS s ] -> VI (parse_int s)
   | "starts_with", [ VS s; VS p ] -> VB (starts_with s p)
+  | "slice", [ VS s; VI i; VI n ] -> VS (slice s i n)
+  | "slice_chars", [ VS s; VI i; VI n ] -> VS (slice_chars s i n)
+  | "byte", [ VS s; VI i ] -> VI (byte s i)
+  | "from_byte", [ VI n ] -> VS (from_byte n)
+  | "find", [ VS s; VS sub ] -> VI (find s sub 0)
+  | "find", [ VS s; VS sub; VI from ] -> VI (find s sub from)
+  | "repeat", [ VS s; VI n ] -> VS (repeat s n)
   | _ -> failwith ("reference: bad call " ^ f)
 
 let rec eval env = function
@@ -201,7 +235,7 @@ let rec pr need e =
 (* ---------- random terms ---------- *)
 
 let pick l = List.nth l (Random.int (List.length l))
-let strings = [ ""; "a"; "ab"; "A"; "<b>"; "-1"; "12x"; "x\"y"; "a\\b"; "\n"; "'&" ]
+let strings = [ ""; "a"; "ab"; "A"; "<b>"; "-1"; "12x"; "x\"y"; "a\\b"; "\n"; "'&"; "a,b,"; "\xc3\xa9t\xc3\xa9" ]
 
 (* [vars]: the variables in scope, with their types *)
 let rec gen vars t d =
@@ -219,6 +253,9 @@ let rec gen vars t d =
           [ (fun () -> Bin (pick [ "+"; "-"; "*"; "/"; "%" ], sub I, sub I));
             (fun () -> Un ("-", sub I));
             (fun () -> Call ("len", [ sub S ]));
+            (fun () -> Call ("byte", [ sub S; sub I ]));
+            (fun () -> Call ("find", [ sub S; sub S ]));
+            (fun () -> Call ("find", [ sub S; sub S; sub I ]));
             (fun () -> IntOr (sub S));
             (fun () -> Call ("f1", [ sub I; sub S ]));
             (fun () -> Call ("f3", [ sub I; sub I ]));
@@ -226,7 +263,11 @@ let rec gen vars t d =
       | S ->
           [ (fun () -> Bin ("++", sub S, sub S));
             (fun () -> Call ("show", [ sub I ]));
-            (fun () -> Call (pick [ "escape"; "lower"; "upper"; "f2" ], [ sub S ])) ]
+            (fun () -> Call (pick [ "escape"; "lower"; "upper"; "f2" ], [ sub S ]));
+            (fun () -> Call (pick [ "slice"; "slice_chars" ], [ sub S; sub I; sub I ]));
+            (fun () -> Call ("from_byte", [ Bin ("+", sub I, Int (pick [ 0; 40; 97; 250 ])) ]));
+            (* a small count, so repeats inside repeats stay small *)
+            (fun () -> Call ("repeat", [ sub S; Bin ("%", sub I, Int 4) ])) ]
       | B ->
           [ (fun () -> Bin (pick [ "&&"; "||" ], sub B, sub B));
             (fun () -> Un ("!", sub B));
