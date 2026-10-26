@@ -28,7 +28,7 @@
     context [cx] (the names of the slots, most recent first) stands for the
     environment [combine cx sv]. *)
 
-From Stdlib Require Import String List Bool Lia.
+From Stdlib Require Import String List Bool Lia Setoid.
 From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof.
 Import ListNotations.
 
@@ -606,3 +606,385 @@ Corollary citick_spec : forall fuel p ps s inputs,
   | None => tick fuel p s inputs = None
   end.
 Proof. intros fuel p ps s inputs Hwf Hdb Hok. rewrite citick_eq. apply itick_spec; assumption. Qed.
+
+(** ** Plans over any sound candidate source
+
+    The plans above take the evaluator's access path for every atom, which
+    makes them equal to it list for list. A plan may instead look an atom up
+    by any of its columns whose value is known before the atom is matched
+    (constants, and variables bound earlier): [avail] lists them, a
+    selection [sel] picks some, and a candidate [source] returns facts of the
+    relation agreeing on the picked columns. Any source that returns only
+    facts of the database ([source_ok], first half) and every fact agreeing
+    on the given columns (second half) gives the same solutions as the
+    reference [eval_body], as a set ([gbody_iff]), and so the same rule
+    outputs ([gplan_out_iff]). Composite-key indexes, or any other access
+    path, then only need [source_ok]. *)
+
+(** Key columns of an atom: a column and where its value comes from. *)
+Definition keys := list (nat * kref).
+
+Inductive gstep : Type :=
+| GScan (r : rel) (ks : keys) (os : list colop)
+| GNot (r : rel) (ks : keys) (os : list colop)
+| GLet (e : cexpr)
+| GIf (e : cexpr)
+| GIn (e : cexpr).
+
+Definition gplan := list gstep.
+
+(** Facts of relation [r] agreeing with the given (column, value) pairs. *)
+Definition source := rel -> list (nat * value) -> list fact.
+
+Definition col_ok (vs : list value) (kv : nat * value) : Prop := nth_error vs (fst kv) = Some (snd kv).
+
+Definition source_ok (get : source) (d : db) : Prop :=
+  forall r kvs f,
+    (In f (get r kvs) -> In f d /\ fst f = r) /\
+    (In f d -> fst f = r -> Forall (col_ok (snd f)) kvs -> In f (get r kvs)).
+
+Fixpoint kvals (sv : list value) (ks : keys) : option (list (nat * value)) :=
+  match ks with
+  | [] => Some []
+  | (i, k) :: ks' =>
+      match kval sv k, kvals sv ks' with
+      | Some v, Some kvs => Some ((i, v) :: kvs)
+      | _, _ => None
+      end
+  end.
+
+Definition gcands (get : source) (sv : list value) (r : rel) (ks : keys) : list fact :=
+  match kvals sv ks with Some kvs => get r kvs | None => get r [] end.
+
+Fixpoint gexec (get : source) (p : gplan) (sv : list value) : list (list value) :=
+  match p with
+  | [] => [sv]
+  | GScan r ks os :: p' =>
+      flat_map (fun f =>
+        if String.eqb (fst f) r then
+          match exec_cols os sv (snd f) with
+          | Some sv' => gexec get p' sv'
+          | None => []
+          end
+        else []) (gcands get sv r ks)
+  | GNot r ks os :: p' =>
+      if existsb (matches_c r os sv) (gcands get sv r ks) then [] else gexec get p' sv
+  | GLet e :: p' =>
+      match ceval sv e with
+      | Some v => gexec get p' (v :: sv)
+      | None => []
+      end
+  | GIf e :: p' =>
+      match ceval sv e with
+      | Some (VBool true) => gexec get p' sv
+      | _ => []
+      end
+  | GIn e :: p' =>
+      match ceval sv e with
+      | Some l => flat_map (fun v => gexec get p' (v :: sv)) (elems l)
+      | None => []
+      end
+  end.
+
+(** The columns of an atom (from column [i] on) whose value is known
+    before it is matched. *)
+Fixpoint avail (cx : list string) (i : nat) (ps : list pat) : keys :=
+  match ps with
+  | [] => []
+  | PConst c :: ps' => (i, KConst c) :: avail cx (S i) ps'
+  | PVar x :: ps' =>
+      match slot_of cx x with
+      | Some j => (i, KSlot j) :: avail cx (S i) ps'
+      | None => avail cx (S i) ps'
+      end
+  | PWild :: ps' => avail cx (S i) ps'
+  end.
+
+Fixpoint gbody (sel : rel -> keys -> keys) (cx : list string) (ls : list literal) : gplan * list string :=
+  match ls with
+  | [] => ([], cx)
+  | LPos r ps :: ls' =>
+      let (os, cx1) := ccols cx ps in
+      let (p, cx2) := gbody sel cx1 ls' in (GScan r (sel r (avail cx 0 ps)) os :: p, cx2)
+  | LNeg r ps :: ls' =>
+      let (p, cx2) := gbody sel cx ls' in (GNot r (sel r (avail cx 0 ps)) (fst (ccols cx ps)) :: p, cx2)
+  | LBind x e :: ls' =>
+      let (p, cx2) := gbody sel (x :: cx) ls' in (GLet (cexp cx e) :: p, cx2)
+  | LGuard e :: ls' =>
+      let (p, cx2) := gbody sel cx ls' in (GIf (cexp cx e) :: p, cx2)
+  | LIn x e :: ls' =>
+      let (p, cx2) := gbody sel (x :: cx) ls' in (GIn (cexp cx e) :: p, cx2)
+  end.
+
+Lemma slot_some : forall cx (sv : list value) x j, length sv = length cx -> slot_of cx x = Some j ->
+  exists v, nth_error sv j = Some v.
+Proof.
+  intros cx sv x j H Hj. destruct (nth_error sv j) as [v|] eqn:E; [eauto |].
+  apply nth_error_None in E. pose proof (slot_of_lt cx x j Hj). lia.
+Qed.
+
+(** A fact an atom matches agrees with every available column. *)
+Lemma avail_ok : forall ps cx sv, length sv = length cx ->
+  forall E vs E' i (pre : list value), length pre = i ->
+  (forall y j, slot_of cx y = Some j -> lookup E y = nth_error sv j) ->
+  match_pats E ps vs = Some E' ->
+  forall n k, In (n, k) (avail cx i ps) -> exists v, kval sv k = Some v /\ nth_error (pre ++ vs) n = Some v.
+Proof.
+  induction ps as [|p ps IH]; intros cx sv H E vs E' i pre Hi HE Hm n k Hin; [contradiction |].
+  destruct vs as [|v vs]; [destruct p; discriminate |].
+  assert (Hpre : nth_error (pre ++ v :: vs) i = Some v).
+  { rewrite nth_error_app2 by lia. replace (i - length pre) with 0 by lia. reflexivity. }
+  assert (Hnext : forall E1, (forall y j, slot_of cx y = Some j -> lookup E1 y = nth_error sv j) ->
+                  match_pats E1 ps vs = Some E' -> In (n, k) (avail cx (S i) ps) ->
+                  exists w, kval sv k = Some w /\ nth_error (pre ++ v :: vs) n = Some w).
+  { intros E1 HE1 Hm1 Hin1.
+    destruct (IH cx sv H E1 vs E' (S i) (pre ++ [v])) with (n := n) (k := k) as [w [Hw Hn]];
+      try assumption.
+    - rewrite length_app. cbn. lia.
+    - exists w. split; [exact Hw |]. rewrite <- app_assoc in Hn. exact Hn. }
+  destruct p as [x | | c]; cbn [match_pats avail] in Hm, Hin.
+  - destruct (slot_of cx x) as [j|] eqn:Hj.
+    + rewrite (HE x j Hj) in Hm. destruct (slot_some cx sv x j H Hj) as [w Hw]. rewrite Hw in Hm.
+      destruct (value_eqb w v) eqn:Hwv; [| discriminate]. apply value_eqb_eq in Hwv. subst w.
+      destruct Hin as [Hin | Hin].
+      * injection Hin as <- <-. exists v. split; [exact Hw | exact Hpre].
+      * exact (Hnext E HE Hm Hin).
+    + destruct (lookup E x) as [w|] eqn:Ex.
+      * destruct (value_eqb w v); [| discriminate]. exact (Hnext E HE Hm Hin).
+      * apply (Hnext ((x, v) :: E)); [| exact Hm | exact Hin].
+        intros y j Hy. cbn. destruct (String.eqb y x) eqn:Eyx.
+        -- apply String.eqb_eq in Eyx. subst y. congruence.
+        -- apply HE, Hy.
+  - exact (Hnext E HE Hm Hin).
+  - destruct (value_eqb c v) eqn:Hcv; [| discriminate]. apply value_eqb_eq in Hcv. subst c.
+    destruct Hin as [Hin | Hin].
+    + injection Hin as <- <-. exists v. split; [reflexivity | exact Hpre].
+    + exact (Hnext E HE Hm Hin).
+Qed.
+
+Lemma kvals_ok : forall sv vs ks,
+  (forall n k, In (n, k) ks -> exists v, kval sv k = Some v /\ nth_error vs n = Some v) ->
+  exists kvs, kvals sv ks = Some kvs /\ Forall (col_ok vs) kvs.
+Proof.
+  intros sv vs. induction ks as [|[n k] ks IH]; intros H; [exists []; split; [reflexivity | constructor] |].
+  destruct (H n k (or_introl eq_refl)) as [v [Hk Hn]].
+  destruct IH as [kvs [Hks F]]; [intros n' k' Hin; apply H; right; exact Hin |].
+  exists ((n, v) :: kvs). cbn. rewrite Hk, Hks. split; [reflexivity |]. constructor; [exact Hn | exact F].
+Qed.
+
+(** A fact of the database an atom matches is among its candidates. *)
+Lemma gcands_complete : forall get d sel cx sv r ps f E',
+  source_ok get d -> (forall r ks, incl (sel r ks) ks) -> length sv = length cx ->
+  In f d -> fst f = r -> match_pats (combine cx sv) ps (snd f) = Some E' ->
+  In f (gcands get sv r (sel r (avail cx 0 ps))).
+Proof.
+  intros get d sel cx sv r ps f E' Hg Hsel H Hf Hr Hm.
+  destruct (kvals_ok sv (snd f) (sel r (avail cx 0 ps))) as [kvs [Hk F]].
+  { intros n k Hin. apply Hsel in Hin.
+    refine (avail_ok ps cx sv H (combine cx sv) (snd f) E' 0 [] eq_refl _ Hm n k Hin).
+    intros y j Hy. rewrite lookup_combine by exact H. rewrite Hy. reflexivity. }
+  unfold gcands. rewrite Hk. apply (proj2 (Hg r kvs f)); assumption.
+Qed.
+
+Lemma gcands_sound : forall get d sv r ks f, source_ok get d ->
+  In f (gcands get sv r ks) -> In f d /\ fst f = r.
+Proof.
+  intros get d sv r ks f Hg Hin. unfold gcands in Hin.
+  destruct (kvals sv ks) as [kvs|]; [exact (proj1 (Hg r kvs f) Hin) | exact (proj1 (Hg r [] f) Hin)].
+Qed.
+
+(** Over any sound and complete source, a plan computes the reference
+    solutions [eval_body], as a set. *)
+Theorem gbody_iff : forall ls sel get d cx sv,
+  source_ok get d -> (forall r ks, incl (sel r ks) ks) -> length sv = length cx ->
+  (forall E', In E' (eval_body d ls (combine cx sv)) <->
+              exists sv', In sv' (gexec get (fst (gbody sel cx ls)) sv) /\ E' = combine (snd (gbody sel cx ls)) sv') /\
+  Forall (fun sv' => length sv' = length (snd (gbody sel cx ls))) (gexec get (fst (gbody sel cx ls)) sv).
+Proof.
+  induction ls as [|l ls IH]; intros sel get d cx sv Hg Hsel H.
+  - cbn. split; [| constructor; [exact H | constructor]].
+    intros E'. split; [intros [<- | []]; exists sv; auto | intros [sv' [[<- | []] ->]]; left; reflexivity].
+  - destruct l as [r ps | r ps | x e | e | x e].
+    + cbn [gbody eval_body].
+      destruct (ccols cx ps) as [os cx1] eqn:Hc.
+      destruct (gbody sel cx1 ls) as [p cx2] eqn:Hb. cbn [fst snd gexec].
+      assert (Hcc : forall vs, match_pats (combine cx sv) ps vs = option_map (combine cx1) (exec_cols os sv vs) /\
+                               (forall sv', exec_cols os sv vs = Some sv' -> length sv' = length cx1)).
+      { intros vs. pose proof (ccols_correct ps cx sv vs H) as C. rewrite Hc in C. exact C. }
+      split.
+      * intros E'. rewrite in_flat_map. split.
+        -- intros [f [Hf Hin]]. destruct (String.eqb (fst f) r) eqn:Hr; [| contradiction].
+           apply String.eqb_eq in Hr.
+           destruct (match_pats (combine cx sv) ps (snd f)) as [E1|] eqn:Hm; [| contradiction].
+           pose proof (gcands_complete get d sel cx sv r ps f E1 Hg Hsel H Hf Hr Hm) as Hgc.
+           destruct (Hcc (snd f)) as [Hm' Hl]. rewrite Hm in Hm'.
+           destruct (exec_cols os sv (snd f)) as [sv1|] eqn:He; [| discriminate].
+           injection Hm' as ->.
+           destruct (IH sel get d cx1 sv1 Hg Hsel (Hl sv1 eq_refl)) as [I _]. rewrite Hb in I. cbn [fst snd] in I.
+           apply I in Hin as [sv' [Hin ->]]. exists sv'. split; [| reflexivity].
+           apply in_flat_map. exists f. split; [exact Hgc |]. rewrite (proj2 (String.eqb_eq _ _) Hr), He. exact Hin.
+        -- intros [sv' [Hin ->]]. apply in_flat_map in Hin as [f [Hf Hin]].
+           destruct (String.eqb (fst f) r) eqn:Hr; [| contradiction].
+           destruct (exec_cols os sv (snd f)) as [sv1|] eqn:He; [| contradiction].
+           destruct (gcands_sound get d sv r _ f Hg Hf) as [Hd _].
+           exists f. split; [exact Hd |]. rewrite Hr.
+           destruct (Hcc (snd f)) as [Hm' Hl]. rewrite He in Hm'. cbn [option_map] in Hm'. rewrite Hm'.
+           destruct (IH sel get d cx1 sv1 Hg Hsel (Hl sv1 He)) as [I _]. rewrite Hb in I. cbn [fst snd] in I.
+           apply I. exists sv'. split; [exact Hin | reflexivity].
+      * apply Forall_forall. intros sv2 Hin. apply in_flat_map in Hin as [f [_ Hin]].
+        destruct (String.eqb (fst f) r); [| contradiction].
+        destruct (exec_cols os sv (snd f)) as [sv1|] eqn:He; [| contradiction].
+        destruct (Hcc (snd f)) as [_ Hl].
+        destruct (IH sel get d cx1 sv1 Hg Hsel (Hl sv1 He)) as [_ F]. rewrite Hb in F.
+        rewrite Forall_forall in F. apply F, Hin.
+    + cbn [gbody eval_body].
+      destruct (gbody sel cx ls) as [p cx2] eqn:Hb. cbn [fst snd gexec].
+      assert (Hx : existsb (matches (combine cx sv) r ps) d =
+                   existsb (matches_c r (fst (ccols cx ps)) sv) (gcands get sv r (sel r (avail cx 0 ps)))).
+      { destruct (existsb (matches_c r (fst (ccols cx ps)) sv) (gcands get sv r (sel r (avail cx 0 ps)))) eqn:E2.
+        - apply existsb_exists in E2 as [f [Hf Hm]]. apply existsb_exists. exists f.
+          destruct (gcands_sound get d sv r _ f Hg Hf) as [Hd _]. split; [exact Hd |].
+          unfold matches_c, matches in *. apply andb_true_iff in Hm as [Hr Hm]. rewrite Hr.
+          rewrite (proj1 (ccols_correct ps cx sv (snd f) H)).
+          destruct (exec_cols (fst (ccols cx ps)) sv (snd f)); [reflexivity | discriminate].
+        - destruct (existsb (matches (combine cx sv) r ps) d) eqn:E1; [| reflexivity].
+          apply existsb_exists in E1 as [f [Hf Hm]]. unfold matches in Hm.
+          apply andb_true_iff in Hm as [Hr Hm]. apply String.eqb_eq in Hr.
+          destruct (match_pats (combine cx sv) ps (snd f)) as [E1|] eqn:Hmp; [| discriminate].
+          pose proof (gcands_complete get d sel cx sv r ps f E1 Hg Hsel H Hf Hr Hmp) as Hgc.
+          assert (existsb (matches_c r (fst (ccols cx ps)) sv) (gcands get sv r (sel r (avail cx 0 ps))) = true).
+          { apply existsb_exists. exists f. split; [exact Hgc |]. unfold matches_c.
+            rewrite (proj2 (String.eqb_eq _ _) Hr). cbn.
+            rewrite (proj1 (ccols_correct ps cx sv (snd f) H)) in Hmp.
+            destruct (exec_cols (fst (ccols cx ps)) sv (snd f)); [reflexivity | discriminate]. }
+          congruence. }
+      rewrite Hx. destruct (existsb (matches_c r (fst (ccols cx ps)) sv) (gcands get sv r (sel r (avail cx 0 ps)))).
+      { split; [| constructor]. intros E'. split; [intros [] | intros [sv' [[] _]]]. }
+      destruct (IH sel get d cx sv Hg Hsel H) as [I F]. rewrite Hb in I, F. exact (conj I F).
+    + cbn [gbody eval_body].
+      destruct (gbody sel (x :: cx) ls) as [p cx2] eqn:Hb. cbn [fst snd gexec].
+      rewrite cexp_correct by exact H.
+      destruct (eval (combine cx sv) e) as [v|].
+      * assert (H' : length (v :: sv) = length (x :: cx)) by (cbn; f_equal; exact H).
+        destruct (IH sel get d (x :: cx) (v :: sv) Hg Hsel H') as [I F]. rewrite Hb in I, F. exact (conj I F).
+      * split; [| constructor]. intros E'. split; [intros [] | intros [sv' [[] _]]].
+    + cbn [gbody eval_body].
+      destruct (gbody sel cx ls) as [p cx2] eqn:Hb. cbn [fst snd gexec].
+      rewrite cexp_correct by exact H.
+      destruct (eval (combine cx sv) e) as [[]|];
+        try (split; [| constructor]; intros E'; split; [intros [] | intros [sv' [[] _]]]).
+      destruct b; [| split; [| constructor]; intros E'; split; [intros [] | intros [sv' [[] _]]]].
+      destruct (IH sel get d cx sv Hg Hsel H) as [I F]. rewrite Hb in I, F. exact (conj I F).
+    + cbn [gbody eval_body].
+      destruct (gbody sel (x :: cx) ls) as [p cx2] eqn:Hb. cbn [fst snd gexec].
+      rewrite cexp_correct by exact H.
+      destruct (eval (combine cx sv) e) as [l|];
+        [| split; [| constructor]; intros E'; split; [intros [] | intros [sv' [[] _]]]].
+      assert (IHv : forall v, (forall E', In E' (eval_body d ls ((x, v) :: combine cx sv)) <->
+                                exists sv', In sv' (gexec get p (v :: sv)) /\ E' = combine cx2 sv') /\
+                              Forall (fun sv' => length sv' = length cx2) (gexec get p (v :: sv))).
+      { intros v. assert (H' : length (v :: sv) = length (x :: cx)) by (cbn; f_equal; exact H).
+        destruct (IH sel get d (x :: cx) (v :: sv) Hg Hsel H') as [I F]. rewrite Hb in I, F. exact (conj I F). }
+      split.
+      * intros E'. rewrite in_flat_map. split.
+        -- intros [v [Hv Hin]]. apply (proj1 (IHv v)) in Hin as [sv' [Hin ->]].
+           exists sv'. split; [| reflexivity]. apply in_flat_map. exists v. split; assumption.
+        -- intros [sv' [Hin ->]]. apply in_flat_map in Hin as [v [Hv Hin]].
+           exists v. split; [exact Hv |]. apply (proj1 (IHv v)). exists sv'. split; [exact Hin | reflexivity].
+      * apply Forall_forall. intros sv2 Hin. apply in_flat_map in Hin as [v [_ Hin]].
+        pose proof (proj2 (IHv v)) as F. rewrite Forall_forall in F. apply F, Hin.
+Qed.
+
+(** Compiled rules with free access paths. *)
+Record grule : Type := mk_grule {
+  gr_head : rel;
+  gr_plan : gplan;
+  gr_args : list cexpr;
+  gr_agg : option cexpr
+}.
+
+Definition gcompile (sel : rel -> keys -> keys) (r : rule) : grule :=
+  let (p, cx) := gbody sel [] (body r) in
+  mk_grule (head r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)).
+
+Definition gplan_out (get : source) (gr : grule) : db :=
+  let sl := gexec get (gr_plan gr) [] in
+  match gr_agg gr with
+  | None =>
+      flat_map (fun sv => match ceval_list sv (gr_args gr) with
+                          | Some vs => [(gr_head gr, vs)]
+                          | None => []
+                          end) sl
+  | Some ce =>
+      apply_agg_ps (gr_head gr)
+        (flat_map (fun sv => match ceval_list sv (gr_args gr), ceval sv ce with
+                             | Some k, Some v => [(k, v)]
+                             | _, _ => []
+                             end) sl)
+  end.
+
+(** Over any sound and complete source for [d], a compiled rule outputs
+    exactly the facts the rule derives from [d] (as a set). *)
+Theorem gplan_out_iff : forall sel get d r f,
+  source_ok get d -> (forall r ks, incl (sel r ks) ks) ->
+  In f (gplan_out get (gcompile sel r)) <-> In f (rule_out d r).
+Proof.
+  intros sel get d r f Hg Hsel. rewrite rule_out_iff, apply_rule_of.
+  destruct (gbody_iff (body r) sel get d [] [] Hg Hsel eq_refl) as [I F]. cbn [combine] in I.
+  unfold gcompile. destruct (gbody sel [] (body r)) as [p cx] eqn:Hb. cbn [fst snd] in I, F.
+  rewrite Forall_forall in F.
+  assert (Hout : gplan_out get (mk_grule (head r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)))
+                 = rule_of (map (combine cx) (gexec get p [])) r).
+  { unfold gplan_out, rule_of. cbn [gr_plan gr_args gr_agg gr_head]. destruct (ragg r) as [e|]; cbn [option_map].
+    - f_equal. unfold pairs_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.
+      rewrite ceval_list_correct, cexp_correct by (apply F, Hin). reflexivity.
+    - unfold plain_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.
+      rewrite ceval_list_correct by (apply F, Hin). reflexivity. }
+  rewrite Hout. apply rule_of_ext. intros E. rewrite sols_iff, I, in_map_iff.
+  split; [intros [sv' [<- Hin]]; exists sv'; auto | intros [sv' [Hin ->]]; exists sv'; auto].
+Qed.
+
+(** A source from a relation map: the first-key index when the first
+    column is given, else the relation's facts, filtered on every given
+    column. (A carried multi-column index would replace the filter, and
+    only needs [source_ok].) *)
+Definition cols_match (vs : list value) (kvs : list (nat * value)) : bool :=
+  forallb (fun kv => match nth_error vs (fst kv) with Some v => value_eqb v (snd kv) | None => false end) kvs.
+
+Definition rm_source (m : rmap) : source := fun r kvs =>
+  filter (fun f => cols_match (snd f) kvs)
+    (match find (fun kv => PeanoNat.Nat.eqb (fst kv) 0) kvs with
+     | Some (_, v) => rm_first m (VPair (VStr r) v)
+     | None => rm_get m (VStr r)
+     end).
+
+Lemma cols_match_iff : forall vs kvs, cols_match vs kvs = true <-> Forall (col_ok vs) kvs.
+Proof.
+  intros vs kvs. unfold cols_match. rewrite forallb_forall, Forall_forall. unfold col_ok.
+  split; intros H kv Hin; specialize (H kv Hin).
+  - destruct (nth_error vs (fst kv)) as [v|]; [| discriminate]. apply value_eqb_eq in H. subst. reflexivity.
+  - rewrite H. unfold value_eqb. destruct (value_eq_dec (snd kv) (snd kv)); congruence.
+Qed.
+
+Lemma rm_source_ok : forall m d, rm_ok m d -> source_ok (rm_source m) d.
+Proof.
+  intros m d [W Hm] r kvs f. unfold rm_source. rewrite filter_In, cols_match_iff.
+  destruct (find (fun kv => PeanoNat.Nat.eqb (fst kv) 0) kvs) as [[i v]|] eqn:Hf.
+  - rewrite (rm_first_spec m r v f W), Hm.
+    apply find_some in Hf as [Hin Hi]. cbn in Hi. apply PeanoNat.Nat.eqb_eq in Hi. subst i.
+    split.
+    + intros [[[Hd Hr] _] _]. split; assumption.
+    + intros Hd Hr F. split; [| exact F]. split; [split; assumption |].
+      rewrite Forall_forall in F. specialize (F (0, v) Hin). unfold col_ok in F. cbn in F.
+      destruct f as [fr [|w ws]]; cbn in *; [discriminate |]. injection F as ->. subst fr. reflexivity.
+  - rewrite Hm. split; [intros [[Hd Hr] _]; split; assumption | intros Hd Hr F; split; [split |]; assumption].
+Qed.
+
+(** With every known column used as a key, through a relation map: a rule's
+    output is, as a set, what the evaluator computes. *)
+Corollary gplan_out_flat : forall m d r f, rm_ok m d ->
+  In f (gplan_out (rm_source m) (gcompile (fun _ ks => ks) r)) <-> In f (flat_out m r).
+Proof.
+  intros m d r f Hm. rewrite (flat_out_iff m d r f Hm).
+  apply gplan_out_iff; [apply rm_source_ok, Hm | intros _ ks; apply incl_refl].
+Qed.

@@ -267,16 +267,36 @@ counterparts, so `itick_spec` (and hence `tick`) carries over without new
 reasoning.
 
 Once plans choose access paths or join orders of their own, outputs are
-equal only **as sets**. The statement then becomes, for a candidate source
-`get` that is sound and complete for a database `d`
-(`In f (get r k) <-> In f d /\ fst f = r /\ key f = k`):
+equal only **as sets**. Second slice (proved, closed): a plan whose atoms are
+looked up by any selection of their known columns (`avail`: constants and
+variables bound earlier; `sel` picks a subset), over any candidate `source`
+that returns only facts of the database and every fact agreeing on the given
+columns (`source_ok`), computes the reference solutions:
 
-```
-In E' (eval_body d ls E)  <->  exists sv', In sv' (exec get p sv) /\ E' = combine cx' sv'
+```coq
+Definition source_ok (get : source) (d : db) : Prop :=
+  forall r kvs f,
+    (In f (get r kvs) -> In f d /\ fst f = r) /\
+    (In f d -> fst f = r -> Forall (col_ok (snd f)) kvs -> In f (get r kvs)).
+
+Theorem gbody_iff : forall ls sel get d cx sv,
+  source_ok get d -> (forall r ks, incl (sel r ks) ks) -> length sv = length cx ->
+  (forall E', In E' (eval_body d ls (combine cx sv)) <->
+              exists sv', In sv' (gexec get (fst (gbody sel cx ls)) sv) /\ E' = combine (snd (gbody sel cx ls)) sv') /\ ...
+
+Theorem gplan_out_iff : forall sel get d r f,
+  source_ok get d -> (forall r ks, incl (sel r ks) ks) ->
+  In f (gplan_out get (gcompile sel r)) <-> In f (rule_out d r).
+
+Corollary gplan_out_flat : forall m d r f, rm_ok m d ->
+  In f (gplan_out (rm_source m) (gcompile (fun _ ks => ks) r)) <-> In f (flat_out m r).
 ```
 
-(and, for a reordered body, `E'` agrees with some solution on every
-variable, which is all head evaluation reads). That is enough downstream:
+`rm_source` (first-key index, then a filter on every known column) is the
+reference instance; a carried multi-column index needs only `source_ok`.
+Join reordering is not covered yet: for a reordered body, `E'` would agree
+with some solution on every variable (all head evaluation reads), which
+needs a permutation argument over well-formed bodies. That is enough downstream:
 rule outputs are normalized (`norm`) before they reach a relation map
 (`rm_add`), so set-equal outputs give equal maps (`Safety.norm_ext`), and
 aggregation goes through `canon`, which is set-based (`Safety.canon_ext`).
@@ -343,11 +363,15 @@ returns a superset of the matching facts, filtered by the column actions).
 
 `theories/Plan.v` (in `_CoqProject`, extracted: `citick`, `cplan_of`,
 `plan_out`, `compile_rule`): the plan IR above, its evaluator `exec`, the
-compilers `cexp`/`ccols`/`ckey`/`cbody`/`compile_rule`, and the five
-statements in section 3. `Print Assumptions` of `plan_out_eq`, `citick_eq`
-and `citick_spec`: closed under the global context. No `Admitted`, `admit` or
-new axiom. `OL_INCR=plan` in `bench/suite.exe` and the P column of
-`bench/ceiling.exe` time it; every suite run checks it against `tick`.
+compilers `cexp`/`ccols`/`ckey`/`cbody`/`compile_rule`, the exact-equality
+statements of section 3 (`cexp_correct`, `cbody_correct`, `plan_out_eq`,
+`citick_eq`, `citick_spec`), and the set-equality slice over any sound source
+(`gbody_iff`, `gplan_out_iff`, `rm_source_ok`, `gplan_out_flat`; not
+extracted, not wired). `Print Assumptions` of `plan_out_eq`, `citick_spec`,
+`gbody_iff`, `gplan_out_iff`, `gplan_out_flat`: closed under the global
+context. No `Admitted`, `admit` or new axiom. `OL_INCR=plan` in
+`bench/suite.exe` and the P column of `bench/ceiling.exe` time `citick`;
+every suite run checks it against `tick`.
 
 ## 5. Staged plan
 
@@ -361,7 +385,7 @@ and clock work land first and `Incr.v` stops moving.
 | 2a | trusted fast `show_int` (Zarith `Z.to_string`), with an agreement test | none (trusted realization, like `str_cmp`) | ~100 µs of todo-get-1000 (~1.15x) | 1 day |
 | 2 | expression optimizations in `cexpr`: `let`-alias and constant elimination (static map from names to slots instead of `combine cx sv`), flattened `++` chains built in one `String.concat`, `fold` specialized for count/sum/reverse-cons | `ceval (opt e) = ceval e` per rewrite; associativity of `append` | measured on todo's row: ~15% of the expression time, ~1.1x on todo | 1 week |
 | 3 | grouping specialized per rule: single-column keys compared with `value_cmp` on the column, groups built in a `VMap` when keys are not sorted, `canon` skipped when the scan order is provably sorted | set equality via `in_apply_agg_ps`, `canon_ext` | report's 200 µs grouping: ~1.5x on report | 1 week |
-| 4 | set-equality framework (sound sources) + composite-key access paths with indexes carried in the state | the `get`-soundness statement above; `build_kindex_spec` with tuple keys | Friendzi cold ticks (390 µs of joins), larger apps' joins; little on the suite | 2 weeks |
+| 4 | composite-key access paths with indexes carried in the state (the set-equality framework, `gbody_iff`, is done); strata over them, with the map invariant (`rm_ok`) threaded through `run_strata_c` | `source_ok` for the carried index via `build_kindex_spec` with tuple keys; `norm_ext` for stratum equality | Friendzi cold ticks (390 µs of joins), larger apps' joins; little on the suite | 1–2 weeks |
 | 5 | recursive strata over plans with delta rounds over `ValueSet`/`FactSet` instead of sorted lists | adapt `sat_split_eq` | reach: R/S suggest ~1.7x; B's 9.7x needs native sets | 2–3 weeks |
 | 6 | representation: interned relation ids, fixed-arity tuples (`PArray`), small/big integers | touches Rules/Incr/Safety/IncrProof throughout | the S → B step: 1.3–6x | 1–2 months |
 | 7 | fusion of views read by exactly one rule into their reader (todo's `items` into the page) | equivalence of the two-stratum and fused evaluations for views not observable elsewhere (not outputs, not in the carried state) | todo 2x beyond B | 2–3 weeks, after 6 |
