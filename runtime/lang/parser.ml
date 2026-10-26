@@ -247,6 +247,20 @@ and parse_primary s =
       ignore (record_type p (List.map (fun (f, _) -> (f, TyUnit)) fs));
       mk (ERecord fs) p
   | IDENT "_" -> advance s; mk EWild p
+  | IDENT x
+    when (match peek2 s with FIELD _ -> true | _ -> false)
+         && s.i + 2 < Array.length s.toks
+         && fst s.toks.(s.i + 2) = SYM "(" -> (
+      (* [login.allowed(rid, k)]: a relation or function of a module instance *)
+      advance s;
+      match peek s with
+      | FIELD f ->
+          advance s;
+          advance s;
+          let args = list_until s parse_expr ")" in
+          expect_sym s ")";
+          mk (ECall (x ^ "." ^ f, args)) p
+      | _ -> assert false)
   | IDENT x ->
       advance s;
       if peek s = SYM "(" then begin
@@ -508,11 +522,59 @@ let rec parse_decl s =
   | IDENT "use" when (match peek2 s with STRING _ -> true | _ -> false) -> (
       advance s;
       match peek s with
+      | STRING f when peek2 s = IDENT "as" ->
+          advance s;
+          advance s;
+          let m = ident s in
+          let args =
+            if peek s = KW "with" then begin
+              advance s;
+              sep_by s
+                (fun s ->
+                  let ap = pos s in
+                  let n = ident s in
+                  expect_sym s "=";
+                  (n, parse_expr s, ap))
+                ","
+            end
+            else []
+          in
+          ignore (end_decl s p);
+          DUseAs (f, m, args, p)
       | STRING f ->
           advance s;
           ignore (end_decl s p);
           DUse (f, p)
       | _ -> assert false)
+  | IDENT "param" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let name = ident s in
+      if peek s = SYM "(" then begin
+        advance s;
+        let cols =
+          list_until s
+            (fun s ->
+              let c = ident s in
+              expect_sym s ":";
+              (c, parse_type s))
+            ")"
+        in
+        expect_sym s ")";
+        ignore (end_decl s p);
+        DParam (name, cols, p)
+      end
+      else begin
+        expect_sym s ":";
+        let t = parse_type s in
+        let default = if peek s = SYM "=" then (advance s; Some (parse_expr s)) else None in
+        ignore (end_decl s p);
+        DParamConst (name, t, default, p)
+      end
+  | IDENT "export" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let names = sep_by s ident "," in
+      ignore (end_decl s p);
+      DExport (names, p)
   | IDENT "serve" when peek2 s = IDENT "client" -> (
       advance s;
       advance s;

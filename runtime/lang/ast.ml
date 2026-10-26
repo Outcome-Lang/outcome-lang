@@ -128,6 +128,14 @@ type decl =
   | DPartition of (string * pos) list * string * pos
       (* [partition lobby, stage by l.]: these state relations are partitioned by their column [l] *)
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
+  | DUseAs of string * string * (string * expr * pos) list * pos
+      (* [use "std/ratelimit.ol" as login with attempt = tries, limit = 5.]: an instance of a
+         module, its names qualified ([login.allowed]), its parameters given (Elab.instantiate) *)
+  | DParam of string * (string * sty) list * pos
+      (* in a module, [param attempt(rid: int, key: str).]: a relation its user gives; after
+         instantiation, a check that the given relation has these column types *)
+  | DParamConst of string * sty * expr option * pos (* in a module, [param limit: int = 5.] *)
+  | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
   | DEventually of live_decl

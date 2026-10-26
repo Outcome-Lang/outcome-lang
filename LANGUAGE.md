@@ -1106,9 +1106,49 @@ The standard modules are in `std/` (`use "std/..."`):
 | `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
 | `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
 | `std/money.ol` | money as whole cents (exact ints): `cents(s)` (`"12.34"` as `some(1234)`, `none` for anything that is not an amount), `money(c)` (`1234` as `"12.34"`), `percent(c, bp)` (basis points, rounded to the cent), `times(c, n)`; `examples/shop/shop.ol` uses them |
+| `std/ratelimit.ol` (an instance) | at most `limit` attempts per key in any `window` ms, over a relation of attempts the program gives: `NAME.allowed(rid, key)`, `NAME.refused(rid, key)`, `NAME.used(key, n)` |
 
 A module's rules and properties are proved with the program that uses it (and, through
 the proof cache, only once).
+
+#### Instances
+
+A module with parameters is used as an instance. Each instance is a copy of the module,
+with a name of its own and the relations and values the program gives it:
+
+```
+use "std/ratelimit.ol" as per_name with attempt = by_name, limit = 3, window = 60000.
+use "std/ratelimit.ol" as overall with attempt = by_all, limit = 20, window = 10000.
+
+accepted(rid, n, t) :- signing(rid, n, t), per_name.allowed(rid, n), overall.allowed(rid, "all").
+```
+
+The module declares its parameters and what it exports:
+
+```
+param attempt(rid: int, key: str).   // a relation the program gives, with these column types
+param limit: int = 5.                // a value, with a default
+export allowed, refused, used.
+```
+
+- An instance's state, views and functions are named `NAME.x`, so two instances never
+  share state, and neither clashes with the program's own names. Its state is stored
+  under those names too (`per_name.hit`).
+- A relation parameter becomes the relation the program gives. It must have the declared
+  column types (the names may differ), and it may be a view, an input or state. A value
+  parameter becomes a function `NAME.limit()` of the value given, or of the default.
+- The program names only what the module exports (`per_name.allowed(rid, n)`). Naming
+  anything else (`per_name.hit(...)`) is an error: the rest is private to the module.
+- The module's inputs and outputs keep their names. They are the program's own, from
+  the platform or to it, and are merged with the program's declarations of them (which
+  must be the same).
+- An instance cannot declare messages, shared state, ports, widgets, requests to the
+  network or enums. Those belong to the program.
+
+`examples/guestbook/guestbook.ol` uses two instances of the rate limiter, each with its
+own limit, and its proofs name each one's keys (`key per_name.hit(rid, key)`).
+`runtime/test/module_checks.ml` checks that two instances keep separate state, and that
+the misuses above are compile errors.
 
 ## Extending: ports, widgets and other front ends
 

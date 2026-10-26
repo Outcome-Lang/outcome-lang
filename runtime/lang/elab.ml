@@ -1749,41 +1749,217 @@ let read_text f =
   close_in ic;
   s
 
+(* ---------- module instances ---------- *)
+
+(* Every relation and function name in a declaration, through [f]. *)
+let rec rename_expr f (e : expr) : expr =
+  let r = rename_expr f in
+  let d =
+    match e.e with
+    | ECall (n, args) -> ECall (f n, List.map r args)
+    | EBin (o, a, b) -> EBin (o, r a, r b)
+    | EUn (o, a) -> EUn (o, r a)
+    | ETuple es -> ETuple (List.map r es)
+    | EProj (a, i) -> EProj (r a, i)
+    | EList es -> EList (List.map r es)
+    | EIf (a, b, c) -> EIf (r a, r b, r c)
+    | ELet (x, a, b) -> ELet (x, r a, r b)
+    | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
+    | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
+    | EField (a, k) -> EField (r a, k)
+    | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
+    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+  in
+  { e with e = d }
+
+let rename_lit f = function
+  | LNot (n, args, p) -> LNot (f n, List.map (rename_expr f) args, p)
+  | LBind (x, e, p) -> LBind (x, rename_expr f e, p)
+  | LSome (x, e, p) -> LSome (x, rename_expr f e, p)
+  | LExpr e -> LExpr (rename_expr f e)
+
+let rename_head f h =
+  { h with hname = f h.hname; hargs = List.map (rename_expr f) h.hargs; hagg = Option.map (rename_expr f) h.hagg }
+
+let rec rename_decl f (d : decl) : decl =
+  let r = rename_expr f in
+  match d with
+  | DRel (role, n, cols, p) -> DRel (role, f n, cols, p)
+  | DRule (nx, h, lits) -> DRule (nx, rename_head f h, List.map (rename_lit f) lits)
+  | DUpdate (k, h, lits) -> DUpdate (k, rename_head f h, List.map (rename_lit f) lits)
+  | DInit (n, es, p) -> DInit (f n, List.map r es, p)
+  | DFn (n, ps, body, p) -> DFn (f n, ps, r body, p)
+  | DKeep (n, p) -> DKeep (f n, p)
+  | DKey (n, cols, p) -> DKey (f n, cols, p)
+  | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
+  | DChecked (d, p) -> DChecked (rename_decl f d, p)
+  | DProp pd -> DProp { pd with prel = f pd.prel; pargs = List.map r pd.pargs; prhs = r pd.prhs }
+  | DPartition (ns, c, p) -> DPartition (List.map (fun (n, q) -> (f n, q)) ns, c, p)
+  | DEventually ld ->
+      DEventually
+        { ld with
+          lrel = f ld.lrel;
+          largs = List.map r ld.largs;
+          lconds = List.map r ld.lconds;
+          lgoals = List.map (fun (g, es, q) -> (f g, List.map r es, q)) ld.lgoals;
+          ldeadline = r ld.ldeadline;
+          ltrig = f ld.ltrig }
+  | DParam (n, cols, p) -> DParam (f n, cols, p)
+  | d -> d
+
+let decl_pos = function
+  | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DKey (_, _, p) | DAnswers (_, _, _, p)
+  | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
+  | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
+  | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p) ->
+      p
+  | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
+  | DProp pd -> pd.ppos
+  | DEventually ld -> ld.lpos
+  | DNet n -> n.npos
+
+(* An instance [m] of a module: its state, views and functions are named
+   [m.NAME] (so two instances are two copies, and neither clashes with the
+   program's own names); its relation parameters become the relations the
+   user gives, and its constant parameters functions [m.NAME()] of the
+   values given; its inputs and outputs keep their names (they are the
+   program's, from the platform or to it). Returns the declarations, and the
+   qualified names the module does not export. *)
+let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : decl list * string list =
+  List.iter
+    (fun d ->
+      let no what = error (decl_pos d) "a module used as an instance (%s) cannot declare %s" m what in
+      match d with
+      | DMsg _ -> no "messages"
+      | DServeClient _ -> no "a client"
+      | DShare _ | DShared _ -> no "shared state"
+      | DNet _ -> no "requests to the network"
+      | DExtern _ | DPort _ -> no "ports"
+      | DWidget _ -> no "widgets"
+      | DStored _ -> no "inputs from stored tables"
+      | DEnum _ -> no "enums (declare them in the program)"
+      | _ -> ())
+    mdecls;
+  let params = List.filter_map (function DParam (n, _, _) -> Some n | _ -> None) mdecls in
+  let consts = List.filter_map (function DParamConst (n, t, dflt, q) -> Some (n, (t, dflt, q)) | _ -> None) mdecls in
+  let owned =
+    List.filter_map
+      (function DRel ((RState | RView), n, _, _) -> Some n | DFn (n, _, _, _) -> Some n | _ -> None)
+      mdecls
+    @ List.map fst consts
+  in
+  List.iter
+    (fun (n, _, q) ->
+      if not (List.mem n params || List.mem_assoc n consts) then
+        error q "module %s has no parameter %s (its parameters: %s)" m n
+          (match params @ List.map fst consts with [] -> "none" | ps -> String.concat ", " ps))
+    args;
+  let given n = List.find_map (fun (n', e, q) -> if n' = n then Some (e, q) else None) args in
+  let rels =
+    List.map
+      (fun n ->
+        match given n with
+        | Some ({ e = EVar r; _ }, _) -> (n, r)
+        | Some (_, q) -> error q "parameter %s of %s is a relation: give its name" n m
+        | None -> error p "%s needs %s = RELATION (a relation of the program with the columns of param %s)" m n n)
+      params
+  in
+  let const_fns =
+    List.map
+      (fun (n, (_, dflt, q)) ->
+        match (given n, dflt) with
+        | Some (e, _), _ | None, Some e -> DFn (m ^ "." ^ n, [], e, q)
+        | None, None -> error p "%s needs %s = VALUE (param %s has no default)" m n n)
+      consts
+  in
+  let exports = List.concat_map (function DExport (ns, _) -> ns | _ -> []) mdecls in
+  List.iter
+    (fun d ->
+      match d with
+      | DExport (ns, q) ->
+          List.iter (fun n -> if not (List.mem n owned) then error q "%s exports %s, which it does not declare (a state, a view or a function)" m n) ns
+      | _ -> ())
+    mdecls;
+  let f n = match List.assoc_opt n rels with Some r -> r | None -> if List.mem n owned then m ^ "." ^ n else n in
+  let decls =
+    List.filter_map
+      (function DExport _ | DParamConst _ -> None | d -> Some (rename_decl f d))
+      mdecls
+  in
+  (decls @ const_fns, List.filter_map (fun n -> if List.mem n exports then None else Some (m ^ "." ^ n)) owned)
+
 (* The declarations of a program with its [use]d modules in their place
    (each once). A module may declare a relation or function the program also
-   declares, if exactly the same. *)
+   declares, if exactly the same. An instance ([use ... as m]) is a copy of
+   its module each time, named [m.NAME]. *)
 let expand_uses (file : string) (decls : decl list) : decl list =
   let seen = Hashtbl.create 8 in
-  let rec go dir decls =
-    List.concat_map
-      (function
-        | DUse (path, p) ->
-            let full =
-              if String.length path > 4 && String.sub path 0 4 = "std/" then
-                Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
-              else if Filename.is_relative path then Filename.concat dir path
-              else path
-            in
-            if Hashtbl.mem seen full then []
-            else begin
-              Hashtbl.replace seen full ();
-              if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
-              if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
-              let k =
-                match Hashtbl.find_opt module_index full with
-                | Some k -> k
-                | None ->
-                    let k = Hashtbl.length module_index + 1 in
-                    Hashtbl.replace module_index full k;
-                    k
-              in
-              Hashtbl.replace files k path;
-              go (Filename.dirname full) (Parser.parse_program ~base:(k * module_lines) (read_text full))
-            end
-        | d -> [ d ])
-      decls
+  let instances = Hashtbl.create 8 in
+  let rec go dir ~top decls =
+    let locate path p =
+      let full =
+        if String.length path > 4 && String.sub path 0 4 = "std/" then
+          Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
+        else if Filename.is_relative path then Filename.concat dir path
+        else path
+      in
+      if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
+      if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
+      let k =
+        match Hashtbl.find_opt module_index full with
+        | Some k -> k
+        | None ->
+            let k = Hashtbl.length module_index + 1 in
+            Hashtbl.replace module_index full k;
+            k
+      in
+      Hashtbl.replace files k path;
+      (full, k)
+    in
+    let hidden = ref [] in
+    let out =
+      List.concat_map
+        (function
+          | DUse (path, p) ->
+              let full, k = locate path p in
+              if Hashtbl.mem seen full then []
+              else begin
+                Hashtbl.replace seen full ();
+                let ds = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+                if List.exists (function DParam _ | DParamConst _ | DExport _ -> true | _ -> false) ds then
+                  error p "%s has parameters: use it as an instance (use %S as NAME with ...)" path path;
+                ds
+              end
+          | DUseAs (path, m, args, p) ->
+              if Hashtbl.mem instances m then error p "there is already an instance called %s" m;
+              Hashtbl.replace instances m ();
+              let full, k = locate path p in
+              let mdecls = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+              let ds, priv = instantiate m args p mdecls in
+              hidden := !hidden @ priv;
+              ds
+          | (DParam (_, _, p) | DParamConst (_, _, _, p) | DExport (_, p)) when top ->
+              error p "param and export belong in a module, which a program uses as an instance (use \"FILE\" as NAME)"
+          | d -> [ d ])
+        decls
+    in
+    (* what a module does not export, only the module itself names *)
+    List.iter
+      (fun d ->
+        match d with
+        | DUse _ | DUseAs _ -> ()
+        | d ->
+            ignore
+              (rename_decl
+                 (fun n ->
+                   if List.mem n !hidden then
+                     error (decl_pos d) "%s is private to its module (it exports only what it lists in export ...)" n;
+                   n)
+                 d))
+      decls;
+    out
   in
-  let all = go (Filename.dirname file) decls in
+  let all = go (Filename.dirname file) ~top:true decls in
   (* identical repeats of a relation or function are the same declaration *)
   let same a b =
     match (a, b) with
@@ -2655,6 +2831,20 @@ let compile ?(file = "") (src : string) : program =
         ri.cols)
     rels;
   List.iter (fun (_, (params, _, p)) -> List.iter (fun (_, t) -> check_sty c p t) params) fns;
+  (* a module instance's relation parameters: relations of the program with
+     the columns the module expects *)
+  List.iter
+    (function
+      | DParam (r, cols, p) -> (
+          let want = String.concat ", " (List.map (fun (c, t) -> c ^ ": " ^ show_sty t) cols) in
+          match List.assoc_opt r rels with
+          | None -> error p "the module's parameter is %s, which the program does not declare (it needs %s(%s))" r r want
+          | Some ri ->
+              if List.map snd ri.cols <> List.map snd cols then
+                error p "the module's parameter %s must have the columns (%s), but it has (%s)" r want
+                  (String.concat ", " (List.map (fun (c, t) -> c ^ ": " ^ show_sty t) ri.cols)))
+      | _ -> ())
+    decls;
   (* an input that reads a stored table, when the database is migrated *)
   List.iter
     (function
