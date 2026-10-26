@@ -687,6 +687,12 @@ prog.state("other")                        // rows of a state relation
 `receive` decodes with it. So both ends of the wire run the code `Protocol.v` proves.
 The page's own JavaScript is left with drawing and with reading the mouse and keyboard.
 
+Integers keep their exact meaning on the way in and out. An `int` comes back as a
+JavaScript number when it is a safe integer (below 2^53 in size), and as a `BigInt`
+beyond that. Going in, an `int` can be a safe-integer number, a `BigInt`, or a decimal
+string. Anything else (`1.5`, `2 ** 60` as a double, `NaN`) throws instead of being
+rounded to some other integer.
+
 The voxel client proves, for example, that every request it makes is one the server
 accepts: edits inside the world, names of 1 to 16 bytes, chat of 1 to 300 bytes, and
 only once it is in the game. A server must still check everything itself, because
@@ -1434,7 +1440,7 @@ l is str, but S's is int: a partition column has one type`.
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
-| `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers cross to JavaScript as doubles, exact up to 2^53 |
+| `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | a page's JavaScript (drawing, input) | trusted; in the voxel game it holds no game logic and no codec |
 | `ol-dom.js`, the renderer of pages drawn from facts | trusted, about 400 lines; no application logic; refuses script-like elements, `on*` attributes and `javascript:` URLs |

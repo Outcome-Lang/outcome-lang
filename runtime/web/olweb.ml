@@ -34,28 +34,46 @@ let fuel = 100_000
 (* the page's facts, which have no tick id *)
 let page_rels = [ "node"; "text"; "attr" ]
 
+let fail msg =
+  Js.Js_error.raise_
+    (Js.Js_error.of_error (Js.Unsafe.new_obj Js.error_constr [| Js.Unsafe.inject (Js.string msg) |]))
+
+(* Integers are exact in the core (Zarith, here zarith_stubs_js) and cross to
+   JavaScript exactly: as a number when it is a safe integer (|n| < 2^53),
+   and as a BigInt otherwise. *)
+let safe = Z.of_string "9007199254740991"
+
 let to_js (v : C.value) : Js.Unsafe.any =
   match v with
-  (* through floats: exact up to 2^53, and ints are only 31 bits here *)
-  | C.VInt z -> Js.Unsafe.inject (Js.number_of_float (Z.to_float z))
+  | C.VInt z when Z.leq (Z.abs z) safe -> Js.Unsafe.inject (Js.number_of_float (Z.to_float z))
+  | C.VInt z -> Js.Unsafe.fun_call (Js.Unsafe.pure_js_expr "BigInt") [| Js.Unsafe.inject (Js.string (Z.to_string z)) |]
   | C.VStr s -> Js.Unsafe.inject (Js.string s)
   | C.VBool b -> Js.Unsafe.inject (Js.bool b)
   | _ -> Js.Unsafe.inject (Js.string "(a structured value)")
 
+(* ... and back: a BigInt, a decimal string, or a number that is a safe
+   integer; anything else (1.5, 2^60 as a double, NaN) is refused rather than
+   rounded to some other integer *)
 let of_js (t : C.ty) (x : Js.Unsafe.any) : C.value =
   match t with
-  | C.TInt -> C.VInt (Z.of_float (Float.round (Js.float_of_number (Js.Unsafe.coerce x))))
+  | C.TInt -> (
+      match Js.to_string (Js.typeof x) with
+      | "bigint" -> C.VInt (Z.of_string (Js.to_string (Js.Unsafe.meth_call x "toString" [||])))
+      | "string" -> (
+          match Z.of_string (Js.to_string (Js.Unsafe.coerce x)) with
+          | z -> C.VInt z
+          | exception _ -> fail "an int from JavaScript must be an integer")
+      | _ ->
+          let f = Js.float_of_number (Js.Unsafe.coerce x) in
+          if Float.is_integer f && Float.abs f <= 9007199254740991. then C.VInt (Z.of_float f)
+          else fail "an int from JavaScript must be a safe integer (|n| < 2^53), a BigInt or a decimal string")
   | C.TStr -> C.VStr (Js.to_string (Js.Unsafe.coerce x))
   | C.TBool -> C.VBool (Js.to_bool (Js.Unsafe.coerce x))
-  | _ -> failwith "only int, str and bool values can come from JavaScript"
+  | _ -> fail "only int, str and bool values can come from JavaScript"
 
 let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
   Js.Unsafe.inject
     (Js.array (Array.of_list (List.map (fun vs -> Js.array (Array.of_list (List.map to_js vs))) rows)))
-
-let fail msg =
-  Js.Js_error.raise_
-    (Js.Js_error.of_error (Js.Unsafe.new_obj Js.error_constr [| Js.Unsafe.inject (Js.string msg) |]))
 
 let make (a : Olart.t) =
   let state = ref (C.add_facts a.Olart.init []) in
