@@ -1,0 +1,21 @@
+{
+  "n": 0,
+  "label": "baseline: main 5a6d96d, LANGUAGE.md as is",
+  "commit": "d89d46d",
+  "dirty": false,
+  "harness": 1,
+  "models": [
+    "qwen/qwen3.8-27b",
+    "qwen/qwen3.5-9b",
+    "qwen/qwen3.6-35b-a3b"
+  ],
+  "tasks": [
+    "bookmarks",
+    "polls",
+    "inventory"
+  ],
+  "trials": 3,
+  "max_turns": 40,
+  "started": "2026-10-26T00:58:02",
+  "finished": "2026-10-26T02:41:35"
+}

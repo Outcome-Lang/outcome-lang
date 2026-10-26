@@ -1,0 +1,55 @@
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+[0] write_file: 'wrote 4745 chars to app.ol'
+[1] ol_check: "exit code 1\n/work/app.ol:28:116: unexpected character '\\\\'\n"
+[2] write_file: 'wrote 4730 chars to app.ol'
+[3] ol_check: 'exit code 1\n/work/app.ol:28:24: expected ) but found " ++ u ++ "\n'
+[4] write_file: 'wrote 4732 chars to app.ol'
+[5] ol_check: 'exit code 1\n/work/app.ol:28:24: expected ) but found " ++ u ++ "\n'
+[6] read_file: "tool error: [Errno 2] No such file or directory: '/work/examples/todo/todo.ol'"
+[7] list_files: 'app.ol\nstd/lists.ol\nstd/text.ol\nstd/ws.ol'
+[8] read_file: '// std/text.ol: strings: white space, names, short codes, plurals, hashing.\n//\n//   use "std/text.ol".\n\nfn is_space(c: str) = c == " " || c == "\\t" || c == "\\n".\n\n// White space runs become one space;'
+[9] write_file: 'wrote 4706 chars to app.ol'
+[10] ol_check: 'exit code 1\n/work/app.ol:28:73: expected ) but found post\n'
+[11] write_file: 'wrote 4706 chars to app.ol'
+[12] write_file: 'wrote 4633 chars to app.ol'
+[13] ol_check: 'exit code 1\n/work/app.ol:25:73: expected ) but found post\n'
+[14] write_file: 'wrote 4656 chars to app.ol'
+[15] ol_check: 'exit code 1\n/work/app.ol:25:141: unexpected if in an expression\n'
+[16] write_file: 'wrote 4708 chars to app.ol'
+[17] ol_check: 'exit code 1\n/work/app.ol:26:153: unexpected if in an expression\n'
+[18] write_file: 'wrote 5144 chars to app.ol'
+[19] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[20] write_file: 'wrote 5197 chars to app.ol'
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+[21] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[22] write_file: 'wrote 5207 chars to app.ol'
+[22] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[23] write_file: 'wrote 5327 chars to app.ol'
+[24] ol_check: "exit code 1\n/work/app.ol:45:102: expected a relation after 'not'\n"
+[25] write_file: 'wrote 5330 chars to app.ol'
+[26] ol_check: "exit code 1\n/work/app.ol:45:102: expected a relation after 'not'\n"
+[27] write_file: 'wrote 5206 chars to app.ol'
+[28] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[29] write_file: 'wrote 5330 chars to app.ol'
+[30] ol_check: "exit code 1\n/work/app.ol:45:102: expected a relation after 'not'\n"
+[31] write_file: 'wrote 5326 chars to app.ol'
+[32] ol_check: "exit code 1\n/work/app.ol:45:102: expected a relation after 'not'\n"
+[33] write_file: 'wrote 5330 chars to app.ol'
+[34] ol_check: "exit code 1\n/work/app.ol:45:102: expected a relation after 'not'\n"
+[35] write_file: 'wrote 5160 chars to app.ol'
+[36] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[37] write_file: 'wrote 5151 chars to app.ol'
+[38] ol_check: "exit code 1\n/work/app.ol:43:102: expected a relation after 'not'\n"
+[39] write_file: 'wrote 5118 chars to app.ol'
+hidden test: 0/35
+  FAIL check_strict /work/app.ol:43:102: expected a relation after 'not' 
+  FAIL server_starts /work/app.ol:43:102: expected a relation after 'not' 

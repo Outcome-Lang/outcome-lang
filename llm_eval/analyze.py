@@ -86,7 +86,9 @@ def main():
              f"{meta['trials']} trials, max {meta['max_turns']} turns"
              + (f", {dropped} runs left out for API failures" if dropped else ""), ""]
     agg_lines = []
-    for model in meta["models"]:
+    # The epoch's fal models, then any run by other means (Claude Code subagents: llm_eval/subagent/).
+    models = meta["models"] + sorted({r["model"] for r in runs if r["model"] and r["model"] not in meta["models"]})
+    for model in models:
         mr = [r for r in runs if r["model"] == model]
         if not mr: continue
         a = aggregate(mr, meta["max_turns"])

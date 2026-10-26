@@ -15,7 +15,7 @@ ROOT = os.path.dirname(HERE)
 KEYFILE = r"C:\Users\dagga\Documents\code\startup\minime\.dev.vars"
 HARNESS_VERSION = 1  # bump when the agent loop, tools or tests change what a run measures
 DEFAULT_MODELS = ["qwen/qwen3.8-27b", "qwen/qwen3.5-9b", "qwen/qwen3.6-35b-a3b"]
-DEFAULT_TASKS = ["bookmarks", "polls", "inventory"]
+DEFAULT_TASKS = ["bookmarks", "polls", "inventory", "reservations", "tickets"]
 
 def sh(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
@@ -26,21 +26,32 @@ def fal_key():
             return line.split("=", 1)[1].strip().strip('"')
     raise SystemExit("no FAL_KEY")
 
-def build_image(tag):
+def writable(fn, path, _):  # copied binaries are read-only, which Windows refuses to delete
+    os.chmod(path, 0o700); fn(path)
+
+def build_image(tag, commit=None):
+    """The language (ol, LANGUAGE.md, std/) comes from this worktree, or from `commit` when
+    given, so an old epoch's language can be run again with today's tasks and harness."""
     for f in ("harness/agent.py", "harness/testlib.py"):  # a broken harness wastes a whole epoch
         sh([sys.executable, "-m", "py_compile", os.path.join(HERE, f)])
+    src = ROOT
+    if commit:
+        src = os.path.join(HERE, ".src", commit)
+        if not os.path.exists(os.path.join(src, "runtime/_build/default/bin/ol.exe")):
+            if os.path.exists(src): shutil.rmtree(src, onerror=writable)
+            os.makedirs(src)
+            archive = subprocess.run(["git", "-C", ROOT, "archive", commit], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", src], input=archive, check=True)
     # The runtime, built inside the dev image like ol.sh does.
-    sh(["docker", "run", "--rm", "-v", f"{ROOT}:/work", "-w", "/work/runtime", "ol-dev:par",
+    sh(["docker", "run", "--rm", "-v", f"{src}:/work", "-w", "/work/runtime", "ol-dev:par",
         "opam", "exec", "--switch=5.3.0+flambda", "--", "dune", "build", "--display=quiet", "bin/ol.exe"],
        env={**os.environ, "MSYS_NO_PATHCONV": "1"})
     ctx = os.path.join(HERE, ".build")
-    def writable(fn, path, _):  # the copied binary is read-only, which Windows refuses to delete
-        os.chmod(path, 0o700); fn(path)
     if os.path.exists(ctx): shutil.rmtree(ctx, onerror=writable)
     os.makedirs(ctx)
-    shutil.copyfile(os.path.join(ROOT, "runtime/_build/default/bin/ol.exe"), os.path.join(ctx, "ol"))
-    shutil.copy(os.path.join(ROOT, "LANGUAGE.md"), ctx)
-    shutil.copytree(os.path.join(ROOT, "std"), os.path.join(ctx, "std"))
+    shutil.copyfile(os.path.join(src, "runtime/_build/default/bin/ol.exe"), os.path.join(ctx, "ol"))
+    shutil.copy(os.path.join(src, "LANGUAGE.md"), ctx)
+    shutil.copytree(os.path.join(src, "std"), os.path.join(ctx, "std"))
     shutil.copytree(os.path.join(HERE, "harness"), os.path.join(ctx, "harness"),
                     ignore=shutil.ignore_patterns("__pycache__", "Dockerfile"))
     # Task statements and hidden tests only: the reference solutions stay out of the image.
@@ -90,6 +101,8 @@ def main():
     ap.add_argument("--models", default=",".join(DEFAULT_MODELS))
     ap.add_argument("--tasks", default=",".join(DEFAULT_TASKS))
     ap.add_argument("--trials", type=int, default=3)
+    ap.add_argument("--model-trials", default="qwen/qwen3.8-27b=5,qwen/qwen3.6-35b-a3b=2", help="per-model trial counts: m1=N,m2=N")
+    ap.add_argument("--commit", help="build the language from this commit instead of the worktree")
     ap.add_argument("--jobs", type=int, default=9)  # fal allows 10 requests at once
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--refs", action="store_true")
@@ -104,19 +117,41 @@ def main():
     tag = f"ol-llm-eval:epoch-{a.n}"
     edir = os.path.join(HERE, "runs", f"epoch-{a.n:02d}")
     os.makedirs(edir, exist_ok=True)
-    if not a.no_build: build_image(tag)
+    if not a.no_build: build_image(tag, a.commit)
     check_refs(tag)
-    commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", "LANGUAGE.md", "runtime", "std", "theories"],
-                           capture_output=True, text=True).stdout.strip() != ""
+    if a.commit:
+        commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", a.commit], capture_output=True, text=True).stdout.strip()
+        dirty = False
+    else:
+        commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", "LANGUAGE.md", "runtime", "std", "theories"],
+                               capture_output=True, text=True).stdout.strip() != ""
     models, tasks = a.models.split(","), a.tasks.split(",")
+    trials = {m: a.trials for m in models}
+    for kv in filter(None, a.model_trials.split(",")):
+        m, n = kv.split("=")
+        if m in trials: trials[m] = int(n)
+    path = os.path.join(edir, "epoch.json")
     meta = {"n": a.n, "label": a.label, "commit": commit, "dirty": dirty, "harness": HARNESS_VERSION,
-            "models": models, "tasks": tasks, "trials": a.trials, "max_turns": a.max_turns,
-            "started": datetime.datetime.now().isoformat(timespec="seconds")}
-    json.dump(meta, open(os.path.join(edir, "epoch.json"), "w"), indent=2)
+            "models": models, "tasks": tasks, "trials": max(trials.values()), "trials_by_model": trials,
+            "max_turns": a.max_turns, "started": datetime.datetime.now().isoformat(timespec="seconds")}
+    if os.path.exists(path):
+        # Extending an epoch (more tasks, models or trials) keeps its language: same commit only.
+        old = json.load(open(path))
+        if old["commit"] != commit and not old["commit"].startswith(commit) and not commit.startswith(old["commit"]):
+            raise SystemExit(f"epoch {a.n} was built from {old['commit']}, not {commit}: pass --commit {old['commit']}")
+        meta["commit"], meta["started"], meta["label"] = old["commit"], old["started"], old["label"]
+        meta["models"] = old["models"] + [m for m in models if m not in old["models"]]
+        meta["tasks"] = old["tasks"] + [t for t in tasks if t not in old["tasks"]]
+        meta["trials_by_model"] = {**{m: old.get("trials", 3) for m in old["models"]}, **old.get("trials_by_model", {})}
+        for m, n in trials.items(): meta["trials_by_model"][m] = max(n, meta["trials_by_model"].get(m, 0))
+        meta["trials"] = max(meta["trials_by_model"].values())
+        meta["extended"] = old.get("extended", []) + [datetime.datetime.now().isoformat(timespec="seconds")]
+        meta.pop("finished", None)
+    json.dump(meta, open(path, "w"), indent=2)
 
     key = fal_key()
-    jobs = [(m, t, i) for i in range(1, a.trials + 1) for t in tasks for m in models]
+    jobs = [(m, t, i) for i in range(1, max(trials.values()) + 1) for t in tasks for m in models if i <= trials[m]]
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         futs = [ex.submit(run_one, tag, key, m, t, os.path.join(edir, slug(m), t, f"t{i}"), a.max_turns)
                 for m, t, i in jobs]
