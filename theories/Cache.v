@@ -86,7 +86,8 @@ Proof.
   - apply IH; exact H.
   - destruct (existsb (fun x => negb (is_or x)) rest); [apply IH; exact H |].
     rewrite (theory_ext G G' _ H). destruct (theory G' lits); [reflexivity |].
-    destruct (new_bounds lits (HO a b :: rest)) as [| bl bs]; [| apply IH; exact H].
+    rewrite (new_bounds_ext G G' lits (HO a b :: rest) H).
+    destruct (new_bounds G' lits (HO a b :: rest)) as [| bl bs]; [| apply IH; exact H].
     rewrite (map_ext (prune G lits) (prune G' lits)) by (intros; apply prune_ext; exact H).
     destruct (existsb is_hf _); [reflexivity |].
     destruct (existsb (fun x => negb (is_or x)) _); [apply IH; exact H |].

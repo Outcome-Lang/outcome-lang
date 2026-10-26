@@ -1810,12 +1810,13 @@ let rec pf_alts = function
   | C.PfGuard e -> guard_alts e
   | _ -> 1.
 
-(* Alternatives that are all comparisons with a constant ([x == 1 || x ==
-   2], [x < 0 || x > 9]) cost the checker little: it takes in the bounds
-   they imply before splitting (Props.new_bounds), which usually settles
-   the arithmetic without a split. The others still split. *)
+(* Alternatives that are all comparisons ([x == 1 || x == 2], [x < 0 || x >
+   9], [y == z || y == z + 2]) cost the checker little: it takes in the
+   bounds they imply, of a value or of a difference of two, before splitting
+   (Props.new_bounds), which usually settles the arithmetic without a
+   split. The others still split. *)
 let rec bound_leaf = function
-  | C.EBin ((C.OEq | C.OLe | C.OLt), C.EConst _, _) | C.EBin ((C.OEq | C.OLe | C.OLt), _, C.EConst _) -> true
+  | C.EBin ((C.OEq | C.OLe | C.OLt), _, _) -> true
   | C.EUn (C.ONot, a) -> bound_leaf a
   | _ -> false
 
@@ -1887,7 +1888,7 @@ let arith_score (alts : string -> float) (r : C.rule) : float * int =
 
 (* measured costs, per case of a split and per unit of [arith_score] *)
 let secs_per_case = 5e-7
-let secs_per_pair = 4.5e-5
+let secs_per_pair = 2.6e-5
 let secs_per_arith = 2.5e-4
 
 let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * pos) list) ~(props : C.props)

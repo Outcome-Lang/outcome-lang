@@ -1180,10 +1180,32 @@ Definition left_bound (pos : bool) (o : binop) (c : Z) (b : tm) : option bnd :=
   | _, _ => None
   end.
 
-Definition cmp_bound (pos : bool) (o : binop) (a b : tm) : option bnd :=
+(** A term as another plus a constant: [z + 2] is [(z, 2)]. *)
+Definition split_off (b : tm) : tm * Z :=
+  match b with
+  | TBin o x y =>
+      match o, const_int y with
+      | OAdd, Some c => (x, c)
+      | OSub, Some c => (x, (- c)%Z)
+      | _, _ => (b, 0%Z)
+      end
+  | _ => (b, 0%Z)
+  end.
+
+(** A comparison of two terms bounds their difference: [y == z + 2] gives
+    [y - z] in [2, 2], so [y == z || y == z + 2] gives [0 <= y - z <= 2].
+    Only when the terms are ints: [<] and [<=] compare only ints, and for
+    [==], [G] must say a side is one. *)
+Definition diff_bound (G : aenv) (pos : bool) (o : binop) (a b : tm) : option bnd :=
+  let (b', c) := split_off b in
+  if match o with OEq => is_int G a || is_int G b | OLe | OLt => true | _ => false end
+  then right_bound pos o (TBin OSub a b') c
+  else None.
+
+Definition cmp_bound (G : aenv) (pos : bool) (o : binop) (a b : tm) : option bnd :=
   match const_int b with
   | Some c => right_bound pos o a c
-  | None => match const_int a with Some c => left_bound pos o c b | None => None end
+  | None => match const_int a with Some c => left_bound pos o c b | None => diff_bound G pos o a b end
   end.
 
 (* each case: the compared value is an int within the bound *)
@@ -1213,14 +1235,65 @@ Proof.
     bound_case Hb He.
 Qed.
 
-Lemma cmp_bound_sound : forall V pos o a b x,
-  tsem V (TBin o a b) = Some (VBool pos) -> cmp_bound pos o a b = Some x -> bnd_holds V x.
+Lemma split_off_ok : forall V b b' c z, split_off b = (b', c) -> tsem V b = Some (VInt z) ->
+  exists z', tsem V b' = Some (VInt z') /\ z = (z' + c)%Z.
 Proof.
-  intros V pos o a b x H Hx. apply tsem_bin in H as [va [vb [Ha [Hb He]]]]. unfold cmp_bound in Hx.
+  intros V b b' c z Hs Hb. unfold split_off in Hs.
+  destruct b as [ | | | o x y | ];
+    try (injection Hs as <- <-; exists z; split; [exact Hb | lia]).
+  destruct o; destruct (const_int y) as [k|] eqn:Ey;
+    try (injection Hs as <- <-; exists z; split; [exact Hb | lia]).
+  - injection Hs as <- <-. apply tsem_bin in Hb as [vx [vy [Hx [Hy Hv]]]].
+    rewrite (const_int_sound V y k Ey) in Hy. injection Hy as <-.
+    destruct vx; simpl in Hv; try discriminate. injection Hv as Hv. exists z0. split; [exact Hx | lia].
+  - injection Hs as <- <-. apply tsem_bin in Hb as [vx [vy [Hx [Hy Hv]]]].
+    rewrite (const_int_sound V y k Ey) in Hy. injection Hy as <-.
+    destruct vx; simpl in Hv; try discriminate. injection Hv as Hv. exists z0. split; [exact Hx | lia].
+Qed.
+
+Lemma value_eqb_int : forall x y, value_eqb (VInt x) (VInt y) = Z.eqb x y.
+Proof.
+  intros x y. unfold value_eqb. destruct (value_eq_dec (VInt x) (VInt y)) as [E | E].
+  - injection E as ->. symmetry. apply Z.eqb_refl.
+  - symmetry. apply Z.eqb_neq. intros ->. apply E. reflexivity.
+Qed.
+
+Lemma diff_bound_sound : forall G V pos o a b x, vtyped G V ->
+  tsem V (TBin o a b) = Some (VBool pos) -> diff_bound G pos o a b = Some x -> bnd_holds V x.
+Proof.
+  intros G V pos o a b x HV H Hx. apply tsem_bin in H as [va [vb [Ha [Hb He]]]]. unfold diff_bound in Hx.
+  destruct (split_off b) as [b' c] eqn:Es.
+  destruct o; cbn [right_bound] in Hx; try discriminate.
+  - destruct va as [| | za | | | | | |]; try (simpl in He; discriminate).
+    destruct vb as [| | zb | | | | | |]; try (simpl in He; discriminate).
+    destruct (split_off_ok V b b' c zb Es Hb) as [zb' [Hb' Hz]]. subst zb.
+    eapply (right_bound_sound V pos OLt (TBin OSub a b') c (VInt (za - zb'))); [cbn [tsem]; rewrite Ha, Hb'; reflexivity | | exact Hx].
+    rewrite <- He. simpl. f_equal. f_equal. apply Bool.eq_iff_eq_true. rewrite !Z.ltb_lt. lia.
+  - destruct va as [| | za | | | | | |]; try (simpl in He; discriminate).
+    destruct vb as [| | zb | | | | | |]; try (simpl in He; discriminate).
+    destruct (split_off_ok V b b' c zb Es Hb) as [zb' [Hb' Hz]]. subst zb.
+    eapply (right_bound_sound V pos OLe (TBin OSub a b') c (VInt (za - zb'))); [cbn [tsem]; rewrite Ha, Hb'; reflexivity | | exact Hx].
+    rewrite <- He. simpl. f_equal. f_equal. apply Bool.eq_iff_eq_true. rewrite !Z.leb_le. lia.
+  - destruct (is_int G a || is_int G b) eqn:Ei; [| discriminate].
+    destruct pos; cbn [right_bound] in Hx; [| discriminate].
+    simpl in He. injection He as He. apply value_eqb_eq in He. subst vb.
+    assert (Hz : exists za, va = VInt za).
+    { apply orb_true_iff in Ei as [Ei | Ei]; [eapply is_int_ok; eauto | eapply is_int_ok; eauto]. }
+    destruct Hz as [za ->].
+    destruct (split_off_ok V b b' c za Es Hb) as [zb' [Hb' Hz]].
+    eapply (right_bound_sound V true OEq (TBin OSub a b') c (VInt (za - zb'))); [cbn [tsem]; rewrite Ha, Hb'; reflexivity | | exact Hx].
+    simpl. rewrite value_eqb_int. f_equal. f_equal. apply Z.eqb_eq. lia.
+Qed.
+
+Lemma cmp_bound_sound : forall G V pos o a b x, vtyped G V ->
+  tsem V (TBin o a b) = Some (VBool pos) -> cmp_bound G pos o a b = Some x -> bnd_holds V x.
+Proof.
+  intros G V pos o a b x HV H Hx. pose proof H as H0. apply tsem_bin in H as [va [vb [Ha [Hb He]]]]. unfold cmp_bound in Hx.
   destruct (const_int b) as [c|] eqn:Eb.
-  - rewrite (const_int_sound V b c Eb) in Hb. injection Hb as <-. eapply right_bound_sound; eauto.
-  - destruct (const_int a) as [c|] eqn:Ea; [| discriminate].
-    rewrite (const_int_sound V a c Ea) in Ha. injection Ha as <-. eapply left_bound_sound; eauto.
+  - rewrite (const_int_sound V b c Eb) in Hb. injection Hb as <-. exact (right_bound_sound V pos o a c va x Ha He Hx).
+  - destruct (const_int a) as [c|] eqn:Ea.
+    + rewrite (const_int_sound V a c Ea) in Ha. injection Ha as <-. exact (left_bound_sound V pos o b c vb x Hb He Hx).
+    + exact (diff_bound_sound G V pos o a b x HV H0 Hx).
 Qed.
 
 Definition bmin (a b : option Z) : option Z := match a, b with Some x, Some y => Some (Z.min x y) | _, _ => None end.
@@ -1271,51 +1344,53 @@ Qed.
 
 (** The bounds a boolean term gives, when it is [pos]: through [||] (both
     sides' bounds, joined) and [&&] (each side's), down to comparisons. *)
-Fixpoint tm_bound (pos : bool) (t : tm) : list bnd :=
+Fixpoint tm_bound (G : aenv) (pos : bool) (t : tm) : list bnd :=
   match t with
   | TBin o a b =>
       match o with
-      | OOr => if pos then bjoin (tm_bound true a) (tm_bound true b) else tm_bound false a ++ tm_bound false b
-      | OAnd => if pos then tm_bound true a ++ tm_bound true b else bjoin (tm_bound false a) (tm_bound false b)
-      | _ => match cmp_bound pos o a b with Some x => [x] | None => [] end
+      | OOr => if pos then bjoin (tm_bound G true a) (tm_bound G true b) else tm_bound G false a ++ tm_bound G false b
+      | OAnd => if pos then tm_bound G true a ++ tm_bound G true b else bjoin (tm_bound G false a) (tm_bound G false b)
+      | _ => match cmp_bound G pos o a b with Some x => [x] | None => [] end
       end
   | _ => []
   end.
 
-Lemma tm_bound_sound : forall V t pos, tsem V t = Some (VBool pos) -> Forall (bnd_holds V) (tm_bound pos t).
+Lemma tm_bound_sound : forall G V t pos, vtyped G V -> tsem V t = Some (VBool pos) -> Forall (bnd_holds V) (tm_bound G pos t).
 Proof.
-  intros V t. induction t as [| | | o a IHa b IHb |]; intros pos H; cbn [tm_bound]; try apply Forall_nil.
+  intros G V t. induction t as [| | | o a IHa b IHb |]; intros pos HV H; cbn [tm_bound]; try apply Forall_nil.
   destruct o.
-  all: try (destruct (cmp_bound pos _ a b) as [x|] eqn:E; [constructor; [eapply cmp_bound_sound; eauto | apply Forall_nil] | apply Forall_nil]).
+  all: try (match goal with |- context [cmp_bound ?g ?p ?o ?x1 ?x2] =>
+              destruct (cmp_bound g p o x1 x2) as [x|] eqn:E;
+              [constructor; [eapply cmp_bound_sound; [exact HV | exact H | exact E] | apply Forall_nil] | apply Forall_nil] end).
   all: apply tsem_bin in H as [va [vb [Ha [Hb He]]]];
        destruct va as [| x | | | | | | |]; try discriminate; destruct vb as [| y | | | | | | |]; try discriminate;
        simpl in He; injection He as He.
   - (* && *) destruct pos.
     + apply andb_true_iff in He as [-> ->]. apply Forall_app. split; [apply IHa | apply IHb]; assumption.
-    + apply bjoin_sound. destruct x; [destruct y; [discriminate | right; apply IHb; exact Hb] | left; apply IHa; exact Ha].
+    + apply bjoin_sound. destruct x; [destruct y; [discriminate | right; apply IHb; assumption] | left; apply IHa; assumption].
   - (* || *) destruct pos.
-    + apply bjoin_sound. destruct x; [left; apply IHa; exact Ha | destruct y; [right; apply IHb; exact Hb | discriminate]].
+    + apply bjoin_sound. destruct x; [left; apply IHa; assumption | destruct y; [right; apply IHb; assumption | discriminate]].
     + apply orb_false_iff in He as [-> ->]. apply Forall_app. split; [apply IHa | apply IHb]; assumption.
 Qed.
 
-Definition lit_bound (l : lit) : list bnd :=
-  match l with LTrue t => tm_bound true t | LFalse t => tm_bound false t end.
+Definition lit_bound (G : aenv) (l : lit) : list bnd :=
+  match l with LTrue t => tm_bound G true t | LFalse t => tm_bound G false t end.
 
-Lemma lit_bound_sound : forall V l, lit_holds V l -> Forall (bnd_holds V) (lit_bound l).
-Proof. intros V [t|t] H; apply tm_bound_sound; exact H. Qed.
+Lemma lit_bound_sound : forall G V l, vtyped G V -> lit_holds V l -> Forall (bnd_holds V) (lit_bound G l).
+Proof. intros G V [t|t] HV H; apply tm_bound_sound; assumption. Qed.
 
-Fixpoint hull (h : hf) : list bnd :=
+Fixpoint hull (G : aenv) (h : hf) : list bnd :=
   match h with
-  | HL l => lit_bound l
-  | HA a b => hull a ++ hull b
-  | HO a b => bjoin (hull a) (hull b)
+  | HL l => lit_bound G l
+  | HA a b => hull G a ++ hull G b
+  | HO a b => bjoin (hull G a) (hull G b)
   | _ => []
   end.
 
-Lemma hull_sound : forall V h, hf_holds V h -> Forall (bnd_holds V) (hull h).
+Lemma hull_sound : forall G V h, vtyped G V -> hf_holds V h -> Forall (bnd_holds V) (hull G h).
 Proof.
-  intros V h. induction h as [| | l | a IHa b IHb | a IHa b IHb]; intros H; simpl in *; try apply Forall_nil.
-  - apply lit_bound_sound, H.
+  intros G V h HV. induction h as [| | l | a IHa b IHb | a IHa b IHb]; intros H; simpl in *; try apply Forall_nil.
+  - apply lit_bound_sound; assumption.
   - destruct H as [Ha Hb]. apply Forall_app. auto.
   - apply bjoin_sound. destruct H as [Ha | Hb]; [left; apply IHa, Ha | right; apply IHb, Hb].
 Qed.
@@ -1343,16 +1418,33 @@ Definition lit_eqb (a b : lit) : bool :=
   end.
 
 (** The bounds the formulas left to split imply, not yet known. *)
-Definition new_bounds (lits : list lit) (todo : list hf) : list lit :=
-  filter (fun l => negb (existsb (lit_eqb l) lits)) (flat_map bnd_lits (flat_map hull todo)).
+Definition new_bounds (G : aenv) (lits : list lit) (todo : list hf) : list lit :=
+  filter (fun l => negb (existsb (lit_eqb l) lits)) (flat_map bnd_lits (flat_map (hull G) todo)).
 
-Lemma new_bounds_sound : forall V lits todo, Forall (hf_holds V) todo -> Forall (lit_holds V) (new_bounds lits todo).
+Lemma new_bounds_sound : forall G V lits todo, vtyped G V -> Forall (hf_holds V) todo ->
+  Forall (lit_holds V) (new_bounds G lits todo).
 Proof.
-  intros V lits todo H. unfold new_bounds. apply Forall_forall. intros l Hl.
+  intros G V lits todo HV H. unfold new_bounds. apply Forall_forall. intros l Hl.
   apply filter_In in Hl as [Hl _]. apply in_flat_map in Hl as [b [Hb Hl]].
   apply in_flat_map in Hb as [h [Hh Hb]]. rewrite Forall_forall in H.
-  pose proof (hull_sound V h (H h Hh)) as Hs. rewrite Forall_forall in Hs.
+  pose proof (hull_sound G V h HV (H h Hh)) as Hs. rewrite Forall_forall in Hs.
   pose proof (bnd_lits_sound V b (Hs b Hb)) as Hl'. rewrite Forall_forall in Hl'. exact (Hl' l Hl).
+Qed.
+
+Lemma new_bounds_ext : forall G G' lits todo, (forall a, G a = G' a) ->
+  new_bounds G lits todo = new_bounds G' lits todo.
+Proof.
+  intros G G' lits todo HG.
+  assert (Hi : forall t, is_int G t = is_int G' t) by (intros [a| | | |]; simpl; try rewrite HG; reflexivity).
+  assert (Ht : forall t pos, tm_bound G pos t = tm_bound G' pos t).
+  { induction t as [| | | o a IHa b IHb |]; intros pos; cbn [tm_bound]; try reflexivity.
+    destruct o; rewrite ?IHa, ?IHb; try reflexivity.
+    all: unfold cmp_bound, diff_bound; rewrite ?Hi; reflexivity. }
+  assert (Hh : forall h, hull G h = hull G' h).
+  { induction h as [| | l | a IHa b IHb | a IHa b IHb]; simpl; try rewrite IHa, IHb; try reflexivity.
+    destruct l; simpl; apply Ht. }
+  unfold new_bounds. f_equal. f_equal.
+  induction todo as [|h todo IH]; simpl; [reflexivity | rewrite Hh, IH; reflexivity].
 Qed.
 
 #[local] Arguments new_bounds : simpl never.
@@ -1443,7 +1535,7 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
           then refute_go n k G lits (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b])
           else if theory G lits then (None, k)
           else
-            match new_bounds lits (HO a b :: rest) with
+            match new_bounds G lits (HO a b :: rest) with
             | (_ :: _) as bs =>
                 (* the bounds the disjunctions imply, before any split *)
                 refute_go n k G (bs ++ lits) (HO a b :: rest)
@@ -1505,9 +1597,9 @@ Proof.
           [| apply Forall_app; split; [| constructor; auto]];
           apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
       * destruct (theory G lits) eqn:Eth; [eapply theory_sound; eauto |].
-        destruct (new_bounds lits (HO a b :: rest)) as [| bl bs] eqn:Enb.
+        destruct (new_bounds G lits (HO a b :: rest)) as [| bl bs] eqn:Enb.
         2: { apply (IH k G V ((bl :: bs) ++ lits) (HO a b :: rest) HV Hr); [| exact Ht].
-             apply Forall_app. split; [| exact Hl]. rewrite <- Enb. apply new_bounds_sound. exact Ht. }
+             apply Forall_app. split; [| exact Hl]. rewrite <- Enb. apply new_bounds_sound; [exact HV | exact Ht]. }
         assert (Hps : Forall (hf_holds V) (map (prune G lits) (HO a b :: rest))).
         { apply Forall_map. eapply Forall_impl; [| exact Ht]. intros h H. eapply prune_sound; eauto. }
         destruct (existsb is_hf (map (prune G lits) (HO a b :: rest))) eqn:Ef.

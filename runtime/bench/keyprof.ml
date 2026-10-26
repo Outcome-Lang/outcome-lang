@@ -23,5 +23,7 @@ let () =
   in
   Printf.printf "%s: %d rules write %s; %d rules, %d properties\n" file (List.length ws) rel (List.length defs) (List.length p.Elab.props);
   match ws with
-  | r1 :: r2 :: _ -> time "a rule with itself" r1 r1; time "two rules" r1 r2
-  | _ -> print_endline "fewer than two rules"
+  | r1 :: rest -> (
+      time "a rule with itself" r1 r1;
+      match rest with r2 :: _ -> time "two rules" r1 r2 | [] -> ())
+  | [] -> print_endline "no rule writes it"

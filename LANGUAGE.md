@@ -356,7 +356,28 @@ Two kinds of program that used to make the case split explode no longer do:
   one-atom rule in the program reading the same facts, so each pair's proof grew with
   the number of rules. It now takes only the rules that make a relation the two rules
   negate (`Static.key_pair`), since only those can matter. 60 rules for one reply went
-  from 45 s to 0.2 s, and 150 from giving up to 2 s.
+  from 45 s to 0.2 s, and 150 from giving up to 2 s. A key is symmetric, so each pair of
+  rules is checked in one order only (`Static.tri_ok`). Each pair's obligation also
+  carries only those rules (`Cache.pair_ob`), so its key in the proof cache stays small.
+  The 150 rules now take 0.3 s.
+- **Differences.** `y == z || y == z + 2` bounds the difference `y - z` (to 0..2), the
+  same way bounds of a value are taken in (`Props.diff_bound`). For `==` this is done
+  only when the checker knows the sides are ints. Ten such values summed went from 2.5 s
+  to under 1 s.
+- **Independent parts.** Before splitting, the checker sets aside the disjunctions that
+  share no terms with the one it is about to split, and searches each group on its own
+  (`Props.split_comp`). Properties of facts a proof does not need then add to its cost
+  instead of multiplying it.
+- **In parallel.** Batches of 32 or more proofs (the pairs of a key with many rules, the
+  properties of many rules) are computed on worker domains first, and the checks after
+  them find the results in the proof cache. `OL_PROOF_WORKERS=1` turns this off. It only
+  pays off for large batches. A single heavy proof gains nothing, and runs slower on
+  another domain, so smaller batches stay on one.
+
+Fourier–Motzkin elimination, which decides the arithmetic, is what remains costly in
+the hardest searches. Choosing at each step the variable whose elimination adds the
+fewest constraints was tried, and measured slower overall: choosing costs more than it
+saves.
 
 `ol check` also predicts what each proof will cost before any runs, from the program's
 shape (`Elab.estimate_costs`):

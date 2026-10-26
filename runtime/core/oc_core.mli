@@ -3189,7 +3189,11 @@ val right_bound : bool -> binop -> tm -> Big_int_Z.big_int -> bnd option
 
 val left_bound : bool -> binop -> Big_int_Z.big_int -> tm -> bnd option
 
-val cmp_bound : bool -> binop -> tm -> tm -> bnd option
+val split_off : tm -> tm * Big_int_Z.big_int
+
+val diff_bound : aenv -> bool -> binop -> tm -> tm -> bnd option
+
+val cmp_bound : aenv -> bool -> binop -> tm -> tm -> bnd option
 
 val bmin :
   Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
@@ -3203,17 +3207,17 @@ val bfind : tm -> bnd list -> bnd option
 
 val bjoin : bnd list -> bnd list -> bnd list
 
-val tm_bound : bool -> tm -> bnd list
+val tm_bound : aenv -> bool -> tm -> bnd list
 
-val lit_bound : lit -> bnd list
+val lit_bound : aenv -> lit -> bnd list
 
-val hull : hf -> bnd list
+val hull : aenv -> hf -> bnd list
 
 val bnd_lits : bnd -> lit list
 
 val lit_eqb : lit -> lit -> bool
 
-val new_bounds : lit list -> hf list -> lit list
+val new_bounds : aenv -> lit list -> hf list -> lit list
 
 val hf_atoms : hf -> atom list
 

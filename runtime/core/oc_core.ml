@@ -8979,15 +8979,43 @@ let left_bound pos o c b =
         | OLe -> Some ((b, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
         | _ -> None)
 
-(** val cmp_bound : bool -> binop -> tm -> tm -> bnd option **)
+(** val split_off : tm -> tm * Big_int_Z.big_int **)
 
-let cmp_bound pos o a b =
+let split_off b = match b with
+| TBin (o, x, y) ->
+  (match o with
+   | OAdd ->
+     (match const_int y with
+      | Some c -> (x, c)
+      | None -> (b, Big_int_Z.zero_big_int))
+   | OSub ->
+     (match const_int y with
+      | Some c -> (x, (Z.opp c))
+      | None -> (b, Big_int_Z.zero_big_int))
+   | _ -> (b, Big_int_Z.zero_big_int))
+| _ -> (b, Big_int_Z.zero_big_int)
+
+(** val diff_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let diff_bound g pos o a b =
+  let (b', c) = split_off b in
+  if match o with
+     | OLt -> true
+     | OLe -> true
+     | OEq -> (||) (is_int g a) (is_int g b)
+     | _ -> false
+  then right_bound pos o (TBin (OSub, a, b')) c
+  else None
+
+(** val cmp_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let cmp_bound g pos o a b =
   match const_int b with
   | Some c -> right_bound pos o a c
   | None ->
     (match const_int a with
      | Some c -> left_bound pos o c b
-     | None -> None)
+     | None -> diff_bound g pos o a b)
 
 (** val bmin :
     Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
@@ -9032,36 +9060,36 @@ let bjoin xs ys =
      | None -> []))
     xs
 
-(** val tm_bound : bool -> tm -> bnd list **)
+(** val tm_bound : aenv -> bool -> tm -> bnd list **)
 
-let rec tm_bound pos = function
+let rec tm_bound g pos = function
 | TBin (o, a, b) ->
   (match o with
    | OAnd ->
      if pos
-     then app (tm_bound true a) (tm_bound true b)
-     else bjoin (tm_bound false a) (tm_bound false b)
+     then app (tm_bound g true a) (tm_bound g true b)
+     else bjoin (tm_bound g false a) (tm_bound g false b)
    | OOr ->
      if pos
-     then bjoin (tm_bound true a) (tm_bound true b)
-     else app (tm_bound false a) (tm_bound false b)
-   | _ -> (match cmp_bound pos o a b with
+     then bjoin (tm_bound g true a) (tm_bound g true b)
+     else app (tm_bound g false a) (tm_bound g false b)
+   | _ -> (match cmp_bound g pos o a b with
            | Some x -> x :: []
            | None -> []))
 | _ -> []
 
-(** val lit_bound : lit -> bnd list **)
+(** val lit_bound : aenv -> lit -> bnd list **)
 
-let lit_bound = function
-| LTrue t0 -> tm_bound true t0
-| LFalse t0 -> tm_bound false t0
+let lit_bound g = function
+| LTrue t0 -> tm_bound g true t0
+| LFalse t0 -> tm_bound g false t0
 
-(** val hull : hf -> bnd list **)
+(** val hull : aenv -> hf -> bnd list **)
 
-let rec hull = function
-| HL l0 -> lit_bound l0
-| HA (a, b) -> app (hull a) (hull b)
-| HO (a, b) -> bjoin (hull a) (hull b)
+let rec hull g = function
+| HL l0 -> lit_bound g l0
+| HA (a, b) -> app (hull g a) (hull g b)
+| HO (a, b) -> bjoin (hull g a) (hull g b)
 | _ -> []
 
 (** val bnd_lits : bnd -> lit list **)
@@ -9088,11 +9116,11 @@ let lit_eqb a b =
                  | LTrue _ -> false
                  | LFalse y -> tm_eqb x y)
 
-(** val new_bounds : lit list -> hf list -> lit list **)
+(** val new_bounds : aenv -> lit list -> hf list -> lit list **)
 
-let new_bounds lits todo =
+let new_bounds g lits todo =
   filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
-    (flat_map bnd_lits (flat_map hull todo))
+    (flat_map bnd_lits (flat_map (hull g) todo))
 
 (** val hf_atoms : hf -> atom list **)
 
@@ -9164,7 +9192,7 @@ let rec refute_go fuel budget g lits todo =
                     (app (filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k)
-                else (match new_bounds lits ((HO (a, b)) :: rest) with
+                else (match new_bounds g lits ((HO (a, b)) :: rest) with
                       | [] ->
                         let ps = map (prune g lits) ((HO (a, b)) :: rest) in
                         if existsb is_hf ps
