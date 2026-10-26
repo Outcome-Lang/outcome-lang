@@ -5,6 +5,13 @@
      ol-desktop APP.olapp --package OUT.exe     the app as a program of its own: this
                                                 host as OUT.exe, with the app's icon (on
                                                 Windows), and the app beside it as OUT.olapp
+     ol-desktop APP.olapp --native [...]        its windows drawn by olr, the renderer
+                                                written in ol (runtime/olr), not by the web
+                                                view (Windows so far; OL_NATIVE=1 too)
+     ol-desktop APP.olapp --screenshot OUT.png [--size WxH] [--events "click X Y;type TEXT;key K;..."]
+                                                its first window drawn by olr into a PNG,
+                                                headless, after the events (nothing saved,
+                                                started or sent)
 
    An app is a page drawn from facts (like a client program), compiled and
    proved by `ol build`. This host runs its ticks on the verified core
@@ -31,6 +38,14 @@
      changes it, and checked against the app's proved properties and keys of
      state when it is loaded (a state the app cannot have made, say by an
      older version, is set aside and the app starts from its initial facts).
+
+   With --native, olr (runtime/olr/olr.ol, built in) draws the pages instead:
+   the host hands it each window's page facts and stylesheet, the pointer and
+   keyboard, and glyph widths; it draws the display list olr derives
+   (olr_win.cpp, Direct2D and DirectWrite), and hands the app the events olr
+   reports (clicks, submissions, fields' text, keys). JavaScript widgets do
+   not run there: terminals (<ol-term pty=ID>) are drawn by the host from a
+   screen it keeps for each process (vt.ml), in the box olr gives them.
 
    Trusted, like the server's I/O: the host gives each tick at most one event
    (the keys Elab.desktop_keys assumes), and one host fact. *)
@@ -1688,6 +1703,13 @@ let screenshot out =
       in
       let evs, _ = draw ev in
       let evs = if str 0 = "click" then evs @ fst (draw (renderer_event 3 (n 1) (n 2) 0 "")) else evs in
+      List.iter
+        (fun ((r, vs) : C.fact) ->
+          match (r, vs) with
+          | "win_action", [ C.VStr a ] -> Printf.printf "window: %s\n%!" a
+          | "app_open_url", [ C.VStr u ] -> Printf.printf "open: %s\n%!" u
+          | _ -> ())
+        evs;
       List.iter
         (fun given ->
           Printf.printf "app: %s\n%!" (String.concat ", " (List.map fst given));

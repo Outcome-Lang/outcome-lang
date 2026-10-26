@@ -196,6 +196,8 @@ eattr(k, y, n, v) :- pattr(_, k, y, n, v), reach(k, y).
 
 view ecls(k: str, y: int, c: str)
 ecls(k, y, c) :- eattr(k, y, "class", v), c in words(v).
+// a frameless window that is maximized: its root element has the class ol-maximized
+ecls(x.0, 0, "ol-maximized") :- maximized(_), x in shell(), x.0 == "#html".
 
 view etext(k: str, y: int, s: str)
 etext(k, y, s) :- ptext(_, k, y, s), reach(k, y), s != "".
@@ -923,6 +925,8 @@ input leave(rid: int)                              // the pointer left the windo
 input typed(rid: int, s: str)                      // text typed
 input keypress(rid: int, combo: str)               // a key: "enter", "backspace", "escape", "tab", "mod+b", ...
 input settext(rid: int, kind: str, key: int, value: str)  // the app set a field's text (its set_text)
+input dblpress(rid: int, x: int, y: int)           // a second press, soon after the first
+input maximized(rid: int)                          // the window is maximized
 
 state pointer(x: int, y: int)     // where the pointer is, 1/100 px
 state hovered(k: str, y: int)     // the element under it (as last drawn)
@@ -936,12 +940,14 @@ at(x * 100, yy * 100) :- mouse(_, x, yy).
 at(x * 100, yy * 100) :- press(_, x, yy).
 at(x * 100, yy * 100) :- release(_, x, yy).
 at(x * 100, yy * 100) :- wheel(_, x, yy, _).
+at(x * 100, yy * 100) :- dblpress(_, x, yy).
 at(x, yy) :- pointer(x, yy), not moved(1).
 view moved(n: int)
 moved(1) :- mouse(_, _, _).
 moved(1) :- press(_, _, _).
 moved(1) :- release(_, _, _).
 moved(1) :- wheel(_, _, _, _).
+moved(1) :- dblpress(_, _, _).
 moved(1) :- leave(_).
 next pointer(x, yy) :- at(x, yy).
 
@@ -993,7 +999,20 @@ view link_out(k: str, y: int)
 link_out(k, y) :- etag(k, y, "a"), eattr(k, y, "href", _), not eattr(k, y, "data-click", _).
 
 output app_click(kind: str, key: int)
-app_click(k, y) :- released_on(k, y), clickable(k, y), not link_out(k, y).
+app_click(k, y) :- released_on(k, y), clickable(k, y), not link_out(k, y), not eattr(k, y, "data-window", _).
+
+// A page's own title bar (a frameless window): an element drawn with
+// data-window="drag" moves the window when pressed (not on a button, link or
+// field in it), and maximizes it when pressed twice; buttons drawn with
+// data-window="min", "max" or "close" do that (and are no click of the app's).
+output win_action(a: str)
+win_action(a) :- released_on(k, y), eattr(k, y, "data-window", a), a != "drag".
+view on_control(n: int)
+on_control(1) :- hitel(k, y), selfanc(k, y, c, cy), etag(c, cy, t), t == "button" || t == "a" || t == "input".
+view on_drag_bar(n: int)
+on_drag_bar(1) :- hitel(k, y), selfanc(k, y, a, ay), eattr(a, ay, "data-window", "drag").
+win_action("drag") :- press(_, _, _), on_drag_bar(1), not on_control(1).
+win_action("max") :- dblpress(_, _, _), on_drag_bar(1), not on_control(1).
 output app_open_url(url: str)
 app_open_url(h) :- released_on(k, y), link_out(k, y), eattr(k, y, "href", h).
 

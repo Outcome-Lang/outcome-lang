@@ -76,6 +76,11 @@ and the checker proves it like any inferred lemma; so properties can split on th
 takes one apart in an expression, and the body literal `some(x) = e` has a solution only
 when `e` is `some(v)`, binding `x` to `v`.
 
+**Type names**: `type point = (x: int, y: int).` names a type, for the declarations and
+functions after it (in the file, and in the modules it uses). The name stands for the type
+where it is written, as the program is read: nothing after that, the proofs included, sees
+it. `runtime/olr/olr.ol` names the records its layout passes carry this way.
+
 ## Rules
 
 ```

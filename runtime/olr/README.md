@@ -2,80 +2,123 @@
 
 ol-desktop draws an app's page in the OS's web view: the app derives
 `node`/`text`/`attr` facts, and `ol-dom.js` turns them into a DOM that the
-browser engine styles, lays out and paints. olr does that work in ol instead,
-so the step from facts to pixels is a program the ol checker proves things
-about, and the only trusted code left is a small rasterizer.
+browser engine styles, lays out and paints. olr does that work in ol instead:
+the step from facts to pixels is a program `ol build` proves things about,
+and what is left trusted is a small rasterizer and the window.
 
 ```
 app (proved by ol)          olr.ol (proved by ol)                  host (trusted, small)
  node/text/attr   ───────►  tree, CSS cascade, layout, paint  ───►  fill / stroke / text
- click/field/...  ◄───────  hit tests, hover, focus, scroll   ◄───  mouse, wheel, keys, glyph widths
+ click/field/...  ◄───────  hit tests, hover, focus, scroll   ◄───  pointer, wheel, keys, glyph widths
 ```
+
+```sh
+OL_DESKTOP=1 dune build desktop/ol_desktop.exe          # builds and proves olr.ol, and builds it in
+ol-desktop APP.olapp --native                           # the app's windows drawn by olr
+ol-desktop APP.olapp --screenshot out.png --events "click 26 65;type hello;key enter"
+```
+
+`--screenshot` draws the first window headlessly into a PNG after the events
+(the app's state changes in memory only: nothing is saved, started or sent),
+which is how the renderer is tested without opening a window.
 
 ## The pieces
 
 | file | what |
 |---|---|
-| `olr.ol` | the renderer: an ol program, compiled and proved with `ol build olr.ol olr.olc` |
-| `olr_tool.ml` | runs a compiled program on ticks from a file (tests, benchmarks) |
-| `../desktop/olr_win.cpp` | the Windows rasterizer: a window, Direct2D fills and strokes, DirectWrite text and glyph widths |
-| `../desktop/ol_desktop.ml` | `--native`: windows drawn by olr instead of the web view |
+| `olr.ol` | the renderer: relations and rules (tree, selectors, cascade, boxes, values, layout lists, geometry, paint, pointer and keyboard), and what is proved |
+| `css.ol` | parsing: the stylesheet, selectors, declarations, shorthands |
+| `values.ol` | lengths (`px`, `%`, `em`, `rem`, `fr`, `vw`, `vh`, `calc()`, `min()`, `max()`, `clamp()`), numbers, colors (hex, `rgb()`, `hsl()`, names, a gradient's first color) |
+| `style.ol` | a box's layout record from its declarations |
+| `layout.ol` | the layout passes |
+| `olr_tool.ml` | runs a compiled program on ticks from a file; `page APP.olapp STATE` dumps an app's page as the renderer's input; `OLR_SIZES`, `OLR_PROFILE`, `OLR_INCR` |
+| `../desktop/olr_win.cpp` | the Windows rasterizer: a window, Direct2D fills and strokes, DirectWrite text and glyph widths, a PNG for `--screenshot` |
+| `../desktop/vt.ml` | a terminal's screen from what its process prints (terminals are drawn by the host, as a browser draws a canvas) |
+| `../desktop/ol_desktop.ml` | `--native`: a renderer per window, run with incremental ticks |
 
-## How a page is drawn (olr.ol)
+## How a page is drawn
 
-Each tick of olr gets the app's page facts for one window, the page shell's
-stylesheet, the window's size, the glyph widths it asked for, and at most one
-input event. Everything is integers: lengths in 1/100 px.
+Each tick of olr gets one window's page facts, the page shell's stylesheet (on
+its first tick), the window's size, the glyph widths measured so far and at
+most one event. Everything is integers: lengths in 1/100 px.
 
-1. **Tree.** Elements whose parents lead to the root (`reach`), ancestors
-   (`anc`, plain recursion), depth (a count of ancestors), and document order:
-   each element's path of sibling positions, sorted (`collect` of lists sorts
-   them in pre-order). No recursion goes through a computed value.
-2. **CSS.** The stylesheet is parsed once (state, kept until the sheet
-   changes) by folds over its characters: rules, selectors (compounds of
-   type, `.class`, `#id`, `[attr]`, `[attr=v]`, `:hover`, `:active`,
-   `:focus`, `:first-child`, `:last-child`, `:not(simple)`; combinators
-   descendant and `>`), and declarations (with `!important`). Matching runs
-   right to left as Datalog: candidates from each compound's key condition, a
-   compound matches when none of its conditions fails, and a chain matches
-   through parents and ancestors. The cascade takes, for each element and
-   property, the declaration of highest (importance, specificity, order).
-   `::before`/`::after` with `content` become child elements.
-3. **Values.** Custom properties inherit; `var(--x, fallback)` is
-   substituted; inherited properties (color, font, line-height, ...) come
-   down from the parent. Shorthands (`margin`, `padding`, `border`, `font`,
-   `flex`, `inset`, `place-items`, `background`, `gap`, `grid-*`) expand.
-4. **Layout**, as folds over the elements in document order, each with a
-   stack (folds are the only loops ol has; each pass hands the next its
-   results as facts):
-   - pass 1, top down: font sizes, `em` lengths;
-   - pass 2, bottom up: intrinsic widths and heights (text from glyph widths);
-   - pass 3, top down: widths, positions and heights: block flow, inline
-     runs, flex (row/column, grow, shrink, gap, align, justify), grid (px,
-     fr, auto tracks, spans), absolute positioning, text wrapping and
-     ellipsis, overflow clips and scroll offsets.
-5. **Paint**: backgrounds, borders, radii, text runs and clips, in paint
-   order, each clipped to its ancestors' overflow.
-6. **Events**: a press and release over the same element is a `click` of the
-   nearest clickable ancestor (button, link, label, `[data-click]`, ...);
-   hover follows the mouse; the wheel scrolls the nearest scrollable box;
-   fields get the focus and typed text (`edited`, form `submitted`/`field`).
+1. **The stylesheet** (with a user agent stylesheet before it) is parsed once
+   and kept as state until it changes: rules, selectors (compounds of type,
+   `.class`, `#id`, `[attr]`, `[attr=v]` and its `~= ^= *= $= |=` forms,
+   `:hover`, `:active`, `:focus`, `:focus-within`, `:first-child`,
+   `:last-child`, `:only-child`, `:empty`, `:checked`, `:disabled`, `:root`,
+   `:not(simple)`; combinators descendant, `>`, `+`, `~`; `::before` and
+   `::after`), and declarations as longhands (`!important` kept). Folds are
+   ol's only loops, and they read right to left, so the scanners do too.
+2. **The tree.** Elements whose parents lead to the root, under the shell's
+   `html`, `body` and `div#app`. Ancestors by doubling (1, 2, 4, ... 32
+   steps), not recursion: a recursive stratum costs the core a pass over every
+   fact it holds per step, the parsed stylesheet included.
+3. **Selectors** match right to left as joins: each compound is tried only on
+   the elements its most selective condition picks, and a chain of compounds
+   is one relation per compound (selectors of up to six).
+4. **The cascade**: per element and property, the declaration of highest
+   (importance, specificity, order); inline `style` above selectors.
+5. **Boxes**: elements not `display: none`, `::before`/`::after` with content
+   (their text in a box of its own), and the run of text an element starts
+   with (a field's value or placeholder, a select's option).
+6. **Values**: three rounds of `var()` substitution (the nearest declaration
+   above), then shorthands that held a `var()`. Properties only painting reads
+   (colors, opacity, transform, cursor, ...) go one way and those layout reads
+   another, so a `:hover` that recolors leaves layout as it was.
+7. **Layout**, as folds over the boxes in document order, each with a stack of
+   open boxes; each pass hands the next its results as facts:
+   - top down, inherited text properties (font size, `em`s, line height);
+   - text: glyphs of each run, widths from the host (it measures the glyphs olr
+     asks for, then olr runs again), words;
+   - bottom up, intrinsic sizes and each box's children's sums (flex bases,
+     grow and shrink);
+   - top down, the boxes: flow (block boxes and lines of inline boxes, text
+     wrapped, aligned), flex (row and column; grow, shrink, gaps, align,
+     justify), grid (px, `fr`, `auto` tracks, `repeat()`, `minmax()`, spans,
+     placement), absolutely positioned boxes against their parent.
+8. **Geometry** by aggregates over each box's ancestors (sums of offsets,
+   scroll offsets and `translate()`s; intersections of clips), **paint**
+   (backgrounds, borders, radii, text runs with ellipsis, scroll thumbs, a
+   field's caret), and **the pointer and keyboard**: hit tests, hover, press,
+   click (with a link followed instead), form submission with its fields,
+   focus, typing into fields (`edited`, `set_text`), `data-keys`, the wheel,
+   the cursor's shape, a frameless window's `data-window` buttons.
 
-## What is proved (by `ol build`, with the rest of the program's checks)
+Hover, press and focus are state: the tick after one changes draws the new
+styles (the host runs it at once).
 
-- a click is only ever reported for an element on the page, that is
-  clickable, under the mouse, inside every clip above it;
-- every box, fill and text run belongs to an element whose parents lead to
-  the root, and lies inside its clip, which lies inside the window;
-- one box per element, one click per tick, one hovered element;
-- typed text and focus only go to fields on the page.
+## What is proved (by `ol build`; `ol check runtime/olr/olr.ol` lists them)
 
-Text measurement is the host's (it measures each glyph olr asks about, as a
-browser's font stack would), and so is drawing: filling a rectangle, drawing
-a run of text at a point.
+- Only what is on the page is drawn: every box belongs to an element whose
+  parents lead to the root.
+- The app hears of a click only on a clickable element (a button, a link, a
+  checkbox, a `[data-click]` element) that the button went down on or inside,
+  when it comes up over it or over something inside it.
+- A submission is of a form, from its submit button or Enter in its input.
+- Typed text goes only into the text field with the focus (or one the app
+  sets), keys only to the element with the focus, and a widget gets typed
+  text and keys only while it has the focus.
+- The focus moves only to an element that can take it (or one drawn with
+  `autofocus`).
+- A scroll offset is never negative.
+- Everything drawn has a clip that is not empty and starts inside the window.
+
+Plus the checker's own: the program is well formed and stratified, and the
+keys it infers (one best rank per element and property, one depth per box,
+...).
+
+## How fast
+
+terminol's page (about 90 elements, a 37 KB stylesheet), on this machine:
+parsing the stylesheet once ~120 ms; the first layout ~120 ms; a frame with
+nothing new ~1-4 ms (incremental ticks); a hover that restyles ~55 ms; a key
+typed into a terminal ~1-2 ms (its output only repaints).
 
 ## Not done (yet)
 
-JavaScript widgets (terminals, editors) are drawn as empty boxes; no
-animations or transitions; no gradients (their first color), shadows,
-transforms (translate only), floats, tables or `@media`.
+Drag and drop (`data-drag-out`, `data-drop`), text selection, `title`
+tooltips, transitions and animations, shadows, images, gradients (drawn as
+their first color), `transform` other than `translate`, `z-index`, floats,
+tables (drawn as blocks), `@media`, scrolling a terminal's history, and
+widgets other than terminals. Only Windows has a native window so far.
