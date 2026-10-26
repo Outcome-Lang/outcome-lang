@@ -1486,6 +1486,268 @@ let expand_uses (file : string) (decls : decl list) : decl list =
   in
   dedup [] all
 
+(* [answers SRC(k) by T1(c1), ... else D(...).] as ordinary declarations. Every rule
+   for a target T makes a fact of the view answer_T instead, T copies answer_T, and the
+   default D holds for a SRC fact that no answer_T has. Then [answers] holds by
+   construction (each request has an answer or the default), and a declared
+   [key T(...)] reduces to the same key of answer_T, which is declared too: what is left
+   to prove is that no two of the program's own rules answer one request differently.
+   Nothing here is trusted: the verified checker proves the outcomes of the result. *)
+let answers_else (decls : decl list) : decl list =
+  let defaults =
+    List.filter_map
+      (function
+        | DAnswersElse (src, k, ts, d, p) | DChecked (DAnswersElse (src, k, ts, d, p), _) -> Some (src, k, ts, d, p)
+        | _ -> None)
+      decls
+  in
+  match defaults with
+  | [] -> decls
+  | _ :: (_, _, _, _, p) :: _ -> error p "only one answers ... else ... per program"
+  | [ (src, k, targets, d, p) ] ->
+      let cols name =
+        match List.find_map (function DRel (_, n, c, _) when n = name -> Some c | _ -> None) decls with
+        | Some c -> c
+        | None -> error p "unknown relation %s" name
+      in
+      let view t = "answer_" ^ t in
+      List.iter
+        (fun (t, _) ->
+          if List.exists (function DRel (_, n, _, _) -> n = view t | _ -> false) decls then
+            error p "answers ... else ... names its answers view %s, but the program declares %s too" (view t) (view t))
+        targets;
+      if not (List.mem_assoc d.hname targets) then
+        error d.hpos "the default answer must be a fact of one of the targets (%s)" (String.concat ", " (List.map fst targets));
+      let index name c =
+        let rec go i = function [] -> error p "%s has no column %s" name c | (n, _) :: r -> if n = c then i else go (i + 1) r in
+        go 0 (cols name)
+      in
+      (* the request's key, as the default answer names it *)
+      let kvar =
+        match List.nth_opt d.hargs (index d.hname (List.assoc d.hname targets)) with
+        | Some { e = EVar x; _ } -> x
+        | _ -> error d.hpos "the default answer's %s must be a name, like the request's" (List.assoc d.hname targets)
+      in
+      let var x pos = { e = EVar x; pos } in
+      let wild pos = { e = EWild; pos } in
+      let rewritten =
+        List.concat_map
+          (function
+            | DRule (false, h, body) when List.mem_assoc h.hname targets -> [ DRule (false, { h with hname = view h.hname }, body) ]
+            | DRel (role, n, c, rp) when List.mem_assoc n targets ->
+                [ DRel (role, n, c, rp); DRel (RView, view n, c, rp) ]
+            | DKey (n, kc, kp) when List.mem_assoc n targets -> [ DKey (n, kc, kp); DKey (view n, kc, kp) ]
+            | DChecked (DKey (n, kc, kp), cp) when List.mem_assoc n targets ->
+                [ DChecked (DKey (n, kc, kp), cp); DChecked (DKey (view n, kc, kp), cp) ]
+            | DAnswersElse (s, kk, ts, _, ap) -> [ DAnswers (s, kk, ts, ap) ]
+            | DChecked (DAnswersElse (s, kk, ts, _, ap), cp) -> [ DChecked (DAnswers (s, kk, ts, ap), cp) ]
+            | dd -> [ dd ])
+          decls
+      in
+      let copies =
+        List.map
+          (fun (t, _) ->
+            let names = List.mapi (fun i _ -> Printf.sprintf "a%d" i) (cols t) in
+            let args = List.map (fun x -> var x p) names in
+            DRule (false, { hname = t; hargs = args; hagg = None; hpos = p }, [ LExpr { e = ECall (view t, args); pos = p } ]))
+          targets
+      in
+      let default =
+        let src_args = List.map (fun (c, _) -> if c = k then var kvar d.hpos else wild d.hpos) (cols src) in
+        let nots =
+          List.map
+            (fun (t, tk) -> LNot (view t, List.map (fun (c, _) -> if c = tk then var kvar d.hpos else wild d.hpos) (cols t), d.hpos))
+            targets
+        in
+        DRule (false, d, LExpr { e = ECall (src, src_args); pos = d.hpos } :: nots)
+      in
+      rewritten @ copies @ [ default ]
+
+(* Views made of one rule, unfolded where a rule reads them. A rule that reads a view
+   sees only the view's columns, so a reply rule that reads [adding(rid)] does not know
+   that the request was a POST to /notes, and cannot be told apart from a rule for GET /.
+   Unfolding puts the view's body in its place: [adding(rid), not add(rid, _)] becomes
+   [request(rid, "POST", "/notes"), not add(rid, _)], which says the same thing (the
+   view holds exactly when its one body does) in a form the checker sees through.
+
+   Only a view with exactly one rule, without collect, whose head arguments are distinct
+   names, that does not read itself, is unfolded; and only where it is read positively,
+   with names or _ as arguments. The view stays declared and computed, for [not v(...)]
+   and every other use. The body's own names are renamed apart (name~N cannot clash with
+   a name in the source). Nothing here is trusted: the checker proves the result. *)
+let unfold_views (decls : decl list) : decl list =
+  let counter = ref 0 in
+  let rec expr_names acc (e : expr) =
+    match e.e with
+    | EVar x -> x :: acc
+    | ECall (_, a) | ETuple a | EList a -> List.fold_left expr_names acc a
+    | EBin (_, a, b) -> expr_names (expr_names acc a) b
+    | EUn (_, a) | EProj (a, _) -> expr_names acc a
+    | EIf (a, b, c) -> expr_names (expr_names (expr_names acc a) b) c
+    | ELet (x, a, b) -> expr_names (expr_names (x :: acc) a) b
+    | EFold (a, b, x, y, c) -> expr_names (expr_names (expr_names (x :: y :: acc) a) b) c
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ -> acc
+  in
+  let rec rename m (e : expr) =
+    let r = rename m in
+    let n x = match List.assoc_opt x m with Some y -> y | None -> x in
+    let d =
+      match e.e with
+      | EVar x -> EVar (n x)
+      | ECall (f, a) -> ECall (f, List.map r a)
+      | ETuple a -> ETuple (List.map r a)
+      | EList a -> EList (List.map r a)
+      | EBin (o, a, b) -> EBin (o, r a, r b)
+      | EUn (o, a) -> EUn (o, r a)
+      | EProj (a, i) -> EProj (r a, i)
+      | EIf (a, b, c) -> EIf (r a, r b, r c)
+      | ELet (x, a, b) -> ELet (n x, r a, r b)
+      | EFold (a, b, x, y, c) -> EFold (r a, r b, n x, n y, r c)
+      | (EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _) as d -> d
+    in
+    { e with e = d }
+  in
+  let lit_names acc = function
+    | LNot (_, a, _) -> List.fold_left expr_names acc a
+    | LBind (x, e, _) -> expr_names (x :: acc) e
+    | LExpr e -> expr_names acc e
+  in
+  let rename_lit m = function
+    | LNot (r, a, p) -> LNot (r, List.map (rename m) a, p)
+    | LBind (x, e, p) -> LBind ((match List.assoc_opt x m with Some y -> y | None -> x), rename m e, p)
+    | LExpr e -> LExpr (rename m e)
+  in
+  let mentions v body =
+    List.exists
+      (function
+        | LNot (r, _, _) -> r = v
+        | LExpr { e = ECall (r, _); _ } -> r = v
+        | _ -> false)
+      body
+  in
+  let candidates decls =
+    let views = List.filter_map (function DRel (RView, n, _, _) -> Some n | _ -> None) decls in
+    List.filter_map
+      (fun v ->
+        match List.filter_map (function DRule (_, h, b) when h.hname = v -> Some (h, b) | _ -> None) decls with
+        | [ (h, body) ]
+          when h.hagg = None
+               && List.for_all (function { e = EVar _; _ } -> true | _ -> false) h.hargs
+               && (let xs = List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs in
+                   List.length (List.sort_uniq compare xs) = List.length xs)
+               && not (mentions v body) ->
+            Some (v, (List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs, body))
+        | _ -> None)
+      views
+  in
+  let unfold_body cands body =
+    List.concat_map
+      (function
+        | LExpr { e = ECall (v, args); _ } as lit when List.mem_assoc v cands ->
+            if List.for_all (function { e = EVar _ | EWild; _ } -> true | _ -> false) args then begin
+              let hvars, vbody = List.assoc v cands in
+              incr counter;
+              let fresh x = Printf.sprintf "%s~%d" x !counter in
+              let own = List.sort_uniq compare (List.fold_left lit_names [] vbody) in
+              let m =
+                List.map
+                  (fun x ->
+                    match List.find_index (( = ) x) hvars with
+                    | Some i -> (match (List.nth args i).e with EVar y -> (x, y) | _ -> (x, fresh x))
+                    | None -> (x, fresh x))
+                  own
+              in
+              List.map (rename_lit m) vbody
+            end
+            else [ lit ]
+        | lit -> [ lit ])
+      body
+  in
+  (* The checker relates [v(x)] in one rule and [not v(x)] in another by the view's name
+     (that is how a keep rule and a change rule are told apart), so a view read under
+     [not] anywhere is left alone; so are the bodies of other views, whose links to the
+     views they read the checker uses the same way. What is unfolded is a view read by
+     replies (outputs and the answers views of answers ... else) and next rules. *)
+  (* views read under [not], or named by a property or an [eventually] (which speak of
+     the view's facts, so the rules that make them must still read them) *)
+  let negated decls =
+    let rec calls acc (e : expr) =
+      match e.e with
+      | ECall (f, a) -> List.fold_left calls (f :: acc) a
+      | ETuple a | EList a -> List.fold_left calls acc a
+      | EBin (_, a, b) -> calls (calls acc a) b
+      | EUn (_, a) | EProj (a, _) -> calls acc a
+      | EIf (a, b, c) -> calls (calls (calls acc a) b) c
+      | ELet (_, a, b) -> calls (calls acc a) b
+      | EFold (a, b, _, _, c) -> calls (calls (calls acc a) b) c
+      | _ -> acc
+    in
+    List.concat_map
+      (function
+        | DRule (_, _, b) -> List.filter_map (function LNot (r, _, _) -> Some r | _ -> None) b
+        | DProp pd -> pd.prel :: calls [] pd.prhs
+        | DEventually ld -> ld.lrel :: ld.ltrig :: List.map (fun (g, _, _) -> g) ld.lgoals @ List.fold_left calls [] ld.lconds
+        | _ -> [])
+      decls
+  in
+  let views decls = List.filter_map (function DRel (RView, n, _, _) -> Some n | _ -> None) decls in
+  let is_answers_view n = String.length n > 7 && String.sub n 0 7 = "answer_" in
+  let pass decls =
+    let neg = negated decls and vs = views decls in
+    let cands = List.filter (fun (v, _) -> not (List.mem v neg)) (candidates decls) in
+    if cands = [] then decls
+    else
+      List.map
+        (function
+          | DRule (nx, h, body) when nx || not (List.mem h.hname vs) || is_answers_view h.hname ->
+              DRule (nx, h, unfold_body cands body)
+          | d -> d)
+        decls
+  in
+  (* views that read views: a few passes unfold them too *)
+  let rec go n decls = if n = 0 then decls else let d' = pass decls in if d' = decls then d' else go (n - 1) d' in
+  go 4 decls
+
+(* One request per tick, said where the checker can use it. The platform makes
+   [request], [segment] and [form] facts with the event's id, the same id [tick] gets
+   (Platform.expand_event, ev_rid), and [tick] has one fact per tick (a proved platform
+   key). So next to a literal [request(x, ...)], [segment(x, ...)] or [form(x, ...)],
+   [tick(x)] holds and adding it changes nothing; but with it, two rules that read
+   requests are known to read the same one, which keys of views and state need
+   ([key newq(n)] for two requests that would change one item). [tick] is declared
+   if the program reads requests and does not declare it. *)
+let tie_ticks (decls : decl list) : decl list =
+  let reads_requests = List.exists (function DRel (RInput, "request", _, _) -> true | _ -> false) decls in
+  let tick_decl = List.find_map (function DRel (_, "tick", c, _) -> Some c | _ -> None) decls in
+  (* A program with [to net] contracts is left as written: its contracts list what each
+     request may depend on, and a tick literal would be one more thing. *)
+  let has_net = List.exists (function DNet _ -> true | _ -> false) decls in
+  match tick_decl with
+  | Some c when List.map snd c <> [ TyInt ] -> decls
+  | _ when not reads_requests || has_net -> decls
+  | _ ->
+      let platform = [ "request"; "segment"; "form" ] in
+      let tie body =
+        let tied = ref [] in
+        List.concat_map
+          (function
+            | LExpr { e = ECall (r, { e = EVar x; pos } :: _); _ } as lit when List.mem r platform && not (List.mem x !tied) ->
+                tied := x :: !tied;
+                [ lit; LExpr { e = ECall ("tick", [ { e = EVar x; pos } ]); pos } ]
+            | lit -> [ lit ])
+          body
+      in
+      (* not in rules for outputs: the answers checker uses those only when they read
+         nothing beyond the request *)
+      let outputs = List.filter_map (function DRel (ROutput, n, _, _) -> Some n | _ -> None) decls in
+      let decls =
+        List.map (function DRule (nx, h, b) when not (List.mem h.hname outputs) -> DRule (nx, h, tie b) | d -> d) decls
+      in
+      if tick_decl = None then
+        let p = List.find_map (function DRel (RInput, "request", _, p) -> Some p | _ -> None) decls in
+        DRel (RInput, "tick", [ ("rid", TyInt) ], Option.get p) :: decls
+      else decls
+
 (* ---------- outbound requests ---------- *)
 
 let rec value_mentions s (v : C.value) =
@@ -2006,7 +2268,9 @@ let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
-  let decls = expand_uses file (Parser.parse_program src) in
+  let decls = answers_else (expand_uses file (Parser.parse_program src)) in
+  let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
+  let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
   let rels =
     List.fold_left
       (fun acc -> function

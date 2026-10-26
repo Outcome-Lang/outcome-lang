@@ -248,6 +248,16 @@ What keeps proofs cheap, in practice:
   says why: the message it handles (`said(rid, c, "join")` from `ws_msg` and
   `ws_arg(rid, 0, name)`, one per tick), or the absence of what it creates
   (`not lobby(l, _, _)` beside a new lobby).
+
+  The compiler does this for the common case itself: a view made of one rule (no
+  `collect`, its head's arguments distinct names), read by a reply or a `next` rule, is
+  unfolded there, so `adding(rid)` in a reply rule reads as the `request(rid, "POST",
+  "/notes")` it stands for. A view read under `not`, named by a property, or read by
+  another view keeps its name, since the checker relates those uses by it. Likewise
+  next to `request(x, ...)`, `segment(x, ...)` and `form(x, ...)` the compiler adds
+  `tick(x)` (the platform makes one `tick` per tick, with the request's id), so two rules
+  that read requests are known to read the same one. `OL_NO_UNFOLD=1` and `OL_NO_TIE=1`
+  turn these off. Neither is trusted: the checker proves the program they produce.
 - **Bind computed values** (`nm = squash(n)`) and put conditions on the name: the checker
   knows two bindings of the same expression to equal variables are equal, even when it
   cannot see into the expression.
@@ -284,6 +294,20 @@ answers request(rid) by response(rid), redirect(rid).   // every request is answ
 `key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d), ...` says
 every `S` fact of a tick has a fact of one of the targets in the same tick with the same
 value in that column.
+
+**A default answer.** `answers ... else` names the fact for a request no rule answers:
+
+```
+answers request(rid) by response(rid), redirect(rid)
+  else response(rid, 404, "text/plain; charset=utf-8", "not found").
+```
+
+Then every request is answered by construction, there is no catch-all rule to keep in
+step with the routes, and routes can be written however reads best. The compiler routes
+the program's own `response` and `redirect` rules through views (`answer_response`,
+`answer_redirect`: their keys are `key response(rid)`'s, and messages name them), and the
+default answers a request that has none. What is left to prove is that no two of the
+program's rules answer one request differently.
 
 Like properties, they are proved at compile time, and one that cannot be proved is a
 compile error that shows two facts that could share the key, or a request no rule

@@ -94,6 +94,9 @@ type decl =
   | DFn of string * (string * sty) list * expr * pos
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
+  | DAnswersElse of string * string * (string * string) list * head * pos
+      (* [answers request(rid) by response(rid), redirect(rid) else response(rid, 404, ...).]:
+         the default answer; [Elab.answers_else] turns it into ordinary declarations *)
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl
   | DMsg of bool * bool * string * (string * sty) list * pos

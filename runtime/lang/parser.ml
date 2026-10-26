@@ -370,8 +370,17 @@ let rec parse_decl s =
             (t, c))
           ","
       in
-      expect_dot s "answers";
-      DAnswers (src, k, targets, p)
+      if peek s = KW "else" then begin
+        advance s;
+        let d = parse_head s in
+        if d.hagg <> None then error d.hpos "the default answer is one fact, without collect";
+        expect_dot s "answers";
+        DAnswersElse (src, k, targets, d, p)
+      end
+      else begin
+        expect_dot s "answers";
+        DAnswers (src, k, targets, p)
+      end
   | IDENT "share" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in
