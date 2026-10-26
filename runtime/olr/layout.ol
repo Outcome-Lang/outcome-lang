@@ -453,9 +453,14 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   // a grid: its column and row tracks
   let cols = if mode != 3 then nil<(int, int)>
              else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(r.gcols, cw, cgap, fs) in
-  // (one cell in a grid of known height: its implicit row stretches to it)
+  // (a grid of known height without row tracks: its implicit rows share it,
+  // as auto tracks stretch)
+  let nrows = (k.n + ints_len_p(cols) - 1) / max2(ints_len_p(cols), 1) in
   let rows = if mode != 3 || hdef < 0 then nil<(int, int)>
-             else if r.grows == nil<len_t> then (if k.n == 1 then [(0, hdef)] else nil<(int, int)>)
+             else if r.grows == nil<len_t> then
+               (if nrows < 1 || nrows > 12 then nil<(int, int)>
+                else lay_tracks(fold [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] from nil<len_t> with (n, l) =>
+                                  if n <= nrows then (u_fr(), 100) :: l else l, hdef, rgap, fs))
              else lay_tracks(r.grows, hdef, rgap, fs) in
   let me = (f: (d: x.d, b: x.b, y: x.y, mode: mode, role: pl0.role, x: pl0.x, yy: pl0.yy, w: w, hdef: hdef,
                 cl: r.bl + pl, ct: r.bt + pt, cw: cw, pbv: pb + r.bb, ml: pl0.ml, mr: mr, mt: mt, mb: mb,

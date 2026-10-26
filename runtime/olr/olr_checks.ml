@@ -1,0 +1,201 @@
+(* olr_checks OLR.olc: the renderer on small pages, against what a browser
+   draws for them (positions and sizes in 1/100 px, colors as ARGB). Each
+   page is a stylesheet and elements; its ticks are those ol-desktop --native
+   gives (the sheet first, then the page, then events, each followed by a
+   tick that settles hover and focus), with every glyph 0.55 em wide. *)
+
+module C = Oc_core
+
+let read_file f = In_channel.with_open_bin f In_channel.input_all
+let prog = lazy (Olart.decode (read_file Sys.argv.(1)))
+let s x = C.VStr x
+let i n = C.VInt (Z.of_int n)
+
+type el = { kind : string; key : int; parent : string; pkey : int; tag : string; text : string; attrs : (string * string) list }
+
+let el ?(parent = "root") ?(pkey = 0) ?(key = 0) ?(text = "") ?(attrs = []) tag kind =
+  { kind; key; parent; pkey; tag; text; attrs }
+
+let page_facts els =
+  List.concat
+    (List.mapi
+       (fun pos e ->
+         (("pnode", [ s e.kind; i e.key; s e.parent; i e.pkey; i pos; s e.tag ])
+         :: (if e.text = "" then [] else [ ("ptext", [ s e.kind; i e.key; s e.text ]) ]))
+         @ List.map (fun (n, v) -> ("pattr", [ s e.kind; i e.key; s n; s v ])) e.attrs)
+       els)
+
+(* the outputs of the last tick, and every app_* output of all of them *)
+let render ?(w = 400) ?(h = 300) ?(events = []) css els =
+  let p = Lazy.force prog in
+  let st = ref (C.add_facts p.Olart.init []) in
+  let rid = ref 0 in
+  let base = page_facts els @ [ ("viewport", [ i w; i h ]) ] in
+  let apps = ref [] in
+  let tick facts =
+    incr rid;
+    let inputs = List.map (fun (n, vs) -> (Olart.intern n, i !rid :: vs)) facts in
+    match C.tick 100_000 p.Olart.prog !st inputs with
+    | None -> failwith "out of fuel"
+    | Some (st', out) ->
+        st := st';
+        apps := !apps @ List.filter (fun ((r, _) : C.fact) -> String.length r > 4 && String.sub r 0 4 = "app_") out;
+        out
+  in
+  ignore (tick (("sheet", [ s css ]) :: base));
+  let out = ref (tick base) in
+  List.iter (fun ev -> ignore (tick (ev :: base)); out := tick base) events;
+  (!out, !apps)
+
+let ints vs = List.map (function C.VInt z -> Z.to_int z | _ -> 0) vs
+
+(* fills of a color: (x, y, w, h) *)
+let fills out color =
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, ints vs) with
+      | "fill", [ _; x; y; w; h; c; _; _; _; _; _ ] when c = color -> Some (x, y, w, h)
+      | _ -> None)
+    out
+
+let runs out =
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "text_run", [ _; C.VInt x; C.VInt y; _; C.VStr t; _; _; _; _; _; _; _; _ ] -> Some (Z.to_int x, Z.to_int y, t)
+      | _ -> None)
+    out
+
+let failures = ref 0
+
+let check name cond msg =
+  if cond then Printf.printf "ok   %s\n%!" name
+  else begin
+    incr failures;
+    Printf.printf "FAIL %s: %s\n%!" name msg
+  end
+
+let show_rects l = String.concat " " (List.map (fun (x, y, w, h) -> Printf.sprintf "(%d,%d %dx%d)" x y w h) l)
+let red = 0xFFFF0000
+let green = 0xFF00FF00
+let blue = 0xFF0000FF
+
+let expect name out color want =
+  let got = fills out color in
+  check name (List.mem want got) (Printf.sprintf "want %s, got %s" (show_rects [ want ]) (show_rects got))
+
+let () =
+  let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* blocks stack *)
+  let out, _ =
+    render (reset ^ ".a { height: 20px; background: #f00 } .b { height: 30px; background: #0f0 }")
+      [ el "div" "a" ~attrs:[ ("class", "a") ]; el "div" "b" ~attrs:[ ("class", "b") ] ]
+  in
+  expect "block: first" out red (0, 0, 40000, 2000);
+  expect "block: second below it" out green (0, 2000, 40000, 3000);
+  (* flex row: a fixed width, and one that grows into the rest *)
+  let out, _ =
+    render (reset ^ ".r { display: flex; height: 10px } .x { width: 100px; background: #f00 } .y { flex: 1; background: #0f0 }")
+      [ el "div" "r" ~attrs:[ ("class", "r") ];
+        el "div" "x" ~parent:"r" ~attrs:[ ("class", "x") ];
+        el "div" "y" ~parent:"r" ~attrs:[ ("class", "y") ] ]
+  in
+  expect "flex: fixed" out red (0, 0, 10000, 1000);
+  expect "flex: grows" out green (10000, 0, 30000, 1000);
+  (* grid columns *)
+  let out, _ =
+    render
+      (reset ^ ".g { display: grid; grid-template-columns: 100px 1fr; height: 50px } .c1 { background: #f00 } .c2 { background: #0f0 }")
+      [ el "div" "g" ~attrs:[ ("class", "g") ];
+        el "div" "c1" ~parent:"g" ~attrs:[ ("class", "c1") ];
+        el "div" "c2" ~parent:"g" ~attrs:[ ("class", "c2") ] ]
+  in
+  expect "grid: px column" out red (0, 0, 10000, 5000);
+  expect "grid: fr column" out green (10000, 0, 30000, 5000);
+  (* centered in both directions *)
+  let out, _ =
+    render
+      (reset ^ ".o { display: flex; justify-content: center; align-items: center; height: 100px } .i { width: 20px; height: 10px; background: #f00 }")
+      [ el "div" "o" ~attrs:[ ("class", "o") ]; el "div" "i" ~parent:"o" ~attrs:[ ("class", "i") ] ]
+  in
+  expect "flex: centered" out red (19000, 4500, 2000, 1000);
+  (* absolutely positioned against its parent *)
+  let out, _ =
+    render
+      (reset ^ ".o { position: relative; height: 100px } .i { position: absolute; right: 10px; top: 5px; width: 20px; height: 10px; background: #f00 }")
+      [ el "div" "o" ~attrs:[ ("class", "o") ]; el "div" "i" ~parent:"o" ~attrs:[ ("class", "i") ] ]
+  in
+  expect "absolute: right and top" out red (37000, 500, 2000, 1000);
+  (* margins and padding *)
+  let out, _ =
+    render
+      (reset ^ ".o { padding: 10px 20px; background: #00f } .i { margin: 5px; height: 10px; background: #f00 }")
+      [ el "div" "o" ~attrs:[ ("class", "o") ]; el "div" "i" ~parent:"o" ~attrs:[ ("class", "i") ] ]
+  in
+  expect "padding: the box" out blue (0, 0, 40000, 4000);
+  expect "margin: inside the padding" out red (2500, 1500, 35000, 1000);
+  (* var() and calc() *)
+  let out, _ =
+    render (reset ^ ":root { --c: #123456 } .a { height: 10px; width: calc(100% - 50px); background: var(--c) }")
+      [ el "div" "a" ~attrs:[ ("class", "a") ] ]
+  in
+  expect "var() and calc()" out 0xFF123456 (0, 0, 35000, 1000);
+  (* min() against the window *)
+  let out, _ =
+    render (reset ^ ".a { height: 10px; width: min(500px, calc(100vw - 32px)); background: #f00 }")
+      [ el "div" "a" ~attrs:[ ("class", "a") ] ]
+  in
+  expect "min() with vw" out red (0, 0, 36800, 1000);
+  (* display: none takes the subtree *)
+  let out, _ =
+    render (reset ^ ".a { display: none } .b { height: 10px; background: #f00 }")
+      [ el "div" "a" ~attrs:[ ("class", "a") ]; el "div" "b" ~parent:"a" ~attrs:[ ("class", "b") ] ]
+  in
+  check "display: none" (fills out red = []) "drawn";
+  (* text wraps at its box's width *)
+  let out, _ =
+    render (reset ^ ".t { width: 60px; font-size: 10px; line-height: 10px }")
+      [ el "div" "t" ~text:"aa bb cc dd" ~attrs:[ ("class", "t") ] ]
+  in
+  let rs = runs out in
+  check "text: wrapped" (List.mem (0, 0, "aa bb cc") rs && List.mem (0, 1000, "dd") rs)
+    (String.concat "; " (List.map (fun (x, y, t) -> Printf.sprintf "%d,%d %S" x y t) rs));
+  (* ::before content *)
+  let out, _ =
+    render (reset ^ ".a::before { content: \"> \" } .a { font-size: 10px }")
+      [ el "div" "a" ~text:"x" ~attrs:[ ("class", "a") ] ]
+  in
+  check "::before" (List.exists (fun (_, _, t) -> t = ">") (runs out)) "no > drawn";
+  (* hover restyles *)
+  let css = reset ^ ".a { height: 10px; background: #f00 } .a:hover { background: #0f0 }" in
+  let els = [ el "div" "a" ~attrs:[ ("class", "a") ] ] in
+  let out, _ = render css els ~events:[ ("mouse", [ i 5; i 5 ]) ] in
+  expect "hover" out green (0, 0, 40000, 1000);
+  let out, _ = render css els ~events:[ ("mouse", [ i 5; i 5 ]); ("mouse", [ i 5; i 50 ]) ] in
+  expect "hover ends" out red (0, 0, 40000, 1000);
+  (* a click on a button (26 px tall: 20 px of content, then its padding and
+     border); none on what is not clickable *)
+  let els = [ el "button" "b" ~text:"Go"; el "div" "d" ~text:"plain" ] in
+  let _, apps = render (reset ^ "button { display: block; height: 20px }") els
+      ~events:[ ("press", [ i 5; i 5 ]); ("release", [ i 5; i 5 ]) ] in
+  check "click" (List.mem ("app_click", [ s "b"; i 0 ]) apps) "no click";
+  let _, apps = render (reset ^ "button { display: block; height: 20px }") els
+      ~events:[ ("press", [ i 5; i 35 ]); ("release", [ i 5; i 35 ]) ] in
+  check "no click on text" (not (List.exists (fun ((r, _) : C.fact) -> r = "app_click") apps))
+    (String.concat ", " (List.map (fun ((r, vs) : C.fact) -> r ^ "(" ^ String.concat "," (List.map (function C.VStr x -> x | C.VInt z -> Z.to_string z | _ -> "?") vs) ^ ")") apps));
+  let _, apps = render (reset ^ "button { display: block; height: 20px }") els
+      ~events:[ ("press", [ i 5; i 5 ]); ("release", [ i 5; i 35 ]) ] in
+  check "no click when let go elsewhere" (not (List.exists (fun ((r, _) : C.fact) -> r = "app_click") apps)) "a click";
+  (* typing into a field, and a form's submission with it *)
+  let els =
+    [ el "form" "f"; el "input" "q" ~parent:"f" ~attrs:[ ("name", "q"); ("data-edit", "") ] ]
+  in
+  let out, apps =
+    render (reset ^ "input { display: block; height: 20px; width: 100px }") els
+      ~events:[ ("press", [ i 5; i 5 ]); ("release", [ i 5; i 5 ]); ("typed", [ s "hi" ]); ("keypress", [ s "enter" ]) ]
+  in
+  check "typing: edited" (List.mem ("app_edited", [ s "q"; i 0; s "hi"; i 2; i 2 ]) apps) "no edited";
+  check "typing: submitted" (List.mem ("app_submitted", [ s "f"; i 0 ]) apps) "not submitted";
+  check "typing: field" (List.mem ("app_field", [ s "q"; s "hi" ]) apps) "no field";
+  ignore out;
+  if !failures > 0 then (Printf.printf "%d failed\n" !failures; exit 1) else print_endline "all passed"

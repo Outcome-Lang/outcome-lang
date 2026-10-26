@@ -12,3 +12,10 @@
  (deps olr.ol css.ol values.ol style.ol layout.ol)
  (action
   (run %{exe:../bin/ol.exe} build olr.ol olr.olc)))
+
+; the renderer on small pages, against what a browser draws for them
+(test
+ (name olr_checks)
+ (modules olr_checks)
+ (libraries oc_core olart zarith)
+ (action (run %{test} %{dep:olr.olc})))
