@@ -33,6 +33,8 @@ type t = {
   utf : Buffer.t;
   mutable utf_left : int;
   mutable changed : bool;
+  history : cell array Queue.t; (* rows scrolled off the top of the main screen, oldest first *)
+  mutable back : int; (* rows of history shown above the screen (the wheel) *)
 }
 
 let blank () = { ch = " "; fg = -1; bg = -1; bold = false }
@@ -41,7 +43,8 @@ let line cols = Array.init cols (fun _ -> blank ())
 let create cols rows =
   { cols; rows; grid = Array.init rows (fun _ -> line cols); saved_main = None; cx = 0; cy = 0; wrap_next = false;
     fg = -1; bg = -1; bold = false; inverse = false; top = 0; bottom = rows - 1; save = (0, 0); cursor_on = true;
-    app_keys = false; state = 0; params = Buffer.create 32; utf = Buffer.create 4; utf_left = 0; changed = true }
+    app_keys = false; state = 0; params = Buffer.create 32; utf = Buffer.create 4; utf_left = 0; changed = true;
+    history = Queue.create (); back = 0 }
 
 let clamp lo hi v = max lo (min hi v)
 
@@ -65,8 +68,14 @@ let resize t cols rows =
     t.changed <- true
   end
 
+let history_max = 5000
+
 let scroll_up t n =
   for _ = 1 to n do
+    if t.top = 0 && t.saved_main = None then begin
+      Queue.add t.grid.(0) t.history;
+      if Queue.length t.history > history_max then ignore (Queue.pop t.history)
+    end;
     for r = t.top to t.bottom - 1 do t.grid.(r) <- t.grid.(r + 1) done;
     t.grid.(t.bottom) <- line t.cols
   done
@@ -244,6 +253,19 @@ let feed t (s : string) =
       | _ -> t.state <- 0)
     s
 
+(* the rows shown: the screen, or (scrolled back) the last rows of history
+   above its first rows *)
+let shown_rows t =
+  let h = Queue.length t.history in
+  let back = max 0 (min t.back h) in
+  if back = 0 then t.grid
+  else
+    let hist = Array.of_seq (Queue.to_seq t.history) in
+    Array.init t.rows (fun r -> let i = h - back + r in if i < h then hist.(i) else t.grid.(i - h))
+
+(* scroll back by n rows (forward, n < 0) *)
+let scroll_back t n = t.back <- max 0 (min (Queue.length t.history) (t.back + n))
+
 (* the screen as rows of runs: (text, fg, bg, bold); the cursor's cell, if shown *)
 let runs t =
   Array.to_list
@@ -270,9 +292,9 @@ let runs t =
            | l -> l
          in
          List.rev (trim !acc))
-       t.grid)
+       (shown_rows t))
 
-let cursor t = if t.cursor_on then Some (t.cx, t.cy) else None
+let cursor t = if t.cursor_on && t.back = 0 then Some (t.cx, t.cy) else None
 
 (* the characters (code points) of a run *)
 let glyph_count s =

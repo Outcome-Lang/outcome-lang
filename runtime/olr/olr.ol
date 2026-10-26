@@ -1197,6 +1197,9 @@ output widget_geo(kind: str, key: int, z: int, x: int, y: int, w: int, h: int, c
 widget_geo(k, y, z, x, yy, w, h, x0, y0, x1, y1) :- widget(k, y), drawn(k, y, z, x, yy, w, h, _, x0, y0, x1, y1).
 output widget_typed(kind: str, key: int, s: str)
 widget_typed(k, y, s) :- typed(_, s), focused(k, y), widget(k, y).
+// the wheel over a widget (or something in it) is the widget's
+output widget_wheel(kind: str, key: int, dy: int)
+widget_wheel(k, y, dy) :- wheel(_, _, _, dy), hitel(hk, hy), selfanc(hk, hy, k, y), widget(k, y).
 output widget_key(kind: str, key: int, combo: str)
 widget_key(k, y, c) :- keypress(_, c), focused(k, y), widget(k, y), not listed_key(k, y, c).
 
@@ -1267,6 +1270,7 @@ always app_keydown(k, y, c) => listed_key(k, y, c) && keypress(_, c).
 always listed_key(k, y, c) => focused(k, y).
 always widget_typed(k, y, s) => focused(k, y) && widget(k, y).
 always widget_key(k, y, c) => focused(k, y) && widget(k, y).
+always widget_wheel(k, y, dy) => widget(k, y).
 
 // The focus moves only to an element that can take it, or one drawn with
 // autofocus; otherwise it stays where it was.

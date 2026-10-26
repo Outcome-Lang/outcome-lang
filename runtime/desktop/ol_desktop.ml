@@ -1091,8 +1091,15 @@ let term_outputs page out =
               end
           | None -> ())
       | "widget_typed", [ C.VStr k; C.VInt y; C.VStr s ] -> (
+          (match id_of k y with Some id -> (vt_of id).Vt.back <- 0 | None -> ());
           match Option.bind (id_of k y) proc with
           | Some p -> p.last_input <- now (); pty_write p.h s
+          | None -> ())
+      | "widget_wheel", [ C.VStr k; C.VInt y; C.VInt dy ] -> (
+          match id_of k y with
+          | Some id ->
+              Vt.scroll_back (vt_of id) (- (Z.to_int dy / 16));
+              terms_dirty := true
           | None -> ())
       | "widget_key", [ C.VStr k; C.VInt y; C.VStr combo ] -> (
           match id_of k y with
@@ -1208,6 +1215,7 @@ let olr_draw wid ~size ~page ~event =
           Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((now () -. t0) *. 1000.) (List.length out);
         let mine ((r, _) : C.fact) =
           (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
+          || r = "widget_wheel"
         in
         let acc = acc @ List.filter mine out in
         let needs = List.exists (fun ((r, _) : C.fact) -> r = "need_glyph") out in
@@ -1261,6 +1269,30 @@ let placed_terms page rout =
       | _ -> None)
     rout
 
+(* Widgets other than terminals draw with JavaScript, which runs only in the
+   web view: their boxes say so *)
+let widget_notes page rout =
+  let tag_of k y =
+    List.find_map
+      (function "pnode", [ C.VStr k'; C.VInt y'; _; _; _; C.VStr t ] when k' = k && Z.equal y' y -> Some t | _ -> None)
+      page
+  in
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; C.VInt w; C.VInt h; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
+        when Z.to_int w > 4000 && Z.to_int h > 3000 -> (
+          match tag_of k y with
+          | Some t when t <> "ol-term" ->
+              let msg = Printf.sprintf "<%s> is drawn by a script, which runs in the web view: open the app without --native to see it" t in
+              Some
+                ( (z, 3),
+                  Printf.sprintf "T %d %d 2000 0 1250 %d 0 %s %s %s %s %d:%s" (Z.to_int x + 2000) (Z.to_int yy + 1600) 0x99808898
+                    (Z.to_string c0) (Z.to_string c1) (Z.to_string c2) (Z.to_string c3) (String.length msg) msg )
+          | _ -> None)
+      | _ -> None)
+    rout
+
 (* the display list with each terminal's screen in its place *)
 let compose (ops, terms) =
   let tops =
@@ -1284,7 +1316,7 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
       let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
-      Hashtbl.replace shown w.wid (display_ops rout, placed_terms page rout);
+      Hashtbl.replace shown w.wid (display_ops rout @ widget_notes page rout, placed_terms page rout);
       paint w.wid;
       nw_cursor w.wid (cursor_of rout);
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
@@ -1719,7 +1751,7 @@ let screenshot out =
   let pg = page () in
   let _, o = olr_draw wid ~size:(w, h) ~page:pg ~event:[] in
   term_outputs pg (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") o);
-  if nw_screenshot (compose (display_ops o, placed_terms pg o)) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
+  if nw_screenshot (compose (display_ops o @ widget_notes pg o, placed_terms pg o)) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
   else (prerr_endline "could not write the screenshot"; exit 1)
 
 (* OCaml is entered from the windows' loop, and from loops that run inside
