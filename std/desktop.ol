@@ -51,6 +51,9 @@
 //   read_text(rid, id, path)         read a file (at most 4 MB) to the pages, as
 //                                    a pipe's output is: olhost.text.get(id)
 //   text_read(rid, id, code)         done: 0, or 1 (could not be read), 2 (too big)
+//   read_file(rid, id, path)         read a file for the program itself:
+//   file_read(rid, id, code, text)   its text (code 0), or why not: 1 could not
+//                                    be read, 2 bigger than 4 MB, 3 not UTF-8
 //   write_text(rid, id, path, text)  write a file (all of it, at once: a new file
 //                                    beside it, renamed over it)
 //   text_written(rid, id, code, msg) done: 0, or 1 and why not
@@ -147,6 +150,8 @@ output open_url(rid: int, url: str)
 input  cli(rid: int, conn: int, words: str)
 output cli_reply(rid: int, conn: int, text: str)
 output read_text(rid: int, id: int, path: str)
+output read_file(rid: int, id: int, path: str)
+input  file_read(rid: int, id: int, code: int, text: str)
 input  text_read(rid: int, id: int, code: int)
 output write_text(rid: int, id: int, path: str, text: str)
 input  text_written(rid: int, id: int, code: int, msg: str)

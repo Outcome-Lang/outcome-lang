@@ -1886,6 +1886,8 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
     ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
     ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
+    ("read_file", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_file(rid: int, id: int, path: str)");
+    ("file_read", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input file_read(rid: int, id: int, code: int, text: str)");
     ("cli", (RInput, [ TyInt; TyInt; TyStr ]), "input cli(rid: int, conn: int, words: str)");
     ("cli_reply", (ROutput, [ TyInt; TyInt; TyStr ]), "output cli_reply(rid: int, conn: int, text: str)");
     ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
@@ -1912,7 +1914,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
     ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
-    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("cli", []) ]
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
 
 (* required, like the page's: one process per id, one title per window *)
 let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]
@@ -2393,6 +2395,69 @@ let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : d
    (each once). A module may declare a relation or function the program also
    declares, if exactly the same. An instance ([use ... as m]) is a copy of
    its module each time, named [m.NAME]. *)
+(* [type name = T.] across files: a module's names for types are its users'
+   too. The parser resolves a name declared earlier in the same file; what
+   is left (a name from a module) is resolved here, in every declaration's
+   types and the types written in expressions (nil<T>, none<T>). *)
+let resolve_types (decls : decl list) : decl list =
+  let aliases = List.filter_map (function DType (n, t, _) -> Some (n, t) | _ -> None) decls in
+  if aliases = [] then decls
+  else
+    let rec ty t =
+      match t with
+      | TyEnum n -> (match List.assoc_opt n aliases with Some t' -> ty t' | None -> t)
+      | TyList t -> TyList (ty t)
+      | TyOpt t -> TyOpt (ty t)
+      | TyPair (a, b) -> TyPair (ty a, ty b)
+      | TyRec fs -> TyRec (List.map (fun (f, t) -> (f, ty t)) fs)
+      | t -> t
+    in
+    let rec ex (e : expr) : expr =
+      let d =
+        match e.e with
+        | ECall (n, args) -> ECall (n, List.map ex args)
+        | EBin (o, a, b) -> EBin (o, ex a, ex b)
+        | EUn (o, a) -> EUn (o, ex a)
+        | ETuple es -> ETuple (List.map ex es)
+        | EProj (a, i) -> EProj (ex a, i)
+        | EList es -> EList (List.map ex es)
+        | ENil t -> ENil (ty t)
+        | ENone t -> ENone (ty t)
+        | EIf (a, b, c) -> EIf (ex a, ex b, ex c)
+        | ELet (x, a, b) -> ELet (x, ex a, ex b)
+        | EFold (l, i, x, acc, b) -> EFold (ex l, ex i, x, acc, ex b)
+        | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, ex v)) fs)
+        | EWith (a, fs) -> EWith (ex a, List.map (fun (k, v) -> (k, ex v)) fs)
+        | EField (a, k) -> EField (ex a, k)
+        | EMatch (a, b, x, c) -> EMatch (ex a, ex b, x, ex c)
+        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild) as x -> x
+      in
+      { e with e = d }
+    in
+    let lit = function
+      | LNot (n, args, p) -> LNot (n, List.map ex args, p)
+      | LBind (x, e, p) -> LBind (x, ex e, p)
+      | LSome (x, e, p) -> LSome (x, ex e, p)
+      | LIn (xs, e, p) -> LIn (xs, ex e, p)
+      | LExpr e -> LExpr (ex e)
+    in
+    let head h = { h with hargs = List.map ex h.hargs; hagg = Option.map ex h.hagg } in
+    let cols = List.map (fun (n, t) -> (n, ty t)) in
+    List.map
+      (function
+        | DRel (r, n, cs, p) -> DRel (r, n, cols cs, p)
+        | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
+        | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
+        | DInit (n, es, p) -> DInit (n, List.map ex es, p)
+        | DFn (n, ps, e, p) -> DFn (n, cols ps, ex e, p)
+        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols cs, p)
+        | DShared (n, cs, p) -> DShared (n, cols cs, p)
+        | DParam (n, cs, p) -> DParam (n, cols cs, p)
+        | DParamConst (n, t, e, p) -> DParamConst (n, ty t, Option.map ex e, p)
+        | DType (n, t, p) -> DType (n, ty t, p)
+        | d -> d)
+      decls
+
 let expand_uses (file : string) (decls : decl list) : decl list =
   let seen = Hashtbl.create 8 in
   let instances = Hashtbl.create 8 in
@@ -3210,7 +3275,7 @@ let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
-  let decls = desugar_updates (expand_uses file (Parser.parse_program src)) in
+  let decls = desugar_updates (resolve_types (expand_uses file (Parser.parse_program src))) in
   let rels =
     List.fold_left
       (fun acc -> function

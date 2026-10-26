@@ -1051,6 +1051,18 @@ let tick ?viewer (given : (string * C.value list) list) =
                | exception Sys_error _ -> Queue.add ("text_read", [ vint id; vint 1 ]) pending)
           | _ -> ())
         (rows "read_text");
+      (* a file read for the program itself: its text, when it is UTF-8 text
+         (the verified core's own check) of at most 4 MB *)
+      List.iter
+        (function
+          | [ _; C.VInt id; C.VStr path ] -> (
+              match read_file path with
+              | s when String.length s > 4 * 1024 * 1024 -> Queue.add ("file_read", [ C.VInt id; vint 2; vstr "" ]) pending
+              | s when not (C.utf8_valid s) -> Queue.add ("file_read", [ C.VInt id; vint 3; vstr "" ]) pending
+              | s -> Queue.add ("file_read", [ C.VInt id; vint 0; vstr s ]) pending
+              | exception Sys_error _ -> Queue.add ("file_read", [ C.VInt id; vint 1; vstr "" ]) pending)
+          | _ -> ())
+        (rows "read_file");
       List.iter
         (function
           | [ _; C.VInt id; C.VStr path; C.VStr text ] -> (
