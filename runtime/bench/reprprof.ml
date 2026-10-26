@@ -50,6 +50,19 @@ let () =
   let evs = Array.of_list (List.tl evs) in
   let n = Array.length evs in
   match Sys.getenv_opt "REPR_LOOP" with
+  | _ when Sys.getenv_opt "REPR_DIRTY" <> None ->
+      (* the dirty tests alone, each event's initial dirty set, over all strata: by name vs by position *)
+      let sps = cp.C.cp_strata in
+      let ds = Array.to_list (Array.map (fun (_, (ps : C.pstate), _, inputs) ->
+                   C.rs_of (C.fact_rels inputs @ Option.value ~default:[] ps.C.ps_dirty)) evs) in
+      let by_name () = List.iter (fun d -> List.iter (fun ((sp : C.splan), _) -> ignore (Sys.opaque_identity (C.dirty_in (Some d) sp.C.sp_reads))) sps) ds in
+      let by_pos () =
+        List.iter (fun d ->
+            let s = C.ds_of cp.C.cp_rd d in
+            List.iteri (fun i _ -> ignore (Sys.opaque_identity (C.NatSet.mem i s))) sps) ds in
+      let tm f = let a = Array.init reps (fun _ -> let t0 = Unix.gettimeofday () in for _ = 1 to 20 do f () done; Unix.gettimeofday () -. t0) in
+        Array.sort compare a; a.(reps / 2) /. 20. *. 1e6 /. float n in
+      Printf.printf "dirty tests over %d strata: by name %.2f us/event, by position %.2f us/event\n" (List.length sps) (tm by_name) (tm by_pos)
   | _ when Sys.getenv_opt "REPR_PARTS" <> None ->
       (* the pieces of citick_go_ivm (an untrusted copy), summed over the trace, median of REPS *)
       let pl = cp.C.cp_ip in

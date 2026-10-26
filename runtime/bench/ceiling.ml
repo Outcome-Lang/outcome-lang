@@ -146,7 +146,8 @@ let stratum_pieces ?(quiet = false) tag (sp : C.splan) m0 =
 (* Re-runs an incremental tick's strata (run_strata_c), timing each
    re-evaluated stratum and its rules. *)
 let breakdown_ps ?(top = max_int) name (pl : C.iplan) (ps : C.pstate) inputs =
-  let cp = { C.cp_ip = pl; C.cp_strata = C.plans_of pl.C.ip_strata } in
+  let sps = C.plans_of pl.C.ip_strata in
+  let cp = { C.cp_ip = pl; C.cp_strata = sps; C.cp_rd = C.readers_of sps } in
   med (name ^ " itick") (fun () -> C.itick pl fuel ps inputs);
   med (name ^ " citick (plans)") (fun () -> C.citick cp fuel ps inputs);
   Printf.printf "ceiling %s citick minor_words=%.0f\n" name (words (fun () -> C.citick cp fuel ps inputs));

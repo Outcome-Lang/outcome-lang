@@ -29,6 +29,7 @@
     environment [combine cx sv]. *)
 
 From Stdlib Require Import String List Bool Lia Setoid.
+From Stdlib Require MSetRBT Orders.
 From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Ivm.
 Import ListNotations.
 
@@ -1073,14 +1074,103 @@ Proof.
   rewrite stratum_mp_eq. destruct (stratum_m fuel sp (rm_clear (sp_heads sp) m)); [apply IH | reflexivity].
 Qed.
 
+(** *** Readers of each relation
+
+    For each relation, the positions of the strata whose bodies read it
+    (most recent first). Computed once with the compiled plan, so that a
+    tick finds the strata a change makes dirty by these positions, compared
+    as machine integers, instead of testing every stratum's reads against
+    the changed relations by name ([IvmTick.run_strata_ivm_r]). *)
+
+Module NatOT <: Orders.OrderedType.
+  Definition t := nat.
+  Definition eq := @Logic.eq nat.
+  #[global] Instance eq_equiv : Equivalence eq := eq_equivalence.
+  Definition lt := Peano.lt.
+  #[global] Instance lt_strorder : StrictOrder lt.
+  Proof. split; [intros x H; unfold lt in H; lia | intros x y z H1 H2; unfold lt in *; lia]. Qed.
+  #[global] Instance lt_compat : Morphisms.Proper (Morphisms.respectful eq (Morphisms.respectful eq iff)) lt.
+  Proof. intros x x' Hx y y' Hy. unfold eq in *. subst. reflexivity. Qed.
+  (* Through [Nat.ltb] (extracted with [Int.succ], so OCaml types it [int]
+     and compares natively; [Nat.compare]'s realization is polymorphic and
+     would go through OCaml's generic comparison). *)
+  Definition compare (x y : nat) : comparison :=
+    if PeanoNat.Nat.ltb x y then Lt else if PeanoNat.Nat.ltb y x then Gt else Eq.
+  Lemma compare_spec : forall x y, CompareSpec (eq x y) (lt x y) (lt y x) (compare x y).
+  Proof.
+    intros x y. unfold compare, eq, lt.
+    destruct (PeanoNat.Nat.ltb x y) eqn:E1; [apply PeanoNat.Nat.ltb_lt in E1; constructor; exact E1 |].
+    destruct (PeanoNat.Nat.ltb y x) eqn:E2; [apply PeanoNat.Nat.ltb_lt in E2; constructor; exact E2 |].
+    apply PeanoNat.Nat.ltb_ge in E1, E2. constructor. lia.
+  Qed.
+  Definition eq_dec := PeanoNat.Nat.eq_dec.
+End NatOT.
+
+Module NatSet := MSetRBT.Make NatOT.
+
+Definition rdmap : Type := VMap.t (list nat).
+
+Definition rd_get (rd : rdmap) (x : rel) : list nat :=
+  match VMap.find (VStr x) rd with Some l => l | None => [] end.
+
+Definition rd_add1 (i : nat) (rd : rdmap) (x : rel) : rdmap := VMap.add (VStr x) (i :: rd_get rd x) rd.
+
+Fixpoint readers_go (i : nat) (sps : list (splan * list prule)) (rd : rdmap) : rdmap :=
+  match sps with
+  | [] => rd
+  | (sp, _) :: sps' => readers_go (S i) sps' (fold_left (rd_add1 i) (sp_reads sp) rd)
+  end.
+
+Definition readers_of (sps : list (splan * list prule)) : rdmap := readers_go 0 sps (VMap.empty (list nat)).
+
+Lemma rd_get_add1 : forall i rd x y j, In j (rd_get (rd_add1 i rd x) y) <-> In j (rd_get rd y) \/ (j = i /\ x = y).
+Proof.
+  intros i rd x y j. unfold rd_get, rd_add1. destruct (string_dec x y) as [E | E].
+  - subst y. rewrite VMapF.add_eq_o by reflexivity. cbn [In]. fold (rd_get rd x). intuition.
+  - rewrite VMapF.add_neq_o by (intros C; apply E; injection C; auto). intuition.
+Qed.
+
+Lemma rd_get_fold : forall i l rd y j, In j (rd_get (fold_left (rd_add1 i) l rd) y) <-> In j (rd_get rd y) \/ (j = i /\ In y l).
+Proof.
+  intros i l. induction l as [|x l IH]; intros rd y j; cbn [fold_left In]; [tauto |].
+  rewrite IH, rd_get_add1. intuition.
+Qed.
+
+Lemma readers_go_spec : forall sps i rd x j,
+  In j (rd_get (readers_go i sps rd) x) <->
+  In j (rd_get rd x) \/ exists k e, j = i + k /\ nth_error sps k = Some e /\ In x (sp_reads (fst e)).
+Proof.
+  induction sps as [|[sp prs] sps IH]; intros i rd x j; cbn [readers_go].
+  - split; [tauto |]. intros [H | [k [e [_ [H _]]]]]; [exact H | destruct k; discriminate].
+  - rewrite IH, rd_get_fold. split.
+    + intros [[H | [-> H]] | [k [e [-> [Hk Hx]]]]]; [tauto | |].
+      * right. exists 0, (sp, prs). split; [lia | auto].
+      * right. exists (S k), e. split; [lia | auto].
+    + intros [H | [k [e [-> [Hk Hx]]]]]; [tauto |]. destruct k as [|k].
+      * injection Hk as <-. left. right. split; [lia | auto].
+      * right. exists k, e. split; [lia | auto].
+Qed.
+
+Theorem readers_of_spec : forall sps x j,
+  In j (rd_get (readers_of sps) x) <-> exists e, nth_error sps j = Some e /\ In x (sp_reads (fst e)).
+Proof.
+  intros sps x j. unfold readers_of. rewrite readers_go_spec. unfold rd_get at 1.
+  rewrite VMapF.empty_o. cbn [In]. split.
+  - intros [[] | [k [e [-> H]]]]. exists e. exact H.
+  - intros [e H]. right. exists j, e. auto.
+Qed.
+
 (** A program's incremental plan with its strata compiled. *)
 Record cplan : Type := mk_cplan {
   cp_ip : iplan;
-  cp_strata : list (splan * list prule)
+  cp_strata : list (splan * list prule);
+  cp_rd : rdmap                    (* [readers_of cp_strata] *)
 }.
 
 Definition cplan_of (p : prog) : cplan :=
-  let ip := iplan_of p in mk_cplan ip (plans_of (ip_strata ip)).
+  let ip := iplan_of p in
+  let sps := plans_of (ip_strata ip) in
+  mk_cplan ip sps (readers_of sps).
 
 (** [Incr.itick_go], with the strata evaluated through plans. *)
 Definition citick_go (cp : cplan) (fuel : nat) (ps : pstate) (inputs : db) : option (pstate * db * db * db) :=

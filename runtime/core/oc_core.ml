@@ -18169,12 +18169,60 @@ let rec run_strata_cp fuel sps dirty0 m =
 let plans_of sps =
   map (fun sp -> (sp, (map compile_rule sp.sp_rules))) sps
 
-type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
+module NatOT =
+ struct
+  type t = int
+
+  (** val compare : int -> int -> comparison **)
+
+  let compare x y =
+    if Nat.ltb x y then Lt else if Nat.ltb y x then Gt else Eq
+
+  (** val eq_dec : int -> int -> bool **)
+
+  let eq_dec =
+    (=)
+ end
+
+module NatSet = Make(NatOT)
+
+type rdmap = int list VMap.t
+
+(** val rd_get : rdmap -> rel -> int list **)
+
+let rd_get rd x =
+  match VMap.find (VStr x) rd with
+  | Some l0 -> l0
+  | None -> []
+
+(** val rd_add1 : int -> rdmap -> rel -> rdmap **)
+
+let rd_add1 i rd x =
+  VMap.add (VStr x) (i :: (rd_get rd x)) rd
+
+(** val readers_go : int -> (splan * prule list) list -> rdmap -> rdmap **)
+
+let rec readers_go i sps rd =
+  match sps with
+  | [] -> rd
+  | p :: sps' ->
+    let (sp, _) = p in
+    readers_go (Stdlib.Int.succ i) sps' (fold_left (rd_add1 i) sp.sp_reads rd)
+
+(** val readers_of : (splan * prule list) list -> rdmap **)
+
+let readers_of sps =
+  readers_go 0 sps VMap.empty
+
+type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
+               cp_rd : rdmap }
 
 (** val cplan_of : prog -> cplan **)
 
 let cplan_of p =
-  let ip = iplan_of p in { cp_ip = ip; cp_strata = (plans_of ip.ip_strata) }
+  let ip = iplan_of p in
+  let sps = plans_of ip.ip_strata in
+  { cp_ip = ip; cp_strata = sps; cp_rd = (readers_of sps) }
 
 (** val citick_go :
     cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
@@ -18266,25 +18314,6 @@ let stratum_ivm fuel sp prs p d m =
        else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
   else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
 
-(** val run_strata_ivm :
-    int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option **)
-
-let rec run_strata_ivm fuel sps d p m =
-  match sps with
-  | [] -> Some m
-  | p0 :: sps' ->
-    let (sp, prs) = p0 in
-    if dirty_in (Some d) sp.sp_reads
-    then (match stratum_ivm fuel sp prs p d m with
-          | Some m1 ->
-            let ch =
-              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
-                sp.sp_heads
-            in
-            run_strata_ivm fuel sps' (rs_add_all ch d) p m1
-          | None -> None)
-    else run_strata_ivm fuel sps' d p m
-
 (** val np_reads : nplan -> rel list **)
 
 let np_reads np =
@@ -18322,6 +18351,45 @@ let nskip po ps mf =
      | None -> (fun _ -> false))
   | None -> (fun _ -> false)
 
+(** val ds_add1 : rdmap -> rel -> NatSet.t -> NatSet.t **)
+
+let ds_add1 rd x ds =
+  fold_left (fun ds0 j -> NatSet.add j ds0) (rd_get rd x) ds
+
+(** val ds_add : rdmap -> rel list -> NatSet.t -> NatSet.t **)
+
+let ds_add rd l0 ds =
+  fold_left (fun ds0 x -> ds_add1 rd x ds0) l0 ds
+
+(** val ds_of : rdmap -> rset -> NatSet.t **)
+
+let ds_of rd d =
+  ValueSet.fold (fun v ds ->
+    match v with
+    | VStr x -> ds_add1 rd x ds
+    | _ -> ds) d NatSet.empty
+
+(** val run_strata_ivm_r :
+    int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->
+    rmap -> rmap -> rmap option **)
+
+let rec run_strata_ivm_r fuel rd i sps dS d p m =
+  match sps with
+  | [] -> Some m
+  | p0 :: sps' ->
+    let (sp, prs) = p0 in
+    if NatSet.mem i dS
+    then (match stratum_ivm fuel sp prs p d m with
+          | Some m1 ->
+            let ch =
+              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
+                sp.sp_heads
+            in
+            run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps'
+              (ds_add rd ch dS) (rs_add_all ch d) p m1
+          | None -> None)
+    else run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps' dS d p m
+
 (** val citick_go_ivm :
     cplan -> rmap option -> int -> pstate -> db ->
     ((((pstate * db) * db) * db) * rmap) option **)
@@ -18335,7 +18403,9 @@ let citick_go_ivm cp po fuel ps inputs =
   (match match po with
          | Some p ->
            (match dirty0 with
-            | Some d -> run_strata_ivm fuel cp.cp_strata d p m
+            | Some d ->
+              run_strata_ivm_r fuel cp.cp_rd 0 cp.cp_strata
+                (ds_of cp.cp_rd d) d p m
             | None -> run_strata_cp fuel cp.cp_strata dirty0 m)
          | None -> run_strata_cp fuel cp.cp_strata dirty0 m with
    | Some mf ->
