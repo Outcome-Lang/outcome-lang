@@ -54,6 +54,7 @@ def run_metrics(d):
         "prompt_tokens": (s.get("usage") or {}).get("prompt_tokens"), "completion_tokens": (s.get("usage") or {}).get("completion_tokens"),
         "cost": round(cost, 4), "seconds": s.get("seconds"),
         "failed_tests": [r["test"] for r in h.get("results", []) if not r["ok"]],
+        "infra_error": s.get("infra_error") if s else "no summary",
     }
 
 def aggregate(runs, max_turns):
@@ -74,12 +75,16 @@ def aggregate(runs, max_turns):
 def main():
     edir = sys.argv[1].rstrip("/\\")
     meta = json.load(open(os.path.join(edir, "epoch.json")))
-    runs = [run_metrics(os.path.dirname(p)) for p in sorted(glob.glob(os.path.join(edir, "*", "*", "t*", "stdout.log")))]
+    every = [run_metrics(os.path.dirname(p)) for p in sorted(glob.glob(os.path.join(edir, "*", "*", "t*", "stdout.log")))]
+    # Runs the API broke (after run_epoch.py's retries) say nothing about the model: left out, and counted.
+    runs = [r for r in every if not r["infra_error"]]
+    dropped = len(every) - len(runs)
     with open(os.path.join(edir, "results.jsonl"), "w") as f:
         for r in runs: f.write(json.dumps(r) + "\n")
     lines = [f"# Epoch {meta['n']}: {meta['label']}", "",
              f"commit {meta['commit']}{' (dirty)' if meta.get('dirty') else ''}, harness v{meta['harness']}, "
-             f"{meta['trials']} trials, max {meta['max_turns']} turns", ""]
+             f"{meta['trials']} trials, max {meta['max_turns']} turns"
+             + (f", {dropped} runs left out for API failures" if dropped else ""), ""]
     agg_lines = []
     for model in meta["models"]:
         mr = [r for r in runs if r["model"] == model]

@@ -1,0 +1,3 @@
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}

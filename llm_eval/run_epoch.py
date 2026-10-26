@@ -13,7 +13,7 @@ import argparse, concurrent.futures as cf, datetime, json, os, re, shutil, subpr
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 KEYFILE = r"C:\Users\dagga\Documents\code\startup\minime\.dev.vars"
-HARNESS_VERSION = 1
+HARNESS_VERSION = 1  # bump when the agent loop, tools or tests change what a run measures
 DEFAULT_MODELS = ["qwen/qwen3.8-27b", "qwen/qwen3.5-9b", "qwen/qwen3.6-35b-a3b"]
 DEFAULT_TASKS = ["bookmarks", "polls", "inventory"]
 
@@ -52,14 +52,26 @@ def build_image(tag):
 def slug(model):
     return re.sub(r"[^a-z0-9.]+", "-", model.lower()).strip("-")
 
+def complete(out):
+    """A run counts once the agent finished without an API failure and the test scored it."""
+    try:
+        summ = json.load(open(os.path.join(out, "summary.json")))
+        return not summ.get("infra_error") and os.path.exists(os.path.join(out, "hidden_test.json"))
+    except (OSError, ValueError):
+        return False
+
 def run_one(tag, key, model, task, out, max_turns):
-    os.makedirs(out, exist_ok=True)
     t0 = time.time()
-    with open(os.path.join(out, "stdout.log"), "w", encoding="utf-8") as log:
-        r = subprocess.run(["docker", "run", "--rm", "-e", f"FAL_KEY={key}", "-e", f"MODEL={model}",
+    for attempt in range(3):
+        if complete(out):
+            break
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "stdout.log"), "w", encoding="utf-8") as log:
+            subprocess.run(["docker", "run", "--rm", "-e", f"FAL_KEY={key}", "-e", f"MODEL={model}",
                             "-e", f"TASK={task}", "-e", f"MAX_TURNS={max_turns}", "-v", f"{out}:/out", tag],
                            stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
-    return out, r.returncode, round(time.time() - t0)
+    return out, complete(out), round(time.time() - t0)
 
 def check_refs(tag):
     out_root = os.path.join(HERE, ".refs")
@@ -78,7 +90,7 @@ def main():
     ap.add_argument("--models", default=",".join(DEFAULT_MODELS))
     ap.add_argument("--tasks", default=",".join(DEFAULT_TASKS))
     ap.add_argument("--trials", type=int, default=3)
-    ap.add_argument("--jobs", type=int, default=14)
+    ap.add_argument("--jobs", type=int, default=9)  # fal allows 10 requests at once
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--refs", action="store_true")
     ap.add_argument("--no-build", action="store_true")
@@ -109,10 +121,10 @@ def main():
         futs = [ex.submit(run_one, tag, key, m, t, os.path.join(edir, slug(m), t, f"t{i}"), a.max_turns)
                 for m, t, i in jobs]
         for f in cf.as_completed(futs):
-            out, rc, secs = f.result()
+            out, ok, secs = f.result()
             hid = os.path.join(out, "hidden_test.json")
             score = json.load(open(hid)) if os.path.exists(hid) else {}
-            print(f"{os.path.relpath(out, edir)}: rc={rc} {secs}s hidden {score.get('passed')}/{score.get('total')}", flush=True)
+            print(f"{os.path.relpath(out, edir)}: {'ok' if ok else 'INFRA FAILURE'} {secs}s hidden {score.get('passed')}/{score.get('total')}", flush=True)
     meta["finished"] = datetime.datetime.now().isoformat(timespec="seconds")
     json.dump(meta, open(os.path.join(edir, "epoch.json"), "w"), indent=2)
     sh([sys.executable, os.path.join(HERE, "analyze.py"), edir])

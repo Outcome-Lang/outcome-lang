@@ -35,3 +35,10 @@
 [33] write_file: 'wrote 1265 chars to test.ol'
 [34] write_file: 'wrote 1265 chars to test.ol'
 [35] write_file: 'wrote 1265 chars to test.ol'
+[36] write_file: 'wrote 1265 chars to test.ol'
+[37] write_file: 'wrote 1265 chars to test.ol'
+[38] write_file: 'wrote 1265 chars to test.ol'
+[39] write_file: 'wrote 1265 chars to test.ol'
+hidden test: 0/34
+  FAIL check_strict /work/app.ol:28:53: </head> does not close anything here (expected </meta>) 
+  FAIL server_starts /work/app.ol:28:53: </head> does not close anything here (expected </meta>) 

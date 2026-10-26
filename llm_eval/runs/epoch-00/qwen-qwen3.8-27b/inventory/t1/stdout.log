@@ -21,3 +21,11 @@
 [18] ol_check: 'exit code 1\n/work/app.ol:60:15: join expects a list<str> here but this is a str\n'
 [19] write_file: 'wrote 6612 chars to /work/app.ol'
 [20] ol_check: 'exit code 1\n/work/app.ol:73:60: unknown relation valid_name\n'
+[21] write_file: 'wrote 6949 chars to /work/app.ol'
+[22] ol_check: 'exit code 1\n/work/app.ol:87:52: segment is a relation; relations can only appear as literals in a rule body\n'
+[23] read_file: '// app.ol: a stock-keeping API over HTTP.\n//\n//   GET  /items              -> "NAME QTY\\n" per item, ordered by name\n//   GET  /items/NAME         -> "NAME QTY", or 404\n//   POST /items              -'
+[24] write_file: 'wrote 7452 chars to /work/app.ol'
+[25] write_file: 'wrote 7412 chars to /work/app.ol'
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}

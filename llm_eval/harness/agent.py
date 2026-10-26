@@ -150,27 +150,43 @@ def run_tool(name, args):
 def chat(messages):
     body = json.dumps({"model": MODEL, "messages": messages, "tools": TOOLS,
                        "max_tokens": 24000, "temperature": 0.6}).encode()
-    for attempt in range(5):
+    # fal allows 10 requests at once: a 429 waits its turn (for up to an hour); other
+    # failures are retried a few times. If the API still fails, the run is an
+    # infrastructure error (InfraError), not the model's, and run_epoch.py runs it again.
+    failures, t0 = 0, time.time()
+    while True:
         req = urllib.request.Request(URL, data=body, headers={
             "Authorization": f"Key {KEY}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
-                return json.loads(r.read())
+                resp = json.loads(r.read())
+            if resp.get("choices"): return resp
+            print(f"API returned no choices: {str(resp)[:500]}", file=sys.stderr)
+            failures += 1
         except urllib.error.HTTPError as e:
             err = e.read().decode("utf-8", "replace")
-            print(f"API error {e.code}: {err[:500]}", file=sys.stderr)
-            if e.code < 500 and e.code != 429: raise
+            print(f"API error {e.code}: {err[:300]}", file=sys.stderr)
+            if e.code == 429 and time.time() - t0 < 3600:
+                time.sleep(20); continue
+            failures += 1
         except Exception as e:
             print(f"API error: {e}", file=sys.stderr)
-        time.sleep(10 * (attempt + 1))
-    raise RuntimeError("API failed 5 times")
+            failures += 1
+        if failures >= 6: raise InfraError("API failed 6 times")
+        time.sleep(15 * failures)
+
+class InfraError(Exception):
+    pass
 
 def main():
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK}]
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
-    counts, summary, t0 = {}, None, time.time()
+    counts, summary, t0, infra = {}, None, time.time(), None
     for turn in range(MAX_TURNS):
-        resp = chat(messages)
+        try:
+            resp = chat(messages)
+        except InfraError as e:
+            infra = str(e); break
         for k in usage: usage[k] += (resp.get("usage") or {}).get(k) or 0
         msg = resp["choices"][0]["message"]
         log("transcript.jsonl", {"turn": turn, "message": msg, "usage": resp.get("usage")})
@@ -202,7 +218,7 @@ def main():
             break
     stop_server()
     json.dump({"model": MODEL, "task": os.environ["TASK"], "turns": turn + 1, "finished": summary is not None, "summary": summary,
-               "tool_counts": counts, "usage": usage, "seconds": round(time.time() - t0)},
+               "tool_counts": counts, "usage": usage, "seconds": round(time.time() - t0), "infra_error": infra},
               open(os.path.join(OUT, "summary.json"), "w"), indent=2)
 
 if __name__ == "__main__":
