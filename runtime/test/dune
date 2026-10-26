@@ -1,6 +1,6 @@
 (tests
- (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks share_agrees incr_agrees)
- (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks share_agrees incr_agrees)
+ (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks share_agrees incr_agrees plocal_reload checked_outcomes)
+ (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks share_agrees incr_agrees plocal_reload checked_outcomes)
  (libraries oc_core ollang olc))
 
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)
@@ -11,3 +11,9 @@
  (build_if (>= %{ocaml_version} 5.0))
  (libraries oc_core ollang olc unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
+
+; a starting state: state facts only (forks, so it needs Unix)
+(test
+ (name load_checks)
+ (modules load_checks)
+ (libraries oc_core ollang olc unix))

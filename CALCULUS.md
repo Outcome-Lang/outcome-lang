@@ -214,5 +214,6 @@ runtime (`ol run`); `examples/todo/todo.ol` is a working todo web app.
    skipped, the next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
    research_notes/incremental_evaluation.md). Next: fact-level deltas inside strata.
 3. **More platform:** cookies/sessions, headers, time. Outbound HTTP is done: `to net`
-   requests under contracts proved by `theories/Flow.v` (see LANGUAGE.md).
+   requests under contracts proved by `theories/Flow.v` (see LANGUAGE.md; the proof is
+   about ticks that commit, and only `--sandbox` keeps rollbacks from depending on secrets).
 4. **The proxy, proved** across ticks, and runs as ITrees.

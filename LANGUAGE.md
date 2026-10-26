@@ -378,9 +378,14 @@ eventually waiting(id, since) => words(id, _) || uncounted(id) by since + 10000 
 ```
 
 Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncounted(id)`
-fact is made no later than the first `clock` tick whose time is at least `since + 10000`.
-The platform sends a clock tick every second, so that is within about a second of the
-deadline. Without `on clock`, the deadline is about the first tick of any kind.
+fact is made no later than the first `clock` tick whose time is at least `since + 10000`
+and that commits (`eventually_met` is about the ticks that happen; it does not make one
+happen). The platform sends a clock tick every second to a program that declares
+`input clock(rid: int)`, so while those ticks commit, that is within about a second of the
+deadline. Without `on clock`, the deadline is met by the first tick of any kind at or after
+it that commits, and nothing makes such a tick come: with no events, a goal may never be
+made. A tick that is rolled back (a `checked` outcome that fails, out of fuel, a failed
+write) makes nothing, so it does not count.
 
 The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on EVENT].`:
 
@@ -397,6 +402,9 @@ any run of ticks (`eventually_met`):
 1. **Persistence:** a tick from a state with `R(xs)` keeps `R(xs)` in the next state, or
    makes a goal.
 2. **Deadline:** a tick at or after the deadline (and of the event named) makes a goal.
+
+So a goal is made by the first tick at or after the deadline (of the event named) that
+commits; `eventually_met` assumes such a tick comes, which `on clock` is for.
 
 Each is shown by a certificate, a proof by cases about the tick's facts, which a small
 checker verified in Rocq (`lcheck`) accepts or rejects. A certificate can:
@@ -975,7 +983,9 @@ from are there. A tick's id (each input's `rid`) is always allowed: it is the ti
 the names of the elements a contract names. Sources are inputs, so data that went through
 state, views, aggregates or negation is traced back to the inputs it came from.
 
-`ol check` proves the contract (`Flow.flow_check_sound` in `theories/Flow.v`):
+`ol check` proves the contract (`Flow.flow_check_sound` in `theories/Flow.v`), for runs
+in which every tick commits (see "ticks that fail" below: only `--sandbox` makes that the
+whole story):
 
 - Take the program, and any program that differs from it only in string constants the
   contract does not list.
@@ -1012,8 +1022,12 @@ What the proof does not cover:
   it came from the listed sources. ol has no notion of users: a program that has one can
   say it in its own relations;
 - ticks that fail. The theorems are about ticks that finish, and a failed tick is rolled
-  back, with its requests unsent. So whether a tick fails must not depend on anything:
-  `--sandbox` (below) makes sure it cannot.
+  back, with its requests unsent. Outside a sandbox a tick is rolled back when a `checked`
+  outcome fails, when it runs out of fuel, or when its write to storage fails, and the
+  first two can depend on data the contract does not list, so whether a request is sent
+  can leak it, one bit per tick. Without `--sandbox` the guarantee is about the ticks that
+  commit; `--sandbox` (below) makes sure whether a tick fails cannot depend on anything,
+  and `ol check` says which of the two it proved.
 
 `examples/egress/ask.ol` is a working example, with a stand-in service (`mock.py`).
 
@@ -1233,9 +1247,9 @@ l is str, but S's is int: a partition column has one type`.
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
-| a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it to turn "the first clock tick at or after the deadline" into time |
+| a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it (and on those ticks committing) to turn "the first clock tick at or after the deadline that commits" into time; without `on clock`, nothing makes a tick come |
 | port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
-| outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`), extracted to OCaml |
+| outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`, about runs in which every tick commits: the whole guarantee only under `--sandbox`, which keeps rollbacks from depending on secrets), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |

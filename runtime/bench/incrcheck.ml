@@ -130,7 +130,7 @@ let () =
               if not (db_eqb out out') then fail "outputs";
               if not (db_eqb adds (fresh s' s)) then fail "added";
               if not (db_eqb dels (fresh s s')) then fail "removed";
-              if Server.violations p inputs s' out = [] then begin
+              if Server.violations p ~before:(Server.db_of st) inputs s' out = [] then begin
                 ignore (Server.commit st (s', out));
                 ps := ps'
               end
