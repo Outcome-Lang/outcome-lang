@@ -525,7 +525,7 @@ let () =
       let client = client_of file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -543,10 +543,18 @@ let () =
         | _ :: r -> workers r
         | [] -> min 8 (Pool.recommended ())
       in
-      (try Server.serve p ~workers:(workers rest) ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+      let rec arg name = function x :: v :: _ when x = name -> Some v | _ :: r -> arg name r | [] -> None in
+      let standby =
+        Option.map
+          (fun n -> match int_of_string_opt n with Some k -> k | None -> Printf.eprintf "--standby takes a port\n"; exit 2)
+          (arg "--standby" rest)
+      in
+      (try
+         Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby ~port ~db_path ~import ~client
+           ?record:(record_opt rest) ~dir:(Filename.dirname file)
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

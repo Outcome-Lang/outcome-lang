@@ -390,14 +390,28 @@ let diff (a : db) (b : db) : db * db =
    tick does is sent before [end_group] returns (Server.drain). *)
 let in_group = ref false
 
+(* Called with the changes of each synced commit (one tick's, or a whole
+   group's: deleted and inserted facts, in order) and the last tick id, once
+   it is synced and before anything its ticks send goes out: a standby
+   (Replication) has them before anyone sees their effects. *)
+let on_commit : ((db * db) list -> int -> unit) ref = ref (fun _ _ -> ())
+
+(* the changes of the group so far, newest first, and its last tick id *)
+let group_changes : (db * db) list ref = ref []
+let group_rid = ref 0
+
 let begin_group (s : t) =
   exec s.db "BEGIN IMMEDIATE";
+  group_changes := [];
   in_group := true
 
 (* Raises [Error] if the commit fails; the whole group is then rolled back. *)
 let end_group (s : t) =
   in_group := false;
-  try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e
+  let changes = List.rev !group_changes in
+  group_changes := [];
+  (try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
+  if changes <> [] then !on_commit changes !group_rid
 
 let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * int =
   let dels, adds = diff old_state new_state in
@@ -416,6 +430,11 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
    with e ->
      ignore (Sqlite3.exec s.db undo);
      raise e);
+  if !in_group then begin
+    group_changes := (dels, adds) :: !group_changes;
+    group_rid := last_rid
+  end
+  else !on_commit [ (dels, adds) ] last_rid;
   (List.length dels, List.length adds)
 
 let close (s : t) =

@@ -1433,7 +1433,7 @@ let swap st ~db_path (p : Elab.program) =
   st.program <- p;
   st.db <- db
 
-let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =
+let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -1441,6 +1441,15 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (* a standby keeps the primary's state until the primary is gone, then
+     serves from it (Replication) *)
+  (match standby with
+   | Some sport ->
+       let db, rid = Replication.serve_standby p ~port:sport ~store:st.store st.db st.last_rid in
+       st.db <- db;
+       st.last_rid <- rid
+   | None -> ());
+  (match replicate_to with Some target -> Replication.connect p target st.db st.last_rid | None -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. *)
   if workers > 1 && dev = None then begin

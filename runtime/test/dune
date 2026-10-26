@@ -18,3 +18,12 @@
  (name migrate_checks)
  (modules migrate_checks)
  (libraries oc_core ollang olc unix))
+
+; a primary and its standby: killing the primary loses no answered tick
+(test
+ (name failover_check)
+ (modules failover_check)
+ (enabled_if (>= %{ocaml_version} 5.0))
+ (build_if (>= %{ocaml_version} 5.0))
+ (libraries unix)
+ (action (run %{test} %{dep:../bin/ol.exe})))

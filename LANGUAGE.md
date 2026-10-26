@@ -1010,6 +1010,35 @@ HTTP and WebSocket connections, and the state's size. `OL_LOG=json` writes the l
 one JSON object per tick (`{"tick":2,"kind":"http","what":"POST /login","status":303,"ms":0.171,...}`)
 instead of a line of text.
 
+### A standby: replication and failover
+
+A second server can keep a copy of the stored state and take over when the first one
+is gone:
+
+```
+ol run app.ol --db standby.sqlite --standby 9100 --port 8081
+ol run app.ol --db app.sqlite --replicate-to otherhost:9100 --port 8080
+```
+
+When the primary connects, it sends its whole state. After that it sends the changes of
+every commit: one tick's, or a whole batch's under group commit (the facts deleted and
+added, as `Storage.write` stores them). It then waits until the standby says it has
+stored them, and only then does anything those ticks send go out: replies, messages,
+port output. So every tick whose reply anyone has seen is in the standby's database too.
+Killing the primary loses no tick that was answered. `runtime/test/failover_check.ml`
+kills a primary in the middle of traffic and checks this.
+
+The standby applies the changes. It does not run the ticks again, so time, random
+numbers and outbound requests stay the primary's. When the primary's connection ends,
+the standby starts serving on its `--port` from the state it has, with a `boot` tick
+first, as after any restart. Clients have to be pointed at it: there is no shared
+address and no election between servers. The standby refuses a primary whose state
+relations differ from its own. If the standby goes away, the primary prints that and
+goes on alone, without a copy.
+
+Each commit waits one round trip to the standby, and the standby's own synced write.
+Group commit amortizes this the way it amortizes the primary's sync.
+
 ### Migrations: when the state changes shape
 
 A database is written for the shape of the program's state relations, and a program
@@ -1537,7 +1566,7 @@ l is str, but S's is int: a partition column has one type`.
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
 | the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
-| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets) |
+| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage, replication to a standby (`runtime/src/replication.ml`) | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets; `failover_check.ml` kills a primary and finds every answered tick on its standby) |
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
