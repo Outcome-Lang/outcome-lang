@@ -2705,3 +2705,256 @@ Proof.
     apply (ix_ok2_same rels (stratum_rd_rels rs) ix d); [| exact Hix].
     intros x vs Hx. symmetry. apply (Hown x vs (Hfz x Hx)).
 Qed.
+
+(** *** One round of the generated loop *)
+
+Definition rctx (Cl Cn : cctx) (rs : list rule) (first : bool) (r : rule) : cctx :=
+  if first then Cn else if linear rs r then Cl else Cn.
+
+Definition rrules (rs : list rule) (first : bool) (h : rel) : list rule :=
+  filter (fun r => first || negb (body_frozen rs r)) (rules_of rs h).
+
+(** A row new this round: some contributing rule derives it, and the
+    head's table did not have it. *)
+Definition rnew (rs : list rule) (first : bool) (dbof : rule -> db) (O : db) (h : rel) (vs : list value) : Prop :=
+  (exists r, In r (rrules rs first h) /\ In (h, vs) (rule_out (dbof r) r)) /\ ~ In (h, vs) O.
+
+Lemma row_args_inj : forall a b vs, row_args a = Some vs -> row_args b = Some vs -> a = b.
+Proof.
+  intros [| | | | l1 | | | | |] [| | | | l2 | | | | |] vs Ha Hb; try discriminate. cbn in *.
+  rewrite (decs_inj _ _ _ Ha Hb). reflexivity.
+Qed.
+
+Lemma rrules_head : forall rs first h r, In r (rrules rs first h) -> head r = h /\ In r rs.
+Proof.
+  intros rs first h r H. unfold rrules, rules_of in H. apply filter_In in H as [H _]. apply filter_In in H as [H E].
+  apply String.eqb_eq in E. auto.
+Qed.
+
+Lemma news_ok : forall G rho Cl Cn rs first h T ts outs dbof O gsT v,
+  cc_ty Cl = cc_ty Cn -> tyof Cn h = Some ts ->
+  cg_merge (rctx Cl Cn rs first) ts (rrules rs first h) XNil = Some outs ->
+  (forall r, In r rs -> tabs_ok G (rctx Cl Cn rs first r) (dbof r) /\ arity_ok (rctx Cl Cn rs first r) (dbof r) /\
+                        StronglySorted flt (dbof r)) ->
+  nth_error G T = Some (GA gsT) -> all_some (map row_args gsT) = Some (map snd (slice O h)) -> StronglySorted flt O ->
+  geval G rho (XPrim (PMinusRows ts) [outs; XPrim PToList [XGlob T]]) = Some v ->
+  exists nw nvs, v = GL nw /\ all_some (map row_args nw) = Some nvs /\ StronglySorted rlt nvs /\
+    Forall (fun vs => length vs = length ts) nvs /\ (forall vs, In vs nvs <-> rnew rs first dbof O h vs).
+Proof.
+  intros G rho Cl Cn rs first h T ts outs dbof O gsT v Hty Hts Hm Hr HT Hgs SO Hg.
+  rewrite geval_prim in Hg. cbn [gevals] in Hg.
+  destruct (geval G rho outs) as [ov|] eqn:Ho; [| discriminate].
+  rewrite geval_prim in Hg. cbn [gevals geval] in Hg. rewrite HT in Hg. cbn [prim_sem] in Hg.
+  assert (Hr' : forall r, In r (rrules rs first h) ->
+            tabs_ok G (rctx Cl Cn rs first r) (dbof r) /\ arity_ok (rctx Cl Cn rs first r) (dbof r) /\
+            StronglySorted flt (dbof r) /\ tyof (rctx Cl Cn rs first r) (head r) = Some ts).
+  { intros r Hin. destruct (rrules_head rs first h r Hin) as [Hh Hrs]. destruct (Hr r Hrs) as [A [B Cc]].
+    split; [exact A |]. split; [exact B |]. split; [exact Cc |]. rewrite Hh.
+    unfold rctx. destruct first; [exact Hts |]. destruct (linear rs r); [| exact Hts].
+    unfold tyof in *. rewrite Hty. exact Hts. }
+  destruct (cg_merge_ok (rctx Cl Cn rs first) dbof ts (rrules rs first h) XNil outs G rho [] [] Hm Hr' eq_refl eq_refl
+              (SSorted_nil _) (Forall_nil _) ov Ho) as [ol [ovs [-> [Hod [So [Lo Io]]]]]].
+  cbn [prim_sem] in Hg. injection Hg as <-.
+  set (nw := gminus row_cmp ol gsT).
+  assert (Gol : Forall good_row ol) by exact (good_rows ol ovs Hod).
+  assert (GT0 : Forall good_row gsT) by exact (good_rows gsT _ Hgs).
+  assert (Snw : StronglySorted nlt nw)
+    by (apply (gminus_sorted row_cmp), (rows_native_sorted ol ovs Hod So)).
+  assert (Inw : forall g, In g nw <-> In g ol /\ ~ In g gsT).
+  { apply (gminus_in row_cmp good_row row_cmp_heq row_cmp_hrefl row_cmp_htrans ol gsT Gol GT0);
+      [apply (rows_native_sorted ol ovs Hod So) | apply (rows_native_sorted gsT _ Hgs (slice_sorted O h SO))]. }
+  assert (Gnw : Forall good_row nw).
+  { apply Forall_forall. intros g Hg. apply Inw in Hg as [Hg _]. exact (proj1 (Forall_forall _ _) Gol g Hg). }
+  destruct (decoded_exists nw Gnw) as [nvs Hnd].
+  exists nw, nvs. split; [reflexivity |]. split; [exact Hnd |]. split; [exact (rows_decoded_sorted nw nvs Hnd Snw) |].
+  assert (Inv : forall vs, In vs nvs <-> In vs ovs /\ ~ In vs (map snd (slice O h))).
+  { intros vs. rewrite (decoded_in nw nvs vs Hnd), (decoded_in ol ovs vs Hod), (decoded_in gsT _ vs Hgs). split.
+    - intros [g [Hg Rg]]. apply Inw in Hg as [Hg Hn]. split; [exists g; auto |].
+      intros [g' [Hg' Rg']]. apply Hn. rewrite (row_args_inj g g' vs Rg Rg'). exact Hg'.
+    - intros [[g [Hg Rg]] Hn]. exists g. split; [| exact Rg]. apply Inw. split; [exact Hg |].
+      intros Hg'. apply Hn. exists g. auto. }
+  split.
+  - apply Forall_forall. intros vs Hvs. apply Inv in Hvs as [Hvs _]. exact (proj1 (Forall_forall _ _) Lo vs Hvs).
+  - intros vs. rewrite Inv, Io, in_slice. unfold rnew. split.
+    + intros [[[] | [r [Hin Hf]]] Hn]. split; [| exact Hn]. exists r. split; [exact Hin |].
+      rewrite <- (proj1 (rrules_head rs first h r Hin)). exact Hf.
+    + intros [[r [Hin Hf]] Hn]. split; [| exact Hn]. right. exists r. split; [exact Hin |].
+      rewrite (proj1 (rrules_head rs first h r Hin)). exact Hf.
+Qed.
+
+Lemma sn_news_shape : forall Cl Cn rs hs tots first news,
+  sn_news Cl Cn rs hs tots first = Some news ->
+  length news = length hs /\ length tots = length hs /\
+  forall i h T, nth_error hs i = Some h -> nth_error tots i = Some T ->
+    exists ts outs, tyof Cn h = Some ts /\ cg_merge (rctx Cl Cn rs first) ts (rrules rs first h) XNil = Some outs /\
+      nth_error news i = Some (XPrim (PMinusRows ts) [outs; XPrim PToList [XGlob T]]).
+Proof.
+  intros Cl Cn rs hs. induction hs as [|h hs IH]; intros [|T tots] first news Hs; cbn [sn_news] in Hs; try discriminate.
+  - injection Hs as <-. split; [reflexivity |]. split; [reflexivity |]. intros i h T Hi. destruct i; discriminate.
+  - destruct (tyof Cn h) as [ts|] eqn:Hts; [| discriminate]. cbn [obind] in Hs.
+    destruct (cg_merge _ ts _ XNil) as [outs|] eqn:Ho; [| discriminate]. cbn [obind] in Hs.
+    destruct (sn_news Cl Cn rs hs tots first) as [rest|] eqn:Hr; [| discriminate]. cbn [obind] in Hs.
+    injection Hs as <-. destruct (IH tots first rest Hr) as [L1 [L2 H]].
+    split; [cbn; lia |]. split; [cbn; lia |].
+    intros [|i] h' T' Hi HT; cbn in Hi, HT.
+    + injection Hi as <-. injection HT as <-. exists ts, outs. auto.
+    + exact (H i h' T' Hi HT).
+Qed.
+
+Lemma lets_eval : forall G ds b rho v, geval G rho (lets ds b) = Some v ->
+  exists vs, length vs = length ds /\
+    (forall i d, nth_error ds i = Some d -> exists rho' w, nth_error vs i = Some w /\ geval G rho' d = Some w) /\
+    geval G (rev vs ++ rho) b = Some v.
+Proof.
+  intros G ds. induction ds as [|d ds IH]; intros b rho v H; cbn [lets] in H.
+  - exists []. split; [reflexivity |]. split; [intros i d Hi; destruct i; discriminate | exact H].
+  - rewrite geval_let in H. destruct (geval G rho d) as [w|] eqn:Hw; [| discriminate].
+    destruct (IH b (w :: rho) v H) as [vs [L [Hd Hb]]].
+    exists (w :: vs). split; [cbn; lia |]. split.
+    + intros [|i] d' Hi; cbn in Hi; [injection Hi as <-; exists rho, w; auto | exact (Hd i d' Hi)].
+    + cbn [rev]. rewrite <- app_assoc. exact Hb.
+Qed.
+
+Lemma any_new_ok : forall G E k j a, j <= k ->
+  (forall m, m < k -> exists l, nth_error E (k - S m) = Some (GL l)) ->
+  geval G E (any_new k j) = Some a ->
+  exists b, a = GB b /\ (b = true <-> exists m l, m < j /\ nth_error E (k - S m) = Some (GL l) /\ l <> []).
+Proof.
+  intros G E k j. induction j as [|j IH]; intros a Hj HE Hg; cbn [any_new] in Hg.
+  - injection Hg as <-. exists false. split; [reflexivity |]. split; [discriminate | intros [m [l [Hm _]]]; lia].
+  - rewrite geval_matchl in Hg. cbn [geval] in Hg.
+    destruct (HE j ltac:(lia)) as [l Hl]. rewrite Hl in Hg. destruct l as [|x l].
+    + destruct (IH a ltac:(lia) HE Hg) as [b [-> Hb]]. exists b. split; [reflexivity |]. rewrite Hb. split.
+      * intros [m [l' [Hm [Hl' Hn]]]]. exists m, l'. split; [lia | auto].
+      * intros [m [l' [Hm [Hl' Hn]]]]. exists m, l'. split; [| auto].
+        destruct (PeanoNat.Nat.eq_dec m j) as [-> | Hne]; [rewrite Hl in Hl'; injection Hl' as <-; congruence | lia].
+    + cbn in Hg. injection Hg as <-. exists true. split; [reflexivity |]. split; [intros _ | reflexivity].
+      exists j, (x :: l). split; [lia |]. split; [exact Hl | discriminate].
+Qed.
+
+Lemma nth_error_combine' : forall {A B} (l1 : list A) (l2 : list B) i x y,
+  nth_error l1 i = Some x -> nth_error l2 i = Some y -> nth_error (combine l1 l2) i = Some (x, y).
+Proof.
+  intros A B l1. induction l1 as [|a l1 IH]; intros [|b l2] i x y H1 H2; destruct i; cbn in *; try discriminate.
+  - congruence.
+  - apply IH; assumption.
+Qed.
+
+Lemma nth_error_seq' : forall a k i, i < k -> nth_error (seq a k) i = Some (a + i).
+Proof.
+  intros a k. revert a. induction k as [|k IH]; intros a i H; [lia |].
+  destruct i as [|i]; cbn; [f_equal; lia | rewrite IH by lia; f_equal; lia].
+Qed.
+
+Lemma nth_rev_app : forall {A} (vs : list A) rho m, m < length vs ->
+  nth_error (rev vs ++ rho) (length vs - S m) = nth_error vs m.
+Proof.
+  intros A vs rho m Hm. rewrite nth_error_app1 by (rewrite length_rev; lia).
+  rewrite nth_error_rev. rewrite (proj2 (PeanoNat.Nat.ltb_lt _ _)) by lia. f_equal. lia.
+Qed.
+
+Theorem round_ok : forall G rho Cl Cn rs hs tots tss first news dbof O,
+  sn_news Cl Cn rs hs tots first = Some news -> cc_ty Cl = cc_ty Cn ->
+  length tss = length hs -> (forall i h ts, nth_error hs i = Some h -> nth_error tss i = Some ts -> tyof Cn h = Some ts) ->
+  (forall r, In r rs -> tabs_ok G (rctx Cl Cn rs first r) (dbof r) /\ arity_ok (rctx Cl Cn rs first r) (dbof r) /\
+                        StronglySorted flt (dbof r)) ->
+  (forall i h T, nth_error hs i = Some h -> nth_error tots i = Some T ->
+     exists gs, nth_error G T = Some (GA gs) /\ all_some (map row_args gs) = Some (map snd (slice O h))) ->
+  StronglySorted flt O ->
+  forall st, geval G rho (lets news (round_tup (length hs) tss tots)) = Some st ->
+  exists ch tl dl, st = GT (GB ch :: tl ++ dl) /\ length tl = length hs /\ length dl = length hs /\
+    (ch = true <-> exists h vs, In h hs /\ rnew rs first dbof O h vs) /\
+    forall i h ts, nth_error hs i = Some h -> nth_error tss i = Some ts ->
+      (exists gs vss, nth_error tl i = Some (GA gs) /\ all_some (map row_args gs) = Some vss /\ StronglySorted rlt vss /\
+         (forall vs, In vs vss <-> In (h, vs) O \/ rnew rs first dbof O h vs)) /\
+      (exists gs vss, nth_error dl i = Some (GA gs) /\ all_some (map row_args gs) = Some vss /\ StronglySorted rlt vss /\
+         Forall (fun vs => length vs = length ts) vss /\ (forall vs, In vs vss <-> rnew rs first dbof O h vs)).
+Proof.
+  intros G rho Cl Cn rs hs tots tss first news dbof O Hn Hty Ltss Htss Hr Htot SO st Hg.
+  destruct (sn_news_shape Cl Cn rs hs tots first news Hn) as [Lnews [Ltots Hsh]].
+  destruct (lets_eval G news _ rho st Hg) as [nv [Lnv [Hnv Hb]]].
+  set (k := length hs) in *.
+  (* what each new value is *)
+  assert (Hnew : forall i h, nth_error hs i = Some h -> exists ts nw nvs, nth_error tss i = Some ts /\
+                   nth_error nv i = Some (GL nw) /\ all_some (map row_args nw) = Some nvs /\ StronglySorted rlt nvs /\
+                   Forall (fun vs => length vs = length ts) nvs /\ (forall vs, In vs nvs <-> rnew rs first dbof O h vs)).
+  { intros i h Hi.
+    destruct (nth_error tots i) as [T|] eqn:HT; [| apply nth_error_None in HT; apply nth_error_Some_length' in Hi; lia].
+    destruct (Hsh i h T Hi HT) as [ts [outs [Hts [Ho Hni]]]].
+    destruct (nth_error tss i) as [ts'|] eqn:Hts'; [| apply nth_error_None in Hts'; apply nth_error_Some_length' in Hi; lia].
+    rewrite (Htss i h ts' Hi Hts') in Hts. injection Hts as <-.
+    destruct (Hnv i _ Hni) as [rho' [w [Hw Gw]]].
+    destruct (Htot i h T Hi HT) as [gsT [HgT Hgs]].
+    destruct (news_ok G rho' Cl Cn rs first h T ts' outs dbof O gsT w Hty (Htss i h ts' Hi Hts') Ho Hr HgT Hgs SO Gw)
+      as [nw [nvs [-> [Hd [Sv [Lv Iv]]]]]].
+    exists ts', nw, nvs. split; [reflexivity |]. split; [exact Hw |]. split; [exact Hd |]. split; [exact Sv |]. split; [exact Lv | exact Iv]. }
+  unfold round_tup in Hb. rewrite geval_tup in Hb. cbn [gevals] in Hb.
+  destruct (geval G (rev nv ++ rho) (any_new k k)) as [a|] eqn:Ha; [| discriminate].
+  destruct (gevals G (rev nv ++ rho) _) as [rest|] eqn:Hrest; [| discriminate]. injection Hb as <-.
+  rewrite gevals_app in Hrest.
+  destruct (gevals G (rev nv ++ rho) (map _ (combine (seq 0 k) (combine tots tss)))) as [tl|] eqn:Htl; [| discriminate].
+  destruct (gevals G (rev nv ++ rho) (map _ (seq 0 k))) as [dl|] eqn:Hdl; [| discriminate].
+  injection Hrest as <-.
+  assert (HE : forall m, m < k -> exists l, nth_error (rev nv ++ rho) (k - S m) = Some (GL l)).
+  { intros m Hm. destruct (nth_error hs m) as [h|] eqn:Hh; [| apply nth_error_None in Hh; lia].
+    destruct (Hnew m h Hh) as [_ [nw [_ [_ [Hnvm _]]]]]. exists nw. rewrite <- Lnews, <- Lnv.
+    rewrite nth_rev_app by lia. exact Hnvm. }
+  (* the flag *)
+  destruct (any_new_ok G (rev nv ++ rho) k k a (le_n k) HE Ha) as [ch [-> Hch]].
+  assert (Ltl : length tl = k).
+  { rewrite (gevals_length _ _ _ _ Htl), length_map, length_combine, length_seq, length_combine. lia. }
+  assert (Ldl : length dl = k) by (rewrite (gevals_length _ _ _ _ Hdl), length_map, length_seq; reflexivity).
+  exists ch, tl, dl. split; [reflexivity |]. split; [exact Ltl |]. split; [exact Ldl |].
+  split.
+  - rewrite Hch. split.
+    + intros [m [l [Hm [Hl Hne]]]].
+      destruct (nth_error hs m) as [h|] eqn:Hh; [| apply nth_error_None in Hh; lia].
+      destruct (Hnew m h Hh) as [ts [nw [nvs [_ [Hnvm [Hd [_ [_ Iv]]]]]]]].
+      rewrite <- Lnews, <- Lnv, nth_rev_app in Hl by lia. rewrite Hnvm in Hl. injection Hl as <-.
+      destruct nw as [|g nw]; [congruence |]. cbn in Hd. destruct (row_args g) as [vs|] eqn:Rg; [| discriminate].
+      destruct (all_some (map row_args nw)); [| discriminate]. injection Hd as <-.
+      exists h, vs. split; [exact (nth_error_In _ _ Hh) | apply Iv; left; reflexivity].
+    + intros [h [vs [Hh Hrn]]]. destruct (In_nth_error hs h Hh) as [m Hm].
+      destruct (Hnew m h Hm) as [ts [nw [nvs [_ [Hnvm [Hd [_ [_ Iv]]]]]]]].
+      assert (Hmk : m < k) by (apply nth_error_Some_length' in Hm; exact Hm).
+      exists m, nw. split; [exact Hmk |].
+      split; [rewrite <- Lnews, <- Lnv, nth_rev_app by lia; exact Hnvm |].
+      intros ->. cbn in Hd. injection Hd as <-. apply Iv in Hrn. destruct Hrn.
+  - intros i h ts Hi Hts.
+    destruct (Hnew i h Hi) as [ts' [nw [nvs [Hts' [Hnvi [Hd [Sv [Lv Iv]]]]]]]]. rewrite Hts in Hts'. injection Hts' as <-.
+    assert (Hik : i < k) by (apply nth_error_Some_length' in Hi; exact Hi).
+    assert (EnvI : nth_error (rev nv ++ rho) (k - S i) = Some (GL nw)).
+    { rewrite <- Lnews, <- Lnv, nth_rev_app by lia. exact Hnvi. }
+    destruct (nth_error tots i) as [T|] eqn:HT; [| apply nth_error_None in HT; lia].
+    destruct (Htot i h T Hi HT) as [gsT [HgT Hgs]].
+    split.
+    + destruct (gevals_nth G _ _ tl i (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob T]; XVar (k - S i)]]) Htl) as [w [Hw Gw]].
+      { rewrite nth_error_map, (nth_error_combine' _ _ i i (T, ts) (nth_error_seq' 0 k i Hik)
+                                    (nth_error_combine' _ _ i T ts HT Hts)). reflexivity. }
+      cbn [fst snd] in Gw. rewrite geval_prim in Gw. cbn [gevals] in Gw. rewrite geval_prim in Gw.
+      cbn [gevals] in Gw. rewrite geval_prim in Gw. cbn [gevals geval] in Gw. rewrite HgT in Gw.
+      cbn [prim_sem geval] in Gw. rewrite EnvI in Gw. cbn [prim_sem] in Gw. injection Gw as <-.
+      set (m := gmerge row_cmp gsT nw).
+      assert (GgT : Forall good_row gsT) by exact (good_rows gsT _ Hgs).
+      assert (Gnw : Forall good_row nw) by exact (good_rows nw nvs Hd).
+      assert (Gm : Forall good_row m).
+      { apply Forall_forall. intros y Hy. apply (gmerge_in row_cmp good_row row_cmp_heq gsT nw GgT Gnw y) in Hy as [Hy | Hy];
+          [exact (proj1 (Forall_forall _ _) GgT y Hy) | exact (proj1 (Forall_forall _ _) Gnw y Hy)]. }
+      destruct (decoded_exists m Gm) as [mvs Hmd].
+      exists m, mvs. split; [exact Hw |]. split; [exact Hmd |].
+      split.
+      * apply (rows_decoded_sorted m mvs Hmd).
+        apply (gmerge_sorted row_cmp good_row row_cmp_heq row_cmp_hanti row_cmp_htrans gsT nw GgT Gnw);
+          [apply (rows_native_sorted gsT _ Hgs (slice_sorted O h SO)) | apply (rows_native_sorted nw nvs Hd Sv)].
+      * intros vs. rewrite (decoded_in m mvs vs Hmd), <- Iv, (decoded_in nw nvs vs Hd), <- in_slice, (decoded_in gsT _ vs Hgs).
+        split.
+        -- intros [g [Hg' Rg]]. apply (gmerge_in row_cmp good_row row_cmp_heq gsT nw GgT Gnw g) in Hg' as [Hg' | Hg'];
+             [left | right]; exists g; auto.
+        -- intros [[g [Hg' Rg]] | [g [Hg' Rg]]]; exists g; split; auto;
+             apply (gmerge_in row_cmp good_row row_cmp_heq gsT nw GgT Gnw g); auto.
+    + destruct (gevals_nth G _ _ dl i (XPrim PArr [XVar (k - S i)]) Hdl) as [w [Hw Gw]].
+      { rewrite nth_error_map, (nth_error_seq' 0 k i Hik). reflexivity. }
+      cbn [Nat.add] in Gw. rewrite geval_prim in Gw. cbn [gevals geval] in Gw. rewrite EnvI in Gw.
+      cbn [prim_sem] in Gw. injection Gw as <-.
+      exists nw, nvs. auto.
+Qed.
