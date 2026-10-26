@@ -69,8 +69,7 @@
   const ghostOf = el => {
     const g = document.createElement("div");
     g.className = "ol-drag-ghost";
-    const label = el.dataset.dragLabel || (el.innerText || "").trim().split("
-")[0];
+    const label = el.dataset.dragLabel || (el.innerText || "").trim().split("\n")[0];
     g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint">Drop outside the window to open it in a new one</div>';
     g.firstChild.textContent = label;
     Object.assign(g.style, {
