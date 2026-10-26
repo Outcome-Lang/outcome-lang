@@ -1728,6 +1728,9 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
     ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
     ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
+    ("exec_input", (ROutput, [ TyInt; TyInt; TyStr; TyStr; TyStr ]), "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)");
+    ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
+    ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
     ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
     ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
     ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
@@ -1747,7 +1750,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
    and one host fact. *)
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
-    ("pty_progress", []); ("exec_done", []); ("folder_picked", []); ("notice_clicked", []);
+    ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
     ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []) ]
 
 (* required, like the page's: one process per id, one title per window *)

@@ -441,6 +441,7 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   bool mouse = Bool_val(at_mouse);
 #ifdef _WIN32
   ensure_msg_window();
+  HWND before = GetForegroundWindow();
 #endif
   webview_t w = webview_create(Bool_val(debug), nullptr);
   if (!w) caml_failwith("could not create the window (on Windows, the WebView2 runtime is needed)");
@@ -454,7 +455,12 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   if (frameless) SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
   if (HICON big = icon_of(256)) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
   if (HICON small = icon_of(GetSystemMetrics(SM_CXSMICON))) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
-  if (mouse) {
+  // OL_DESKTOP_BACKGROUND (tests): off screen, at the bottom, and the
+  // window that had the focus gets it back
+  if (getenv("OL_DESKTOP_BACKGROUND")) {
+    SetWindowPos(hwnd, HWND_BOTTOM, -3000, 40, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    if (before) SetForegroundWindow(before);
+  } else if (mouse) {
     POINT p;
     RECT r;
     GetCursorPos(&p);

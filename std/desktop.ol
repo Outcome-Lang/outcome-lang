@@ -30,6 +30,14 @@
 //                                    carriage returns dropped); code -1: it
 //                                    could not be started, and out says why
 //
+//   exec_input(rid, id, cmd, cwd, stdin)  the same, with stdin as its standard
+//                                    input (a commit message for git commit -F -)
+//   pipe(rid, id, cmd, cwd)          run cmd, and give what it prints (at most
+//                                    4 MB) to the pages rather than to a tick:
+//                                    widgets read it with olhost.text.get(id)
+//                                    and olhost.text.watch(id, cb)
+//   piped(rid, id, code)             it ended with this code
+//
 // Choosing a folder, with the OS's own dialog:
 //   pick_folder(rid, key, title)     open it (one at a time; after this tick)
 //   folder_picked(rid, key, path)    what was chosen, "" when cancelled; key
@@ -95,6 +103,9 @@ input  pty_progress(rid: int, id: int, phase: int, pct: int)
 
 output exec(rid: int, id: int, cmd: str, cwd: str)
 input  exec_done(rid: int, id: int, code: int, out: str)
+output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
+output pipe(rid: int, id: int, cmd: str, cwd: str)
+input  piped(rid: int, id: int, code: int)
 
 output pick_folder(rid: int, key: int, title: str)
 input  folder_picked(rid: int, key: int, path: str)

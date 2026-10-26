@@ -333,12 +333,25 @@ value ol_pty_free(value vh) {
 
    No terminal: the command's standard output and error go to one pipe, read
    to the end (at most EXEC_MAX bytes kept), and its exit comes back as one
-   event with everything it printed. Jobs are numbered apart from terminals. */
+   event with everything it printed. Its standard input is the text given
+   (none: empty). Jobs are numbered apart from terminals. */
 
-#define EXEC_MAX (256 * 1024)
+#define EXEC_MAX (4 * 1024 * 1024)
 static volatile LONG next_job = 1;
 
 struct job { int h; HANDLE out_r, proc; };
+struct feed { HANDLE w; char *data; size_t len; };
+
+static DWORD WINAPI job_feeder(LPVOID p) {
+  struct feed *f = p;
+  const char *q = f->data;
+  size_t left = f->len;
+  DWORD n;
+  while (left > 0 && WriteFile(f->w, q, (DWORD)(left > 65536 ? 65536 : left), &n, NULL) && n > 0) { q += n; left -= n; }
+  CloseHandle(f->w);
+  free(f->data); free(f);
+  return 0;
+}
 
 static DWORD WINAPI job_reader(LPVOID p) {
   struct job *j = p;
@@ -360,18 +373,24 @@ static DWORD WINAPI job_reader(LPVOID p) {
   return 0;
 }
 
-value ol_exec_spawn(value cmd, value cwd, value extra) {
-  CAMLparam3(cmd, cwd, extra);
+value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
+  CAMLparam4(cmd, cwd, extra, input);
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
-  HANDLE out_r, out_w;
+  HANDLE out_r, out_w, in_r = NULL, in_w = NULL;
   if (!CreatePipe(&out_r, &out_w, &sa, 0)) caml_failwith("CreatePipe");
   SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+  size_t ilen = caml_string_length(input);
+  HANDLE nul = INVALID_HANDLE_VALUE;
+  if (ilen > 0) {
+    if (!CreatePipe(&in_r, &in_w, &sa, 0)) caml_failwith("CreatePipe");
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+  } else
+    nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
   STARTUPINFOW si;
   memset(&si, 0, sizeof si);
   si.cb = sizeof si;
   si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = nul; si.hStdOutput = out_w; si.hStdError = out_w;
+  si.hStdInput = ilen > 0 ? in_r : nul; si.hStdOutput = out_w; si.hStdError = out_w;
   wchar_t *wcmd = wide(String_val(cmd));
   wchar_t *wcwd = caml_string_length(cwd) ? wide(String_val(cwd)) : NULL;
   wchar_t *env = env_block(extra);
@@ -381,13 +400,21 @@ value ol_exec_spawn(value cmd, value cwd, value extra) {
   free(wcmd); free(wcwd); free(env);
   CloseHandle(out_w);
   if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  if (in_r) CloseHandle(in_r);
   if (!ok) {
     CloseHandle(out_r);
+    if (in_w) CloseHandle(in_w);
     char msg[128];
     snprintf(msg, sizeof msg, "could not start the command (Windows error %lu)", (unsigned long)err);
     caml_failwith(msg);
   }
   CloseHandle(pi.hThread);
+  if (in_w) {
+    struct feed *f = malloc(sizeof *f);
+    f->w = in_w; f->len = ilen; f->data = malloc(ilen);
+    memcpy(f->data, String_val(input), ilen);
+    CloseHandle(CreateThread(NULL, 0, job_feeder, f, 0, NULL));
+  }
   struct job *j = malloc(sizeof *j);
   j->h = (int)InterlockedIncrement(&next_job);
   j->out_r = out_r; j->proc = pi.hProcess;
@@ -497,7 +524,7 @@ value ol_pty_free(value vh) {
 
 /* ---------- commands run to completion (exec), as on Windows ---------- */
 
-#define EXEC_MAX (256 * 1024)
+#define EXEC_MAX (4 * 1024 * 1024)
 static int next_job = 1;
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -525,8 +552,27 @@ static void *job_reader(void *p) {
   return NULL;
 }
 
-value ol_exec_spawn(value cmd, value cwd, value extra) {
-  CAMLparam3(cmd, cwd, extra);
+struct feed { int fd; char *data; size_t len; };
+
+static void *job_feeder(void *p) {
+  struct feed *f = p;
+  size_t off = 0;
+  while (off < f->len) {
+    ssize_t n = write(f->fd, f->data + off, f->len - off);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    off += (size_t)n;
+  }
+  close(f->fd);
+  free(f->data); free(f);
+  return NULL;
+}
+
+value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
+  CAMLparam4(cmd, cwd, extra, input);
+  size_t ilen = caml_string_length(input);
+  int ins[2] = { -1, -1 };
+  if (ilen > 0 && pipe(ins) != 0) caml_failwith("pipe failed");
   char *c = strdup(String_val(cmd));
   char *d = strdup(String_val(cwd));
   int n = 0;
@@ -539,8 +585,8 @@ value ol_exec_spawn(value cmd, value cwd, value extra) {
   pid_t pid = fork();
   if (pid < 0) caml_failwith("fork failed");
   if (pid == 0) {
-    int nul = open("/dev/null", O_RDONLY);
-    if (nul >= 0) dup2(nul, 0);
+    if (ilen > 0) { dup2(ins[0], 0); close(ins[0]); close(ins[1]); }
+    else { int nul = open("/dev/null", O_RDONLY); if (nul >= 0) dup2(nul, 0); }
     dup2(fds[1], 1); dup2(fds[1], 2);
     close(fds[0]); close(fds[1]);
     if (d[0]) (void)chdir(d);
@@ -549,6 +595,15 @@ value ol_exec_spawn(value cmd, value cwd, value extra) {
     _exit(127);
   }
   close(fds[1]);
+  if (ilen > 0) {
+    close(ins[0]);
+    struct feed *f = malloc(sizeof *f);
+    f->fd = ins[1]; f->len = ilen; f->data = malloc(ilen);
+    memcpy(f->data, String_val(input), ilen);
+    pthread_t th;
+    if (pthread_create(&th, NULL, job_feeder, f) == 0) pthread_detach(th);
+    else { close(ins[1]); free(f->data); free(f); }
+  }
   free(c); free(d);
   for (int i = 0; env[i]; i++) free(env[i]);
   free(env);

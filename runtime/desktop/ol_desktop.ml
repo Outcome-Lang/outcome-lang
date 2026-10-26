@@ -61,7 +61,7 @@ external pty_resize : int -> int -> int -> unit = "ol_pty_resize"
 external pty_kill : int -> unit = "ol_pty_kill"
 external pty_free : int -> unit = "ol_pty_free"
 external pty_poll : unit -> (int * int * int * string) list = "ol_pty_poll"
-external exec_spawn : string -> string -> string list -> int = "ol_exec_spawn"
+external exec_spawn : string -> string -> string list -> string -> int = "ol_exec_spawn"
 
 let ev_data = 0
 let ev_exit = 1
@@ -450,13 +450,18 @@ let page_data id bytes =
   let js = data_js id bytes in
   Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
 
+(* what the last command of each pipe id printed, for the pages (olhost.text) *)
+let texts : (int, string) Hashtbl.t = Hashtbl.create 8
+let text_js id s = Printf.sprintf "olhost._text(%d,\"%s\")" id (base64 s)
+
 (* a window's page, once it runs: everything printed so far *)
 let prime (w : win) =
   if not w.primed then begin
     w.primed <- true;
     Hashtbl.iter
       (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
-      hist
+      hist;
+    Hashtbl.iter (fun id s -> wv_eval w.wid (text_js id s)) texts
   end
 
 let spawn id cmd cwd =
@@ -484,20 +489,23 @@ let spawn id cmd cwd =
       Hashtbl.replace procs id p;
       Queue.add ("pty_exit", [ vint id; vint (-1) ]) pending
 
-(* commands run to completion: job handle -> the app's id for it *)
-let jobs : (int, int) Hashtbl.t = Hashtbl.create 8
+(* commands run to completion: job handle -> the app's id for it, and
+   whether what it prints goes to the pages (pipe) rather than to a tick *)
+let jobs : (int, int * bool) Hashtbl.t = Hashtbl.create 8
 
 (* what a command prints, as text: at most 64 kB, without carriage returns *)
 let exec_text s =
   let s = if String.length s > 65536 then String.sub s 0 65536 else s in
   String.concat "" (String.split_on_char '\r' s)
 
-let exec id cmd cwd =
+let exec ?(input = "") ?(to_page = false) id cmd cwd =
   let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
   (* git status takes no index lock beside the agents' own git commands *)
-  match exec_spawn cmd cwd [ "GIT_OPTIONAL_LOCKS=0"; "GIT_TERMINAL_PROMPT=0"; "OL_EXEC=" ^ string_of_int id ] with
-  | h -> Hashtbl.replace jobs h id
-  | exception Failure m -> Queue.add ("exec_done", [ vint id; vint (-1); vstr m ]) pending
+  match exec_spawn cmd cwd [ "GIT_OPTIONAL_LOCKS=0"; "GIT_TERMINAL_PROMPT=0"; "OL_EXEC=" ^ string_of_int id ] input with
+  | h -> Hashtbl.replace jobs h (id, to_page)
+  | exception Failure m ->
+      if to_page then Queue.add ("piped", [ vint id; vint (-1) ]) pending
+      else Queue.add ("exec_done", [ vint id; vint (-1); vstr m ]) pending
 
 let kill (p : proc) =
   Hashtbl.remove procs p.id;
@@ -747,6 +755,14 @@ let tick ?viewer (given : (string * C.value list) list) =
       List.iter
         (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> exec (Z.to_int id) cmd cwd | _ -> ())
         (rows "exec");
+      List.iter
+        (function
+          | [ _; C.VInt id; C.VStr cmd; C.VStr cwd; C.VStr input ] -> exec ~input (Z.to_int id) cmd cwd
+          | _ -> ())
+        (rows "exec_input");
+      List.iter
+        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> exec ~to_page:true (Z.to_int id) cmd cwd | _ -> ())
+        (rows "pipe");
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
        | [ _; C.VInt key; C.VStr t ] :: _ ->
@@ -808,9 +824,16 @@ and drain () =
       end
       else if kind = ev_exec then
         match Hashtbl.find_opt jobs h with
-        | Some id ->
+        | Some (id, false) ->
             Hashtbl.remove jobs h;
             Queue.add ("exec_done", [ vint id; vint code; vstr (exec_text data) ]) pending
+        | Some (id, true) ->
+            Hashtbl.remove jobs h;
+            let text = String.concat "" (String.split_on_char '\r' data) in
+            Hashtbl.replace texts id text;
+            let js = text_js id text in
+            Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows;
+            Queue.add ("piped", [ vint id; vint code ]) pending
         | None -> ())
     evs
 

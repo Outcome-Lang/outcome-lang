@@ -10,6 +10,8 @@
   const HIST_MAX = 2 * 1024 * 1024; // bytes of output kept per process, replayed to a new view
   const hist = new Map(); // pty id -> { chunks: Uint8Array[], size }
   const subs = new Map(); // pty id -> Set of callbacks
+  const texts = new Map(); // pipe id -> the text its command printed
+  const watchers = new Map(); // pipe id -> Set of callbacks
   const decode = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 
   const host = {
@@ -27,6 +29,23 @@
       for (const cb of subs.get(id) || []) cb(bytes);
     },
     _forget(id) { hist.delete(id); },
+    // what a pipe(rid, id, cmd, cwd) printed: olhost.text.get(id), and
+    // olhost.text.watch(id, cb) for each new output (returns a function that stops it)
+    _text(id, s) {
+      const b = decode(s);
+      const t = new TextDecoder().decode(b);
+      texts.set(id, t);
+      for (const cb of watchers.get(id) || []) cb(t);
+    },
+    text: {
+      get: id => texts.get(id),
+      watch(id, cb) {
+        if (!watchers.has(id)) watchers.set(id, new Set());
+        watchers.get(id).add(cb);
+        if (texts.has(id)) cb(texts.get(id));
+        return () => { const s = watchers.get(id); if (s) s.delete(cb); };
+      },
+    },
     pty: {
       // cb(Uint8Array) for everything the process printed so far, then for each new chunk;
       // returns a function that stops it
