@@ -1210,7 +1210,17 @@ let tick ?viewer (given : (string * C.value list) list) =
    draws (node, text, attr) is drawn into the elements of the app's page with
    data-term="ID" (olhost._term). Keys, pastes and focus there, and their
    size in cells, are its inputs key, paste, focus and size. *)
-type vterm = { mutable ist : C.ist; mutable trid : int; tbuf : Buffer.t; mutable tail : string; mutable drawn : string }
+(* dirty: its state changed since it was last drawn (only those are drawn
+   again: a draw is a tick of the program, and every wake would otherwise
+   draw every terminal) *)
+type vterm = {
+  mutable ist : C.ist;
+  mutable trid : int;
+  tbuf : Buffer.t;
+  mutable tail : string;
+  mutable drawn : string;
+  mutable dirty : bool;
+}
 
 let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
 let term_fuel = 100_000
@@ -1307,6 +1317,7 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   match C.ist_tick t.ist facts with
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (((i, _), _), out) ->
+      if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
       t.ist <- i;
       (* what the program in it asked for: a title (the latest, at most one a
          second: flush_titles), the bell (at most one a second), progress and
@@ -1349,7 +1360,9 @@ let vterm id =
       | Some tp ->
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
-          let t = { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = "" } in
+          let t =
+            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
+          in
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
              a terminal saved before it had a terminal program (its text only) has that text *)
@@ -1373,7 +1386,10 @@ let term_page (t : vterm) =
   match !app.Olart.terminal with
   | None -> ""
   | Some tp -> (
-      match C.tick term_fuel tp.Olart.prog t.ist.C.ist_db (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
+      (* incrementally, from its carried state (IncrState.ist_tick_spec: the
+         same outputs as a full tick); a draw changes nothing, so the carried
+         state stays as it was *)
+      match C.ist_tick t.ist (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
       | None -> ""
       | Some (_, out) ->
           let b = Buffer.create 8192 in
@@ -1400,6 +1416,7 @@ let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
 (* what came for each terminal since the last wake, a tick each; then each
    page that changed, to every window *)
 let flush_terms () =
+  let t0 = now () and drew = ref 0 in
   Hashtbl.iter
     (fun id (t : vterm) ->
       if Buffer.length t.tbuf > 0 then begin
@@ -1409,7 +1426,7 @@ let flush_terms () =
         t.tail <- String.sub s cut (String.length s - cut);
         if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
       end;
-      let page = term_page t in
+      let page = if t.dirty then (t.dirty <- false; incr drew; term_page t) else "" in
       if page <> "" && page <> t.drawn then begin
         if trace && t.drawn = "" then
           (match Hashtbl.find_opt born id with
@@ -1418,7 +1435,9 @@ let flush_terms () =
         t.drawn <- page;
         Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
       end)
-    vterms
+    vterms;
+  if trace && !drew > 0 then
+    Printf.printf "drew %d of %d terminals: %.1f ms\n%!" !drew (Hashtbl.length vterms) ((now () -. t0) *. 1000.)
 
 let () = prime_terms := fun w -> Hashtbl.iter (fun id (t : vterm) -> if t.drawn <> "" then wv_eval w.wid (term_js id t.drawn)) vterms
 

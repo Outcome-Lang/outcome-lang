@@ -733,14 +733,38 @@ fn urls(t: str) =
 fn in_url(c: int, us: list<span2>) = fold us from false with (u, f) => f || (c >= u.a && c < u.b).
 
 // the runs of a row, left to right; the cursor (at column cx, -1 for none)
-// is a run of its own, and so is each web address
-fn runs(l: ln, cols: int, cx: int) =
+// is a run of its own, and so is each web address. A run is found run by
+// run, not cell by cell: its length is the longest stretch of styles equal
+// to its first (a binary search, each step one comparison of the styles'
+// text), cut at the next of the cursor, an address's start or end, and the
+// row's end (most runs reach it: one comparison). The runs are taken eight
+// at a time (`eights`: one step for each eight columns, `eight`: eight
+// steps), so a row of a few runs takes a few steps, not one per column.
+fn same_run(s: str, at: int, m: int, c: str) = slice(s, at * pw(), m * pw()) == repeat(c, m).
+fn run_len(s: str, at: int, left: int) =
+  let c = slice(s, at * pw(), pw()) in
+  if same_run(s, at, left, c) then left
+  else
+    (fold times(14, 14) from (lo: 1, hi: left) with (e, b) =>
+       if b.hi - b.lo <= 1 then b
+       else let mid = (b.lo + b.hi) / 2 in if same_run(s, at, mid, c) then b with (lo: mid) else b with (hi: mid)).lo.
+fn cut_after(at: int, x: int, lim: int) = if x > at && x < lim then x else lim.
+fn next_cut(at: int, cx: int, us: list<span2>, cols: int) =
+  let l0 = cut_after(at, cx, cut_after(at, cx + 1, cols)) in
+  fold us from l0 with (u, lim) => cut_after(at, u.a, cut_after(at, u.b, lim)).
+type scan = (rs: list<run>, at: int).
+fn run_step(l: ln, cols: int, cx: int, us: list<span2>, a: scan) =
+  if a.at >= cols then a
+  else
+    let lim = next_cut(a.at, cx, us, cols) in
+    let n = if a.at == cx then 1 else run_len(l.s, a.at, lim - a.at) in
+    let pc = slice(l.s, a.at * pw(), pw()) ++ (if a.at == cx then "#" else "") ++ (if in_url(a.at, us) then "@" else "") in
+    (rs: (at: a.at, n: n, pc: pc) :: a.rs, at: a.at + n).
+fn runs(l: ln, cols: int, cx: int, eights: list<str>, eight: list<str>) =
   let us = if find(l.t, "http", 0) < 0 then nil<span2> else urls(l.t) in
-  let r = fold enumerate(times(cols, 10000)) from (rs: nil<run>, cur: (at: cols, n: 0, pc: "")) with (e, a) =>
-            let pc = slice(l.s, e.0 * pw(), pw()) ++ (if e.0 == cx then "#" else "") ++ (if in_url(e.0, us) then "@" else "") in
-            if a.cur.n > 0 && pc == a.cur.pc then a with (cur: a.cur with (at: e.0, n: a.cur.n + 1))
-            else (rs: if a.cur.n > 0 then a.cur :: a.rs else a.rs, cur: (at: e.0, n: 1, pc: pc)) in
-  if r.cur.n > 0 then r.cur :: r.rs else r.rs.
+  let r = fold eights from (rs: nil<run>, at: 0) with (e, a) =>
+            if a.at >= cols then a else fold eight from a with (f, b) => run_step(l, cols, cx, us, b) in
+  rev(r.rs).
 
 view screen_rows(y: int, t: str, s: str)
 screen_rows(y, t, s) :- row(y, t, s).
@@ -756,11 +780,18 @@ vis(r + off, t, s) :- row(r, t, s), voff_now(off), off > 0, vt_now(v), r >= 0, r
 vis(y, t, s) :- sb(n, t, s), voff_now(off), off > 0, vt_now(v), sbn_now(b), y = n - b + off, y >= 0, y < off, y < v.rows.
 key vis(y).
 
+// the lists runs() steps along, made once a draw: one item for each eight
+// columns, and eight items
+view cells_now(eights: list<str>, eight: list<str>)
+cells_now(times((v.cols + 7) / 8, 10000), times(8, 8)) :- draw(_), vt_now(v).
+key cells_now().
+
 // the spans of each row: k-th run of row y, its text and style
 view cell_run(y: int, k: int, text: str, style: str, url: bool)
 cell_run(y, k, join(split(slice_chars(t, r.at, r.n), pad())), style_of(slice(r.pc, 0, pw()), find(r.pc, "#", 0) >= 0),
          find(r.pc, "@", 0) >= 0) :-
-  draw(_), vis(y, t, s), vt_now(v), cursor_at(cx0, cy0), voff_now(off), cx = cx0, cy = cy0 + off, (k, r) in enumerate(runs((t: t, s: s), v.cols, if cy == y then cx else -1)),
+  draw(_), vis(y, t, s), vt_now(v), cursor_at(cx0, cy0), voff_now(off), cx = cx0, cy = cy0 + off, cells_now(c8, c1),
+  (k, r) in enumerate(runs((t: t, s: s), v.cols, if cy == y then cx else -1, c8, c1)),
   k >= 0, k < 1000, y >= 0.
 key cell_run(y, k).
 
