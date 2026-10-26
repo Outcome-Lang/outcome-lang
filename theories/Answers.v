@@ -7,7 +7,8 @@
     its [not] literals as facts that must be absent, and at most one other
     fact it reads as one that must exist) and proves their disjunction.
 
-    Main result: [answer_sound]. *)
+    Main results: [answer_sound]; [tick_answers] for one tick; and
+    [reach_answers] for every tick of every run of the platform. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith Sorting.Permutation.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static.
@@ -1126,9 +1127,9 @@ Definition answers_ok (p : prog) (I : props) (A : list (rel * nat * list (rel * 
   forallb (fun a => match a with (src, kr, targets) => answer_ok (decls p) I src kr targets (concat (strata p)) end) A.
 
 (** In a tick that runs, every declared [answers src(k) by ...] holds: each
-    [src] fact of the tick (inputs included) has a target fact of the same
-    tick agreeing on the named columns. Output facts of the tick are
-    exactly the [out] the tick sends. *)
+    [src] fact of the tick's facts [d] (what [run_strata] computes; inputs
+    included) has a target fact of the same tick agreeing on the named
+    columns. Output facts of the tick are exactly the [out] the tick sends. *)
 Theorem tick_answers : forall fuel p I st inp st' out A,
   wf_prog p = true -> props_ok p I = true ->
   db_ok (decls p) st -> db_ok (decls p) inp ->
@@ -1136,7 +1137,8 @@ Theorem tick_answers : forall fuel p I st inp st' out A,
   (forall f, In f inp -> inv_fact I (in_db inp) f) ->
   answers_ok p I A = true ->
   tick fuel p st inp = Some (st', out) ->
-  exists d, (forall f, In f inp -> In f d) /\
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+            (forall f, In f inp -> In f d) /\
             (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
             forall src kr targets qv, In (src, kr, targets) A -> In (src, qv) d ->
               exists t ko hv, In (t, ko) targets /\ In (t, hv) d /\ nth_error hv ko = nth_error qv kr.
@@ -1148,11 +1150,33 @@ Proof.
   destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hd Hall].
   assert (Hm : strata_model (strata p) (in_db (add_facts inp st)) (in_db d))
     by (eapply run_strata_model; eauto using wf_strata_ok).
-  exists d. split; [| split].
+  exists d. split; [reflexivity | split; [| split]].
   - intros f Hf. apply (strata_model_sub _ _ _ Hm). apply add_facts_in. exact Hf.
   - intros f. rewrite <- Hout, outputs_eq. apply filter_In.
   - intros src kr targets qv Hin Hq.
     unfold answers_ok in HA. rewrite forallb_forall in HA. specialize (HA _ Hin). simpl in HA.
     eapply answer_sound; [exact HA | apply typed_db, Hd | exact Hall | apply wf_defs, Hwf | | exact Hq].
     intros rq f Hrq Hc. exact (strata_closed _ _ _ Hm (wf_strat p Hwf) rq f Hrq Hc).
+Qed.
+
+(** Every tick of every run ([Platform.reach_ev]: any sequence of events
+    from [init]), with the hypotheses the compiler discharges: the program
+    checks, the initial facts (well typed, meeting the properties), and
+    [answers_ok] (through [Cache.answers_ok_c_sound]). *)
+Theorem reach_answers : forall fuel p S U init A st ev st' out,
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
+  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
+  db_okb (decls p) init = true -> inv_check I init init = true ->
+  answers_ok p I A = true ->
+  reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
+  exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+            (forall f, In f (inputs_of (decls p) S ev) -> In f d) /\
+            (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
+            forall src kr targets qv, In (src, kr, targets) A -> In (src, qv) d ->
+              exists t ko hv, In (t, ko) targets /\ In (t, hv) d /\ nth_error hv ko = nth_error qv kr.
+Proof.
+  intros fuel p S U init A st ev st' out I Hwf Hok HU Hdb Hinit HA Hr Ht.
+  destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hr) as [Hst Hinv].
+  exact (tick_answers fuel p I st _ st' out A Hwf Hok Hst (inputs_db_ok _ S ev) Hinv
+           (fun f Hf => inputs_inv _ S U ev f HU Hf) HA Ht).
 Qed.

@@ -980,29 +980,14 @@ Proof.
   destruct (VMap.find (VStr x) m) as [e|] eqn:E; [| contradiction]. exists e. apply in_elements, E.
 Qed.
 
-Lemma fold_facts_gen : forall (keep : rel -> bool) (l : list (value * rentry)) acc f,
-  In f (fold_left (fun a p => (fun k e acc => match k with VStr r => if keep r then fst e ++ acc else acc | _ => acc end)
-                                (fst p) (snd p) a) l acc) <->
-  In f acc \/ exists r e, In (VStr r, e) l /\ keep r = true /\ In f (fst e).
-Proof.
-  intros keep. induction l as [|[k e] l IH]; intros acc f; simpl.
-  - split; [auto | intros [H | [r [e [[] _]]]]; exact H].
-  - rewrite IH. split.
-    + intros [H | [r [e' [H1 H2]]]]; [| right; exists r, e'; auto].
-      destruct k; try (left; exact H). destruct (keep s) eqn:Ek; [| left; exact H].
-      apply in_app_iff in H as [H | H]; [right; exists s, e; auto | left; exact H].
-    + intros [H | [r [e' [[H1 | H1] [H2 H3]]]]].
-      * left. destruct k; try exact H. destruct (keep s); [apply in_app_iff; right |]; exact H.
-      * injection H1 as -> ->. left. cbn. rewrite H2. apply in_app_iff. left. exact H3.
-      * right. exists r, e'. auto.
-Qed.
-
 Lemma rm_facts_in : forall keep m f, In f (rm_facts keep m) <-> exists r, keep r = true /\ In f (rm_get m (VStr r)).
 Proof.
-  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), VMap.fold_1, fold_facts_gen. split.
-  - intros [[] | [r [e [H1 [H2 H3]]]]]. exists r. split; [exact H2 |]. unfold rm_get. apply in_elements in H1. rewrite H1. exact H3.
-  - intros [r [H1 H2]]. right. unfold rm_get in H2. destruct (VMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
-    exists r, e. split; [apply in_elements, E |]. auto.
+  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), in_flat_map. split.
+  - intros [[k e] [H1 H2]]. cbn [fst snd] in H2. destruct k; try contradiction.
+    destruct (keep s) eqn:Ek; [| contradiction]. exists s. split; [exact Ek |].
+    unfold rm_get. apply in_elements in H1. rewrite H1. exact H2.
+  - intros [r [H1 H2]]. unfold rm_get in H2. destruct (VMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
+    exists (VStr r, e). split; [apply in_elements, E |]. cbn [fst snd]. rewrite H1. exact H2.
 Qed.
 
 Lemma uniq_In : forall l x, In x (uniq l) <-> In x l.

@@ -35,7 +35,7 @@ let () =
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
-  Server.after_commit := (fun a b -> let t0 = Unix.gettimeofday () in inner a b; share_t := !share_t +. (Unix.gettimeofday () -. t0));
+  Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
   let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
@@ -105,7 +105,7 @@ let () =
         let state' = pst_db pl ps' in
         bump kind 0 1.; bump kind 1 (float (!run + !kept)); bump kind 2 (float !run); bump kind 3 (float !kept);
         bump kind 4 !trun; bump kind 5 (t2 -. t1); bump kind 6 ((t3 -. t2) -. (t2 -. t0));
-        let errs = Server.violations p inputs state' out in
+        let errs = Server.violations p ~before:(Server.db_of st) inputs state' out in
         if errs <> [] then failwith (String.concat "; " errs);
         ignore (Server.commit st (state', out));
         Server.deliver st rid out;

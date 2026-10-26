@@ -172,9 +172,9 @@ sources contain no `Admitted`.
 | `theories/Props.v` | the property checker (`props_ok`, `inv_check`): a decision procedure for booleans, equalities, congruence and linear integer arithmetic | properties hold of every fact of every reachable tick |
 | `theories/Surface.v` | the surface language of properties (operators as written, function calls, `_` columns, required facts), its meaning (`seval`, `sprop_holds`), and its translation to the core (`sxtr`, `tr_sprop`, `tr_cols`) | `tr_eval`: a translated expression has the surface value in any environment. `tr_sprop_ok`: a translated property holds exactly when the surface one does. `tr_key_ok`: key and answers columns are the ones named. `seval_mono` |
 | `theories/Temporal.v` | `always next` (`next_ok`) | `reach_next`: every new state fact relates to the tick that made it as stated |
-| `theories/Static.v` | keys (`derived_keys_ok`, `state_keys_ok`) | `tick_keys`: keys hold in every reachable tick |
-| `theories/Answers.v` | `answers ... by` (`answers_ok`) | `tick_answers`: every fact of the source has a target fact |
-| `theories/Live.v` | `eventually` certificates (`lcheck`) | `eventually_met`: a goal is made by the deadline on every run |
+| `theories/Static.v` | keys (`derived_keys_ok`, `state_keys_ok`) | `tick_keys`: one tick from a state with the state's keys has the keys of views and outputs on its facts (those `run_strata` computes) and the state's on its next state. `reach_keys`: on every run from a checked initial state, every reachable state and every tick has them |
+| `theories/Answers.v` | `answers ... by` (`answers_ok`) | `tick_answers`: in one tick's facts, every fact of the source has a target fact. `reach_answers`: the same for every tick of every run |
+| `theories/Live.v` | `eventually` certificates (`lcheck`) | `eventually_met`: on a run of committed ticks that contains a trigger tick at or past the deadline, a goal is made by that tick (that such a tick comes is the platform's clock, not proved) |
 | `theories/Platform.v` | input facts from raw events (`inputs_of`), port contracts | `reach_ev_props`, `reach_ev_outputs`, `platform_keys_hold`, `inputs_inv` |
 | `theories/Protocol.v` | the typed message codec | `decode_encode`, `encode_decode`, `decode_typed` |
 | `theories/Json.v` | the JSON decoder for `to net` replies | `json_get_typed`, `json_get_spec`, `json_get_enc` |
@@ -230,5 +230,7 @@ The largest items:
    next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
    research_notes/incremental_evaluation.md) and on by default. Next: fact-level
    deltas inside strata.
-2. **More platform:** cookies, sessions and headers.
+2. **More platform:** cookies, sessions and headers. Outbound HTTP's contracts
+   (`theories/Flow.v`) are proved about ticks that commit; only `--sandbox` keeps
+   rollbacks from depending on secrets (see LANGUAGE.md).
 3. **The proxy, proved** across ticks, and runs as ITrees.

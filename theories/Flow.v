@@ -19,7 +19,23 @@
       columns, are the same in both runs.
 
     Termination-insensitive, as usual: the theorems are about ticks that
-    finish ([Termination.tick_terminates] says they do, given enough fuel). *)
+    finish ([Termination.tick_terminates] says they do, given enough fuel).
+
+    What the theorems do not cover:
+    - Ticks that do not commit. [run] is a run in which every tick succeeds
+      and its next state is kept. Outside [--sandbox], the runtime rolls a
+      tick back (keeps the old state, sends nothing) when a checked outcome
+      fails, when it runs out of fuel, or on a storage error; whether that
+      happens can depend on secrets, and so can every later tick, which then
+      starts from a different state. The guarantee is for [--sandbox], where
+      fuel is unlimited and checked outcomes and ports are banned, and where
+      a tick that cannot be stored stops the server instead of being dropped:
+      every tick it answers commits. (Whether and when a sandboxed server
+      stops is outside the theorem, as is how long a tick takes.)
+    - Other starting states. [flow_check_sound] starts both runs from the
+      program's initial facts. A state carried over from an earlier program,
+      or from before a change of contract, is not covered: facts it holds
+      may have been computed under other labels. *)
 
 From Stdlib Require Import String List Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics.

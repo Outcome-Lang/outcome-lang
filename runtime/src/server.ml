@@ -436,27 +436,57 @@ let release fd =
 
 (* ---------- ticks ---------- *)
 
-(* The current state, with what incremental ticks carry from one tick to
-   the next: an [IncrState.ist], abstract outside this module, so that it is
-   only ever built by the three functions [IncrState.ist_built] covers. *)
+(* The current state, with what the server carries from one tick to the
+   next: a [Carried.cst] (what incremental ticks carry, and each viewer
+   relation's facts both ways), abstract outside this module, so that it is
+   only ever built by the three functions [Carried.cst_built] covers; and
+   each committed change as a [Carried.cstep], built only by [cst_tick] and
+   [cst_set], so always right ([Carried.step_built_ok]: its facts added and
+   removed are the difference of its two states). *)
 module Cur : sig
   type t
-  val make : int -> prog -> db -> t (* [ist_new] *)
-  val with_db : t -> db -> t (* [ist_with] *)
-  val tick : t -> db -> (t * db) option (* [ist_tick]: the next one, and the outputs *)
+  type step
+  val make : int -> prog -> rel list -> (rel * int list) list -> db -> t (* [cst_new], with the viewer relations and keys *)
+  val set : t -> db -> step (* [cst_set]: any new state *)
+  val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
+  val prev : step -> t (* the step's state before ([sp_old]) *)
+  val next : step -> t (* and after ([sp_new]) *)
+  val adds : step -> db (* the facts it gained *)
+  val dels : step -> db (* and lost *)
+  (* [Carried.share_step]: the open relations' messages, and further
+     messages per connection *)
+  val share : rel list -> ((rel * rel) * int) list -> int list -> step -> string list * (int * string list) list
+  val snap : t -> rel -> (rel * int) option -> int -> string list (* [Carried.snap_step] *)
+  val rows : t -> rel -> db (* [Carried.cst_rows]: one relation's facts *)
+  val key_ok : step -> rel -> int list -> bool (* [Carried.key_step]: a key on the step's new state *)
+  val answers : step -> db -> rel -> int list -> rel -> int list -> bool (* [Carried.answers_rows] on the new state *)
   val db : t -> db
   val prog : t -> prog
   val fuel : t -> int
   val carried : t -> bool (* holds a [pstate] *)
+  val same : t -> t -> bool
 end = struct
-  type t = ist
-  let make = ist_new
-  let with_db = ist_with
-  let tick i inputs = match ist_tick i inputs with Some (((i', _), _), out) -> Some (i', out) | None -> None
-  let db i = i.ist_db
-  let prog = ist_prog
-  let fuel i = i.ist_fuel
-  let carried i = i.ist_ps <> None
+  type t = cst
+  type step = cstep
+  let make = cst_new
+  let set = cst_set
+  let tick = cst_tick
+  let prev s = s.sp_old
+  let next s = s.sp_new
+  let adds s = s.sp_adds
+  let dels s = s.sp_dels
+  let share opens scs cs s =
+    let texts, per = share_step opens scs (List.map Zint.z_of_int cs) s in
+    (texts, List.map (fun (c, ts) -> (Zint.int_of_z c, ts)) per)
+  let snap t r sc conn = snap_step t r sc (Zint.z_of_int conn)
+  let rows = cst_rows
+  let key_ok = key_step
+  let answers s = answers_rows s.sp_new
+  let db = cst_db
+  let prog = cst_prog
+  let fuel = cst_fuel
+  let carried = cst_carried
+  let same a b = a == b
 end
 
 type state = {
@@ -466,24 +496,41 @@ type state = {
   mutable ticks : int;
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
   mutable store : Storage.t option;
+  mutable nfacts : int; (* how many facts the state has (for the log) *)
 }
 
 (* the current state *)
 let db_of st = Cur.db st.cur
 
+(* the viewer relations of the program's scoped shares *)
+let viewers (p : Elab.program) = List.map Lexer.intern (List.sort_uniq compare (List.map (fun (_, (v, _)) -> v) p.Elab.scopes))
+
+let is_state (p : Elab.program) r =
+  match List.assoc_opt r p.Elab.rels with Some { Elab.role = Ast.RState; _ } -> true | _ -> false
+
+(* the keys checked at run time on state relations: [Carried] keeps which
+   hold, and checks them from each tick's delta *)
+let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state p r then Some (Lexer.intern r, ks) else None) p.Elab.keys
+
+(* a carried state for [db] *)
+let new_cur f (p : Elab.program) db = Cur.make f p.Elab.prog (viewers p) (state_keys p) db
+
 (* makes [s] the current state (with nothing carried for incremental ticks) *)
-let set_db st s = st.cur <- Cur.with_db st.cur s
+let set_db st s =
+  st.cur <- Cur.next (Cur.set st.cur s);
+  st.nfacts <- List.length s
 
 (* `ol run --dev`: the program runs before it is proved, so its properties
    are checked on every tick too (the ones about a fact's own columns). *)
 let dev_mode = ref false
 
-(* Writes the tick's state change; the response is only sent after this. *)
-let persist st state' =
+(* Writes a step's state change (its delta, [Carried.step_ok]: exactly the
+   difference of its two states); the response is only sent after this. *)
+let persist st (sp : Cur.step) =
   match st.store with
   | Some s ->
       let c0 = Unix.gettimeofday () in
-      st.written <- Storage.write s ~old_state:(db_of st) ~new_state:state' ~last_rid:st.last_rid;
+      st.written <- Storage.write_delta s ~dels:(Cur.dels sp) ~adds:(Cur.adds sp) ~last_rid:st.last_rid;
       (* a commit of its own (group commits are counted by Server.in_group) *)
       if (not !Storage.in_group) && st.written <> (0, 0) then Metrics.commit (Unix.gettimeofday () -. c0)
   | None -> st.written <- (0, 0)
@@ -516,16 +563,39 @@ let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
 
-let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : string list =
-  let role_db name =
-    match List.assoc_opt name p.Elab.rels with
-    | Some { Elab.role = Ast.RState; _ } -> state'
-    | _ -> out
+(* [key name ks] and [answered f src k t kt] check a key and an answer on
+   the next state for state relations, and [state_rows r] gives its facts of
+   [r]; [state']: the next state, as a list only if some check reads it (dev
+   mode's properties). Keys and answers of other relations are checked
+   against the tick's facts of them, as their proved forms say
+   ([Static.tick_keys], [Answers.tick_answers]): its inputs, its outputs,
+   and its views, which the tick does not keep, so they are computed again
+   from the state [before] it ([Partition.tick_d]), only when a check is
+   about a view. *)
+let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~answered ~state_rows (state' : db Lazy.t)
+    (out : db) : string list =
+  let state_rel name = is_state p name in
+  let state' = if !dev_mode then Lazy.force state' else [] in
+  let derived =
+    lazy (match tick_d (fuel ()) p.Elab.prog (Lazy.force before) inputs with Some (d, _) -> Some d | None -> None)
   in
+  (* the tick's facts of a relation that is not state ([None]: they could
+     not be computed again) *)
+  let tick_db name =
+    match List.assoc_opt name p.Elab.rels with
+    | Some { Elab.role = Ast.RInput; _ } -> Some inputs
+    | Some { Elab.role = Ast.ROutput; _ } -> Some out
+    | _ -> Lazy.force derived
+  in
+  let lost = "the tick's facts could not be computed again to check it" in
   let key_errs =
     List.filter_map
       (fun (name, ks) ->
-        if key_check (role_db name) name ks then None
+        let ok =
+          if state_rel name then Some (key name ks) else Option.map (fun d -> key_check d name ks) (tick_db name)
+        in
+        if ok = None then Some (Printf.sprintf "key %s: %s" name lost)
+        else if ok = Some true then None
         else
           let cols = match List.assoc_opt name p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
           let col k = match List.nth_opt cols k with Some (c, _) -> c | None -> string_of_int k in
@@ -536,13 +606,25 @@ let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : strin
   let answer_errs =
     List.concat_map
       (fun (src, k, targets) ->
-        List.filter_map
-          (fun ((r, _) as f) ->
-            if r <> src then None
-            else if List.exists (fun (t, kt) -> answers_check [ f ] (role_db t) src [ k ] t [ kt ]) targets
-            then None
-            else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
-          inputs)
+        let srcs = if state_rel src then Some (state_rows src) else tick_db src in
+        let targets =
+          List.map (fun (t, kt) -> (t, kt, if state_rel t then Some [] else tick_db t)) targets
+        in
+        match srcs with
+        | Some srcs when List.for_all (fun (_, _, d) -> d <> None) targets ->
+            List.filter_map
+              (fun ((r, _) as f) ->
+                if r <> src then None
+                else if
+                  List.exists
+                    (fun (t, kt, d) ->
+                      if state_rel t then answered f src k t kt
+                      else match d with Some d -> answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
+                    targets
+                then None
+                else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
+              srcs
+        | _ -> [ Printf.sprintf "answers %s: %s" src lost ])
       p.Elab.answers
   in
   let prop_errs =
@@ -554,6 +636,24 @@ let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : strin
         (state' @ out)
   in
   key_errs @ answer_errs @ prop_errs
+
+(* on the next state as a list, of a tick from [before] *)
+let violations p ~before inputs (state' : db) out =
+  violations_gen p ~before:(Lazy.from_val before) inputs
+    ~key:(fun name ks -> key_check state' name ks)
+    ~answered:(fun f src k t kt -> answers_check [ f ] state' src [ k ] t [ kt ])
+    ~state_rows:(fun r -> List.filter (fun (r', _) -> r' = r) state')
+    (Lazy.from_val state') out
+
+(* on a step's new state, from its delta: [Carried.key_step_correct] (the
+   same as [key_check] on the new state) and [Carried.answers_rows_correct]
+   (the same as [answers_check] on it) *)
+let violations_step p inputs (sp : Cur.step) out =
+  violations_gen p ~before:(lazy (Cur.db (Cur.prev sp))) inputs
+    ~key:(fun name ks -> Cur.key_ok sp name ks)
+    ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
+    ~state_rows:(fun r -> Cur.rows (Cur.next sp) r)
+    (lazy (Cur.db (Cur.next sp))) out
 
 type outcome = Committed of db | Failed of string
 
@@ -570,9 +670,9 @@ let event_inputs st ev =
 
 (* One tick of the verified core: check the declared outcomes, store the state
    change, and only then make it current. *)
-(* Called after every committed tick with the old and the new state: sends
-   the changes to shared state to the connected clients (below). *)
-let after_commit : (db -> db -> unit) ref = ref (fun _ _ -> ())
+(* Called after every committed step: sends the changes to shared state to
+   the connected clients (below). *)
+let after_commit : (Cur.step -> unit) ref = ref (fun _ -> ())
 
 (* Called with the output facts of every committed tick: sends a port's
    facts to its handler (below). *)
@@ -590,21 +690,12 @@ let deferred : pending Queue.t option ref = ref None
 
 let later f = match !deferred with Some q -> Queue.add (Send f) q | None -> f ()
 
-(* Makes a tick's result current: stores the state change, then hands the
-   outputs on. With [unchanged] (the new state is known to equal the old one:
-   [Parallel.commit_count] compared them), there is nothing to store or to
-   send to replicas, and the current state (with what it carries) stays.
-   [next] is the next state, with what it carries. *)
-let commit_ist ?(unchanged = false) st (next : Cur.t) out : outcome =
-  let state' = Cur.db next in
-  if unchanged then begin
-    st.written <- (0, 0);
-    st.ticks <- st.ticks + 1;
-    later (fun () -> !to_ports out);
-    Committed out
-  end
-  else
-  match persist st state' with
+(* Makes a step current: stores its state change, then hands the outputs
+   on. The step must start from the current state (it is the next state
+   with what it carries, and the delta from the current one). *)
+let commit_step st (sp : Cur.step) out : outcome =
+  if not (Cur.same (Cur.prev sp) st.cur) then invalid_arg "Server.commit_step: a step from another state";
+  match persist st sp with
   | exception e when !Elab.sandbox ->
       (* a sandboxed server never drops a tick quietly: whether it did could
          depend on what the program may not reveal *)
@@ -616,15 +707,25 @@ let commit_ist ?(unchanged = false) st (next : Cur.t) out : outcome =
       Printf.printf "  storage failed: %s (tick rolled back)\n" e;
       Failed "storage failed, so this tick was rolled back\n"
   | () ->
-      let old = db_of st in
-      st.cur <- next;
+      st.cur <- Cur.next sp;
+      st.nfacts <- st.nfacts + List.length (Cur.adds sp) - List.length (Cur.dels sp);
       st.ticks <- st.ticks + 1;
-      later (fun () -> !after_commit old state'; !to_ports out);
+      later (fun () -> !after_commit sp; !to_ports out);
       Committed out
 
-(* commits the next state [state'] (a parallel tick's), with nothing carried
-   for incremental ticks *)
-let commit ?unchanged st (state', out) : outcome = commit_ist ?unchanged st (Cur.with_db st.cur state') out
+(* Commits the next state [state'] (a parallel tick's), with nothing carried
+   for incremental ticks. With [unchanged] (the new state is known to equal
+   the old one: [Parallel.commit_count] compared them), there is nothing to
+   store or to send to replicas, and the current state (with what it
+   carries) stays. *)
+let commit ?(unchanged = false) st (state', out) : outcome =
+  if unchanged then begin
+    st.written <- (0, 0);
+    st.ticks <- st.ticks + 1;
+    later (fun () -> !to_ports out);
+    Committed out
+  end
+  else commit_step st (Cur.set st.cur state') out
 
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
@@ -669,18 +770,18 @@ let serial_tick st inputs =
    state's relation map, its first-key indexes and the previous tick's
    derived facts carry over in [st.cur], strata whose relations did not
    change are not run again, and the next state is computed as a delta. What
-   a tick carries is part of the state it commits ([commit_ist]), so a
+   a tick carries is part of the state it commits ([commit_step]), so a
    rolled-back tick leaves the current one as it was, and a state made
    current some other way (a parallel batch, a restore, a reload) carries
    nothing until its next incremental tick builds it. *)
 let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
 
-let incr_tick st (inputs : db) : (Cur.t * db) option =
+let incr_tick st (inputs : db) : (Cur.step * db) option =
   let p = st.program.Elab.prog and f = fuel () in
   (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
      only ever made for the current ones, but if the program or the fuel
      were changed without it, start again for them *)
-  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- Cur.make f p (db_of st);
+  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
   Cur.tick st.cur inputs
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
@@ -696,17 +797,16 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   let next =
     if !incr_on then incr_tick st inputs
-    else Option.map (fun (state', out) -> (Cur.with_db st.cur state', out)) (serial_tick st inputs)
+    else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
   match next with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
-  | Some (next, out) -> (
-      let state' = Cur.db next in
-      match violations st.program inputs state' out with
+  | Some (sp, out) -> (
+      match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> ( match commit_ist st next out with Failed msg -> failed msg | res -> res))
+      | [] -> ( match commit_step st sp out with Failed msg -> failed msg | res -> res))
 
 (* ---------- parallel ticks ----------
 
@@ -758,10 +858,11 @@ let local_memo : (string list, bool) Hashtbl.t = Hashtbl.create 16
 let local_prog : prog option ref = ref None
 
 let local_tick (p : Elab.program) inputs =
-  if !local_prog != Some p.Elab.prog then begin
-    Hashtbl.reset local_memo;
-    local_prog := Some p.Elab.prog
-  end;
+  (match !local_prog with
+   | Some q when q == p.Elab.prog -> ()
+   | _ ->
+       Hashtbl.reset local_memo;
+       local_prog := Some p.Elab.prog);
   let names = List.sort_uniq compare (List.map fst inputs) in
   match Hashtbl.find_opt local_memo names with
   | Some b -> b
@@ -815,7 +916,7 @@ let grouping = Sys.getenv_opt "OL_GROUP_COMMIT" <> Some "0"
 let in_group st f =
   match st.store with
   | Some s when grouping && !deferred = None ->
-      let q = Queue.create () and before = st.cur and ticks = st.ticks in
+      let q = Queue.create () and before = st.cur and ticks = st.ticks and nfacts = st.nfacts in
       let flush () =
         Queue.iter (function Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res) q
       in
@@ -839,6 +940,7 @@ let in_group st f =
            Printf.printf "  storage failed: %s (the %d ticks of the batch rolled back)\n%!" e (st.ticks - ticks);
            st.cur <- before;
            st.ticks <- ticks;
+           st.nfacts <- nfacts;
            Queue.iter
              (function
                | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
@@ -867,14 +969,15 @@ let drain_some st =
         let local = min n !width in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
         let s = (db_of st) and p = st.program in
-        let ok inputs state' out = violations p inputs state' out = [] in
+        (* the outcomes of a tick on state [before] *)
+        let ok before inputs state' out = violations p ~before inputs state' out = [] in
         (* [Some (d, r)]: [Partition.step_d]'s result (the tick's derived
            facts, and [Parallel.step]'s result: [Partition.step_d_step]);
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
         let jobs = if n > local then Remote.dispatch s (Array.map (fun it -> it.inputs) batch) local else [] in
-        Pool.run pl local (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        Pool.run pl local (fun i -> results.(i) <- (try Some (step_d (ok s) (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
         Remote.collect jobs results Fun.id;
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
@@ -919,7 +1022,7 @@ let drain_some st =
                 let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
-                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
+                let res = resolve (ok cur) (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
                 if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
                 match res with
                 | None -> i
@@ -1060,7 +1163,7 @@ let handle st fd (req : request) =
       let ms = (Unix.gettimeofday () -. t0) *. 1000. in
       Metrics.tick ~kind:"http" ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
       Metrics.reply status;
-      Metrics.log ~n:st.ticks ~kind:"http" ~what:(req.meth ^ " " ^ req.target) ~status ~ms ~facts:(List.length (db_of st))
+      Metrics.log ~n:st.ticks ~kind:"http" ~what:(req.meth ^ " " ^ req.target) ~status ~ms ~facts:st.nfacts
         ~stored:(stored_note st) ();
       (try send fd status headers body with e -> log_error e);
       close ())
@@ -1129,8 +1232,8 @@ let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
       in
       Metrics.tick ~kind ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
       (match res with
-       | Failed msg -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:(List.length (db_of st)) ~stored:note ~failed:msg ()
-       | Committed _ when note <> "" || not quiet -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:(List.length (db_of st)) ~stored:note ()
+       | Failed msg -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:st.nfacts ~stored:note ~failed:msg ()
+       | Committed _ when note <> "" || not quiet -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:st.nfacts ~stored:note ()
        | Committed _ -> ());
       and_then ())
 
@@ -1165,7 +1268,10 @@ let ws_open ?(and_then = ignore) st fd key =
       (match Hashtbl.find_opt conns c with
        | Some w ->
            List.iter
-             (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c (db_of st))))
+             (fun (r, _) ->
+               (* [Carried.snap_step_correct]: [snapshot_texts r (view_of st r c (db_of st))] *)
+               let sc = match List.assoc_opt r st.program.Elab.scopes with Some (v, i) -> Some (Lexer.intern v, i) | None -> None in
+               List.iter (send_ws c) (Cur.snap st.cur (Lexer.intern r) sc c))
              st.program.Elab.shares;
            w.synced <- true
        | None -> ());
@@ -1202,13 +1308,41 @@ let share_texts st =
   fun old_st new_st cs ->
     List.map2 (fun c (_, ts) -> (c, ts)) cs (share_all open_rs scoped_rs old_st new_st (List.map Zint.z_of_int cs))
 
+(* The same messages for a committed step, from its delta:
+   [Carried.share_step], proved ([Carried.share_step_correct], for a step
+   [Carried.step_ok] holds of, which is every step [Cur] makes) to give
+   every connection [c] of [cs] exactly [Share.share_def]'s messages as the
+   open relations' messages followed by the [ts] of each [(c, ts)] in
+   order ([Carried.msgs_for]). Only the connections whose view changed cost
+   more than the changed facts they see. *)
+let step_texts st =
+  let open_rels, scoped_rels =
+    List.partition (fun (r, _) -> not (List.mem_assoc r st.program.Elab.scopes)) st.program.Elab.shares
+  in
+  let open_rs = List.map (fun (r, _) -> Lexer.intern r) open_rels in
+  let scoped_rs =
+    List.map
+      (fun (r, _) ->
+        let v, i = List.assoc r st.program.Elab.scopes in
+        ((Lexer.intern r, Lexer.intern v), i))
+      scoped_rels
+  in
+  fun sp cs -> Cur.share open_rs scoped_rs cs sp
+
+let synced c = match Hashtbl.find_opt conns c with Some w -> w.synced | None -> false
+
 let install_sharing st =
   if st.program.Elab.shares <> [] then begin
-    let texts = share_texts st in
+    let texts = step_texts st in
     after_commit :=
-      fun old_st new_st ->
+      fun sp ->
         let cs = Hashtbl.fold (fun c w acc -> if w.synced then c :: acc else acc) conns [] in
-        List.iter (fun (c, ts) -> List.iter (send_ws c) ts) (texts old_st new_st cs)
+        if cs <> [] then begin
+          let opens, per = texts sp cs in
+          (* each synced connection: the open relations' messages, then its own, in order *)
+          if opens <> [] then List.iter (fun c -> List.iter (send_ws c) opens) cs;
+          List.iter (fun (c, ts) -> if synced c then List.iter (send_ws c) ts) per
+        end
   end
 
 (* New bytes from a connection: one tick per complete text message. *)
@@ -1291,6 +1425,16 @@ let migrate (p : Elab.program) path =
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
 let load_state (p : Elab.program) ~db_path ~import =
   let mk db last_rid store =
+    (* The proofs cover runs that start from a state of state facts only
+       (Static.reach_keys, Live: as the compiler checks of init facts); a
+       stored or imported state has to be one too. *)
+    let not_state = List.filter (fun f -> not (has_role p.Elab.prog.decls State f)) db in
+    if not_state <> [] then begin
+      Printf.eprintf "the stored state has facts of relations that are not state in this program; %d fact%s, e.g.:\n"
+        (List.length not_state) (if List.length not_state = 1 then "" else "s");
+      List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) not_state;
+      exit 1
+    end;
     (* The proofs cover runs that start from a state meeting the properties;
        a stored state (perhaps written by an earlier version of the program)
        has to meet them too. *)
@@ -1312,7 +1456,9 @@ let load_state (p : Elab.program) ~db_path ~import =
           exit 1
         end)
       p.Elab.state_keys;
-    { program = p; cur = Cur.make (fuel ()) p.Elab.prog (add_facts db []); last_rid; ticks = 0; written = (0, 0); store }
+    let db = add_facts db [] in
+    { program = p; cur = new_cur (fuel ()) p db; last_rid; ticks = 0; written = (0, 0); store;
+      nfacts = List.length db }
   in
   match db_path with
   | None -> mk p.Elab.init (first_rid ()) None
@@ -1548,15 +1694,17 @@ let swap st ~db_path (p : Elab.program) =
     Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
       (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
   st.program <- p;
-  st.cur <- Cur.make (fuel ()) p.Elab.prog db
+  st.cur <- new_cur (fuel ()) p db;
+  st.nfacts <- List.length db
 
 (* A remote worker (Remote): computes the ticks of a server's batches. *)
 let serve_worker (p : Elab.program) ~port ~workers =
   Gcconf.apply ();
   let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
-  let ok inputs state' out = violations p inputs state' out = [] in
+  (* the outcomes of a tick on state [before] *)
+  let ok before inputs state' out = violations p ~before inputs state' out = [] in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d ok (fuel ()) p.Elab.prog s inp) with _ -> None)
+  Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
 let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
@@ -1668,7 +1816,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
         when !Metrics.enabled && req.target = "/_ol/metrics"
              && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
           let gauges =
-            [ ("ol_state_facts", "gauge", float (List.length (db_of st)));
+            [ ("ol_state_facts", "gauge", float st.nfacts);
               ("ol_http_connections", "gauge", float (Hashtbl.length hconns));
               ("ol_ws_connections", "gauge", float (Hashtbl.length conns));
               ("ol_batches_total", "counter", float !batches_n);
@@ -1730,10 +1878,11 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
                match tick_n () with
                | Some r ->
                    (* time travel: the live state becomes the state before tick n *)
-                   let old = (db_of st) in
-                   persist st r.Devtools.before;
-                   set_db st r.Devtools.before;
-                   !after_commit old (db_of st);
+                   let sp = Cur.set st.cur r.Devtools.before in
+                   persist st sp;
+                   st.cur <- Cur.next sp;
+                   st.nfacts <- List.length r.Devtools.before;
+                   !after_commit sp;
                    Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length (db_of st));
                    dev_broadcast "{\"kind\":\"reload\"}";
                    send fd 200 [ ("Content-Type", "text/plain") ] (Printf.sprintf "restored the state before tick %d\n" r.Devtools.n)

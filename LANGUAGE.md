@@ -294,7 +294,9 @@ run that starts from the initial facts, through any sequence of events from any 
 - every state satisfies every property;
 - every fact of every tick, the outputs included, satisfies every property.
 
-The required facts are looked up in that tick.
+The required facts are looked up in that tick: the theorems name the facts the tick
+actually computes from the state and the event's inputs, not just some set that contains
+the outputs.
 
 **How it is proved.** The verified checker `props_ok` works one rule at a time. For each
 rule that produces `R` facts, it shows that the facts satisfy `R`'s properties. It uses:
@@ -373,7 +375,28 @@ Two kinds of program that used to make the case split explode no longer do:
   one-atom rule in the program reading the same facts, so each pair's proof grew with
   the number of rules. It now takes only the rules that make a relation the two rules
   negate (`Static.key_pair`), since only those can matter. 60 rules for one reply went
-  from 45 s to 0.2 s, and 150 from giving up to 2 s.
+  from 45 s to 0.2 s, and 150 from giving up to 2 s. A key is symmetric, so each pair of
+  rules is checked in one order only (`Static.tri_ok`). Each pair's obligation also
+  carries only those rules (`Cache.pair_ob`), so its key in the proof cache stays small.
+  The 150 rules now take 0.3 s.
+- **Differences.** `y == z || y == z + 2` bounds the difference `y - z` (to 0..2), the
+  same way bounds of a value are taken in (`Props.diff_bound`). For `==` this is done
+  only when the checker knows the sides are ints. Ten such values summed went from 2.5 s
+  to under 1 s.
+- **Independent parts.** Before splitting, the checker sets aside the disjunctions that
+  share no terms with the one it is about to split, and searches each group on its own
+  (`Props.split_comp`). Properties of facts a proof does not need then add to its cost
+  instead of multiplying it.
+- **In parallel.** Batches of 32 or more proofs (the pairs of a key with many rules, the
+  properties of many rules) are computed on worker domains first, and the checks after
+  them find the results in the proof cache. `OL_PROOF_WORKERS=1` turns this off. It only
+  pays off for large batches. A single heavy proof gains nothing, and runs slower on
+  another domain, so smaller batches stay on one.
+
+Fourier–Motzkin elimination, which decides the arithmetic, is what remains costly in
+the hardest searches. Choosing at each step the variable whose elimination adds the
+fewest constraints was tried, and measured slower overall: choosing costs more than it
+saves.
 
 `ol check` also predicts what each proof will cost before any runs, from the program's
 shape (`Elab.estimate_costs`):
@@ -541,8 +564,9 @@ two solutions with equal key columns and derives that the facts are equal. It us
 
 An aggregate's group columns are a key by construction. The checker also proves "at most
 one fact per tick" for views where it can. Keys of state are proved by induction over
-ticks (`tick_keys`), so a server also checks them on the state it loads from its
-database.
+ticks (`tick_keys` for one tick, `reach_keys` for every run: the initial state is
+checked and each tick keeps them), so a server also checks them on the state it loads
+from its database.
 
 A common shape for state that a request replaces: compute the new fact in a view, then
 carry the old one over only if there is no new one:
@@ -554,7 +578,7 @@ next score(n, g) :- new_score(n, g).
 next score(n, g) :- score(n, g), not new_score(n, _).
 ```
 
-**Answers** (`theories/Answers.v`, `tick_answers`). For a request fact, the checker
+**Answers** (`theories/Answers.v`, `tick_answers`; `reach_answers` for every run). For a request fact, the checker
 writes down when each target rule fires for it:
 
 - the rule's pattern matched against the request, its conditions, and its `not`
@@ -593,9 +617,13 @@ eventually waiting(id, since) => words(id, _) || uncounted(id) by since + 10000 
 
 Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncounted(id)`
 fact is made no later than the first `clock` tick whose time (`time(rid, ms)`) is at least
-`since + 10000`.
-The platform sends a clock tick every second, so that is within about a second of the
-deadline. Without `on clock`, the deadline is about the first tick of any kind.
+`since + 10000` and that commits (`eventually_met` is about the ticks that happen; it does
+not make one happen). The platform sends a clock tick every second to a program that
+declares `input clock(rid: int)`, so while those ticks commit, that is within about a second
+of the deadline. Without `on clock`, the deadline is met by the first tick of any kind at or
+after it that commits, and nothing makes such a tick come: with no events, a goal may never
+be made. A tick that is rolled back (a `checked` outcome that fails, out of fuel, a failed
+write) makes nothing, so it does not count.
 
 The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on EVENT].`:
 
@@ -613,6 +641,9 @@ any run of ticks (`eventually_met`):
 1. **Persistence:** a tick from a state with `R(xs)` keeps `R(xs)` in the next state, or
    makes a goal.
 2. **Deadline:** a tick at or after the deadline (and of the event named) makes a goal.
+
+So a goal is made by the first tick at or after the deadline (of the event named) that
+commits; `eventually_met` assumes such a tick comes, which `on clock` is for.
 
 Each is shown by a certificate, a proof by cases about the tick's facts, which a small
 checker verified in Rocq (`lcheck`) accepts or rejects. A certificate can:
@@ -1404,7 +1435,9 @@ from are there. A tick's id (each input's `rid`) is always allowed: it is the ti
 the names of the elements a contract names. Sources are inputs, so data that went through
 state, views, aggregates or negation is traced back to the inputs it came from.
 
-`ol check` proves the contract (`Flow.flow_check_sound` in `theories/Flow.v`):
+`ol check` proves the contract (`Flow.flow_check_sound` in `theories/Flow.v`), for runs
+in which every tick commits (see "ticks that fail" below: only `--sandbox` makes that the
+whole story):
 
 - Take the program, and any program that differs from it only in string constants the
   contract does not list.
@@ -1441,8 +1474,12 @@ What the proof does not cover:
   it came from the listed sources. ol has no notion of users: a program that has one can
   say it in its own relations;
 - ticks that fail. The theorems are about ticks that finish, and a failed tick is rolled
-  back, with its requests unsent. So whether a tick fails must not depend on anything:
-  `--sandbox` (below) makes sure it cannot.
+  back, with its requests unsent. Outside a sandbox a tick is rolled back when a `checked`
+  outcome fails, when it runs out of fuel, or when its write to storage fails, and the
+  first two can depend on data the contract does not list, so whether a request is sent
+  can leak it, one bit per tick. Without `--sandbox` the guarantee is about the ticks that
+  commit; `--sandbox` (below) makes sure whether a tick fails cannot depend on anything,
+  and `ol check` says which of the two it proved.
 
 `examples/egress/ask.ol` is a working example, with a stand-in service (`mock.py`).
 
@@ -1711,9 +1748,9 @@ l is str, but S's is int: a partition column has one type`.
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
-| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them to turn "the first clock tick whose time is at or after the deadline" into about a second after it |
+| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick at or after the deadline that commits" into about a second after it; without `on clock`, nothing makes a tick come |
 | port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
-| outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`), extracted to OCaml |
+| outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`, about runs in which every tick commits: the whole guarantee only under `--sandbox`, which keeps rollbacks from depending on secrets), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |

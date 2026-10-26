@@ -539,12 +539,17 @@ Proof.
                       (fun f Hf => inputs_inv _ S U ev f HU Hf) Ht)).
 Qed.
 
+(** Every tick taken from a reachable state: the tick's facts [d] (what
+    [run_strata] computes from the state and the event's inputs) include the
+    outputs, and each of them satisfies the properties, with the facts a
+    property requires looked up in [d]. *)
 Theorem reach_ev_outputs : forall fuel p S U init st ev st' out,
   let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel p S U init st ev st' out I Hwf Hok HU Hdb Hinit Hr Ht.
   destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hr) as [Hst Hinv].

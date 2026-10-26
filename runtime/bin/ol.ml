@@ -233,7 +233,14 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
         pr "port %s (runs %s): sends it %s; it sends %s\n" port cmd (names p.Elab.ports_out) (names p.Elab.ports_in))
     p.Elab.externs;
   if p.Elab.egress_report <> [] then begin
-    pr "requests to the network, each carrying only what its contract allows (theories/Flow.v, flow_check_sound):\n";
+    (* [flow_check_sound] is about runs in which every tick commits; only a
+       sandbox makes sure that whether a tick is rolled back cannot depend on
+       a secret (no run-time checked outcomes, no fuel limit) *)
+    if !Elab.sandbox then
+      pr "requests to the network, each carrying only what its contract allows (theories/Flow.v, flow_check_sound):\n"
+    else
+      pr
+        "requests to the network, each carrying only what its contract allows in the ticks that commit (theories/Flow.v, flow_check_sound); without --sandbox, whether a tick is rolled back (a checked outcome that fails, running out of fuel, a failed write) can depend on anything, and a rolled-back tick sends nothing:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.egress_report
   end;
   if !Elab.sandbox then
@@ -274,7 +281,8 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
   if p.Elab.live_report <> [] then begin
-    pr "proved to happen (theories/Live.v; by the first tick at or after the deadline, or of the event named):\n";
+    pr
+      "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.live_report
   end;
   if p.Elab.next_report <> [] then begin
@@ -339,7 +347,7 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
           match tick 100_000 p.Elab.prog !state inputs with
           | None -> Error "no fixpoint"
           | Some (st', out) -> (
-              match Server.violations p inputs st' out with
+              match Server.violations p ~before:!state inputs st' out with
               | [] ->
                   state := st';
                   Ok (List.sort compare (List.map Zint.show_fact (Server.mine rid out)))
@@ -351,6 +359,16 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
   (results, !state)
 
 let () =
+  (* proofs in parallel (Par), on worker domains; OL_PROOF_WORKERS=1: one at a time *)
+  (let n =
+     match Option.bind (Sys.getenv_opt "OL_PROOF_WORKERS") int_of_string_opt with
+     | Some n -> n
+     | None -> min 8 (Pool.recommended ())
+   in
+   if n > 1 && Pool.available then begin
+     let pool = lazy (Pool.create n) in
+     Par.run := Some (fun k f -> Pool.run (Lazy.force pool) k f)
+   end);
   (* --check-budget N, wherever it is *)
   let rec budget = function
     | "--check-budget" :: n :: _ -> (

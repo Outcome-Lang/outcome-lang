@@ -3,8 +3,13 @@
     Main result ([tick_sound]): if a program passes the static checker and the
     platform supplies well-typed facts, then every tick produces a well-typed
     next state and well-typed outputs, the next state contains only facts of
-    [state] relations, and no rule ever silently drops a solution because a head
-    expression failed to evaluate. *)
+    [state] relations, and every output fact is of an [output] relation.
+
+    Separately, no checked rule silently drops a solution because a head
+    expression failed to evaluate: every solution of a plain rule's body
+    gives its head fact's columns ([head_total]), and every solution of an
+    aggregate rule's body gives its group key and the value it adds to the
+    group ([head_total_agg]). *)
 
 From Stdlib Require Import String List Bool.
 From Stdlib Require Import Arith Lia Sorting.Sorted Sorting.Permutation SetoidList.
@@ -486,7 +491,7 @@ Proof.
     split; intros [w [Hw Hin]]; exists w; split; auto; apply IH; exact Hin.
 Qed.
 
-(** Indexed evaluation finds exactly the solutions of a full scan. *)
+(** A tick's outputs are its facts of output relations. *)
 Lemma outputs_eq : forall D d, outputs D d = filter (has_role D Output) d.
 Proof.
   intros D d. unfold outputs. rewrite filter_rel_eq1. apply filter_ext. intros [r vs]. reflexivity.
@@ -512,6 +517,7 @@ Proof.
   - intros H. exists x. rewrite String.eqb_refl. auto.
 Qed.
 
+(** Indexed evaluation finds exactly the solutions of a full scan. *)
 Lemma sols_iff : forall d r E, In E (sols d r) <-> In E (eval_body d (body r) []).
 Proof.
   intros d r E. unfold sols. destruct (body_rels (body r)) as [|r0 rs0] eqn:Hx; [tauto |].
@@ -532,6 +538,34 @@ Proof.
   apply andb_true_iff in Hc as [_ Hc].
   pose proof (eval_body_ok _ _ _ _ _ _ _ Hb env_ok_nil Hd Hin) as HE.
   destruct (eval_exprs_ok _ _ _ _ Hc HE) as [vs [Hvs _]]. eauto.
+Qed.
+
+Lemma agg_cols_eval : forall es G E t ts,
+  check_agg_cols G es t ts = true -> env_ok G E -> exists k, eval_exprs E es = Some k.
+Proof.
+  induction es as [|e es IH]; intros G E t ts Hc HE; [exists []; reflexivity |].
+  destruct ts as [|t' ts]; simpl in Hc; [discriminate |].
+  destruct (typeof G e) as [te|] eqn:Ht; try discriminate.
+  apply andb_true_iff in Hc as [_ Hc].
+  destruct (eval_sound e G E te Ht HE) as [v [Hv _]].
+  destruct (IH G E t ts Hc HE) as [k Hk]. exists (v :: k). simpl. rewrite Hv, Hk. reflexivity.
+Qed.
+
+(** The same for an aggregate rule: every solution of its body gives a
+    group key and a value to aggregate, so it is counted in [agg_pairs]. *)
+Theorem head_total_agg : forall D r d E e,
+  check_rule D r = true -> ragg r = Some e -> db_ok D d ->
+  In E (eval_body d (body r) []) ->
+  exists k v, eval_exprs E (head_args r) = Some k /\ eval E e = Some v.
+Proof.
+  unfold check_rule, check_head. intros D r d E e Hc Hagg Hd Hin. rewrite Hagg in Hc.
+  destruct (find_decl D (head r)) as [dcl|]; try discriminate.
+  destruct (check_body D [] (body r)) as [G|] eqn:Hb; try discriminate.
+  apply andb_true_iff in Hc as [_ Hc].
+  pose proof (eval_body_ok _ _ _ _ _ _ _ Hb env_ok_nil Hd Hin) as HE.
+  destruct (typeof G e) as [t|] eqn:Ht; try discriminate.
+  destruct (eval_sound e G E t Ht HE) as [v [Hv _]].
+  destruct (agg_cols_eval _ _ _ _ _ Hc HE) as [k Hk]. eauto.
 Qed.
 
 (** ** Aggregation plumbing *)

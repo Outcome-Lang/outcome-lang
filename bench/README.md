@@ -164,41 +164,48 @@ an `open` re-runs 54 of 106 strata over every lobby; `runtime/bench/incrprobe.ml
 the costly ones). The server still turns the next state into a list for key checks,
 storage and sharing. Timings were taken with other work running on the machine.
 
-## A large program: Friendzi
+### Clock ticks
 
-Friendzi (`friendzi-ol/friendzi.ol`, about 1,000 lines: 106 strata, 246 rules, 56
-`next` rules) under `runtime/bench/fzprof.ml` (`FZ_NOSHARE=1 fzprof friendzi.ol L 8 2`:
-L lobbies of 8 players, sharing off so only the tick is timed). Tick ms per event,
-median of 3 runs alternating old and new binaries, one pinned core, through `benchq`:
+Time enters a program only as input facts: `tick(rid)` and `time(rid, ms)` on every
+event and `clock(rid)` once a second (`Platform.inputs_of`); `now`, deadlines and timers are ordinary rules
+and comparisons over them (`eventually ... on clock` is checked statically, `Live.v`,
+and does nothing at run time). So a clock tick re-runs the strata that read `clock`
+(on Friendzi `due(l) :- clock(t), stage(l, _, _, e), e > 0, t >= e`, `expired`,
+`closed`) and those reading `now`, and further strata only if their facts change.
+`fzprof` shows where each clock event goes (`FZ_EVENTS=clock`, and `FZ_STRATA=clock`
+for the strata and next step, `FZ_NEXT_V=1` per next relation).
 
-| lobbies (state facts) | report, before | report, after | clock, before | clock, after | all events, mean |
-|---|---|---|---|---|---|
-| 10 (691) | 6.45 | **0.73** | 6.42 | **0.65** | 3.54 → 0.48 |
-| 25 (1,729) | 28.4 | **1.92** | 29.2 | **2.05** | 14.5 → 1.18 |
-| 50 (3,460) | 101.2 | **3.83** | 99.8 | **4.11** | 49.8 → 2.27 |
+On Friendzi (8 clock events per run) the mean clock event is dominated by one event
+per round in which every lobby's results timer runs out at once, because the
+benchmark starts all lobbies together: at 50 lobbies it changes 1,132 state facts and
+its commit (sharing) takes about 28 ms, 85% of all clock commit time. The other
+clock events change nothing. Their cost, before the two changes below, was mostly
+work over the whole state, not over what was due: listing the next state from the
+`pstate` (a full sort, about 1 ms at 100 lobbies) and sharing (about 2.5 ms at 100
+lobbies, for no change). The strata that read time are cheap: `due` scans one `stage`
+fact per lobby, about 15 µs at 100 lobbies.
 
-The tick was super-linear in the state: every stratum rebuilt its join index from
-the whole database, a negated literal scanned the whole database for every
-environment (`next secret(l,p,s) :- secret(l,p,s), not out(l,p)` was
-O(|secret| x |db|)), and a positive literal with nothing bound scanned the whole
-database. Now (all proved, `tick_eq` in Safety.v ties the new `tick` to the
-reference one):
+Two proved changes: `Incr.rm_facts` lists a relation map in key order, already
+sorted (`rm_facts_in`), and `IncrState.ist_tick` takes the next state as the old one
+with the tick's delta applied (`apply_delta_spec`), which walks the state only up to
+its last changed fact and costs nothing when nothing changed. Tick ms of a clock event
+that changes nothing, median of 3 alternating runs (`fzprof friendzi.ol L 8 2`,
+`FZ_INCR=1`, sharing on), main 5a6d96d → this branch:
 
-| change | proof |
-|---|---|
-| negated literals and unbound positive literals look up their relation's facts (or, with a bound first argument, the first-key index) instead of scanning the database | `cands_sound`, `cands_complete`, `cands_exists`, `eval_body_ix_iff`, `sols_iff`, `sols_c_iff` |
-| indexes are relation maps (verified AVL maps from relation to facts), with first-key indexes built only for relations some rule looks up by first argument | `build_kindex_spec`, `build_rmap_ok`, `rm_index_ok`, `rm_first_spec`, `rm_ix_ok`, `build_index_ok` |
-| strata that read none of their own relations run against one relation map of the whole database, kept up to date with each stratum's new facts; the new facts are merged into the database once, after the last stratum (recursive strata still use `saturate`) | `run_strata_p_spec`, `strata_m_spec`, `rm_add_ok`, `flat_out_iff`, `saturate_ref_grow` |
-| the next state from the final relation map, rules ordered by head relation so merges mostly prepend; copy rules take their relation's slice | `next_state_m_eq`, `fast_out_iff` |
-| `lower`/`upper` work on the character's bits instead of converting through `nat` | `low_char_eq`, `up_char_eq` (Expr.v) |
+| lobbies | no-op clock tick | its commit (sharing) | report tick | clock event, mean of 8 (tick + commit) |
+|---|---|---|---|---|
+| 10 | 0.32 → **0.14** | 0.34 → 0.24 | 0.35 → 0.18 | 1.57 → 0.90 |
+| 25 | 0.39 → **0.14** | 0.55 → 0.55 | 0.45 → 0.23 | 2.54 → 2.22 |
+| 50 | 0.63 → **0.16** | 1.13 → 1.12 | 0.76 → 0.31 | 6.32 → 5.71 |
+| 100 | 1.69 → **0.32** | 2.99 → 2.54 | 2.38 → 0.69 | 19.3 → 18.5 |
 
-The suite is unchanged within noise (todo-post-1000 is faster, 46 → 30 µs, since the
-next state's copy rule now takes the relation's slice). At 50 lobbies the tick is
-now about linear in the state; what remains: building the next state (`next_state_m`,
-about a quarter of the tick, mostly copy-like rules such as the one above, which
-re-derive every state fact), building first-key indexes for the relations read by
-first argument (about a fifth), rule evaluation, and GC (a third of all samples).
-Timings were taken with other work running on the machine.
+What remains O(lobbies) in a clock event: sharing (an O(state) scan per shared
+relation even when nothing changed, and O(connections × changes) when much changes:
+each connection filters the whole diff); in the tick, a few tens of µs at 100 lobbies:
+the `due` scan, and next rules whose keep rule has a positive literal (`next setup(..)
+:- setup(..), lobby(..), not closing(l)` checks every lobby's fact on every tick). An
+ordered index on deadlines would make `due` O(due lobbies), but saves about 0.15 µs
+per lobby per second. Timings were taken with other work running on the machine.
 
 ## Ticks in parallel
 

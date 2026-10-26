@@ -6834,16 +6834,16 @@ let rec ixt_mk fuel n0 l0 =
 
 (** val key_runs : (fact -> value) -> db -> (value * fact list) list **)
 
-let rec key_runs key0 = function
+let rec key_runs key1 = function
 | [] -> []
 | f :: d' ->
-  (match key_runs key0 d' with
-   | [] -> ((key0 f), (f :: [])) :: []
+  (match key_runs key1 d' with
+   | [] -> ((key1 f), (f :: [])) :: []
    | p :: rs ->
      let (k, fs) = p in
-     (match value_cmp (key0 f) k with
+     (match value_cmp (key1 f) k with
       | Eq -> (k, (f :: fs)) :: rs
-      | _ -> ((key0 f), (f :: [])) :: ((k, fs) :: rs)))
+      | _ -> ((key1 f), (f :: [])) :: ((k, fs) :: rs)))
 
 (** val keys_sorted : (value * fact list) list -> bool **)
 
@@ -6865,8 +6865,8 @@ type kindex =
 
 (** val build_kindex : (fact -> value) -> db -> kindex **)
 
-let build_kindex key0 d =
-  let rs = key_runs key0 d in
+let build_kindex key1 d =
+  let rs = key_runs key1 d in
   if keys_sorted rs
   then let n0 = length rs in
        let (t0, rest) = ixt_mk n0 n0 rs in IxTree (t0, rest)
@@ -8979,15 +8979,43 @@ let left_bound pos o c b =
         | OLe -> Some ((b, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
         | _ -> None)
 
-(** val cmp_bound : bool -> binop -> tm -> tm -> bnd option **)
+(** val split_off : tm -> tm * Big_int_Z.big_int **)
 
-let cmp_bound pos o a b =
+let split_off b = match b with
+| TBin (o, x, y) ->
+  (match o with
+   | OAdd ->
+     (match const_int y with
+      | Some c -> (x, c)
+      | None -> (b, Big_int_Z.zero_big_int))
+   | OSub ->
+     (match const_int y with
+      | Some c -> (x, (Z.opp c))
+      | None -> (b, Big_int_Z.zero_big_int))
+   | _ -> (b, Big_int_Z.zero_big_int))
+| _ -> (b, Big_int_Z.zero_big_int)
+
+(** val diff_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let diff_bound g pos o a b =
+  let (b', c) = split_off b in
+  if match o with
+     | OLt -> true
+     | OLe -> true
+     | OEq -> (||) (is_int g a) (is_int g b)
+     | _ -> false
+  then right_bound pos o (TBin (OSub, a, b')) c
+  else None
+
+(** val cmp_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let cmp_bound g pos o a b =
   match const_int b with
   | Some c -> right_bound pos o a c
   | None ->
     (match const_int a with
      | Some c -> left_bound pos o c b
-     | None -> None)
+     | None -> diff_bound g pos o a b)
 
 (** val bmin :
     Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
@@ -9032,36 +9060,36 @@ let bjoin xs ys =
      | None -> []))
     xs
 
-(** val tm_bound : bool -> tm -> bnd list **)
+(** val tm_bound : aenv -> bool -> tm -> bnd list **)
 
-let rec tm_bound pos = function
+let rec tm_bound g pos = function
 | TBin (o, a, b) ->
   (match o with
    | OAnd ->
      if pos
-     then app (tm_bound true a) (tm_bound true b)
-     else bjoin (tm_bound false a) (tm_bound false b)
+     then app (tm_bound g true a) (tm_bound g true b)
+     else bjoin (tm_bound g false a) (tm_bound g false b)
    | OOr ->
      if pos
-     then bjoin (tm_bound true a) (tm_bound true b)
-     else app (tm_bound false a) (tm_bound false b)
-   | _ -> (match cmp_bound pos o a b with
+     then bjoin (tm_bound g true a) (tm_bound g true b)
+     else app (tm_bound g false a) (tm_bound g false b)
+   | _ -> (match cmp_bound g pos o a b with
            | Some x -> x :: []
            | None -> []))
 | _ -> []
 
-(** val lit_bound : lit -> bnd list **)
+(** val lit_bound : aenv -> lit -> bnd list **)
 
-let lit_bound = function
-| LTrue t0 -> tm_bound true t0
-| LFalse t0 -> tm_bound false t0
+let lit_bound g = function
+| LTrue t0 -> tm_bound g true t0
+| LFalse t0 -> tm_bound g false t0
 
-(** val hull : hf -> bnd list **)
+(** val hull : aenv -> hf -> bnd list **)
 
-let rec hull = function
-| HL l0 -> lit_bound l0
-| HA (a, b) -> app (hull a) (hull b)
-| HO (a, b) -> bjoin (hull a) (hull b)
+let rec hull g = function
+| HL l0 -> lit_bound g l0
+| HA (a, b) -> app (hull g a) (hull g b)
+| HO (a, b) -> bjoin (hull g a) (hull g b)
 | _ -> []
 
 (** val bnd_lits : bnd -> lit list **)
@@ -9088,11 +9116,53 @@ let lit_eqb a b =
                  | LTrue _ -> false
                  | LFalse y -> tm_eqb x y)
 
-(** val new_bounds : lit list -> hf list -> lit list **)
+(** val new_bounds : aenv -> lit list -> hf list -> lit list **)
 
-let new_bounds lits todo =
+let new_bounds g lits todo =
   filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
-    (flat_map bnd_lits (flat_map hull todo))
+    (flat_map bnd_lits (flat_map (hull g) todo))
+
+(** val hf_atoms : hf -> atom list **)
+
+let rec hf_atoms = function
+| HL l0 -> lit_atoms l0
+| HA (a, b) -> app (hf_atoms a) (hf_atoms b)
+| HO (a, b) -> app (hf_atoms a) (hf_atoms b)
+| _ -> []
+
+(** val touches_h : atom list -> hf -> bool **)
+
+let touches_h xs h =
+  existsb (fun a -> atom_in a xs) (hf_atoms h)
+
+(** val comp_reach : int -> atom list -> lit list -> hf list -> atom list **)
+
+let rec comp_reach n0 xs lits hs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> xs)
+    (fun n' ->
+    let more =
+      filter (fun a -> negb (atom_in a xs))
+        (app (flat_map lit_atoms (filter (touches xs) lits))
+          (flat_map hf_atoms (filter (touches_h xs) hs)))
+    in
+    (match more with
+     | [] -> xs
+     | _ :: _ -> comp_reach n' (app xs more) lits hs))
+    n0
+
+(** val split_comp :
+    lit list -> hf list -> ((lit list * hf list) * hf list) option **)
+
+let split_comp lits ps = match ps with
+| [] -> None
+| h0 :: tl ->
+  let xs = comp_reach (add (length lits) (length ps)) (hf_atoms h0) lits ps in
+  (match filter (fun h -> negb (touches_h xs h)) tl with
+   | [] -> None
+   | h :: l0 ->
+     Some (((filter (touches xs) lits), (h0 :: (filter (touches_h xs) tl))),
+       (h :: l0)))
 
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
@@ -9122,7 +9192,7 @@ let rec refute_go fuel budget g lits todo =
                     (app (filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k)
-                else (match new_bounds lits ((HO (a, b)) :: rest) with
+                else (match new_bounds g lits ((HO (a, b)) :: rest) with
                       | [] ->
                         let ps = map (prune g lits) ((HO (a, b)) :: rest) in
                         if existsb is_hf ps
@@ -9132,20 +9202,36 @@ let rec refute_go fuel budget g lits todo =
                                     (app
                                       (filter (fun x -> negb (is_or x)) ps)
                                       (filter is_or ps))
-                             else (match pick_small ps with
-                                   | [] -> ((Some lits), k)
-                                   | h0 :: rest' ->
-                                     (match h0 with
-                                      | HO (a', b') ->
-                                        let (o, k') =
-                                          refute_go n0 k g lits (a' :: rest')
+                             else (match split_comp lits ps with
+                                   | Some p ->
+                                     let (p0, rt) = p in
+                                     let (cl, ct) = p0 in
+                                     let (o, k') = refute_go n0 k g cl ct in
+                                     (match o with
+                                      | Some w ->
+                                        let (o0, k'') =
+                                          refute_go n0 k' g lits rt
                                         in
-                                        (match o with
-                                         | Some w -> ((Some w), k')
-                                         | None ->
-                                           refute_go n0 k' g lits
-                                             (b' :: rest'))
-                                      | _ -> ((Some lits), k)))
+                                        (match o0 with
+                                         | Some w2 -> ((Some (app w w2)), k'')
+                                         | None -> (None, k''))
+                                      | None -> (None, k'))
+                                   | None ->
+                                     (match pick_small ps with
+                                      | [] -> ((Some lits), k)
+                                      | h0 :: rest' ->
+                                        (match h0 with
+                                         | HO (a', b') ->
+                                           let (o, k') =
+                                             refute_go n0 k g lits
+                                               (a' :: rest')
+                                           in
+                                           (match o with
+                                            | Some w -> ((Some w), k')
+                                            | None ->
+                                              refute_go n0 k' g lits
+                                                (b' :: rest'))
+                                         | _ -> ((Some lits), k))))
                       | l0 :: l1 ->
                         refute_go n0 k g (app (l0 :: l1) lits) ((HO (a,
                           b)) :: rest))))
@@ -13052,30 +13138,38 @@ let const_clash ks r1 r2 =
        | None -> false)
     | None -> false) ks
 
+(** val tri_ok : (rule -> rule -> bool) -> rule list -> bool **)
+
+let rec tri_ok f = function
+| [] -> true
+| r :: rest -> (&&) ((&&) (f r r) (forallb (f r) rest)) (tri_ok f rest)
+
+(** val key_pair_ok :
+    reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+    list -> rule -> rule -> bool **)
+
+let key_pair_ok d i k defs r ks r1 r2 =
+  (||)
+    (negb
+      ((&&) ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+        ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+    ((&&)
+      (match r1.ragg with
+       | Some _ -> false
+       | None -> (match r2.ragg with
+                  | Some _ -> false
+                  | None -> true))
+      ((||) (const_clash ks r1 r2)
+        (match key_pair d i k defs ks r1 r2 with
+         | Some _ -> false
+         | None -> true)))
+
 (** val key_rules_pairs_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule list -> bool **)
 
 let key_rules_pairs_ok d i k defs r ks rs =
-  forallb (fun r1 ->
-    forallb (fun r2 ->
-      (||)
-        (negb
-          ((&&)
-            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-        ((&&)
-          (match r1.ragg with
-           | Some _ -> false
-           | None -> (match r2.ragg with
-                      | Some _ -> false
-                      | None -> true))
-          ((||) (const_clash ks r1 r2)
-            (match key_pair d i k defs ks r1 r2 with
-             | Some _ -> false
-             | None -> true))))
-      rs)
-    rs
+  tri_ok (key_pair_ok d i k defs r ks) rs
 
 (** val agg_key_ok : rel -> int list -> rule list -> bool **)
 
@@ -13627,20 +13721,21 @@ let next_ok_c c p i n0 =
 
 let key_rules_ok_c c d i k defs r ks rs =
   (||) (agg_key_ok r ks rs)
-    (forallb (fun r1 ->
-      forallb (fun r2 ->
-        (&&)
+    (tri_ok (fun r1 r2 ->
+      (||)
+        (negb
+          ((&&)
+            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+        ((&&)
           (match r1.ragg with
            | Some _ -> false
            | None -> (match r2.ragg with
                       | Some _ -> false
                       | None -> true))
           ((||) (const_clash ks r1 r2)
-            (cached c (pair_ob d i k defs ks r1 r2))))
-        (filter (fun r0 ->
-          (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
-      (filter (fun r0 ->
-        (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
+            (cached c (pair_ob d i k defs ks r1 r2)))))
+      rs)
 
 (** val derived_keys_ok_c :
     cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
@@ -14602,7 +14697,7 @@ let opt_eqb a b =
 
 let src_plab keys parts rows0 colsrc d =
   let r = d.rname in
-  let key0 = lookup keys r in
+  let key1 = lookup keys r in
   let row_of = fun sel ->
     existsb (fun x ->
       (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst x) r)
@@ -14620,7 +14715,7 @@ let src_plab keys parts rows0 colsrc d =
           ((=) (snd x) i))
         colsrc)
       (match sel with
-       | Some _ -> (match key0 with
+       | Some _ -> (match key1 with
                     | Some k -> (=) k i
                     | None -> false)
        | None -> false)
@@ -14628,7 +14723,7 @@ let src_plab keys parts rows0 colsrc d =
   let lab = fun sel -> { lrow = (row_of sel); lcols =
     (map (col_of sel) (seq 0 (length d.rcols))) }
   in
-  { pkey = key0; pparts =
+  { pkey = key1; pparts =
   (map (fun c -> (c, (lab (Some c))))
     (map snd
       (filter (fun x ->
@@ -15555,10 +15650,10 @@ let nonempty0 = function
 
 let rm_facts keep m =
   norm
-    (VMap.fold (fun k e acc ->
-      match k with
-      | VStr r -> if keep r then app (fst e) acc else acc
-      | _ -> acc) m [])
+    (flat_map (fun p ->
+      match fst p with
+      | VStr r -> if keep r then fst (snd p) else []
+      | _ -> []) (VMap.elements m))
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
@@ -15946,6 +16041,11 @@ let ist_full i inputs =
     Some ((((ist_with i s'), (fresh s' i.ist_db)), (fresh i.ist_db s')), outs)
   | None -> None
 
+(** val apply_delta : db -> db -> db -> db **)
+
+let apply_delta s adds dels =
+  fst (merge0 adds (fresh s dels))
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
@@ -15958,8 +16058,377 @@ let ist_tick i inputs =
              let (p1, dels) = p0 in
              let (ps', adds) = p1 in
              Some ((({ ist_plan = i.ist_plan; ist_fuel = i.ist_fuel; ist_wf =
-             i.ist_wf; ist_db = (pst_db i.ist_plan ps'); ist_ps = (Some
-             ps') }, adds), dels), outs)
+             i.ist_wf; ist_db = (apply_delta i.ist_db adds dels); ist_ps =
+             (Some ps') }, adds), dels), outs)
            | None -> None)
         | None -> ist_full i inputs)
   else ist_full i inputs
+
+module ZOT =
+ struct
+  type t = Big_int_Z.big_int
+
+  (** val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison **)
+
+  let compare =
+    Z.compare
+
+  (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eq_dec =
+    Z.eq_dec
+ end
+
+module ZSet = Make(ZOT)
+
+(** val zset_add : Big_int_Z.big_int list -> ZSet.t -> ZSet.t **)
+
+let zset_add l0 s =
+  fold_left (fun s0 x -> ZSet.add x s0) l0 s
+
+(** val zset : Big_int_Z.big_int list -> Big_int_Z.big_int list **)
+
+let zset l0 =
+  ZSet.elements (zset_add l0 ZSet.empty)
+
+(** val mget : 'a1 list VMap.t -> value -> 'a1 list **)
+
+let mget m k =
+  match VMap.find k m with
+  | Some l0 -> l0
+  | None -> []
+
+(** val madd : value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t **)
+
+let madd k x m =
+  VMap.add k (x :: (mget m k)) m
+
+(** val mdel :
+    ('a1 -> 'a1 -> bool) -> value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t **)
+
+let mdel eqb0 k x m =
+  VMap.add k (filter (fun y -> negb (eqb0 y x)) (mget m k)) m
+
+(** val vfact_of : rel -> fact -> (Big_int_Z.big_int * value) option **)
+
+let vfact_of v = function
+| (r, l0) ->
+  (match l0 with
+   | [] -> None
+   | v0 :: l1 ->
+     (match v0 with
+      | VInt c ->
+        (match l1 with
+         | [] -> None
+         | x :: l2 ->
+           (match l2 with
+            | [] ->
+              if (fun (a : string) b -> a == b || String.equal a b) r v
+              then Some (c, x)
+              else None
+            | _ :: _ -> None))
+      | _ -> None))
+
+type view = { vw_rel : rel; vw_fwd : value list VMap.t;
+              vw_rev : Big_int_Z.big_int list VMap.t }
+
+(** val vw_fact : bool -> view -> fact -> view **)
+
+let vw_fact b vw f =
+  match vfact_of vw.vw_rel f with
+  | Some p ->
+    let (c, x) = p in
+    if b
+    then { vw_rel = vw.vw_rel; vw_fwd = (madd (VInt c) x vw.vw_fwd); vw_rev =
+           (madd x c vw.vw_rev) }
+    else { vw_rel = vw.vw_rel; vw_fwd =
+           (mdel value_eqb (VInt c) x vw.vw_fwd); vw_rev =
+           (mdel Z.eqb x c vw.vw_rev) }
+  | None -> vw
+
+(** val view_build : rel -> db -> view **)
+
+let view_build v s =
+  fold_left (vw_fact true) s { vw_rel = v; vw_fwd = VMap.empty; vw_rev =
+    VMap.empty }
+
+(** val vw_update : view -> db -> db -> view **)
+
+let vw_update vw adds dels =
+  fold_left (vw_fact true) adds (fold_left (vw_fact false) dels vw)
+
+(** val ist_rows : ist -> rel -> db **)
+
+let ist_rows i r =
+  match i.ist_ps with
+  | Some ps ->
+    (match ps.ps_dirty with
+     | Some _ ->
+       if mem0 r i.ist_plan.ip_hs
+       then []
+       else norm (rm_get ps.ps_map (VStr r))
+     | None -> norm (rm_get ps.ps_map (VStr r)))
+  | None -> rows_of r i.ist_db
+
+type key0 = rel * int list
+
+(** val key_dec : key0 -> key0 -> bool **)
+
+let key_dec a b =
+  let (r, l0) = a in
+  let (r0, l1) = b in
+  let s = String.equal r r0 in if s then list_eq_dec (=) l0 l1 else false
+
+(** val kmem : key0 -> key0 list -> bool **)
+
+let kmem k l0 =
+  existsb (fun k' -> if key_dec k k' then true else false) l0
+
+(** val key_inc : db -> db -> rel -> int list -> bool **)
+
+let key_inc a n0 r ks =
+  forallb (fun a0 ->
+    forallb (fun b ->
+      implb (proj_eqb (project ks a0) (project ks b)) (vals_eqb a0 b))
+      (rows n0 r))
+    (rows a r)
+
+type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option;
+             cs_keys : key0 list; cs_kok : key0 list }
+
+(** val cst_db : cst -> db **)
+
+let cst_db c =
+  c.cs_ist.ist_db
+
+(** val cst_prog : cst -> prog **)
+
+let cst_prog c =
+  ist_prog c.cs_ist
+
+(** val cst_fuel : cst -> int **)
+
+let cst_fuel c =
+  c.cs_ist.ist_fuel
+
+(** val cst_rows : cst -> rel -> db **)
+
+let cst_rows c r =
+  ist_rows c.cs_ist r
+
+(** val cst_carried : cst -> bool **)
+
+let cst_carried c =
+  match c.cs_ist.ist_ps with
+  | Some _ -> true
+  | None -> false
+
+(** val views_of : rel list -> db -> view list option **)
+
+let views_of vs s =
+  if sorted_b s then Some (map (fun v -> view_build v s) vs) else None
+
+(** val keys_of : key0 list -> db -> key0 list **)
+
+let keys_of keys s =
+  filter (fun k -> key_check s (fst k) (snd k)) keys
+
+(** val cst_new : int -> prog -> rel list -> key0 list -> db -> cst **)
+
+let cst_new fuel p viewers keys s =
+  { cs_ist = (ist_new fuel p s); cs_viewers = viewers; cs_vs =
+    (views_of viewers s); cs_keys = keys; cs_kok = (keys_of keys s) }
+
+type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
+
+(** val cst_set : cst -> db -> cstep **)
+
+let cst_set c s =
+  let old = cst_db c in
+  { sp_old = c; sp_new = { cs_ist = (ist_with c.cs_ist s); cs_viewers =
+  c.cs_viewers; cs_vs = (views_of c.cs_viewers s); cs_keys = c.cs_keys;
+  cs_kok = (keys_of c.cs_keys s) }; sp_adds = (fresh s old); sp_dels =
+  (fresh old s) }
+
+(** val tick_views : cst -> ist -> db -> db -> view list option **)
+
+let tick_views c i' adds dels =
+  match c.cs_vs with
+  | Some vs -> Some (map (fun vw -> vw_update vw adds dels) vs)
+  | None -> views_of c.cs_viewers i'.ist_db
+
+(** val tick_kok : cst -> ist -> db -> key0 list **)
+
+let tick_kok c i' adds =
+  filter (fun k -> key_inc adds (ist_rows i' (fst k)) (fst k) (snd k))
+    c.cs_kok
+
+(** val cst_tick : cst -> db -> (cstep * db) option **)
+
+let cst_tick c inputs =
+  match ist_tick c.cs_ist inputs with
+  | Some p ->
+    let (p0, outs) = p in
+    let (p1, dels) = p0 in
+    let (i', adds) = p1 in
+    Some ({ sp_old = c; sp_new = { cs_ist = i'; cs_viewers = c.cs_viewers;
+    cs_vs = (tick_views c i' adds dels); cs_keys = c.cs_keys; cs_kok =
+    (tick_kok c i' adds) }; sp_adds = adds; sp_dels = dels }, outs)
+  | None -> None
+
+(** val key_step : cstep -> rel -> int list -> bool **)
+
+let key_step sp r ks =
+  if kmem (r, ks) sp.sp_old.cs_kok
+  then kmem (r, ks) sp.sp_new.cs_kok
+  else key_check (cst_db sp.sp_new) r ks
+
+(** val answers_rows :
+    cst -> db -> rel -> int list -> rel -> int list -> bool **)
+
+let answers_rows c d1 r kr o ko =
+  answers_check d1 (cst_rows c o) r kr o ko
+
+(** val dtexts : rel -> db -> db -> string list **)
+
+let dtexts r dels adds =
+  app (map (fun f -> encode (del_name r) (snd f)) dels)
+    (map (fun f -> encode (add_name r) (snd f)) adds)
+
+(** val vlookup : rel -> view list -> view option **)
+
+let vlookup v vs =
+  find (fun w ->
+    (fun (a : string) b -> a == b || String.equal a b) w.vw_rel v) vs
+
+(** val conns_of : rel -> db -> Big_int_Z.big_int list **)
+
+let conns_of v l0 =
+  flat_map (fun f ->
+    match vfact_of v f with
+    | Some p -> let (c, _) = p in c :: []
+    | None -> []) l0
+
+(** val seers : view -> int -> db -> Big_int_Z.big_int list **)
+
+let seers w i l0 =
+  flat_map (fun f ->
+    match nth_error (snd f) i with
+    | Some x -> mget w.vw_rev x
+    | None -> []) l0
+
+(** val rindex_step : int -> fact list VMap.t -> fact -> fact list VMap.t **)
+
+let rindex_step i m f =
+  match nth_error (snd f) i with
+  | Some x -> madd x f m
+  | None -> m
+
+(** val rindex : int -> db -> fact list VMap.t **)
+
+let rindex i l0 =
+  fold_left (rindex_step i) l0 VMap.empty
+
+(** val route : fact list VMap.t -> value list -> db **)
+
+let route m xs =
+  norm (flat_map (mget m) xs)
+
+(** val full_entries :
+    cst -> cst -> view -> view -> rel -> int -> Big_int_Z.big_int list ->
+    (Big_int_Z.big_int * string list) list **)
+
+let full_entries o n0 wo wn r i ch = match ch with
+| [] -> []
+| _ :: _ ->
+  let mo = rindex i (cst_rows o r) in
+  let mn = rindex i (cst_rows n0 r) in
+  map (fun c -> (c,
+    (sync_texts r (route mo (mget wo.vw_fwd (VInt c)))
+      (route mn (mget wn.vw_fwd (VInt c))))))
+    ch
+
+(** val part_entries :
+    view -> rel -> int -> db -> db -> Big_int_Z.big_int list ->
+    (Big_int_Z.big_int * string list) list **)
+
+let part_entries wn r i dd da cs = match cs with
+| [] -> []
+| _ :: _ ->
+  let md = rindex i dd in
+  let ma = rindex i da in
+  map (fun c ->
+    let xs = mget wn.vw_fwd (VInt c) in
+    (c, (dtexts r (route md xs) (route ma xs)))) cs
+
+(** val scoped_entries :
+    cst -> cst -> view list -> view list -> db -> db -> Big_int_Z.big_int
+    list -> scoped_share -> (Big_int_Z.big_int * string list) list **)
+
+let scoped_entries o n0 vo vn dels adds cs s = match s with
+| (p, i) ->
+  let (r, v) = p in
+  (match vlookup v vo with
+   | Some wo ->
+     (match vlookup v vn with
+      | Some wn ->
+        let dd = rows_of r dels in
+        let da = rows_of r adds in
+        let chs =
+          zset_add (app (conns_of v dels) (conns_of v adds)) ZSet.empty
+        in
+        app (full_entries o n0 wo wn r i (ZSet.elements chs))
+          (part_entries wn r i dd da
+            (filter (fun c -> negb (ZSet.mem c chs))
+              (zset (seers wn i (app dd da)))))
+      | None ->
+        map (fun c -> (c, (scoped_def (s :: []) (cst_db o) (cst_db n0) c)))
+          (zset cs))
+   | None ->
+     map (fun c -> (c, (scoped_def (s :: []) (cst_db o) (cst_db n0) c)))
+       (zset cs))
+
+(** val share_step :
+    rel list -> scoped_share list -> Big_int_Z.big_int list -> cstep ->
+    string list * (Big_int_Z.big_int * string list) list **)
+
+let share_step opens0 scs cs sp =
+  match sp.sp_old.cs_vs with
+  | Some vo ->
+    (match sp.sp_new.cs_vs with
+     | Some vn ->
+       ((flat_map (fun r ->
+          dtexts r (rows_of r sp.sp_dels) (rows_of r sp.sp_adds)) opens0),
+         (flat_map
+           (scoped_entries sp.sp_old sp.sp_new vo vn sp.sp_dels sp.sp_adds cs)
+           scs))
+     | None ->
+       ([],
+         (share_all opens0 scs (cst_db sp.sp_old) (cst_db sp.sp_new)
+           (zset cs))))
+  | None ->
+    ([],
+      (share_all opens0 scs (cst_db sp.sp_old) (cst_db sp.sp_new) (zset cs)))
+
+(** val msgs_for :
+    Big_int_Z.big_int -> (Big_int_Z.big_int * string list) list -> string list **)
+
+let msgs_for c per =
+  flat_map snd (filter (fun e -> Z.eqb (fst e) c) per)
+
+(** val snap_step :
+    cst -> rel -> (rel * int) option -> Big_int_Z.big_int -> string list **)
+
+let snap_step c r sc conn =
+  match sc with
+  | Some p ->
+    let (v, i) = p in
+    (match option_map (vlookup v) c.cs_vs with
+     | Some o ->
+       (match o with
+        | Some w ->
+          snapshot_texts r
+            (view_rows i (mget w.vw_fwd (VInt conn)) (cst_rows c r))
+        | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
+     | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
+  | None -> snapshot_texts r (cst_rows c r)

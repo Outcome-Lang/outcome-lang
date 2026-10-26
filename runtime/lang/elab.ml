@@ -1951,12 +1951,13 @@ let rec pf_alts = function
   | C.PfGuard e -> guard_alts e
   | _ -> 1.
 
-(* Alternatives that are all comparisons with a constant ([x == 1 || x ==
-   2], [x < 0 || x > 9]) cost the checker little: it takes in the bounds
-   they imply before splitting (Props.new_bounds), which usually settles
-   the arithmetic without a split. The others still split. *)
+(* Alternatives that are all comparisons ([x == 1 || x == 2], [x < 0 || x >
+   9], [y == z || y == z + 2]) cost the checker little: it takes in the
+   bounds they imply, of a value or of a difference of two, before splitting
+   (Props.new_bounds), which usually settles the arithmetic without a
+   split. The others still split. *)
 let rec bound_leaf = function
-  | C.EBin ((C.OEq | C.OLe | C.OLt), C.EConst _, _) | C.EBin ((C.OEq | C.OLe | C.OLt), _, C.EConst _) -> true
+  | C.EBin ((C.OEq | C.OLe | C.OLt), _, _) -> true
   | C.EUn (C.ONot, a) -> bound_leaf a
   | _ -> false
 
@@ -2028,7 +2029,7 @@ let arith_score (alts : string -> float) (r : C.rule) : float * int =
 
 (* measured costs, per case of a split and per unit of [arith_score] *)
 let secs_per_case = 5e-7
-let secs_per_pair = 4.5e-5
+let secs_per_pair = 2.6e-5
 let secs_per_arith = 2.5e-4
 
 let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * pos) list) ~(props : C.props)
@@ -2087,7 +2088,7 @@ let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * po
        measured) the pairs of rules count, not the || of what they read *)
     let w = Array.of_list (List.map (fun ((r : C.rule), _) -> float (1 + negs r)) ws) in
     let s = ref 0. in
-    Array.iter (fun a -> Array.iter (fun b -> s := cap (!s +. (a *. b))) w) w;
+    Array.iteri (fun i a -> for j = i to Array.length w - 1 do s := cap (!s +. (a *. w.(j))) done) w;
     mk ~per:secs_per_pair (label k) !s 0. ws (first_pos ws)
   in
   let prop_ests =
@@ -3568,6 +3569,17 @@ let compile ?(file = "") (src : string) : program =
       if not (C.prop_wf cdecls rp) then
         error d.ppos "internal compiler error: the verified checker rejects the form of this property")
     elaborated;
+  (* every rule's proof of every property, in parallel first (Par): the
+     proofs below then find them known *)
+  if !proving then
+    Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+      (List.concat_map
+         (fun (_, (rel, pr)) ->
+           List.filter_map
+             (fun ((r : C.rule), _) ->
+               if r.C.head = rel && C.check_body cdecls [] r.C.body <> None then Some (fun () -> C.prop_ob cdecls props r pr) else None)
+             rules)
+         elaborated);
   let prop_report =
     List.map
       (fun (d, (rel, pr)) ->
@@ -3754,6 +3766,16 @@ let compile ?(file = "") (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
+          (* the key's pairs of rules, in parallel first (Par) *)
+          let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) defs in
+          (* each unordered pair once, as Static.tri_ok checks them *)
+          let rec tails = function [] -> [] | r1 :: rest -> List.map (fun r2 -> (r1, r2)) (r1 :: rest) @ tails rest in
+          Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+            (List.filter_map
+               (fun (r1, r2) ->
+                 if C.const_clash ks r1 r2 then None
+                 else Some (fun () -> C.pair_ob cdecls props (k0 @ proven) defs ks r1 r2))
+               (tails writers));
           let ok = timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)
