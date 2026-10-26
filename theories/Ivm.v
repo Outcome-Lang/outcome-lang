@@ -574,9 +574,19 @@ Definition cand_rule (U dl : db) (ch : list rel) (r : rule) : db :=
 
 Definition cands (U dl : db) (ch : list rel) (rs : list rule) : db := flat_map (cand_rule U dl ch) rs.
 
-Definition ivm_out (dnew U dl : db) (ch : list rel) (rs : list rule) (O : db) : db :=
-  let C := cands U dl ch rs in
+(** Any list of candidates that contains the head of every derivation that
+    holds over one database and not the other will do. *)
+Definition cand_ok (dold dnew : db) (rs : list rule) (C : db) : Prop :=
+  forall r E' vs, In r rs -> eval_exprs E' (head_args r) = Some vs ->
+    (In E' (eval_body dold (body r) []) /\ ~ In E' (eval_body dnew (body r) [])) \/
+    (In E' (eval_body dnew (body r) []) /\ ~ In E' (eval_body dold (body r) [])) ->
+    In (head r, vs) C.
+
+Definition ivm_out_c (dnew : db) (rs : list rule) (O C : db) : db :=
   filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck dnew r h) rs) C.
+
+Definition ivm_out (dnew U dl : db) (ch : list rel) (rs : list rule) (O : db) : db :=
+  ivm_out_c dnew rs O (cands U dl ch rs).
 
 Lemma rule_out_plain : forall d r f, ragg r = None ->
   (In f (rule_out d r) <-> In f (plain_of (eval_body d (body r) []) r)).
@@ -607,37 +617,46 @@ Proof.
   destruct Hn as [Hn | Hn]; rewrite Hn, Hm; exact Hp.
 Qed.
 
-(** Delete and rederive: exactly the rules' output on the new database. *)
-Theorem ivm_spec : forall rs (dold dnew U dl : db) ch O,
-  forallb ivm_ok rs = true ->
+Lemma cands_ok : forall rs (dold dnew U dl : db) ch,
   (forall f, In f dold -> In f U) -> (forall f, In f dnew -> In f U) ->
   (forall f, In f dold -> ~ In f dnew -> In f dl) -> (forall f, In f dnew -> ~ In f dold -> In f dl) ->
-  (forall f, In f dl -> In (fst f) ch) ->
-  (forall f, In f O <-> In f (flat_map (rule_out dold) rs)) ->
-  forall f, In f (ivm_out dnew U dl ch rs O) <-> In f (flat_map (rule_out dnew) rs).
+  (forall f, In f dl -> In (fst f) ch) -> cand_ok dold dnew rs (cands U dl ch rs).
 Proof.
-  intros rs dold dnew U dl ch O Hok HUo HUn Hon Hno Hch HO f.
+  intros rs dold dnew U dl ch HUo HUn Hon Hno Hch r E' vs Hr Hvs H.
+  unfold cands. apply in_flat_map. exists r. split; [exact Hr |].
+  destruct H as [[H1 H2] | [H1 H2]].
+  - exact (cand_complete dold dnew U dl ch r E' vs HUo Hon Hno Hch H1 H2 Hvs).
+  - exact (cand_complete dnew dold U dl ch r E' vs HUn Hno Hon Hch H1 H2 Hvs).
+Qed.
+
+(** Delete and rederive, with any complete candidates: exactly the rules'
+    output on the new database. *)
+Theorem ivm_spec_c : forall rs (dold dnew : db) O C,
+  forallb ivm_ok rs = true -> cand_ok dold dnew rs C ->
+  (forall f, In f O <-> In f (flat_map (rule_out dold) rs)) ->
+  forall f, In f (ivm_out_c dnew rs O C) <-> In f (flat_map (rule_out dnew) rs).
+Proof.
+  intros rs dold dnew O C Hok HC HO f.
   assert (Hagg : forall r, In r rs -> ragg r = None).
   { intros r Hr. rewrite forallb_forall in Hok. specialize (Hok r Hr). unfold ivm_ok in Hok.
     destruct (ragg r); [discriminate | reflexivity]. }
   assert (Hokr : forall r, In r rs -> ivm_ok r = true) by (rewrite forallb_forall in Hok; exact Hok).
-  unfold ivm_out. rewrite in_app_iff, !filter_In, in_flat_map. split.
+  unfold ivm_out_c. rewrite in_app_iff, !filter_In, in_flat_map. split.
   - intros [[Hf Hn] | [Hc Hr]].
     + apply HO in Hf. apply in_flat_map in Hf as [r [Hr Hf]]. exists r. split; [exact Hr |].
       apply (rule_out_plain dnew r f (Hagg r Hr)). apply (rule_out_plain dold r f (Hagg r Hr)) in Hf.
       unfold plain_of in *. apply in_flat_map in Hf as [E' [HE' Hf]].
       destruct (eval_exprs E' (head_args r)) as [vs|] eqn:Hvs; [| contradiction]. destruct Hf as [<- | []].
       apply in_flat_map. exists E'. rewrite Hvs. split; [| left; reflexivity].
-      destruct (in_dec (list_eq_dec (prod_eqdec_local)) E' (eval_body dnew (body r) [])) as [Hin | Hin]; [exact Hin |].
+      destruct (in_dec (list_eq_dec prod_eqdec_local) E' (eval_body dnew (body r) [])) as [Hin | Hin]; [exact Hin |].
       exfalso. apply negb_true_iff in Hn. apply (existsb_false_local _ _ Hn (head r, vs)).
-      * unfold cands. apply in_flat_map. exists r. split; [exact Hr |].
-        exact (cand_complete dold dnew U dl ch r E' vs HUo Hon Hno Hch HE' Hin Hvs).
+      * exact (HC r E' vs Hr Hvs (or_introl (conj HE' Hin))).
       * apply fact_eqb_iff. reflexivity.
     + apply existsb_exists in Hr as [r [Hr Hrc]]. exists r. split; [exact Hr |].
       apply (rule_out_plain dnew r f (Hagg r Hr)). apply (recheck_iff dnew r f (Hokr r Hr)), Hrc.
-  - intros [r [Hr Hf]]. pose proof Hf as Hf0.
+  - intros [r [Hr Hf]].
     apply (rule_out_plain dnew r f (Hagg r Hr)) in Hf.
-    destruct (existsb (fact_eqb f) (cands U dl ch rs)) eqn:Hc.
+    destruct (existsb (fact_eqb f) C) eqn:Hc.
     + right. split.
       * apply existsb_exists in Hc as [g [Hg Hfg]]. apply fact_eqb_iff in Hfg. subst g. exact Hg.
       * apply existsb_exists. exists r. split; [exact Hr |]. apply (recheck_iff dnew r f (Hokr r Hr)), Hf.
@@ -646,9 +665,20 @@ Proof.
       unfold plain_of in *. apply in_flat_map in Hf as [E' [HE' Hf]].
       destruct (eval_exprs E' (head_args r)) as [vs|] eqn:Hvs; [| contradiction]. destruct Hf as [<- | []].
       apply in_flat_map. exists E'. rewrite Hvs. split; [| left; reflexivity].
-      destruct (in_dec (list_eq_dec (prod_eqdec_local)) E' (eval_body dold (body r) [])) as [Hin | Hin]; [exact Hin |].
+      destruct (in_dec (list_eq_dec prod_eqdec_local) E' (eval_body dold (body r) [])) as [Hin | Hin]; [exact Hin |].
       exfalso. apply (existsb_false_local _ _ Hc (head r, vs)).
-      * unfold cands. apply in_flat_map. exists r. split; [exact Hr |].
-        exact (cand_complete dnew dold U dl ch r E' vs HUn Hno Hon Hch HE' Hin Hvs).
+      * exact (HC r E' vs Hr Hvs (or_intror (conj HE' Hin))).
       * apply fact_eqb_iff. reflexivity.
+Qed.
+
+Theorem ivm_spec : forall rs (dold dnew U dl : db) ch O,
+  forallb ivm_ok rs = true ->
+  (forall f, In f dold -> In f U) -> (forall f, In f dnew -> In f U) ->
+  (forall f, In f dold -> ~ In f dnew -> In f dl) -> (forall f, In f dnew -> ~ In f dold -> In f dl) ->
+  (forall f, In f dl -> In (fst f) ch) ->
+  (forall f, In f O <-> In f (flat_map (rule_out dold) rs)) ->
+  forall f, In f (ivm_out dnew U dl ch rs O) <-> In f (flat_map (rule_out dnew) rs).
+Proof.
+  intros rs dold dnew U dl ch O Hok HUo HUn Hon Hno Hch HO. apply (ivm_spec_c rs dold dnew O); [exact Hok | | exact HO].
+  apply cands_ok; assumption.
 Qed.
