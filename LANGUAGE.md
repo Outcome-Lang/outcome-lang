@@ -23,6 +23,16 @@ from an old snapshot with `--import FILE.state`). A database written for a diffe
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
 
+The whole state is also in memory, and must fit there. SQLite is where it is kept, not
+where ticks read it. A tick is a function of the whole state (that is what the proofs
+are about), and the server evaluates it on the facts in memory. A fact like
+`todo(id, title, done)` with a 20-byte title takes about 200 bytes of heap. So a million
+such facts take about 200 MB, and the server needs headroom beyond that for the facts a
+tick derives (`runtime/bench/statemem.ml` measures it). Keeping cold relations only in
+SQLite and paging them in would need to know which facts a tick can read before running
+it, which is what incremental evaluation provides. Until then, the limit is the
+machine's memory.
+
 ## Relations
 
 ```
