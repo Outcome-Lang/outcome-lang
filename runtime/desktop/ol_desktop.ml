@@ -916,12 +916,26 @@ let page () =
   | Some i -> String.sub shell 0 i ^ scripts ^ String.sub shell i (String.length shell - i)
   | None -> shell ^ scripts
 
+(* Windows made in one go get their pages once all of them are made: making
+   a window (WebView2's) runs a message loop of its own, in which a page set
+   earlier would start and call the app while the next window is being made;
+   pages of windows made at start were left blank. *)
+let unpaged : int list ref = ref []
+
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid)
     [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = "" };
-  wv_set_html wid (page ())
+  unpaged := wid :: !unpaged
+
+let page_windows () =
+  let ws = List.rev !unpaged in
+  unpaged := [];
+  if ws <> [] then begin
+    let html = page () in
+    List.iter (fun wid -> if Hashtbl.mem windows wid then wv_set_html wid html) ws
+  end
 
 (* ---------- ticks ---------- *)
 
@@ -1089,6 +1103,7 @@ let reconcile_windows out =
           | Some w -> if w.wtitle <> t then (w.wtitle <- t; wv_set_title wid t)
           | None -> open_window wid t)
         want;
+      page_windows ();
       Hashtbl.iter
         (fun wid _ ->
           if not (List.mem_assoc wid want) then begin
@@ -1662,8 +1677,9 @@ let open_initial_windows () =
   | [] ->
       legacy := true;
       let t = match rows_of out "window_title" with [ C.VStr t ] :: _ -> t | _ -> !app.Olart.app_name in
-      open_window 0 t
-  | ws -> List.iter (fun (wid, t) -> open_window wid t) ws
+      open_window 0 t;
+      page_windows ()
+  | ws -> List.iter (fun (wid, t) -> open_window wid t) ws; page_windows ()
 
 (* --package OUT: this executable (or the host --host names: one built for
    another OS), renamed, with the app beside it (and the libraries beside
