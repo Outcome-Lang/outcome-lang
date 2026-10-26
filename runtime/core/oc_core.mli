@@ -156,6 +156,8 @@ module Nat :
   val div : int -> int -> int
 
   val modulo : int -> int -> int
+
+  val div2 : int -> int
  end
 
 module Pos :

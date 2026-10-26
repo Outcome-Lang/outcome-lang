@@ -240,6 +240,10 @@ module Nat =
       (fun _ -> x)
       (fun y' -> sub y' (snd (divmod x y' 0 y')))
       y
+
+  (** val div2 : int -> int **)
+
+  let rec div2 = fun n -> n/2
  end
 
 module Pos =
@@ -6819,7 +6823,7 @@ let rec ixt_mk fuel n0 l0 =
     (fun fO fS n -> if n=0 then fO () else fS (n-1))
       (fun _ -> (IxLeaf, l0))
       (fun _ ->
-      let nl = Nat.div n0 (Stdlib.Int.succ (Stdlib.Int.succ 0)) in
+      let nl = Nat.div2 n0 in
       let (lt, rest) = ixt_mk f nl l0 in
       (match rest with
        | [] -> (lt, [])

@@ -177,11 +177,11 @@ Lemma ixt_mk_inorder : forall fuel n l,
 Proof.
   induction fuel as [|fuel IH]; intros n l; [reflexivity |].
   destruct n as [|n']; [reflexivity |]. cbn [ixt_mk].
-  pose proof (IH (Nat.div (S n') 2) l) as H1.
-  destruct (ixt_mk fuel (Nat.div (S n') 2) l) as [lt rest]. simpl in H1.
+  pose proof (IH (Nat.div2 (S n')) l) as H1.
+  destruct (ixt_mk fuel (Nat.div2 (S n')) l) as [lt rest]. simpl in H1.
   destruct rest as [|[k fs] rest']; [simpl; rewrite app_nil_r in H1; rewrite app_nil_r; exact H1 |].
-  pose proof (IH (S n' - 1 - Nat.div (S n') 2) rest') as H2.
-  destruct (ixt_mk fuel (S n' - 1 - Nat.div (S n') 2) rest') as [rt rest'']. simpl in *.
+  pose proof (IH (S n' - 1 - Nat.div2 (S n')) rest') as H2.
+  destruct (ixt_mk fuel (S n' - 1 - Nat.div2 (S n')) rest') as [rt rest'']. simpl in *.
   rewrite <- app_assoc. simpl. rewrite H2. exact H1.
 Qed.
 

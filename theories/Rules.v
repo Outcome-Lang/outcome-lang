@@ -395,7 +395,7 @@ Fixpoint ixt_mk (fuel n : nat) (l : list (value * list fact)) : ixt * list (valu
       match n with
       | O => (IxLeaf, l)
       | S _ =>
-          let nl := Nat.div n 2 in
+          let nl := Nat.div2 n in
           let (lt, rest) := ixt_mk f nl l in
           match rest with
           | [] => (lt, [])
