@@ -1053,13 +1053,19 @@ Qed.
 Inductive shape : Type :=
 | SL (b : bexp)
 | SP (s1 s2 : shape)
-| SN (b : bexp).        (* an integer of magnitude at most [b] *)
+| SN (b : bexp)         (* an integer of magnitude at most [b] *)
+| SV (b : bexp) (e : shape).  (* a list of at most [b] elements, each of shape [e] *)
+
+(** A list value's elements; [None] if it does not end in [VNil]. *)
+Fixpoint vlist (v : value) : option (list value) :=
+  match v with VNil => Some [] | VCons h t => option_map (cons h) (vlist t) | _ => None end.
 
 Fixpoint flat (s : shape) : bexp :=
   match s with
   | SL b => b
   | SP a c => BAdd (BC 1) (BAdd (flat a) (flat c))
   | SN b => BAdd (BC 1) (BW b)
+  | SV b e => BAdd (BC 1) (BMul b (BAdd (BC 1) (flat e)))
   end.
 
 Fixpoint fits (sg : nat -> nat) (v : value) (s : shape) {struct s} : Prop :=
@@ -1067,32 +1073,51 @@ Fixpoint fits (sg : nat -> nat) (v : value) (s : shape) {struct s} : Prop :=
   | SL b => vsize v <= beval sg b
   | SP s1 s2 => match v with VPair a c => fits sg a s1 /\ fits sg c s2 | _ => False end
   | SN b => match v with VInt z => (Z.abs z <= Z.of_nat (beval sg b))%Z | _ => False end
+  | SV b e => match vlist v with
+              | Some l => length l <= beval sg b /\ forall h, In h l -> fits sg h e
+              | None => False
+              end
   end.
 
 Fixpoint sfresh (n : nat) (s : shape) : bool :=
   match s with
   | SL b | SN b => bfresh n b
   | SP a c => sfresh n a && sfresh n c
+  | SV b e => bfresh n b && sfresh n e
   end.
+
+Lemma vlist_size : forall v l E, vlist v = Some l -> (forall h, In h l -> vsize h <= E) -> vsize v <= 1 + length l * (1 + E).
+Proof.
+  induction v; intros l E H B; cbn [vlist] in H; try discriminate.
+  - injection H as <-. cbn. lia.
+  - destruct (vlist v2) as [l'|] eqn:E2; cbn [option_map] in H; [| discriminate]. injection H as <-.
+    specialize (IHv2 l' E eq_refl (fun h Hh => B h (or_intror Hh))). pose proof (B v1 (or_introl eq_refl)).
+    cbn [vsize length]. nia.
+Qed.
 
 Lemma fits_flat : forall s v sg, fits sg v s -> vsize v <= beval sg (flat s).
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; intros v sg H; simpl in *; [exact H | |].
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHs]; intros v sg H; simpl in *; [exact H | | |].
   - destruct v; try contradiction. destruct H as [H1 H2].
     specialize (IH1 _ _ H1). specialize (IH2 _ _ H2). simpl. lia.
   - destruct v; try contradiction. cbn [vsize]. pose proof (zwords_wds z _ H). lia.
+  - destruct (vlist v) as [l|] eqn:El; [| contradiction]. destruct H as [Hl Hh]. cbn [beval].
+    pose proof (vlist_size v l (beval sg (flat e)) El (fun h H => IHs h sg (Hh h H))).
+    assert (length l * (1 + beval sg (flat e)) <= beval sg b * (1 + beval sg (flat e))) by (apply Nat.mul_le_mono_r; exact Hl). lia.
 Qed.
 
 Lemma flat_fresh : forall s n, sfresh n s = true -> bfresh n (flat s) = true.
 Proof.
   induction s; simpl; intros n H; auto.
-  apply andb_true_iff in H as [H1 H2]. rewrite IHs1, IHs2 by auto. reflexivity.
+  - apply andb_true_iff in H as [H1 H2]. rewrite IHs1, IHs2 by auto. reflexivity.
+  - apply andb_true_iff in H as [H1 H2]. rewrite H1, IHs by auto. reflexivity.
 Qed.
 
 Lemma sfresh_le : forall s n m, n <= m -> sfresh n s = true -> sfresh m s = true.
 Proof.
-  induction s; simpl; intros n m Hle H; [eapply bfresh_le; eauto | | eapply bfresh_le; eauto].
-  apply andb_true_iff in H as [H1 H2]. rewrite (IHs1 n m), (IHs2 n m) by auto. reflexivity.
+  induction s; simpl; intros n m Hle H; [eapply bfresh_le; eauto | | eapply bfresh_le; eauto |].
+  - apply andb_true_iff in H as [H1 H2]. rewrite (IHs1 n m), (IHs2 n m) by auto. reflexivity.
+  - apply andb_true_iff in H as [H1 H2]. rewrite (bfresh_le b n m), (IHs n m) by auto. reflexivity.
 Qed.
 
 Lemma beval_agree : forall p n sg sg', bfresh n p = true -> (forall i, i < n -> sg i = sg' i) ->
@@ -1107,50 +1132,61 @@ Qed.
 Lemma fits_agree : forall s n sg sg' v, sfresh n s = true -> (forall i, i < n -> sg i = sg' i) ->
   fits sg v s -> fits sg' v s.
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; simpl; intros n sg sg' v F H Hf.
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHe]; simpl; intros n sg sg' v F H Hf.
   - rewrite <- (beval_agree b n sg sg'); auto.
   - apply andb_true_iff in F as [F1 F2]. destruct v; try contradiction.
     destruct Hf. split; eauto.
   - destruct v; try contradiction. rewrite <- (beval_agree b n sg sg'); auto.
+  - apply andb_true_iff in F as [F1 F2]. destruct (vlist v); [| contradiction]. destruct Hf as [Hl Hh].
+    split; [rewrite <- (beval_agree b n sg sg'); auto | intros h0 Hi0; eauto].
 Qed.
 
 Lemma fits_mono : forall s sg sg' v, (forall i, sg i <= sg' i) -> fits sg v s -> fits sg' v s.
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; simpl; intros sg sg' v H Hf.
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHe]; simpl; intros sg sg' v H Hf.
   - pose proof (beval_mono b sg sg' H). lia.
   - destruct v; try contradiction. destruct Hf. split; eauto.
   - destruct v; try contradiction. pose proof (beval_mono b sg sg' H). lia.
+  - destruct (vlist v); [| contradiction]. destruct Hf as [Hl Hh]. pose proof (beval_mono b sg sg' H).
+    split; [lia | intros h0 Hi0; eauto].
 Qed.
 
 Fixpoint join (s t : shape) : shape :=
   match s, t with
   | SP s1 s2, SP t1 t2 => SP (join s1 t1) (join s2 t2)
   | SN b, SN c => SN (BMax b c)
+  | SV b e, SV c f => SV (BMax b c) (join e f)
   | _, _ => SL (BMax (flat s) (flat t))
   end.
 
 Lemma fits_join_l : forall s t sg v, fits sg v s -> fits sg v (join s t).
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; intros t sg v H; pose proof (fits_flat _ v sg H) as F.
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHe]; intros t sg v H; pose proof (fits_flat _ v sg H) as F.
   - destruct t; cbn [join fits beval flat] in *; lia.
-  - destruct t as [c | t1 t2 | c].
+  - destruct t as [c | t1 t2 | c | c f].
     + cbn [join fits beval]. lia.
     + cbn [join fits] in *. destruct v; try contradiction. destruct H. split; auto.
     + cbn [join fits beval]. lia.
-  - destruct t as [c | t1 t2 | c]; cbn [join fits beval] in *; [lia | lia |].
+    + cbn [join fits beval]. lia.
+  - destruct t as [c | t1 t2 | c | c f]; cbn [join fits beval] in *; [lia | lia | | lia].
     destruct v; try contradiction. lia.
+  - destruct t as [c | t1 t2 | c | c f]; cbn [join fits beval] in *; [lia | lia | lia |].
+    destruct (vlist v); [| contradiction]. destruct H as [Hl Hh]. split; [lia | intros h0 Hi0; apply IHe, Hh, Hi0].
 Qed.
 
 Lemma fits_join_r : forall s t sg v, fits sg v t -> fits sg v (join s t).
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; intros t sg v H; pose proof (fits_flat t v sg H) as F.
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHe]; intros t sg v H; pose proof (fits_flat t v sg H) as F.
   - destruct t; cbn [join fits beval flat] in *; lia.
-  - destruct t as [c | t1 t2 | c].
+  - destruct t as [c | t1 t2 | c | c f].
     + cbn [join fits beval flat] in *. lia.
     + cbn [join fits] in *. destruct v; try contradiction. destruct H. split; auto.
     + cbn [join fits beval flat] in *. lia.
-  - destruct t as [c | t1 t2 | c]; cbn [join fits beval flat] in *; [lia | lia |].
+    + cbn [join fits beval flat] in *. lia.
+  - destruct t as [c | t1 t2 | c | c f]; cbn [join fits beval flat] in *; [lia | lia | | lia].
     destruct v; try contradiction. lia.
+  - destruct t as [c | t1 t2 | c | c f]; cbn [join fits beval flat] in *; [lia | lia | lia |].
+    destruct (vlist v); [| contradiction]. destruct H as [Hl Hh]. split; [lia | intros h0 Hi0; apply IHe, Hh, Hi0].
 Qed.
 
 Lemma sfresh_join : forall s t n, sfresh n s = true -> sfresh n t = true -> sfresh n (join s t) = true.
@@ -1159,6 +1195,29 @@ Proof.
     repeat match goal with H : _ && _ = true |- _ => apply andb_true_iff in H as [? ?] end;
     repeat rewrite andb_true_iff; repeat split; auto using flat_fresh;
     apply flat_fresh; simpl; repeat rewrite andb_true_iff; auto.
+Qed.
+
+(** [h :: t]: onto a list of shape [SV b e], one of at most [b + 1]
+    elements of [e] or [h]'s shape; otherwise sizes. *)
+Definition cshape (sa sd : shape) : shape :=
+  match sd with
+  | SV b e => SV (BAdd b (BC 1)) (join sa e)
+  | _ => SL (BAdd (BC 1) (BAdd (flat sa) (flat sd)))
+  end.
+
+Lemma fits_cons : forall sa sd sg va vd, fits sg va sa -> fits sg vd sd -> fits sg (VCons va vd) (cshape sa sd).
+Proof.
+  intros sa sd sg va vd Ha Hd. pose proof (fits_flat _ _ _ Ha). pose proof (fits_flat _ _ _ Hd).
+  destruct sd as [b | s1 s2 | b | b e]; cbn [cshape]; try (cbn [fits vsize beval] in *; lia).
+  cbn [fits vlist] in *. destruct (vlist vd) as [l|]; [| contradiction]. destruct Hd as [Hl Hh]. cbn [option_map length beval].
+  split; [lia |]. intros h [<- | Hin]; [apply fits_join_l, Ha | apply fits_join_r, Hh, Hin].
+Qed.
+
+Lemma cshape_fresh : forall sa sd n, sfresh n sa = true -> sfresh n sd = true -> sfresh n (cshape sa sd) = true.
+Proof.
+  intros sa sd n Ha Hd. destruct sd as [b | s1 s2 | b | b e]; cbn [cshape sfresh bfresh];
+    try (rewrite (flat_fresh _ _ Ha), (flat_fresh _ _ Hd); reflexivity).
+  cbn [sfresh] in Hd. apply andb_true_iff in Hd as [H1 H2]. rewrite H1. cbn [andb]. apply sfresh_join; assumption.
 Qed.
 
 Fixpoint shape_of (v : value) : shape :=
@@ -1174,14 +1233,14 @@ Proof. induction v; intros sg; simpl; auto. rewrite Z2Nat.id by apply Z.abs_nonn
 Lemma sfresh_shape_of : forall v n, sfresh n (shape_of v) = true.
 Proof. induction v; intros n; simpl; auto. rewrite IHv1, IHv2. reflexivity. Qed.
 
-Definition sfst (s : shape) : shape := match s with SP a _ => a | SL b => SL b | SN _ => SL (BC 0) end.
-Definition ssnd (s : shape) : shape := match s with SP _ c => c | SL b => SL b | SN _ => SL (BC 0) end.
+Definition sfst (s : shape) : shape := match s with SP a _ => a | SL b => SL b | _ => SL (BC 0) end.
+Definition ssnd (s : shape) : shape := match s with SP _ c => c | SL b => SL b | _ => SL (BC 0) end.
 
 Lemma fits_fst : forall s sg a c, fits sg (VPair a c) s -> fits sg a (sfst s).
-Proof. destruct s; simpl; intros sg a c H; [lia | tauto | contradiction]. Qed.
+Proof. destruct s; simpl; intros sg a c H; [lia | tauto | contradiction | contradiction]. Qed.
 
 Lemma fits_snd : forall s sg a c, fits sg (VPair a c) s -> fits sg c (ssnd s).
-Proof. destruct s; simpl; intros sg a c H; [lia | tauto | contradiction]. Qed.
+Proof. destruct s; simpl; intros sg a c H; [lia | tauto | contradiction | contradiction]. Qed.
 
 Lemma sfresh_fst : forall s n, sfresh n s = true -> sfresh n (sfst s) = true.
 Proof. destruct s; simpl; intros n H; auto. apply andb_true_iff in H. tauto. Qed.
@@ -1191,11 +1250,11 @@ Proof. destruct s; simpl; intros n H; auto. apply andb_true_iff in H. tauto. Qed
 
 (** An integer's shape forgotten: its leaves, sizes. *)
 Fixpoint desn (s : shape) : shape :=
-  match s with SN b => SL (flat (SN b)) | SP a c => SP (desn a) (desn c) | SL b => SL b end.
+  match s with SN b => SL (flat (SN b)) | SP a c => SP (desn a) (desn c) | SL b => SL b | SV b e => SV b e end.
 
 Lemma fits_desn : forall s sg v, fits sg v s -> fits sg v (desn s).
 Proof.
-  induction s as [b | s1 IH1 s2 IH2 | b]; intros sg v H; cbn [desn]; [exact H | |].
+  induction s as [b | s1 IH1 s2 IH2 | b | b e IHe]; intros sg v H; cbn [desn]; [exact H | | | exact H].
   - cbn [fits] in *. destruct v; try contradiction. destruct H. split; auto.
   - apply (fits_flat (SN b)). exact H.
 Qed.
@@ -1210,7 +1269,7 @@ Fixpoint nleaves (s : shape) : nat :=
   match s with SP a c => nleaves a + nleaves c | _ => 1 end.
 
 Fixpoint leaves (s : shape) : list bexp :=
-  match s with SL b | SN b => [b] | SP a c => leaves a ++ leaves c end.
+  match s with SL b | SN b => [b] | SP a c => leaves a ++ leaves c | SV _ _ => [flat s] end.
 
 (** The leaves themselves, which say how each is measured. *)
 Fixpoint lkinds (s : shape) : list shape :=
@@ -1227,20 +1286,20 @@ Definition lmeas (k : shape) (v : value) : nat :=
   match k with SN _ => match v with VInt z => Z.to_nat (Z.abs z) | _ => 0 end | _ => vsize v end.
 
 Lemma lok_mono : forall k v m m', lok k v m -> m <= m' -> lok k v m'.
-Proof. intros [b | a c | b] v m m' H Hle; cbn [lok] in *; try lia. destruct v; try contradiction. lia. Qed.
+Proof. intros [b | a c | b | b e] v m m' H Hle; cbn [lok] in *; try lia. destruct v; try contradiction. lia. Qed.
 
 Lemma lok_meas : forall k v m, lok k v m -> lmeas k v <= m.
-Proof. intros [b | a c | b] v m H; cbn [lok lmeas] in *; try lia. destruct v; try contradiction. lia. Qed.
+Proof. intros [b | a c | b | b e] v m H; cbn [lok lmeas] in *; try lia. destruct v; try contradiction. lia. Qed.
 
 Lemma lok_self : forall k v m, lok k v m -> lok k v (lmeas k v).
 Proof.
-  intros [b | a c | b] v m H; cbn [lok lmeas] in *; try lia. destruct v; try contradiction.
+  intros [b | a c | b | b e] v m H; cbn [lok lmeas] in *; try lia. destruct v; try contradiction.
   rewrite Z2Nat.id by apply Z.abs_nonneg. lia.
 Qed.
 
 Fixpoint absh (s : shape) (k : nat) : shape :=
   match s with
-  | SL _ => SL (BV k)
+  | SL _ | SV _ _ => SL (BV k)
   | SN _ => SN (BV k)
   | SP a c => SP (absh a k) (absh c (k + nleaves a))
   end.
@@ -1260,7 +1319,7 @@ Fixpoint vcomps (s : shape) (v : value) : option (list value) :=
     an integer leaf, [t] must be an integer too. *)
 Fixpoint comps (s t : shape) : option (list bexp) :=
   match s with
-  | SL _ => Some [flat t]
+  | SL _ | SV _ _ => Some [flat t]
   | SN _ => match t with SN b => Some [b] | _ => None end
   | SP a c =>
       match t with
@@ -1272,7 +1331,7 @@ Fixpoint comps (s t : shape) : option (list bexp) :=
 (** [s] with its leaves replaced, in order, by [l]. *)
 Fixpoint fill (s : shape) (l : list bexp) : shape :=
   match s with
-  | SL _ => SL (nth 0 l (BC 0))
+  | SL _ | SV _ _ => SL (nth 0 l (BC 0))
   | SN _ => SN (nth 0 l (BC 0))
   | SP a c => SP (fill a (firstn (nleaves a) l)) (fill c (skipn (nleaves a) l))
   end.
@@ -1288,7 +1347,7 @@ Proof. induction s; simpl; auto. rewrite List.length_app. lia. Qed.
 
 Lemma vcomps_len : forall s v cs, vcomps s v = Some cs -> List.length cs = nleaves s.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros v cs H; try (inversion H; subst; reflexivity).
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros v cs H; try (inversion H; subst; reflexivity).
   destruct v; try discriminate.
   destruct (vcomps a v1) eqn:E1; [| discriminate]. destruct (vcomps c v2) eqn:E2; [| discriminate].
   inversion H; subst. rewrite List.length_app. erewrite IHa, IHc; eauto.
@@ -1296,12 +1355,13 @@ Qed.
 
 Lemma comps_len : forall s t C, comps s t = Some C -> List.length C = nleaves s.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros t C H.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros t C H.
   - inversion H; subst. reflexivity.
   - destruct t; try discriminate.
     destruct (comps a t1) eqn:E1; [| discriminate]. destruct (comps c t2) eqn:E2; [| discriminate].
     inversion H; subst. rewrite List.length_app. erewrite IHa, IHc; eauto.
   - destruct t; try discriminate. inversion H; subst. reflexivity.
+  - inversion H; subst. reflexivity.
 Qed.
 
 Lemma nth_lkinds_app : forall a c j d, j < nleaves a ->
@@ -1317,10 +1377,10 @@ Lemma comps_fits : forall s t sg w C, fits sg w t -> comps s t = Some C ->
   exists cs, vcomps s w = Some cs /\
     forall j, j < nleaves s -> lok (nth j (lkinds s) (SL (BC 0))) (nth j cs VUnit) (beval sg (nth j C (BC 0))).
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros t sg w C Hf H.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros t sg w C Hf H.
   - inversion H; subst. exists [w]. split; [reflexivity |].
     intros j Hj. destruct j; [| lia]. cbn [nth lok]. apply fits_flat. exact Hf.
-  - destruct t as [| t1 t2 |]; try discriminate.
+  - destruct t as [| t1 t2 | |]; try discriminate.
     destruct (comps a t1) as [C1|] eqn:E1; [| discriminate].
     destruct (comps c t2) as [C2|] eqn:E2; [| discriminate].
     inversion H; subst. simpl in Hf. destruct w; try contradiction. destruct Hf as [F1 F2].
@@ -1331,8 +1391,10 @@ Proof.
     intros j Hj. destruct (Nat.lt_ge_cases j (nleaves a)).
     + rewrite nth_lkinds_app by exact H0. rewrite !app_nth1 by lia. apply B1. exact H0.
     + rewrite nth_lkinds_app2 by exact H0. rewrite !app_nth2 by lia. rewrite L1, L1'. apply B2. lia.
-  - destruct t as [| | b']; try discriminate. inversion H; subst. exists [w]. split; [reflexivity |].
+  - destruct t as [| | b' |]; try discriminate. inversion H; subst. exists [w]. split; [reflexivity |].
     intros j Hj. destruct j; [| lia]. cbn [nth lok]. exact Hf.
+  - inversion H; subst. exists [w]. split; [reflexivity |].
+    intros j Hj. destruct j; [| lia]. cbn [nth lok]. apply fits_flat. exact Hf.
 Qed.
 
 Lemma comps_self : forall s, comps s s = Some (leaves s).
@@ -1342,7 +1404,7 @@ Proof. induction s; simpl; auto. rewrite IHs1, IHs2. reflexivity. Qed.
 Lemma fits_absh : forall s k sg v cs, vcomps s v = Some cs ->
   (forall j, j < nleaves s -> lok (nth j (lkinds s) (SL (BC 0))) (nth j cs VUnit) (sg (k + j))) -> fits sg v (absh s k).
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros k sg v cs H B.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros k sg v cs H B.
   - inversion H; subst. specialize (B 0 ltac:(lia)). cbn [nth lok] in B. rewrite Nat.add_0_r in B. exact B.
   - destruct v; try discriminate.
     destruct (vcomps a v1) as [cs1|] eqn:E1; [| discriminate].
@@ -1355,15 +1417,17 @@ Proof.
       replace (nleaves a + j - nleaves a) with j in B by lia.
       rewrite Nat.add_assoc in B. exact B.
   - inversion H; subst. specialize (B 0 ltac:(lia)). cbn [nth lok] in B. rewrite Nat.add_0_r in B. exact B.
+  - inversion H; subst. specialize (B 0 ltac:(lia)). cbn [nth lok] in B. rewrite Nat.add_0_r in B. exact B.
 Qed.
 
 Lemma absh_fresh : forall s k, sfresh (k + nleaves s) (absh s k) = true.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros k.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros k.
   - apply Nat.ltb_lt. lia.
   - rewrite andb_true_iff. split.
     + apply (sfresh_le _ (k + nleaves a)); [lia | apply IHa].
     + replace (k + (nleaves a + nleaves c)) with (k + nleaves a + nleaves c) by lia. apply IHc.
+  - apply Nat.ltb_lt. lia.
   - apply Nat.ltb_lt. lia.
 Qed.
 
@@ -1372,7 +1436,7 @@ Lemma fill_fits : forall s sg v cs l, vcomps s v = Some cs ->
   (forall j, j < nleaves s -> lok (nth j (lkinds s) (SL (BC 0))) (nth j cs VUnit) (beval sg (nth j l (BC 0)))) ->
   fits sg v (fill s l).
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros sg v cs l H B.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros sg v cs l H B.
   - inversion H; subst. specialize (B 0 ltac:(lia)). exact B.
   - destruct v; try discriminate.
     destruct (vcomps a v1) as [cs1|] eqn:E1; [| discriminate].
@@ -1387,11 +1451,12 @@ Proof.
       replace (nleaves a + j - nleaves a) with j in B by lia.
       exact B.
   - inversion H; subst. specialize (B 0 ltac:(lia)). exact B.
+  - inversion H; subst. specialize (B 0 ltac:(lia)). exact B.
 Qed.
 
 Lemma fill_fresh : forall s n l, (forall j, bfresh n (nth j l (BC 0)) = true) -> sfresh n (fill s l) = true.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros n l H; [apply H | | apply H].
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros n l H; [apply H | | apply H | apply H].
   rewrite andb_true_iff. split.
   - apply IHa. intro j. rewrite nth_firstn. destruct (Nat.ltb j (nleaves a)); auto.
   - apply IHc. intro j. rewrite nth_skipn. apply H.
@@ -1524,7 +1589,7 @@ Proof.
   intros o va sa w sg Hf He. pose proof (fits_flat _ _ _ Hf) as F.
   destruct (unop_le o va (flat sa) sg F) as [_ So].
   destruct o; cbn [ushape]; try (apply So; exact He).
-  - destruct sa as [b | a c | b]; try (apply So; exact He).
+  - destruct sa as [b | a c | b | b e]; try (apply So; exact He).
     destruct va; try contradiction. cbn in He. injection He as <-. cbn [fits] in *. rewrite Z.abs_opp. exact Hf.
   - destruct va; try discriminate. cbn in He. injection He as <-. cbn [fits]. cbn [vsize] in F.
     rewrite Z.abs_eq by lia. lia.
@@ -1538,7 +1603,7 @@ Proof.
   intros o va vd sa sd w sg Ha Hd He.
   destruct (binop_le o va vd (flat sa) (flat sd) sg (fits_flat _ _ _ Ha) (fits_flat _ _ _ Hd)) as [_ So].
   assert (Hsl : fits sg w (SL (bsize o (flat sa) (flat sd)))) by (apply So; exact He).
-  destruct o; destruct sa as [a1 | a1 a2 | a1]; destruct sd as [d1 | d1 d2 | d1]; cbn [bshape]; try exact Hsl;
+  destruct o; destruct sa as [a1 | a1 a2 | a1 | a1 a2]; destruct sd as [d1 | d1 d2 | d1 | d1 d2]; cbn [bshape]; try exact Hsl;
     destruct va; try contradiction; destruct vd; try contradiction; cbn in He; injection He as <-; cbn [fits beval] in *.
   - pose proof (Z.abs_triangle z z0). lia.
   - pose proof (Z.abs_triangle z (- z0)). rewrite Z.abs_opp in H. lia.
@@ -1579,6 +1644,49 @@ Definition fold_try (n : nat) (G : list (string * shape)) (sl : shape) (cl : bex
   | None => None
   end.
 
+(** A fold over a list of at most [nl] elements of shape [e]: the element has
+    shape [e], each leaf of the accumulator grows by an amount that does not
+    depend on itself ([lins]), at most [nl] times. *)
+Definition fold_v (n : nat) (G : list (string * shape)) (nl : bexp) (e : shape) (cl : bexp) (s0 : shape) (ci : bexp)
+    (x acc : string) (eb : nat -> list (string * shape) -> option (shape * bexp)) : option (shape * bexp) :=
+  let m := nleaves s0 in
+  match eb (n + m) ((x, e) :: (acc, absh s0 n) :: G) with
+  | Some (sb, cb) =>
+      match comps s0 sb with
+      | Some C =>
+          match lins n 0 C with
+          | Some R =>
+              let I := leaves s0 in
+              let F := iter (S m) (fstep n nl I R) I in
+              if fcheck n nl I R F then
+                Some (fill s0 F, BAdd (BC 2) (BAdd cl (BAdd ci (BMul nl (BAdd (BC 1) (msubst n F cb))))))
+              else None
+          | None => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition splain (e : shape) : bool := match e with SL _ => true | _ => false end.
+
+(** A fold: over a list whose elements' shape says more than their size,
+    with that shape; otherwise with its size, amortized ([fold_try]); with
+    integers at the accumulator's leaves first, then only sizes. *)
+Definition fold_all (n : nat) (G : list (string * shape)) (sl : shape) (cl : bexp) (s0 : shape) (ci : bexp)
+    (x acc : string) (eb : nat -> list (string * shape) -> option (shape * bexp)) : option (shape * bexp) :=
+  match match sl with
+        | SV nl e => if splain e then None else
+                       match fold_v n G nl e cl s0 ci x acc eb with
+                       | Some r => Some r
+                       | None => fold_v n G nl e cl (desn s0) ci x acc eb
+                       end
+        | _ => None
+        end with
+  | Some r => Some r
+  | None => match fold_try n G sl cl s0 ci x acc eb with Some r => Some r | None => fold_try n G sl cl (desn s0) ci x acc eb end
+  end.
+
 (** ** The analysis
 
     [ebound n G e]: the shape of [e]'s value and a bound on its cost, with
@@ -1611,8 +1719,7 @@ Fixpoint ebound (n : nat) (G : list (string * shape)) (e : expr) : option (shape
       end
   | ECons a d =>
       match ebound n G a, ebound n G d with
-      | Some (sa, ca), Some (sd, cd) =>
-          Some (SL (BAdd (BC 1) (BAdd (flat sa) (flat sd))), BAdd (BC 1) (BAdd ca cd))
+      | Some (sa, ca), Some (sd, cd) => Some (cshape sa sd, BAdd (BC 1) (BAdd ca cd))
       | _, _ => None
       end
   | EFst a => match ebound n G a with Some (sa, ca) => Some (sfst sa, BAdd (BC 1) ca) | None => None end
@@ -1645,15 +1752,10 @@ Fixpoint ebound (n : nat) (G : list (string * shape)) (e : expr) : option (shape
           end
       | None => None
       end
-  | ENil _ => Some (SL (BC 1), BC 1)
+  | ENil _ => Some (SV (BC 0) (SL (BC 0)), BC 1)
   | EFold l i x acc body =>
       match ebound n G l, ebound n G i with
-      | Some (sl, cl), Some (si, ci) =>
-          (* integers at the accumulator's leaves first, then only sizes *)
-          match fold_try n G sl cl si ci x acc (fun n' G' => ebound n' G' body) with
-          | Some r => Some r
-          | None => fold_try n G sl cl (desn si) ci x acc (fun n' G' => ebound n' G' body)
-          end
+      | Some (sl, cl), Some (si, ci) => fold_all n G sl cl si ci x acc (fun n' G' => ebound n' G' body)
       | _, _ => None
       end
   end.
@@ -1741,34 +1843,36 @@ Proof. intros o n s1 s2 H1 H2. destruct o; simpl; rewrite ?H1, ?H2; reflexivity.
 
 Lemma leaves_fresh : forall s n j, sfresh n s = true -> bfresh n (nth j (leaves s) (BC 0)) = true.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros n j H.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros n j H.
   - destruct j as [|[|j]]; simpl; auto.
   - apply andb_true_iff in H as [H1 H2]. destruct (Nat.lt_ge_cases j (List.length (leaves a))).
     + rewrite app_nth1 by lia. auto.
     + rewrite app_nth2 by lia. auto.
   - destruct j as [|[|j]]; simpl; auto.
+  - destruct j as [|j]; cbn [nth]; [apply (flat_fresh (SV b e)); exact H | destruct j; reflexivity].
 Qed.
 
 Lemma comps_fresh : forall s t n C, comps s t = Some C -> sfresh n t = true ->
   forall j, bfresh n (nth j C (BC 0)) = true.
 Proof.
-  induction s as [b | a IHa c IHc | b]; simpl; intros t n C H F j.
+  induction s as [b | a IHa c IHc | b | b e IHe]; simpl; intros t n C H F j.
   - inversion H; subst. destruct j as [|[|j]]; simpl; auto using flat_fresh.
-  - destruct t as [| t1 t2 |]; try discriminate. simpl in F. apply andb_true_iff in F as [F1 F2].
+  - destruct t as [| t1 t2 | |]; try discriminate. simpl in F. apply andb_true_iff in F as [F1 F2].
     destruct (comps a t1) as [C1|] eqn:E1; [| discriminate].
     destruct (comps c t2) as [C2|] eqn:E2; [| discriminate].
     inversion H; subst. destruct (Nat.lt_ge_cases j (List.length C1)).
     + rewrite app_nth1 by lia. eapply IHa; eauto.
     + rewrite app_nth2 by lia. eapply IHc; eauto.
-  - destruct t as [| | b']; try discriminate. inversion H; subst. cbn [sfresh] in F.
+  - destruct t as [| | b' |]; try discriminate. inversion H; subst. cbn [sfresh] in F.
     destruct j as [|[|j]]; simpl; auto.
+  - inversion H; subst. destruct j as [|[|j]]; simpl; auto using flat_fresh.
 Qed.
 
 Lemma ushape_fresh : forall o sa n, sfresh n sa = true -> sfresh n (ushape o sa) = true.
 Proof.
   intros o sa n H. destruct o; cbn [ushape]; try (cbn [sfresh]; apply usize_fresh, flat_fresh, H);
     try (cbn [sfresh]; apply flat_fresh, H).
-  destruct sa; cbn [sfresh] in *; [apply usize_fresh, flat_fresh, H | apply usize_fresh, flat_fresh, H | exact H].
+  destruct sa; cbn [sfresh] in *; [apply usize_fresh, flat_fresh, H | apply usize_fresh, flat_fresh, H | exact H | apply usize_fresh, flat_fresh, H].
 Qed.
 
 Lemma bshape_fresh : forall o sa sd n, sfresh n sa = true -> sfresh n sd = true -> sfresh n (bshape o sa sd) = true.
@@ -1783,6 +1887,33 @@ Ltac fresh_fin :=
   simpl; repeat rewrite andb_true_iff; repeat split;
   auto using usize_fresh, ucost_fresh, bsize_fresh, bcost_fresh, flat_fresh, sfresh_join,
              sfresh_fst, sfresh_snd, sfresh_shape_of, ushape_fresh, bshape_fresh.
+
+Lemma fold_v_fresh : forall n G nl e cl s0 ci x acc eb s c,
+  fold_v n G nl e cl s0 ci x acc eb = Some (s, c) -> gfresh n G -> bfresh n nl = true -> sfresh n e = true ->
+  bfresh n cl = true -> bfresh n ci = true ->
+  (forall n' G' s' c', eb n' G' = Some (s', c') -> gfresh n' G' -> sfresh n' s' = true /\ bfresh n' c' = true) ->
+  sfresh n s = true /\ bfresh n c = true.
+Proof.
+  intros n G nl e cl s0 ci x acc eb s c Hb HG Fnl Fe Fcl Fci Heb. unfold fold_v in Hb. cbv zeta in Hb.
+  set (m := nleaves s0) in *.
+  assert (HG' : gfresh (n + m) ((x, e) :: (acc, absh s0 n) :: G)).
+  { apply gfresh_cons; [apply gfresh_cons |].
+    - apply (gfresh_le n); [lia | auto].
+    - apply absh_fresh.
+    - apply (sfresh_le _ n); [lia | exact Fe]. }
+  destruct (eb (n + m) ((x, e) :: (acc, absh s0 n) :: G)) as [[sb cb]|] eqn:Hbd; [| discriminate].
+  destruct (comps s0 sb) as [C|] eqn:HC; [| discriminate].
+  destruct (lins n 0 C) as [R|] eqn:HR; [| discriminate].
+  match type of Hb with
+  | context [fcheck ?a ?b ?c ?d ?e] => destruct (fcheck a b c d e) eqn:HF
+  end; [| discriminate].
+  injection Hb as <- <-.
+  match type of HF with fcheck _ _ _ _ ?f = true => set (F := f) in * end.
+  destruct (fcheck_spec _ _ _ _ _ HF) as [LF [FF EF]].
+  destruct (Heb _ _ _ _ Hbd HG') as [Fsb Fcb].
+  split; [apply fill_fresh; exact FF |].
+  cbn [bfresh]. rewrite Fcl, Fci, Fnl. cbn [andb]. apply msubst_fresh; [| exact FF]. match goal with |- bfresh (n + Datatypes.length ?X) _ = true => replace (Datatypes.length X) with m; [exact Fcb | symmetry; etransitivity; [exact LF | apply leaves_len]] end.
+Qed.
 
 Lemma fold_try_fresh : forall n G sl cl s0 ci x acc eb s c,
   fold_try n G sl cl s0 ci x acc eb = Some (s, c) -> gfresh n G -> sfresh n sl = true ->
@@ -1863,13 +1994,30 @@ Proof.
   - inversion Hb; subst. split; reflexivity.
   - destruct (ebound n G h) as [[sa ca]|] eqn:Ha; [| discriminate].
     destruct (ebound n G tl) as [[sd cd]|] eqn:Hd; inversion Hb; subst.
-    destruct (IHh _ _ _ _ Ha HG). destruct (IHtl _ _ _ _ Hd HG). fresh_fin.
+    destruct (IHh _ _ _ _ Ha HG) as [Fa Fca]. destruct (IHtl _ _ _ _ Hd HG) as [Fd Fcd].
+    split; [apply cshape_fresh; assumption | cbn [bfresh]; rewrite Fca, Fcd; reflexivity].
   - destruct (ebound n G l) as [[sl cl]|] eqn:Hl; [| discriminate].
     destruct (ebound n G i) as [[si ci]|] eqn:Hi; [| discriminate].
     destruct (IHl _ _ _ _ Hl HG) as [Fsl Fcl]. destruct (IHi _ _ _ _ Hi HG) as [Fsi Fci].
-    destruct (fold_try n G sl cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1 c1]|] eqn:T1.
-    + injection Hb as <- <-. exact (fold_try_fresh _ _ _ _ _ _ _ _ _ _ _ T1 HG Fsl Fcl Fci IHbody).
-    + exact (fold_try_fresh _ _ _ _ _ _ _ _ _ _ _ Hb HG Fsl Fcl Fci IHbody).
+    unfold fold_all in Hb.
+    assert (Old : fold_try n G sl cl si ci x acc (fun n' G' => ebound n' G' body) = Some (s, c) \/
+                  fold_try n G sl cl (desn si) ci x acc (fun n' G' => ebound n' G' body) = Some (s, c) ->
+                  sfresh n s = true /\ bfresh n c = true).
+    { intros [T | T]; exact (fold_try_fresh _ _ _ _ _ _ _ _ _ _ _ T HG Fsl Fcl Fci IHbody). }
+    destruct sl as [b | s1 s2 | b | nl e];
+      [ (cbv beta iota in Hb; match type of Hb with context [fold_try n G ?sl0 cl si ci x acc ?eb0] =>
+             destruct (fold_try n G sl0 cl si ci x acc eb0) as [[s1' c1']|] eqn:T1 end; cbv beta iota in Hb;
+           [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb]) .. | ].
+    cbn [sfresh] in Fsl. pose proof Fsl as Fsl'. apply andb_true_iff in Fsl' as [Fnl Fe].
+    destruct (splain e); cbv beta iota in Hb.
+    + destruct (fold_try n G (SV nl e) cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:T1; cbv beta iota in Hb;
+        [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb].
+    + destruct (fold_v n G nl e cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:V1.
+      { injection Hb as <- <-. exact (fold_v_fresh _ _ _ _ _ _ _ _ _ _ _ _ V1 HG Fnl Fe Fcl Fci IHbody). }
+      destruct (fold_v n G nl e cl (desn si) ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:V2.
+      { injection Hb as <- <-. exact (fold_v_fresh _ _ _ _ _ _ _ _ _ _ _ _ V2 HG Fnl Fe Fcl Fci IHbody). }
+      destruct (fold_try n G (SV nl e) cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:T1; cbv beta iota in Hb;
+        [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb].
 Qed.
 
 Fixpoint vlen (v : value) : nat := match v with VCons _ t => S (vlen t) | _ => 0 end.
@@ -1936,6 +2084,27 @@ Proof.
     + split.
       * eapply le_weaken; [bstep; apply rbind_none_le; exact Ct | cbn [vsize]; nia].
       * intros w Hw; discriminate.
+Qed.
+
+(** A fold over a list of at most [NL] elements, each with [Q]. *)
+Lemma fold_invn : forall ev evo vi (P : nat -> value -> Prop) (Q : value -> Prop) NL CB,
+  P 0 vi ->
+  (forall t h va, Q h -> t < NL -> P t va -> costs_le (ev h va) (evo h va) CB /\ (forall w, evo h va = Some w -> P (S t) w)) ->
+  forall vl l, vlist vl = Some l -> (forall h, In h l -> Q h) -> length l <= NL ->
+  costs_le (fold_b ev vi vl) (fold_o evo vi vl) (1 + length l * (1 + CB)) /\
+  (forall w, fold_o evo vi vl = Some w -> P (length l) w).
+Proof.
+  intros ev evo vi P Q NL CB H0 Hev.
+  induction vl as [| | | | | | | | h _ t IHt]; intros l El HQ Hl; cbn [vlist] in El; try discriminate.
+  - injection El as <-. cbn [fold_b fold_o length].
+    split; [eapply le_weaken; [bstep; bstep | lia] | intros w Hw; inversion Hw; subst; exact H0].
+  - destruct (vlist t) as [l'|] eqn:Et; cbn [option_map] in El; [| discriminate]. injection El as <-.
+    cbn [length] in Hl. destruct (IHt l' eq_refl (fun h0 H => HQ h0 (or_intror H)) ltac:(lia)) as [Ct St].
+    cbn [fold_b fold_o length].
+    destruct (fold_o evo vi t) as [va|] eqn:Eo; try rewrite Eo in Ct.
+    + specialize (St va eq_refl). destruct (Hev (length l') h va (HQ h (or_introl eq_refl)) ltac:(lia) St) as [Cb Sb].
+      split; [eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ct | exact Cb] | nia] | exact Sb].
+    + split; [eapply le_weaken; [bstep; apply rbind_none_le; exact Ct | nia] | intros w Hw; discriminate].
 Qed.
 
 (** A fold whose body keeps an invariant [P] step by step. *)
@@ -2112,6 +2281,114 @@ Proof.
   - split; [eapply le_weaken; [bstep; apply rbind_none_le; exact Cl | rewrite EC; lia] | nosome].
 Qed.
 
+Lemma fold_v_sound : forall n G nl e cl s0 ci x acc body s c l i,
+  fold_v n G nl e cl s0 ci x acc (fun n' G' => ebound n' G' body) = Some (s, c) -> gfresh n G -> sfresh n (SV nl e) = true ->
+  (forall n' G' s' c', ebound n' G' body = Some (s', c') -> gfresh n' G' -> forall E sg, envb G' E sg ->
+     costs_le (eval_b E body) (eval E body) (beval sg c') /\ (forall v, eval E body = Some v -> fits sg v s')) ->
+  forall E sg, envb G E sg ->
+  costs_le (eval_b E l) (eval E l) (beval sg cl) -> (forall v, eval E l = Some v -> fits sg v (SV nl e)) ->
+  costs_le (eval_b E i) (eval E i) (beval sg ci) -> (forall v, eval E i = Some v -> fits sg v s0) ->
+  costs_le (eval_b E (EFold l i x acc body)) (eval E (EFold l i x acc body)) (beval sg c) /\
+  (forall v, eval E (EFold l i x acc body) = Some v -> fits sg v s).
+Proof.
+  intros n G nl e cl s0 ci x acc body s c l i Hb HG Fsl IHbody E sg HE Cl Sl Ci Si. unfold fold_v in Hb. cbv zeta in Hb.
+  cbn [sfresh] in Fsl. apply andb_true_iff in Fsl as [Fnl Fe].
+  set (m := nleaves s0) in *.
+  destruct (ebound (n + m) ((x, e) :: (acc, absh s0 n) :: G) body) as [[sb cb]|] eqn:Hbd; [| discriminate].
+  destruct (comps s0 sb) as [C|] eqn:HC; [| discriminate].
+  destruct (lins n 0 C) as [R|] eqn:HR; [| discriminate].
+  match type of Hb with
+  | context [fcheck ?a ?b ?c ?d ?e] => destruct (fcheck a b c d e) eqn:HF
+  end; [| discriminate].
+  injection Hb as Es Ec.
+  match type of HF with fcheck _ _ _ _ ?f = true => set (F := f) in * end.
+  destruct (fcheck_spec _ _ _ _ _ HF) as [LF [FF EF]].
+  rewrite leaves_len in LF, EF. fold m in LF, EF.
+  destruct (lins_spec _ _ _ _ HR) as [LR BR].
+  pose proof (comps_len _ _ _ HC) as LC. fold m in LC.
+  assert (HG' : gfresh (n + m) ((x, e) :: (acc, absh s0 n) :: G)).
+  { apply gfresh_cons; [apply gfresh_cons |].
+    - apply (gfresh_le n); [lia | auto].
+    - apply absh_fresh.
+    - apply (sfresh_le _ n); [lia | exact Fe]. }
+  set (kd := fun k => nth k (lkinds s0) (SL (BC 0))).
+  set (Ln := beval sg nl).
+  set (Ik := fun k => beval sg (nth k (leaves s0) (BC 0))).
+  set (Ak := fun k => beval sg (msubst n F (nth k R (BC 0)))).
+  set (sgF := aset sg n (map (beval sg) F)).
+  set (CB := beval sg (msubst n F cb)).
+  assert (EC : beval sg c = 2 + (beval sg cl + (beval sg ci + Ln * (1 + CB)))) by (rewrite <- Ec; reflexivity).
+  assert (Fk : forall k, k < m -> beval sg (nth k F (BC 0)) = Ik k + Ln * Ak k).
+  { intros k Hk. rewrite (EF k Hk). reflexivity. }
+  set (P := fun t va => exists cs, vcomps s0 va = Some cs /\
+              forall k, k < m -> lok (kd k) (nth k cs VUnit) (Ik k + t * Ak k)).
+  assert (Hev : forall t h va, fits sg h e -> t < Ln -> P t va ->
+    costs_le (eval_b ((x, h) :: (acc, va) :: E) body) (eval ((x, h) :: (acc, va) :: E) body) CB /\
+    (forall w, eval ((x, h) :: (acc, va) :: E) body = Some w -> P (S t) w)).
+  { intros t h va Hh Ht [cs [Vcs Bcs]].
+    pose proof (vcomps_len _ _ _ Vcs) as Lcs. fold m in Lcs.
+    set (ms := map (fun j => lmeas (kd j) (nth j cs VUnit)) (seq 0 m)).
+    assert (Lms : List.length ms = m) by (unfold ms; rewrite length_map, length_seq; reflexivity).
+    assert (Nms : forall j, j < m -> nth j ms 0 = lmeas (kd j) (nth j cs VUnit)).
+    { intros j Hj. unfold ms.
+      rewrite (nth_indep _ 0 ((fun j => lmeas (kd j) (nth j cs VUnit)) 0)) by (rewrite length_map, length_seq; lia).
+      rewrite (map_nth (fun j => lmeas (kd j) (nth j cs VUnit))), seq_nth by lia. reflexivity. }
+    set (sgc := aset sg n ms).
+    assert (Below : forall q, q < n -> sg q = sgc q) by (intros q Hq; unfold sgc; rewrite aset_below; auto).
+    assert (At : forall j, j < m -> sgc (n + j) = lmeas (kd j) (nth j cs VUnit)).
+    { intros j Hj. unfold sgc. rewrite aset_at by lia. apply Nms, Hj. }
+    assert (HE' : envb ((x, e) :: (acc, absh s0 n) :: G) ((x, h) :: (acc, va) :: E) sgc).
+    { apply envb_cons; [apply envb_cons |].
+      - eapply envb_agree; [exact HG | exact Below | exact HE].
+      - apply (fits_absh _ _ _ _ cs Vcs). intros j Hj. rewrite At by exact Hj.
+        apply (lok_self _ _ _ (Bcs j Hj)).
+      - apply (fits_agree e n sg sgc h Fe Below Hh). }
+    assert (Le : forall q, sgc q <= sgF q).
+    { intro q. unfold sgc, sgF. apply aset_le.
+      - rewrite Lms, length_map. lia.
+      - intros j Hj. rewrite Lms in Hj. rewrite Nms by exact Hj.
+        rewrite nth_map_beval. rewrite Fk by lia. pose proof (lok_meas _ _ _ (Bcs j Hj)).
+        assert (t * Ak j <= Ln * Ak j) by (apply Nat.mul_le_mono_r; lia). lia. }
+    assert (NoX : forall a, beval sgc a <= beval sg (msubst n F a)).
+    { intros a. rewrite msubst_eval. fold sgF. apply beval_mono. exact Le. }
+    destruct (IHbody _ _ _ _ Hbd HG' _ _ HE') as [Cb Sb].
+    split.
+    - eapply le_weaken; [exact Cb | apply NoX].
+    - intros w Hw. specialize (Sb w Hw).
+      destruct (comps_fits _ _ _ _ _ Sb HC) as [cs' [Vcs' Bcs']].
+      exists cs'. split; [exact Vcs' |].
+      intros k Hk. specialize (Bcs' k Hk).
+      destruct (BR k ltac:(lia)) as [_ Bk0]. specialize (Bk0 sgc). rewrite Nat.add_0_r in Bk0.
+      rewrite At in Bk0 by exact Hk. pose proof (NoX (nth k R (BC 0))) as Ra. fold (Ak k) in Ra.
+      pose proof (lok_meas _ _ _ (Bcs k Hk)).
+      apply (lok_mono _ _ _ _ Bcs'). cbn [mult]. lia. }
+  rewrite eval_fold_eq. cbn [eval_b].
+  destruct (eval E l) as [vl|] eqn:El; try rewrite El in Cl.
+  - destruct (eval E i) as [vi|] eqn:Ei; try rewrite Ei in Ci.
+    + pose proof (Sl vl eq_refl) as Svl. cbn [fits] in Svl.
+      destruct (vlist vl) as [lst|] eqn:Evl; [| contradiction]. destruct Svl as [Llst Hlst]. fold Ln in Llst.
+      assert (P0 : P 0 vi).
+      { destruct (comps_fits _ _ _ _ _ (Si vi eq_refl) (comps_self s0)) as [cs [Vcs Bcs]].
+        exists cs. split; [exact Vcs |]. intros k Hk. specialize (Bcs k Hk).
+        apply (lok_mono _ _ _ _ Bcs). unfold Ik. lia. }
+      destruct (fold_invn (fun h va => eval_b ((x, h) :: (acc, va) :: E) body)
+                 (fun h va => eval ((x, h) :: (acc, va) :: E) body) vi P (fun h => fits sg h e) Ln CB P0 Hev vl lst Evl Hlst Llst)
+        as [Cf Sf].
+      split.
+      * eapply le_weaken; [bstep; eapply rbind_some_le; [exact Cl |];
+           eapply rbind_some_le; [exact Ci | exact Cf] |].
+         rewrite EC. assert (length lst * (1 + CB) <= Ln * (1 + CB)) by (apply Nat.mul_le_mono_r; exact Llst). lia.
+      * intros w Hw. destruct (Sf w Hw) as [cs [Vcs Bcs]]. rewrite <- Es.
+        apply (fill_fits _ _ _ cs _ Vcs). intros k Hk. fold m in Hk.
+        rewrite Fk by exact Hk. specialize (Bcs k Hk).
+        apply (lok_mono _ _ _ _ Bcs).
+        assert (length lst * Ak k <= Ln * Ak k) by (apply Nat.mul_le_mono_r; lia). lia.
+    + split; [| nosome].
+      eapply le_weaken; [bstep; eapply rbind_some_le; [exact Cl |];
+        apply rbind_none_le; exact Ci | rewrite EC; lia].
+  - split; [eapply le_weaken; [bstep; apply rbind_none_le; exact Cl | rewrite EC; lia] | nosome].
+Qed.
+
 (** When every variable's value fits its shape in [G], an expression costs
     no more than its cost bound and its value fits its shape. *)
 Theorem ebound_sound : forall e n G s c, ebound n G e = Some (s, c) -> gfresh n G ->
@@ -2276,7 +2553,7 @@ Proof.
   - (* ENil *)
     inversion Hb; subst. cbn [eval_b eval]. split.
     + eapply le_weaken; [bstep; bstep | cbn [beval]; lia].
-    + intros w Hw. inversion Hw; subst. cbn [fits vsize beval]. lia.
+    + intros w Hw. inversion Hw; subst. cbn [fits vlist length beval]. split; [lia | intros h []].
   - (* ECons *)
     destruct (ebound n G h) as [[sa ca]|] eqn:Ha; [| discriminate].
     destruct (ebound n G tl) as [[sd cd]|] eqn:Hd; inversion Hb; subst.
@@ -2288,9 +2565,7 @@ Proof.
       * split.
         -- eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ca |];
              eapply rbind_some_le; [exact Cd | bstep] | cbn [beval]; lia].
-        -- intros w Hw. inversion Hw; subst.
-           pose proof (fits_flat _ _ _ (Sa va eq_refl)). pose proof (fits_flat _ _ _ (Sd vd eq_refl)).
-           cbn [fits vsize beval]. lia.
+        -- intros w Hw. inversion Hw; subst. apply fits_cons; [apply Sa | apply Sd]; reflexivity.
       * split; [| nosome].
         eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ca |];
           apply rbind_none_le; exact Cd | cbn [beval]; lia].
@@ -2301,10 +2576,29 @@ Proof.
     destruct (IHl _ _ _ _ Hl HG E sg HE) as [Cl Sl].
     destruct (IHi _ _ _ _ Hi HG E sg HE) as [Ci Si].
     destruct (ebound_fresh _ _ _ _ _ Hl HG) as [Fsl _].
-    destruct (fold_try n G sl cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1 c1]|] eqn:T1.
-    + injection Hb as <- <-. exact (fold_try_sound n G sl cl si ci x acc body s1 c1 l i T1 HG Fsl IHbody E sg HE Cl Sl Ci Si).
-    + exact (fold_try_sound n G sl cl (desn si) ci x acc body s c l i Hb HG Fsl IHbody E sg HE Cl Sl Ci
-               (fun v Hv => fits_desn _ _ _ (Si v Hv))).
+    unfold fold_all in Hb.
+    assert (Old : fold_try n G sl cl si ci x acc (fun n' G' => ebound n' G' body) = Some (s, c) \/
+                  fold_try n G sl cl (desn si) ci x acc (fun n' G' => ebound n' G' body) = Some (s, c) ->
+                  costs_le (eval_b E (EFold l i x acc body)) (eval E (EFold l i x acc body)) (beval sg c) /\
+                  (forall v, eval E (EFold l i x acc body) = Some v -> fits sg v s)).
+    { intros [T | T].
+      - exact (fold_try_sound n G sl cl si ci x acc body s c l i T HG Fsl IHbody E sg HE Cl Sl Ci Si).
+      - exact (fold_try_sound n G sl cl (desn si) ci x acc body s c l i T HG Fsl IHbody E sg HE Cl Sl Ci
+                 (fun v Hv => fits_desn _ _ _ (Si v Hv))). }
+    destruct sl as [b | s1 s2 | b | nl e];
+      try (cbv beta iota in Hb; match type of Hb with context [fold_try n G ?sl0 cl si ci x acc ?eb0] =>
+             destruct (fold_try n G sl0 cl si ci x acc eb0) as [[s1' c1']|] eqn:T1 end; cbv beta iota in Hb;
+           [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb]).
+    destruct (splain e); cbv beta iota in Hb.
+    + destruct (fold_try n G (SV nl e) cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:T1; cbv beta iota in Hb;
+        [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb].
+    + destruct (fold_v n G nl e cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:V1.
+      { injection Hb as <- <-. exact (fold_v_sound n G nl e cl si ci x acc body s1' c1' l i V1 HG Fsl IHbody E sg HE Cl Sl Ci Si). }
+      destruct (fold_v n G nl e cl (desn si) ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:V2.
+      { injection Hb as <- <-. exact (fold_v_sound n G nl e cl (desn si) ci x acc body s1' c1' l i V2 HG Fsl IHbody E sg HE Cl Sl Ci
+                                        (fun v Hv => fits_desn _ _ _ (Si v Hv))). }
+      destruct (fold_try n G (SV nl e) cl si ci x acc (fun n' G' => ebound n' G' body)) as [[s1' c1']|] eqn:T1; cbv beta iota in Hb;
+        [injection Hb as <- <-; apply Old; left; first [exact T1 | reflexivity] | apply Old; right; exact Hb].
 Qed.
 
 (** So with any budget at least the cost bound, [eval_b] does not give up. *)

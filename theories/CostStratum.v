@@ -246,7 +246,8 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols A L MCc n sg KS sp m rb lg lgs
      forall r, In r (sp_rules sp) -> head r = h -> rsz r <= beval sg (sz' h)) ->
   (* a head's column shapes cover what its rules put there *)
   (forall r, In r (sp_rules sp) -> forall k v, vsize v <= rsz r ->
-     (k < length (head_args r) -> fits sg v (rcol cols n r k)) -> fits sg v (cols (head r) k)) ->
+     (k < length (head_args r) -> fits sg v (rcol cols n r k)) ->
+     (k = length (head_args r) -> fits sg v (racol ct sz kz cols A L MCc n r)) -> fits sg v (cols (head r) k)) ->
   stratum_c sp (map compile_rule (sp_rules sp)) m <=
     1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
     list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp)) +
@@ -270,7 +271,8 @@ Proof.
     plan_out_c m1 (compile_rule r) <= rcost r /\ length (plan_out m1 (compile_rule r)) <= rcnt r /\
     forall f, In f (plan_out m1 (compile_rule r)) ->
       fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= rsz r) /\
-      forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)).
+      (forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)) /\
+      forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r)).
   { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
     pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
     destruct (Hr r Hin) as [Hbr _].
@@ -363,6 +365,6 @@ Proof.
       rewrite rm_get_add_other in Hf, Hg by exact Hox. exact (kfun_index kz (sp_ix sp) m Hkf x K f g HK Hf Hg Hp).
   - (* columns: each rule's outputs fit its head's shapes *)
     apply cfits_add; [apply W1 | apply cfits_index, Hcf |]. intros f Hf k v Hk.
-    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf Cf]]].
-    rewrite Ef. apply (Hch r Hin k v); [apply Vf, (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt)].
+    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf [Cf Af]]]].
+    rewrite Ef. apply (Hch r Hin k v); [apply Vf, (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt) | intros ->; apply (Af v Hk)].
 Qed.

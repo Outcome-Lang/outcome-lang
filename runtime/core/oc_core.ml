@@ -8879,6 +8879,7 @@ type shape =
 | SL of bexp
 | SP of shape * shape
 | SN of bexp
+| SV of bexp * shape
 
 (** val flat : shape -> bexp **)
 
@@ -8886,6 +8887,9 @@ let rec flat = function
 | SL b -> b
 | SP (a, c) -> BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat a), (flat c))))
 | SN b -> BAdd ((BC (Stdlib.Int.succ 0)), (BW b))
+| SV (b, e) ->
+  BAdd ((BC (Stdlib.Int.succ 0)), (BMul (b, (BAdd ((BC (Stdlib.Int.succ 0)),
+    (flat e))))))
 
 (** val join0 : shape -> shape -> shape **)
 
@@ -8900,6 +8904,16 @@ let rec join0 s t0 =
     (match t0 with
      | SN c -> SN (BMax (b, c))
      | _ -> SL (BMax ((flat s), (flat t0))))
+  | SV (b, e) ->
+    (match t0 with
+     | SV (c, f) -> SV ((BMax (b, c)), (join0 e f))
+     | _ -> SL (BMax ((flat s), (flat t0))))
+
+(** val cshape : shape -> shape -> shape **)
+
+let cshape sa sd = match sd with
+| SV (b, e) -> SV ((BAdd (b, (BC (Stdlib.Int.succ 0)))), (join0 sa e))
+| _ -> SL (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat sa), (flat sd)))))
 
 (** val shape_of : value -> shape **)
 
@@ -8913,21 +8927,21 @@ let rec shape_of v = match v with
 let sfst = function
 | SL b -> SL b
 | SP (a, _) -> a
-| SN _ -> SL (BC 0)
+| _ -> SL (BC 0)
 
 (** val ssnd : shape -> shape **)
 
 let ssnd = function
 | SL b -> SL b
 | SP (_, c) -> c
-| SN _ -> SL (BC 0)
+| _ -> SL (BC 0)
 
 (** val desn : shape -> shape **)
 
 let rec desn = function
-| SL b -> SL b
 | SP (a, c) -> SP ((desn a), (desn c))
 | SN b -> SL (flat (SN b))
+| x -> x
 
 (** val nleaves : shape -> int **)
 
@@ -8937,24 +8951,24 @@ let rec nleaves = function
 
 (** val leaves : shape -> bexp list **)
 
-let rec leaves = function
+let rec leaves s = match s with
 | SL b -> b :: []
 | SP (a, c) -> app (leaves a) (leaves c)
 | SN b -> b :: []
+| SV (_, _) -> (flat s) :: []
 
 (** val absh : shape -> int -> shape **)
 
 let rec absh s k =
   match s with
-  | SL _ -> SL (BV k)
   | SP (a, c) -> SP ((absh a k), (absh c (add k (nleaves a))))
   | SN _ -> SN (BV k)
+  | _ -> SL (BV k)
 
 (** val comps : shape -> shape -> bexp list option **)
 
 let rec comps s t0 =
   match s with
-  | SL _ -> Some ((flat t0) :: [])
   | SP (a, c) ->
     (match t0 with
      | SP (t1, t2) ->
@@ -8968,15 +8982,16 @@ let rec comps s t0 =
   | SN _ -> (match t0 with
              | SN b -> Some (b :: [])
              | _ -> None)
+  | _ -> Some ((flat t0) :: [])
 
 (** val fill : shape -> bexp list -> shape **)
 
 let rec fill s l0 =
   match s with
-  | SL _ -> SL (nth 0 l0 (BC 0))
   | SP (a, c) ->
     SP ((fill a (firstn (nleaves a) l0)), (fill c (skipn (nleaves a) l0)))
   | SN _ -> SN (nth 0 l0 (BC 0))
+  | _ -> SL (nth 0 l0 (BC 0))
 
 (** val msubst : int -> bexp list -> bexp -> bexp **)
 
@@ -9141,6 +9156,59 @@ let fold_try n0 g sl cl s0 ci x acc eb =
       | None -> None)
    | None -> None)
 
+(** val fold_v :
+    int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+    string -> string -> (int -> (string * shape) list -> (shape * bexp)
+    option) -> (shape * bexp) option **)
+
+let fold_v n0 g nl e cl s0 ci x acc eb =
+  let m = nleaves s0 in
+  (match eb (add n0 m) ((x, e) :: ((acc, (absh s0 n0)) :: g)) with
+   | Some p ->
+     let (sb, cb) = p in
+     (match comps s0 sb with
+      | Some c ->
+        (match lins n0 0 c with
+         | Some r ->
+           let i = leaves s0 in
+           let f = iter0 (Stdlib.Int.succ m) (fstep n0 nl i r) i in
+           if fcheck n0 nl i r f
+           then Some ((fill s0 f), (BAdd ((BC (Stdlib.Int.succ
+                  (Stdlib.Int.succ 0))), (BAdd (cl, (BAdd (ci, (BMul (nl,
+                  (BAdd ((BC (Stdlib.Int.succ 0)), (msubst n0 f cb))))))))))))
+           else None
+         | None -> None)
+      | None -> None)
+   | None -> None)
+
+(** val splain : shape -> bool **)
+
+let splain = function
+| SL _ -> true
+| _ -> false
+
+(** val fold_all :
+    int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string
+    -> string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+    (shape * bexp) option **)
+
+let fold_all n0 g sl cl s0 ci x acc eb =
+  match match sl with
+        | SL _ -> None
+        | SP (_, _) -> None
+        | SN _ -> None
+        | SV (nl, e) ->
+          if splain e
+          then None
+          else (match fold_v n0 g nl e cl s0 ci x acc eb with
+                | Some r -> Some r
+                | None -> fold_v n0 g nl e cl (desn s0) ci x acc eb) with
+  | Some r -> Some r
+  | None ->
+    (match fold_try n0 g sl cl s0 ci x acc eb with
+     | Some r -> Some r
+     | None -> fold_try n0 g sl cl (desn s0) ci x acc eb)
+
 (** val ebound :
     int -> (string * shape) list -> expr -> (shape * bexp) option **)
 
@@ -9245,7 +9313,7 @@ let rec ebound n0 g = function
         Some (sd, (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
       | None -> None)
    | None -> None)
-| ENil _ -> Some ((SL (BC (Stdlib.Int.succ 0))), (BC (Stdlib.Int.succ 0)))
+| ENil _ -> Some ((SV ((BC 0), (SL (BC 0)))), (BC (Stdlib.Int.succ 0)))
 | ECons (a, d) ->
   (match ebound n0 g a with
    | Some p ->
@@ -9253,8 +9321,8 @@ let rec ebound n0 g = function
      (match ebound n0 g d with
       | Some p0 ->
         let (sd, cd) = p0 in
-        Some ((SL (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat sa),
-        (flat sd)))))), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca, cd)))))
+        Some ((cshape sa sd), (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd (ca,
+        cd)))))
       | None -> None)
    | None -> None)
 | EFold (l0, i, x, acc, body0) ->
@@ -9264,12 +9332,7 @@ let rec ebound n0 g = function
      (match ebound n0 g i with
       | Some p0 ->
         let (si, ci) = p0 in
-        (match fold_try n0 g sl cl si ci x acc (fun n' g' ->
-                 ebound n' g' body0) with
-         | Some r -> Some r
-         | None ->
-           fold_try n0 g sl cl (desn si) ci x acc (fun n' g' ->
-             ebound n' g' body0))
+        fold_all n0 g sl cl si ci x acc (fun n' g' -> ebound n' g' body0)
       | None -> None)
    | None -> None)
 
@@ -21781,6 +21844,22 @@ let rsols ct sz kz cols0 a l0 mCc n0 r =
   | Some p -> let (_, sb) = p in sb
   | None -> BC 0
 
+(** val racol :
+    (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
+    -> shape) -> int -> int -> int -> int -> rule -> shape **)
+
+let racol ct sz kz cols0 a l0 mCc n0 r =
+  match r.ragg with
+  | Some e ->
+    (match lgamma cols0 n0 [] r.body with
+     | Some gf0 ->
+       (match ebound n0 gf0 e with
+        | Some p ->
+          let (se, _) = p in SV ((rsols ct sz kz cols0 a l0 mCc n0 r), se)
+        | None -> SL (BC 0))
+     | None -> SL (BC 0))
+  | None -> SL (BC 0)
+
 (** val stratum_c : splan -> prule list -> rmap -> int **)
 
 let stratum_c sp prs m =
@@ -22976,68 +23055,6 @@ let col_lim cp lims r k =
              ((=) (snd (fst l0)) k))
            lims)
 
-(** val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
-
-let an_cs0 cp lims r k =
-  if int_col cp r k
-  then SN (an_iz cp)
-  else (match col_lim cp lims r k with
-        | Some b -> SL (BC b)
-        | None -> SL (an_sz cp r))
-
-(** val rcolz : cplan -> (rel -> int -> shape) -> rule -> int -> shape **)
-
-let rcolz cp c r k =
-  if Nat.ltb k (length r.head_args)
-  then rcol c (an_n cp) r k
-  else SL (an_sz cp r.head)
-
-(** val hcol :
-    cplan -> (rel -> int -> shape) -> splan -> rel -> int -> shape **)
-
-let hcol cp c sp h k =
-  joinl (SL (an_sz cp h))
-    (map (fun r -> rcolz cp c r k)
-      (filter (fun r ->
-        (fun (a : string) b -> a == b || String.equal a b) r.head h)
-        sp.sp_rules))
-
-(** val tcol :
-    cplan -> ((rel * int) * int) list -> (rel * shape list) list -> rel ->
-    int -> shape **)
-
-let tcol cp lims t0 r k =
-  match find (fun p ->
-          (fun (a : string) b -> a == b || String.equal a b) (fst p) r) t0 with
-  | Some p -> let (_, ss) = p in nth k ss (an_cs0 cp lims r k)
-  | None -> an_cs0 cp lims r k
-
-(** val tab_upto :
-    cplan -> ((rel * int) * int) list -> (rel * shape list) list -> splan
-    list -> (rel * shape list) list **)
-
-let rec tab_upto cp lims t0 = function
-| [] -> t0
-| sp :: sps' ->
-  tab_upto cp lims
-    (app
-      (map (fun h -> (h,
-        (map (fun k -> hcol cp (tcol cp lims t0) sp h k) (seq 0 (an_A cp)))))
-        sp.sp_heads)
-      t0)
-    sps'
-
-(** val an_tab :
-    cplan -> ((rel * int) * int) list -> (rel * shape list) list **)
-
-let an_tab cp lims =
-  tab_upto cp lims [] (map fst cp.cp_strata)
-
-(** val an_cs : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
-
-let an_cs cp lims r k =
-  tcol cp lims (an_tab cp lims) r k
-
 (** val an_ukz : (rel * int list) list -> rel -> int list list **)
 
 let an_ukz keys r =
@@ -23065,14 +23082,86 @@ let agg_key cp h =
 let an_kz cp keys r =
   app (an_ukz keys r) (agg_key cp r)
 
+(** val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
+
+let an_cs0 cp lims r k =
+  if int_col cp r k
+  then SN (an_iz cp)
+  else (match col_lim cp lims r k with
+        | Some b -> SL (BC b)
+        | None -> SL (an_sz cp r))
+
+(** val rcolz :
+    cplan -> (rel * int list) list -> (rel -> int -> shape) -> rule -> int ->
+    shape **)
+
+let rcolz cp keys c r k =
+  if Nat.ltb k (length r.head_args)
+  then rcol c (an_n cp) r k
+  else if (&&) ((=) k (length r.head_args)) (is_some r.ragg)
+       then racol (an_ct cp) (an_sz cp) (an_kz cp keys) c (an_A cp) (an_L cp)
+              (an_MC cp) (an_n cp) r
+       else SL (an_sz cp r.head)
+
+(** val hcol :
+    cplan -> (rel * int list) list -> (rel -> int -> shape) -> splan -> rel
+    -> int -> shape **)
+
+let hcol cp keys c sp h k =
+  joinl (SL (an_sz cp h))
+    (map (fun r -> rcolz cp keys c r k)
+      (filter (fun r ->
+        (fun (a : string) b -> a == b || String.equal a b) r.head h)
+        sp.sp_rules))
+
+(** val tcol :
+    cplan -> ((rel * int) * int) list -> (rel * shape list) list -> rel ->
+    int -> shape **)
+
+let tcol cp lims t0 r k =
+  match find (fun p ->
+          (fun (a : string) b -> a == b || String.equal a b) (fst p) r) t0 with
+  | Some p -> let (_, ss) = p in nth k ss (an_cs0 cp lims r k)
+  | None -> an_cs0 cp lims r k
+
+(** val tab_upto :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list ->
+    (rel * shape list) list -> splan list -> (rel * shape list) list **)
+
+let rec tab_upto cp keys lims t0 = function
+| [] -> t0
+| sp :: sps' ->
+  tab_upto cp keys lims
+    (app
+      (map (fun h -> (h,
+        (map (fun k -> hcol cp keys (tcol cp lims t0) sp h k)
+          (seq 0 (an_A cp)))))
+        sp.sp_heads)
+      t0)
+    sps'
+
+(** val an_tab :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list ->
+    (rel * shape list) list **)
+
+let an_tab cp keys lims =
+  tab_upto cp keys lims [] (map fst cp.cp_strata)
+
+(** val an_cs :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
+    -> shape **)
+
+let an_cs cp keys lims r k =
+  tcol cp lims (an_tab cp keys lims) r k
+
 (** val an_rb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
     (bexp * bexp) * bexp **)
 
 let an_rb cp keys lims r =
   rbd
-    (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims) (an_A cp)
-      (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)
+    (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+      (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)
 
 (** val an_nb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
@@ -23080,8 +23169,8 @@ let an_rb cp keys lims r =
 
 let an_nb cp keys lims np =
   nbd
-    (dbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims) (an_A cp)
-      (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np)
+    (dbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+      (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np)
 
 (** val an_scbs :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list **)
@@ -23143,7 +23232,7 @@ let an_W cp keys lims =
     -> bexp **)
 
 let gcntb cp keys lims rs =
-  match gbounds (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims)
+  match gbounds (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
           (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) rs with
   | Some gs -> gcnt gs
   | None -> BC 0
@@ -23160,7 +23249,7 @@ let an_TB cp keys lims =
                                                                     (an_pl cp).ip_outs)) :: (
     (sumb
       (map
-        (rsols (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims)
+        (rsols (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
           (an_A cp) (an_L cp) (an_MC cp) (an_n cp))
         (an_srules cp))) :: ((sumb
                                (map (fun p ->
@@ -23170,7 +23259,8 @@ let an_TB cp keys lims =
                                                         ((isols (an_ct cp)
                                                            (an_sz cp)
                                                            (an_kz cp keys)
-                                                           (an_cs cp lims)
+                                                           (an_cs cp keys
+                                                             lims)
                                                            (an_A cp)
                                                            (an_L cp)
                                                            (an_MC cp)
@@ -23178,7 +23268,7 @@ let an_TB cp keys lims =
                                                         (rsols (an_ct cp)
                                                           (an_sz cp)
                                                           (an_kz cp keys)
-                                                          (an_cs cp lims)
+                                                          (an_cs cp keys lims)
                                                           (an_A cp) (an_L cp)
                                                           (an_MC cp)
                                                           (an_n cp) r)))
@@ -23285,7 +23375,7 @@ let sp_okb cp keys lims sp =
     (forallb (fun r ->
       (&&) ((&&) (rule_okb cp None r) (mem0 r.head sp.sp_heads))
         (is_some
-          (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims)
+          (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
             (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)))
       sp.sp_rules)
 
@@ -23299,8 +23389,9 @@ let np_okb cp keys lims np =
       ((&&)
         ((&&)
           (is_some
-            (dbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp lims)
-              (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np))
+            (dbound (an_ct cp) (an_sz cp) (an_kz cp keys)
+              (an_cs cp keys lims) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)
+              (an_lg cp) np))
           (mem0 np.np_rel (an_R cp)))
         (subR cp (np_reads np)))
       (forallb (rule_okb cp (Some np.np_rel)) (app np.np_gens (cands0 np))))

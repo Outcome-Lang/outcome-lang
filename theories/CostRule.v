@@ -429,7 +429,17 @@ Section RuleProof.
   Definition rsols (r : rule) : bexp :=
     match lbound ct sz kz cols A L (rule_K r) MCc n [] (body r) with Some (_, sb) => sb | None => BC 0 end.
 
+  (** An aggregate's last column: a list of at most a value per solution. *)
+  Definition racol (r : rule) : shape :=
+    match ragg r, lgamma cols n [] (body r) with
+    | Some e, Some Gf => match ebound n Gf e with Some (se, _) => SV (rsols r) se | None => SL (BC 0) end
+    | _, _ => SL (BC 0)
+    end.
+
 End RuleProof.
+
+Lemma vlist_ltv : forall l, vlist (list_to_value l) = Some l.
+Proof. induction l as [|v l IH]; [reflexivity |]. cbn [list_to_value vlist]. rewrite IH. reflexivity. Qed.
 
 Lemma eval_exprs_len : forall E es vs, eval_exprs E es = Some vs -> length vs = length es.
 Proof.
@@ -528,7 +538,8 @@ Section RuleThm.
     length (plan_out m (compile_rule r)) <= beval sg cnt /\
     forall f, In f (plan_out m (compile_rule r)) ->
       fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= beval sg z) /\
-      forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k).
+      (forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)) /\
+      forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r).
   Proof.
     intros r KS m lg c cnt z Hb Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hlg.
     pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
@@ -552,7 +563,8 @@ Section RuleThm.
       + intros f Hin. apply filter_In in Hin as [Hin Hl]. apply Nat.eqb_eq in Hl.
         destruct (Hf f Hin) as [Ef [_ [_ HZ]]]. split; [rewrite Ef; symmetry; exact Hh |].
         split; [lia |]. split; [exact HZ |].
-        intros k0 v Hk0 _. unfold rcol. rewrite Hcp. apply (Hcf x f Hin k0 v Hk0).
+        split; [intros k0 v Hk0 _; unfold rcol; rewrite Hcp; apply (Hcf x f Hin k0 v Hk0) |].
+        intros v Hv. rewrite <- Hk', <- Hl, (proj2 (nth_error_None _ _) (le_n _)) in Hv. discriminate.
     - set (K := rule_K r) in *.
       destruct (lbound ct sz kz cols A L K MCc n [] (body r)) as [[cb sb]|] eqn:Hl1; [| discriminate].
       destruct (lgamma cols n [] (body r)) as [Gf|] eqn:Hg1; [| discriminate].
@@ -614,6 +626,10 @@ Section RuleThm.
           pose proof (ccost_cexp e cx sv K Hl Ke) as Cc.
           split; [assert (K * ecost (combine cx sv) e <= K * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce); lia |].
           intros v Hv. rewrite cexp_correct in Hv by exact Hl. apply fits_flat, Se, Hv. }
+        assert (He3 : forall sv, In sv sl -> forall v, ceval sv (cexp cx e) = Some v -> fits sg v se).
+        { intros sv Hin v Hv. destruct (Env sv Hin) as [HE [Hl HGf]].
+          destruct (ecost_ebound e n Gf se ce (combine cx sv) sg He HGf HE) as [_ Se].
+          rewrite cexp_correct in Hv by exact Hl. apply Se, Hv. }
         set (pairs := flat_map (fun sv => match ceval_list sv (map (cexp cx) (head_args r)), ceval sv (cexp cx e) with
                                           | Some k, Some v => [(k, v)] | _, _ => [] end) sl).
         assert (Lpairs : length pairs <= length sl).
@@ -655,7 +671,14 @@ Section RuleThm.
           destruct Hk0 as [Eq | []]. injection Eq as <- <-.
           destruct (proj2 (Hd sv Hsv) k1 E1) as [Lk [Vk _]].
           split; [lia |].
-          split; [| intros k v Hkk Hlt; rewrite nth_error_app1 in Hkk by lia; exact (Hcol sv Hsv k1 E1 k v Hkk)].
+          split; [| split; [intros k v Hkk Hlt; rewrite nth_error_app1 in Hkk by lia; exact (Hcol sv Hsv k1 E1 k v Hkk) |]].
+          2: { intros v Hv. rewrite nth_error_app2 in Hv by lia. rewrite <- Lk, Nat.sub_diag in Hv. cbn [nth_error] in Hv.
+               injection Hv as <-. unfold racol. rewrite Ha, Hg1, He. cbn [fits]. rewrite vlist_ltv. split; [rewrite Hrs; lia |].
+               intros w Hw. apply Hl0 in Hw. apply in_map_iff in Hw as [[kk vv] [<- Hw]]. cbn [snd].
+               unfold pairs in Hw. apply in_flat_map in Hw as [sv' [Hsv' Hw]].
+               destruct (ceval_list sv' (map (cexp cx) (head_args r))); [| contradiction].
+               destruct (ceval sv' (cexp cx e)) as [v3|] eqn:E3; [| contradiction].
+               destruct Hw as [Eq | []]. injection Eq as _ <-. exact (He3 sv' Hsv' v3 E3). }
           intros v Hv. apply in_app_or in Hv as [Hv | [<- | []]].
           -- cbn [beval]. specialize (Vk v Hv). lia.
           -- assert (Vl : vbd (beval sg (flat se)) l0).
@@ -680,6 +703,7 @@ Section RuleThm.
           destruct (ceval_list sv (map (cexp cx) (head_args r))) as [vs|] eqn:E1; [| contradiction].
           destruct Hin as [<- | []]. cbn [fst snd].
           destruct (proj2 (Hd sv Hsv) vs E1) as [Lv [Vv _]]. split; [reflexivity |]. split; [lia |].
-          split; [exact Vv | intros k v Hkk _; exact (Hcol sv Hsv vs E1 k v Hkk)].
+          split; [exact Vv | split; [intros k v Hkk _; exact (Hcol sv Hsv vs E1 k v Hkk) |]].
+          intros v Hv. rewrite <- Lv, (proj2 (nth_error_None _ _) (le_n _)) in Hv. discriminate.
   Qed.
 End RuleThm.

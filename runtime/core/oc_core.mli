@@ -3148,10 +3148,13 @@ type shape =
 | SL of bexp
 | SP of shape * shape
 | SN of bexp
+| SV of bexp * shape
 
 val flat : shape -> bexp
 
 val join0 : shape -> shape -> shape
+
+val cshape : shape -> shape -> shape
 
 val shape_of : value -> shape
 
@@ -3190,6 +3193,18 @@ val ushape : unop -> shape -> shape
 val bshape : binop -> shape -> shape -> shape
 
 val fold_try :
+  int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
+  string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+  (shape * bexp) option
+
+val fold_v :
+  int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+  string -> string -> (int -> (string * shape) list -> (shape * bexp) option)
+  -> (shape * bexp) option
+
+val splain : shape -> bool
+
+val fold_all :
   int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
   string -> (int -> (string * shape) list -> (shape * bexp) option) ->
   (shape * bexp) option
@@ -5686,6 +5701,10 @@ val rsols :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> rule -> bexp
 
+val racol :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> rule -> shape
+
 val stratum_c : splan -> prule list -> rmap -> int
 
 val eval_exprs_c : env -> expr list -> int
@@ -5924,29 +5943,37 @@ val an_iz : cplan -> bexp
 
 val col_lim : cplan -> ((rel * int) * int) list -> rel -> int -> int option
 
+val an_ukz : (rel * int list) list -> rel -> int list list
+
+val agg_key : cplan -> rel -> int list list
+
+val an_kz : cplan -> (rel * int list) list -> rel -> int list list
+
 val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape
 
-val rcolz : cplan -> (rel -> int -> shape) -> rule -> int -> shape
+val rcolz :
+  cplan -> (rel * int list) list -> (rel -> int -> shape) -> rule -> int ->
+  shape
 
-val hcol : cplan -> (rel -> int -> shape) -> splan -> rel -> int -> shape
+val hcol :
+  cplan -> (rel * int list) list -> (rel -> int -> shape) -> splan -> rel ->
+  int -> shape
 
 val tcol :
   cplan -> ((rel * int) * int) list -> (rel * shape list) list -> rel -> int
   -> shape
 
 val tab_upto :
-  cplan -> ((rel * int) * int) list -> (rel * shape list) list -> splan list
-  -> (rel * shape list) list
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * shape
+  list) list -> splan list -> (rel * shape list) list
 
-val an_tab : cplan -> ((rel * int) * int) list -> (rel * shape list) list
+val an_tab :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * shape
+  list) list
 
-val an_cs : cplan -> ((rel * int) * int) list -> rel -> int -> shape
-
-val an_ukz : (rel * int list) list -> rel -> int list list
-
-val agg_key : cplan -> rel -> int list list
-
-val an_kz : cplan -> (rel * int list) list -> rel -> int list list
+val an_cs :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
+  shape
 
 val an_rb :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
