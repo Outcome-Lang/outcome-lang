@@ -274,7 +274,7 @@ Definition ist_rows (i : ist) (r : rel) : db :=
 
 Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
 Proof.
-  intros i r Hok. destruct Hok as [Hp [Hw Hc]]. unfold ist_rows.
+  intros i r Hok. destruct Hok as [Hp [Hw [Hc _]]]. unfold ist_rows.
   destruct (ist_ps i) as [ps|] eqn:E; [| reflexivity].
   destruct Hc as [Hwf [Hdb Hps]].
   destruct ps as [m dty]. destruct Hps as [Ss [W Hc]]. cbn [ps_map ps_dirty] in *.

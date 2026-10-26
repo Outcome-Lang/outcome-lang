@@ -4441,8 +4441,52 @@ val citick_go :
 val citick :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
+val escoped : string list -> expr -> bool
+
+val bscoped : string list -> literal list -> string list option
+
+val hpat : expr -> pat
+
+val ivm_ok : rule -> bool
+
+val evd_c :
+  (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
+  -> env -> env list
+
+val cands_rm : rmap -> env -> rel -> pat list -> fact list
+
+val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_of : rmap -> rmap -> rel list -> db
+
+val cand_rule_m : rmap -> rmap -> db -> rel list -> rule -> db
+
+val recheck_m : rmap -> rule -> fact -> bool
+
+val ivm_out_m : rmap -> rmap -> rel list -> rule list -> db -> db
+
+val sp_ivm : splan -> bool
+
+val at_least : int -> 'a1 list -> bool
+
+val ivm_min : int
+
+val stratum_ivm :
+  int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option
+
+val run_strata_ivm :
+  int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
+
+val citick_go_ivm :
+  cplan -> rmap option -> int -> pstate -> db ->
+  ((((pstate * db) * db) * db) * rmap) option
+
+val citick_ivm :
+  cplan -> rmap option -> int -> pstate -> db ->
+  ((((pstate * db) * db) * db) * rmap option) option
+
 type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
-             db; ist_ps : pstate option }
+             db; ist_ps : pstate option; ist_prev : rmap option }
 
 val ist_plan : ist -> iplan
 
@@ -4457,6 +4501,8 @@ val ist_start : ist -> pstate option
 val ist_full : ist -> db -> (((ist * db) * db) * db) option
 
 val apply_delta : db -> db -> db -> db
+
+val ist_po : ist -> rmap option
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 

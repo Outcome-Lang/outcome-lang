@@ -58,8 +58,21 @@ Definition consistent (P : rmap) (sp : splan) : Prop :=
 (** A stratum that is re-evaluated, given the previous final map [P] and the
     relations [D] that may have changed since it. The map passed in still
     holds the stratum's previous output. *)
+(** Does [l] have at least [n] elements? (Stops after [n].) *)
+Fixpoint at_least {A} (n : nat) (l : list A) : bool :=
+  match n, l with
+  | O, _ => true
+  | S _, [] => false
+  | S n', _ :: l' => at_least n' l'
+  end.
+
+(** Strata with a small previous output are cheaper to recompute than to
+    maintain. Either way gives the same map ([stratum_ivm_eq]); this only
+    chooses. *)
+Definition ivm_min : nat := 32.
+
 Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (D : rset) (m : rmap) : option rmap :=
-  if sp_ivm sp then
+  if sp_ivm sp && at_least ivm_min (flat_map (rfacts m) (sp_heads sp)) then
     match fuel with
     | O => None
     | S _ =>
@@ -109,7 +122,8 @@ Theorem stratum_ivm_eq : forall fuel s P D m,
   stratum_mp fuel (splan_of s) (map compile_rule s) (rm_clear (heads s) m).
 Proof.
   intros fuel s P D m WP Wm KP Km Hc. unfold stratum_ivm.
-  destruct (sp_ivm (splan_of s)) eqn:Hiv; [| reflexivity].
+  destruct (sp_ivm (splan_of s)) eqn:Hiv; [| reflexivity]. cbn [andb].
+  destruct (at_least ivm_min _); [| reflexivity].
   destruct (Hc eq_refl) as [Hcons [Hsame Hheads]]. clear Hc.
   unfold sp_ivm in Hiv. apply andb_true_iff in Hiv as [Hown Hok]. apply negb_true_iff in Hown.
   cbn [sp_own sp_rules sp_heads sp_reads sp_ix splan_of] in *.
@@ -580,4 +594,58 @@ Proof.
     + exfalso. apply mem_iff, in_app_iff in E. apply Hx, in_app_iff. destruct E as [E | E]; [left | right; apply in_app_iff; right]; exact E.
     + rewrite Fn by (intros C; apply Hx, in_app_iff; right; apply in_app_iff; left; exact C).
       unfold m1. rewrite rm_get_index. reflexivity.
+Qed.
+
+Lemma run_keyed : forall fuel ss Dopt m mf, rm_wf m -> keyed m ->
+  run_strata_cp fuel (plans_of (map splan_of ss)) Dopt m = Some mf -> rm_wf mf /\ keyed mf.
+Proof.
+  intros fuel ss. induction ss as [|s ss IH]; intros Dopt m mf W K Hr.
+  { cbn in Hr. injection Hr as <-. split; assumption. }
+  cbn [map plans_of run_strata_cp] in Hr. fold (plans_of (map splan_of ss)) in Hr.
+  replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) in Hr by reflexivity.
+  destruct (dirty_in Dopt (sp_reads (splan_of s))).
+  - replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) in Hr by reflexivity.
+    rewrite stratum_mp_eq in Hr.
+    destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| discriminate].
+    destruct (stratum_step fuel s m m1 W K Hs) as [W1 [K1 _]]. exact (IH _ m1 mf W1 K1 Hr).
+  - exact (IH _ m mf W K Hr).
+Qed.
+
+Lemma keyed_build_rmap : forall d, keyed (build_rmap d).
+Proof. intros d r f H. apply (proj2 (build_rmap_ok d)) in H. apply H. Qed.
+
+Theorem citick_ivm_keyed : forall p Po fuel ps inputs ps' a d o P',
+  rm_wf (ps_map ps) -> keyed (ps_map ps) ->
+  (match Po with Some P => cinv p P ps | None => True end) ->
+  citick_ivm (cplan_of p) Po fuel ps inputs = Some (ps', a, d, o, P') -> keyed (ps_map ps').
+Proof.
+  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. cbn [cp_ip cplan_of] in H.
+  destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
+  2: { unfold itick_full in H. destruct (tick _ _ _ _) as [[s' outs]|]; [| discriminate].
+       injection H as <- _ _ _ _. apply keyed_build_rmap. }
+  destruct (citick_go_ivm (cplan_of p) Po fuel ps inputs) as [[[[[ps1 a1] d1] o1] mf]|] eqn:Hg; [| discriminate].
+  injection H as <- _ _ _ _.
+  destruct (itick_ok_parts p ps inputs Hok) as [Hsep _].
+  set (m := rm_add inputs (ps_map ps)) in *.
+  assert (W0 : rm_wf m) by (apply rm_wf_add, Wm).
+  assert (K0 : keyed m) by (apply keyed_add; assumption).
+  set (dirty := option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)).
+  assert (Hrun_eq : match Po, dirty with
+                    | Some P, Some D => run_strata_ivm fuel (plans_of (map splan_of (strata p))) D P m
+                    | _, _ => run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m
+                    end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
+  { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map].
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cplan_of] in Hg.
+  change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
+  destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
+  destruct (run_keyed fuel (strata p) dirty m mf' W0 K0 Hr) as [Wf Kf].
+  set (nh := uniq (heads (next_rules p))) in *.
+  change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
+  destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))
+    as [[[m2 ad] rm] ch] eqn:Hn.
+  injection Hg as <- _ _ _ _.
+  assert (K1 : keyed (rm_index (ip_nix (iplan_of p)) mf')) by (apply keyed_index, Kf).
+  destruct (next_fold_props (next_rules p) _ nh _ [] [] [] m2 ad rm ch K1 Hn) as [_ [_ [_ [_ Kn]]]].
+  cbn [ps_map]. apply keyed_clear, Kn, K1.
 Qed.

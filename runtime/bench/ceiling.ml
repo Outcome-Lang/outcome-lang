@@ -227,6 +227,30 @@ let fz_breakdown file dump =
        | Some (_, o1), Some (_, o2) when C.db_eqb o1 o2 -> ()
        | _ -> failwith "plans differ");
       med "friendzi citick (plans)" (fun () -> C.citick cp fuel ps1 in1);
+      (* maintained strata: the previous final map from the first tick *)
+      (match C.citick_ivm cp None fuel (C.pst_init s0) in0 with
+       | Some ((((ps1', _), _), _), Some pm) ->
+           med "friendzi citick_ivm (maintained strata)" (fun () -> C.citick_ivm cp (Some pm) fuel ps1' in1);
+           (* per stratum, as run_strata_ivm runs them *)
+           let irs = C.fact_rels in1 in
+           (match ps1'.C.ps_dirty with
+            | Some ch ->
+                let d0 = C.rs_of (irs @ ch) in
+                let m = ref (C.rm_add in1 ps1'.C.ps_map) and d = ref d0 in
+                let rows = ref [] in
+                List.iteri (fun k ((sp : C.splan), prs) ->
+                    if C.dirty_in (Some !d) sp.C.sp_reads then begin
+                      let t_ivm = time1 (fun () -> C.stratum_ivm fuel sp prs pm !d !m) in
+                      let t_mp = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
+                      rows := (t_ivm, t_mp, k, C.sp_ivm sp) :: !rows;
+                      let m1 = Option.get (C.stratum_ivm fuel sp prs pm !d !m) in
+                      let chh = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
+                      d := C.rs_add_all chh !d; m := m1
+                    end) cp.C.cp_strata;
+                let rows = List.sort (fun (a, _, _, _) (b, _, _, _) -> compare b a) !rows in
+                List.iteri (fun i (ti, tm, k, iv) -> if i < 12 then Printf.printf "  stratum %d (ivm=%b): maintained %.1f us, recomputed %.1f us\n" k iv ti tm) rows
+            | None -> ())
+       | _ -> Printf.printf "no previous map\n");
       med "friendzi-cold citick (plans)" (fun () -> C.citick cp fuel (C.pst_init s1) in1);
       med "friendzi-cold itick" (fun () -> C.itick pl fuel (C.pst_init s1) in1);
       breakdown_ps ~top:8 "friendzi" pl ps1 in1;
