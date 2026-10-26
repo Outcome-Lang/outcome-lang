@@ -183,12 +183,21 @@ let send fd status headers body =
 
 type state = {
   mutable program : Elab.program; (* changes only in dev mode, when the source does *)
-  mutable db : db;
+  mutable cur : ist;
+    (* the state ([ist_db]), with what incremental ticks carry from one tick
+       to the next ([IncrState]); built only by [ist_new], [ist_with] and
+       [ist_tick] *)
   mutable last_rid : int;
   mutable ticks : int;
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
   mutable store : Storage.t option;
 }
+
+(* the current state *)
+let db_of st = st.cur.ist_db
+
+(* makes [s] the current state (with nothing carried for incremental ticks) *)
+let set_db st s = st.cur <- ist_with st.cur s
 
 (* `ol run --dev`: the program runs before it is proved, so its properties
    are checked on every tick too (the ones about a fact's own columns). *)
@@ -197,7 +206,7 @@ let dev_mode = ref false
 (* Writes the tick's state change; the response is only sent after this. *)
 let persist st state' =
   match st.store with
-  | Some s -> st.written <- Storage.write s ~old_state:st.db ~new_state:state' ~last_rid:st.last_rid
+  | Some s -> st.written <- Storage.write s ~old_state:(db_of st) ~new_state:state' ~last_rid:st.last_rid
   | None -> st.written <- (0, 0)
 
 (* Request ids must be unique forever (programs name new entities by them),
@@ -283,8 +292,10 @@ let to_ports : (db -> unit) ref = ref (fun _ -> ())
 (* Makes a tick's result current: stores the state change, then hands the
    outputs on. With [unchanged] (the new state is known to equal the old one:
    [Parallel.commit_count] compared them), there is nothing to store or to
-   send to replicas. *)
-let commit ?(unchanged = false) st (state', out) : outcome =
+   send to replicas, and the current state (with what it carries) stays.
+   [next] is the next state; the state made current is [next]'s [ist_db]. *)
+let commit_ist ?(unchanged = false) st (next : ist) out : outcome =
+  let state' = next.ist_db in
   if unchanged then begin
     st.written <- (0, 0);
     st.ticks <- st.ticks + 1;
@@ -304,12 +315,16 @@ let commit ?(unchanged = false) st (state', out) : outcome =
       Printf.printf "  storage failed: %s (tick rolled back)\n" e;
       Failed "storage failed, so this tick was rolled back\n"
   | () ->
-      let old = st.db in
-      st.db <- state';
+      let old = db_of st in
+      st.cur <- next;
       st.ticks <- st.ticks + 1;
       !after_commit old state';
       !to_ports out;
       Committed out
+
+(* commits the next state [state'] (a parallel tick's), with nothing carried
+   for incremental ticks *)
+let commit ?unchanged st (state', out) : outcome = commit_ist ?unchanged st (ist_with st.cur state') out
 
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
@@ -324,18 +339,18 @@ let plocal : Plocal.t option ref = ref None
 let plocal_checked = ref 0
 
 let serial_tick st inputs =
-  let full () = tick (fuel ()) st.program.Elab.prog st.db inputs in
+  let full () = tick (fuel ()) st.program.Elab.prog (db_of st) inputs in
   if !plocal_mode = `Off || st.program.Elab.pspec = [] then full ()
   else begin
     let pl =
       match !plocal with
       | Some pl when pl.Plocal.prog == st.program -> pl
       | _ ->
-          let pl = Plocal.create st.program st.db in
+          let pl = Plocal.create st.program (db_of st) in
           plocal := Some pl;
           pl
     in
-    let r = Plocal.tick pl st.db inputs in
+    let r = Plocal.tick pl (db_of st) inputs in
     incr plocal_checked;
     if !plocal_mode = `Check then begin
       match (full (), r) with
@@ -348,54 +363,51 @@ let serial_tick st inputs =
     r
   end
 
-(* OL_INCR=1: serial ticks run incrementally ([Incr.itick], proved to compute
-   [tick] by [IncrProof.itick_spec]): the state's relation map, its first-key
-   indexes and the previous tick's derived facts carry over, strata whose
-   relations did not change are not run again, and the next state is computed
-   as a delta. Trusted glue (off by default): a [pstate] is reused only for
-   the very state list it was made for (physical equality), so a rolled-back
-   tick, a parallel batch or a reload falls back to a fresh [pst_init]. *)
+(* OL_INCR=1: serial ticks run incrementally ([IncrState.ist_tick], proved to
+   compute [tick] on the current state by [IncrState.ist_tick_built]): the
+   state's relation map, its first-key indexes and the previous tick's
+   derived facts carry over in [st.cur], strata whose relations did not
+   change are not run again, and the next state is computed as a delta. What
+   a tick carries is part of the state it commits ([commit_ist]), so a
+   rolled-back tick leaves the current one as it was, and a state made
+   current some other way (a parallel batch, a restore, a reload) carries
+   nothing until its next incremental tick builds it. *)
 let incr_on = ref (Sys.getenv_opt "OL_INCR" = Some "1")
 
-(* the last two (program, plan, state list, pstate standing for it) *)
-let incr_cache : (Elab.program * iplan * db * pstate) list ref = ref []
-
-let incr_tick st (inputs : db) =
-  let p = st.program in
-  let pl, ps =
-    match List.find_opt (fun (p0, _, db0, _) -> p0 == p && db0 == st.db) !incr_cache with
-    | Some (_, pl, _, ps) -> (pl, ps)
-    | None ->
-        let pl = match !incr_cache with (p0, pl, _, _) :: _ when p0 == p -> pl | _ -> iplan_of p.Elab.prog in
-        (pl, pst_init st.db)
-  in
-  match itick pl (fuel ()) ps inputs with
+let incr_tick st (inputs : db) : (ist * db) option =
+  let p = st.program.Elab.prog and f = fuel () in
+  (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
+     only ever made for the current ones, but if the program or the fuel
+     were changed without it, start again for them *)
+  if ist_prog st.cur != p || st.cur.ist_fuel <> f then st.cur <- ist_new f p (db_of st);
+  match ist_tick st.cur inputs with
   | None -> None
-  | Some (((ps', _), _), out) ->
-      let state' = pst_db pl ps' in
-      let keep = List.filter (fun (_, _, db0, _) -> db0 == st.db) !incr_cache in
-      incr_cache := (p, pl, state', ps') :: (match keep with e :: _ -> [ e ] | [] -> [ (p, pl, st.db, ps) ]);
-      Some (state', out)
+  | Some (((next, _), _), out) -> Some (next, out)
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
       let rid = match inputs with (_, VInt z :: _) :: _ -> Zint.int_of_z z | _ -> 0 in
-      let r = { Devtools.n = st.ticks + 1; rid; what; inputs; before = st.db; result = "ok" } in
+      let r = { Devtools.n = st.ticks + 1; rid; what; inputs; before = (db_of st); result = "ok" } in
       Devtools.add r;
       Some r
     end
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  match if !incr_on then incr_tick st inputs else serial_tick st inputs with
+  let next =
+    if !incr_on then incr_tick st inputs
+    else Option.map (fun (state', out) -> (ist_with st.cur state', out)) (serial_tick st inputs)
+  in
+  match next with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
-  | Some (state', out) -> (
+  | Some (next, out) -> (
+      let state' = next.ist_db in
       match violations st.program inputs state' out with
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> ( match commit st (state', out) with Failed msg -> failed msg | res -> res))
+      | [] -> ( match commit_ist st next out with Failed msg -> failed msg | res -> res))
 
 (* ---------- parallel ticks ----------
 
@@ -501,7 +513,7 @@ let drain st =
         if !width = 0 then width := Pool.size pl;
         let n = min !width (Queue.length waiting) in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
-        let s = st.db and p = st.program in
+        let s = (db_of st) and p = st.program in
         let ok inputs state' out = violations p inputs state' out = [] in
         (* [Some (d, r)]: [Partition.step_d]'s result (the tick's derived
            facts, and [Parallel.step]'s result: [Partition.step_d_step]);
@@ -540,7 +552,7 @@ let drain st =
                 let r = rs.(i) in
                 commit_item i r ~unchanged:(i < k - 1 || (match r with Some (st', _) -> db_eqb st' s | None -> true));
                 (* a tick taken as read-only must have left the state as it was *)
-                if i < k - 1 && st.db != s && not (db_eqb st.db s) then i + 1 else go (i + 1)
+                if i < k - 1 && (db_of st) != s && not (db_eqb (db_of st) s) then i + 1 else go (i + 1)
               end
             in
             go 0
@@ -549,7 +561,7 @@ let drain st =
             let rec go i =
               if i >= Array.length rs then i
               else begin
-                let it = batch.(i) and cur = st.db in
+                let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
                 let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
@@ -629,7 +641,7 @@ let handle st fd (req : request) =
     (fun res ->
       let status, headers, body = respond rid res in
       Printf.printf "[tick %d] %s %s -> %d  (%d input facts, %d state facts%s, %.1f ms)\n%!" st.ticks req.meth
-        req.target status (List.length inputs) (List.length st.db) (stored_note st)
+        req.target status (List.length inputs) (List.length (db_of st)) (stored_note st)
         ((Unix.gettimeofday () -. t0) *. 1000.);
       (try send fd status headers body with e -> log_error e);
       close ())
@@ -688,7 +700,7 @@ let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
       (match res with
        | Failed msg -> Printf.printf "[tick %d] %s -> failed: %s\n%!" st.ticks what msg
        | Committed _ when note <> "" || not quiet ->
-           Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length st.db) note
+           Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length (db_of st)) note
              ((Unix.gettimeofday () -. t0) *. 1000.)
        | Committed _ -> ());
       and_then ())
@@ -722,7 +734,7 @@ let ws_open ?(and_then = ignore) st fd key =
       (match Hashtbl.find_opt conns c with
        | Some w ->
            List.iter
-             (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c st.db)))
+             (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c (db_of st))))
              st.program.Elab.shares;
            w.synced <- true
        | None -> ());
@@ -824,7 +836,7 @@ let load_state (p : Elab.program) ~db_path ~import =
           exit 1
         end)
       p.Elab.state_keys;
-    { program = p; db = add_facts db []; last_rid; ticks = 0; written = (0, 0); store }
+    { program = p; cur = ist_new (fuel ()) p.Elab.prog (add_facts db []); last_rid; ticks = 0; written = (0, 0); store }
   in
   match db_path with
   | None -> mk p.Elab.init 0 None
@@ -844,8 +856,8 @@ let load_state (p : Elab.program) ~db_path ~import =
           | None -> (p.Elab.init, 0)
         in
         let st = mk facts last_rid (Some store) in
-        Storage.write_all store st.db ~last_rid;
-        Printf.printf "created %s (%d state facts)\n" path (List.length st.db);
+        Storage.write_all store (db_of st) ~last_rid;
+        Printf.printf "created %s (%d state facts)\n" path (List.length (db_of st));
         st
       end
       else begin
@@ -1049,7 +1061,7 @@ let swap st ~db_path (p : Elab.program) =
           (fun ((r, _) as f) ->
             is_state p r && List.assoc_opt r old.Elab.rels = List.assoc_opt r p.Elab.rels
             && db_okb p.Elab.prog.decls [ f ])
-          st.db
+          (db_of st)
   in
   let fresh_init = List.filter (fun (r, _) -> not (List.mem_assoc r old.Elab.rels)) p.Elab.init in
   let db = add_facts (kept @ fresh_init) [] in
@@ -1059,7 +1071,7 @@ let swap st ~db_path (p : Elab.program) =
     Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
       (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
   st.program <- p;
-  st.db <- db
+  st.cur <- ist_new (fuel ()) p.Elab.prog db
 
 let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
@@ -1091,7 +1103,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
   to_ports := (fun out -> send_ports st.program out);
   (match record with
    | Some path ->
-       Devtools.start_recording path st.db st.last_rid;
+       Devtools.start_recording path (db_of st) st.last_rid;
        Printf.printf "recording every event to %s (replay it with: ol replay FILE %s)\n%!" path path
    | None -> ());
   (* No connection survives a restart: a program can clear what it kept about
@@ -1197,7 +1209,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
           let json body = send fd 200 [ ("Content-Type", "application/json"); ("Cache-Control", "no-store") ] body in
           (match path with
            | "/_ol/debug" -> send fd 200 [ ("Content-Type", "text/html; charset=utf-8") ] Devtools.page
-           | "/_ol/ticks" -> json (Devtools.summary st.program st.db)
+           | "/_ol/ticks" -> json (Devtools.summary st.program (db_of st))
            | "/_ol/tick" -> (
                match tick_n () with Some r -> json (Devtools.detail st.program r) | None -> send fd 404 [] "no such tick\n")
            | "/_ol/why" -> (
@@ -1208,11 +1220,11 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                match tick_n () with
                | Some r ->
                    (* time travel: the live state becomes the state before tick n *)
-                   let old = st.db in
+                   let old = (db_of st) in
                    persist st r.Devtools.before;
-                   st.db <- r.Devtools.before;
-                   !after_commit old st.db;
-                   Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length st.db);
+                   set_db st r.Devtools.before;
+                   !after_commit old (db_of st);
+                   Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length (db_of st));
                    dev_broadcast "{\"kind\":\"reload\"}";
                    send fd 200 [ ("Content-Type", "text/plain") ] (Printf.sprintf "restored the state before tick %d\n" r.Devtools.n)
                | None -> send fd 404 [] "no such tick\n")
@@ -1304,7 +1316,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                 swap st ~db_path p';
                 install_sharing st;
                 assets := make_assets c';
-                Printf.printf "dev: reloaded (%d state facts kept)\n%!" (List.length st.db);
+                Printf.printf "dev: reloaded (%d state facts kept)\n%!" (List.length (db_of st));
                 dev_broadcast "{\"kind\":\"reload\"}";
                 start_prover ()
               with

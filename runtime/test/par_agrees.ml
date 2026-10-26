@@ -87,7 +87,7 @@ let drain_all pool kinds =
     kinds;
   Server.drain st;
   Server.pool := None;
-  (List.rev !out, st.Server.db)
+  (List.rev !out, (Server.db_of st))
 
 let in_process () =
   let pl = Pool.create 4 in
@@ -194,7 +194,7 @@ let over_http ol =
   let p = Lazy.force program in
   let r = Devtools.load_recording log in
   let st = Server.load_state p ~db_path:None ~import:None in
-  st.Server.db <- add_facts r.Devtools.start [];
+  Server.set_db st (add_facts r.Devtools.start []);
   Server.pool := None;
   let replies = Hashtbl.create 1024 in
   List.iter
@@ -208,9 +208,9 @@ let over_http ol =
     List.filter (fun (tag, (s, b)) -> match Hashtbl.find_opt replies tag with Some (s', b') -> s <> s' || b <> b' | None -> true) got
   in
   let _, stored, _, _ = Storage.open_db db p in
-  let same_state = db_eqb (add_facts stored []) st.Server.db in
+  let same_state = db_eqb (add_facts stored []) (Server.db_of st) in
   Printf.printf "parallel over HTTP: %d concurrent clients, %d requests: %d replies differ from a serial replay in rid order; stored state %s the replay's (%d facts)\n%!"
-    clients (List.length got) (List.length bad) (if same_state then "equals" else "DIFFERS FROM") (List.length st.Server.db);
+    clients (List.length got) (List.length bad) (if same_state then "equals" else "DIFFERS FROM") (List.length (Server.db_of st));
   List.iteri (fun i (tag, (s, b)) -> if i < 5 then Printf.printf "  %s: got %d %S\n" tag s b) bad;
   if bad <> [] || not same_state then exit 1
 
@@ -330,7 +330,7 @@ let drain_rooms pool evs =
     evs;
   Server.drain st;
   Server.pool := None;
-  (List.rev !out, st.Server.db)
+  (List.rev !out, (Server.db_of st))
 
 let partitioned () =
   let pl = Pool.create 4 in
@@ -456,7 +456,7 @@ let rooms_over_ws ol =
   let p = Lazy.force rooms in
   let r = Devtools.load_recording log in
   let st = Server.load_state p ~db_path:None ~import:None in
-  st.Server.db <- add_facts r.Devtools.start [];
+  Server.set_db st (add_facts r.Devtools.start []);
   Server.pool := None;
   let sent = Hashtbl.create 1024 in
   List.iter
@@ -546,7 +546,7 @@ let drain_http_rooms pool evs =
     evs;
   Server.drain st;
   Server.pool := None;
-  (List.rev !out, st.Server.db)
+  (List.rev !out, (Server.db_of st))
 
 let partitioned_http () =
   let p = Lazy.force http_rooms in

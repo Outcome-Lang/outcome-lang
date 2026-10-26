@@ -47,7 +47,7 @@ let () =
         | VPair (a, b) -> add_v a; add_v b
         | _ -> ()
       in
-      List.iter (fun (_, vs) -> List.iter add_v vs) s1.Server.db;
+      List.iter (fun (_, vs) -> List.iter add_v vs) (Server.db_of s1);
       let pick l = List.nth l (Random.int (List.length l)) in
       let codes = List.filter (fun s -> String.length s = 5) !strs in
       let strs = Array.of_list !strs and ints = Array.of_list !ints in
@@ -112,18 +112,18 @@ let () =
       in
       (* the same random choices for both: replay the chunk *)
       let state = Random.get_state () in
-      let before = s1.Server.db in
+      let before = (Server.db_of s1) in
       Server.plocal_mode := `Check;
       enqueue s1 out1;
       Server.drain s1;
-      if not (db_eqb before s1.Server.db) then incr changed;
+      if not (db_eqb before (Server.db_of s1)) then incr changed;
       Random.set_state state;
       Server.plocal_mode := `Off;
       enqueue s2 out2;
       Server.drain s2
     done;
     total := !total + List.length !out1;
-    if !out1 <> !out2 || not (db_eqb s1.Server.db s2.Server.db) then begin
+    if !out1 <> !out2 || not (db_eqb (Server.db_of s1) (Server.db_of s2)) then begin
       Printf.printf "run %d: Plocal differs from full ticks\n" run;
       exit 1
     end

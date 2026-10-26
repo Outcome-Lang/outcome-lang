@@ -13,7 +13,7 @@ let read f =
 let z = Zint.z_of_int
 let int_of = function VInt n -> Zint.int_of_z n | _ -> -1
 let str_of = function VStr s -> s | _ -> ""
-let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None) st.Server.db
+let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None) (Server.db_of st)
 
 (* time spent per step, by kind of event *)
 let acc : (string, float array) Hashtbl.t = Hashtbl.create 8
@@ -43,7 +43,7 @@ let () =
   (* probe: where an incremental tick's time goes (strata re-run or kept,
      the next step), per kind of event *)
   let pl = iplan_of p.Elab.prog in
-  let ps = ref (pst_init st.Server.db) in
+  let ps = ref (pst_init (Server.db_of st)) in
   let fuel = Server.fuel () in
   let stats : (string, float array) Hashtbl.t = Hashtbl.create 8 in
   let slow : (int, float * int) Hashtbl.t = Hashtbl.create 64 in
@@ -154,7 +154,7 @@ let () =
     hosts;
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
-  Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length st.Server.db)
+  Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do
     (* every open matchup gets one report, round-robin over lobbies *)
@@ -188,7 +188,7 @@ let () =
   let phases = List.map (fun vs -> str_of (List.nth vs 1)) (rows st "stage") in
   let n ph = List.length (List.filter (( = ) ph) phases) in
   Printf.printf "rounds: %.2f s; %d state facts; lobbies playing %d, results %d, finished %d\n" (t_end -. t_setup)
-    (List.length st.Server.db) (n "playing") (n "results") (n "finished");
+    (List.length (Server.db_of st)) (n "playing") (n "results") (n "finished");
   Printf.printf "%-14s %7s %10s %10s %10s %10s %10s\n" "event" "count" "tick ms" "viol ms" "commit ms" "deliver ms" "total ms";
   Hashtbl.iter
     (fun kind a ->

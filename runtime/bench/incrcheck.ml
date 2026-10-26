@@ -48,9 +48,9 @@ let () =
   for run = 1 to runs do
     Random.init ((seed * 1000) + run);
     let st = Server.load_state p ~db_path:None ~import:None in
-    st.Server.db <- add_facts (seed_state file) st.Server.db;
+    Server.set_db st (add_facts (seed_state file) (Server.db_of st));
     st.Server.last_rid <- 10_000_000_000_000;
-    let ps = ref (pst_init st.Server.db) in
+    let ps = ref (pst_init (Server.db_of st)) in
     let conns = ref [] in
     for _ = 1 to events do
       let strs = ref [ "royale"; "party"; "vote"; "judge"; "alice"; "x"; ""; "1"; "2"; "add"; "reach"; "report" ]
@@ -62,7 +62,7 @@ let () =
         | VInl a | VInr a -> add_v a
         | _ -> ()
       in
-      List.iter (fun (_, vs) -> List.iter add_v vs) st.Server.db;
+      List.iter (fun (_, vs) -> List.iter add_v vs) (Server.db_of st);
       let strs = Array.of_list !strs and ints = Array.of_list !ints in
       let any_s () = strs.(Random.int (Array.length strs)) and any_i () = ints.(Random.int (Array.length ints)) in
       let value (_, ty) =
@@ -113,7 +113,7 @@ let () =
       | None -> ()
       | Some ev ->
           let inputs = Server.event_inputs st ev in
-          let s = st.Server.db in
+          let s = (Server.db_of st) in
           incr ticks;
           let r1 = tick fuel prog s inputs and r2 = itick pl fuel !ps inputs in
           let fail what =

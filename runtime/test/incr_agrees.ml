@@ -1,7 +1,8 @@
 (* Incremental ticks agree with full ones (OL_INCR, Server.incr_tick,
-   IncrProof.itick_spec): random events through the serial server path with
-   and without incremental ticks give the same outcome for every tick (outputs,
-   or why it was rolled back) and the same state after every tick. Programs:
+   IncrState.ist_tick_built): random events through the serial server path
+   with and without incremental ticks give the same outcome for every tick
+   (outputs, or why it was rolled back) and the same state after every tick,
+   with rolled-back ticks, states set back and reloads in between. Programs:
    a todo list whose key check rolls ticks back (as in par_agrees), and
    bench/rooms.ol (keep rules with negation, aggregation, a clock that empties
    idle rooms). *)
@@ -121,26 +122,42 @@ stale(r) :- clock(t), stamp(r, s), t - s > 60000.
 
 let rooms = lazy (Elab.compile ~file:"rooms.ol" rooms_src)
 
-(* every tick's outcome and the state after it, one tick at a time *)
+(* every tick's outcome and the state after it, one tick at a time; now and
+   then the state is set back to an earlier one (as dev tools restore it) or
+   the program is reloaded (Server.swap), between two ticks *)
+let carried = ref 0 and failed_carried = ref 0
+
 let run incr p evs =
   Server.incr_on := incr;
   let st = Server.load_state p ~db_path:None ~import:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := None;
   let out = ref [] in
-  List.iter
-    (fun mk ->
+  let past = ref [] in
+  List.iteri
+    (fun i mk ->
+      past := Server.db_of st :: !past;
+      if i mod 37 = 17 then Server.set_db st (List.nth !past 5)
+      else if i mod 53 = 29 then Server.swap st ~db_path:None p;
       match mk st with
       | None -> st.Server.last_rid <- st.Server.last_rid + 61_000
       | Some ev ->
           let rid = Server.next_rid st in
+          let had = st.Server.cur.ist_ps <> None in
+          if incr && had then carried := !carried + 1;
           Server.enqueue st ~what:"" ~rid (ev rid) (fun res ->
               let shown =
                 match res with
                 | Server.Committed o -> List.sort compare (List.map Zint.show_fact (Server.mine rid o))
-                | Server.Failed m -> [ "failed: " ^ m ]
+                | Server.Failed m ->
+                    (* a rolled-back tick leaves the carried state as it was *)
+                    if incr && had then begin
+                      if st.Server.cur.ist_ps = None then (Printf.printf "incr_agrees: a rollback dropped the carried state\n"; exit 1);
+                      failed_carried := !failed_carried + 1
+                    end;
+                    [ "failed: " ^ m ]
               in
-              out := (shown, List.map Zint.show_fact st.Server.db) :: !out);
+              out := (shown, List.map Zint.show_fact (Server.db_of st)) :: !out);
           Server.drain st)
     evs;
   Server.incr_on := false;
@@ -189,7 +206,11 @@ let check name p evs =
      with Exit | Invalid_argument _ -> ());
     exit 1
   end;
-  Printf.printf "incr_agrees: %s: %d ticks agree (%d changed the state)\n" name (List.length full) !changed
+  Printf.printf "incr_agrees: %s: %d ticks agree (%d changed the state, %d incremental from a carried state, %d of them rolled back)\n"
+    name (List.length full) !changed !carried !failed_carried;
+  if !carried = 0 then (Printf.printf "incr_agrees: no tick ran from a carried state\n"; exit 1);
+  carried := 0;
+  failed_carried := 0
 
 let () =
   Server.quiet := true;

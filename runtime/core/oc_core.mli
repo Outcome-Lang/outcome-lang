@@ -4041,3 +4041,16 @@ val itick_go :
   iplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
 val itick : iplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+type ist = { ist_plan : iplan; ist_fuel : int; ist_wf : bool; ist_db : 
+             db; ist_ps : pstate option }
+
+val ist_prog : ist -> prog
+
+val ist_new : int -> prog -> db -> ist
+
+val ist_with : ist -> db -> ist
+
+val ist_start : ist -> pstate option
+
+val ist_tick : ist -> db -> (((ist * db) * db) * db) option
