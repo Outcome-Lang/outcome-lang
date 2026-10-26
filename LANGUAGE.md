@@ -8,6 +8,93 @@ A program declares relations and states rules about them. Each HTTP request is o
 *tick*: the platform adds facts about the request, the rules say what is true of the
 response and of the next state, and the verified core computes it.
 
+## Writing a server: start here
+
+Most programs are HTTP servers, and this shape proves as written: every request
+answered, one reply each, keys and properties of the state. Start from it.
+
+```
+input  request(rid: int, method: str, path: str)
+input  segment(rid: int, pos: int, seg: str)
+input  form(rid: int, key: str, value: str)
+output response(rid: int, status: int, ctype: str, body: str)
+output redirect(rid: int, location: str)
+key response(rid).
+
+// A note's text: checked where a note is made, and then proved of every note.
+refine Text = str where length(value) > 0 && length(value) <= 280.
+state note(id: int, text: Text, pinned: bool)
+key note(id).
+keep note.
+
+// Each route is a view of the requests it decodes: home(rid), create(rid, text),
+// pin(rid, id), remove(rid, id). A request of a route's shape whose values do not
+// decode is create#bad(rid) (and so on); a request of no route's shape is unrouted(rid).
+// The compiler proves each of them gets a reply.
+route GET "/" => home.
+route POST "/notes" form(text: Text) => create.
+route POST "/notes/{id: int}/pin" => pin.
+route POST "/notes/{id: int}/delete" => remove.
+
+fn page(rows: list<(int, str)>) =
+  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
+  ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
+
+// GET /: a collect has no fact when there is nothing to collect, so the empty page is
+// its own rule.
+view rows(rid: int, rows: list<(int, str)>)
+rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
+  home(rid), note(id, t, p).
+response(rid, 200, "text/html; charset=utf-8", page(rs)) :- home(rid), rows(rid, rs).
+response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- home(rid), not rows(rid, _).
+
+// POST /notes: the new note's id is the request's id, which no note has yet.
+add note(rid, t, false) :- create(rid, t).
+redirect(rid, "/") :- create(rid, _).
+response(rid, 400, "text/plain; charset=utf-8", "invalid note") :- create#bad(rid).
+
+// POST /notes/ID/pin and /notes/ID/delete
+update note(id, t, !p) :- pin(_, id), note(id, t, p).
+redirect(rid, "/") :- pin(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin#bad(rid).
+
+delete note(id, _, _) :- remove(_, id).
+redirect(rid, "/") :- remove(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove#bad(rid).
+
+// Anything else: 404, or 405 for a method no route uses. The method test is a view, read
+// once with not and once without, so the checker sees the two rules never meet.
+view odd_method(rid: int)
+odd_method(rid) :- request(rid, m, _), m != "GET", m != "POST".
+response(rid, 404, "text/plain; charset=utf-8", "not found") :- unrouted(rid), not odd_method(rid).
+response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- unrouted(rid), odd_method(rid).
+```
+
+What makes it prove:
+
+- **Declare the platform's relations** you use (`input request(...)`, `output
+  response(...)`, ...; the table is in "The HTTP platform"). They exist only when declared.
+- **One `route` per endpoint.** A route decodes a request into a view of its values
+  (`pin(rid, id)`), a `#bad` view for one whose values do not decode, and `unrouted` for
+  the rest, and the compiler proves each gets a reply. Reply rules that read different
+  routes' views are proved never to answer one request twice. Matching `segment(rid, 0,
+  "notes")` by hand instead leaves that proof to you: each reply rule must then restate
+  its whole route, since a rule that reads a view sees only the view's columns.
+- **`add`, `update`, `delete` and `keep`** for keyed state: no `next` rules to write,
+  and the key proves from their shape. A new entity's id is the request's `rid`.
+- **A `refine`d type** for checked input (`Text`): the property holds of every column of
+  that type, proved.
+- **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
+- **405 through a view read with and without `not`** (`odd_method`): a rule reading
+  `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
+  not relate `unrouted(rid)` to the request it stands for.
+- **`some(n) = int(s)`** to read a number from text yourself (routes do it for
+  `{id: int}`): `int(s)` is `none` unless `s` is a number written plainly.
+
+## Running a program, and where its state lives
+
 ```
 bash ol.sh check examples/todo/todo.ol
 OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite

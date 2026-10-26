@@ -829,6 +829,24 @@ let surf_fuel = 1 lsl 30
 
 (* ---------- rule bodies ---------- *)
 
+(* the HTTP platform's relations, as a program declares them (LANGUAGE.md, The HTTP platform) *)
+let platform_decls =
+  [ ("request", "input  request(rid: int, method: str, path: str)");
+    ("segment", "input  segment(rid: int, pos: int, seg: str)");
+    ("form", "input  form(rid: int, key: str, value: str)");
+    ("header", "input  header(rid: int, name: str, value: str)");
+    ("cookie", "input  cookie(rid: int, name: str, value: str)");
+    ("random", "input  random(rid: int, hex: str)");
+    ("tick", "input  tick(rid: int)");
+    ("response", "output response(rid: int, status: int, ctype: str, body: str)");
+    ("redirect", "output redirect(rid: int, location: str)");
+    ("response_header", "output response_header(rid: int, name: str, value: str)") ]
+
+let unknown_relation p name =
+  match List.assoc_opt name platform_decls with
+  | Some d -> error p "unknown relation %s: the platform's relations are used only when the program declares them; add\n  %s" name d
+  | None -> error p "unknown relation %s: declare it first, e.g. view %s(rid: int, x: str)" name name
+
 let rel_info c name p =
   match List.assoc_opt name c.rels with
   | Some ri -> ri
@@ -836,7 +854,7 @@ let rel_info c name p =
       if List.mem_assoc name c.fns then
         error p "%s is a fn, not a relation: use it as a condition, %s(x), or negate it with !%s(x) \
                  (not is only for relations)" name name name
-      else error p "unknown relation %s: declare it first, e.g. view %s(rid: int, x: str)" name name
+      else unknown_relation p name
 
 let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
   let env = ref [] and out = ref [] in
@@ -2579,7 +2597,7 @@ let answers_else (decls : decl list) : decl list =
       let cols name =
         match List.find_map (function DRel (_, n, c, _) when n = name -> Some c | _ -> None) decls with
         | Some c -> c
-        | None -> error p "unknown relation %s" name
+        | None -> unknown_relation p name
       in
       let view t = "answer_" ^ t in
       List.iter
@@ -2632,6 +2650,13 @@ let answers_else (decls : decl list) : decl list =
         in
         DRule (false, d, LExpr { e = ECall (src, src_args); pos = d.hpos } :: nots)
       in
+      (* what messages show for the rules made here, which have no text of their own *)
+      let say (q : pos) text = if span_of q = None then Hashtbl.replace spans (q.line, q.col) text in
+      say p
+        (Printf.sprintf "%s :- answer_%s(...)  (made by answers ... else: your %s rules are the answer_%s rules, so look at those)"
+           (String.concat ", " (List.map (fun (t, _) -> t ^ "(...)") targets)) (fst (List.hd targets))
+           (String.concat " and " (List.map fst targets)) (fst (List.hd targets)));
+      say d.hpos (Printf.sprintf "the default answer of answers ... else, for a %s no rule answers" src);
       rewritten @ copies @ [ default ]
 
 (* Views made of one rule, unfolded where a rule reads them. A rule that reads a view
@@ -2916,7 +2941,7 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     match List.assoc_opt r rels with
     | Some ri when ri.role = RInput -> ri
     | Some _ -> error p "a contract's sources are inputs, what comes into the program; %s is not an input" r
-    | None -> error p "unknown relation %s" r
+    | None -> unknown_relation p r
   in
   let col_name r i = match List.assoc_opt r rels with Some ri -> fst (List.nth ri.cols i) | None -> string_of_int i in
   let elem r p = function
@@ -3252,7 +3277,7 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
               (fun (n, q) ->
                 if List.length (List.filter (fun (m, _) -> m = n) all_names) > 1 then error q "%s is named twice (in partition declarations)" n;
                 match List.assoc_opt n rels with
-                | None -> error q "unknown relation %s" n
+                | None -> unknown_relation q n
                 | Some ri when ri.role <> RState ->
                     error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
                 | Some ri ->
@@ -4031,7 +4056,7 @@ let expand_routes (decls : decl list) : decl list =
   else
     let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
     let p0 = match routes with (_, _, _, _, p) :: _ -> p | [] -> { line = 1; col = 1 } in
-    List.iter (fun r -> if not (declared r) then error p0 "routes read %s: declare the HTTP inputs (input %s(...))" r r) [ "request"; "segment" ];
+    List.iter (fun r -> if not (declared r) then error p0 "routes read %s: declare it, with the other HTTP relations the program uses:\n  %s" r (List.assoc r platform_decls)) [ "request"; "segment" ];
     let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect" ] in
     let v p x = { e = EVar x; pos = p } in
     let lit p s = { e = EStr s; pos = p } in
@@ -4476,7 +4501,7 @@ let compile ?(file = "") (src : string) : program =
                   | _ -> error p "a port's columns are int, str or bool; %s is a %s" cn (show_sty t))
                 rest
           | _ -> error p "the first column of %s must be the tick (rid: int)" r)
-      | None -> error p "unknown relation %s" r)
+      | None -> unknown_relation p r)
     ports;
   let exts =
     List.filter_map
@@ -5533,7 +5558,7 @@ let compile ?(file = "") (src : string) : program =
                   ri.cols;
                 Some (n, List.map (fun (_, t) -> core_ty t) ri.cols)
             | Some _ -> error p "only state can be shared; %s is not state" n
-            | None -> error p "unknown relation %s" n)
+            | None -> unknown_relation p n)
         | _ -> None)
       decls
   in
@@ -5556,7 +5581,7 @@ let compile ?(file = "") (src : string) : program =
                     error p "the viewer %s must have the columns (conn: int, %s: %s), naming a connection and what it sees"
                       v col (show_sty t))
             | Some _ -> error p "the viewer %s must be state" v
-            | None -> error p "unknown relation %s" v);
+            | None -> unknown_relation p v);
             Some (n, (v, i))
         | _ -> None)
       decls
