@@ -140,3 +140,10 @@ positioned boxes are painted over the rest), `direction: rtl`, floats,
 tables (drawn as blocks), `@media`, wide (CJK, emoji) characters in
 terminals, and widgets other than terminals. Only Windows has a native window
 so far.
+
+Known approximations (from a review): an absolutely positioned box is placed
+against its parent, not its nearest positioned ancestor (`position: fixed`
+and `relative` offsets are not applied); white space between inline boxes is
+dropped ("Click <a>here</a>" loses its spaces); `white-space: pre` text keeps
+its line breaks in one layout line; intrinsic flex bases ignore percentage
+widths.
