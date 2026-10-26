@@ -296,8 +296,9 @@ holds(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _,
 view fails(ri: int, si: int, ci: int, k: str, y: int)
 fails(ri, si, ci, k, y) :- cand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not holds(ri, si, ci, j, k, y).
 
-view good(ri: int, si: int, ci: int, k: str, y: int)
-good(ri, si, ci, k, y) :- cand(ri, si, ci, k, y), not fails(ri, si, ci, k, y).
+// (by element first: a selector's compounds are checked against an element's ancestors)
+view good(k: str, y: int, ri: int, si: int, ci: int)
+good(k, y, ri, si, ci) :- cand(ri, si, ci, k, y), not fails(ri, si, ci, k, y).
 
 // compounds 0..i of selector (ri, si) match with (sk, sy) as the subject,
 // compound i at (k, y): one relation per compound (selectors of more than
@@ -315,22 +316,22 @@ rel_by("+", k, y, ak, ay) :- prevsib(k, y, ak, ay).
 rel_by("~", k, y, ak, ay) :- earlier(k, y, ak, ay).
 
 view chain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain0(ri, si, k, y, k, y) :- good(ri, si, 0, k, y).
+chain0(ri, si, k, y, k, y) :- good(k, y, ri, si, 0).
 view chain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), rel_by(c, k, y, ak, ay),
-  good(ri, si, 1, ak, ay).
+  good(ak, ay, ri, si, 1).
 view chain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), rel_by(c, k, y, ak, ay),
-  good(ri, si, 2, ak, ay).
+  good(ak, ay, ri, si, 2).
 view chain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), rel_by(c, k, y, ak, ay),
-  good(ri, si, 3, ak, ay).
+  good(ak, ay, ri, si, 3).
 view chain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), rel_by(c, k, y, ak, ay),
-  good(ri, si, 4, ak, ay).
+  good(ak, ay, ri, si, 4).
 view chain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), rel_by(c, k, y, ak, ay),
-  good(ri, si, 5, ak, ay).
+  good(ak, ay, ri, si, 5).
 
 view matched(ri: int, si: int, k: str, y: int)
 matched(ri, si, k, y) :- crule(ri, si, _, _, 1), chain0(ri, si, k, y, _, _).
@@ -378,26 +379,27 @@ dholds(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, true, 
 view dfails(ri: int, si: int, ci: int, k: str, y: int)
 dfails(ri, si, ci, k, y) :- dcand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not dholds(ri, si, ci, j, k, y).
 
-view dgood(ri: int, si: int, ci: int, k: str, y: int)
-dgood(ri, si, ci, k, y) :- dcand(ri, si, ci, k, y), not dfails(ri, si, ci, k, y).
+// (by element first: a selector's compounds are checked against an element's ancestors)
+view dgood(k: str, y: int, ri: int, si: int, ci: int)
+dgood(k, y, ri, si, ci) :- dcand(ri, si, ci, k, y), not dfails(ri, si, ci, k, y).
 
 view dchain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain0(ri, si, k, y, k, y) :- dgood(ri, si, 0, k, y).
+dchain0(ri, si, k, y, k, y) :- dgood(k, y, ri, si, 0).
 view dchain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain1(ri, si, sk, sy, ak, ay) :- dchain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), rel_by(c, k, y, ak, ay),
-  dgood(ri, si, 1, ak, ay).
+  dgood(ak, ay, ri, si, 1).
 view dchain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain2(ri, si, sk, sy, ak, ay) :- dchain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), rel_by(c, k, y, ak, ay),
-  dgood(ri, si, 2, ak, ay).
+  dgood(ak, ay, ri, si, 2).
 view dchain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain3(ri, si, sk, sy, ak, ay) :- dchain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), rel_by(c, k, y, ak, ay),
-  dgood(ri, si, 3, ak, ay).
+  dgood(ak, ay, ri, si, 3).
 view dchain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain4(ri, si, sk, sy, ak, ay) :- dchain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), rel_by(c, k, y, ak, ay),
-  dgood(ri, si, 4, ak, ay).
+  dgood(ak, ay, ri, si, 4).
 view dchain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain5(ri, si, sk, sy, ak, ay) :- dchain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), rel_by(c, k, y, ak, ay),
-  dgood(ri, si, 5, ak, ay).
+  dgood(ak, ay, ri, si, 5).
 
 view dmatched(ri: int, si: int, k: str, y: int)
 dmatched(ri, si, k, y) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
