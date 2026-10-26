@@ -185,7 +185,9 @@ Section Mirror.
   Variables A L MCc : nat.
   Variable KS : list value.
   Variable nb : nplan -> bexp * bexp * bexp * bexp.
-  Variables FMb CTMb LGb DLb NIb NSb : bexp.
+  Variables CTMb LGb DLb NIb NSb : bexp.
+  (** Bounds on the inputs' facts, the state's and the next step's, the outputs'. *)
+  Variables FIb FDb FOb : bexp.
   Variable sg : nat -> nat.
 
   Definition FSb (z : bexp) : bexp := BAdd (BAdd (BC 2) (BC L)) (BMul (BC A) (BAdd (BC 1) z)).
@@ -246,24 +248,26 @@ Section Mirror.
     let NA := sumb (map naB nps) in
     let NR := sumb (map nrB nps) in
     let k := BC (length KS) in
-    let six := BMul (BMul (BC 6) (BAdd FMb (BC 1))) LGb in
+    let sixD := BMul (BMul (BC 6) (BAdd FDb (BC 1))) LGb in
+    let sixO := BMul (BMul (BC 6) (BAdd FOb (BC 1))) LGb in
     sumb [BAdd (BC 1) (sumb (map ixB (ip_nix pl)));
           BAdd (BC 1) (sumb (map (fun np => BAdd (SKBb np) (nbcB np)) nps));
           k; BAdd (BC 1) (BMul (BAdd k NIb) (BC (MCc + 1))); k; BC (length nps); BC 2;
-          BMul six (BAdd NA (BC 1));
-          BAdd (BC 1) (BMul k (BAdd (BC (MCc + 1)) CTMb)); BMul k CTMb;
-          BMul six (BAdd (BAdd (BMul k CTMb) NR) (BC 1));
-          BAdd (BC 1) (BMul (BC (length (ip_outs pl))) (BAdd (BC (MCc + 1)) CTMb));
-          BMul six (BAdd (BMul (BC (length (ip_outs pl))) CTMb) (BC 1))].
+          BMul sixD (BAdd NA (BC 1));
+          BC 1; BMul sixD (BAdd NR (BC 1));
+          BAdd (BC 1) (sumb (map (fun r => BAdd (BC (MCc + 1)) (ct r)) (ip_outs pl)));
+          BMul sixO (BAdd (sumb (map ct (ip_outs pl))) (BC 1))].
 
   Lemma afterB_eq : forall pl, beval sg (afterB pl) =
-    after_b ct sz A L MCc sg KS nb (beval sg FMb) (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) pl.
+    after_b ct sz A L MCc sg KS nb (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg FDb) (beval sg FOb) pl.
   Proof.
     intros pl. unfold afterB, after_b. cbv zeta. cbn [sumb beval].
     rewrite ix_sum, na_sum, nr_sum.
     rewrite (sumb_map_eq sg (fun np => BAdd (SKBb np) (nbcB np))
                (fun np => SKB ct sz A L MCc sg (beval sg DLb) np + nb_c ct MCc sg nb np))
       by (intros np; cbn [beval]; rewrite SKBb_eq, nbcB_eq; reflexivity).
+    rewrite (sumb_map_eq sg (fun r => BAdd (BC (MCc + 1)) (ct r)) (fun r => MCc + 1 + beval sg (ct r))) by reflexivity.
+    rewrite (sumb_map_eq sg ct (fun r => beval sg (ct r))) by reflexivity.
     ring.
   Qed.
 
@@ -290,35 +294,37 @@ Section Mirror.
     let NI1 := BAdd NIb (BC 1) in
     sumb [BMul NI1 (BAdd (BC 3) (BMul NIb (BC (2 + L))));
           BAdd (BAdd (BC 1) (BC (2 * length KS + 1))) (BMul k (BC (4 + length (ip_nh pl) * (2 + L) + MCc)));
-          sumb [BMul (BMul (BMul (BC 6) (BAdd FMb (BC 1))) LGb) NI1; BMul NI1 (BC (L + 3)); BC 1;
-                BMul NIb (BAdd (BC (2 * MCc + 1)) (BMul (BAdd CTMb (BC 2)) (BAdd FMb (BC 1))))];
+          sumb [BMul (BMul (BMul (BC 6) (BAdd FIb (BC 1))) LGb) NI1; BMul NI1 (BC (L + 3)); BC 1;
+                BMul NIb (BAdd (BC (2 * MCc + 1)) (BMul (BAdd CTMb (BC 2)) (BAdd FIb (BC 1))))];
           BAdd NI1 (BMul (BAdd NIb DLb) (BC (1 + SM L KS)));
           BAdd (BC 1) (sumb (map (fun p => stepB (fst (fst p)) (snd p)) (combine sps scbs)));
           afterB pl].
 
   Lemma goB_eq : forall pl sps scbs, beval sg (goB pl sps scbs) =
-    go_b ct sz A L MCc sg KS nb (beval sg FMb) (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) pl sps (map (beval sg) scbs).
+    go_b ct sz A L MCc sg KS nb (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg FIb) (beval sg FDb) (beval sg FOb)
+      pl sps (map (beval sg) scbs).
   Proof. intros pl sps scbs. unfold goB, go_b. cbn [sumb beval]. rewrite steps_sum, afterB_eq. ring. Qed.
 
   Definition istB (D : list reldecl) (pl : iplan) (sps : list (splan * list prule)) (scbs : list bexp) : bexp :=
     let NA := sumb (map naB (ip_next pl)) in
     let NR := sumb (map nrB (ip_next pl)) in
     let k := BC (length KS) in
-    let dm := BAdd (BAdd (BC 2) (BMul (BC (length D)) (BAdd (BC 2) FMb))) FMb in
+    let dmI := BAdd (BAdd (BC 2) (BMul (BC (length D)) (BAdd (BC 2) FIb))) FIb in
+    let dmD := BAdd (BAdd (BC 2) (BMul (BC (length D)) (BAdd (BC 2) FDb))) FDb in
     let NS1 := BAdd NSb (BC 1) in
-    let FM1 := BAdd FMb (BC 1) in
-    sumb [BAdd (BC 1) (BMul NIb dm); BC 1;
-          sumb [BC 3; BMul NS1 FM1; BAdd (BC 1) (BMul NSb dm); BMul NS1 (BC (L + 3)); BC 1; BMul NSb (BC (2 * MC KS L + 3))];
+    let FD1 := BAdd FDb (BC 1) in
+    sumb [BAdd (BC 1) (BMul NIb dmI); BC 1;
+          sumb [BC 3; BMul NS1 FD1; BAdd (BC 1) (BMul NSb dmD); BMul NS1 (BC (L + 3)); BC 1; BMul NSb (BC (2 * MC KS L + 3))];
           sumb [BC 2; BMul (BAdd NIb (BC 1)) (BAdd (BC 3) (BMul NIb (BC (2 + L))));
                 BMul NIb (BC (4 + length (ip_hs pl) * (2 + L) + length (ip_nh pl) * (2 + L)));
                 BAdd (BC 1) (BC (length (ip_hs pl) * (3 + MCc)))];
           goB pl sps scbs; BC 2;
-          BMul (BAdd (BAdd NSb (BAdd (BMul k CTMb) NR)) (BC 1)) FM1;
-          BMul (BAdd (BAdd NA NSb) (BC 1)) FM1; BC 1].
+          BMul (BAdd (BAdd NSb NR) (BC 1)) FD1;
+          BMul (BAdd (BAdd NA NSb) (BC 1)) FD1; BC 1].
 
   Lemma istB_eq : forall D pl sps scbs, beval sg (istB D pl sps scbs) =
-    ist_b ct sz A L MCc sg KS nb (beval sg FMb) (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg NSb)
-      D pl sps (map (beval sg) scbs).
+    ist_b ct sz A L MCc sg KS nb (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg NSb)
+      (beval sg FIb) (beval sg FDb) (beval sg FOb) D pl sps (map (beval sg) scbs).
   Proof. intros D pl sps scbs. unfold istB, ist_b. cbv zeta. cbn [sumb beval]. rewrite goB_eq, na_sum, nr_sum. ring. Qed.
 End Mirror.
 
@@ -436,13 +442,15 @@ Section An.
   Definition an_NI : bexp := BV 1.
   Definition an_NS : bexp := BV 2.
   Definition an_CTM : bexp := maxb (map an_ct an_R).
-  Definition an_FM : bexp :=
-    BMax (FSb an_A an_L (BC 0)) (BMax (maxb (map (FRb an_sz an_A an_L) an_R)) (maxb (map (nfB an_nb) (ip_next an_pl)))).
+  (** An input's or a state's fact has values within the limit, [BV 0]. *)
+  Definition an_FI : bexp := FSb an_A an_L (BV 0).
+  Definition an_FD : bexp := BMax (FSb an_A an_L (BV 0)) (maxb (map (nfB an_nb) (ip_next an_pl))).
+  Definition an_FO : bexp := maxb (map (FRb an_sz an_A an_L) (ip_outs an_pl)).
   Definition an_DL : bexp := BAdd (BC (length an_KS + length (ip_next an_pl))) an_NI.
 
   (** The bound on a tick's cost. *)
   Definition an_W : bexp :=
-    istB an_ct an_sz an_A an_L an_MC an_KS an_nb an_FM an_CTM an_lg an_DL an_NI an_NS an_D an_pl (cp_strata cp) an_scbs.
+    istB an_ct an_sz an_A an_L an_MC an_KS an_nb an_CTM an_lg an_DL an_NI an_NS an_FI an_FD an_FO an_D an_pl (cp_strata cp) an_scbs.
 
   Definition gcntb (rs : list rule) : bexp :=
     match gbounds an_ct an_sz an_A an_L an_MC an_n an_lg rs with Some gs => gcnt gs | None => BC 0 end.
@@ -450,8 +458,8 @@ Section An.
   (** A bound on every list a tick sorts. *)
   Definition an_TB : bexp :=
     sumb [an_NI; sumb (map (naB an_nb) (ip_next an_pl));
-          BAdd (BMul (BC (length an_KS)) an_CTM) (sumb (map (nrB an_nb) (ip_next an_pl)));
-          BMul (BC (length (ip_outs an_pl))) an_CTM;
+          sumb (map (nrB an_nb) (ip_next an_pl));
+          sumb (map an_ct (ip_outs an_pl));
           sumb (map (rsols an_ct an_sz an_A an_L an_MC an_n) an_srules);
           sumb (map (fun p => nfS an_rb (fst p)) (cp_strata cp));
           sumb (map (fun r => BAdd (isols an_ct an_sz an_A an_L an_MC an_n r) (rsols an_ct an_sz an_A an_L an_MC an_n r)) an_nrules);
@@ -676,15 +684,20 @@ Section AnProof2.
   Local Notation KS := (an_KS cp).
   Local Notation pl := (an_pl cp).
 
-  Lemma an_HFM : forall r, FR (an_sz cp) (an_A cp) (an_L cp) sg r <= beval sg (an_FM cp).
+  (** A fact with values within the limit. *)
+  Lemma an_FS0 : forall f, length (snd f) <= an_A cp -> In (fst f) R -> (forall v, In v (snd f) -> vsize v <= sg 0) ->
+    fsize f <= beval sg (an_FI cp).
   Proof.
-    intros r. unfold an_FM. cbn [beval]. rewrite <- FRb_eq.
-    destruct (index_of r R) as [i|] eqn:E.
-    - pose proof (maxb_in sg (map (FRb (an_sz cp) (an_A cp) (an_L cp)) R) _ (in_map _ _ _ (index_of_some_in _ _ _ E))). lia.
-    - assert (beval sg (FRb (an_sz cp) (an_A cp) (an_L cp) r) = beval sg (FSb (an_A cp) (an_L cp) (BC 0))).
-      { unfold FRb, an_sz, szb.  rewrite E. reflexivity. }
-      lia.
+    intros f HA HR HV. unfold an_FI, FSb. cbn [beval].
+    pose proof (fsize_le f (an_A cp) (an_L cp) (sg 0) HA (name_le KS (an_L cp) (an_HKL cp) _ (proj2 (an_KS_iff cp _) HR)) HV) as H.
+    unfold FS in H. lia.
   Qed.
+
+  Lemma an_FD_ge : beval sg (an_FI cp) <= beval sg (an_FD cp).
+  Proof. unfold an_FD, an_FI. cbn [beval]. lia. Qed.
+
+  Lemma an_HFO : forall r, In r (ip_outs pl) -> FR (an_sz cp) (an_A cp) (an_L cp) sg r <= beval sg (an_FO cp).
+  Proof. intros r Hr. unfold an_FO. rewrite <- FRb_eq. apply maxb_in, in_map, Hr. Qed.
 
   Lemma an_HCTM : forall r, beval sg (an_ct cp r) <= beval sg (an_CTM cp).
   Proof.
@@ -695,8 +708,8 @@ Section AnProof2.
 
   Lemma an_TB_le : forall b, In b
     [an_NI; sumb (map (naB (an_nb cp)) (ip_next pl));
-     BAdd (BMul (BC (length KS)) (an_CTM cp)) (sumb (map (nrB (an_nb cp)) (ip_next pl)));
-     BMul (BC (length (ip_outs pl))) (an_CTM cp);
+     sumb (map (nrB (an_nb cp)) (ip_next pl));
+     sumb (map (an_ct cp) (ip_outs pl));
      sumb (map (rsols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
      sumb (map (fun p => nfS (an_rb cp) (fst p)) (cp_strata cp));
      sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
@@ -707,8 +720,8 @@ Section AnProof2.
 
   Lemma an_lg_le : forall b, In b
     [an_NI; sumb (map (naB (an_nb cp)) (ip_next pl));
-     BAdd (BMul (BC (length KS)) (an_CTM cp)) (sumb (map (nrB (an_nb cp)) (ip_next pl)));
-     BMul (BC (length (ip_outs pl))) (an_CTM cp);
+     sumb (map (nrB (an_nb cp)) (ip_next pl));
+     sumb (map (an_ct cp) (ip_outs pl));
      sumb (map (rsols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
      sumb (map (fun p => nfS (an_rb cp) (fst p)) (cp_strata cp));
      sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
@@ -771,7 +784,7 @@ Section AnProof2.
   Lemma an_next : forall np, In np (ip_next pl) ->
     dbound (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np = Some (an_nb cp np) /\
     np_ok (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS np /\
-    nb_f sg (an_nb cp) np <= beval sg (an_FM cp) /\ (forall y, In y (np_reads np) -> In (VStr y) KS).
+    nb_f sg (an_nb cp) np <= beval sg (an_FD cp) /\ (forall y, In y (np_reads np) -> In (VStr y) KS).
   Proof.
     intros np Hnp. destruct (an_checks cp Hok) as [_ [Hn _]]. rewrite forallb_forall in Hn. pose proof (Hn np Hnp) as Hb.
     unfold np_okb in Hb. repeat (apply andb_true_iff in Hb as [Hb ?]).
@@ -794,20 +807,21 @@ Section AnProof2.
         apply (gbounds_fresh _ _ _ _ _ _ _ (ctb_fresh (an_R cp)) (szb_fresh (an_R cp)) cs gc Hg).
       + intros k y Hk Hy. rewrite forallb_forall in H. apply (an_sub cp (body_rels (snd k))); [apply H, Hk | exact Hy].
     - split; [| apply (an_sub cp); assumption].
-      rewrite <- nfB_eq. unfold an_FM. cbn [beval].
+      rewrite <- nfB_eq. unfold an_FD. cbn [beval].
       pose proof (maxb_in sg (map (nfB (an_nb cp)) (ip_next pl)) _ (in_map _ _ _ Hnp)). lia.
   Qed.
 
   Lemma an_TB_facts :
     sg 1 <= beval sg (an_TB cp) /\
     list_sum (map (nb_a sg (an_nb cp)) (ip_next pl)) <= beval sg (an_TB cp) /\
-    length KS * beval sg (an_CTM cp) + list_sum (map (nb_r sg (an_nb cp)) (ip_next pl)) <= beval sg (an_TB cp) /\
-    length (ip_outs pl) * beval sg (an_CTM cp) <= beval sg (an_TB cp).
+    list_sum (map (nb_r sg (an_nb cp)) (ip_next pl)) <= beval sg (an_TB cp) /\
+    list_sum (map (fun r => beval sg (an_ct cp r)) (ip_outs pl)) <= beval sg (an_TB cp).
   Proof.
     split; [apply (an_TB_le an_NI); tb_in |].
     split; [rewrite <- na_sum; apply (an_TB_le (sumb (map (naB (an_nb cp)) (ip_next pl)))); tb_in |].
-    split; [rewrite <- nr_sum; apply (an_TB_le (BAdd (BMul (BC (length KS)) (an_CTM cp)) (sumb (map (nrB (an_nb cp)) (ip_next pl))))); tb_in |].
-    apply (an_TB_le (BMul (BC (length (ip_outs pl))) (an_CTM cp))). tb_in.
+    split; [rewrite <- nr_sum; apply (an_TB_le (sumb (map (nrB (an_nb cp)) (ip_next pl)))); tb_in |].
+    rewrite <- (sumb_map_eq sg (an_ct cp) (fun r => beval sg (an_ct cp r))) by reflexivity.
+    apply (an_TB_le (sumb (map (an_ct cp) (ip_outs pl)))). tb_in.
   Qed.
 End AnProof2.
 
@@ -947,29 +961,55 @@ Section Final.
     { intros sp prs H. rewrite Ecp in H. unfold cplan_of, plans_of in H. cbn [cp_strata] in H.
       apply in_map_iff in H as [sp' [E _]]. injection E as -> <-. reflexivity. }
     destruct (an_checks cp Hok) as [_ [_ [Cnix [Couts [Chs [Cnh _]]]]]].
+    (* the relations neither a stratum nor the next step defines have no facts carried *)
+    assert (Hempty : forall r, ~ In r (ip_hs pl ++ ip_nh pl) -> forall g, ~ In g (rm_get (ps_map ps) (VStr r))).
+    { intros r Hr g Hg. rewrite Ehs in Hr.
+      destruct (pst_ok_entry _ _ _ _ r g Hpst (fun H => Hr (in_or_app _ _ _ (or_introl H))) Hg) as [Hg' Eg].
+      apply Hr. apply in_or_app. right. rewrite <- Eg. apply (Hst g Hg'). }
+    assert (Hjunk : junk_of pl ps = []).
+    { unfold junk_of. destruct (ps_dirty ps) as [chp|] eqn:Ed; [reflexivity |]. apply filter_nil. intros r _.
+      destruct (mem r (ip_nh pl)) eqn:Em; [reflexivity |]. cbn [negb andb].
+      destruct (rfacts (ps_map ps) r) as [|g gs] eqn:Er; [reflexivity | exfalso].
+      destruct (in_dec string_dec r (ip_hs pl)) as [Hh | Hh].
+      - pose proof Hit as Hit2. unfold itick_ok in Hit2. apply andb_true_iff in Hit2 as [_ Hit2]. rewrite Ed in Hit2.
+        apply negb_true_iff in Hit2.
+        assert (existsb (fun r => nonempty (rfacts (ps_map ps) r)) (ip_hs pl) = true)
+          by (apply existsb_exists; exists r; rewrite Er; auto).
+        congruence.
+      - apply (Hempty r) with (g := g).
+        + intros H. apply in_app_or in H as [H | H]; [exact (Hh H) | apply mem_iff in H; congruence].
+        + unfold rfacts in Er. rewrite Er. left. reflexivity. }
+    assert (HFE : forall f, In f inputs -> fbd (beval sg (an_FI cp)) (rm_get (ps_map ps) (VStr (fst f)))).
+    { intros f Hf g Hg. exfalso. apply (Hempty (fst f)) with (g := g); [| exact Hg]. intros H. pose proof (Hino (fst f) H) as E.
+      assert (Hff : In f (filter (fun f0 => String.eqb (fst f0) (fst f)) inputs))
+        by (apply filter_In; split; [exact Hf | apply String.eqb_refl]).
+      rewrite E in Hff. exact Hff. }
     pose proof (ist_tick_le (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS
                   (an_HKL cp) (szb_fresh R) (le_n _) (an_nb cp)
-                  (beval sg (an_FM cp)) (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_TB cp)) (beval sg (an_DL cp))
-                  (sg 1) (sg 2) (an_HFM cp sg) (an_HCTM cp sg) (an_lg_ok cp sg Hcs) i inputs scs) as T.
+                  (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_TB cp)) (beval sg (an_DL cp))
+                  (sg 1) (sg 2) (beval sg (an_FI cp)) (beval sg (an_FD cp)) (beval sg (an_FO cp))
+                  (an_HCTM cp sg) (an_lg_ok cp sg Hcs) i inputs scs) as T.
     rewrite Hcp, Hfu in T. cbv zeta in T.
     destruct (an_TB_facts cp sg) as [TB1 [TB2 [TB3 TB4]]].
     destruct T as [C [i' [adds [dels [outs [Et Hpost]]]]]].
     - exact Hfp.
     - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hpm (conj Hpso (conj Hdl Hic))).
+    - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hjunk HFE).
     - exact HPo.
     - exact HNS.
-    - intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. eapply Nat.le_trans; [| apply (an_HFM cp sg (fst f))].
-      apply fsize_le; [exact HA | apply (name_le KS (an_L cp) (an_HKL cp)), (an_KS_iff cp), HR |].
-      intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. eapply Nat.le_trans; [| apply an_FD_ge].
+      apply an_FS0; [exact HA | exact HR | apply (Hst f Hf)].
     - intros f Hf. apply (an_KS_iff cp), (Hdbs' f Hf).
     - intros f Hf. destruct (Hin' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
       intros v Hv. eapply Nat.le_trans; [apply (Hinv f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros f Hf. destruct (Hinv f Hf) as [HR [HA HV]]. apply an_FS0; assumption.
     - exact HNI.
     - exact TB1.
     - unfold scs, an_scbs. rewrite !length_map. reflexivity.
     - apply (an_strata cp sg Hok Hcs fuel Hprs).
     - apply (an_sub cp), Cnix.
     - apply (an_sub cp), Couts.
+    - apply an_HFO.
     - apply (an_sub cp), Chs.
     - apply (an_next cp sg Hok Hcs).
     - exact TB2.
@@ -1036,21 +1076,17 @@ Section Final.
     assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
     destruct (an_checks cp Hok) as [_ [_ [_ [_ [Chs _]]]]].
     pose proof (fast_path_c_le (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (an_nb cp)
-                  (beval sg (an_FM cp)) (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_DL cp))
-                  (sg 1) (sg 2) i inputs (map (beval sg) (an_scbs cp))) as T.
+                  (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_DL cp))
+                  (sg 1) (sg 2) (beval sg (an_FI cp)) (beval sg (an_FD cp)) (beval sg (an_FO cp))
+                  i inputs (map (beval sg) (an_scbs cp))) as T.
     rewrite Hcp in T. cbv zeta in T.
     unfold an_W. rewrite istB_eq, ED. apply T.
     - intros ps Hs. apply (an_start i ps HIB Hs).
     - exact HNS.
-    - intros f Hf. destruct (an_db_ok cp Hok _ Hdbi f Hf) as [HR HA].
-      eapply Nat.le_trans; [| apply (an_HFM cp sg (fst f))].
-      apply fsize_le; [exact HA | apply (name_le KS (an_L cp) (an_HKL cp)), (an_KS_iff cp), HR |].
-      intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros f Hf. destruct (an_db_ok cp Hok _ Hdbi f Hf) as [HR HA]. eapply Nat.le_trans; [| apply an_FD_ge].
+      apply an_FS0; [exact HA | exact HR | apply (Hst f Hf)].
     - intros f Hf. apply (an_KS_iff cp), (an_db_ok cp Hok _ Hdbi f Hf).
-    - intros f Hf. destruct (Hinv f Hf) as [HR [HA HV]].
-      eapply Nat.le_trans; [| apply (an_HFM cp sg (fst f))].
-      apply fsize_le; [exact HA | apply (name_le KS (an_L cp) (an_HKL cp)), (an_KS_iff cp), HR |].
-      intros v Hv. eapply Nat.le_trans; [apply HV, Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros f Hf. destruct (Hinv f Hf) as [HR [HA HV]]. apply an_FS0; assumption.
     - intros _ f Hf. apply (an_KS_iff cp), (Hinv f Hf).
     - exact HNI.
     - apply (an_sub cp), Chs.

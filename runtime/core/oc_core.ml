@@ -20865,14 +20865,18 @@ let nfB nb np =
     (nplan -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp
     -> bexp -> iplan -> bexp **)
 
-let afterB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl =
+let afterB ct sz a l0 mCc kS nb lGb dLb nIb fDb fOb pl =
   let nps = pl.ip_next in
   let nA = sumb (map (naB nb) nps) in
   let nR = sumb (map (nrB nb) nps) in
   let k = BC (length kS) in
-  let six = BMul ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
+  let sixD = BMul ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    0))))))), (BAdd (fMb, (BC (Stdlib.Int.succ 0)))))), lGb)
+    0))))))), (BAdd (fDb, (BC (Stdlib.Int.succ 0)))))), lGb)
+  in
+  let sixO = BMul ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))), (BAdd (fOb, (BC (Stdlib.Int.succ 0)))))), lGb)
   in
   sumb ((BAdd ((BC (Stdlib.Int.succ 0)),
     (sumb (map (ixB ct sz a l0 mCc) pl.ip_nix)))) :: ((BAdd ((BC
@@ -20882,14 +20886,15 @@ let afterB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl =
         (nbcB ct mCc nb np))) nps)))) :: (k :: ((BAdd
     ((BC (Stdlib.Int.succ 0)), (BMul ((BAdd (k, nIb)), (BC
     (add mCc (Stdlib.Int.succ 0))))))) :: (k :: ((BC (length nps)) :: ((BC
-    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((BMul (six, (BAdd (nA, (BC
-    (Stdlib.Int.succ 0)))))) :: ((BAdd ((BC (Stdlib.Int.succ 0)), (BMul (k,
-    (BAdd ((BC (add mCc (Stdlib.Int.succ 0))), cTMb)))))) :: ((BMul (k,
-    cTMb)) :: ((BMul (six, (BAdd ((BAdd ((BMul (k, cTMb)), nR)), (BC
-    (Stdlib.Int.succ 0)))))) :: ((BAdd ((BC (Stdlib.Int.succ 0)), (BMul ((BC
-    (length pl.ip_outs)), (BAdd ((BC (add mCc (Stdlib.Int.succ 0))),
-    cTMb)))))) :: ((BMul (six, (BAdd ((BMul ((BC (length pl.ip_outs)),
-    cTMb)), (BC (Stdlib.Int.succ 0)))))) :: [])))))))))))))
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((BMul (sixD, (BAdd (nA, (BC
+    (Stdlib.Int.succ 0)))))) :: ((BC (Stdlib.Int.succ 0)) :: ((BMul (sixD,
+    (BAdd (nR, (BC (Stdlib.Int.succ 0)))))) :: ((BAdd ((BC (Stdlib.Int.succ
+    0)),
+    (sumb
+      (map (fun r -> BAdd ((BC (add mCc (Stdlib.Int.succ 0))), (ct r)))
+        pl.ip_outs)))) :: ((BMul
+    (sixO, (BAdd ((sumb (map ct pl.ip_outs)), (BC (Stdlib.Int.succ
+    0)))))) :: []))))))))))))
 
 (** val stepB :
     (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list ->
@@ -20909,9 +20914,10 @@ let stepB ct sz a l0 mCc kS sp scb =
 (** val goB :
     (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list ->
     (nplan -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp
-    -> bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp **)
+    -> bexp -> bexp -> bexp -> iplan -> (splan * prule list) list -> bexp
+    list -> bexp **)
 
-let goB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl sps scbs =
+let goB ct sz a l0 mCc kS nb cTMb lGb dLb nIb fIb fDb fOb pl sps scbs =
   let k = BC (length kS) in
   let nI1 = BAdd (nIb, (BC (Stdlib.Int.succ 0))) in
   sumb ((BMul (nI1, (BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ
@@ -20927,7 +20933,7 @@ let goB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl sps scbs =
         (mul (length pl.ip_nh) (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) l0)))
       mCc)))))) :: ((sumb ((BMul ((BMul ((BMul ((BC (Stdlib.Int.succ
                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (BAdd (fMb,
+                      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (BAdd (fIb,
                       (BC (Stdlib.Int.succ 0)))))), lGb)), nI1)) :: ((BMul
                       (nI1, (BC
                       (add l0 (Stdlib.Int.succ (Stdlib.Int.succ
@@ -20936,37 +20942,40 @@ let goB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl sps scbs =
                       (add (mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) mCc)
                         (Stdlib.Int.succ 0))),
                       (BMul ((BAdd (cTMb, (BC (Stdlib.Int.succ
-                      (Stdlib.Int.succ 0))))), (BAdd (fMb, (BC
+                      (Stdlib.Int.succ 0))))), (BAdd (fIb, (BC
                       (Stdlib.Int.succ 0)))))))))) :: []))))) :: ((BAdd
     (nI1, (BMul ((BAdd (nIb, dLb)), (BC
     (add (Stdlib.Int.succ 0) (sM l0 kS))))))) :: ((BAdd ((BC (Stdlib.Int.succ
     0)),
     (sumb
       (map (fun p -> stepB ct sz a l0 mCc kS (fst (fst p)) (snd p))
-        (combine sps scbs))))) :: ((afterB ct sz a l0 mCc kS nb fMb cTMb lGb
-                                     dLb nIb pl) :: []))))))
+        (combine sps scbs))))) :: ((afterB ct sz a l0 mCc kS nb lGb dLb nIb
+                                     fDb fOb pl) :: []))))))
 
 (** val istB :
     (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list ->
     (nplan -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp
-    -> bexp -> bexp -> reldecl list -> iplan -> (splan * prule list) list ->
-    bexp list -> bexp **)
+    -> bexp -> bexp -> bexp -> bexp -> reldecl list -> iplan ->
+    (splan * prule list) list -> bexp list -> bexp **)
 
-let istB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb nSb d pl sps scbs =
+let istB ct sz a l0 mCc kS nb cTMb lGb dLb nIb nSb fIb fDb fOb d pl sps scbs =
   let nA = sumb (map (naB nb) pl.ip_next) in
   let nR = sumb (map (nrB nb) pl.ip_next) in
-  let k = BC (length kS) in
-  let dm = BAdd ((BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul
+  let dmI = BAdd ((BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul
     ((BC (length d)), (BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))),
-    fMb)))))), fMb)
+    fIb)))))), fIb)
+  in
+  let dmD = BAdd ((BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul
+    ((BC (length d)), (BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+    fDb)))))), fDb)
   in
   let nS1 = BAdd (nSb, (BC (Stdlib.Int.succ 0))) in
-  let fM1 = BAdd (fMb, (BC (Stdlib.Int.succ 0))) in
-  sumb ((BAdd ((BC (Stdlib.Int.succ 0)), (BMul (nIb, dm)))) :: ((BC
+  let fD1 = BAdd (fDb, (BC (Stdlib.Int.succ 0))) in
+  sumb ((BAdd ((BC (Stdlib.Int.succ 0)), (BMul (nIb, dmI)))) :: ((BC
     (Stdlib.Int.succ
     0)) :: ((sumb ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-              0)))) :: ((BMul (nS1, fM1)) :: ((BAdd ((BC (Stdlib.Int.succ
-              0)), (BMul (nSb, dm)))) :: ((BMul (nS1, (BC
+              0)))) :: ((BMul (nS1, fD1)) :: ((BAdd ((BC (Stdlib.Int.succ
+              0)), (BMul (nSb, dmD)))) :: ((BMul (nS1, (BC
               (add l0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: ((BC
               (Stdlib.Int.succ 0)) :: ((BMul (nSb, (BC
               (add (mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (mC kS l0))
@@ -20985,11 +20994,11 @@ let istB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb nSb d pl sps scbs =
       ((BC (Stdlib.Int.succ 0)), (BC
       (mul (length pl.ip_hs)
         (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) mCc))))) :: []))))) :: (
-    (goB ct sz a l0 mCc kS nb fMb cTMb lGb dLb nIb pl sps scbs) :: ((BC
+    (goB ct sz a l0 mCc kS nb cTMb lGb dLb nIb fIb fDb fOb pl sps scbs) :: ((BC
     (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((BMul ((BAdd ((BAdd (nSb,
-    (BAdd ((BMul (k, cTMb)), nR)))), (BC (Stdlib.Int.succ 0)))),
-    fM1)) :: ((BMul ((BAdd ((BAdd (nA, nSb)), (BC (Stdlib.Int.succ 0)))),
-    fM1)) :: ((BC (Stdlib.Int.succ 0)) :: [])))))))))
+    nR)), (BC (Stdlib.Int.succ 0)))), fD1)) :: ((BMul ((BAdd ((BAdd (nA,
+    nSb)), (BC (Stdlib.Int.succ 0)))), fD1)) :: ((BC (Stdlib.Int.succ
+    0)) :: [])))))))))
 
 (** val rcB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp **)
 
@@ -21167,12 +21176,21 @@ let an_NS =
 let an_CTM cp =
   maxb (map (an_ct cp) (an_R cp))
 
-(** val an_FM : cplan -> bexp **)
+(** val an_FI : cplan -> bexp **)
 
-let an_FM cp =
-  BMax ((fSb (an_A cp) (an_L cp) (BC 0)), (BMax
-    ((maxb (map (fRb (an_sz cp) (an_A cp) (an_L cp)) (an_R cp))),
-    (maxb (map (nfB (an_nb cp)) (an_pl cp).ip_next)))))
+let an_FI cp =
+  fSb (an_A cp) (an_L cp) (BV 0)
+
+(** val an_FD : cplan -> bexp **)
+
+let an_FD cp =
+  BMax ((fSb (an_A cp) (an_L cp) (BV 0)),
+    (maxb (map (nfB (an_nb cp)) (an_pl cp).ip_next)))
+
+(** val an_FO : cplan -> bexp **)
+
+let an_FO cp =
+  maxb (map (fRb (an_sz cp) (an_A cp) (an_L cp)) (an_pl cp).ip_outs)
 
 (** val an_DL : cplan -> bexp **)
 
@@ -21183,8 +21201,8 @@ let an_DL cp =
 
 let an_W cp =
   istB (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_KS cp)
-    (an_nb cp) (an_FM cp) (an_CTM cp) (an_lg cp) (an_DL cp) an_NI an_NS
-    (an_D cp) (an_pl cp) cp.cp_strata (an_scbs cp)
+    (an_nb cp) (an_CTM cp) (an_lg cp) (an_DL cp) an_NI an_NS (an_FI cp)
+    (an_FD cp) (an_FO cp) (an_D cp) (an_pl cp) cp.cp_strata (an_scbs cp)
 
 (** val gcntb : cplan -> rule list -> bexp **)
 
@@ -21197,27 +21215,44 @@ let gcntb cp rs =
 (** val an_TB : cplan -> bexp **)
 
 let an_TB cp =
-  sumb (an_NI :: ((sumb (map (naB (an_nb cp)) (an_pl cp).ip_next)) :: ((BAdd
-    ((BMul ((BC (length (an_KS cp))), (an_CTM cp))),
-    (sumb (map (nrB (an_nb cp)) (an_pl cp).ip_next)))) :: ((BMul ((BC
-    (length (an_pl cp).ip_outs)),
-    (an_CTM cp))) :: ((sumb
-                        (map
-                          (rsols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp)
-                            (an_MC cp) (an_n cp))
-                          (an_srules cp))) :: ((sumb
-                                                 (map (fun p ->
-                                                   nfS (an_rb cp) (fst p))
-                                                   cp.cp_strata)) :: (
+  sumb
+    (an_NI :: ((sumb (map (naB (an_nb cp)) (an_pl cp).ip_next)) :: ((sumb
+                                                                    (map
+                                                                    (nrB
+                                                                    (an_nb cp))
+                                                                    (an_pl cp).ip_next)) :: (
+    (sumb (map (an_ct cp) (an_pl cp).ip_outs)) :: ((sumb
+                                                     (map
+                                                       (rsols (an_ct cp)
+                                                         (an_sz cp) (an_A cp)
+                                                         (an_L cp) (an_MC cp)
+                                                         (an_n cp))
+                                                       (an_srules cp))) :: (
+    (sumb (map (fun p -> nfS (an_rb cp) (fst p)) cp.cp_strata)) :: ((sumb
+                                                                    (map
+                                                                    (fun r ->
+                                                                    BAdd
+                                                                    ((isols
+                                                                    (an_ct cp)
+                                                                    (an_sz cp)
+                                                                    (an_A cp)
+                                                                    (an_L cp)
+                                                                    (an_MC cp)
+                                                                    (an_n cp)
+                                                                    r),
+                                                                    (rsols
+                                                                    (an_ct cp)
+                                                                    (an_sz cp)
+                                                                    (an_A cp)
+                                                                    (an_L cp)
+                                                                    (an_MC cp)
+                                                                    (an_n cp)
+                                                                    r)))
+                                                                    (an_nrules
+                                                                    cp))) :: (
     (sumb
-      (map (fun r -> BAdd
-        ((isols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp)
-           (an_n cp) r),
-        (rsols (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)
-          r)))
-        (an_nrules cp))) :: ((sumb
-                               (map (fun np -> BAdd ((gcntb cp np.np_gens),
-                                 (gcntb cp (cands0 np)))) (an_pl cp).ip_next)) :: []))))))))
+      (map (fun np -> BAdd ((gcntb cp np.np_gens), (gcntb cp (cands0 np))))
+        (an_pl cp).ip_next)) :: []))))))))
 
 (** val ctc : cplan -> rel -> bexp -> bcon list **)
 
