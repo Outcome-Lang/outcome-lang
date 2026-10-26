@@ -377,7 +377,7 @@ Definition pair_ob (D : list reldecl) (I : props) (K : list (rel * list nat)) (d
     (ks : list nat) (r1 r2 : rule) : oblig :=
   let S := reads (body r1) ++ reads (body r2) in
   OPair (restrict_D (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D) (restrict_I S I) (restrict_K S K)
-        (restrict_defs S defs) ks r1 r2.
+        (restrict_defs S (closure_rules (body r1) (body r2) defs)) ks r1 r2.
 
 Definition ans_ob (D : list reldecl) (I : props) (src : rel) (kr : nat) (targets : list (rel * nat))
     (defs : list rule) : oblig :=
@@ -405,6 +405,22 @@ Proof.
   destruct (g x) eqn:Eg; destruct (f x) eqn:Ef; cbn [filter]; rewrite ?Eg, ?Ef, IH; reflexivity.
 Qed.
 
+Lemma filter_idem : forall {A} (f : A -> bool) l, filter f (filter f l) = filter f l.
+Proof.
+  intros A f l. induction l as [|x l IH]; [reflexivity |]. cbn [filter].
+  destruct (f x) eqn:E; cbn [filter]; rewrite ?E, IH; reflexivity.
+Qed.
+
+(** A pair's slice keeps only the rules its closures may use: those writing
+    a relation one of the two rules negates ([closure_rules]) whose first
+    literal reads what the two rules read ([restrict_defs]). So a change to
+    any other rule leaves the obligation, and its cache entry, as it was. *)
+Lemma closure_rules_restrict : forall b1 b2 S defs,
+  closure_rules b1 b2 (restrict_defs S (closure_rules b1 b2 defs)) = restrict_defs S (closure_rules b1 b2 defs).
+Proof.
+  intros b1 b2 S defs. unfold restrict_defs, closure_rules. rewrite filter_comm. f_equal. apply filter_idem.
+Qed.
+
 Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   let all := insts (body r1) ++ insts (body r2) in
   cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
@@ -423,10 +439,7 @@ Proof.
   - apply cols_restrict.
   - rewrite Hall. apply props_restrict.
   - rewrite Hall. apply keys_restrict.
-  - unfold closure_rules, restrict_defs. rewrite filter_comm.
-    fold (restrict_defs (reads (body r1) ++ reads (body r2))
-            (filter (fun rq => existsb (String.eqb (head rq)) (neg_rels (body r1) ++ neg_rels (body r2))) defs)).
-    apply closures_restrict. rewrite Hall. auto.
+  - rewrite closure_rules_restrict. apply closures_restrict. rewrite Hall. auto.
 Qed.
 
 Theorem ans_ob_ok : forall D I src kr targets defs,

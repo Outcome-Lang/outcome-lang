@@ -13448,7 +13448,8 @@ let pair_ob d i k defs ks r1 r2 =
   let s = app (reads r1.body) (reads r2.body) in
   OPair
   ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
-  (restrict_I s i), (restrict_K s k), (restrict_defs s defs), ks, r1, r2)
+  (restrict_I s i), (restrict_K s k),
+  (restrict_defs s (closure_rules r1.body r2.body defs)), ks, r1, r2)
 
 (** val ans_ob :
     reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->

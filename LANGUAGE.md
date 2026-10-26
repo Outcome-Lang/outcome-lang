@@ -1158,7 +1158,9 @@ checks all of this.
 
 Every proof the compiler needs is an obligation that carries only the part of the program
 it reads: the declarations, properties and keys of the relations its rules mention, and
-the rules a closure may use. `theories/Cache.v` proves the result of each one is the same
+the rules a closure may use (for a pair of rules writing a key, only the rules writing
+something the pair negates that start by reading something the pair reads; so the pairs of
+the hundreds of rules drawing a page do not depend on one another). `theories/Cache.v` proves the result of each one is the same
 on that slice as on the whole program, and that the whole-program checks computed with a
 cache imply the original ones, assuming only that the cache never says an obligation
 holds when it does not.
