@@ -1749,7 +1749,10 @@ layer(lk, ly, pk, py, x0, y0, x1, y1) :- lrect(lk, ly, pk, py, x0, y0, x1, y1).
 output layer_off(lk: str, ly: int, dy: int)
 layer_off(a, ay, o) :- scroller(a, ay), scrolled(a, ay, o).
 output zlayer(z: int, lk: str, ly: int)
-zlayer(z, lk, ly) :- ldepth(b, y, _), blayer(b, y, lk, ly), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
+zlayer(z, lk, ly) :- zbox(z, b, y), ldepth(b, y, _), blayer(b, y, lk, ly), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
+// boxes by their z (looked up by it)
+view zbox(z: int, b: str, y: int)
+zbox(z, b, y) :- zorder(b, y, z).
 
 view rad(b: str, y: int, r: int)
 rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- ppv(b, y, "border-radius", v), geo(b, y, _, _, w, h).
