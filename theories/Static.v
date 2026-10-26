@@ -1693,13 +1693,15 @@ Proof.
   rewrite (Hf x y Hx Hy E), E. reflexivity.
 Qed.
 
-Definition pos_keys : list (rel * list nat) := [("segment", [0; 1]); ("ws_arg", [0; 1]); ("form", [0; 1])].
+Definition pos_keys : list (rel * list nat) :=
+  [("segment", [0; 1]); ("ws_arg", [0; 1]); ("form", [0; 1]); ("header", [0; 1]); ("cookie", [0; 1])].
 
 Ltac not_there H :=
   match type of H with
   | False => contradiction
   | _ = _ => discriminate H
   | _ \/ _ => let H' := fresh in destruct H as [H' | H']; not_there H'
+  | In _ (hdr_facts _ _ _) => unfold hdr_facts in H; not_there H
   | In _ (_ ++ _) => apply in_app_or in H; not_there H
   | In _ (map _ _) => let x := fresh in let E := fresh in let Hx := fresh in
                       apply in_map_iff in H as [x [E Hx]]; discriminate E
@@ -1713,14 +1715,14 @@ Proof.
   intros D S ev r k Hin vs1 vs2 H1 H2 Hp.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
   destruct H1 as [Et | H1].
-  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   destruct H2 as [Et | H2].
-  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | []]]]; discriminate. }
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   assert (E1 : nth_error vs1 1 = nth_error vs2 1).
-  { simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-; simpl in Hp;
+  { simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-; simpl in Hp;
       injection Hp as _ Hp; exact Hp. }
-  simpl in Hin. destruct Hin as [E | [E | [E | []]]]; injection E as <- <-;
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
+  simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-;
+    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
     try (exfalso; destruct (str_cut "?"%char t); not_there H1; fail);
     try (exfalso; not_there H1; fail).
   - (* segment *)
@@ -1745,7 +1747,39 @@ Proof.
     destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
     apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
     apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
     eapply (map_key_fun "form" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
+      [| exact H1 | exact H2 | exact E1].
+    intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
+    eapply first_keys_fun; eauto.
+  - (* header: the first value of each name *)
+    destruct (str_cut "?"%char t) as [rp q].
+    destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    unfold hdr_facts in H1, H2.
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
+    eapply (map_key_fun "header" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
+      [| exact H1 | exact H2 | exact E1].
+    intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
+    eapply first_keys_fun; eauto.
+  - (* cookie: the first value of each name *)
+    destruct (str_cut "?"%char t) as [rp q].
+    destruct H1 as [H1 | H1]; [discriminate H1 |]. destruct H2 as [H2 | H2]; [discriminate H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    unfold hdr_facts in H1, H2.
+    apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+    apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+    apply in_app_or in H1 as [H1 | H1]; [| exfalso; not_there H1].
+    apply in_app_or in H2 as [H2 | H2]; [| exfalso; not_there H2].
+    eapply (map_key_fun "cookie" rid (fun kv => VStr (fst kv)) (fun kv => VStr (snd kv)) _ vs1 vs2);
       [| exact H1 | exact H2 | exact E1].
     intros [k1 a1] [k2 a2] Hx Hy Hg. simpl in Hg. injection Hg as <-. simpl. f_equal.
     eapply first_keys_fun; eauto.
@@ -1753,10 +1787,32 @@ Qed.
 
 Definition platform_keys (S : schema) : list (rel * list nat) :=
   map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst (msgs S) ++ map fst (exts S)))
-  ++ pos_keys.
+  ++ pos_keys ++ [("random", [])].
 
 Lemma key_nil_iff : forall P r, key_holds P r [] <-> (forall vs1 vs2, P (r, vs1) -> P (r, vs2) -> vs1 = vs2).
 Proof. unfold key_holds. intros P r. split; intros H vs1 vs2 H1 H2; [apply H; auto | intros _; apply H; auto]. Qed.
+
+(** One [random] fact per tick: an HTTP request's. *)
+Lemma random_key_hold : forall D S ev, key_holds (in_db (inputs_of D S ev)) "random" [].
+Proof.
+  intros D S ev. apply key_nil_iff. intros vs1 vs2 H1 H2.
+  unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [E1 | H1]; [discriminate E1 |]. destruct H2 as [E2 | H2]; [discriminate E2 |].
+  destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
+    try (exfalso; not_there H1; fail).
+  destruct (str_cut "?"%char t) as [rp q].
+  destruct H1 as [E1 | H1]; [discriminate E1 |]. destruct H2 as [E2 | H2]; [discriminate E2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  unfold hdr_facts in H1, H2.
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
+  apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
+  destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
+Qed.
 
 Lemma message_facts_one : forall S rid c text f g,
   In f (message_facts S rid c text) -> In g (message_facts S rid c text) -> f = g.
@@ -1771,7 +1827,9 @@ Lemma platform_keys_hold : forall D S ev r k, In (r, k) (platform_keys S) ->
   key_holds (in_db (inputs_of D S ev)) r k.
 Proof.
   intros D S ev r k Hin. unfold platform_keys in Hin.
-  apply in_app_or in Hin as [Hin | Hin]; [| exact (pos_keys_hold D S ev r k Hin)].
+  apply in_app_or in Hin as [Hin | Hin];
+    [| apply in_app_or in Hin as [Hin | [E | []]];
+       [exact (pos_keys_hold D S ev r k Hin) | injection E as <- <-; apply random_key_hold]].
   apply in_map_iff in Hin as [r' [E Hr]].
   injection E as <- <-. apply key_nil_iff. intros vs1 vs2 H1 H2.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
@@ -1782,13 +1840,15 @@ Proof.
     | ].
   apply in_app_or in Hr as [Hr | Hr].
   - (* one of the single relations: one fact per event *)
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
       * inversion E1; inversion E2; subst. reflexivity.
-      * inversion E1; subst. apply in_app_or in H2 as [H2 | H2]; apply in_map_iff in H2 as [x [E _]]; discriminate.
-      * inversion E2; subst. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; discriminate.
-      * exfalso. apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
+      * exfalso. inversion E1; subst. not_there H2.
+      * exfalso. inversion E2; subst. not_there H1.
+      * exfalso. unfold hdr_facts in H1.
+        repeat (apply in_app_or in H1; destruct H1 as [H1 | H1]);
+          first [apply in_map_iff in H1 as [x [E _]] | destruct H1 as [E | []]]; inversion E; subst;
           simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [discriminate Hr |]); exact Hr.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
     + destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
@@ -1811,12 +1871,13 @@ Proof.
       simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [subst; discriminate H1 |]); exact Hr.
   - (* a declared message: at most one *)
     apply filter_In in Hr as [_ Hn]. apply negb_true_iff in Hn.
-    destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       exfalso. destruct H1 as [E1 | H1].
       * inversion E1; subst. discriminate Hn.
-      * apply in_app_or in H1 as [H1 | H1]; apply in_map_iff in H1 as [x [E _]]; inversion E; subst;
-          discriminate Hn.
+      * unfold hdr_facts in H1.
+        repeat (apply in_app_or in H1; destruct H1 as [H1 | H1]);
+          first [apply in_map_iff in H1 as [x [E _]] | destruct H1 as [E | []]]; inversion E; subst; discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.

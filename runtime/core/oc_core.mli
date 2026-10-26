@@ -2608,6 +2608,7 @@ val url_dec : bool -> string -> string
 
 type event =
 | EvHttp of Big_int_Z.big_int * string * string * string * string
+   * (string * string) list * string
 | EvBoot of Big_int_Z.big_int
 | EvClock of Big_int_Z.big_int
 | EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
@@ -2623,6 +2624,18 @@ val form_pairs : string -> (string * string) list
 
 val first_keys :
   string list -> (string * string) list -> (string * string) list
+
+val lower_key : (string * string) -> string * string
+
+val ltrim_chars : char list -> char list
+
+val ltrim : string -> string
+
+val cookie_piece : string -> (string * string) list
+
+val cookie_pairs : (string * string) list -> (string * string) list
+
+val hdr_facts : Big_int_Z.big_int -> (string * string) list -> string -> db
 
 val max_words : int
 

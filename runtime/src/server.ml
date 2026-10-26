@@ -19,6 +19,10 @@ let platform_rels =
       (ROutput, [ TyInt; TyInt; TyStr; TyStr ]),
       "response(rid: int, status: int, ctype: str, body: str)" );
     ("redirect", (ROutput, [ TyInt; TyStr ]), "redirect(rid: int, location: str)");
+    ("header", (RInput, [ TyInt; TyStr; TyStr ]), "header(rid: int, name: str, value: str)");
+    ("cookie", (RInput, [ TyInt; TyStr; TyStr ]), "cookie(rid: int, name: str, value: str)");
+    ("response_header", (ROutput, [ TyInt; TyStr; TyStr ]), "response_header(rid: int, name: str, value: str)");
+    ("random", (RInput, [ TyInt; TyStr ]), "random(rid: int, hex: str)");
     ("tick", (RInput, [ TyInt ]), "tick(rid: int)");
     ("boot", (RInput, [ TyInt ]), "boot(rid: int)");
     ("clock", (RInput, [ TyInt ]), "clock(rid: int)");
@@ -586,6 +590,33 @@ let stored_note st =
   if dels + adds > 0 then Printf.sprintf ", stored +%d -%d" adds dels else ""
 
 (* The reply to request [rid], from its tick's outcome. *)
+(* A header a program adds to its reply: a token name and a one-line value,
+   not one the platform sets (the reply's framing, type and location, and the
+   sandbox's policy). A sandboxed program may only add headers that cannot
+   send anything anywhere else: cookies for this server, caching, and the like
+   (no CORS, no refresh, no links to preload). *)
+let platform_headers =
+  [ "content-length"; "content-type"; "connection"; "transfer-encoding"; "location"; "upgrade";
+    "content-security-policy"; "x-content-type-options"; "content-encoding"; "x-dns-prefetch-control" ]
+
+let sandbox_headers =
+  [ "set-cookie"; "cache-control"; "expires"; "vary"; "content-language"; "content-disposition"; "last-modified";
+    "x-frame-options"; "permissions-policy"; "etag" ]
+
+let program_header name value : (string * string, string) result =
+  let n = String.lowercase_ascii name in
+  let token c =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '.' | '^' | '_' | '`' | '|' | '~' -> true
+    | _ -> false
+  in
+  if name = "" || not (String.for_all token name) then Error (Printf.sprintf "%S is not a header name" name)
+  else if not (header_safe value) then Error (Printf.sprintf "the value of header %s is one line" name)
+  else if List.mem n platform_headers then Error (Printf.sprintf "the platform sets %s itself" name)
+  else if !Elab.sandbox && not (List.mem n sandbox_headers) then
+    Error (Printf.sprintf "a sandboxed program cannot set %s (only %s)" name (String.concat ", " sandbox_headers))
+  else Ok (name, value)
+
 let respond rid res : int * (string * string) list * string =
     match res with
     | Failed msg -> (500, [ ("Content-Type", "text/plain; charset=utf-8") ], msg)
@@ -610,8 +641,23 @@ let respond rid res : int * (string * string) list * string =
               | _ -> None)
             mine
         in
+        (* response_header(rid, name, value): headers the program adds to its
+           reply (several of one name, such as Set-Cookie, are sent as several
+           lines); those the platform sets itself are refused *)
+        let extra, bad =
+          List.fold_left
+            (fun (ok, bad) (r, vs) ->
+              match (r, vs) with
+              | "response_header", [ _; VStr n; VStr v ] -> (
+                  match program_header n v with
+                  | Ok h -> (ok @ [ h ], bad)
+                  | Error why -> (ok, bad @ [ why ]))
+              | _ -> (ok, bad))
+            ([], []) mine
+        in
         match responses with
-        | [ r ] -> r
+        | _ when bad <> [] -> (500, [ ("Content-Type", "text/plain") ], String.concat "\n" bad ^ "\n")
+        | [ (s, hs, b) ] -> (s, hs @ extra, b)
         | [] -> (500, [ ("Content-Type", "text/plain") ], "the program produced no response for this request\n")
         | _ ->
             ( 500,
@@ -619,12 +665,21 @@ let respond rid res : int * (string * string) list * string =
               "the program produced several responses for this request:\n"
               ^ String.concat "\n" (List.map Zint.show_fact mine) ^ "\n" ))
 
+(* 128 bits from the operating system's random source, as hex: an HTTP
+   request's random(rid, hex) fact, for session tokens. Part of the event, so
+   a recording replays the same bits. *)
+let urandom = lazy (open_in_bin "/dev/urandom")
+
+let random_hex () =
+  let b = really_input_string (Lazy.force urandom) 16 in
+  String.concat "" (List.init 16 (fun i -> Printf.sprintf "%02x" (Char.code b.[i])))
+
 (* An HTTP request is one tick; its reply is sent once the tick is committed. *)
 let handle st fd (req : request) =
   let t0 = Unix.gettimeofday () in
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
-  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body)) in
+  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body, req.headers, random_hex ())) in
   let close () = try Unix.close fd with _ -> () in
   enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())

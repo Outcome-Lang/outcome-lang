@@ -66,10 +66,10 @@ let program = lazy (Elab.compile ~file:"par_agrees.ol" prog_src)
 type kind = Get | Add | Noop | Slot
 
 let event rid tag = function
-  | Get -> EvHttp (Zint.z_of_int rid, "GET", "/?q=" ^ tag, "", "")
-  | Add -> EvHttp (Zint.z_of_int rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag)
-  | Noop -> EvHttp (Zint.z_of_int rid, "POST", "/noop", "", "")
-  | Slot -> EvHttp (Zint.z_of_int rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag)
+  | Get -> EvHttp (Zint.z_of_int rid, "GET", "/?q=" ^ tag, "", "", [], "")
+  | Add -> EvHttp (Zint.z_of_int rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag, [], "")
+  | Noop -> EvHttp (Zint.z_of_int rid, "POST", "/noop", "", "", [], "")
+  | Slot -> EvHttp (Zint.z_of_int rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag, [], "")
 
 (* Runs the events through [Server.drain] (with [pool]) from a fresh state:
    each tick's reply, and the final state. Rids are fixed (far in the future,
@@ -144,7 +144,7 @@ let rec wait_port port n =
   | exception _ when n > 0 -> Unix.sleepf 0.1; wait_port port (n - 1)
 
 let tag_of = function
-  | EvHttp (_, _, target, _, body) -> (
+  | EvHttp (_, _, target, _, body, _, _) -> (
       match String.index_opt target '=' with
       | Some i -> String.sub target (i + 1) (String.length target - i - 1)
       | None -> (match String.index_opt body '=' with Some i -> String.sub body (i + 1) (String.length body - i - 1) | None -> ""))
@@ -536,11 +536,11 @@ let drain_http_rooms pool evs =
       let form = "application/x-www-form-urlencoded" in
       let ev =
         match e with
-        | Get r -> EvHttp (z, "GET", "/r/" ^ r, "", "")
-        | Post (r, t) -> EvHttp (z, "POST", "/r/" ^ r, form, "text=" ^ t)
-        | Clear r -> EvHttp (z, "POST", "/r/" ^ r, form, "clear=1")
-        | Count -> EvHttp (z, "POST", "/count", "", "")
-        | Counted -> EvHttp (z, "GET", "/count", "", "")
+        | Get r -> EvHttp (z, "GET", "/r/" ^ r, "", "", [], "")
+        | Post (r, t) -> EvHttp (z, "POST", "/r/" ^ r, form, "text=" ^ t, [], "")
+        | Clear r -> EvHttp (z, "POST", "/r/" ^ r, form, "clear=1", [], "")
+        | Count -> EvHttp (z, "POST", "/count", "", "", [], "")
+        | Counted -> EvHttp (z, "GET", "/count", "", "", [], "")
       in
       Server.enqueue st ~what:"" ~rid ev (fun res -> out := (rid, Server.respond rid res) :: !out))
     evs;

@@ -7034,6 +7034,7 @@ let url_dec = (fun plus s ->
 
 type event =
 | EvHttp of Big_int_Z.big_int * string * string * string * string
+   * (string * string) list * string
 | EvBoot of Big_int_Z.big_int
 | EvClock of Big_int_Z.big_int
 | EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
@@ -7074,6 +7075,55 @@ let rec first_keys seen = function
   then first_keys seen r
   else (k, v) :: (first_keys (k :: seen) r)
 
+(** val lower_key : (string * string) -> string * string **)
+
+let lower_key kv =
+  ((lower (fst kv)), (snd kv))
+
+(** val ltrim_chars : char list -> char list **)
+
+let rec ltrim_chars l0 = match l0 with
+| [] -> []
+| c :: r -> if (=) c ' ' then ltrim_chars r else l0
+
+(** val ltrim : string -> string **)
+
+let ltrim s =
+  (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+    (ltrim_chars ((fun s -> List.init (String.length s) (fun i -> s.[i])) s))
+
+(** val cookie_piece : string -> (string * string) list **)
+
+let cookie_piece p =
+  let p' = ltrim p in
+  let (k, v) = str_cut '=' p' in
+  if (fun (a : string) b -> a == b || String.equal a b) k ""
+  then []
+  else (k, v) :: []
+
+(** val cookie_pairs : (string * string) list -> (string * string) list **)
+
+let cookie_pairs hs =
+  flat_map (fun kv ->
+    if (fun (a : string) b -> a == b || String.equal a b) (lower (fst kv))
+         "cookie"
+    then flat_map cookie_piece (str_split ';' (snd kv))
+    else []) hs
+
+(** val hdr_facts :
+    Big_int_Z.big_int -> (string * string) list -> string -> db **)
+
+let hdr_facts rid hs rnd =
+  app
+    (map (fun kv -> ("header", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
+      (snd kv)) :: []))))) (first_keys [] (map lower_key hs)))
+    (app
+      (map (fun kv -> ("cookie", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
+        (snd kv)) :: []))))) (first_keys [] (cookie_pairs hs)))
+      (("random", ((VInt rid) :: ((VStr rnd) :: []))) :: []))
+
 (** val max_words : int **)
 
 let max_words =
@@ -7098,7 +7148,7 @@ let max_words =
 (** val platform_names : string list **)
 
 let platform_names =
-  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: []))))))))))))
+  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: ("header" :: ("cookie" :: ("response_header" :: ("random" :: []))))))))))))))))
 
 (** val message_facts :
     (string * ty list) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -7129,7 +7179,7 @@ let ext_facts x rid text =
 (** val expand_event : schema -> event -> db **)
 
 let expand_event s = function
-| EvHttp (rid, meth, target, ctype, body0) ->
+| EvHttp (rid, meth, target, ctype, body0, hs, rnd) ->
   let (rawpath, query0) = str_cut '?' target in
   let path = url_dec false rawpath in
   let body_form =
@@ -7146,9 +7196,11 @@ let expand_event s = function
                          (Big_int_Z.big_int_of_int (fst ns))) :: ((VStr
                          (snd ns)) :: [])))))
                          (numbered 0 (nonempty (str_split '/' path))))
-                       (map (fun kv -> ("form", ((VInt rid) :: ((VStr
-                         (fst kv)) :: ((VStr (snd kv)) :: [])))))
-                         (first_keys [] (app (form_pairs query0) body_form))))
+                       (app
+                         (map (fun kv -> ("form", ((VInt rid) :: ((VStr
+                           (fst kv)) :: ((VStr (snd kv)) :: [])))))
+                           (first_keys [] (app (form_pairs query0) body_form)))
+                         (hdr_facts rid hs rnd)))
 | EvBoot rid -> ("boot", ((VInt rid) :: [])) :: []
 | EvClock rid -> ("clock", ((VInt rid) :: [])) :: []
 | EvWsOpen (rid, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
@@ -7175,7 +7227,7 @@ let input_ok d f =
 (** val ev_rid : event -> Big_int_Z.big_int **)
 
 let ev_rid = function
-| EvHttp (rid, _, _, _, _) -> rid
+| EvHttp (rid, _, _, _, _, _, _) -> rid
 | EvBoot rid -> rid
 | EvClock rid -> rid
 | EvWsOpen (rid, _) -> rid
@@ -8097,7 +8149,8 @@ let single_rels =
 let pos_keys =
   ("segment", (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("ws_arg",
     (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("form", (0 :: ((Stdlib.Int.succ
-    0) :: []))) :: []))
+    0) :: []))) :: (("header", (0 :: ((Stdlib.Int.succ
+    0) :: []))) :: (("cookie", (0 :: ((Stdlib.Int.succ 0) :: []))) :: []))))
 
 (** val platform_keys : schema -> (rel * int list) list **)
 
@@ -8107,7 +8160,7 @@ let platform_keys s =
       (app single_rels
         (filter (fun n0 -> negb (mem0 n0 platform_names))
           (app (map fst s.msgs) (map fst s.exts)))))
-    pos_keys
+    (app pos_keys (("random", []) :: []))
 
 (** val role_of : reldecl list -> rel -> role option **)
 

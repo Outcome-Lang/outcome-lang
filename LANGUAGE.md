@@ -507,10 +507,34 @@ reading and writing bytes, HTTP headers, and WebSocket framing stay outside it.
 | `request(rid: int, method: str, path: str)` | input | one per HTTP request; `rid` is unique forever |
 | `segment(rid: int, pos: int, seg: str)` | input | non-empty path segments, from 0 |
 | `form(rid: int, key: str, value: str)` | input | query string and url-encoded body fields; a field given twice keeps its first value |
+| `header(rid: int, name: str, value: str)` | input | the request's headers, by lower-case name; a header given twice keeps its first value |
+| `cookie(rid: int, name: str, value: str)` | input | the cookies of its `Cookie` headers (`name=value`, separated by `;`); the first value of a name counts |
+| `random(rid: int, hex: str)` | input | 128 bits the platform draws for the request (32 hex digits), for session tokens; part of the event, so a replay sees the same bits |
 | `response(rid: int, status: int, ctype: str, body: str)` | output | the reply |
 | `redirect(rid: int, location: str)` | output | a 303 redirect |
+| `response_header(rid: int, name: str, value: str)` | output | a header to add to the reply (`Set-Cookie`, `Cache-Control`, ...); several of one name are sent as several lines |
 
-A request with no reply gets a 500, and so does one with several replies.
+A request with no reply gets a 500, and so does one with several replies. `Platform.v`
+computes `header`, `cookie` and `random` from the event, and `platform_keys_hold` proves
+their keys: one value per header name and per cookie name, one `random` per tick. A
+reply may not set the headers the platform sets itself (its length, type, location,
+framing and the sandbox's policy); a header that breaks this, or whose value is not one
+line, makes the reply a 500 that says why. In a sandbox, a program may only add headers
+that cannot send anything elsewhere: `set-cookie`, `cache-control`, `expires`, `vary`,
+`content-language`, `content-disposition`, `last-modified`, `x-frame-options`,
+`permissions-policy` and `etag` (no CORS, `Refresh` or `Link`). Like any input, a header or
+cookie is a source a `to net` contract has to list to let it leave
+(`header.value[name = "authorization"]`, `cookie.value[name = "sid"]`).
+
+`examples/notes/notes.ol` keeps a session per browser: signing in stores
+`session(token, user)` with a fresh `random` token, set as an `HttpOnly` cookie, and
+`viewer(rid, user)` is the session a request's cookie names. Its properties prove that a
+page only shows its viewer's notes, and that no request changes another user's:
+
+```
+always shown(rid, id, owner, text) => viewer(rid, owner) && note(id, owner, text).
+always next note(id, owner, text) => note(id, owner, text) || written(id, owner, text).
+```
 
 ### WebSockets
 
@@ -1297,6 +1321,7 @@ l is str, but S's is int: a partition column has one type`.
 | the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
+| the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |

@@ -80,8 +80,10 @@ Definition url_dec (plus : bool) (s : string) : string := url_dec_ref plus s.
 
 (** ** Events and the facts they give *)
 
+(** An HTTP request's headers come as the runtime read them, name and value;
+    the facts give each name in lower case (names are case-insensitive). *)
 Inductive event : Type :=
-| EvHttp (rid : Z) (meth target ctype body : string)
+| EvHttp (rid : Z) (meth target ctype body : string) (hdrs : list (string * string)) (rnd : string)
 | EvBoot (rid : Z)
 | EvClock (rid : Z)
 | EvWsOpen (rid conn : Z)
@@ -112,6 +114,45 @@ Fixpoint first_keys (seen : list string) (kvs : list (string * string)) : list (
   | (k, v) :: r => if existsb (String.eqb k) seen then first_keys seen r else (k, v) :: first_keys (k :: seen) r
   end.
 
+(** Headers by lower-case name; a header given twice: the first value counts. *)
+Definition lower_key (kv : string * string) : string * string := (lower (fst kv), snd kv).
+
+Fixpoint ltrim_chars (l : list ascii) : list ascii :=
+  match l with
+  | c :: r => if Ascii.eqb c " "%char then ltrim_chars r else l
+  | [] => []
+  end.
+
+Definition ltrim (s : string) : string := string_of_list_ascii (ltrim_chars (list_ascii_of_string s)).
+
+(** The cookies of a request: every [Cookie] header is [name=value] pairs
+    separated by [;] (and spaces). A cookie with no name is no cookie; one
+    given twice: the first value counts. *)
+Definition cookie_piece (p : string) : list (string * string) :=
+  let p' := ltrim p in
+  let (k, v) := str_cut "="%char p' in
+  if String.eqb k "" then [] else [(k, v)].
+
+Definition cookie_pairs (hs : list (string * string)) : list (string * string) :=
+  flat_map (fun kv => if String.eqb (lower (fst kv)) "cookie" then flat_map cookie_piece (str_split ";"%char (snd kv)) else [])
+    hs.
+
+(** A request's headers, its cookies, and [random(rid, hex)]: bits the
+    runtime drew for it (a session token, say), part of the event so that a
+    replay sees the same ones. *)
+Definition hdr_facts (rid : Z) (hs : list (string * string)) (rnd : string) : db :=
+  app (map (fun kv => ("header", [VInt rid; VStr (fst kv); VStr (snd kv)])) (first_keys [] (map lower_key hs)))
+      (app (map (fun kv => ("cookie", [VInt rid; VStr (fst kv); VStr (snd kv)])) (first_keys [] (cookie_pairs hs)))
+           [("random", [VInt rid; VStr rnd])]).
+
+Lemma hdr_facts_name : forall rid hs rnd f, In f (hdr_facts rid hs rnd) ->
+  fst f = "header" \/ fst f = "cookie" \/ fst f = "random".
+Proof.
+  unfold hdr_facts. intros rid hs rnd f H. apply in_app_or in H as [H | H];
+    [| apply in_app_or in H as [H | [<- | []]]; [| simpl; auto]];
+    apply in_map_iff in H as [x [<- _]]; simpl; auto.
+Qed.
+
 Definition max_words : nat := 64.
 
 Lemma max_words_eq : max_words = 64.
@@ -122,7 +163,7 @@ Proof. reflexivity. Qed.
     one of their names. *)
 Definition platform_names : list string :=
   ["request"; "segment"; "form"; "response"; "redirect"; "tick"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg";
-   "ws_close"; "ws_send"].
+   "ws_close"; "ws_send"; "header"; "cookie"; "response_header"; "random"].
 
 (** A text message the program declares ([from client name(...)]), decoded by
     [Protocol.decode], as the fact [name(rid, conn, fields...)]. Text that is
@@ -149,7 +190,7 @@ Definition ext_facts (X : list (string * list ty)) (rid : Z) (text : string) : d
 
 Definition expand_event (S : schema) (ev : event) : db :=
   match ev with
-  | EvHttp rid meth target ctype body =>
+  | EvHttp rid meth target ctype body hs rnd =>
       let (rawpath, query) := str_cut "?"%char target in
       let path := url_dec false rawpath in
       let body_form :=
@@ -160,6 +201,7 @@ Definition expand_event (S : schema) (ev : event) : db :=
              (numbered 0 (nonempty (str_split "/"%char path)))
       ++ map (fun kv => ("form", [VInt rid; VStr (fst kv); VStr (snd kv)]))
              (first_keys [] (form_pairs query ++ body_form))
+      ++ hdr_facts rid hs rnd
   | EvBoot rid => [("boot", [VInt rid])]
   | EvClock rid => [("clock", [VInt rid])]
   | EvWsOpen rid c => [("ws_open", [VInt rid; VInt c])]
@@ -184,7 +226,7 @@ Definition input_ok (D : list reldecl) (f : fact) : bool :=
     tick whatever the event, so rules of different events can share it. *)
 Definition ev_rid (ev : event) : Z :=
   match ev with
-  | EvHttp rid _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _
+  | EvHttp rid _ _ _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _
   | EvExtern rid _ => rid
   end.
 
@@ -276,9 +318,11 @@ Qed.
 Lemma ws_arg_facts : forall S ev f, In f (expand_event S ev) -> fst f = "ws_arg" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ n < 64 /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply hdr_facts_name in H. rewrite Hr in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
@@ -296,11 +340,14 @@ Qed.
 Lemma segment_facts : forall S ev f, In f (expand_event S ev) -> fst f = "segment" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- Hin]]; [| discriminate].
-    destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
-    exists rid, n, w. split; [reflexivity | eapply nonempty_in, Hw].
+    apply in_app_or in H as [H | H].
+    + apply in_map_iff in H as [x [<- Hin]].
+      destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
+      exists rid, n, w. split; [reflexivity | eapply nonempty_in, Hw].
+    + exfalso. apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+      apply hdr_facts_name in H. rewrite Hr in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
@@ -320,9 +367,11 @@ Qed.
 
 Lemma expand_event_no_tick : forall S ev f, In f (expand_event S ev) -> fst f <> "tick".
 Proof.
-  intros S ev f H. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H. destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
   - destruct (str_cut "?"%char t). destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply hdr_facts_name in H. intros E. rewrite E in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]; discriminate.
   - destruct H as [<- | []]; discriminate.
   - destruct H as [<- | []]; discriminate.

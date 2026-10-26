@@ -264,7 +264,7 @@ let rec record_opt = function "--record" :: f :: _ -> Some f | _ :: r -> record_
 let describe (ev : Oc_core.event) =
   let open Oc_core in
   match ev with
-  | EvHttp (_, m, t, _, _) -> m ^ " " ^ t
+  | EvHttp (_, m, t, _, _, _, _) -> m ^ " " ^ t
   | EvBoot _ -> "boot"
   | EvClock _ -> "clock"
   | EvWsOpen (_, c) -> Printf.sprintf "ws #%d opened" (Zint.int_of_z c)
