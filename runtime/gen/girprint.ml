@@ -135,6 +135,8 @@ let prim (p : C.prim) (args : string list) : string =
     | C.PSortRows ts, [ l ] -> Printf.sprintf "Rt.sort_dedup %s %s" (cmp_row ts) l
     | C.PSortPairs (ts, t), [ l ] ->
         Printf.sprintf "Rt.sort_dedup (fun (k1, v1) (k2, v2) -> let c = %s k1 k2 in if c <> 0 then c else %s v1 v2) %s" (cmp_row ts) (cmp_ty t) l
+    | C.PMergeRows ts, [ a; b ] -> Printf.sprintf "Rt.merge %s %s %s" (cmp_row ts) a b
+    | C.PMinusRows ts, [ a; b ] -> Printf.sprintf "Rt.minus %s %s %s" (cmp_row ts) a b
     | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
     | C.PArr, [ l ] -> "Array.of_list " ^ l
     | C.PToList, [ a ] -> "Array.to_list " ^ a

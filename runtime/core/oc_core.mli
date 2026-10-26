@@ -6402,12 +6402,18 @@ val gsorted : (gv -> gv -> comparison) -> gv list -> bool
 
 val sort_dedup : (gv -> gv -> comparison) -> gv list -> gv list
 
+val gmerge : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
+
+val gminus : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
+
 type prim =
 | PUn of unop
 | PBin of binop
 | PCmp
 | PSortRows of ty list
 | PSortPairs of ty list * ty
+| PMergeRows of ty list
+| PMinusRows of ty list
 | PRowEq
 | PArr
 | PToList
@@ -6486,7 +6492,9 @@ val elem_ty : ty -> ty
 
 val cg_rule : cctx -> rule -> ge option
 
-val cg_chain : cctx -> rule list -> ge -> ge option
+val cg_merge : (rule -> cctx) -> ty list -> rule list -> ge -> ge option
+
+val rules_of : rule list -> rel -> rule list
 
 val cg_head : cctx -> rule list -> rel -> ge -> ge option
 
@@ -6500,12 +6508,18 @@ val set_tab : cctx -> rel -> int -> cctx
 
 val cg_heads : cctx -> rule list -> rel list -> gstate -> gstate option
 
+val own_ctx : cctx -> rel list -> int list -> cctx
+
+val sn_news :
+  cctx -> cctx -> rule list -> rel list -> int list -> bool -> ge list option
+
+val lets : ge list -> ge -> ge
+
+val any_new : int -> int -> ge
+
+val round_tup : int -> ty list list -> int list -> ge
+
 val xglets : int -> int -> ge -> ge
-
-val changed_code : int -> int list -> int -> ge
-
-val round_lets :
-  cctx -> rule list -> rel list -> int list -> int -> int list -> ge option
 
 val cg_rec : int -> rule list -> rel list -> gstate -> gstate option
 
@@ -6532,7 +6546,9 @@ val cg_next :
 
 val gen : int -> prog -> gcode option
 
-val rel_args : rel -> db -> value list list
+val take_rel : rel -> db -> value list list * db
+
+val split_rels : rel list -> db -> value list list list
 
 val unrows : gv -> value list list option
 

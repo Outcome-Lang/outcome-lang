@@ -178,6 +178,42 @@ Fixpoint gsorted (cmp : gv -> gv -> comparison) (l : list gv) : bool :=
 Definition sort_dedup (cmp : gv -> gv -> comparison) (l : list gv) : list gv :=
   if gsorted cmp l then l else fold_right (gins cmp) [] l.
 
+(** Merging two lists in order (an element of both once), and the elements
+    of one not in another: the printer's [Rt.merge] and [Rt.minus] are
+    these functions written in OCaml. Linear on sorted lists, like
+    [Rules.merge] and [Rules.fresh]. *)
+Fixpoint gmerge (cmp : gv -> gv -> comparison) (a : list gv) : list gv -> list gv :=
+  match a with
+  | [] => fun b => b
+  | x :: a' =>
+      fix mb (b : list gv) : list gv :=
+        match b with
+        | [] => a
+        | y :: b' =>
+            match cmp x y with
+            | Lt => x :: gmerge cmp a' b
+            | Eq => x :: gmerge cmp a' b'
+            | Gt => y :: mb b'
+            end
+        end
+  end.
+
+Fixpoint gminus (cmp : gv -> gv -> comparison) (a : list gv) : list gv -> list gv :=
+  match a with
+  | [] => fun _ => []
+  | x :: a' =>
+      fix mb (b : list gv) : list gv :=
+        match b with
+        | [] => a
+        | y :: b' =>
+            match cmp x y with
+            | Lt => x :: gminus cmp a' b
+            | Eq => gminus cmp a' b'
+            | Gt => mb b'
+            end
+        end
+  end.
+
 (** ** Primitives *)
 
 Inductive prim : Type :=
@@ -187,6 +223,8 @@ Inductive prim : Type :=
 | PSortRows (ts : list ty)  (* rows of these column types, sorted by [vals_cmp], duplicates dropped *)
 | PSortPairs (ts : list ty) (t : ty)
                             (* (key row, value) pairs, sorted by key ([vals_cmp]) then value ([value_cmp]) *)
+| PMergeRows (ts : list ty) (* [gmerge] of two row lists *)
+| PMinusRows (ts : list ty) (* [gminus] of two row lists *)
 | PRowEq                    (* equality of two rows *)
 | PArr                    (* list -> array *)
 | PToList                   (* array -> list *)
@@ -214,6 +252,8 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match dec a, dec b with Some x, Some y => Some (GI (cmp_int (value_cmp x y))) | _, _ => None end
   | PSortRows _, [GL l] => Some (GL (sort_dedup row_cmp l))
   | PSortPairs _ _, [GL l] => Some (GL (sort_dedup pair_cmp l))
+  | PMergeRows _, [GL a; GL b] => Some (GL (gmerge row_cmp a b))
+  | PMinusRows _, [GL a; GL b] => Some (GL (gminus row_cmp a b))
   | PRowEq, [GT x; GT y] =>
       match decs x, decs y with Some u, Some w => Some (GB (vals_eqb u w)) | _, _ => None end
   | PArr, [GL l] => Some (GA l)

@@ -302,18 +302,23 @@ Definition cg_rule (C : cctx) (r : rule) : option ge :=
                    (XVar 0) (XCons (XVar 0) (XVar 1)))
   end.
 
-(** The rules [rs], one after the other, from the list [base]. *)
-Fixpoint cg_chain (C : cctx) (rs : list rule) (base : ge) : option ge :=
+(** The rules [rs]' rows, each rule's sorted, merged in order into the
+    sorted list [base]; [ctx r] is the context rule [r] reads through. *)
+Fixpoint cg_merge (ctx : rule -> cctx) (ts : list ty) (rs : list rule) (base : ge) : option ge :=
   match rs with
   | [] => Some base
-  | r :: rs' => do c <- cg_rule C r; cg_chain C rs' (XWith [base] c)
+  | r :: rs' =>
+      do c <- cg_rule (ctx r) r;
+      cg_merge ctx ts rs' (XPrim (PMergeRows ts) [base; XPrim (PSortRows ts) [XWith [XNil] c]])
   end.
 
-(** A head's new table: its rules' rows and [base], sorted. *)
+Definition rules_of (rs : list rule) (h : rel) : list rule := filter (fun r => String.eqb (head r) h) rs.
+
+(** A head's new table: [base] (a sorted list) with its rules' rows. *)
 Definition cg_head (C : cctx) (rs : list rule) (h : rel) (base : ge) : option ge :=
   do ts <- tyof C h;
-  do ch <- cg_chain C (filter (fun r => String.eqb (head r) h) rs) base;
-  Some (XPrim PArr [XPrim (PSortRows ts) [ch]]).
+  do m <- cg_merge (fun _ => C) ts (rules_of rs h) base;
+  Some (XPrim PArr [m]).
 
 Fixpoint dedup_rels (l : list rel) : list rel :=
   match l with
@@ -345,44 +350,75 @@ Fixpoint cg_heads (C0 : cctx) (rs : list rule) (hs : list rel) (s : gstate) : op
       cg_heads C0 rs hs' (mk_gstate (gs_defs s ++ [d]) (S (gs_ng s)) (set_tab (gs_ctx s) h (gs_ng s)))
   end.
 
-(** A recursive stratum: rounds over the heads' tables until none grows. *)
-Fixpoint xglets (k i : nat) (b : ge) : ge :=
+(** *** Recursive strata: semi-naive rounds, as [Safety.sat_split] does them
+
+    The first round applies every rule to the whole database; later rounds
+    skip rules that read only relations of earlier strata, and apply each
+    linear rule (one positive literal on the stratum's own relations, no
+    negated one) to the facts the previous round added for that literal.
+    A round's state is: whether it added anything, each head's table, and
+    each head's facts that round added (its delta). *)
+
+Definition own_ctx (C : cctx) (hs : list rel) (gs : list nat) : cctx :=
+  mk_cctx (combine hs gs ++ cc_tab C) (cc_ty C).
+
+(** Each head's rows that are new this round (sorted lists): the rules' rows
+    not already in the head's table [T]. *)
+Fixpoint sn_news (Cl Cn : cctx) (rs : list rule) (hs : list rel) (tots : list nat) (first : bool) : option (list ge) :=
+  match hs, tots with
+  | [], [] => Some []
+  | h :: hs', T :: tots' =>
+      do ts <- tyof Cn h;
+      let rh := filter (fun r => first || negb (body_frozen rs r)) (rules_of rs h) in
+      do outs <- cg_merge (fun r => if first then Cn else if linear rs r then Cl else Cn) ts rh XNil;
+      do rest <- sn_news Cl Cn rs hs' tots' first;
+      Some (XPrim (PMinusRows ts) [outs; XPrim PToList [XGlob T]] :: rest)
+  | _, _ => None
+  end.
+
+Fixpoint lets (ds : list ge) (b : ge) : ge :=
+  match ds with [] => b | d :: ds' => XLet d (lets ds' b) end.
+
+(** After [lets] of [k] news: whether any is nonempty. *)
+Fixpoint any_new (k j : nat) : ge :=
+  match j with
+  | O => XConst (GB false)
+  | S j' => XMatchL (XVar (k - j)) (any_new k j') (XConst (GB true))
+  end.
+
+(** The next state: added?, the tables [tabs] with the news merged in, the news. *)
+Definition round_tup (k : nat) (tss : list (list ty)) (tabs : list nat) : ge :=
+  XTup (any_new k k
+        :: map (fun jt => XPrim PArr [XPrim (PMergeRows (snd (snd jt))) [XPrim PToList [XGlob (fst (snd jt))]; XVar (k - S (fst jt))]])
+               (combine (seq 0 k) (combine tabs tss))
+        ++ map (fun j => XPrim PArr [XVar (k - S j)]) (seq 0 k)).
+
+(** [i] more globals: fields [n - i + 1 ..] of the state at local 0. *)
+Fixpoint xglets (n i : nat) (b : ge) : ge :=
   match i with
   | O => b
-  | S i' => XGLet (XProj (S k) (k - i') (XVar 0)) (xglets k i' b)
-  end.
-
-Fixpoint changed_code (k : nat) (old : list nat) (j : nat) : ge :=
-  match old with
-  | [] => XConst (GB false)
-  | g :: old' =>
-      XIf (XPrim (PBin OEq) [XPrim PLen [XVar (k - S j)]; XPrim PLen [XGlob g]])
-          (changed_code k old' (S j)) (XConst (GB true))
-  end.
-
-Fixpoint round_lets (C : cctx) (rs : list rule) (hs : list rel) (olds : list nat) (k : nat) (old_all : list nat) : option ge :=
-  match hs, olds with
-  | [], [] => Some (XTup (changed_code k old_all 0 :: map (fun j => XVar (k - S j)) (seq 0 k)))
-  | h :: hs', g :: olds' =>
-      do d <- cg_head C rs h (XPrim PToList [XGlob g]);
-      do rest <- round_lets C rs hs' olds' k old_all;
-      Some (XLet d rest)
-  | _, _ => None
+  | S i' => XGLet (XProj (S n) (n - i') (XVar 0)) (xglets n i' b)
   end.
 
 Definition cg_rec (fuel : nat) (rs : list rule) (hs : list rel) (s : gstate) : option gstate :=
   let k := length hs in
   let ng := gs_ng s in
-  let olds := seq ng k in
-  let C' := mk_cctx (combine hs olds ++ cc_tab (gs_ctx s)) (cc_ty (gs_ctx s)) in
-  do inits <- all_some (map (fun h => option_map XGlob (tabof (gs_ctx s) h)) hs);
-  do round <- round_lets C' rs hs olds k olds;
-  let loop := XWhile (XConst (GI (Z.of_nat (S fuel)))) (XTup (XConst (GB true) :: inits))
-                     (XProj (S k) 0 (XVar 0)) (xglets k k round) in
-  let s1 := add_def s loop in
+  let C := gs_ctx s in
+  do tabs <- all_some (map (tabof C) hs);
+  do tss <- all_some (map (tyof C) hs);
+  do news1 <- sn_news C C rs hs tabs true;
+  let round1 := lets news1 (round_tup k tss tabs) in
+  (* in the loop's body, the state's tables and deltas are globals [S ng ..] *)
+  let tots := seq (S ng) k in
+  let dels := seq (S ng + k) k in
+  do news <- sn_news (own_ctx C hs dels) (own_ctx C hs tots) rs hs tots false;
+  let body := xglets (k + k) (k + k) (lets news (round_tup k tss tots)) in
+  let loop := XWhile (XConst (GI (Z.of_nat (fuel - 1)))) (XGlob ng) (XProj (S (k + k)) 0 (XVar 0)) body in
+  let s2 := add_def (add_def s round1) loop in
   Some (fold_left (fun st (hi : rel * nat) =>
-          mk_gstate (gs_defs st ++ [XProj (S k) (S (snd hi)) (XGlob ng)]) (S (gs_ng st)) (set_tab (gs_ctx st) (fst hi) (gs_ng st)))
-        (combine hs (seq 0 k)) s1).
+          mk_gstate (gs_defs st ++ [XProj (S (k + k)) (S (snd hi)) (XGlob (S ng))]) (S (gs_ng st))
+                    (set_tab (gs_ctx st) (fst hi) (gs_ng st)))
+        (combine hs (seq 0 k)) s2).
 
 Definition cg_stratum (fuel : nat) (s : gstate) (rs : list rule) : option gstate :=
   let hs := dedup_rels (map head rs) in
@@ -460,6 +496,25 @@ Definition gen (fuel : nat) (p : prog) : option gcode :=
 Definition rel_args (r : rel) (d : db) : list (list value) :=
   map snd (filter (fun f => String.eqb (fst f) r) d).
 
+(** The same for every relation of [rs] (in [str_cmp] order), in one pass
+    over a sorted database: facts of a relation before [r] are skipped. *)
+Fixpoint take_rel (r : rel) (d : db) : list (list value) * db :=
+  match d with
+  | [] => ([], [])
+  | f :: d' =>
+      match str_cmp (fst f) r with
+      | Lt => take_rel r d'
+      | Eq => let (a, d'') := take_rel r d' in (snd f :: a, d'')
+      | Gt => ([], d)
+      end
+  end.
+
+Fixpoint split_rels (rs : list rel) (d : db) : list (list (list value)) :=
+  match rs with
+  | [] => []
+  | r :: rs' => let (a, d') := take_rel r d in a :: split_rels rs' d'
+  end.
+
 Definition unrows (g : gv) : option (list (list value)) :=
   match g with
   | GL rows => all_some (map (fun row => match row with GL l => raws l | _ => None end) rows)
@@ -488,7 +543,7 @@ Fixpoint facts_of (rs : list rel) (rows : list (list (list value))) : db :=
 (** One tick through the generated program: the next state and the outputs. *)
 Definition gen_run (g : gcode) (state inputs : db) : option (db * db) :=
   let d := add_facts inputs state in
-  match ir_exec (gc_prog g) (map (fun r => rel_args r d) (gc_rels g)) with
+  match ir_exec (gc_prog g) (split_rels (gc_rels g) d) with
   | Some res =>
       let no := length (gc_outs g) in
       Some (facts_of (gc_states g) (skipn no res), facts_of (gc_outs g) (firstn no res))

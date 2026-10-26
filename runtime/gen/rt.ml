@@ -12,25 +12,25 @@ let z = Big_int_Z.big_int_of_int
 let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail
 
 (* integers: [Z] operations, [Bail] when the result does not fit *)
-let add (a : int) b = let s = a + b in if (a >= 0) = (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
-let sub (a : int) b = let s = a - b in if (a >= 0) <> (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
-let mul (a : int) b =
+let[@inline] add (a : int) b = let s = a + b in if (a >= 0) = (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
+let[@inline] sub (a : int) b = let s = a - b in if (a >= 0) <> (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
+let[@inline] mul (a : int) b =
   if a = 0 || b = 0 then 0
   else if (a = min_int && b = -1) || (b = min_int && a = -1) then raise Bail
   else let p = a * b in if p / b <> a then raise Bail else p
-let neg (a : int) = if a = min_int then raise Bail else - a
+let[@inline] neg (a : int) = if a = min_int then raise Bail else - a
 (* Z.div rounds down, and x / 0 = 0 *)
-let div (a : int) b =
+let[@inline] div (a : int) b =
   if b = 0 then 0
   else if a = min_int && b = -1 then raise Bail
   else let q = a / b in if a mod b <> 0 && (a < 0) <> (b < 0) then q - 1 else q
 (* Z.modulo has the divisor's sign, and x mod 0 = x *)
-let md (a : int) b =
+let[@inline] md (a : int) b =
   if b = 0 then a else if b = -1 then 0
   else let r = a mod b in if r <> 0 && (r < 0) <> (b < 0) then r + b else r
-let lt (a : int) b = a < b
-let le (a : int) b = a <= b
-let sign (c : int) = if c < 0 then -1 else if c > 0 then 1 else 0
+let[@inline] lt (a : int) b = a < b
+let[@inline] le (a : int) b = a <= b
+let[@inline] sign (c : int) = if c < 0 then -1 else if c > 0 then 1 else 0
 
 (* strings, through the core's own realizations where it has one *)
 let parse_int s = ofz (Oc_core.parse_int s)
@@ -45,12 +45,24 @@ let split s sep = Oc_core.str_splits s sep
 let repeat s n = Oc_core.str_repeat s (z n)
 
 (* arrays, never mutated *)
-let get (a : 'a array) i = if i < 0 || i >= Array.length a then raise Bail else Array.unsafe_get a i
+let[@inline] get (a : 'a array) i = if i < 0 || i >= Array.length a then raise Bail else Array.unsafe_get a i
 
 (* the strictly sorted, duplicate-free list of the elements ([Gir.sort_dedup]):
    as is when already strictly sorted *)
 let rec sorted cmp = function x :: (y :: _ as t) -> cmp x y < 0 && sorted cmp t | _ -> true
 let sort_dedup cmp l = if sorted cmp l then l else List.sort_uniq cmp l
+
+(* [Gir.gmerge] and [Gir.gminus], word for word *)
+let rec merge cmp a b =
+  match a, b with
+  | [], b -> b
+  | _, [] -> a
+  | x :: a', y :: b' -> let c = cmp x y in if c < 0 then x :: merge cmp a' b else if c = 0 then x :: merge cmp a' b' else y :: merge cmp a b'
+let rec minus cmp a b =
+  match a, b with
+  | [], _ -> []
+  | _, [] -> a
+  | x :: a', y :: b' -> let c = cmp x y in if c < 0 then x :: minus cmp a' b else if c = 0 then minus cmp a' b' else minus cmp a b'
 
 (* comparisons of lists and sums, as [value_cmp] orders them *)
 let rec list_cmp c a b =
