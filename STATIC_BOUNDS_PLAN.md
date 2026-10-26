@@ -13,9 +13,8 @@ Done on this branch (`cost-bounds`):
   (`prog_bounded`), printed as polynomials (`rule_poly_sound`). `zwords`
   computed in Rocq (`zwords_eq`).
 
-Still trusted, to be removed: the runtime `eval` as `eval_b` with a per-domain
-counter and an exception (`extraction/Extract.v`, `runtime/budget`), and the
-server's handling of `Ol_budget.Over`.
+The trusted counter and exception are gone: bounds are checked when a sandboxed
+server starts, and ticks run on the ordinary evaluator (part 3).
 
 ## 1. Counts and sizes per tick (evaluator-independent) (done)
 
@@ -53,11 +52,21 @@ static polynomial `Pw(N, S)` given the bounds of part 1. Sandboxed programs run
 on it (no counter: its budget is the static bound, which it never exceeds).
 Start with the reference evaluator (no indexes); cost the optimized one later.
 
-## 3. Enforcement
+## 3. Enforcement (done)
 
-- Inputs: the platform's inputs have proved size limits (request size, form
-  fields) giving `N_in`, `S_in`.
-- State: a quota on `length` and `maxsize` of the state, checked by a proved
-  function at commit; a sandboxed server stops when a tick would exceed it.
-- Remove the counter, the exception and `--tick-budget`; update `LANGUAGE.md`.
-- Merge into `main`.
+- At startup: `TickLimit.tick_costN` (exact, Zarith) for `--input-facts`,
+  `--state-facts`, `--value-size`; refuse if over `--tick-limit` or if the stored
+  state is over quota. Per tick: `within` on the inputs, and the state's growth
+  from the facts added (`within_next`, `step_length`). No costed evaluator at
+  run time: ticks run on the ordinary (incremental) evaluator.
+- The counter, the exception and `--tick-budget` are removed; `LANGUAGE.md` updated.
+
+## 4. Open
+
+- Tight bounds: per-relation counts (a join is bounded by the product of its
+  literals' relations, not total^k), one round for non-recursive strata. Today
+  the todo example's bound is about 10^600 even with a 2-fact quota.
+- The bound is on `tick_b`'s work, not the ordinary evaluator's: cost the
+  incremental evaluator (a proof-only costed mirror, as `tick_b` is of `tick`),
+  so the proved bound is about the code that runs.
+- Then merge into `main`.

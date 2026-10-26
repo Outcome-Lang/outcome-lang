@@ -290,16 +290,25 @@ let next_rid st =
    program may not reveal, so it gets as much as it needs. *)
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
-(* [ol run --tick-budget N]: the evaluation budget of a tick. Every
-   expression a tick evaluates pays for its steps from it ([Expr.eval_b]:
-   one unit per node, plus the operands' words or bytes for arithmetic and
-   string operations), and a tick that runs out raises [Ol_budget.Over]
-   instead of going on. The budget only ever stops a tick: whenever an
-   evaluation finishes, its answer is [eval]'s ([Cost.eval_b_cost]).
-   Unlimited by default. *)
-let tick_budget = ref max_int
+(* A sandboxed server limits each tick's inputs and its state
+   ([TickLimit.within]: number of facts, width, largest value, longest
+   relation name). When it starts, it computes what a tick can cost with
+   those limits ([TickLimit.tick_costN], the bound [CostTick.tick_b_le]
+   proves) and refuses to run if that is more than [tick_limit]. Ticks then
+   run on the ordinary evaluator: per tick, only the inputs are checked, and
+   the state's growth from the facts it gained ([TickLimit.within_next],
+   with the count kept by [TickLimit.step_length]). The limits are set by
+   [ol run --sandbox] ([sandbox_limits]). *)
+type limits = { in_facts : int; st_facts : int; width : int; vsize : int; name : int }
 
-let budgeted f = fst (Ol_budget.with_budget !tick_budget f)
+let limits : limits option ref = ref None
+
+(* what [ol run --sandbox] asks for; the width and name come from the
+   program's declarations *)
+let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 10_000; width = 0; vsize = 65_536; name = 0 })
+
+(* [--tick-limit]: the largest tick bound a sandbox accepts *)
+let tick_limit = ref 1_000_000_000_000
 
 let vint n = VInt (Zint.z_of_int n)
 
@@ -493,20 +502,24 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  match budgeted next with
-  | exception Ol_budget.Over when !Elab.sandbox ->
-      (* as with storage: whether a tick ran out could depend on what the
-         program may not reveal, so a sandboxed server stops instead *)
-      Printf.printf "  a tick ran out of its budget (--tick-budget %d); a sandboxed server stops rather than roll it back
-%!"
-        !tick_budget;
-      exit 1
-  | exception Ol_budget.Over ->
-      if not !quiet then Printf.printf "  tick ran out of its budget (tick rolled back)
-";
-      failed (Printf.sprintf "This tick ran out of its budget (--tick-budget %d), so it was rolled back
-" !tick_budget)
+  let over_quota l sp =
+    let n = st.nfacts + List.length (Cur.adds sp) - List.length (Cur.dels sp) in
+    n > l.st_facts || not (fits (Cur.adds sp) l.width l.vsize l.name)
+  in
+  match !limits with
+  | Some l when not (within inputs l.in_facts l.width l.vsize l.name) ->
+      failed "This request is bigger than the sandbox allows, so it was not run\n"
+  | _ ->
+  match next () with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
+  | Some (sp, _) when (match !limits with Some l -> over_quota l sp | None -> false) ->
+      (* whether the state would grow past its quota can depend on what the
+         program may not reveal: a sandboxed server stops rather than roll
+         the tick back *)
+      let l = Option.get !limits in
+      Printf.printf "  the state would grow past its quota (%d facts, values of at most %d); a sandboxed server stops\n%!"
+        l.st_facts l.vsize;
+      exit 1
   | Some (sp, out) -> (
       match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
@@ -625,7 +638,7 @@ let drain st =
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
-        Pool.run pl n (fun i -> results.(i) <- (try Some (budgeted (fun () -> step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs)) with _ -> None));
+        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
         (* the results before the first that raised *)
@@ -669,11 +682,7 @@ let drain st =
                 let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
-                (* out of budget: it runs again first in the next batch, and alone from there *)
-                let res =
-                  try budgeted (fun () -> resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i))
-                  with Ol_budget.Over -> None
-                in
+                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
                 if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
                 match res with
                 | None -> i
@@ -1224,9 +1233,34 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (match !sandbox_limits with
+   | Some l when !Elab.sandbox ->
+       let decls = p.Elab.prog.decls in
+       let width = List.fold_left (fun m d -> max m (List.length d.rcols)) 0 decls in
+       let name = List.fold_left (fun m d -> max m (String.length d.rname)) 0 decls in
+       let l = { l with width; name } in
+       let w = tick_costN p.Elab.prog (Zint.z_of_int (l.in_facts + l.st_facts)) (Zint.z_of_int width)
+                 (Zint.z_of_int l.vsize) (Zint.z_of_int name) in
+       (match w with
+        | None -> Printf.printf "this program has no bound on what a tick costs; a sandbox does not run it\n%!"; exit 1
+        | Some w ->
+            if Big_int_Z.gt_big_int w (Big_int_Z.big_int_of_int !tick_limit) then begin
+              Printf.printf "a tick of this program could cost %s units with these limits, more than --tick-limit %d; lower --state-facts, --input-facts or --value-size\n%!"
+                (Big_int_Z.string_of_big_int w) !tick_limit;
+              exit 1
+            end;
+            Printf.printf "sandbox: each tick costs at most %s units (CostTick.tick_b_le), with at most %d input facts, %d state facts, values of at most %d\n%!"
+              (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize);
+       if not (within (db_of st) l.st_facts width l.vsize name) then begin
+         Printf.printf "the stored state is bigger than its quota (%d facts, values of at most %d)\n%!" l.st_facts l.vsize;
+         exit 1
+       end;
+       limits := Some l
+   | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
-     tick history records each tick with the state before it. *)
-  if workers > 1 && dev = None then begin
+     tick history records each tick with the state before it. A sandbox runs
+     its ticks one at a time, so that each is checked against its quota. *)
+  if workers > 1 && dev = None && !limits = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
       Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers

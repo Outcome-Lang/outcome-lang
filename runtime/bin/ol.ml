@@ -31,9 +31,13 @@
    --bounds prints each rule's cost bound: what one solution of its body costs
    to evaluate, as a polynomial in the sizes of the values it matched
    (theories/Bound.v). A sandbox refuses a rule with no such bound.
-   --tick-budget N gives each tick N steps of expression evaluation (see
-   theories/Cost.v); a tick that runs out is rolled back (in a sandbox, the
-   server stops). Unlimited by default. *)
+   A sandboxed server limits each tick: --input-facts N (facts a request
+   makes, default 256), --state-facts N (the state's quota, default 10000),
+   --value-size N (the largest value, default 65536). From these it computes
+   the most a tick can cost (theories/CostTick.v, tick_b_le) and refuses to
+   start if that is more than --tick-limit N (default 10^12); ticks then run
+   on the ordinary evaluator, with only the inputs and the state's growth
+   checked against the limits (theories/TickLimit.v). *)
 
 open Olc
 
@@ -310,17 +314,23 @@ let () =
     | _ :: r -> secs r
     | [] -> ()
   in
-  (* --tick-budget N, wherever it is *)
-  let rec tick_budget = function
-    | "--tick-budget" :: n :: _ -> (
-        match int_of_string_opt n with
-        | Some k when k > 0 -> Server.tick_budget := k
-        | _ -> Printf.eprintf "--tick-budget takes a positive number of steps
-"; exit 2)
-    | _ :: r -> tick_budget r
+  (* the sandbox's limits, wherever they are *)
+  let rec limits = function
+    | ("--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") as flag :: n :: r -> (
+        match int_of_string_opt n, !Server.sandbox_limits with
+        | Some k, Some l when k > 0 ->
+            (match flag with
+             | "--state-facts" -> Server.sandbox_limits := Some { l with Server.st_facts = k }
+             | "--input-facts" -> Server.sandbox_limits := Some { l with Server.in_facts = k }
+             | "--value-size" -> Server.sandbox_limits := Some { l with Server.vsize = k }
+             | _ -> Server.tick_limit := k);
+            limits r
+        | _ -> Printf.eprintf "%s takes a positive number
+" flag; exit 2)
+    | _ :: r -> limits r
     | [] -> ()
   in
-  tick_budget (Array.to_list Sys.argv);
+  limits (Array.to_list Sys.argv);
   secs (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
@@ -456,7 +466,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox") :: r -> opts port db import r
-        | ("--check-budget" | "--tick-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -480,7 +490,7 @@ let () =
       let client = client_of file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--bounds") :: r -> opts port db import r
-        | ("--check-budget" | "--tick-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r

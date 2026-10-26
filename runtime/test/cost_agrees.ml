@@ -1,5 +1,6 @@
 (* The extracted zwords against its definition, the evaluation budget
-   stopping runaway expressions, and the static bounds in a sandbox. *)
+   stopping runaway expressions, the static bounds in a sandbox, and the
+   sandbox's evaluator (CostTick.tick_b) against tick. *)
 module Zz = Z (* Zarith's, before Oc_core's Z hides it *)
 open Oc_core
 
@@ -29,20 +30,20 @@ let () =
     EFold (EUn (OChars, EConst (VStr s, TStr)), EConst (VInt (Zz.of_int 2), TInt), "c", "n",
            EBin (OMul, EVar "n", EVar "n"))
   in
-  (* a small one finishes, within the budget, with the right answer *)
-  (match Ol_budget.with_budget 1_000_000 (fun () -> eval [] (square "abcd")) with
-   | Some (VInt z), left when Zz.equal z (Zz.pow (Zz.of_int 2) 16) && left < 1_000_000 -> ()
+  (* a small one finishes within its budget with the right answer
+     (Cost.eval_b_cost) *)
+  (match eval_b [] (square "abcd") 1_000_000 with
+   | ROk (VInt z, left) when Zz.equal z (Zz.pow (Zz.of_int 2) 16) && left < 1_000_000 -> ()
    | _ -> failwith "square \"abcd\" should be 2^16 within the budget");
   (* a 40-character one would need 2^40 bits: the budget stops it at once *)
   let t0 = Unix.gettimeofday () in
-  (match Ol_budget.with_budget 10_000_000 (fun () -> eval [] (square (String.make 40 'x'))) with
-   | _ -> failwith "a 2^40-bit integer should exceed the budget"
-   | exception Ol_budget.Over -> ());
+  (match eval_b [] (square (String.make 40 'x')) 10_000_000 with
+   | ROver -> ()
+   | _ -> failwith "a 2^40-bit integer should exceed the budget");
   let dt = Unix.gettimeofday () -. t0 in
   if dt > 1.0 then failwith (Printf.sprintf "giving up took %.2fs" dt);
-  (* the budget from before is back, unlimited *)
-  if Ol_budget.left () <> max_int then failwith "with_budget did not restore the budget";
-  Printf.printf "budget: a 2^40-bit fold gives up in %.3fs under a budget of 10^7\n" dt
+  Printf.printf "budget: a 2^40-bit fold gives up in %.3fs under a budget of 10^7
+" dt
 
 (* The static bounds (Bound.ebound): a sandbox refuses a fold that squares its
    accumulator, and accepts a tuple accumulator whose parts grow by amounts

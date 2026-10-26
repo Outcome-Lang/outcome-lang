@@ -691,64 +691,6 @@ Fixpoint eval_b (E : env) (e : expr) (b : nat) {struct e} : res value :=
         fold_b (fun h va => eval_b ((x, h) :: (acc, va) :: E) body) vi vl b))
   end).
 
-(** [eval], once more: what the runtime runs when no evaluation budget is set
-    (the realization of [eval] in [Extract.v]). [Cost.eval_u_eq] shows it is
-    [eval]. *)
-Fixpoint eval_u (E : env) (e : expr) : option value :=
-  match e with
-  | EVar x => lookup E x
-  | EConst v _ => Some v
-  | EUn o a => match eval_u E a with Some va => eval_unop o va | None => None end
-  | EBin o a b =>
-      match eval_u E a, eval_u E b with
-      | Some va, Some vb => eval_binop o va vb
-      | _, _ => None
-      end
-  | EPair a b =>
-      match eval_u E a, eval_u E b with
-      | Some va, Some vb => Some (VPair va vb)
-      | _, _ => None
-      end
-  | EFst a => match eval_u E a with Some (VPair va _) => Some va | _ => None end
-  | ESnd a => match eval_u E a with Some (VPair _ vb) => Some vb | _ => None end
-  | EInl _ a => match eval_u E a with Some va => Some (VInl va) | None => None end
-  | EInr _ a => match eval_u E a with Some va => Some (VInr va) | None => None end
-  | ECase a x l y r =>
-      match eval_u E a with
-      | Some (VInl v) => eval_u ((x, v) :: E) l
-      | Some (VInr v) => eval_u ((y, v) :: E) r
-      | _ => None
-      end
-  | EIf c a b =>
-      match eval_u E c with
-      | Some (VBool true) => eval_u E a
-      | Some (VBool false) => eval_u E b
-      | _ => None
-      end
-  | ELet x a b => match eval_u E a with Some va => eval_u ((x, va) :: E) b | None => None end
-  | ENil _ => Some VNil
-  | ECons h tl =>
-      match eval_u E h, eval_u E tl with
-      | Some vh, Some vt => Some (VCons vh vt)
-      | _, _ => None
-      end
-  | EFold l i x acc b =>
-      match eval_u E l, eval_u E i with
-      | Some vl, Some vi =>
-          (fix go (v : value) : option value :=
-             match v with
-             | VNil => Some vi
-             | VCons h t =>
-                 match go t with
-                 | Some va => eval_u ((x, h) :: (acc, va) :: E) b
-                 | None => None
-                 end
-             | _ => None
-             end) vl
-      | _, _ => None
-      end
-  end.
-
 Fixpoint eval (E : env) (e : expr) : option value :=
   match e with
   | EVar x => lookup E x

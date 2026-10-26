@@ -67,18 +67,6 @@ let run name file state inputs =
       fun () -> Option.map snd (C.itick pl fuel ps inputs)
     end
   in
-  (* OL_TICK_BUDGET=N times each tick within a budget of N (the server's
-     --tick-budget), and prints what one tick cost *)
-  let tick =
-    match Option.bind (Sys.getenv_opt "OL_TICK_BUDGET") int_of_string_opt with
-    | None -> tick
-    | Some n ->
-        let r, left = Ol_budget.with_budget n tick in
-        Printf.printf "suite %s budget used=%d
-" name (n - left);
-        ignore r;
-        fun () -> fst (Ol_budget.with_budget n tick)
-  in
   let body =
     match tick () with
     | Some out -> Option.value ~default:"<no response>" (body_of out)

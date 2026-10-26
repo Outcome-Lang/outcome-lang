@@ -360,9 +360,7 @@ Proof.
   reflexivity.
 Qed.
 
-(** The runtime's [eval]: [eval_b] with the budget left in the tick, raising
-    an exception when it gives up. Whenever it returns, it returns [eval]'s
-    answer: this is what [Extract.v]'s realization of [eval] relies on. *)
+(** Whatever [eval_b] answers, [eval] answers too. *)
 Corollary eval_b_realizes : forall E e b,
   match eval_b E e b with
   | ROk v _ => eval E e = Some v
@@ -373,17 +371,4 @@ Proof.
   intros E e b. destruct (eval_b E e b) eqn:H; auto.
   - apply (eval_b_ok _ _ _ _ _ H).
   - apply (eval_b_stuck _ _ _ _ H).
-Qed.
-
-(** The unbudgeted copy is [eval]. *)
-Lemma eval_u_eq : forall e E, eval_u E e = eval E e.
-Proof.
-  induction e; intros E; simpl;
-    repeat match goal with
-           | H : forall E, eval_u E ?a = eval E ?a |- context [eval_u ?E' ?a] => rewrite (H E')
-           end;
-    try reflexivity.
-  all: match goal with |- context [match eval ?E ?a with _ => _ end] => destruct (eval E a) as [v|] end;
-    try reflexivity.
-  all: try (destruct v; try reflexivity; auto; destruct b; auto; fail).
 Qed.

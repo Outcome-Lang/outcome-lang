@@ -149,6 +149,8 @@ module Nat :
 
   val compare : int -> int -> comparison
 
+  val max : int -> int -> int
+
   val divmod : int -> int -> int -> int -> int * int
 
   val div : int -> int -> int
@@ -207,6 +209,10 @@ module Coq_Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
+
+  val pow : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val size : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
@@ -234,7 +240,11 @@ module N :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pow : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val div_eucl :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -286,6 +296,8 @@ val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
 
 val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list
+
+val list_sum : int list -> int
 
 module Z :
  sig
@@ -2677,7 +2689,7 @@ val eval_binop : binop -> value -> value -> value option
 
 type 'a res =
 | ROk of 'a * int
-| RStuck
+| RStuck of int
 | ROver
 
 val zwords_def : Big_int_Z.big_int -> int
@@ -2721,8 +2733,6 @@ val fold_b :
   (value -> value -> int -> value res) -> value -> value -> int -> value res
 
 val eval_b : env -> expr -> int -> value res
-
-val eval_u : env -> expr -> value option
 
 val eval : env -> expr -> value option
 
@@ -3177,6 +3187,109 @@ val pnorm : poly -> poly
 
 val rule_poly : rule -> poly option
 
+val vals : db -> value list
+
+val const_of : expr -> value list
+
+val consts : rule list -> value list
+
+val npos : literal list -> int
+
+val amax : db -> int
+
+val harity : rule -> int
+
+val hmax : rule list -> int
+
+val vmax : value list -> int
+
+val dsize : db -> int
+
+val lits_shapes :
+  int -> (string * shape) list -> literal list -> (string * shape) list option
+
+val shapes_of : int -> (string * shape) list -> expr list -> shape list option
+
+val maxl : bexp list -> bexp
+
+val bpow : bexp -> int -> bexp
+
+val rule_hsize : rule -> bexp option
+
+val gsize : rule list -> bexp option
+
+val nsize : rule list -> bexp option
+
+val plen : pat list -> int
+
+val mp_cost : int -> pat list -> bexp
+
+val lits_cost : int -> (string * shape) list -> literal list -> bexp option
+
+val exprs_cost : int -> (string * shape) list -> expr list -> bexp option
+
+val plain_cost : rule -> bexp option
+
+val agg_cost : rule -> expr -> bexp option
+
+val rule_cost : rule -> bexp option
+
+val rules_cost : rule list -> bexp list option
+
+val nmax : db -> int
+
+val hname : rule list -> int
+
+val ro_cost : rule list -> int
+
+val dname : reldecl list -> int
+
+val role_cost : reldecl list -> int
+
+val within : db -> int -> int -> int -> int -> bool
+
+val fits : db -> int -> int -> int -> bool
+
+val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int
+
+val sg2N : Big_int_Z.big_int -> Big_int_Z.big_int -> int -> Big_int_Z.big_int
+
+val sumN : Big_int_Z.big_int list -> Big_int_Z.big_int
+
+val gcountN : rule list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ucountN :
+  rule list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val usizeN :
+  rule list -> bexp -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val ncountN : rule list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val fboundN :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val rsumN : (int -> Big_int_Z.big_int) -> bexp list -> Big_int_Z.big_int
+
+val round_costN :
+  rule list -> bexp list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val scostN :
+  rule list list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int option
+
+val sboundN :
+  rule list list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int ->
+  ((Big_int_Z.big_int * Big_int_Z.big_int) * Big_int_Z.big_int) option
+
+val tick_costN :
+  prog -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int option
+
 val project : int list -> value list -> value option list
 
 val ov_eq_dec : value option -> value option -> bool
@@ -3266,7 +3379,7 @@ val eq_pairs : lit list -> (tm * tm) list
 
 val classes : lit list -> tm list list
 
-val consts : tm list -> value list
+val consts0 : tm list -> value list
 
 val cls_clash : tm list -> bool
 
@@ -3318,7 +3431,7 @@ val rep : tm list list -> tm -> tm
 
 val is_tc : tm -> bool
 
-val const_of : tm list list -> tm -> tm
+val const_of0 : tm list list -> tm -> tm
 
 val fold_un : tm list list -> unop -> tm -> tm
 
