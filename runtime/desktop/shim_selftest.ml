@@ -119,9 +119,14 @@ let contains s sub =
   let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
   go 0
 
+(* A terminal's newlines come back as \r\n; macOS's terminal driver can send
+   the \r twice (\r\r\n) when a write is split while its buffer is full,
+   which a terminal shows the same: every \r before a \n goes. *)
 let crlf_to_lf s =
   let b = Buffer.create (String.length s) in
-  String.iteri (fun i c -> if not (c = '\r' && i + 1 < String.length s && s.[i + 1] = '\n') then Buffer.add_char b c) s;
+  let n = String.length s in
+  let rec only_cr_then_lf j = j < n && (s.[j] = '\n' || (s.[j] = '\r' && only_cr_then_lf (j + 1))) in
+  String.iteri (fun i c -> if not (c = '\r' && only_cr_then_lf (i + 1)) then Buffer.add_char b c) s;
   Buffer.contents b
 
 (* ---------- files the checks use ---------- *)
