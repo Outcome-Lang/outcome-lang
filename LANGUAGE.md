@@ -204,6 +204,80 @@ with no fact) and `todo#exists(id)` (an add of a key that has one). For example
 todo#missing(id).` The last two views are made only when the program reads them.
 `runtime/test/mutation_checks.ml` runs random ticks against all of this.
 
+#### Ownership: `own R(cols) by O(key)`
+
+Facts that belong to another fact (an editor tab's text, a session's title) should go
+when it goes. Rather than a delete rule for each, say who owns them:
+
+```
+state tab(id: int, name: str)
+key tab(id).
+add tab(rid, n) :- open(rid, n).
+delete tab(i, _) :- close(_, i).
+keep tab.
+
+state buf(id: int, text: str)
+key buf(id).
+own buf(id) by tab(id).
+add buf(i, "") :- open(i, _), tab#next(i).
+upsert buf(i, t) :- edited(_, i, t), tab#next(i).
+keep buf.
+```
+
+`own R(c1, ...) by O(k1, ...).` says that each fact of `R` belongs to the fact of `O` whose
+key `k1, ...` is the `R` fact's columns `c1, ...`, column by column. The named columns of
+`O` must be its declared key (in any order), the types must match, and `R` must be written
+with `add`, `update`, `upsert` and `delete` (`keep R.` or `rebuild R.`). The columns of `R`
+need not be its key: `own showing(id) by ptab(id).` makes the page tab a project shows go
+with that page tab. A relation can have several owners (each one must stay), and an owner
+can itself be owned.
+
+What it means: **an `R` fact is in the next state only while its owner is.** When the owner's
+fact goes (deleted, or no longer carried over), the facts it owns go in the same tick,
+with no delete rule. What is proved, by the verified checker like any `always next`
+property: every new `R` fact has its owner in the new state,
+
+```
+always next buf(id, text) => tab#next(id).
+```
+
+where `O#next(k)` is a view of the tick: `O` has a fact with key `k` in the next state (it
+stays, or this tick makes it). So no state reached from the initial one has an `R` fact
+without its owner. The initial facts are checked too: an `init` of `R` needs an `init` of
+its owner.
+
+It expands to ordinary rules, proved like any:
+
+- `O#next(k)` has one rule for each of `O`'s next rules (after `keep`, `update` and the
+  others are expanded): that rule's body, with the key of its head. So it holds exactly
+  when one of `O`'s next rules makes a fact with key `k`.
+- The carry-over rule of `keep R.` and every `update R` rule also read `O#next` of the
+  fact's key: a fact whose owner goes is not carried over, and an update does not bring
+  it back. (So `ol check` reports `R`'s retention as "keep while its owner stays", not
+  `Keep.tick_keeps`, which is about a carry-over rule with only `not` literals.)
+- `add` and `upsert` rules are not changed: each must show that the owner is there after
+  the tick, and the simplest way is to read `O#next` of the key. One that does not is a
+  compile error at the rule, the bug this is meant to catch: a fact made for an owner that
+  is not there, or that goes in this very tick. Reading `tab(i, _)` is not enough, since
+  the tab may be closing in the same tick:
+
+```
+own.ol:10:1: cannot prove this property:
+    own buf(id) by tab(id).  [every new buf fact has its tab after the tick: always next buf(id, text) => tab#next(id)]
+  The rule at line 11 produces buf facts:
+    add buf(id, "") :- ev(_, "edit", id), tab(id, _).
+  ...
+  Suggested fix (tab#next(...) holds when the tab has this key after the tick: it stays, or this tick makes it; `ol check --fix` applies it):
+    line 11: add `tab#next(id)`
+```
+
+Also compile errors: an owner that is not a state relation or does not exist, an owner
+without a key or columns that are not its key, a column `R` does not have, columns of
+different types, an owned relation not written with `keep` or `rebuild`, and an initial
+fact without its owner's. `runtime/test/own_checks.ml` runs random ticks (opens, closes,
+updates, chains of owners) and checks on every state that each owned fact has its owner,
+that owned facts go with their owner, and that facts nothing touches stay.
+
 ### Aggregation
 
 `collect(e)` as the last head argument groups the body's solutions by the other head
@@ -1934,6 +2008,7 @@ l is str, but S's is int: a partition column has one type`.
 | property checker (`props_ok`, `inv_check`) | proved sound in Rocq (`theories/Props.v`), extracted to OCaml |
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
+| ownership (`own R by O`, `Elab.desugar_updates`): `O#next` as copies of `O`'s next rules' bodies, the guards it adds | trusted for meaning, small: what is proved is `always next R(...) => O#next(key)` (`Temporal.v`); that `O#next(k)` holds exactly when the next state has `O`'s key `k` follows from its rules being those bodies. `runtime/test/own_checks.ml` checks that every owned fact has its owner on the states of 4000 random ticks |
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
 | compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. For meaning, the proofs are about its translation of the program's outcomes, which `ol check --show-core` prints |
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |

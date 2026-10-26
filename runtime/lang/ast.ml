@@ -133,6 +133,10 @@ type decl =
   | DKeep of string * pos (* [keep R.] *)
   | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
   | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
+  | DOwn of string * string list * string * string list * string * pos
+      (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
+         columns, the declaration's text; an owned fact lives only while its owner does
+         (Elab.desugar_updates) *)
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)
