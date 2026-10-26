@@ -204,11 +204,16 @@ depth("#html", 0, 0) :- el("#html", 0).
 view eattr(k: str, y: int, name: str, value: str)
 eattr(x.0, 0, "id", "app") :- x in shell(), x.0 == "#app".
 eattr(k, y, n, v) :- pattr(_, k, y, n, v), reach(k, y).
+// where a dragged element would land on a drop target, for its CSS
+eattr(k, y, "data-drop-at", a) :- drop_hover(k, y, a), reach(k, y).
 
 view ecls(k: str, y: int, c: str)
 ecls(k, y, c) :- eattr(k, y, "class", v), c in words(v).
 // a frameless window that is maximized: its root element has the class ol-maximized
 ecls(x.0, 0, "ol-maximized") :- maximized(_), x in shell(), x.0 == "#html".
+// what is being dragged, and the page while it is
+ecls(k, y, "ol-dragging") :- dragging(1), drag(k, y, _, _), reach(k, y).
+ecls(x.0, 0, "ol-drag-active") :- dragging(1), x in shell(), x.0 == "#html".
 
 view etext(k: str, y: int, s: str)
 etext(k, y, s) :- ptext(_, k, y, s), reach(k, y), s != "".
@@ -987,6 +992,36 @@ text_run(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0,
   tline(b, y, i, lx, ly, _, _), line_text(b, y, i, s), drawn(b, y, z, x, yy, _, _, o, x0, y0, x1, y1), btxt(b, y, t),
   fnt(b, y, h), text_color(b, y, c), btext(b, y, _, esc).
 
+// inset box shadows without blur: strips along the sides (an x or y
+// offset) and a ring (a spread); outer and blurred shadows are not drawn
+fn shadow_of(v: str) =
+  let first = trim(nth_str(split_top(v, ","), 0, "")) in
+  let ws = words(first) in
+  let r = fold ws from (inset: false, nums: nil<int>, col: "") with (w, a) =>
+    if lower(w) == "inset" then (inset: true, nums: a.nums, col: a.col)
+    else if is_digit(nth_str(chars(w), 0, "")) || starts_with(w, "-") || starts_with(w, ".") then
+      (inset: a.inset, nums: px(css_len(w), 1600, 0) :: a.nums, col: a.col)
+    else (inset: a.inset, nums: a.nums, col: w) in
+  (inset: r.inset, x: nth_int(r.nums, 0, 0), y: nth_int(r.nums, 1, 0), blur: nth_int(r.nums, 2, 0),
+   spread: nth_int(r.nums, 3, 0), color: color(r.col)).
+
+view inset_shadow(b: str, y: int, sx: int, sy: int, spread: int, c: int)
+inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), sh.inset,
+  sh.blur == 0, sh.color.0, alpha_of(sh.color.1) > 0.
+
+view shadow_rect(b: str, y: int, x: int, yy: int, w: int, h: int, c: int)
+shadow_rect(b, y, x, yy, sx, h, c) :- inset_shadow(b, y, sx, _, _, c), sx > 0, geo(b, y, x, yy, _, h).
+shadow_rect(b, y, x + w + sx, yy, 0 - sx, h, c) :- inset_shadow(b, y, sx, _, _, c), sx < 0, geo(b, y, x, yy, w, h).
+shadow_rect(b, y, x, yy, w, sy, c) :- inset_shadow(b, y, _, sy, _, c), sy > 0, geo(b, y, x, yy, w, _).
+shadow_rect(b, y, x, yy + h + sy, w, 0 - sy, c) :- inset_shadow(b, y, _, sy, _, c), sy < 0, geo(b, y, x, yy, w, h).
+shadow_rect(b, y, x, yy, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, _).
+shadow_rect(b, y, x, yy + h - sp, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h).
+shadow_rect(b, y, x, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, _, h).
+shadow_rect(b, y, x + w - sp, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h).
+
+fill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1) :- shadow_rect(b, y, sx, sy, sw, sh, c),
+  drawn(b, y, z, _, _, _, _, o, x0, y0, x1, y1).
+
 // a scroll bar's thumb, where a box's content is taller than it
 fill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1) :-
   extent(b, y, c, room), c > room, room > 0, cur_scroll(b, y, off), drawn(b, y, z, x, yy, w, _, _, x0, y0, x1, y1).
@@ -1086,7 +1121,8 @@ view link_out(k: str, y: int)
 link_out(k, y) :- etag(k, y, "a"), eattr(k, y, "href", _), not eattr(k, y, "data-click", _).
 
 output app_click(kind: str, key: int)
-app_click(k, y) :- released_on(k, y), clickable(k, y), not link_out(k, y), not eattr(k, y, "data-window", _).
+app_click(k, y) :- released_on(k, y), clickable(k, y), not link_out(k, y), not eattr(k, y, "data-window", _),
+  not dragging(1).
 
 // A page's own title bar (a frameless window): an element drawn with
 // data-window="drag" moves the window when pressed (not on a button, link or
@@ -1245,6 +1281,84 @@ widget_focus(1) :- focused(k, y), widget(k, y).
 again(1) :- wheel(_, _, _, _).
 again(1) :- settext(_, _, _, _).
 
+// ---------- dragging ----------
+//
+// An element drawn with data-drag-out can be dragged: pressed on (not on a
+// field in it) and moved more than 6 px. Taken out of the window, the app
+// hears dragged_out (once); let go over an element drawn with data-drop
+// (not the dragged one, nor in it), it hears dropped, with where on the
+// target it landed: data-drop lists "before after" (its halves) or "left
+// center right" (thirds). While it is dragged, the element has the class
+// ol-dragging, the root ol-drag-active, and the target under it
+// data-drop-at; a label follows the pointer.
+
+state drag(k: str, y: int, x0: int, y0: int)   // pressed on a draggable element, there
+state dragging(n: int)                         // and moved away
+state drag_out(n: int)                         // and taken out of the window
+state drop_hover(k: str, y: int, at: str)      // the target it is over
+
+view drag_src(k: str, y: int, d: int)
+drag_src(k, y, d) :- press(_, _, _), hitel(hk, hy), selfanc(hk, hy, k, y), eattr(k, y, "data-drag-out", _), depth(k, y, d).
+view drag_deep(d: int)
+drag_deep(max(d)) :- drag_src(_, _, d).
+view on_field(n: int)
+on_field(1) :- hitel(hk, hy), selfanc(hk, hy, f, fy), etag(f, fy, t), t == "input" || t == "textarea" || t == "select".
+next drag(k, y, px, py) :- drag_src(k, y, d), drag_deep(d), at(px, py), not on_field(1).
+next drag(k, y, x0, y0) :- drag(k, y, x0, y0), not release(_, _, _), not press(_, _, _), el(k, y).
+
+view moved_far(n: int)
+moved_far(1) :- drag(_, _, x0, y0), at(px, py), max2(px - x0, x0 - px) + max2(py - y0, y0 - py) > 600.
+view now_dragging(n: int)
+now_dragging(1) :- dragging(1).
+now_dragging(1) :- moved_far(1).
+next dragging(1) :- now_dragging(1), drag(_, _, _, _), not release(_, _, _), not press(_, _, _).
+
+view outside(n: int)
+outside(1) :- at(px, py), vp(w, h), px < 0 || py < 0 || px >= w || py >= h.
+output app_dragged_out(kind: str, key: int)
+app_dragged_out(k, y) :- now_dragging(1), drag(k, y, _, _), outside(1), not drag_out(1).
+next drag_out(1) :- app_dragged_out(_, _).
+next drag_out(1) :- drag_out(1), not release(_, _, _), not press(_, _, _).
+
+fn has_word(s: str, w: str) = fold words(s) from false with (x, b) => b || x == w.
+fn zone(zones: str, f: int) =
+  if has_word(zones, "before") || has_word(zones, "after") then (if f < 5000 then "before" else "after")
+  else if f < 3333 then "left" else if f > 6666 then "right" else "center".
+
+view drop_cand(k: str, y: int, d: int)
+drop_cand(k, y, d) :- now_dragging(1), not outside(1), not drag_out(1), hitel(hk, hy), selfanc(hk, hy, k, y),
+  eattr(k, y, "data-drop", _), depth(k, y, d), drag(sk, sy, _, _), not selfanc(k, y, sk, sy).
+view drop_deep(d: int)
+drop_deep(max(d)) :- drop_cand(_, _, d).
+view drop_at(k: str, y: int, at: str)
+drop_at(k, y, a) :- drop_cand(k, y, d), drop_deep(d), eattr(k, y, "data-drop", zs), geo(k, y, x, _, w, _), at(px, _),
+  w > 0, a = zone(zs, (px - x) * 10000 / w), has_word(zs, a).
+next drop_hover(k, y, a) :- drop_at(k, y, a), not release(_, _, _).
+
+output app_dropped(kind: str, key: int, onto: str, onto_key: int, at: str)
+app_dropped(k, y, tk, ty, a) :- release(_, _, _), now_dragging(1), not drag_out(1), drag(k, y, _, _), drop_at(tk, ty, a).
+
+// the label that follows the pointer
+view ghost(label: str, hint: str)
+ghost(l, h) :- now_dragging(1), not outside(1), drag(k, y, _, _), ghost_label(k, y, l), ghost_hint(k, y, h).
+view ghost_label(k: str, y: int, s: str)
+ghost_label(k, y, s) :- drag(k, y, _, _), eattr(k, y, "data-drag-label", s).
+ghost_label(k, y, s) :- drag(k, y, _, _), not eattr(k, y, "data-drag-label", _), etext(k, y, s).
+ghost_label(k, y, "") :- drag(k, y, _, _), not eattr(k, y, "data-drag-label", _), not etext(k, y, _).
+view ghost_hint(k: str, y: int, s: str)
+ghost_hint(k, y, s) :- drag(k, y, _, _), eattr(k, y, "data-drag-hint", s).
+ghost_hint(k, y, "Drop outside the window to open it in a new one") :- drag(k, y, _, _), not eattr(k, y, "data-drag-hint", _).
+
+fn ghost_z() = 4000000000000.
+fill(ghost_z(), px + 1400, py + 1200, 28000, 5600, rgba(23, 28, 40, 245), 1000, 0, 0, w, h) :- ghost(_, _), at(px, py),
+  vp(w, h), w > 0, h > 0.
+stroke(ghost_z() + 1, px + 1400, py + 1200, 28000, 5600, 100, rgba(245, 192, 111, 140), 1000, 0, 0, w, h) :- ghost(_, _),
+  at(px, py), vp(w, h), w > 0, h > 0.
+text_run(ghost_z() + 2, px + 2700, py + 2000, 1800, l, 1, 1300, rgba(223, 228, 236, 255), false, px + 1400, 0, px + 29400, h) :-
+  ghost(l, _), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
+text_run(ghost_z() + 2, px + 2700, py + 3800, 1600, hint, 0, 1100, rgba(154, 163, 178, 255), false, px + 1400, 0, px + 29400, h) :-
+  ghost(_, hint), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
+
 // ---------- what is proved of the renderer ----------
 //
 // ol build proves these for every run, before the host gets the renderer
@@ -1291,6 +1405,12 @@ always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "aut
 
 // A scroll offset is never negative.
 always next scrolled(b, y, off) => off >= 0.
+
+// A drop is of the element being dragged, onto a drop target that is not it
+// nor in it, at a place the target lists.
+always drop_cand(k, y, d) => eattr(k, y, "data-drop", _).
+always drop_at(k, y, a) => drop_cand(k, y, _).
+always app_dropped(k, y, tk, ty, a) => drag(k, y, _, _) && drop_at(tk, ty, a).
 
 // Everything drawn has a clip that is not empty and starts inside the window.
 always clip(b, y, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0.

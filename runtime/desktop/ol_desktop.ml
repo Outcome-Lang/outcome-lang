@@ -1744,6 +1744,8 @@ let app_events evs =
      | vs :: _ -> [ ("submitted", vs) :: List.map (fun f -> ("field", f)) (one "app_field") ]
      | [] -> [])
   @ (match one "app_edited" with vs :: _ -> [ [ ("edited", vs) ] ] | [] -> [])
+  @ (match one "app_dropped" with vs :: _ -> [ [ ("dropped", vs) ] ] | [] -> [])
+  @ (match one "app_dragged_out" with vs :: _ -> [ [ ("dragged_out", vs) ] ] | [] -> [])
   @ match one "app_keydown" with vs :: _ -> [ [ ("keydown", vs) ] ] | [] -> []
 
 let native_event wid kind a b c s =
