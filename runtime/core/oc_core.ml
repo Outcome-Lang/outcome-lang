@@ -662,6 +662,12 @@ let rec skipn n0 l0 =
                | _ :: l1 -> skipn n1 l1)
     n0
 
+(** val hd : 'a1 -> 'a1 list -> 'a1 **)
+
+let hd default = function
+| [] -> default
+| x :: _ -> x
+
 (** val tl : 'a1 list -> 'a1 list **)
 
 let tl = function
@@ -8058,11 +8064,20 @@ let rec extract t0 = function
   then (c, cls')
   else let (c', rest) = extract t0 cls' in (c', (c :: rest))
 
+(** val tc_first : tm list -> bool **)
+
+let tc_first = function
+| [] -> false
+| t0 :: _ -> (match t0 with
+              | TC _ -> true
+              | _ -> false)
+
 (** val add_eq : (tm * tm) -> tm list list -> tm list list **)
 
 let add_eq p cls =
   let (ca, rest) = extract (fst p) cls in
-  let (cb, rest') = extract (snd p) rest in (app ca cb) :: rest'
+  let (cb, rest') = extract (snd p) rest in
+  (if (&&) (tc_first cb) (negb (tc_first ca)) then app cb ca else app ca cb) :: rest'
 
 (** val eq_pairs : lit list -> (tm * tm) list **)
 
@@ -8117,6 +8132,98 @@ let diseq_clash cls lits =
                             | _ -> false)
        | _ -> false))
     lits
+
+(** val subterms : tm -> tm list **)
+
+let rec subterms t0 =
+  t0 :: (match t0 with
+         | TUn (_, a) -> subterms a
+         | TBin (_, a, b) -> app (subterms a) (subterms b)
+         | TIf (c, _, _) -> subterms c
+         | _ -> [])
+
+(** val lit_tm : lit -> tm **)
+
+let lit_tm = function
+| LTrue t0 -> t0
+| LFalse t0 -> t0
+
+(** val with_subterms : tm list list -> tm list -> tm list list **)
+
+let with_subterms cls ts =
+  fold_left (fun acc t0 ->
+    if existsb (fun c -> existsb (tm_eqb t0) c) acc
+    then acc
+    else (t0 :: []) :: acc) ts cls
+
+(** val cong : tm list list -> tm -> tm -> bool **)
+
+let cong cls u w =
+  match u with
+  | TUn (o, a) ->
+    (match w with
+     | TUn (o', b) ->
+       (&&) (if unop_eq_dec o o' then true else false) (same_cls cls a b)
+     | _ -> false)
+  | TBin (o, a1, a2) ->
+    (match w with
+     | TBin (o', b1, b2) ->
+       (&&)
+         ((&&) (if binop_eq_dec o o' then true else false)
+           (same_cls cls a1 b1))
+         (same_cls cls a2 b2)
+     | _ -> false)
+  | _ -> false
+
+(** val cls_cong : tm list list -> tm list -> tm list -> bool **)
+
+let cls_cong cls c1 c2 =
+  existsb (fun u -> existsb (cong cls u) c2) c1
+
+(** val pick :
+    (tm list -> bool) -> tm list list -> (tm list * tm list list) option **)
+
+let rec pick p = function
+| [] -> None
+| c :: rest ->
+  if p c
+  then Some (c, rest)
+  else option_map (fun r -> ((fst r), (c :: (snd r)))) (pick p rest)
+
+(** val merge_one : tm list list -> tm list list -> tm list list option **)
+
+let rec merge_one all = function
+| [] -> None
+| c :: rest ->
+  (match pick (cls_cong all c) rest with
+   | Some p -> let (c2, rest') = p in Some ((app c c2) :: rest')
+   | None -> option_map (fun x -> c :: x) (merge_one all rest))
+
+(** val close : int -> tm list list -> tm list list **)
+
+let rec close n0 cls =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> cls)
+    (fun n' ->
+    match merge_one cls cls with
+    | Some cls' -> close n' cls'
+    | None -> cls)
+    n0
+
+(** val cc_classes : lit list -> tm list list **)
+
+let cc_classes lits =
+  let cls =
+    with_subterms (classes lits)
+      (flat_map (fun l0 -> subterms (lit_tm l0)) lits)
+  in
+  close (length cls) cls
+
+(** val theory_cc : lit list -> bool **)
+
+let theory_cc lits =
+  let cls = cc_classes lits in
+  (||) (existsb cls_clash cls) (diseq_clash cls lits)
 
 type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
@@ -8787,6 +8894,12 @@ let theory0 g lits =
   (||) ((||) (existsb cls_clash cls) (diseq_clash cls lits))
     (fm_contra g cls lits)
 
+(** val is_tc : tm -> bool **)
+
+let is_tc = function
+| TC _ -> true
+| _ -> false
+
 (** val rep : tm list list -> tm -> tm **)
 
 let rep cls t0 =
@@ -8795,12 +8908,6 @@ let rep cls t0 =
                 | [] -> t0
                 | r :: _ -> r)
   | None -> t0
-
-(** val is_tc : tm -> bool **)
-
-let is_tc = function
-| TC _ -> true
-| _ -> false
 
 (** val const_of : tm list list -> tm -> tm **)
 
@@ -8844,16 +8951,62 @@ let rec canon0 cls t0 = match t0 with
   rep cls (TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b)))
 | _ -> rep cls t0
 
+(** val canon_top : tm list list -> tm -> tm **)
+
+let canon_top cls t0 = match t0 with
+| TUn (o, a) -> fold_un cls o (canon0 cls a)
+| TBin (o, a, b) -> fold_bin cls o (canon0 cls a) (canon0 cls b)
+| TIf (c, a, b) -> TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b))
+| _ -> t0
+
 (** val canon_lit : tm list list -> lit -> lit **)
 
 let canon_lit cls = function
-| LTrue t0 -> LTrue (canon0 cls t0)
-| LFalse t0 -> LFalse (canon0 cls t0)
+| LTrue t0 -> LTrue (canon_top cls t0)
+| LFalse t0 -> LFalse (canon_top cls t0)
+
+(** val canon_lits : lit list -> lit list **)
+
+let canon_lits lits =
+  map (canon_lit (classes lits)) lits
 
 (** val theory : aenv -> lit list -> bool **)
 
 let theory g lits =
-  (||) (theory0 g lits) (theory0 g (map (canon_lit (classes lits)) lits))
+  (||) (theory0 g lits) (theory0 g (canon_lits lits))
+
+(** val is_app : tm -> bool **)
+
+let is_app = function
+| TUn (_, _) -> true
+| TBin (_, _, _) -> true
+| _ -> false
+
+(** val cc_worth : lit list -> bool **)
+
+let cc_worth lits =
+  existsb (fun l0 ->
+    match l0 with
+    | LTrue t0 ->
+      (match t0 with
+       | TBin (o, a, b) ->
+         (match o with
+          | OEq -> (||) (is_app a) (is_app b)
+          | _ -> false)
+       | _ -> false)
+    | LFalse t0 ->
+      (match t0 with
+       | TBin (o, a, b) ->
+         (match o with
+          | OEq -> (||) (is_app a) (is_app b)
+          | _ -> false)
+       | _ -> false))
+    lits
+
+(** val theory_full : aenv -> lit list -> bool **)
+
+let theory_full g lits =
+  (||) (theory g lits) ((&&) (cc_worth lits) (theory_cc lits))
 
 (** val is_or : hf -> bool **)
 
@@ -9181,7 +9334,7 @@ let rec refute_go fuel budget g lits todo =
       (fun _ -> ((Some (gave_up :: lits)), 0))
       (fun k ->
       match todo with
-      | [] -> ((if theory g lits then None else Some lits), k)
+      | [] -> ((if theory_full g lits then None else Some lits), k)
       | h :: rest ->
         (match h with
          | HT -> refute_go n0 k g lits rest
@@ -13509,10 +13662,231 @@ let platform_keys s =
             (app (map fst s.exts) (map (fun j -> fst (snd j)) s.jsons))))))
     (app pos_keys (("random", []) :: (("time", []) :: [])))
 
+(** val upre : string **)
+
+let upre =
+  "!u!"
+
+(** val pre_of : string -> string -> bool **)
+
+let rec pre_of pre x =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ -> true)
+    (fun a pre' ->
+    (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+      (fun _ -> false)
+      (fun b x' -> (&&) ((=) a b) (pre_of pre' x'))
+      x)
+    pre
+
+(** val rn_expr : expr -> expr **)
+
+let rec rn_expr = function
+| EVar x -> EVar ((^) upre x)
+| EUn (o, a) -> EUn (o, (rn_expr a))
+| EBin (o, a, b) -> EBin (o, (rn_expr a), (rn_expr b))
+| EPair (a, b) -> EPair ((rn_expr a), (rn_expr b))
+| EFst a -> EFst (rn_expr a)
+| ESnd a -> ESnd (rn_expr a)
+| EInl (t0, a) -> EInl (t0, (rn_expr a))
+| EInr (t0, a) -> EInr (t0, (rn_expr a))
+| ECase (a, x, l0, y, r) ->
+  ECase ((rn_expr a), ((^) upre x), (rn_expr l0), ((^) upre y), (rn_expr r))
+| EIf (c, a, b) -> EIf ((rn_expr c), (rn_expr a), (rn_expr b))
+| ELet (x, a, b) -> ELet (((^) upre x), (rn_expr a), (rn_expr b))
+| ECons (h, t0) -> ECons ((rn_expr h), (rn_expr t0))
+| EFold (l0, i, x, acc, b) ->
+  EFold ((rn_expr l0), (rn_expr i), ((^) upre x), ((^) upre acc), (rn_expr b))
+| x -> x
+
+(** val rn_pat : pat -> pat **)
+
+let rn_pat p = match p with
+| PVar x -> PVar ((^) upre x)
+| _ -> p
+
+(** val rn_lit : literal -> literal **)
+
+let rn_lit = function
+| LPos (r, ps) -> LPos (r, (map rn_pat ps))
+| LNeg (r, ps) -> LNeg (r, (map rn_pat ps))
+| LBind (x, e) -> LBind (((^) upre x), (rn_expr e))
+| LGuard e -> LGuard (rn_expr e)
+| LIn (x, e) -> LIn (((^) upre x), (rn_expr e))
+
+(** val names_ok : (string -> bool) -> expr -> bool **)
+
+let rec names_ok ok = function
+| EVar x -> ok x
+| EUn (_, a) -> names_ok ok a
+| EBin (_, a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EPair (a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EFst a -> names_ok ok a
+| ESnd a -> names_ok ok a
+| EInl (_, a) -> names_ok ok a
+| EInr (_, a) -> names_ok ok a
+| ECase (a, x, l0, y, r) ->
+  (&&) ((&&) ((&&) ((&&) (names_ok ok a) (ok x)) (names_ok ok l0)) (ok y))
+    (names_ok ok r)
+| EIf (c, a, b) -> (&&) ((&&) (names_ok ok c) (names_ok ok a)) (names_ok ok b)
+| ELet (x, a, b) -> (&&) ((&&) (ok x) (names_ok ok a)) (names_ok ok b)
+| ECons (a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EFold (l0, i, x, acc, b) ->
+  (&&) ((&&) ((&&) ((&&) (names_ok ok l0) (names_ok ok i)) (ok x)) (ok acc))
+    (names_ok ok b)
+| _ -> true
+
+(** val pat_ok : (string -> bool) -> pat -> bool **)
+
+let pat_ok ok = function
+| PVar x -> ok x
+| _ -> true
+
+(** val lit_ok : (string -> bool) -> literal -> bool **)
+
+let lit_ok ok = function
+| LPos (_, ps) -> forallb (pat_ok ok) ps
+| LNeg (_, ps) -> forallb (pat_ok ok) ps
+| LBind (x, e) -> (&&) (ok x) (names_ok ok e)
+| LGuard e -> names_ok ok e
+| LIn (x, e) -> (&&) (ok x) (names_ok ok e)
+
+(** val plain_name : string -> bool **)
+
+let plain_name x =
+  negb (pre_of upre x)
+
+(** val lit_binds : literal -> string list **)
+
+let lit_binds = function
+| LPos (_, ps) ->
+  flat_map (fun p -> match p with
+                     | PVar x -> x :: []
+                     | _ -> []) ps
+| LBind (x, _) -> x :: []
+| LIn (x, _) -> x :: []
+| _ -> []
+
+(** val head_eqs_lits :
+    string list -> pat list -> expr list -> ty list -> literal list **)
+
+let rec head_eqs_lits bound ps es ts =
+  match ps with
+  | [] -> []
+  | p :: ps' ->
+    (match es with
+     | [] -> []
+     | e :: es' ->
+       let t0 = hd TUnit ts in
+       (match p with
+        | PVar x ->
+          if existsb ((fun (a : string) b -> a == b || String.equal a b) x)
+               bound
+          then (LGuard (EBin (OEq, (EVar x),
+                 (rn_expr e)))) :: (head_eqs_lits bound ps' es' (tl ts))
+          else (LBind (x,
+                 (rn_expr e))) :: (head_eqs_lits (x :: bound) ps' es' (tl ts))
+        | PWild -> head_eqs_lits bound ps' es' (tl ts)
+        | PConst c ->
+          (LGuard (EBin (OEq, (EConst (c, t0)),
+            (rn_expr e)))) :: (head_eqs_lits bound ps' es' (tl ts))))
+
+(** val view_rules : rule list -> rel -> rule list **)
+
+let view_rules defs v =
+  filter (fun r ->
+    (fun (a : string) b -> a == b || String.equal a b) r.head v) defs
+
+(** val derived_rel : reldecl list -> rel -> bool **)
+
+let derived_rel d v =
+  match find_decl d v with
+  | Some d0 ->
+    (match d0.rrole with
+     | Input -> false
+     | State -> false
+     | _ -> true)
+  | None -> false
+
+(** val read_through :
+    reldecl list -> rule list -> rel -> rel -> pat list -> (rule list * ty
+    list) option **)
+
+let read_through d defs self v ps =
+  if (fun (a : string) b -> a == b || String.equal a b) v self
+  then None
+  else (match cols d v with
+        | Some ts ->
+          let rvs = view_rules defs v in
+          if (&&) (derived_rel d v)
+               (forallb (fun rv ->
+                 match rv.ragg with
+                 | Some _ -> false
+                 | None -> (=) (length ps) (length rv.head_args)) rvs)
+          then Some (rvs, ts)
+          else None
+        | None -> None)
+
+(** val unfold_body :
+    reldecl list -> rule list -> rel -> string list -> literal list ->
+    literal list list option **)
+
+let rec unfold_body d defs self bound = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (v, ps) ->
+     (match read_through d defs self v ps with
+      | Some p ->
+        let (rvs, ts) = p in
+        Some
+        (map (fun rv -> (LPos (v,
+          ps)) :: (app (map rn_lit rv.body)
+                    (app
+                      (head_eqs_lits (app (lit_binds (LPos (v, ps))) bound)
+                        ps rv.head_args ts)
+                      rest)))
+          rvs)
+      | None ->
+        option_map (map (fun x -> (LPos (v, ps)) :: x))
+          (unfold_body d defs self (app (lit_binds (LPos (v, ps))) bound)
+            rest))
+   | _ ->
+     option_map (map (fun x -> l0 :: x))
+       (unfold_body d defs self (app (lit_binds l0) bound) rest))
+
+(** val unfold_rules : reldecl list -> rule list -> rule -> rule list **)
+
+let unfold_rules d defs r =
+  match r.ragg with
+  | Some _ -> r :: []
+  | None ->
+    if (&&) (forallb (lit_ok plain_name) r.body)
+         (forallb (names_ok plain_name) r.head_args)
+    then (match unfold_body d defs r.head [] r.body with
+          | Some bs ->
+            map (fun b -> { head = r.head; head_args = r.head_args; rwhen =
+              r.rwhen; body = b; ragg = None }) bs
+          | None -> r :: [])
+    else r :: []
+
 (** val role_of : reldecl list -> rel -> role option **)
 
 let role_of d r =
   option_map (fun r0 -> r0.rrole) (find_decl d r)
+
+(** val unfolded : prog -> rule list **)
+
+let unfolded p =
+  flat_map (unfold_rules p.decls (concat p.strata)) (concat p.strata)
 
 (** val derived_keys_ok :
     prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
@@ -13529,7 +13903,9 @@ let rec derived_keys_ok p i k0 = function
                      | State -> false
                      | _ -> true)
        | None -> false)
-      (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+      ((||)
+        (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata))
+        (key_rules_ok p.decls i k0 (concat p.strata) r ks (unfolded p))))
     (derived_keys_ok p i (app k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok :
@@ -14046,7 +14422,10 @@ let rec derived_keys_ok_c c p i k0 = function
                      | State -> false
                      | _ -> true)
        | None -> false)
-      (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+      ((||)
+        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks
+          (concat p.strata))
+        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (unfolded p))))
     (derived_keys_ok_c c p i (app k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok_c :
@@ -14115,16 +14494,16 @@ let tm_bnd n0 t0 =
                     | _ -> false)
     (tm_atoms t0)
 
-(** val lit_tm : lit -> tm **)
+(** val lit_tm0 : lit -> tm **)
 
-let lit_tm = function
+let lit_tm0 = function
 | LTrue t0 -> t0
 | LFalse t0 -> t0
 
 (** val hf_bnd : int -> hf -> bool **)
 
 let rec hf_bnd n0 = function
-| HL l0 -> tm_bnd n0 (lit_tm l0)
+| HL l0 -> tm_bnd n0 (lit_tm0 l0)
 | HA (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
 | HO (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
 | _ -> true

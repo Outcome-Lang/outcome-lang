@@ -220,6 +220,8 @@ val firstn : int -> 'a1 list -> 'a1 list
 
 val skipn : int -> 'a1 list -> 'a1 list
 
+val hd : 'a1 -> 'a1 list -> 'a1
+
 val tl : 'a1 list -> 'a1 list
 
 val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
@@ -3089,6 +3091,8 @@ val expand_any : aenv -> lit -> hf option
 
 val extract : tm -> tm list list -> tm list * tm list list
 
+val tc_first : tm list -> bool
+
 val add_eq : (tm * tm) -> tm list list -> tm list list
 
 val eq_pairs : lit list -> (tm * tm) list
@@ -3102,6 +3106,27 @@ val cls_clash : tm list -> bool
 val same_cls : tm list list -> tm -> tm -> bool
 
 val diseq_clash : tm list list -> lit list -> bool
+
+val subterms : tm -> tm list
+
+val lit_tm : lit -> tm
+
+val with_subterms : tm list list -> tm list -> tm list list
+
+val cong : tm list list -> tm -> tm -> bool
+
+val cls_cong : tm list list -> tm list -> tm list -> bool
+
+val pick :
+  (tm list -> bool) -> tm list list -> (tm list * tm list list) option
+
+val merge_one : tm list list -> tm list list -> tm list list option
+
+val close : int -> tm list list -> tm list list
+
+val cc_classes : lit list -> tm list list
+
+val theory_cc : lit list -> bool
 
 type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
@@ -3143,9 +3168,9 @@ val fm_contra : aenv -> tm list list -> lit list -> bool
 
 val theory0 : aenv -> lit list -> bool
 
-val rep : tm list list -> tm -> tm
-
 val is_tc : tm -> bool
+
+val rep : tm list list -> tm -> tm
 
 val const_of : tm list list -> tm -> tm
 
@@ -3155,9 +3180,19 @@ val fold_bin : tm list list -> binop -> tm -> tm -> tm
 
 val canon0 : tm list list -> tm -> tm
 
+val canon_top : tm list list -> tm -> tm
+
 val canon_lit : tm list list -> lit -> lit
 
+val canon_lits : lit list -> lit list
+
 val theory : aenv -> lit list -> bool
+
+val is_app : tm -> bool
+
+val cc_worth : lit list -> bool
+
+val theory_full : aenv -> lit list -> bool
 
 val is_or : hf -> bool
 
@@ -3805,7 +3840,46 @@ val pos_keys : (rel * int list) list
 
 val platform_keys : schema -> (rel * int list) list
 
+val upre : string
+
+val pre_of : string -> string -> bool
+
+val rn_expr : expr -> expr
+
+val rn_pat : pat -> pat
+
+val rn_lit : literal -> literal
+
+val names_ok : (string -> bool) -> expr -> bool
+
+val pat_ok : (string -> bool) -> pat -> bool
+
+val lit_ok : (string -> bool) -> literal -> bool
+
+val plain_name : string -> bool
+
+val lit_binds : literal -> string list
+
+val head_eqs_lits :
+  string list -> pat list -> expr list -> ty list -> literal list
+
+val view_rules : rule list -> rel -> rule list
+
+val derived_rel : reldecl list -> rel -> bool
+
+val read_through :
+  reldecl list -> rule list -> rel -> rel -> pat list -> (rule list * ty
+  list) option
+
+val unfold_body :
+  reldecl list -> rule list -> rel -> string list -> literal list -> literal
+  list list option
+
+val unfold_rules : reldecl list -> rule list -> rule -> rule list
+
 val role_of : reldecl list -> rel -> role option
+
+val unfolded : prog -> rule list
 
 val derived_keys_ok :
   prog -> props -> (rel * int list) list -> (rel * int list) list -> bool
@@ -3949,7 +4023,7 @@ val gamma : reldecl list -> rel list -> aenv
 
 val tm_bnd : int -> tm -> bool
 
-val lit_tm : lit -> tm
+val lit_tm0 : lit -> tm
 
 val hf_bnd : int -> hf -> bool
 

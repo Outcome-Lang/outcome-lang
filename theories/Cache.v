@@ -85,6 +85,9 @@ Proof. intros G G' lits H. unfold theory0. cbv zeta. rewrite (fm_contra_ext G G'
 Lemma theory_ext : forall G G' lits, aenv_eq G G' -> theory G lits = theory G' lits.
 Proof. intros G G' lits H. unfold theory. rewrite !(theory0_ext G G' _ H). reflexivity. Qed.
 
+Lemma theory_full_ext : forall G G' lits, aenv_eq G G' -> theory_full G lits = theory_full G' lits.
+Proof. intros G G' lits H. unfold theory_full. rewrite (theory_ext G G' _ H). reflexivity. Qed.
+
 Lemma prune_ext : forall G G' lits h, aenv_eq G G' -> prune G lits h = prune G' lits h.
 Proof.
   intros G G' lits h H. induction h as [| | l | a IHa b IHb | a IHa b IHb]; cbn [prune]; try reflexivity.
@@ -97,7 +100,7 @@ Lemma refute_go_ext : forall fuel budget G G' lits todo, aenv_eq G G' ->
 Proof.
   intros fuel. induction fuel as [|n IH]; intros budget G G' lits todo H; [reflexivity |].
   destruct budget as [|k]; [reflexivity |].
-  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_ext G G' _ H); reflexivity |].
+  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_full_ext G G' _ H); reflexivity |].
   destruct h as [| | l | a b | a b].
   - apply IH; exact H.
   - reflexivity.
@@ -582,7 +585,8 @@ Fixpoint derived_keys_ok_c (c : cache) (p : prog) (I : props) (K0 Kd : list (rel
   | [] => true
   | (R, ks) :: rest =>
       match role_of (decls p) R with Some Derived | Some Output => true | _ => false end
-      && key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+      && (key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+          || key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (unfolded p))
       && derived_keys_ok_c c p I (K0 ++ [(R, ks)]) rest
   end.
 
@@ -592,7 +596,8 @@ Proof.
   intros c p I K0 Kd Hc. revert K0. induction Kd as [|[R ks] Kd IH]; intros K0 H; [reflexivity |].
   cbn [derived_keys_ok_c] in H. cbn [derived_keys_ok].
   apply andb_true_iff in H as [H Hrest]. apply andb_true_iff in H as [Hrole Hk].
-  rewrite Hrole, (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk), (IH _ Hrest). reflexivity.
+  rewrite Hrole, (IH _ Hrest). apply orb_true_iff in Hk as [Hk | Hk];
+    rewrite (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk); [reflexivity | rewrite orb_true_r; reflexivity].
 Qed.
 
 Definition state_keys_ok_c (c : cache) (p : prog) (I : props) (K Ks : list (rel * list nat)) : bool :=

@@ -639,6 +639,7 @@ and elab_call c env p f args =
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
   | "length" -> arity 1; (C.EUn (C.OCharLen, arg 0 TyStr), TyInt)
+  | "%parse_int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
   | ("safe_div" | "safe_mod") as f ->
       (* none for a divisor of 0, which x / d and x % d give a value for (0, and x) *)
       arity 2;
@@ -2365,7 +2366,7 @@ let decl_pos = function
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
-  | DUnion (_, _, p) | DNominal (_, _, _, p) ->
+  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) ->
       p
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
   | DProp pd -> pd.ppos
@@ -2393,6 +2394,7 @@ let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : d
       | DStored _ -> no "inputs from stored tables"
       | DEnum _ | DUnion _ -> no "enums (declare them in the program)"
       | DNominal _ -> no "newtypes and refinements (declare them in the program)"
+      | DRoute _ -> no "routes (declare them in the program)"
       | _ -> ())
     mdecls;
   let params = List.filter_map (function DParam (n, _, _) -> Some n | _ -> None) mdecls in
@@ -3626,7 +3628,7 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
    proved like any property: a rule that could store a title that is not a
    Title is a compile error. A refinement inside another type (a list of
    them, an option) is not checked, so a relation's column cannot be one. *)
-let declare_types (decls : decl list) : decl list =
+let rec declare_types (decls : decl list) : decl list =
   nominals := [];
   unions := [];
   let taken = Hashtbl.create 16 in
@@ -3655,13 +3657,6 @@ let declare_types (decls : decl list) : decl list =
           nominals := !nominals @ [ (n, (b, pr)) ]
       | _ -> ())
     decls;
-  let rec refined_in = function
-    | TyEnum n -> (match nominal_of n with Some (_, Some _) -> true | Some (b, None) -> refined_in b | None -> false)
-    | TyList t | TyOpt t -> refined_in t
-    | TyPair (a, b) | TyResult (a, b) -> refined_in a || refined_in b
-    | TyRec fs -> List.exists (fun (_, t) -> refined_in t) fs
-    | _ -> false
-  in
   List.iter
     (function
       | DUnion (n, cs, p) ->
@@ -3671,6 +3666,19 @@ let declare_types (decls : decl list) : decl list =
             cs
       | _ -> ())
     decls;
+  decls
+
+(* a type with a refinement in it *)
+and refined_in = function
+  | TyEnum n -> (match nominal_of n with Some (_, Some _) -> true | Some (b, None) -> refined_in b | None -> false)
+  | TyList t | TyOpt t -> refined_in t
+  | TyPair (a, b) | TyResult (a, b) -> refined_in a || refined_in b
+  | TyRec fs -> List.exists (fun (_, t) -> refined_in t) fs
+  | _ -> false
+
+(* each refinement, as a property of every column that holds one (after the
+   routes are expanded, so a route's decoded values have them too) *)
+let refinement_props (decls : decl list) : decl list =
   let props =
     List.concat_map
       (function
@@ -3698,12 +3706,152 @@ let declare_types (decls : decl list) : decl list =
   in
   decls @ props
 
+(* route METHOD "/toggle/{id: TodoId}" form(note: str) => toggle.
+
+   The requests a route decodes, as ordinary views and rules:
+
+     toggle#shape(rid)       the request has the route's method, its written
+                             segments, and as many segments as it has
+     toggle(rid, id, note)   ... and every value decodes: an int from its
+                             decimal text, a newtype from its base, a
+                             refinement only when its condition holds
+     toggle#bad(rid)         the shape, but a value that does not decode
+     unrouted(rid)           a request of no route's shape
+
+   with [key toggle(rid)], and outcomes the program must prove: every
+   decoded command and every malformed one is answered (by a response or a
+   redirect, those the program declares), and so is every request no route
+   matches. So a command reaches the rules only well typed, and none goes
+   unanswered. *)
+let expand_routes (decls : decl list) : decl list =
+  let routes = List.filter_map (function DRoute (m, segs, form, name, p) -> Some (m, segs, form, name, p) | _ -> None) decls in
+  if routes = [] then decls
+  else
+    let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
+    let p0 = match routes with (_, _, _, _, p) :: _ -> p | [] -> { line = 1; col = 1 } in
+    List.iter (fun r -> if not (declared r) then error p0 "routes read %s: declare the HTTP inputs (input %s(...))" r r) [ "request"; "segment" ];
+    let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect" ] in
+    let v p x = { e = EVar x; pos = p } in
+    let lit p s = { e = EStr s; pos = p } in
+    let int p n = { e = EInt n; pos = p } in
+    let wild p = { e = EWild; pos = p } in
+    let atom p r args = LExpr { e = ECall (r, args); pos = p } in
+    let rule p name args body = DRule (false, { hname = name; hargs = args; hagg = None; hpos = p }, body) in
+    (* the literals that decode the str [raw] as a [t], into [x] *)
+    let rec decode p t raw x =
+      match t with
+      | TyStr -> [ LBind (x, v p raw, p) ]
+      | TyInt ->
+          (* the int whose decimal text it is (as int(s), but without the
+             option, so the checkers read it: a parse and a comparison) *)
+          [ LBind (x, { e = ECall ("%parse_int", [ v p raw ]); pos = p }, p);
+            LExpr { e = EBin ("==", { e = ECall ("show", [ v p x ]); pos = p }, v p raw); pos = p } ]
+      | TyEnum n when nominal_of n <> None ->
+          let base, pred = Option.get (nominal_of n) in
+          let b = x ^ "#base" in
+          decode p base raw b
+          @ (match pred with Some pr -> [ LExpr { e = ELet ("value", v p b, pr); pos = p } ] | None -> [])
+          @ [ LBind (x, { e = ECall (n, [ v p b ]); pos = p }, p) ]
+      | t -> error p "a route decodes int, str, and newtypes and refinements of them; not %s" (show_sty t)
+    in
+    let expand (meth, segs, form, name, p) =
+      List.iter (fun n -> if declared n then error p "%s is a route's; it cannot be declared too" n) [ name; name ^ "#bad" ];
+      let params = List.filter_map (function RParam (x, t) -> Some (x, t) | RLit _ -> None) segs @ form in
+      let seen = Hashtbl.create 8 in
+      List.iter
+        (fun (x, _) ->
+          if x = "rid" || Hashtbl.mem seen x then error p "route %s names %s twice (rid is the request's)" name x;
+          Hashtbl.add seen x ())
+        params;
+      if form <> [] && not (declared "form") then error p "route %s reads form fields: declare input form(...)" name;
+      let rid = v p "rid" in
+      let n = List.length segs in
+      let shape =
+        (atom p "request" [ rid; lit p meth; wild p ]
+         :: List.mapi (fun i sg -> atom p "segment" [ rid; int p i; (match sg with RLit s -> lit p s | RParam _ -> wild p) ]) segs)
+        @ [ LNot ("segment", [ rid; int p n; wild p ], p) ]
+      in
+      let raw x = "%raw#" ^ x and dec x = "%v#" ^ x in
+      (* the shape, with each path value's text named *)
+      let bound_shape =
+        (atom p "route#any" [ rid ] :: atom p "request" [ rid; lit p meth; wild p ]
+         :: List.mapi (fun i sg -> atom p "segment" [ rid; int p i; (match sg with RLit s -> lit p s | RParam (x, _) -> v p (raw x)) ]) segs)
+        @ [ LNot ("segment", [ rid; int p n; wild p ], p) ]
+      in
+      let read_form f = atom p "form" [ rid; lit p f; v p (raw f) ] in
+      let decodes = List.concat_map (fun (x, t) -> decode p t (raw x) (dec x)) params in
+      (* the ways a value fails to decode, each a list of literals: an int
+         that is not its own decimal text, a refinement's condition false *)
+      let rec failures t r x =
+        match t with
+        | TyStr -> []
+        | TyInt -> [ [ LExpr { e = EBin ("!=", { e = ECall ("show", [ { e = ECall ("%parse_int", [ v p r ]); pos = p } ]); pos = p }, v p r); pos = p } ] ]
+        | TyEnum nm when nominal_of nm <> None -> (
+            let base, pred = Option.get (nominal_of nm) in
+            let b = x ^ "#base" in
+            failures base r b
+            @
+            match pred with
+            | Some pr -> [ decode p base r b @ [ LExpr { e = EUn ("!", { e = ELet ("value", v p b, pr); pos = p }); pos = p } ] ]
+            | None -> [])
+        | _ -> []
+      in
+      let bad_bodies =
+        List.concat_map
+          (fun (x, t) ->
+            let read = if List.mem_assoc x form then [ read_form x ] else [] in
+            List.map (fun fl -> bound_shape @ read @ fl) (failures t (raw x) (dec x))
+            @ if List.mem_assoc x form then [ bound_shape @ [ LNot ("form", [ rid; lit p x; wild p ], p) ] ] else [])
+          params
+      in
+      (* what each of the route's facts says of its request (proved from the
+         rules, one from the next), so the checkers can tell routes apart *)
+      let shape_text = String.concat "/" (List.map (function RLit s -> s | RParam (x, _) -> "{" ^ x ^ "}") segs) in
+      let says rel cols =
+        let conj =
+          List.fold_left
+            (fun acc l -> { e = EBin ("&&", acc, l); pos = p })
+            { e = ECall ("request", [ rid; lit p meth; wild p ]); pos = p }
+            (List.concat (List.mapi (fun i sg -> match sg with RLit s -> [ { e = ECall ("segment", [ rid; int p i; lit p s ]); pos = p } ] | RParam _ -> []) segs))
+        in
+        DProp
+          { pnext = false; prel = rel; pargs = rid :: List.map (fun c -> v p c) cols; ppos = p; prhs = conj;
+            ptext = Printf.sprintf "every %s fact is a %s /%s request (route %s)" rel meth shape_text name }
+      in
+      [ says name (List.map fst params);
+        says (name ^ "#bad") [];
+        (* a request of some route's shape (so unrouted is not, and every
+           route's facts say so: they read it) *)
+        rule p "route#any" [ rid ] shape;
+        DRel (RView, name, ("rid", TyInt) :: params, p);
+        rule p name (rid :: List.map (fun (x, _) -> v p (dec x)) params) (bound_shape @ List.map (fun (f, _) -> read_form f) form @ decodes);
+        DKey (name, [ "rid" ], p);
+        DRel (RView, name ^ "#bad", [ ("rid", TyInt) ], p) ]
+      (* the shape, and a value that does not decode: one rule for each way it can fail *)
+      @ List.map (fun body -> rule p (name ^ "#bad") [ rid ] body) bad_bodies
+      @
+      if answer_by = [] then []
+      else
+        [ DAnswers (name, "rid", List.map (fun t -> (t, "rid")) answer_by, p)
+          (* a route with nothing to decode never makes a #bad fact *) ]
+        @ if bad_bodies = [] then [] else [ DAnswers (name ^ "#bad", "rid", List.map (fun t -> (t, "rid")) answer_by, p) ]
+    in
+    List.iter (fun n -> if declared n then error p0 "%s is the routes': it cannot be declared too" n) [ "unrouted"; "route#any" ];
+    let unrouted =
+      [ DRel (RView, "route#any", [ ("rid", TyInt) ], p0);
+        DRel (RView, "unrouted", [ ("rid", TyInt) ], p0);
+        rule p0 "unrouted" [ v p0 "rid" ] [ atom p0 "request" [ v p0 "rid"; wild p0; wild p0 ]; LNot ("route#any", [ v p0 "rid" ], p0) ] ]
+      @ if answer_by = [] then [] else [ DAnswers ("unrouted", "rid", List.map (fun t -> (t, "rid")) answer_by, p0) ]
+    in
+    List.concat_map (function DRoute _ -> [] | d -> [ d ]) decls @ List.concat_map expand routes @ unrouted
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
   let decls = desugar_updates (expand_uses file (Parser.parse_program src)) in
-  let decls = declare_types decls in
+  let decls = expand_routes (declare_types decls) in
+  let decls = refinement_props decls in
   let rels =
     List.fold_left
       (fun acc -> function
@@ -4321,6 +4469,9 @@ let compile ?(file = "") (src : string) : program =
 %!" t a b) top
   in
   let hopeless = Hashtbl.create 16 in
+  (* each rule read through a view it reads (Static.unfold_rules), as
+     Static.derived_keys_ok proves keys of views and outputs from them *)
+  let udefs = List.concat_map (C.unfold_rules cdecls defs) defs in
   let prove_derived k0 =
     let attempt proven ((r, ks) as k) =
       let guess = not (List.mem k declared_derived || List.mem k agg_keys) in
@@ -4329,17 +4480,22 @@ let compile ?(file = "") (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
-          (* the key's pairs of rules, in parallel first (Par) *)
-          let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) defs in
-          (* each unordered pair once, as Static.tri_ok checks them *)
-          let rec tails = function [] -> [] | r1 :: rest -> List.map (fun r2 -> (r1, r2)) (r1 :: rest) @ tails rest in
-          Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
-            (List.filter_map
-               (fun (r1, r2) ->
-                 if C.const_clash ks r1 r2 then None
-                 else Some (fun () -> C.pair_ob cdecls props (k0 @ proven) defs ks r1 r2))
-               (tails writers));
-          let ok = timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
+          (* from the rules as written, or (a declared key) from them read
+             through the views they read, as Static.derived_keys_ok tries *)
+          let with_rules rs =
+            (* the key's pairs of rules, in parallel first (Par) *)
+            let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) rs in
+            (* each unordered pair once, as Static.tri_ok checks them *)
+            let rec tails = function [] -> [] | r1 :: rest -> List.map (fun r2 -> (r1, r2)) (r1 :: rest) @ tails rest in
+            Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+              (List.filter_map
+                 (fun (r1, r2) ->
+                   if C.const_clash ks r1 r2 then None
+                   else Some (fun () -> C.pair_ob cdecls props (k0 @ proven) defs ks r1 r2))
+                 (tails writers));
+            timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks rs)
+          in
+          let ok = with_rules defs || ((not guess) && with_rules udefs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)
     in
@@ -4431,9 +4587,15 @@ let compile ?(file = "") (src : string) : program =
   in
   (* whether key [k] would be proved if the keys [kctx] held: no two rules
      that make its facts could share it *)
+  (* a view's or output's writers, read through what they read (Static.unfold_rules) *)
+  let unfold_writers state writers =
+    if state then writers else List.concat_map (fun ((ru : C.rule), p) -> List.map (fun r -> (r, p)) (C.unfold_rules cdecls defs ru)) writers
+  in
   let provable_assuming kctx (r, ks) =
     let state = role_of_rel r = Some RState in
-    let writers = List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules in
+    let writers =
+      unfold_writers state (List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules)
+    in
     List.for_all (fun ((ru : C.rule), _) -> ru.C.ragg = None) writers
     && List.for_all
          (fun (((r1 : C.rule), _), ((r2 : C.rule), _)) ->
@@ -4444,9 +4606,7 @@ let compile ?(file = "") (src : string) : program =
   let key_why kctx ((r, ks) as k) =
     let state = role_of_rel r = Some RState in
     let writers =
-      List.filter
-        (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state)
-        rules
+      unfold_writers state (List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules)
     in
     let text, fix =
       match String.index_opt r '#' with
@@ -4605,11 +4765,19 @@ let compile ?(file = "") (src : string) : program =
     @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k) runtime_keys
   in
   (* answers: proved at compile time (Answers.v) where possible *)
+  (* An answer about state means the next state (a foreign key, a promise):
+     that is what the run-time check reads (Server.violations_gen), while the
+     static checker reads the tick's facts, the old state's. So those are
+     checked on every tick, never proved here. *)
+  let about_state (src, _, targets) =
+    role_of_rel src = Some RState || List.exists (fun (t, _) -> role_of_rel t = Some RState) targets
+  in
   let proved_answers, runtime_answers =
     if not !proving then ([], answers) else
     List.partition
-      (fun (src, k, targets) ->
-        timed_proof (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
+      (fun ((src, k, targets) as a) ->
+        (not (about_state a))
+        && timed_proof (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
       answers
   in
   if not (C.answers_ok_c Proofcache.oracle prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
@@ -4631,7 +4799,10 @@ let compile ?(file = "") (src : string) : program =
         List.for_all (fun (x, xs) -> C.key_check d' x xs) (ki @ ks_state @ kd) && C.inv_check (pure_props props) d' d)
   in
   (* why an answer is not proved: a case of the request no rule answers *)
-  let answer_why (src, k, targets) =
+  let answer_why ((src, k, targets) as a) =
+    if about_state a then
+      " (about the next state: checked on every tick, as `foreign`, `promise` and `checked answers` say; an unmarked one is an error)"
+    else
     match C.answer_case cdecls props src k targets defs with
     | None -> ""
     | Some (lits, _) when gave_up lits ->

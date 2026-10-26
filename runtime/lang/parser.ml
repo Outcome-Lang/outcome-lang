@@ -583,6 +583,69 @@ let rec parse_decl s =
       in
       expect_sym s ".";
       DAnswers (src, k, targets, p)
+  | IDENT "promise" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* promise created(rid) => next todo(rid).: every created fact of a tick has a
+         todo fact with its rid in the next state (checked on every tick) *)
+      advance s;
+      let src = ident s in
+      expect_sym s "(";
+      let k = ident s in
+      expect_sym s ")";
+      expect_sym s "=>";
+      expect s (KW "next");
+      let t = ident s in
+      expect_sym s "(";
+      let c = ident s in
+      expect_sym s ")";
+      expect_sym s ".";
+      DChecked (DAnswers (src, k, [ (t, c) ], p), p)
+  | IDENT "route" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* route POST "/toggle/{id: TodoId}" form(note: str) => toggle. *)
+      advance s;
+      let meth = ident s in
+      let q = pos s in
+      let path = match peek s with STRING x -> advance s; x | t -> error q "expected the route's path, a string, but found %s" (show_token t) in
+      if String.length path = 0 || path.[0] <> '/' then error q "a route's path starts with /";
+      let segs =
+        List.filter (( <> ) "") (String.split_on_char '/' path)
+        |> List.map (fun seg ->
+               let n = String.length seg in
+               if n >= 2 && seg.[0] = '{' && seg.[n - 1] = '}' then begin
+                 match String.index_opt seg ':' with
+                 | Some i ->
+                     let name = String.trim (String.sub seg 1 (i - 1)) in
+                     let ty = String.trim (String.sub seg (i + 1) (n - i - 2)) in
+                     let sty =
+                       try parse_type { toks = Lexer.tokenize ty; i = 0; slice = (fun _ _ -> "") }
+                       with Error _ -> error q "%s is not a type" ty
+                     in
+                     RParam (name, sty)
+                 | None -> error q "a path value is written {name: type}"
+               end
+               else if String.contains seg '{' || String.contains seg '}' then error q "a path segment is all text or one {name: type}"
+               else RLit seg)
+      in
+      let form =
+        match peek s with
+        | IDENT "form" when peek2 s = SYM "(" ->
+            advance s;
+            expect_sym s "(";
+            let fs =
+              list_until s
+                (fun s ->
+                  let f = ident s in
+                  expect_sym s ":";
+                  (f, parse_type s))
+                ")"
+            in
+            expect_sym s ")";
+            fs
+        | _ -> []
+      in
+      expect_sym s "=>";
+      let name = ident s in
+      expect_sym s ".";
+      DRoute (meth, segs, form, name, p)
   | IDENT "foreign" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       (* foreign tag(id) references todo(id).: every tag fact of the next state
          has a todo fact with its id; an answers outcome on the next state,

@@ -512,10 +512,13 @@ Proof.
       split; auto. constructor; [exists w; exact Hw | exact H2].
 Qed.
 
+(* a constant first, when a class has one: it is then the class's representative ([rep]) *)
+Definition tc_first (c : list tm) : bool := match c with TC _ :: _ => true | _ => false end.
+
 Definition add_eq (p : tm * tm) (cls : list (list tm)) : list (list tm) :=
   let (ca, rest) := extract (fst p) cls in
   let (cb, rest') := extract (snd p) rest in
-  (ca ++ cb) :: rest'.
+  (if tc_first cb && negb (tc_first ca) then cb ++ ca else ca ++ cb) :: rest'.
 
 Lemma add_eq_ok : forall V a b v cls,
   tsem V a = Some v -> tsem V b = Some v -> Forall (cls_ok V) cls ->
@@ -526,7 +529,8 @@ Proof.
   destruct (extract a cls) as [ca rest]. destruct Hx as [Hca Hrest].
   pose proof (extract_ok V b rest v Hb Hrest) as Hy.
   destruct (extract b rest) as [cb rest']. destruct Hy as [Hcb Hrest'].
-  constructor; auto. exists v. intros u Hu. apply in_app_or in Hu as [Hu | Hu]; auto.
+  constructor; auto. exists v. intros u Hu.
+  destruct (tc_first cb && negb (tc_first ca)); apply in_app_or in Hu as [Hu | Hu]; auto.
 Qed.
 
 (** What the facts say about equality: [a == b] is true, and every fact
@@ -602,10 +606,10 @@ Definition diseq_clash (cls : list (list tm)) (lits : list lit) : bool :=
     | _ => false
     end) lits.
 
-Lemma diseq_clash_sound : forall V lits,
-  Forall (lit_holds V) lits -> diseq_clash (classes lits) lits = true -> False.
+Lemma diseq_clash_gen : forall V cls lits, Forall (cls_ok V) cls ->
+  Forall (lit_holds V) lits -> diseq_clash cls lits = true -> False.
 Proof.
-  intros V lits H Hc. pose proof (classes_ok V lits H) as Hcls.
+  intros V cls lits Hcls H Hc.
   apply existsb_exists in Hc as [l [Hl Hc]]. rewrite Forall_forall in H. specialize (H l Hl).
   destruct l as [t|t]; try discriminate.
   destruct t as [a0 | c | o a | o a b | c a b]; try discriminate. destruct o; try discriminate.
@@ -620,6 +624,167 @@ Proof.
       rewrite (Hw a Ha') in Ha. rewrite (Hw b Hb') in Hb. congruence. }
   subst. rewrite value_eqb_refl in Hne. discriminate.
 Qed.
+
+Lemma diseq_clash_sound : forall V lits,
+  Forall (lit_holds V) lits -> diseq_clash (classes lits) lits = true -> False.
+Proof.
+  intros V lits H Hc. eapply diseq_clash_gen; [exact (classes_ok V lits H) | exact H | exact Hc].
+Qed.
+
+Lemma same_cls_sound : forall V cls a b va vb, Forall (cls_ok V) cls -> same_cls cls a b = true ->
+  tsem V a = Some va -> tsem V b = Some vb -> va = vb.
+Proof.
+  intros V cls a b va vb Hcls Hc Ha Hb. unfold same_cls in Hc. apply orb_true_iff in Hc as [Hc | Hc].
+  - apply tm_eqb_eq in Hc. subst. congruence.
+  - apply existsb_exists in Hc as [c [Hin Hc]]. apply andb_true_iff in Hc as [Hac Hbc].
+    apply existsb_exists in Hac as [a' [Ha' Hea]]. apply tm_eqb_eq in Hea. subst a'.
+    apply existsb_exists in Hbc as [b' [Hb' Heb]]. apply tm_eqb_eq in Heb. subst b'.
+    rewrite Forall_forall in Hcls. destruct (Hcls c Hin) as [w Hw].
+    rewrite (Hw a Ha') in Ha. rewrite (Hw b Hb') in Hb. congruence.
+Qed.
+
+(** *** Congruence closure
+
+    The classes of the literals' equations, with every term a literal's
+    value needs ([subterms]: not an if's branches, which may have none) in a
+    class too, and two classes merged whenever one member of each is one
+    operation on arguments of one class: [f(a)] and [f(b)] with [a] and [b]
+    equal. Then a known difference inside a class, or two constants in one,
+    is a contradiction ([theory_cc_sound]). *)
+
+Fixpoint subterms (t : tm) : list tm :=
+  t :: match t with
+       | TA _ | TC _ => []
+       | TUn _ a => subterms a
+       | TBin _ a b => subterms a ++ subterms b
+       | TIf c _ _ => subterms c
+       end.
+
+Definition lit_tm (l : lit) : tm := match l with LTrue t | LFalse t => t end.
+
+Definition with_subterms (cls : list (list tm)) (ts : list tm) : list (list tm) :=
+  fold_left (fun acc t => if existsb (fun c => existsb (tm_eqb t) c) acc then acc else [t] :: acc) ts cls.
+
+Definition cong (cls : list (list tm)) (u w : tm) : bool :=
+  match u, w with
+  | TUn o a, TUn o' b => (if unop_eq_dec o o' then true else false) && same_cls cls a b
+  | TBin o a1 a2, TBin o' b1 b2 =>
+      (if binop_eq_dec o o' then true else false) && same_cls cls a1 b1 && same_cls cls a2 b2
+  | _, _ => false
+  end.
+
+Definition cls_cong (cls : list (list tm)) (c1 c2 : list tm) : bool := existsb (fun u => existsb (cong cls u) c2) c1.
+
+Fixpoint pick (p : list tm -> bool) (cls : list (list tm)) : option (list tm * list (list tm)) :=
+  match cls with
+  | [] => None
+  | c :: rest => if p c then Some (c, rest) else option_map (fun r => (fst r, c :: snd r)) (pick p rest)
+  end.
+
+Fixpoint merge_one (all cls : list (list tm)) : option (list (list tm)) :=
+  match cls with
+  | [] => None
+  | c :: rest =>
+      match pick (cls_cong all c) rest with
+      | Some (c2, rest') => Some ((c ++ c2) :: rest')
+      | None => option_map (cons c) (merge_one all rest)
+      end
+  end.
+
+Fixpoint close (n : nat) (cls : list (list tm)) : list (list tm) :=
+  match n with
+  | O => cls
+  | S n' => match merge_one cls cls with Some cls' => close n' cls' | None => cls end
+  end.
+
+Definition cc_classes (lits : list lit) : list (list tm) :=
+  let cls := with_subterms (classes lits) (flat_map (fun l => subterms (lit_tm l)) lits) in close (length cls) cls.
+
+Definition theory_cc (lits : list lit) : bool :=
+  let cls := cc_classes lits in existsb cls_clash cls || diseq_clash cls lits.
+
+Lemma subterms_def : forall V t v, tsem V t = Some v -> forall u, In u (subterms t) -> exists w, tsem V u = Some w.
+Proof.
+  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb]; intros v Ht u Hu;
+    simpl in Hu; destruct Hu as [<- | Hu]; eauto; try contradiction.
+  - apply tsem_un in Ht as [va [Ha _]]. eauto.
+  - apply tsem_bin in Ht as [va [vb [Ha [Hb _]]]]. apply in_app_or in Hu as [Hu | Hu]; eauto.
+  - simpl in Ht. destruct (tsem V c) as [vc|] eqn:Hc; [| discriminate]. eauto.
+Qed.
+
+Lemma with_subterms_ok : forall V ts cls, Forall (cls_ok V) cls -> (forall t, In t ts -> exists w, tsem V t = Some w) ->
+  Forall (cls_ok V) (with_subterms cls ts).
+Proof.
+  intros V ts. unfold with_subterms. induction ts as [|t ts IH]; intros cls Hcls Hts; simpl; [exact Hcls |].
+  apply IH; [| intros u Hu; apply Hts; right; exact Hu].
+  destruct (existsb _ cls); [exact Hcls |]. constructor; [| exact Hcls].
+  destruct (Hts t (or_introl eq_refl)) as [w Hw]. exists w. intros u [<- | []]. exact Hw.
+Qed.
+
+Lemma cong_sound : forall V cls u w x y, Forall (cls_ok V) cls -> cong cls u w = true ->
+  tsem V u = Some x -> tsem V w = Some y -> x = y.
+Proof.
+  intros V cls u w x y Hcls Hc Hu Hw.
+  destruct u as [| | o a | o a1 a2 |]; destruct w as [| | o' b | o' b1 b2 |]; simpl in Hc; try discriminate.
+  - destruct (unop_eq_dec o o') as [<- |]; [| discriminate]. simpl in Hc.
+    apply tsem_un in Hu as [va [Ha Hx]]. apply tsem_un in Hw as [vb [Hb Hy]].
+    rewrite (same_cls_sound V cls a b va vb Hcls Hc Ha Hb) in Hx. congruence.
+  - destruct (binop_eq_dec o o') as [<- |]; [| discriminate]. simpl in Hc.
+    apply andb_true_iff in Hc as [H1 H2].
+    apply tsem_bin in Hu as [va1 [va2 [Ha1 [Ha2 Hx]]]]. apply tsem_bin in Hw as [vb1 [vb2 [Hb1 [Hb2 Hy]]]].
+    rewrite (same_cls_sound V cls a1 b1 va1 vb1 Hcls H1 Ha1 Hb1), (same_cls_sound V cls a2 b2 va2 vb2 Hcls H2 Ha2 Hb2) in Hx.
+    congruence.
+Qed.
+
+Lemma pick_ok : forall p cls c rest, pick p cls = Some (c, rest) ->
+  p c = true /\ In c cls /\ (forall x, In x rest -> In x cls).
+Proof.
+  intros p cls. induction cls as [|c0 cls IH]; intros c rest H; simpl in H; [discriminate |].
+  destruct (p c0) eqn:Hp.
+  - injection H as <- <-. split; [exact Hp | split; [left; reflexivity | intros x Hx; right; exact Hx]].
+  - destruct (pick p cls) as [[c1 r1]|] eqn:Hk; [| discriminate]. simpl in H. injection H as <- <-.
+    destruct (IH _ _ eq_refl) as [H1 [H2 H3]]. split; [exact H1 | split; [right; exact H2 |]].
+    intros x [<- | Hx]; [left; reflexivity | right; apply H3, Hx].
+Qed.
+
+Lemma merge_one_ok : forall V all cls cls', Forall (cls_ok V) all -> Forall (cls_ok V) cls ->
+  merge_one all cls = Some cls' -> Forall (cls_ok V) cls'.
+Proof.
+  intros V all cls. induction cls as [|c rest IH]; intros cls' Hall Hcls H; simpl in H; [discriminate |].
+  inversion Hcls as [|c' rest' Hc Hrest]; subst.
+  destruct (pick (cls_cong all c) rest) as [[c2 rest']|] eqn:Hp.
+  - injection H as <-. destruct (pick_ok _ _ _ _ Hp) as [Hcg [Hin Hsub]].
+    rewrite Forall_forall in Hrest. constructor.
+    + destruct Hc as [v Hv]. destruct (Hrest c2 Hin) as [v2 Hv2].
+      unfold cls_cong in Hcg. apply existsb_exists in Hcg as [u [Hu Hcg]]. apply existsb_exists in Hcg as [w [Hw Hcw]].
+      pose proof (cong_sound V all u w v v2 Hall Hcw (Hv u Hu) (Hv2 w Hw)) as E. subst v2.
+      exists v. intros t Ht. apply in_app_or in Ht as [Ht | Ht]; [apply Hv, Ht | apply Hv2, Ht].
+    + apply Forall_forall. intros x Hx. apply Hrest, Hsub, Hx.
+  - destruct (merge_one all rest) as [r|] eqn:Hm; [| discriminate]. simpl in H. injection H as <-.
+    constructor; [exact Hc | apply (IH r Hall Hrest eq_refl)].
+Qed.
+
+Lemma close_ok : forall V n cls, Forall (cls_ok V) cls -> Forall (cls_ok V) (close n cls).
+Proof.
+  intros V n. induction n as [|n IH]; intros cls H; simpl; [exact H |].
+  destruct (merge_one cls cls) as [cls'|] eqn:Hm; [| exact H].
+  apply IH. eapply merge_one_ok; eauto.
+Qed.
+
+Theorem theory_cc_sound : forall V lits, Forall (lit_holds V) lits -> theory_cc lits = true -> False.
+Proof.
+  intros V lits H Hc. unfold theory_cc, cc_classes in Hc.
+  assert (Hok : Forall (cls_ok V) (close (length (with_subterms (classes lits) (flat_map (fun l => subterms (lit_tm l)) lits)))
+                                  (with_subterms (classes lits) (flat_map (fun l => subterms (lit_tm l)) lits)))).
+  { apply close_ok, with_subterms_ok; [apply classes_ok, H |].
+    intros t Ht. apply in_flat_map in Ht as [l [Hl Ht]]. rewrite Forall_forall in H. specialize (H l Hl).
+    destruct l as [u|u]; simpl in H, Ht; eapply subterms_def; eauto. }
+  apply orb_true_iff in Hc as [Hc | Hc].
+  - apply existsb_exists in Hc as [c [Hin Hcl]]. rewrite Forall_forall in Hok. eapply cls_clash_sound; eauto.
+  - eapply diseq_clash_gen; eauto.
+Qed.
+
+
 
 (** *** Linear integer arithmetic
 
@@ -894,12 +1059,19 @@ Proof.
   - eapply fm_contra_sound; eauto.
 Qed.
 
+(** The constant a term equals, when its class has one (so [name == "Limbo"]
+    lets [len(name)] be computed: [5]). *)
+Definition is_tc (u : tm) : bool := match u with TC _ => true | _ => false end.
+
 (** *** Congruence
 
     Equal arguments give equal results: every term is rewritten, inside out,
-    to the first member of its class. Afterwards [len(a)] and [len(b)] with
-    [a == b] are the same term. *)
+    to its class's constant if it has one, and otherwise to the class's first
+    member. Afterwards [len(a)] and [len(b)] with [a == b] are the same term;
+    and a constant stays a constant (with [len(s) == 1], [len(s') == 2] and
+    [s == s'], both lengths become one term, equal to [1] and to [2]). *)
 
+(* the class's first member: its constant, if it has one ([add_eq] puts it first) *)
 Definition rep (cls : list (list tm)) (t : tm) : tm :=
   match find (fun c => existsb (tm_eqb t) c) cls with
   | Some (r :: _) => r
@@ -916,10 +1088,6 @@ Proof.
   destruct (Hok _ Hin) as [w Hw]. rewrite (Hw t Hu) in Ht. rewrite (Hw r (or_introl eq_refl)).
   exact Ht.
 Qed.
-
-(** The constant a term equals, when its class has one (so [name == "Limbo"]
-    lets [len(name)] be computed: [5]). *)
-Definition is_tc (u : tm) : bool := match u with TC _ => true | _ => false end.
 
 Definition const_of (cls : list (list tm)) (t : tm) : tm :=
   match t with
@@ -998,28 +1166,82 @@ Proof.
     destruct vc as [| [|] | | | | | | |]; try discriminate; auto.
 Qed.
 
+(* A literal's own term is in the class of [true] (or [false]), so it is
+   not replaced by its class's representative, only its parts are: the
+   literal keeps what it says. *)
+Definition canon_top (cls : list (list tm)) (t : tm) : tm :=
+  match t with
+  | TUn o a => fold_un cls o (canon cls a)
+  | TBin o a b => fold_bin cls o (canon cls a) (canon cls b)
+  | TIf c a b => TIf (canon cls c) (canon cls a) (canon cls b)
+  | _ => t
+  end.
+
+Lemma canon_top_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
+  tsem V (canon_top cls t) = Some v.
+Proof.
+  intros V cls t v Hok Ht. destruct t as [a | c | o a | o a b | c a b]; simpl; auto.
+  - apply fold_un_ok; [exact Hok |]. apply tsem_un in Ht as [va [Ha Hv]]. simpl. rewrite (canon_ok V cls a va Hok Ha). exact Hv.
+  - apply fold_bin_ok; [exact Hok |]. apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]]. simpl.
+    rewrite (canon_ok V cls a va Hok Ha), (canon_ok V cls b vb Hok Hb). exact Hv.
+  - simpl in Ht. destruct (tsem V c) as [vc|] eqn:Hc; try discriminate.
+    rewrite (canon_ok V cls c vc Hok Hc).
+    destruct vc as [| [|] | | | | | | |]; try discriminate; apply canon_ok; auto.
+Qed.
+
 Definition canon_lit (cls : list (list tm)) (l : lit) : lit :=
   match l with
-  | LTrue t => LTrue (canon cls t)
-  | LFalse t => LFalse (canon cls t)
+  | LTrue t => LTrue (canon_top cls t)
+  | LFalse t => LFalse (canon_top cls t)
   end.
 
 Lemma canon_lit_ok : forall V cls l, Forall (cls_ok V) cls -> lit_holds V l ->
   lit_holds V (canon_lit cls l).
-Proof. intros V cls [t|t] Hok H; simpl in *; apply canon_ok; auto. Qed.
+Proof. intros V cls [t|t] Hok H; simpl in *; apply canon_top_ok; auto. Qed.
+
+Definition canon_lits (lits : list lit) : list lit := map (canon_lit (classes lits)) lits.
 
 Definition theory (G : aenv) (lits : list lit) : bool :=
-  theory0 G lits || theory0 G (map (canon_lit (classes lits)) lits).
+  theory0 G lits || theory0 G (canon_lits lits).
+
+(* At the end of a case, also congruence closure: canonical terms keep only
+   one equation of several ([base == int(raw)] and [show(base) == raw] with
+   [raw == raw'] and [show(int(raw')) != raw'] need both). Only there: it
+   costs more, and on every step of the search it would cost too much. *)
+Definition is_app (t : tm) : bool := match t with TUn _ _ | TBin _ _ _ => true | _ => false end.
+
+(* only when an equation or a difference is about an operation's result:
+   otherwise congruence adds nothing to what [theory] knows *)
+Definition cc_worth (lits : list lit) : bool :=
+  existsb (fun l => match l with
+                    | LTrue (TBin OEq a b) | LFalse (TBin OEq a b) => is_app a || is_app b
+                    | _ => false
+                    end) lits.
+
+Definition theory_full (G : aenv) (lits : list lit) : bool := theory G lits || (cc_worth lits && theory_cc lits).
+
+Lemma canon_lits_ok : forall V lits, Forall (lit_holds V) lits -> Forall (lit_holds V) (canon_lits lits).
+Proof.
+  intros V lits H. pose proof (classes_ok V lits H) as Hok.
+  apply Forall_forall. intros l Hl. unfold canon_lits in Hl. apply in_map_iff in Hl as [l' [<- Hl']].
+  apply canon_lit_ok; [exact Hok |]. rewrite Forall_forall in H. auto.
+Qed.
 
 Theorem theory_sound : forall G V lits, vtyped G V ->
   Forall (lit_holds V) lits -> theory G lits = true -> False.
 Proof.
   intros G V lits HV H Ht. unfold theory in Ht.
-  apply orb_true_iff in Ht as [Ht | Ht]; [eapply theory0_sound; eauto |].
-  eapply (theory0_sound G V); [exact HV | | exact Ht].
-  pose proof (classes_ok V lits H) as Hok.
-  apply Forall_forall. intros l Hl. apply in_map_iff in Hl as [l' [<- Hl']].
-  apply canon_lit_ok; [exact Hok |]. rewrite Forall_forall in H. auto.
+  apply orb_true_iff in Ht as [Ht | Ht].
+  - eapply theory0_sound; eauto.
+  - eapply (theory0_sound G V); [exact HV | apply canon_lits_ok, H | exact Ht].
+Qed.
+
+Theorem theory_full_sound : forall G V lits, vtyped G V ->
+  Forall (lit_holds V) lits -> theory_full G lits = true -> False.
+Proof.
+  intros G V lits HV H Ht. unfold theory_full in Ht. apply orb_true_iff in Ht as [Ht | Ht].
+  - eapply theory_sound; eauto.
+  - apply andb_true_iff in Ht as [_ Ht]. eapply theory_cc_sound; eauto.
 Qed.
 
 (** *** Case splitting
@@ -1524,7 +1746,7 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
   | O, _ | _, O => (Some (gave_up :: lits), O)
   | S n, S k =>
       match todo with
-      | [] => (if theory G lits then None else Some lits, k)
+      | [] => (if theory_full G lits then None else Some lits, k)
       | HT :: rest => refute_go n k G lits rest
       | HF :: _ => (None, k)
       | HL l :: rest =>
@@ -1587,7 +1809,7 @@ Proof.
   destruct budget as [|k]; [cbn [refute_go] in Hr; discriminate |].
   cbn [refute_go] in Hr.
   destruct todo as [|h rest].
-  - destruct (theory G lits) eqn:Hth; try discriminate. eapply theory_sound; eauto.
+  - destruct (theory_full G lits) eqn:Hth; try discriminate. eapply theory_full_sound; eauto.
   - inversion Ht as [|h' rest' Hh Hrest]; subst.
     destruct h as [| | l | a b | a b]; simpl in Hh.
     + eapply IH; eauto.

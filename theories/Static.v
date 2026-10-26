@@ -2013,6 +2013,481 @@ Proof.
     + pose proof (ext_facts_one _ _ _ _ _ _ H1 H2 eq_refl) as E. inversion E. reflexivity.
 Qed.
 
+(** ** Seeing through a view
+
+    A key of a view or output is proved from the rules that make it, pair by
+    pair, and a fact a rule reads is opaque to [key_pair]: two rules reading
+    [toggle(rid, id)] and [home(rid)] could fire for one [rid] as far as it
+    knows, though both views read the request, and their rules are
+    different routes. [unfold_rule] reads through the first fact of a view
+    with one plain rule [rv]: the fact's literal becomes [rv]'s body, its
+    names prefixed with [!u!] (no program's name starts with [!]), and
+    equations between the literal's arguments and [rv]'s head. Every fact of
+    such a view is one [rv] made ([strata_supported]), so a fact the rule
+    makes, the unfolded rule makes too ([unfold_consequence]); keys are
+    proved from the unfolded rules. *)
+
+Definition upre : string := "!u!".
+
+Fixpoint pre_of (pre x : string) : bool :=
+  match pre, x with
+  | EmptyString, _ => true
+  | String a pre', String b x' => Ascii.eqb a b && pre_of pre' x'
+  | String _ _, EmptyString => false
+  end.
+
+Fixpoint rn_expr (e : expr) : expr :=
+  match e with
+  | EVar x => EVar (String.append upre x)
+  | EConst v t => EConst v t
+  | EUn o a => EUn o (rn_expr a)
+  | EBin o a b => EBin o (rn_expr a) (rn_expr b)
+  | EPair a b => EPair (rn_expr a) (rn_expr b)
+  | EFst a => EFst (rn_expr a)
+  | ESnd a => ESnd (rn_expr a)
+  | EInl t a => EInl t (rn_expr a)
+  | EInr t a => EInr t (rn_expr a)
+  | ECase a x l y r => ECase (rn_expr a) (String.append upre x) (rn_expr l) (String.append upre y) (rn_expr r)
+  | EIf c a b => EIf (rn_expr c) (rn_expr a) (rn_expr b)
+  | ELet x a b => ELet (String.append upre x) (rn_expr a) (rn_expr b)
+  | ENil t => ENil t
+  | ECons h t => ECons (rn_expr h) (rn_expr t)
+  | EFold l i x acc b => EFold (rn_expr l) (rn_expr i) (String.append upre x) (String.append upre acc) (rn_expr b)
+  end.
+
+Definition rn_pat (p : pat) : pat := match p with PVar x => PVar (String.append upre x) | p => p end.
+
+Definition rn_lit (l : literal) : literal :=
+  match l with
+  | LPos r ps => LPos r (map rn_pat ps)
+  | LNeg r ps => LNeg r (map rn_pat ps)
+  | LBind x e => LBind (String.append upre x) (rn_expr e)
+  | LGuard e => LGuard (rn_expr e)
+  | LIn x e => LIn (String.append upre x) (rn_expr e)
+  end.
+
+Definition rn_env (E : env) : env := map (fun p => (String.append upre (fst p), snd p)) E.
+
+(* every name an expression, pattern or literal uses (bound ones too) meets [ok] *)
+Fixpoint names_ok (ok : string -> bool) (e : expr) : bool :=
+  match e with
+  | EVar x => ok x
+  | EConst _ _ | ENil _ => true
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => names_ok ok a
+  | EBin _ a b | EPair a b | ECons a b => names_ok ok a && names_ok ok b
+  | ECase a x l y r => names_ok ok a && ok x && names_ok ok l && ok y && names_ok ok r
+  | EIf c a b => names_ok ok c && names_ok ok a && names_ok ok b
+  | ELet x a b => ok x && names_ok ok a && names_ok ok b
+  | EFold l i x acc b => names_ok ok l && names_ok ok i && ok x && ok acc && names_ok ok b
+  end.
+
+Definition pat_ok (ok : string -> bool) (p : pat) : bool := match p with PVar x => ok x | _ => true end.
+
+Definition lit_ok (ok : string -> bool) (l : literal) : bool :=
+  match l with
+  | LPos _ ps | LNeg _ ps => forallb (pat_ok ok) ps
+  | LBind x e | LIn x e => ok x && names_ok ok e
+  | LGuard e => names_ok ok e
+  end.
+
+Definition plain_name (x : string) : bool := negb (pre_of upre x).
+
+(* the names a literal binds, so later ones compare instead of binding *)
+Definition lit_binds (l : literal) : list string :=
+  match l with
+  | LPos _ ps => flat_map (fun p => match p with PVar x => [x] | _ => [] end) ps
+  | LBind x _ | LIn x _ => [x]
+  | _ => []
+  end.
+
+(* the literal's arguments against [rv]'s head: bind a name not bound yet, compare one that is *)
+Fixpoint head_eqs_lits (bound : list string) (ps : list pat) (es : list expr) (ts : list ty) : list literal :=
+  match ps, es with
+  | p :: ps', e :: es' =>
+      let t := hd TUnit ts in
+      match p with
+      | PVar x =>
+          if existsb (String.eqb x) bound then LGuard (EBin OEq (EVar x) (rn_expr e)) :: head_eqs_lits bound ps' es' (tl ts)
+          else LBind x (rn_expr e) :: head_eqs_lits (x :: bound) ps' es' (tl ts)
+      | PConst c => LGuard (EBin OEq (EConst c t) (rn_expr e)) :: head_eqs_lits bound ps' es' (tl ts)
+      | PWild => head_eqs_lits bound ps' es' (tl ts)
+      end
+  | _, _ => []
+  end.
+
+(* the rules of [V] in [defs] *)
+Definition view_rules (defs : list rule) (V : rel) : list rule := filter (fun r => String.eqb (head r) V) defs.
+
+(* a relation only rules make (a view or an output): its facts are theirs *)
+Definition derived_rel (D : list reldecl) (V : rel) : bool :=
+  match find_decl D V with
+  | Some d => match rrole d with Derived | Output => true | _ => false end
+  | None => false
+  end.
+
+(* a fact of [V] the rule [self] can read through: [V]'s rules (all plain,
+   with as many head arguments as the fact has; none, and the rule reading
+   it never fires), and its columns' types *)
+Definition read_through (D : list reldecl) (defs : list rule) (self V : rel) (ps : list pat)
+  : option (list rule * list ty) :=
+  if String.eqb V self then None
+  else
+    match cols D V with
+    | Some ts =>
+        let rvs := view_rules defs V in
+        if derived_rel D V
+           && forallb (fun rv => match ragg rv with None => Nat.eqb (length ps) (length (head_args rv)) | Some _ => false end) rvs
+        then Some (rvs, ts) else None
+    | None => None
+    end.
+
+(* the body with its first such fact read through, one body for each of the
+   view's rules [rv]: before it, [rv]'s body renamed, the equations, after it *)
+Fixpoint unfold_body (D : list reldecl) (defs : list rule) (self : rel) (bound : list string) (ls : list literal)
+  : option (list (list literal)) :=
+  match ls with
+  | [] => None
+  | LPos V ps :: rest =>
+      match read_through D defs self V ps with
+      | Some (rvs, ts) =>
+          (* the fact itself stays too (so [V(x)] against [not V(x)] still clashes) *)
+          Some (map (fun rv => LPos V ps :: map rn_lit (body rv)
+                                ++ head_eqs_lits (lit_binds (LPos V ps) ++ bound) ps (head_args rv) ts ++ rest) rvs)
+      | None => option_map (map (cons (LPos V ps))) (unfold_body D defs self (lit_binds (LPos V ps) ++ bound) rest)
+      end
+  | l :: rest => option_map (map (cons l)) (unfold_body D defs self (lit_binds l ++ bound) rest)
+  end.
+
+Lemma read_through_rules : forall D defs self V ps rvs ts, read_through D defs self V ps = Some (rvs, ts) ->
+  rvs = view_rules defs V /\ cols D V = Some ts /\ Forall (fun rv => ragg rv = None) rvs /\ derived_rel D V = true.
+Proof.
+  unfold read_through. intros D defs self V ps rvs ts H.
+  destruct (String.eqb V self); [discriminate |].
+  destruct (cols D V) as [ts'|]; [| discriminate].
+  destruct (derived_rel D V && _) eqn:Ef; [| discriminate]. injection H as <- <-.
+  apply andb_true_iff in Ef as [Hd Ef].
+  split; [reflexivity | split; [reflexivity | split; [| exact Hd]]].
+  rewrite forallb_forall in Ef. apply Forall_forall. intros rv Hrv. specialize (Ef rv Hrv).
+  destruct (ragg rv); [discriminate | reflexivity].
+Qed.
+
+(* the rule, read through the first fact of a view it reads: one rule for each of the view's *)
+Definition unfold_rules (D : list reldecl) (defs : list rule) (r : rule) : list rule :=
+  match ragg r with
+  | Some _ => [r]
+  | None =>
+      if forallb (lit_ok plain_name) (body r) && forallb (names_ok plain_name) (head_args r) then
+        match unfold_body D defs (head r) [] (body r) with
+        | Some bs => map (fun b => mkRuleA (head r) (head_args r) (rwhen r) b None) bs
+        | None => [r]
+        end
+      else [r]
+  end.
+
+Lemma pre_of_app : forall x, pre_of upre (String.append upre x) = true.
+Proof. intros x. reflexivity. Qed.
+
+#[local] Opaque upre.
+
+Lemma app_eqb_cancel : forall p x y, String.eqb (String.append p x) (String.append p y) = String.eqb x y.
+Proof.
+  induction p as [|a p IH]; intros x y; simpl; [reflexivity |].
+  rewrite Ascii.eqb_refl. apply IH.
+Qed.
+
+Lemma lookup_rn : forall E x, lookup (rn_env E) (String.append upre x) = lookup E x.
+Proof.
+  induction E as [|[y v] E IH]; intros x; [reflexivity |].
+  change (lookup ((String.append upre y, v) :: rn_env E) (String.append upre x) = lookup ((y, v) :: E) x).
+  cbn [lookup]. rewrite app_eqb_cancel. destruct (String.eqb x y); [reflexivity | apply IH].
+Qed.
+
+Lemma eval_rn : forall e E, eval (rn_env E) (rn_expr e) = eval E e.
+Proof.
+  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
+                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
+                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
+    intros E; cbn [rn_expr eval]; try reflexivity.
+  - apply lookup_rn.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. destruct (eval E a) as [v0|]; [| reflexivity].
+    destruct v0 as [ | b0 | z | s0 | p1 p2 | w | w | | h0 t0 ]; try reflexivity.
+    + apply (IHl ((x, w) :: E)).
+    + apply (IHr ((y, w) :: E)).
+  - rewrite IHc. destruct (eval E c) as [[]|]; try reflexivity; destruct b0; auto.
+  - rewrite IHa. destruct (eval E a) as [v|]; [apply (IHb ((x, v) :: E)) | reflexivity].
+  - rewrite IHh, IHtl. reflexivity.
+  - rewrite IHl, IHi. destruct (eval E l) as [vl|]; [| reflexivity].
+    destruct (eval E i) as [vi|]; [| reflexivity].
+    induction vl; try reflexivity. cbn. rewrite IHvl2.
+    match goal with |- match ?g with _ => _ end = _ => destruct g as [va|] end; [| reflexivity].
+    apply (IHb ((x, vl1) :: (acc, va) :: E)).
+Qed.
+
+(* two environments that agree on the names [ok] lets through evaluate such an expression alike *)
+Lemma eval_agree_on : forall ok e E E', (forall y, ok y = true -> lookup E y = lookup E' y) ->
+  names_ok ok e = true -> eval E e = eval E' e.
+Proof.
+  intros ok e.
+  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
+                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
+                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
+    intros E E' HA Hn; cbn [names_ok] in Hn; cbn [eval]; repeat rewrite andb_true_iff in Hn.
+  - apply HA, Hn.
+  - reflexivity.
+  - rewrite (IHa E E' HA Hn). reflexivity.
+  - destruct Hn as [H1 H2]. rewrite (IHa E E' HA H1), (IHb E E' HA H2). reflexivity.
+  - destruct Hn as [H1 H2]. rewrite (IHa E E' HA H1), (IHb E E' HA H2). reflexivity.
+  - rewrite (IHa E E' HA Hn). reflexivity.
+  - rewrite (IHa E E' HA Hn). reflexivity.
+  - rewrite (IHa E E' HA Hn). reflexivity.
+  - rewrite (IHa E E' HA Hn). reflexivity.
+  - destruct Hn as [[[[H1 Hx] H2] Hy] H3]. rewrite (IHa E E' HA H1).
+    destruct (eval E' a) as [v0|]; [| reflexivity].
+    destruct v0 as [ | b0 | z0 | s0 | p1 p2 | w | w | | h0 t0 ]; try reflexivity.
+    + apply IHl; [| exact H2]. intros z Hz. cbn [lookup]. destruct (String.eqb z x); [reflexivity | apply HA, Hz].
+    + apply IHr; [| exact H3]. intros z Hz. cbn [lookup]. destruct (String.eqb z y); [reflexivity | apply HA, Hz].
+  - destruct Hn as [[H1 H2] H3]. rewrite (IHc E E' HA H1).
+    destruct (eval E' c) as [[]|]; try reflexivity; destruct b0; [apply IHa | apply IHb]; auto.
+  - destruct Hn as [[Hx H1] H2]. rewrite (IHa E E' HA H1).
+    destruct (eval E' a) as [v|]; [| reflexivity].
+    apply IHb; [| exact H2]. intros z Hz. cbn [lookup]. destruct (String.eqb z x); [reflexivity | apply HA, Hz].
+  - reflexivity.
+  - destruct Hn as [H1 H2]. rewrite (IHh E E' HA H1), (IHtl E E' HA H2). reflexivity.
+  - destruct Hn as [[[[H1 H2] Hx] Hacc] H3]. rewrite (IHl E E' HA H1), (IHi E E' HA H2).
+    destruct (eval E' l) as [vl|]; [| reflexivity].
+    destruct (eval E' i) as [vi|]; [| reflexivity].
+    induction vl; try reflexivity. cbn. rewrite IHvl2.
+    match goal with |- match ?g with _ => _ end = _ => destruct g as [va|] end; [| reflexivity].
+    apply IHb; [| exact H3]. intros z Hz. cbn [lookup].
+    destruct (String.eqb z x); [reflexivity |]. destruct (String.eqb z acc); [reflexivity | apply HA, Hz].
+Qed.
+
+Lemma pmatch_agree_on : forall ok p E E' v, (forall y, ok y = true -> lookup E y = lookup E' y) ->
+  pat_ok ok p = true -> pmatch E p v <-> pmatch E' p v.
+Proof.
+  intros ok p E E' v HA Hp. destruct p as [x| |c]; simpl in *; [rewrite (HA x Hp) | |]; tauto.
+Qed.
+
+Lemma pmatches_agree_on : forall ok ps E E' vs, (forall y, ok y = true -> lookup E y = lookup E' y) ->
+  forallb (pat_ok ok) ps = true -> Forall2 (pmatch E) ps vs -> Forall2 (pmatch E') ps vs.
+Proof.
+  intros ok ps E E' vs HA Hps H. induction H as [|p v ps vs Hp _ IH]; constructor.
+  - simpl in Hps. apply andb_true_iff in Hps as [Hp' _]. apply (pmatch_agree_on ok p E E' v HA Hp'), Hp.
+  - simpl in Hps. apply andb_true_iff in Hps as [_ Hps']. apply IH, Hps'.
+Qed.
+
+Lemma holds_agree_on : forall ok P l E E', (forall y, ok y = true -> lookup E y = lookup E' y) ->
+  lit_ok ok l = true -> holds P E l -> holds P E' l.
+Proof.
+  intros ok P l E E' HA Hl H. destruct l as [r ps | r ps | x e | e | x e]; simpl in *.
+  - destruct H as [vs [Hv Hm]]. exists vs. split; [exact Hv |]. eapply pmatches_agree_on; eauto.
+  - intros [vs [Hv Hm]]. apply H. exists vs. split; [exact Hv |].
+    eapply pmatches_agree_on; [| exact Hl | exact Hm]. intros y Hy. symmetry. apply HA, Hy.
+  - apply andb_true_iff in Hl as [Hx He]. destruct H as [v [Hev Hlk]]. exists v.
+    rewrite <- (eval_agree_on ok e E E' HA He), <- (HA x Hx). auto.
+  - rewrite <- (eval_agree_on ok e E E' HA Hl). exact H.
+  - apply andb_true_iff in Hl as [Hx He]. destruct H as [lv [v [Hev [Hin Hlk]]]]. exists lv, v.
+    rewrite <- (eval_agree_on ok e E E' HA He), <- (HA x Hx). auto.
+Qed.
+
+Lemma names_ok_rn : forall e, names_ok (pre_of upre) (rn_expr e) = true.
+Proof. induction e; simpl; repeat rewrite andb_true_iff; repeat split; auto. Qed.
+
+Lemma lit_ok_rn : forall l, lit_ok (pre_of upre) (rn_lit l) = true.
+Proof.
+  intros l. destruct l as [r ps | r ps | x e | e | x e]; simpl; try rewrite names_ok_rn; auto.
+  - apply forallb_forall. intros p Hp. apply in_map_iff in Hp as [q [<- _]]. destruct q; reflexivity.
+  - apply forallb_forall. intros p Hp. apply in_map_iff in Hp as [q [<- _]]. destruct q; reflexivity.
+Qed.
+
+Lemma holds_rn : forall P l E, holds P E l -> holds P (rn_env E) (rn_lit l).
+Proof.
+  intros P l E H. destruct l as [r ps | r ps | x e | e | x e]; simpl in *.
+  - destruct H as [vs [Hv Hm]]. exists vs. split; [exact Hv |].
+    clear Hv. induction Hm as [|p v ps vs Hp _ IH]; simpl; constructor; auto.
+    destruct p as [y| |c]; simpl in *; [rewrite lookup_rn | |]; auto.
+  - intros [vs [Hv Hm]]. apply H. exists vs. split; [exact Hv |].
+    clear Hv H. revert vs Hm. induction ps as [|p ps IH]; intros vs Hm; inversion Hm as [|p' v ps' vs' Hp Hps]; subst; constructor.
+    + destruct p as [y| |c]; simpl in *; [rewrite lookup_rn in Hp | |]; auto.
+    + apply IH, Hps.
+  - destruct H as [v [Hev Hlk]]. exists v. rewrite eval_rn, lookup_rn. auto.
+  - rewrite eval_rn. exact H.
+  - destruct H as [lv [v [Hev [Hin Hlk]]]]. exists lv, v. rewrite eval_rn, lookup_rn. auto.
+Qed.
+
+(* [rn_env] binds only renamed names *)
+Lemma lookup_rn_plain : forall E y, plain_name y = true -> lookup (rn_env E) y = None.
+Proof.
+  induction E as [|[z v] E IH]; intros y Hy; simpl; [reflexivity |].
+  destruct (String.eqb y (String.append upre z)) eqn:E1; [| apply IH, Hy].
+  apply String.eqb_eq in E1. subst. unfold plain_name in Hy. rewrite pre_of_app in Hy. discriminate.
+Qed.
+
+Definition plain_env (E : env) : env := filter (fun p => plain_name (fst p)) E.
+
+Lemma lookup_plain_env : forall E y, lookup (plain_env E) y = if plain_name y then lookup E y else None.
+Proof.
+  induction E as [|[z v] E IH]; intros y; simpl; [destruct (plain_name y); reflexivity |].
+  destruct (plain_name z) eqn:Ez; simpl.
+  - destruct (String.eqb y z) eqn:E1; [apply String.eqb_eq in E1; subst; rewrite Ez; reflexivity | apply IH].
+  - rewrite IH. destruct (String.eqb y z) eqn:E1; [| reflexivity].
+    apply String.eqb_eq in E1. subst. rewrite Ez. reflexivity.
+Qed.
+
+Lemma lookup_app_env : forall (A B : env) y,
+  lookup (A ++ B) y = match lookup A y with Some v => Some v | None => lookup B y end.
+Proof.
+  induction A as [|[z v] A IH]; intros B y; simpl; [reflexivity |].
+  destruct (String.eqb y z); [reflexivity | apply IH].
+Qed.
+
+Lemma pre_plain : forall y, pre_of upre y = true -> plain_name y = false.
+Proof. intros y H. unfold plain_name. rewrite H. reflexivity. Qed.
+
+Lemma plain_not_pre : forall y, plain_name y = true -> pre_of upre y = false.
+Proof. intros y H. unfold plain_name in H. apply negb_true_iff in H. exact H. Qed.
+
+Lemma head_eqs_hold : forall P s s' ps es ts ws bound sv,
+  (forall y, plain_name y = true -> lookup s' y = lookup s y) ->
+  (forall e, eval s' (rn_expr e) = eval sv e) ->
+  forallb (pat_ok plain_name) ps = true ->
+  (forall x, In x bound -> exists v, lookup s x = Some v) ->
+  Forall2 (pmatch s) ps ws -> eval_exprs sv es = Some ws ->
+  Forall (holds P s') (head_eqs_lits bound ps es ts).
+Proof.
+  intros P s s' ps. induction ps as [|p ps IH]; intros es ts ws bound sv Hs Hrn Hps Hb Hm He; [constructor |].
+  destruct es as [|e es]; [constructor |].
+  inversion Hm as [|p' w ps' ws' Hp Hpm]; subst.
+  simpl in He. destruct (eval sv e) as [we|] eqn:Ee; [| discriminate].
+  destruct (eval_exprs sv es) as [ws1|] eqn:Ees; [| discriminate]. injection He as <- <-.
+  simpl in Hps. apply andb_true_iff in Hps as [Hp' Hps'].
+  destruct p as [x| |c]; simpl in Hp, Hp' |- *.
+  - destruct (existsb (String.eqb x) bound).
+    + constructor; [| eapply IH; eauto].
+      simpl. rewrite Hrn, Ee, (Hs x Hp'), Hp. simpl. rewrite value_eqb_refl. reflexivity.
+    + constructor; [| eapply IH; eauto].
+      * simpl. exists we. rewrite Hrn, Ee, (Hs x Hp'). auto.
+      * intros y [<- | Hy]; [exists we; exact Hp | apply Hb, Hy].
+  - eapply IH; eauto.
+  - constructor; [| eapply IH; eauto]. simpl. rewrite Hrn, Ee. subst. simpl. rewrite value_eqb_refl. reflexivity.
+Qed.
+
+Lemma forall2_nth_l : forall {A B} (R : A -> B -> Prop) l1 l2 i a, Forall2 R l1 l2 -> nth_error l1 i = Some a ->
+  exists b, nth_error l2 i = Some b /\ R a b.
+Proof.
+  intros A B R l1 l2 i a H. revert i. induction H as [|x y l1 l2 Hxy _ IH]; intros [|i] Hi; simpl in Hi; try discriminate.
+  - injection Hi as <-. exists y. auto.
+  - apply IH, Hi.
+Qed.
+
+Lemma lit_binds_bound : forall P s l, holds P s l -> forall x, In x (lit_binds l) -> exists v, lookup s x = Some v.
+Proof.
+  intros P s l H x Hx. destruct l as [r ps | r ps | y e | e | y e]; simpl in *; try contradiction.
+  - destruct H as [vs [_ Hm]]. apply in_flat_map in Hx as [p [Hp Hx]].
+    destruct p as [z| |c]; [| contradiction | contradiction]. destruct Hx as [<- | []].
+    apply In_nth_error in Hp as [i Hi]. destruct (forall2_nth_l _ _ _ _ _ Hm Hi) as [v [_ Hv]].
+    exists v. exact Hv.
+  - destruct Hx as [<- | []]. destruct H as [v [_ Hv]]. eauto.
+  - destruct Hx as [<- | []]. destruct H as [lv [v [_ [_ Hv]]]]. eauto.
+Qed.
+
+Lemma eval_exprs_on : forall ok es E E', (forall y, ok y = true -> lookup E y = lookup E' y) ->
+  forallb (names_ok ok) es = true -> eval_exprs E es = eval_exprs E' es.
+Proof.
+  intros ok es E E' HA. induction es as [|e es IH]; intros H; simpl; [reflexivity |].
+  simpl in H. apply andb_true_iff in H as [He Hes].
+  rewrite (eval_agree_on ok e E E' HA He), (IH Hes). reflexivity.
+Qed.
+
+Theorem unfold_consequence : forall D defs d r f,
+  (forall V ws, In (V, ws) d -> derived_rel D V = true ->
+     exists rv, In rv (view_rules defs V) /\ consequence (in_db d) rv (V, ws)) ->
+  consequence (in_db d) r f -> exists r', In r' (unfold_rules D defs r) /\ consequence (in_db d) r' f.
+Proof.
+  intros D defs d r f Hsup Hc. unfold unfold_rules.
+  destruct (ragg r) as [e|] eqn:Hagg; [exists r; split; [left; reflexivity | exact Hc] |].
+  destruct (forallb (lit_ok plain_name) (body r) && forallb (names_ok plain_name) (head_args r)) eqn:Hok;
+    [| exists r; split; [left; reflexivity | exact Hc]].
+  apply andb_true_iff in Hok as [Hlok Hhok].
+  destruct (unfold_body D defs (head r) [] (body r)) as [bs|] eqn:Hu; [| exists r; split; [left; reflexivity | exact Hc]].
+  unfold consequence in Hc. rewrite Hagg in Hc.
+  destruct Hc as [s [vs [Hall [Hvs ->]]]].
+  (* one of the unfolded bodies holds, by induction over the literals before the fact read through *)
+  assert (Hgen : forall ls bound bs,
+            unfold_body D defs (head r) bound ls = Some bs ->
+            forallb (lit_ok plain_name) ls = true ->
+            Forall (holds (in_db d) s) ls ->
+            (forall x, In x bound -> exists v, lookup s x = Some v) ->
+            exists b s', In b bs /\ (forall y, plain_name y = true -> lookup s' y = lookup s y) /\ Forall (holds (in_db d) s') b).
+  { induction ls as [|l ls IH]; intros bound b0 Hb0 Hlo Hal Hbd; simpl in Hb0; [discriminate |].
+    inversion Hal as [|l' ls' Hl Hls]; subst. simpl in Hlo. apply andb_true_iff in Hlo as [Hl1 Hlo].
+    (* the rest, under an environment that agrees with s on the program's names *)
+    assert (Hkeep : forall s', (forall y, plain_name y = true -> lookup s' y = lookup s y) ->
+              forall ls0, forallb (lit_ok plain_name) ls0 = true -> Forall (holds (in_db d) s) ls0 -> Forall (holds (in_db d) s') ls0).
+    { intros s' Hs' ls0 Hlo0 Hal0. induction Hal0 as [|l0 ls1 Hl0 _ IH0]; constructor.
+      - simpl in Hlo0. apply andb_true_iff in Hlo0 as [H0 _]. eapply holds_agree_on; [| exact H0 | exact Hl0].
+        intros y Hy. symmetry. apply Hs', Hy.
+      - simpl in Hlo0. apply andb_true_iff in Hlo0 as [_ H0]. apply IH0, H0. }
+    (* a literal kept: the rest's bodies, each after it *)
+    assert (Hcons : forall bs1, unfold_body D defs (head r) (lit_binds l ++ bound) ls = Some bs1 ->
+              exists b s', In b (map (cons l) bs1) /\ (forall y, plain_name y = true -> lookup s' y = lookup s y)
+                           /\ Forall (holds (in_db d) s') b).
+    { intros bs1 Hb1. destruct (IH _ _ Hb1 Hlo Hls) as [b [s' [Hb [Hs' Hb']]]].
+      { intros x Hx. apply in_app_or in Hx as [Hx | Hx]; [eapply lit_binds_bound; eauto | apply Hbd, Hx]. }
+      exists (l :: b), s'. split; [apply in_map, Hb |]. split; [exact Hs' |]. constructor; [| exact Hb'].
+      eapply holds_agree_on; [| exact Hl1 | exact Hl]. intros y Hy. symmetry. apply Hs', Hy. }
+    destruct l as [V ps | V ps | x e0 | e0 | x e0].
+    2-5: destruct (unfold_body D defs (head r) _ ls) as [bs1|] eqn:Hb1; simpl in Hb0; [| discriminate].
+    2-5: injection Hb0 as <-; first [exact (Hcons bs1 Hb1) | exact (Hcons bs1 eq_refl)].
+    destruct (read_through D defs (head r) V ps) as [[rvs ts]|] eqn:Hor.
+    - injection Hb0 as <-.
+      destruct (read_through_rules _ _ _ _ _ _ _ Hor) as [Hrvs [Hts [Hplainr Hder]]].
+      destruct Hl as [ws [Hws Hpm]].
+      destruct (Hsup V ws Hws Hder) as [rv [Hrv Hcv]].
+      rewrite <- Hrvs in Hrv.
+      assert (Hrvagg : ragg rv = None) by (rewrite Forall_forall in Hplainr; apply Hplainr, Hrv).
+      unfold consequence in Hcv. rewrite Hrvagg in Hcv. destruct Hcv as [sv [ws' [Hbv [Hev E]]]].
+      injection E as Ews. subst ws'.
+      set (s' := rn_env sv ++ plain_env s).
+      assert (Hplain : forall y, plain_name y = true -> lookup s' y = lookup s y).
+      { intros y Hy. unfold s'. rewrite lookup_app_env, lookup_rn_plain by exact Hy.
+        rewrite lookup_plain_env, Hy. reflexivity. }
+      assert (Hpre : forall y, pre_of upre y = true -> lookup s' y = lookup (rn_env sv) y).
+      { intros y Hy. unfold s'. rewrite lookup_app_env. destruct (lookup (rn_env sv) y); [reflexivity |].
+        rewrite lookup_plain_env, (pre_plain y Hy). reflexivity. }
+      assert (Hrn : forall e1, eval s' (rn_expr e1) = eval sv e1).
+      { intros e1. rewrite <- (eval_rn e1 sv). apply eval_agree_on with (ok := pre_of upre); [| apply names_ok_rn].
+        exact Hpre. }
+      assert (HlV : holds (in_db d) s (LPos V ps)) by (exists ws; split; [exact Hws | exact Hpm]).
+      exists (LPos V ps :: map rn_lit (body rv) ++ head_eqs_lits (lit_binds (LPos V ps) ++ bound) ps (head_args rv) ts ++ ls), s'.
+      split; [apply in_map_iff; exists rv; split; [reflexivity | exact Hrv] |].
+      split; [exact Hplain |].
+      constructor.
+      { eapply holds_agree_on; [| exact Hl1 | exact HlV]. intros y Hy. symmetry. apply Hplain, Hy. }
+      apply Forall_app. split; [| apply Forall_app; split].
+      + apply Forall_forall. intros l0 Hl0. apply in_map_iff in Hl0 as [l1 [<- Hl9]].
+        rewrite Forall_forall in Hbv. pose proof (holds_rn _ _ _ (Hbv l1 Hl9)) as H1.
+        eapply holds_agree_on; [| apply lit_ok_rn | exact H1]. intros y Hy. symmetry. apply Hpre, Hy.
+      + eapply head_eqs_hold; eauto.
+        intros x Hx. apply in_app_or in Hx as [Hx | Hx]; [eapply lit_binds_bound; eauto | apply Hbd, Hx].
+      + apply Hkeep; [exact Hplain | exact Hlo | exact Hls].
+    - (* not a view read through: the literal stays *)
+      destruct (unfold_body D defs (head r) _ ls) as [bs1|] eqn:Hb1; simpl in Hb0; [| discriminate].
+      injection Hb0 as <-. first [exact (Hcons bs1 Hb1) | exact (Hcons bs1 eq_refl)].
+  }
+  destruct (Hgen (body r) [] bs Hu Hlok Hall (fun x H => match H with end)) as [b [s' [Hb [Hs' Hb']]]].
+  exists (mkRuleA (head r) (head_args r) (rwhen r) b None). split; [apply in_map_iff; exists b; split; [reflexivity | exact Hb] |].
+  unfold consequence, plain_consequence. cbn [ragg head_args body head]. exists s', vs. split; [exact Hb' |]. split; [| reflexivity].
+  rewrite (eval_exprs_on plain_name (head_args r) s' s Hs' Hhok). exact Hvs.
+Qed.
+
 (** ** Keys for a whole tick
 
     The keys a program states are proved in this order: those of the
@@ -2023,12 +2498,17 @@ Qed.
 
 Definition role_of (D : list reldecl) (r : rel) : option role := option_map rrole (find_decl D r).
 
+(* the program's rules, each read through a view it reads (unfold_rules) *)
+Definition unfolded (p : prog) : list rule := flat_map (unfold_rules (decls p) (concat (strata p))) (concat (strata p)).
+
 Fixpoint derived_keys_ok (p : prog) (I : props) (K0 Kd : list (rel * list nat)) : bool :=
   match Kd with
   | [] => true
   | (R, ks) :: rest =>
       match role_of (decls p) R with Some Derived | Some Output => true | _ => false end
-      && key_rules_ok (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+      (* from the rules as written, or else read through the views they read *)
+      && (key_rules_ok (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+          || key_rules_ok (decls p) I K0 (concat (strata p)) R ks (unfolded p))
       && derived_keys_ok p I (K0 ++ [(R, ks)]) rest
   end.
 
@@ -2116,13 +2596,31 @@ Proof.
   { intros vs1 vs2 H1 H2 Hp.
     destruct (Hty _ H1) as [ts [Hc1 Hv1]]. destruct (Hty _ H2) as [ts2 [Hc2 Hv2]].
     simpl in Hc1, Hc2, Hv1, Hv2. rewrite Hc1 in Hc2. inversion Hc2; subst ts2.
-    assert (Hsrc : forall vs, In (R, vs) d -> exists r, In r (concat (strata p)) /\ consequence (in_db d) r (R, vs)).
-    { intros vs Hv.
+    (* every derived fact is one a rule made *)
+    assert (Hsup : forall f, In f d -> (role_of (decls p) (fst f) = Some Derived \/ role_of (decls p) (fst f) = Some Output) ->
+              exists r, In r (concat (strata p)) /\ consequence (in_db d) r f).
+    { intros f Hv Hro.
       destruct (strata_supported _ _ _ Hm Hok' (strata_frozen _ _ (wf_strata_ok p Hwf)) _ Hv) as [Hb | Hx];
         [| exact Hx].
-      exfalso. destruct (HB _ Hb) as [N1 N2]. simpl in N1, N2.
-      destruct (role_of (decls p) R) as [[]|]; try discriminate; contradiction. }
-    eapply key_from_rules; eauto. apply wf_defs, Hwf. }
+      exfalso. destruct (HB _ Hb) as [N1 N2]. destruct Hro as [Hr | Hr]; contradiction. }
+    assert (Hsrc : forall vs, In (R, vs) d -> exists r, In r (unfolded p) /\ consequence (in_db d) r (R, vs)).
+    { intros vs Hv.
+      destruct (Hsup (R, vs) Hv) as [ru [Hru Hcu]].
+      { simpl. destruct (role_of (decls p) R) as [[]|]; try discriminate; auto. }
+      destruct (unfold_consequence (decls p) (concat (strata p)) d ru (R, vs)) as [ru' [Hru' Hcu']]; [| exact Hcu |].
+      { intros V ws Hws Hder.
+        destruct (Hsup (V, ws) Hws) as [rw [Hrw Hcw]].
+        { simpl. unfold derived_rel in Hder. unfold role_of.
+          destruct (find_decl (decls p) V) as [dv|]; [| discriminate]. simpl.
+          destruct (rrole dv); try discriminate; auto. }
+        exists rw. split; [| exact Hcw]. unfold view_rules. apply filter_In.
+        split; [exact Hrw |]. apply String.eqb_eq. symmetry. exact (consequence_head _ _ _ Hcw). }
+      exists ru'. split; [| exact Hcu']. apply in_flat_map. exists ru. split; [exact Hru | exact Hru']. }
+    assert (Hsrc0 : forall vs, In (R, vs) d -> exists r, In r (concat (strata p)) /\ consequence (in_db d) r (R, vs)).
+    { intros vs Hv. apply (Hsup (R, vs) Hv). simpl. destruct (role_of (decls p) R) as [[]|]; try discriminate; auto. }
+    apply orb_true_iff in Hrules as [Hrules0 | Hrules1].
+    - clear Hsrc. eapply key_from_rules; eauto. apply wf_defs, Hwf.
+    - clear Hsrc0. eapply key_from_rules; eauto. apply wf_defs, Hwf. }
   destruct Hin as [E | Hin]; [inversion E; subst; exact HR |].
   eapply (IH (K0 ++ [(R, ks)])); eauto.
   intros r' k' Hr'. apply in_app_or in Hr' as [Hr' | [E | []]]; [auto | inversion E; subst; exact HR].

@@ -109,6 +109,9 @@ type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos 
 
 type role = RInput | RState | RView | ROutput
 
+(* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
+type route_seg = RLit of string | RParam of string * sty
+
 type decl =
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
@@ -119,6 +122,9 @@ type decl =
       (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
   | DNominal of string * sty * expr option * pos
       (* [newtype UserId = int.], [refine Title = str where len(value) > 0.] *)
+  | DRoute of string * route_seg list * (string * sty) list * string * pos
+      (* [route POST "/toggle/{id: TodoId}" form(note: str) => toggle.]: method, path, form
+         fields, the view of the requests it decodes (Elab.expand_routes) *)
   | DUpdate of string * head * literal list
       (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
          relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
