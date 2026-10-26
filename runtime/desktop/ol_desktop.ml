@@ -439,7 +439,31 @@ let dying : (int, unit) Hashtbl.t = Hashtbl.create 8 (* killed: free them when t
 let pending : (string * C.value list) Queue.t = Queue.create ()
 
 let vint n = C.VInt (Z.of_int n)
-let vstr s = C.VStr s
+
+(* Every string the host hands the program is UTF-8 text, as LANGUAGE.md
+   promises programs (Platform.text_ok): what a process printed, a file's
+   name, a command's output. Bytes that are not (a Latin-1 file in a diff,
+   a program printing binary) become U+FFFD. The check is the verified
+   core's own (utf8_valid). *)
+let utf8_fix s =
+  if C.utf8_valid s then s
+  else begin
+    let b = Buffer.create (String.length s + 16) in
+    let n = String.length s in
+    let rec go i =
+      if i < n then begin
+        let d = String.get_utf_8_uchar s i in
+        let k = Uchar.utf_decode_length d in
+        if Uchar.utf_decode_is_valid d then Buffer.add_string b (String.sub s i k) else Buffer.add_string b "\xef\xbf\xbd";
+        go (i + max 1 k)
+      end
+    in
+    go 0;
+    let r = Buffer.contents b in
+    if C.utf8_valid r then r else String.map (fun c -> if Char.code c < 128 then c else '?') s
+  end
+
+let vstr s = C.VStr (utf8_fix s)
 let now () = Unix.gettimeofday ()
 let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
 
@@ -449,7 +473,7 @@ let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
 
 (* ---------- windows ---------- *)
 
-type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *) }
+type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *); mutable sent : string }
 
 let windows : (int, win) Hashtbl.t = Hashtbl.create 4
 let legacy = ref false (* the app has no window facts: one window, 0, titled by window_title *)
@@ -584,7 +608,13 @@ let jobs : (int, int * bool) Hashtbl.t = Hashtbl.create 8
 
 (* what a command prints, as text: at most 64 kB, without carriage returns *)
 let exec_text s =
-  let s = if String.length s > 65536 then String.sub s 0 65536 else s in
+  let max = 4 * 1024 * 1024 in
+  let s =
+    if String.length s <= max then s
+    else
+      let rec back i = if i > 0 && Char.code s.[i] land 0xC0 = 0x80 then back (i - 1) else i in
+      String.sub s 0 (back max)
+  in
   String.concat "" (String.split_on_char '\r' s)
 
 let exec ?(input = "") ?(to_page = false) id cmd cwd =
@@ -846,7 +876,7 @@ let open_window wid title =
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid)
     [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
-  Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
+  Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = "" };
   wv_set_html wid (page ())
 
 (* ---------- ticks ---------- *)
@@ -880,6 +910,22 @@ let tz_offset () =
 
 (* a tick on the given facts (without their tick id), the host's facts, and
    the window it is for *)
+(* Ticks run incrementally (IncrState.ist_tick, proved to be tick on the
+   state it carries: ist_tick_spec): the carried state is the one built for
+   the current program and state, or a new one (a reload, a restored
+   state); a page's tick (render) does not commit what it returns. *)
+let carried : (C.ist * C.prog * C.db) option ref = ref None
+(* OL_DESKTOP_FULL=1: full ticks (C.tick), to compare *)
+let full_ticks = Sys.getenv_opt "OL_DESKTOP_FULL" = Some "1"
+
+let ist_now () =
+  match !carried with
+  | Some (i, p, db) when p == (a ()).Olart.prog && db == !state -> i
+  | _ ->
+      let i = C.ist_new fuel (a ()).Olart.prog !state in
+      carried := Some (i, (a ()).Olart.prog, !state);
+      i
+
 let compute ~boot ?viewer (given : (string * C.value list) list) =
   let rid = next_rid () in
   let r = vint rid in
@@ -892,7 +938,14 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     @ (match viewer with Some w when declared "viewer" -> [ fact "viewer" [ r; vint w ] ] | _ -> [])
     @ List.filter_map (fun (n, vs) -> if declared n then Some (fact n (r :: vs)) else None) given
   in
-  C.tick fuel (a ()).Olart.prog !state inputs
+  if full_ticks then
+    match C.tick fuel (a ()).Olart.prog !state inputs with
+    | Some (st', out) -> Some (ist_now (), st', out)
+    | None -> None
+  else
+    match C.ist_tick (ist_now ()) inputs with
+    | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
+    | None -> None
 
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
@@ -901,7 +954,7 @@ let render ?(set_text = []) (w : win) =
   if w.primed then
     match compute ~boot:false ~viewer:w.wid [] with
     | None -> ()
-    | Some (_, out) ->
+    | Some (_, _, out) ->
         let b = Buffer.create 4096 in
         let rel name rows =
           Buffer.add_string b (json_string name);
@@ -919,7 +972,12 @@ let render ?(set_text = []) (w : win) =
         List.iter (fun name -> rel name (rows_of out name); Buffer.add_char b ',') page_rels;
         rel "set_text" (List.map (function _ :: r -> r | [] -> []) set_text);
         Buffer.add_string b "}})";
-        wv_eval w.wid (Buffer.contents b)
+        let js = Buffer.contents b in
+        (* the same page again (most ticks change nothing on it) is not sent *)
+        if js <> w.sent || set_text <> [] then begin
+          w.sent <- js;
+          wv_eval w.wid js
+        end
 
 let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windows
 
@@ -990,13 +1048,19 @@ let reconcile_windows out =
 
 (* one tick on the given facts; then what it asks for, and every window's page *)
 let tick ?viewer (given : (string * C.value list) list) =
+  let t0 = Unix.gettimeofday () in
+  Fun.protect ~finally:(fun () ->
+      if trace then Printf.printf "tick %s: %.1f ms (with the pages)
+%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.))
+  @@ fun () ->
   match compute ~boot:(not !booted) ?viewer given with
   | None -> prerr_endline "a tick did not reach a fixpoint within the fuel bound (rolled back)"
-  | Some (st', out) ->
+  | Some (i, st', out) ->
       booted := true;
       last_real := now ();
       let changed = st' <> !state in
       state := st';
+      carried := Some (i, (a ()).Olart.prog, st');
       if changed then save_state ();
       let rows = rows_of out in
       reconcile
@@ -1221,8 +1285,16 @@ let vterm id =
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t = { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = "" } in
           Hashtbl.replace vterms id t;
-          (* what it showed before goes to its scrollback: the new process starts on a clear screen *)
-          if saved <> None then term_tick id t [ ("resume", []) ];
+          (* what it showed before goes to its scrollback: the new process starts on a clear screen;
+             a terminal saved before it had a terminal program (its text only) has that text *)
+          (if saved <> None then term_tick id t [ ("resume", []) ]
+           else
+             match Hashtbl.find_opt hist id with
+             | Some (q, _) when not (Queue.is_empty q) ->
+                 let s = String.concat "" (List.of_seq (Queue.to_seq q)) in
+                 let cut = utf8_cut s in
+                 term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
+             | _ -> ());
           Some t)
 
 let term_feed id data =
@@ -1342,8 +1414,9 @@ and drain () =
       if kind = ev_data then (
         match Hashtbl.find_opt by_handle h with
         | Some p when current p ->
-            page_data p.id data;
+            (* the terminal first: one made now takes what was printed before (hist) *)
             term_feed p.id data;
+            page_data p.id data;
             record p.id data;
             scan p data
         | _ -> ())
@@ -1499,7 +1572,7 @@ let guarded f =
 (* the windows the app's state asks for when it starts: those its window
    facts name, or else the one window of an app without them *)
 let open_initial_windows () =
-  let out = match compute ~boot:false [] with Some (_, out) -> out | None -> [] in
+  let out = match compute ~boot:false [] with Some (_, _, out) -> out | None -> [] in
   match List.filter_map (function [ C.VInt id; C.VStr t ] -> Some (Z.to_int id, t) | _ -> None) (rows_of out "window") with
   | [] ->
       legacy := true;
@@ -1544,7 +1617,7 @@ let () =
         | a' -> app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; wv_set_html w.wid (page ())) windows);
+       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; wv_set_html w.wid (page ())) windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->
