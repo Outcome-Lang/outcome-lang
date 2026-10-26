@@ -489,6 +489,17 @@ extern "C" value ol_nw_create(value vwid, value title, value at_mouse) {
     ShowWindow(w->hwnd, SW_SHOWNOACTIVATE);
     SetWindowPos(w->hwnd, HWND_BOTTOM, -3000, 40, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     if (before) SetForegroundWindow(before);
+  } else if (Bool_val(at_mouse)) {
+    // a window torn off: at the mouse, following it while the button is down
+    // (as the web view's windows do)
+    POINT p;
+    GetCursorPos(&p);
+    SetWindowPos(w->hwnd, HWND_TOP, p.x - FOLLOW_DX, p.y - FOLLOW_DY, 0, 0, SWP_NOSIZE);
+    ShowWindow(w->hwnd, SW_SHOWNORMAL);
+    if (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) {
+      follow_hwnd = w->hwnd;
+      SetTimer(msg_hwnd, FOLLOW_TIMER, 10, nullptr);
+    }
   } else
     ShowWindow(w->hwnd, SW_SHOWNORMAL);
   CAMLreturn(Val_unit);
