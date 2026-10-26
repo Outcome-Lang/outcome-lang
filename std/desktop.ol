@@ -38,6 +38,15 @@
 //                                    and olhost.text.watch(id, cb)
 //   piped(rid, id, code)             it ended with this code
 //
+// The app's command line, `APP cli WORDS...` (the app must be running; the
+// host checks a secret token in the app's data directory):
+//   cli(rid, conn, words)            a request: its words, tab-separated
+//   cli_reply(rid, conn, text)       the answer (printed; text starting with
+//                                    "error:" makes the command fail); one the
+//                                    app leaves unanswered fails as unknown.
+//                                    `APP cli read ID` is the host's: what
+//                                    terminal ID shows, as text
+//
 // Files:
 //   read_text(rid, id, path)         read a file (at most 4 MB) to the pages, as
 //                                    a pipe's output is: olhost.text.get(id)
@@ -126,6 +135,8 @@ input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)
+input  cli(rid: int, conn: int, words: str)
+output cli_reply(rid: int, conn: int, text: str)
 output read_text(rid: int, id: int, path: str)
 input  text_read(rid: int, id: int, code: int)
 output write_text(rid: int, id: int, path: str, text: str)

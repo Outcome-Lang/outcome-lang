@@ -1798,6 +1798,8 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
     ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
     ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
+    ("cli", (RInput, [ TyInt; TyInt; TyStr ]), "input cli(rid: int, conn: int, words: str)");
+    ("cli_reply", (ROutput, [ TyInt; TyInt; TyStr ]), "output cli_reply(rid: int, conn: int, text: str)");
     ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
     ("write_text", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output write_text(rid: int, id: int, path: str, text: str)");
     ("text_written", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input text_written(rid: int, id: int, code: int, msg: str)");
@@ -1821,7 +1823,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
     ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
-    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []) ]
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("cli", []) ]
 
 (* required, like the page's: one process per id, one title per window *)
 let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]

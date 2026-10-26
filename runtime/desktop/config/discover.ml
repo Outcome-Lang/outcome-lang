@@ -28,7 +28,7 @@ let () =
     write "cxx_flags.sexp" (cxx @ [ "-DWEBVIEW_EDGE" ]);
     write "link_flags.sexp"
       (List.concat_map (fun l -> [ "-cclib"; l ])
-         [ "-lole32"; "-lshell32"; "-lshlwapi"; "-luser32"; "-lversion"; "-ladvapi32"; "-lcomctl32" ]
+         [ "-lole32"; "-lshell32"; "-lshlwapi"; "-luser32"; "-lversion"; "-ladvapi32"; "-lcomctl32"; "-lws2_32" ]
       (* the C++ runtime in the executable, not beside it (flexlink resolves
          symbols itself, so it gets the archive) *)
       @ List.concat_map (fun l -> [ "-cclib"; l ]) (List.map windows_path [ cxx_lib "libstdc++.a" ]))

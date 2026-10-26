@@ -10,7 +10,7 @@
  (libraries oc_core olart zarith unix)
  (foreign_stubs
   (language c)
-  (names pty_stubs)
+  (names pty_stubs cli_stubs)
   (flags (:standard (:include c_flags.sexp))))
  (foreign_stubs
   (language cxx)

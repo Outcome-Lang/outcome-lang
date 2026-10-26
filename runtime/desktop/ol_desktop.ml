@@ -57,6 +57,8 @@ external wv_window : int -> string -> unit = "ol_wv_window"
 external open_url : string -> unit = "ol_open_url"
 external wv_navigate : int -> string -> unit = "ol_wv_navigate"
 external wv_quit : unit -> unit = "ol_wv_quit"
+external cli_start : unit -> int = "ol_cli_start"
+external cli_reply : int -> string -> unit = "ol_cli_reply"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
 external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
 external pty_write : int -> string -> unit = "ol_pty_write"
@@ -72,6 +74,7 @@ let ev_notice = 2
 let ev_exec = 4
 let ev_picked = 5
 let ev_closed = 6
+let ev_cli = 7
 
 (* ---------- JSON, as much as the page sends ---------- *)
 
@@ -242,15 +245,23 @@ let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt 
 
 (* the app: the first argument, or else APP.olapp beside this executable
    (APP its own name), so a packaged app is the host renamed, and its app *)
-let app_file =
-  let beside = Filename.remove_extension Sys.executable_name ^ ".olapp" in
+(* the arguments that are not options; `cli` and what follows are the
+   command line's words *)
+let positionals =
   let rec values = function
     | ("--data" | "--package") :: _ :: r -> values r
-    | a :: r when String.length a > 0 && a.[0] = '-' -> values r
+    | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
   in
-  match values (List.tl args) with
+  values (List.tl args)
+
+let rec split_cli = function "cli" :: words -> ([], Some words) | a :: r -> let b, w = split_cli r in (a :: b, w) | [] -> ([], None)
+let cli_words = snd (split_cli positionals)
+
+let app_file =
+  let beside = Filename.remove_extension Sys.executable_name ^ ".olapp" in
+  match fst (split_cli positionals) with
   | f :: _ -> f
   | [] when Sys.file_exists beside -> beside
   | [] ->
@@ -655,6 +666,77 @@ let open_web url =
   let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
   if (starts "https://" || starts "http://") && not (String.exists (fun c -> Char.code c < 32) url) then open_url url
 
+(* ---------- the command line ---------- *)
+
+(* `APP cli WORDS...` talks to the running app: the port and a secret token
+   are in cli.json in its data directory; a request is the token and the
+   words, tab-separated, on one line. "read ID" is answered by the host
+   (what a terminal shows); everything else is the app's input
+   cli(rid, conn, words), answered by its cli_reply(rid, conn, text). *)
+let cli_file () = Filename.concat data_dir "cli.json"
+let cli_token = ref ""
+let cli_answered = ref false
+
+let random_token () =
+  Random.self_init ();
+  String.init 32 (fun _ -> "0123456789abcdef".[Random.int 16])
+
+let start_cli () =
+  match cli_start () with
+  | port ->
+      cli_token := random_token ();
+      (try
+         mkdir_p data_dir;
+         write_file (cli_file ()) (Printf.sprintf "{\"port\":%d,\"token\":\"%s\"}\n" port !cli_token)
+       with Sys_error m -> Printf.eprintf "could not write %s: %s\n%!" (cli_file ()) m)
+  | exception Failure m -> Printf.eprintf "the command line is off: %s\n%!" m
+
+(* a request: the token, then the words *)
+let cli_request conn line =
+  match String.split_on_char '\t' line with
+  | tok :: words when tok = !cli_token && !cli_token <> "" -> (
+      match words with
+      | [ "read"; id ] -> (
+          match int_of_string_opt id with
+          | Some id -> (
+              match Hashtbl.find_opt snapshots id with
+              | Some t -> cli_reply conn (t ^ "\n")
+              | None ->
+                  if Hashtbl.mem hist id then cli_reply conn "error: that session has not been shown in a window yet\n"
+                  else cli_reply conn "error: no such session\n")
+          | None -> cli_reply conn "error: read takes a session's id (terminol cli ls)\n")
+      | _ -> Queue.add ("cli", [ vint conn; vstr (String.concat "\t" words) ]) pending)
+  | _ -> cli_reply conn "error: wrong token (is this the app's own command line?)\n"
+
+(* the client: send the words, print the answer *)
+let run_cli words =
+  let conf = try parse_json (read_file (cli_file ())) with Sys_error _ | Bad_json -> JNull in
+  let field k = match conf with JObj fs -> List.assoc_opt k fs | _ -> None in
+  match (field "port", field "token") with
+  | Some (JNum port), Some (JStr token) -> (
+      let port = int_of_float port in
+          try
+            let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+            Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+            let req = String.concat "\t" (token :: words) ^ "\n" in
+            ignore (Unix.write_substring s req 0 (String.length req));
+            let b = Buffer.create 4096 and chunk = Bytes.create 65536 in
+            let rec loop () =
+              let n = Unix.read s chunk 0 65536 in
+              if n > 0 then (Buffer.add_subbytes b chunk 0 n; loop ())
+            in
+            (try loop () with Unix.Unix_error _ -> ());
+            Unix.close s;
+            let out = Buffer.contents b in
+            print_string out;
+            exit (if String.length out >= 6 && String.sub out 0 6 = "error:" then 1 else 0)
+          with Unix.Unix_error (e, _, _) ->
+            Printf.eprintf "%s is not running (%s)\n" !app.Olart.app_name (Unix.error_message e);
+            exit 1)
+      | _ ->
+          Printf.eprintf "%s is not running (no %s)\n" !app.Olart.app_name (cli_file ());
+          exit 1
+
 (* ---------- the page ---------- *)
 
 let replace_all ~sub ~by s =
@@ -873,6 +955,9 @@ let tick ?viewer (given : (string * C.value list) list) =
            wv_pick_folder (match viewer with Some w -> w | None -> -1) (Z.to_int key) t
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
+      List.iter
+        (function [ _; C.VInt conn; C.VStr t ] -> cli_answered := true; cli_reply (Z.to_int conn) t | _ -> ())
+        (rows "cli_reply");
       (* files: read to the pages (like a pipe), written from the app *)
       List.iter
         (function
@@ -903,7 +988,8 @@ let tick ?viewer (given : (string * C.value list) list) =
 
 let pumping = ref false
 
-(* every event waiting, one tick each *)
+(* every event waiting, one tick each; a command line's request the app did
+   not answer gets an answer saying so *)
 let pump () =
   if not !pumping then begin
     pumping := true;
@@ -912,7 +998,11 @@ let pump () =
         flush_titles ();
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
-          tick [ (name, vs) ]
+          cli_answered := false;
+          tick [ (name, vs) ];
+          match (name, vs) with
+          | "cli", C.VInt conn :: _ when not !cli_answered -> cli_reply (Z.to_int conn) "error: unknown command (try: terminol cli help)\n"
+          | _ -> ()
         done)
   end
 
@@ -948,6 +1038,7 @@ and drain () =
       end
       else if kind = ev_notice then Queue.add ("notice_clicked", [ vint code ]) pending
       else if kind = ev_picked then Queue.add ("folder_picked", [ vint code; vstr data ]) pending
+      else if kind = ev_cli then cli_request h data
       else if kind = ev_closed then begin
         let wid = match int_of_string_opt data with Some w -> w | None -> min_int in
         if wid >= browser_base / 2 then begin
@@ -1097,6 +1188,7 @@ let package out =
 
 let () =
   (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
+  (match cli_words with Some words -> run_cli words | None -> ());
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
   (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
   let has sub s =
@@ -1124,6 +1216,7 @@ let () =
   Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
   Printf.printf "state in %s\n%!" data_dir;
   load_scrollback ();
+  if declared "cli" then start_cli ();
   guarded open_initial_windows;
   started := true;
   wv_run ();
