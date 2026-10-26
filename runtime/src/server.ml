@@ -578,7 +578,7 @@ type limits = { in_facts : int; st_facts : int; width : int; vsize : int; name :
 let limits : limits option ref = ref None
 
 (* the sandbox's plan, its symbols, and its bound *)
-type sbox = { sb_cp : cplan; sb_sg : int -> Big_int_Z.big_int; sb_w : Big_int_Z.big_int }
+type sbox = { sb_cp : cplan; sb_keys : (rel * int list) list; sb_sg : int -> Big_int_Z.big_int; sb_w : Big_int_Z.big_int }
 
 let sbox : sbox option ref = ref None
 
@@ -831,9 +831,9 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  let over_quota b sp = not (commit_okb b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  let over_quota b sp = not (commit_okb b.sb_keys b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
   match !sbox with
-  | Some b when not (inputs_okb b.sb_cp b.sb_sg inputs) ->
+  | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
   | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
       failed "This request would take the full evaluator, which a sandbox does not run\n"
@@ -1778,19 +1778,25 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
        if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
        let cp = cplan_of p.Elab.prog in
-       if not (an_ok cp) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
+       (* the keys the bound may use: the state's (proved or not), checked
+          on what each tick commits, and the platform's inputs', checked on
+          each tick's inputs *)
+       let keys =
+         List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
+       in
+       if not (an_ok cp keys) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
        let n = Big_int_Z.big_int_of_int in
-       let sg = sandbox_symbols cp (n l.vsize) (n l.in_facts) (n l.st_facts) in
-       if not (sandbox_ok cp sg) then refuse "the bound's symbols do not meet its constraints";
-       let w = sandbox_W cp sg in
+       let sg = sandbox_symbols cp keys (n l.vsize) (n l.in_facts) (n l.st_facts) in
+       if not (sandbox_ok cp keys sg) then refuse "the bound's symbols do not meet its constraints";
+       let w = sandbox_W cp keys sg in
        Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d\n%!"
          (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize;
        if Big_int_Z.gt_big_int w (n !tick_limit) then
          refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
-       if not (state_okb cp sg (db_of st)) then
+       if not (state_okb cp keys sg (db_of st)) then
          refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d)" l.st_facts l.vsize);
        limits := Some l;
-       sbox := Some { sb_cp = cp; sb_sg = sg; sb_w = w }
+       sbox := Some { sb_cp = cp; sb_keys = keys; sb_sg = sg; sb_w = w }
    | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. A sandbox runs

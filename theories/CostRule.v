@@ -63,6 +63,7 @@ Definition rule_K (r : rule) : nat :=
 
 Section Rule.
   Variable ct sz : rel -> bexp.
+  Variable kz : rel -> list (list nat).
   Variables A L MCc n : nat.
 
   (** A rule's cost, number of facts and largest value; [lg] bounds
@@ -73,7 +74,7 @@ Section Rule.
     | Some (x, _) =>
         Some (BAdd (BC (MCc + 3)) (BMul (ct x) (BC (A + 2))), ct x, sz x)
     | None =>
-        match lbound ct sz A L K MCc n [] (body r), lgamma sz n [] (body r) with
+        match lbound ct sz kz A L K MCc n [] (body r), lgamma sz n [] (body r) with
         | Some (cb, sb), Some Gf =>
             match ebounds n Gf (head_args r) with
             | Some hs =>
@@ -86,10 +87,10 @@ Section Rule.
                 | Some e =>
                     match ebound n Gf e with
                     | Some (se, ce) =>
-                        let kz := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs)) in
+                        let kzb := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs)) in
                         let vz := flat se in
                         Some (BAdd res (BAdd cb (BAdd (BC 1) (BAdd (BMul sb (BAdd (BC 4) (BAdd argc (BMul (BC K) ce))))
-                                (BMul (BC 20) (BMul (BAdd kz (BAdd vz (BC 2))) (BMul lg (BAdd sb (BC 1)))))))),
+                                (BMul (BC 20) (BMul (BAdd kzb (BAdd vz (BC 2))) (BMul lg (BAdd sb (BC 1)))))))),
                               sb, BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
                     | None => None
                     end
@@ -188,11 +189,12 @@ Qed.
 
 Section RuleProof.
   Variable ct sz : rel -> bexp.
+  Variable kz : rel -> list (list nat).
   Variables A L MCc n : nat.
   Variable sg : nat -> nat.
 
   Definition rsols (r : rule) : bexp :=
-    match lbound ct sz A L (rule_K r) MCc n [] (body r) with Some (_, sb) => sb | None => BC 0 end.
+    match lbound ct sz kz A L (rule_K r) MCc n [] (body r) with Some (_, sb) => sb | None => BC 0 end.
 
 End RuleProof.
 
@@ -224,21 +226,22 @@ Qed.
 
 Section RuleThm.
   Variable ct sz : rel -> bexp.
+  Variable kz : rel -> list (list nat).
   Variables A L MCc n : nat.
   Variable sg : nat -> nat.
 
   Theorem plan_out_le : forall r KS m lg c cnt z,
-    rbound ct sz A L MCc n lg r = Some (c, cnt, z) ->
-    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> (forall k, In k KS -> vsize k <= L) ->
+    rbound ct sz kz A L MCc n lg r = Some (c, cnt, z) ->
+    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> (forall k, In k KS -> vsize k <= L) ->
     (forall x, In x (body_rels (body r)) -> In (VStr x) KS) ->
     (forall x, bfresh n (sz x) = true) ->
-    logk (beval sg (rsols ct sz A L MCc n r)) <= beval sg lg ->
+    logk (beval sg (rsols ct sz kz A L MCc n r)) <= beval sg lg ->
     plan_out_c m (compile_rule r) <= beval sg c /\
     length (plan_out m (compile_rule r)) <= beval sg cnt /\
     forall f, In f (plan_out m (compile_rule r)) ->
       fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ forall v, In v (snd f) -> vsize v <= beval sg z.
   Proof.
-    intros r KS m lg c cnt z Hb Hm Hnd HKL HKS Hz Hlg.
+    intros r KS m lg c cnt z Hb Hm Hnd Hkf HKL HKS Hz Hlg.
     pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
     unfold rbound in Hb. unfold compile_rule.
     destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hcb.
@@ -258,15 +261,15 @@ Section RuleThm.
         destruct (Hf f Hin) as [Ef [_ [_ HZ]]]. split; [rewrite Ef; symmetry; exact Hh |].
         split; [lia | exact HZ].
     - set (K := rule_K r) in *.
-      destruct (lbound ct sz A L K MCc n [] (body r)) as [[cb sb]|] eqn:Hl1; [| discriminate].
+      destruct (lbound ct sz kz A L K MCc n [] (body r)) as [[cb sb]|] eqn:Hl1; [| discriminate].
       destruct (lgamma sz n [] (body r)) as [Gf|] eqn:Hg1; [| discriminate].
       destruct (ebounds n Gf (head_args r)) as [hs|] eqn:Hh; [| discriminate].
-      assert (Hrs : rsols ct sz A L MCc n r = sb) by (unfold rsols; fold K; rewrite Hl1; reflexivity).
+      assert (Hrs : rsols ct sz kz A L MCc n r = sb) by (unfold rsols; fold K; rewrite Hl1; reflexivity).
       rewrite Hrs in Hlg.
       assert (G0 : gfresh n []) by (intros y q []).
       assert (E0 : envb [] (combine [] []) sg) by (intros y q Hy; discriminate).
       assert (HK0 : 1 + length (@nil string) + lvars (body r) <= K) by (unfold K, rule_K; cbn; lia).
-      destruct (rexec_c_le ct sz A L K MCc n sg (body r) KS (ix_rels [] (body r)) [] [] m [] cb sb Hl1 G0 E0 eq_refl Hm Hnd HKS Hz HK0)
+      destruct (rexec_c_le ct sz kz A L K MCc n sg (body r) KS (ix_rels [] (body r)) [] [] m [] cb sb Hl1 G0 E0 eq_refl Hm Hnd Hkf HKS Hz HK0)
         as [Rc Rl].
       rewrite Hcb in Rc, Rl. cbn [fst] in Rc, Rl.
       assert (Env : forall sv, In sv (rexec (resolve_plan m p) []) ->
@@ -300,7 +303,7 @@ Section RuleThm.
         split; [eapply eval_exprs_len; eauto | apply C2, Hv]. }
       set (argc := sumb (map (fun p => BAdd (BC 1) (BMul (BC K) (snd p))) hs)) in *.
       set (argz := maxb (map (fun p => flat (fst p)) hs)) in *.
-      set (kz := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs))) in *.
+      set (kzb := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs))) in *.
       destruct (ragg r) as [e|] eqn:Ha.
       + destruct (ebound n Gf e) as [[se ce]|] eqn:He; [| discriminate]. injection Hb as <- <- <-.
         cbn [option_map].
@@ -317,7 +320,7 @@ Section RuleThm.
         assert (Lpairs : length pairs <= length sl).
         { unfold pairs. rewrite length_flat_map. eapply Nat.le_trans; [apply list_sum_mul_le with (k := 1) | lia].
           intros sv _. destruct (ceval_list sv (map (cexp cx) (head_args r))), (ceval sv (cexp cx e)); cbn; lia. }
-        assert (Bp : kvbd (beval sg kz) (beval sg (flat se)) pairs).
+        assert (Bp : kvbd (beval sg kzb) (beval sg (flat se)) pairs).
         { intros [k0 v0] Hin. unfold pairs in Hin. apply in_flat_map in Hin as [sv [Hsv Hin]].
           destruct (ceval_list sv (map (cexp cx) (head_args r))) as [k1|] eqn:E1; [| contradiction].
           destruct (ceval sv (cexp cx e)) as [v1|] eqn:E2; [| contradiction].
@@ -326,7 +329,7 @@ Section RuleThm.
         assert (Lg : logk (length pairs) <= beval sg lg).
         { eapply Nat.le_trans; [apply logk_mono; eapply Nat.le_trans; [exact Lpairs | exact Rl] | exact Hlg]. }
         pose proof (apply_agg_c_le _ _ pairs Bp) as Ag.
-        assert (Ag' : apply_agg_c pairs <= 20 * (beval sg kz + beval sg (flat se) + 2) * beval sg lg * (beval sg sb + 1)).
+        assert (Ag' : apply_agg_c pairs <= 20 * (beval sg kzb + beval sg (flat se) + 2) * beval sg lg * (beval sg sb + 1)).
         { eapply Nat.le_trans; [exact Ag |].
           apply Nat.mul_le_mono; [apply Nat.mul_le_mono_l; exact Lg | lia]. }
         assert (Hsum : list_sum (map (fun sv => 3 + ceval_list_c sv (map (cexp cx) (head_args r)) + ccost sv (cexp cx e)) sl) <=

@@ -189,12 +189,29 @@ End Stratum.
 (** A non-recursive stratum: its rules [sp_rules sp], each with its bound
     [rb r] given its [logk] symbol [lg r], and [lgs] for [logk] of the
     number of facts they make. *)
-Theorem stratum_le : forall ct sz ct' sz' A L MCc n sg KS sp m rb lg lgs fuel,
+(** Keys are kept by what leaves a relation's facts alone. *)
+Lemma kfun_index : forall kz rels m, kfun kz m -> kfun kz (rm_index rels m).
+Proof. intros kz rels m H r K f g HK Hf Hg. rewrite rm_get_index in Hf, Hg. apply (H r K f g HK Hf Hg). Qed.
+
+Lemma kfun_add_other : forall kz nd m, kfun kz m -> (forall f K, In f nd -> ~ In K (kz (fst f))) -> kfun kz (rm_add nd m).
+Proof.
+  intros kz nd m H Hnd r K f g HK Hf Hg.
+  assert (Ho : forall f0, In f0 nd -> fst f0 <> r) by (intros f0 Hf0 E; apply (Hnd f0 K Hf0); rewrite E; exact HK).
+  rewrite rm_get_add_other in Hf, Hg by exact Ho. apply (H r K f g HK Hf Hg).
+Qed.
+
+Lemma kfun_clear : forall kz rs m, kfun kz m -> kfun kz (rm_clear rs m).
+Proof.
+  intros kz rs m H r K f g HK Hf Hg. rewrite rm_get_clear in Hf, Hg. destruct (mem r rs); [destruct Hf |].
+  apply (H r K f g HK Hf Hg).
+Qed.
+
+Theorem stratum_le : forall ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel,
   (forall k, In k KS -> vsize k <= L) ->
-  mbd ct sz A L MCc sg KS m -> msorted m -> sp_own sp = false ->
+  mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> (forall h, In h (sp_heads sp) -> kz h = []) -> sp_own sp = false ->
   (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
-  (forall r, In r (sp_rules sp) -> rbound ct sz A L MCc n (lg r) r = Some (rb r)) ->
-  (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz A L MCc n r)) <= beval sg (lg r)) ->
+  (forall r, In r (sp_rules sp) -> rbound ct sz kz A L MCc n (lg r) r = Some (rb r)) ->
+  (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz A L MCc n r)) <= beval sg (lg r)) ->
   (forall r, In r (sp_rules sp) ->
      (forall x, In x (body_rels (body r)) -> In (VStr x) KS) /\ In (head r) (sp_heads sp) /\
      In (VStr (head r)) KS /\ length (head_args r) + 1 <= A) ->
@@ -218,9 +235,10 @@ Theorem stratum_le : forall ct sz ct' sz' A L MCc n sg KS sp m rb lg lgs fuel,
     Some (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
   mbd ct' sz' A L MCc sg KS
     (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
-  msorted (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)).
+  msorted (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
+  kfun kz (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)).
 Proof.
-  intros ct sz ct' sz' A L MCc n sg KS sp m rb lg lgs fuel HKL Hm Hs Hown Hempty Hrb Hlg Hr Hix Hz
+  intros ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel HKL Hm Hs Hkf Hkh Hown Hempty Hrb Hlg Hr Hix Hz
     rcost rcnt rsz NF FO Hlgs Hold Hnew.
   set (m1 := rm_index (sp_ix sp) m).
   assert (Hm1 : mbd ct sz A L MCc sg KS m1) by (apply mbd_index, Hm).
@@ -234,7 +252,8 @@ Proof.
   { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
     pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
     destruct (Hr r Hin) as [Hbr _].
-    pose proof (plan_out_le ct sz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 (fun x => sorted_nodup _ (msorted_index (sp_ix sp) m Hs x)) HKL Hbr Hz (Hlg r Hin)) as H.
+    pose proof (plan_out_le ct sz kz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 (fun x => sorted_nodup _ (msorted_index (sp_ix sp) m Hs x))
+                  (kfun_index kz (sp_ix sp) m Hkf) HKL Hbr Hz (Hlg r Hin)) as H.
     unfold rcost, rcnt, rsz. rewrite Erb. exact H. }
   assert (Houts : forall f, In f outs -> exists r, In r (sp_rules sp) /\ In f (plan_out m1 (compile_rule r))).
   { intros f Hf. unfold outs in Hf. rewrite flat_map_map in Hf. apply in_flat_map in Hf as [r [Hr' Hf]]. exists r. auto. }
@@ -252,7 +271,7 @@ Proof.
   assert (Eo : forall f, In f outs -> rm_get m1 (VStr (fst f)) = []).
   { intros f Hf. destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
     destruct (Ho f Hf') as [Ef _]. rewrite Ef. unfold m1. rewrite rm_get_index. apply Hempty, (Hr r Hin). }
-  split; [| split; [| split]].
+  split; [| split; [| split; [| split]]].
   - (* the cost *)
     unfold stratum_c. fold m1. fold outs.
     pose proof (rm_index_c_le' ct sz A L MCc sg KS HKL (sp_ix sp) m Hm Hix) as Ci.
@@ -304,4 +323,8 @@ Proof.
       * intros [fr fvs] Hf Ef. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
         destruct (Ho _ Hf') as [Efr _]. cbn [fst] in *. apply Hh. rewrite <- Ef, Efr. apply (Hr r Hin).
   - apply msorted_add, msorted_index, Hs.
+  - (* keys: the stratum adds facts only to its heads, which have none *)
+    apply kfun_add_other; [apply kfun_index, Hkf |]. intros f K Hf HK.
+    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef _].
+    rewrite Ef, (Hkh _ (proj1 (proj2 (Hr r Hin)))) in HK. exact HK.
 Qed.

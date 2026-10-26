@@ -300,6 +300,66 @@ Proof.
   - discriminate.
 Qed.
 
+(** ** Keys
+
+    [kz r]: column lists on which no two of [r]'s facts agree ([kfun]). A
+    literal whose patterns bind every column of one, or every column, is
+    matched by at most one fact. *)
+
+Definition kproj (K : list nat) (vs : list value) : list (option value) := map (fun i => nth_error vs i) K.
+
+Definition kfun (kz : rel -> list (list nat)) (m : rmap) : Prop :=
+  forall r K f g, In K (kz r) -> In f (rm_get m (VStr r)) -> In g (rm_get m (VStr r)) ->
+    kproj K (snd f) = kproj K (snd g) -> f = g.
+
+Definition pbound (E : env) (p : pat) : option value :=
+  match p with PConst c => Some c | PVar x => lookup E x | PWild => None end.
+
+Lemma match_at : forall ps E vs E1 k p v, match_pats E ps vs = Some E1 -> nth_error ps k = Some p ->
+  pbound E p = Some v -> nth_error vs k = Some v.
+Proof.
+  induction ps as [|q ps IH]; intros E vs E1 k p v Hm Hk Hp; [destruct k; discriminate |].
+  destruct vs as [|w vs]; [destruct q; discriminate |].
+  destruct k as [|k].
+  - cbn [nth_error] in *. injection Hk as <-. cbn [match_pats] in Hm. destruct q as [x | | c]; cbn [pbound] in Hp.
+    + rewrite Hp in Hm. destruct (value_eqb v w) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst. reflexivity.
+    + discriminate.
+    + injection Hp as <-. destruct (value_eqb c w) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst. reflexivity.
+  - cbn [nth_error] in *. cbn [match_pats] in Hm. destruct q as [x | | c].
+    + destruct (lookup E x) as [w'|] eqn:Ex.
+      * destruct (value_eqb w' w); [| discriminate]. eapply IH; eauto.
+      * eapply IH; [exact Hm | exact Hk |]. destruct p as [y | | c]; cbn [pbound] in *; auto.
+        cbn [lookup]. destruct (String.eqb y x) eqn:Eyx; [apply String.eqb_eq in Eyx; subst; congruence | exact Hp].
+    + eapply IH; eauto.
+    + destruct (value_eqb c w); [| discriminate]. eapply IH; eauto.
+Qed.
+
+Lemma bpat_pbound : forall G E sg p, envb G E sg -> bpat G p = true -> exists v, pbound E p = Some v.
+Proof.
+  intros G E sg p HE Hb. destruct p as [x | | c]; cbn [bpat pbound] in *; [| discriminate | eauto].
+  destruct (lookup G x) as [s|] eqn:Ex; [| discriminate]. destruct (HE x s Ex) as [v [Hv _]]. eauto.
+Qed.
+
+Definition kpats (G : list (string * shape)) (ps : list pat) (K : list nat) : bool :=
+  forallb (fun k => match nth_error ps k with Some p => bpat G p | None => false end) K.
+
+Definition keyed (kz : rel -> list (list nat)) (G : list (string * shape)) (r : rel) (ps : list pat) : bool :=
+  forallb (bpat G) ps || existsb (kpats G ps) (kz r).
+
+Lemma keyed_unique : forall kz G E sg m r ps f g E1 E2, keyed kz G r ps = true -> envb G E sg -> kfun kz m ->
+  In f (rm_get m (VStr r)) -> In g (rm_get m (VStr r)) -> fst f = r -> fst g = r ->
+  match_pats E ps (snd f) = Some E1 -> match_pats E ps (snd g) = Some E2 -> f = g.
+Proof.
+  intros kz G E sg m r ps [fr fvs] [gr gvs] E1 E2 Hk HE Hkf Hf Hg Ef Eg Mf Mg. cbn [fst snd] in *. subst fr gr.
+  unfold keyed in Hk. apply orb_true_iff in Hk as [Hk | Hk].
+  - rewrite (match_fixed _ ps fvs gvs _ _ (bpat_bound G _ sg ps HE Hk) Mf Mg). reflexivity.
+  - apply existsb_exists in Hk as [K [HK Hkp]]. apply (Hkf r K _ _ HK Hf Hg). cbn [snd].
+    unfold kproj. apply map_ext_in. intros k Hkk. unfold kpats in Hkp. rewrite forallb_forall in Hkp.
+    specialize (Hkp k Hkk). destruct (nth_error ps k) as [p|] eqn:Ep; [| discriminate].
+    destruct (bpat_pbound G E sg p HE Hkp) as [v Hv].
+    rewrite (match_at _ _ _ _ _ _ _ Mf Ep Hv), (match_at _ _ _ _ _ _ _ Mg Ep Hv). reflexivity.
+Qed.
+
 Lemma filter_le1 : forall {X : Type} (q : X -> bool) l, NoDup l ->
   (forall a b, In a l -> In b l -> q a = true -> q b = true -> a = b) -> length (filter q l) <= 1.
 Proof.
@@ -400,6 +460,7 @@ Section Bound.
       fact [A], longest name [L], longest slot list [K], one map operation
       [MCc]; [n] is the first symbol the bounds do not use. *)
   Variable ct sz : rel -> bexp.
+  Variable kz : rel -> list (list nat).
   Variables A L K MCc n : nat.
 
   Definition FZ (r : rel) : bexp := BAdd (BC (3 + L)) (sz r).
@@ -416,8 +477,8 @@ Section Bound.
     | LPos r ps :: ls' =>
         match lbound (map (fun x => (x, SL (sz r))) (pat_vars ps) ++ G) ls' with
         | Some (cb, sb) =>
-            if forallb (bpat G) ps then
-              (* every pattern bound: at most one fact matches *)
+            if keyed kz G r ps then
+              (* every pattern of a key bound: at most one fact matches *)
               Some (BAdd (BC 1) (BAdd (EC r) (BAdd (BMul (ct r) (ROW r)) (BAdd cb sb))), sb)
             else
               Some (BAdd (BC 1) (BAdd (EC r) (BMul (ct r) (BAdd (ROW r) (BAdd cb sb)))), BMul (ct r) sb)
@@ -519,13 +580,13 @@ Section Bound.
 
   Theorem rexec_c_le : forall ls KS rels cx sv m G cb sb,
     lbound G ls = Some (cb, sb) -> gfresh n G -> envb G (combine cx sv) sg -> length sv = length cx ->
-    mbd KS m -> (forall r, NoDup (rm_get m (VStr r))) ->
+    mbd KS m -> (forall r, NoDup (rm_get m (VStr r))) -> kfun kz m ->
     (forall r, In r (body_rels ls) -> In (VStr r) KS) -> (forall r, bfresh n (sz r) = true) ->
     1 + length cx + lvars ls <= K ->
     rexec_c (resolve_plan m (fst (cbody rels cx ls))) sv <= beval sg cb /\
     length (rexec (resolve_plan m (fst (cbody rels cx ls))) sv) <= beval sg sb.
   Proof.
-    induction ls as [|l ls IH]; intros KS rels cx sv m G cb sb Hb HG HE Hl Hm Hnd HKS Hz HK.
+    induction ls as [|l ls IH]; intros KS rels cx sv m G cb sb Hb HG HE Hl Hm Hnd Hkf HKS Hz HK.
     - cbn in Hb. injection Hb as <- <-. cbn. lia.
     - pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
       destruct l as [r ps | r ps | x e | e | x e]; cbn [lbound lvars body_rels] in Hb, HK, HKS.
@@ -565,10 +626,10 @@ Section Bound.
           destruct (exec_cols os sv (snd f)) as [sv'|] eqn:Ex; [| split; [nia | cbn; lia]].
           specialize (Cl sv' eq_refl). cbn [option_map] in Cm.
           destruct (IH KS rels cx1 sv' m _ cb' sb' Hb' (gfresh_pats r ps G HG (Hz r))
-                      (envb_pats r ps G _ _ _ HE Cm HZ) Cl Hm Hnd (fun r' Hr' => HKS r' (or_intror Hr')) Hz ltac:(lia))
+                      (envb_pats r ps G _ _ _ HE Cm HZ) Cl Hm Hnd Hkf (fun r' Hr' => HKS r' (or_intror Hr')) Hz ltac:(lia))
             as [I1 I2].
           rewrite Hp in I1, I2. cbn [fst] in I1, I2. split; nia. }
-        destruct (forallb (bpat G) ps) eqn:Hfb; injection Hb as <- <-.
+        destruct (keyed kz G r ps) eqn:Hfb; injection Hb as <- <-.
         * (* every pattern is bound: the candidates that match are one fact *)
           set (q := fun f : fact => String.eqb (fst f) r && match exec_cols os sv (snd f) with Some _ => true | None => false end).
           assert (Q1 : length (filter q cs) <= 1).
@@ -580,7 +641,7 @@ Section Bound.
             rewrite Hc in Cf, Cg. cbn [fst] in Cf, Cg.
             destruct (exec_cols os sv fvs) as [s1|]; [| discriminate]. destruct (exec_cols os sv gvs) as [s2|]; [| discriminate].
             cbn [option_map] in Cf, Cg.
-            rewrite (match_fixed _ ps fvs gvs _ _ (bpat_bound G _ sg ps HE Hfb) Cf Cg). reflexivity. }
+            exact (keyed_unique kz G _ sg m r ps (r, fvs) (r, gvs) _ _ Hfb HE Hkf (Hcs _ Hfi) (Hcs _ Hgi) eq_refl eq_refl Cf Cg). }
           split.
           -- assert (Hs : list_sum (map (fun f => 2 + scmp_c (fst f) r +
                       if String.eqb (fst f) r then
@@ -624,7 +685,7 @@ Section Bound.
         set (cs := ecands (VMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
         assert (Lcs : length cs <= beval sg (ct r)) by (eapply Nat.le_trans; [apply ecands_length; exact W | exact Hn]).
         assert (Hcs : forall f, In f cs -> In f (rm_get m (VStr r))) by (intros f Hin; eapply ecands_sub; eauto).
-        destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd (fun r' Hr' => HKS r' (or_intror Hr')) Hz ltac:(lia))
+        destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd Hkf (fun r' Hr' => HKS r' (or_intror Hr')) Hz ltac:(lia))
           as [I1 I2]. rewrite Hp in I1, I2. cbn [fst] in I1, I2.
         assert (Hs : list_sum (map (fun f => 2 + scmp_c (fst f) r + exec_cols_c (fst (ccols cx ps)) sv (snd f)) cs) <=
                      length cs * beval sg (ROW r)).
@@ -649,7 +710,7 @@ Section Bound.
         destruct (eval (combine cx sv) e) as [v|] eqn:Ev.
         * destruct (IH KS rels (x :: cx) (v :: sv) m ((x, s) :: G) cb' sb' Hb'
                       (gfresh_cons n G x s HG (proj1 (ebound_fresh e n G s ce He HG)))
-                      (envb_cons G (combine cx sv) sg x s v HE (Se v eq_refl)) ltac:(cbn; lia) Hm Hnd
+                      (envb_cons G (combine cx sv) sg x s v HE (Se v eq_refl)) ltac:(cbn; lia) Hm Hnd Hkf
                       (fun r' Hr' => HKS r' Hr') Hz ltac:(cbn [length]; lia)) as [I1 I2].
           rewrite Hp in I1, I2. cbn [fst] in I1, I2.
           assert (K * ecost (combine cx sv) e <= K * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
@@ -664,7 +725,7 @@ Section Bound.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
         destruct (ecost_ebound e n G s ce (combine cx sv) sg He HG HE) as [Ce _].
         pose proof (ccost_cexp e cx sv K Hl ltac:(lia)) as Cc.
-        destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd (fun r' Hr' => HKS r' Hr') Hz ltac:(lia)) as [I1 I2].
+        destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd Hkf (fun r' Hr' => HKS r' Hr') Hz ltac:(lia)) as [I1 I2].
         rewrite Hp in I1, I2. cbn [fst] in I1, I2.
         assert (K * ecost (combine cx sv) e <= K * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
         cbn [beval]. destruct (ceval sv (cexp cx e)) as [[| [|] | | | | | | |]|]; cbn [length]; split; lia.
@@ -686,7 +747,7 @@ Section Bound.
         { intros v Hin. pose proof (elems_size lv v Hin) as Sv.
           destruct (IH KS rels (x :: cx) (v :: sv) m ((x, SL (flat s)) :: G) cb' sb' Hb'
                       (gfresh_cons n G x (SL (flat s)) HG (flat_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
-                      (envb_cons G (combine cx sv) sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) ltac:(cbn; lia) Hm Hnd
+                      (envb_cons G (combine cx sv) sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) ltac:(cbn; lia) Hm Hnd Hkf
                       (fun r' Hr' => HKS r' Hr') Hz ltac:(cbn [length]; lia)) as [I1 I2].
           rewrite Hp in I1, I2. cbn [fst] in I1, I2. split; lia. }
         pose proof (elems_length lv) as Le.

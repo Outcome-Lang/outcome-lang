@@ -151,5 +151,5 @@ Extraction "runtime/core/oc_core.ml"
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody
-  fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb
+  fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
   an_scbs an_nb an_rb an_TB an_srules bevalN.
