@@ -16882,6 +16882,43 @@ let rec run_strata_ivm fuel sps d p m =
           | None -> None)
     else run_strata_ivm fuel sps' d p m
 
+(** val np_reads : nplan -> rel list **)
+
+let np_reads np =
+  np.np_rel :: (app (flat_map (fun r -> body_rels r.body) np.np_gens)
+                 (app (flat_map (fun k -> body_rels (snd k)) np.np_keeps)
+                   (match np.np_mode with
+                    | KAnti cs -> flat_map (fun r -> body_rels r.body) cs
+                    | _ -> [])))
+
+(** val next_step_q :
+    (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
+    list **)
+
+let next_step_q q m nps acc =
+  fold_left (fun st np -> if q np then st else next_one m st np) nps (((acc,
+    []), []), [])
+
+(** val skip_q : rmap -> rel list -> rmap -> nplan -> bool **)
+
+let skip_q p chp mf np =
+  match np.np_mode with
+  | KScan ->
+    (&&) (negb (mem0 np.np_rel chp))
+      (forallb (fun y -> facts_eqb (rm_get mf (VStr y)) (rm_get p (VStr y)))
+        (np_reads np))
+  | _ -> false
+
+(** val nskip : rmap option -> pstate -> rmap -> nplan -> bool **)
+
+let nskip po ps mf =
+  match po with
+  | Some p ->
+    (match ps.ps_dirty with
+     | Some chp -> skip_q p chp mf
+     | None -> (fun _ -> false))
+  | None -> (fun _ -> false)
+
 (** val citick_go_ivm :
     cplan -> rmap option -> int -> pstate -> db ->
     ((((pstate * db) * db) * db) * rmap) option **)
@@ -16900,7 +16937,7 @@ let citick_go_ivm cp po fuel ps inputs =
          | None -> run_strata_cp fuel cp.cp_strata dirty0 m with
    | Some mf ->
      let m1 = rm_index pl.ip_nix mf in
-     let (p, ch) = next_step m1 pl.ip_next m1 in
+     let (p, ch) = next_step_q (nskip po ps mf) m1 pl.ip_next m1 in
      let (p0, rm) = p in
      let (m2, ad) = p0 in
      Some (((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some

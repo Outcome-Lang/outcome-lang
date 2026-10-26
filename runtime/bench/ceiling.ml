@@ -954,6 +954,59 @@ let fz_trace file trace =
         Printf.printf "  stratum %3d (ivm=%b) runs %3d: maintained %.0f us, recomputed %.0f us\n" k
           (let (sp, prs) = List.nth cp.C.cp_strata k in C.sp_ivm_p sp prs) n a b) rows
 
+(* The next step over a Friendzi trace: rel_delta's cost per relation, its
+   mode, sizes, and how often its keep rules' relations changed since the
+   previous tick's next step. *)
+let fz_next file trace =
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
+  let p = Elab.compile ~file (read_file file) in
+  let cp = C.cplan_of p.Elab.prog in
+  let ip = cp.C.cp_ip in
+  let ic = open_in_bin trace in
+  let l : (string * C.db * C.db) list = Marshal.from_channel ic in
+  close_in ic;
+  let stats : (string, float ref * int ref * int ref * int ref * int ref * int ref) Hashtbl.t = Hashtbl.create 8 in
+  let ps = ref None and prev = ref None in
+  let tot_next = ref 0. and tot_q = ref 0. and pmf = ref None in
+  List.iter (fun (_kind, s, inputs) ->
+      let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
+      let dirty = Option.map (fun ch -> C.rs_of (C.fact_rels inputs @ ch)) ps0.C.ps_dirty in
+      let mf = Option.get (C.run_strata_c fuel ip.C.ip_strata dirty (C.rm_add inputs ps0.C.ps_map)) in
+      let m1 = C.rm_index ip.C.ip_nix mf in
+      tot_next := !tot_next +. time1 (fun () -> C.next_step m1 ip.C.ip_next m1);
+      let q = C.nskip !pmf ps0 mf in
+      tot_q := !tot_q +. time1 (fun () -> C.next_step_q q m1 ip.C.ip_next m1);
+      if C.next_step_q q m1 ip.C.ip_next m1 <> C.next_step m1 ip.C.ip_next m1 then failwith "next_step_q differs";
+      pmf := Some mf;
+      List.iter (fun (np : C.nplan) ->
+          let t = time1 (fun () -> C.rel_delta m1 np) in
+          let (_, rm) = C.rel_delta m1 np in
+          let brels = List.concat_map (fun (_, b) -> C.body_rels b) np.C.np_keeps in
+          let changed = match !prev with
+            | None -> true
+            | Some pm -> List.exists (fun r -> not (C.facts_eqb (C.rfacts pm r) (C.rfacts m1 r))) (np.C.np_rel :: brels) in
+          let (ti, n, sz, rmn, ch, _) =
+            try Hashtbl.find stats np.C.np_rel
+            with Not_found -> let e = (ref 0., ref 0, ref 0, ref 0, ref 0, ref 0) in Hashtbl.replace stats np.C.np_rel e; e in
+          ti := !ti +. t; incr n; sz := !sz + List.length (C.rfacts m1 np.C.np_rel);
+          rmn := !rmn + List.length rm; if changed then incr ch)
+        ip.C.ip_next;
+      prev := Some m1;
+      match C.citick cp fuel ps0 inputs with
+      | Some (((((ps', _), _), _))) -> ps := Some ps'
+      | None -> failwith "tick failed")
+    l;
+  Printf.printf "next_step total %.0f us, next_step_q %.0f us, over %d ticks\n" !tot_next !tot_q (List.length l);
+  let rows = Hashtbl.fold (fun k v acc -> (k, v) :: acc) stats [] in
+  let rows = List.sort (fun (_, (a, _, _, _, _, _)) (_, (b, _, _, _, _, _)) -> compare !b !a) rows in
+  List.iteri (fun i (k, (ti, n, sz, rmn, ch, _)) ->
+      if i < 25 then begin
+        let np = List.find (fun (np : C.nplan) -> np.C.np_rel = k) ip.C.ip_next in
+        let mode = match np.C.np_mode with C.KAll -> "all" | C.KAnti _ -> "anti" | C.KScan -> "scan" in
+        Printf.printf "  %-28s %-4s keeps %d gens %d: %.0f us, avg size %d, removed %d, keep rels changed %d/%d\n"
+          k mode (List.length np.C.np_keeps) (List.length np.C.np_gens) !ti (!sz / max 1 !n) !rmn !ch !n
+      end) rows
+
 let () =
   Gcconf.apply ();
   let dir = Sys.argv.(1) in
@@ -965,5 +1018,6 @@ let () =
   if mode = "fz" then fz_breakdown Sys.argv.(3) Sys.argv.(4);
   if mode = "ceiling" then ceiling dir;
   if mode = "fztrace" then fz_trace Sys.argv.(3) Sys.argv.(4);
+  if mode = "fznext" then fz_next Sys.argv.(3) Sys.argv.(4);
   if mode = "exprs" then exprs dir;
   if mode = "agg" then agg dir

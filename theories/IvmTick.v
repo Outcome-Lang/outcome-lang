@@ -462,6 +462,174 @@ Proof.
     split; [exact F |]. split; assumption.
 Qed.
 
+(** ** Next-step relations that cannot change
+
+    A relation's delta ([rel_delta]) depends only on the facts of the
+    relations its next rules read ([np_reads], [rel_delta_char]). When the
+    previous tick's next step left a relation unchanged (its delta was
+    empty), and every relation it reads has the same facts as then, its
+    delta is empty again ([rel_delta_nil]): the next step skips it
+    ([next_step_q_eq]). Done for relations whose removed facts come from a
+    scan of all their facts ([KScan]), where the delta costs the most. *)
+
+Lemma in_rmap_local : forall m f, rm_wf m -> (in_rmap m f = true <-> In f (rm_get m (VStr (fst f)))).
+Proof.
+  intros m f W. unfold in_rmap. rewrite existsb_exists. unfold first_key. split.
+  - intros [g [Hg Heq]]. unfold fact_eqb in Heq. destruct (fact_eq_dec f g) as [<-|]; [| discriminate].
+    apply (rm_first_spec m (fst f) _ f W) in Hg as [Hg _]. exact Hg.
+  - intros Hf. exists f. split; [| unfold fact_eqb; destruct (fact_eq_dec f f); congruence].
+    apply (rm_first_spec m (fst f) _ f W). split; [exact Hf | reflexivity].
+Qed.
+
+Lemma keep_holds_agree : forall m d f xs b, rm_wf m -> agree_on (fun y => In y (body_rels b)) m d ->
+  (keep_holds m f (xs, b) = true <-> keep_sem d xs b f).
+Proof.
+  intros m d f xs b W A. unfold keep_holds, keep_sem. cbn [fst snd].
+  destruct (match_pats [] (map PVar xs) (snd f)) as [E|] eqn:HE.
+  - rewrite (eval_body_ix_cov _ _ _ [] d) by (intros x Hx; apply mem_iff; exact Hx).
+    assert (Hix : ix_ok2 (ix_rels xs b) (body_rels b) (mk_index m []) d).
+    { apply ix_ok_agree; [exact W | |].
+      - intros x Hx. apply (proj2 (mem_iff _ _)). apply (ix_rels_body b xs x). apply (proj1 (mem_iff _ _)), Hx.
+      - intros r g Hr. apply A. apply (proj1 (mem_iff _ _)), Hr. }
+    split.
+    + intros H. exists E. split; [reflexivity |].
+      destruct (eval_body_ix (ix_rels xs b) (body_rels b) (mk_index m []) d b E) as [|E' l] eqn:Hl; [discriminate |].
+      exists E'. apply (eval_body_ix_iff _ _ _ _ Hix). rewrite Hl. left. reflexivity.
+    + intros [E0 [HE0 [E' HE']]]. injection HE0 as <-. apply (eval_body_ix_iff _ _ _ _ Hix) in HE'.
+      destruct (eval_body_ix (ix_rels xs b) (body_rels b) (mk_index m []) d b E); [contradiction | reflexivity].
+  - split; [discriminate | intros [E0 [HE0 _]]; discriminate].
+Qed.
+
+(** The relations a relation's next rules read, itself included. *)
+Definition np_reads (np : nplan) : list rel :=
+  np_rel np :: flat_map (fun r => body_rels (body r)) (np_gens np)
+    ++ flat_map (fun k => body_rels (snd k)) (np_keeps np)
+    ++ match np_mode np with KAnti cs => flat_map (fun r => body_rels (body r)) cs | _ => [] end.
+
+Definition gen_d (np : nplan) (d : db) (f : fact) : Prop := exists g, In g (np_gens np) /\ In f (rule_out d g).
+Definition lost_d (np : nplan) (d : db) (f : fact) : Prop := ~ exists k, In k (np_keeps np) /\ keep_sem d (fst k) (snd k) f.
+Definition rem_d (np : nplan) (d : db) (f : fact) : Prop :=
+  match np_mode np with
+  | KAll => False
+  | KAnti cs => (exists c, In c cs /\ In f (rule_out d c)) /\ lost_d np d f /\ ~ gen_d np d f
+  | KScan => (In f d /\ fst f = np_rel np) /\ lost_d np d f /\ ~ gen_d np d f
+  end.
+
+(** A relation's delta, from a database that agrees with the map on what it reads. *)
+Lemma rel_delta_char : forall rs x m d, rm_wf m -> keyed m ->
+  agree_on (fun y => In y (np_reads (nplan_of rs x))) m d ->
+  (forall f, In f (fst (rel_delta m (nplan_of rs x))) <-> gen_d (nplan_of rs x) d f /\ ~ (In f d /\ fst f = x)) /\
+  (forall f, In f (snd (rel_delta m (nplan_of rs x))) <-> rem_d (nplan_of rs x) d f).
+Proof.
+  intros rs x m d W K A. set (np := nplan_of rs x) in *.
+  assert (Ag : forall g, In g (np_gens np) -> agree_on (rule_rels g) m d).
+  { intros g Hg r h Hr. apply A. unfold np_reads. right. apply in_app_iff. left. apply in_flat_map. exists g. auto. }
+  assert (Ak : forall k, In k (np_keeps np) -> agree_on (fun y => In y (body_rels (snd k))) m d).
+  { intros k Hk r h Hr. apply A. unfold np_reads. right. apply in_app_iff. right. apply in_app_iff. left.
+    apply in_flat_map. exists k. auto. }
+  assert (Hgen : forall f, In f (norm (flat_map (flat_out m) (np_gens np))) <-> gen_d np d f).
+  { intros f. rewrite (proj1 (norm_spec _)), in_flat_map. unfold gen_d.
+    split; intros [g [Hg Hf]]; exists g; split; auto; apply (flat_out_agree m d g f W (Ag g Hg)); exact Hf. }
+  assert (Hgx : forall f, gen_d np d f -> fst f = x).
+  { intros f [g [Hg Hf]]. apply rule_out_iff, apply_rule_head in Hf. rewrite Hf. apply np_gens_iff in Hg. apply Hg. }
+  assert (Hlost : forall f, negb (existsb (keep_holds m f) (np_keeps np)) = true <-> lost_d np d f).
+  { intros f. rewrite negb_true_iff. unfold lost_d. split.
+    - intros H [[xs b] [Hk Hs]]. assert (existsb (keep_holds m f) (np_keeps np) = true).
+      { apply existsb_exists. exists (xs, b). split; [exact Hk |].
+        apply (keep_holds_agree m d f xs b W (Ak (xs, b) Hk)), Hs. }
+      congruence.
+    - intros H. destruct (existsb (keep_holds m f) (np_keeps np)) eqn:E; [| reflexivity]. exfalso. apply H.
+      apply existsb_exists in E as [[xs b] [Hk Hs]]. exists (xs, b). split; [exact Hk |].
+      apply (keep_holds_agree m d f xs b W (Ak (xs, b) Hk)), Hs. }
+  assert (Hx : In x (np_reads np)) by (left; reflexivity).
+  split.
+  - intros f. unfold rel_delta. cbn [fst]. rewrite filter_In, negb_true_iff, Hgen. split.
+    + intros [Hg Hi]. split; [exact Hg |]. intros [Hf Hfx].
+      assert (in_rmap m f = true).
+      { apply (in_rmap_local m f W). apply (proj2 (A (fst f) f ltac:(rewrite Hfx; exact Hx))). auto. }
+      congruence.
+    + intros [Hg Hn]. split; [exact Hg |]. destruct (in_rmap m f) eqn:E; [| reflexivity]. exfalso. apply Hn.
+      apply (in_rmap_local m f W) in E. pose proof (Hgx f Hg) as Hfx.
+      apply (proj1 (A (fst f) f ltac:(rewrite Hfx; exact Hx))) in E. rewrite <- Hfx. exact E.
+  - intros f. unfold rel_delta, rem_d. cbn [snd].
+    assert (Sg : StronglySorted flt (norm (flat_map (flat_out m) (np_gens np)))) by apply norm_spec.
+    destruct (np_mode np) as [|cs|] eqn:Em.
+    + split; intros [].
+    + rewrite (fresh_iff _ _ f (sorted_filter _ _ (proj2 (norm_spec _))) Sg), filter_In, Hlost, Hgen,
+        (proj1 (norm_spec _)), in_flat_map.
+      assert (Hc : (exists c, In c cs /\ In f (flat_out m c)) <-> (exists c, In c cs /\ In f (rule_out d c))).
+      { split; intros [c [Hc Hf]]; exists c; split; auto; apply (flat_out_agree m d c f W); auto;
+          intros r h Hr; apply A; unfold np_reads; rewrite Em; right; apply in_app_iff; right; apply in_app_iff; right;
+          apply in_flat_map; exists c; auto. }
+      rewrite Hc. tauto.
+    + rewrite (fresh_iff _ _ f (sorted_filter _ _ (proj2 (norm_spec _))) Sg), filter_In, Hlost, Hgen,
+        (proj1 (norm_spec _)).
+      unfold rfacts. change (np_rel np) with x. rewrite (A x f Hx). tauto.
+Qed.
+
+(** A map that agrees with one whose delta is empty on what a relation reads. *)
+Lemma rel_delta_nil : forall rs x m m', rm_wf m -> keyed m -> rm_wf m' -> keyed m' ->
+  (forall y, In y (np_reads (nplan_of rs x)) -> rm_get m (VStr y) = rm_get m' (VStr y)) ->
+  rel_delta m' (nplan_of rs x) = ([], []) -> rel_delta m (nplan_of rs x) = ([], []).
+Proof.
+  intros rs x m m' W K W' K' H Hd.
+  set (d := db_of m' (np_reads (nplan_of rs x))).
+  assert (A' : agree_on (fun y => In y (np_reads (nplan_of rs x))) m' d) by (apply db_of_agree, K').
+  assert (A : agree_on (fun y => In y (np_reads (nplan_of rs x))) m d) by (intros r f Hr; rewrite (H r Hr); apply A', Hr).
+  destruct (rel_delta_char rs x m d W K A) as [Ha Hr]. destruct (rel_delta_char rs x m' d W' K' A') as [Ha' Hr'].
+  rewrite Hd in Ha', Hr'. cbn [fst snd] in Ha', Hr'.
+  destruct (rel_delta m (nplan_of rs x)) as [a r]. cbn [fst snd] in Ha, Hr.
+  destruct a as [|f a]; [| exfalso; apply (proj2 (Ha' f)), Ha; left; reflexivity].
+  destruct r as [|f r]; [reflexivity | exfalso; apply (proj2 (Hr' f)), Hr; left; reflexivity].
+Qed.
+
+(** The next step, skipping the relations [q] picks. *)
+Definition next_step_q (q : nplan -> bool) (m : rmap) (nps : list nplan) (acc : rmap) : rmap * db * db * list rel :=
+  fold_left (fun st np => if q np then st else next_one m st np) nps (acc, [], [], []).
+
+Lemma next_step_q_eq : forall q m nps acc, (forall np, In np nps -> q np = true -> rel_delta m np = ([], [])) ->
+  next_step_q q m nps acc = next_step m nps acc.
+Proof.
+  intros q m nps acc. unfold next_step_q, next_step. generalize (acc, @nil fact, @nil fact, @nil rel) as st.
+  induction nps as [|np nps IH]; intros st H; [reflexivity |]. cbn [fold_left].
+  rewrite IH by (intros np' Hn; apply H; right; exact Hn). f_equal.
+  destruct (q np) eqn:Eq; [| reflexivity]. destruct st as [[[a1 b1] c1] e1]. unfold next_one.
+  rewrite (H np (or_introl eq_refl) Eq). reflexivity.
+Qed.
+
+(** After the next step, a relation it did not change had an empty delta. *)
+Lemma next_ch_nil : forall rs m xs acc ad rm ch acc' ad' rm' ch', keyed m ->
+  fold_left (next_one m) (map (nplan_of rs) xs) (acc, ad, rm, ch) = (acc', ad', rm', ch') ->
+  forall x, In x xs -> ~ In x ch' -> rel_delta m (nplan_of rs x) = ([], []).
+Proof.
+  intros rs m. induction xs as [|y xs IH]; intros acc ad rm ch acc' ad' rm' ch' K H x Hx Hc; [destruct Hx |].
+  cbn [map fold_left] in H.
+  destruct (next_one m (acc, ad, rm, ch) (nplan_of rs y)) as [[[acc1 ad1] rm1] ch1] eqn:E1.
+  destruct Hx as [<- | Hx]; [| exact (IH _ _ _ _ _ _ _ _ K H x Hx Hc)].
+  destruct (next_fold_props rs m xs _ _ _ _ _ _ _ _ K H) as [M _].
+  unfold next_one in E1. destruct (rel_delta m (nplan_of rs y)) as [a r] eqn:Hd.
+  destruct (nonempty a || nonempty r) eqn:Hn.
+  - injection E1 as _ _ _ <-. exfalso. apply Hc, M. left. reflexivity.
+  - apply orb_false_iff in Hn as [Ha Hr]. destruct a; [| discriminate]. destruct r; [reflexivity | discriminate].
+Qed.
+
+(** Which relations the next step may skip: with a previous final map [P]
+    and the relations [chp] the previous tick may have changed, a relation
+    scanned for removals that the previous next step left alone, and whose
+    relations read have the same facts in [mf] as in [P]. *)
+Definition skip_q (P : rmap) (chp : list rel) (mf : rmap) (np : nplan) : bool :=
+  match np_mode np with
+  | KScan => negb (mem (np_rel np) chp) &&
+             forallb (fun y => facts_eqb (rm_get mf (VStr y)) (rm_get P (VStr y))) (np_reads np)
+  | _ => false
+  end.
+
+Definition nskip (Po : option rmap) (ps : pstate) (mf : rmap) : nplan -> bool :=
+  match Po, ps_dirty ps with
+  | Some P, Some chp => skip_q P chp mf
+  | _, _ => fun _ => false
+  end.
+
 (** ** Incremental ticks that maintain strata *)
 
 Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstate) (inputs : db)
@@ -477,7 +645,7 @@ Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : psta
          end) with
   | Some mf =>
       let m1 := rm_index (ip_nix pl) mf in
-      let '(m2, ad, rm, ch) := next_step m1 (ip_next pl) m1 in
+      let '(m2, ad, rm, ch) := next_step_q (nskip Po ps mf) m1 (ip_next pl) m1 in
       Some (mk_pst (rm_clear (junk ++ irs) m2) (Some (junk ++ ch ++ irs)), norm ad,
             norm (flat_map (rfacts (ps_map ps)) junk ++ rm), norm (flat_map (rfacts mf) (ip_outs pl)), mf)
   | None => None
@@ -512,9 +680,40 @@ Definition cinv (p : prog) (P : rmap) (ps : pstate) : Prop :=
       (forall s, In s (strata p) -> sp_ivm (splan_of s) = true -> consistent P (splan_of s)) /\
       (forall x, In x ch -> ~ In x (flat_map heads (strata p))) /\
       (forall x, srels (strata p) x -> ~ In x ch ->
-         forall f, In f (rm_get (ps_map ps) (VStr x)) <-> In f (rm_get P (VStr x)))
+         forall f, In f (rm_get (ps_map ps) (VStr x)) <-> In f (rm_get P (VStr x))) /\
+      (forall x, In x (ip_nh (iplan_of p)) -> ~ In x ch ->
+         rel_delta (rm_index (ip_nix (iplan_of p)) P) (nplan_of (next_rules p) x) = ([], []))
   | None => True
   end.
+
+(** The relations [nskip] skips have an empty delta. *)
+Lemma skip_sound : forall p P ps chp mf x, cinv p P ps -> ps_dirty ps = Some chp -> rm_wf mf -> keyed mf ->
+  In x (ip_nh (iplan_of p)) -> skip_q P chp mf (nplan_of (next_rules p) x) = true ->
+  rel_delta (rm_index (ip_nix (iplan_of p)) mf) (nplan_of (next_rules p) x) = ([], []).
+Proof.
+  intros p P ps chp mf x [_ [_ Hc]] Hd W K Hx Hq. rewrite Hd in Hc. destruct Hc as [WP [KP [_ [_ [_ Hn]]]]].
+  unfold skip_q in Hq. destruct (np_mode (nplan_of (next_rules p) x)); try discriminate.
+  apply andb_true_iff in Hq as [Hm Hq]. apply negb_true_iff in Hm. rewrite forallb_forall in Hq.
+  apply (rel_delta_nil (next_rules p) x _ (rm_index (ip_nix (iplan_of p)) P)).
+  - apply rm_wf_index, W.
+  - apply keyed_index, K.
+  - apply rm_wf_index, WP.
+  - apply keyed_index, KP.
+  - intros y Hy. rewrite !rm_get_index. apply facts_eqb_eq, Hq, Hy.
+  - apply Hn; [exact Hx |]. intros C. apply (proj2 (mem_iff _ _)) in C. cbn [np_rel nplan_of] in Hm. congruence.
+Qed.
+
+Lemma next_q_eq : forall p Po ps mf,
+  (match Po with Some P => cinv p P ps /\ rm_wf mf /\ keyed mf | None => True end) ->
+  next_step_q (nskip Po ps mf) (rm_index (ip_nix (iplan_of p)) mf) (ip_next (iplan_of p)) (rm_index (ip_nix (iplan_of p)) mf)
+  = next_step (rm_index (ip_nix (iplan_of p)) mf) (ip_next (iplan_of p)) (rm_index (ip_nix (iplan_of p)) mf).
+Proof.
+  intros p Po ps mf HQ. apply next_step_q_eq. intros np Hnp Hq. unfold nskip in Hq.
+  destruct Po as [P|]; [| discriminate]. destruct (ps_dirty ps) as [chp|] eqn:Hd; [| discriminate].
+  destruct HQ as [HP [W K]].
+  change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) (ip_nh (iplan_of p))) in Hnp.
+  apply in_map_iff in Hnp as [x [<- Hx]]. exact (skip_sound p P ps chp mf x HP Hd W K Hx Hq).
+Qed.
 
 Lemma itick_ok_parts : forall p ps inputs, itick_ok (iplan_of p) ps inputs = true ->
   strata_sep (strata p) (uniq (heads (next_rules p))) = true /\
@@ -538,7 +737,7 @@ Qed.
 Lemma tick_inv_r : forall p P ps inputs ch, itick_ok (iplan_of p) ps inputs = true -> cinv p P ps ->
   ps_dirty ps = Some ch -> inv_r P (rs_of (fact_rels inputs ++ ch)) (rm_add inputs (ps_map ps)) (strata p).
 Proof.
-  intros p P ps inputs ch Hok [Wm [Km Hc]] Hd. rewrite Hd in Hc. destruct Hc as [WP [KP [Hcons [Hch Hx]]]].
+  intros p P ps inputs ch Hok [Wm [Km Hc]] Hd. rewrite Hd in Hc. destruct Hc as [WP [KP [Hcons [Hch [Hx _]]]]].
   destruct (itick_ok_parts p ps inputs Hok) as [_ [Hirs _]].
   split; [exact WP |]. split; [apply rm_wf_add, Wm |]. split; [exact KP |]. split; [apply keyed_add; assumption |].
   split; [exact Hcons |]. split.
@@ -546,6 +745,21 @@ Proof.
   - intros x Hs HD f. rewrite rs_of_In, in_app_iff in HD.
     rewrite (in_rm_add inputs (ps_map ps) x f Wm). rewrite <- (Hx x Hs) by tauto.
     split; [intros [H | [Hf Hfx]]; [exact H | exfalso; apply HD; left; apply fact_rels_In; exists f; auto] | auto].
+Qed.
+
+Lemma run_keyed : forall fuel ss Dopt m mf, rm_wf m -> keyed m ->
+  run_strata_cp fuel (plans_of (map splan_of ss)) Dopt m = Some mf -> rm_wf mf /\ keyed mf.
+Proof.
+  intros fuel ss. induction ss as [|s ss IH]; intros Dopt m mf W K Hr.
+  { cbn in Hr. injection Hr as <-. split; assumption. }
+  cbn [map plans_of run_strata_cp] in Hr. fold (plans_of (map splan_of ss)) in Hr.
+  replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) in Hr by reflexivity.
+  destruct (dirty_in Dopt (sp_reads (splan_of s))).
+  - replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) in Hr by reflexivity.
+    rewrite stratum_mp_eq in Hr.
+    destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| discriminate].
+    destruct (stratum_step fuel s m m1 W K Hs) as [W1 [K1 _]]. exact (IH _ m1 mf W1 K1 Hr).
+  - exact (IH _ m mf W K Hr).
 Qed.
 
 Theorem citick_ivm_eq : forall p Po fuel ps inputs, (match Po with Some P => cinv p P ps | None => True end) ->
@@ -563,7 +777,11 @@ Proof.
     destruct (itick_ok_parts p ps inputs Hok) as [Hsep _].
     apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
   rewrite Hrun.
-  destruct (run_strata_cp _ _ _ _) as [mf|]; [| reflexivity].
+  destruct (run_strata_cp _ _ _ _) as [mf|] eqn:Hr; [| reflexivity].
+  assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf /\ keyed mf | None => True end).
+  { destruct Po as [P|]; [| exact I]. pose proof HP as [Wm [Km _]].
+    split; [exact HP |]. apply (run_keyed fuel (strata p) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps)) mf); [apply rm_wf_add, Wm | apply keyed_add; assumption | exact Hr]. }
+  rewrite (next_q_eq p Po ps mf HQ).
   destruct (next_step _ _ _) as [[[m2 ad] rm] ch]. reflexivity.
 Qed.
 
@@ -595,6 +813,9 @@ Proof.
   unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cplan_of] in Hg.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
+  assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf' /\ keyed mf' | None => True end).
+  { destruct Po as [P|]; [| exact I]. split; [exact HP |]. exact (run_keyed fuel (strata p) dirty m mf' W0 K0 Hr). }
+  rewrite (next_q_eq p Po ps mf' HQ) in Hg.
   set (nh := uniq (heads (next_rules p))) in *.
   change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
   destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))
@@ -612,7 +833,7 @@ Proof.
   destruct (next_fold_props (next_rules p) m1 nh m1 [] [] [] m2 ad rm ch K1 Hn) as [_ [Cn [Fn [Wn Kn]]]].
   unfold cinv. cbn [ps_map ps_dirty].
   split; [apply rm_wf_clear, Wn, W1 |]. split; [apply keyed_clear, Kn, K1 |].
-  split; [exact Wf |]. split; [exact Kf |]. split; [exact Cf |]. split.
+  split; [exact Wf |]. split; [exact Kf |]. split; [exact Cf |]. split; [| split].
   - intros x Hx Hh. apply in_app_iff in Hx as [Hx | Hx].
     + unfold junk_of in Hx. destruct (ps_dirty ps) eqn:Hd; [destruct Hx |].
       apply filter_In in Hx as [_ Hx]. apply andb_true_iff in Hx as [_ Hx].
@@ -625,22 +846,10 @@ Proof.
     + exfalso. apply mem_iff, in_app_iff in E. apply Hx, in_app_iff. destruct E as [E | E]; [left | right; apply in_app_iff; right]; exact E.
     + rewrite Fn by (intros C; apply Hx, in_app_iff; right; apply in_app_iff; left; exact C).
       unfold m1. rewrite rm_get_index. reflexivity.
+  - intros x Hx Hc. apply (next_ch_nil (next_rules p) m1 nh m1 [] [] [] m2 ad rm ch K1 Hn x Hx).
+    intros C. apply Hc, in_app_iff. right. apply in_app_iff. left. exact C.
 Qed.
 
-Lemma run_keyed : forall fuel ss Dopt m mf, rm_wf m -> keyed m ->
-  run_strata_cp fuel (plans_of (map splan_of ss)) Dopt m = Some mf -> rm_wf mf /\ keyed mf.
-Proof.
-  intros fuel ss. induction ss as [|s ss IH]; intros Dopt m mf W K Hr.
-  { cbn in Hr. injection Hr as <-. split; assumption. }
-  cbn [map plans_of run_strata_cp] in Hr. fold (plans_of (map splan_of ss)) in Hr.
-  replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) in Hr by reflexivity.
-  destruct (dirty_in Dopt (sp_reads (splan_of s))).
-  - replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) in Hr by reflexivity.
-    rewrite stratum_mp_eq in Hr.
-    destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| discriminate].
-    destruct (stratum_step fuel s m m1 W K Hs) as [W1 [K1 _]]. exact (IH _ m1 mf W1 K1 Hr).
-  - exact (IH _ m mf W K Hr).
-Qed.
 
 Lemma keyed_build_rmap : forall d, keyed (build_rmap d).
 Proof. intros d r f H. apply (proj2 (build_rmap_ok d)) in H. apply H. Qed.
@@ -671,6 +880,9 @@ Proof.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
   destruct (run_keyed fuel (strata p) dirty m mf' W0 K0 Hr) as [Wf Kf].
+  assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf' /\ keyed mf' | None => True end).
+  { destruct Po as [P|]; [| exact I]. split; [exact HP |]. split; assumption. }
+  rewrite (next_q_eq p Po ps mf' HQ) in Hg.
   set (nh := uniq (heads (next_rules p))) in *.
   change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
   destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))

@@ -4527,6 +4527,16 @@ val stratum_ivm :
 val run_strata_ivm :
   int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
 
+val np_reads : nplan -> rel list
+
+val next_step_q :
+  (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
+  list
+
+val skip_q : rmap -> rel list -> rmap -> nplan -> bool
+
+val nskip : rmap option -> pstate -> rmap -> nplan -> bool
+
 val citick_go_ivm :
   cplan -> rmap option -> int -> pstate -> db ->
   ((((pstate * db) * db) * db) * rmap) option
