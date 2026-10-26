@@ -37,7 +37,17 @@ adding `not request(rid, "GET", "/")` and the like to unrelated rules.
   route, `answers` failing on any rule that binds with `=` or joins state on a path
   parameter, and the checker not knowing there is one request per tick (it found
   `tick(rid)` with `key ...()` in `std/ws.ol`, not in the HTTP docs).
-- Claude Haiku (subagent) solved most of them too, in 20-35 calls, with the same notes.
+- Claude Haiku (subagent) solved all five too (after the polls test was fixed to ask for
+  the two keys the task names), with a median of 7 checks to a proved program against
+  Sonnet's 3. Its failed checks were mostly keys (30 first errors) and answers (8).
+
+Final numbers (`runs/epoch-00/summary.md`): 27B solve 0%, mean score 37%, proved 11%;
+35B-A3B 0% / 14% / 9%; 9B 0% / 0% / 0%; Haiku and Sonnet 100%. The fal account ran out
+of credit during the extension to reservations and tickets, so the 27B has only the
+first three tasks, and 18 runs are left out as API failures (they never reached the
+model). With the Qwen models paused, the Claude subagents carry epochs 1 to 3, and for
+them the measure that moves is not the solve rate (at the ceiling) but how many checks
+it takes to get to a proved program, and which errors they are.
 
 ## Epoch 1: errors that name the fix (424c539, 2b2de68)
 
@@ -80,3 +90,36 @@ proves again, so nothing new is trusted:
 
 A naive program (views for routes, no catch-all, nothing restated) that failed both
 proofs before now proves as written. Every example and reference proves as before.
+
+## Epoch 3: main's types and routes (merge 59e56b7)
+
+Not written for this experiment: main grew, from a critique of the language, most of
+what the models had been missing, and this epoch measures it as is.
+
+- `route POST "/poll/{id: int}/vote/{oid: int}" => vote.` decodes a request into a
+  command view `vote(rid, id, oid)`, a `vote#bad(rid)` for a request of its shape whose
+  values do not decode, and `unrouted(rid)` for a request of no route's shape; the
+  compiler adds and proves `answers` for each. No more segment routing, restating routes,
+  or catch-all 404s kept in step with them.
+- `add` / `update` / `delete` / `keep R.` for keyed state: no hand-written `next` rules,
+  and the key's proof follows from their shape.
+- `refine Title = str where len(value) > 0 && len(value) <= 200.`, newtypes, enums with
+  values, `result`, exhaustive `match`.
+- Keys proved through views (`Static.unfold_rules`, proved in Rocq): the verified
+  version of half of epoch 2's unfolding.
+- `int(s)` is an `option<int>` (`some(n) = int(s)` in a body).
+
+The merge kept epochs 1 and 2. Two things it showed:
+
+- `some(n) = int(s)` hid from the checker that `n` is a function of `s`, so two rules
+  reading one segment no longer had one `n` (the tickets reference stopped proving). It
+  now compiles as the route decoder does (`n = %parse_int(s), show(n) == s`).
+- A test in main broke `notes` on purpose (a sign-in that does not replace an old
+  session) and expected `key session(token)` to fail; with epoch 2's unfolding it
+  proved, correctly: the sign-in view requires a fresh token. The test now breaks both.
+
+Polls written with routes, `refine`, `add`/`update`/`keep` (`pending/polls-routes.ol`)
+is about 75 lines against the reference's 130, and proved after one change: a 405 for
+other methods, written `unrouted(rid), request(rid, m, _), m != "GET", m != "POST"`,
+does not prove (the answers checker does not relate `unrouted` to the request it
+stands for); a view `odd_method(rid)` read with and without `not` does.
