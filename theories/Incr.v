@@ -26,6 +26,7 @@
     the state, and the outputs. [IncrProof.v] relates it to [tick]. *)
 
 From Stdlib Require Import String List Bool.
+From Stdlib Require Orders Mergesort.
 From OC Require Import Types Order Expr Rules.
 Import ListNotations.
 
@@ -34,7 +35,7 @@ Import ListNotations.
 Definition rfacts (m : rmap) (r : rel) : list fact := rm_get m (VStr r).
 
 (** Sets a relation's facts (without an index). *)
-Definition rm_set (m : rmap) (r : rel) (fs : list fact) : rmap := VMap.add (VStr r) (fs, None) m.
+Definition rm_set (m : rmap) (r : rel) (fs : list fact) : rmap := RMap.add (VStr r) (fs, None) m.
 
 Definition rm_clear (rs : list rel) (m : rmap) : rmap := fold_left (fun m r => rm_set m r []) rs m.
 
@@ -47,14 +48,28 @@ Fixpoint facts_eqb (a b : list fact) : bool :=
 
 Definition nonempty {A} (l : list A) : bool := match l with [] => false | _ => true end.
 
+(** A map's entries in the order of their relations' names (the map's own
+    key order, [rk_cmp], puts shorter names first). *)
+Module EntryOrder <: Orders.TotalLeBool'.
+  Definition t := (value * rentry)%type.
+  Definition leb (a b : t) : bool := match value_cmp (fst a) (fst b) with Gt => false | _ => true end.
+  Theorem leb_total : forall a b, leb a b = true \/ leb b a = true.
+  Proof.
+    intros a b. unfold leb. rewrite (value_cmp_antisym (fst a) (fst b)).
+    destruct (value_cmp (fst a) (fst b)); auto.
+  Qed.
+End EntryOrder.
+
+Module EntrySort := Mergesort.Sort EntryOrder.
+
 (** Every fact of a map (of the relations [keep] accepts), sorted. The
-    relations are taken in key order, which is the order of their names, so
-    the list is already sorted when each relation's facts are (they always
-    are in a map built by [rm_add]): [norm] then only checks it, instead of
-    sorting the whole state on every tick. *)
+    relations are taken in the order of their names (a sort of the map's
+    entries, one per relation), so the list is already sorted when each
+    relation's facts are (they always are in a map built by [rm_add]):
+    [norm] then only checks it, instead of sorting the whole state. *)
 Definition rm_facts (keep : rel -> bool) (m : rmap) : db :=
   norm (flat_map (fun p => match fst p with VStr r => if keep r then fst (snd p) else [] | _ => [] end)
-                 (VMap.elements m)).
+                 (EntrySort.sort (RMap.elements m))).
 
 (** ** Strata, re-evaluated only when what they read changed *)
 
@@ -97,10 +112,10 @@ Definition stratum_m (fuel : nat) (sp : splan) (m : rmap) : option rmap :=
     end.
 
 (** Sets of relation names. *)
-Definition rset := ValueSet.t.
-Definition rs_mem (x : rel) (s : rset) : bool := ValueSet.mem (VStr x) s.
-Definition rs_add_all (l : list rel) (s : rset) : rset := fold_left (fun s x => ValueSet.add (VStr x) s) l s.
-Definition rs_of (l : list rel) : rset := rs_add_all l ValueSet.empty.
+Definition rset := RSet.t.
+Definition rs_mem (x : rel) (s : rset) : bool := RSet.mem (VStr x) s.
+Definition rs_add_all (l : list rel) (s : rset) : rset := fold_left (fun s x => RSet.add (VStr x) s) l s.
+Definition rs_of (l : list rel) : rset := rs_add_all l RSet.empty.
 
 (** [None]: every relation counts as changed. *)
 Definition dirty_in (dirty : option rset) (rs : list rel) : bool :=
@@ -290,7 +305,7 @@ Definition itick_ok (pl : iplan) (ps : pstate) (inputs : db) : bool :=
 Definition junk_of (pl : iplan) (ps : pstate) : list rel :=
   match ps_dirty ps with
   | None => filter (fun r => negb (mem r (ip_nh pl)) && nonempty (rfacts (ps_map ps) r))
-              (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) [])
+              (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) [])
   | Some _ => []
   end.
 

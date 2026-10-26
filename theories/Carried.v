@@ -33,6 +33,8 @@
 From Stdlib Require Import ZArith String List Bool Sorting.Sorted.
 From Stdlib Require Import MSets FMapFacts SetoidList OrdersEx.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Props Protocol Incr IncrProof IncrState Replica Parallel Share.
+From OC Require IdMap.
+Import IdMap (ifind, ientry_facts, ifind_ag).
 Import ListNotations.
 Open Scope list_scope.
 
@@ -262,21 +264,23 @@ Qed.
 
 (** ** One relation's facts, from the carried map *)
 
-Definition ist_rows (i : ist) (r : rel) : db :=
-  match ist_ps i with
-  | Some ps =>
-      match ps_dirty ps with
-      | Some _ => if mem r (ip_hs (ist_plan i)) then [] else norm (rm_get (ps_map ps) (VStr r))
-      | None => norm (rm_get (ps_map ps) (VStr r))
-      end
-  | None => rows_of r (ist_db i)
+Definition ps_rows (i : ist) (ps : pstate) (r : rel) : db :=
+  match ps_dirty ps with
+  | Some _ => if mem r (ip_hs (ist_plan i)) then [] else norm (rm_get (ps_map ps) (VStr r))
+  | None => norm (rm_get (ps_map ps) (VStr r))
   end.
 
-Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
+Definition ist_rows (i : ist) (r : rel) : db :=
+  match ist_c i with
+  | COld ps _ => ps_rows i ps r
+  | CId T M _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
+  | CNone => rows_of r (ist_db i)
+  end.
+
+Lemma ps_rows_spec : forall i ps Po r, ist_cplan i = Plan.cplan_of (ist_prog i) -> ghost_ok i ps Po ->
+  ps_rows i ps r = rows_of r (ist_db i).
 Proof.
-  intros i r Hok. destruct Hok as [Hp [Hw [Hc _]]]. unfold ist_rows.
-  destruct (ist_ps i) as [ps|] eqn:E; [| reflexivity].
-  destruct Hc as [Hwf [Hdb Hps]].
+  intros i ps Po r Hp [Hwf [Hdb [Hps _]]]. unfold ps_rows.
   destruct ps as [m dty]. destruct Hps as [Ss [W Hc]]. cbn [ps_map ps_dirty] in *.
   destruct dty as [ch|].
   - destruct Hc as [Hsep [A [Hnh _]]].
@@ -291,6 +295,15 @@ Proof.
       intros C. apply mem_iff in C. congruence.
   - apply fsorted_unique; [apply norm_spec | apply sorted_filter, Ss |].
     intros f. rewrite (proj1 (norm_spec _)), rows_of_iff. apply Hc. exact I.
+Qed.
+
+Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
+Proof.
+  intros i r [Hp [Hi [Hw Hc]]]. unfold ist_rows.
+  destruct (ist_c i) as [| ps Po | T M chd Po]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) |].
+  destruct Hc as [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]].
+  rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
+  rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
 Qed.
 
 (** ** Keys, checked from the delta *)
@@ -368,7 +381,7 @@ Definition cst_db (c : cst) : db := ist_db (cs_ist c).
 Definition cst_prog (c : cst) : prog := ist_prog (cs_ist c).
 Definition cst_fuel (c : cst) : nat := ist_fuel (cs_ist c).
 Definition cst_rows (c : cst) (r : rel) : db := ist_rows (cs_ist c) r.
-Definition cst_carried (c : cst) : bool := match ist_ps (cs_ist c) with Some _ => true | None => false end.
+Definition cst_carried (c : cst) : bool := ist_carried (cs_ist c).
 
 Definition cst_ok (c : cst) : Prop :=
   ist_ok (cs_ist c) /\
@@ -427,9 +440,22 @@ Definition tick_views (c : cst) (i' : ist) (adds dels : db) : option (list view)
   | None => views_of (cs_viewers c) (ist_db i')
   end.
 
+(** [key_inc] on the new state's facts of [r], read ([ist_rows]) only when
+    the tick added a fact of [r]: with none, there is nothing to compare
+    ([key_inc_x_eq]). (Extracted OCaml is strict: an argument is computed
+    even when the function would not look at it.) *)
+Definition key_inc_x (adds : db) (i' : ist) (r : rel) (ks : list nat) : bool :=
+  match rows adds r with
+  | [] => true
+  | _ => key_inc adds (ist_rows i' r) r ks
+  end.
+
+Lemma key_inc_x_eq : forall adds i' r ks, key_inc_x adds i' r ks = key_inc adds (ist_rows i' r) r ks.
+Proof. intros adds i' r ks. unfold key_inc_x, key_inc. destruct (rows adds r); reflexivity. Qed.
+
 (** The keys still known to hold after a tick that added [adds]. *)
 Definition tick_kok (c : cst) (i' : ist) (adds : db) : list key :=
-  filter (fun k => key_inc adds (ist_rows i' (fst k)) (fst k) (snd k)) (cs_kok c).
+  filter (fun k => key_inc_x adds i' (fst k) (snd k)) (cs_kok c).
 
 (** One reaction ([IncrState.ist_tick]), as a step, and the outputs. *)
 Definition cst_tick (c : cst) (inputs : db) : option (cstep * db) :=
@@ -489,9 +515,9 @@ Proof.
       destruct Hv as [So Hv]. pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
       split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
       rewrite Ha, Hd. apply vw_update_ok; auto.
-    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. apply Hkey, Hin.
+    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq. apply Hkey, Hin.
   - unfold kinv, cst_db. cbn [sp_new cs_ist cs_kok cs_keys]. intros k Hin.
-    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. split; [apply (Hk k Hin) |].
+    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi. split; [apply (Hk k Hin) |].
     rewrite <- (Hkey k Hin). exact Hi.
 Qed.
 
@@ -645,13 +671,22 @@ Proof.
 Qed.
 
 (** A connection whose view changed: its view's diff. *)
+(* With few changed connections (a player joining), each one filters the
+   relation's facts directly ([view_rows]); building [rindex] for the whole
+   relation, old and new, costs more than a few filters. *)
 Definition full_entries (o n : cst) (wo wn : view) (r : rel) (i : nat) (ch : list Z) : list (Z * list string) :=
   match ch with
   | [] => []
   | _ :: _ =>
-      let mo := rindex i (cst_rows o r) in
-      let mn := rindex i (cst_rows n r) in
-      map (fun c => (c, sync_texts r (route mo (mget (vw_fwd wo) (VInt c))) (route mn (mget (vw_fwd wn) (VInt c))))) ch
+      let ro := cst_rows o r in
+      let rn := cst_rows n r in
+      if Nat.leb (length ch) 4 then
+        map (fun c => (c, sync_texts r (view_rows i (mget (vw_fwd wo) (VInt c)) ro)
+                                       (view_rows i (mget (vw_fwd wn) (VInt c)) rn))) ch
+      else
+        let mo := rindex i ro in
+        let mn := rindex i rn in
+        map (fun c => (c, sync_texts r (route mo (mget (vw_fwd wo) (VInt c))) (route mn (mget (vw_fwd wn) (VInt c))))) ch
   end.
 
 (** A connection whose view did not change: the changed facts it sees. *)
@@ -741,7 +776,8 @@ Lemma full_entries_eq : forall o n wo wn r i ch,
   map (fun c => (c, sync_texts r (view_rows i (mget (vw_fwd wo) (VInt c)) (cst_rows o r))
                                  (view_rows i (mget (vw_fwd wn) (VInt c)) (cst_rows n r)))) ch.
 Proof.
-  intros o n wo wn r i ch Ho Hn So Sn. destruct ch as [|c0 ch]; [reflexivity |]. unfold full_entries.
+  intros o n wo wn r i ch Ho Hn So Sn. destruct ch as [|c0 ch]; [reflexivity |]. unfold full_entries. cbv zeta.
+  destruct (Nat.leb (length (c0 :: ch)) 4); [reflexivity |].
   apply map_ext. intros c. rewrite !route_spec; [reflexivity | |];
     rewrite cst_rows_spec by assumption; apply sorted_filter; assumption.
 Qed.

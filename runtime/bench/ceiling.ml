@@ -146,7 +146,8 @@ let stratum_pieces ?(quiet = false) tag (sp : C.splan) m0 =
 (* Re-runs an incremental tick's strata (run_strata_c), timing each
    re-evaluated stratum and its rules. *)
 let breakdown_ps ?(top = max_int) name (pl : C.iplan) (ps : C.pstate) inputs =
-  let cp = { C.cp_ip = pl; C.cp_strata = C.plans_of pl.C.ip_strata } in
+  let sps = C.plans_of pl.C.ip_strata in
+  let cp = { C.cp_ip = pl; C.cp_strata = sps; C.cp_rd = C.readers_of sps; C.cp_next = List.map C.cnplan_of pl.C.ip_next; C.cp_hset = C.rs_of (pl.C.ip_hs @ pl.C.ip_nh) } in
   med (name ^ " itick") (fun () -> C.itick pl fuel ps inputs);
   med (name ^ " citick (plans)") (fun () -> C.citick cp fuel ps inputs);
   Printf.printf "ceiling %s citick minor_words=%.0f\n" name (words (fun () -> C.citick cp fuel ps inputs));
@@ -986,8 +987,8 @@ let fz_next file trace =
       tot_ix := !tot_ix +. time1 (fun () -> C.rm_index ip.C.ip_nix mf);
       tot_next := !tot_next +. time1 (fun () -> C.next_step m1 ip.C.ip_next m1);
       let q = C.nskip !pmf ps0 mf in
-      tot_q := !tot_q +. time1 (fun () -> C.next_step_q q m1 ip.C.ip_next m1);
-      if C.next_step_q q m1 ip.C.ip_next m1 <> C.next_step m1 ip.C.ip_next m1 then failwith "next_step_q differs";
+      tot_q := !tot_q +. time1 (fun () -> C.next_step_qc q m1 cp.C.cp_next m1);
+      if C.next_step_qc q m1 cp.C.cp_next m1 <> C.next_step m1 ip.C.ip_next m1 then failwith "next_step_q differs";
       pmf := Some mf;
       List.iter (fun (np : C.nplan) ->
           let t = time1 (fun () -> C.rel_delta m1 np) in
@@ -1039,7 +1040,7 @@ let fz_keep file trace =
               let ch = ref [] and m1 = ref m1 in
               List.iter (fun r ->
                   if C.facts_eqb (C.rfacts m r) (C.rfacts !m1 r) then
-                    (match C.VMap.find (C.VStr r) m with Some e -> m1 := C.VMap.add (C.VStr r) e !m1 | None -> ())
+                    (match C.RMap.find (C.VStr r) m with Some e -> m1 := C.RMap.add (C.VStr r) e !m1 | None -> ())
                   else ch := r :: !ch) sp.C.sp_heads;
               run_keep sps' (Option.map (C.rs_add_all !ch) dirty) !m1
           | None -> failwith "fuel"

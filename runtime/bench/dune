@@ -1,5 +1,5 @@
 (executables
- (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof fzprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling)
+ (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof fzprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof)
  (modules :standard \ parload parcpu parcheck)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix))
