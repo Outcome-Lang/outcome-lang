@@ -1312,20 +1312,89 @@ let olr_draw wid ~size ~page ~event =
   go 0 event []
 
 (* a display list, as olr_win.cpp reads it: operations in paint order *)
+(* The renderer's layers (what scrolling boxes hold): each one's clip, in
+   the layer it is in, and its offset; and the layer of what each box paints
+   (by its z). An op of a layer is moved by the offsets of its layer and
+   those around it, and clipped to what they let through on the screen. *)
+type layers = {
+  lmove : (string * Z.t) -> int;                       (* how far up a layer is moved *)
+  lclip : (string * Z.t) -> (int * int * int * int) option;  (* its clip on the screen; None: not shown *)
+  zlay : Z.t -> string * Z.t;                         (* the layer of a box's ops *)
+}
+
+let layers_of out =
+  let rects = Hashtbl.create 8 and offs = Hashtbl.create 8 and zl = Hashtbl.create 64 in
+  let i = function C.VInt z -> Z.to_int z | _ -> 0 in
+  List.iter
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "layer", [ C.VStr lk; C.VInt ly; C.VStr pk; C.VInt py; x0; y0; x1; y1 ] ->
+          Hashtbl.replace rects (lk, ly) ((pk, py), (i x0, i y0, i x1, i y1))
+      | "layer_off", [ C.VStr lk; C.VInt ly; dy ] -> Hashtbl.replace offs (lk, ly) (i dy)
+      | "zlayer", [ C.VInt z; C.VStr lk; C.VInt ly ] -> Hashtbl.replace zl z (lk, ly)
+      | _ -> ())
+    out;
+  let root = ("", Z.zero) in
+  let rec lmove l =
+    if l = root then 0
+    else
+      match Hashtbl.find_opt rects l with
+      | Some (p, _) -> (match Hashtbl.find_opt offs l with Some d -> d | None -> 0) + lmove p
+      | None -> 0
+  in
+  let rec lclip l =
+    if l = root then Some (min_int / 2, min_int / 2, max_int / 2, max_int / 2)
+    else
+      match Hashtbl.find_opt rects l with
+      | None -> None
+      | Some (p, (x0, y0, x1, y1)) -> (
+          match lclip p with
+          | None -> None
+          | Some (a0, b0, a1, b1) ->
+              let d = lmove p in
+              Some (max x0 a0, max (y0 - d) b0, min x1 a1, min (y1 - d) b1))
+  in
+  let zlay z = match Hashtbl.find_opt zl (Z.shift_left (Z.shift_right z 2) 2) with Some l -> l | None -> root in
+  { lmove; lclip; zlay }
+
+(* an op's place and clip, moved into its layer on the screen (None: not shown) *)
+let in_layer ly z ~y ~clip:(c0, c1, c2, c3) =
+  let l = ly.zlay z in
+  match ly.lclip l with
+  | None -> None
+  | Some (a0, b0, a1, b1) ->
+      let d = ly.lmove l in
+      let c = (max c0 a0, max (c1 - d) b0, min c2 a1, min (c3 - d) b1) in
+      let c0, c1, c2, c3 = c in
+      if c0 >= c2 || c1 >= c3 then None else Some (y - d, c)
+
 let display_ops out =
-  let num = function C.VInt z -> Z.to_string z | C.VBool b -> if b then "1" else "0" | _ -> "0" in
+  let ly = layers_of out in
+  let i = function C.VInt z -> Z.to_int z | C.VBool b -> if b then 1 else 0 | _ -> 0 in
+  let s = string_of_int in
   let ops =
     List.filter_map
       (fun ((r, vs) : C.fact) ->
         match (r, vs) with
-        | "fill", C.VInt z :: rest -> Some ((z, 0), "F " ^ String.concat " " (List.map num rest))
-        | "stroke", C.VInt z :: rest -> Some ((z, 1), "S " ^ String.concat " " (List.map num rest))
-        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3 ] ->
-            Some
-              ( (z, 2),
-                Printf.sprintf "T %s %d:%s"
-                  (String.concat " " (List.map num [ x; y; lh; font; size; color; esc; c0; c1; c2; c3 ]))
-                  (String.length t) t )
+        | "fill", [ C.VInt z; x; y; w; h; color; rad; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 0), String.concat " " ("F" :: List.map s [ i x; y; i w; i h; i color; i rad; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "stroke", [ C.VInt z; x; y; w; h; width; color; rad; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 1), String.concat " " ("S" :: List.map s [ i x; y; i w; i h; i width; i color; i rad; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some
+                  ( (z, 2),
+                    Printf.sprintf "T %s %d:%s"
+                      (String.concat " " (List.map s [ i x; y; i lh; i font; i size; i color; i esc; c0; c1; c2; c3 ]))
+                      (String.length t) t )
+            | None -> None)
         | _ -> None)
       out
   in
@@ -1344,6 +1413,7 @@ let shown : (int, ((Z.t * int) * string) list * (int * Z.t * int * int * (int * 
 (* the terminals the renderer placed on a page *)
 let placed_terms page rout =
   let ts = terms_in page in
+  let ly = layers_of rout in
   List.filter_map
     (fun ((r, vs) : C.fact) ->
       match (r, vs) with
@@ -1351,8 +1421,11 @@ let placed_terms page rout =
         -> (
           let x = Z.to_int x and yy = Z.to_int yy in
           match List.assoc_opt (k, y) ts with
-          | Some id ->
-              Some (id, z, x, yy, (Z.to_int c0, Z.to_int c1, min (Z.to_int c2) (x + Z.to_int w), min (Z.to_int c3) (yy + Z.to_int h)))
+          | Some id -> (
+              let clip = (Z.to_int c0, Z.to_int c1, min (Z.to_int c2) (x + Z.to_int w), min (Z.to_int c3) (yy + Z.to_int h)) in
+              match in_layer ly z ~y:yy ~clip with
+              | Some (yy, clip) -> Some (id, z, x, yy, clip)
+              | None -> None)
           | None -> None)
       | _ -> None)
     rout
@@ -1396,6 +1469,10 @@ let paint wid =
       let t0 = now () in
       let l = compose sh in
       let t1 = now () in
+      (* OL_NATIVE_DLIST=FILE (tests): the last display list drawn *)
+      (match Sys.getenv_opt "OL_NATIVE_DLIST" with
+       | Some f -> Out_channel.with_open_bin f (fun oc -> output_string oc l)
+       | None -> ());
       nw_paint wid l;
       if rtrace then
         Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms

@@ -1643,18 +1643,41 @@ ax(b, y, sum(x)) :- bself(b, y, a, ay), rel(a, ay, x, _, _, _).
 view ay(b: str, y: int, yy: int)
 ay(b, y, sum(yy)) :- bself(b, y, a, ay), rel(a, ay, _, yy, _, _).
 
+// where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
-geo(b, y, x + tx, yy + ty - s, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), scrolls(b, y, s), tsx(b, y, tx), tsy(b, y, ty).
-geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), not scrolls(b, y, _), tsx(b, y, tx), tsy(b, y, ty).
-geo(b, y, x, yy - s, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), scrolls(b, y, s), not tsx(b, y, _).
-geo(b, y, x, yy, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), not scrolls(b, y, _), not tsx(b, y, _).
+geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), tsx(b, y, tx), tsy(b, y, ty).
+geo(b, y, x, yy, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), not tsx(b, y, _).
 
-// clips: the window, and the padding box of each box above that clips
+// ---------- layers ----------
+//
+// A box that scrolls holds a layer: what is in it is laid out and painted
+// where it is unscrolled, and the host moves the layer by the box's offset
+// and clips it to the box (as a browser composites a scrolled box). So a
+// turn of the wheel changes an offset, not where every box in it is. A
+// box's layer is its nearest scrolling box above, or the window's ("", 0).
+view scroller(b: str, y: int)
+scroller(b, y) :- blr(b, y, r), r.ovy == 2 || r.ovx == 2.
+view ldepth(b: str, y: int, d: int)
+ldepth(b, y, max(d)) :- banc(b, y, a, ay), scroller(a, ay), bdepth(a, ay, d).
+view blayer(b: str, y: int, lk: str, ly: int)
+blayer(b, y, a, ay) :- ldepth(b, y, d), banc(b, y, a, ay), scroller(a, ay), bdepth(a, ay, d).
+blayer(b, y, "", 0) :- box(b, y, _, _), not ldepth(b, y, _).
+
+// how far a box's layer is moved: what the boxes above it scrolled
+view soff(b: str, y: int, s: int)
+soff(b, y, s) :- scrolls(b, y, s).
+soff(b, y, 0) :- box(b, y, _, _), not scrolls(b, y, _).
+
+// clips: the padding box of each box above that clips, in the box's own
+// layer (a layer's own clips are the host's), and the window for a box
+// of the window's layer
 view clipper(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clipper(b, y, x + r.bl, yy + r.bt, x + w - r.br, yy + h - r.bb) :- blr(b, y, r), r.ovx != 0 || r.ovy != 0, geo(b, y, x, yy, w, h).
+fn far() = 1000000000.
 view clipc(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
-clipc(b, y, 0, 0, w, h) :- box(b, y, _, _), vp(w, h).
-clipc(b, y, x0, y0, x1, y1) :- banc(b, y, a, ay), clipper(a, ay, x0, y0, x1, y1).
+clipc(b, y, 0, 0, w, h) :- box(b, y, _, _), not ldepth(b, y, _), vp(w, h).
+clipc(b, y, 0, 0, far(), far()) :- ldepth(b, y, _).
+clipc(b, y, x0, y0, x1, y1) :- banc(b, y, a, ay), clipper(a, ay, x0, y0, x1, y1), blayer(a, ay, lk, ly), blayer(b, y, lk, ly).
 view cx0(b: str, y: int, v: int)
 cx0(b, y, max(v)) :- clipc(b, y, v, _, _, _).
 view cy0(b: str, y: int, v: int)
@@ -1714,6 +1737,19 @@ output text_run(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, c
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
 drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
   clip(b, y, x0, y0, x1, y1), x0 < x1, y0 < y1, x < x1, x + w > x0, yy < y1, yy + h > y0.
+
+// The layers, for the host: each layer's clip (its box's padding box, in
+// the layer the box is in), its offset, and the layer of what each box
+// paints (by z; the window's layer when none is given)
+view lrect(lk: str, ly: int, pk: str, py: int, x0: int, y0: int, x1: int, y1: int)
+lrect(a, ay, pk, py, max2(x0, c0), max2(y0, c1), min2(x1, c2), min2(y1, c3)) :- scroller(a, ay),
+  clipper(a, ay, x0, y0, x1, y1), clip(a, ay, c0, c1, c2, c3), blayer(a, ay, pk, py).
+output layer(lk: str, ly: int, pk: str, py: int, x0: int, y0: int, x1: int, y1: int)
+layer(lk, ly, pk, py, x0, y0, x1, y1) :- lrect(lk, ly, pk, py, x0, y0, x1, y1).
+output layer_off(lk: str, ly: int, dy: int)
+layer_off(a, ay, o) :- scroller(a, ay), scrolled(a, ay, o).
+output zlayer(z: int, lk: str, ly: int)
+zlayer(z, lk, ly) :- ldepth(b, y, _), blayer(b, y, lk, ly), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
 
 view rad(b: str, y: int, r: int)
 rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- ppv(b, y, "border-radius", v), geo(b, y, _, _, w, h).
@@ -1888,10 +1924,31 @@ next pointer(x, yy) :- at(x, yy).
 
 // the box under the pointer: the last painted that is shown there, inside its clip
 // (with the pointer, the box and its clip, for what is proved of it below)
+// (in a layer: the pointer where the layer is unscrolled, and inside what
+// the layers above it let through, on the screen)
+view lsc(a: str, ay: int, x0: int, y0: int, x1: int, y1: int)
+lsc(a, ay, x0, y0 - s, x1, y1 - s) :- lrect(a, ay, _, _, x0, y0, x1, y1), soff(a, ay, s).
+view lvc(a: str, ay: int, x0: int, y0: int, x1: int, y1: int)
+lvc(a, ay, x0, y0, x1, y1) :- scroller(a, ay), bself(a, ay, c, cy), lsc(c, cy, x0, y0, x1, y1).
+view lvx0(a: str, ay: int, v: int)
+lvx0(a, ay, max(v)) :- lvc(a, ay, v, _, _, _).
+view lvy0(a: str, ay: int, v: int)
+lvy0(a, ay, max(v)) :- lvc(a, ay, _, v, _, _).
+view lvx1(a: str, ay: int, v: int)
+lvx1(a, ay, min(v)) :- lvc(a, ay, _, _, v, _).
+view lvy1(a: str, ay: int, v: int)
+lvy1(a, ay, min(v)) :- lvc(a, ay, _, _, _, v).
+view lvis(a: str, ay: int, x0: int, y0: int, x1: int, y1: int)
+lvis(a, ay, x0, y0, x1, y1) :- lvx0(a, ay, x0), lvy0(a, ay, y0), lvx1(a, ay, x1), lvy1(a, ay, y1).
+
 view under(b: str, y: int, z: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
 under(b, y, z, px0, py0, x, yy, w, h, x0, y0, x1, y1) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1),
-  not ipv(b, y, "pointer-events", "none"),
+  not ldepth(b, y, _), not ipv(b, y, "pointer-events", "none"),
   px0 >= x, px0 < x + w, py0 >= yy, py0 < yy + h, px0 >= x0, px0 < x1, py0 >= y0, py0 < y1.
+under(b, y, z, px0, py0 + s, x, yy, w, h, x0, y0, x1, y1) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1),
+  blayer(b, y, lk, ly), lvis(lk, ly, vx0, vy0, vx1, vy1), soff(b, y, s), not ipv(b, y, "pointer-events", "none"),
+  px0 >= vx0, px0 < vx1, py0 >= vy0, py0 < vy1,
+  px0 >= x, px0 < x + w, py0 + s >= yy, py0 + s < yy + h, px0 >= x0, px0 < x1, py0 + s >= y0, py0 + s < y1.
 view topz(z: int)
 topz(max(z)) :- under(_, _, z, _, _, _, _, _, _, _, _, _, _).
 view hit_at(b: str, y: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
