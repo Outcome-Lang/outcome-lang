@@ -9,6 +9,7 @@
                                       background; reload when FILE (or its client) changes;
                                       dev tools (tick history, why, time travel) at /_ol/debug
      ol run FILE ... --record LOG     also record every event to LOG
+     ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
@@ -325,6 +326,8 @@ let () =
   end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
+  if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
      for one host. A sandboxed program gets no others. *)
   (match Array.to_list Sys.argv with
@@ -455,7 +458,7 @@ let () =
            | _ -> [])
       in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic") :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
@@ -479,7 +482,7 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = client_of file p in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic") :: r -> opts port db import r
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r

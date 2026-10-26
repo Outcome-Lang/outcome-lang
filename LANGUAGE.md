@@ -919,6 +919,17 @@ shortened, every operation is parenthesized, and variables keep their core names
 the compiler made for an expression starts with `%`). The output depends only on the
 program, so it can be kept beside it and diffed when the compiler changes.
 
+### Watching a running server
+
+`ol run FILE --metrics` answers `GET /_ol/metrics`, to clients on the same machine only
+(anyone else's request for that path is the program's, like any other), with the
+server's counters in Prometheus's text format: ticks by kind (`http`, `ws_msg`,
+`clock`, ...) and outcome, a histogram of how long they took, replies by status class,
+commits and the time they took, batches, ticks run again or brought up to date, open
+HTTP and WebSocket connections, and the state's size. `OL_LOG=json` writes the log as
+one JSON object per tick (`{"tick":2,"kind":"http","what":"POST /login","status":303,"ms":0.171,...}`)
+instead of a line of text.
+
 ### Migrations: when the state changes shape
 
 A database is written for the shape of the program's state relations, and a program

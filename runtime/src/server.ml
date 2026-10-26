@@ -45,6 +45,97 @@ module Io = struct
     List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
 end
 
+(* ---------- what the server is doing: metrics and logs ----------
+
+   With ol run --metrics, GET /_ol/metrics answers, to clients on this
+   machine only, the server's counters in Prometheus's text format: ticks by
+   kind and outcome, how long they took (a histogram), replies by status
+   class, commits and the time they took, ticks run again or brought up to
+   date, open connections, the state's size. OL_LOG=json writes one JSON
+   object per tick instead of a line of text. *)
+module Metrics = struct
+  let enabled = ref false
+  let json = Sys.getenv_opt "OL_LOG" = Some "json"
+  let started = Unix.gettimeofday ()
+  let buckets = [| 0.5; 1.; 2.; 5.; 10.; 25.; 50.; 100.; 250.; 500.; 1000. |]
+  let hist = Array.make (Array.length buckets + 1) 0
+  let ms_sum = ref 0.
+  let ticks : (string * string, int) Hashtbl.t = Hashtbl.create 8 (* kind, outcome *)
+  let replies : (string, int) Hashtbl.t = Hashtbl.create 8 (* status class *)
+  let commits = ref 0
+  let commit_secs = ref 0.
+
+  let bump t k = Hashtbl.replace t k (1 + Option.value ~default:0 (Hashtbl.find_opt t k))
+
+  let tick ~kind ~ok ms =
+    bump ticks (kind, if ok then "committed" else "failed");
+    ms_sum := !ms_sum +. ms;
+    let rec slot i = if i >= Array.length buckets || ms <= buckets.(i) then i else slot (i + 1) in
+    let i = slot 0 in
+    hist.(i) <- hist.(i) + 1
+
+  let reply status = bump replies (Printf.sprintf "%dxx" (status / 100))
+
+  let commit secs =
+    incr commits;
+    commit_secs := !commit_secs +. secs
+
+  let esc s =
+    let b = Buffer.create (String.length s + 2) in
+    String.iter
+      (function
+        | '"' -> Buffer.add_string b "\\\""
+        | '\\' -> Buffer.add_string b "\\\\"
+        | '\n' -> Buffer.add_string b "\\n"
+        | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+        | c -> Buffer.add_char b c)
+      s;
+    Buffer.contents b
+
+  (* one tick, as the log has it *)
+  let log ~n ~kind ~what ?status ~ms ~facts ~stored ?failed () =
+    if json then
+      Printf.printf "{\"tick\":%d,\"kind\":\"%s\",\"what\":\"%s\",%s\"ms\":%.3f,\"state_facts\":%d,\"stored\":\"%s\"%s}\n%!" n kind
+        (esc what)
+        (match status with Some s -> Printf.sprintf "\"status\":%d," s | None -> "")
+        ms facts (esc stored)
+        (match failed with Some m -> Printf.sprintf ",\"failed\":\"%s\"" (esc m) | None -> "")
+    else
+      match failed with
+      | Some m -> Printf.printf "[tick %d] %s -> failed: %s\n%!" n what m
+      | None ->
+          Printf.printf "[tick %d] %s%s  (%d state facts%s, %.1f ms)\n%!" n what
+            (match status with Some s -> Printf.sprintf " -> %d" s | None -> "")
+            facts stored ms
+
+  let render ~gauges =
+    let b = Buffer.create 2048 in
+    let line fmt = Printf.bprintf b (fmt ^^ "\n") in
+    line "# TYPE ol_ticks_total counter";
+    Hashtbl.iter (fun (k, o) n -> line "ol_ticks_total{kind=\"%s\",outcome=\"%s\"} %d" k o n) ticks;
+    line "# TYPE ol_tick_ms histogram";
+    let acc = ref 0 in
+    Array.iteri
+      (fun i le ->
+        acc := !acc + hist.(i);
+        line "ol_tick_ms_bucket{le=\"%g\"} %d" le !acc)
+      buckets;
+    acc := !acc + hist.(Array.length buckets);
+    line "ol_tick_ms_bucket{le=\"+Inf\"} %d" !acc;
+    line "ol_tick_ms_sum %.3f" !ms_sum;
+    line "ol_tick_ms_count %d" !acc;
+    line "# TYPE ol_replies_total counter";
+    Hashtbl.iter (fun c n -> line "ol_replies_total{status=\"%s\"} %d" c n) replies;
+    line "# TYPE ol_commits_total counter";
+    line "ol_commits_total %d" !commits;
+    line "# TYPE ol_commit_seconds_total counter";
+    line "ol_commit_seconds_total %.6f" !commit_secs;
+    List.iter (fun (name, typ, v) -> line "# TYPE %s %s" name typ; line "%s %g" name v) gauges;
+    line "# TYPE ol_uptime_seconds gauge";
+    line "ol_uptime_seconds %.1f" (Unix.gettimeofday () -. started);
+    Buffer.contents b
+end
+
 let platform_rels =
   let open Ast in
   [
@@ -219,6 +310,7 @@ type hconn = {
   mutable keep : bool; (* stay open once the reply is written *)
   mutable phase : [ `Reading | `Busy | `Writing ];
   mutable since : float; (* when the phase began (or the first byte of a request came) *)
+  local : bool; (* the client is on this machine (loopback) *)
 }
 
 let hconns : (Unix.file_descr, hconn) Hashtbl.t = Hashtbl.create 64
@@ -358,7 +450,11 @@ let dev_mode = ref false
 (* Writes the tick's state change; the response is only sent after this. *)
 let persist st state' =
   match st.store with
-  | Some s -> st.written <- Storage.write s ~old_state:st.db ~new_state:state' ~last_rid:st.last_rid
+  | Some s ->
+      let c0 = Unix.gettimeofday () in
+      st.written <- Storage.write s ~old_state:st.db ~new_state:state' ~last_rid:st.last_rid;
+      (* a commit of its own (group commits are counted by Server.in_group) *)
+      if (not !Storage.in_group) && st.written <> (0, 0) then Metrics.commit (Unix.gettimeofday () -. c0)
   | None -> st.written <- (0, 0)
 
 (* Tick ids must be unique forever (programs name new entities by them), so
@@ -631,8 +727,9 @@ let in_group st f =
            (try Storage.end_group s with _ -> ());
            flush ();
            raise e);
+      let c0 = Unix.gettimeofday () in
       (match Storage.end_group s with
-       | () -> flush ()
+       | () -> if st.ticks > ticks then Metrics.commit (Unix.gettimeofday () -. c0); flush ()
        | exception Storage.Error e ->
            if !Elab.sandbox then begin
              Printf.printf "  storing a batch of ticks failed: %s; a sandboxed server stops rather than drop them\n%!" e;
@@ -847,9 +944,11 @@ let handle st fd (req : request) =
     ~abort:(fun e -> log_error e; close ())
     (fun res ->
       let status, headers, body = respond rid res in
-      Printf.printf "[tick %d] %s %s -> %d  (%d input facts, %d state facts%s, %.1f ms)\n%!" st.ticks req.meth
-        req.target status (List.length inputs) (List.length st.db) (stored_note st)
-        ((Unix.gettimeofday () -. t0) *. 1000.);
+      let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+      Metrics.tick ~kind:"http" ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
+      Metrics.reply status;
+      Metrics.log ~n:st.ticks ~kind:"http" ~what:(req.meth ^ " " ^ req.target) ~status ~ms ~facts:(List.length st.db)
+        ~stored:(stored_note st) ();
       (try send fd status headers body with e -> log_error e);
       close ())
 
@@ -909,11 +1008,16 @@ let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
   enqueue st ~what ~rid ev (fun res ->
       (match res with Committed out -> deliver st rid out | Failed _ -> ());
       let note = stored_note st in
+      let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+      let kind =
+        match ev with
+        | EvClock _ -> "clock" | EvBoot _ -> "boot" | EvExtern _ -> "port" | EvWsOpen _ -> "ws_open"
+        | EvWsClose _ -> "ws_close" | EvWsMsg _ -> "ws_msg" | EvHttp _ -> "http"
+      in
+      Metrics.tick ~kind ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
       (match res with
-       | Failed msg -> Printf.printf "[tick %d] %s -> failed: %s\n%!" st.ticks what msg
-       | Committed _ when note <> "" || not quiet ->
-           Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length st.db) note
-             ((Unix.gettimeofday () -. t0) *. 1000.)
+       | Failed msg -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:(List.length st.db) ~stored:note ~failed:msg ()
+       | Committed _ when note <> "" || not quiet -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:(List.length st.db) ~stored:note ()
        | Committed _ -> ());
       and_then ())
 
@@ -1410,6 +1514,21 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
   let http fd (req : request option) =
     try
       match req with
+      | Some req
+        when !Metrics.enabled && req.target = "/_ol/metrics"
+             && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
+          let gauges =
+            [ ("ol_state_facts", "gauge", float (List.length st.db));
+              ("ol_http_connections", "gauge", float (Hashtbl.length hconns));
+              ("ol_ws_connections", "gauge", float (Hashtbl.length conns));
+              ("ol_batches_total", "counter", float !batches_n);
+              ("ol_ticks_committed_total", "counter", float !committed_n);
+              ("ol_ticks_run_again_total", "counter", float !rerun_n);
+              ("ol_ticks_brought_up_to_date_total", "counter", float !patched_n);
+              ("ol_last_rid", "gauge", float st.last_rid) ]
+          in
+          send fd 200 [ ("Content-Type", "text/plain; version=0.0.4"); ("Cache-Control", "no-store") ] (Metrics.render ~gauges);
+          release fd
       | Some req when List.mem_assoc req.target !assets ->
           let ctype, body, gz, etag = List.assoc req.target !assets in
           let accepts_gzip =
@@ -1706,12 +1825,13 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
              of one batch *)
           let rec accept_all () =
             match Unix.accept ~cloexec:true sock with
-            | c, _ ->
+            | c, addr ->
                 if Hashtbl.length hconns >= max_conns then (try Unix.close c with _ -> ())
                 else begin
                   (try Unix.set_nonblock c with _ -> ());
                   Hashtbl.replace hconns c
-                    { hfd = c; inb = Buffer.create 1024; outq = ""; keep = true; phase = `Reading; since = Unix.gettimeofday () };
+                    { hfd = c; inb = Buffer.create 1024; outq = ""; keep = true; phase = `Reading; since = Unix.gettimeofday ();
+                      local = (match addr with Unix.ADDR_INET (a, _) -> a = Unix.inet_addr_loopback || a = Unix.inet6_addr_loopback | Unix.ADDR_UNIX _ -> true) };
                   Io.touch c
                 end;
                 accept_all ()
