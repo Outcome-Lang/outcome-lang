@@ -124,6 +124,33 @@ items(rid, collect((id, title))) :- request(rid, "GET", "/"), todo(id, title, _)
 
 An empty group produces no fact, so handle "nothing found" with `not items(rid, _)`.
 
+Because the list has no duplicates, `collect(price)` over two orders of the same price
+holds that price once. To count or add things up, use `count()`, `sum(e)`, `min(e)` or
+`max(e)` (of ints) as the last head argument. These count every solution of the body,
+so equal values from different facts all count:
+
+```
+view total(rid: int, t: int)
+total(rid, sum(price)) :- request(rid, "GET", "/cart"), line(_, _, price).
+view open(n: int)
+open(count()) :- todo(_, _, false).
+```
+
+Two solutions are different when any variable of the body differs, and a `_` in a
+positive atom counts as a variable here. So `sum(price)` above adds one price per `line`
+fact. As with `collect`, a group exists only when something matches. A `count()` or
+`sum(...)` with no group columns (`open` above) is 0 when nothing matches, so it always
+has a fact.
+
+The compiler writes each of these as `collect` over one tuple per solution (the value,
+then every variable of the body), and then a `fold` over that list
+(`Elab.expand_aggregates`). So what runs, and what the checker sees, is the verified
+`collect`. The group columns are a key without being declared. The checker cannot see
+into a `fold`, though, so a property of the result (`always total(rid, t) => t >= 0`)
+is not proved. The same holds for the existence of a group-less count: when a response
+depends on one, answer the empty case with its own rule. `runtime/test/aggregates_agree.ml`
+compares the four aggregates with direct counts over the matching facts on random data.
+
 ### Recursion and strata
 
 Rules may be recursive (reachability, role hierarchies), and the compiler orders them

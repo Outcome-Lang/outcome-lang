@@ -179,10 +179,8 @@ fn walk_scores(ss: list<(int, (int, int))>) =
       ++ "<text class=\"tick\" x=\"" ++ show(x + 15) ++ "\" y=\"238\">" ++ show(n) ++ "</text>" in
     (if first || g < best then g else best, (streak, (row ++ acc.1.1.0, (acc.1.1.1.0 ++ bar, (i + 1, base))))).
 
-view score_ns(rid: int, ns: list<int>)
-score_ns(rid, collect(n)) :- request(rid, "GET", _), score(n, _).
 view latest(rid: int, n: int)
-latest(rid, fold ns from 0 with (x, m) => if x > m then x else m) :- score_ns(rid, ns).
+latest(rid, max(n)) :- request(rid, "GET", _), score(n, _).
 
 view bench_rows(rid: int, rows: list<(str, str)>)
 bench_rows(rid, collect((b, html))) :-

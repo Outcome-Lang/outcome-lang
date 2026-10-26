@@ -2398,6 +2398,114 @@ let desugar_updates (decls : decl list) : decl list =
     in
     List.concat_map expand decls @ extra
 
+(* count(), sum(e), min(e) and max(e) in a rule head count each solution of
+   the body once, so equal values from different facts all count (collect
+   gathers a set: collect(p) over two orders of the same price has one p).
+   They become the verified collect, over one tuple per solution:
+
+     total(o, sum(p)) :- line(o, item, p).
+   is
+     view total#agg1(o: int, xs: list<(int, (int, (int, int)))>)
+     total#agg1(o, collect((p, (item, (o, p))))) :- line(o, item, p).
+     total(%g0, fold %xs from 0 with (%x, %a) => %a + %x.0) :- total#agg1(%g0, %xs).
+
+   The tuple is the value, then every variable of the body (a wildcard in a
+   positive atom is a variable here too): two solutions differ in some
+   variable, so they are two elements. Without group columns, count and sum
+   are also 0 when nothing matches. *)
+let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl list =
+  let n = ref 0 in
+  let added = ref [] in
+  let expand = function
+    | DRule (next, ({ hagg = Some { e = ECall (k, args); pos = ap }; _ } as h), lits)
+      when List.mem k [ "%count"; "%sum"; "%min"; "%max" ] ->
+        incr n;
+        let p = h.hpos in
+        let v x = { e = EVar x; pos = ap } in
+        let wild = ref 0 in
+        let lits =
+          List.map
+            (function
+              | LExpr ({ e = ECall (r, xs); _ } as a) when List.mem_assoc r c.rels ->
+                  LExpr
+                    { a with
+                      e =
+                        ECall
+                          ( r,
+                            List.map
+                              (fun (x : expr) ->
+                                match x.e with
+                                | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
+                                | _ -> x)
+                              xs ) }
+              | l -> l)
+            lits
+        in
+        let _, env = elab_body c lits in
+        let ri = rel_info c h.hname p in
+        let ncols = List.length ri.cols in
+        if List.length h.hargs + 1 <> ncols then
+          error p "%s has %d columns but the head gives %d" h.hname ncols (List.length h.hargs + 1);
+        let lname, lty = List.nth ri.cols (ncols - 1) in
+        let what = String.sub k 1 (String.length k - 1) in
+        if lty <> TyInt then
+          error ap "%s(...) gives an int, but column %s of %s is a %s" what lname h.hname (show_sty lty);
+        (match args with
+         | [ a ] ->
+             let _, ta = elab c env a in
+             if ta <> TyInt then error a.pos "%s(...) adds up or compares ints, but this is a %s" what (show_sty ta)
+         | _ -> ());
+        let vars = List.sort_uniq compare (List.map fst env) in
+        let tuple = { e = (match args @ List.map v vars with [] -> EUnit | [ a ] -> a.e | es -> ETuple es); pos = ap } in
+        let _, tt = elab c env tuple in
+        let aux = h.hname ^ "#agg" ^ string_of_int !n in
+        let groups = List.filteri (fun i _ -> i < ncols - 1) ri.cols in
+        added := !added @ [ (aux, { role = RView; cols = groups @ [ ("xs", TyList tt) ]; rpos = p }) ];
+        let gs = List.mapi (fun i _ -> v ("%g" ^ string_of_int i)) groups in
+        (* the value of a solution's tuple: its first part, when there is more *)
+        let value = if List.length args + List.length vars > 1 then { e = EProj (v "%x", 0); pos = ap } else v "%x" in
+        let int i = { e = EInt i; pos = ap } in
+        let bin o a b = { e = EBin (o, a, b); pos = ap } in
+        let fold init body = { e = EFold (v "%xs", init, "%x", "%a", body); pos = ap } in
+        let result =
+          match what with
+          | "count" -> fold (int 0) (bin "+" (v "%a") (int 1))
+          | "sum" -> fold (int 0) (bin "+" (v "%a") value)
+          | _ ->
+              (* (seen one yet, the least or greatest so far): a group's list is never empty *)
+              let better = bin (if what = "min" then "<" else ">") value { e = EProj (v "%a", 1); pos = ap } in
+              let first = { e = EUn ("!", { e = EProj (v "%a", 0); pos = ap }); pos = ap } in
+              let pick = { e = EIf (bin "||" first better, value, { e = EProj (v "%a", 1); pos = ap }); pos = ap } in
+              { e = EProj (fold { e = ETuple [ { e = EBool false; pos = ap }; int 0 ]; pos = ap } { e = ETuple [ { e = EBool true; pos = ap }; pick ]; pos = ap }, 1); pos = ap }
+        in
+        [ DRule (false, { hname = aux; hargs = h.hargs; hagg = Some tuple; hpos = p }, lits);
+          DRule (next, { h with hargs = gs @ [ result ]; hagg = None }, [ LExpr { e = ECall (aux, gs @ [ v "%xs" ]); pos = p } ]) ]
+        @ (if groups = [] && (what = "count" || what = "sum") then
+             [ DRule (next, { h with hargs = [ int 0 ]; hagg = None }, [ LNot (aux, [ { e = EWild; pos = p } ], p) ]) ]
+           else [])
+    | d -> [ d ]
+  in
+  let expanded = List.concat_map expand decls in
+  (* a relation only an aggregate writes has its group columns as a key, as
+     collect's has, unless the program says otherwise *)
+  let keys =
+    List.filter_map
+      (function
+        | DRule (false, ({ hagg = Some { e = ECall (k, _); _ }; _ } as h), _)
+          when List.mem k [ "%count"; "%sum"; "%min"; "%max" ]
+               && List.for_all
+                    (function
+                      | DRule (_, h', _) | DUpdate (_, h', _) -> h'.hname <> h.hname || h' == h
+                      | DKey (r, _, _) | DChecked (DKey (r, _, _), _) -> r <> h.hname
+                      | _ -> true)
+                    decls ->
+            let ri = rel_info c h.hname h.hpos in
+            Some (DKey (h.hname, List.map fst (List.filteri (fun i _ -> i < List.length ri.cols - 1) ri.cols), h.hpos))
+        | _ -> None)
+      decls
+  in
+  (!added, expanded @ keys)
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
@@ -2535,6 +2643,9 @@ let compile ?(file = "") (src : string) : program =
     decls;
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
+  let aggs, decls = expand_aggregates c decls in
+  let rels = rels @ aggs in
+  let c = { c with rels } in
   let rules =
     List.filter_map
       (function
@@ -2882,7 +2993,8 @@ let compile ?(file = "") (src : string) : program =
     @ List.filter (fun k -> not (List.mem k declared_derived)) agg_keys
     @ List.filter_map
         (fun (n, ri) ->
-          if ri.role = RView && not (List.mem_assoc n declared_derived) then Some (n, []) else None)
+          if ri.role = RView && not (List.mem_assoc n declared_derived) && not (List.mem (n, []) agg_keys) then Some (n, [])
+          else None)
         rels
   in
   let key_label (r, ks) =

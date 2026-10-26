@@ -278,6 +278,12 @@ let parse_head s =
   let args, agg =
     match List.rev args with
     | { e = ECall ("collect", [ e ]); _ } :: rest -> (List.rev rest, Some e)
+    (* count(), sum(e), min(e), max(e): aggregates over the body's solutions,
+       marked with a name no program can write (Elab.expand_aggregates) *)
+    | ({ e = ECall (("count" as k), []); _ } as a) :: rest
+    | ({ e = ECall ((("sum" | "min" | "max") as k), [ _ ]); _ } as a) :: rest ->
+        let es = match a.e with ECall (_, es) -> es | _ -> [] in
+        (List.rev rest, Some { a with e = ECall ("%" ^ k, es) })
     | _ -> (args, None)
   in
   { hname = name; hargs = args; hagg = agg; hpos = p }
