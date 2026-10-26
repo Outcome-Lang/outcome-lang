@@ -4,7 +4,7 @@
 every first-key index, every stratum's facts and the whole next state. `Incr.itick` keeps
 what carries over between ticks and redoes only what may have changed. It is generic
 platform machinery: nothing in it knows any program. `IncrProof.itick_spec` proves it
-computes `tick`; the server uses it with `OL_INCR=1`.
+computes `tick`; the server uses it by default (`OL_INCR=0` turns it off).
 
 ## What carries over (`pstate`)
 
@@ -71,7 +71,7 @@ entries for its relations), `rel_delta_spec`, `keep_rule_iff`, `cand_sound`,
 `Admitted`). `db_ok` and `wf_prog` are only used for one fact: every state fact of a
 relation has that relation's arity (so keep rules see all of them).
 
-The server (`OL_INCR=1`, off by default) carries an `IncrState.ist` as its current state:
+The server (by default; `OL_INCR=0` or `OL_PLOCAL` turns it off) carries an `IncrState.ist` as its current state:
 the state together with the plan, the fuel and (once an incremental tick has run) the
 `pstate` standing for it. It is built only by `ist_new` (load, reload), `ist_with` (a
 parallel commit, a restored state: no `pstate`) and `ist_tick`; `ist_built_ok` says every

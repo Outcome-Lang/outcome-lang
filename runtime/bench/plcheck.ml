@@ -113,6 +113,7 @@ let () =
       (* the same random choices for both: replay the chunk *)
       let state = Random.get_state () in
       let before = (Server.db_of s1) in
+      Server.incr_on := false;
       Server.plocal_mode := `Check;
       enqueue s1 out1;
       Server.drain s1;

@@ -383,7 +383,8 @@ let serial_tick st inputs =
     r
   end
 
-(* OL_INCR=1: serial ticks run incrementally ([IncrState.ist_tick], proved to
+(* By default (OL_INCR=0 turns it off; so does OL_PLOCAL, as the two are not
+   proved together), serial ticks run incrementally ([IncrState.ist_tick], proved to
    compute [tick] on the current state by [IncrState.ist_tick_built]): the
    state's relation map, its first-key indexes and the previous tick's
    derived facts carry over in [st.cur], strata whose relations did not
@@ -392,7 +393,7 @@ let serial_tick st inputs =
    rolled-back tick leaves the current one as it was, and a state made
    current some other way (a parallel batch, a restore, a reload) carries
    nothing until its next incremental tick builds it. *)
-let incr_on = ref (Sys.getenv_opt "OL_INCR" = Some "1")
+let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
 
 let incr_tick st (inputs : db) : (Cur.t * db) option =
   let p = st.program.Elab.prog and f = fuel () in
