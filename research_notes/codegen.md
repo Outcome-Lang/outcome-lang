@@ -110,3 +110,12 @@ Checks of the trusted base:
   (seed 7) on OCaml 5.3 and on the default rounds on 4.14.
 - `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
   `ist_tick`.
+
+## Follow-ups
+
+- Benches that build request inputs by hand need the platform's `tick(rid)`
+  beside each request since `Elab.tie_ticks` (d503026): without it no rule
+  that reads a request through a view fires, and the bench times an empty
+  tick. `suite.exe` adds it and now refuses a response that differs from
+  bench/rust's (size and fnv); `cgproto` and the `*prof` tools in
+  `runtime/bench` have not been fixed or checked yet.
