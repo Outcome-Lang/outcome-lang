@@ -209,6 +209,13 @@ let fz_breakdown file dump =
       let i1 = match C.ist_tick (C.ist_new fuel p.Elab.prog s0) in0 with Some (((i, _), _), _) -> i | None -> failwith "ist" in
       med "friendzi ist_tick (what the server runs: + input check, next state list)" (fun () -> C.ist_tick i1 in1);
       med "friendzi pst_db (the next state as a sorted list)" (fun () -> C.pst_db pl ps1);
+      let cp = C.cplan_of p.Elab.prog in
+      (match (C.itick pl fuel ps1 in1, C.citick cp fuel ps1 in1) with
+       | Some (_, o1), Some (_, o2) when C.db_eqb o1 o2 -> ()
+       | _ -> failwith "plans differ");
+      med "friendzi citick (plans)" (fun () -> C.citick cp fuel ps1 in1);
+      med "friendzi-cold citick (plans)" (fun () -> C.citick cp fuel (C.pst_init s1) in1);
+      med "friendzi-cold itick" (fun () -> C.itick pl fuel (C.pst_init s1) in1);
       breakdown_ps ~top:8 "friendzi" pl ps1 in1;
       Printf.printf "--- friendzi, same tick from a cold state\n%!";
       breakdown_ps ~top:8 "friendzi-cold" pl (C.pst_init s1) in1
@@ -717,6 +724,8 @@ let ceiling dir =
       let rst = R.load state in
       let check what outs = if not (C.db_eqb outs base) then (Printf.printf "MISMATCH %s %s\n%!" name what; exit 2) in
       check "R" (R.to_c_facts (R.tick rp rst inputs));
+      let cp = C.cplan_of p.Elab.prog in
+      check "P" (match C.citick cp fuel ps inputs with Some (_, outs) -> outs | None -> []);
       let s_f, b_f =
         match name with
         | "todo-get-1000" -> let bs = B.todo_state state in ((fun () -> S.todo ps inputs), fun () -> B.todo bs inputs)
@@ -734,12 +743,14 @@ let ceiling dir =
            let f = match v with
              | "itick" -> (fun () -> ignore (Sys.opaque_identity (C.itick pl fuel ps inputs)))
              | "R" -> (fun () -> ignore (Sys.opaque_identity (R.tick rp rst inputs)))
+             | "P" -> (fun () -> ignore (Sys.opaque_identity (C.citick cp fuel ps inputs)))
              | "S" -> (fun () -> ignore (Sys.opaque_identity (s_f ())))
              | _ -> (fun () -> ignore (Sys.opaque_identity (b_f ()))) in
            let stop = Unix.gettimeofday () +. float_of_string secs in
            while Unix.gettimeofday () < stop do for _ = 1 to 20 do f () done done
        | _ -> ());
       med (name ^ " evaluator (itick)") (fun () -> C.itick pl fuel ps inputs);
+      med (name ^ " evaluator with plans (P, proved: Plan.citick)") (fun () -> C.citick cp fuel ps inputs);
       med (name ^ " representation alone (R)") (fun () -> R.tick rp rst inputs);
       med (name ^ " specialization alone (S)") s_f;
       med (name ^ " both (B)") b_f;

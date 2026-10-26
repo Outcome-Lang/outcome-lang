@@ -41,7 +41,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Plan.
 
 Extraction Language OCaml.
 
@@ -139,4 +139,5 @@ Extraction "runtime/core/oc_core.ml"
   json_get jparse json_enc
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
-  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows.
+  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
+  citick cplan_of plan_out compile_rule.

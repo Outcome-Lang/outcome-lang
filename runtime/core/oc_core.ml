@@ -16301,3 +16301,407 @@ let snap_step c r sc conn =
         | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
      | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
   | None -> snapshot_texts r (cst_rows c r)
+
+(** val slot_of : string list -> string -> int option **)
+
+let rec slot_of cx x =
+  match cx with
+  | [] -> None
+  | y :: cx' ->
+    if (fun (a : string) b -> a == b || String.equal a b) x y
+    then Some 0
+    else option_map (fun x0 -> Stdlib.Int.succ x0) (slot_of cx' x)
+
+type cexpr =
+| CVar of int
+| CNone
+| CConst of value
+| CUn of unop * cexpr
+| CBin of binop * cexpr * cexpr
+| CPair of cexpr * cexpr
+| CFst of cexpr
+| CSnd of cexpr
+| CInl of cexpr
+| CInr of cexpr
+| CCase of cexpr * cexpr * cexpr
+| CIf of cexpr * cexpr * cexpr
+| CLet of cexpr * cexpr
+| CNil
+| CCons of cexpr * cexpr
+| CFold of cexpr * cexpr * cexpr
+
+(** val ceval : value list -> cexpr -> value option **)
+
+let rec ceval sv = function
+| CVar i -> nth_error sv i
+| CNone -> None
+| CConst v -> Some v
+| CUn (o, a) ->
+  (match ceval sv a with
+   | Some va -> eval_unop o va
+   | None -> None)
+| CBin (o, a, b) ->
+  (match ceval sv a with
+   | Some va ->
+     (match ceval sv b with
+      | Some vb -> eval_binop o va vb
+      | None -> None)
+   | None -> None)
+| CPair (a, b) ->
+  (match ceval sv a with
+   | Some va ->
+     (match ceval sv b with
+      | Some vb -> Some (VPair (va, vb))
+      | None -> None)
+   | None -> None)
+| CFst a ->
+  (match ceval sv a with
+   | Some v -> (match v with
+                | VPair (va, _) -> Some va
+                | _ -> None)
+   | None -> None)
+| CSnd a ->
+  (match ceval sv a with
+   | Some v -> (match v with
+                | VPair (_, vb) -> Some vb
+                | _ -> None)
+   | None -> None)
+| CInl a -> (match ceval sv a with
+             | Some va -> Some (VInl va)
+             | None -> None)
+| CInr a -> (match ceval sv a with
+             | Some va -> Some (VInr va)
+             | None -> None)
+| CCase (a, l0, r) ->
+  (match ceval sv a with
+   | Some v0 ->
+     (match v0 with
+      | VInl v -> ceval (v :: sv) l0
+      | VInr v -> ceval (v :: sv) r
+      | _ -> None)
+   | None -> None)
+| CIf (c, a, b) ->
+  (match ceval sv c with
+   | Some v ->
+     (match v with
+      | VBool b0 -> if b0 then ceval sv a else ceval sv b
+      | _ -> None)
+   | None -> None)
+| CLet (a, b) ->
+  (match ceval sv a with
+   | Some va -> ceval (va :: sv) b
+   | None -> None)
+| CNil -> Some VNil
+| CCons (h, t0) ->
+  (match ceval sv h with
+   | Some vh ->
+     (match ceval sv t0 with
+      | Some vt -> Some (VCons (vh, vt))
+      | None -> None)
+   | None -> None)
+| CFold (l0, i, b) ->
+  (match ceval sv l0 with
+   | Some vl ->
+     (match ceval sv i with
+      | Some vi ->
+        let rec go = function
+        | VNil -> Some vi
+        | VCons (h, t0) ->
+          (match go t0 with
+           | Some va -> ceval (h :: (va :: sv)) b
+           | None -> None)
+        | _ -> None
+        in go vl
+      | None -> None)
+   | None -> None)
+
+(** val cexp : string list -> expr -> cexpr **)
+
+let rec cexp cx = function
+| EVar x -> (match slot_of cx x with
+             | Some i -> CVar i
+             | None -> CNone)
+| EConst (v, _) -> CConst v
+| EUn (o, a) -> CUn (o, (cexp cx a))
+| EBin (o, a, b) -> CBin (o, (cexp cx a), (cexp cx b))
+| EPair (a, b) -> CPair ((cexp cx a), (cexp cx b))
+| EFst a -> CFst (cexp cx a)
+| ESnd a -> CSnd (cexp cx a)
+| EInl (_, a) -> CInl (cexp cx a)
+| EInr (_, a) -> CInr (cexp cx a)
+| ECase (a, x, l0, y, r) ->
+  CCase ((cexp cx a), (cexp (x :: cx) l0), (cexp (y :: cx) r))
+| EIf (c, a, b) -> CIf ((cexp cx c), (cexp cx a), (cexp cx b))
+| ELet (x, a, b) -> CLet ((cexp cx a), (cexp (x :: cx) b))
+| ENil _ -> CNil
+| ECons (h, t0) -> CCons ((cexp cx h), (cexp cx t0))
+| EFold (l0, i, x, acc, b) ->
+  CFold ((cexp cx l0), (cexp cx i), (cexp (x :: (acc :: cx)) b))
+
+(** val ceval_list : value list -> cexpr list -> value list option **)
+
+let rec ceval_list sv = function
+| [] -> Some []
+| e :: es' ->
+  (match ceval sv e with
+   | Some v ->
+     (match ceval_list sv es' with
+      | Some vs -> Some (v :: vs)
+      | None -> None)
+   | None -> None)
+
+type colop =
+| OSkip
+| OConst of value
+| OSlot of int
+| OBind
+
+(** val exec_cols :
+    colop list -> value list -> value list -> value list option **)
+
+let rec exec_cols os sv vs =
+  match os with
+  | [] -> (match vs with
+           | [] -> Some sv
+           | _ :: _ -> None)
+  | o :: os' ->
+    (match vs with
+     | [] -> None
+     | v :: vs' ->
+       (match o with
+        | OSkip -> exec_cols os' sv vs'
+        | OConst c -> if value_eqb c v then exec_cols os' sv vs' else None
+        | OSlot i ->
+          (match nth_error sv i with
+           | Some v' -> if value_eqb v' v then exec_cols os' sv vs' else None
+           | None -> None)
+        | OBind -> exec_cols os' (v :: sv) vs'))
+
+(** val ccols : string list -> pat list -> colop list * string list **)
+
+let rec ccols cx = function
+| [] -> ([], cx)
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     (match slot_of cx x with
+      | Some i -> let (os, cx') = ccols cx ps' in (((OSlot i) :: os), cx')
+      | None -> let (os, cx') = ccols (x :: cx) ps' in ((OBind :: os), cx'))
+   | PWild -> let (os, cx') = ccols cx ps' in ((OSkip :: os), cx')
+   | PConst c -> let (os, cx') = ccols cx ps' in (((OConst c) :: os), cx'))
+
+type kref =
+| KNone
+| KConst of value
+| KSlot of int
+
+(** val kval : value list -> kref -> value option **)
+
+let kval sv = function
+| KNone -> None
+| KConst c -> Some c
+| KSlot i -> nth_error sv i
+
+(** val ckey : rel list -> string list -> rel -> pat list -> kref **)
+
+let ckey rels cx r ps =
+  if mem0 r rels
+  then (match ps with
+        | [] -> KNone
+        | p :: _ ->
+          (match p with
+           | PVar x ->
+             (match slot_of cx x with
+              | Some i -> KSlot i
+              | None -> KNone)
+           | PWild -> KNone
+           | PConst c -> KConst c))
+  else KNone
+
+type pstep =
+| PScan of rel * kref * colop list
+| PNot of rel * kref * colop list
+| PLet of cexpr
+| PIf of cexpr
+| PIn of cexpr
+
+type pplan = pstep list
+
+(** val pcands : rmap -> value list -> rel -> kref -> fact list **)
+
+let pcands m sv r k =
+  match kval sv k with
+  | Some v -> rm_first m (VPair ((VStr r), v))
+  | None -> rm_get m (VStr r)
+
+(** val matches_c : rel -> colop list -> value list -> fact -> bool **)
+
+let matches_c r os sv f =
+  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+    (match exec_cols os sv (snd f) with
+     | Some _ -> true
+     | None -> false)
+
+(** val exec : rmap -> pplan -> value list -> value list list **)
+
+let rec exec m p sv =
+  match p with
+  | [] -> sv :: []
+  | p0 :: p' ->
+    (match p0 with
+     | PScan (r, k, os) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> exec m p' sv'
+               | None -> [])
+         else []) (pcands m sv r k)
+     | PNot (r, k, os) ->
+       if existsb (matches_c r os sv) (pcands m sv r k)
+       then []
+       else exec m p' sv
+     | PLet e ->
+       (match ceval sv e with
+        | Some v -> exec m p' (v :: sv)
+        | None -> [])
+     | PIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then exec m p' sv else []
+           | _ -> [])
+        | None -> [])
+     | PIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> exec m p' (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val cbody :
+    rel list -> string list -> literal list -> pplan * string list **)
+
+let rec cbody rels cx = function
+| [] -> ([], cx)
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     let (os, cx1) = ccols cx ps in
+     let (p, cx2) = cbody rels cx1 ls' in
+     (((PScan (r, (ckey rels cx r ps), os)) :: p), cx2)
+   | LNeg (r, ps) ->
+     let (p, cx2) = cbody rels cx ls' in
+     (((PNot (r, (ckey rels cx r ps), (fst (ccols cx ps)))) :: p), cx2)
+   | LBind (x, e) ->
+     let (p, cx2) = cbody rels (x :: cx) ls' in
+     (((PLet (cexp cx e)) :: p), cx2)
+   | LGuard e ->
+     let (p, cx2) = cbody rels cx ls' in (((PIf (cexp cx e)) :: p), cx2)
+   | LIn (x, e) ->
+     let (p, cx2) = cbody rels (x :: cx) ls' in
+     (((PIn (cexp cx e)) :: p), cx2))
+
+type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
+               pplan; pr_args : cexpr list; pr_agg : cexpr option }
+
+(** val compile_rule : rule -> prule **)
+
+let compile_rule r =
+  let (p, cx) = cbody (ix_rels [] r.body) [] r.body in
+  { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
+  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg) }
+
+(** val plan_out : rmap -> prule -> db **)
+
+let plan_out m pr =
+  match pr.pr_copy with
+  | Some p ->
+    let (x, n0) = p in
+    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+  | None ->
+    let sl = exec m pr.pr_plan [] in
+    (match pr.pr_agg with
+     | Some ce ->
+       apply_agg_ps pr.pr_head
+         (flat_map (fun sv ->
+           match ceval_list sv pr.pr_args with
+           | Some k ->
+             (match ceval sv ce with
+              | Some v -> (k, v) :: []
+              | None -> [])
+           | None -> []) sl)
+     | None ->
+       flat_map (fun sv ->
+         match ceval_list sv pr.pr_args with
+         | Some vs -> (pr.pr_head, vs) :: []
+         | None -> []) sl)
+
+(** val stratum_mp : int -> splan -> prule list -> rmap -> rmap option **)
+
+let stratum_mp fuel sp prs m =
+  if sp.sp_own
+  then stratum_m fuel sp m
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> None)
+          (fun _ ->
+          let m1 = rm_index sp.sp_ix m in
+          Some (rm_add (flat_map (plan_out m1) prs) m1))
+          fuel)
+
+(** val run_strata_cp :
+    int -> (splan * prule list) list -> rset option -> rmap -> rmap option **)
+
+let rec run_strata_cp fuel sps dirty0 m =
+  match sps with
+  | [] -> Some m
+  | p :: sps' ->
+    let (sp, prs) = p in
+    if dirty_in dirty0 sp.sp_reads
+    then (match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
+          | Some m1 ->
+            let ch =
+              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
+                sp.sp_heads
+            in
+            run_strata_cp fuel sps' (option_map (rs_add_all ch) dirty0) m1
+          | None -> None)
+    else run_strata_cp fuel sps' dirty0 m
+
+(** val plans_of : splan list -> (splan * prule list) list **)
+
+let plans_of sps =
+  map (fun sp -> (sp, (map compile_rule sp.sp_rules))) sps
+
+type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
+
+(** val cplan_of : prog -> cplan **)
+
+let cplan_of p =
+  let ip = iplan_of p in { cp_ip = ip; cp_strata = (plans_of ip.ip_strata) }
+
+(** val citick_go :
+    cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
+
+let citick_go cp fuel ps inputs =
+  let pl = cp.cp_ip in
+  let irs = fact_rels inputs in
+  let junk = junk_of pl ps in
+  (match run_strata_cp fuel cp.cp_strata
+           (option_map (fun ch -> rs_of (app irs ch)) ps.ps_dirty)
+           (rm_add inputs ps.ps_map) with
+   | Some mf ->
+     let m1 = rm_index pl.ip_nix mf in
+     let (p, ch) = next_step m1 pl.ip_next m1 in
+     let (p0, rm) = p in
+     let (m2, ad) = p0 in
+     Some ((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
+     (app junk (app ch irs))) }, (norm ad)),
+     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (flat_map (rfacts mf) pl.ip_outs)))
+   | None -> None)
+
+(** val citick :
+    cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
+
+let citick cp fuel ps inputs =
+  if itick_ok cp.cp_ip ps inputs
+  then citick_go cp fuel ps inputs
+  else itick_full cp.cp_ip fuel ps inputs
