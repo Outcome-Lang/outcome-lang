@@ -164,6 +164,49 @@ an `open` re-runs 54 of 106 strata over every lobby; `runtime/bench/incrprobe.ml
 the costly ones). The server still turns the next state into a list for key checks,
 storage and sharing. Timings were taken with other work running on the machine.
 
+### Clock ticks
+
+Time enters a program only as input facts: `tick(rid)` on every event and `clock(rid)`
+once a second (`Platform.inputs_of`); `now`, deadlines and timers are ordinary rules
+and comparisons over them (`eventually ... on clock` is checked statically, `Live.v`,
+and does nothing at run time). So a clock tick re-runs the strata that read `clock`
+(on Friendzi `due(l) :- clock(t), stage(l, _, _, e), e > 0, t >= e`, `expired`,
+`closed`) and those reading `now`, and further strata only if their facts change.
+`fzprof` shows where each clock event goes (`FZ_EVENTS=clock`, and `FZ_STRATA=clock`
+for the strata and next step, `FZ_NEXT_V=1` per next relation).
+
+On Friendzi (8 clock events per run) the mean clock event is dominated by one event
+per round in which every lobby's results timer runs out at once, because the
+benchmark starts all lobbies together: at 50 lobbies it changes 1,132 state facts and
+its commit (sharing) takes about 28 ms, 85% of all clock commit time. The other
+clock events change nothing. Their cost, before the two changes below, was mostly
+work over the whole state, not over what was due: listing the next state from the
+`pstate` (a full sort, about 1 ms at 100 lobbies) and sharing (about 2.5 ms at 100
+lobbies, for no change). The strata that read time are cheap: `due` scans one `stage`
+fact per lobby, about 15 µs at 100 lobbies.
+
+Two proved changes: `Incr.rm_facts` lists a relation map in key order, already
+sorted (`rm_facts_in`), and `IncrState.ist_tick` takes the next state as the old one
+with the tick's delta applied (`apply_delta_spec`), which walks the state only up to
+its last changed fact and costs nothing when nothing changed. Tick ms of a clock event
+that changes nothing, median of 3 alternating runs (`fzprof friendzi.ol L 8 2`,
+`FZ_INCR=1`, sharing on), main 5a6d96d → this branch:
+
+| lobbies | no-op clock tick | its commit (sharing) | report tick | clock event, mean of 8 (tick + commit) |
+|---|---|---|---|---|
+| 10 | 0.32 → **0.14** | 0.34 → 0.24 | 0.35 → 0.18 | 1.57 → 0.90 |
+| 25 | 0.39 → **0.14** | 0.55 → 0.55 | 0.45 → 0.23 | 2.54 → 2.22 |
+| 50 | 0.63 → **0.16** | 1.13 → 1.12 | 0.76 → 0.31 | 6.32 → 5.71 |
+| 100 | 1.69 → **0.32** | 2.99 → 2.54 | 2.38 → 0.69 | 19.3 → 18.5 |
+
+What remains O(lobbies) in a clock event: sharing (an O(state) scan per shared
+relation even when nothing changed, and O(connections × changes) when much changes:
+each connection filters the whole diff); in the tick, a few tens of µs at 100 lobbies:
+the `due` scan, and next rules whose keep rule has a positive literal (`next setup(..)
+:- setup(..), lobby(..), not closing(l)` checks every lobby's fact on every tick). An
+ordered index on deadlines would make `due` O(due lobbies), but saves about 0.15 µs
+per lobby per second. Timings were taken with other work running on the machine.
+
 ## Ticks in parallel
 
 `bench/par.sh` serves `app.ol` over HTTP and loads it with 16 closed-loop clients

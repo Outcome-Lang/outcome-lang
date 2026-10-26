@@ -3,9 +3,10 @@
    with and without incremental ticks give the same outcome for every tick
    (outputs, or why it was rolled back) and the same state after every tick,
    with rolled-back ticks, states set back and reloads in between. Programs:
-   a todo list whose key check rolls ticks back (as in par_agrees), and
+   a todo list whose key check rolls ticks back (as in par_agrees),
    bench/rooms.ol (keep rules with negation, aggregation, a clock that empties
-   idle rooms). *)
+   idle rooms), and bench/timers.ol (deadlines passing on clock ticks, leases
+   running out, a countdown that changes on every tick). *)
 
 open Oc_core
 open Olc
@@ -122,6 +123,61 @@ stale(r) :- clock(t), stamp(r, s), t - s > 60000.
 
 let rooms = lazy (Elab.compile ~file:"rooms.ol" rooms_src)
 
+(* bench/timers.ol (a copy): timers rung by the clock, leases that run out,
+   a countdown recomputed on every tick *)
+let timers_src =
+  {|
+input  request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: str)
+input  tick(rid: int)
+input  clock(rid: int)
+input  ws_msg(rid: int, conn: int, text: str)
+input  ws_arg(rid: int, pos: int, arg: str)
+input  ws_close(rid: int, conn: int)
+
+from client arm(name: str, after: int).
+from client disarm(name: str).
+from client renew(ms: int).
+to client rang(name: str, late: int).
+to client left(name: str, ms: int).
+to client leased(until: int).
+
+state timer(name: str, conn: int, due: int)
+state rung(name: str, n: int)
+state lease(conn: int, until: int)
+
+response(rid, 200, "text/plain", "timers") :- request(rid, _, _).
+
+view now(t: int)
+now(t) :- tick(t).
+
+view gone(conn: int)
+gone(c) :- ws_close(_, c).
+
+view due(name: str, conn: int, late: int)
+due(n, c, t - d) :- clock(t), timer(n, c, d), t >= d.
+rang(t, c, n, l) :- clock(t), due(n, c, l).
+
+view arming(name: str, conn: int, due: int)
+arming(n, c, t + a) :- arm(t, c, n, a), a >= 0, a <= 100000.
+next timer(n, c, d) :- arming(n, c, d).
+next timer(n, c, d) :- timer(n, c, d), not due(n, _, _), not disarm(_, _, n), not arming(n, _, _), not gone(c).
+
+next rung(n, 1) :- due(n, _, _), not rung(n, _).
+next rung(n, k + 1) :- rung(n, k), due(n, _, _).
+next rung(n, k) :- rung(n, k), not due(n, _, _).
+
+view remaining(name: str, ms: int)
+remaining(n, d - t) :- now(t), timer(n, _, d), d > t.
+
+next lease(c, t + m) :- renew(t, c, m), m > 0, m <= 100000.
+next lease(c, u) :- lease(c, u), now(t), u > t, not renew(_, c, _), not gone(c).
+leased(t, c, t + m) :- renew(t, c, m), m > 0, m <= 100000.
+left(t, c, n, ms) :- renew(t, c, _), timer(n, c, _), remaining(n, ms).
+|}
+
+let timers = lazy (Elab.compile ~file:"timers.ol" timers_src)
+
 (* every tick's outcome and the state after it, one tick at a time; now and
    then the state is set back to an earlier one (as dev tools restore it) or
    the program is reloaded (Server.swap), between two ticks *)
@@ -188,6 +244,23 @@ let rooms_events n =
       | 7 -> fun _ -> None
       | _ -> fun _ -> Some (msg "add" [ VStr note ]))
 
+(* timers armed for up to 5 s, clock ticks, time moving on by up to 2 s
+   between events (so deadlines and leases keep passing) *)
+let timers_events n =
+  List.init n (fun _ ->
+      let name = Printf.sprintf "t%d" (Random.int 12) and c = 2 + Random.int 6 in
+      let gap = Random.int 2000 and after = Random.int 5000 - 100 in
+      let msg name vs rid = EvWsMsg (z rid, z c, encode name vs) in
+      let ev =
+        match Random.int 12 with
+        | 0 | 1 | 2 -> Some (msg "arm" [ VStr name; VInt (z after) ])
+        | 3 -> Some (msg "disarm" [ VStr name ])
+        | 4 | 5 -> Some (msg "renew" [ VInt (z (Random.int 4000)) ])
+        | 6 -> Some (fun rid -> EvWsClose (z rid, z c))
+        | _ -> Some (fun rid -> EvClock (z rid))
+      in
+      fun st -> st.Server.last_rid <- st.Server.last_rid + gap; ev)
+
 let check name p evs =
   let full = run false p evs and inc = run true p evs in
   let changed = ref 0 in
@@ -216,4 +289,5 @@ let () =
   Server.quiet := true;
   Random.init 11;
   for _ = 1 to 5 do check "todo" (Lazy.force program) (todo_events 120) done;
-  for _ = 1 to 5 do check "rooms" (Lazy.force rooms) (rooms_events 200) done
+  for _ = 1 to 5 do check "rooms" (Lazy.force rooms) (rooms_events 200) done;
+  for _ = 1 to 5 do check "timers" (Lazy.force timers) (timers_events 200) done
