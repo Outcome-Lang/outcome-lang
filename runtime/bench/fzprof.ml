@@ -70,6 +70,7 @@ let () =
   (* the next carried state of an incremental tick, committed with it *)
   let pending = ref None in
   let iticks = ref 0 and ichecked = ref 0 in
+  let dump_n = ref 0 and dumped = ref [] in
   at_exit (fun () ->
       if incr_mode <> None then
         Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
@@ -215,6 +216,18 @@ let () =
     let inputs = Server.event_inputs st ev in
     let before = Server.db_of st in
     profile_strata kind inputs;
+    (* FZ_DUMP=FILE: the state and inputs of two consecutive report ticks
+       (the 100th and 101st), for bench/ceiling.exe *)
+    (match Sys.getenv_opt "FZ_DUMP" with
+     | Some f when kind = "report" ->
+         incr dump_n;
+         if !dump_n = 100 || !dump_n = 101 then dumped := (Server.db_of st, inputs) :: !dumped;
+         if !dump_n = 101 then begin
+           let oc = open_out_bin f in
+           Marshal.to_channel oc (List.rev !dumped : (db * db) list) [];
+           close_out oc
+         end
+     | _ -> ());
     let t0 = Unix.gettimeofday () in
     let r = run_tick kind inputs in
     let t0' = Unix.gettimeofday () in
