@@ -153,7 +153,7 @@ fn shell() = [("#html", "html", "", 0), ("#body", "body", "#html", 0), ("#app", 
 // holds, the whole stylesheet included, for each step down the tree; these
 // are plain joins. Elements deeper than 32 are not drawn.)
 view up1(k: str, y: int, pk: str, py: int)
-up1(k, y, pk, py) :- pnode(_, k, y, pk, py, _, _), pk != "root".
+up1(k, y, pk, py) :- pn(k, y, pk, py, _, _), pk != "root".
 view up2(k: str, y: int, pk: str, py: int)
 up2(k, y, a, b) :- up1(k, y, a, b).
 up2(k, y, a, b) :- up1(k, y, m, n), up1(m, n, a, b).
@@ -172,8 +172,8 @@ up32(k, y, a, b) :- up16(k, y, m, n), up16(m, n, a, b).
 
 // elements whose parents lead to the root
 view reach(k: str, y: int)
-reach(k, y) :- pnode(_, k, y, "root", _, _, _).
-reach(k, y) :- up32(k, y, a, b), pnode(_, a, b, "root", _, _, _).
+reach(k, y) :- pn(k, y, "root", _, _, _).
+reach(k, y) :- up32(k, y, a, b), pn(a, b, "root", _, _, _).
 
 view el(k: str, y: int)
 el(x.0, 0) :- x in shell().
@@ -181,15 +181,15 @@ el(k, y) :- reach(k, y).
 
 view etag(k: str, y: int, tag: str)
 etag(x.0, 0, x.1.0) :- x in shell().
-etag(k, y, lower(t)) :- pnode(_, k, y, _, _, _, t), reach(k, y).
+etag(k, y, lower(t)) :- pn(k, y, _, _, _, t), reach(k, y).
 
 view par(k: str, y: int, pk: str, py: int)
 par(x.0, 0, x.1.1.0, 0) :- x in shell(), x.1.1.0 != "".
-par(k, y, "#app", 0) :- pnode(_, k, y, "root", _, _, _).
-par(k, y, p, py) :- pnode(_, k, y, p, py, _, _), p != "root", reach(k, y).
+par(k, y, "#app", 0) :- pn(k, y, "root", _, _, _).
+par(k, y, p, py) :- pn(k, y, p, py, _, _), p != "root", reach(k, y).
 
 view epos(k: str, y: int, pos: int)
-epos(k, y, pos) :- pnode(_, k, y, _, _, pos, _), reach(k, y).
+epos(k, y, pos) :- pn(k, y, _, _, pos, _), reach(k, y).
 
 // ancestors: in the app's tree, then the shell's
 fn shell_up() = [("#body", "#html"), ("#app", "#body"), ("#app", "#html")].
@@ -204,7 +204,7 @@ depth("#html", 0, 0) :- el("#html", 0).
 
 view eattr(k: str, y: int, name: str, value: str)
 eattr(x.0, 0, "id", "app") :- x in shell(), x.0 == "#app".
-eattr(k, y, n, v) :- pattr(_, k, y, n, v), reach(k, y).
+eattr(k, y, n, v) :- pa(k, y, n, v), reach(k, y).
 // where a dragged element would land on a drop target, for its CSS
 eattr(k, y, "data-drop-at", a) :- drop_hover(k, y, a), reach(k, y).
 
@@ -217,7 +217,7 @@ ecls(k, y, "ol-dragging") :- dragging(1), drag(k, y, _, _), reach(k, y).
 ecls(x.0, 0, "ol-drag-active") :- dragging(1), x in shell(), x.0 == "#html".
 
 view etext(k: str, y: int, s: str)
-etext(k, y, s) :- ptext(_, k, y, s), reach(k, y), s != "".
+etext(k, y, s) :- pt(k, y, s), reach(k, y), s != "".
 
 // siblings, in order: (pos, kind, key)
 view kids(pk: str, py: int, l: list<(int, str, int)>)
@@ -434,8 +434,12 @@ view dover(k: str, y: int, pe: str, prop: str)
 dover(k, y, pe, prop) :- dbest(k, y, pe, prop, r), best(k, y, pe, prop, r0), r > r0.
 dover(k, y, pe, prop) :- dbest(k, y, pe, prop, _), not best(k, y, pe, prop, _).
 
+// what wins without :hover, :active and :focus, worked out apart from them
+// (the pointer moving changes only which of these a dynamic rule overrides)
+view swin(k: str, y: int, pe: str, prop: str, value: str)
+swin(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(k, y, pe, prop, r).
 view win(k: str, y: int, pe: str, prop: str, value: str)
-win(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(k, y, pe, prop, r), not dover(k, y, pe, prop).
+win(k, y, pe, prop, v) :- swin(k, y, pe, prop, v), not dover(k, y, pe, prop).
 win(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(k, y, pe, prop, r), dover(k, y, pe, prop).
 
 // ---------- the pointer and the focus, as :hover, :active, :focus read them ----------
@@ -729,9 +733,19 @@ view btag(b: str, y: int, tag: str)
 btag(b, y, t) :- box(b, y, k, 0), etag(k, y, t).
 btag(b, y, "") :- box(b, y, _, kind), kind > 0.
 
+// Only a box with a vw or vh length reads the window's size: the others'
+// records stay as they are when it is resized, and so does what is worked
+// out from them alone.
+view vdep(b: str, y: int)
+vdep(b, y) :- pv(b, y, _, v), contains(v, "vw") || contains(v, "vh").
+view blr0(b: str, y: int, r: lrec_t)
+blr0(b, y, lrec(l, t, kind, 0, 0)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y).
+blr0(b, y, lrec(nil<(str, str)>, t, kind, 0, 0)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _).
+view blrv(b: str, y: int, r: lrec_t)
+blrv(b, y, lrec(l, t, kind, w, h)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), vdep(b, y), vp(w, h).
 view blr(b: str, y: int, r: lrec_t)
-blr(b, y, lrec(l, t, kind, w, h)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), vp(w, h).
-blr(b, y, lrec(nil<(str, str)>, t, kind, w, h)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _), vp(w, h).
+blr(b, y, r) :- blr0(b, y, r).
+blr(b, y, r) :- blrv(b, y, r).
 
 // ---------- layout ----------
 
@@ -757,12 +771,12 @@ fn squash(s: str) =
           else (c :: (if acc.1 && acc.0 != nil<str> then " " :: acc.0 else acc.0), false)).0).
 
 view gw(b: str, y: int, i: int, g: str, w: int)
-gw(b, y, i, g, w) :- tg(b, y, i, g, f), glyph(_, f, g, w).
-gw(b, y, i, g, 550) :- tg(b, y, i, g, f), not glyph(_, f, g, _).
+gw(b, y, i, g, w) :- tg(b, y, i, g, f), gl(f, g, w).
+gw(b, y, i, g, 550) :- tg(b, y, i, g, f), not gl(f, g, _).
 
 // glyphs the host has not measured yet
 output need_glyph(font: int, g: str)
-need_glyph(f, g) :- tg(_, _, _, g, f), not glyph(_, f, g, _).
+need_glyph(f, g) :- tg(_, _, _, g, f), not gl(f, g, _).
 
 view tgl(b: str, y: int, l: list<(int, (str, int))>)
 tgl(b, y, collect((i, (g, w)))) :- gw(b, y, i, g, w).
@@ -1049,6 +1063,16 @@ last_line(b, y, max(i)) :- tline(b, y, i, _, _, _, _).
 // ---------- the pointer, the keyboard and the app ----------
 
 input glyph(rid: int, font: int, g: str, w: int)   // a glyph's width, 1/1000 em, in one of the host's fonts
+// the inputs without their tick id: each tick's copy equals the last one's
+// when the page has not changed, so nothing worked out from them is again
+view pn(k: str, y: int, pk: str, py: int, pos: int, tag: str)
+pn(k, y, pk, py, pos, t) :- pnode(_, k, y, pk, py, pos, t).
+view pa(k: str, y: int, n: str, v: str)
+pa(k, y, n, v) :- pattr(_, k, y, n, v).
+view pt(k: str, y: int, s: str)
+pt(k, y, s) :- ptext(_, k, y, s).
+view gl(f: int, g: str, w: int)
+gl(f, g, w) :- glyph(_, f, g, w).
 input mouse(rid: int, x: int, y: int)              // the pointer moved to (x, y), px
 input press(rid: int, x: int, y: int)              // the main button went down there
 input release(rid: int, x: int, y: int)            // and came up
@@ -1099,7 +1123,18 @@ hit(b, y) :- hit_at(b, y, _, _, _, _, _, _, _, _, _, _).
 view hitel(k: str, y: int)
 hitel(k, y) :- hit(b, y), box(b, y, k, _).
 
-next hovered(k, y) :- hitel(k, y).
+// While the wheel turns, what is hovered stays as it was until the pointer
+// moves (as a browser does): restyling every row the list scrolls under the
+// pointer would cost a whole cascade per turn.
+state wheeling(n: int)
+view hold_hover(n: int)
+hold_hover(1) :- wheel(_, _, _, _).
+hold_hover(1) :- wheeling(1), not mouse(_, _, _), not press(_, _, _), not release(_, _, _), not leave(_),
+  not dblpress(_, _, _).
+next wheeling(1) :- hold_hover(1).
+
+next hovered(k, y) :- hitel(k, y), not hold_hover(1).
+next hovered(k, y) :- hovered(k, y), hold_hover(1), el(k, y).
 
 view selfanc(k: str, y: int, a: str, ay: int)
 selfanc(k, y, k, y) :- el(k, y).
@@ -1151,6 +1186,20 @@ view on_drag_bar(n: int)
 on_drag_bar(1) :- hitel(k, y), selfanc(k, y, a, ay), eattr(a, ay, "data-window", "drag").
 win_action("drag") :- press(_, _, _), on_drag_bar(1), not on_control(1).
 win_action("max") :- dblpress(_, _, _), on_drag_bar(1), not on_control(1).
+// The same title bar, for the host: where a press is the window's to move
+// (the bar, less its controls and whatever is drawn over it), so that the
+// system drags it, snaps it and maximizes it on a double press itself.
+view in_bar(k: str, y: int)
+in_bar(k, y) :- selfanc(k, y, a, ay), eattr(a, ay, "data-window", "drag").
+view dbar(z: int, x: int, yy: int, w: int, h: int)
+dbar(z, x, yy, w, h) :- eattr(k, y, "data-window", "drag"), box(b, y, k, 0), drawn(b, y, z, x, yy, w, h, _, _, _, _, _).
+output drag_area(x: int, y: int, w: int, h: int)
+drag_area(x, yy, w, h) :- dbar(_, x, yy, w, h).
+output no_drag(x: int, y: int, w: int, h: int)
+no_drag(x, yy, w, h) :- in_bar(k, y), etag(k, y, t), t == "button" || t == "a" || t == "input", box(b, y, k, 0),
+  drawn(b, y, _, x, yy, w, h, _, _, _, _, _).
+no_drag(x, yy, w, h) :- dbar(qz, qx, qy, qw, qh), drawn(b, y, z, x, yy, w, h, _, _, _, _, _), z > qz, box(b, y, k, _),
+  not in_bar(k, y), x < qx + qw, qx < x + w, yy < qy + qh, qy < yy + h.
 output app_open_url(url: str)
 app_open_url(h) :- released_on(k, y), link_out(k, y), eattr(k, y, "href", h).
 
@@ -1287,8 +1336,8 @@ cursor("text") :- hit(b, y), box(b, y, k, _), textfield(k, y), not ipv(b, y, "cu
 
 // draw again at once: what is hovered, pressed or focused changed, so styles may have
 output again(n: int)
-again(1) :- hitel(k, y), not hovered(k, y).
-again(1) :- hovered(k, y), not hitel(k, y).
+again(1) :- hitel(k, y), not hovered(k, y), not hold_hover(1).
+again(1) :- hovered(k, y), not hitel(k, y), not hold_hover(1).
 again(1) :- press(_, _, _).
 again(1) :- release(_, _, _).
 again(1) :- leave(_).

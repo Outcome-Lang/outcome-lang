@@ -97,6 +97,7 @@ external nw_window : int -> string -> unit = "ol_nw_window"
 external nw_quit : unit -> unit = "ol_nw_quit"
 external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
 external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
+external nw_regions : int -> string -> unit = "ol_nw_regions"
 
 (* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
    renderer written in ol (runtime/olr), not by the OS's web view; browser
@@ -1110,6 +1111,11 @@ let with_terms page =
       ts
 
 (* what the renderer said of the terminals: their sizes, and what was typed into them *)
+(* a window is being resized (between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE),
+   and the terminal sizes its processes get when it ends *)
+let sizing = ref false
+let held_sizes : (int, int * int) Hashtbl.t = Hashtbl.create 4
+
 let term_outputs page out =
   let ts = terms_in page in
   let id_of k y = List.assoc_opt (k, y) ts in
@@ -1127,7 +1133,10 @@ let term_outputs page out =
               if cols <> v.Vt.cols || rows <> v.Vt.rows then begin
                 Vt.resize v cols rows;
                 Hashtbl.replace sizes id (cols, rows);
-                match proc id with Some p -> pty_resize p.h cols rows | None -> ()
+                (* while a window is being resized the process waits: each
+                   size would have it draw its screen again *)
+                if !sizing then Hashtbl.replace held_sizes id (cols, rows)
+                else match proc id with Some p -> pty_resize p.h cols rows | None -> ()
               end
           | None -> ())
       | "widget_typed", [ C.VStr k; C.VInt y; C.VStr s ] -> (
@@ -1267,6 +1276,16 @@ let olr_draw wid ~size ~page ~event =
       @ page @ ev
     in
     let inputs = List.map (fun (nm, vs) -> (Olart.intern nm, r :: vs)) facts in
+    (* OL_NATIVE_DUMP=FILE: each tick's facts, as olr_tool reads them *)
+    (match Sys.getenv_opt "OL_NATIVE_DUMP" with
+     | Some f ->
+         let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o644 f in
+         output_string oc
+           ("(" ^ String.concat "
+" (List.map (fun (nm, vs) -> Olart.to_string (Olart.L (Olart.A nm :: List.map Olart.value_sx vs))) facts) ^ ")
+");
+         close_out oc
+     | None -> ());
     let i =
       match rw.ist with Some i -> i | None -> C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init [])
     in
@@ -1371,23 +1390,69 @@ let compose (ops, terms) =
   in
   String.concat "\n" (List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare a b) (ops @ tops)))
 
-let paint wid = match Hashtbl.find_opt shown wid with Some sh -> nw_paint wid (compose sh) | None -> ()
+let paint wid =
+  match Hashtbl.find_opt shown wid with
+  | Some sh ->
+      let t0 = now () in
+      let l = compose sh in
+      let t1 = now () in
+      nw_paint wid l;
+      if rtrace then
+        Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms
+%!" ((t1 -. t0) *. 1000.) (String.length l)
+          ((now () -. t1) *. 1000.)
+  | None -> ()
 
 (* the terminals printed: each window shows them again, as they are now *)
 let repaint_terms () = Hashtbl.iter (fun wid _ -> paint wid) shown
 
 (* draw window w, after an event (or none: the app's page changed); the
    app's events that gives *)
+(* the title bar's regions, as olr_win.cpp reads them: "D x y w h" where the
+   window moves, "N x y w h" where it does not after all *)
+let regions_of out =
+  String.concat "
+"
+    (List.filter_map
+       (fun ((r, vs) : C.fact) ->
+         let nums = List.map (function C.VInt z -> Z.to_string z | _ -> "0") vs in
+         match r with
+         | "drag_area" -> Some (String.concat " " ("D" :: nums))
+         | "no_drag" -> Some (String.concat " " ("N" :: nums))
+         | _ -> None)
+       out)
+
+(* each window's page, kept while the app's program and state stay the same:
+   a pointer move or a resize changes neither, only what olr draws *)
+let page_cache = Hashtbl.create 4
+
+let window_page wid =
+  match Hashtbl.find_opt page_cache wid with
+  | Some (a0, s0, out) when a0 == !app && s0 == !state -> Some out
+  | _ -> (
+      match compute ~boot:false ~viewer:wid [] with
+      | None -> None
+      | Some (_, out) ->
+          Hashtbl.replace page_cache wid (!app, !state, out);
+          Some out)
+
 let native_render ?(event = []) ?(set_text = []) (w : win) =
-  match compute ~boot:false ~viewer:w.wid [] with
+  let t0 = now () in
+  match window_page w.wid with
   | None -> []
-  | Some (_, out) ->
+  | Some out ->
+      if rtrace then Printf.printf "page: %.1f ms
+%!" ((now () -. t0) *. 1000.);
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
       let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
       Hashtbl.replace shown w.wid (display_ops rout @ widget_notes page rout, placed_terms page rout);
+      nw_regions w.wid (regions_of rout);
+      let t1 = now () in
       paint w.wid;
+      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms
+%!" ((now () -. t1) *. 1000.) ((now () -. t0) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
       app_evs
 
@@ -1760,6 +1825,15 @@ let native_event wid kind a b c s =
   match Hashtbl.find_opt windows wid with
   | None -> ()
   | Some w ->
+      if kind = 11 then sizing := true
+      else if kind = 12 then begin
+        sizing := false;
+        Hashtbl.iter (fun id (cols, rows) -> match Hashtbl.find_opt procs id with
+          | Some p when p.alive -> pty_resize p.h cols rows
+          | _ -> ()) held_sizes;
+        Hashtbl.reset held_sizes
+      end
+      else begin
       drain ();
       flush_titles ();
       if kind = 8 then (rwin_of wid).maxd <- c = 1;
@@ -1773,6 +1847,7 @@ let native_event wid kind a b c s =
         evs;
       List.iter (fun given -> tick ~viewer:wid given) (app_events evs);
       pump ()
+      end
 
 (* --screenshot OUT.png [--size WxH] [--events "press 10 20;release 10 20"]:
    the first window's page drawn by olr into a PNG, after the events (their

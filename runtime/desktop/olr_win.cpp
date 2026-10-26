@@ -31,6 +31,7 @@ struct nwin {
   LPCWSTR cursor = MAKEINTRESOURCEW(32512);
   bool tracking = false;    // asked to hear when the mouse leaves
   bool maximized = false;
+  std::vector<RECT> drag, nodrag; // the page's title bar, 1/100 DIP: where a press moves the window
 };
 
 static std::map<intnat, nwin *> nwins;
@@ -242,13 +243,17 @@ static void ensure_target(nwin *w) {
   UINT dpi = GetDpiForWindow(w->hwnd);
   D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties();
   p.dpiX = p.dpiY = (float)dpi;
-  d2d->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(w->hwnd, D2D1::SizeU(rc.right, rc.bottom)), &w->rt);
+  // presented at once: the compositor takes the frame (waiting for vsync here
+  // would hold up the next event behind every frame)
+  d2d->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(w->hwnd, D2D1::SizeU(rc.right, rc.bottom),
+                                                                  D2D1_PRESENT_OPTIONS_IMMEDIATELY),
+                              &w->rt);
 }
 
 // ---------- events, to OCaml ----------
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
-                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10;
+                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12;
 static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
 
 static void nw_event(intnat wid, int kind, int a, int b, int c, const std::string &s) {
@@ -311,18 +316,30 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return r;
     }
     break;
-  case WM_NCHITTEST:
-    if (frameless && !IsZoomed(h)) {
-      LRESULT r = DefWindowProcW(h, m, wp, lp);
-      if (r != HTCLIENT) return r;
-      POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-      ScreenToClient(h, &p);
-      RECT rc;
-      GetClientRect(h, &rc);
-      if (p.y < 5) return HTTOP;
-      return HTCLIENT;
-    }
-    break;
+  case WM_NCHITTEST: {
+    LRESULT r = DefWindowProcW(h, m, wp, lp);
+    if (r != HTCLIENT) return r;
+    POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    ScreenToClient(h, &p);
+    if (frameless && !IsZoomed(h) && p.y < 5) return HTTOP;
+    // the page's title bar: the system moves the window (and snaps it, and
+    // maximizes it on a double press) without a tick of the page's
+    LONG x = dip(h, p.x) * 100, y = dip(h, p.y) * 100;
+    auto in = [&](const RECT &q) { return x >= q.left && x < q.right && y >= q.top && y < q.bottom; };
+    for (const RECT &d : w->drag)
+      if (in(d)) {
+        for (const RECT &n : w->nodrag)
+          if (in(n)) return HTCLIENT;
+        return HTCAPTION;
+      }
+    return HTCLIENT;
+  }
+  case WM_ENTERSIZEMOVE:
+    nw_event(w->wid, NW_SIZING, 0, 0, 0, "");
+    return 0;
+  case WM_EXITSIZEMOVE:
+    nw_event(w->wid, NW_SIZED, 0, 0, 0, "");
+    return 0;
   case WM_PAINT: {
     PAINTSTRUCT ps;
     BeginPaint(h, &ps);
@@ -388,7 +405,12 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
   case WM_MOUSEWHEEL: {
     POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     ScreenToClient(h, &p);
-    int dy = -GET_WHEEL_DELTA_WPARAM(wp) * 48 / WHEEL_DELTA; // a notch: 48 px
+    int delta = GET_WHEEL_DELTA_WPARAM(wp);
+    // the turns that came while the last one was handled, as one
+    MSG more;
+    while (PeekMessageW(&more, h, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE)) delta += GET_WHEEL_DELTA_WPARAM(more.wParam);
+    int dy = -delta * 48 / WHEEL_DELTA; // a notch: 48 px
+    if (dy == 0) return 0;
     nw_event(w->wid, NW_WHEEL, dip(h, p.x), dip(h, p.y), dy, "");
     return 0;
   }
@@ -536,6 +558,8 @@ extern "C" value ol_nw_size(value vwid) {
 
 extern "C" value ol_nw_paint(value vwid, value ops) {
   if (nwin *w = nwin_of(Long_val(vwid))) {
+    // drawn now (WM_PAINT waits for an empty queue, which a stream of
+    // wheel turns or mouse moves never leaves)
     w->ops.assign(String_val(ops), caml_string_length(ops));
     ensure_target(w);
     draw(w);
@@ -598,6 +622,25 @@ extern "C" value ol_nw_window(value vwid, value action) {
   else if (a == "drag") {
     ReleaseCapture();
     PostMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+  }
+  return Val_unit;
+}
+
+// the page's title bar, as "D x y w h" (where a press moves the window) and
+// "N x y w h" (where it does not after all) lines, in 1/100 DIP
+extern "C" value ol_nw_regions(value vwid, value spec) {
+  if (nwin *w = nwin_of(Long_val(vwid))) {
+    w->drag.clear();
+    w->nodrag.clear();
+    rd r(std::string(String_val(spec), caml_string_length(spec)));
+    while (r.more()) {
+      char k = r.op();
+      long long x = r.num(), y = r.num(), ww = r.num(), hh = r.num();
+      RECT q = {(LONG)x, (LONG)y, (LONG)(x + ww), (LONG)(y + hh)};
+      if (k == 'D') w->drag.push_back(q);
+      else if (k == 'N') w->nodrag.push_back(q);
+      else break;
+    }
   }
   return Val_unit;
 }
