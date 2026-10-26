@@ -95,6 +95,7 @@ external nw_close : int -> unit = "ol_nw_close"
 external nw_raise : int -> unit = "ol_nw_raise"
 external nw_window : int -> string -> unit = "ol_nw_window"
 external nw_quit : unit -> unit = "ol_nw_quit"
+external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
 external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
 
 (* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
@@ -1002,6 +1003,33 @@ let rgb ?(id = 0) c ~fg =
   in
   Printf.sprintf "#%06x" v
 
+(* each terminal's selection: where the pointer went down and where it is,
+   in cells of the rows shown *)
+let selections : (int, (int * int) * (int * int)) Hashtbl.t = Hashtbl.create 4
+
+let ordered ((c0, r0), (c1, r1)) = if r0 < r1 || (r0 = r1 && c0 <= c1) then ((c0, r0), (c1, r1)) else ((c1, r1), (c0, r0))
+
+(* the selected text, a line per row *)
+let selected_text id =
+  match Hashtbl.find_opt selections id with
+  | None -> ""
+  | Some sel ->
+      let (c0, r0), (c1, r1) = ordered sel in
+      let rows = Vt.shown_rows (vt_of id) in
+      let line r a b =
+        let row = rows.(r) in
+        let buf = Buffer.create 80 in
+        for c = max 0 a to min (Array.length row - 1) b do Buffer.add_string buf row.(c).Vt.ch done;
+        let s = Buffer.contents buf in
+        let n = ref (String.length s) in
+        while !n > 0 && s.[!n - 1] = ' ' do decr n done;
+        String.sub s 0 !n
+      in
+      String.concat "\r\n"
+        (List.init (max 0 (min (Array.length rows - 1) r1 - r0 + 1)) (fun k ->
+             let r = r0 + k in
+             line r (if r = r0 then c0 else 0) (if r = r1 then c1 else max_int)))
+
 (* A terminal's screen as display-list operations (as display_list makes
    them: (z, layer), line), drawn in the box the renderer gave its element:
    backgrounds, runs of text, the cursor. *)
@@ -1033,8 +1061,16 @@ let term_ops id ~z ~x ~y ~clip:(c0, c1, c2, c3) =
     (Vt.runs v);
   (match Vt.cursor v with
    | Some (cx, cy) ->
-       ops := ((z, 5), Printf.sprintf "F %d %d %d %d %d 0 %s" (x0 + (cx * cw)) (y0 + (cy * lh)) cw lh 0x8Cf5c06f clip) :: !ops
+       ops := ((z, 6), Printf.sprintf "F %d %d %d %d %d 0 %s" (x0 + (cx * cw)) (y0 + (cy * lh)) cw lh 0x8Cf5c06f clip) :: !ops
    | None -> ());
+  (match Hashtbl.find_opt selections id with
+   | Some sel when fst sel <> snd sel ->
+       let (c0, r0), (c1, r1) = ordered sel in
+       for r = r0 to r1 do
+         let a = if r = r0 then c0 else 0 and b = if r = r1 then c1 else v.Vt.cols - 1 in
+         ops := ((z, 5), Printf.sprintf "F %d %d %d %d %d 0 %s" (x0 + (a * cw)) (y0 + (r * lh)) ((b - a + 1) * cw) lh 0x662f6a9b clip) :: !ops
+       done
+   | _ -> ());
   !ops
 
 (* every terminal on a page: (kind, key) -> process id *)
@@ -1091,14 +1127,40 @@ let term_outputs page out =
               end
           | None -> ())
       | "widget_typed", [ C.VStr k; C.VInt y; C.VStr s ] -> (
-          (match id_of k y with Some id -> (vt_of id).Vt.back <- 0 | None -> ());
+          (match id_of k y with Some id -> (vt_of id).Vt.back <- 0; Hashtbl.remove selections id | None -> ());
           match Option.bind (id_of k y) proc with
           | Some p -> p.last_input <- now (); pty_write p.h s
+          | None -> ())
+      | "widget_pointer", [ C.VStr k; C.VInt y; C.VInt phase; C.VInt px; C.VInt py ] -> (
+          match id_of k y with
+          | Some id ->
+              let v = vt_of id in
+              let cw = max 1 (Lazy.force cell_w) in
+              let cell =
+                ( max 0 (min (v.Vt.cols - 1) ((Z.to_int px - (term_pad_x * 100)) / cw)),
+                  max 0 (min (v.Vt.rows - 1) ((Z.to_int py - (term_pad_y * 100)) / (term_lh * 100))) )
+              in
+              (match (Z.to_int phase, Hashtbl.find_opt selections id) with
+               | 0, _ -> Hashtbl.replace selections id (cell, cell)
+               | _, Some (a, _) -> Hashtbl.replace selections id (a, cell)
+               | _, None -> ());
+              (match Hashtbl.find_opt selections id with
+               | Some (a, b) when Z.to_int phase = 2 && a = b -> Hashtbl.remove selections id
+               | _ -> ());
+              terms_dirty := true
           | None -> ())
       | "widget_wheel", [ C.VStr k; C.VInt y; C.VInt dy ] -> (
           match id_of k y with
           | Some id ->
               Vt.scroll_back (vt_of id) (- (Z.to_int dy / 16));
+              terms_dirty := true
+          | None -> ())
+      | "widget_key", [ C.VStr k; C.VInt y; C.VStr "mod+c" ] when (match id_of k y with Some id -> Hashtbl.mem selections id | None -> false) -> (
+          (* Ctrl+C with a selection copies it (and sends nothing) *)
+          match id_of k y with
+          | Some id ->
+              nw_set_clipboard (selected_text id);
+              Hashtbl.remove selections id;
               terms_dirty := true
           | None -> ())
       | "widget_key", [ C.VStr k; C.VInt y; C.VStr combo ] -> (
@@ -1215,7 +1277,7 @@ let olr_draw wid ~size ~page ~event =
           Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((now () -. t0) *. 1000.) (List.length out);
         let mine ((r, _) : C.fact) =
           (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
-          || r = "widget_wheel"
+          || r = "widget_wheel" || r = "widget_pointer"
         in
         let acc = acc @ List.filter mine out in
         let needs = List.exists (fun ((r, _) : C.fact) -> r = "need_glyph") out in

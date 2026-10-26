@@ -1197,6 +1197,16 @@ output widget_geo(kind: str, key: int, z: int, x: int, y: int, w: int, h: int, c
 widget_geo(k, y, z, x, yy, w, h, x0, y0, x1, y1) :- widget(k, y), drawn(k, y, z, x, yy, w, h, _, x0, y0, x1, y1).
 output widget_typed(kind: str, key: int, s: str)
 widget_typed(k, y, s) :- typed(_, s), focused(k, y), widget(k, y).
+// the pointer on a widget: pressed on it (phase 0), moved while pressed on
+// it (1), let go (2); where, against the widget's box
+output widget_pointer(kind: str, key: int, phase: int, x: int, y: int)
+widget_pointer(wk, wy, 0, px - x, py - yy) :- press(_, _, _), at(px, py), hitel(hk, hy), selfanc(hk, hy, wk, wy),
+  widget(wk, wy), geo(wk, wy, x, yy, _, _).
+widget_pointer(wk, wy, 1, px - x, py - yy) :- mouse(_, _, _), at(px, py), pressed(pk, pky), selfanc(pk, pky, wk, wy),
+  widget(wk, wy), geo(wk, wy, x, yy, _, _).
+widget_pointer(wk, wy, 2, px - x, py - yy) :- release(_, _, _), at(px, py), pressed(pk, pky), selfanc(pk, pky, wk, wy),
+  widget(wk, wy), geo(wk, wy, x, yy, _, _).
+
 // the wheel over a widget (or something in it) is the widget's
 output widget_wheel(kind: str, key: int, dy: int)
 widget_wheel(k, y, dy) :- wheel(_, _, _, dy), hitel(hk, hy), selfanc(hk, hy, k, y), widget(k, y).
@@ -1271,6 +1281,7 @@ always listed_key(k, y, c) => focused(k, y).
 always widget_typed(k, y, s) => focused(k, y) && widget(k, y).
 always widget_key(k, y, c) => focused(k, y) && widget(k, y).
 always widget_wheel(k, y, dy) => widget(k, y).
+always widget_pointer(k, y, ph, x, yy) => widget(k, y).
 
 // The focus moves only to an element that can take it, or one drawn with
 // autofocus; otherwise it stays where it was.

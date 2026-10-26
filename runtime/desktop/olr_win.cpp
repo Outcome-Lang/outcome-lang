@@ -579,6 +579,23 @@ extern "C" value ol_nw_window(value vwid, value action) {
   return Val_unit;
 }
 
+// text on the clipboard (a terminal's selection, copied)
+extern "C" value ol_nw_set_clipboard(value text) {
+  std::wstring w = wide_of(std::string(String_val(text), caml_string_length(text)));
+  if (OpenClipboard(nullptr)) {
+    EmptyClipboard();
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+    if (g) {
+      wchar_t *p = (wchar_t *)GlobalLock(g);
+      memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+      GlobalUnlock(g);
+      if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
+    }
+    CloseClipboard();
+  }
+  return Val_unit;
+}
+
 extern "C" value ol_nw_quit(value unit) {
   PostQuitMessage(0);
   return unit;
