@@ -11061,10 +11061,10 @@ let nonempty0 = function
 
 let rm_facts keep m =
   norm
-    (VMap.fold (fun k e acc ->
-      match k with
-      | VStr r -> if keep r then app (fst e) acc else acc
-      | _ -> acc) m [])
+    (flat_map (fun p ->
+      match fst p with
+      | VStr r -> if keep r then fst (snd p) else []
+      | _ -> []) (VMap.elements m))
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
