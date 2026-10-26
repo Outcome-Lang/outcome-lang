@@ -146,13 +146,26 @@
     e.stopPropagation();
     host.open(u.dataset.url);
   }, true);
-  // the wheel: lines up (positive) or down, three a notch
+  // the wheel: lines up (positive) or down, at the cell under the mouse. A
+  // trackpad sends many small moves: they add up, and a line goes once they
+  // make one (a line and a half of pixels; a mouse's notch, about four).
+  let wheelAcc = 0;
   document.addEventListener("wheel", e => {
     const el = termOf(e.target);
     if (!el || !e.deltaY) return;
     e.preventDefault();
-    const lines = Math.round(-e.deltaY / 100 * 3) || (e.deltaY < 0 ? 1 : -1);
-    __ol_term(+el.dataset.term, "wheel", lines);
+    const c = cell(el) || { w: 8, h: 16 };
+    const unit = c.h * 1.5;
+    const px = e.deltaMode === 1 ? e.deltaY * c.h : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY;
+    if (wheelAcc && Math.sign(wheelAcc) !== Math.sign(-px)) wheelAcc = 0;
+    wheelAcc += -px;
+    const lines = Math.trunc(wheelAcc / unit);
+    if (!lines) return;
+    wheelAcc -= lines * unit;
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const col = Math.max(0, Math.floor((e.clientX - r.left - parseFloat(cs.paddingLeft)) / c.w));
+    const row = Math.max(0, Math.floor((e.clientY - r.top - parseFloat(cs.paddingTop)) / c.h));
+    __ol_term(+el.dataset.term, "wheel", lines, col, row);
   }, { capture: true, passive: false });
   document.addEventListener("focusin", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", true); }, true);
   document.addEventListener("focusout", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", false); }, true);

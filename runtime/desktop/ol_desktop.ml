@@ -1599,8 +1599,8 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "key"; JStr key; JNum mods; JStr text ] ->
          term_event (int_of_float id) [ ("key", [ vstr key; vint (int_of_float mods); vstr text ]) ]
      | "__ol_term", JArr [ JNum id; JStr "paste"; JStr text ] -> term_event (int_of_float id) [ ("paste", [ vstr text ]) ]
-     | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines ] ->
-         term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines) ]) ]
+     | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines; JNum col; JNum row ] ->
+         term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines); vint (int_of_float col); vint (int_of_float row) ]) ]
      | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]
      | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
          let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in

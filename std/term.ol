@@ -98,6 +98,7 @@ fn m_mouse() = 64.     // ?1000 / ?1002 / ?1003: mouse reports
 fn m_sgrmouse() = 128. // ?1006
 fn m_focus() = 256.    // ?1004
 fn m_keypad() = 512.   // ESC = : application keypad
+fn m_altscroll() = 1024. // ?1007: on the alternate screen, the wheel is the up and down keys
 
 fn vt0(cols: int, rows: int) =
   (cols: cols, rows: rows, x: 0, y: 0, wrap: false, pen: penc(pen0()), sx: 0, sy: 0, spen: penc(pen0()),
@@ -278,7 +279,7 @@ fn mode_bit(priv: str, n: int) =
   if priv == "?" then
     (if n == 25 then m_cursor() else if n == 7 then m_wrap() else if n == 1 then m_appcur() else if n == 2004 then m_paste()
      else if n == 6 then m_origin() else if n == 1000 || n == 1002 || n == 1003 then m_mouse()
-     else if n == 1006 then m_sgrmouse() else if n == 1004 then m_focus() else 0)
+     else if n == 1006 then m_sgrmouse() else if n == 1004 then m_focus() else if n == 1007 then m_altscroll() else 0)
   else if n == 4 then m_insert() else 0.
 fn alt_on(s: scr) =
   if s.v.alt then s
@@ -599,11 +600,22 @@ send(rid, b) :- key(rid, k, m, t), vt_now(v), b = key_bytes(k, m, t, v.modes), b
 
 // ---------- the scrollback, scrolled through ----------
 
-// the wheel (lines up, negative for down) and shift+PageUp/PageDown move the
-// view up into the scrollback and back; a key that types something brings it
-// back to the bottom. On the alternate screen (a full-screen program) the
-// wheel is the up and down keys instead, as in xterm.
-input wheel(rid: int, lines: int)
+// The wheel (lines up, negative for down; at a cell, col and row from 0):
+// - a program that asked for the mouse (?1000, ?1002, ?1003) gets it as the
+//   mouse's wheel, there (as ?1006 says, or in the old encoding);
+// - otherwise, on the alternate screen (a full-screen program), the up and
+//   down keys if the program asked for that (?1007), and nothing if not
+//   (keys it did not ask for would be typed into it);
+// - otherwise, and with shift+PageUp/PageDown, it moves the view up into the
+//   scrollback and back; a key that types something brings it back to the
+//   bottom.
+input wheel(rid: int, lines: int, col: int, row: int)
+// the mouse's wheel, up or down at a cell, as the program asked: ?1006's
+// text, or the old bytes (coordinates up to 94, so the bytes stay ASCII)
+fn wheel_report(up: bool, col: int, row: int, modes: int) =
+  let b = if up then 64 else 65 in
+  if has_bit(modes, m_sgrmouse()) then "\e[<" ++ show(b) ++ ";" ++ show(col + 1) ++ ";" ++ show(row + 1) ++ "M"
+  else "\e[M" ++ from_byte(32 + b) ++ from_byte(33 + clamp(col, 0, 93)) ++ from_byte(33 + clamp(row, 0, 93)).
 fn page_key(k: str, m: int) = m % 8 == 1 && (k == "PageUp" || k == "PageDown").
 view kept_lines(n: int)
 kept_lines(min2(v.sbn, sb_max())) :- vt_now(v).
@@ -613,7 +625,7 @@ voff_now(n) :- voff(n).
 voff_now(0) :- not voff(_).
 key voff_now().
 view scroll_step(n: int)
-scroll_step(l) :- wheel(_, l), vt_now(v), !v.alt.
+scroll_step(l) :- wheel(_, l, _, _), vt_now(v), !v.alt, !has_bit(v.modes, m_mouse()).
 scroll_step(if k == "PageUp" then v.rows - 1 else 1 - v.rows) :- key(_, k, m, _), page_key(k, m), vt_now(v).
 view scroll_by(n: int)
 scroll_by(sum(d)) :- scroll_step(d).
@@ -622,7 +634,9 @@ next voff(0) :- key(_, k, m, _), !page_key(k, m), not scroll_by(_).
 next voff(o) :- voff(o), not scroll_by(_), not key(_, _, _, _).
 send(rid, repeat(if l > 0 then arrow("A", 0, has_bit(v.modes, m_appcur())) else arrow("B", 0, has_bit(v.modes, m_appcur())),
                  min2(if l > 0 then l else 0 - l, 20))) :-
-  wheel(rid, l), vt_now(v), v.alt, l != 0.
+  wheel(rid, l, _, _), vt_now(v), v.alt, has_bit(v.modes, m_altscroll()), !has_bit(v.modes, m_mouse()), l != 0.
+send(rid, repeat(wheel_report(l > 0, clamp(c, 0, v.cols - 1), clamp(r, 0, v.rows - 1), v.modes), min2(if l > 0 then l else 0 - l, 10))) :-
+  wheel(rid, l, c, r), vt_now(v), has_bit(v.modes, m_mouse()), l != 0.
 send(rid, if has_bit(v.modes, m_paste()) then "\e[200~" ++ t ++ "\e[201~" else t) :- paste(rid, t), vt_now(v), t != "".
 send(rid, if on then "\e[I" else "\e[O") :- focus(rid, on), vt_now(v), has_bit(v.modes, m_focus()).
 
