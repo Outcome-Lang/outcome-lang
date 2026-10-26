@@ -116,6 +116,8 @@ def main():
     meta["finished"] = datetime.datetime.now().isoformat(timespec="seconds")
     json.dump(meta, open(os.path.join(edir, "epoch.json"), "w"), indent=2)
     sh([sys.executable, os.path.join(HERE, "analyze.py"), edir])
+    # The tracker page (examples/epochs, GET /llm) is a view of results.jsonl; skip it if it is not running.
+    subprocess.run([sys.executable, os.path.join(HERE, "post_tracker.py")])
 
 if __name__ == "__main__":
     main()

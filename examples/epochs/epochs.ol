@@ -212,7 +212,7 @@ fn page(es: list<(int, (int, (str, (int, (int, (int, int))))))>, suite: str) =
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
   ++ "<title>epochs · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
-  ++ "<header><h1>Optimization epochs</h1>"
+  ++ "<header><p class=\"sub\"><a href=\"/llm\">small models writing ol →</a></p><h1>Optimization epochs</h1>"
   ++ "<p class=\"sub\">How fast the verified ol core runs a suite of apps, against the same apps written by hand in Rust. Written in ol, served by the core it measures.</p></header>"
   ++ suite
   ++ "<h2 class=\"section\">Todo app history</h2>"
@@ -252,9 +252,118 @@ response(rid, 200, "text/plain; charset=utf-8", "epochs=0 stalls_in_a_row=0 best
 response(rid, 200, "text/html; charset=utf-8", "<!doctype html><title>epochs</title><p>No epochs recorded yet.</p>") :-
   request(rid, "GET", "/"), not history(rid, _).
 response(rid, 404, "text/plain; charset=utf-8", "not found") :-
-  request(rid, "GET", p), p != "/", p != "/status".
+  request(rid, "GET", p), p != "/", p != "/status", p != "/llm".
 response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
   request(rid, m, _), m != "GET", m != "POST".
+
+// ---------- small models writing ol ----------
+
+// One epoch of llm_eval/: a change to the language or its docs, then small models given
+// LANGUAGE.md and three tasks, scored by hidden tests (llm_eval/post_tracker.py posts it).
+// POST /llm-epoch (n, label) and POST /llm-result (n, model, solve, score, proved, turns,
+// cost, secs): rates in permille, median turns to a proved program in tenths, mean cost
+// per run in thousandths of a dollar, median seconds per run.
+state llm_epoch(n: int, label: str)
+state llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int)
+key llm_epoch(n).
+key llm_result(n, model).
+
+view new_llm_epoch(n: int, label: str)
+new_llm_epoch(int(n), l) :- request(rid, "POST", "/llm-epoch"), form(rid, "n", n), form(rid, "label", l).
+next llm_epoch(n, l) :- new_llm_epoch(n, l).
+next llm_epoch(n, l) :- llm_epoch(n, l), not new_llm_epoch(n, _).
+
+view new_llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int)
+new_llm_result(int(n), m, int(a), int(b), int(c), int(d), int(e), int(f)) :-
+  request(rid, "POST", "/llm-result"), form(rid, "n", n), form(rid, "model", m),
+  form(rid, "solve", a), form(rid, "score", b), form(rid, "proved", c), form(rid, "turns", d),
+  form(rid, "cost", e), form(rid, "secs", f).
+next llm_result(n, m, a, b, c, d, e, f) :- new_llm_result(n, m, a, b, c, d, e, f).
+next llm_result(n, m, a, b, c, d, e, f) :-
+  llm_result(n, m, a, b, c, d, e, f), not new_llm_result(n, m, _, _, _, _, _, _).
+
+// Results by model, then epoch: ((model, n), (label, (solve, (score, (proved, (turns, (cost, secs))))))).
+view llm_rows(rid: int, rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>)
+llm_rows(rid, collect(((m, n), (l, (a, (b, (c, (d, (e, f))))))))) :-
+  request(rid, "GET", "/llm"), llm_result(n, m, a, b, c, d, e, f), llm_epoch(n, l).
+
+fn pct(permille: int) = show(permille / 10) ++ "%".
+fn tenths(x: int) = show(x / 10) ++ "." ++ show(x % 10).
+fn dollars(milli: int) = "$" ++ show(milli / 1000) ++ "." ++ (if milli % 1000 < 10 then "00" else if milli % 1000 < 100 then "0" else "") ++ show(milli % 1000).
+fn minutes(s: int) = if s < 60 then show(s) ++ " s" else show(s / 60) ++ " min".
+
+// The model's name without its vendor: what follows the last "/".
+fn short(m: str) =
+  (fold chars(m) from (false, "") with (c, acc) =>
+    if acc.0 then acc else if c == "/" then (true, acc.1) else (false, c ++ acc.1)).1.
+
+// One bar chart over every result, grouped by model with a gap between groups. The fold
+// visits the rows last first, so bars are placed from the right: slot k counts from the end.
+// metric 0 is the mean hidden-test score (permille), 1 the median turns to a proved
+// program (tenths, out of 40 turns).
+fn llm_chart(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>, metric: int) =
+  // (slots including gaps, (groups, previous model))
+  let size = fold rs from (0, (0, "")) with (r, acc) =>
+    let fresh = r.0.0 != acc.1.1 in
+    (acc.0 + (if fresh && acc.0 > 0 then 2 else 1), (acc.1.0 + (if fresh then 1 else 0), r.0.0)) in
+  let slots = size.0 in
+  let groups = size.1.0 in
+  // (slot from the end, (group from the end, (previous model, svg)))
+  let drawn = fold rs from (0, (0, ("", ""))) with (r, acc) =>
+    let fresh = r.0.0 != acc.1.1.0 in
+    let k = acc.0 + (if fresh && acc.0 > 0 then 1 else 0) in
+    let g = acc.1.0 + (if fresh && acc.0 > 0 then 1 else 0) in
+    let x = 40 + (slots - 1 - k) * 26 in
+    let v = if metric == 0 then r.1.1.1.0 else r.1.1.1.1.1.0 in
+    let h = if metric == 0 then v * 180 / 1000 else v * 180 / 400 in
+    (k + 1, (g, (r.0.0, acc.1.1.1
+      ++ "<rect class=\"m" ++ show((groups - 1 - g) % 3) ++ "\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(210 - h)
+      ++ "\" width=\"20\" height=\"" ++ show(h) ++ "\"><title>" ++ escape(short(r.0.0)) ++ ", epoch " ++ show(r.0.1) ++ ": "
+      ++ (if metric == 0 then pct(v) else tenths(v) ++ " turns") ++ "</title></rect>"
+      ++ "<text class=\"tick\" x=\"" ++ show(x + 10) ++ "\" y=\"226\">" ++ show(r.0.1) ++ "</text>"))) in
+  let width = 60 + slots * 26 in
+  "<svg viewBox=\"0 0 " ++ show(width) ++ " 236\" width=\"" ++ show(width) ++ "\" height=\"236\" role=\"img\">"
+  ++ "<line class=\"axis\" x1=\"30\" y1=\"210\" x2=\"" ++ show(width - 10) ++ "\" y2=\"210\"/>"
+  ++ "<text class=\"tick\" x=\"26\" y=\"34\" text-anchor=\"end\">" ++ (if metric == 0 then "100%" else "40") ++ "</text>"
+  ++ "<text class=\"tick\" x=\"26\" y=\"212\" text-anchor=\"end\">0</text>"
+  ++ drawn.1.1.1 ++ "</svg>".
+
+// Each model's colour, as llm_chart picks it: groups numbered from the first model.
+fn llm_legend(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
+  let groups = (fold rs from (0, "") with (r, acc) => (acc.0 + (if r.0.0 != acc.1 then 1 else 0), r.0.0)).0 in
+  (fold rs from (0, ("", "")) with (r, acc) =>
+    if r.0.0 == acc.1.0 then acc
+    else (acc.0 + 1, (r.0.0, "<span class=\"sw m" ++ show((groups - 1 - acc.0) % 3) ++ "\"></span>" ++ escape(short(r.0.0)) ++ acc.1.1))).1.1.
+
+fn llm_table(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
+  join(fold rs from nil<str> with (r, acc) =>
+    ("<tr><td>" ++ escape(short(r.0.0)) ++ "</td><td class=\"num\">" ++ show(r.0.1) ++ "</td><td>" ++ escape(r.1.0)
+     ++ "</td><td class=\"num strong\">" ++ pct(r.1.1.0) ++ "</td><td class=\"num\">" ++ pct(r.1.1.1.0)
+     ++ "</td><td class=\"num\">" ++ pct(r.1.1.1.1.0) ++ "</td><td class=\"num\">" ++ tenths(r.1.1.1.1.1.0)
+     ++ "</td><td class=\"num\">" ++ dollars(r.1.1.1.1.1.1.0) ++ "</td><td class=\"num\">" ++ minutes(r.1.1.1.1.1.1.1)
+     ++ "</td></tr>") :: acc).
+
+fn llm_page(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+  ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+  ++ "<title>small models · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
+  ++ "<header><p class=\"sub\"><a href=\"/\">← optimization epochs</a></p><h1>Small models writing ol</h1>"
+  ++ "<p class=\"sub\">Each epoch changes the language or its docs, then gives small models LANGUAGE.md and three tasks "
+  ++ "(bookmarks, polls, and a held-out inventory API), three tries each, scored by hidden tests. "
+  ++ "A task is solved when the program proves under <code>ol check --strict</code> and passes every test.</p></header>"
+  ++ "<h2>Mean hidden-test score</h2><div class=\"legend\">" ++ llm_legend(rs) ++ " · bars numbered by epoch</div>"
+  ++ "<div class=\"chart\">" ++ llm_chart(rs, 0) ++ "</div>"
+  ++ "<h2>Median turns to a proved program (lower is better; 40 means never)</h2><div class=\"legend\">" ++ llm_legend(rs) ++ "</div>"
+  ++ "<div class=\"chart\">" ++ llm_chart(rs, 1) ++ "</div>"
+  ++ "<h2>Results</h2><div class=\"scroll\"><table><thead><tr><th>model</th><th>#</th><th>change</th><th>solved</th>"
+  ++ "<th>score</th><th>proved</th><th>turns to proved</th><th>cost / run</th><th>time / run</th></tr></thead><tbody>"
+  ++ llm_table(rs) ++ "</tbody></table></div>"
+  ++ "<p class=\"foot\">Runs, transcripts and the programs the models wrote are in llm_eval/runs/.</p>"
+  ++ "</main></body></html>".
+
+response(rid, 200, "text/html; charset=utf-8", llm_page(rs)) :- request(rid, "GET", "/llm"), llm_rows(rid, rs).
+response(rid, 200, "text/html; charset=utf-8", llm_page(nil<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>)) :-
+  request(rid, "GET", "/llm"), not llm_rows(rid, _).
 
 // ---------- style ----------
 
@@ -294,4 +403,9 @@ thead th{border-top:0;color:var(--muted);font-weight:500;font-size:13px}
 .foot{color:var(--muted);font-size:13px;margin-top:12px}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 h2.section{font:600 22px/1.2 ui-serif,Georgia,serif;margin-top:44px}
+.m0{fill:var(--a)}.m1{fill:var(--b)}.m2{fill:var(--c)}
+.sw.m0{background:var(--a)}.sw.m1{background:var(--b)}.sw.m2{background:var(--c)}
+a{color:var(--a)}
+:root{--c:#5b6fc7}
+@media (prefers-color-scheme:dark){:root{--c:#93a3ea}}
 ".

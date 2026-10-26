@@ -1,0 +1,6 @@
+[0] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
+[0] list_files: '(no files)'
+[1] read_file: '// std/lists.ol: functions on lists of ints.\n//\n//   use "std/lists.ol".\n\nfn size(xs: list<int>) = fold xs from 0 with (x, n) => n + 1.\nfn has(xs: list<int>, y: int) = fold xs from false with (x, b) ='
+[1] read_file: '// std/text.ol: strings: white space, names, short codes, plurals, hashing.\n//\n//   use "std/text.ol".\n\nfn is_space(c: str) = c == " " || c == "\\t" || c == "\\n".\n\n// White space runs become one space;'
+[2] read_file: '// std/ws.ol: what a WebSocket server\'s rules usually start from.\n//\n//   use "std/ws.ol".\n//\n// said(rid, conn, what): the message of this tick, by its first word (its\n// name, for typed messages). A'
+[3] write_file: 'wrote 4182 chars to /work/app.ol'
