@@ -611,13 +611,101 @@ Definition run_lt (a b : list value * list value) : Prop :=
 
 Lemma key_le_trans : forall a b c, key_le a b -> key_le b c -> key_le a c.
 Proof.
-  unfold key_le, KeyOrder.leb. intros a b c H1 H2. rewrite !vals_cmp_enc in *.
+  unfold key_le. intros a b c H1 H2. rewrite !KeyOrder.leb_spec in *. rewrite !vals_cmp_enc in *.
   destruct (value_cmp (list_to_value (fst a)) (list_to_value (fst b))) eqn:E1; try discriminate;
   destruct (value_cmp (list_to_value (fst b)) (list_to_value (fst c))) eqn:E2; try discriminate.
   - apply value_cmp_eq in E1, E2. rewrite E1, E2, value_cmp_refl. auto.
   - apply value_cmp_eq in E1. rewrite E1, E2. auto.
   - apply value_cmp_eq in E2. rewrite <- E2, E1. auto.
   - rewrite (value_cmp_trans _ _ _ E1 E2). auto.
+Qed.
+
+(** ** The merge sort of key pairs *)
+
+Lemma kmerge_cons : forall a b l1 l2,
+  kmerge (a :: l1) (b :: l2) = if KeyOrder.leb a b then a :: kmerge l1 (b :: l2) else b :: kmerge (a :: l1) l2.
+Proof. reflexivity. Qed.
+
+Lemma kmerge_nil_l : forall l2, kmerge [] l2 = l2.
+Proof. intros [|b l2]; reflexivity. Qed.
+
+Lemma kmerge_nil_r : forall l1, kmerge l1 [] = l1.
+Proof. intros [|a l1]; reflexivity. Qed.
+
+Lemma kmerge_perm : forall l1 l2, Permutation (kmerge l1 l2) (l1 ++ l2).
+Proof.
+  induction l1 as [|a l1 IH1]; intros l2; [rewrite kmerge_nil_l; reflexivity |].
+  induction l2 as [|b l2 IH2]; [rewrite kmerge_nil_r, app_nil_r; reflexivity |].
+  rewrite kmerge_cons. destruct (KeyOrder.leb a b).
+  - cbn [app]. apply perm_skip, IH1.
+  - eapply perm_trans; [apply perm_skip, IH2 |]. apply Permutation_middle.
+Qed.
+
+Lemma kmerge_hd : forall x l1 l2, HdRel key_le x l1 -> HdRel key_le x l2 -> HdRel key_le x (kmerge l1 l2).
+Proof.
+  intros x l1 l2 H1 H2. destruct l1 as [|a l1]; [rewrite kmerge_nil_l; exact H2 |].
+  destruct l2 as [|b l2]; [rewrite kmerge_nil_r; exact H1 |]. rewrite kmerge_cons.
+  destruct (KeyOrder.leb a b); constructor; [inversion H1 | inversion H2]; assumption.
+Qed.
+
+Lemma kmerge_sorted : forall l1 l2, Sorted key_le l1 -> Sorted key_le l2 -> Sorted key_le (kmerge l1 l2).
+Proof.
+  induction l1 as [|a l1 IH1]; intros l2 S1 S2; [rewrite kmerge_nil_l; exact S2 |].
+  induction l2 as [|b l2 IH2]; [rewrite kmerge_nil_r; exact S1 |]. rewrite kmerge_cons.
+  destruct (KeyOrder.leb a b) eqn:E.
+  - inversion S1 as [|a' l1' S1' H1]; subst. constructor.
+    + apply IH1; assumption.
+    + apply kmerge_hd; [exact H1 | constructor; exact E].
+  - inversion S2 as [|b' l2' S2' H2]; subst. constructor.
+    + apply IH2, S2'.
+    + apply kmerge_hd; [| exact H2]. constructor.
+      destruct (KeyOrder.leb_total a b) as [C | C]; [congruence | exact C].
+Qed.
+
+Lemma kpairs_perm : forall ls, Permutation (concat (kpairs ls)) (concat ls).
+Proof.
+  fix IH 1. intros [|a [|b rest]]; [reflexivity | reflexivity |].
+  cbn [kpairs concat]. rewrite app_assoc. apply Permutation_app; [apply kmerge_perm | apply IH].
+Qed.
+
+Lemma kpairs_ok : forall ls, Forall (Sorted key_le) ls -> Forall (Sorted key_le) (kpairs ls).
+Proof.
+  fix IH 1. intros [|a [|b rest]] H; [exact H | exact H |].
+  inversion H as [|a' l1 S1 H' Ha]; subst. inversion H' as [|b' l2 S2 H'' Hb]; subst.
+  cbn [kpairs]. constructor; [apply kmerge_sorted; assumption | apply IH, H''].
+Qed.
+
+Lemma kpairs_len : forall ls, length (kpairs ls) <= length ls.
+Proof.
+  fix IH 1. intros [|a [|b rest]]; [reflexivity | reflexivity |].
+  cbn [kpairs length]. pose proof (IH rest). lia.
+Qed.
+
+Lemma kall_perm : forall fuel ls, Permutation (kall fuel ls) (concat ls).
+Proof.
+  induction fuel as [|f IH]; intros ls; destruct ls as [|a [|b ls']]; cbn [kall]; try reflexivity;
+    try (cbn [concat]; rewrite app_nil_r; reflexivity).
+  eapply perm_trans; [apply IH | apply kpairs_perm].
+Qed.
+
+Lemma kall_sorted : forall fuel ls, length ls <= S fuel -> Forall (Sorted key_le) ls -> Sorted key_le (kall fuel ls).
+Proof.
+  induction fuel as [|f IH]; intros ls Hl Hok; destruct ls as [|a [|b ls']]; cbn [kall];
+    try constructor; try (apply (Forall_inv Hok)); try (cbn [length] in Hl; lia).
+  apply IH; [| apply kpairs_ok, Hok].
+  cbn [kpairs length] in *. pose proof (kpairs_len ls'). lia.
+Qed.
+
+Lemma ksort_perm : forall l, Permutation (ksort l) l.
+Proof.
+  intros l. unfold ksort. eapply perm_trans; [apply kall_perm |].
+  clear. induction l as [|x l IH]; [reflexivity |]. cbn. apply perm_skip, IH.
+Qed.
+
+Lemma ksort_sorted : forall l, Sorted key_le (ksort l).
+Proof.
+  intros l. unfold ksort. apply kall_sorted; [rewrite length_map; lia |].
+  apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [x [<- _]]. repeat constructor.
 Qed.
 
 Lemma runs_spec : forall l, StronglySorted key_le l ->
@@ -634,7 +722,7 @@ Proof.
     (* every later key is at least [k] *)
     assert (Hge : forall kk ww, In (kk, ww) l ->
               value_cmp (list_to_value k) (list_to_value kk) <> Gt).
-    { intros kk ww Hin H. pose proof (F _ Hin) as Hle. unfold key_le, KeyOrder.leb in Hle.
+    { intros kk ww Hin H. pose proof (F _ Hin) as Hle. unfold key_le in Hle. rewrite KeyOrder.leb_spec in Hle.
       rewrite vals_cmp_enc in Hle. simpl in Hle. rewrite H in Hle. discriminate. }
     simpl. destruct (runs l) as [|[k' vs] rest] eqn:Er.
     + (* l is empty *)
@@ -748,13 +836,10 @@ Proof.
     - intros [k [Hin ->]]. left. apply in_map_iff in Hin as [[k' v] [Hk' Hin]]. simpl in Hk'.
       subst k'. rewrite (Hk _ _ Hin), Hcan. reflexivity. }
   (* several groups: sort by key, then cut into runs *)
-  assert (Hperm : forall kv, In kv ps <-> In kv (KeySort.sort ps)).
-  { intros kv. split; apply Permutation_in;
-      [apply KeySort.Permuted_sort | symmetry; apply KeySort.Permuted_sort]. }
-  assert (Hsorted : StronglySorted key_le (KeySort.sort ps)).
-  { apply Sorted_StronglySorted; [intros a b c; apply key_le_trans |].
-    pose proof (KeySort.LocallySorted_sort ps) as H.
-    apply Sorted_LocallySorted_iff. exact H. }
+  assert (Hperm : forall kv, In kv ps <-> In kv (ksort ps)).
+  { intros kv. split; apply Permutation_in; [symmetry |]; apply ksort_perm. }
+  assert (Hsorted : StronglySorted key_le (ksort ps)).
+  { apply Sorted_StronglySorted; [intros a b c; apply key_le_trans | apply ksort_sorted]. }
   assert (Hfm : forall k w, In w (flat_map (fun kv => if vals_eqb (fst kv) k then [snd kv] else []) ps)
                             <-> In (k, w) ps).
   { intros k w. rewrite in_flat_map. split.

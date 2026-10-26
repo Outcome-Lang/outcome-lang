@@ -7128,12 +7128,87 @@ module KeyOrder =
   (** val leb : t -> t -> bool **)
 
   let leb a b =
-    match vals_cmp (fst a) (fst b) with
-    | Gt -> false
-    | _ -> true
+    match fst a with
+    | [] -> (match vals_cmp [] (fst b) with
+             | Gt -> false
+             | _ -> true)
+    | v :: l0 ->
+      (match v with
+       | VInt x ->
+         (match l0 with
+          | [] ->
+            let ka = (VInt x) :: [] in
+            (match fst b with
+             | [] -> (match vals_cmp ka [] with
+                      | Gt -> false
+                      | _ -> true)
+             | v0 :: l1 ->
+               (match v0 with
+                | VInt y ->
+                  (match l1 with
+                   | [] -> Z.leb x y
+                   | v1 :: l2 ->
+                     (match vals_cmp ka ((VInt y) :: (v1 :: l2)) with
+                      | Gt -> false
+                      | _ -> true))
+                | x0 ->
+                  (match vals_cmp ka (x0 :: l1) with
+                   | Gt -> false
+                   | _ -> true)))
+          | v0 :: l1 ->
+            (match vals_cmp ((VInt x) :: (v0 :: l1)) (fst b) with
+             | Gt -> false
+             | _ -> true))
+       | x -> (match vals_cmp (x :: l0) (fst b) with
+               | Gt -> false
+               | _ -> true))
  end
 
-module KeySort = Sort(KeyOrder)
+(** val kmerge :
+    (value list * value) list -> (value list * value) list -> (value
+    list * value) list **)
+
+let rec kmerge l1 l2 =
+  let rec kmerge_aux l3 =
+    match l1 with
+    | [] -> l3
+    | a :: l1' ->
+      (match l3 with
+       | [] -> l1
+       | b :: l2' ->
+         if KeyOrder.leb a b
+         then a :: (kmerge l1' l3)
+         else b :: (kmerge_aux l2'))
+  in kmerge_aux l2
+
+(** val kpairs :
+    (value list * value) list list -> (value list * value) list list **)
+
+let rec kpairs ls = match ls with
+| [] -> ls
+| a :: l0 ->
+  (match l0 with
+   | [] -> ls
+   | b :: rest -> (kmerge a b) :: (kpairs rest))
+
+(** val kall :
+    int -> (value list * value) list list -> (value list * value) list **)
+
+let rec kall fuel ls = match ls with
+| [] -> []
+| a :: l0 ->
+  (match l0 with
+   | [] -> a
+   | _ :: _ ->
+     ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> concat ls)
+        (fun f -> kall f (kpairs ls))
+        fuel))
+
+(** val ksort : (value list * value) list -> (value list * value) list **)
+
+let ksort l0 =
+  kall (length l0) (map (fun x -> x :: []) l0)
 
 (** val runs : (value list * value) list -> (value list * value list) list **)
 
@@ -7159,7 +7234,7 @@ let apply_agg_ps h ps = match ps with
   then (h, (app k0 ((list_to_value (canon (map snd ps))) :: []))) :: []
   else map (fun kvs -> (h,
          (app (fst kvs) ((list_to_value (canon (snd kvs))) :: []))))
-         (runs (KeySort.sort ps))
+         (runs (ksort ps))
 
 (** val apply_agg : db -> rule -> expr -> db **)
 

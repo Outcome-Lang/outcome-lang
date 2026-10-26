@@ -787,13 +787,17 @@ let agg dir =
   let e = Option.get r.C.ragg in
   let sl = C.eval_body_ix (C.ix_rels [] r.C.body) (C.body_rels r.C.body) { C.ix_map = m; C.ix_srels = [] } [] r.C.body [] in
   let prs = C.pairs_of sl r e in
-  let sorted = C.KeySort.sort prs in
+  let sorted = C.ksort prs in
   let rs = C.runs sorted in
   med "report agg: apply_agg_ps (all)" (fun () -> C.apply_agg_ps r.C.head prs);
-  med "report agg: KeySort.sort" (fun () -> C.KeySort.sort prs);
+  med "report agg: ksort" (fun () -> C.ksort prs);
   med "report agg: runs" (fun () -> C.runs sorted);
   med "report agg: canon per group" (fun () -> List.map (fun (k, vs) -> C.list_to_value (C.canon vs) :: k) rs);
-  med "report agg: OCaml stable_sort on vals_cmp" (fun () -> List.stable_sort (fun (a, _) (b, _) -> match C.vals_cmp a b with C.Lt -> -1 | C.Eq -> 0 | C.Gt -> 1) prs)
+  med "report agg: OCaml stable_sort on vals_cmp" (fun () -> List.stable_sort (fun (a, _) (b, _) -> match C.vals_cmp a b with C.Lt -> -1 | C.Eq -> 0 | C.Gt -> 1) prs);
+  med "report agg: OCaml stable_sort, one-int keys compared directly" (fun () -> List.stable_sort (fun (a, _) (b, _) ->
+      match a, b with [ C.VInt x ], [ C.VInt y ] -> Z.compare x y | _ -> 0) prs);
+  Printf.printf "report agg: %d pairs, %d groups, comparisons by KeySort: %d\n" (List.length prs) (List.length rs)
+    (let n = ref 0 in ignore (List.stable_sort (fun (a, _) (b, _) -> incr n; match C.vals_cmp a b with C.Lt -> -1 | C.Eq -> 0 | C.Gt -> 1) prs); !n)
 
 let exprs dir =
   let p = Elab.compile (read_file (dir ^ "/app.ol")) in

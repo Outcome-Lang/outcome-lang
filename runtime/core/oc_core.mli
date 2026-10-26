@@ -2831,28 +2831,15 @@ module KeyOrder :
   val leb : t -> t -> bool
  end
 
-module KeySort :
- sig
-  val merge :
-    (value list * value) list -> (value list * value) list -> (value
-    list * value) list
+val kmerge :
+  (value list * value) list -> (value list * value) list -> (value
+  list * value) list
 
-  val merge_list_to_stack :
-    (value list * value) list option list -> (value list * value) list ->
-    (value list * value) list option list
+val kpairs : (value list * value) list list -> (value list * value) list list
 
-  val merge_stack :
-    (value list * value) list option list -> (value list * value) list
+val kall : int -> (value list * value) list list -> (value list * value) list
 
-  val iter_merge :
-    (value list * value) list option list -> (value list * value) list ->
-    (value list * value) list
-
-  val sort : (value list * value) list -> (value list * value) list
-
-  val flatten_stack :
-    (value list * value) list option list -> (value list * value) list
- end
+val ksort : (value list * value) list -> (value list * value) list
 
 val runs : (value list * value) list -> (value list * value list) list
 
