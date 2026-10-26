@@ -27,6 +27,8 @@ def fal_key():
     raise SystemExit("no FAL_KEY")
 
 def build_image(tag):
+    for f in ("harness/agent.py", "harness/testlib.py"):  # a broken harness wastes a whole epoch
+        sh([sys.executable, "-m", "py_compile", os.path.join(HERE, f)])
     # The runtime, built inside the dev image like ol.sh does.
     sh(["docker", "run", "--rm", "-v", f"{ROOT}:/work", "-w", "/work/runtime", "ol-dev:par",
         "opam", "exec", "--switch=5.3.0+flambda", "--", "dune", "build", "--display=quiet", "bin/ol.exe"],

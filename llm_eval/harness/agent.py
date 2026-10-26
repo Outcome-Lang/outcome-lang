@@ -133,8 +133,7 @@ def run_tool(name, args):
         for d, _, fs in os.walk(root):
             if "/." in d: continue
             found += [os.path.relpath(os.path.join(d, f), WORK) for f in fs]
-        return "
-".join(sorted(found)) or "(no files)"
+        return "\n".join(sorted(found)) or "(no files)"
     if name == "ol_check":
         try:
             r = subprocess.run([OL, "check", safe(args["path"]), "--strict"], cwd=WORK,
