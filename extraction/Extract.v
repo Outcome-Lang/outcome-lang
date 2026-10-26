@@ -211,7 +211,7 @@ Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
    (research_notes/codegen.md lists what the printer and its runtime
    assume). *)
 Extract Constant ir_exec =>
-  "(fun p ins -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
+  "(fun p ins -> match Gir_hook.find Gir_hook.Exec (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
 
 (* The carried-state programs ([GirGen.genc]: step, load, dump), the same
    way. TRUSTED as [ir_exec], and in one more way: the carried tables
@@ -221,11 +221,11 @@ Extract Constant ir_exec =>
    is fixed once modules are initialized, so for a given program either all
    three run compiled or none does. *)
 Extract Constant ir_step =>
-  "(fun p ins tabs -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr (ins, tabs)))) | None -> ir_step_ref p ins tabs)".
+  "(fun p ins tabs -> match Gir_hook.find Gir_hook.Step (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr (ins, tabs)))) | None -> ir_step_ref p ins tabs)".
 Extract Constant ir_load =>
-  "(fun p ins -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_load_ref p ins)".
+  "(fun p ins -> match Gir_hook.find Gir_hook.Load (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_load_ref p ins)".
 Extract Constant ir_dump =>
-  "(fun p tabs -> match Gir_hook.find (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr tabs))) | None -> ir_dump_ref p tabs)".
+  "(fun p tabs -> match Gir_hook.find Gir_hook.Dump (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr tabs))) | None -> ir_dump_ref p tabs)".
 
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.

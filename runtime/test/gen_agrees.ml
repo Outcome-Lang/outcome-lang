@@ -68,6 +68,29 @@ let rnd_facts decls role =
 
 let same_db a b = db_eqb a b
 
+(* for a failure's report *)
+let rec show_v = function
+  | VUnit -> "()"
+  | VBool b -> string_of_bool b
+  | VInt z -> Zt.to_string z
+  | VStr s -> Printf.sprintf "%S" s
+  | VPair (a, b) -> "(" ^ show_v a ^ ", " ^ show_v b ^ ")"
+  | VInl a -> "inl " ^ show_v a
+  | VInr a -> "inr " ^ show_v a
+  | VNil -> "[]"
+  | VCons (a, b) -> show_v a ^ " :: " ^ show_v b
+
+let show_rows (r : value list list list option) =
+  match r with
+  | None -> "bail"
+  | Some rels ->
+      String.concat "\n"
+        (List.mapi (fun i rows -> Printf.sprintf "  #%d: %s" i (String.concat "; " (List.map (fun vs -> "(" ^ String.concat ", " (List.map show_v vs) ^ ")") rows))) rels)
+
+let differ file what ins a b =
+  Printf.printf "%s: %s differ\ninputs:\n%s\nprinted code:\n%s\nGIR semantics:\n%s\n%!" file what (show_rows (Some ins)) (show_rows a) (show_rows b);
+  failwith (file ^ ": " ^ what ^ " differ")
+
 let check file =
   let ic = open_in_bin file in
   let src = really_input_string ic (in_channel_length ic) in
@@ -75,14 +98,14 @@ let check file =
   let p = (Elab.compile ~file src).Elab.prog in
   let g = match gen fuel p with Some g -> g | None -> failwith (file ^ ": the generator does not cover it") in
   let f =
-    match List.assoc_opt (Obj.repr g.gc_prog) !Gir_hook.table with
+    match Gir_hook.lookup Gir_hook.Exec (Obj.repr g.gc_prog) with
     | Some f -> f
     | None -> failwith (file ^ ": no printed module for this program (regenerate it)")
   in
   let k = match genc fuel p with Some k -> k | None -> failwith (file ^ ": genc does not cover it") in
-  let reg q = match List.assoc_opt (Obj.repr q) !Gir_hook.table with
+  let reg kind q = match Gir_hook.lookup kind (Obj.repr q) with
     | Some f -> f | None -> failwith (file ^ ": no printed carried-state module (regenerate it)") in
-  let fstep = reg k.gk_step and fload = reg k.gk_load and fdump = reg k.gk_dump in
+  let fstep = reg Gir_hook.Step k.gk_step and fload = reg Gir_hook.Load k.gk_load and fdump = reg Gir_hook.Dump k.gk_dump in
   let ran = ref 0 and bailed = ref 0 and ticked = ref 0 and cran = ref 0 and cticked = ref 0 in
   for _ = 1 to rounds do
     (* carried state: the compiled load, step and dump against the GIR
@@ -119,7 +142,7 @@ let check file =
     let ins = split_rels g.gc_rels (add_facts inputs state) in
     let compiled : value list list list option = Obj.obj (f (Obj.repr ins)) in
     let reference = ir_exec_ref g.gc_prog ins in
-    if compiled <> reference then failwith (file ^ ": printed code and GIR semantics differ");
+    if compiled <> reference then differ file "printed code and GIR semantics" ins compiled reference;
     (match reference with Some _ -> incr ran | None -> incr bailed);
     match gen_run g state inputs with
     | None -> ()

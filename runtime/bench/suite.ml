@@ -91,8 +91,7 @@ let run name file state inputs =
         | _ -> false
       in
       (match gt () with
-       | Some _ as r when same r -> Printf.printf "suite %s generated, carried state (OL_GEN=%s)
-" name (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _ as r when same r -> Printf.printf "suite %s generated, carried state (OL_GEN=%s)\n" name (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
        | Some _ -> failwith "generated tick (carried state) differs from ist_tick"
        | None -> failwith "generated tick (carried state) bailed");
       if gen_check then fun () -> (let r = gt () in if not (same r) then failwith "generated tick differs"; Option.map snd r)
