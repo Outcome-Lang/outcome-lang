@@ -562,7 +562,8 @@ let now_z () = Zint.z_of_int (now_ms ())
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
 (* A sandboxed server limits each tick's inputs (how many facts) and its
-   state (how many facts), and the size of every value in them. When it
+   state (how many facts), the size of every value in them, and the
+   magnitude of every integer in their integer columns. When it
    starts, it computes from those limits a bound on what a tick costs
    (CostCheck: [sandbox_symbols], checked by [sandbox_ok]; the bound
    [sandbox_W]) and refuses to run if that is more than [tick_limit]. Ticks
@@ -573,7 +574,7 @@ let fuel () = if !Elab.sandbox then max_int else 100_000
    a state the next tick's bound again holds for. The limits are set by
    [ol run --sandbox] ([sandbox_limits]); width and name are unused (the
    analysis takes them from the program). *)
-type limits = { in_facts : int; st_facts : int; width : int; vsize : int; name : int }
+type limits = { in_facts : int; st_facts : int; width : int; vsize : int; int_max : int; name : int }
 
 let limits : limits option ref = ref None
 
@@ -584,7 +585,7 @@ let sbox : sbox option ref = ref None
 
 (* what [ol run --sandbox] asks for; the width and name come from the
    program's declarations *)
-let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 10_000; width = 0; vsize = 65_536; name = 0 })
+let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 10_000; width = 0; vsize = 65_536; int_max = max_int; name = 0 })
 
 (* [--tick-limit]: the largest tick bound a sandbox accepts *)
 let tick_limit = ref 1_000_000_000_000
@@ -831,7 +832,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  let over_quota b sp = not (commit_okb b.sb_keys b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
   match !sbox with
   | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
@@ -845,8 +846,8 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
          program may not reveal: a sandboxed server stops rather than roll
          the tick back *)
       let l = Option.get !limits in
-      Printf.printf "  the state would grow past its quota (%d facts, values of at most %d); a sandboxed server stops\n%!"
-        l.st_facts l.vsize;
+      Printf.printf "  the state would grow past its quota (%d facts, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
+        l.st_facts l.vsize l.int_max;
       exit 1
   | Some (sp, out) -> (
       match violations_step st.program inputs sp out with
@@ -1786,15 +1787,15 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        in
        if not (an_ok cp keys) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
        let n = Big_int_Z.big_int_of_int in
-       let sg = sandbox_symbols cp keys (n l.vsize) (n l.in_facts) (n l.st_facts) in
+       let sg = sandbox_symbols cp keys (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
        if not (sandbox_ok cp keys sg) then refuse "the bound's symbols do not meet its constraints";
        let w = sandbox_W cp keys sg in
-       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d\n%!"
-         (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize;
+       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
+         (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
        if Big_int_Z.gt_big_int w (n !tick_limit) then
          refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
        if not (state_okb cp keys sg (db_of st)) then
-         refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d)" l.st_facts l.vsize);
+         refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d, integers of at most %d)" l.st_facts l.vsize l.int_max);
        limits := Some l;
        sbox := Some { sb_cp = cp; sb_keys = keys; sb_sg = sg; sb_w = w }
    | _ -> ());

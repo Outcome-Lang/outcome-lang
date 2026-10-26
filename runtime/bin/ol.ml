@@ -47,11 +47,13 @@
    (theories/Bound.v). A sandbox refuses a rule with no such bound.
    A sandboxed server limits each tick: --input-facts N (facts a request
    makes, default 256), --state-facts N (the state's quota, default 10000),
-   --value-size N (the largest value, default 65536). From these it computes
-   the most a tick can cost (theories/CostTick.v, tick_b_le) and refuses to
-   start if that is more than --tick-limit N (default 10^12); ticks then run
-   on the ordinary evaluator, with only the inputs and the state's growth
-   checked against the limits (theories/TickLimit.v). *)
+   --value-size N (the largest value, default 65536), --int-max N (the
+   largest integer in an integer column of an input or of the state, default
+   the largest native integer). From these it computes the most a tick can
+   cost (theories/CostCheck.v, sandbox_tick) and refuses to start if that is
+   more than --tick-limit N (default 10^12); ticks then run on the ordinary
+   evaluator, with only the inputs and what each tick commits checked
+   against the limits. *)
 
 open Olc
 
@@ -440,13 +442,14 @@ let () =
   in
   (* the sandbox's limits, wherever they are *)
   let rec limits = function
-    | ("--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") as flag :: n :: r -> (
+    | ("--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") as flag :: n :: r -> (
         match int_of_string_opt n, !Server.sandbox_limits with
         | Some k, Some l when k > 0 ->
             (match flag with
              | "--state-facts" -> Server.sandbox_limits := Some { l with Server.st_facts = k }
              | "--input-facts" -> Server.sandbox_limits := Some { l with Server.in_facts = k }
              | "--value-size" -> Server.sandbox_limits := Some { l with Server.vsize = k }
+             | "--int-max" -> Server.sandbox_limits := Some { l with Server.int_max = k }
              | _ -> Server.tick_limit := k);
             limits r
         | _ -> Printf.eprintf "%s takes a positive number
@@ -625,7 +628,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -659,7 +662,7 @@ let () =
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--tick-limit") :: _ :: r ->
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r

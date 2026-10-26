@@ -206,17 +206,32 @@ Proof.
   apply (H r K f g HK Hf Hg).
 Qed.
 
-Theorem stratum_le : forall ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel,
+(** Column shapes likewise: kept by what leaves a relation's facts alone. *)
+Lemma cfits_index : forall cols sg rels m, cfits cols sg m -> cfits cols sg (rm_index rels m).
+Proof. intros cols sg rels m H r f Hf. rewrite rm_get_index in Hf. apply (H r f Hf). Qed.
+
+Lemma cfits_clear : forall cols sg rs m, cfits cols sg m -> cfits cols sg (rm_clear rs m).
+Proof. intros cols sg rs m H r f Hf. rewrite rm_get_clear in Hf. destruct (mem r rs); [destruct Hf | apply (H r f Hf)]. Qed.
+
+Lemma cfits_add : forall cols sg nd m, rm_wf m -> cfits cols sg m ->
+  (forall f, In f nd -> forall k v, nth_error (snd f) k = Some v -> fits sg v (cols (fst f) k)) -> cfits cols sg (rm_add nd m).
+Proof.
+  intros cols sg nd m W H Hnd r f Hf. apply in_rm_add in Hf; [| exact W].
+  destruct Hf as [Hf | [Hf Ef]]; [apply (H r f Hf) | rewrite <- Ef; apply (Hnd f Hf)].
+Qed.
+
+Theorem stratum_le : forall ct sz ct' sz' kz cols A L MCc n sg KS sp m rb lg lgs fuel,
   (forall k, In k KS -> vsize k <= L) ->
-  mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> (forall h, In h (sp_heads sp) -> kz h = []) -> sp_own sp = false ->
+  mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m ->
+  (forall h, In h (sp_heads sp) -> kz h = []) -> sp_own sp = false ->
   (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
-  (forall r, In r (sp_rules sp) -> rbound ct sz kz A L MCc n (lg r) r = Some (rb r)) ->
-  (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz A L MCc n r)) <= beval sg (lg r)) ->
+  (forall r, In r (sp_rules sp) -> rbound ct sz kz cols A L MCc n (lg r) r = Some (rb r)) ->
+  (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg (lg r)) ->
   (forall r, In r (sp_rules sp) ->
      (forall x, In x (body_rels (body r)) -> In (VStr x) KS) /\ In (head r) (sp_heads sp) /\
      In (VStr (head r)) KS /\ length (head_args r) + 1 <= A) ->
   (forall x, In x (sp_ix sp) -> In (VStr x) KS) ->
-  (forall x, bfresh n (sz x) = true) ->
+  (forall x, bfresh n (sz x) = true) -> (forall x k, sfresh n (cols x k) = true) ->
   let rcost := fun r => let '(c, _, _) := rb r in beval sg c in
   let rcnt := fun r => let '(_, k, _) := rb r in beval sg k in
   let rsz := fun r => let '(_, _, z) := rb r in beval sg z in
@@ -227,6 +242,9 @@ Theorem stratum_le : forall ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel
   (forall h, In h (sp_heads sp) ->
      list_sum (map rcnt (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct' h) /\
      forall r, In r (sp_rules sp) -> head r = h -> rsz r <= beval sg (sz' h)) ->
+  (* a head's column shapes cover what its rules put there *)
+  (forall r, In r (sp_rules sp) -> forall k v, vsize v <= rsz r ->
+     (k < length (head_args r) -> fits sg v (rcol cols n r k)) -> fits sg v (cols (head r) k)) ->
   stratum_c sp (map compile_rule (sp_rules sp)) m <=
     1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
     list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp)) +
@@ -236,10 +254,11 @@ Theorem stratum_le : forall ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel
   mbd ct' sz' A L MCc sg KS
     (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
   msorted (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
-  kfun kz (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)).
+  kfun kz (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
+  cfits cols sg (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)).
 Proof.
-  intros ct sz ct' sz' kz A L MCc n sg KS sp m rb lg lgs fuel HKL Hm Hs Hkf Hkh Hown Hempty Hrb Hlg Hr Hix Hz
-    rcost rcnt rsz NF FO Hlgs Hold Hnew.
+  intros ct sz ct' sz' kz cols A L MCc n sg KS sp m rb lg lgs fuel HKL Hm Hs Hkf Hcf Hkh Hown Hempty Hrb Hlg Hr Hix Hz Hcsf
+    rcost rcnt rsz NF FO Hlgs Hold Hnew Hch.
   set (m1 := rm_index (sp_ix sp) m).
   assert (Hm1 : mbd ct sz A L MCc sg KS m1) by (apply mbd_index, Hm).
   pose proof Hm1 as [Hk1 [W1 [HMC1 Hrel1]]].
@@ -248,12 +267,13 @@ Proof.
   assert (Hpo : forall r, In r (sp_rules sp) ->
     plan_out_c m1 (compile_rule r) <= rcost r /\ length (plan_out m1 (compile_rule r)) <= rcnt r /\
     forall f, In f (plan_out m1 (compile_rule r)) ->
-      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ forall v, In v (snd f) -> vsize v <= rsz r).
+      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= rsz r) /\
+      forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)).
   { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
     pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
     destruct (Hr r Hin) as [Hbr _].
-    pose proof (plan_out_le ct sz kz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 (fun x => sorted_nodup _ (msorted_index (sp_ix sp) m Hs x))
-                  (kfun_index kz (sp_ix sp) m Hkf) HKL Hbr Hz (Hlg r Hin)) as H.
+    pose proof (plan_out_le ct sz kz cols A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 (fun x => sorted_nodup _ (msorted_index (sp_ix sp) m Hs x))
+                  (kfun_index kz (sp_ix sp) m Hkf) (cfits_index cols sg (sp_ix sp) m Hcf) HKL Hbr Hz Hcsf (Hlg r Hin)) as H.
     unfold rcost, rcnt, rsz. rewrite Erb. exact H. }
   assert (Houts : forall f, In f outs -> exists r, In r (sp_rules sp) /\ In f (plan_out m1 (compile_rule r))).
   { intros f Hf. unfold outs in Hf. rewrite flat_map_map in Hf. apply in_flat_map in Hf as [r [Hr' Hf]]. exists r. auto. }
@@ -261,7 +281,7 @@ Proof.
   { unfold outs, NF. rewrite flat_map_map, length_flat_map. apply list_sum_le. intros r Hin. apply (Hpo r Hin). }
   assert (Fo : fbd FO outs).
   { intros [fr fvs] Hf. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
-    destruct (Ho _ Hf') as [Ef [Lf Vf]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *. subst fr.
+    destruct (Ho _ Hf') as [Ef [Lf [Vf _]]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *. subst fr.
     pose proof (HKL _ Kh) as HL. cbn [vsize] in HL.
     eapply Nat.le_trans; [apply fsize_le with (A := A) (L := L) (z := rsz r); cbn [fst snd]; [lia | lia | exact Vf] |].
     apply FS_mono, lmax_in, Hin. }
@@ -271,7 +291,7 @@ Proof.
   assert (Eo : forall f, In f outs -> rm_get m1 (VStr (fst f)) = []).
   { intros f Hf. destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
     destruct (Ho f Hf') as [Ef _]. rewrite Ef. unfold m1. rewrite rm_get_index. apply Hempty, (Hr r Hin). }
-  split; [| split; [| split; [| split]]].
+  split; [| split; [| split; [| split; [| split]]]].
   - (* the cost *)
     unfold stratum_c. fold m1. fold outs.
     pose proof (rm_index_c_le' ct sz A L MCc sg KS HKL (sp_ix sp) m Hm Hix) as Ci.
@@ -312,7 +332,7 @@ Proof.
         destruct Hf as [Hf | [Hf Ef]]; [unfold m1 in Hf; rewrite rm_get_index, (Hempty x Hh) in Hf; contradiction |].
         cbn [fst] in Ef. subst x.
         destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
-        destruct (Ho _ Hf') as [Efr [Lf Vf]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *.
+        destruct (Ho _ Hf') as [Efr [Lf [Vf _]]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *.
         split; [reflexivity |]. split; [lia |]. split; [rewrite Efr; pose proof (HKL _ Kh); cbn [vsize] in *; lia |].
         intros v Hv. eapply Nat.le_trans; [apply Vf, Hv | apply Nz; [exact Hin | symmetry; exact Efr]].
     + rewrite rm_get_add_other.
@@ -327,4 +347,8 @@ Proof.
     apply kfun_add_other; [apply kfun_index, Hkf |]. intros f K Hf HK.
     destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef _].
     rewrite Ef, (Hkh _ (proj1 (proj2 (Hr r Hin)))) in HK. exact HK.
+  - (* columns: each rule's outputs fit its head's shapes *)
+    apply cfits_add; [apply W1 | apply cfits_index, Hcf |]. intros f Hf k v Hk.
+    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf Cf]]].
+    rewrite Ef. apply (Hch r Hin k v); [apply Vf, (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt)].
 Qed.

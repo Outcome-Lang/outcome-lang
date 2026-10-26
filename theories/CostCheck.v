@@ -9,7 +9,7 @@
     the checks pass, the tick costs at most [W], and the carried state again
     satisfies the invariant ([IB]) the next tick needs. *)
 
-From Stdlib Require Import String List Arith Lia Bool NArith.
+From Stdlib Require Import String List Arith Lia Bool NArith ZArith.
 From OC Require Import Types Rules Safety Semantics Outcomes Props Incr Plan IncrState Carried Bound TickLimit
   CostBase CostPlan CostIncr CostAnalysis.
 Import ListNotations.
@@ -64,18 +64,19 @@ Definition one_per_event : list rel := ["tick"; "time"; "request"; "boot"; "cloc
 Definition input_keys : list (rel * list nat) := [("segment", [0; 1]%nat); ("form", [0; 1]%nat); ("ws_arg", [0; 1]%nat)]%string.
 
 (** The limits: the largest value, the facts of a tick's inputs, the
-    state's facts, and the inputs' facts of each relation (one for those of
-    [one], all of them for the others). *)
-Definition limitsN (cp : cplan) (S Nin Nst : N) (one : list rel) : nat -> N :=
-  fun j => match j with
+    state's facts, the inputs' facts of each relation (one for those of
+    [one], all of them for the others), and the integer limit [Zl]. *)
+Definition limitsN (cp : cplan) (S Nin Nst Zl : N) (one : list rel) : nat -> N :=
+  fun j => if Nat.eqb j (izsym (an_R cp)) then Zl else
+           match j with
            | 0%nat => S | 1%nat => Nin | 2%nat => Nst
            | _ => if Nat.eqb ((j - 3) mod 3) 2 then
                     match nth_error (an_R cp) ((j - 3) / 3) with Some r => if mem r one then 1 else Nin | None => 0 end
                   else 0
            end.
 
-Definition sandbox_symbols (cp : cplan) (keys : list (rel * list nat)) (S Nin Nst : N) : nat -> N :=
-  solveN (an_cons cp keys) (limitsN cp S Nin Nst one_per_event).
+Definition sandbox_symbols (cp : cplan) (keys : list (rel * list nat)) (S Nin Nst Zl : N) : nat -> N :=
+  solveN (an_cons cp keys) (limitsN cp S Nin Nst Zl one_per_event).
 Definition sandbox_ok (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> N) : bool :=
   an_ok cp keys && checkN (an_cons cp keys) sg.
 Definition sandbox_W (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> N) : N := bevalN sg (an_W cp keys).
@@ -88,24 +89,28 @@ Definition vals_okb (sg : nat -> N) (vs : list value) : bool := forallb (fun v =
     tick's inputs, and once for a state a server starts from. *)
 Definition keys_okb (keys : list (rel * list nat)) (d : db) : bool := forallb (fun k => key_check d (fst k) (snd k)) keys.
 
+(** Every integer column's value within the integer limit. *)
+Definition ints_okb (cp : cplan) (sg : nat -> N) (d : db) : bool :=
+  forallb (fun f => ints_vals cp (Z.of_N (sg (izsym (an_R cp)))) (fst f) 0 (snd f)) d.
+
 Definition inputs_okb (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> N) (inputs : db) : bool :=
   N.leb (N.of_nat (length inputs)) (sg 1%nat) &&
   forallb (fun r => N.leb (N.of_nat (length (filter (fun f => String.eqb (fst f) r) inputs))) (bevalN sg (ilb (an_R cp) r))) (an_R cp) &&
-  keys_okb keys inputs &&
+  keys_okb keys inputs && ints_okb cp sg inputs &&
   forallb (fun f => mem (fst f) (an_R cp) && Nat.leb (length (snd f)) (an_A cp) && vals_okb sg (snd f)) inputs.
 
 (** What a tick commits: the keys checked on the facts it added only
     ([Carried.key_inc]), its size and its new values. *)
-Definition commit_okb (keys : list (rel * list nat)) (sg : nat -> N) (s' adds : db) : bool :=
+Definition commit_okb (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> N) (s' adds : db) : bool :=
   forallb (fun k => key_inc adds s' (fst k) (snd k)) keys &&
   match adds with
   | [] => true
-  | _ => N.leb (N.of_nat (length s')) (sg 2%nat) && forallb (fun f => vals_okb sg (snd f)) adds
+  | _ => N.leb (N.of_nat (length s')) (sg 2%nat) && forallb (fun f => vals_okb sg (snd f)) adds && ints_okb cp sg adds
   end.
 
 (** A state a server starts from, or sets. *)
 Definition state_okb (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> N) (s : db) : bool :=
-  N.leb (N.of_nat (length s)) (sg 2%nat) && db_okb (an_D cp) s && keys_okb keys s &&
+  N.leb (N.of_nat (length s)) (sg 2%nat) && db_okb (an_D cp) s && keys_okb keys s && ints_okb cp sg s &&
   forallb (fun f => mem (fst f) (ip_nh (an_pl cp)) && vals_okb sg (snd f)) s.
 
 Lemma vals_okb_ok : forall sg vs, vals_okb sg vs = true -> forall v, In v vs -> (vsize v <= toNat sg 0)%nat.
@@ -123,25 +128,33 @@ Proof.
   apply (H (r, K)), an_kz_in, HK.
 Qed.
 
+Lemma ints_okb_ok : forall cp sg d, ints_okb cp sg d = true -> ints_ok cp (toNat sg) d.
+Proof.
+  intros cp sg d H f Hf. unfold ints_okb in H. rewrite forallb_forall in H. unfold toNat. rewrite N_nat_Z. exact (H f Hf).
+Qed.
+
 Lemma inputs_okb_ok : forall cp keys sg inputs, inputs_okb cp keys sg inputs = true -> inputs_ok cp keys (toNat sg) inputs.
 Proof.
-  intros cp keys sg inputs H. unfold inputs_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [H Hk].
+  intros cp keys sg inputs H. unfold inputs_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [H Hi].
+  apply andb_true_iff in H as [H Hk].
   apply andb_true_iff in H as [Hl Hr].
   split; [apply len_okb, Hl |].
   split.
   { intros r HR. rewrite forallb_forall in Hr. specialize (Hr r HR). apply N.leb_le in Hr. rewrite bevalN_toNat in Hr. lia. }
   split; [apply keys_okb_ok, Hk |].
+  split; [apply ints_okb_ok, Hi |].
   rename Hf into H.
   intros f Hf. rewrite forallb_forall in H. specialize (H f Hf). apply andb_true_iff in H as [H Hv]. apply andb_true_iff in H as [Hm Ha].
   split; [apply mem_iff, Hm |]. split; [apply Nat.leb_le, Ha |]. apply vals_okb_ok, Hv.
 Qed.
 
-Lemma commit_okb_ok : forall keys sg s' adds, commit_okb keys sg s' adds = true -> commit_ok keys (toNat sg) s' adds.
+Lemma commit_okb_ok : forall cp keys sg s' adds, commit_okb cp keys sg s' adds = true -> commit_ok cp keys (toNat sg) s' adds.
 Proof.
-  intros keys sg s' adds H. unfold commit_okb in H. apply andb_true_iff in H as [Hk H]. split.
+  intros cp keys sg s' adds H. unfold commit_okb in H. apply andb_true_iff in H as [Hk H]. split.
   { intros r K HK. rewrite forallb_forall in Hk. apply (Hk (r, K)), an_kz_in, HK. }
   destruct adds as [|a adds]; [left; reflexivity | right].
-  apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
+  apply andb_true_iff in H as [H Hi]. apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
+  split; [| apply ints_okb_ok, Hi].
   intros f Hf. rewrite forallb_forall in H. apply vals_okb_ok, H, Hf.
 Qed.
 
@@ -156,7 +169,7 @@ Theorem sandbox_tick : forall cp keys sg i inputs,
   (fast_path i inputs = true ->
    (ist_tick_c i inputs <= N.to_nat (sandbox_W cp keys sg))%nat /\
    exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
-     (commit_okb keys sg (ist_db i') adds = true -> IB cp keys (toNat sg) i')).
+     (commit_okb cp keys sg (ist_db i') adds = true -> IB cp keys (toNat sg) i')).
 Proof.
   intros cp keys sg i inputs Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok Hc].
   pose proof (checkN_ok _ _ Hc) as Hcs. pose proof (inputs_okb_ok _ _ _ _ Hin) as Hin'. rewrite sandbox_W_eq.
@@ -169,13 +182,15 @@ Qed.
 Theorem sandbox_new : forall p keys sg fuel s,
   state_okb (cplan_of p) keys sg s = true -> IB (cplan_of p) keys (toNat sg) (ist_new (Datatypes.S fuel) p s).
 Proof.
-  intros p keys sg fuel s H. unfold state_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [H Hk].
+  intros p keys sg fuel s H. unfold state_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [H Hi].
+  apply andb_true_iff in H as [H Hk].
   apply andb_true_iff in H as [Hl Hd].
   rewrite forallb_forall in Hf.
   split; [apply ist_new_spec |]. split; [reflexivity |]. split; [exists fuel; reflexivity |].
   split; [apply len_okb, Hl |]. split; [apply db_okb_ok, Hd |].
   split; [intros f Hfs; specialize (Hf f Hfs); apply andb_true_iff in Hf as [Hm Hv]; split; [apply mem_iff, Hm | apply vals_okb_ok, Hv] |].
   split; [apply keys_okb_ok, Hk |].
+  split; [apply ints_okb_ok, Hi |].
   split; intros; discriminate.
 Qed.
 
@@ -183,11 +198,12 @@ Theorem sandbox_with : forall cp keys sg i s,
   IB cp keys (toNat sg) i -> state_okb cp keys sg s = true -> IB cp keys (toNat sg) (ist_with i s).
 Proof.
   intros cp keys sg i s [Hiok [Hcp [Hfu _]]] H. unfold state_okb in H. apply andb_true_iff in H as [H Hf].
-  apply andb_true_iff in H as [H Hk]. apply andb_true_iff in H as [Hl Hd].
+  apply andb_true_iff in H as [H Hi]. apply andb_true_iff in H as [H Hk]. apply andb_true_iff in H as [Hl Hd].
   rewrite forallb_forall in Hf.
   split; [apply ist_with_spec, Hiok |]. split; [exact Hcp |]. split; [exact Hfu |].
   split; [apply len_okb, Hl |]. split; [apply db_okb_ok, Hd |].
   split; [intros f Hfs; specialize (Hf f Hfs); apply andb_true_iff in Hf as [Hm Hv]; split; [apply mem_iff, Hm | apply vals_okb_ok, Hv] |].
   split; [apply keys_okb_ok, Hk |].
+  split; [apply ints_okb_ok, Hi |].
   split; intros; discriminate.
 Qed.

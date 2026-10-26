@@ -10,14 +10,16 @@
     - for each declared relation, at [3 + 3 i], [4 + 3 i] and [5 + 3 i],
       its number of facts and its largest value in a tick, and how many
       facts of it a tick's inputs may have;
-    - after them, [lgs]: [logk] of a bound on every list a tick sorts.
+    - after them, [lgs]: [logk] of a bound on every list a tick sorts;
+    - then the integer limit: the magnitude of an integer in an integer
+      column of an input or of the state.
 
     The relation symbols are defined by constraints ([bcon]), each over
     earlier ones: base relations by the limits, a stratum's relations by its
     rules' bounds. A server computes the symbols' values once, exactly
     (Zarith), checks the constraints ([TickLimit]), and evaluates [W]. *)
 
-From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted.
+From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted ZArith.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Cost Bound Props Incr IncrProof Plan IvmTick IncrState Carried
   CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule CostStratum CostStrata CostIx CostNext CostIncr.
 Import ListNotations.
@@ -54,7 +56,8 @@ Section Syms.
   Definition ilb (x : rel) : bexp := match index_of x R with Some i => BV (5 + 3 * i) | None => BC 0 end.
   Definition lgsym : nat := 3 + 3 * length R.
   Definition lgb : bexp := BV lgsym.
-  Definition nfresh : nat := 4 + 3 * length R.
+  Definition izsym : nat := 4 + 3 * length R.
+  Definition nfresh : nat := 5 + 3 * length R.
 
   Lemma szb_fresh : forall x, bfresh nfresh (szb x) = true.
   Proof.
@@ -70,6 +73,9 @@ Section Syms.
 
   Lemma lgb_fresh : bfresh nfresh lgb = true.
   Proof. unfold lgb, lgsym, nfresh. cbn [bfresh]. apply Nat.ltb_lt. lia. Qed.
+
+  Lemma izb_fresh : bfresh nfresh (BV izsym) = true.
+  Proof. unfold izsym, nfresh. cbn [bfresh]. apply Nat.ltb_lt. lia. Qed.
 End Syms.
 
 (** ** Constraints *)
@@ -101,15 +107,17 @@ Qed.
 Section Fresh.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
+  Variable cols : rel -> nat -> shape.
   Variables A L MCc n : nat.
   Hypothesis Hc : forall x, bfresh n (ct x) = true.
   Hypothesis Hs : forall x, bfresh n (sz x) = true.
+  Hypothesis Hcf : forall x k, sfresh n (cols x k) = true.
 
-  Lemma lgamma_fresh : forall ls G Gf, lgamma sz n G ls = Some Gf -> gfresh n G -> gfresh n Gf.
+  Lemma lgamma_fresh : forall ls G Gf, lgamma cols n G ls = Some Gf -> gfresh n G -> gfresh n Gf.
   Proof.
     induction ls as [|l ls IH]; intros G Gf Hg HG; cbn [lgamma] in Hg; [injection Hg as <-; exact HG |].
     destruct l as [r ps | r ps | x e | e | x e].
-    - eapply IH; [exact Hg |]. apply gfresh_pats; [exact HG | apply Hs].
+    - eapply IH; [exact Hg |]. exact (gfresh_pshapes cols n r ps 0 G HG (Hcf r)).
     - eapply IH; eauto.
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
       eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG | apply (ebound_fresh e n G s c He HG)].
@@ -118,21 +126,21 @@ Section Fresh.
       eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG |]. cbn [sfresh]. apply flat_fresh, (ebound_fresh e n G s c He HG).
   Qed.
 
-  Lemma lbound_fresh : forall K ls G cb sb, lbound ct sz kz A L K MCc n G ls = Some (cb, sb) -> gfresh n G -> bfresh n sb = true.
+  Lemma lbound_fresh : forall K ls G cb sb, lbound ct sz kz cols A L K MCc n G ls = Some (cb, sb) -> gfresh n G -> bfresh n sb = true.
   Proof.
     intros K. induction ls as [|l ls IH]; intros G cb sb Hb HG; cbn [lbound] in Hb; [injection Hb as <- <-; reflexivity |].
     destruct l as [r ps | r ps | x e | e | x e].
-    - destruct (lbound ct sz kz A L K MCc n _ ls) as [[cb' sb']|] eqn:H'; [| discriminate].
-      destruct (keyed kz G r ps); injection Hb as <- <-; [exact (IH _ cb' sb' H' (gfresh_pats sz n r ps G HG (Hs r))) |].
-      cbn [bfresh]. rewrite Hc, (IH _ cb' sb' H' (gfresh_pats sz n r ps G HG (Hs r))). reflexivity.
-    - destruct (lbound ct sz kz A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
+    - destruct (lbound ct sz kz cols A L K MCc n _ ls) as [[cb' sb']|] eqn:H'; [| discriminate].
+      destruct (keyed kz G r ps); injection Hb as <- <-; [exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) |].
+      cbn [bfresh]. rewrite Hc, (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))). reflexivity.
+    - destruct (lbound ct sz kz cols A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      destruct (lbound ct sz kz A L K MCc n ((x, s) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
+      destruct (lbound ct sz kz cols A L K MCc n ((x, s) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
       eapply IH; [exact H' |]. apply gfresh_cons; [exact HG | apply (ebound_fresh e n G s c He HG)].
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      destruct (lbound ct sz kz A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
+      destruct (lbound ct sz kz cols A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      destruct (lbound ct sz kz A L K MCc n ((x, SL (flat s)) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
+      destruct (lbound ct sz kz cols A L K MCc n ((x, SL (flat s)) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
       cbn [bfresh]. pose proof (flat_fresh s n (proj1 (ebound_fresh e n G s c He HG))) as Fs. rewrite Fs.
       rewrite (IH _ cb' sb' H'); [reflexivity |]. apply gfresh_cons; [exact HG | exact Fs].
   Qed.
@@ -145,12 +153,12 @@ Section Fresh.
     destruct Hp as [<- | Hp]; [apply (ebound_fresh e n G s c He HG) | eapply IH; eauto].
   Qed.
 
-  Lemma rbound_fresh : forall lg r c k z, rbound ct sz kz A L MCc n lg r = Some (c, k, z) -> bfresh n z = true.
+  Lemma rbound_fresh : forall lg r c k z, rbound ct sz kz cols A L MCc n lg r = Some (c, k, z) -> bfresh n z = true.
   Proof.
     intros lg r c k z Hb. unfold rbound in Hb.
     destruct (copy_of r) as [[x _]|]; [injection Hb as _ _ <-; apply Hs |].
-    destruct (lbound ct sz kz A L (rule_K r) MCc n [] (body r)) as [[cb sb]|] eqn:Hl; [| discriminate].
-    destruct (lgamma sz n [] (body r)) as [Gf|] eqn:Hg; [| discriminate].
+    destruct (lbound ct sz kz cols A L (rule_K r) MCc n [] (body r)) as [[cb sb]|] eqn:Hl; [| discriminate].
+    destruct (lgamma cols n [] (body r)) as [Gf|] eqn:Hg; [| discriminate].
     destruct (ebounds n Gf (head_args r)) as [hs|] eqn:He; [| discriminate].
     pose proof (lgamma_fresh _ _ _ Hg (gfresh_nil n)) as HGf.
     assert (Hz : bfresh n (maxb (map (fun p => flat (fst p)) hs)) = true).
@@ -334,11 +342,13 @@ End Mirror.
 Section StratB.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
+  Variable cols : rel -> nat -> shape.
   Variables A L MCc n : nat.
   Variable sg : nat -> nat.
   Variable KS : list value.
   Hypothesis HKL : forall k, In k KS -> vsize k <= L.
   Hypothesis Hz : forall x, bfresh n (sz x) = true.
+  Hypothesis Hcsf : forall x k, sfresh n (cols x k) = true.
   Variable rb : rule -> bexp * bexp * bexp.
   Variable lg : bexp.
 
@@ -377,8 +387,8 @@ Section StratB.
 
   Theorem stratum_ok_of : forall fuel sp,
     sp_own sp = false -> (forall h, In h (sp_heads sp) -> kz h = []) ->
-    (forall r, In r (sp_rules sp) -> rbound ct sz kz A L MCc n lg r = Some (rb r)) ->
-    (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz A L MCc n r)) <= beval sg lg) ->
+    (forall r, In r (sp_rules sp) -> rbound ct sz kz cols A L MCc n lg r = Some (rb r)) ->
+    (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg lg) ->
     (forall r, In r (sp_rules sp) ->
        (forall x, In x (body_rels (body r)) -> In (VStr x) KS) /\ In (head r) (sp_heads sp) /\
        In (VStr (head r)) KS /\ length (head_args r) + 1 <= A) ->
@@ -387,9 +397,11 @@ Section StratB.
     (forall h, In h (sp_heads sp) ->
        beval sg (sumb (map rkB (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (ct h) /\
        forall r, In r (sp_rules sp) -> head r = h -> beval sg (rzB r) <= beval sg (sz h)) ->
-    stratum_ok ct sz kz A L MCc sg KS (S fuel) sp (map compile_rule (sp_rules sp)) (beval sg (stratB sp)).
+    (forall r, In r (sp_rules sp) -> forall k v, vsize v <= beval sg (rzB r) ->
+       (k < length (head_args r) -> fits sg v (rcol cols n r k)) -> fits sg v (cols (head r) k)) ->
+    stratum_ok ct sz kz cols A L MCc sg KS (S fuel) sp (map compile_rule (sp_rules sp)) (beval sg (stratB sp)).
   Proof.
-    intros fuel sp Hown Hkh Hrb Hlg Hr Hix Hnf Hnew m Hm Hs Hkf He.
+    intros fuel sp Hown Hkh Hrb Hlg Hr Hix Hnf Hnew Hch m Hm Hs Hkf Hcf He.
     assert (Hnf' : logk (list_sum (map (fun r => let '(_, k, _) := rb r in beval sg k) (sp_rules sp))) <= beval sg lg).
     { unfold nfS in Hnf. rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in Hnf
         by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact Hnf. }
@@ -400,11 +412,14 @@ Section StratB.
       - rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in H1
           by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact H1.
       - intros r Hin Eh. specialize (H2 r Hin Eh). unfold rzB in H2. destruct (rb r) as [[c k] z]. exact H2. }
-    destruct (stratum_le ct sz ct sz kz A L MCc n sg KS sp m rb (fun _ => lg) lg fuel HKL Hm Hs Hkf Hkh Hown He Hrb Hlg Hr Hix Hz
-                Hnf' (fun x _ => conj (le_n _) (le_n _)) Hnew') as [C [E [M [S K]]]].
+    assert (Hch' : forall r, In r (sp_rules sp) -> forall k v, vsize v <= (let '(_, _, z) := rb r in beval sg z) ->
+       (k < length (head_args r) -> fits sg v (rcol cols n r k)) -> fits sg v (cols (head r) k)).
+    { intros r Hin k v Hv. apply (Hch r Hin k v). unfold rzB. destruct (rb r) as [[c k0] z]. exact Hv. }
+    destruct (stratum_le ct sz ct sz kz cols A L MCc n sg KS sp m rb (fun _ => lg) lg fuel HKL Hm Hs Hkf Hcf Hkh Hown He Hrb Hlg Hr Hix Hz Hcsf
+                Hnf' (fun x _ => conj (le_n _) (le_n _)) Hnew' Hch') as [C [E [M [S [K Cf]]]]].
     split.
     - rewrite stratB_eq. exact C.
-    - eexists. split; [exact E |]. split; [exact M | split; [exact S | exact K]].
+    - eexists. split; [exact E |]. split; [exact M | split; [exact S | split; [exact K | exact Cf]]].
   Qed.
 End StratB.
 
@@ -440,10 +455,19 @@ Section An.
   Definition an_lg : bexp := lgb an_R.
   Definition an_n : nat := nfresh an_R.
 
+  (** A column's shape: an integer column of a relation no rule defines
+      (an input's or the state's) has magnitudes within the integer limit;
+      any other column, values within its relation's size. *)
+  Definition int_col (r : rel) (k : nat) : bool :=
+    negb (mem r (ip_hs an_pl)) &&
+    match cols an_D r with Some ts => match nth_error ts k with Some TInt => true | _ => false end | None => false end.
+  Definition an_iz : bexp := BV (izsym an_R).
+  Definition an_cs (r : rel) (k : nat) : shape := if int_col r k then SN an_iz else SL (an_sz r).
+
   Definition an_kz (r : rel) : list (list nat) := map snd (filter (fun k => String.eqb (fst k) r) keys).
 
-  Definition an_rb (r : rule) : bexp * bexp * bexp := rbd (rbound an_ct an_sz an_kz an_A an_L an_MC an_n an_lg r).
-  Definition an_nb (np : nplan) : bexp * bexp * bexp * bexp := nbd (dbound an_ct an_sz an_kz an_A an_L an_MC an_n an_lg np).
+  Definition an_rb (r : rule) : bexp * bexp * bexp := rbd (rbound an_ct an_sz an_kz an_cs an_A an_L an_MC an_n an_lg r).
+  Definition an_nb (np : nplan) : bexp * bexp * bexp * bexp := nbd (dbound an_ct an_sz an_kz an_cs an_A an_L an_MC an_n an_lg np).
   Definition an_scbs : list bexp := map (fun p => stratB an_ct an_sz an_A an_L an_MC an_rb an_lg (fst p)) (cp_strata cp).
 
   Definition an_NI : bexp := BV 1.
@@ -460,16 +484,16 @@ Section An.
     istB an_ct an_sz an_A an_L an_MC an_KS an_nb an_CTM an_lg an_DL an_NI an_NS an_FI an_FD an_FO an_D an_pl (cp_strata cp) an_scbs.
 
   Definition gcntb (rs : list rule) : bexp :=
-    match gbounds an_ct an_sz an_kz an_A an_L an_MC an_n an_lg rs with Some gs => gcnt gs | None => BC 0 end.
+    match gbounds an_ct an_sz an_kz an_cs an_A an_L an_MC an_n an_lg rs with Some gs => gcnt gs | None => BC 0 end.
 
   (** A bound on every list a tick sorts. *)
   Definition an_TB : bexp :=
     sumb [an_NI; sumb (map (naB an_nb) (ip_next an_pl));
           sumb (map (nrB an_nb) (ip_next an_pl));
           sumb (map an_ct (ip_outs an_pl));
-          sumb (map (rsols an_ct an_sz an_kz an_A an_L an_MC an_n) an_srules);
+          sumb (map (rsols an_ct an_sz an_kz an_cs an_A an_L an_MC an_n) an_srules);
           sumb (map (fun p => nfS an_rb (fst p)) (cp_strata cp));
-          sumb (map (fun r => BAdd (isols an_ct an_sz an_kz an_A an_L an_MC an_n r) (rsols an_ct an_sz an_kz an_A an_L an_MC an_n r)) an_nrules);
+          sumb (map (fun r => BAdd (isols an_ct an_sz an_kz an_cs an_A an_L an_MC an_n r) (rsols an_ct an_sz an_kz an_cs an_A an_L an_MC an_n r)) an_nrules);
           sumb (map (fun np => BAdd (gcntb (np_gens np)) (gcntb (cands np))) (ip_next an_pl))].
 
   Definition ctc (x : rel) (b : bexp) : list bcon :=
@@ -502,11 +526,12 @@ Section An.
   Definition sp_okb (sp : splan) : bool :=
     negb (sp_own sp) && subR (sp_reads sp) && subR (sp_heads sp) && subR (sp_ix sp) &&
     forallb (fun h => negb (existsb (fun k => String.eqb (fst k) h) keys)) (sp_heads sp) &&
+    forallb (fun h => mem h (ip_hs an_pl)) (sp_heads sp) &&
     forallb (fun r => rule_okb None r && mem (head r) (sp_heads sp) &&
-                      is_some (rbound an_ct an_sz an_kz an_A an_L an_MC an_n an_lg r)) (sp_rules sp).
+                      is_some (rbound an_ct an_sz an_kz an_cs an_A an_L an_MC an_n an_lg r)) (sp_rules sp).
 
   Definition np_okb (np : nplan) : bool :=
-    is_some (dbound an_ct an_sz an_kz an_A an_L an_MC an_n an_lg np) && mem (np_rel np) an_R && subR (np_reads np) &&
+    is_some (dbound an_ct an_sz an_kz an_cs an_A an_L an_MC an_n an_lg np) && mem (np_rel np) an_R && subR (np_reads np) &&
     forallb (rule_okb (Some (np_rel np))) (np_gens np ++ cands np) &&
     forallb (fun k => subR (body_rels (snd k))) (np_keeps np).
 
@@ -516,6 +541,31 @@ Section An.
     forallb (fun k => negb (mem (fst k) (ip_hs an_pl))) keys &&
     forallb (fun d => Nat.leb (length (rcols d)) an_A) an_D.
 End An.
+
+Lemma an_cs_fresh : forall cp x k, sfresh (an_n cp) (an_cs cp x k) = true.
+Proof. intros cp x k. unfold an_cs, an_n, an_iz, an_sz. destruct (int_col cp x k); cbn [sfresh]; [apply izb_fresh | apply szb_fresh]. Qed.
+
+(** The integer columns' values of a fact, from its [k]-th value on, within [Zl]. *)
+Fixpoint ints_vals (cp : cplan) (Zl : Z) (r : rel) (k : nat) (vs : list value) : bool :=
+  match vs with
+  | [] => true
+  | v :: vs' => (negb (int_col cp r k) || match v with VInt z => Z.leb (Z.abs z) Zl | _ => false end) && ints_vals cp Zl r (S k) vs'
+  end.
+
+Lemma ints_vals_ok : forall cp Zl r vs k j v, ints_vals cp Zl r k vs = true -> nth_error vs j = Some v -> int_col cp r (k + j) = true ->
+  exists z, v = VInt z /\ (Z.abs z <= Zl)%Z.
+Proof.
+  intros cp Zl r. induction vs as [|w vs IH]; intros k j v H Hj Hi; [destruct j; discriminate |].
+  cbn [ints_vals] in H. apply andb_true_iff in H as [Hw H].
+  destruct j as [|j]; cbn [nth_error] in Hj.
+  - injection Hj as <-. rewrite Nat.add_0_r in Hi. rewrite Hi in Hw. cbn [negb orb] in Hw.
+    destruct w; cbn in Hw; try discriminate. eexists. split; [reflexivity | apply Z.leb_le, Hw].
+  - apply (IH (S k) j v H Hj). rewrite <- Hi. f_equal. lia.
+Qed.
+
+(** Every fact of [d] has its integer columns within the integer limit. *)
+Definition ints_ok (cp : cplan) (sg : nat -> nat) (d : db) : Prop :=
+  forall f, In f d -> ints_vals cp (Z.of_nat (sg (izsym (an_R cp)))) (fst f) 0 (snd f) = true.
 
 (** ** What the checks and the constraints give *)
 
@@ -681,14 +731,15 @@ Proof.
   destruct (index_of x l) as [j|] eqn:E'; [right; eapply IH; eauto | discriminate].
 Qed.
 
-Lemma gbounds_fresh : forall ct sz kz A L MCc n lg, (forall x, bfresh n (ct x) = true) -> (forall x, bfresh n (sz x) = true) ->
-  forall rs gs, gbounds ct sz kz A L MCc n lg rs = Some gs -> bfresh n (gsz gs) = true.
+Lemma gbounds_fresh : forall ct sz kz cols A L MCc n lg, (forall x, bfresh n (ct x) = true) -> (forall x, bfresh n (sz x) = true) ->
+  (forall x k, sfresh n (cols x k) = true) ->
+  forall rs gs, gbounds ct sz kz cols A L MCc n lg rs = Some gs -> bfresh n (gsz gs) = true.
 Proof.
-  intros ct sz kz A L MCc n lg Hc Hs. induction rs as [|r rs IH]; intros gs H; cbn [gbounds] in H; [injection H as <-; reflexivity |].
-  destruct (ircost ct sz kz A L MCc n lg r) as [c|]; [| discriminate].
-  destruct (rbound ct sz kz A L MCc n lg r) as [[[c' k] z]|] eqn:Hb; [| discriminate].
-  destruct (gbounds ct sz kz A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection H as <-.
-  unfold gsz. cbn [map maxb bfresh]. rewrite (rbound_fresh ct sz kz A L MCc n Hc Hs lg r c' k z Hb). apply (IH bs eq_refl).
+  intros ct sz kz cols A L MCc n lg Hc Hs Hcf. induction rs as [|r rs IH]; intros gs H; cbn [gbounds] in H; [injection H as <-; reflexivity |].
+  destruct (ircost ct sz kz cols A L MCc n lg r) as [c|]; [| discriminate].
+  destruct (rbound ct sz kz cols A L MCc n lg r) as [[[c' k] z]|] eqn:Hb; [| discriminate].
+  destruct (gbounds ct sz kz cols A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection H as <-.
+  unfold gsz. cbn [map maxb bfresh]. rewrite (rbound_fresh ct sz kz cols A L MCc n Hc Hs Hcf lg r c' k z Hb). apply (IH bs eq_refl).
 Qed.
 
 Section AnProof2.
@@ -728,10 +779,10 @@ Section AnProof2.
     [an_NI; sumb (map (naB (an_nb cp keys)) (ip_next pl));
      sumb (map (nrB (an_nb cp keys)) (ip_next pl));
      sumb (map (an_ct cp) (ip_outs pl));
-     sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
+     sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
      sumb (map (fun p => nfS (an_rb cp keys) (fst p)) (cp_strata cp));
-     sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
-                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) (an_nrules cp));
+     sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
+                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) (an_nrules cp));
      sumb (map (fun np => BAdd (gcntb cp keys (np_gens np)) (gcntb cp keys (cands np))) (ip_next pl))] ->
     beval sg b <= beval sg (an_TB cp keys).
   Proof. intros b Hb. unfold an_TB. apply in_sumb, Hb. Qed.
@@ -740,10 +791,10 @@ Section AnProof2.
     [an_NI; sumb (map (naB (an_nb cp keys)) (ip_next pl));
      sumb (map (nrB (an_nb cp keys)) (ip_next pl));
      sumb (map (an_ct cp) (ip_outs pl));
-     sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
+     sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp));
      sumb (map (fun p => nfS (an_rb cp keys) (fst p)) (cp_strata cp));
-     sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
-                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) (an_nrules cp));
+     sumb (map (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
+                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) (an_nrules cp));
      sumb (map (fun np => BAdd (gcntb cp keys (np_gens np)) (gcntb cp keys (cands np))) (ip_next pl))] ->
     forall k, k <= beval sg b -> logk k <= beval sg (an_lg cp).
   Proof. intros b Hb k Hk. apply (an_lg_ok cp keys sg Hcs). eapply Nat.le_trans; [exact Hk | apply an_TB_le, Hb]. Qed.
@@ -753,7 +804,7 @@ Section AnProof2.
   Lemma an_strata : forall fuel,
     (forall sp prs, In (sp, prs) (cp_strata cp) -> prs = map compile_rule (sp_rules sp)) ->
     forall j sp prs sc, nth_error (cp_strata cp) j = Some (sp, prs) -> nth_error (map (beval sg) (an_scbs cp keys)) j = Some sc ->
-      stratum_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) sg KS (S fuel) sp prs sc /\
+      stratum_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (S fuel) sp prs sc /\
       (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\ (forall x, In x (sp_heads sp) -> In (VStr x) KS).
   Proof.
     intros fuel Hprs j sp prs sc Hj Hsc.
@@ -766,15 +817,15 @@ Section AnProof2.
     split; [| split; [apply (an_sub cp); assumption | apply (an_sub cp); assumption]].
     assert (Hsr : forall r, In r (sp_rules sp) -> In r (an_srules cp)).
     { intros r Hr. unfold an_srules. apply in_flat_map. exists (sp, prs). auto. }
-    apply (stratum_ok_of (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) sg KS (an_HKL cp) (szb_fresh (an_R cp))
-             (an_rb cp keys) (an_lg cp)).
+    apply (stratum_ok_of (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) sg KS (an_HKL cp) (szb_fresh (an_R cp))
+             (an_cs_fresh cp) (an_rb cp keys) (an_lg cp)).
     - apply negb_true_iff. assumption.
     - intros h Hh. apply an_kz_nil.
       match goal with H : forallb (fun h => negb (existsb _ keys)) (sp_heads sp) = true |- _ =>
         rewrite forallb_forall in H; specialize (H h Hh); apply negb_true_iff in H; exact H end.
     - intros r Hr. specialize (Hrules r Hr). apply andb_true_iff in Hrules as [_ Hb]. unfold an_rb.
-      destruct (rbound _ _ _ _ _ _ _ _ r); [reflexivity | discriminate].
-    - intros r Hr. eapply (an_lg_le (sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp))));
+      destruct (rbound _ _ _ _ _ _ _ _ _ r); [reflexivity | discriminate].
+    - intros r Hr. eapply (an_lg_le (sumb (map (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp)) (an_srules cp))));
         [tb_in |]. apply in_sumb_map, Hsr, Hr.
     - intros r Hr. specialize (Hrules r Hr). apply andb_true_iff in Hrules as [Hrules _]. apply andb_true_iff in Hrules as [Hro Hmh].
       unfold rule_okb in Hro. repeat (apply andb_true_iff in Hro as [Hro ?]).
@@ -784,17 +835,25 @@ Section AnProof2.
     - eapply (an_lg_le (sumb (map (fun p => nfS (an_rb cp keys) (fst p)) (cp_strata cp)))); [tb_in |].
       apply (in_sumb_map sg (fun p => nfS (an_rb cp keys) (fst p)) _ (sp, prs) Hin).
     - apply (an_derived_ok cp keys sg Hok Hcs sp prs Hin).
+    - (* a head's columns: its size *)
+      intros r Hr k v Hv _. specialize (Hrules r Hr). apply andb_true_iff in Hrules as [Hrules _].
+      apply andb_true_iff in Hrules as [_ Hmh]. apply mem_iff in Hmh.
+      assert (Hh : mem (head r) (ip_hs (an_pl cp)) = true).
+      { match goal with H : forallb (fun h => mem h (ip_hs _)) (sp_heads sp) = true |- _ =>
+          rewrite forallb_forall in H; exact (H _ Hmh) end. }
+      unfold an_cs, int_col. rewrite Hh. cbn [negb andb]. cbn [fits].
+      eapply Nat.le_trans; [exact Hv |]. exact (proj2 (an_derived_ok cp keys sg Hok Hcs sp prs Hin (head r) Hmh) r Hr eq_refl).
   Qed.
 
   Lemma an_rules_ok : forall np rs, In np (ip_next pl) -> incl rs (np_gens np ++ cands np) ->
     forallb (rule_okb cp (Some (np_rel np))) (np_gens np ++ cands np) = true ->
-    rules_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS (np_rel np) rs.
+    rules_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS (np_rel np) rs.
   Proof.
     intros np rs Hnp Hrs Hb r Hr. rewrite forallb_forall in Hb. pose proof (Hb r (Hrs r Hr)) as Hro.
     unfold rule_okb in Hro. repeat (apply andb_true_iff in Hro as [Hro ?]).
     assert (Hn : In r (an_nrules cp)) by (unfold an_nrules; apply in_flat_map; exists np; split; [exact Hnp | apply Hrs, Hr]).
-    pose proof (in_sumb_map sg (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
-                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) _ r Hn) as Hle.
+    pose proof (in_sumb_map sg (fun r => BAdd (isols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)
+                              (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)) _ r Hn) as Hle.
     cbn [beval] in Hle.
     split; [apply (an_sub cp); assumption |].
     split; [eapply an_lg_le; [| apply Nat.le_trans with (2 := Hle); apply Nat.le_add_r]; tb_in |].
@@ -803,20 +862,20 @@ Section AnProof2.
   Qed.
 
   Lemma an_next : forall np, In np (ip_next pl) ->
-    dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np = Some (an_nb cp keys np) /\
-    np_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS np /\
+    dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np = Some (an_nb cp keys np) /\
+    np_ok (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS np /\
     nb_f sg (an_nb cp keys) np <= beval sg (an_FD cp keys) /\ (forall y, In y (np_reads np) -> In (VStr y) KS).
   Proof.
     intros np Hnp. destruct (an_checks cp keys Hok) as [_ [Hn _]]. rewrite forallb_forall in Hn. pose proof (Hn np Hnp) as Hb.
     unfold np_okb in Hb. repeat (apply andb_true_iff in Hb as [Hb ?]).
-    assert (Hgc : forall rs gs, gbounds (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) rs = Some gs ->
+    assert (Hgc : forall rs gs, gbounds (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) rs = Some gs ->
                   (rs = np_gens np \/ rs = cands np) -> logk (beval sg (gcnt gs)) <= beval sg (an_lg cp)).
     { intros rs gs Hg Hrs.
       pose proof (in_sumb_map sg (fun np => BAdd (gcntb cp keys (np_gens np)) (gcntb cp keys (cands np))) _ np Hnp) as Hle. cbn [beval] in Hle.
       eapply (an_lg_le (sumb (map (fun np => BAdd (gcntb cp keys (np_gens np)) (gcntb cp keys (cands np))) (ip_next pl)))); [tb_in |].
       eapply Nat.le_trans; [| exact Hle].
       destruct Hrs as [-> | ->]; unfold gcntb; rewrite Hg; lia. }
-    split; [unfold an_nb; destruct (dbound _ _ _ _ _ _ _ _ np); [reflexivity | discriminate] |].
+    split; [unfold an_nb; destruct (dbound _ _ _ _ _ _ _ _ _ np); [reflexivity | discriminate] |].
     split.
     - split; [apply (an_KS_iff cp), mem_iff; assumption |].
       split; [apply (an_rules_ok np); [exact Hnp | intros r Hr; apply in_or_app; left; exact Hr | assumption] |].
@@ -825,7 +884,7 @@ Section AnProof2.
       + intros cs Hm. assert (Ec : cands np = cs) by (unfold cands; rewrite Hm; reflexivity).
         split; [apply (an_rules_ok np); [exact Hnp | intros r Hr; apply in_or_app; right; rewrite Ec; exact Hr | assumption] |].
         intros gc Hg. split; [apply (Hgc _ gc Hg); right; symmetry; exact Ec |].
-        apply (gbounds_fresh _ _ _ _ _ _ _ _ (ctb_fresh (an_R cp)) (szb_fresh (an_R cp)) cs gc Hg).
+        apply (gbounds_fresh _ _ _ _ _ _ _ _ _ (ctb_fresh (an_R cp)) (szb_fresh (an_R cp)) (an_cs_fresh cp) cs gc Hg).
       + intros k y Hk Hy. rewrite forallb_forall in H. apply (an_sub cp (body_rels (snd k))); [apply H, Hk | exact Hy].
     - split; [| apply (an_sub cp); assumption].
       rewrite <- nfB_eq. unfold an_FD. cbn [beval].
@@ -881,8 +940,8 @@ Definition IB (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> nat) (i :
   ist_ok i /\ ist_cplan i = cp /\ (exists f, ist_fuel i = S f) /\
   length (ist_db i) <= sg 2 /\ db_ok (an_D cp) (ist_db i) /\
   (forall f, In f (ist_db i) -> In (fst f) (ip_nh (an_pl cp)) /\ forall v, In v (snd f) -> vsize v <= sg 0) /\
-  skeys (an_kz keys) (ist_db i) /\
-  (forall ps, ist_ps i = Some ps -> an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\
+  skeys (an_kz keys) (ist_db i) /\ ints_ok cp sg (ist_db i) /\
+  (forall ps, ist_ps i = Some ps -> an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\ cfits (an_cs cp) sg (ps_map ps) /\
      forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) (an_KS cp)) /\
   (forall P, ist_po i = Some P -> an_mbd cp sg P /\ msorted P).
 
@@ -890,12 +949,12 @@ Definition IB (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> nat) (i :
 Definition inputs_ok (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> nat) (inputs : db) : Prop :=
   length inputs <= sg 1 /\
   (forall r, In r (an_R cp) -> length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ilb (an_R cp) r)) /\
-  skeys (an_kz keys) inputs /\
+  skeys (an_kz keys) inputs /\ ints_ok cp sg inputs /\
   forall f, In f inputs -> In (fst f) (an_R cp) /\ length (snd f) <= an_A cp /\ forall v, In v (snd f) -> vsize v <= sg 0.
 
-Definition commit_ok (keys : list (rel * list nat)) (sg : nat -> nat) (s' adds : db) : Prop :=
+Definition commit_ok (cp : cplan) (keys : list (rel * list nat)) (sg : nat -> nat) (s' adds : db) : Prop :=
   (forall r K, In K (an_kz keys r) -> key_inc adds s' r K = true) /\
-  (adds = [] \/ (length s' <= sg 2 /\ forall f, In f adds -> forall v, In v (snd f) -> vsize v <= sg 0)).
+  (adds = [] \/ (length s' <= sg 2 /\ (forall f, In f adds -> forall v, In v (snd f) -> vsize v <= sg 0) /\ ints_ok cp sg adds)).
 
 Lemma pst_ok_entry : forall fuel p ps s r f, pst_ok fuel p ps s -> ~ In r (flat_map heads (strata p)) ->
   In f (rm_get (ps_map ps) (VStr r)) -> In f s /\ fst f = r.
@@ -925,12 +984,22 @@ Section Final.
   Local Notation KS := (an_KS cp).
   Local Notation pl := (an_pl cp).
 
+  (** A fact of an input or of the state fits the columns' shapes. *)
+  Lemma an_cs_fits : forall f, In (fst f) R -> (forall v, In v (snd f) -> vsize v <= sg 0) ->
+    ints_vals cp (Z.of_nat (sg (izsym R))) (fst f) 0 (snd f) = true ->
+    forall k v, nth_error (snd f) k = Some v -> fits sg v (an_cs cp (fst f) k).
+  Proof.
+    intros f HR HV HI k v Hk. unfold an_cs. destruct (int_col cp (fst f) k) eqn:Ei.
+    - destruct (ints_vals_ok cp _ (fst f) (snd f) 0 k v HI Hk Ei) as [z [-> Hz]]. cbn [fits]. unfold an_iz. cbn [beval]. exact Hz.
+    - cbn [fits]. eapply Nat.le_trans; [apply HV, (nth_error_In _ _ Hk) | apply (an_sz_S cp keys sg Hcs), HR].
+  Qed.
+
   (** The carried map a tick starts from is within the bounds. *)
   Lemma an_start : forall i ps, IB cp keys sg i -> ist_start i = Some ps ->
-    an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\
+    an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\ cfits (an_cs cp) sg (ps_map ps) /\
     (forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) KS).
   Proof.
-    intros i ps [Hiok [Hcp [_ [HNS [_ [Hst [_ [Hps _]]]]]]]] Hs.
+    intros i ps [Hiok [Hcp [_ [HNS [_ [Hst [_ [Hint [Hps _]]]]]]]]] Hs.
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
@@ -944,7 +1013,7 @@ Section Final.
       - unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <-. apply Hps. reflexivity.
       - unfold ist_start in Hs. rewrite Eps in Hs.
         destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <-.
-        cbn [ps_map ps_dirty]. split; [| split; [| intros chp Hc; discriminate]].
+        cbn [ps_map ps_dirty]. split; [| split; [| split; [| intros chp Hc; discriminate]]].
         + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
           * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
             intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp keys sg Hcs), HR].
@@ -959,14 +1028,16 @@ Section Final.
             -- eapply Nat.le_trans; [apply filter_length_le | eapply Nat.le_trans; [exact HNS | apply (an_ct_nh cp keys sg Hok Hcs), Hr]].
             -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
                apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
+        + intros r f Hf k v Hk. apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef]. subst r.
+          apply an_cs_fits; [exact (proj1 (Hdbs' f Hf)) | exact (proj2 (Hst f Hf)) | apply Hint, Hf | exact Hk].
   Qed.
 
   Theorem an_tick : forall i inputs, IB cp keys sg i -> fast_path i inputs = true -> inputs_ok cp keys sg inputs ->
     ist_tick_c i inputs <= beval sg (an_W cp keys) /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
-      (commit_ok keys sg (ist_db i') adds -> IB cp keys sg i').
+      (commit_ok cp keys sg (ist_db i') adds -> IB cp keys sg i').
   Proof.
-    intros i inputs HIB Hfp [HNI [Hil [Hik Hinv]]]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hsk [Hps HPo]]]]]]]].
+    intros i inputs HIB Hfp [HNI [Hil [Hik [Hii Hinv]]]]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hsk [Hint [Hps HPo]]]]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
@@ -990,7 +1061,9 @@ Section Final.
       assert (existsb (fun r => mem r (ip_hs pl) || mem r (ip_nh pl)) (fact_rels inputs) = true).
       { apply existsb_exists. exists r. split; [exact Hx |]. apply in_app_or in Hr as [Hr | Hr]; apply orb_true_iff; [left | right]; apply mem_iff, Hr. }
       congruence. }
-    destruct (an_start i ps HIB Hs) as [Hpm [Hpso Hdl]].
+    destruct (an_start i ps HIB Hs) as [Hpm [Hpso [Hcfp Hdl]]].
+    assert (Hcin : forall f, In f inputs -> forall k v, nth_error (snd f) k = Some v -> fits sg v (an_cs cp (fst f) k)).
+    { intros f Hf. apply an_cs_fits; [exact (proj1 (Hin' f Hf)) | exact (proj2 (proj2 (Hinv f Hf))) | apply Hii, Hf]. }
     assert (Hic : forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (an_ct cp r)).
     { intros r. destruct (in_dec string_dec r (ip_hs pl ++ ip_nh pl)) as [Hr | Hr].
       - rewrite (Hino r Hr). cbn [length]. pose proof Hpm as [_ [_ [_ Hrel]]]. destruct (Hrel r) as [Hc _]. lia.
@@ -1059,8 +1132,8 @@ Section Final.
         destruct Hf as [Hf | [Hf Ef]]; [exfalso; exact (Hne f Hf) |].
         destruct Hg as [Hg | [Hg Eg]]; [exfalso; exact (Hne g Hg) |].
         exact (Hik r K f g HK Hf Hg Ef Eg Hp). }
-    pose proof (ist_tick_le (an_ct cp) (an_sz cp) (an_kz keys) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS
-                  (an_HKL cp) (szb_fresh R) (le_n _) (an_nb cp keys)
+    pose proof (ist_tick_le (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS
+                  (an_HKL cp) (szb_fresh R) (an_cs_fresh cp) (le_n _) (an_nb cp keys)
                   (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_TB cp keys)) (beval sg (an_DL cp))
                   (sg 1) (sg 2) (beval sg (an_FI cp)) (beval sg (an_FD cp keys)) (beval sg (an_FO cp))
                   (an_HCTM cp sg) (an_lg_ok cp keys sg Hcs) i inputs scs) as T.
@@ -1069,7 +1142,7 @@ Section Final.
     destruct T as [C [i' [adds [dels [outs [Et Hpost]]]]]].
     - exact Hfp.
     - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hpm (conj Hpso (conj Hdl Hic))).
-    - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hjunk (conj HFE Hkin)).
+    - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hjunk (conj HFE (conj Hkin (conj Hcfp Hcin)))).
     - exact HPo.
     - exact HNS.
     - intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. eapply Nat.le_trans; [| apply an_FD_ge].
@@ -1093,7 +1166,7 @@ Section Final.
     - split; [unfold an_W; rewrite istB_eq, ED; exact C |].
       exists i', adds, dels, outs. split; [exact Et |]. intros [Hck Hcommit].
       pose proof (ist_tick_spec i inputs Hiok) as Sp. rewrite Et in Sp. destruct Sp as [_ [Hiok' [Hp' [Hf' [Ead _]]]]].
-      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hprev [ps' [Eps' [Kps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]].
+      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hcfm [Hprev [ps' [Eps' [Kps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]]].
       pose proof Hiok' as [Hcpo' [_ [Hb' _]]]. rewrite Eps' in Hb'. destruct Hb' as [_ [Hdb' Hpst']].
       rewrite Hp' in Hdb', Hpst'. fold p in Hdb', Hpst'.
       pose proof Hpst' as [Hsort' [Hwf' Hd']]. rewrite Ech in Hd'. destruct Hd' as [Hsep [Hag [Hnh' _]]].
@@ -1106,7 +1179,10 @@ Section Final.
         rewrite E in H. contradiction. }
       assert (Hval : forall f, In f (ist_db i') -> forall v, In v (snd f) -> vsize v <= sg 0).
       { intros f Hf. destruct (Hsub f Hf) as [H | H]; [apply (Hst f H) |].
-        destruct Hcommit as [E | [_ Hv]]; [rewrite E in H; contradiction | apply Hv, H]. }
+        destruct Hcommit as [E | [_ [Hv _]]]; [rewrite E in H; contradiction | apply Hv, H]. }
+      assert (Hint' : ints_ok cp sg (ist_db i')).
+      { intros f Hf. destruct (Hsub f Hf) as [H | H]; [apply (Hint f H) |].
+        destruct Hcommit as [E | [_ [_ Hi]]]; [rewrite E in H; contradiction | apply Hi, H]. }
       assert (Hdbs2 : forall f, In f (ist_db i') -> In (fst f) R /\ length (snd f) <= an_A cp)
         by (apply (an_db_ok cp keys Hok); rewrite ED; exact Hdb').
       split; [exact Hiok' |].
@@ -1119,9 +1195,10 @@ Section Final.
       { apply skeys_check. intros r K HK.
         apply (proj1 (key_inc_iff (ist_db i) (ist_db i') adds r K (check_skeys _ _ r K HK Hsk) Hsub
                         (fun f Hf => ltac:(rewrite Ead in Hf; exact (fresh_incl _ _ _ Hf))))), Hck, HK. }
+      split; [exact Hint' |].
       split.
       + intros ps0 E. rewrite Eps' in E. injection E as <-.
-        split; [| split; [exact Sps' |]].
+        split; [| split; [exact Sps' | split]].
         * split; [exact Kps' |]. split; [exact Hwf' |]. split; [apply le_n |]. intros r.
           destruct (in_dec string_dec r (map np_rel (ip_next pl))) as [Hr | Hr].
           -- assert (Hnh : In r (ip_nh pl)).
@@ -1139,6 +1216,16 @@ Section Final.
           -- destruct (Hent r Hr) as [E | E]; rewrite E.
              ++ split; [cbn [length]; lia | intros f []].
              ++ pose proof Hmf as [_ [_ [_ Hrel]]]. apply Hrel.
+        * (* columns: the state's facts, or what the strata made *)
+          intros r f Hf k v Hk.
+          destruct (in_dec string_dec r (map np_rel (ip_next pl))) as [Hr | Hr].
+          -- assert (Hnh : In r (ip_nh pl)).
+             { rewrite Epl in Hr |- *. unfold iplan_of in Hr |- *. cbn [ip_next ip_nh] in Hr |- *. rewrite map_np_rel in Hr. exact Hr. }
+             assert (Hnh2 : In r (ip_nh (iplan_of p))) by (rewrite <- Epl; exact Hnh).
+             assert (Hnot : ~ In r (flat_map heads (strata p))) by (intros H; exact (strata_sep_nh _ _ _ Hsep H Hnh2)).
+             apply (Hag r f Hnot) in Hf as [Hf Ef]. subst r.
+             apply an_cs_fits; [exact (proj1 (Hdbs2 f Hf)) | apply (Hval f Hf) | apply Hint', Hf | exact Hk].
+          -- destruct (Hent r Hr) as [E | E]; rewrite E in Hf; [destruct Hf | exact (Hcfm r f Hf k v Hk)].
         * intros chp' E. rewrite Ech in E. injection E as <-. split; [| exact Kch]. unfold an_DL, an_NI. cbn [beval]. exact Lch.
       + intros P E. unfold ist_po in E. rewrite Eps' in E.
         destruct Hprev as [Hp0 | Hp0]; rewrite Hp0 in E; [discriminate | injection E as <-; exact (conj Hmf Hsmf)].
@@ -1147,7 +1234,7 @@ Section Final.
   (** Checking for the fast path costs no more than the bound either. *)
   Theorem an_fast : forall i inputs, IB cp keys sg i -> inputs_ok cp keys sg inputs -> fast_path_c i inputs <= beval sg (an_W cp keys).
   Proof.
-    intros i inputs HIB [HNI [_ [_ Hinv]]]. pose proof HIB as [Hiok [Hcp [_ [HNS [Hdbi [Hst _]]]]]].
+    intros i inputs HIB [HNI [_ [_ [_ Hinv]]]]. pose proof HIB as [Hiok [Hcp [_ [HNS [Hdbi [Hst _]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
