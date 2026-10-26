@@ -1946,7 +1946,7 @@ let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * po
        measured) the pairs of rules count, not the || of what they read *)
     let w = Array.of_list (List.map (fun ((r : C.rule), _) -> float (1 + negs r)) ws) in
     let s = ref 0. in
-    Array.iter (fun a -> Array.iter (fun b -> s := cap (!s +. (a *. b))) w) w;
+    Array.iteri (fun i a -> for j = i to Array.length w - 1 do s := cap (!s +. (a *. w.(j))) done) w;
     mk ~per:secs_per_pair (label k) !s 0. ws (first_pos ws)
   in
   let prop_ests =
@@ -3404,6 +3404,17 @@ let compile ?(file = "") (src : string) : program =
       if not (C.prop_wf cdecls rp) then
         error d.ppos "internal compiler error: the verified checker rejects the form of this property")
     elaborated;
+  (* every rule's proof of every property, in parallel first (Par): the
+     proofs below then find them known *)
+  if !proving then
+    Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+      (List.concat_map
+         (fun (_, (rel, pr)) ->
+           List.filter_map
+             (fun ((r : C.rule), _) ->
+               if r.C.head = rel && C.check_body cdecls [] r.C.body <> None then Some (fun () -> C.prop_ob cdecls props r pr) else None)
+             rules)
+         elaborated);
   let prop_report =
     List.map
       (fun (d, (rel, pr)) ->
@@ -3589,6 +3600,16 @@ let compile ?(file = "") (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
+          (* the key's pairs of rules, in parallel first (Par) *)
+          let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) defs in
+          (* each unordered pair once, as Static.tri_ok checks them *)
+          let rec tails = function [] -> [] | r1 :: rest -> List.map (fun r2 -> (r1, r2)) (r1 :: rest) @ tails rest in
+          Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+            (List.filter_map
+               (fun (r1, r2) ->
+                 if C.const_clash ks r1 r2 then None
+                 else Some (fun () -> C.pair_ob cdecls props (k0 @ proven) defs ks r1 r2))
+               (tails writers));
           let ok = timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)

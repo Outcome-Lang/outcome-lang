@@ -1357,6 +1357,66 @@ Qed.
 
 #[local] Arguments new_bounds : simpl never.
 
+(** *** Independent parts
+
+    Before it splits, the search looks at what is left as groups that share
+    no atoms: the disjunctions connected (through atoms, also through the
+    facts known) to the first one, and the rest. A contradiction of the
+    first group does not need the rest, and the other way round, so each is
+    searched on its own: the cases of independent groups add up instead of
+    multiplying (the properties of facts a proof does not need, say). Each
+    search has a part of what is known, which is always sound. *)
+Fixpoint hf_atoms (h : hf) : list atom :=
+  match h with
+  | HL l => lit_atoms l
+  | HA a b | HO a b => hf_atoms a ++ hf_atoms b
+  | _ => []
+  end.
+
+Definition touches_h (xs : list atom) (h : hf) : bool := existsb (fun a => atom_in a xs) (hf_atoms h).
+
+(** The atoms connected to [xs] through the facts and formulas. *)
+Fixpoint comp_reach (n : nat) (xs : list atom) (lits : list lit) (hs : list hf) : list atom :=
+  match n with
+  | O => xs
+  | S n' =>
+      let more := filter (fun a => negb (atom_in a xs))
+                    (flat_map lit_atoms (filter (touches xs) lits) ++ flat_map hf_atoms (filter (touches_h xs) hs)) in
+      match more with
+      | [] => xs
+      | _ => comp_reach n' (xs ++ more) lits hs
+      end
+  end.
+
+(** The first group (its facts and formulas) and the formulas of the rest,
+    when there is a rest. *)
+Definition split_comp (lits : list lit) (ps : list hf) : option (list lit * list hf * list hf) :=
+  match ps with
+  | h0 :: tl =>
+      let xs := comp_reach (length lits + length ps) (hf_atoms h0) lits ps in
+      match filter (fun h => negb (touches_h xs h)) tl with
+      | [] => None
+      | rt => Some (filter (touches xs) lits, h0 :: filter (touches_h xs) tl, rt)
+      end
+  | [] => None
+  end.
+
+Lemma split_comp_sub : forall V lits ps cl ct rt, split_comp lits ps = Some (cl, ct, rt) ->
+  Forall (lit_holds V) lits -> Forall (hf_holds V) ps ->
+  Forall (lit_holds V) cl /\ Forall (hf_holds V) ct /\ Forall (hf_holds V) rt.
+Proof.
+  intros V lits ps cl ct rt H Hl Hp. unfold split_comp in H.
+  destruct ps as [| h0 tl]; [discriminate |].
+  destruct (filter _ tl) as [| r rs] eqn:Er; [discriminate |].
+  injection H as <- <- <-. inversion Hp as [| ? ? H0 Htl]; subst.
+  rewrite Forall_forall in Hl, Htl. split; [| split].
+  - apply Forall_forall. intros x Hx. apply filter_In in Hx as [Hx _]. auto.
+  - constructor; [exact H0 |]. apply Forall_forall. intros x Hx. apply filter_In in Hx as [Hx _]. auto.
+  - rewrite <- Er. apply Forall_forall. intros x Hx. apply filter_In in Hx as [Hx _]. auto.
+Qed.
+
+#[local] Arguments split_comp : simpl never.
+
 (** [fuel] bounds the depth of the search (so the recursion is structural)
     and [budget] its total number of steps, shared by both options of every
     split: the result carries what is left of it. Running out of either is
@@ -1393,6 +1453,18 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
             else if existsb (fun x => negb (is_or x)) ps
             then refute_go n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps)
             else
+              match split_comp lits ps with
+              | Some (cl, ct, rt) =>
+                  (* independent groups: each on its own *)
+                  match refute_go n k G cl ct with
+                  | (None, k') => (None, k')
+                  | (Some w, k') =>
+                      match refute_go n k' G lits rt with
+                      | (None, k'') => (None, k'')
+                      | (Some w2, k'') => (Some (w ++ w2), k'')
+                      end
+                  end
+              | None =>
               match pick_small ps with
               | HO a' b' :: rest' =>
                   match refute_go n k G lits (a' :: rest') with
@@ -1400,6 +1472,7 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
                   | (Some w, k') => (Some w, k')
                   end
               | _ => (Some lits, k)
+              end
               end
             end
       end
@@ -1444,7 +1517,13 @@ Proof.
            ++ eapply IH; [exact HV | exact Hr | exact Hl |].
               rewrite Forall_forall in Hps. apply Forall_app. split;
                 apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
-           ++ assert (Hps' : Forall (hf_holds V) (pick_small (map (prune G lits) (HO a b :: rest)))).
+           ++ destruct (split_comp lits (map (prune G lits) (HO a b :: rest))) as [[[cl ct] rt]|] eqn:Esc.
+              { destruct (split_comp_sub V _ _ _ _ _ Esc Hl Hps) as [Hcl [Hct Hrt]].
+                destruct (refute_go n k G cl ct) as [[w|] k'] eqn:Ec.
+                - apply (IH k' G V lits rt); auto. destruct (refute_go n k' G lits rt) as [[w2|] k''];
+                    [discriminate | reflexivity].
+                - apply (IH k G V cl ct); auto. rewrite Ec. reflexivity. }
+              assert (Hps' : Forall (hf_holds V) (pick_small (map (prune G lits) (HO a b :: rest)))).
               { rewrite Forall_forall in Hps |- *. intros x Hx. apply Hps, pick_small_in, Hx. }
               remember (pick_small (map (prune G lits) (HO a b :: rest))) as ps eqn:Eps.
               destruct ps as [|p rest'']; [discriminate |].

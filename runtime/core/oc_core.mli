@@ -3215,6 +3215,15 @@ val lit_eqb : lit -> lit -> bool
 
 val new_bounds : lit list -> hf list -> lit list
 
+val hf_atoms : hf -> atom list
+
+val touches_h : atom list -> hf -> bool
+
+val comp_reach : int -> atom list -> lit list -> hf list -> atom list
+
+val split_comp :
+  lit list -> hf list -> ((lit list * hf list) * hf list) option
+
 val refute_go :
   int -> int -> aenv -> lit list -> hf list -> lit list option * int
 
@@ -3723,6 +3732,12 @@ val key_pair :
 val head_const : rule -> int -> value option
 
 val const_clash : int list -> rule -> rule -> bool
+
+val tri_ok : (rule -> rule -> bool) -> rule list -> bool
+
+val key_pair_ok :
+  reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+  list -> rule -> rule -> bool
 
 val key_rules_pairs_ok :
   reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int

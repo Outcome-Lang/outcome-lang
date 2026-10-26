@@ -348,6 +348,16 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
   (results, !state)
 
 let () =
+  (* proofs in parallel (Par), on worker domains; OL_PROOF_WORKERS=1: one at a time *)
+  (let n =
+     match Option.bind (Sys.getenv_opt "OL_PROOF_WORKERS") int_of_string_opt with
+     | Some n -> n
+     | None -> min 8 (Pool.recommended ())
+   in
+   if n > 1 && Pool.available then begin
+     let pool = lazy (Pool.create n) in
+     Par.run := Some (fun k f -> Pool.run (Lazy.force pool) k f)
+   end);
   (* --check-budget N, wherever it is *)
   let rec budget = function
     | "--check-budget" :: n :: _ -> (

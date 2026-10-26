@@ -1551,15 +1551,47 @@ Definition const_clash (ks : list nat) (r1 r2 : rule) : bool :=
                     | _, _ => false
                     end) ks.
 
+(** Each unordered pair of [rs] once: a rule with itself, and with each
+    rule after it. A key is symmetric (two facts that agree on it are the
+    same, whichever came from which rule), so one order of each pair is
+    enough. *)
+Fixpoint tri_ok (f : rule -> rule -> bool) (rs : list rule) : bool :=
+  match rs with
+  | [] => true
+  | r :: rest => f r r && forallb (f r) rest && tri_ok f rest
+  end.
+
+Lemma tri_ok_pair : forall f rs r1 r2, tri_ok f rs = true -> In r1 rs -> In r2 rs -> f r1 r2 = true \/ f r2 r1 = true.
+Proof.
+  intros f. induction rs as [|r rest IH]; intros r1 r2 H H1 H2; [contradiction |].
+  simpl in H. apply andb_true_iff in H as [H Ht]. apply andb_true_iff in H as [Hrr Hf].
+  rewrite forallb_forall in Hf.
+  destruct H1 as [<- | H1]; destruct H2 as [<- | H2].
+  - left. exact Hrr.
+  - left. apply Hf, H2.
+  - right. apply Hf, H1.
+  - apply IH; assumption.
+Qed.
+
+Lemma tri_ok_mono : forall (f g : rule -> rule -> bool) rs, (forall a b, g a b = true -> f a b = true) ->
+  tri_ok g rs = true -> tri_ok f rs = true.
+Proof.
+  intros f g. induction rs as [|r rest IH]; intros Hfg H; [reflexivity |].
+  simpl in *. apply andb_true_iff in H as [H Ht]. apply andb_true_iff in H as [Hrr Hg].
+  rewrite (Hfg _ _ Hrr), (IH Hfg Ht). simpl.
+  rewrite forallb_forall in Hg. rewrite andb_true_r. apply forallb_forall. intros x Hx. apply Hfg, Hg, Hx.
+Qed.
+
+Definition key_pair_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+    (R : rel) (ks : list nat) (r1 r2 : rule) : bool :=
+  negb (String.eqb (head r1) R && String.eqb (head r2) R)
+  || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
+      && (const_clash ks r1 r2
+          || match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end)).
+
 Definition key_rules_pairs_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (R : rel) (ks : list nat) (rs : list rule) : bool :=
-  forallb (fun r1 =>
-    forallb (fun r2 =>
-      negb (String.eqb (head r1) R && String.eqb (head r2) R)
-      || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-          && (const_clash ks r1 r2
-              || match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end)))
-      rs) rs.
+  tri_ok (key_pair_ok D I K defs R ks) rs.
 
 
 
@@ -1630,16 +1662,28 @@ Proof.
   unfold value_eqb in Hc. destruct (value_eq_dec v2 v2); [discriminate | contradiction].
 Qed.
 
-Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
-  key_rules_pairs_ok D I K defs R ks rs = true -> In r1 rs -> In r2 rs -> head r1 = R -> head r2 = R ->
+Lemma key_pair_ok_parts : forall D I K defs R ks r1 r2,
+  key_pair_ok D I K defs R ks r1 r2 = true -> head r1 = R -> head r2 = R ->
   ragg r1 = None /\ ragg r2 = None /\ (const_clash ks r1 r2 = true \/ key_pair D I K defs ks r1 r2 = None).
 Proof.
-  intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
-  rewrite forallb_forall in H. specialize (H r1 H1). rewrite forallb_forall in H. specialize (H r2 H2).
+  intros D I K defs R ks r1 r2 H E1 E2. unfold key_pair_ok in H.
   rewrite E1, E2, !String.eqb_refl in H. simpl in H.
   destruct (ragg r1), (ragg r2); try discriminate.
   destruct (const_clash ks r1 r2); [auto |].
   destruct (key_pair D I K defs ks r1 r2); try discriminate. auto.
+Qed.
+
+(** For two rules of [rs], one order of the pair was checked. *)
+Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
+  key_rules_pairs_ok D I K defs R ks rs = true -> In r1 rs -> In r2 rs -> head r1 = R -> head r2 = R ->
+  ragg r1 = None /\ ragg r2 = None /\
+  ((const_clash ks r1 r2 = true \/ key_pair D I K defs ks r1 r2 = None) \/
+   (const_clash ks r2 r1 = true \/ key_pair D I K defs ks r2 r1 = None)).
+Proof.
+  intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
+  destruct (tri_ok_pair _ _ r1 r2 H H1 H2) as [Hp | Hp].
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E1 E2) as [A1 [A2 Hk]]. auto.
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E2 E1) as [A2 [A1 Hk]]. auto.
 Qed.
 
 (** Two facts of [R], each made by one of [rs] in the facts [d], agree on
@@ -1677,8 +1721,13 @@ Proof.
   unfold consequence in Hc1, Hc2. rewrite A1 in Hc1. rewrite A2 in Hc2.
   destruct Hc1 as [s1 [w1 [Hb1 [He1 Hf1]]]]. destruct Hc2 as [s2 [w2 [Hb2 [He2 Hf2]]]].
   injection Hf1 as _ <-. injection Hf2 as _ <-.
-  destruct Hk as [Hk | Hk]; [exfalso; exact (const_clash_sound ks r1 r2 s1 s2 _ _ Hk He1 He2 Hp) |].
-  eapply key_pair_sound; eauto. rewrite <- E1. exact Hc.
+  destruct Hk as [[Hk | Hk] | [Hk | Hk]].
+  - exfalso. exact (const_clash_sound ks r1 r2 s1 s2 _ _ Hk He1 He2 Hp).
+  - eapply key_pair_sound; eauto. rewrite <- E1. exact Hc.
+  - exfalso. exact (const_clash_sound ks r2 r1 s2 s1 _ _ Hk He2 He1 (eq_sym Hp)).
+  - symmetry. eapply key_pair_sound; [exact Hk | | exact Hty | exact Hall | exact HK | exact Hdefs | exact Hcl
+                                     | exact Hb2 | exact Hb1 | exact He2 | exact He1 | exact Ht2 | exact Ht1 | exact (eq_sym Hp)].
+    rewrite <- E2. exact Hc.
 Qed.
 
 (** ** What the platform guarantees about keys

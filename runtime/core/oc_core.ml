@@ -9094,6 +9094,48 @@ let new_bounds lits todo =
   filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
     (flat_map bnd_lits (flat_map hull todo))
 
+(** val hf_atoms : hf -> atom list **)
+
+let rec hf_atoms = function
+| HL l0 -> lit_atoms l0
+| HA (a, b) -> app (hf_atoms a) (hf_atoms b)
+| HO (a, b) -> app (hf_atoms a) (hf_atoms b)
+| _ -> []
+
+(** val touches_h : atom list -> hf -> bool **)
+
+let touches_h xs h =
+  existsb (fun a -> atom_in a xs) (hf_atoms h)
+
+(** val comp_reach : int -> atom list -> lit list -> hf list -> atom list **)
+
+let rec comp_reach n0 xs lits hs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> xs)
+    (fun n' ->
+    let more =
+      filter (fun a -> negb (atom_in a xs))
+        (app (flat_map lit_atoms (filter (touches xs) lits))
+          (flat_map hf_atoms (filter (touches_h xs) hs)))
+    in
+    (match more with
+     | [] -> xs
+     | _ :: _ -> comp_reach n' (app xs more) lits hs))
+    n0
+
+(** val split_comp :
+    lit list -> hf list -> ((lit list * hf list) * hf list) option **)
+
+let split_comp lits ps = match ps with
+| [] -> None
+| h0 :: tl ->
+  let xs = comp_reach (add (length lits) (length ps)) (hf_atoms h0) lits ps in
+  (match filter (fun h -> negb (touches_h xs h)) tl with
+   | [] -> None
+   | h :: l0 ->
+     Some (((filter (touches xs) lits), (h0 :: (filter (touches_h xs) tl))),
+       (h :: l0)))
+
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
 
@@ -9132,20 +9174,36 @@ let rec refute_go fuel budget g lits todo =
                                     (app
                                       (filter (fun x -> negb (is_or x)) ps)
                                       (filter is_or ps))
-                             else (match pick_small ps with
-                                   | [] -> ((Some lits), k)
-                                   | h0 :: rest' ->
-                                     (match h0 with
-                                      | HO (a', b') ->
-                                        let (o, k') =
-                                          refute_go n0 k g lits (a' :: rest')
+                             else (match split_comp lits ps with
+                                   | Some p ->
+                                     let (p0, rt) = p in
+                                     let (cl, ct) = p0 in
+                                     let (o, k') = refute_go n0 k g cl ct in
+                                     (match o with
+                                      | Some w ->
+                                        let (o0, k'') =
+                                          refute_go n0 k' g lits rt
                                         in
-                                        (match o with
-                                         | Some w -> ((Some w), k')
-                                         | None ->
-                                           refute_go n0 k' g lits
-                                             (b' :: rest'))
-                                      | _ -> ((Some lits), k)))
+                                        (match o0 with
+                                         | Some w2 -> ((Some (app w w2)), k'')
+                                         | None -> (None, k''))
+                                      | None -> (None, k'))
+                                   | None ->
+                                     (match pick_small ps with
+                                      | [] -> ((Some lits), k)
+                                      | h0 :: rest' ->
+                                        (match h0 with
+                                         | HO (a', b') ->
+                                           let (o, k') =
+                                             refute_go n0 k g lits
+                                               (a' :: rest')
+                                           in
+                                           (match o with
+                                            | Some w -> ((Some w), k')
+                                            | None ->
+                                              refute_go n0 k' g lits
+                                                (b' :: rest'))
+                                         | _ -> ((Some lits), k))))
                       | l0 :: l1 ->
                         refute_go n0 k g (app (l0 :: l1) lits) ((HO (a,
                           b)) :: rest))))
@@ -12921,30 +12979,38 @@ let const_clash ks r1 r2 =
        | None -> false)
     | None -> false) ks
 
+(** val tri_ok : (rule -> rule -> bool) -> rule list -> bool **)
+
+let rec tri_ok f = function
+| [] -> true
+| r :: rest -> (&&) ((&&) (f r r) (forallb (f r) rest)) (tri_ok f rest)
+
+(** val key_pair_ok :
+    reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+    list -> rule -> rule -> bool **)
+
+let key_pair_ok d i k defs r ks r1 r2 =
+  (||)
+    (negb
+      ((&&) ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+        ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+    ((&&)
+      (match r1.ragg with
+       | Some _ -> false
+       | None -> (match r2.ragg with
+                  | Some _ -> false
+                  | None -> true))
+      ((||) (const_clash ks r1 r2)
+        (match key_pair d i k defs ks r1 r2 with
+         | Some _ -> false
+         | None -> true)))
+
 (** val key_rules_pairs_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule list -> bool **)
 
 let key_rules_pairs_ok d i k defs r ks rs =
-  forallb (fun r1 ->
-    forallb (fun r2 ->
-      (||)
-        (negb
-          ((&&)
-            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-        ((&&)
-          (match r1.ragg with
-           | Some _ -> false
-           | None -> (match r2.ragg with
-                      | Some _ -> false
-                      | None -> true))
-          ((||) (const_clash ks r1 r2)
-            (match key_pair d i k defs ks r1 r2 with
-             | Some _ -> false
-             | None -> true))))
-      rs)
-    rs
+  tri_ok (key_pair_ok d i k defs r ks) rs
 
 (** val agg_key_ok : rel -> int list -> rule list -> bool **)
 
@@ -13448,7 +13514,8 @@ let pair_ob d i k defs ks r1 r2 =
   let s = app (reads r1.body) (reads r2.body) in
   OPair
   ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
-  (restrict_I s i), (restrict_K s k), (restrict_defs s defs), ks, r1, r2)
+  (restrict_I s i), (restrict_K s k),
+  (restrict_defs s (closure_rules r1.body r2.body defs)), ks, r1, r2)
 
 (** val ans_ob :
     reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
@@ -13495,22 +13562,20 @@ let next_ok_c c p i n0 =
 
 let key_rules_ok_c c d i k defs r ks rs =
   (||) (agg_key_ok r ks rs)
-    (forallb (fun r1 ->
-      forallb (fun r2 ->
-        (||)
-          (negb
-            ((&&)
-              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+    (tri_ok (fun r1 r2 ->
+      (||)
+        (negb
           ((&&)
-            (match r1.ragg with
-             | Some _ -> false
-             | None -> (match r2.ragg with
-                        | Some _ -> false
-                        | None -> true))
-            ((||) (const_clash ks r1 r2)
-              (cached c (pair_ob d i k defs ks r1 r2)))))
-        rs)
+            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+        ((&&)
+          (match r1.ragg with
+           | Some _ -> false
+           | None -> (match r2.ragg with
+                      | Some _ -> false
+                      | None -> true))
+          ((||) (const_clash ks r1 r2)
+            (cached c (pair_ob d i k defs ks r1 r2)))))
       rs)
 
 (** val derived_keys_ok_c :
