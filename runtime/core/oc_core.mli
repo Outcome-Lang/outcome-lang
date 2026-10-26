@@ -4870,6 +4870,8 @@ val bscoped : string list -> literal list -> string list option
 
 val hpat : expr -> pat
 
+val rule_scoped : rule -> bool
+
 val ivm_ok : rule -> bool
 
 val evd_c :
@@ -4886,7 +4888,19 @@ val recheck_m : rmap -> rule -> fact -> bool
 
 val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
 
-val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
+val ivm_out_cs : rmap -> rule list -> db -> db -> db
+
+val ivm_agg_ok : rule -> bool
+
+val grp_vals : env list -> rule -> expr -> value list -> value list
+
+val grp_fact : rel -> value list -> value list -> db
+
+val regroup_m : rmap -> rule -> expr -> value list -> db
+
+val key_set : db -> ValueSet.t
+
+val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db
 
 val slot_of : string list -> string -> int option
 
@@ -5373,6 +5387,8 @@ val citick_go :
 
 val citick :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+val agg_one : rule list -> bool
 
 val at_least : int -> 'a1 list -> bool
 
