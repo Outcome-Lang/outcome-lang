@@ -32,7 +32,7 @@
 
 From Stdlib Require Import ZArith String List Bool Sorting.Sorted.
 From Stdlib Require Import MSets FMapFacts SetoidList OrdersEx.
-From OC Require Import Types Order Expr Rules Safety Props Protocol Incr IncrProof IncrState Replica Parallel Share.
+From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Props Protocol Incr IncrProof IncrState Replica Parallel Share.
 Import ListNotations.
 Open Scope list_scope.
 
@@ -293,12 +293,75 @@ Proof.
     intros f. rewrite (proj1 (norm_spec _)), rows_of_iff. apply Hc. exact I.
 Qed.
 
+(** ** Keys, checked from the delta *)
+
+Definition key : Type := (rel * list nat)%type.
+
+Definition key_dec : forall a b : key, {a = b} + {a <> b}.
+Proof.
+  intros [r1 k1] [r2 k2]. destruct (string_dec r1 r2) as [<-|E].
+  - destruct (list_eq_dec Nat.eq_dec k1 k2) as [<-|E]; [left; reflexivity |].
+    right. intros H. inversion H. contradiction.
+  - right. intros H. inversion H. contradiction.
+Defined.
+
+Definition kmem (k : key) (l : list key) : bool := existsb (fun k' => if key_dec k k' then true else false) l.
+
+Lemma kmem_iff : forall k l, kmem k l = true <-> In k l.
+Proof.
+  intros k l. unfold kmem. rewrite existsb_exists. split.
+  - intros [k' [H E]]. destruct (key_dec k k'); [subst; exact H | discriminate].
+  - intros H. exists k. split; [exact H |]. destruct (key_dec k k); congruence.
+Qed.
+
+Lemma kmem_filter : forall (p : key -> bool) k l, In k l -> kmem k (filter p l) = p k.
+Proof.
+  intros p k l H. destruct (p k) eqn:E.
+  - apply kmem_iff, filter_In. auto.
+  - destruct (kmem k (filter p l)) eqn:M; [| reflexivity].
+    apply kmem_iff, filter_In in M. destruct M; congruence.
+Qed.
+
+(** Key [ks] of [r] on a state [N] that has the facts of a state [old] the
+    key held on, and the facts [A]: only pairs with a fact of [A] are
+    compared. *)
+Definition key_inc (A N : db) (r : rel) (ks : list nat) : bool :=
+  forallb (fun a => forallb (fun b => implb (proj_eqb (project ks a) (project ks b)) (vals_eqb a b)) (rows N r)) (rows A r).
+
+Lemma key_inc_iff : forall old new A r ks, key_check old r ks = true ->
+  (forall f, In f new -> In f old \/ In f A) -> (forall f, In f A -> In f new) ->
+  (key_inc A new r ks = true <-> key_check new r ks = true).
+Proof.
+  intros old new A r ks Ho Hn HA. rewrite key_check_correct in Ho |- *. unfold key_inc, key_holds, in_db in *.
+  rewrite forallb_forall. split.
+  - intros H vs1 vs2 H1 H2 Hp.
+    destruct (Hn _ H1) as [O1|A1]; [destruct (Hn _ H2) as [O2|A2] |].
+    + apply Ho; assumption.
+    + apply in_rows in A2. specialize (H vs2 A2). rewrite forallb_forall in H. apply in_rows in H1. specialize (H vs1 H1).
+      assert (E : proj_eqb (project ks vs2) (project ks vs1) = true) by (apply proj_eqb_iff; auto).
+      rewrite E in H. simpl in H. apply vals_eqb_iff in H. auto.
+    + apply in_rows in A1. specialize (H vs1 A1). rewrite forallb_forall in H. apply in_rows in H2. specialize (H vs2 H2).
+      assert (E : proj_eqb (project ks vs1) (project ks vs2) = true) by (apply proj_eqb_iff; auto).
+      rewrite E in H. simpl in H. apply vals_eqb_iff in H. auto.
+  - intros H a Ha. apply forallb_forall. intros b Hb. apply in_rows in Ha. apply in_rows in Hb.
+    destruct (proj_eqb (project ks a) (project ks b)) eqn:E; [| reflexivity]. simpl.
+    apply vals_eqb_iff. apply proj_eqb_iff in E. apply H; auto.
+Qed.
+
+Lemma rows_rows_of : forall d r, rows (rows_of r d) r = rows d r.
+Proof.
+  intros d r. unfold rows, rows_of. f_equal. induction d as [|[r' vs] d IH]; [reflexivity |]. cbn [filter fst].
+  destruct (String.eqb r' r) eqn:E; cbn [filter fst]; [rewrite E; f_equal; exact IH | exact IH].
+Qed.
+
 (** ** The carried state *)
 
 Record cst : Type := mk_cst {
   cs_ist : ist;
   cs_viewers : list rel;           (* the viewer relations to keep both ways *)
-  cs_vs : option (list view)       (* [None]: none kept (an unsorted state) *)
+  cs_vs : option (list view);      (* [None]: none kept (an unsorted state) *)
+  cs_keys : list key;              (* the keys to check *)
+  cs_kok : list key                (* those known to hold on the state *)
 }.
 
 Definition cst_db (c : cst) : db := ist_db (cs_ist c).
@@ -314,6 +377,10 @@ Definition cst_ok (c : cst) : Prop :=
   | None => True
   end.
 
+(** What the carried state knows of keys is right. *)
+Definition kinv (c : cst) : Prop :=
+  forall k, In k (cs_kok c) -> In k (cs_keys c) /\ key_check (cst_db c) (fst k) (snd k) = true.
+
 Definition views_of (vs : list rel) (s : db) : option (list view) :=
   if sorted_b s then Some (map (fun v => view_build v s) vs) else None.
 
@@ -326,8 +393,13 @@ Proof.
   apply view_build_ok.
 Qed.
 
-Definition cst_new (fuel : nat) (p : prog) (viewers : list rel) (s : db) : cst :=
-  mk_cst (ist_new fuel p s) viewers (views_of viewers s).
+Definition keys_of (keys : list key) (s : db) : list key := filter (fun k => key_check s (fst k) (snd k)) keys.
+
+Lemma keys_of_inv : forall keys s k, In k (keys_of keys s) -> In k keys /\ key_check s (fst k) (snd k) = true.
+Proof. intros keys s k H. apply filter_In in H. exact H. Qed.
+
+Definition cst_new (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) : cst :=
+  mk_cst (ist_new fuel p s) viewers (views_of viewers s) keys (keys_of keys s).
 
 (** One committed step. *)
 Record cstep : Type := mk_step {
@@ -340,12 +412,14 @@ Record cstep : Type := mk_step {
 Definition step_ok (sp : cstep) : Prop :=
   cst_ok (sp_old sp) /\ cst_ok (sp_new sp) /\
   sp_adds sp = fresh (cst_db (sp_new sp)) (cst_db (sp_old sp)) /\
-  sp_dels sp = fresh (cst_db (sp_old sp)) (cst_db (sp_new sp)).
+  sp_dels sp = fresh (cst_db (sp_old sp)) (cst_db (sp_new sp)) /\
+  (forall k, In k (cs_kok (sp_old sp)) -> kmem k (cs_kok (sp_new sp)) = key_check (cst_db (sp_new sp)) (fst k) (snd k)).
 
 (** Any new state [s]: everything is computed from the two states. *)
 Definition cst_set (c : cst) (s : db) : cstep :=
   let old := cst_db c in
-  mk_step c (mk_cst (ist_with (cs_ist c) s) (cs_viewers c) (views_of (cs_viewers c) s)) (fresh s old) (fresh old s).
+  mk_step c (mk_cst (ist_with (cs_ist c) s) (cs_viewers c) (views_of (cs_viewers c) s) (cs_keys c) (keys_of (cs_keys c) s))
+    (fresh s old) (fresh old s).
 
 Definition tick_views (c : cst) (i' : ist) (adds dels : db) : option (list view) :=
   match cs_vs c with
@@ -353,78 +427,120 @@ Definition tick_views (c : cst) (i' : ist) (adds dels : db) : option (list view)
   | None => views_of (cs_viewers c) (ist_db i')
   end.
 
+(** The keys still known to hold after a tick that added [adds]. *)
+Definition tick_kok (c : cst) (i' : ist) (adds : db) : list key :=
+  filter (fun k => key_inc adds (ist_rows i' (fst k)) (fst k) (snd k)) (cs_kok c).
+
 (** One reaction ([IncrState.ist_tick]), as a step, and the outputs. *)
 Definition cst_tick (c : cst) (inputs : db) : option (cstep * db) :=
   match ist_tick (cs_ist c) inputs with
-  | Some (i', adds, dels, outs) => Some (mk_step c (mk_cst i' (cs_viewers c) (tick_views c i' adds dels)) adds dels, outs)
+  | Some (i', adds, dels, outs) =>
+      Some (mk_step c (mk_cst i' (cs_viewers c) (tick_views c i' adds dels) (cs_keys c) (tick_kok c i' adds)) adds dels, outs)
   | None => None
   end.
 
-Theorem cst_new_spec : forall fuel p vs s,
-  cst_ok (cst_new fuel p vs s) /\ cst_db (cst_new fuel p vs s) = s /\
-  cst_prog (cst_new fuel p vs s) = p /\ cst_fuel (cst_new fuel p vs s) = fuel.
+Theorem cst_new_spec : forall fuel p vs keys s,
+  cst_ok (cst_new fuel p vs keys s) /\ kinv (cst_new fuel p vs keys s) /\ cst_db (cst_new fuel p vs keys s) = s /\
+  cst_prog (cst_new fuel p vs keys s) = p /\ cst_fuel (cst_new fuel p vs keys s) = fuel.
 Proof.
-  intros fuel p vs s. destruct (ist_new_spec fuel p s) as [O [P [F D]]].
-  unfold cst_ok, cst_db, cst_prog, cst_fuel, cst_new. cbn [cs_ist cs_vs]. rewrite D.
-  split; [split; [exact O | apply views_of_ok] |]. auto.
+  intros fuel p vs keys s. destruct (ist_new_spec fuel p s) as [O [P [F D]]].
+  unfold cst_ok, kinv, cst_db, cst_prog, cst_fuel, cst_new. cbn [cs_ist cs_vs cs_kok cs_keys]. rewrite D.
+  split; [split; [exact O | apply views_of_ok] |]. split; [apply keys_of_inv |]. auto.
 Qed.
 
-Theorem cst_set_spec : forall c s, cst_ok c ->
-  step_ok (cst_set c s) /\ sp_old (cst_set c s) = c /\ cst_db (sp_new (cst_set c s)) = s /\
+Theorem cst_set_spec : forall c s, cst_ok c -> kinv c ->
+  step_ok (cst_set c s) /\ kinv (sp_new (cst_set c s)) /\ sp_old (cst_set c s) = c /\ cst_db (sp_new (cst_set c s)) = s /\
   cst_prog (sp_new (cst_set c s)) = cst_prog c /\ cst_fuel (sp_new (cst_set c s)) = cst_fuel c.
 Proof.
-  intros c s Hc. destruct (ist_with_spec (cs_ist c) s (proj1 Hc)) as [O [P [F D]]].
-  unfold step_ok, cst_set, cst_ok, cst_db, cst_prog, cst_fuel. cbn [sp_old sp_new sp_adds sp_dels cs_ist cs_vs].
-  rewrite D, P, F. split; [| auto].
-  split; [exact Hc |]. split; [split; [exact O | apply views_of_ok] |]. auto.
+  intros c s Hc Hk. destruct (ist_with_spec (cs_ist c) s (proj1 Hc)) as [O [P [F D]]].
+  unfold step_ok, kinv, cst_set, cst_ok, cst_db, cst_prog, cst_fuel. cbn [sp_old sp_new sp_adds sp_dels cs_ist cs_vs cs_kok cs_keys].
+  rewrite D, P, F. split; [| split; [apply keys_of_inv | auto]].
+  split; [exact Hc |]. split; [split; [exact O | apply views_of_ok] |]. split; [reflexivity |]. split; [reflexivity |].
+  intros k Hin. unfold keys_of. apply kmem_filter. apply (Hk k Hin).
 Qed.
 
-Theorem cst_tick_spec : forall c inputs, cst_ok c ->
+Theorem cst_tick_spec : forall c inputs, cst_ok c -> kinv c ->
   match cst_tick c inputs with
   | Some (sp, outs) =>
       tick (cst_fuel c) (cst_prog c) (cst_db c) inputs = Some (cst_db (sp_new sp), outs) /\
-      step_ok sp /\ sp_old sp = c /\
+      step_ok sp /\ kinv (sp_new sp) /\ sp_old sp = c /\
       cst_prog (sp_new sp) = cst_prog c /\ cst_fuel (sp_new sp) = cst_fuel c
   | None => tick (cst_fuel c) (cst_prog c) (cst_db c) inputs = None
   end.
 Proof.
-  intros c inputs Hc. pose proof (ist_tick_spec (cs_ist c) inputs (proj1 Hc)) as H.
-  unfold cst_tick, cst_fuel, cst_prog, cst_db in *.
+  intros c inputs Hc Hk. pose proof (ist_tick_spec (cs_ist c) inputs (proj1 Hc)) as H.
+  unfold cst_tick, cst_fuel, cst_prog in *.
   destruct (ist_tick (cs_ist c) inputs) as [[[[i' adds] dels] outs]|]; [| exact H].
   destruct H as [Ht [O [P [F [Ha Hd]]]]].
-  cbn [sp_new sp_old cs_ist]. split; [exact Ht |]. split; [| auto].
-  unfold step_ok, cst_ok, cst_db. cbn [sp_new sp_old sp_adds sp_dels cs_ist cs_vs].
-  split; [exact Hc |]. split; [| auto]. split; [exact O |].
-  unfold tick_views. destruct Hc as [_ Hv]. destruct (cs_vs c) as [vs|]; [| apply views_of_ok].
-  destruct Hv as [So Hv]. pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
-  split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
-  rewrite Ha, Hd. apply vw_update_ok; auto.
+  (* each key known to hold before: checked on the new state from the facts added *)
+  assert (Hkey : forall k, In k (cs_kok c) ->
+             key_inc adds (ist_rows i' (fst k)) (fst k) (snd k) = key_check (ist_db i') (fst k) (snd k)).
+  { intros k Hin. rewrite ist_rows_spec by exact O. unfold key_inc. rewrite rows_rows_of. fold (key_inc adds (ist_db i') (fst k) (snd k)).
+    apply eq_iff_eq_true. apply (key_inc_iff (ist_db (cs_ist c))).
+    - apply (Hk k Hin).
+    - intros f Hf. destruct (in_dec fact_eq_dec f (ist_db (cs_ist c))) as [Hi|Hi]; [left; exact Hi |].
+      right. rewrite Ha. apply fresh_complete; assumption.
+    - intros f Hf. rewrite Ha in Hf. eapply fresh_incl. exact Hf. }
+  cbn [sp_new sp_old cs_ist]. split; [exact Ht |]. split; [| split; [| auto]].
+  - unfold step_ok, cst_ok, cst_db. cbn [sp_new sp_old sp_adds sp_dels cs_ist cs_vs cs_kok].
+    split; [exact Hc |]. split; [| split; [exact Ha | split; [exact Hd |]]].
+    + split; [exact O |].
+      unfold tick_views. destruct Hc as [_ Hv]. destruct (cs_vs c) as [vs|]; [| apply views_of_ok].
+      destruct Hv as [So Hv]. pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
+      split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
+      rewrite Ha, Hd. apply vw_update_ok; auto.
+    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. apply Hkey, Hin.
+  - unfold kinv, cst_db. cbn [sp_new cs_ist cs_kok cs_keys]. intros k Hin.
+    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. split; [apply (Hk k Hin) |].
+    rewrite <- (Hkey k Hin). exact Hi.
 Qed.
 
 (** Every carried state these functions build satisfies the invariant. *)
 Inductive cst_built : cst -> Prop :=
-| cb_new : forall fuel p vs s, cst_built (cst_new fuel p vs s)
+| cb_new : forall fuel p vs keys s, cst_built (cst_new fuel p vs keys s)
 | cb_set : forall c s, cst_built c -> cst_built (sp_new (cst_set c s))
 | cb_tick : forall c inputs sp outs, cst_built c -> cst_tick c inputs = Some (sp, outs) -> cst_built (sp_new sp).
 
-Theorem cst_built_ok : forall c, cst_built c -> cst_ok c.
+Theorem cst_built_ok : forall c, cst_built c -> cst_ok c /\ kinv c.
 Proof.
-  induction 1 as [fuel p vs s | c s _ IH | c inputs sp outs _ IH Ht].
-  - apply cst_new_spec.
-  - apply cst_set_spec, IH.
-  - pose proof (cst_tick_spec c inputs IH) as H. rewrite Ht in H. apply H.
+  induction 1 as [fuel p vs keys s | c s _ [IH IK] | c inputs sp outs _ [IH IK] Ht].
+  - split; apply cst_new_spec.
+  - destruct (cst_set_spec c s IH IK) as [[_ [N _]] [K _]]. auto.
+  - pose proof (cst_tick_spec c inputs IH IK) as H. rewrite Ht in H. destruct H as [_ [[_ [N _]] [K _]]]. auto.
 Qed.
 
 (** And every step they build is right. *)
 Theorem step_built_ok : forall c s inputs sp outs, cst_built c ->
   step_ok (cst_set c s) /\ (cst_tick c inputs = Some (sp, outs) -> step_ok sp).
 Proof.
-  intros c s inputs sp outs Hb. pose proof (cst_built_ok c Hb) as Hc. split; [apply cst_set_spec, Hc |].
-  intros Ht. pose proof (cst_tick_spec c inputs Hc) as H. rewrite Ht in H. apply H.
+  intros c s inputs sp outs Hb. destruct (cst_built_ok c Hb) as [Hc Hk]. split; [apply cst_set_spec; assumption |].
+  intros Ht. pose proof (cst_tick_spec c inputs Hc Hk) as H. rewrite Ht in H. apply H.
+Qed.
+
+(** A key on a step's new state: from what is known of the old one. *)
+Definition key_step (sp : cstep) (r : rel) (ks : list nat) : bool :=
+  if kmem (r, ks) (cs_kok (sp_old sp)) then kmem (r, ks) (cs_kok (sp_new sp)) else key_check (cst_db (sp_new sp)) r ks.
+
+Theorem key_step_correct : forall sp r ks, step_ok sp -> key_step sp r ks = key_check (cst_db (sp_new sp)) r ks.
+Proof.
+  intros sp r ks [_ [_ [_ [_ Hk]]]]. unfold key_step.
+  destruct (kmem (r, ks) (cs_kok (sp_old sp))) eqn:E; [| reflexivity].
+  apply kmem_iff in E. apply (Hk (r, ks) E).
 Qed.
 
 Lemma cst_rows_spec : forall c r, cst_ok c -> cst_rows c r = rows_of r (cst_db c).
 Proof. intros c r Hc. apply ist_rows_spec, Hc. Qed.
+
+(** An answers check against a state relation [o], from [o]'s facts. *)
+Definition answers_rows (c : cst) (d1 : db) (r : rel) (kr : list nat) (o : rel) (ko : list nat) : bool :=
+  answers_check d1 (cst_rows c o) r kr o ko.
+
+Theorem answers_rows_correct : forall c d1 r kr o ko, cst_ok c ->
+  answers_rows c d1 r kr o ko = answers_check d1 (cst_db c) r kr o ko.
+Proof.
+  intros c d1 r kr o ko Hc. unfold answers_rows, answers_check. rewrite cst_rows_spec by exact Hc.
+  rewrite rows_rows_of. reflexivity.
+Qed.
 
 (** ** Every connection's messages for a step *)
 
@@ -706,7 +822,7 @@ Theorem share_step_correct : forall opens scs cs sp c, step_ok sp -> In c cs ->
   share_def opens scs (cst_db (sp_old sp)) (cst_db (sp_new sp)) c
   = fst (share_step opens scs cs sp) ++ msgs_for c (snd (share_step opens scs cs sp)).
 Proof.
-  intros opens scs cs sp c [Ho [Hn [Ha Hd]]] Hc. unfold share_step.
+  intros opens scs cs sp c [Ho [Hn [Ha [Hd _]]]] Hc. unfold share_step.
   destruct (cs_vs (sp_old sp)) as [vo|] eqn:Eo; [destruct (cs_vs (sp_new sp)) as [vn|] eqn:En |].
   - cbn [fst snd]. unfold share_def. f_equal.
     + pose proof Ho as Ho'. pose proof Hn as Hn'.

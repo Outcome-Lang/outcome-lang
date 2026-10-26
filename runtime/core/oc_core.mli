@@ -4401,7 +4401,16 @@ val vw_update : view -> db -> db -> view
 
 val ist_rows : ist -> rel -> db
 
-type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option }
+type key0 = rel * int list
+
+val key_dec : key0 -> key0 -> bool
+
+val kmem : key0 -> key0 list -> bool
+
+val key_inc : db -> db -> rel -> int list -> bool
+
+type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option;
+             cs_keys : key0 list; cs_kok : key0 list }
 
 val cst_db : cst -> db
 
@@ -4415,7 +4424,9 @@ val cst_carried : cst -> bool
 
 val views_of : rel list -> db -> view list option
 
-val cst_new : int -> prog -> rel list -> db -> cst
+val keys_of : key0 list -> db -> key0 list
+
+val cst_new : int -> prog -> rel list -> key0 list -> db -> cst
 
 type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
 
@@ -4423,7 +4434,13 @@ val cst_set : cst -> db -> cstep
 
 val tick_views : cst -> ist -> db -> db -> view list option
 
+val tick_kok : cst -> ist -> db -> key0 list
+
 val cst_tick : cst -> db -> (cstep * db) option
+
+val key_step : cstep -> rel -> int list -> bool
+
+val answers_rows : cst -> db -> rel -> int list -> rel -> int list -> bool
 
 val dtexts : rel -> db -> db -> string list
 

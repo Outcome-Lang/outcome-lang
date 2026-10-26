@@ -100,4 +100,4 @@ Extraction "runtime/core/oc_core.ml"
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
-  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for.
+  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows.

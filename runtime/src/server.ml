@@ -191,7 +191,7 @@ let send fd status headers body =
 module Cur : sig
   type t
   type step
-  val make : int -> prog -> rel list -> db -> t (* [cst_new], with the viewer relations *)
+  val make : int -> prog -> rel list -> (rel * int list) list -> db -> t (* [cst_new], with the viewer relations and keys *)
   val set : t -> db -> step (* [cst_set]: any new state *)
   val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
   val prev : step -> t (* the step's state before ([sp_old]) *)
@@ -203,6 +203,8 @@ module Cur : sig
   val share : rel list -> ((rel * rel) * int) list -> int list -> step -> string list * (int * string list) list
   val snap : t -> rel -> (rel * int) option -> int -> string list (* [Carried.snap_step] *)
   val rows : t -> rel -> db (* [Carried.cst_rows]: one relation's facts *)
+  val key_ok : step -> rel -> int list -> bool (* [Carried.key_step]: a key on the step's new state *)
+  val answers : step -> db -> rel -> int list -> rel -> int list -> bool (* [Carried.answers_rows] on the new state *)
   val db : t -> db
   val prog : t -> prog
   val fuel : t -> int
@@ -223,6 +225,8 @@ end = struct
     (texts, List.map (fun (c, ts) -> (Zint.int_of_z c, ts)) per)
   let snap t r sc conn = snap_step t r sc (Zint.z_of_int conn)
   let rows = cst_rows
+  let key_ok = key_step
+  let answers s = answers_rows s.sp_new
   let db = cst_db
   let prog = cst_prog
   let fuel = cst_fuel
@@ -245,6 +249,16 @@ let db_of st = Cur.db st.cur
 
 (* the viewer relations of the program's scoped shares *)
 let viewers (p : Elab.program) = List.map Lexer.intern (List.sort_uniq compare (List.map (fun (_, (v, _)) -> v) p.Elab.scopes))
+
+let is_state (p : Elab.program) r =
+  match List.assoc_opt r p.Elab.rels with Some { Elab.role = Ast.RState; _ } -> true | _ -> false
+
+(* the keys checked at run time on state relations: [Carried] keeps which
+   hold, and checks them from each tick's delta *)
+let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state p r then Some (Lexer.intern r, ks) else None) p.Elab.keys
+
+(* a carried state for [db] *)
+let new_cur f (p : Elab.program) db = Cur.make f p.Elab.prog (viewers p) (state_keys p) db
 
 (* makes [s] the current state (with nothing carried for incremental ticks) *)
 let set_db st s =
@@ -280,18 +294,16 @@ let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
 
-(* [state']: the next state, as a list only if some check reads it *)
-let violations_lazy (p : Elab.program) (inputs : db) (state' : db Lazy.t) (out : db) : string list =
-  let role_db name =
-    match List.assoc_opt name p.Elab.rels with
-    | Some { Elab.role = Ast.RState; _ } -> Lazy.force state'
-    | _ -> out
-  in
+(* [key name ks] and [answered f src k t kt] check a key and an answer on
+   the next state for state relations; [state']: the next state, as a list
+   only if some check reads it (dev mode's properties) *)
+let violations_gen (p : Elab.program) (inputs : db) ~key ~answered (state' : db Lazy.t) (out : db) : string list =
+  let state_rel name = is_state p name in
   let state' = if !dev_mode then Lazy.force state' else [] in
   let key_errs =
     List.filter_map
       (fun (name, ks) ->
-        if key_check (role_db name) name ks then None
+        if (if state_rel name then key name ks else key_check out name ks) then None
         else
           let cols = match List.assoc_opt name p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
           let col k = match List.nth_opt cols k with Some (c, _) -> c | None -> string_of_int k in
@@ -305,7 +317,7 @@ let violations_lazy (p : Elab.program) (inputs : db) (state' : db Lazy.t) (out :
         List.filter_map
           (fun ((r, _) as f) ->
             if r <> src then None
-            else if List.exists (fun (t, kt) -> answers_check [ f ] (role_db t) src [ k ] t [ kt ]) targets
+            else if List.exists (fun (t, kt) -> if state_rel t then answered f src k t kt else answers_check [ f ] out src [ k ] t [ kt ]) targets
             then None
             else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
           inputs)
@@ -321,7 +333,21 @@ let violations_lazy (p : Elab.program) (inputs : db) (state' : db Lazy.t) (out :
   in
   key_errs @ answer_errs @ prop_errs
 
-let violations p inputs (state' : db) out = violations_lazy p inputs (Lazy.from_val state') out
+(* on the next state as a list *)
+let violations p inputs (state' : db) out =
+  violations_gen p inputs
+    ~key:(fun name ks -> key_check state' name ks)
+    ~answered:(fun f src k t kt -> answers_check [ f ] state' src [ k ] t [ kt ])
+    (Lazy.from_val state') out
+
+(* on a step's new state, from its delta: [Carried.key_step_correct] (the
+   same as [key_check] on the new state) and [Carried.answers_rows_correct]
+   (the same as [answers_check] on it) *)
+let violations_step p inputs (sp : Cur.step) out =
+  violations_gen p inputs
+    ~key:(fun name ks -> Cur.key_ok sp name ks)
+    ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
+    (lazy (Cur.db (Cur.next sp))) out
 
 type outcome = Committed of db | Failed of string
 
@@ -438,7 +464,7 @@ let incr_tick st (inputs : db) : (Cur.step * db) option =
   (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
      only ever made for the current ones, but if the program or the fuel
      were changed without it, start again for them *)
-  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- Cur.make f p (viewers st.program) (db_of st);
+  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
   Cur.tick st.cur inputs
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
@@ -459,7 +485,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   match next with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (sp, out) -> (
-      match violations_lazy st.program inputs (lazy (Cur.db (Cur.next sp))) out with
+      match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
@@ -924,7 +950,7 @@ let load_state (p : Elab.program) ~db_path ~import =
         end)
       p.Elab.state_keys;
     let db = add_facts db [] in
-    { program = p; cur = Cur.make (fuel ()) p.Elab.prog (viewers p) db; last_rid; ticks = 0; written = (0, 0); store;
+    { program = p; cur = new_cur (fuel ()) p db; last_rid; ticks = 0; written = (0, 0); store;
       nfacts = List.length db }
   in
   match db_path with
@@ -1160,7 +1186,7 @@ let swap st ~db_path (p : Elab.program) =
     Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
       (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
   st.program <- p;
-  st.cur <- Cur.make (fuel ()) p.Elab.prog (viewers p) db;
+  st.cur <- new_cur (fuel ()) p db;
   st.nfacts <- List.length db
 
 let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =

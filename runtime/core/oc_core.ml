@@ -4570,16 +4570,16 @@ let rec ixt_mk fuel n0 l0 =
 
 (** val key_runs : (fact -> value) -> db -> (value * fact list) list **)
 
-let rec key_runs key0 = function
+let rec key_runs key1 = function
 | [] -> []
 | f :: d' ->
-  (match key_runs key0 d' with
-   | [] -> ((key0 f), (f :: [])) :: []
+  (match key_runs key1 d' with
+   | [] -> ((key1 f), (f :: [])) :: []
    | p :: rs ->
      let (k, fs) = p in
-     (match value_cmp (key0 f) k with
+     (match value_cmp (key1 f) k with
       | Eq -> (k, (f :: fs)) :: rs
-      | _ -> ((key0 f), (f :: [])) :: ((k, fs) :: rs)))
+      | _ -> ((key1 f), (f :: [])) :: ((k, fs) :: rs)))
 
 (** val keys_sorted : (value * fact list) list -> bool **)
 
@@ -4601,8 +4601,8 @@ type kindex =
 
 (** val build_kindex : (fact -> value) -> db -> kindex **)
 
-let build_kindex key0 d =
-  let rs = key_runs key0 d in
+let build_kindex key1 d =
+  let rs = key_runs key1 d in
   if keys_sorted rs
   then let n0 = length rs in
        let (t0, rest) = ixt_mk n0 n0 rs in IxTree (t0, rest)
@@ -10108,7 +10108,7 @@ let opt_eqb a b =
 
 let src_plab keys parts rows0 colsrc d =
   let r = d.rname in
-  let key0 = lookup keys r in
+  let key1 = lookup keys r in
   let row_of = fun sel ->
     existsb (fun x ->
       (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst x) r)
@@ -10126,7 +10126,7 @@ let src_plab keys parts rows0 colsrc d =
           ((=) (snd x) i))
         colsrc)
       (match sel with
-       | Some _ -> (match key0 with
+       | Some _ -> (match key1 with
                     | Some k -> (=) k i
                     | None -> false)
        | None -> false)
@@ -10134,7 +10134,7 @@ let src_plab keys parts rows0 colsrc d =
   let lab = fun sel -> { lrow = (row_of sel); lcols =
     (map (col_of sel) (seq 0 (length d.rcols))) }
   in
-  { pkey = key0; pparts =
+  { pkey = key1; pparts =
   (map (fun c -> (c, (lab (Some c))))
     (map snd
       (filter (fun x ->
@@ -11581,7 +11581,31 @@ let ist_rows i r =
      | None -> norm (rm_get ps.ps_map (VStr r)))
   | None -> rows_of r i.ist_db
 
-type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option }
+type key0 = rel * int list
+
+(** val key_dec : key0 -> key0 -> bool **)
+
+let key_dec a b =
+  let (r, l0) = a in
+  let (r0, l1) = b in
+  let s = String.equal r r0 in if s then list_eq_dec (=) l0 l1 else false
+
+(** val kmem : key0 -> key0 list -> bool **)
+
+let kmem k l0 =
+  existsb (fun k' -> if key_dec k k' then true else false) l0
+
+(** val key_inc : db -> db -> rel -> int list -> bool **)
+
+let key_inc a n0 r ks =
+  forallb (fun a0 ->
+    forallb (fun b ->
+      implb (proj_eqb (project ks a0) (project ks b)) (vals_eqb a0 b))
+      (rows n0 r))
+    (rows a r)
+
+type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option;
+             cs_keys : key0 list; cs_kok : key0 list }
 
 (** val cst_db : cst -> db **)
 
@@ -11615,11 +11639,16 @@ let cst_carried c =
 let views_of vs s =
   if sorted_b s then Some (map (fun v -> view_build v s) vs) else None
 
-(** val cst_new : int -> prog -> rel list -> db -> cst **)
+(** val keys_of : key0 list -> db -> key0 list **)
 
-let cst_new fuel p viewers s =
+let keys_of keys s =
+  filter (fun k -> key_check s (fst k) (snd k)) keys
+
+(** val cst_new : int -> prog -> rel list -> key0 list -> db -> cst **)
+
+let cst_new fuel p viewers keys s =
   { cs_ist = (ist_new fuel p s); cs_viewers = viewers; cs_vs =
-    (views_of viewers s) }
+    (views_of viewers s); cs_keys = keys; cs_kok = (keys_of keys s) }
 
 type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
 
@@ -11628,8 +11657,9 @@ type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
 let cst_set c s =
   let old = cst_db c in
   { sp_old = c; sp_new = { cs_ist = (ist_with c.cs_ist s); cs_viewers =
-  c.cs_viewers; cs_vs = (views_of c.cs_viewers s) }; sp_adds = (fresh s old);
-  sp_dels = (fresh old s) }
+  c.cs_viewers; cs_vs = (views_of c.cs_viewers s); cs_keys = c.cs_keys;
+  cs_kok = (keys_of c.cs_keys s) }; sp_adds = (fresh s old); sp_dels =
+  (fresh old s) }
 
 (** val tick_views : cst -> ist -> db -> db -> view list option **)
 
@@ -11637,6 +11667,12 @@ let tick_views c i' adds dels =
   match c.cs_vs with
   | Some vs -> Some (map (fun vw -> vw_update vw adds dels) vs)
   | None -> views_of c.cs_viewers i'.ist_db
+
+(** val tick_kok : cst -> ist -> db -> key0 list **)
+
+let tick_kok c i' adds =
+  filter (fun k -> key_inc adds (ist_rows i' (fst k)) (fst k) (snd k))
+    c.cs_kok
 
 (** val cst_tick : cst -> db -> (cstep * db) option **)
 
@@ -11647,9 +11683,22 @@ let cst_tick c inputs =
     let (p1, dels) = p0 in
     let (i', adds) = p1 in
     Some ({ sp_old = c; sp_new = { cs_ist = i'; cs_viewers = c.cs_viewers;
-    cs_vs = (tick_views c i' adds dels) }; sp_adds = adds; sp_dels = dels },
-    outs)
+    cs_vs = (tick_views c i' adds dels); cs_keys = c.cs_keys; cs_kok =
+    (tick_kok c i' adds) }; sp_adds = adds; sp_dels = dels }, outs)
   | None -> None
+
+(** val key_step : cstep -> rel -> int list -> bool **)
+
+let key_step sp r ks =
+  if kmem (r, ks) sp.sp_old.cs_kok
+  then kmem (r, ks) sp.sp_new.cs_kok
+  else key_check (cst_db sp.sp_new) r ks
+
+(** val answers_rows :
+    cst -> db -> rel -> int list -> rel -> int list -> bool **)
+
+let answers_rows c d1 r kr o ko =
+  answers_check d1 (cst_rows c o) r kr o ko
 
 (** val dtexts : rel -> db -> db -> string list **)
 

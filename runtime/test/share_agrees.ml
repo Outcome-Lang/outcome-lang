@@ -81,6 +81,8 @@ share player to viewer by l.
 share note to room by n.
 share viewer to viewer by l.
 share room.
+checked key player(l, name).
+checked key viewer(conn).
 view unview(c: int, l: str)
 unview(c, l) :- ev(_, 1, c, _, l, _).
 view gone(c: int)
@@ -109,8 +111,9 @@ let step_phase () =
   let st = Server.load_state p ~db_path:None ~import:None in
   let texts = Server.step_texts st in
   let ev = Lexer.intern "ev" in
-  let n = 20_000 and msgs = ref 0 and sets = ref 0 and unsorted = ref 0 and ticks = ref 0 in
-  let cur = ref (Server.Cur.make 100_000 p.Elab.prog (Server.viewers p) []) in
+  let n = 20_000 and msgs = ref 0 and sets = ref 0 and unsorted = ref 0 and ticks = ref 0 and broken = ref 0 in
+  if List.length p.Elab.keys <> 2 then failwith "share_step: the keys should be checked at run time";
+  let cur = ref (Server.new_cur 100_000 p []) in
   for k = 1 to n do
     let sp =
       match Random.int 40 with
@@ -133,6 +136,13 @@ let step_phase () =
     let opens, per = texts sp cs in
     let got = List.map (fun c -> (c, opens @ List.concat_map (fun (c', ts) -> if c' = c then ts else []) per)) cs in
     msgs := !msgs + List.fold_left (fun a (_, ts) -> a + List.length ts) 0 want;
+    (* keys from the delta (Carried.key_step) against key_check on the new state *)
+    let vs = Server.violations_step p [] sp [] and vl = Server.violations p [] new_st [] in
+    if vs <> vl then begin
+      Printf.printf "step %d: key checks from the delta differ: [%s] vs [%s]\n" k (String.concat "; " vs) (String.concat "; " vl);
+      exit 1
+    end;
+    if vl <> [] then incr broken;
     if want <> got then begin
       Printf.printf "step %d: share_step differs from the definition\n" k;
       let show d = String.concat " " (List.map Zint.show_fact d) in
@@ -143,11 +153,13 @@ let step_phase () =
         want got;
       exit 1
     end;
-    (* the next state is sometimes not the step's (a rolled-back tick) *)
-    if Random.int 10 > 0 then cur := Server.Cur.next sp
+    (* the next state is sometimes not the step's (a rolled-back tick), and
+       mostly not when it breaks a key (as the server rolls those back) *)
+    if Random.int 10 > 0 && (vl = [] || Random.int 20 = 0) then cur := Server.Cur.next sp
   done;
-  Printf.printf "share_step: %d steps (%d ticks, %d states set, %d unsorted), %d messages, all agree with each connection's scoped sync\n"
-    n !ticks !sets !unsorted !msgs
+  Printf.printf
+    "share_step: %d steps (%d ticks, %d states set, %d unsorted, %d breaking a key), %d messages, all agree with each connection's scoped sync and key checks\n"
+    n !ticks !sets !unsorted !broken !msgs
 
 let () =
   Random.init 11;
