@@ -124,7 +124,10 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | EVar x -> (
       match List.assoc_opt x env with
       | Some t -> (C.EVar x, t)
-      | None -> error p "unbound variable %s" x)
+      | None ->
+          error p "unbound variable %s: in a rule, a name is bound by a fact (rel(..., %s, ...)) or by %s = expr \
+                   before it is used in a condition, a not, or the head; in a fn, only its parameters and let \
+                   names are bound" x x x)
   | EWild -> error p "_ can only be an argument of a relation"
   | EUn ("!", a) -> (C.EUn (C.ONot, want TyBool (elab c env a) a), TyBool)
   | EUn ("-", a) -> (C.EUn (C.ONeg, want TyInt (elab c env a) a), TyInt)
@@ -134,6 +137,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       let both t = (want t ra a, want t rb b) in
       match op with
       | "+" | "-" | "*" | "/" | "%" ->
+          if op = "+" && (ta = TyStr || tb = TyStr) then
+            error p "+ adds numbers; join strings with ++ (and turn a number into a string with show(n))";
           let ca, cb = both TyInt in
           let o =
             match op with
@@ -250,7 +255,9 @@ and elab_call c env p f args =
       if List.mem_assoc f c.rels then
         error p "%s is a relation; relations can only appear as literals in a rule body" f;
       match List.assoc_opt f c.fns with
-      | None -> error p "unknown function %s" f
+      | None ->
+          error p "unknown function %s (functions are the builtins and fn declarations; \
+                   a relation is used only as a literal in a rule body, like %s(x, _))" f f
       | Some (params, body, _) ->
           if List.mem f c.calling then error p "function %s calls itself; functions cannot recurse" f;
           arity (List.length params);

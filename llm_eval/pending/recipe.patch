@@ -1,0 +1,144 @@
+diff --git a/LANGUAGE.md b/LANGUAGE.md
+index 51fc927..c3a8938 100644
+--- a/LANGUAGE.md
++++ b/LANGUAGE.md
+@@ -19,6 +19,139 @@ from an old snapshot with `--import FILE.state`). A database written for a diffe
+ schema is refused rather than misread, except one that only lacks relations the program adds:
+ those start empty, and nothing stored is touched.
+ 
++## Writing a server: the shape that proves
++
++`examples/notes/notes.ol` is a complete server written the way this section describes;
++it proves under `ol check --strict` as it is. The rest of this document explains every
++construct; this section is the shape to start from, and why each part is there.
++
++**1. Declare the platform's relations, the state, and the outcomes.**
++
++```
++input  request(rid: int, method: str, path: str)
++input  segment(rid: int, pos: int, seg: str)      // the path's parts: /notes/7/pin is notes, 7, pin
++input  form(rid: int, key: str, value: str)       // query string and url-encoded body fields
++output response(rid: int, status: int, ctype: str, body: str)
++output redirect(rid: int, location: str)          // a 303
++
++state  note(id: int, text: str, pinned: bool)
++key note(id).
++always note(id, text, pinned) => text != "" && len(text) <= 280.
++```
++
++**2. Send every reply through one keyed view, and let a request it does not cover be a 404.**
++
++```
++view reply(rid: int, status: int, body: str)
++view go(rid: int, location: str)
++key reply(rid).
++key go(rid).
++key response(rid).
++answers request(rid) by response(rid), redirect(rid).
++
++fn ctype(status: int) = if status == 200 then "text/html; charset=utf-8" else "text/plain; charset=utf-8".
++response(rid, s, ctype(s), b) :- reply(rid, s, b), not go(rid, _).
++redirect(rid, l) :- go(rid, l).
++response(rid, 404, "text/plain; charset=utf-8", "not found") :-
++  request(rid, _, _), not reply(rid, _, _), not go(rid, _).
++reply(rid, 405, "method not allowed") :- request(rid, m, _), m != "GET", m != "POST".
++```
++
++With this shape `answers` is proved at once (a request either has a reply or not), and
++there is no catch-all rule to keep in step with the routes. What is left to prove is
++`key reply(rid)`: that no two reply rules fire for one request.
++
++**3. Route with `segment`, and name the route in every rule that replies.**
++
++| path | literals |
++|---|---|
++| `GET /` | `request(rid, "GET", _), not segment(rid, 0, _)` |
++| `POST /notes` | `request(rid, "POST", _), segment(rid, 0, "notes"), not segment(rid, 1, _)` |
++| `GET /notes/ID` | `request(rid, "GET", _), segment(rid, 0, "notes"), segment(rid, 1, s), not segment(rid, 2, _), id = int(s)` |
++| `POST /notes/ID/pin` | `request(rid, "POST", _), segment(rid, 0, "notes"), segment(rid, 1, s), segment(rid, 2, "pin"), not segment(rid, 3, _)` |
++
++Use segments rather than comparing `path` with strings: the checker knows that
++`segment(rid, 1, _)` and `not segment(rid, 1, _)` cannot both hold, and that two different
++constants at one position cannot, but it does not relate `path` to the segments.
++
++A rule that reads a view sees only the view's columns, never the literals in the view's
++body. So a reply rule that reads a view should still say its route itself; otherwise the
++checker cannot tell it apart from the rules for other routes:
++
++```
++view added(rid: int, text: str)
++added(rid, t) :- request(rid, "POST", _), segment(rid, 0, "notes"), not segment(rid, 1, _),
++  form(rid, "text", t), t != "", len(t) <= 280.
++
++go(rid, "/") :- request(rid, "POST", _), segment(rid, 0, "notes"), not segment(rid, 1, _), added(rid, _).
++reply(rid, 400, "invalid note") :-
++  request(rid, "POST", _), segment(rid, 0, "notes"), not segment(rid, 1, _), not added(rid, _).
++```
++
++**4. Read the state the path names; a missing entity simply gets no reply (the 404).**
++
++```
++reply(rid, 200, html("<h1>" ++ escape(t) ++ "</h1>")) :-
++  request(rid, "GET", _), segment(rid, 0, "notes"), segment(rid, 1, s), not segment(rid, 2, _),
++  id = int(s), note(id, t, _).
++```
++
++**5. Write the next state: create, change, keep.** Nothing persists unless a `next` rule
++says so. A new entity is named by the `rid` of the request that made it.
++
++```
++view pinned(id: int)
++pinned(id) :- request(rid, "POST", _), segment(rid, 0, "notes"), segment(rid, 1, s), segment(rid, 2, "pin"),
++  not segment(rid, 3, _), id = int(s), note(id, _, _).
++
++next note(rid, t, false) :- added(rid, t), not note(rid, _, _).     // create
++next note(id, t, !p) :- note(id, t, p), pinned(id).                  // change
++next note(id, t, p) :- note(id, t, p), not pinned(id), not deleted(id).   // keep the rest
++```
++
++For `key note(id)`, the rules must not make two different notes with one id: the create
++rule says `not note(rid, _, _)`, and the keep rule says `not pinned(id)`, so it never fires
++together with the change rule.
++
++**6. Lists for pages: one `collect` rule per view, and a rule for the empty case.**
++
++```
++view items(rid: int, rows: list<(int, str)>)
++items(rid, collect((id, item(id, t, p)))) :- request(rid, "GET", _), not segment(rid, 0, _), note(id, t, p).
++reply(rid, 200, home(rows)) :- request(rid, "GET", _), not segment(rid, 0, _), items(rid, rows).
++reply(rid, 200, home(nil<(int, str)>)) :- request(rid, "GET", _), not segment(rid, 0, _), not items(rid, _).
++```
++
++`collect` sorts the list and drops duplicates. With no notes there is no `items` fact at
++all, so the second rule renders the empty page.
++
++### Things that trip people up
++
++- **Relations are not functions.** `request`, `note` and every other relation appear only
++  as literals in a rule body (`note(id, t, _)`), never inside an expression.
++- **A name is bound by a fact or by `x = e`,** before it is used in a condition, a `not`, or
++  the head. Conditions (`t != ""`) and `not` literals never bind names.
++- **Tuples nest to the right.** `(a, b, c)` is `(a, (b, c))`: its parts are `.0`, `.1.0` and
++  `.1.1`; there is no `.2`. A type can be written flat: `list<(int, str, bool)>`.
++- **Parse a number, then check it.** `int(s)` reads an optional `-` and the leading digits,
++  and is `0` when there are none, so check what it read: `k = int(s), show(k) == s, k >= 1`.
++  Bind first (`k = int(s)`), then put conditions on `k`: the checker reasons about the name.
++- **Properties and keys see a view's columns only.** If a rule's fact comes from a view,
++  the checker knows what that view's `always` properties say (stated, or inferred and
++  listed by `ol check`), not how the view was computed. State the property you need:
++  `always newq(n, q) => q >= 0 && q <= 1000000.`
++- **`--fix` adds conditions; read them.** A suggested `not request(rid, "GET", "/")` usually
++  means a rule does not name its route (point 3).
++
++| `ol check` says | usually means |
++|---|---|
++| `unknown function request` | a relation used inside an expression |
++| `unbound variable x` | `x` is used before a fact or `x = e` binds it |
++| `pairs only have .0 and .1` | `.2` on a tuple: use `.1.1` |
++| `cannot prove key response(rid)` / `key reply(rid)` | two reply rules can fire for one request: name each rule's route (point 3), or add the `not` that separates them |
++| `cannot prove answers` | some request has no reply: use the fallback 404 of point 2 |
++| `cannot prove this property` for a rule that reads a view | state an `always` property of that view |
++
+ ## Relations
+ 
+ ```

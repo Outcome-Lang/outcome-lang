@@ -86,19 +86,23 @@ let tokenize (src : string) : (token * pos) array =
       emit (STRING (String.sub src start (!i - start))) p;
       i := !i + 3
     end
-    else if c = '"' then begin
+    else if c = '"' || c = '\'' then begin
+      (* "..." or '...': the same string either way, so HTML can be written
+         '<a href="/x">' without escaping its quotes *)
+      let q = c in
       let p = pos_at !i in
       let b = Buffer.create 16 in
       incr i;
-      while !i < n && src.[!i] <> '"' do
+      while !i < n && src.[!i] <> q do
         let ch = src.[!i] in
         if ch = '\\' && !i + 1 < n then begin
           (match src.[!i + 1] with
            | 'n' -> Buffer.add_char b '\n'
            | 't' -> Buffer.add_char b '\t'
            | '"' -> Buffer.add_char b '"'
+           | '\'' -> Buffer.add_char b '\''
            | '\\' -> Buffer.add_char b '\\'
-           | other -> error (pos_at !i) "unknown escape \\%c" other);
+           | other -> error (pos_at !i) "unknown escape \\%c (the escapes are \\n \\t \\\" \\' \\\\)" other);
           i := !i + 2
         end
         else begin
@@ -156,7 +160,13 @@ let tokenize (src : string) : (token * pos) array =
       | Some s ->
           i := !i + String.length s;
           emit (SYM s) p
-      | None -> error p "unexpected character %C" c
+      | None ->
+          if c = '\\' then
+            error p "a backslash outside a string: the string before it probably ended early. \
+                     Inside \"...\" write \\\" for a quote, or use single quotes: '<a href=\"/x\">'"
+          else if c = '{' || c = '}' then
+            error p "unexpected %C: ol has no braces outside page { ... } templates" c
+          else error p "unexpected character %C" c
     end
   done;
   emit EOF (pos_at !i);

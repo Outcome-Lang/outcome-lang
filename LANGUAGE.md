@@ -28,6 +28,8 @@ view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
 
+A declaration may end with `.` like a rule does (`state todo(id: int, title: str, done: bool).`).
+
 Types: `int`, `str`, `bool`, `unit`, `list<T>`, and tuples `(T, U)`. Longer tuples nest
 to the right: `(a, b, c)` is `(a, (b, c))`, so its parts are `.0`, `.1.0`, `.1.1`.
 
@@ -85,12 +87,13 @@ the strata the compiler picks.
 Pure and total: every expression terminates.
 
 - Arithmetic `+ - * / %`, comparisons `== != < <= > >=`, `&& || !`, string `++`.
-- `if c then a else b`, `let x = e in body`.
+- `if c then a else b`, `let x = e in body`. Inside a larger expression, `if`, `let` and
+  `fold` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
-- Strings `"..."` take `
- 	 \" \` escapes; `"""..."""` is raw (no escapes, any lines),
-  handy for embedding a page or script.
+- Strings `"..."` or `'...'` (the same string either way) take `\n \t \" \' \\` escapes.
+  Single quotes suit HTML, whose attributes use double quotes: `'<a href="/n/' ++ show(id) ++ '">'`.
+  `"""..."""` is raw (no escapes, any lines), handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)`, `chars(str)` (the
