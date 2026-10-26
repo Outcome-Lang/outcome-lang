@@ -229,7 +229,7 @@ Section RuleThm.
 
   Theorem plan_out_le : forall r KS m lg c cnt z,
     rbound ct sz A L MCc n lg r = Some (c, cnt, z) ->
-    mbd ct sz A L MCc sg KS m -> (forall k, In k KS -> vsize k <= L) ->
+    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> (forall k, In k KS -> vsize k <= L) ->
     (forall x, In x (body_rels (body r)) -> In (VStr x) KS) ->
     (forall x, bfresh n (sz x) = true) ->
     logk (beval sg (rsols ct sz A L MCc n r)) <= beval sg lg ->
@@ -238,7 +238,7 @@ Section RuleThm.
     forall f, In f (plan_out m (compile_rule r)) ->
       fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ forall v, In v (snd f) -> vsize v <= beval sg z.
   Proof.
-    intros r KS m lg c cnt z Hb Hm HKL HKS Hz Hlg.
+    intros r KS m lg c cnt z Hb Hm Hnd HKL HKS Hz Hlg.
     pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
     unfold rbound in Hb. unfold compile_rule.
     destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hcb.
@@ -266,7 +266,7 @@ Section RuleThm.
       assert (G0 : gfresh n []) by (intros y q []).
       assert (E0 : envb [] (combine [] []) sg) by (intros y q Hy; discriminate).
       assert (HK0 : 1 + length (@nil string) + lvars (body r) <= K) by (unfold K, rule_K; cbn; lia).
-      destruct (rexec_c_le ct sz A L K MCc n sg (body r) KS (ix_rels [] (body r)) [] [] m [] cb sb Hl1 G0 E0 eq_refl Hm HKS Hz HK0)
+      destruct (rexec_c_le ct sz A L K MCc n sg (body r) KS (ix_rels [] (body r)) [] [] m [] cb sb Hl1 G0 E0 eq_refl Hm Hnd HKS Hz HK0)
         as [Rc Rl].
       rewrite Hcb in Rc, Rl. cbn [fst] in Rc, Rl.
       assert (Env : forall sv, In sv (rexec (resolve_plan m p) []) ->

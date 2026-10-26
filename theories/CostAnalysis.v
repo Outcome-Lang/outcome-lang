@@ -7,8 +7,9 @@
     - 1: the facts of an input relation in one tick (the platform's
       one-per-event relations have one);
     - 2: the state's facts;
-    - for each declared relation, at [3 + 2 i] and [4 + 2 i], its number
-      of facts and its largest value in a tick;
+    - for each declared relation, at [3 + 3 i], [4 + 3 i] and [5 + 3 i],
+      its number of facts and its largest value in a tick, and how many
+      facts of it a tick's inputs may have;
     - after them, [lgs]: [logk] of a bound on every list a tick sorts.
 
     The relation symbols are defined by constraints ([bcon]), each over
@@ -48,11 +49,12 @@ Qed.
 Section Syms.
   Variable R : list rel.
 
-  Definition ctb (x : rel) : bexp := match index_of x R with Some i => BV (3 + 2 * i) | None => BC 0 end.
-  Definition szb (x : rel) : bexp := match index_of x R with Some i => BV (4 + 2 * i) | None => BC 0 end.
-  Definition lgsym : nat := 3 + 2 * length R.
+  Definition ctb (x : rel) : bexp := match index_of x R with Some i => BV (3 + 3 * i) | None => BC 0 end.
+  Definition szb (x : rel) : bexp := match index_of x R with Some i => BV (4 + 3 * i) | None => BC 0 end.
+  Definition ilb (x : rel) : bexp := match index_of x R with Some i => BV (5 + 3 * i) | None => BC 0 end.
+  Definition lgsym : nat := 3 + 3 * length R.
   Definition lgb : bexp := BV lgsym.
-  Definition nfresh : nat := 4 + 2 * length R.
+  Definition nfresh : nat := 4 + 3 * length R.
 
   Lemma szb_fresh : forall x, bfresh nfresh (szb x) = true.
   Proof.
@@ -119,7 +121,8 @@ Section Fresh.
   Proof.
     intros K. induction ls as [|l ls IH]; intros G cb sb Hb HG; cbn [lbound] in Hb; [injection Hb as <- <-; reflexivity |].
     destruct l as [r ps | r ps | x e | e | x e].
-    - destruct (lbound ct sz A L K MCc n _ ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
+    - destruct (lbound ct sz A L K MCc n _ ls) as [[cb' sb']|] eqn:H'; [| discriminate].
+      destruct (forallb (bpat G) ps); injection Hb as <- <-; [exact (IH _ cb' sb' H' (gfresh_pats sz n r ps G HG (Hs r))) |].
       cbn [bfresh]. rewrite Hc, (IH _ cb' sb' H' (gfresh_pats sz n r ps G HG (Hs r))). reflexivity.
     - destruct (lbound ct sz A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
@@ -455,15 +458,15 @@ Section An.
           sumb (map (fun np => BAdd (gcntb (np_gens np)) (gcntb (cands np))) (ip_next an_pl))].
 
   Definition ctc (x : rel) (b : bexp) : list bcon :=
-    match index_of x an_R with Some i => [CGe (3 + 2 * i) b] | None => [] end.
+    match index_of x an_R with Some i => [CGe (3 + 3 * i) b] | None => [] end.
   Definition szc (x : rel) (b : bexp) : list bcon :=
-    match index_of x an_R with Some i => [CGe (4 + 2 * i) b] | None => [] end.
+    match index_of x an_R with Some i => [CGe (4 + 3 * i) b] | None => [] end.
 
   (** Base relations by the limits: a value's size, the inputs' and the
       state's facts. *)
   Definition an_base : list bcon :=
     flat_map (fun x => szc x (BV 0) ++
-                       ctc x (if mem x (ip_nh an_pl) then BV 2 else if mem x (ip_hs an_pl) then BC 0 else BV 1)) an_R.
+                       ctc x (if mem x (ip_nh an_pl) then BV 2 else if mem x (ip_hs an_pl) then BC 0 else ilb an_R x)) an_R.
 
   (** A stratum's relations by its rules' bounds. *)
   Definition an_derived : list bcon :=
@@ -593,10 +596,10 @@ Section AnProof.
 
   Lemma an_base_ok : forall x, In x R ->
     sg 0 <= beval sg (an_sz cp x) /\
-    beval sg (if mem x (ip_nh pl) then BV 2 else if mem x (ip_hs pl) then BC 0 else BV 1) <= beval sg (an_ct cp x).
+    beval sg (if mem x (ip_nh pl) then BV 2 else if mem x (ip_hs pl) then BC 0 else ilb R x) <= beval sg (an_ct cp x).
   Proof.
     intros x Hx.
-    assert (H : forall c, In c (szc cp x (BV 0) ++ ctc cp x (if mem x (ip_nh pl) then BV 2 else if mem x (ip_hs pl) then BC 0 else BV 1)) -> cok sg c).
+    assert (H : forall c, In c (szc cp x (BV 0) ++ ctc cp x (if mem x (ip_nh pl) then BV 2 else if mem x (ip_hs pl) then BC 0 else ilb R x)) -> cok sg c).
     { intros c Hc. apply Hcs. unfold an_cons. apply in_or_app. left. unfold an_base. apply in_flat_map. exists x. split; [exact Hx | exact Hc]. }
     split.
     - apply (an_sz_ge x (BV 0) Hx). intros c Hc. apply H, in_or_app. left. exact Hc.
@@ -612,7 +615,7 @@ Section AnProof.
     destruct (an_base_ok x HR) as [_ H]. assert (E : mem x (ip_nh pl) = true) by (apply mem_iff, Hx). rewrite E in H. exact H.
   Qed.
 
-  Lemma an_ct_in : forall x, In x R -> ~ In x (ip_nh pl) -> ~ In x (ip_hs pl) -> sg 1 <= beval sg (an_ct cp x).
+  Lemma an_ct_in : forall x, In x R -> ~ In x (ip_nh pl) -> ~ In x (ip_hs pl) -> beval sg (ilb R x) <= beval sg (an_ct cp x).
   Proof.
     intros x HR Hn Hh. destruct (an_base_ok x HR) as [_ H].
     destruct (mem x (ip_nh pl)) eqn:E1; [apply mem_iff in E1; contradiction |].
@@ -827,6 +830,7 @@ Definition IB (cp : cplan) (sg : nat -> nat) (i : ist) : Prop :=
 (** The limits on a tick's inputs, and on what it commits. *)
 Definition inputs_ok (cp : cplan) (sg : nat -> nat) (inputs : db) : Prop :=
   length inputs <= sg 1 /\
+  (forall r, In r (an_R cp) -> length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ilb (an_R cp) r)) /\
   forall f, In f inputs -> In (fst f) (an_R cp) /\ length (snd f) <= an_A cp /\ forall v, In v (snd f) -> vsize v <= sg 0.
 
 Definition commit_ok (sg : nat -> nat) (s' adds : db) : Prop :=
@@ -900,7 +904,7 @@ Section Final.
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       (commit_ok sg (ist_db i') adds -> IB cp sg i').
   Proof.
-    intros i inputs HIB Hfp [HNI Hinv]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hps HPo]]]]]]].
+    intros i inputs HIB Hfp [HNI [Hil Hinv]]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hps HPo]]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
@@ -934,7 +938,7 @@ Section Final.
           apply Hr. apply in_or_app. right. rewrite <- Ef. apply (Hst f Hf'). }
         rewrite E0. cbn [Nat.add].
         destruct (in_dec string_dec r R) as [HR | HR].
-        + eapply Nat.le_trans; [apply filter_length_le |]. eapply Nat.le_trans; [exact HNI |].
+        + eapply Nat.le_trans; [apply (Hil r HR) |].
           apply (an_ct_in cp sg Hcs r HR); intros H; apply Hr, in_or_app; [right | left]; exact H.
         + rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
           apply String.eqb_eq in E. exfalso. apply HR. rewrite <- E. apply (Hin' f Hf). }
@@ -1024,7 +1028,7 @@ Section Final.
   (** Checking for the fast path costs no more than the bound either. *)
   Theorem an_fast : forall i inputs, IB cp sg i -> inputs_ok cp sg inputs -> fast_path_c i inputs <= beval sg (an_W cp).
   Proof.
-    intros i inputs HIB [HNI Hinv]. pose proof HIB as [Hiok [Hcp [_ [HNS [Hdbi [Hst _]]]]]].
+    intros i inputs HIB [HNI [_ Hinv]]. pose proof HIB as [Hiok [Hcp [_ [HNS [Hdbi [Hst _]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).

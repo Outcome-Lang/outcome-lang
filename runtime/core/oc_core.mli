@@ -3116,7 +3116,13 @@ val bment : int -> bexp -> bool
 
 val bfresh : int -> bexp -> bool
 
+val bsubst : int -> bexp -> bexp -> bexp
+
 val lin : int -> bexp -> bexp option
+
+val ldec : int -> bexp -> (bexp * bexp) option
+
+val ldsplit : int -> bexp -> bexp -> bexp * bexp
 
 val usize : unop -> bexp -> bexp
 
@@ -5333,6 +5339,8 @@ val mC : value list -> int -> int
 
 val bdepth : expr -> int
 
+val bpat : (string * shape) list -> pat -> bool
+
 val fZ : (rel -> bexp) -> int -> rel -> bexp
 
 val eC : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
@@ -5432,6 +5440,8 @@ val index_of : rel -> rel list -> int option
 val ctb : rel list -> rel -> bexp
 
 val szb : rel list -> rel -> bexp
+
+val ilb : rel list -> rel -> bexp
 
 val lgsym : rel list -> int
 
@@ -5584,9 +5594,11 @@ val solveN :
 
 val checkN : bcon list -> (int -> Big_int_Z.big_int) -> bool
 
+val one_per_event : rel list
+
 val limitsN :
-  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> int ->
-  Big_int_Z.big_int
+  cplan -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> rel
+  list -> int -> Big_int_Z.big_int
 
 val sandbox_symbols :
   cplan -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> int

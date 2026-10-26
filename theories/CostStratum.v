@@ -234,7 +234,7 @@ Proof.
   { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
     pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
     destruct (Hr r Hin) as [Hbr _].
-    pose proof (plan_out_le ct sz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 HKL Hbr Hz (Hlg r Hin)) as H.
+    pose proof (plan_out_le ct sz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 (fun x => sorted_nodup _ (msorted_index (sp_ix sp) m Hs x)) HKL Hbr Hz (Hlg r Hin)) as H.
     unfold rcost, rcnt, rsz. rewrite Erb. exact H. }
   assert (Houts : forall f, In f outs -> exists r, In r (sp_rules sp) /\ In f (plan_out m1 (compile_rule r))).
   { intros f Hf. unfold outs in Hf. rewrite flat_map_map in Hf. apply in_flat_map in Hf as [r [Hr' Hf]]. exists r. auto. }

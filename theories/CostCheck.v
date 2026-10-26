@@ -63,12 +63,24 @@ Proof.
   - rewrite logkN_eq in H. lia.
 Qed.
 
-(** The limits: the largest value, the facts of a tick's inputs, the
-    state's facts. *)
-Definition limitsN (S Nin Nst : N) : nat -> N :=
-  fun i => match i with 0%nat => S | 1%nat => Nin | 2%nat => Nst | _ => 0 end.
+(** The relations an event gives at most one fact of ([Platform.expand_event]);
+    a tick's inputs are checked to have no more ([inputs_okb]), so this list
+    only makes the bound tighter. *)
+Definition one_per_event : list rel := ["tick"; "time"; "request"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_close"]%string.
 
-Definition sandbox_symbols (cp : cplan) (S Nin Nst : N) : nat -> N := solveN (an_cons cp) (limitsN S Nin Nst).
+(** The limits: the largest value, the facts of a tick's inputs, the
+    state's facts, and the inputs' facts of each relation (one for those of
+    [one], all of them for the others). *)
+Definition limitsN (cp : cplan) (S Nin Nst : N) (one : list rel) : nat -> N :=
+  fun j => match j with
+           | 0%nat => S | 1%nat => Nin | 2%nat => Nst
+           | _ => if Nat.eqb ((j - 3) mod 3) 2 then
+                    match nth_error (an_R cp) ((j - 3) / 3) with Some r => if mem r one then 1 else Nin | None => 0 end
+                  else 0
+           end.
+
+Definition sandbox_symbols (cp : cplan) (S Nin Nst : N) : nat -> N :=
+  solveN (an_cons cp) (limitsN cp S Nin Nst one_per_event).
 Definition sandbox_ok (cp : cplan) (sg : nat -> N) : bool := an_ok cp && checkN (an_cons cp) sg.
 Definition sandbox_W (cp : cplan) (sg : nat -> N) : N := bevalN sg (an_W cp).
 
@@ -78,6 +90,7 @@ Definition vals_okb (sg : nat -> N) (vs : list value) : bool := forallb (fun v =
 
 Definition inputs_okb (cp : cplan) (sg : nat -> N) (inputs : db) : bool :=
   N.leb (N.of_nat (length inputs)) (sg 1%nat) &&
+  forallb (fun r => N.leb (N.of_nat (length (filter (fun f => String.eqb (fst f) r) inputs))) (bevalN sg (ilb (an_R cp) r))) (an_R cp) &&
   forallb (fun f => mem (fst f) (an_R cp) && Nat.leb (length (snd f)) (an_A cp) && vals_okb sg (snd f)) inputs.
 
 Definition commit_okb (sg : nat -> N) (s' adds : db) : bool :=
@@ -102,7 +115,11 @@ Proof. intros sg i n H. apply N.leb_le in H. unfold toNat. lia. Qed.
 
 Lemma inputs_okb_ok : forall cp sg inputs, inputs_okb cp sg inputs = true -> inputs_ok cp (toNat sg) inputs.
 Proof.
-  intros cp sg inputs H. unfold inputs_okb in H. apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
+  intros cp sg inputs H. unfold inputs_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [Hl Hr].
+  split; [apply len_okb, Hl |].
+  split.
+  { intros r HR. rewrite forallb_forall in Hr. specialize (Hr r HR). apply N.leb_le in Hr. rewrite bevalN_toNat in Hr. lia. }
+  rename Hf into H.
   intros f Hf. rewrite forallb_forall in H. specialize (H f Hf). apply andb_true_iff in H as [H Hv]. apply andb_true_iff in H as [Hm Ha].
   split; [apply mem_iff, Hm |]. split; [apply Nat.leb_le, Ha |]. apply vals_okb_ok, Hv.
 Qed.
