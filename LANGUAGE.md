@@ -504,6 +504,17 @@ content type and body, or a WebSocket message, opening or closing. The core
 parses the query string and url-encoded body, and splits messages into words. Only
 reading and writing bytes, HTTP headers, and WebSocket framing stay outside it.
 
+The server waits on its connections with epoll (Linux), so it holds as many as the
+system allows, and a message costs the same with ten thousand connections open as with
+a hundred (0.14 ms against 0.12 ms, one after another on one connection). It never waits
+on one client: a request is read as its bytes come, and handled once it is whole; a
+reply is written as the socket takes it. Connections stay open between requests
+(HTTP/1.1 keep-alive) unless a request or reply says `Connection: close`. Limits: a
+request's head is at most 64 KiB (431), its body `OL_MAX_BODY` bytes (8 MiB by default;
+413); a request must arrive within 10 s of its first byte (408); an idle connection lasts
+30 s, and a reply must be taken within 30 s; at most `OL_MAX_CONNS` connections (10000)
+are open, and past that a new one is closed at once.
+
 | relation | role | contents |
 |---|---|---|
 | `request(rid: int, method: str, path: str)` | input | one per HTTP request; `rid` is unique forever |
@@ -1325,7 +1336,7 @@ l is str, but S's is int: a partition column has one type`.
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
 | the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
-| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing) |
+| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets) |
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |

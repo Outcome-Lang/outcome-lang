@@ -125,7 +125,7 @@ let http port meth target body =
   let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
   let req =
-    Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
+    Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
       meth target (String.length body) body
   in
   Server.write_all s req;

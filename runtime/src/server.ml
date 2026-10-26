@@ -9,6 +9,42 @@
 
 open Oc_core
 
+(* Waiting on many descriptors (ol_ioset.c, epoll): a descriptor's interest
+   (1 readable, 2 writable) is set when it changes, and a wait returns only
+   the ready ones. What changes a descriptor's interest [touch]es it, and the
+   main loop sets the touched ones before it waits; once a second it sets
+   every descriptor's again, so a change the bookkeeping missed costs at most
+   a second. *)
+module Io = struct
+  external create : unit -> Unix.file_descr = "ol_ioset_create"
+  external set_ : Unix.file_descr -> Unix.file_descr -> int -> unit = "ol_ioset_set"
+  external wait_ : Unix.file_descr -> int -> int -> int array = "ol_ioset_wait"
+
+  let ep = lazy (create ())
+  let cur : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 64
+  let dirty : (Unix.file_descr, unit) Hashtbl.t = Hashtbl.create 64
+  let touch fd = Hashtbl.replace dirty fd ()
+
+  let set ?(force = false) fd want =
+    let old = Option.value ~default:0 (Hashtbl.find_opt cur fd) in
+    if force || old <> want then begin
+      set_ (Lazy.force ep) fd want;
+      if want = 0 then Hashtbl.remove cur fd else Hashtbl.replace cur fd want
+    end
+
+  (* before closing [fd]: the kernel drops it from the set, and so must [cur],
+     since the number comes back as another descriptor *)
+  let forget fd =
+    (try set_ (Lazy.force ep) fd 0 with _ -> ());
+    Hashtbl.remove cur fd;
+    Hashtbl.remove dirty fd
+
+  (* the ready descriptors; a file_descr is an int on Unix, as the stub has it *)
+  let wait ~max timeout_ms : (Unix.file_descr * int) list =
+    let a = wait_ (Lazy.force ep) max timeout_ms in
+    List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
+end
+
 let platform_rels =
   let open Ast in
   [
@@ -112,9 +148,110 @@ let read_request fd : request option =
               Some { meth; target; headers; body = Buffer.sub body 0 (min len (Buffer.length body)) }
           | _ -> None))
 
+(* ---------- HTTP connections ----------
+
+   The main loop never waits on one client: a connection's bytes are read as
+   they come (non-blocking) into its buffer, and its request is handled once
+   the head and the body are all there (its version says whether it keeps the
+   connection), and its reply is queued and written as the
+   socket takes it. A connection stays open for the next request (keep-alive)
+   unless the request or the reply says close. Limits: the head is at most
+   64 KiB (431), the body OL_MAX_BODY bytes (8 MiB by default; 413), a request
+   arrives within 10 s of its first byte (408), an idle connection lasts 30 s,
+   a reply is written within 30 s, and at most OL_MAX_CONNS (10000)
+   connections are open; past that, new ones are closed at once. *)
+
+let max_head = 65536
+
+let max_body = match Option.bind (Sys.getenv_opt "OL_MAX_BODY") int_of_string_opt with Some n when n >= 0 -> n | _ -> 8 lsl 20
+
+let max_conns = match Option.bind (Sys.getenv_opt "OL_MAX_CONNS") int_of_string_opt with Some n when n > 0 -> n | _ -> 10000
+
+(* A request at the start of [s]: the request and how many bytes it took,
+   [`Need] if more must come, or an error status to answer and close with. *)
+let parse_request (s : string) : [ `Need | `Bad of int * string | `Req of request * string * int ] =
+  match find_sub s "\r\n\r\n" with
+  | None -> if String.length s > max_head then `Bad (431, "the request's head is too large\n") else `Need
+  | Some i when i > max_head -> `Bad (431, "the request's head is too large\n")
+  | Some i -> (
+      let head = String.sub s 0 i in
+      match String.split_on_char '\n' head with
+      | [] -> `Bad (400, "bad request\n")
+      | first :: rest -> (
+          match String.split_on_char ' ' (String.trim first) with
+          | meth :: target :: version ->
+              let headers =
+                List.filter_map
+                  (fun l ->
+                    match String.index_opt l ':' with
+                    | Some j ->
+                        Some
+                          ( String.lowercase_ascii (String.trim (String.sub l 0 j)),
+                            String.trim (String.sub l (j + 1) (String.length l - j - 1)) )
+                    | None -> None)
+                  rest
+              in
+              let len = match List.assoc_opt "content-length" headers with Some v -> int_of_string_opt (String.trim v) | None -> Some 0 in
+              (match len with
+               | None -> `Bad (400, "bad Content-Length\n")
+               | Some n when n < 0 -> `Bad (400, "bad Content-Length\n")
+               | Some n when n > max_body -> `Bad (413, Printf.sprintf "the body is larger than %d bytes\n" max_body)
+               | Some n when List.mem_assoc "transfer-encoding" headers && n = 0 ->
+                   `Bad (411, "send the body with a Content-Length\n")
+               | Some n ->
+                   if String.length s < i + 4 + n then `Need
+                   else
+                     let body = String.sub s (i + 4) n in
+
+                     `Req ({ meth; target; headers; body }, (match version with v :: _ -> String.trim v | [] -> "HTTP/1.0"), i + 4 + n))
+          | _ -> `Bad (400, "bad request\n")))
+
+(* Whether a connection stays open after this request's reply: HTTP/1.1
+   unless it says close; HTTP/1.0 only if it asks to. *)
+let keeps_alive (req : request) (first_line_version : string) =
+  let c = String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "connection" req.headers)) in
+  if first_line_version = "HTTP/1.0" then c = "keep-alive" else c <> "close"
+
+type hconn = {
+  hfd : Unix.file_descr;
+  inb : Buffer.t; (* bytes read that are not a request yet *)
+  mutable outq : string; (* reply bytes not written yet *)
+  mutable keep : bool; (* stay open once the reply is written *)
+  mutable phase : [ `Reading | `Busy | `Writing ];
+  mutable since : float; (* when the phase began (or the first byte of a request came) *)
+}
+
+let hconns : (Unix.file_descr, hconn) Hashtbl.t = Hashtbl.create 64
+
+let hconn_close (h : hconn) =
+  Hashtbl.remove hconns h.hfd;
+  Io.forget h.hfd;
+  try Unix.close h.hfd with _ -> ()
+
+(* writes what the socket takes now; then, once the reply is out, the
+   connection reads the next request or closes *)
+let hconn_flush (h : hconn) =
+  let b = Bytes.unsafe_of_string h.outq in
+  let n = Bytes.length b in
+  let rec go off =
+    if off >= n then off
+    else match Unix.single_write h.hfd b off (n - off) with
+      | k -> go (off + k)
+      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> off
+  in
+  match go 0 with
+  | exception Unix.Unix_error _ -> hconn_close h
+  | off ->
+      h.outq <- String.sub h.outq off (n - off);
+      Io.touch h.hfd;
+      if h.outq = "" && h.phase = `Writing then
+        if h.keep then (h.phase <- `Reading; h.since <- Unix.gettimeofday ()) else hconn_close h
+
 let reason = function
   | 200 -> "OK" | 201 -> "Created" | 204 -> "No Content" | 303 -> "See Other" | 304 -> "Not Modified"
   | 400 -> "Bad Request" | 403 -> "Forbidden" | 404 -> "Not Found" | 405 -> "Method Not Allowed"
+  | 408 -> "Request Timeout" | 411 -> "Length Required" | 413 -> "Content Too Large"
+  | 431 -> "Request Header Fields Too Large"
   | 500 -> "Internal Server Error" | _ -> "Status"
 
 let write_all fd s =
@@ -177,12 +314,31 @@ let send fd status headers body =
       @ headers
     else headers
   in
+  let conn = Hashtbl.find_opt hconns fd in
+  (* an error reply closes the connection: what follows it in the stream may
+     not be a request *)
+  (match conn with Some h when status >= 400 && status <> 404 && status <> 405 -> h.keep <- false | _ -> ());
+  let keep = match conn with Some h -> h.keep | None -> false in
   let hs =
-    (("Content-Length", string_of_int (String.length body)) :: ("Connection", "close") :: headers)
+    (("Content-Length", string_of_int (String.length body)) :: ("Connection", if keep then "keep-alive" else "close") :: headers)
     |> List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n")
     |> String.concat ""
   in
-  write_all fd (Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n%s" status (reason status) hs body)
+  let bytes = Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n%s" status (reason status) hs body in
+  match conn with
+  | Some h -> h.outq <- h.outq ^ bytes; Io.touch fd
+  | None -> write_all fd bytes
+
+(* Done with a request on [fd]: its queued reply goes out, then the
+   connection reads the next request or closes. A connection that is not one
+   of [hconns] just closes. *)
+let release fd =
+  match Hashtbl.find_opt hconns fd with
+  | Some h ->
+      h.phase <- `Writing;
+      h.since <- Unix.gettimeofday ();
+      hconn_flush h
+  | None -> ( try Unix.close fd with _ -> ())
 
 (* ---------- ticks ---------- *)
 
@@ -686,7 +842,7 @@ let handle st fd (req : request) =
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
   let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, random_hex ())) in
-  let close () = try Unix.close fd with _ -> () in
+  let close () = release fd in
   enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())
     (fun res ->
@@ -716,10 +872,15 @@ type ws = {
 let conns : (int, ws) Hashtbl.t = Hashtbl.create 16
 let closed : int Queue.t = Queue.create ()
 
+(* each connection's descriptor, for the main loop to find it by *)
+let ws_by_fd : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 16
+
 let drop c =
   match Hashtbl.find_opt conns c with
   | Some w ->
       Hashtbl.remove conns c;
+      Hashtbl.remove ws_by_fd w.fd;
+      Io.forget w.fd;
       (try Unix.close w.fd with _ -> ());
       Queue.add c closed
   | None -> ()
@@ -777,6 +938,8 @@ let ws_open ?(and_then = ignore) st fd key =
   write_all fd (Websocket.handshake_response key);
   let c = next_rid st in
   Hashtbl.replace conns c { fd; buf = ""; frag = Buffer.create 64; frag_op = 1; synced = false };
+  Hashtbl.replace ws_by_fd fd c;
+  Io.touch fd;
   ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
     ~and_then:(fun () ->
       (* Shared state (Replica.v): every fact right after this tick, then the
@@ -1132,6 +1295,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
   end;
   install_sharing st;
   start_ports st.program ~dir;
+  List.iter (fun ph -> Io.touch ph.from_h) !ports;
   to_ports := (fun out -> send_ports st.program out);
   (match record with
    | Some path ->
@@ -1195,12 +1359,11 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
   Unix.set_nonblock sock;
   Printf.printf "listening on http://localhost:%d\n%!" port;
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
-  (* Accepted sockets wait here until their request arrives, so a browser's
-     speculative idle connection never blocks the loop. *)
-  let pending = ref [] in
-  let http fd =
+  (* A request read whole from its connection (hconns): answered here, or as
+     a tick, whose reply goes out once it is committed. *)
+  let http fd (req : request option) =
     try
-      match read_request fd with
+      match req with
       | Some req when List.mem_assoc req.target !assets ->
           let ctype, body, gz, etag = List.assoc req.target !assets in
           let accepts_gzip =
@@ -1221,7 +1384,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
               ([ ("Content-Type", ctype); ("Cache-Control", "no-cache"); ("ETag", etag); ("Vary", "Accept-Encoding") ]
                @ extra @ if dev <> None then [ ("X-OL-Dev", "1") ] else [])
               body;
-          Unix.close fd
+          release fd
       | Some req when dev <> None && String.length req.target >= 5 && String.sub req.target 0 5 = "/_ol/" ->
           drain st;
           let path, query =
@@ -1261,7 +1424,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                    send fd 200 [ ("Content-Type", "text/plain") ] (Printf.sprintf "restored the state before tick %d\n" r.Devtools.n)
                | None -> send fd 404 [] "no such tick\n")
            | _ -> send fd 404 [] "unknown dev path\n");
-          Unix.close fd
+          release fd
       | Some req
         when (declared st "ws_msg" || st.program.Elab.msgs_in <> [])
              && String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "upgrade" req.headers))
@@ -1275,21 +1438,79 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
             | Some o, Some h -> Elab.url_host o = String.lowercase_ascii (String.trim h)
             | Some _, None -> false
           in
-          if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; Unix.close fd)
+          if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; release fd)
           else
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
+              (* the connection is a WebSocket's from now on: blocking, as
+                 the WebSocket code reads and writes it *)
+              Hashtbl.remove hconns fd;
+              (try Unix.clear_nonblock fd with _ -> ());
               ws_open st fd key ~and_then:(fun c ->
                   if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
-          | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; Unix.close fd)
+          | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; release fd)
       | Some req -> handle st fd req
-      | None -> send fd 400 [] "bad request\n"; Unix.close fd
+      | None -> send fd 400 [] "bad request\n"; release fd
     with e ->
       Printf.printf "error: %s\n%!" (Printexc.to_string e);
-      (try Unix.close fd with _ -> ())
+      (match Hashtbl.find_opt hconns fd with Some h -> hconn_close h | None -> (try Unix.close fd with _ -> ()))
   in
-  (* A program that declares clock(rid) gets a tick every second; its rid,
-     like every rid, is the time in milliseconds (never behind the clock). *)
+  (* bytes have come on an HTTP connection: read them all, and handle a
+     request once it is whole (one at a time per connection) *)
+  let rec hconn_read (h : hconn) =
+    let chunk = Bytes.create 16384 in
+    let rec go () =
+      match Unix.read h.hfd chunk 0 16384 with
+      | 0 -> `Eof
+      | k -> Buffer.add_subbytes h.inb chunk 0 k; if Buffer.length h.inb > max_head + max_body then `More else go ()
+      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> `More
+      | exception Unix.Unix_error _ -> `Eof
+    in
+    let was_empty = Buffer.length h.inb = 0 in
+    match go () with
+    | `Eof -> hconn_close h
+    | `More ->
+        if was_empty && Buffer.length h.inb > 0 then h.since <- Unix.gettimeofday ();
+        hconn_try h
+  (* a whole request in the buffer: handle it *)
+  and hconn_try (h : hconn) =
+    if h.phase = `Reading && Buffer.length h.inb > 0 then
+      match parse_request (Buffer.contents h.inb) with
+      | `Need -> ()
+      | `Bad (status, msg) ->
+          h.keep <- false;
+          h.phase <- `Busy;
+          Io.touch h.hfd;
+          send h.hfd status [ ("Content-Type", "text/plain") ] msg;
+          release h.hfd
+      | `Req (req, version, used) ->
+          let rest = Buffer.sub h.inb used (Buffer.length h.inb - used) in
+          Buffer.clear h.inb;
+          Buffer.add_string h.inb rest;
+          h.keep <- keeps_alive req version;
+          h.phase <- `Busy;
+          Io.touch h.hfd;
+          h.since <- Unix.gettimeofday ();
+          http h.hfd (Some req)
+  in
+  (* what has waited too long goes: a request that has not come whole in
+     10 s (408), an idle connection after 30 s, a reply not taken in 30 s *)
+  let hconn_sweep now =
+    Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
+    |> List.iter (fun h ->
+           match h.phase with
+           | `Reading when Buffer.length h.inb > 0 && now -. h.since > 10. ->
+               h.keep <- false;
+               h.phase <- `Busy;
+               Io.touch h.hfd;
+               send h.hfd 408 [ ("Content-Type", "text/plain") ] "the request did not arrive in time\n";
+               release h.hfd
+           | `Reading when Buffer.length h.inb = 0 && now -. h.since > 30. -> hconn_close h
+           | `Writing when now -. h.since > 30. -> hconn_close h
+           | _ -> ())
+  in
+  (* A program that declares clock(rid) gets a tick every second, and every
+     tick has its time (time(rid, ms)). *)
   let clock () = declared st "clock" in
   let next_clock = ref (Unix.gettimeofday () +. 1.) in
   (* dev mode: watch the sources; on a change, run the new version at once
@@ -1305,16 +1526,19 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
          | Some (pid, fd, _) ->
              (try Unix.kill pid Sys.sigkill with _ -> ());
              (try ignore (Unix.waitpid [] pid) with _ -> ());
+             Io.forget fd;
              Unix.close fd
          | None -> ());
         let r, w = Unix.pipe ~cloexec:true () in
         let pid = Unix.create_process Sys.executable_name [| Sys.executable_name; "check"; d.main |] Unix.stdin w w in
         Unix.close w;
         prover := Some (pid, r, Buffer.create 4096);
+        Io.touch r;
         Printf.printf "dev: proving in the background...\n%!";
         set_status "proving" ""
   in
   let finish_prover pid fd buf =
+    Io.forget fd;
     Unix.close fd;
     prover := None;
     let code = match Unix.waitpid [] pid with _, Unix.WEXITED c -> c | _ -> 1 | exception _ -> 1 in
@@ -1360,6 +1584,33 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     dev_mode := true;
     start_prover ()
   end;
+  (* the descriptors the loop waits on, and what each wants *)
+  let kind_of fd =
+    if fd = sock then `Sock
+    else match Hashtbl.find_opt hconns fd with
+      | Some h -> `Http h
+      | None -> (
+          match Hashtbl.find_opt ws_by_fd fd with
+          | Some c -> `Ws c
+          | None -> (
+              match List.find_opt (fun ph -> ph.from_h = fd) !ports with
+              | Some ph -> `Port ph
+              | None -> ( match !prover with Some (_, pfd, _) when pfd = fd -> `Prover | _ -> `None)))
+  in
+  let wants fd =
+    match kind_of fd with
+    | `Http h -> (if h.phase = `Reading then 1 else 0) lor if h.outq <> "" then 2 else 0
+    | `None -> 0
+    | _ -> 1
+  in
+  let all_fds () =
+    (sock :: (match !prover with Some (_, fd, _) -> [ fd ] | None -> []))
+    @ List.map (fun ph -> ph.from_h) !ports
+    @ Hashtbl.fold (fun fd _ acc -> fd :: acc) ws_by_fd []
+    @ Hashtbl.fold (fun fd _ acc -> fd :: acc) hconns []
+  in
+  let again = ref [] and next_full = ref 0. in
+  Io.touch sock;
   while true do
     dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
@@ -1368,41 +1619,69 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
       let rid = next_rid st in
       ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid, now_z ()))
     end;
+    (* requests already whole in their buffers (pipelined, or read before
+       the reply went out) *)
+    let retry = !again in
+    again := [];
+    List.iter (fun fd -> match Hashtbl.find_opt hconns fd with Some h -> hconn_try h | None -> ()) retry;
     (* every tick waiting so far, before waiting for more *)
     drain st;
-    let ws_fds = Hashtbl.fold (fun c w acc -> (w.fd, c) :: acc) conns [] in
-    let prover_fd = match !prover with Some (_, fd, _) -> [ fd ] | None -> [] in
-    let port_fds = List.map (fun h -> h.from_h) !ports in
-    let fds = (sock :: !pending) @ List.map fst ws_fds @ prover_fd @ port_fds in
-    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
-    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
-    let ready, _, _ = try Unix.select fds [] [] timeout with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
+    (* what changed sets its interest; once a second, every descriptor's
+       does, and connections that waited too long go *)
+    let now = Unix.gettimeofday () in
+    if now >= !next_full then begin
+      next_full := now +. 1.;
+      hconn_sweep now;
+      let known = Hashtbl.create (Hashtbl.length Io.cur + 16) in
+      List.iter (fun fd -> Hashtbl.replace known fd ()) (all_fds ());
+      List.iter (fun fd -> Io.set ~force:true fd (wants fd)) (all_fds ());
+      List.iter (fun fd -> if not (Hashtbl.mem known fd) then Io.set fd 0)
+        (Hashtbl.fold (fun fd _ acc -> fd :: acc) Io.cur [])
+    end;
+    let touched = Hashtbl.fold (fun fd () acc -> fd :: acc) Io.dirty [] in
+    Hashtbl.reset Io.dirty;
     List.iter
       (fun fd ->
-        if fd = sock then begin
+        Io.set fd (wants fd);
+        match Hashtbl.find_opt hconns fd with
+        | Some h when h.phase = `Reading && Buffer.length h.inb > 0 -> again := fd :: !again
+        | _ -> ())
+      touched;
+    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
+    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
+    let timeout = let f = Float.max 0. (!next_full -. Unix.gettimeofday ()) in if timeout < 0. then f else Float.min timeout f in
+    let timeout = if !again <> [] then 0. else timeout in
+    let ready = Io.wait ~max:1024 (int_of_float (Float.ceil (timeout *. 1000.))) in
+    List.iter
+      (fun (fd, flags) ->
+        match kind_of fd with
+        | `Sock ->
           (* every connection waiting, so that their requests can be ticks
              of one batch *)
           let rec accept_all () =
-            match Unix.accept sock with
+            match Unix.accept ~cloexec:true sock with
             | c, _ ->
-                (try
-                   Unix.clear_nonblock c;
-                   Unix.setsockopt_float c Unix.SO_RCVTIMEO 5.;
-                   Unix.setsockopt_float c Unix.SO_SNDTIMEO 5.
-                 with _ -> ());
-                pending := c :: !pending;
+                if Hashtbl.length hconns >= max_conns then (try Unix.close c with _ -> ())
+                else begin
+                  (try Unix.set_nonblock c with _ -> ());
+                  Hashtbl.replace hconns c
+                    { hfd = c; inb = Buffer.create 1024; outq = ""; keep = true; phase = `Reading; since = Unix.gettimeofday () };
+                  Io.touch c
+                end;
                 accept_all ()
             | exception Unix.Unix_error _ -> ()
           in
           accept_all ()
-        end
-        else if List.mem fd port_fds then begin
-          match List.find_opt (fun h -> h.from_h = fd) !ports with
-          | Some h -> (
+        | `None -> Io.set fd 0
+        | `Http h ->
+            if flags land 2 <> 0 && Hashtbl.mem hconns h.hfd && h.outq <> "" then hconn_flush h;
+            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && h.phase = `Reading then hconn_read h
+        | `Port h -> (
               let chunk = Bytes.create 65536 in
               match Unix.read fd chunk 0 65536 with
               | 0 | (exception _) ->
                   Printf.printf "port %s: its handler exited\n%!" h.pname;
+                  Io.forget h.from_h;
                   (try Unix.close h.from_h; Unix.close h.to_h with _ -> ());
                   ports := List.filter (fun x -> x != h) !ports
               | k ->
@@ -1418,24 +1697,14 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                       ws_tick st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
                         (EvExtern (Zint.z_of_int rid, now_z (), text)))
                     (take_frames h))
-          | None -> ()
-        end
-        else if prover_fd = [ fd ] then begin
+        | `Prover -> (
           match !prover with
-          | Some (pid, pfd, buf) -> (
+          | Some (pid, pfd, buf) when pfd = fd -> (
               let chunk = Bytes.create 65536 in
               match Unix.read pfd chunk 0 65536 with
               | 0 | (exception _) -> finish_prover pid pfd buf
               | k -> Buffer.add_subbytes buf chunk 0 k)
-          | None -> ()
-        end
-        else if List.mem fd !pending then begin
-          pending := List.filter (fun x -> x <> fd) !pending;
-          http fd
-        end
-        else
-          match List.assoc_opt fd ws_fds with
-          | Some c -> ( match Hashtbl.find_opt conns c with Some w -> ws_read st c w | None -> ())
-          | None -> ())
+          | _ -> ())
+        | `Ws c -> ( match Hashtbl.find_opt conns c with Some w when w.fd = fd -> ws_read st c w | _ -> ()))
       ready
   done
