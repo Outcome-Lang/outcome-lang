@@ -26,10 +26,10 @@
  (action (run config/discover.exe)))
 
 ; the page's scripts, built in: the host's bridge and the renderer; and
-; olr, the renderer written in ol, for --native
+; olr, the renderer written in ol, for --native (packed: see olr/olc_pack.ml)
 (rule
  (targets assets.ml)
- (deps oldesk.js ../web/ol-dom.js ../olr/olr.olc)
+ (deps oldesk.js ../web/ol-dom.js ../olr/olr_packed.ml)
  (action
   (with-stdout-to
    assets.ml
@@ -38,6 +38,5 @@
     (cat oldesk.js)
     (echo "|ol_js}\nlet ol_dom = {ol_js|")
     (cat ../web/ol-dom.js)
-    (echo "|ol_js}\nlet olr = {ol_js|")
-    (cat ../olr/olr.olc)
-    (echo "|ol_js}\n")))))
+    (echo "|ol_js}\n")
+    (cat ../olr/olr_packed.ml)))))

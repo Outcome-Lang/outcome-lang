@@ -6,6 +6,18 @@
  (modules olr_tool)
  (libraries oc_core olart zarith unix str))
 
+; olr, decoded and its equal parts shared, marshaled (for ol-desktop to have
+; built in: quick to load)
+(executable
+ (name olc_pack)
+ (modules olc_pack)
+ (libraries oc_core olart zarith unix))
+
+(rule
+ (targets olr_packed.ml)
+ (deps olr.olc)
+ (action (run %{exe:olc_pack.exe} olr.olc olr_packed.ml)))
+
 ; the renderer, compiled and proved (ol-desktop --native has it built in)
 (rule
  (targets olr.olc)

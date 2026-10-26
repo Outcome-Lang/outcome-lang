@@ -484,6 +484,7 @@ let pending : (string * C.value list) Queue.t = Queue.create ()
 let vint n = C.VInt (Z.of_int n)
 let vstr s = C.VStr s
 let now () = Unix.gettimeofday ()
+let t_started = now ()
 let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
 
 
@@ -1196,7 +1197,7 @@ let term_outputs page out =
    and at most one event; it gives back a display list, glyphs to measure
    (measured, then it runs again), and events for the app. *)
 
-let olr = lazy (Olart.decode Assets.olr)
+let olr = lazy (Olart.unpack Assets.olr_packed)
 
 (* the page shell's stylesheets, in order *)
 let shell_css () =
@@ -1240,6 +1241,56 @@ let rwin_of wid =
 (* glyph widths (1/1000 em) by font and glyph, as the host measured them *)
 let glyph_w : (int * string, int) Hashtbl.t = Hashtbl.create 256
 
+(* Glyphs measured, in each of the renderer's four fonts, before it asks for
+   them: printable ASCII, the other characters of the page's text and
+   attributes, and the characters and escapes of the shell's stylesheet
+   (icons as CSS content, "\E921", kept as written). A page is then laid out
+   once, with its widths, not again when they come. *)
+let measure_all g =
+  for f = 0 to 3 do
+    if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
+  done
+
+let ascii_measured = ref false
+let css_scanned = ref ""
+
+let premeasure ~css page =
+  if not !ascii_measured then begin
+    ascii_measured := true;
+    for c = 32 to 126 do measure_all (String.make 1 (Char.chr c)) done
+  end;
+  (* each character (UTF-8 sequence) past ASCII, as olr's glyphs splits text *)
+  let scan s =
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n do
+      let c = Char.code s.[!i] in
+      let len = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < 0xF0 then 3 else 4 in
+      if c >= 0x80 && !i + len <= n then measure_all (String.sub s !i len);
+      i := !i + len
+    done
+  in
+  List.iter
+    (fun (r, vs) ->
+      match (r, vs) with
+      | "ptext", [ _; _; C.VStr s ] | "pattr", [ _; _; _; C.VStr s ] -> scan s
+      | _ -> ())
+    page;
+  if css != !css_scanned then begin
+    css_scanned := css;
+    scan css;
+    let hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') in
+    let n = String.length css in
+    String.iteri
+      (fun i c ->
+        if c = '\\' then begin
+          let j = ref (i + 1) in
+          while !j < n && !j - i <= 6 && hex css.[!j] do incr j done;
+          if !j > i + 1 then measure_all (String.sub css i (!j - i))
+        end)
+      css
+  end
+
 let rtrace = Sys.getenv_opt "OL_NATIVE_TRACE" <> None
 
 (* the app's page for a window, as the renderer's inputs *)
@@ -1254,7 +1305,9 @@ let page_facts out =
    outputs, and the app's events from all of them. *)
 let olr_draw wid ~size ~page ~event =
   let rw = rwin_of wid in
+  let t0 = now () in
   let prog = (Lazy.force olr).Olart.prog in
+  if rtrace && rw.fresh then Printf.printf "olr decoded: %.1f ms\n%!" ((now () -. t0) *. 1000.);
   let measure_needs out =
     List.iter
       (fun ((r, vs) : C.fact) ->
@@ -1265,11 +1318,15 @@ let olr_draw wid ~size ~page ~event =
         | _ -> ())
       out
   in
+  let t0 = now () in
+  let css = if rw.fresh then shell_css () else !css_scanned in
+  premeasure ~css page;
+  if rtrace then Printf.printf "olr glyphs measured: %.1f ms (%d)\n%!" ((now () -. t0) *. 1000.) (Hashtbl.length glyph_w);
   let rec go n ev acc =
     let r = vint (next_rid ()) in
     let w, h = size in
     let facts =
-      (if rw.fresh then [ ("sheet", [ vstr (shell_css ()) ]) ] else [])
+      (if rw.fresh then [ ("sheet", [ vstr css ]) ] else [])
       @ [ ("viewport", [ vint w; vint h ]) ]
       @ (if rw.maxd then [ ("maximized", []) ] else [])
       @ Hashtbl.fold (fun (f, g) gw l -> ("glyph", [ vint f; vstr g; vint gw ]) :: l) glyph_w []
@@ -1287,7 +1344,13 @@ let olr_draw wid ~size ~page ~event =
          close_out oc
      | None -> ());
     let i =
-      match rw.ist with Some i -> i | None -> C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init [])
+      match rw.ist with
+      | Some i -> i
+      | None ->
+          let t0 = now () in
+          let i = C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init []) in
+          if rtrace then Printf.printf "olr state made: %.1f ms\n%!" ((now () -. t0) *. 1000.);
+          i
     in
     let t0 = now () in
     match C.ist_tick i inputs with
@@ -1307,6 +1370,16 @@ let olr_draw wid ~size ~page ~event =
         let needs = List.exists (fun ((r, _) : C.fact) -> r = "need_glyph") out in
         let again = List.exists (fun ((r, _) : C.fact) -> r = "again") out in
         if needs then measure_needs out;
+        if rtrace && (needs || again) then
+          Printf.printf "  again:%s\n%!"
+            (String.concat ""
+               (List.filter_map
+                  (fun ((r, vs) : C.fact) ->
+                    match (r, vs) with
+                    | "need_glyph", [ C.VInt f; C.VStr g ] -> Some (Printf.sprintf " glyph %s %S" (Z.to_string f) g)
+                    | "again", _ -> Some " again"
+                    | _ -> None)
+                  out));
         if (needs || again) && n < 4 then go (n + 1) [] acc else (acc, out)
   in
   go 0 event []
@@ -1475,8 +1548,7 @@ let paint wid =
        | None -> ());
       nw_paint wid l;
       if rtrace then
-        Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms
-%!" ((t1 -. t0) *. 1000.) (String.length l)
+        Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms\n%!" ((t1 -. t0) *. 1000.) (String.length l)
           ((now () -. t1) *. 1000.)
   | None -> ()
 
@@ -1518,8 +1590,7 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
   match window_page w.wid with
   | None -> []
   | Some out ->
-      if rtrace then Printf.printf "page: %.1f ms
-%!" ((now () -. t0) *. 1000.);
+      if rtrace then Printf.printf "page: %.1f ms\n%!" ((now () -. t0) *. 1000.);
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
       let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
@@ -1528,8 +1599,7 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       nw_regions w.wid (regions_of rout);
       let t1 = now () in
       paint w.wid;
-      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms
-%!" ((now () -. t1) *. 1000.) ((now () -. t0) *. 1000.);
+      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((now () -. t1) *. 1000.) ((now () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
       app_evs
 

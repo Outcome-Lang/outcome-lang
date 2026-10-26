@@ -19,6 +19,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <windowsx.h>
+#include <thread>
 #include <vector>
 
 static const UINT OLR_PAINT = WM_APP + 21;
@@ -61,8 +62,24 @@ static bool has_family(const wchar_t *name) {
   return exists;
 }
 
+// The GPU's driver made ready on another thread while the first page is
+// worked out: the first window's render target would load it (most of the
+// 140 ms its first draw took). The device is kept, so the driver stays.
+static void warm_gpu() {
+  std::thread([] {
+    HMODULE m = LoadLibraryW(L"d3d11.dll");
+    if (!m) return;
+    typedef HRESULT(WINAPI * create_t)(void *, int, HMODULE, UINT, const void *, UINT, UINT, void **, void *, void **);
+    auto create = (create_t)(void *)GetProcAddress(m, "D3D11CreateDevice");
+    static void *dev = nullptr;
+    // hardware driver (1), with BGRA surfaces as Direct2D's (0x20), SDK version 7
+    if (create) create(nullptr, 1, nullptr, 0x20, nullptr, 0, 7, &dev, nullptr, nullptr);
+  }).detach();
+}
+
 static void ensure_d2d() {
   if (d2d) return;
+  warm_gpu();
   D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d);
   DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown **)&dwf);
   if (has_family(L"Segoe UI Variable Text")) sans = L"Segoe UI Variable Text";
@@ -561,8 +578,17 @@ extern "C" value ol_nw_paint(value vwid, value ops) {
     // drawn now (WM_PAINT waits for an empty queue, which a stream of
     // wheel turns or mouse moves never leaves)
     w->ops.assign(String_val(ops), caml_string_length(ops));
+    static const bool trace = getenv("OL_NATIVE_TRACE") != nullptr;
+    LARGE_INTEGER f, t0, t1, t2;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
     ensure_target(w);
+    QueryPerformanceCounter(&t1);
     draw(w);
+    QueryPerformanceCounter(&t2);
+    if (trace && (t2.QuadPart - t0.QuadPart) * 1000 / f.QuadPart >= 20)
+      fprintf(stdout, "  (target %.1f ms, draw %.1f ms)\n", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart,
+              (t2.QuadPart - t1.QuadPart) * 1000.0 / f.QuadPart), fflush(stdout);
     ValidateRect(w->hwnd, nullptr);
   }
   return Val_unit;
