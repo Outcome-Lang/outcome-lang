@@ -1706,7 +1706,7 @@ Ltac not_there H :=
   | In _ (map _ _) => let x := fresh in let E := fresh in let Hx := fresh in
                       apply in_map_iff in H as [x [E Hx]]; discriminate E
   | In _ (message_facts _ _ _ _) => apply message_facts_name in H; simpl in H; discriminate H
-  | In _ (ext_facts _ _ _) => apply ext_facts_name in H; simpl in H; discriminate H
+  | In _ (ext_facts _ _ _ _) => apply ext_facts_name in H; simpl in H; discriminate H
   | In _ (_ :: _) => simpl in H; not_there H
   end.
 
@@ -1790,7 +1790,8 @@ Proof.
 Qed.
 
 Definition platform_keys (S : schema) : list (rel * list nat) :=
-  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst (msgs S) ++ map fst (exts S)))
+  map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names))
+    (map fst (msgs S) ++ map fst (exts S) ++ map (fun j => fst (snd j)) (jsons S)))
   ++ pos_keys ++ [("random", []); ("time", [])].
 
 Lemma key_nil_iff : forall P r, key_holds P r [] <-> (forall vs1 vs2, P (r, vs1) -> P (r, vs2) -> vs1 = vs2).
@@ -1908,7 +1909,7 @@ Proof.
       apply in_app_or in H2 as [H2 | H2]; [exfalso; apply in_map_iff in H2 as [x [E _]]; inversion E; subst; discriminate Hn |].
       pose proof (message_facts_one _ _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
     + exfalso. destruct H1 as [E1 | []]. inversion E1; subst. discriminate Hn.
-    + pose proof (ext_facts_one _ _ _ _ _ H1 H2) as E. inversion E. reflexivity.
+    + pose proof (ext_facts_one _ _ _ _ _ _ H1 H2 eq_refl) as E. inversion E. reflexivity.
 Qed.
 
 (** ** Keys for a whole tick

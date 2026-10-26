@@ -92,6 +92,18 @@ module MakeOrderTac =
 
 module Nat =
  struct
+  (** val sub : int -> int -> int **)
+
+  let rec sub n0 m =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> n0)
+      (fun k ->
+      (fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> n0)
+        (fun l0 -> sub k l0)
+        m)
+      n0
+
   (** val ltb : int -> int -> bool **)
 
   let ltb n0 m =
@@ -119,6 +131,14 @@ module Nat =
     (fun fO fS n -> if n=0 then fO () else fS (n-1))
       (fun _ -> y)
       (fun y' -> fst (divmod x y' 0 y'))
+      y
+
+  (** val modulo : int -> int -> int **)
+
+  let modulo x y =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> x)
+      (fun y' -> sub y' (snd (divmod x y' 0 y')))
       y
  end
 
@@ -553,6 +573,12 @@ let rec nth_error l0 n0 =
                | [] -> None
                | _ :: l' -> nth_error l' n1)
     n0
+
+(** val rev : 'a1 list -> 'a1 list **)
+
+let rec rev = function
+| [] -> []
+| x :: l' -> app (rev l') (x :: [])
 
 (** val concat : 'a1 list list -> 'a1 list **)
 
@@ -8898,10 +8924,1091 @@ let decode schemas s =
       | None -> None)
    | None -> None)
 
+(** val int_chars : Big_int_Z.big_int -> char list **)
+
+let int_chars z0 =
+  (fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+    (fun _ -> '0' :: [])
+    (fun p -> rev (map digit_char (pos_digits p)))
+    (fun p -> '-' :: (rev (map digit_char (pos_digits p))))
+    z0
+
 (** val name_ok : string -> bool **)
 
 let name_ok name =
   negb (existsb (fun c -> Char.equal c ' ') (l name))
+
+type json =
+| JNull
+| JBool of bool
+| JNum of Big_int_Z.big_int option
+| JStr of string
+| JArr of json list
+| JObj of (string * json) list
+
+(** val is_ws : char -> bool **)
+
+let is_ws c =
+  (||)
+    ((||)
+      ((||) (Char.equal c ' ')
+        (Char.equal c
+          (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))
+      (Char.equal c
+        (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))
+    (Char.equal c
+      (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))
+
+(** val ws : char list -> char list **)
+
+let rec ws l0 = match l0 with
+| [] -> []
+| c :: r -> if is_ws c then ws r else l0
+
+(** val code : char -> Big_int_Z.big_int **)
+
+let code c =
+  Big_int_Z.big_int_of_int (nat_of_ascii c)
+
+(** val hexv : char -> Big_int_Z.big_int option **)
+
+let hexv c =
+  let n0 = code c in
+  if (&&)
+       (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))) n0)
+       (Z.leb n0
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))))
+  then Some
+         (Z.sub n0 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2
+           ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+           Big_int_Z.unit_big_int))))))
+  else if (&&)
+            (Z.leb
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              Big_int_Z.unit_big_int)))))) n0)
+            (Z.leb n0 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              Big_int_Z.unit_big_int)))))))
+       then Some
+              (Z.sub n0
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                (Big_int_Z.mult_int_big_int 2
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+       else if (&&)
+                 (Z.leb
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+                   n0)
+                 (Z.leb n0 (Big_int_Z.mult_int_big_int 2
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+            then Some
+                   (Z.sub n0
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int))))))
+            else None
+
+(** val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option **)
+
+let hex4 a b c d =
+  match hexv a with
+  | Some w ->
+    (match hexv b with
+     | Some x ->
+       (match hexv c with
+        | Some y ->
+          (match hexv d with
+           | Some z0 ->
+             Some
+               (Z.add
+                 (Z.add
+                   (Z.add
+                     (Z.mul (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))))))) w)
+                     (Z.mul (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))) x))
+                   (Z.mul (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))
+                     y))
+                 z0)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | None -> None
+
+(** val byte : Big_int_Z.big_int -> char **)
+
+let byte z0 =
+  ascii_of_nat (Z.to_nat z0)
+
+(** val utf8_of : Big_int_Z.big_int -> char list **)
+
+let utf8_of cp =
+  if Z.ltb cp (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+  then (byte cp) :: []
+  else if Z.ltb cp (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            Big_int_Z.unit_big_int)))))))))))
+       then (byte
+              (Z.add (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                Big_int_Z.unit_big_int)))))))
+                (Z.div cp (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))) :: (
+              (byte
+                (Z.add (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  Big_int_Z.unit_big_int)))))))
+                  (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    Big_int_Z.unit_big_int))))))))) :: [])
+       else if Z.ltb cp (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2
+                 Big_int_Z.unit_big_int))))))))))))))))
+            then (byte
+                   (Z.add (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int)))))))
+                     (Z.div cp (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int))))))))))))))) :: ((byte
+                                                                   (Z.add
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                    (Z.modulo
+                                                                    (Z.div cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: []))
+            else (byte
+                   (Z.add (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int)))))))
+                     (Z.div cp (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int))))))))))))))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo
+                         (Z.div cp (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           Big_int_Z.unit_big_int)))))))))))))
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: ((byte
+                                                               (Z.add
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 Big_int_Z.unit_big_int)))))))
+                                                                 (Z.modulo
+                                                                   (Z.div cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   Big_int_Z.unit_big_int))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: [])))
+
+(** val simple_esc : char -> char option **)
+
+let simple_esc c =
+  if Char.equal c '"'
+  then Some '"'
+  else if Char.equal c '\\'
+       then Some '\\'
+       else if Char.equal c '/'
+            then Some '/'
+            else if Char.equal c 'b'
+                 then Some
+                        (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ
+                          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                          0)))))))))
+                 else if Char.equal c 'f'
+                      then Some
+                             (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               0)))))))))))))
+                      else if Char.equal c 'n'
+                           then Some
+                                  (ascii_of_nat (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ 0)))))))))))
+                           else if Char.equal c 'r'
+                                then Some
+                                       (ascii_of_nat (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         0))))))))))))))
+                                else if Char.equal c 't'
+                                     then Some
+                                            (ascii_of_nat (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ 0))))))))))
+                                     else None
+
+(** val cons_all :
+    char list -> (char list * char list) option -> (char list * char list)
+    option **)
+
+let cons_all p = function
+| Some p0 -> let (s, r) = p0 in Some ((app p s), r)
+| None -> None
+
+(** val high : Big_int_Z.big_int -> bool **)
+
+let high cp =
+  (&&)
+    (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))) cp)
+    (Z.leb cp
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))))
+
+(** val low : Big_int_Z.big_int -> bool **)
+
+let low cp =
+  (&&)
+    (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))) cp)
+    (Z.leb cp
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))))
+
+(** val pstr : char list -> (char list * char list) option **)
+
+let rec pstr = function
+| [] -> None
+| c :: r ->
+  if Char.equal c '"'
+  then Some ([], r)
+  else if Char.equal c '\\'
+       then (match r with
+             | [] -> None
+             | e :: r1 ->
+               (match simple_esc e with
+                | Some b -> cons_all (b :: []) (pstr r1)
+                | None ->
+                  if Char.equal e 'u'
+                  then (match r1 with
+                        | [] -> None
+                        | h1 :: l1 ->
+                          (match l1 with
+                           | [] -> None
+                           | h2 :: l2 ->
+                             (match l2 with
+                              | [] -> None
+                              | h3 :: l3 ->
+                                (match l3 with
+                                 | [] -> None
+                                 | h4 :: r2 ->
+                                   (match hex4 h1 h2 h3 h4 with
+                                    | Some cp ->
+                                      if high cp
+                                      then (match r2 with
+                                            | [] -> None
+                                            | b1 :: l4 ->
+                                              (match l4 with
+                                               | [] -> None
+                                               | b2 :: l5 ->
+                                                 (match l5 with
+                                                  | [] -> None
+                                                  | k1 :: l6 ->
+                                                    (match l6 with
+                                                     | [] -> None
+                                                     | k2 :: l7 ->
+                                                       (match l7 with
+                                                        | [] -> None
+                                                        | k3 :: l8 ->
+                                                          (match l8 with
+                                                           | [] -> None
+                                                           | k4 :: r3 ->
+                                                             if (&&)
+                                                                  (Char.equal
+                                                                    b1 '\\')
+                                                                  (Char.equal
+                                                                    b2 'u')
+                                                             then (match 
+                                                                   hex4 k1 k2
+                                                                    k3 k4 with
+                                                                   | Some lo ->
+                                                                    if low lo
+                                                                    then 
+                                                                    cons_all
+                                                                    (utf8_of
+                                                                    (Z.add
+                                                                    (Z.add
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))))))))))
+                                                                    (Z.mul
+                                                                    (Z.sub cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    Big_int_Z.unit_big_int))))))))))))))))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))))))
+                                                                    (Z.sub lo
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    Big_int_Z.unit_big_int))))))))))))))))))
+                                                                    (pstr r3)
+                                                                    else None
+                                                                   | None ->
+                                                                    None)
+                                                             else None))))))
+                                      else if low cp
+                                           then None
+                                           else cons_all (utf8_of cp)
+                                                  (pstr r2)
+                                    | None -> None)))))
+                  else None))
+       else if Nat.ltb (nat_of_ascii c) (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))))))))))))))))))))))))
+            then None
+            else cons_all (c :: []) (pstr r)
+
+(** val int_part : char list -> (Big_int_Z.big_int * char list) option **)
+
+let int_part l0 = match l0 with
+| [] -> None
+| c :: r ->
+  if Char.equal c '-'
+  then (match dec_nat r with
+        | Some p -> let (z0, rest) = p in Some ((Z.opp z0), rest)
+        | None -> None)
+  else dec_nat l0
+
+(** val digits1 : char list -> char list option **)
+
+let digits1 l0 =
+  let (ds, rest) = take_digits l0 in
+  (match ds with
+   | [] -> None
+   | _ :: _ -> Some rest)
+
+(** val frac_exp : char list -> (bool * char list) option **)
+
+let frac_exp l0 =
+  let after_frac =
+    match l0 with
+    | [] -> Some (true, l0)
+    | c :: r ->
+      if Char.equal c '.'
+      then (match digits1 r with
+            | Some r' -> Some (false, r')
+            | None -> None)
+      else Some (true, l0)
+  in
+  (match after_frac with
+   | Some p ->
+     let (isint, l2) = p in
+     (match l2 with
+      | [] -> Some (isint, l2)
+      | c :: r ->
+        if (||) (Char.equal c 'e') (Char.equal c 'E')
+        then let r' =
+               match r with
+               | [] -> r
+               | s :: r2 ->
+                 if (||) (Char.equal s '+') (Char.equal s '-') then r2 else r
+             in
+             (match digits1 r' with
+              | Some r3 -> Some (false, r3)
+              | None -> None)
+        else Some (isint, l2))
+   | None -> None)
+
+(** val pnum : char list -> (json * char list) option **)
+
+let pnum l0 =
+  match int_part l0 with
+  | Some p ->
+    let (z0, r) = p in
+    (match frac_exp r with
+     | Some p0 ->
+       let (b, r') = p0 in
+       if b then Some ((JNum (Some z0)), r') else Some ((JNum None), r')
+     | None -> None)
+  | None -> None
+
+(** val lit0 : char list -> char list -> char list option **)
+
+let rec lit0 w l0 =
+  match w with
+  | [] -> Some l0
+  | a :: w' ->
+    (match l0 with
+     | [] -> None
+     | c :: l' -> if Char.equal a c then lit0 w' l' else None)
+
+(** val opens : char -> bool **)
+
+let opens c =
+  (||)
+    ((||)
+      ((||)
+        ((||) ((||) (Char.equal c '{') (Char.equal c '[')) (Char.equal c '"'))
+        (Char.equal c 't'))
+      (Char.equal c 'f'))
+    (Char.equal c 'n')
+
+(** val pv : int -> char list -> (json * char list) option **)
+
+let rec pv n0 l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match ws l0 with
+    | [] -> None
+    | c :: r ->
+      if opens c
+      then if Char.equal c '{'
+           then (match ws r with
+                 | [] -> None
+                 | d :: r' ->
+                   if Char.equal d '}'
+                   then Some ((JObj []), r')
+                   else pmem n1 (d :: r') [])
+           else if Char.equal c '['
+                then (match ws r with
+                      | [] -> None
+                      | d :: r' ->
+                        if Char.equal d ']'
+                        then Some ((JArr []), r')
+                        else pel n1 (d :: r') [])
+                else if Char.equal c '"'
+                     then (match pstr r with
+                           | Some p ->
+                             let (s, r') = p in
+                             Some ((JStr
+                             ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                               s)),
+                             r')
+                           | None -> None)
+                     else if Char.equal c 't'
+                          then (match lit0 ('r' :: ('u' :: ('e' :: []))) r with
+                                | Some r' -> Some ((JBool true), r')
+                                | None -> None)
+                          else if Char.equal c 'f'
+                               then (match lit0
+                                             ('a' :: ('l' :: ('s' :: ('e' :: []))))
+                                             r with
+                                     | Some r' -> Some ((JBool false), r')
+                                     | None -> None)
+                               else (match lit0 ('u' :: ('l' :: ('l' :: [])))
+                                             r with
+                                     | Some r' -> Some (JNull, r')
+                                     | None -> None)
+      else pnum (c :: r))
+    n0
+
+(** val pel : int -> char list -> json list -> (json * char list) option **)
+
+and pel n0 l0 acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match pv n1 l0 with
+    | Some p ->
+      let (v, r) = p in
+      (match ws r with
+       | [] -> None
+       | c :: r' ->
+         if Char.equal c ','
+         then pel n1 r' (v :: acc)
+         else if Char.equal c ']'
+              then Some ((JArr (rev (v :: acc))), r')
+              else None)
+    | None -> None)
+    n0
+
+(** val pmem :
+    int -> char list -> (string * json) list -> (json * char list) option **)
+
+and pmem n0 l0 acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match ws l0 with
+    | [] -> None
+    | c :: r ->
+      if Char.equal c '"'
+      then (match pstr r with
+            | Some p ->
+              let (k, r1) = p in
+              (match ws r1 with
+               | [] -> None
+               | d :: r2 ->
+                 if Char.equal d ':'
+                 then (match pv n1 r2 with
+                       | Some p0 ->
+                         let (v, r3) = p0 in
+                         (match ws r3 with
+                          | [] -> None
+                          | e :: r4 ->
+                            if Char.equal e ','
+                            then pmem n1 r4
+                                   ((((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                                       k),
+                                   v) :: acc)
+                            else if Char.equal e '}'
+                                 then Some ((JObj
+                                        (rev
+                                          ((((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                                              k),
+                                          v) :: acc))),
+                                        r4)
+                                 else None)
+                       | None -> None)
+                 else None)
+            | None -> None)
+      else None)
+    n0
+
+(** val jparse : string -> json option **)
+
+let jparse s =
+  let l0 = l s in
+  (match pv (Stdlib.Int.succ (length l0)) l0 with
+   | Some p ->
+     let (j, r) = p in (match ws r with
+                        | [] -> Some j
+                        | _ :: _ -> None)
+   | None -> None)
+
+(** val jval : ty -> json -> value option **)
+
+let jval t0 j =
+  match t0 with
+  | TBool -> (match j with
+              | JBool b -> Some (VBool b)
+              | _ -> None)
+  | TInt ->
+    (match j with
+     | JNum z0 -> (match z0 with
+                   | Some z1 -> Some (VInt z1)
+                   | None -> None)
+     | _ -> None)
+  | TStr -> (match j with
+             | JStr s -> Some (VStr s)
+             | _ -> None)
+  | _ -> None
+
+(** val named : string -> (string * json) list -> (string * json) list **)
+
+let named f kvs =
+  filter (fun kv ->
+    (fun (a : string) b -> a == b || String.equal a b) (fst kv) f) kvs
+
+(** val json_fields :
+    (string * ty) list -> (string * json) list -> value list option **)
+
+let rec json_fields fs kvs =
+  match fs with
+  | [] -> Some []
+  | p :: fs' ->
+    let (f, t0) = p in
+    (match named f kvs with
+     | [] -> None
+     | p0 :: l0 ->
+       let (_, j) = p0 in
+       (match l0 with
+        | [] ->
+          (match jval t0 j with
+           | Some v ->
+             (match json_fields fs' kvs with
+              | Some vs -> Some (v :: vs)
+              | None -> None)
+           | None -> None)
+        | _ :: _ -> None))
+
+(** val json_get : (string * ty) list -> string -> value list option **)
+
+let json_get fs s =
+  match jparse s with
+  | Some j -> (match j with
+               | JObj kvs -> json_fields fs kvs
+               | _ -> None)
+  | None -> None
+
+(** val hexd : int -> char **)
+
+let hexd d =
+  ascii_of_nat
+    (if Nat.ltb d (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))
+     then add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))))))))))))))))) d
+     else add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+            d)
+
+(** val esc_char0 : char -> char list **)
+
+let esc_char0 c =
+  if Char.equal c '"'
+  then '\\' :: ('"' :: [])
+  else if Char.equal c '\\'
+       then '\\' :: ('\\' :: [])
+       else if Nat.ltb (nat_of_ascii c) (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))))))))))))))))))))))))
+            then '\\' :: ('u' :: ('0' :: ('0' :: ((hexd
+                                                    (Nat.div (nat_of_ascii c)
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      0)))))))))))))))))) :: (
+                   (hexd
+                     (Nat.modulo (nat_of_ascii c) (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       0)))))))))))))))))) :: [])))))
+            else c :: []
+
+(** val str_chars : string -> char list **)
+
+let str_chars s =
+  '"' :: (app (flat_map esc_char0 (l s)) ('"' :: []))
+
+(** val val_chars : value -> char list **)
+
+let val_chars = function
+| VBool b -> if b then l "true" else l "false"
+| VInt z0 -> int_chars z0
+| VStr s -> str_chars s
+| _ -> l "null"
+
+(** val mem_chars : string list -> value list -> char list **)
+
+let rec mem_chars fs vs =
+  match fs with
+  | [] -> []
+  | f :: fs' ->
+    (match fs' with
+     | [] ->
+       (match vs with
+        | [] -> []
+        | v :: vs' ->
+          (match vs' with
+           | [] -> app (str_chars f) (':' :: (val_chars v))
+           | _ :: _ ->
+             app (str_chars f)
+               (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+     | _ :: _ ->
+       (match vs with
+        | [] -> []
+        | v :: vs' ->
+          app (str_chars f)
+            (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+
+(** val json_enc : (string * ty) list -> value list -> string **)
+
+let json_enc fs vs =
+  (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+    ('{' :: (app (mem_chars (map fst fs) vs) ('}' :: [])))
 
 (** val split_chars : char -> char list -> char list list **)
 
@@ -8913,7 +10020,7 @@ let rec split_chars c = function
   then [] :: rest
   else (match rest with
         | [] -> (x :: []) :: []
-        | w :: ws -> (x :: w) :: ws)
+        | w :: ws0 -> (x :: w) :: ws0)
 
 (** val split_ref : char -> string -> string list **)
 
@@ -8942,9 +10049,9 @@ let str_cut c s =
 
         (c, "")) rest))
 
-(** val hexv : char -> int option **)
+(** val hexv0 : char -> int option **)
 
-let hexv c =
+let hexv0 c =
   let n0 = nat_of_ascii c in
   if (&&)
        ((<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -9184,9 +10291,9 @@ let rec dec_chars plus = function
                (match l1 with
                 | [] -> '%' :: (dec_chars plus r)
                 | b :: r2 ->
-                  (match hexv a with
+                  (match hexv0 a with
                    | Some x ->
-                     (match hexv b with
+                     (match hexv0 b with
                       | Some y ->
                         (ascii_of_nat
                           (add
@@ -9365,16 +10472,88 @@ let message_facts s rid c text =
   | None -> []
 
 type schema = { msgs : (string * ty list) list;
-                exts : (string * ty list) list; contract : props }
+                exts : (string * ty list) list; contract : props;
+                jsons : (string * (string * (string * ty) list)) list }
+
+(** val last2 : value list -> ((value list * value) * value) option **)
+
+let rec last2 = function
+| [] -> None
+| v :: r ->
+  (match r with
+   | [] ->
+     (match last2 r with
+      | Some p ->
+        let (p0, b) = p in let (pre, a) = p0 in Some (((v :: pre), a), b)
+      | None -> None)
+   | b :: l0 ->
+     (match l0 with
+      | [] -> Some (([], v), b)
+      | _ :: _ ->
+        (match last2 r with
+         | Some p ->
+           let (p0, b0) = p in let (pre, a) = p0 in Some (((v :: pre), a), b0)
+         | None -> None)))
+
+(** val json_facts :
+    (string * (string * (string * ty) list)) list -> string ->
+    Big_int_Z.big_int -> value list -> db **)
+
+let json_facts j name rid vs =
+  match lookup j name with
+  | Some p ->
+    let (data, fs) = p in
+    (match last2 vs with
+     | Some p0 ->
+       let (p1, v) = p0 in
+       let (pre, v0) = p1 in
+       (match v0 with
+        | VInt st ->
+          (match v with
+           | VStr body0 ->
+             if (||)
+                  ((||) (mem0 data platform_names)
+                    ((fun (a : string) b -> a == b || String.equal a b) data
+                      name))
+                  (negb
+                    ((&&)
+                      (Z.leb (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        Big_int_Z.unit_big_int))))))) st)
+                      (Z.ltb st (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        Big_int_Z.unit_big_int)))))))))))
+             then []
+             else (match json_get fs body0 with
+                   | Some ws0 -> (data, ((VInt rid) :: (app pre ws0))) :: []
+                   | None -> [])
+           | _ -> [])
+        | _ -> [])
+     | None -> [])
+  | None -> []
 
 (** val ext_facts :
-    (string * ty list) list -> Big_int_Z.big_int -> string -> db **)
+    (string * ty list) list -> (string * (string * (string * ty) list)) list
+    -> Big_int_Z.big_int -> string -> db **)
 
-let ext_facts x rid text =
+let ext_facts x j rid text =
   match decode x text with
   | Some p ->
     let (name, vs) = p in
-    if mem0 name platform_names then [] else (name, ((VInt rid) :: vs)) :: []
+    if mem0 name platform_names
+    then []
+    else (name, ((VInt rid) :: vs)) :: (json_facts j name rid vs)
   | None -> []
 
 (** val expand_event : schema -> event -> db **)
@@ -9417,7 +10596,7 @@ let expand_event s = function
                          (message_facts s.msgs rid c text))
 | EvWsClose (rid, _, c) ->
   ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
-| EvExtern (rid, _, text) -> ext_facts s.exts rid text
+| EvExtern (rid, _, text) -> ext_facts s.exts s.jsons rid text
 
 (** val text_ok : value -> bool **)
 
@@ -10384,7 +11563,8 @@ let platform_keys s =
     (map (fun r -> (r, []))
       (app single_rels
         (filter (fun n0 -> negb (mem0 n0 platform_names))
-          (app (map fst s.msgs) (map fst s.exts)))))
+          (app (map fst s.msgs)
+            (app (map fst s.exts) (map (fun j -> fst (snd j)) s.jsons))))))
     (app pos_keys (("random", []) :: (("time", []) :: [])))
 
 (** val role_of : reldecl list -> rel -> role option **)
@@ -11597,9 +12777,9 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-(** val high : rlab **)
+(** val high0 : rlab **)
 
-let high =
+let high0 =
   { lrow = false; lcols = [] }
 
 (** val plab_of : labeling -> rel -> plab **)
@@ -11607,7 +12787,7 @@ let high =
 let plab_of l0 r =
   match lookup l0 r with
   | Some p -> p
-  | None -> { pkey = None; pparts = []; pdef = high }
+  | None -> { pkey = None; pparts = []; pdef = high0 }
 
 (** val lab_of : labeling -> rel -> rlab **)
 

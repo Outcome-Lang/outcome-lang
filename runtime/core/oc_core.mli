@@ -51,6 +51,8 @@ module MakeOrderTac :
 
 module Nat :
  sig
+  val sub : int -> int -> int
+
   val ltb : int -> int -> bool
 
   val compare : int -> int -> comparison
@@ -58,6 +60,8 @@ module Nat :
   val divmod : int -> int -> int -> int -> int * int
 
   val div : int -> int -> int
+
+  val modulo : int -> int -> int
  end
 
 module Pos :
@@ -123,6 +127,8 @@ val firstn : int -> 'a1 list -> 'a1 list
 val skipn : int -> 'a1 list -> 'a1 list
 
 val nth_error : 'a1 list -> int -> 'a1 option
+
+val rev : 'a1 list -> 'a1 list
 
 val concat : 'a1 list list -> 'a1 list
 
@@ -2601,7 +2607,85 @@ val take_name : char list -> char list * char list
 
 val decode : (string * ty list) list -> string -> (string * value list) option
 
+val int_chars : Big_int_Z.big_int -> char list
+
 val name_ok : string -> bool
+
+type json =
+| JNull
+| JBool of bool
+| JNum of Big_int_Z.big_int option
+| JStr of string
+| JArr of json list
+| JObj of (string * json) list
+
+val is_ws : char -> bool
+
+val ws : char list -> char list
+
+val code : char -> Big_int_Z.big_int
+
+val hexv : char -> Big_int_Z.big_int option
+
+val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option
+
+val byte : Big_int_Z.big_int -> char
+
+val utf8_of : Big_int_Z.big_int -> char list
+
+val simple_esc : char -> char option
+
+val cons_all :
+  char list -> (char list * char list) option -> (char list * char list)
+  option
+
+val high : Big_int_Z.big_int -> bool
+
+val low : Big_int_Z.big_int -> bool
+
+val pstr : char list -> (char list * char list) option
+
+val int_part : char list -> (Big_int_Z.big_int * char list) option
+
+val digits1 : char list -> char list option
+
+val frac_exp : char list -> (bool * char list) option
+
+val pnum : char list -> (json * char list) option
+
+val lit0 : char list -> char list -> char list option
+
+val opens : char -> bool
+
+val pv : int -> char list -> (json * char list) option
+
+val pel : int -> char list -> json list -> (json * char list) option
+
+val pmem :
+  int -> char list -> (string * json) list -> (json * char list) option
+
+val jparse : string -> json option
+
+val jval : ty -> json -> value option
+
+val named : string -> (string * json) list -> (string * json) list
+
+val json_fields :
+  (string * ty) list -> (string * json) list -> value list option
+
+val json_get : (string * ty) list -> string -> value list option
+
+val hexd : int -> char
+
+val esc_char0 : char -> char list
+
+val str_chars : string -> char list
+
+val val_chars : value -> char list
+
+val mem_chars : string list -> value list -> char list
+
+val json_enc : (string * ty) list -> value list -> string
 
 val split_chars : char -> char list -> char list list
 
@@ -2611,7 +2695,7 @@ val str_split : char -> string -> string list
 
 val str_cut : char -> string -> string * string
 
-val hexv : char -> int option
+val hexv0 : char -> int option
 
 val dec_chars : bool -> char list -> char list
 
@@ -2660,9 +2744,18 @@ val message_facts :
   -> db
 
 type schema = { msgs : (string * ty list) list;
-                exts : (string * ty list) list; contract : props }
+                exts : (string * ty list) list; contract : props;
+                jsons : (string * (string * (string * ty) list)) list }
 
-val ext_facts : (string * ty list) list -> Big_int_Z.big_int -> string -> db
+val last2 : value list -> ((value list * value) * value) option
+
+val json_facts :
+  (string * (string * (string * ty) list)) list -> string ->
+  Big_int_Z.big_int -> value list -> db
+
+val ext_facts :
+  (string * ty list) list -> (string * (string * (string * ty) list)) list ->
+  Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
 
@@ -3057,7 +3150,7 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-val high : rlab
+val high0 : rlab
 
 val plab_of : labeling -> rel -> plab
 

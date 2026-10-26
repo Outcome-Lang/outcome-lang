@@ -585,7 +585,7 @@ let rec parse_decl s =
         | IDENT "secret" -> advance s; NSecret (ident s)
         | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
       in
-      let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None in
+      let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None and reply = ref None in
       let rec clauses () =
         match (peek s, peek2 s) with
         | SYM ".", _ -> ()
@@ -601,6 +601,23 @@ let rec parse_decl s =
             expect_sym s "=";
             headers := (h, sep_by s part "++") :: !headers;
             clauses ()
+        | IDENT "reply", IDENT "json" ->
+            let rp = pos s in
+            if !reply <> None then error rp "%s has one reply clause" nname;
+            advance s;
+            advance s;
+            expect_sym s "(";
+            let fs =
+              list_until s
+                (fun s ->
+                  let f = ident s in
+                  expect_sym s ":";
+                  (f, parse_type s))
+                ")"
+            in
+            expect_sym s ")";
+            reply := Some (fs, rp);
+            clauses ()
         | IDENT "when", _ ->
             if !whn <> None then error (pos s) "%s has one when clause" nname;
             advance s;
@@ -614,7 +631,7 @@ let rec parse_decl s =
             clauses ()
         | t, _ ->
             error (pos s)
-              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., or the end (.) but found %s"
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
               (show_token t)
       in
       clauses ();
@@ -622,7 +639,7 @@ let rec parse_decl s =
       let nmethod, nurl =
         match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
       in
-      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; npos = p }
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nreply = !reply; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;

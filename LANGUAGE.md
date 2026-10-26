@@ -1158,16 +1158,32 @@ to net answer(id: int, question: str, model = "small")
   header "Authorization" = "Bearer " ++ secret ANSWER_KEY
   id from request.rid
   question from form.value[key = "q"], "Answer briefly: "
-  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST".
+  when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST"
+  reply json(answer: str, tokens: int).
 
 answer(rid, rid, "Answer briefly: " ++ q) :- request(rid, "POST", "/ask"), form(rid, "q", q), q != "".
-next answered(id, b) :- answer_reply(_, id, _, 200, b), asked(id, _), not answered(id, _).
+next answered(id, a) :- answer_data(_, id, _, a, _), asked(id, _), not answered(id, _).
 ```
 
 `answer` is an output relation, `answer(rid, id, question)`: the tick, then the fields the
 program fills in. Each of its facts is a request. The reply comes back on a later tick as
 the input `answer_reply(rid, id, question, status, body)`, with the fields exactly as they
 were sent. Status 0 means there was no reply, and the body says why.
+
+`reply json(...)` declares the shape of a successful reply. When the status is 2xx and the
+body is a JSON object with those fields, of those types (`int`, `str`, `bool`), the same
+tick also gets `answer_data(rid, id, question, answer, tokens)`: the request's fields, then
+the reply's. A body that is not JSON, lacks a field, has one of another type (an `int`
+field takes an integer: `3`, not `3.0` or `"3"`), or names a declared field twice gives no
+`answer_data` fact; `answer_reply` still comes. Other fields of the body, and anything
+nested, are left out. The verified JSON decoder in `theories/Json.v` does the decoding,
+as part of the platform's inputs (`Platform.ext_facts`). Strings come in as UTF-8, with
+every escape decoded, and an escape for half a surrogate pair is refused. The decoder is
+proved to give values of the declared types, exactly the declared fields of the object
+the body parses to, and to decode the canonical encoding of any record.
+`runtime/test/json_agrees.ml` compares it with Python's `json` module on random
+documents. A program no longer has to pull fields out of a body with `fold` over
+`chars`.
 
 The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
 except the fields from the contract alone:
@@ -1466,6 +1482,7 @@ l is str, but S's is int: a partition column has one type`.
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
+| JSON reply decoder (`json_get`, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields, decodes every canonical encoding); `json_agrees.ml` compares it with Python's `json` on 20k random documents |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |

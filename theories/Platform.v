@@ -19,7 +19,7 @@
     definitions. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia Arith.
-From OC Require Import Types Expr Rules Safety Semantics Props Protocol.
+From OC Require Import Types Expr Rules Safety Semantics Props Protocol Json.
 Import ListNotations.
 Open Scope string_scope.
 
@@ -178,13 +178,40 @@ Definition message_facts (S : list (string * list ty)) (rid c : Z) (text : strin
     ([msgs]), the messages its ports (external handlers it runs) may send
     ([exts], each as the fact [name(rid, fields...)]), and what each port
     message must meet to be let in ([contract]: properties of those
-    relations, about their own columns). *)
-Record schema := { msgs : list (string * list ty); exts : list (string * list ty); contract : props }.
+    relations, about their own columns), and the replies to outbound
+    requests whose bodies are JSON of a declared shape ([jsons]: the reply's
+    relation, the relation of its data, and the data's fields). *)
+Record schema := {
+  msgs : list (string * list ty);
+  exts : list (string * list ty);
+  contract : props;
+  jsons : list (string * (string * list (string * ty)))
+}.
 
-(** A port's message, decoded like a client's, as [name(rid, fields...)]. *)
-Definition ext_facts (X : list (string * list ty)) (rid : Z) (text : string) : db :=
+(** A reply [name(rid, fields..., status, body)] whose status is 2xx and
+    whose body is a JSON object with the declared fields ([Json.json_get])
+    also gives [data(rid, fields..., values...)]: one fact, of a relation
+    that is neither the reply's nor the platform's. *)
+Fixpoint last2 (vs : list value) : option (list value * value * value) :=
+  match vs with
+  | [a; b] => Some ([], a, b)
+  | v :: r => match last2 r with Some (pre, a, b) => Some (v :: pre, a, b) | None => None end
+  | [] => None
+  end.
+
+Definition json_facts (J : list (string * (string * list (string * ty)))) (name : string) (rid : Z) (vs : list value) : db :=
+  match lookup J name, last2 vs with
+  | Some (data, fs), Some (pre, VInt st, VStr body) =>
+      if mem data platform_names || String.eqb data name || negb ((200 <=? st)%Z && (st <? 300)%Z) then []
+      else match json_get fs body with Some ws => [(data, VInt rid :: pre ++ ws)] | None => [] end
+  | _, _ => []
+  end.
+
+(** A port's message, decoded like a client's, as [name(rid, fields...)];
+    a reply with JSON data, also the data ([json_facts]). *)
+Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (string * ty)))) (rid : Z) (text : string) : db :=
   match decode X text with
-  | Some (name, vs) => if mem name platform_names then [] else [(name, VInt rid :: vs)]
+  | Some (name, vs) => if mem name platform_names then [] else (name, VInt rid :: vs) :: json_facts J name rid vs
   | None => []
   end.
 
@@ -211,7 +238,7 @@ Definition expand_event (S : schema) (ev : event) : db :=
              (numbered 0 (firstn max_words (nonempty (str_split " "%char text))))
       ++ message_facts (msgs S) rid c text
   | EvWsClose rid _ c => [("ws_close", [VInt rid; VInt c])]
-  | EvExtern rid _ text => ext_facts (exts S) rid text
+  | EvExtern rid _ text => ext_facts (exts S) (jsons S) rid text
   end.
 
 (** A string a program receives is UTF-8 text ([Expr.utf8_valid]): a fact
@@ -306,20 +333,41 @@ Proof.
   destruct H as [<- | []]. exact E.
 Qed.
 
-Lemma ext_facts_name : forall X rid text f, In f (ext_facts X rid text) -> mem (fst f) platform_names = false.
+Lemma json_facts_shape : forall J name rid vs f, In f (json_facts J name rid vs) ->
+  mem (fst f) platform_names = false /\ fst f <> name /\ json_facts J name rid vs = [f].
 Proof.
-  unfold ext_facts. intros X rid text f H.
-  destruct (decode X text) as [[name vs]|]; [| contradiction].
-  destruct (mem name platform_names) eqn:E; [contradiction |].
-  destruct H as [<- | []]. exact E.
+  unfold json_facts. intros J name rid vs f H.
+  destruct (lookup J name) as [[data fs]|]; [| contradiction].
+  destruct (last2 vs) as [[[pre a] b]|]; [| contradiction].
+  destruct a; try contradiction. destruct b; try contradiction.
+  destruct (mem data platform_names) eqn:Em; [contradiction |].
+  destruct (String.eqb data name) eqn:Ee; [contradiction |].
+  destruct (negb _); [contradiction |].
+  destruct (json_get fs s) as [ws|]; [| contradiction].
+  destruct H as [<- | []]. simpl. split; [exact Em | split; [| reflexivity]].
+  intros E. subst. rewrite String.eqb_refl in Ee. discriminate.
 Qed.
 
-Lemma ext_facts_one : forall X rid text f g, In f (ext_facts X rid text) -> In g (ext_facts X rid text) -> f = g.
+Lemma ext_facts_name : forall X J rid text f, In f (ext_facts X J rid text) -> mem (fst f) platform_names = false.
 Proof.
-  unfold ext_facts. intros X rid text f g Hf Hg.
+  unfold ext_facts. intros X J rid text f H.
+  destruct (decode X text) as [[name vs]|]; [| contradiction].
+  destruct (mem name platform_names) eqn:E; [contradiction |].
+  destruct H as [<- | H]; [exact E |]. exact (proj1 (json_facts_shape _ _ _ _ _ H)).
+Qed.
+
+(** At most one fact of each relation: the reply, and its data. *)
+Lemma ext_facts_one : forall X J rid text f g, In f (ext_facts X J rid text) -> In g (ext_facts X J rid text) ->
+  fst f = fst g -> f = g.
+Proof.
+  unfold ext_facts. intros X J rid text f g Hf Hg Hn.
   destruct (decode X text) as [[n vs]|]; [| contradiction].
   destruct (mem n platform_names); [contradiction |].
-  destruct Hf as [<- | []]. destruct Hg as [<- | []]. reflexivity.
+  destruct Hf as [<- | Hf]; destruct Hg as [<- | Hg]; [reflexivity | | |].
+  - destruct (json_facts_shape _ _ _ _ _ Hg) as [_ [Hne _]]. simpl in Hn. exfalso. apply Hne. symmetry. exact Hn.
+  - destruct (json_facts_shape _ _ _ _ _ Hf) as [_ [Hne _]]. simpl in Hn. exfalso. apply Hne. exact Hn.
+  - destruct (json_facts_shape _ _ _ _ _ Hf) as [_ [_ E]]. rewrite E in Hg.
+    destruct Hg as [<- | []]. reflexivity.
 Qed.
 
 (** A fact that meets its contract satisfies the contract's properties. *)

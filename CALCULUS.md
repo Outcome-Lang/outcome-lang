@@ -177,6 +177,7 @@ sources contain no `Admitted`.
 | `theories/Live.v` | `eventually` certificates (`lcheck`) | `eventually_met`: a goal is made by the deadline on every run |
 | `theories/Platform.v` | input facts from raw events (`inputs_of`), port contracts | `reach_ev_props`, `reach_ev_outputs`, `platform_keys_hold`, `inputs_inv` |
 | `theories/Protocol.v` | the typed message codec | `decode_encode`, `encode_decode`, `decode_typed` |
+| `theories/Json.v` | the JSON decoder for `to net` replies | `json_get_typed`, `json_get_spec`, `json_get_enc` |
 | `theories/Replica.v` | shared state and its client copies | `replica_correct`, `replica_props`, `scoped_correct`, `scoped_props`, `import_sound` |
 | `theories/Cache.v` | proof obligations on slices of a program | a sliced obligation holds exactly when it holds of the whole program |
 | `theories/Flow.v` | outbound contracts (`flow_check`) | `flow_check_sound`: requests depend only on what their contract lists |

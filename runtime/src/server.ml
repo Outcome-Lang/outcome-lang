@@ -530,7 +530,7 @@ type outcome = Committed of db | Failed of string
 
 (* What the platform knows of the program (Platform.schema): its clients'
    messages, its ports' messages, and their contracts. *)
-let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; contract = p.Elab.contracts }
+let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; contract = p.Elab.contracts; jsons = p.Elab.jsons }
 
 (* The input facts of one event, as the verified core defines them
    ([Platform.inputs_of]); names are interned so that the evaluator's name

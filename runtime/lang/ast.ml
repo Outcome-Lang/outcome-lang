@@ -145,6 +145,9 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  nreply : ((string * sty) list * pos) option;
+      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
+         which come in as NAME_data (theories/Json.v) *)
   npos : pos;
 }
 

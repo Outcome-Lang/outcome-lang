@@ -84,6 +84,8 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
+  jsons : (string * (string * (string * C.ty) list)) list;
+      (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
@@ -2112,12 +2114,17 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     h ^ " = " ^ String.concat " ++ " (List.map (function NLit t -> Printf.sprintf "%S" t | NSecret k -> "secret " ^ k) parts)
   in
   let report =
-    Printf.sprintf "%s: %s %s; %s; sent when %s%s" s n.nmethod n.nurl
+    Printf.sprintf "%s: %s %s; %s; sent when %s%s%s" s n.nmethod n.nurl
       (String.concat "; "
          (List.map (fun (f, _) -> f ^ " from " ^ srcs (from_of f)) free
           @ List.map (fun (f, v) -> f ^ " = " ^ Zint.show_value v) fixed))
       (srcs w)
       (match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      (match n.nreply with
+       | None -> ""
+       | Some (fs, _) ->
+           Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
+             (String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs)) s)
   in
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
    report)
@@ -2532,10 +2539,10 @@ let compile ?(file = "") (src : string) : program =
             (* an outbound request is an output: the tick, then the fields the
                program fills in; its reply comes back on a later tick as the
                input NAME_reply: the tick, the same fields, the status and body *)
-            let reply = n.nname ^ "_reply" in
+            let reply = n.nname ^ "_reply" and data = n.nname ^ "_data" in
             List.iter
               (fun r -> if List.mem_assoc r acc then error n.npos "%s is declared twice" r)
-              [ n.nname; reply ];
+              ([ n.nname; reply ] @ if n.nreply <> None then [ data ] else []);
             let free =
               List.filter_map
                 (fun (f, nf, fp) ->
@@ -2550,6 +2557,23 @@ let compile ?(file = "") (src : string) : program =
             acc
             @ [ (n.nname, { role = ROutput; cols = ("rid", TyInt) :: free; rpos = n.npos });
                 (reply, { role = RInput; cols = (("rid", TyInt) :: free) @ [ ("status", TyInt); ("body", TyStr) ]; rpos = n.npos }) ]
+            (* the reply's JSON data, when it has the declared fields: the tick,
+               the request's fields, then the reply's *)
+            @ (match n.nreply with
+            | None -> []
+            | Some (fs, rp) ->
+                List.iter
+                  (fun (f, t) ->
+                    if f = "rid" || List.mem_assoc f free then
+                      error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
+                    match t with
+                    | TyInt | TyStr | TyBool -> ()
+                    | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
+                  fs;
+                List.iteri
+                  (fun i (f, _) -> if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error rp "the reply names %s twice" f)
+                  fs;
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -2703,6 +2727,14 @@ let compile ?(file = "") (src : string) : program =
       (fun (r, inc, _, _) ->
         if inc then Some (r, List.map (fun (_, t) -> core_ty t) (List.tl (List.assoc r rels).cols)) else None)
       ports
+  in
+  let jsons =
+    List.filter_map
+      (fun n ->
+        match n.nreply with
+        | Some (fs, _) -> Some (n.nname ^ "_reply", (n.nname ^ "_data", List.map (fun (f, t) -> (f, core_ty t)) fs))
+        | None -> None)
+      net_decls
   in
   let now_rules = List.filter (fun ((r : C.rule), _) -> r.C.rwhen = C.Now) rules in
   let next_rules =
@@ -2967,7 +2999,7 @@ let compile ?(file = "") (src : string) : program =
   in
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
-      (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts }
+      (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
        @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
     @ imported_keys @ stored_keys
   in
@@ -3692,7 +3724,7 @@ let compile ?(file = "") (src : string) : program =
     externs = List.map (fun (n, (cmd, _)) -> (n, cmd)) externs;
     ports_out = List.filter_map (fun (r, inc, port, _) -> if inc then None else Some (r, port)) ports;
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
-    exts; contracts; contract_report = List.map fst contract_decls;
+    exts; jsons; contracts; contract_report = List.map fst contract_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
