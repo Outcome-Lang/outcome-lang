@@ -2057,3 +2057,141 @@ Proof.
     destruct (Hsem2 G1 d1 L1 T1 A1 Sd1 G' HG') as [d2 [Hrun [Sd2 [L2 [T2 A2]]]]].
     exists d2. cbn [run_strata]. rewrite Hsat. auto.
 Qed.
+
+(** ** The program's inputs and results *)
+
+Definition slt (a b : rel) : Prop := str_cmp a b = Lt.
+Lemma str_cmp_ge_gt : forall a b c, str_cmp b a <> Gt -> str_cmp b c = Gt -> str_cmp a c = Gt.
+Proof.
+  intros a b c H1 H2. destruct (str_cmp b a) eqn:E.
+  - apply str_cmp_eq in E. subst. exact H2.
+  - assert (Ecb : str_cmp c b = Lt) by (rewrite str_cmp_antisym, H2; reflexivity).
+    rewrite str_cmp_antisym, (str_cmp_trans c b a Ecb E). reflexivity.
+  - congruence.
+Qed.
+
+Lemma fact_cmp_lt_rel : forall f g, fact_cmp f g = Lt -> str_cmp (fst f) (fst g) <> Gt.
+Proof. intros f g H. unfold fact_cmp in H. destruct (str_cmp (fst f) (fst g)); congruence. Qed.
+
+Definition after (r : rel) (f : fact) : bool := match str_cmp (fst f) r with Gt => true | _ => false end.
+
+Lemma take_rel_spec : forall r d, StronglySorted flt d -> take_rel r d = (rel_args r d, filter (after r) d).
+Proof.
+  intros r d S. induction S as [| [x vs] d S IH F]; [reflexivity |].
+  cbn [take_rel fst snd]. unfold rel_args. cbn [filter map fst snd]. unfold after at 1. cbn [fst].
+  destruct (str_cmp x r) eqn:E.
+  - apply str_cmp_eq in E. subst x. rewrite String.eqb_refl. rewrite IH. reflexivity.
+  - assert (Ne : String.eqb x r = false).
+    { destruct (String.eqb x r) eqn:Q; [| reflexivity]. apply String.eqb_eq in Q. subst. rewrite str_cmp_refl in E. discriminate. }
+    rewrite Ne, IH. reflexivity.
+  - assert (Ne : String.eqb x r = false).
+    { destruct (String.eqb x r) eqn:Q; [| reflexivity]. apply String.eqb_eq in Q. subst. rewrite str_cmp_refl in E. discriminate. }
+    rewrite Ne. rewrite Forall_forall in F.
+    assert (Ag : forall g, In g d -> str_cmp (fst g) r = Gt).
+    { intros g Hg. apply (str_cmp_ge_gt (fst g) x r); [| exact E].
+      specialize (F g Hg). unfold flt in F. exact (fact_cmp_lt_rel _ _ F). }
+    f_equal.
+    + symmetry. rewrite (filter_ext_in _ (fun _ => false)); [rewrite filter_false; reflexivity |].
+      intros [y ws] Hg. cbn [fst]. destruct (String.eqb y r) eqn:Q; [| reflexivity]. apply String.eqb_eq in Q. subst y.
+      specialize (Ag _ Hg). cbn [fst] in Ag. rewrite str_cmp_refl in Ag. discriminate.
+    + f_equal. symmetry. rewrite (filter_ext_in _ (fun _ => true)); [apply filter_true |].
+      intros [y ws] Hg. unfold after. specialize (Ag _ Hg). cbn [fst] in Ag |- *. rewrite Ag. reflexivity.
+Qed.
+
+Lemma rel_args_after : forall r r' d, str_cmp r' r = Gt -> rel_args r' (filter (after r) d) = rel_args r' d.
+Proof.
+  intros r r' d H. unfold rel_args. f_equal. induction d as [|[x vs] d IH]; [reflexivity |].
+  cbn [filter]. unfold after at 1. cbn [fst].
+  destruct (str_cmp x r) eqn:A; cbn [filter fst]; rewrite IH; try reflexivity;
+    (destruct (String.eqb x r') eqn:Q; [apply String.eqb_eq in Q; subst x; rewrite H in A; discriminate | reflexivity]).
+Qed.
+
+Theorem split_rels_spec : forall Rs d, StronglySorted flt d -> StronglySorted slt Rs ->
+  split_rels Rs d = map (fun r => rel_args r d) Rs.
+Proof.
+  intros Rs. induction Rs as [|r Rs IH]; intros d Sd SR; [reflexivity |].
+  inversion SR as [| ? ? SR' FR]; subst. cbn [split_rels map]. rewrite (take_rel_spec r d Sd). f_equal.
+  rewrite (IH _ (sorted_filter _ _ Sd) SR'). apply map_ext_in. intros r' Hr'. apply rel_args_after.
+  rewrite Forall_forall in FR. specialize (FR r' Hr'). unfold slt in FR. rewrite str_cmp_antisym, FR. reflexivity.
+Qed.
+
+(** Relation names in order. *)
+Lemma rins_in : forall x l y, In y (rins x l) <-> y = x \/ In y l.
+Proof.
+  intros x l. induction l as [|z l IH]; intros y; cbn; [split; intros H; intuition congruence |].
+  destruct (str_cmp x z); cbn; [| | rewrite IH]; split; intros H; intuition congruence.
+Qed.
+
+Lemma rsort_in : forall l y, In y (rsort l) <-> In y l.
+Proof. induction l as [|x l IH]; intros y; cbn; [tauto |]. rewrite rins_in, IH. split; intros H; intuition congruence. Qed.
+
+Lemma rstrict_sorted : forall l, rstrict l = true -> StronglySorted slt l.
+Proof.
+  induction l as [|x l IH]; intros H; [constructor |].
+  destruct l as [|y l]; [repeat constructor |].
+  cbn in H. destruct (str_cmp x y) eqn:E; try discriminate.
+  pose proof (IH H) as S. constructor; [exact S |].
+  inversion S as [| ? ? S' F]; subst. constructor; [exact E |]. rewrite Forall_forall in *.
+  intros z Hz. exact (str_cmp_trans x y z E (F z Hz)).
+Qed.
+
+Lemma slt_nodup : forall l, StronglySorted slt l -> NoDup l.
+Proof.
+  intros l S. induction S as [| x l S IH F]; constructor; [| exact IH].
+  intros Hx. rewrite Forall_forall in F. specialize (F x Hx). unfold slt in F. rewrite str_cmp_refl in F. discriminate.
+Qed.
+
+Lemma lookup_combine_seq : forall (Rs : list rel) a r, NoDup Rs -> forall T,
+  lookup (combine Rs (seq a (length Rs))) r = Some T <-> exists i, nth_error Rs i = Some r /\ T = a + i.
+Proof.
+  intros Rs. induction Rs as [|x Rs IH]; intros a r Nd T; cbn.
+  - split; [discriminate | intros [i [Hi _]]; destruct i; discriminate].
+  - inversion Nd as [| ? ? Hx Nd']; subst. destruct (String.eqb r x) eqn:E.
+    + apply String.eqb_eq in E. subst x. split.
+      * intros H. injection H as <-. exists 0. split; [reflexivity | lia].
+      * intros [[|i] [Hi ->]]; [f_equal; lia |]. exfalso. apply Hx. eapply nth_error_In; eauto.
+    + rewrite (IH (S a) r Nd' T). split.
+      * intros [i [Hi ->]]. exists (S i). split; [exact Hi | lia].
+      * intros [[|i] [Hi ->]]; [injection Hi as ->; rewrite String.eqb_refl in E; discriminate |].
+        exists i. split; [exact Hi | lia].
+Qed.
+
+Lemma lookup_tys : forall D Rs tys, all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) Rs) = Some tys ->
+  forall r, In r Rs -> lookup tys r = cols D r.
+Proof.
+  intros D Rs. induction Rs as [|x Rs IH]; intros tys H r Hr; [destruct Hr |]. cbn in H.
+  destruct (cols D x) as [ts|] eqn:Ex; [| discriminate]. cbn in H.
+  destruct (all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) Rs)) as [tys'|] eqn:E; [| discriminate].
+  injection H as <-. cbn. destruct (String.eqb r x) eqn:Q.
+  - apply String.eqb_eq in Q. subst. exact (eq_sym Ex).
+  - destruct Hr as [-> | Hr]; [rewrite String.eqb_refl in Q; discriminate | exact (IH tys' eq_refl r Hr)].
+Qed.
+
+(** Blocks of facts, one relation each, in relation order, are sorted. *)
+Lemma ss_app : forall {A} (R : A -> A -> Prop) l1 l2, StronglySorted R l1 -> StronglySorted R l2 ->
+  (forall x y, In x l1 -> In y l2 -> R x y) -> StronglySorted R (l1 ++ l2).
+Proof.
+  intros A R l1 l2 S1 S2 H. induction S1 as [| x l1 S1 IH F]; [exact S2 |]. cbn. constructor.
+  - apply IH. intros a b Ha Hb. apply H; [right; exact Ha | exact Hb].
+  - apply Forall_app. split; [exact F |]. apply Forall_forall. intros y Hy. apply H; [left; reflexivity | exact Hy].
+Qed.
+
+Lemma blocks_sorted : forall (B : rel -> db) Ls, StronglySorted slt Ls ->
+  (forall h, In h Ls -> StronglySorted flt (B h) /\ forall f, In f (B h) -> fst f = h) ->
+  StronglySorted flt (concat (map B Ls)).
+Proof.
+  intros B Ls S H. induction S as [| h Ls S IH F]; [constructor |]. cbn [map concat].
+  destruct (H h (or_introl eq_refl)) as [Sh Fh].
+  apply ss_app; [exact Sh | apply IH; intros h' Hh'; apply H; right; exact Hh' |].
+  intros f g Hf Hg. apply in_concat in Hg as [bl [Hbl Hg]]. apply in_map_iff in Hbl as [h' [<- Hh']].
+  destruct (H h' (or_intror Hh')) as [_ Fh']. rewrite Forall_forall in F.
+  unfold flt, fact_cmp. rewrite (Fh f Hf), (Fh' g Hg), (F h' Hh'). reflexivity.
+Qed.
+
+Lemma blocks_in : forall (B : rel -> db) Ls f, (forall h g, In h Ls -> In g (B h) -> fst g = h) ->
+  In f (concat (map B Ls)) <-> In (fst f) Ls /\ In f (B (fst f)).
+Proof.
+  intros B Ls f H. rewrite in_concat. split.
+  - intros [bl [Hbl Hf]]. apply in_map_iff in Hbl as [h [<- Hh]]. rewrite (H h f Hh Hf). auto.
+  - intros [Hh Hf]. exists (B (fst f)). split; [apply in_map; exact Hh | exact Hf].
+Qed.
