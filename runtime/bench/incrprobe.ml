@@ -35,7 +35,7 @@ let () =
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
-  Server.after_commit := (fun a b -> let t0 = Unix.gettimeofday () in inner a b; share_t := !share_t +. (Unix.gettimeofday () -. t0));
+  Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
   let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in

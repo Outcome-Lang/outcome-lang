@@ -49,7 +49,7 @@ let () =
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
-  Server.after_commit := (fun a b -> let t0 = Unix.gettimeofday () in inner a b; share_t := !share_t +. (Unix.gettimeofday () -. t0));
+  Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
   let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
@@ -86,7 +86,7 @@ let () =
         incr iticks;
         match (tick (Server.fuel ()) p.Elab.prog s inputs, Server.incr_tick st inputs) with
         | Some (s', out), Some (next, out') ->
-            if not (db_eqb (Server.Cur.db next) s' && db_eqb out out') then failwith "incremental tick differs";
+            if not (db_eqb (Server.Cur.db (Server.Cur.next next)) s' && db_eqb out out') then failwith "incremental tick differs";
             pending := Some next;
             incr ichecked;
             Some ((fun () -> s'), out)
@@ -95,7 +95,7 @@ let () =
     | None, Some _ -> (
         incr iticks;
         match Server.incr_tick st inputs with
-        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db next), out)
+        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db (Server.Cur.next next)), out)
         | None -> None)
   in
   (* FZ_STRATA=KIND: on every KIND event, the incremental tick's strata
@@ -224,13 +224,12 @@ let () =
     | None -> failwith "out of fuel"
     | Some (state', out) ->
         let t1 = Unix.gettimeofday () in
-        (* the list of the state, outside the timed tick *)
-        let state' = state' () in
-        let errs = Server.violations p inputs state' out in
+        (* the list of the state, only if a check reads it (as Server.run_tick) *)
+        let errs = Server.violations_lazy p inputs (lazy (state' ())) out in
         let t2 = Unix.gettimeofday () in
         if errs <> [] then failwith (String.concat "; " errs);
         share_t := 0.;
-        ignore (match !pending with Some next -> Server.commit_ist st next out | None -> Server.commit st (state', out));
+        ignore (match !pending with Some sp -> Server.commit_step st sp out | None -> Server.commit st (state' (), out));
         pending := None;
         let t3 = Unix.gettimeofday () in
         Server.deliver st rid out;

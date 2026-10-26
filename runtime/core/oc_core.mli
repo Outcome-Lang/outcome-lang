@@ -4058,3 +4058,405 @@ val ist_full : ist -> db -> (((ist * db) * db) * db) option
 val apply_delta : db -> db -> db -> db
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
+
+module ZOT :
+ sig
+  type t = Big_int_Z.big_int
+
+  val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+ end
+
+module ZSet :
+ sig
+  module Raw :
+   sig
+    type elt = Big_int_Z.big_int
+
+    type tree =
+    | Leaf
+    | Node of Color.t * tree * Big_int_Z.big_int * tree
+
+    val empty : tree
+
+    val is_empty : tree -> bool
+
+    val mem : Big_int_Z.big_int -> tree -> bool
+
+    val min_elt : tree -> elt option
+
+    val max_elt : tree -> elt option
+
+    val choose : tree -> elt option
+
+    val fold : (elt -> 'a1 -> 'a1) -> tree -> 'a1 -> 'a1
+
+    val elements_aux :
+      Big_int_Z.big_int list -> tree -> Big_int_Z.big_int list
+
+    val elements : tree -> Big_int_Z.big_int list
+
+    val rev_elements_aux :
+      Big_int_Z.big_int list -> tree -> Big_int_Z.big_int list
+
+    val rev_elements : tree -> Big_int_Z.big_int list
+
+    val cardinal : tree -> int
+
+    val maxdepth : tree -> int
+
+    val mindepth : tree -> int
+
+    val for_all : (elt -> bool) -> tree -> bool
+
+    val exists_ : (elt -> bool) -> tree -> bool
+
+    type enumeration =
+    | End
+    | More of elt * tree * enumeration
+
+    val cons : tree -> enumeration -> enumeration
+
+    val compare_more :
+      Big_int_Z.big_int -> (enumeration -> comparison) -> enumeration ->
+      comparison
+
+    val compare_cont :
+      tree -> (enumeration -> comparison) -> enumeration -> comparison
+
+    val compare_end : enumeration -> comparison
+
+    val compare : tree -> tree -> comparison
+
+    val equal : tree -> tree -> bool
+
+    val subsetl : (tree -> bool) -> Big_int_Z.big_int -> tree -> bool
+
+    val subsetr : (tree -> bool) -> Big_int_Z.big_int -> tree -> bool
+
+    val subset : tree -> tree -> bool
+
+    type t = tree
+
+    val singleton : elt -> tree
+
+    val makeBlack : tree -> tree
+
+    val makeRed : tree -> tree
+
+    val lbal : tree -> Big_int_Z.big_int -> tree -> tree
+
+    val rbal : tree -> Big_int_Z.big_int -> tree -> tree
+
+    val rbal' : tree -> Big_int_Z.big_int -> tree -> tree
+
+    val lbalS : tree -> Big_int_Z.big_int -> tree -> tree
+
+    val rbalS : tree -> Big_int_Z.big_int -> tree -> tree
+
+    val ins : Big_int_Z.big_int -> tree -> tree
+
+    val add : Big_int_Z.big_int -> tree -> tree
+
+    val append : tree -> tree -> tree
+
+    val del : Big_int_Z.big_int -> tree -> tree
+
+    val remove : Big_int_Z.big_int -> tree -> tree
+
+    val delmin : tree -> elt -> tree -> elt * tree
+
+    val remove_min : tree -> (elt * tree) option
+
+    val bogus : tree * elt list
+
+    val treeify_zero : elt list -> tree * elt list
+
+    val treeify_one : elt list -> tree * elt list
+
+    val treeify_cont :
+      (elt list -> tree * elt list) -> (elt list -> tree * elt list) -> elt
+      list -> tree * elt list
+
+    val treeify_aux : bool -> Big_int_Z.big_int -> elt list -> tree * elt list
+
+    val plength_aux : elt list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+    val plength : elt list -> Big_int_Z.big_int
+
+    val treeify : elt list -> tree
+
+    val filter_aux :
+      (elt -> bool) -> tree -> Big_int_Z.big_int list -> Big_int_Z.big_int
+      list
+
+    val filter : (elt -> bool) -> t -> t
+
+    val partition_aux :
+      (elt -> bool) -> tree -> Big_int_Z.big_int list -> Big_int_Z.big_int
+      list -> Big_int_Z.big_int list * Big_int_Z.big_int list
+
+    val partition : (elt -> bool) -> t -> t * t
+
+    val union_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_union : tree -> tree -> tree
+
+    val inter_list :
+      Big_int_Z.big_int list -> elt list -> elt list -> elt list
+
+    val linear_inter : tree -> tree -> tree
+
+    val diff_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_diff : tree -> tree -> tree
+
+    val skip_red : tree -> tree
+
+    val skip_black : tree -> tree
+
+    val compare_height : tree -> tree -> tree -> tree -> comparison
+
+    val union : t -> t -> t
+
+    val diff : t -> t -> t
+
+    val inter : t -> t -> t
+
+    val ltb_tree : Big_int_Z.big_int -> tree -> bool
+
+    val gtb_tree : Big_int_Z.big_int -> tree -> bool
+
+    val isok : tree -> bool
+
+    module MX :
+     sig
+      module OrderTac :
+       sig
+        module OTF :
+         sig
+          type t = Big_int_Z.big_int
+
+          val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+          val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+         end
+
+        module TO :
+         sig
+          type t = Big_int_Z.big_int
+
+          val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+          val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+         end
+       end
+
+      val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+      val lt_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+      val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+     end
+
+    module L :
+     sig
+      module MO :
+       sig
+        module OrderTac :
+         sig
+          module OTF :
+           sig
+            type t = Big_int_Z.big_int
+
+            val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+            val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+           end
+
+          module TO :
+           sig
+            type t = Big_int_Z.big_int
+
+            val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+            val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+           end
+         end
+
+        val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+        val lt_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+        val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+       end
+     end
+
+    val flatten_e : enumeration -> elt list
+
+    val rcase :
+      (tree -> Big_int_Z.big_int -> tree -> 'a1) -> (tree -> 'a1) -> tree ->
+      'a1
+
+    val rrcase :
+      (tree -> Big_int_Z.big_int -> tree -> Big_int_Z.big_int -> tree -> 'a1)
+      -> (tree -> 'a1) -> tree -> 'a1
+
+    val rrcase' :
+      (tree -> Big_int_Z.big_int -> tree -> Big_int_Z.big_int -> tree -> 'a1)
+      -> (tree -> 'a1) -> tree -> 'a1
+   end
+
+  module E :
+   sig
+    type t = Big_int_Z.big_int
+
+    val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+    val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+   end
+
+  type elt = Big_int_Z.big_int
+
+  type t_ = Raw.t
+    (* singleton inductive, whose constructor was Mkt *)
+
+  val this : t_ -> Raw.t
+
+  type t = t_
+
+  val mem : elt -> t -> bool
+
+  val add : elt -> t -> t
+
+  val remove : elt -> t -> t
+
+  val singleton : elt -> t
+
+  val union : t -> t -> t
+
+  val inter : t -> t -> t
+
+  val diff : t -> t -> t
+
+  val equal : t -> t -> bool
+
+  val subset : t -> t -> bool
+
+  val empty : t
+
+  val is_empty : t -> bool
+
+  val elements : t -> elt list
+
+  val choose : t -> elt option
+
+  val fold : (elt -> 'a1 -> 'a1) -> t -> 'a1 -> 'a1
+
+  val cardinal : t -> int
+
+  val filter : (elt -> bool) -> t -> t
+
+  val for_all : (elt -> bool) -> t -> bool
+
+  val exists_ : (elt -> bool) -> t -> bool
+
+  val partition : (elt -> bool) -> t -> t * t
+
+  val eq_dec : t -> t -> bool
+
+  val compare : t -> t -> comparison
+
+  val min_elt : t -> elt option
+
+  val max_elt : t -> elt option
+
+  val mk_opt_t : (elt * Raw.t) option -> (elt * t) option
+
+  val remove_min : t_ -> (elt * t) option
+ end
+
+val zset_add : Big_int_Z.big_int list -> ZSet.t -> ZSet.t
+
+val zset : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val mget : 'a1 list VMap.t -> value -> 'a1 list
+
+val madd : value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t
+
+val mdel :
+  ('a1 -> 'a1 -> bool) -> value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t
+
+val vfact_of : rel -> fact -> (Big_int_Z.big_int * value) option
+
+type view = { vw_rel : rel; vw_fwd : value list VMap.t;
+              vw_rev : Big_int_Z.big_int list VMap.t }
+
+val vw_fact : bool -> view -> fact -> view
+
+val view_build : rel -> db -> view
+
+val vw_update : view -> db -> db -> view
+
+val ist_rows : ist -> rel -> db
+
+type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option }
+
+val cst_db : cst -> db
+
+val cst_prog : cst -> prog
+
+val cst_fuel : cst -> int
+
+val cst_rows : cst -> rel -> db
+
+val cst_carried : cst -> bool
+
+val views_of : rel list -> db -> view list option
+
+val cst_new : int -> prog -> rel list -> db -> cst
+
+type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
+
+val cst_set : cst -> db -> cstep
+
+val tick_views : cst -> ist -> db -> db -> view list option
+
+val cst_tick : cst -> db -> (cstep * db) option
+
+val dtexts : rel -> db -> db -> string list
+
+val vlookup : rel -> view list -> view option
+
+val conns_of : rel -> db -> Big_int_Z.big_int list
+
+val seers : view -> int -> db -> Big_int_Z.big_int list
+
+val rindex_step : int -> fact list VMap.t -> fact -> fact list VMap.t
+
+val rindex : int -> db -> fact list VMap.t
+
+val route : fact list VMap.t -> value list -> db
+
+val full_entries :
+  cst -> cst -> view -> view -> rel -> int -> Big_int_Z.big_int list ->
+  (Big_int_Z.big_int * string list) list
+
+val part_entries :
+  view -> rel -> int -> db -> db -> Big_int_Z.big_int list ->
+  (Big_int_Z.big_int * string list) list
+
+val scoped_entries :
+  cst -> cst -> view list -> view list -> db -> db -> Big_int_Z.big_int list
+  -> scoped_share -> (Big_int_Z.big_int * string list) list
+
+val share_step :
+  rel list -> scoped_share list -> Big_int_Z.big_int list -> cstep -> string
+  list * (Big_int_Z.big_int * string list) list
+
+val msgs_for :
+  Big_int_Z.big_int -> (Big_int_Z.big_int * string list) list -> string list
+
+val snap_step :
+  cst -> rel -> (rel * int) option -> Big_int_Z.big_int -> string list
