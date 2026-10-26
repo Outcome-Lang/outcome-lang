@@ -388,6 +388,33 @@ let rec parse_decl s =
           ignore (end_decl s p);
           DUse (f, p)
       | _ -> assert false)
+  | IDENT "desktop" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      (* [desktop "name" page "shell.html".] *)
+      advance s;
+      match peek s with
+      | STRING name -> (
+          advance s;
+          (match peek s with
+           | IDENT "page" -> advance s
+           | t -> error (pos s) "expected page \"FILE.html\" (the app's page shell) but found %s" (show_token t));
+          match peek s with
+          | STRING f -> (
+              advance s;
+              (* optionally its icon: icon "FILE.png" *)
+              match peek s with
+              | IDENT "icon" -> (
+                  advance s;
+                  match peek s with
+                  | STRING i ->
+                      advance s;
+                      ignore (end_decl s p);
+                      DDesktop (name, f, Some i, p)
+                  | t -> error (pos s) "expected the icon's file name (a PNG, a string) but found %s" (show_token t))
+              | _ ->
+                  ignore (end_decl s p);
+                  DDesktop (name, f, None, p))
+          | t -> error (pos s) "expected the page shell's file name (a string) but found %s" (show_token t))
+      | _ -> assert false)
   | IDENT "serve" when peek2 s = IDENT "client" -> (
       advance s;
       advance s;

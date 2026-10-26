@@ -109,6 +109,8 @@ type decl =
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
+  | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
+      (* [desktop "name" page "shell.html".]: a desktop app (runtime/desktop), its name and page shell *)
   | DEventually of live_decl
   | DPort of string * bool * string * pos
       (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)

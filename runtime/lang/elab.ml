@@ -72,6 +72,8 @@ type program = {
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
+  desktop : (string * string * string option) option;
+      (* [desktop "name" page "shell.html" icon "icon.png".]: a desktop app (the icon optional) *)
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
@@ -106,6 +108,40 @@ type ctx = {
 let fresh c base =
   c.fresh <- c.fresh + 1;
   Printf.sprintf "%%%s%d" base c.fresh
+
+(* Names an expression binds (let, fold, a function's parameters) are
+   renamed [%.x], apart from every rule variable. The checkers count every
+   name an expression mentions as one it reads, bound or not
+   (Static.restrict), so a rule variable named like a binder inside a
+   function would make "the same expression of equal variables is equal"
+   (Static.same_bind_hyps) assume what it has to prove. The renaming is
+   deterministic, so the same call in two rules is still the same
+   expression. *)
+let bound_name x = if String.length x > 1 && String.sub x 0 2 = "%." then x else "%." ^ x
+
+(* [x] free in [e] as [x'] ([e]'s own binders are already renamed, so every
+   [EVar x] left in it is free) *)
+let rec rename_free x x' (e : C.expr) : C.expr =
+  let r = rename_free x x' in
+  match e with
+  | C.EVar y -> if y = x then C.EVar x' else e
+  | C.EConst _ | C.ENil _ -> e
+  | C.EUn (o, a) -> C.EUn (o, r a)
+  | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+  | C.EPair (a, b) -> C.EPair (r a, r b)
+  | C.EFst a -> C.EFst (r a)
+  | C.ESnd a -> C.ESnd (r a)
+  | C.EInl (t, a) -> C.EInl (t, r a)
+  | C.EInr (t, a) -> C.EInr (t, r a)
+  | C.ECase (a, y, l, z, rr) -> C.ECase (r a, y, (if y = x then l else r l), z, if z = x then rr else r rr)
+  | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+  | C.ELet (y, a, b) -> C.ELet (y, r a, if y = x then b else r b)
+  | C.ECons (a, b) -> C.ECons (r a, r b)
+  | C.EFold (l, i, y, acc, b) -> C.EFold (r l, r i, y, acc, if y = x || acc = x then b else r b)
+
+(* [let x = a in b], with x renamed apart *)
+let bind_let x a b = let x' = bound_name x in C.ELet (x', a, rename_free x x' b)
+
 
 (* ---------- expressions ---------- *)
 
@@ -207,7 +243,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | ELet (x, a, b) ->
       let ca, ta = elab c env a in
       let cb, tb = elab c ((x, ta) :: env) b in
-      (C.ELet (x, ca, cb), tb)
+      (bind_let x ca cb, tb)
   | EFold (l, i, x, acc, b) ->
       let cl, tl = elab c env l in
       let te =
@@ -217,7 +253,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       in
       let ci, ti = elab c env i in
       let cb = want ti (elab c ((x, te) :: (acc, ti) :: env) b) b in
-      (C.EFold (cl, ci, x, acc, cb), ti)
+      let x' = bound_name x and acc' = bound_name acc in
+      (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
 
 and elab_call c env p f args =
@@ -260,22 +297,15 @@ and elab_call c env p f args =
           c.calling <- f :: c.calling;
           let cbody, tbody = elab c params body in
           c.calling <- List.tl c.calling;
-          (* Arguments that are constants, or variables not named like any
-             parameter, can be bound to the parameters directly: no earlier
-             binding can capture them. Otherwise go through fresh names. *)
-          let simple = function
-            | C.EConst _ -> true
-            | C.EVar y -> not (List.mem_assoc y params)
-            | _ -> false
-          in
-          if List.for_all simple cargs then
-            (List.fold_right2 (fun (x, _) ca acc -> C.ELet (x, ca, acc)) params cargs cbody, tbody)
-          else
-            let tmps = List.map (fun _ -> fresh c "a") params in
-            let inner =
-              List.fold_right2 (fun (x, _) tmp acc -> C.ELet (x, C.EVar tmp, acc)) params tmps cbody
-            in
-            (List.fold_right2 (fun tmp ca acc -> C.ELet (tmp, ca, acc)) tmps cargs inner, tbody))
+          (* The parameters, renamed [%.f.x], are bound to the arguments. An
+             argument mentions no free name of that form (the function
+             cannot call itself, and a call of it inside an argument binds
+             its own), so no parameter bound before it can capture one. *)
+          let pname x = "%." ^ f ^ "." ^ x in
+          let body = List.fold_left (fun b (x, _) -> rename_free x (pname x) b) cbody params in
+          (List.fold_right2 (fun (x, _) ca acc -> C.ELet (pname x, ca, acc)) params cargs body, tbody))
+
+
 
 let constant_value c (e : expr) (t : sty) : C.value =
   let ce, t' = elab c [] e in
@@ -355,6 +385,51 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
     lits;
   (List.rev !out, !env)
 
+(* [e] with every occurrence of [t] replaced by [EVar v] *)
+let rec replace_sub (t : C.expr) v (e : C.expr) : C.expr =
+  if e = t then C.EVar v
+  else
+    let r = replace_sub t v in
+    match e with
+    | C.EVar _ | C.EConst _ | C.ENil _ -> e
+    | C.EUn (o, a) -> C.EUn (o, r a)
+    | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+    | C.EPair (a, b) -> C.EPair (r a, r b)
+    | C.EFst a -> C.EFst (r a)
+    | C.ESnd a -> C.ESnd (r a)
+    | C.EInl (ty, a) -> C.EInl (ty, r a)
+    | C.EInr (ty, a) -> C.EInr (ty, r a)
+    | C.ECase (a, x, l, y, rr) -> C.ECase (r a, x, r l, y, r rr)
+    | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+    | C.ELet (x, a, b) -> C.ELet (x, r a, r b)
+    | C.ECons (a, b) -> C.ECons (r a, r b)
+    | C.EFold (l, i, x, acc, b) -> C.EFold (r l, r i, x, acc, r b)
+
+let has_sub (t : C.expr) (e : C.expr) = replace_sub t "%" e <> e
+
+(* A head column computed by an expression that a condition of the rule also
+   tests ([p(f(x)) :- ..., f(x) != ""]) is bound once, before that condition,
+   and both use the name: the checkers then know the column meets the
+   condition even when [f] is opaque to them (an opaque expression is a new
+   unknown each time it appears, a name the same one). *)
+let share_head_exprs c (body : C.literal list) (args : C.expr list) : C.literal list * C.expr list =
+  List.fold_left
+    (fun (body, args) a ->
+      match a with
+      | C.EVar _ | C.EConst _ | C.ENil _ -> (body, args)
+      | _ when List.exists (function C.LGuard g -> has_sub a g | _ -> false) body ->
+          let v = fresh c "h" in
+          let rec go seen = function
+            | C.LGuard g :: rest when not seen && has_sub a g ->
+                C.LBind (v, a) :: C.LGuard (replace_sub a v g) :: go true rest
+            | C.LGuard g :: rest when seen -> C.LGuard (replace_sub a v g) :: go seen rest
+            | l :: rest -> l :: go seen rest
+            | [] -> []
+          in
+          (go false body, List.map (replace_sub a v) args)
+      | _ -> (body, args))
+    (body, args) args
+
 let elab_rule c next (h : head) lits : C.rule =
   let ri = rel_info c h.hname h.hpos in
   (match (next, ri.role) with
@@ -380,7 +455,9 @@ let elab_rule c next (h : head) lits : C.rule =
   | None ->
       if List.length h.hargs <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols (List.length h.hargs);
-      { C.head = h.hname; head_args = args ri.cols h.hargs; rwhen; body; ragg = None }
+      let body, head_args = share_head_exprs c body (args ri.cols h.hargs) in
+      { C.head = h.hname; head_args; rwhen; body; ragg = None }
+
   | Some ae ->
       if List.length h.hargs + 1 <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols
@@ -1302,11 +1379,56 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
 (* What the browser runtime gives a client program, by construction (ol.js
    and ol-dom.js, trusted like the server's I/O): each tick has one id, at
    most one click, one form submission, one clock reading, one connection
-   event and one batch of random bits, one value per URL parameter and per
-   stored key, and at most one edited field, key press and file. *)
+   event and one batch of random bits, one value per URL parameter, per
+   stored key and per form field (the first, as for a server's form), and at
+   most one edited field, key press and file. *)
 let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+
+(* ---------- desktop apps ---------- *)
+
+(* A desktop app ([desktop "name" page "shell.html".]) is a page drawn from
+   facts, like a client program, run by the native host (runtime/desktop)
+   instead of a browser and a server. Besides the page's inputs, the host
+   gives it processes in pseudo-terminals, OS notifications and the window.
+   [pty], [window] and [window_title] are drawn like the page: they say what
+   should be running and shown now, so they have no tick id. *)
+let desktop_rels : (string * (role * sty list) * string) list =
+  [ ("pty", (ROutput, [ TyInt; TyStr; TyStr ]), "output pty(id: int, cmd: str, cwd: str)");
+    ("pty_write", (ROutput, [ TyInt; TyInt; TyStr ]), "output pty_write(rid: int, id: int, text: str)");
+    ("pty_output", (RInput, [ TyInt; TyInt ]), "input pty_output(rid: int, id: int)");
+    ("pty_exit", (RInput, [ TyInt; TyInt; TyInt ]), "input pty_exit(rid: int, id: int, code: int)");
+    ("pty_title", (RInput, [ TyInt; TyInt; TyStr ]), "input pty_title(rid: int, id: int, title: str)");
+    ("pty_bell", (RInput, [ TyInt; TyInt ]), "input pty_bell(rid: int, id: int)");
+    ("pty_notify", (RInput, [ TyInt; TyInt; TyStr; TyStr ]), "input pty_notify(rid: int, id: int, title: str, body: str)");
+    ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
+    ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
+    ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
+    ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
+    ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
+    ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
+    ("notice_clicked", (RInput, [ TyInt; TyInt ]), "input notice_clicked(rid: int, key: int)");
+    ("focused", (RInput, [ TyInt; TyBool ]), "input focused(rid: int, on: bool)");
+    ("host", (RInput, [ TyInt; TyStr; TyStr; TyStr ]), "input host(rid: int, os: str, home: str, shell: str)");
+    ("boot", (RInput, [ TyInt ]), "input boot(rid: int)");
+    ("window_title", (ROutput, [ TyStr ]), "output window_title(title: str)");
+    ("window", (ROutput, [ TyInt; TyStr ]), "output window(id: int, title: str)");
+    ("window_closed", (RInput, [ TyInt; TyInt ]), "input window_closed(rid: int, id: int)");
+    ("viewer", (RInput, [ TyInt; TyInt ]), "input viewer(rid: int, id: int)");
+    ("raise_window", (ROutput, [ TyInt; TyInt ]), "output raise_window(rid: int, id: int)");
+    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)") ]
+
+(* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
+   like ol-dom.js): one event per tick, so at most one fact of each of these,
+   and one host fact. *)
+let desktop_keys =
+  [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
+    ("pty_progress", []); ("exec_done", []); ("folder_picked", []); ("notice_clicked", []);
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []) ]
+
+(* required, like the page's: one process per id, one title per window *)
+let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]) ]
 
 (* ---------- the cost of proving ---------- *)
 
@@ -1403,15 +1525,17 @@ let proving = ref true
 
 (* ---------- modules ---------- *)
 
-(* The standard modules: OL_STD, or std/ in the outcome-lang checkout the
-   compiler was built in. *)
+(* The standard modules: OL_STD, or std/ beside a released ol (bin/../std),
+   or std/ in the outcome-lang checkout the compiler was built in. *)
 let std_dir () =
   match Sys.getenv_opt "OL_STD" with
   | Some d -> d
   | None ->
       let exe = Sys.executable_name in
       let up d = Filename.dirname d in
-      Filename.concat (up (up (up (up (up exe))))) "std"
+      let release = Filename.concat (up (up exe)) "std" in
+      if Sys.file_exists (Filename.concat release "lists.ol") then release
+      else Filename.concat (up (up (up (up (up exe))))) "std"
 
 (* module files by path, numbered (their positions are offset by the number) *)
 let module_index : (string, int) Hashtbl.t = Hashtbl.create 8
@@ -2068,6 +2192,27 @@ let compile ?(file = "") (src : string) : program =
           error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
       | _ -> ())
     dom_rels;
+  let desktop = List.find_map (function DDesktop (n, f, i, _) -> Some (n, f, i) | _ -> None) decls in
+  if desktop <> None then begin
+    List.iter
+      (fun (n, (role, tys), sg) ->
+        match List.assoc_opt n rels with
+        | Some ri when ri.role <> role || List.map snd ri.cols <> tys ->
+            error ri.rpos "%s is the desktop host's relation; declare it as %s (or use \"std/desktop.ol\")" n sg
+        | _ -> ())
+      desktop_rels;
+    List.iter
+      (function
+        | DDesktop (_, _, _, p) when List.length (List.filter (function DDesktop _ -> true | _ -> false) decls) > 1 ->
+            error p "only one desktop declaration is allowed"
+        | DMsg (_, _, _, _, p) | DShared (_, _, p) | DServeClient (_, p) | DShare (_, _, p) ->
+            error p "a desktop app has no server: it talks to no clients and to no server"
+        | DNet n -> error n.npos "a desktop app makes no requests to the network (yet)"
+        | DExtern (_, _, p) | DPort (_, _, _, p) -> error p "a desktop app has no ports (yet); run processes with pty facts"
+        | DPartition (_, _, p) -> error p "a desktop app runs one tick at a time: no partitions"
+        | _ -> ())
+      decls
+  end;
   let c = { rels; shared_names; fns; fresh = 0; calling = [] } in
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
@@ -2215,7 +2360,7 @@ let compile ?(file = "") (src : string) : program =
           match List.assoc_opt n rels with
           | Some ri when not (List.exists (fun ((r, _), _, _) -> r = n) keys_c) -> Some ((n, ks), false, ri.rpos)
           | _ -> None)
-        dom_keys
+        (dom_keys @ if desktop <> None then desktop_required_keys else [])
   in
   let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
   let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names)) keys_c in
@@ -2373,7 +2518,8 @@ let compile ?(file = "") (src : string) : program =
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts }
-       @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ (if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ if desktop <> None then browser_keys @ desktop_keys else [])
     @ imported_keys
   in
   if trace then
@@ -2981,7 +3127,7 @@ let compile ?(file = "") (src : string) : program =
   let peers = List.filter_map (function DMsg (_, pc, _, _, p) -> Some (pc, p) | _ -> None) decls in
   let side =
     match peers with
-    | [] -> ""
+    | [] -> if desktop <> None then "desktop" else ""
     | (pc, _) :: _ ->
         (match List.find_opt (fun (pc', _) -> pc' <> pc) peers with
          | Some (_, p) -> error p "a program talks either to clients (it is a server) or to a server, not both"
@@ -3051,6 +3197,7 @@ let compile ?(file = "") (src : string) : program =
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
     exts; contracts; contract_report = List.map fst contract_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
+    desktop;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));

@@ -9,6 +9,9 @@
                                       dev tools (tick history, why, time travel) at /_ol/debug
      ol run FILE ... --record LOG     also record every event to LOG
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
+                                      "shell.html".) into one file the native host runs
+                                      (runtime/desktop: ol-desktop OUT.olapp)
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
      ol replay FILE LOG [--against OLD.ol]
@@ -305,6 +308,45 @@ let () =
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)
+  | _ :: "build" :: file :: out :: rest ->
+      (* a desktop app: compiled and proved here, once; the native host only runs it *)
+      let p = compile file in
+      summary ~cache:!cache_note p;
+      (* the host has no run-time monitors: every outcome must be proved *)
+      ignore rest;
+      strict file p;
+      let name, page, icon =
+        match p.Elab.desktop with
+        | Some d -> d
+        | None ->
+            Printf.eprintf "%s: not a desktop app (declare desktop \"name\" page \"shell.html\".)
+" file;
+            exit 1
+      in
+      let dir = Filename.dirname file in
+      let asset f =
+        let path = Filename.concat dir f in
+        try read_file path with Sys_error _ -> Printf.eprintf "%s: missing %s
+" file path; exit 1
+      in
+      let app =
+        { Olart.app_name = name; client = Server.client_artifact p; page = asset page;
+          icon = (match icon with Some f -> asset f | None -> "");
+          widgets = List.map (fun w -> (w, asset w)) p.Elab.widgets;
+          state_props =
+            List.filter
+              (fun (r, (pr : Oc_core.prop)) ->
+                Oc_core.pf_pure pr.Oc_core.pbody
+                && (match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false))
+              p.Elab.props;
+          state_keys = p.Elab.state_keys }
+      in
+      let oc = open_out_bin out in
+      output_string oc (Olart.encode_app app);
+      close_out oc;
+      Printf.printf "wrote %s: desktop app %S (%d widgets); run it with ol-desktop %s
+" out name
+        (List.length app.Olart.widgets) out
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -456,5 +498,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--record LOG] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
       exit 2

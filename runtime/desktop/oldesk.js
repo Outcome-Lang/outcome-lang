@@ -1,0 +1,122 @@
+// oldesk.js: the desktop host's side of the page, loaded before ol-dom.js.
+//
+// window.olhost is what ol-dom.js drives instead of ol.js and a server: a
+// tick goes to the native host (the binding __ol_tick), which runs it on the
+// verified core and sends the result back to olhost._result. Widgets reach
+// the app's processes through olhost.pty; a terminal's bytes go straight
+// between the process and its widget, never through a tick.
+(function () {
+  "use strict";
+  const HIST_MAX = 2 * 1024 * 1024; // bytes of output kept per process, replayed to a new view
+  const hist = new Map(); // pty id -> { chunks: Uint8Array[], size }
+  const subs = new Map(); // pty id -> Set of callbacks
+  const decode = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+
+  const host = {
+    inputs: () => OL_INPUTS,
+    tick: inputs => { __ol_tick(inputs); },
+    handle: null, // set by ol-dom.js
+    act: null,    // set by ol-dom.js
+    _result(r) { if (host.handle) host.handle(r); },
+    _data(id, s) {
+      const bytes = decode(s);
+      let h = hist.get(id);
+      if (!h) hist.set(id, h = { chunks: [], size: 0 });
+      h.chunks.push(bytes); h.size += bytes.length;
+      while (h.size > HIST_MAX && h.chunks.length > 1) h.size -= h.chunks.shift().length;
+      for (const cb of subs.get(id) || []) cb(bytes);
+    },
+    _forget(id) { hist.delete(id); },
+    pty: {
+      // cb(Uint8Array) for everything the process printed so far, then for each new chunk;
+      // returns a function that stops it
+      attach(id, cb) {
+        if (!subs.has(id)) subs.set(id, new Set());
+        subs.get(id).add(cb);
+        for (const c of (hist.get(id) || { chunks: [] }).chunks) cb(c);
+        return () => { const s = subs.get(id); if (s) s.delete(cb); };
+      },
+      write(id, text) { __ol_pty_input(id, String(text)); },
+      resize(id, cols, rows) { __ol_pty_resize(id, cols | 0, rows | 0); },
+    },
+  };
+  window.olhost = host;
+  // focus, from the start (ol-dom.js sets host.act as it loads, right after this)
+  window.addEventListener("focus", () => host.act && host.act({ focused: [[true]] }));
+  window.addEventListener("blur", () => host.act && host.act({ focused: [[false]] }));
+  setTimeout(() => host.act && host.act({ focused: [[document.hasFocus()]] }), 0);
+
+  // An element drawn with data-drag-out can be torn off: dragged out of the
+  // window, it gives dragged_out(kind, key) as soon as the mouse leaves the
+  // window (the app opens a window for it, which the host moves with the
+  // mouse until it is let go). Inside the window, a label follows the mouse:
+  // the element's data-drag-label, or its first line of text, and a hint.
+  let drag = null;
+  const THRESHOLD = 6;
+  const endDrag = () => {
+    if (!drag) return;
+    if (drag.ghost) drag.ghost.remove();
+    drag.el.classList.remove("ol-dragging");
+    document.documentElement.classList.remove("ol-drag-active");
+    if (drag.moved) {
+      // the click that ends a drag is not a click
+      const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+    }
+    drag = null;
+  };
+  const ghostOf = el => {
+    const g = document.createElement("div");
+    g.className = "ol-drag-ghost";
+    const label = el.dataset.dragLabel || (el.innerText || "").trim().split("
+")[0];
+    g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint">Drop outside the window to open it in a new one</div>';
+    g.firstChild.textContent = label;
+    Object.assign(g.style, {
+      position: "fixed", left: "0", top: "0", zIndex: "2147483647", pointerEvents: "none",
+      padding: "9px 13px", borderRadius: "10px", maxWidth: "280px",
+      background: "rgba(23,28,40,.96)", color: "#dfe4ec", border: "1px solid rgba(245,192,111,.55)",
+      boxShadow: "0 14px 40px rgba(0,0,0,.5)", font: "600 13px system-ui, sans-serif",
+      transform: "translate(-9999px,0) rotate(-2deg)", transition: "opacity .12s", whiteSpace: "nowrap",
+    });
+    Object.assign(g.lastChild.style, { font: "400 11px system-ui, sans-serif", color: "#9aa3b2", marginTop: "3px" });
+    document.body.appendChild(g);
+    return g;
+  };
+  document.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || drag) return;
+    const el = e.target && e.target.closest ? e.target.closest("[data-drag-out]") : null;
+    if (!el || !el._ol) return;
+    // a button inside it does its own thing
+    const b = e.target.closest("button, a, input");
+    if (b && b !== el && el.contains(b)) return;
+    drag = { el, k: el._ol, x: e.clientX, y: e.clientY, moved: false, out: false, ghost: null };
+    try { el.setPointerCapture(e.pointerId); } catch (_) { /* gone */ }
+  }, true);
+  document.addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < THRESHOLD) return;
+      drag.moved = true;
+      drag.ghost = ghostOf(drag.el);
+      drag.el.classList.add("ol-dragging");
+      document.documentElement.classList.add("ol-drag-active");
+      window.getSelection && window.getSelection().removeAllRanges();
+    }
+    const out = e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
+    if (out && !drag.out) {
+      drag.out = true;
+      drag.ghost.style.opacity = "0";
+      if (host.act) host.act({ dragged_out: [[drag.k[0], drag.k[1]]] });
+    }
+    if (!drag.out) drag.ghost.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 12}px) rotate(-2deg)`;
+  }, true);
+  document.addEventListener("pointerup", endDrag, true);
+  document.addEventListener("pointercancel", endDrag, true);
+  document.addEventListener("lostpointercapture", e => { if (drag && drag.out) endDrag(); }, true);
+  // a native drag would take the mouse away
+  document.addEventListener("dragstart", e => {
+    if (e.target && e.target.closest && e.target.closest("[data-drag-out]")) e.preventDefault();
+  }, true);
+})();

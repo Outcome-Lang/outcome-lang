@@ -232,18 +232,16 @@ let sx_rels = function L l -> List.map (function L [ n; L ts ] -> (sx_name n, Li
 let fact_sx ((r, vs) : C.fact) = L (name r :: List.map value_sx vs)
 let sx_fact = function L (r :: vs) -> (sx_name r, List.map sx_value vs) | _ -> bad "a fact"
 
-let encode (a : t) : string =
-  to_string
-    (L [ A "ol-client-1";
-         L (List.map decl_sx a.prog.C.decls);
-         L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
-         L (List.map rule_sx a.prog.C.next_rules);
-         L (List.map fact_sx a.init);
-         rels_sx a.inputs; rels_sx a.shared; rels_sx a.msgs_in; rels_sx a.msgs_out;
-         L (List.map (fun s -> S s) a.report) ])
+let client_sx (a : t) : sx =
+  L [ A "ol-client-1";
+      L (List.map decl_sx a.prog.C.decls);
+      L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
+      L (List.map rule_sx a.prog.C.next_rules);
+      L (List.map fact_sx a.init);
+      rels_sx a.inputs; rels_sx a.shared; rels_sx a.msgs_in; rels_sx a.msgs_out;
+      L (List.map (fun s -> S s) a.report) ]
 
-let decode (src : string) : t =
-  match of_string src with
+let sx_client = function
   | L [ A "ol-client-1"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report ] ->
       { prog =
           { C.decls = List.map sx_decl decls;
@@ -253,3 +251,68 @@ let decode (src : string) : t =
         inputs = sx_rels inputs; shared = sx_rels shared; msgs_in = sx_rels msgs_in; msgs_out = sx_rels msgs_out;
         report = List.map (function S s -> s | _ -> bad "a report line") report }
   | _ -> raise (Bad "not a compiled client program (ol-client-1)")
+
+let encode (a : t) : string = to_string (client_sx a)
+let decode (src : string) : t = sx_client (of_string src)
+
+(* ---------- desktop apps ----------
+
+   A desktop app ([desktop "name" page "shell.html".]) is compiled and proved
+   by `ol build`, into one file the native host (runtime/desktop) runs: the
+   compiled program, as for a browser, the files its page needs (the page
+   shell, then each widget script in the order the program names them), and
+   its icon (a PNG, optional; at the end, so older files still load). *)
+
+type app = {
+  app_name : string;
+  client : t;
+  page : string; (* the page shell (HTML) *)
+  icon : string; (* the app's icon, a PNG ("": none) *)
+  widgets : (string * string) list; (* widget scripts: name as written, contents *)
+  state_props : C.props; (* the properties of state relations: a saved state must meet them *)
+  state_keys : (string * int list) list; (* and the keys of state *)
+}
+
+let rec pf_sx = function
+  | C.PfGuard e -> L [ A "guard"; expr_sx e ]
+  | C.PfAtom (r, ps) -> L (A "atom" :: name r :: List.map pat_sx ps)
+  | C.PfAnd (a, b) -> L [ A "and"; pf_sx a; pf_sx b ]
+  | C.PfOr (a, b) -> L [ A "or"; pf_sx a; pf_sx b ]
+
+let rec sx_pf = function
+  | L [ A "guard"; e ] -> C.PfGuard (sx_expr e)
+  | L (A "atom" :: r :: ps) -> C.PfAtom (sx_name r, List.map sx_pat ps)
+  | L [ A "and"; a; b ] -> C.PfAnd (sx_pf a, sx_pf b)
+  | L [ A "or"; a; b ] -> C.PfOr (sx_pf a, sx_pf b)
+  | _ -> bad "a property"
+
+let prop_sx ((r, p) : C.rel * C.prop) = L [ name r; L (List.map name p.C.pvars0); pf_sx p.C.pbody ]
+
+let sx_prop = function
+  | L [ r; L vs; b ] -> (sx_name r, { C.pvars0 = List.map sx_name vs; C.pbody = sx_pf b })
+  | _ -> bad "a property"
+
+let encode_app (a : app) : string =
+  to_string
+    (L [ A "ol-desktop-1"; S a.app_name; S a.page;
+         L (List.map (fun (n, c) -> L [ S n; S c ]) a.widgets);
+         L (List.map prop_sx a.state_props);
+         L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.state_keys);
+         client_sx a.client; S a.icon ])
+
+let decode_app (src : string) : app =
+  match of_string src with
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client ] as l)
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _ ] as l) ->
+      let icon = match List.nth_opt l 7 with Some (S b) -> b | _ -> "" in
+      { app_name; page; icon;
+        widgets = List.map (function L [ S n; S c ] -> (n, c) | _ -> bad "a widget") widgets;
+        state_props = List.map sx_prop props;
+        state_keys =
+          List.map
+            (function
+              | L (r :: ks) -> (sx_name r, List.map (function A k -> int_of_string k | _ -> bad "a column") ks)
+              | _ -> bad "a key")
+            keys;
+        client = sx_client client }
+  | _ -> raise (Bad "not a compiled desktop app (ol-desktop-1)")

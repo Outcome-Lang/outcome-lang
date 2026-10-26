@@ -1,0 +1,954 @@
+(* ol-desktop: the native host of desktop apps.
+
+     ol build APP.ol APP.olapp       compile and prove the app (in the ol toolchain)
+     ol-desktop APP.olapp [--data DIR] [--fresh] [--debug] [--watch]
+     ol-desktop APP.olapp --package OUT.exe     the app as a program of its own: this
+                                                host as OUT.exe, with the app's icon (on
+                                                Windows), and the app beside it as OUT.olapp
+
+   An app is a page drawn from facts (like a client program), compiled and
+   proved by `ol build`. This host runs its ticks on the verified core
+   (Oc_core.tick, the same extracted code `ol run` uses), natively, and draws
+   its page in a window with the OS's web view, through ol-dom.js. Besides the
+   page's inputs, it gives the app processes in pseudo-terminals, OS
+   notifications and the window (std/desktop.ol lists the relations).
+
+   - pty(id, cmd, cwd) facts say what runs: a process starts when its fact
+     appears and is killed when it goes; one that exits is not restarted
+     while its fact stays.
+   - What a process prints goes to the page's widgets (olhost.pty in
+     oldesk.js) without a tick; the host only reads it for what the app reacts
+     to: its title, bell, notification and progress sequences, and whether it
+     printed anything not caused by typing (pty_output, at most once a second).
+   - Each of those, a process's exit, a click on a notification and a window
+     the user closed is one tick.
+   - window(id, title) facts say which windows are open (an app without them
+     has one). Each window's page is what a tick with viewer(id) derives on
+     the state, its own state and outputs dropped; every window's page is
+     drawn again after each tick, and an event from a page comes with its
+     window's viewer fact.
+   - The state is saved in the app's data directory after every tick that
+     changes it, and checked against the app's proved properties and keys of
+     state when it is loaded (a state the app cannot have made, say by an
+     older version, is set aside and the app starts from its initial facts).
+
+   Trusted, like the server's I/O: the host gives each tick at most one event
+   (the keys Elab.desktop_keys assumes), and one host fact. *)
+
+module C = Oc_core
+
+(* ---------- natives (host_stubs.cpp, pty_stubs.c) ---------- *)
+
+(* windows are named by the app's ids for them *)
+external wv_create : int -> bool -> string -> bool -> unit = "ol_wv_create"
+external wv_close : int -> unit = "ol_wv_close"
+external wv_raise : int -> unit = "ol_wv_raise"
+external wv_set_html : int -> string -> unit = "ol_wv_set_html"
+external wv_eval : int -> string -> unit = "ol_wv_eval"
+external wv_bind : int -> string -> unit = "ol_wv_bind"
+external wv_return : int -> string -> int -> string -> unit = "ol_wv_return"
+external wv_set_title : int -> string -> unit = "ol_wv_set_title"
+external wv_notify : string -> string -> int -> string -> unit = "ol_wv_notify"
+external wv_run : unit -> unit = "ol_wv_run"
+external wv_pick_folder : int -> int -> string -> unit = "ol_wv_pick_folder"
+external wv_set_icon : string -> unit = "ol_wv_set_icon"
+external stamp_icon : string -> string -> bool = "ol_stamp_icon"
+external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
+external pty_write : int -> string -> unit = "ol_pty_write"
+external pty_resize : int -> int -> int -> unit = "ol_pty_resize"
+external pty_kill : int -> unit = "ol_pty_kill"
+external pty_free : int -> unit = "ol_pty_free"
+external pty_poll : unit -> (int * int * int * string) list = "ol_pty_poll"
+external exec_spawn : string -> string -> string list -> int = "ol_exec_spawn"
+
+let ev_data = 0
+let ev_exit = 1
+let ev_notice = 2
+let ev_exec = 4
+let ev_picked = 5
+let ev_closed = 6
+
+(* ---------- JSON, as much as the page sends ---------- *)
+
+type json = JNull | JBool of bool | JNum of float | JStr of string | JArr of json list | JObj of (string * json) list
+
+exception Bad_json
+
+let utf8 b c =
+  if c < 0x80 then Buffer.add_char b (Char.chr c)
+  else if c < 0x800 then (
+    Buffer.add_char b (Char.chr (0xC0 lor (c lsr 6)));
+    Buffer.add_char b (Char.chr (0x80 lor (c land 0x3F))))
+  else if c < 0x10000 then (
+    Buffer.add_char b (Char.chr (0xE0 lor (c lsr 12)));
+    Buffer.add_char b (Char.chr (0x80 lor ((c lsr 6) land 0x3F)));
+    Buffer.add_char b (Char.chr (0x80 lor (c land 0x3F))))
+  else (
+    Buffer.add_char b (Char.chr (0xF0 lor (c lsr 18)));
+    Buffer.add_char b (Char.chr (0x80 lor ((c lsr 12) land 0x3F)));
+    Buffer.add_char b (Char.chr (0x80 lor ((c lsr 6) land 0x3F)));
+    Buffer.add_char b (Char.chr (0x80 lor (c land 0x3F))))
+
+let parse_json (s : string) : json =
+  let n = String.length s in
+  let i = ref 0 in
+  let rec ws () = if !i < n && (s.[!i] = ' ' || s.[!i] = '\n' || s.[!i] = '\r' || s.[!i] = '\t') then (incr i; ws ()) in
+  let lit w v = if !i + String.length w <= n && String.sub s !i (String.length w) = w then (i := !i + String.length w; v) else raise Bad_json in
+  let hex4 () =
+    if !i + 4 > n then raise Bad_json;
+    let v = int_of_string ("0x" ^ String.sub s !i 4) in
+    i := !i + 4;
+    v
+  in
+  let str () =
+    incr i;
+    let b = Buffer.create 16 in
+    let rec go () =
+      if !i >= n then raise Bad_json;
+      match s.[!i] with
+      | '"' -> incr i
+      | '\\' ->
+          if !i + 1 >= n then raise Bad_json;
+          let c = s.[!i + 1] in
+          i := !i + 2;
+          (match c with
+           | 'n' -> Buffer.add_char b '\n'
+           | 't' -> Buffer.add_char b '\t'
+           | 'r' -> Buffer.add_char b '\r'
+           | 'b' -> Buffer.add_char b '\b'
+           | 'f' -> Buffer.add_char b '\012'
+           | 'u' ->
+               let c = hex4 () in
+               if c >= 0xD800 && c < 0xDC00 && !i + 6 <= n && s.[!i] = '\\' && s.[!i + 1] = 'u' then begin
+                 i := !i + 2;
+                 let lo = hex4 () in
+                 utf8 b (0x10000 + ((c - 0xD800) lsl 10) + (lo - 0xDC00))
+               end
+               else utf8 b c
+           | c -> Buffer.add_char b c);
+          go ()
+      | c ->
+          Buffer.add_char b c;
+          incr i;
+          go ()
+    in
+    go ();
+    Buffer.contents b
+  in
+  let rec v () =
+    ws ();
+    if !i >= n then raise Bad_json;
+    match s.[!i] with
+    | '{' ->
+        incr i;
+        ws ();
+        if !i < n && s.[!i] = '}' then (incr i; JObj [])
+        else
+          let rec fields acc =
+            ws ();
+            if !i >= n || s.[!i] <> '"' then raise Bad_json;
+            let k = str () in
+            ws ();
+            if !i >= n || s.[!i] <> ':' then raise Bad_json;
+            incr i;
+            let x = v () in
+            ws ();
+            if !i < n && s.[!i] = ',' then (incr i; fields ((k, x) :: acc))
+            else if !i < n && s.[!i] = '}' then (incr i; JObj (List.rev ((k, x) :: acc)))
+            else raise Bad_json
+          in
+          fields []
+    | '[' ->
+        incr i;
+        ws ();
+        if !i < n && s.[!i] = ']' then (incr i; JArr [])
+        else
+          let rec items acc =
+            let x = v () in
+            ws ();
+            if !i < n && s.[!i] = ',' then (incr i; items (x :: acc))
+            else if !i < n && s.[!i] = ']' then (incr i; JArr (List.rev (x :: acc)))
+            else raise Bad_json
+          in
+          items []
+    | '"' -> JStr (str ())
+    | 't' -> lit "true" (JBool true)
+    | 'f' -> lit "false" (JBool false)
+    | 'n' -> lit "null" JNull
+    | _ ->
+        let start = !i in
+        while !i < n && String.contains "+-0123456789.eE" s.[!i] do incr i done;
+        (match float_of_string_opt (String.sub s start (!i - start)) with Some f -> JNum f | None -> raise Bad_json)
+  in
+  v ()
+
+let json_string (s : string) : string =
+  let b = Buffer.create (String.length s + 2) in
+  Buffer.add_char b '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' -> Buffer.add_string b "\\n"
+      | '\r' -> Buffer.add_string b "\\r"
+      | '\t' -> Buffer.add_string b "\\t"
+      | '<' -> Buffer.add_string b "\\u003c" (* never "</script>" in a page *)
+      | c when Char.code c < 0x20 || Char.code c = 0x7f -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+let base64 (s : string) : string =
+  let tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let byte i = if i < n then Char.code s.[i] else 0 in
+  let i = ref 0 in
+  while !i < n do
+    let x = (byte !i lsl 16) lor (byte (!i + 1) lsl 8) lor byte (!i + 2) in
+    Buffer.add_char b tbl.[(x lsr 18) land 63];
+    Buffer.add_char b tbl.[(x lsr 12) land 63];
+    Buffer.add_char b (if !i + 1 < n then tbl.[(x lsr 6) land 63] else '=');
+    Buffer.add_char b (if !i + 2 < n then tbl.[x land 63] else '=');
+    i := !i + 3
+  done;
+  Buffer.contents b
+
+(* ---------- the app ---------- *)
+
+let read_file f =
+  let ic = open_in_bin f in
+  let s = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  s
+
+let write_file f s =
+  let tmp = f ^ ".tmp" in
+  let oc = open_out_bin tmp in
+  output_string oc s;
+  close_out oc;
+  Sys.rename tmp f
+
+let args = Array.to_list Sys.argv
+let flag f = List.mem f args
+let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt name r | [] -> None
+
+(* the app: the first argument, or else APP.olapp beside this executable
+   (APP its own name), so a packaged app is the host renamed, and its app *)
+let app_file =
+  let beside = Filename.remove_extension Sys.executable_name ^ ".olapp" in
+  let rec values = function
+    | ("--data" | "--package") :: _ :: r -> values r
+    | a :: r when String.length a > 0 && a.[0] = '-' -> values r
+    | a :: r -> a :: values r
+    | [] -> []
+  in
+  match values (List.tl args) with
+  | f :: _ -> f
+  | [] when Sys.file_exists beside -> beside
+  | [] ->
+      prerr_endline "usage: ol-desktop APP.olapp [--data DIR] [--fresh] [--debug]   (ol build APP.ol APP.olapp makes one)";
+      exit 2
+
+let load_app () =
+  try Olart.decode_app (read_file app_file) with
+  | Sys_error m -> prerr_endline m; exit 1
+  | Olart.Bad m -> Printf.eprintf "%s: %s\n" app_file m; exit 1
+
+let app = ref (load_app ())
+let a () = !app.Olart.client
+
+let os =
+  if Sys.os_type = "Win32" then "windows"
+  else if Sys.file_exists "/System/Library/CoreServices" then "macos"
+  else "linux"
+
+let getenv k = match Sys.getenv_opt k with Some v when v <> "" -> Some v | _ -> None
+
+let home =
+  match (if os = "windows" then getenv "USERPROFILE" else getenv "HOME") with Some h -> h | None -> Sys.getcwd ()
+
+let on_path exe =
+  match getenv "PATH" with
+  | None -> false
+  | Some p ->
+      List.exists
+        (fun d -> d <> "" && Sys.file_exists (Filename.concat d exe))
+        (String.split_on_char (if os = "windows" then ';' else ':') p)
+
+let shell =
+  if os = "windows" then if on_path "pwsh.exe" then "pwsh.exe" else "powershell.exe"
+  else match getenv "SHELL" with Some s -> s | None -> "/bin/sh"
+
+let data_dir =
+  match opt "--data" args with
+  | Some d -> d
+  | None ->
+      let safe =
+        String.map (fun c -> if String.contains "/\\:*?\"<>|" c then '_' else c) !app.Olart.app_name
+      in
+      let base =
+        match os with
+        | "windows" -> (match getenv "APPDATA" with Some d -> d | None -> home)
+        | "macos" -> Filename.concat home "Library/Application Support"
+        | _ -> (match getenv "XDG_DATA_HOME" with Some d -> d | None -> Filename.concat home ".local/share")
+      in
+      Filename.concat base safe
+
+let rec mkdir_p d =
+  if not (Sys.file_exists d) then begin
+    mkdir_p (Filename.dirname d);
+    try Sys.mkdir d 0o755 with Sys_error _ -> ()
+  end
+
+let state_file () = Filename.concat data_dir "state.olstate"
+
+(* ---------- state: saved, and checked when loaded ---------- *)
+
+let state_ok (st : C.db) =
+  C.inv_check !app.Olart.state_props [] st
+  && List.for_all (fun (r, ks) -> C.key_check st r ks) !app.Olart.state_keys
+
+(* the state relations, as saved beside the facts: a relation the saved state
+   never had starts from the app's initial facts *)
+let schema_sx () =
+  Olart.L
+    (List.filter_map
+       (fun (d : C.reldecl) ->
+         if d.C.rrole = C.State then Some (Olart.decl_sx d) else None)
+       (a ()).Olart.prog.C.decls)
+
+(* the saved facts the app can have: of its state relations, well typed, and
+   meeting its properties and keys of state; otherwise its initial facts *)
+let load_state () : C.db =
+  let init () = C.add_facts (a ()).Olart.init [] in
+  let f = state_file () in
+  if flag "--fresh" || not (Sys.file_exists f) then init ()
+  else
+    let decls = (a ()).Olart.prog.C.decls in
+    let saved_had =
+      ref (fun (d : C.reldecl) facts -> List.exists (fun ((r, _) : C.fact) -> r = d.C.rname) facts)
+    in
+    let parsed =
+      match Olart.of_string (read_file f) with
+      | Olart.L [ Olart.A "ol-state-2"; Olart.L schema; Olart.L facts ] ->
+          let had = List.filter_map (fun x -> try Some (Olart.sx_decl x) with Olart.Bad _ -> None) schema in
+          saved_had := (fun d _ -> List.exists (fun (h : C.reldecl) -> h = d) had);
+          Some (Olart.L [ Olart.A "ol-state-1"; Olart.L facts ])
+      | x -> Some x
+      | exception (Olart.Bad _ | Sys_error _) -> None
+    in
+    match parsed with
+    | Some (Olart.L [ Olart.A "ol-state-1"; Olart.L facts ]) -> (
+        let facts = List.filter_map (fun x -> try Some (Olart.sx_fact x) with Olart.Bad _ -> None) facts in
+        let mine =
+          List.filter
+            (fun ((r, _) as fact) ->
+              List.exists (fun (d : C.reldecl) -> d.C.rname = r && d.C.rrole = C.State) decls
+              && C.db_okb decls [ fact ])
+            facts
+        in
+        (* relations new since the state was saved start from their initial facts *)
+        let fresh_rels =
+          List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State && not (!saved_had d mine)) decls
+        in
+        let seeded =
+          List.filter
+            (fun ((r, _) : C.fact) -> List.exists (fun (d : C.reldecl) -> d.C.rname = r) fresh_rels)
+            (a ()).Olart.init
+        in
+        let st = C.add_facts (mine @ seeded) [] in
+        if List.length mine < List.length facts then
+          Printf.printf "saved state: %d facts of relations this version does not have (or of another type) left out\n%!"
+            (List.length facts - List.length mine);
+        if state_ok st then st
+        else begin
+          let aside = f ^ ".rejected" in
+          (try Sys.rename f aside with Sys_error _ -> ());
+          Printf.printf "saved state breaks a property or key of this version: set aside as %s; starting fresh\n%!" aside;
+          init ()
+        end)
+    | _ ->
+        Printf.printf "saved state unreadable; starting fresh\n%!";
+        init ()
+
+let state = ref (load_state ())
+
+let save_state () =
+  try
+    mkdir_p data_dir;
+    write_file (state_file ())
+      (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]))
+
+  with Sys_error m -> Printf.eprintf "could not save the state: %s\n%!" m
+
+(* ---------- processes ---------- *)
+
+type proc = {
+  id : int;
+  h : int;
+  cmd : string;
+  cwd : string;
+  mutable alive : bool;
+  mutable esc : int; (* the output scanner: 0 text, 1 after ESC, 2 in OSC, 3 ESC in OSC *)
+  osc : Buffer.t;
+  mutable last_input : float;
+  mutable last_report : float;
+  mutable last_bell : float;
+  mutable title_sent : string;
+  mutable title_pending : string option;
+  mutable title_at : float;
+}
+
+let procs : (int, proc) Hashtbl.t = Hashtbl.create 8 (* by app id *)
+let by_handle : (int, proc) Hashtbl.t = Hashtbl.create 8
+let dying : (int, unit) Hashtbl.t = Hashtbl.create 8 (* killed: free them when they exit *)
+
+(* events for ticks of their own, oldest first *)
+let pending : (string * C.value list) Queue.t = Queue.create ()
+
+let vint n = C.VInt (Z.of_int n)
+let vstr s = C.VStr s
+let now () = Unix.gettimeofday ()
+let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
+
+
+(* each terminal's last size, so a restarted process starts at it *)
+let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
+
+(* ---------- windows ---------- *)
+
+type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *) }
+
+let windows : (int, win) Hashtbl.t = Hashtbl.create 4
+let legacy = ref false (* the app has no window facts: one window, 0, titled by window_title *)
+let started = ref false (* the windows' loop runs: a new window opens at the mouse *)
+
+(* what each process printed lately, for the windows that open later (a page
+   keeps its own copy, for its terminals) *)
+let hist_max = 2 * 1024 * 1024
+let hist : (int, string Queue.t * int ref) Hashtbl.t = Hashtbl.create 8
+
+let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes)
+
+let page_data id bytes =
+  let q, n =
+    match Hashtbl.find_opt hist id with
+    | Some h -> h
+    | None ->
+        let h = (Queue.create (), ref 0) in
+        Hashtbl.replace hist id h;
+        h
+  in
+  Queue.add bytes q;
+  n := !n + String.length bytes;
+  while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
+  let js = data_js id bytes in
+  Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
+
+(* a window's page, once it runs: everything printed so far *)
+let prime (w : win) =
+  if not w.primed then begin
+    w.primed <- true;
+    Hashtbl.iter
+      (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
+      hist
+  end
+
+let spawn id cmd cwd =
+  let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
+  let env =
+    [ "OL_PTY=" ^ string_of_int id; "TERM=xterm-256color"; "COLORTERM=truecolor"; "TERM_PROGRAM=" ^ !app.Olart.app_name ]
+  in
+  let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
+  match pty_spawn cmd cwd env cols rows with
+  | h ->
+      if trace then Printf.printf "started %d as handle %d: %s (in %s)\n%!" id h cmd cwd;
+
+      let p =
+        { id; h; cmd; cwd; alive = true; esc = 0; osc = Buffer.create 64; last_input = now (); last_report = 0.;
+          last_bell = 0.; title_sent = ""; title_pending = None; title_at = 0. }
+      in
+      Hashtbl.replace procs id p;
+      Hashtbl.replace by_handle h p
+  | exception Failure m ->
+      page_data id (Printf.sprintf "\r\n\027[31m%s: %s\027[0m\r\n" cmd m);
+      let p =
+        { id; h = -1; cmd; cwd; alive = false; esc = 0; osc = Buffer.create 1; last_input = 0.; last_report = 0.;
+          last_bell = 0.; title_sent = ""; title_pending = None; title_at = 0. }
+      in
+      Hashtbl.replace procs id p;
+      Queue.add ("pty_exit", [ vint id; vint (-1) ]) pending
+
+(* commands run to completion: job handle -> the app's id for it *)
+let jobs : (int, int) Hashtbl.t = Hashtbl.create 8
+
+(* what a command prints, as text: at most 64 kB, without carriage returns *)
+let exec_text s =
+  let s = if String.length s > 65536 then String.sub s 0 65536 else s in
+  String.concat "" (String.split_on_char '\r' s)
+
+let exec id cmd cwd =
+  let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
+  (* git status takes no index lock beside the agents' own git commands *)
+  match exec_spawn cmd cwd [ "GIT_OPTIONAL_LOCKS=0"; "GIT_TERMINAL_PROMPT=0"; "OL_EXEC=" ^ string_of_int id ] with
+  | h -> Hashtbl.replace jobs h id
+  | exception Failure m -> Queue.add ("exec_done", [ vint id; vint (-1); vstr m ]) pending
+
+let kill (p : proc) =
+  Hashtbl.remove procs p.id;
+  if p.alive then begin
+    Hashtbl.add dying p.h ();
+    pty_kill p.h
+  end
+
+(* the processes the app's pty facts ask for *)
+let reconcile (want : (int * (string * string)) list) =
+  Hashtbl.iter
+    (fun id p ->
+      match List.assoc_opt id want with
+      | Some (cmd, cwd) when cmd = p.cmd && cwd = p.cwd -> ()
+      | Some _ -> kill p
+      | None -> kill p; Hashtbl.remove hist id)
+    (Hashtbl.copy procs);
+  List.iter (fun (id, (cmd, cwd)) -> if not (Hashtbl.mem procs id) then spawn id cmd cwd) want
+
+let int_or d s = match int_of_string_opt (String.trim s) with Some n -> n | None -> d
+
+let osc_done (p : proc) =
+  let s = Buffer.contents p.osc in
+  Buffer.clear p.osc;
+  let code, rest =
+    match String.index_opt s ';' with
+    | Some i -> (String.sub s 0 i, String.sub s (i + 1) (String.length s - i - 1))
+    | None -> (s, "")
+  in
+  match code with
+  | "0" | "2" -> p.title_pending <- Some rest
+  | "9" when String.length rest >= 2 && String.sub rest 0 2 = "4;" -> (
+      match String.split_on_char ';' rest with
+      | _ :: st :: pct :: _ -> Queue.add ("pty_progress", [ vint p.id; vint (int_or 0 st); vint (int_or 0 pct) ]) pending
+      | [ _; st ] -> Queue.add ("pty_progress", [ vint p.id; vint (int_or 0 st); vint 0 ]) pending
+      | _ -> ())
+  | "9" -> Queue.add ("pty_notify", [ vint p.id; vstr ""; vstr rest ]) pending
+  | "777" -> (
+      match String.split_on_char ';' rest with
+      | "notify" :: title :: body -> Queue.add ("pty_notify", [ vint p.id; vstr title; vstr (String.concat ";" body) ]) pending
+      | _ -> ())
+  | _ -> ()
+
+(* what the app reacts to in what a process printed *)
+let scan (p : proc) (bytes : string) =
+  String.iter
+    (fun c ->
+      match (p.esc, c) with
+      | 0, '\027' -> p.esc <- 1
+      | 0, '\007' ->
+          let t = now () in
+          if t -. p.last_bell >= 1.0 then begin
+            p.last_bell <- t;
+            Queue.add ("pty_bell", [ vint p.id ]) pending
+          end
+      | 0, _ -> ()
+      | 1, ']' -> p.esc <- 2; Buffer.clear p.osc
+      | 1, '\027' -> ()
+      | 1, _ -> p.esc <- 0
+      | 2, '\007' -> p.esc <- 0; osc_done p
+      | 2, '\027' -> p.esc <- 3
+      | 2, c -> if Buffer.length p.osc < 8192 then Buffer.add_char p.osc c
+      | 3, '\\' -> p.esc <- 0; osc_done p
+      | _, _ -> p.esc <- 0)
+    bytes;
+  let t = now () in
+  if t -. p.last_input > 0.35 && t -. p.last_report >= 1.0 then begin
+    p.last_report <- t;
+    Queue.add ("pty_output", [ vint p.id ]) pending
+  end
+
+(* titles change often (spinners): at most one a second per process, the latest *)
+let flush_titles () =
+  let t = now () in
+  Hashtbl.iter
+    (fun _ (p : proc) ->
+      match p.title_pending with
+      | Some title when t -. p.title_at >= 1.0 ->
+          p.title_pending <- None;
+          if title <> p.title_sent then begin
+            p.title_sent <- title;
+            p.title_at <- t;
+            Queue.add ("pty_title", [ vint p.id; vstr title ]) pending
+          end
+      | _ -> ())
+    procs
+
+(* ---------- the page ---------- *)
+
+let replace_all ~sub ~by s =
+  let ls = String.length sub in
+  let b = Buffer.create (String.length s) in
+  let i = ref 0 in
+  while !i < String.length s do
+    if !i + ls <= String.length s && String.sub s !i ls = sub then (Buffer.add_string b by; i := !i + ls)
+    else (Buffer.add_char b s.[!i]; incr i)
+  done;
+  Buffer.contents b
+
+let page () =
+  let script s = "<script>" ^ replace_all ~sub:"</script" ~by:"<\\/script" s ^ "</script>\n" in
+  let inputs = "var OL_INPUTS = [" ^ String.concat "," (List.map (fun (n, _) -> json_string n) (a ()).Olart.inputs) ^ "];" in
+  let scripts =
+    script inputs ^ script Assets.oldesk ^ String.concat "" (List.map (fun (_, c) -> script c) !app.Olart.widgets)
+    ^ script Assets.ol_dom
+  in
+  let shell = !app.Olart.page in
+  let lower = String.lowercase_ascii shell in
+  let rec find_body i =
+    if i < 0 then None else if i + 7 <= String.length lower && String.sub lower i 7 = "</body>" then Some i else find_body (i - 1)
+  in
+  match find_body (String.length lower - 7) with
+  | Some i -> String.sub shell 0 i ^ scripts ^ String.sub shell i (String.length shell - i)
+  | None -> shell ^ scripts
+
+let open_window wid title =
+  wv_create wid (flag "--debug") title !started;
+  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize" ];
+  Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
+  wv_set_html wid (page ())
+
+(* ---------- ticks ---------- *)
+
+let page_rels = [ "node"; "text"; "attr" ]
+let declared name = List.mem_assoc name (a ()).Olart.inputs
+let fuel = 100_000
+let last_rid = ref 0
+let booted = ref false
+let last_real = ref 0.
+
+let next_rid () =
+  let t = int_of_float (now () *. 1000.) in
+  last_rid := max t (!last_rid + 1);
+  !last_rid
+
+let value_json = function
+  | C.VInt z -> Z.to_string z
+  | C.VStr s -> json_string s
+  | C.VBool b -> if b then "true" else "false"
+  | _ -> "null"
+
+let fact name vs : C.fact = (Olart.intern name, vs)
+let rows_of out name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name then Some vs else None) out
+
+(* a tick on the given facts (without their tick id), the host's facts, and
+   the window it is for *)
+let compute ~boot ?viewer (given : (string * C.value list) list) =
+  let rid = next_rid () in
+  let r = vint rid in
+  let inputs =
+    (if declared "tick" then [ fact "tick" [ r ] ] else [])
+    @ (if declared "now" then [ fact "now" [ r; vint rid ] ] else [])
+    @ (if declared "host" then [ fact "host" [ r; vstr os; vstr home; vstr shell ] ] else [])
+    @ (if boot && declared "boot" then [ fact "boot" [ r ] ] else [])
+    @ (match viewer with Some w when declared "viewer" -> [ fact "viewer" [ r; vint w ] ] | _ -> [])
+    @ List.filter_map (fun (n, vs) -> if declared n then Some (fact n (r :: vs)) else None) given
+  in
+  C.tick fuel (a ()).Olart.prog !state inputs
+
+(* A window's page: what a tick for it derives, its state and outputs dropped;
+   with the set_text a tick asked for (sent to every window: only one with
+   the field has it). *)
+let render ?(set_text = []) (w : win) =
+  if w.primed then
+    match compute ~boot:false ~viewer:w.wid [] with
+    | None -> ()
+    | Some (_, out) ->
+        let b = Buffer.create 4096 in
+        let rel name rows =
+          Buffer.add_string b (json_string name);
+          Buffer.add_string b ":[";
+          List.iteri
+            (fun j vs ->
+              if j > 0 then Buffer.add_char b ',';
+              Buffer.add_char b '[';
+              Buffer.add_string b (String.concat "," (List.map value_json vs));
+              Buffer.add_char b ']')
+            rows;
+          Buffer.add_char b ']'
+        in
+        Buffer.add_string b "olhost._result({\"out\":{";
+        List.iter (fun name -> rel name (rows_of out name); Buffer.add_char b ',') page_rels;
+        rel "set_text" (List.map (function _ :: r -> r | [] -> []) set_text);
+        Buffer.add_string b "}})";
+        wv_eval w.wid (Buffer.contents b)
+
+let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windows
+
+(* the windows the app's window facts ask for: new ones first, so the last
+   one open is never closed before its successor opens *)
+let reconcile_windows out =
+  if !legacy then (
+    match rows_of out "window_title" with
+    | [ C.VStr t ] :: _ -> (
+        match Hashtbl.find_opt windows 0 with
+        | Some w when w.wtitle <> t -> w.wtitle <- t; wv_set_title 0 t
+        | _ -> ())
+    | _ -> ())
+  else
+    let want =
+      List.filter_map (function [ C.VInt id; C.VStr t ] -> Some (Z.to_int id, t) | _ -> None) (rows_of out "window")
+    in
+    if want <> [] then begin
+      List.iter
+        (fun (wid, t) ->
+          match Hashtbl.find_opt windows wid with
+          | Some w -> if w.wtitle <> t then (w.wtitle <- t; wv_set_title wid t)
+          | None -> open_window wid t)
+        want;
+      Hashtbl.iter
+        (fun wid _ ->
+          if not (List.mem_assoc wid want) then begin
+            wv_close wid;
+            Hashtbl.remove windows wid
+          end)
+        (Hashtbl.copy windows)
+    end
+
+(* one tick on the given facts; then what it asks for, and every window's page *)
+let tick ?viewer (given : (string * C.value list) list) =
+  match compute ~boot:(not !booted) ?viewer given with
+  | None -> prerr_endline "a tick did not reach a fixpoint within the fuel bound (rolled back)"
+  | Some (st', out) ->
+      booted := true;
+      last_real := now ();
+      let changed = st' <> !state in
+      state := st';
+      if changed then save_state ();
+      let rows = rows_of out in
+      reconcile
+        (List.filter_map
+           (function [ C.VInt id; C.VStr cmd; C.VStr cwd ] -> Some (Z.to_int id, (cmd, cwd)) | _ -> None)
+           (rows "pty"));
+      List.iter
+        (function
+          | [ _; C.VInt id; C.VStr text ] -> (
+              match Hashtbl.find_opt procs (Z.to_int id) with
+              | Some p when p.alive -> p.last_input <- now (); pty_write p.h text
+              | _ -> ())
+          | _ -> ())
+        (rows "pty_write");
+      List.iter
+        (function
+          | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (Z.to_int key) !app.Olart.app_name
+          | _ -> ())
+        (rows "notify");
+      List.iter
+        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> exec (Z.to_int id) cmd cwd | _ -> ())
+        (rows "exec");
+      (* one dialog at a time: the first a tick asks for, over the window it came from *)
+      (match rows "pick_folder" with
+       | [ _; C.VInt key; C.VStr t ] :: _ ->
+           wv_pick_folder (match viewer with Some w -> w | None -> -1) (Z.to_int key) t
+       | _ -> ());
+      reconcile_windows out;
+      List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");
+      render_all ~set_text:(rows "set_text") ()
+
+let pumping = ref false
+
+(* every event waiting, one tick each *)
+let pump () =
+  if not !pumping then begin
+    pumping := true;
+    Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
+        flush_titles ();
+        while not (Queue.is_empty pending) do
+          let name, vs = Queue.pop pending in
+          tick [ (name, vs) ]
+        done)
+  end
+
+(* the process its tab runs now (not one killed since) *)
+let current (p : proc) = match Hashtbl.find_opt procs p.id with Some q -> q == p | None -> false
+
+(* what the processes and windows did since the last wake *)
+
+let rec on_wake () = drain (); pump ()
+
+and drain () =
+  let evs = pty_poll () in
+  if trace && evs <> [] then
+    Printf.printf "events: %s\n%!"
+      (String.concat ", " (List.map (fun (k, h, c, d) -> Printf.sprintf "%d/%d/%d/%dB" k h c (String.length d)) evs));
+  List.iter
+    (fun (kind, h, code, data) ->
+      if kind = ev_data then (
+        match Hashtbl.find_opt by_handle h with
+        | Some p when current p ->
+            page_data p.id data;
+            scan p data
+        | _ -> ())
+      else if kind = ev_exit then begin
+        pty_free h;
+        Hashtbl.remove dying h;
+        match Hashtbl.find_opt by_handle h with
+        | Some p ->
+            Hashtbl.remove by_handle h;
+            p.alive <- false;
+            if current p then Queue.add ("pty_exit", [ vint p.id; vint code ]) pending
+        | None -> ()
+      end
+      else if kind = ev_notice then Queue.add ("notice_clicked", [ vint code ]) pending
+      else if kind = ev_picked then Queue.add ("folder_picked", [ vint code; vstr data ]) pending
+      else if kind = ev_closed then begin
+        Hashtbl.remove windows code;
+        if not !legacy then Queue.add ("window_closed", [ vint code ]) pending
+      end
+      else if kind = ev_exec then
+        match Hashtbl.find_opt jobs h with
+        | Some id ->
+            Hashtbl.remove jobs h;
+            Queue.add ("exec_done", [ vint id; vint code; vstr (exec_text data) ]) pending
+        | None -> ())
+    evs
+
+(* ---------- calls from the pages ---------- *)
+
+let of_json (t : C.ty) (j : json) : C.value =
+  match (t, j) with
+  | C.TInt, JNum f -> C.VInt (Z.of_float (Float.round f))
+  | C.TStr, JStr s -> C.VStr s
+  | C.TStr, JNum f -> C.VStr (Printf.sprintf "%g" f)
+  | C.TBool, JBool b -> C.VBool b
+  | _ -> raise Bad_json
+
+let app_mtime = ref (try (Unix.stat app_file).Unix.st_mtime with Unix.Unix_error _ -> 0.)
+let reload = ref (fun () -> ())
+
+(* a call from window wid's page *)
+let on_call wid name id req =
+  (try
+     match (name, parse_json req) with
+     | "__ol_tick", JArr [ JObj given ] -> (
+         (* --watch: a rebuilt app is loaded at the next tick *)
+         (if flag "--watch" then
+            let m = try (Unix.stat app_file).Unix.st_mtime with Unix.Unix_error _ -> !app_mtime in
+            if m <> !app_mtime then begin
+              app_mtime := m;
+              !reload ()
+            end);
+         let facts =
+           List.concat_map
+             (fun (n, rows) ->
+               match (List.assoc_opt n (a ()).Olart.inputs, rows) with
+               | Some tys, JArr rows ->
+                   List.filter_map
+                     (function
+                       | JArr vs when List.length vs = List.length tys -> (
+                           try Some (n, List.map2 of_json tys vs) with Bad_json -> None)
+                       | _ -> None)
+                     rows
+               | _ -> [])
+             given
+         in
+         match Hashtbl.find_opt windows wid with
+         | None -> ()
+         | Some w ->
+             prime w;
+             drain ();
+             flush_titles ();
+             (* the pages' clock (each window's, every second): one tick a
+                second for all of them, and otherwise just this window's page *)
+             if facts = [] && Queue.is_empty pending && now () -. !last_real < 0.9 then render w
+             else tick ~viewer:wid facts;
+             pump ())
+     | "__ol_pty_input", JArr [ JNum id; JStr text ] -> (
+         match Hashtbl.find_opt procs (int_of_float id) with
+         | Some p when p.alive ->
+             p.last_input <- now ();
+             pty_write p.h text
+         | _ -> ())
+     | "__ol_pty_resize", JArr [ JNum id; JNum cols; JNum rows ] -> (
+         if cols >= 2. && rows >= 1. then Hashtbl.replace sizes (int_of_float id) (int_of_float cols, int_of_float rows);
+         match Hashtbl.find_opt procs (int_of_float id) with
+         | Some p when p.alive && cols >= 2. && rows >= 1. ->
+             p.last_input <- now ();
+             pty_resize p.h (int_of_float cols) (int_of_float rows)
+         | _ -> ())
+     | _ -> ()
+   with Bad_json -> prerr_endline ("ol-desktop: a malformed call from the page: " ^ name));
+  wv_return wid id 0 ""
+
+(* OCaml is entered from the windows' loop, and from loops that run inside
+   calls OCaml makes (a new window waits for its web view in one): a call or
+   wake that comes while OCaml runs waits until it is done *)
+let busy = ref false
+let deferred : (unit -> unit) Queue.t = Queue.create ()
+
+let guarded f =
+  if !busy then Queue.add f deferred
+  else begin
+    busy := true;
+    Fun.protect ~finally:(fun () -> busy := false) (fun () ->
+        f ();
+        while not (Queue.is_empty deferred) do
+          (Queue.pop deferred) ()
+        done)
+  end
+
+(* the windows the app's state asks for when it starts: those its window
+   facts name, or else the one window of an app without them *)
+let open_initial_windows () =
+  let out = match compute ~boot:false [] with Some (_, out) -> out | None -> [] in
+  match List.filter_map (function [ C.VInt id; C.VStr t ] -> Some (Z.to_int id, t) | _ -> None) (rows_of out "window") with
+  | [] ->
+      legacy := true;
+      let t = match rows_of out "window_title" with [ C.VStr t ] :: _ -> t | _ -> !app.Olart.app_name in
+      open_window 0 t
+  | ws -> List.iter (fun (wid, t) -> open_window wid t) ws
+
+(* --package OUT: this executable, renamed, with the app beside it (and the
+   libraries beside this one), which runs it when started with no arguments *)
+let package out =
+  let copy src dst = write_file dst (read_file src) in
+  let base = Filename.remove_extension out in
+  let exe = if os = "windows" then base ^ ".exe" else base in
+  copy Sys.executable_name exe;
+  if os <> "windows" then Unix.chmod exe 0o755;
+  copy app_file (base ^ ".olapp");
+  let dir = Filename.dirname Sys.executable_name and dest = Filename.dirname exe in
+  let same a b = try Unix.realpath a = Unix.realpath b with _ -> false in
+  if not (same dir dest) then
+    Array.iter
+      (fun f -> if Filename.check_suffix f ".dll" then copy (Filename.concat dir f) (Filename.concat dest f))
+      (try Sys.readdir dir with Sys_error _ -> [||]);
+  let icon = !app.Olart.icon in
+  if icon <> "" && os = "windows" && not (stamp_icon exe icon) then prerr_endline "could not set the program's icon";
+  Printf.printf "wrote %s and %s\n%!" exe (base ^ ".olapp")
+
+let () =
+  (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
+  if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
+  (reload :=
+     fun () ->
+       Printf.printf "%s changed: reloading\n%!" app_file;
+       (match Olart.decode_app (read_file app_file) with
+        | a' -> app := a'
+        | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
+       state := load_state ();
+       Hashtbl.iter (fun _ w -> w.primed <- false; wv_set_html w.wid (page ())) windows);
+  Callback.register "ol_wv_call" (fun packed id req ->
+      match String.index_opt packed '/' with
+      | Some i ->
+          let wid = int_of_string (String.sub packed 0 i) in
+          let name = String.sub packed (i + 1) (String.length packed - i - 1) in
+          guarded (fun () -> on_call wid name id req)
+      | None -> ());
+  Callback.register "ol_wv_wake" (fun () -> guarded on_wake);
+  Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
+  Printf.printf "state in %s\n%!" data_dir;
+  guarded open_initial_windows;
+  started := true;
+  wv_run ();
+  (* the last window closed: no process outlives the app *)
+  Hashtbl.iter (fun _ p -> if p.alive then pty_kill p.h) procs

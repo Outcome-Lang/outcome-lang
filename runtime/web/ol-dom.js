@@ -41,6 +41,11 @@
 //   stored(key, value)   what it saved in this browser, with output
 //                        store(key, value) (an empty value forgets the key)
 //
+// Run by a native host instead (runtime/desktop, which defines window.olhost
+// before this file runs), ticks go to the host, which runs the program on the
+// native core and calls olhost.handle with each result; the host supplies the
+// clock and its own inputs, and there is no server to fetch from or talk to.
+//
 // Trusted, like the server's HTTP code, and kept small: it holds no
 // application logic. Text is always text (it never parses HTML); it refuses
 // event-handler attributes, javascript: URLs and script-like elements; and it
@@ -54,6 +59,7 @@
   const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
     "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
   const SANDBOX = typeof OL_SANDBOX !== "undefined" && OL_SANDBOX === true;
+  const HOST = typeof window.olhost === "object" && window.olhost ? window.olhost : null;
   const app = document.getElementById("app");
   const ident = (kind, key) => kind + "\u0000" + key;
   const els = new Map(); // ident -> element
@@ -162,6 +168,7 @@
   const PREFIX = "ol:";
   function env() {
     const e = {};
+    if (HOST) return e; // the host knows the time, and has no URL or storage of the page
     if (declared.has("now")) e.now = [[Date.now()]];
     if (declared.has("param")) e.param = [...new Map([...new URLSearchParams(location.search)].reverse())].reverse(); // first value of each
     if (declared.has("random")) {
@@ -205,6 +212,7 @@
   const act = inputs => {
     if (!prog) return;
     if (!inputs.edited) flushEdit(); // the program never acts on stale text
+    if (HOST) { HOST.tick(inputs); return; } // the result comes back through olhost.handle
     handle(prog.tick(Object.assign(env(), inputs)));
   };
 
@@ -357,10 +365,12 @@
     const f = e.target;
     e.preventDefault();
     if (!f._ol) return;
-    const fields = [];
+    const fields = [], named = new Set(); // the first value of each name, as for a server's form
     for (const el of f.elements)
-      if (el.name && !el.disabled && ((el.type !== "checkbox" && el.type !== "radio") || el.checked))
+      if (el.name && !el.disabled && !named.has(el.name) && ((el.type !== "checkbox" && el.type !== "radio") || el.checked)) {
+        named.add(el.name);
         fields.push([el.name, String(el.value)]);
+      }
     act({ submitted: [[f._ol[0], f._ol[1]]], field: fields });
     f.reset();
   });
@@ -398,6 +408,16 @@
       handle(prog.receive(e.data, env()));
     };
     ws.onclose = () => setTimeout(connect, 1000);
+  }
+  if (HOST) {
+    // a desktop app: compiled and proved by `ol build`; its widgets came with the page
+    prog = HOST;
+    declared = new Set(HOST.inputs());
+    HOST.handle = handle;
+    HOST.act = act;
+    if (declared.has("now")) setInterval(() => act({}), 1000);
+    act({});
+    return;
   }
   // compiled, and its properties proved, by ol before the server started: here it only runs
   fetch("/client.olc").then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {

@@ -1,0 +1,109 @@
+// std/desktop.ol: what the desktop host gives an app (runtime/desktop).
+//
+//   desktop "name" page "shell.html" icon "icon.png".   (the icon optional: a
+//                                                        PNG, 256 px square)
+//   use "std/desktop.ol".
+//
+// Processes, drawn like the page: a pty(id, cmd, cwd) fact says that a
+// process runs in a pseudo-terminal named id. The host starts it when the
+// fact appears (cmd runs as a command line: through cmd.exe semantics on
+// Windows, /bin/sh -c elsewhere), kills it when the fact goes away, and
+// never restarts one that exited while its fact stayed. A process sees the
+// environment variable OL_PTY=id. A widget shows its terminal (the host's
+// olhost.pty API carries the bytes, which never pass through ticks).
+//
+// What happens in a terminal comes back as events, one per tick:
+//   pty_output(rid, id)              it printed something not caused by typing
+//                                    (at most once a second per process)
+//   pty_exit(rid, id, code)          it ended
+//   pty_title(rid, id, title)        it set its title (OSC 0 or 2)
+//   pty_bell(rid, id)                it rang the bell
+//   pty_notify(rid, id, title, body) it asked for a notification (OSC 9, OSC 777)
+//   pty_progress(rid, id, phase, pct) it reported progress (OSC 9;4: phase 0
+//                                    none, 1 running, 2 error, 3 busy, 4 paused)
+//
+// Commands run to completion, without a terminal (git status, a build):
+//   exec(rid, id, cmd, cwd)          run cmd (as a pty's command is run) in cwd;
+//                                    it gets no input, and GIT_OPTIONAL_LOCKS=0
+//   exec_done(rid, id, code, out)    it ended with this code, having printed out
+//                                    (standard output and error, at most 64 kB,
+//                                    carriage returns dropped); code -1: it
+//                                    could not be started, and out says why
+//
+// Choosing a folder, with the OS's own dialog:
+//   pick_folder(rid, key, title)     open it (one at a time; after this tick)
+//   folder_picked(rid, key, path)    what was chosen, "" when cancelled; key
+//                                    says which request it answers
+//
+// Windows, drawn like processes: a window(id, title) fact says that a
+// window named id is open, with this title. The host opens it when the fact
+// appears (at the mouse, when the app is running already: a window torn off
+// with dragged_out opens where it was dropped), closes it when the fact
+// goes, and draws the page in each: the page of window w is what a tick with
+// viewer(w) derives (from the state, the host's facts and viewer(w) alone; such
+// a tick changes nothing). Every event from a window's page (a click, a key,
+// a field, focus) comes in a tick with its viewer fact, so the app knows
+// which window it came from. An app without window facts has one window,
+// titled by window_title(title), with viewer 0.
+//   viewer(rid, id)                  the window this tick's page event came from
+//   window_closed(rid, id)           the user closed a window (never the last:
+//                                    closing that one quits the app, and the
+//                                    state keeps it, so it opens again)
+//   raise_window(rid, id)            bring a window to the front
+//   dragged_out(rid, kind, key)      an element drawn with data-drag-out is
+//                                    being dragged out of its window (the
+//                                    mouse just left it, its button down); a
+//                                    window this tick opens follows the mouse
+//                                    until the button is let go
+//
+// The OS:
+//   notify(rid, key, title, body)    show an OS notification; clicking it
+//                                    gives notice_clicked (and raises the
+//                                    window the tick names with raise_window,
+//                                    or else the first)
+//   notice_clicked(rid, key)
+//   focused(rid, on)                 the window (viewer) gained or lost focus
+//   window_title(title)              the title of the only window, when the
+//                                    app has no window facts
+//   host(rid, os, home, shell)       every tick: "windows", "macos" or
+//                                    "linux", the home directory, the
+//                                    user's shell
+//   boot(rid)                        the first tick after the app starts (no
+//                                    process survives a restart)
+
+input  tick(rid: int)
+input  now(rid: int, ms: int)
+input  boot(rid: int)
+input  host(rid: int, os: str, home: str, shell: str)
+
+output pty(id: int, cmd: str, cwd: str)
+output pty_write(rid: int, id: int, text: str)
+input  pty_output(rid: int, id: int)
+input  pty_exit(rid: int, id: int, code: int)
+input  pty_title(rid: int, id: int, title: str)
+input  pty_bell(rid: int, id: int)
+input  pty_notify(rid: int, id: int, title: str, body: str)
+input  pty_progress(rid: int, id: int, phase: int, pct: int)
+
+output exec(rid: int, id: int, cmd: str, cwd: str)
+input  exec_done(rid: int, id: int, code: int, out: str)
+
+output pick_folder(rid: int, key: int, title: str)
+input  folder_picked(rid: int, key: int, path: str)
+
+output notify(rid: int, key: int, title: str, body: str)
+
+input  notice_clicked(rid: int, key: int)
+input  focused(rid: int, on: bool)
+output window_title(title: str)
+
+output window(id: int, title: str)
+input  viewer(rid: int, id: int)
+input  window_closed(rid: int, id: int)
+output raise_window(rid: int, id: int)
+input  dragged_out(rid: int, kind: str, key: int)
+
+input  widget(rid: int, kind: str, key: int, name: str, value: str)
+input  keydown(rid: int, kind: str, key: int, combo: str)
+output set_text(rid: int, kind: str, key: int, value: str, start: int, end: int)
+

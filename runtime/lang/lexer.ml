@@ -96,6 +96,7 @@ let tokenize (src : string) : (token * pos) array =
           (match src.[!i + 1] with
            | 'n' -> Buffer.add_char b '\n'
            | 't' -> Buffer.add_char b '\t'
+           | 'r' -> Buffer.add_char b '\r'
            | '"' -> Buffer.add_char b '"'
            | '\\' -> Buffer.add_char b '\\'
            | other -> error (pos_at !i) "unknown escape \\%c" other);
