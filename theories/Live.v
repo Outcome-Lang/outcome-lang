@@ -1345,26 +1345,31 @@ Fixpoint trcs_all (m : tmap) (es : list expr) : option (list tm) :=
   | e :: es' => match trc m e, trcs_all m es' with Some t, Some ts => Some (t :: ts) | _, _ => None end
   end.
 
-(** The facts the checks start from, and what is known of them. *)
+(** The facts the checks start from, and what is known of them: the source
+    fact ([AF 0 i]), the tick ([tick(rid)], [AF 1 0]) and its time
+    ([time(rid, ms)], [AF 2 1]; the deadline is a time). *)
 Definition start_kn (lv : live) : list sfact :=
-  [(lv_src lv, map (fun i => TA (AF 0 i)) (seq 0 (length (lv_vars lv)))); ("tick", [TA (AF 1 0)])].
+  [(lv_src lv, map (fun i => TA (AF 0 i)) (seq 0 (length (lv_vars lv)))); ("tick", [TA (AF 1 0)]);
+   ("time", [TA (AF 1 0); TA (AF 2 1)])].
+
+Definition live_ats (lv : live) : list rel := [lv_src lv; "tick"; "time"].
 
 Definition persist_goals (lv : live) : list goal :=
   ((lv_src lv, map (fun i => Some (TA (AF 0 i))) (seq 0 (length (lv_vars lv)))), After) :: lv_goals lv.
 
 Definition live_ok (D : list reldecl) (I : props) (p : prog) (lv : live) : bool :=
-  match cols D (lv_src lv), cols D "tick", trcs_all (src_map (lv_vars lv)) (lv_conds lv),
+  match cols D (lv_src lv), cols D "tick", cols D "time", trcs_all (src_map (lv_vars lv)) (lv_conds lv),
         trc (src_map (lv_vars lv)) (lv_deadline lv) with
-  | Some ts, Some [TInt], Some cs, Some dl =>
+  | Some ts, Some [TInt], Some [TInt; TInt], Some cs, Some dl =>
       Nat.eqb (length ts) (length (lv_vars lv))
       && forallb (fun g => forallb (opt_bnd 1) (snd (fst g))) (lv_goals lv)
       && forallb (tm_bnd 1) cs && tm_bnd 1 dl
       && lcheck D I (concat (strata p)) (next_rules p) (persist_goals lv) (lv_persist lv)
-           [lv_src lv; "tick"] (start_kn lv) [] [] (map (fun c => HL (LTrue c)) cs)
+           (live_ats lv) (start_kn lv) [] [] (map (fun c => HL (LTrue c)) cs)
       && lcheck D I (concat (strata p)) (next_rules p) (lv_goals lv) (lv_due lv)
-           [lv_src lv; "tick"] (start_kn lv ++ [(lv_trig lv, [TA (AF 1 0)])]) [] []
-           (map (fun c => HL (LTrue c)) cs ++ [HL (LTrue (TBin OLe dl (TA (AF 1 0))))])
-  | _, _, _, _ => false
+           (live_ats lv) (start_kn lv ++ [(lv_trig lv, [TA (AF 1 0)])]) [] []
+           (map (fun c => HL (LTrue c)) cs ++ [HL (LTrue (TBin OLe dl (TA (AF 2 1))))])
+  | _, _, _, _, _ => false
   end.
 
 (** A run: a tick for each event, in order. *)
@@ -1388,12 +1393,12 @@ Inductive met (fuel : nat) (p : prog) (S : schema) (V : valuation) (goals : list
 Definition src_val (vs : list value) : valuation :=
   fun a => match a with AF 0 i => nth i vs VUnit | _ => VUnit end.
 
-(** ... and in a tick, with its time as [AF 1 0]. *)
-Definition tick_val (vs : list value) (rid : Z) : valuation :=
-  fun a => match a with AF 0 i => nth i vs VUnit | AF 1 0 => VInt rid | _ => VUnit end.
+(** ... and in a tick: its id as [AF 1 0] (and [AF 2 0]), its time as [AF 2 1]. *)
+Definition tick_val (vs : list value) (rid tm : Z) : valuation :=
+  fun a => match a with AF 0 i => nth i vs VUnit | AF 1 0 | AF 2 0 => VInt rid | AF 2 1 => VInt tm | _ => VUnit end.
 
-Lemma tick_val_agree : forall vs rid, agree_below 1 (src_val vs) (tick_val vs rid).
-Proof. intros vs rid a Ha. destruct a as [x|j i|i|x|k]; try contradiction. destruct j; [reflexivity | lia]. Qed.
+Lemma tick_val_agree : forall vs rid tm, agree_below 1 (src_val vs) (tick_val vs rid tm).
+Proof. intros vs rid tm a Ha. destruct a as [x|j i|i|x|k]; try contradiction. destruct j; [reflexivity | lia]. Qed.
 
 Lemma tsems_src : forall W vs off,
   (forall i, i < length vs -> W (AF 0 (off + i)) = nth i vs VUnit) ->
@@ -1487,6 +1492,17 @@ Proof.
   - unfold contract_ok. simpl. rewrite Hct. reflexivity.
 Qed.
 
+Lemma time_in_inputs : forall D S ev,
+  (exists dcl, find_decl D "time" = Some dcl /\ rrole dcl = Input /\ rcols dcl = [TInt; TInt]) ->
+  props_of (contract S) "time" = [] ->
+  In ("time", [VInt (ev_rid ev); VInt (ev_time ev)]) (inputs_of D S ev).
+Proof.
+  intros D S ev [dcl [Hf [Hr Hc]]] Hct. unfold inputs_of. apply filter_In. split; [right; left; reflexivity |].
+  apply andb_true_iff. split.
+  - unfold input_ok. simpl. rewrite Hf, Hr, Hc. reflexivity.
+  - unfold contract_ok. simpl. rewrite Hct. reflexivity.
+Qed.
+
 Lemma conds_hold : forall m E V cs es, agrees m E V ->
   trcs_all m es = Some cs -> Forall (fun c => eval E c = Some (VBool true)) es ->
   Forall (hf_holds V) (map (fun c => HL (LTrue c)) cs).
@@ -1501,20 +1517,21 @@ Qed.
 
 Lemma live_ok_parts : forall D I p lv, live_ok D I p lv = true ->
   exists cts cs dt,
-    cols D (lv_src lv) = Some cts /\ cols D "tick" = Some [TInt] /\
+    cols D (lv_src lv) = Some cts /\ cols D "tick" = Some [TInt] /\ cols D "time" = Some [TInt; TInt] /\
     trcs_all (src_map (lv_vars lv)) (lv_conds lv) = Some cs /\ trc (src_map (lv_vars lv)) (lv_deadline lv) = Some dt /\
     length cts = length (lv_vars lv) /\
     forallb (fun g => forallb (opt_bnd 1) (snd (fst g))) (lv_goals lv) = true /\
     forallb (tm_bnd 1) cs = true /\ tm_bnd 1 dt = true /\
     lcheck D I (concat (strata p)) (next_rules p) (persist_goals lv) (lv_persist lv)
-      [lv_src lv; "tick"] (start_kn lv) [] [] (map (fun c => HL (LTrue c)) cs) = true /\
+      (live_ats lv) (start_kn lv) [] [] (map (fun c => HL (LTrue c)) cs) = true /\
     lcheck D I (concat (strata p)) (next_rules p) (lv_goals lv) (lv_due lv)
-      [lv_src lv; "tick"] (start_kn lv ++ [(lv_trig lv, [TA (AF 1 0)])]) [] []
-      (map (fun c => HL (LTrue c)) cs ++ [HL (LTrue (TBin OLe dt (TA (AF 1 0))))]) = true.
+      (live_ats lv) (start_kn lv ++ [(lv_trig lv, [TA (AF 1 0)])]) [] []
+      (map (fun c => HL (LTrue c)) cs ++ [HL (LTrue (TBin OLe dt (TA (AF 2 1))))]) = true.
 Proof.
   intros D I p lv H. unfold live_ok in H.
   destruct (cols D (lv_src lv)) as [cts|]; try discriminate.
   destruct (cols D "tick") as [[|[] [|]]|]; try discriminate.
+  destruct (cols D "time") as [[|[] [|[] [|]]]|]; try discriminate.
   destruct (trcs_all (src_map (lv_vars lv)) (lv_conds lv)) as [cs|]; try discriminate.
   destruct (trc (src_map (lv_vars lv)) (lv_deadline lv)) as [dt|]; try discriminate.
   repeat rewrite andb_true_iff in H. destruct H as [[[[[H1 H2] H3] H4] H5] H6].
@@ -1548,6 +1565,8 @@ Lemma live_tick : forall fuel p S U init lv st ev vs st' out,
   db_okb (decls p) init = true -> inv_check I init init = true ->
   (exists dcl, find_decl (decls p) "tick" = Some dcl /\ rrole dcl = Input /\ rcols dcl = [TInt]) ->
   props_of (contract S) "tick" = [] ->
+  (exists dcl, find_decl (decls p) "time" = Some dcl /\ rrole dcl = Input /\ rcols dcl = [TInt; TInt]) ->
+  props_of (contract S) "time" = [] ->
   forallb (has_role (decls p) State) init = true ->
   live_ok (decls p) I p lv = true ->
   reach_ev fuel p S init st -> In (lv_src lv, vs) st ->
@@ -1555,12 +1574,13 @@ Lemma live_tick : forall fuel p S U init lv st ev vs st' out,
   tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
   exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
     (Exists (goal_met (src_val vs) d st') (lv_goals lv) \/ In (lv_src lv, vs) st') /\
-    (forall dl, eval (combine (lv_vars lv) vs) (lv_deadline lv) = Some (VInt dl) -> (dl <= ev_rid ev)%Z ->
+    (forall dl, eval (combine (lv_vars lv) vs) (lv_deadline lv) = Some (VInt dl) -> (dl <= ev_time ev)%Z ->
        In (lv_trig lv, [VInt (ev_rid ev)]) (inputs_of (decls p) S ev) ->
        Exists (goal_met (src_val vs) d st') (lv_goals lv)).
 Proof.
-  intros fuel p S U init lv st ev vs st' out I Hwf Hok HU Hdb Hinit Htick Hct Hro Hlive Hreach Hsrc Hconds Ht.
-  destruct (live_ok_parts _ _ _ _ Hlive) as [cts [cs [dt [Hcs [Hct' [Hcs' [Hdt [Hlen [Hgb [Hcb [Hdb' [Hpers Hduec]]]]]]]]]]]].
+  intros fuel p S U init lv st ev vs st' out I Hwf Hok HU Hdb Hinit Htick Hct Htime Hctm Hro Hlive Hreach Hsrc Hconds Ht.
+  destruct (live_ok_parts _ _ _ _ Hlive)
+    as [cts [cs [dt [Hcs [Hct' [Htm [Hcs' [Hdt [Hlen [Hgb [Hcb [Hdb' [Hpers Hduec]]]]]]]]]]]]].
   destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hreach) as [Hst Hist].
   set (inp := inputs_of (decls p) S ev) in *.
   pose proof Ht as Ht0. rewrite tick_eq in Ht0.
@@ -1572,36 +1592,39 @@ Proof.
   (* the source's columns in the source fact's order *)
   destruct (Hst _ Hsrc) as [cts' [Hc' Hcv]]. simpl in Hc'. rewrite Hcs in Hc'. injection Hc' as <-.
   pose proof (check_values_length _ _ Hcv) as Hvl. simpl in Hvl, Hcv.
-  set (V := tick_val vs (ev_rid ev)).
+  set (V := tick_val vs (ev_rid ev) (ev_time ev)).
   assert (HVs : forall i, V (AF 0 i) = nth i vs VUnit) by reflexivity.
   assert (HA : agrees (src_map (lv_vars lv)) (combine (lv_vars lv) vs) V)
     by (apply src_map_agrees; [lia | exact HVs]).
   assert (Hgoals1 : Forall (fun g => forallb (opt_bnd 1) (snd (fst g)) = true) (lv_goals lv))
     by (apply Forall_forall; intros g Hg; rewrite forallb_forall in Hgb; apply Hgb; exact Hg).
-  assert (Hstart : forall goals hs extra, Forall (hf_holds V) hs -> Forall (fun h => hf_bnd 2 h = true) hs ->
-            Forall (fun g => forallb (opt_bnd 2) (snd (fst g)) = true) goals ->
-            Forall (sfact_in V d) extra -> Forall (fun f => forallb (tm_bnd 2) (snd f) = true) extra ->
-            linv (decls p) d st' goals V [lv_src lv; "tick"] (start_kn lv ++ extra) [] [] hs).
+  assert (Hstart : forall goals hs extra, Forall (hf_holds V) hs -> Forall (fun h => hf_bnd 3 h = true) hs ->
+            Forall (fun g => forallb (opt_bnd 3) (snd (fst g)) = true) goals ->
+            Forall (sfact_in V d) extra -> Forall (fun f => forallb (tm_bnd 3) (snd f) = true) extra ->
+            linv (decls p) d st' goals V (live_ats lv) (start_kn lv ++ extra) [] [] hs).
   { intros goals hs extra Hh Hhb Hgb2 Hx Hxb. unfold linv. split; [| split; [| split; [constructor | split; [constructor | split; [exact Hh |]]]]].
     - intros a t Ha. destruct a as [x|j i|i|x|k]; try discriminate. simpl in Ha.
-      destruct j as [|[|j]]; simpl in Ha.
+      destruct j as [|[|[|j]]]; simpl in Ha.
       + rewrite Hcs in Ha. simpl. eapply check_values_nth; eauto.
       + rewrite Hct' in Ha. destruct i as [|[|i]]; simpl in Ha; try discriminate. injection Ha as <-. reflexivity.
+      + rewrite Htm in Ha. destruct i as [|[|[|i]]]; simpl in Ha; try discriminate; injection Ha as <-; reflexivity.
       + destruct j; discriminate.
-    - apply Forall_app. split; [| exact Hx]. constructor; [| constructor; [| constructor]].
+    - apply Forall_app. split; [| exact Hx]. constructor; [| constructor; [| constructor; [| constructor]]].
       + exists vs. split; [| apply Hstd; exact Hsrc]. simpl. rewrite <- Hlen, <- Hvl.
         apply tsems_src. intros i _. reflexivity.
       + exists [VInt (ev_rid ev)]. split; [reflexivity |]. apply Hinpd. apply tick_in_inputs; assumption.
+      + exists [VInt (ev_rid ev); VInt (ev_time ev)]. split; [reflexivity |]. apply Hinpd. apply time_in_inputs; assumption.
     - repeat split; auto.
-      + apply Forall_app. split; [| exact Hxb]. constructor; [| constructor; [| constructor]]; simpl.
+      + apply Forall_app. split; [| exact Hxb]. constructor; [| constructor; [| constructor; [| constructor]]]; simpl.
         * apply forallb_forall. intros t Ht1. apply in_map_iff in Ht1 as [i [<- _]].
           unfold tm_bnd. simpl. reflexivity.
+        * reflexivity.
         * reflexivity. }
   assert (Hcsh : Forall (hf_holds V) (map (fun c => HL (LTrue c)) cs)) by (eapply conds_hold; eauto).
-  assert (Hcsb : Forall (fun h => hf_bnd 2 h = true) (map (fun c => HL (LTrue c)) cs)).
+  assert (Hcsb : Forall (fun h => hf_bnd 3 h = true) (map (fun c => HL (LTrue c)) cs)).
   { apply Forall_forall. intros h Hh. apply in_map_iff in Hh as [c [<- Hc]]. simpl.
     rewrite forallb_forall in Hcb. eapply tm_bnd_mono; [| apply Hcb; exact Hc]. lia. }
-  assert (Hg2 : Forall (fun g => forallb (opt_bnd 2) (snd (fst g)) = true) (lv_goals lv)).
+  assert (Hg2 : Forall (fun g => forallb (opt_bnd 3) (snd (fst g)) = true) (lv_goals lv)).
   { eapply Forall_impl; [| exact Hgoals1]. intros g Hg. eapply opts_bnd_mono; [| exact Hg]. lia. }
   split.
   - (* persistence *)
@@ -1631,7 +1654,8 @@ Qed.
 
 (** The theorem: from a reachable state with a source fact meeting the
     conditions, in any run, a goal is met by the first tick at or past the
-    deadline (at the latest). With the platform's clock tick every second,
+    deadline (at the latest): the first whose time ([time(rid, ms)]) is at or past
+    it, of the event named. With the platform's clock tick every second,
     that is within about a second of the deadline. *)
 Theorem eventually_met : forall fuel p S U init lv k st evs ev vs dl,
   let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
@@ -1639,21 +1663,23 @@ Theorem eventually_met : forall fuel p S U init lv k st evs ev vs dl,
   db_okb (decls p) init = true -> inv_check I init init = true ->
   (exists dcl, find_decl (decls p) "tick" = Some dcl /\ rrole dcl = Input /\ rcols dcl = [TInt]) ->
   props_of (contract S) "tick" = [] ->
+  (exists dcl, find_decl (decls p) "time" = Some dcl /\ rrole dcl = Input /\ rcols dcl = [TInt; TInt]) ->
+  props_of (contract S) "time" = [] ->
   forallb (has_role (decls p) State) init = true ->
   live_ok (decls p) I p lv = true ->
   reach_ev fuel p S init st -> run fuel p S st evs ->
   In (lv_src lv, vs) st ->
   Forall (fun c => eval (combine (lv_vars lv) vs) c = Some (VBool true)) (lv_conds lv) ->
   eval (combine (lv_vars lv) vs) (lv_deadline lv) = Some (VInt dl) ->
-  nth_error evs k = Some ev -> (dl <= ev_rid ev)%Z ->
+  nth_error evs k = Some ev -> (dl <= ev_time ev)%Z ->
   In (lv_trig lv, [VInt (ev_rid ev)]) (inputs_of (decls p) S ev) ->
   met fuel p S (src_val vs) (lv_goals lv) st (firstn (k + 1) evs).
 Proof.
   intros fuel p S U init lv k. induction k as [|k IH];
-    intros st evs ev vs dl I Hwf Hok HU Hdb Hinit Htick Hct Hro Hlive Hreach Hrun Hsrc Hconds Hdl Hev Hdue Htrig;
+    intros st evs ev vs dl I Hwf Hok HU Hdb Hinit Htick Hct Htime Hctm Hro Hlive Hreach Hrun Hsrc Hconds Hdl Hev Hdue Htrig;
     (destruct evs as [|ev0 evs]; [discriminate |]);
     inversion Hrun as [|st0 ev1 evs1 st1 out Ht Hrun']; subst;
-    destruct (live_tick fuel p S U init lv st ev0 vs st1 out Hwf Hok HU Hdb Hinit Htick Hct Hro Hlive Hreach Hsrc Hconds Ht)
+    destruct (live_tick fuel p S U init lv st ev0 vs st1 out Hwf Hok HU Hdb Hinit Htick Hct Htime Hctm Hro Hlive Hreach Hsrc Hconds Ht)
       as [d [Hr [Hpers Hdue']]].
   - simpl in Hev. injection Hev as <-. simpl. eapply met_now; eauto.
   - simpl. destruct Hpers as [Hgoal | Hstay].

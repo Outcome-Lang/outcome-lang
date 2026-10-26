@@ -2607,14 +2607,15 @@ val url_dec_ref : bool -> string -> string
 val url_dec : bool -> string -> string
 
 type event =
-| EvHttp of Big_int_Z.big_int * string * string * string * string
-   * (string * string) list * string
-| EvBoot of Big_int_Z.big_int
-| EvClock of Big_int_Z.big_int
-| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
-| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
-| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
-| EvExtern of Big_int_Z.big_int * string
+| EvHttp of Big_int_Z.big_int * Big_int_Z.big_int * string * string * 
+   string * string * (string * string) list * string
+| EvBoot of Big_int_Z.big_int * Big_int_Z.big_int
+| EvClock of Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+   * string
+| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * Big_int_Z.big_int * string
 
 val numbered : int -> 'a1 list -> (int * 'a1) list
 
@@ -2655,6 +2656,8 @@ val expand_event : schema -> event -> db
 val input_ok : reldecl list -> fact -> bool
 
 val ev_rid : event -> Big_int_Z.big_int
+
+val ev_time : event -> Big_int_Z.big_int
 
 val contract_ok : props -> fact -> bool
 
@@ -3026,6 +3029,8 @@ val src_map : string list -> tmap
 val trcs_all : tmap -> expr list -> tm list option
 
 val start_kn : live -> sfact list
+
+val live_ats : live -> rel list
 
 val persist_goals : live -> goal list
 

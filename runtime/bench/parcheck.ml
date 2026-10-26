@@ -98,9 +98,9 @@ let () =
                 let z = Zint.z_of_int in
                 let ev =
                   match e with
-                  | `Clock -> EvClock (z rid)
-                  | `Close c -> EvWsClose (z rid, z c)
-                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z c, encode name vs)
+                  | `Clock -> EvClock (z rid, z rid)
+                  | `Close c -> EvWsClose (z rid, z rid, z c)
+                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z rid, z c, encode name vs)
                   | `Idle -> assert false
                 in
                 Server.enqueue st ~what:"" ~rid ev (fun res ->

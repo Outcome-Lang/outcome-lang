@@ -25,7 +25,7 @@ let () =
   let inputs rid ev = List.map (fun (r, vs) -> (Lexer.intern r, vs)) (inputs_of p.Elab.prog.decls sch (ev (Zint.z_of_int rid))) in
   let st = ref (add_facts p.Elab.init []) in
   for i = 1 to n do
-    let inp = inputs i (fun r -> EvHttp (r, "POST", "/add", "application/x-www-form-urlencoded", Printf.sprintf "title=todo+%d+%%3Cb%%3E" i, [], "")) in
+    let inp = inputs i (fun r -> EvHttp (r, r, "POST", "/add", "application/x-www-form-urlencoded", Printf.sprintf "title=todo+%d+%%3Cb%%3E" i, [], "")) in
     match tick 100_000 p.Elab.prog !st inp with Some (s, _) -> st := s | None -> failwith "tick"
   done;
   let s = !st in
@@ -33,7 +33,7 @@ let () =
   let pl = Pool.create (List.fold_left max 1 doms) in
   List.iter
     (fun d ->
-      let batch = Array.init d (fun i -> inputs (n + 1 + i) (fun r -> EvHttp (r, "GET", "/", "", "", [], ""))) in
+      let batch = Array.init d (fun i -> inputs (n + 1 + i) (fun r -> EvHttp (r, r, "GET", "/", "", "", [], ""))) in
       let res = Array.make d None in
       let t0 = Unix.gettimeofday () and k = ref 0 in
       while Unix.gettimeofday () -. t0 < secs do

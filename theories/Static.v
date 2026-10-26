@@ -1718,11 +1718,15 @@ Proof.
   { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   destruct H2 as [Et | H2].
   { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
+  destruct H1 as [Et | H1].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
+  destruct H2 as [Et | H2].
+  { exfalso. injection Et as Er _. subst r. simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; discriminate. }
   assert (E1 : nth_error vs1 1 = nth_error vs2 1).
   { simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-; simpl in Hp;
       injection Hp as _ Hp; exact Hp. }
   simpl in Hin. destruct Hin as [E | [E | [E | [E | [E | []]]]]]; injection E as <- <-;
-    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2;
     try (exfalso; destruct (str_cut "?"%char t); not_there H1; fail);
     try (exfalso; not_there H1; fail).
   - (* segment *)
@@ -1787,7 +1791,7 @@ Qed.
 
 Definition platform_keys (S : schema) : list (rel * list nat) :=
   map (fun r => (r, [])) (single_rels ++ filter (fun n => negb (mem n platform_names)) (map fst (msgs S) ++ map fst (exts S)))
-  ++ pos_keys ++ [("random", [])].
+  ++ pos_keys ++ [("random", []); ("time", [])].
 
 Lemma key_nil_iff : forall P r, key_holds P r [] <-> (forall vs1 vs2, P (r, vs1) -> P (r, vs2) -> vs1 = vs2).
 Proof. unfold key_holds. intros P r. split; intros H vs1 vs2 H1 H2; [apply H; auto | intros _; apply H; auto]. Qed.
@@ -1797,8 +1801,9 @@ Lemma random_key_hold : forall D S ev, key_holds (in_db (inputs_of D S ev)) "ran
 Proof.
   intros D S ev. apply key_nil_iff. intros vs1 vs2 H1 H2.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
-  destruct H1 as [E1 | H1]; [discriminate E1 |]. destruct H2 as [E2 | H2]; [discriminate E2 |].
-  destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2;
+  destruct H1 as [E1 | [E1 | H1]]; [discriminate E1 | discriminate E1 |].
+  destruct H2 as [E2 | [E2 | H2]]; [discriminate E2 | discriminate E2 |].
+  destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2;
     try (exfalso; not_there H1; fail).
   destruct (str_cut "?"%char t) as [rp q].
   destruct H1 as [E1 | H1]; [discriminate E1 |]. destruct H2 as [E2 | H2]; [discriminate E2 |].
@@ -1812,6 +1817,16 @@ Proof.
   apply in_app_or in H1 as [H1 | H1]; [exfalso; not_there H1 |].
   apply in_app_or in H2 as [H2 | H2]; [exfalso; not_there H2 |].
   destruct H1 as [E1 | []]; destruct H2 as [E2 | []]. inversion E1; inversion E2; subst. reflexivity.
+Qed.
+
+(** One [time] fact per tick. *)
+Lemma time_key_hold : forall D S ev, key_holds (in_db (inputs_of D S ev)) "time" [].
+Proof.
+  intros D S ev. apply key_nil_iff. intros vs1 vs2 H1 H2.
+  unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
+  destruct H1 as [E1 | [E1 | H1]]; [discriminate E1 | | exfalso; exact (expand_event_no_time S ev _ H1 eq_refl)].
+  destruct H2 as [E2 | [E2 | H2]]; [discriminate E2 | | exfalso; exact (expand_event_no_time S ev _ H2 eq_refl)].
+  congruence.
 Qed.
 
 Lemma message_facts_one : forall S rid c text f g,
@@ -1828,19 +1843,25 @@ Lemma platform_keys_hold : forall D S ev r k, In (r, k) (platform_keys S) ->
 Proof.
   intros D S ev r k Hin. unfold platform_keys in Hin.
   apply in_app_or in Hin as [Hin | Hin];
-    [| apply in_app_or in Hin as [Hin | [E | []]];
-       [exact (pos_keys_hold D S ev r k Hin) | injection E as <- <-; apply random_key_hold]].
+    [| apply in_app_or in Hin as [Hin | [E | [E | []]]];
+       [exact (pos_keys_hold D S ev r k Hin) | injection E as <- <-; apply random_key_hold
+       | injection E as <- <-; apply time_key_hold]].
   apply in_map_iff in Hin as [r' [E Hr]].
   injection E as <- <-. apply key_nil_iff. intros vs1 vs2 H1 H2.
   unfold in_db, inputs_of in H1, H2. apply filter_In in H1 as [H1 _]. apply filter_In in H2 as [H2 _].
-  destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2];
+  (* the tick and time facts: one each, and "time" is not a single relation *)
+  assert (Nt : r' <> "time").
+  { intros ->. simpl in Hr. repeat (destruct Hr as [Hr | Hr]; [discriminate Hr |]).
+    apply filter_In in Hr as [_ Hn]. discriminate Hn. }
+  destruct H1 as [E1 | [E1 | H1]]; [| exfalso; injection E1 as Er _; exact (Nt (eq_sym Er)) |];
+  (destruct H2 as [E2 | [E2 | H2]]; [| exfalso; injection E2 as Er _; exact (Nt (eq_sym Er)) |]);
     [ congruence
     | exfalso; injection E1 as Er _; apply (expand_event_no_tick S ev _ H2); simpl; congruence
     | exfalso; injection E2 as Er _; apply (expand_event_no_tick S ev _ H1); simpl; congruence
     | ].
   apply in_app_or in Hr as [Hr | Hr].
   - (* one of the single relations: one fact per event *)
-    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
       * inversion E1; inversion E2; subst. reflexivity.
@@ -1871,7 +1892,7 @@ Proof.
       simpl in Hr; repeat (destruct Hr as [Hr | Hr]; [subst; discriminate H1 |]); exact Hr.
   - (* a declared message: at most one *)
     apply filter_In in Hr as [_ Hn]. apply negb_true_iff in Hn.
-    destruct ev as [rid m t ct b hs rnd | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H1, H2.
+    destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H1, H2.
     + destruct (str_cut "?"%char t) as [rp q].
       exfalso. destruct H1 as [E1 | H1].
       * inversion E1; subst. discriminate Hn.

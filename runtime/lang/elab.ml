@@ -3233,6 +3233,9 @@ let compile ?(file = "") (src : string) : program =
         in
         let trig_ok r = match List.assoc_opt r rels with Some { role = RInput; cols = [ (_, TyInt) ]; _ } -> true | _ -> false in
         if not (trig_ok "tick") then error ld.lpos "eventually needs the platform's tick: declare input tick(rid: int)";
+        (match List.assoc_opt "time" rels with
+         | Some { role = RInput; cols = [ (_, TyInt); (_, TyInt) ]; _ } -> ()
+         | _ -> error ld.lpos "eventually needs the platform's time (a deadline is a time): declare input time(rid: int, ms: int)");
         if not (trig_ok ld.ltrig) then error ld.lpos "%s must be an input with one column, the tick (rid: int)" ld.ltrig;
         let lv0 =
           { C.lv_src = ld.lrel; lv_vars = names; lv_conds = conds; lv_deadline = dl; lv_trig = ld.ltrig; lv_goals = goals;
@@ -3241,7 +3244,7 @@ let compile ?(file = "") (src : string) : program =
         let conds_t = match C.trcs_all m conds with Some ts -> ts | None -> error ld.lpos "the checker cannot reason about these conditions" in
         let dl_t = match C.trc m dl with Some t -> t | None -> error ld.ldeadline.pos "the checker cannot reason about this deadline" in
         let derived r = List.exists (fun (ru : C.rule) -> ru.C.head = r) defs in
-        let start kn hs = Liveness.mk ~ats:[ ld.lrel; "tick" ] ~kn ~kn':[] ~ab:[] ~hs in
+        let start kn hs = Liveness.mk ~ats:[ ld.lrel; "tick"; "time" ] ~kn ~kn':[] ~ab:[] ~hs in
         let hs0 = List.map (fun t -> C.HL (C.LTrue t)) conds_t in
         let colname rel i =
           match List.assoc_opt rel rels with
@@ -3254,7 +3257,8 @@ let compile ?(file = "") (src : string) : program =
           | Some st ->
               let name = function
                 | C.AF (0, i) -> (match List.nth_opt names i with Some x -> clean x | None -> "?")
-                | C.AF (1, 0) -> "now"
+                | C.AF (2, 1) -> "now"
+                | C.AF (1, 0) -> "rid"
                 | C.AF (j, i) -> (match List.nth_opt st.Liveness.ats j with Some r -> Printf.sprintf "%s#%d.%s" r j (colname r i) | None -> "?")
                 | _ -> "?"
               in
@@ -3274,7 +3278,7 @@ let compile ?(file = "") (src : string) : program =
         let due, dfail =
           prove goals
             (start (C.start_kn lv0 @ [ (ld.ltrig, [ C.TA (C.AF (1, 0)) ]) ])
-               (hs0 @ [ C.HL (C.LTrue (C.TBin (C.OLe, dl_t, C.TA (C.AF (1, 0))))) ]))
+               (hs0 @ [ C.HL (C.LTrue (C.TBin (C.OLe, dl_t, C.TA (C.AF (2, 1))))) ]))
         in
         match (persist, due) with
         | Some pc, Some dc ->

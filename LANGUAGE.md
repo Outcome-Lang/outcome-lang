@@ -425,7 +425,8 @@ eventually waiting(id, since) => words(id, _) || uncounted(id) by since + 10000 
 ```
 
 Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncounted(id)`
-fact is made no later than the first `clock` tick whose time is at least `since + 10000`.
+fact is made no later than the first `clock` tick whose time (`time(rid, ms)`) is at least
+`since + 10000`.
 The platform sends a clock tick every second, so that is within about a second of the
 deadline. Without `on clock`, the deadline is about the first tick of any kind.
 
@@ -435,8 +436,9 @@ The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on 
   conditions are about them.
 - Each goal is a fact of the tick (a view, an output) or of the next state (for a state
   relation). Its columns are expressions of `R`'s columns, or `_`.
-- The deadline is a time in milliseconds, computed from `R`'s columns. The program must
-  declare `input tick(rid: int)` (as `std/ws.ol` does).
+- The deadline is a time in milliseconds, computed from `R`'s columns, and is compared
+  with the time of a tick (`time(rid, ms)`), not its id. The program must
+  declare `input tick(rid: int)` and `input time(rid: int, ms: int)` (as `std/ws.ol` does).
 
 The compiler proves two things about every tick, then `theories/Live.v` composes them over
 any run of ticks (`eventually_met`):
@@ -551,11 +553,14 @@ of the tick that opened it:
 | `ws_send(rid: int, conn: int, text: str)` | output | a message to deliver, after the tick's state is stored |
 | `boot(rid: int)` | input | the first tick after the server starts (no connection survives a restart) |
 | `tick(rid: int)` | input | every tick, whatever the event: one fact, so rules of different events can share it |
+| `time(rid: int, ms: int)` | input | every tick: the platform's clock, in milliseconds, when the event arrived |
 | `clock(rid: int)` | input | a tick every second, if declared |
 
-A tick's `rid` is the time in milliseconds when it ran (never behind the clock, and
-increasing), so timers are rules: store a deadline, and compare it with the `rid` of a
-`clock` tick.
+A tick's `rid` names it: ids count up by one, from where the stored state left off, so
+they are unique forever, but they are not the time and do not say when what they name
+was made. The time is `time(rid, ms)` (one per tick; `Platform.ev_time`), and several
+ticks can share one. Timers are rules: store a deadline (a time), and compare it with
+the time of a `clock` tick (`late(id) :- clock(r), time(r, t), waiting(id, s), t >= s + 10000.`).
 
 ### Typed messages
 
@@ -1338,7 +1343,7 @@ l is str, but S's is int: a partition column has one type`.
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
-| a clock tick every second | trusted: the platform's timer; `eventually ... on clock` counts on it to turn "the first clock tick at or after the deadline" into time |
+| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them to turn "the first clock tick whose time is at or after the deadline" into about a second after it |
 | port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
 | outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |

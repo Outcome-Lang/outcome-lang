@@ -69,11 +69,11 @@ let () =
   let opened () =
     let c = rid () in
     Hashtbl.replace Server.conns c { Server.fd = null; buf = ""; frag = Buffer.create 16; frag_op = 1; synced = false };
-    event "open" (EvWsOpen (z c, z c)) c;
+    event "open" (EvWsOpen (z c, z c, z c)) c;
     (Hashtbl.find Server.conns c).Server.synced <- true;
     c
   in
-  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z c, encode name vs)) r in
+  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z r, z c, encode name vs)) r in
   let secret c = Printf.sprintf "secret-of-connection-%d" c in
   let t_start = Unix.gettimeofday () in
   (* hosts, then every player joining, a few lobbies at a time *)
@@ -136,7 +136,7 @@ let () =
     for _ = 1 to 4 do
       clock := !clock + 1000;
       let r = rid () in
-      event "clock" (EvClock (z r)) r
+      event "clock" (EvClock (z r, z r)) r
     done
   done;
   let t_end = Unix.gettimeofday () in

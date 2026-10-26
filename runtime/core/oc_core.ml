@@ -7033,14 +7033,15 @@ let url_dec = (fun plus s ->
      Buffer.contents b)
 
 type event =
-| EvHttp of Big_int_Z.big_int * string * string * string * string
-   * (string * string) list * string
-| EvBoot of Big_int_Z.big_int
-| EvClock of Big_int_Z.big_int
-| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
-| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
-| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
-| EvExtern of Big_int_Z.big_int * string
+| EvHttp of Big_int_Z.big_int * Big_int_Z.big_int * string * string * 
+   string * string * (string * string) list * string
+| EvBoot of Big_int_Z.big_int * Big_int_Z.big_int
+| EvClock of Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+   * string
+| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * Big_int_Z.big_int * string
 
 (** val numbered : int -> 'a1 list -> (int * 'a1) list **)
 
@@ -7148,7 +7149,7 @@ let max_words =
 (** val platform_names : string list **)
 
 let platform_names =
-  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: ("header" :: ("cookie" :: ("response_header" :: ("random" :: []))))))))))))))))
+  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: ("header" :: ("cookie" :: ("response_header" :: ("random" :: ("time" :: [])))))))))))))))))
 
 (** val message_facts :
     (string * ty list) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -7179,7 +7180,7 @@ let ext_facts x rid text =
 (** val expand_event : schema -> event -> db **)
 
 let expand_event s = function
-| EvHttp (rid, meth, target, ctype, body0, hs, rnd) ->
+| EvHttp (rid, _, meth, target, ctype, body0, hs, rnd) ->
   let (rawpath, query0) = str_cut '?' target in
   let path = url_dec false rawpath in
   let body_form =
@@ -7201,10 +7202,10 @@ let expand_event s = function
                            (fst kv)) :: ((VStr (snd kv)) :: [])))))
                            (first_keys [] (app (form_pairs query0) body_form)))
                          (hdr_facts rid hs rnd)))
-| EvBoot rid -> ("boot", ((VInt rid) :: [])) :: []
-| EvClock rid -> ("clock", ((VInt rid) :: [])) :: []
-| EvWsOpen (rid, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
-| EvWsMsg (rid, c, text) ->
+| EvBoot (rid, _) -> ("boot", ((VInt rid) :: [])) :: []
+| EvClock (rid, _) -> ("clock", ((VInt rid) :: [])) :: []
+| EvWsOpen (rid, _, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
+| EvWsMsg (rid, _, c, text) ->
   ("ws_msg", ((VInt rid) :: ((VInt c) :: ((VStr
     text) :: [])))) :: (app
                          (map (fun ns -> ("ws_arg", ((VInt rid) :: ((VInt
@@ -7214,8 +7215,9 @@ let expand_event s = function
                              (firstn max_words
                                (nonempty (str_split ' ' text)))))
                          (message_facts s.msgs rid c text))
-| EvWsClose (rid, c) -> ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
-| EvExtern (rid, text) -> ext_facts s.exts rid text
+| EvWsClose (rid, _, c) ->
+  ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
+| EvExtern (rid, _, text) -> ext_facts s.exts rid text
 
 (** val input_ok : reldecl list -> fact -> bool **)
 
@@ -7227,13 +7229,24 @@ let input_ok d f =
 (** val ev_rid : event -> Big_int_Z.big_int **)
 
 let ev_rid = function
-| EvHttp (rid, _, _, _, _, _, _) -> rid
-| EvBoot rid -> rid
-| EvClock rid -> rid
-| EvWsOpen (rid, _) -> rid
-| EvWsMsg (rid, _, _) -> rid
-| EvWsClose (rid, _) -> rid
-| EvExtern (rid, _) -> rid
+| EvHttp (rid, _, _, _, _, _, _, _) -> rid
+| EvBoot (rid, _) -> rid
+| EvClock (rid, _) -> rid
+| EvWsOpen (rid, _, _) -> rid
+| EvWsMsg (rid, _, _, _) -> rid
+| EvWsClose (rid, _, _) -> rid
+| EvExtern (rid, _, _) -> rid
+
+(** val ev_time : event -> Big_int_Z.big_int **)
+
+let ev_time = function
+| EvHttp (_, tm0, _, _, _, _, _, _) -> tm0
+| EvBoot (_, tm0) -> tm0
+| EvClock (_, tm0) -> tm0
+| EvWsOpen (_, tm0, _) -> tm0
+| EvWsMsg (_, tm0, _, _) -> tm0
+| EvWsClose (_, tm0, _) -> tm0
+| EvExtern (_, tm0, _) -> tm0
 
 (** val contract_ok : props -> fact -> bool **)
 
@@ -7246,7 +7259,8 @@ let contract_ok c f =
 
 let inputs_of d s ev =
   filter (fun f -> (&&) (input_ok d f) (contract_ok s.contract f)) (("tick",
-    ((VInt (ev_rid ev)) :: [])) :: (expand_event s ev))
+    ((VInt (ev_rid ev)) :: [])) :: (("time", ((VInt (ev_rid ev)) :: ((VInt
+    (ev_time ev)) :: []))) :: (expand_event s ev)))
 
 (** val c_int : Big_int_Z.big_int -> expr **)
 
@@ -8160,7 +8174,7 @@ let platform_keys s =
       (app single_rels
         (filter (fun n0 -> negb (mem0 n0 platform_names))
           (app (map fst s.msgs) (map fst s.exts)))))
-    (app pos_keys (("random", []) :: []))
+    (app pos_keys (("random", []) :: (("time", []) :: [])))
 
 (** val role_of : reldecl list -> rel -> role option **)
 
@@ -9269,7 +9283,14 @@ let rec trcs_all m = function
 let start_kn lv =
   (lv.lv_src,
     (map (fun i -> TA (AF (0, i))) (seq 0 (length lv.lv_vars)))) :: (("tick",
-    ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: [])
+    ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: (("time", ((TA (AF
+    ((Stdlib.Int.succ 0), 0))) :: ((TA (AF ((Stdlib.Int.succ (Stdlib.Int.succ
+    0)), (Stdlib.Int.succ 0)))) :: []))) :: []))
+
+(** val live_ats : live -> rel list **)
+
+let live_ats lv =
+  lv.lv_src :: ("tick" :: ("time" :: []))
 
 (** val persist_goals : live -> goal list **)
 
@@ -9292,34 +9313,67 @@ let live_ok d i p lv =
            | TInt ->
              (match l1 with
               | [] ->
-                (match trcs_all (src_map lv.lv_vars) lv.lv_conds with
-                 | Some cs ->
-                   (match trc (src_map lv.lv_vars) lv.lv_deadline with
-                    | Some dl ->
-                      (&&)
-                        ((&&)
-                          ((&&)
-                            ((&&)
-                              ((&&) ((=) (length ts) (length lv.lv_vars))
-                                (forallb (fun g ->
-                                  forallb (opt_bnd (Stdlib.Int.succ 0))
-                                    (snd (fst g)))
-                                  lv.lv_goals))
-                              (forallb (tm_bnd (Stdlib.Int.succ 0)) cs))
-                            (tm_bnd (Stdlib.Int.succ 0) dl))
-                          (lcheck d i (concat p.strata) p.next_rules
-                            (persist_goals lv) lv.lv_persist
-                            (lv.lv_src :: ("tick" :: [])) (start_kn lv) [] []
-                            (map (fun c -> HL (LTrue c)) cs)))
-                        (lcheck d i (concat p.strata) p.next_rules
-                          lv.lv_goals lv.lv_due (lv.lv_src :: ("tick" :: []))
-                          (app (start_kn lv) ((lv.lv_trig, ((TA (AF
-                            ((Stdlib.Int.succ 0), 0))) :: [])) :: []))
-                          [] []
-                          (app (map (fun c -> HL (LTrue c)) cs) ((HL (LTrue
-                            (TBin (OLe, dl, (TA (AF ((Stdlib.Int.succ 0),
-                            0))))))) :: [])))
-                    | None -> false)
+                (match cols d "time" with
+                 | Some l2 ->
+                   (match l2 with
+                    | [] -> false
+                    | t1 :: l3 ->
+                      (match t1 with
+                       | TInt ->
+                         (match l3 with
+                          | [] -> false
+                          | t2 :: l4 ->
+                            (match t2 with
+                             | TInt ->
+                               (match l4 with
+                                | [] ->
+                                  (match trcs_all (src_map lv.lv_vars)
+                                           lv.lv_conds with
+                                   | Some cs ->
+                                     (match trc (src_map lv.lv_vars)
+                                              lv.lv_deadline with
+                                      | Some dl ->
+                                        (&&)
+                                          ((&&)
+                                            ((&&)
+                                              ((&&)
+                                                ((&&)
+                                                  ((=) (length ts)
+                                                    (length lv.lv_vars))
+                                                  (forallb (fun g ->
+                                                    forallb
+                                                      (opt_bnd
+                                                        (Stdlib.Int.succ 0))
+                                                      (snd (fst g)))
+                                                    lv.lv_goals))
+                                                (forallb
+                                                  (tm_bnd (Stdlib.Int.succ 0))
+                                                  cs))
+                                              (tm_bnd (Stdlib.Int.succ 0) dl))
+                                            (lcheck d i (concat p.strata)
+                                              p.next_rules (persist_goals lv)
+                                              lv.lv_persist (live_ats lv)
+                                              (start_kn lv) [] []
+                                              (map (fun c -> HL (LTrue c)) cs)))
+                                          (lcheck d i (concat p.strata)
+                                            p.next_rules lv.lv_goals
+                                            lv.lv_due (live_ats lv)
+                                            (app (start_kn lv) ((lv.lv_trig,
+                                              ((TA (AF ((Stdlib.Int.succ 0),
+                                              0))) :: [])) :: []))
+                                            [] []
+                                            (app
+                                              (map (fun c -> HL (LTrue c)) cs)
+                                              ((HL (LTrue (TBin (OLe, dl, (TA
+                                              (AF ((Stdlib.Int.succ
+                                              (Stdlib.Int.succ 0)),
+                                              (Stdlib.Int.succ
+                                              0)))))))) :: [])))
+                                      | None -> false)
+                                   | None -> false)
+                                | _ :: _ -> false)
+                             | _ -> false))
+                       | _ -> false))
                  | None -> false)
               | _ :: _ -> false)
            | _ -> false))

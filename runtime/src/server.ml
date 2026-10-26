@@ -23,6 +23,7 @@ let platform_rels =
     ("cookie", (RInput, [ TyInt; TyStr; TyStr ]), "cookie(rid: int, name: str, value: str)");
     ("response_header", (ROutput, [ TyInt; TyStr; TyStr ]), "response_header(rid: int, name: str, value: str)");
     ("random", (RInput, [ TyInt; TyStr ]), "random(rid: int, hex: str)");
+    ("time", (RInput, [ TyInt; TyInt ]), "time(rid: int, ms: int)");
     ("tick", (RInput, [ TyInt ]), "tick(rid: int)");
     ("boot", (RInput, [ TyInt ]), "boot(rid: int)");
     ("clock", (RInput, [ TyInt ]), "clock(rid: int)");
@@ -204,13 +205,18 @@ let persist st state' =
   | Some s -> st.written <- Storage.write s ~old_state:st.db ~new_state:state' ~last_rid:st.last_rid
   | None -> st.written <- (0, 0)
 
-(* Request ids must be unique forever (programs name new entities by them),
-   so they come from the clock and only ever increase. *)
+(* Tick ids must be unique forever (programs name new entities by them), so
+   they count up, from where the stored state left off. They are not the time
+   (Platform.ev_time is): a burst of ticks does not move time forward, and an
+   id does not say when what it names was made. *)
 let next_rid st =
-  let now = int_of_float (Unix.gettimeofday () *. 1000.) in
-  let rid = max now (st.last_rid + 1) in
+  let rid = st.last_rid + 1 in
   st.last_rid <- rid;
   rid
+
+(* The time of an event: the clock, in milliseconds (time(rid, ms)). *)
+let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
+let now_z () = Zint.z_of_int (now_ms ())
 
 (* Rounds a stratum may take before the tick fails. Every tick of a checked
    program finishes (Termination.tick_terminates); in a sandbox a tick must
@@ -679,7 +685,7 @@ let handle st fd (req : request) =
   let t0 = Unix.gettimeofday () in
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
-  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body, req.headers, random_hex ())) in
+  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, random_hex ())) in
   let close () = try Unix.close fd with _ -> () in
   enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())
@@ -754,12 +760,12 @@ let ws_message st c text =
   let rid = next_rid st in
   let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
   ws_tick st ~what:(Printf.sprintf "ws #%d %s" c shown) ~quiet:true rid
-    (EvWsMsg (Zint.z_of_int rid, Zint.z_of_int c, text))
+    (EvWsMsg (Zint.z_of_int rid, now_z (), Zint.z_of_int c, text))
 
 let ws_closed st c =
   let rid = next_rid st in
   ws_tick st ~what:(Printf.sprintf "ws #%d closed" c) ~quiet:false rid
-    (EvWsClose (Zint.z_of_int rid, Zint.z_of_int c))
+    (EvWsClose (Zint.z_of_int rid, now_z (), Zint.z_of_int c))
 
 (* What connection [c] sees of a shared relation: all of it, or its scope. *)
 let view_of st r c db =
@@ -771,7 +777,7 @@ let ws_open ?(and_then = ignore) st fd key =
   write_all fd (Websocket.handshake_response key);
   let c = next_rid st in
   Hashtbl.replace conns c { fd; buf = ""; frag = Buffer.create 64; frag_op = 1; synced = false };
-  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, Zint.z_of_int c))
+  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
     ~and_then:(fun () ->
       (* Shared state (Replica.v): every fact right after this tick, then the
          changes of each later tick (sent by [after_commit] to synced
@@ -1136,7 +1142,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
      them on boot(rid), the first tick after startup. *)
   if declared st "boot" then begin
     let rid = next_rid st in
-    ws_tick st ~what:"boot" ~quiet:false rid (EvBoot (Zint.z_of_int rid))
+    ws_tick st ~what:"boot" ~quiet:false rid (EvBoot (Zint.z_of_int rid, now_z ()))
   end;
   (* A served client program comes with ol.js, the verified core compiled to
      JavaScript (built next to this executable). The platform serves both;
@@ -1360,7 +1366,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     if clock () && Unix.gettimeofday () >= !next_clock then begin
       next_clock := Float.max (!next_clock +. 1.) (Unix.gettimeofday () +. 0.5);
       let rid = next_rid st in
-      ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid))
+      ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid, now_z ()))
     end;
     (* every tick waiting so far, before waiting for more *)
     drain st;
@@ -1405,12 +1411,12 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                     (fun text ->
                       let rid = next_rid st in
                       let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
-                      let ev = EvExtern (Zint.z_of_int rid, text) in
+                      let ev = EvExtern (Zint.z_of_int rid, now_z (), text) in
                       if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
                                 (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
                       then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname shown;
                       ws_tick st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
-                        (EvExtern (Zint.z_of_int rid, text)))
+                        (EvExtern (Zint.z_of_int rid, now_z (), text)))
                     (take_frames h))
           | None -> ()
         end

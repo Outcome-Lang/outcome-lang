@@ -264,13 +264,13 @@ let rec record_opt = function "--record" :: f :: _ -> Some f | _ :: r -> record_
 let describe (ev : Oc_core.event) =
   let open Oc_core in
   match ev with
-  | EvHttp (_, m, t, _, _, _, _) -> m ^ " " ^ t
+  | EvHttp (_, _, m, t, _, _, _, _) -> m ^ " " ^ t
   | EvBoot _ -> "boot"
   | EvClock _ -> "clock"
-  | EvWsOpen (_, c) -> Printf.sprintf "ws #%d opened" (Zint.int_of_z c)
-  | EvWsMsg (_, c, t) -> Printf.sprintf "ws #%d %s" (Zint.int_of_z c) (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
-  | EvWsClose (_, c) -> Printf.sprintf "ws #%d closed" (Zint.int_of_z c)
-  | EvExtern (_, t) -> "port: " ^ (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
+  | EvWsOpen (_, _, c) -> Printf.sprintf "ws #%d opened" (Zint.int_of_z c)
+  | EvWsMsg (_, _, c, t) -> Printf.sprintf "ws #%d %s" (Zint.int_of_z c) (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
+  | EvWsClose (_, _, c) -> Printf.sprintf "ws #%d closed" (Zint.int_of_z c)
+  | EvExtern (_, _, t) -> "port: " ^ (if String.length t > 50 then String.sub t 0 50 ^ "..." else t)
 
 (* Runs a recording's events through [p] from the recording's starting state:
    for each event, what the tick sent (or why it failed); and the final state. *)
