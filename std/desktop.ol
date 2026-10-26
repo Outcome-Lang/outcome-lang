@@ -80,6 +80,15 @@
 //                                    mouse just left it, its button down); a
 //                                    window this tick opens follows the mouse
 //                                    until the button is let go
+//   dropped(rid, kind, key, onto, onto_key, at)
+//                                    a data-drag-out element let go over an
+//                                    element drawn with data-drop (kind
+//                                    onto, key onto_key); data-drop lists
+//                                    where on it one lands, "before after"
+//                                    (its halves) or "left center right"
+//                                    (thirds), and at says which; while the
+//                                    mouse is over it, the element has
+//                                    data-drop-at="where" for CSS
 //
 // A page can draw its windows' title bars itself: with
 //   <meta name="ol-window" content="frameless">
@@ -159,6 +168,7 @@ input  viewer(rid: int, id: int)
 input  window_closed(rid: int, id: int)
 output raise_window(rid: int, id: int)
 input  dragged_out(rid: int, kind: str, key: int)
+input  dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)
 
 input  widget(rid: int, kind: str, key: int, name: str, value: str)
 input  edited(rid: int, kind: str, key: int, value: str, start: int, end: int)

@@ -76,10 +76,40 @@
   // mouse until it is let go). Inside the window, a label follows the mouse:
   // the element's data-drag-label, or its first line of text, and a hint
   // (its data-drag-hint, or one about a new window).
+  //
+  // Let go over an element drawn with data-drop, it gives
+  // dropped(kind, key, onto, onto_key, at): data-drop lists where on it a
+  // drop can land, "before after" (its left or right half) or "left center
+  // right" (thirds); while the mouse is over it, the element has data-drop-at
+  // set to where, for the page's CSS to show.
   let drag = null;
+  let over = null;
+  const setOver = (el, at) => {
+    if (over && (over.el !== el || over.at !== at)) over.el.removeAttribute("data-drop-at");
+    over = el ? { el, at } : null;
+    if (over) el.setAttribute("data-drop-at", at);
+  };
+  const dropAt = (x, y) => {
+    const t = document.elementFromPoint(x, y);
+    const el = t && t.closest ? t.closest("[data-drop]") : null;
+    if (!el || !el._ol || el === drag.el || drag.el.contains(el)) return null;
+    const zones = el.getAttribute("data-drop").split(/\s+/).filter(Boolean);
+    const r = el.getBoundingClientRect();
+    const f = r.width > 0 ? (x - r.left) / r.width : 0.5;
+    let at = null;
+    if (zones.includes("before") || zones.includes("after")) at = f < 0.5 ? "before" : "after";
+    else at = f < 1 / 3 ? "left" : f > 2 / 3 ? "right" : "center";
+    if (!zones.includes(at)) return null;
+    return { el, at };
+  };
   const THRESHOLD = 6;
-  const endDrag = () => {
+  const endDrag = e => {
     if (!drag) return;
+    if (drag.moved && !drag.out && e && e.type === "pointerup") {
+      const d = dropAt(e.clientX, e.clientY);
+      if (d && host.act) host.act({ dropped: [[drag.k[0], drag.k[1], d.el._ol[0], d.el._ol[1], d.at]] });
+    }
+    setOver(null);
     if (drag.ghost) drag.ghost.remove();
     drag.el.classList.remove("ol-dragging");
     document.documentElement.classList.remove("ol-drag-active");
@@ -113,17 +143,18 @@
     if (e.button !== 0 || drag) return;
     const el = e.target && e.target.closest ? e.target.closest("[data-drag-out]") : null;
     if (!el || !el._ol) return;
-    // a button inside it does its own thing
-    const b = e.target.closest("button, a, input");
-    if (b && b !== el && el.contains(b)) return;
-    drag = { el, k: el._ol, x: e.clientX, y: e.clientY, moved: false, out: false, ghost: null };
-    try { el.setPointerCapture(e.pointerId); } catch (_) { /* gone */ }
+    // a field inside it does its own thing; a button inside still clicks
+    // when the mouse does not move (the pointer is captured only once it does)
+    const f = e.target.closest("input, textarea, select");
+    if (f && el.contains(f)) return;
+    drag = { el, k: el._ol, x: e.clientX, y: e.clientY, pid: e.pointerId, moved: false, out: false, ghost: null };
   }, true);
   document.addEventListener("pointermove", e => {
     if (!drag) return;
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < THRESHOLD) return;
       drag.moved = true;
+      try { drag.el.setPointerCapture(drag.pid); } catch (_) { /* gone */ }
       drag.ghost = ghostOf(drag.el);
       drag.el.classList.add("ol-dragging");
       document.documentElement.classList.add("ol-drag-active");
@@ -133,8 +164,10 @@
     if (out && !drag.out) {
       drag.out = true;
       drag.ghost.style.opacity = "0";
+      setOver(null);
       if (host.act) host.act({ dragged_out: [[drag.k[0], drag.k[1]]] });
     }
+    if (!drag.out) { const d = dropAt(e.clientX, e.clientY); setOver(d && d.el, d && d.at); }
     if (!drag.out) drag.ghost.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 12}px) rotate(-2deg)`;
   }, true);
   document.addEventListener("pointerup", endDrag, true);

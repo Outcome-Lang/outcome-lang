@@ -620,3 +620,14 @@ value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
 }
 
 #endif
+
+/* removes a variable from the environment children inherit */
+value ol_unsetenv(value name) {
+#ifdef _WIN32
+  SetEnvironmentVariableA(String_val(name), NULL);
+  _putenv_s(String_val(name), "");
+#else
+  unsetenv(String_val(name));
+#endif
+  return Val_unit;
+}

@@ -67,6 +67,19 @@ external pty_kill : int -> unit = "ol_pty_kill"
 external pty_free : int -> unit = "ol_pty_free"
 external pty_poll : unit -> (int * int * int * string) list = "ol_pty_poll"
 external exec_spawn : string -> string -> string list -> string -> int = "ol_exec_spawn"
+external unsetenv : string -> unit = "ol_unsetenv"
+
+(* Started from inside an agent's session (Claude Code's shell), the app
+   would pass that session's markers on to everything its terminals run, and
+   an agent started there would take itself for that session's child (Claude
+   Code then keeps no transcript, so the session cannot be resumed). The app
+   is a program of its own: the markers go. *)
+let () =
+  if Sys.getenv_opt "CLAUDECODE" <> None then
+    List.iter unsetenv
+      [ "CLAUDECODE"; "CLAUDE_CODE_CHILD_SESSION"; "CLAUDE_CODE_SESSION_ID"; "CLAUDE_CODE_ENTRYPOINT"; "CLAUDE_CODE_EXECPATH";
+        "CLAUDE_CODE_SESSION_ATTENDED"; "CLAUDE_CODE_MESSAGING_SOCKET"; "CLAUDE_CODE_MESSAGING_TOKEN"; "CLAUDE_PID";
+        "CLAUDE_EFFORT"; "AI_AGENT" ]
 
 let ev_data = 0
 let ev_exit = 1
@@ -447,6 +460,9 @@ let started = ref false (* the windows' loop runs: a new window opens at the mou
 let hist_max = 2 * 1024 * 1024
 let hist : (int, string Queue.t * int ref) Hashtbl.t = Hashtbl.create 8
 
+(* the processes that printed since their terminal's last snapshot *)
+let printed_since_snap : (int, unit) Hashtbl.t = Hashtbl.create 8
+
 let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes)
 
 let page_data id bytes =
@@ -459,6 +475,7 @@ let page_data id bytes =
         h
   in
   Queue.add bytes q;
+  Hashtbl.replace printed_since_snap id ();
   n := !n + String.length bytes;
   while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
   let js = data_js id bytes in
@@ -531,8 +548,9 @@ let load_scrollback () =
       | None -> ())
     (try Sys.readdir d with Sys_error _ -> [||])
 
-let spawn id cmd cwd =
-  let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
+let spawn id cmd asked =
+  (* the proc keeps the folder asked for, which reconcile compares *)
+  let cwd = if asked = "" || not (Sys.file_exists asked) then home else asked in
   let env =
     [ "OL_PTY=" ^ string_of_int id; "TERM=xterm-256color"; "COLORTERM=truecolor"; "TERM_PROGRAM=" ^ !app.Olart.app_name ]
   in
@@ -542,7 +560,7 @@ let spawn id cmd cwd =
       if trace then Printf.printf "started %d as handle %d: %s (in %s)\n%!" id h cmd cwd;
 
       let p =
-        { id; h; cmd; cwd; alive = true; esc = 0; osc = Buffer.create 64; last_input = now (); last_report = 0.;
+        { id; h; cmd; cwd = asked; alive = true; esc = 0; osc = Buffer.create 64; last_input = now (); last_report = 0.;
           last_bell = 0.; title_sent = ""; title_pending = None; title_at = 0. }
       in
       Hashtbl.replace procs id p;
@@ -550,7 +568,7 @@ let spawn id cmd cwd =
   | exception Failure m ->
       page_data id (Printf.sprintf "\r\n\027[31m%s: %s\027[0m\r\n" cmd m);
       let p =
-        { id; h = -1; cmd; cwd; alive = false; esc = 0; osc = Buffer.create 1; last_input = 0.; last_report = 0.;
+        { id; h = -1; cmd; cwd = asked; alive = false; esc = 0; osc = Buffer.create 1; last_input = 0.; last_report = 0.;
           last_bell = 0.; title_sent = ""; title_pending = None; title_at = 0. }
       in
       Hashtbl.replace procs id p;
@@ -587,8 +605,12 @@ let reconcile (want : (int * (string * string)) list) =
     (fun id p ->
       match List.assoc_opt id want with
       | Some (cmd, cwd) when cmd = p.cmd && cwd = p.cwd -> ()
-      | Some _ -> kill p
-      | None -> kill p; Hashtbl.remove hist id; Hashtbl.remove snapshots id)
+      | Some (cmd, cwd) ->
+          if trace then Printf.printf "restarting %d: now %s (in %s)\n%!" id cmd cwd;
+          kill p
+      | None ->
+          if trace then Printf.printf "stopping %d: no pty fact\n%!" id;
+          kill p; Hashtbl.remove hist id; Hashtbl.remove snapshots id)
     (Hashtbl.copy procs);
   List.iter (fun (id, (cmd, cwd)) -> if not (Hashtbl.mem procs id) then spawn id cmd cwd) want
 
@@ -691,6 +713,46 @@ let start_cli () =
        with Sys_error m -> Printf.eprintf "could not write %s: %s\n%!" (cli_file ()) m)
   | exception Failure m -> Printf.eprintf "the command line is off: %s\n%!" m
 
+(* a terminal's output as plain text, roughly (for one never drawn): its
+   escape sequences dropped, a carriage return starting its line again; the
+   last n lines *)
+let plain_tail raw n =
+  let lines = ref [] and line = Buffer.create 256 in
+  let len = String.length raw in
+  let rec go i =
+    if i < len then
+      match raw.[i] with
+      | '\027' when i + 1 < len && raw.[i + 1] = '[' ->
+          let rec csi j = if j < len && (raw.[j] < '\x40' || raw.[j] > '\x7e') then csi (j + 1) else j in
+          let e = csi (i + 2) in
+          (* a move of the cursor (ConPTY draws lines so) ends the line *)
+          if e < len && (raw.[e] = 'H' || raw.[e] = 'f') && Buffer.length line > 0 then begin
+            lines := Buffer.contents line :: !lines;
+            Buffer.clear line
+          end;
+          go (e + 1)
+      | '\027' when i + 1 < len && raw.[i + 1] = ']' ->
+          let rec osc j =
+            if j >= len then j
+            else if raw.[j] = '\007' then j + 1
+            else if raw.[j] = '\027' && j + 1 < len && raw.[j + 1] = '\\' then j + 2
+            else osc (j + 1)
+          in
+          go (osc (i + 2))
+      | '\027' -> go (i + 2)
+      | '\n' -> lines := Buffer.contents line :: !lines; Buffer.clear line; go (i + 1)
+      | '\r' when i + 1 < len && raw.[i + 1] = '\n' -> go (i + 1)
+      | '\r' -> Buffer.clear line; go (i + 1)
+      | c when c < ' ' && c <> '\t' -> go (i + 1)
+      | c -> Buffer.add_char line c; go (i + 1)
+  in
+  go 0;
+  if Buffer.length line > 0 then lines := Buffer.contents line :: !lines;
+  let rec take k = function x :: r when k > 0 -> x :: take (k - 1) r | _ -> [] in
+  let rec drop_blank = function "" :: r -> drop_blank r | l -> l in
+  let rec squash = function a :: (b :: _ as r) when a = b -> squash r | a :: r -> a :: squash r | [] -> [] in
+  String.concat "\n" (List.rev (take n (drop_blank (squash (List.map String.trim !lines))))) ^ "\n"
+
 (* a request: the token, then the words *)
 let cli_request conn line =
   match String.split_on_char '\t' line with
@@ -700,10 +762,11 @@ let cli_request conn line =
           match int_of_string_opt id with
           | Some id -> (
               match Hashtbl.find_opt snapshots id with
-              | Some t -> cli_reply conn (t ^ "\n")
-              | None ->
-                  if Hashtbl.mem hist id then cli_reply conn "error: that session has not been shown in a window yet\n"
-                  else cli_reply conn "error: no such session\n")
+              | Some t when not (Hashtbl.mem printed_since_snap id) -> cli_reply conn (t ^ "\n")
+              | _ -> (
+                  match Hashtbl.find_opt hist id with
+                  | Some (q, _) -> cli_reply conn (plain_tail (String.concat "" (List.of_seq (Queue.to_seq q))) 200)
+                  | None -> cli_reply conn "error: no such session\n"))
           | None -> cli_reply conn "error: read takes a session's id (terminol cli ls)\n")
       | _ -> Queue.add ("cli", [ vint conn; vstr (String.concat "\t" words) ]) pending)
   | _ -> cli_reply conn "error: wrong token (is this the app's own command line?)\n"
@@ -1127,7 +1190,10 @@ let on_call wid name id req =
              pty_write p.h text
          | _ -> ())
      | "__ol_pty_snapshot", JArr [ JNum id; JStr text ] ->
-         if Hashtbl.mem procs (int_of_float id) then Hashtbl.replace snapshots (int_of_float id) text
+         if Hashtbl.mem procs (int_of_float id) then begin
+           Hashtbl.replace snapshots (int_of_float id) text;
+           Hashtbl.remove printed_since_snap (int_of_float id)
+         end
      | "__ol_pty_resize", JArr [ JNum id; JNum cols; JNum rows ] -> (
          if cols >= 2. && rows >= 1. then Hashtbl.replace sizes (int_of_float id) (int_of_float cols, int_of_float rows);
          match Hashtbl.find_opt procs (int_of_float id) with

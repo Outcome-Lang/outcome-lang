@@ -1821,7 +1821,8 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("window_closed", (RInput, [ TyInt; TyInt ]), "input window_closed(rid: int, id: int)");
     ("viewer", (RInput, [ TyInt; TyInt ]), "input viewer(rid: int, id: int)");
     ("raise_window", (ROutput, [ TyInt; TyInt ]), "output raise_window(rid: int, id: int)");
-    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)") ]
+    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)");
+    ("dropped", (RInput, [ TyInt; TyStr; TyInt; TyStr; TyInt; TyStr ]), "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)") ]
 
 (* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
    like ol-dom.js): one event per tick, so at most one fact of each of these,
@@ -1829,7 +1830,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
     ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
-    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("cli", []) ]
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("cli", []) ]
 
 (* required, like the page's: one process per id, one title per window *)
 let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]
