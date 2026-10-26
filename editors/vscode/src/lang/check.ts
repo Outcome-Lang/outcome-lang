@@ -78,6 +78,26 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   chars: { sig: "chars(s: str): list<str>", doc: "The characters (bytes) of a string, in order." },
   lower: { sig: "lower(s: str): str", doc: "ASCII lower-casing." },
   upper: { sig: "upper(s: str): str", doc: "ASCII upper-casing." },
+  slice: {
+    sig: "slice(s: str, i: int, n: int): str",
+    doc: "The bytes at positions `i` to `i + n - 1` that `s` has (positions from 0): out of range gives `\"\"`.",
+  },
+  slice_chars: {
+    sig: "slice_chars(s: str, i: int, n: int): str",
+    doc: "Like `slice`, counted in characters (code points, as `length` counts them); never cuts a character of valid UTF-8 in half.",
+  },
+  byte: { sig: "byte(s: str, i: int): int", doc: "The byte at position `i`, 0 to 255, or -1 if there is none." },
+  from_byte: { sig: "from_byte(n: int): str", doc: "The one-byte string of `n` for 0 to 255; `\"\"` otherwise." },
+  find: {
+    sig: "find(s: str, sub: str, from: int = 0): int",
+    doc: "The first position `>= from` where `sub` occurs in `s`, or -1. A negative `from` searches from 0; `\"\"` occurs at every position up to `len(s)`.",
+  },
+  split: {
+    sig: "split(s: str, sep: str): list<str>",
+    doc: "The pieces between occurrences of `sep`, left to right. `split(\"\", sep)` is `[\"\"]`; an empty `sep` gives `[s]`.",
+  },
+  repeat: { sig: "repeat(s: str, n: int): str", doc: "`s`, `n` times; `\"\"` for `n <= 0`." },
+  rev: { sig: "rev(l: list<T>): list<T>", doc: "The list reversed. `fold rev(l) ...` takes `l` from its first element." },
   collect: {
     sig: "collect(e)",
     doc: "Only as the last argument of a rule head: groups the body's solutions by the other head arguments and gives each group the sorted, duplicate-free list of `e` values. An empty group produces no fact.",
@@ -364,6 +384,24 @@ class Checker {
       case "lower": arity(1); arg(0, TStr); return TStr;
       case "upper": arity(1); arg(0, TStr); return TStr;
       case "length": arity(1); arg(0, TStr); return TInt;
+      case "slice": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
+      case "slice_chars": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
+      case "byte": arity(2); arg(0, TStr); arg(1, TInt); return TInt;
+      case "from_byte": arity(1); arg(0, TInt); return TStr;
+      case "find":
+        if (args.length !== 2 && args.length !== 3)
+          this.fail(e.pos, e, `find takes 2 or 3 arguments but ${args.length} were given`);
+        arg(0, TStr); arg(1, TStr);
+        if (args.length === 3) arg(2, TInt);
+        return TInt;
+      case "split": arity(2); arg(0, TStr); arg(1, TStr); return { t: "list", elem: TStr };
+      case "repeat": arity(2); arg(0, TStr); arg(1, TInt); return TStr;
+      case "rev": {
+        arity(1);
+        const tl = this.elab(env, args[0]);
+        if (tl.t !== "list") this.fail(args[0].pos, args[0], `rev takes a list, but this is a ${showTy(tl)}`);
+        return tl;
+      }
       case "collect": this.fail(e.pos, e, "collect(...) can only be the last argument of a rule head");
     }
     this.privateName(e.pos, e.f);

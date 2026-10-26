@@ -31,6 +31,8 @@ type 'a compSpecT = compareSpecT
 
 val compSpec2Type : 'a1 -> 'a1 -> comparison -> 'a1 compSpecT
 
+val pred : int -> int
+
 val add : int -> int -> int
 
 val mul : int -> int -> int
@@ -297,6 +299,8 @@ module Z :
   val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val to_N : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
@@ -2527,6 +2531,8 @@ type unop =
 | OLower
 | OUpper
 | OCharLen
+| OFromByte
+| ORev
 
 val in_range : int -> int -> int -> bool
 
@@ -2604,6 +2610,47 @@ val lower : string -> string
 
 val upper : string -> string
 
+val slice_l : char list -> Big_int_Z.big_int -> Big_int_Z.big_int -> char list
+
+val str_slice : string -> Big_int_Z.big_int -> Big_int_Z.big_int -> string
+
+val cslice_l :
+  char list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  char list
+
+val str_slice_chars :
+  string -> Big_int_Z.big_int -> Big_int_Z.big_int -> string
+
+val byte_l : char list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val str_byte : string -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val of_byte_l : Big_int_Z.big_int -> char list
+
+val str_of_byte : Big_int_Z.big_int -> string
+
+val pre_l : char list -> char list -> bool
+
+val find_l :
+  char list -> char list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val str_find : string -> string -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val split_go : char list -> char list -> int -> char list -> char list list
+
+val split_l : char list -> char list -> char list list
+
+val str_splits : string -> string -> string list
+
+val repeat_l : int -> char list -> char list
+
+val str_repeat : string -> Big_int_Z.big_int -> string
+
+val strs_val : string list -> value
+
+val rev_val : value -> value -> value option
+
 type binop =
 | OAdd
 | OSub
@@ -2617,6 +2664,12 @@ type binop =
 | OOr
 | OConcat
 | OPrefix
+| OSlice
+| OByte
+| OFind
+| OSplit
+| ORepeat
+| OSliceChars
 
 type expr =
 | EVar of string
@@ -3310,6 +3363,7 @@ type sbin =
 | SAnd
 | SOr
 | SConcat
+| SOp of binop
 
 type sexpr =
 | SVar of string
