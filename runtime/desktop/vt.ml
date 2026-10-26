@@ -54,9 +54,12 @@ let resize t cols rows =
     (* the screen stays where it is (as the process's pseudo-console keeps
        it), unless the cursor would fall below it: then the top rows go *)
     let shift = max 0 (t.cy - rows + 1) in
-    let g = Array.init rows (fun r -> Array.init cols (fun c ->
+    let fit g = Array.init rows (fun r -> Array.init cols (fun c ->
       let r0 = r + shift in
-      if r0 < t.rows && c < t.cols then t.grid.(r0).(c) else blank ())) in
+      if r0 < t.rows && c < t.cols then g.(r0).(c) else blank ())) in
+    let g = fit t.grid in
+    t.saved_main <- Option.map fit t.saved_main;
+    t.save <- (let x, y = t.save in (clamp 0 (cols - 1) x, clamp 0 (rows - 1) (y - shift)));
     t.cy <- clamp 0 (rows - 1) (t.cy - shift);
     t.grid <- g;
     t.cols <- cols;
@@ -64,7 +67,6 @@ let resize t cols rows =
     t.top <- 0;
     t.bottom <- rows - 1;
     t.cx <- clamp 0 (cols - 1) t.cx;
-    t.saved_main <- None;
     t.changed <- true
   end
 
@@ -144,13 +146,16 @@ let alt_screen t on =
 let csi t final =
   let raw = Buffer.contents t.params in
   let priv = String.length raw > 0 && raw.[0] = '?' in
+  let other = String.length raw > 0 && (raw.[0] = '>' || raw.[0] = '<' || raw.[0] = '=') in
   if priv then begin
     Buffer.clear t.params;
     Buffer.add_string t.params (String.sub raw 1 (String.length raw - 1))
   end;
   let l = params t in
   let n = p1 l 1 in
-  t.wrap_next <- false;
+  let nrows = min n t.rows in
+  if final <> 'm' && final <> 'h' && final <> 'l' then t.wrap_next <- false;
+  if not other then
   (match final with
    | 'A' -> t.cy <- max (if t.cy >= t.top then t.top else 0) (t.cy - n)
    | 'B' -> t.cy <- min (if t.cy <= t.bottom then t.bottom else t.rows - 1) (t.cy + n)
@@ -181,10 +186,10 @@ let csi t final =
    | '@' ->
        let row = t.grid.(t.cy) in
        for c = t.cols - 1 downto t.cx do row.(c) <- (if c - n >= t.cx then row.(c - n) else blank ()) done
-   | 'L' -> if t.cy >= t.top && t.cy <= t.bottom then (let top = t.top in t.top <- t.cy; scroll_down t n; t.top <- top)
-   | 'M' -> if t.cy >= t.top && t.cy <= t.bottom then (let top = t.top in t.top <- t.cy; scroll_up t n; t.top <- top)
-   | 'S' -> scroll_up t n
-   | 'T' -> scroll_down t n
+   | 'L' -> if t.cy >= t.top && t.cy <= t.bottom then (let top = t.top in t.top <- t.cy; scroll_down t nrows; t.top <- top)
+   | 'M' -> if t.cy >= t.top && t.cy <= t.bottom then (let top = t.top in t.top <- t.cy; scroll_up t nrows; t.top <- top)
+   | 'S' -> scroll_up t nrows
+   | 'T' -> scroll_down t nrows
    | 'm' -> sgr t l
    | 'r' ->
        let a = p1 l 1 and b = match l with _ :: b :: _ when b > 0 -> b | _ -> t.rows in
@@ -192,7 +197,7 @@ let csi t final =
        t.bottom <- clamp t.top (t.rows - 1) (b - 1);
        t.cx <- 0; t.cy <- 0
    | 's' -> t.save <- (t.cx, t.cy)
-   | 'u' -> let x, y = t.save in t.cx <- x; t.cy <- y
+   | 'u' -> let x, y = t.save in t.cx <- clamp 0 (t.cols - 1) x; t.cy <- clamp 0 (t.rows - 1) y
    | ('h' | 'l') when priv ->
        let on = final = 'h' in
        List.iter
@@ -239,7 +244,8 @@ let feed t (s : string) =
            | ']' -> t.state <- 3
            | '(' | ')' | '*' | '+' | '#' -> t.state <- 5
            | '7' -> t.save <- (t.cx, t.cy); t.state <- 0
-           | '8' -> (let x, y = t.save in t.cx <- x; t.cy <- y); t.state <- 0
+           | '8' -> (let x, y = t.save in t.cx <- clamp 0 (t.cols - 1) x; t.cy <- clamp 0 (t.rows - 1) y); t.state <- 0
+           | 'P' | '_' | '^' | 'X' -> t.state <- 3 (* DCS, APC, PM, SOS: a string, dropped like an OSC *)
            | 'M' -> (if t.cy = t.top then scroll_down t 1 else t.cy <- max 0 (t.cy - 1)); t.state <- 0
            | 'D' -> linefeed t; t.state <- 0
            | 'E' -> linefeed t; t.cx <- 0; t.state <- 0

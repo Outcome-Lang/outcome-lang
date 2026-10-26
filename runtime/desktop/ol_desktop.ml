@@ -531,7 +531,11 @@ let page_data id bytes =
      | None -> ());
     (match Hashtbl.find_opt vts id with
      | Some v -> Vt.feed v bytes
-     | None -> let v = Vt.create 80 24 in Hashtbl.replace vts id v; Vt.feed v bytes);
+     | None ->
+         let c, r = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
+         let v = Vt.create c r in
+         Hashtbl.replace vts id v;
+         Vt.feed v bytes);
     terms_dirty := true
   end
   else
@@ -956,7 +960,7 @@ let vt_of id =
   match Hashtbl.find_opt vts id with
   | Some v -> v
   | None ->
-      let v = Vt.create 80 24 in
+      let v = let c, r = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in Vt.create c r in
       Hashtbl.replace vts id v;
       (* OL_VT_DEMO (tests): what a terminal shows before its process prints *)
       (match Sys.getenv_opt "OL_VT_DEMO" with
@@ -1152,7 +1156,8 @@ let term_outputs page out =
       | "widget_wheel", [ C.VStr k; C.VInt y; C.VInt dy ] -> (
           match id_of k y with
           | Some id ->
-              Vt.scroll_back (vt_of id) (- (Z.to_int dy / 16));
+              let d = Z.to_int dy in
+              Vt.scroll_back (vt_of id) (if d > 0 then - max 1 (d / 16) else if d < 0 then max 1 (- d / 16) else 0);
               terms_dirty := true
           | None -> ())
       | "widget_key", [ C.VStr k; C.VInt y; C.VStr "mod+c" ] when (match id_of k y with Some id -> Hashtbl.mem selections id | None -> false) -> (
@@ -1323,10 +1328,12 @@ let placed_terms page rout =
   List.filter_map
     (fun ((r, vs) : C.fact) ->
       match (r, vs) with
-      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; _; _; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
+      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; C.VInt w; C.VInt h; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
         -> (
+          let x = Z.to_int x and yy = Z.to_int yy in
           match List.assoc_opt (k, y) ts with
-          | Some id -> Some (id, z, Z.to_int x, Z.to_int yy, (Z.to_int c0, Z.to_int c1, Z.to_int c2, Z.to_int c3))
+          | Some id ->
+              Some (id, z, x, yy, (Z.to_int c0, Z.to_int c1, min (Z.to_int c2) (x + Z.to_int w), min (Z.to_int c3) (yy + Z.to_int h)))
           | None -> None)
       | _ -> None)
     rout
@@ -1378,10 +1385,10 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
       let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
+      term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
       Hashtbl.replace shown w.wid (display_ops rout @ widget_notes page rout, placed_terms page rout);
       paint w.wid;
       nw_cursor w.wid (cursor_of rout);
-      term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
       app_evs
 
 (* A window's page: what a tick for it derives, its state and outputs dropped;

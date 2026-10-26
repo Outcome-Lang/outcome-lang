@@ -376,6 +376,9 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     nw_event(w->wid, NW_PRESS, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
     return 0;
   case WM_LBUTTONDBLCLK:
+    // a press too (its release comes as usual), then the double press
+    SetCapture(h);
+    nw_event(w->wid, NW_PRESS, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
     nw_event(w->wid, NW_DOUBLE, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
     return 0;
   case WM_LBUTTONUP:
@@ -602,7 +605,8 @@ extern "C" value ol_nw_window(value vwid, value action) {
 // text on the clipboard (a terminal's selection, copied)
 extern "C" value ol_nw_set_clipboard(value text) {
   std::wstring w = wide_of(std::string(String_val(text), caml_string_length(text)));
-  if (OpenClipboard(nullptr)) {
+  HWND owner = nwins.empty() ? msg_hwnd : nwins.begin()->second->hwnd;
+  if (OpenClipboard(owner)) {
     EmptyClipboard();
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
     if (g) {

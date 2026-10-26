@@ -35,7 +35,7 @@ type absent_t = (b: str, y: int, w: int, h: int, ins: (int, int, int, int), ml: 
 type fixed_t = (d: int, b: str, y: int, mode: int, role: int, x: int, yy: int, w: int, hdef: int, cl: int, ct: int,
   cw: int, pbv: int, ml: int, mr: int, mt: int, mb: int, minh: int, maxh: int, align: int, autoh: bool, ai: int,
   ji: int, ta: int, rgap: int, cgap: int, free: int, sgrow: int, sshrink: int, jgap: int, ins: (int, int, int, int),
-  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool).
+  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool, soft: bool).
 type cur_t = (cx: int, cy: int, lineh: int, line: list<entry_t>, n: int, gcol: int, grow: int, rowy: int, rowh: int,
   abs: list<absent_t>).
 type frame_t = (f: fixed_t, c: cur_t, cols: list<(int, int)>, rows: list<(int, int)>).
@@ -1188,7 +1188,9 @@ fcand(fk, fy, d) :- press(_, _, _), hitel(k, y), selfanc(k, y, fk, fy), focusabl
 view fdeep(d: int)
 fdeep(max(d)) :- fcand(_, _, d).
 next focused(k, y) :- fcand(k, y, d), fdeep(d).
-next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not keypress(_, "escape"), not tab_moves(1).
+next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not esc_blurs(1), not tab_moves(1).
+view esc_blurs(n: int)
+esc_blurs(1) :- keypress(_, "escape"), focused(k, y), not widget(k, y).
 view any_focus(n: int)
 any_focus(1) :- focused(_, _).
 next focused(k, y) :- eattr(k, y, "autofocus", _), not any_focus(1), not press(_, _, _), not tab_moves(1).
@@ -1220,7 +1222,8 @@ fn drop_last(v: str) =
 
 view new_edit(k: str, y: int, v: str)
 new_edit(k, y, v ++ s) :- typed(_, s), fval(k, y, v), not eattr(k, y, "readonly", _), not eattr(k, y, "disabled", _).
-new_edit(k, y, drop_last(v)) :- keypress(_, "backspace"), fval(k, y, v).
+new_edit(k, y, drop_last(v)) :- keypress(_, "backspace"), fval(k, y, v), not eattr(k, y, "readonly", _),
+  not eattr(k, y, "disabled", _).
 new_edit(k, y, v) :- settext(_, k, y, v).
 view cleared(k: str, y: int)
 cleared(k, y) :- submit_form(fk, fy), anc(k, y, fk, fy).

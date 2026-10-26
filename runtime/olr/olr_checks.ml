@@ -207,4 +207,12 @@ let () =
       ~events:[ ("press", [ i 5; i 5 ]); ("release", [ i 5; i 5 ]); ("keypress", [ s "tab" ]); ("typed", [ s "x" ]) ]
   in
   check "tab" (List.mem ("app_edited", [ s "b"; i 0; s "x"; i 1; i 1 ]) apps) "the second field did not get the text";
+  (* a flex row of no set height grows to an item whose text wraps *)
+  let out, _ =
+    render (reset ^ ".r { display: flex; background: #00f } .p { width: 60px; font-size: 10px; line-height: 10px } .after { height: 10px; background: #f00 }")
+      [ el "div" "r" ~attrs:[ ("class", "r") ]; el "div" "p" ~parent:"r" ~text:"aa bb cc dd" ~attrs:[ ("class", "p") ];
+        el "div" "after" ~attrs:[ ("class", "after") ] ]
+  in
+  expect "flex row: as tall as wrapped text" out blue (0, 0, 40000, 2000);
+  expect "flex row: what follows it" out red (0, 2000, 40000, 1000);
   if !failures > 0 then (Printf.printf "%d failed\n" !failures; exit 1) else print_endline "all passed"
