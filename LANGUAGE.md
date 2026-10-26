@@ -1,4 +1,8 @@
-# outcome-lang: the surface language
+# outcome-lang: the reference
+
+This is the reference: every construct, the platform's relations, the tools, and what is
+trusted. New to the language? Start with [GUIDE.md](GUIDE.md), which runs the todo app
+and changes it.
 
 A program declares relations and states rules about them. Each HTTP request is one
 *tick*: the platform adds facts about the request, the rules say what is true of the
