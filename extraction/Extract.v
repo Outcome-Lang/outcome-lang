@@ -216,16 +216,16 @@ Extract Constant ir_exec =>
 (* The carried-state programs ([GirGen.genc]: step, load, dump), the same
    way. TRUSTED as [ir_exec], and in one more way: the carried tables
    ([ctabs]) a compiled load or step returns are that module's own OCaml
-   arrays, not [gv] values; only that module's step and dump read them. One
-   printed module registers all three programs together, and the registry
-   is fixed once modules are initialized, so for a given program either all
-   three run compiled or none does. *)
+   arrays (each wrapped with Gir_hook's mark), not [gv] values. Where a
+   list of tables came from is checked at each call (Gir_hook.step, dump):
+   wrapped tables go only to the compiled step and dump, [gv] tables only to
+   the GIR semantics, and a mixed list gives [None]. *)
 Extract Constant ir_step =>
-  "(fun p ins tabs -> match Gir_hook.find Gir_hook.Step (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr (ins, tabs)))) | None -> ir_step_ref p ins tabs)".
+  "(fun p ins tabs -> Obj.obj (Gir_hook.step (Obj.repr p) (Obj.repr ins) (Obj.magic tabs) (fun () -> Obj.repr (ir_step_ref p ins tabs))))".
 Extract Constant ir_load =>
-  "(fun p ins -> match Gir_hook.find Gir_hook.Load (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_load_ref p ins)".
+  "(fun p ins -> Obj.obj (Gir_hook.load (Obj.repr p) (Obj.repr ins) (fun () -> Obj.repr (ir_load_ref p ins))))".
 Extract Constant ir_dump =>
-  "(fun p tabs -> match Gir_hook.find Gir_hook.Dump (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr tabs))) | None -> ir_dump_ref p tabs)".
+  "(fun p tabs -> Obj.obj (Gir_hook.dump (Obj.repr p) (Obj.magic tabs) (fun () -> Obj.repr (ir_dump_ref p tabs))))".
 
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.

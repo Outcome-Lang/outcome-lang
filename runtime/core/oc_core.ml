@@ -21561,15 +21561,15 @@ let ir_dump_ref p tabs =
     gprog -> value list list list -> ctabs -> (value list list list * ctabs)
     option **)
 
-let ir_step = (fun p ins tabs -> match Gir_hook.find Gir_hook.Step (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr (ins, tabs)))) | None -> ir_step_ref p ins tabs)
+let ir_step = (fun p ins tabs -> Obj.obj (Gir_hook.step (Obj.repr p) (Obj.repr ins) (Obj.magic tabs) (fun () -> Obj.repr (ir_step_ref p ins tabs))))
 
 (** val ir_load : gprog -> value list list list -> ctabs option **)
 
-let ir_load = (fun p ins -> match Gir_hook.find Gir_hook.Load (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_load_ref p ins)
+let ir_load = (fun p ins -> Obj.obj (Gir_hook.load (Obj.repr p) (Obj.repr ins) (fun () -> Obj.repr (ir_load_ref p ins))))
 
 (** val ir_dump : gprog -> ctabs -> value list list list option **)
 
-let ir_dump = (fun p tabs -> match Gir_hook.find Gir_hook.Dump (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr tabs))) | None -> ir_dump_ref p tabs)
+let ir_dump = (fun p tabs -> Obj.obj (Gir_hook.dump (Obj.repr p) (Obj.magic tabs) (fun () -> Obj.repr (ir_dump_ref p tabs))))
 
 (** val genc_load : gcodec -> db -> ctabs option **)
 

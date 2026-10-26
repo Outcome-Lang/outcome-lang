@@ -202,9 +202,10 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
 
 (* [run_NAME rows tabs]: the program [p] on [nr] row inputs (each a
    relation's facts' arguments, [GirGen.raw_rows]) then [nt] table inputs
-   (a module's own arrays, carried between ticks as [Obj.t]); of its main
-   tuple, all but the last [nto] components are row results, those last are
-   table results. [None] for a bail. *)
+   (a module's own arrays, carried between ticks wrapped by Gir_hook.wrap);
+   of its main tuple, all but the last [nto] components are row results,
+   those last are table results (wrapped). [None] for a bail, or for a table
+   input that is not wrapped. *)
 let run_fn b name (p : C.gprog) nr nt nto =
   let pr fmt = Printf.bprintf b fmt in
   let names pre k = String.concat "; " (List.init k (fun i -> Printf.sprintf "%s%d" pre i)) in
@@ -212,7 +213,7 @@ let run_fn b name (p : C.gprog) nr nt nto =
   pr "  match rows, tabs with\n";
   pr "  | [%s], [%s] ->\n" (names "g" nr) (names "t" nt);
   pr "    (try\n";
-  for i = 0 to nt - 1 do pr "      let g%d = Obj.obj t%d in\n" (nr + i) i done;
+  for i = 0 to nt - 1 do pr "      let g%d = Obj.obj (Gir_hook.unwrap t%d) in\n" (nr + i) i done;
   let ng = ref (nr + nt) in
   List.iter (fun d ->
       pr "      let g%d = %s in\n" !ng (expr !ng [] d);
@@ -223,9 +224,9 @@ let run_fn b name (p : C.gprog) nr nt nto =
        if nrow < 0 then raise (Unprintable "fewer results than tables");
        let rs = List.filteri (fun i _ -> i < nrow) es and ts = List.filteri (fun i _ -> i >= nrow) es in
        pr "      Some ([%s],\n        [%s])\n" (String.concat ";\n        " (List.map (expr !ng []) rs))
-         (String.concat "; " (List.map (fun e -> "Obj.repr " ^ expr !ng [] e) ts))
+         (String.concat "; " (List.map (fun e -> "Gir_hook.wrap (Obj.repr " ^ expr !ng [] e ^ ")") ts))
    | _ -> raise (Unprintable "main is not a tuple"));
-  pr "    with Rt.Bail -> None)\n";
+  pr "    with Rt.Bail | Gir_hook.Not_native -> None)\n";
   pr "  | _ -> None\n\n"
 
 (* The module of a program's tick ([GirGen.gen], [ninputs] relations) and,

@@ -129,6 +129,15 @@ let check file =
                 failwith (file ^ ": compiled step and GIR semantics differ");
               incr cran
           | _ -> failwith (file ^ ": compiled step and GIR semantics differ (one bailed)"));
+         (* with OL_GEN set, the hooks run compiled tables through the
+            compiled step and the GIR semantics' tables through the GIR
+            semantics: both give the same tick *)
+         (if Gir_hook.enabled then
+            match (genc_tick k (Obj.magic tc) inputs, genc_tick k tr inputs) with
+            | Some (((tc', a1), d1), o1), Some (((tr', a2), d2), o2) ->
+                if not (same_db a1 a2 && same_db d1 d2 && same_db o1 o2 && genc_dump k tc' = genc_dump k tr') then
+                  failwith (file ^ ": compiled and GIR-semantics tables give different ticks through the hooks")
+            | None, _ | _, None -> ());
          (match genc_tick k tr inputs with
           | None -> ()
           | Some (((tr', a), d), o) -> (

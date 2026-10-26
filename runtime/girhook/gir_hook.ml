@@ -46,3 +46,46 @@ let find (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option =
         let f = lookup k p in
         last.(slot k) <- Some (p, f);
         f
+
+(* Carried tables. A compiled load or step returns each table wrapped as
+   (mark, array): a block of two fields whose first is [mark], which no
+   extracted [gv] value is (every [gv] constructor has at most one field),
+   so where a list of tables came from is checked, not assumed: native
+   tables go only to compiled code, [gv] tables only to the GIR semantics,
+   and anything else is refused (a bail, never a misread). *)
+exception Not_native
+
+let mark : Obj.t = Obj.repr (ref "gir native table")
+
+let wrap (a : Obj.t) : Obj.t = Obj.repr (mark, a)
+
+let is_native (t : Obj.t) : bool = Obj.is_block t && Obj.tag t = 0 && Obj.size t = 2 && Obj.field t 0 == mark
+
+let unwrap (t : Obj.t) : Obj.t = if is_native t then Obj.field t 1 else raise Not_native
+
+type tabs = No_tabs | Native_tabs | Gir_tabs | Mixed_tabs
+
+let carried (l : Obj.t list) : tabs =
+  match l with
+  | [] -> No_tabs
+  | _ -> if List.for_all is_native l then Native_tabs else if List.exists is_native l then Mixed_tabs else Gir_tabs
+
+(* the entry points of carried-state code ([GirGen.ir_step], [ir_load],
+   [ir_dump]); [reference] runs the GIR semantics, [none] is the [None] of
+   the entry point's result *)
+let step (p : Obj.t) (ins : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
+  match carried tabs with
+  | Gir_tabs -> reference ()
+  | Mixed_tabs -> Obj.repr None
+  | Native_tabs -> (match find Step p with Some f -> f (Obj.repr (ins, tabs)) | None -> Obj.repr None)
+  | No_tabs -> (match find Step p with Some f -> f (Obj.repr (ins, tabs)) | None -> reference ())
+
+let load (p : Obj.t) (ins : Obj.t) (reference : unit -> Obj.t) : Obj.t =
+  match find Load p with Some f -> f ins | None -> reference ()
+
+let dump (p : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
+  match carried tabs with
+  | Gir_tabs -> reference ()
+  | Mixed_tabs -> Obj.repr None
+  | Native_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> Obj.repr None)
+  | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference ())
