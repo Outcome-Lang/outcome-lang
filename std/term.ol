@@ -18,6 +18,12 @@
 //                                  4 paused)
 //   output notify(rid, title, body)   a program asked for a notification
 //                                  (OSC 9, OSC 777;notify)
+//   output status(rid, state, kind, msg, record)
+//                                  a program reported its state (OSC 7501, the
+//                                  Program Status Protocol): idle, working,
+//                                  done, blocked (kind: permission, question,
+//                                  auth), error, or clear; msg decoded; record
+//                                  the report's id ("" for the program's own)
 //
 // The screen is rows of exactly `cols` characters (`row(y, text, styles)`),
 // with a style per cell: `pw()` bytes of styles per cell, the pen it was
@@ -50,6 +56,7 @@ output title(rid: int, text: str)
 output bell(rid: int)
 output progress(rid: int, phase: int, pct: int)
 output notify(rid: int, title: str, body: str)
+output status(rid: int, st: str, kind: str, msg: str, record: str)
 
 state term(v: vt)
 state row(y: int, t: str, s: str)
@@ -342,7 +349,37 @@ fn csi(s: scr, params: str, f: str) =
   else if f == "c" && priv == ">" then s with (v: v with (reply: v.reply ++ "\e[>0;10;1c"))
   else s.
 
-// titles (0, 2), progress (9;4), notifications (9, 777;notify)
+// OSC 7501 (the Program Status Protocol): key=value pairs joined by ':',
+// msg in base64; the last of a key wins; a report without a known state, or
+// with a message that does not decode to a line of text, is dropped
+fn b64_val(c: str) = find("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", c, 0).
+fn pow2(n: int) = if n <= 0 then 1 else if n == 1 then 2 else if n == 2 then 4 else if n == 3 then 8 else if n == 4 then 16
+  else if n == 5 then 32 else if n == 6 then 64 else 128.
+type b64 = (b: int, n: int, o: str, ok: bool).
+fn b64_dec(t: str) =
+  fold rev(chars(t)) from (b: 0, n: 0, o: "", ok: true) with (c, a) =>
+    if c == "=" then a
+    else let d = b64_val(c) in
+      if d < 0 then a with (ok: false)
+      else let b = (a.b % 64) * 64 + d in let n = a.n + 6 in
+        if n >= 8 then
+          let x = b / pow2(n - 8) in
+          a with (b: b % pow2(n - 8), n: n - 8, o: a.o ++ from_byte(x), ok: a.ok && x >= 32 && x != 127)
+        else a with (b: b, n: n).
+fn kv(ps: list<str>, k: str) =
+  fold rev(ps) from "" with (p, acc) => if starts_with(p, k ++ "=") then slice(p, len(k) + 1, len(p)) else acc.
+fn status_state(st: str) =
+  st == "idle" || st == "working" || st == "done" || st == "blocked" || st == "error" || st == "clear".
+fn osc7501(s: scr, rest: str) =
+  if rest == "?" then s with (v: s.v with (reply: s.v.reply ++ "\e]7501;?\e\\"))
+  else
+    let ps = split(rest, ":") in
+    let st = kv(ps, "state") in
+    let m = b64_dec(kv(ps, "msg")) in
+    if !status_state(st) || !m.ok then s
+    else s with (ev: app_t(s.ev, [tk(3, st ++ ":" ++ kv(ps, "kind") ++ ":" ++ kv(ps, "id"), m.o)])).
+
+// titles (0, 2), progress (9;4), notifications (9, 777;notify), status (7501)
 fn osc(s: scr, a: str) =
   let i = find(a, ";", 0) in
   let code = if i < 0 then a else slice(a, 0, i) in
@@ -351,6 +388,7 @@ fn osc(s: scr, a: str) =
   else if code == "9" && starts_with(rest, "4;") then
     let ps = split(rest, ";") in s with (ev: app_t(s.ev, [tk(1, nth_s(ps, 1), nth_s(ps, 2))]))
   else if code == "9" then s with (ev: app_t(s.ev, [tk(2, "", rest)]))
+  else if code == "7501" && i >= 0 then osc7501(s, rest)
   else if code == "777" && starts_with(rest, "notify;") then
     let r2 = slice(rest, 7, len(rest)) in let j = find(r2, ";", 0) in
     s with (ev: app_t(s.ev, [tk(2, if j < 0 then r2 else slice(r2, 0, j), if j < 0 then "" else slice(r2, j + 1, len(r2)))]))
@@ -549,6 +587,7 @@ title(rid, o.v.title) :- data(rid, _), out(o), vt_now(v), o.v.title != v.title.
 bell(rid) :- data(rid, _), out(o), o.v.bell.
 progress(rid, num(e.a, 0), num(e.b, 0)) :- data(rid, _), out(o), e in o.ev, e.k == 1.
 notify(rid, e.a, e.b) :- data(rid, _), out(o), e in o.ev, e.k == 2.
+status(rid, nth_s(f, 0), nth_s(f, 1), e.b, nth_s(f, 2)) :- data(rid, _), out(o), e in o.ev, e.k == 3, f = split(e.a, ":").
 
 // ---------- keys ----------
 

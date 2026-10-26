@@ -1326,7 +1326,13 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
              (rows_of out "progress");
            List.iter
              (function [ _; title; body ] -> Queue.add ("pty_notify", [ vint id; title; body ]) pending | _ -> ())
-             (rows_of out "notify")
+             (rows_of out "notify");
+           List.iter
+             (function
+               | [ _; C.VStr st; C.VStr kind; C.VStr msg; C.VStr record ] ->
+                   Queue.add ("pty_status", [ vint id; vstr st; vstr kind; vstr msg; vstr record ]) pending
+               | _ -> ())
+             (rows_of out "status")
        | None -> ());
       let bytes = List.filter_map (function [ _; C.VStr b ] -> Some b | _ -> None) (rows_of out "send" @ rows_of out "reply") in
       if bytes <> [] then

@@ -16,6 +16,9 @@
 //   pty_output(rid, id)              it printed something not caused by typing
 //                                    (at most once a second per process)
 //   pty_exit(rid, id, code)          it ended
+//   pty_status(rid, id, state, kind, msg, record)
+//                                    it reported its state (OSC 7501, the
+//                                    Program Status Protocol: std/term.ol)
 //   pty_stopped(rid, id)             a process the app stopped (its pty fact
 //                                    gone, or changed) has ended: its files
 //                                    and folder are free
@@ -141,6 +144,7 @@ output pty_write(rid: int, id: int, text: str)
 input  pty_output(rid: int, id: int)
 input  pty_exit(rid: int, id: int, code: int)
 input  pty_stopped(rid: int, id: int)
+input  pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)
 input  pty_title(rid: int, id: int, title: str)
 input  pty_bell(rid: int, id: int)
 input  pty_notify(rid: int, id: int, title: str, body: str)
