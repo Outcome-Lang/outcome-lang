@@ -122,6 +122,17 @@ next ccond(ri, si, ci, j, ty, a, b) :- ccond(ri, si, ci, j, ty, a, b), not sheet
 next ccomb(ri, si, ci, c) :- ccomb(ri, si, ci, c), not sheet(_, _).
 next cdecl(ri, o, p, v, imp) :- cdecl(ri, o, p, v, imp), not sheet(_, _).
 
+// Selectors with :hover, :active, :focus or :focus-within (dynamic ones)
+// are matched apart from the others: what the pointer does then never makes
+// the core match the static ones again.
+state cdyn(ri: int, si: int)
+next cdyn(ri, si) :- pselp(ri, si, p), x in p.conds, dyn_cond(x.1.0, x.1.1.0, x.1.1.1).
+next cdyn(ri, si) :- cdyn(ri, si), not sheet(_, _).
+fn dyn_name(n: str) = n == "hover" || n == "active" || n == "focus" || n == "focus-within".
+fn dyn_cond(ty: str, a: str, b: str) =
+  (ty == "pseudo" && dyn_name(a)) || (ty == "not" && a == "pseudo" && dyn_name(take(b, max_i(index_of(b, "\n"), 0)))).
+fn max_i(a: int, b: int) = if a > b then a else b.
+
 // compound ci's next compound (left of it), as a fact (recursion through
 // ci + 1 would compute a value)
 state cnext(ri: int, si: int, ci: int, cj: int)
@@ -228,11 +239,11 @@ view kc(ri: int, si: int, ci: int, ty: str, a: str)
 kc(ri, si, ci, ty, a) :- ccond(ri, si, ci, _, ty, a, _), cprio(ri, si, ci, p), prio(ty) == p.
 
 view cand(ri: int, si: int, ci: int, k: str, y: int)
-cand(ri, si, ci, k, y) :- kc(ri, si, ci, "id", a), eattr(k, y, "id", a).
-cand(ri, si, ci, k, y) :- kc(ri, si, ci, "class", a), ecls(k, y, a).
-cand(ri, si, ci, k, y) :- kc(ri, si, ci, "tag", a), etag(k, y, a).
-cand(ri, si, ci, k, y) :- kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _).
-cand(ri, si, ci, k, y) :- kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y).
+cand(ri, si, ci, k, y) :- kc(ri, si, ci, "id", a), eattr(k, y, "id", a), not cdyn(ri, si).
+cand(ri, si, ci, k, y) :- kc(ri, si, ci, "class", a), ecls(k, y, a), not cdyn(ri, si).
+cand(ri, si, ci, k, y) :- kc(ri, si, ci, "tag", a), etag(k, y, a), not cdyn(ri, si).
+cand(ri, si, ci, k, y) :- kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _), not cdyn(ri, si).
+cand(ri, si, ci, k, y) :- kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y), not cdyn(ri, si).
 
 fn attr_match(op: str, have: str, want: str) =
   if op == "attr=" then have == want
@@ -261,10 +272,6 @@ meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr
 meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
 meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
-meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
 meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
 meets(ri, si, ci, j, k, y) :- cand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
@@ -327,6 +334,73 @@ matched(ri, si, k, y) :- crule(ri, si, _, _, 4), chain3(ri, si, k, y, _, _).
 matched(ri, si, k, y) :- crule(ri, si, _, _, 5), chain4(ri, si, k, y, _, _).
 matched(ri, si, k, y) :- crule(ri, si, _, _, 6), chain5(ri, si, k, y, _, _).
 
+// the dynamic selectors, matched the same way (with the pointer and the focus)
+view dcand(ri: int, si: int, ci: int, k: str, y: int)
+dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, "id", a), eattr(k, y, "id", a).
+dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, "class", a), ecls(k, y, a).
+dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, "tag", a), etag(k, y, a).
+dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _).
+dcand(ri, si, ci, k, y) :- cdyn(ri, si), kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y).
+
+view dmeets(ri: int, si: int, ci: int, j: int, k: str, y: int)
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
+  eattr(k, y, a, v), attr_match(ty, v, b).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "any", _, _).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
+  i == n - 1.
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
+  v != "false".
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
+dmeets(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
+  not etext(k, y, _).
+
+view dholds(ri: int, si: int, ci: int, j: int, k: str, y: int)
+dholds(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, false, _, _, _), dmeets(ri, si, ci, j, k, y).
+dholds(ri, si, ci, j, k, y) :- dcand(ri, si, ci, k, y), cc(ri, si, ci, j, true, _, _, _), not dmeets(ri, si, ci, j, k, y).
+
+view dfails(ri: int, si: int, ci: int, k: str, y: int)
+dfails(ri, si, ci, k, y) :- dcand(ri, si, ci, k, y), ccond(ri, si, ci, j, _, _, _), not dholds(ri, si, ci, j, k, y).
+
+view dgood(ri: int, si: int, ci: int, k: str, y: int)
+dgood(ri, si, ci, k, y) :- dcand(ri, si, ci, k, y), not dfails(ri, si, ci, k, y).
+
+view dchain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain0(ri, si, k, y, k, y) :- dgood(ri, si, 0, k, y).
+view dchain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain1(ri, si, sk, sy, ak, ay) :- dchain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), rel_by(c, k, y, ak, ay),
+  dgood(ri, si, 1, ak, ay).
+view dchain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain2(ri, si, sk, sy, ak, ay) :- dchain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), rel_by(c, k, y, ak, ay),
+  dgood(ri, si, 2, ak, ay).
+view dchain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain3(ri, si, sk, sy, ak, ay) :- dchain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), rel_by(c, k, y, ak, ay),
+  dgood(ri, si, 3, ak, ay).
+view dchain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain4(ri, si, sk, sy, ak, ay) :- dchain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), rel_by(c, k, y, ak, ay),
+  dgood(ri, si, 4, ak, ay).
+view dchain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
+dchain5(ri, si, sk, sy, ak, ay) :- dchain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), rel_by(c, k, y, ak, ay),
+  dgood(ri, si, 5, ak, ay).
+
+view dmatched(ri: int, si: int, k: str, y: int)
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 2), dchain1(ri, si, k, y, _, _).
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 3), dchain2(ri, si, k, y, _, _).
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 4), dchain3(ri, si, k, y, _, _).
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 5), dchain4(ri, si, k, y, _, _).
+dmatched(ri, si, k, y) :- crule(ri, si, _, _, 6), dchain5(ri, si, k, y, _, _).
+
 // ---------- the cascade ----------
 
 // a declaration that applies to an element (pe: "" or a pseudo-element),
@@ -342,8 +416,21 @@ applies(k, y, "", x.0, r, x.1) :- eattr(k, y, "style", s), (di, d0) in enumerate
 view best(k: str, y: int, pe: str, prop: str, rank: int)
 best(k, y, pe, prop, max(r)) :- applies(k, y, pe, prop, r, _).
 
+// the same of the dynamic selectors
+view dapplies(k: str, y: int, pe: str, prop: str, rank: int, value: str)
+dapplies(k, y, pe, prop, r, v) :- dmatched(ri, si, k, y), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
+  r = (if imp then 1000000000000000 else 0) + spec * 100000000 + ri * 10000 + o.
+view dbest(k: str, y: int, pe: str, prop: str, rank: int)
+dbest(k, y, pe, prop, max(r)) :- dapplies(k, y, pe, prop, r, _).
+
+// where a dynamic declaration wins
+view dover(k: str, y: int, pe: str, prop: str)
+dover(k, y, pe, prop) :- dbest(k, y, pe, prop, r), best(k, y, pe, prop, r0), r > r0.
+dover(k, y, pe, prop) :- dbest(k, y, pe, prop, _), not best(k, y, pe, prop, _).
+
 view win(k: str, y: int, pe: str, prop: str, value: str)
-win(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(k, y, pe, prop, r).
+win(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(k, y, pe, prop, r), not dover(k, y, pe, prop).
+win(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(k, y, pe, prop, r), dover(k, y, pe, prop).
 
 // ---------- the pointer and the focus, as :hover, :active, :focus read them ----------
 
