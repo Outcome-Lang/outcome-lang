@@ -749,11 +749,25 @@ blr(b, y, r) :- blrv(b, y, r).
 
 // ---------- layout ----------
 
-// pass 1, top down: inherited text properties
-view p1l(l: list<(int, item1_t)>)
-p1l(collect((0 - i, (b: b, y: y, d: d, r: r)))) :- oi(b, y, i), bdepth(b, y, d), blr(b, y, r).
-view fnt(b: str, y: int, h: inh_t)
-fnt(b, y, h) :- p1l(l), (b, y, h) in pass1(l).
+// The passes run one parent at a time, level by level (the levels below,
+// written by gen_levels.py): a change lays out again only the parents it
+// reaches, with incremental ticks.
+
+// the box tree by parent: a box's children, looked up by the parent
+view kid(p: str, py: int, b: str, y: int)
+kid(p, py, b, y) :- bpar(b, y, p, py).
+view haskid(p: str, py: int)
+haskid(p, py) :- kid(p, py, _, _).
+
+// the boxes at each depth (by depth: a level finds its boxes by lookup)
+view atd(d: int, b: str, y: int)
+atd(d, b, y) :- bdepth(b, y, d).
+
+// a box's place among its siblings, as a key that sorts the last first
+view dkey(b: str, y: int, k: (int, (int, int)))
+dkey(b, y, (0 - key.0, (0 - key.1.0, 0 - key.1.1.1))) :- bkey(b, y, key).
+
+// pass 1, top down: inherited text properties (fnt, by level below)
 
 // text: glyphs and their widths (asked of the host)
 fn transform(s: str, tt: int) = if tt == 1 then upper(s) else if tt == 2 then lower(s) else s.
@@ -774,9 +788,12 @@ view gw(b: str, y: int, i: int, g: str, w: int)
 gw(b, y, i, g, w) :- tg(b, y, i, g, f), gl(f, g, w).
 gw(b, y, i, g, 550) :- tg(b, y, i, g, f), not gl(f, g, _).
 
-// glyphs the host has not measured yet
+// glyphs the host has not measured yet (by box first: a glyph is looked up
+// where it is used, and there is rarely one to measure)
+view missing(b: str, y: int, i: int, g: str, font: int)
+missing(b, y, i, g, f) :- tg(b, y, i, g, f), not gl(f, g, _).
 output need_glyph(font: int, g: str)
-need_glyph(f, g) :- tg(_, _, _, g, f), not gl(f, g, _).
+need_glyph(f, g) :- missing(_, _, _, g, f).
 
 view tgl(b: str, y: int, l: list<(int, (str, int))>)
 tgl(b, y, collect((i, (g, w)))) :- gw(b, y, i, g, w).
@@ -794,36 +811,796 @@ btxt(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: s
   trw(b, y, l), tws(b, y, ws, sp), fnt(b, y, h).
 btxt(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
 
-// pass 2, bottom up: intrinsic sizes
-view p2l(l: list<(int, item2_t)>)
-p2l(collect((i, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)))) :- oi(b, y, i), bdepth(b, y, d), blr(b, y, r), fnt(b, y, h),
-  btxt(b, y, t).
-view isz(b: str, y: int, s: (int, int, int), k: kagg_t)
-isz(b, y, s, k) :- p2l(l), (b, y, s, k) in pass2(l).
+// pass 2, bottom up: intrinsic sizes (isz, by level below)
+view it2(b: str, y: int, x: item2_t)
+it2(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)) :- bdepth(b, y, d), blr(b, y, r), fnt(b, y, h), btxt(b, y, t).
+fn sum_kids(l: list<(str, (int, kagg_t))>) = fold l from no_kids() with (e, acc) => merge_kids(acc, e.1.1).
 
-// pass 3, top down: the boxes
-view p3l(l: list<(int, item3_t)>)
-p3l(collect((0 - i, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)))) :- oi(b, y, i), bdepth(b, y, d),
-  blr(b, y, r), fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t), btag(b, y, g).
+// pass 3: each box's frame going down (fr), then its height and its
+// children's places going up (hb), by level below
+view it3(b: str, y: int, x: item3_t)
+it3(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)) :- bdepth(b, y, d), blr(b, y, r),
+  fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t), btag(b, y, g).
 
 input viewport(rid: int, w: int, h: int)   // the window's size, px
 view vp(w: int, h: int)
 vp(w * 100, h * 100) :- viewport(_, w, h).
 
-view p3(o: out_t)
-p3(pass3(l, w, h)) :- p3l(l), vp(w, h).
+// ---- levels (written by gen_levels.py: edit it, not this) ----
+// the boxes of each level, their items, and their parents
+view atd0(b: str, y: int)
+atd0(b, y) :- atd(0, b, y).
+view kidp0(p: str, py: int, b: str, y: int)
+kidp0(p, py, b, y) :- atd0(b, y), bpar(b, y, p, py).
+view par0(b: str, y: int, p: str, py: int)
+par0(b, y, p, py) :- kidp0(p, py, b, y).
+view it2_0(b: str, y: int, x: item2_t)
+it2_0(b, y, x) :- atd0(b, y), it2(b, y, x).
+view it3_0(b: str, y: int, x: item3_t)
+it3_0(b, y, x) :- atd0(b, y), it3(b, y, x).
+view atd1(b: str, y: int)
+atd1(b, y) :- atd(1, b, y).
+view kidp1(p: str, py: int, b: str, y: int)
+kidp1(p, py, b, y) :- atd1(b, y), bpar(b, y, p, py).
+view par1(b: str, y: int, p: str, py: int)
+par1(b, y, p, py) :- kidp1(p, py, b, y).
+view it2_1(b: str, y: int, x: item2_t)
+it2_1(b, y, x) :- atd1(b, y), it2(b, y, x).
+view it3_1(b: str, y: int, x: item3_t)
+it3_1(b, y, x) :- atd1(b, y), it3(b, y, x).
+view atd2(b: str, y: int)
+atd2(b, y) :- atd(2, b, y).
+view kidp2(p: str, py: int, b: str, y: int)
+kidp2(p, py, b, y) :- atd2(b, y), bpar(b, y, p, py).
+view par2(b: str, y: int, p: str, py: int)
+par2(b, y, p, py) :- kidp2(p, py, b, y).
+view it2_2(b: str, y: int, x: item2_t)
+it2_2(b, y, x) :- atd2(b, y), it2(b, y, x).
+view it3_2(b: str, y: int, x: item3_t)
+it3_2(b, y, x) :- atd2(b, y), it3(b, y, x).
+view atd3(b: str, y: int)
+atd3(b, y) :- atd(3, b, y).
+view kidp3(p: str, py: int, b: str, y: int)
+kidp3(p, py, b, y) :- atd3(b, y), bpar(b, y, p, py).
+view par3(b: str, y: int, p: str, py: int)
+par3(b, y, p, py) :- kidp3(p, py, b, y).
+view it2_3(b: str, y: int, x: item2_t)
+it2_3(b, y, x) :- atd3(b, y), it2(b, y, x).
+view it3_3(b: str, y: int, x: item3_t)
+it3_3(b, y, x) :- atd3(b, y), it3(b, y, x).
+view atd4(b: str, y: int)
+atd4(b, y) :- atd(4, b, y).
+view kidp4(p: str, py: int, b: str, y: int)
+kidp4(p, py, b, y) :- atd4(b, y), bpar(b, y, p, py).
+view par4(b: str, y: int, p: str, py: int)
+par4(b, y, p, py) :- kidp4(p, py, b, y).
+view it2_4(b: str, y: int, x: item2_t)
+it2_4(b, y, x) :- atd4(b, y), it2(b, y, x).
+view it3_4(b: str, y: int, x: item3_t)
+it3_4(b, y, x) :- atd4(b, y), it3(b, y, x).
+view atd5(b: str, y: int)
+atd5(b, y) :- atd(5, b, y).
+view kidp5(p: str, py: int, b: str, y: int)
+kidp5(p, py, b, y) :- atd5(b, y), bpar(b, y, p, py).
+view par5(b: str, y: int, p: str, py: int)
+par5(b, y, p, py) :- kidp5(p, py, b, y).
+view it2_5(b: str, y: int, x: item2_t)
+it2_5(b, y, x) :- atd5(b, y), it2(b, y, x).
+view it3_5(b: str, y: int, x: item3_t)
+it3_5(b, y, x) :- atd5(b, y), it3(b, y, x).
+view atd6(b: str, y: int)
+atd6(b, y) :- atd(6, b, y).
+view kidp6(p: str, py: int, b: str, y: int)
+kidp6(p, py, b, y) :- atd6(b, y), bpar(b, y, p, py).
+view par6(b: str, y: int, p: str, py: int)
+par6(b, y, p, py) :- kidp6(p, py, b, y).
+view it2_6(b: str, y: int, x: item2_t)
+it2_6(b, y, x) :- atd6(b, y), it2(b, y, x).
+view it3_6(b: str, y: int, x: item3_t)
+it3_6(b, y, x) :- atd6(b, y), it3(b, y, x).
+view atd7(b: str, y: int)
+atd7(b, y) :- atd(7, b, y).
+view kidp7(p: str, py: int, b: str, y: int)
+kidp7(p, py, b, y) :- atd7(b, y), bpar(b, y, p, py).
+view par7(b: str, y: int, p: str, py: int)
+par7(b, y, p, py) :- kidp7(p, py, b, y).
+view it2_7(b: str, y: int, x: item2_t)
+it2_7(b, y, x) :- atd7(b, y), it2(b, y, x).
+view it3_7(b: str, y: int, x: item3_t)
+it3_7(b, y, x) :- atd7(b, y), it3(b, y, x).
+view atd8(b: str, y: int)
+atd8(b, y) :- atd(8, b, y).
+view kidp8(p: str, py: int, b: str, y: int)
+kidp8(p, py, b, y) :- atd8(b, y), bpar(b, y, p, py).
+view par8(b: str, y: int, p: str, py: int)
+par8(b, y, p, py) :- kidp8(p, py, b, y).
+view it2_8(b: str, y: int, x: item2_t)
+it2_8(b, y, x) :- atd8(b, y), it2(b, y, x).
+view it3_8(b: str, y: int, x: item3_t)
+it3_8(b, y, x) :- atd8(b, y), it3(b, y, x).
+view atd9(b: str, y: int)
+atd9(b, y) :- atd(9, b, y).
+view kidp9(p: str, py: int, b: str, y: int)
+kidp9(p, py, b, y) :- atd9(b, y), bpar(b, y, p, py).
+view par9(b: str, y: int, p: str, py: int)
+par9(b, y, p, py) :- kidp9(p, py, b, y).
+view it2_9(b: str, y: int, x: item2_t)
+it2_9(b, y, x) :- atd9(b, y), it2(b, y, x).
+view it3_9(b: str, y: int, x: item3_t)
+it3_9(b, y, x) :- atd9(b, y), it3(b, y, x).
+view atd10(b: str, y: int)
+atd10(b, y) :- atd(10, b, y).
+view kidp10(p: str, py: int, b: str, y: int)
+kidp10(p, py, b, y) :- atd10(b, y), bpar(b, y, p, py).
+view par10(b: str, y: int, p: str, py: int)
+par10(b, y, p, py) :- kidp10(p, py, b, y).
+view it2_10(b: str, y: int, x: item2_t)
+it2_10(b, y, x) :- atd10(b, y), it2(b, y, x).
+view it3_10(b: str, y: int, x: item3_t)
+it3_10(b, y, x) :- atd10(b, y), it3(b, y, x).
+view atd11(b: str, y: int)
+atd11(b, y) :- atd(11, b, y).
+view kidp11(p: str, py: int, b: str, y: int)
+kidp11(p, py, b, y) :- atd11(b, y), bpar(b, y, p, py).
+view par11(b: str, y: int, p: str, py: int)
+par11(b, y, p, py) :- kidp11(p, py, b, y).
+view it2_11(b: str, y: int, x: item2_t)
+it2_11(b, y, x) :- atd11(b, y), it2(b, y, x).
+view it3_11(b: str, y: int, x: item3_t)
+it3_11(b, y, x) :- atd11(b, y), it3(b, y, x).
+view atd12(b: str, y: int)
+atd12(b, y) :- atd(12, b, y).
+view kidp12(p: str, py: int, b: str, y: int)
+kidp12(p, py, b, y) :- atd12(b, y), bpar(b, y, p, py).
+view par12(b: str, y: int, p: str, py: int)
+par12(b, y, p, py) :- kidp12(p, py, b, y).
+view it2_12(b: str, y: int, x: item2_t)
+it2_12(b, y, x) :- atd12(b, y), it2(b, y, x).
+view it3_12(b: str, y: int, x: item3_t)
+it3_12(b, y, x) :- atd12(b, y), it3(b, y, x).
+view atd13(b: str, y: int)
+atd13(b, y) :- atd(13, b, y).
+view kidp13(p: str, py: int, b: str, y: int)
+kidp13(p, py, b, y) :- atd13(b, y), bpar(b, y, p, py).
+view par13(b: str, y: int, p: str, py: int)
+par13(b, y, p, py) :- kidp13(p, py, b, y).
+view it2_13(b: str, y: int, x: item2_t)
+it2_13(b, y, x) :- atd13(b, y), it2(b, y, x).
+view it3_13(b: str, y: int, x: item3_t)
+it3_13(b, y, x) :- atd13(b, y), it3(b, y, x).
+view atd14(b: str, y: int)
+atd14(b, y) :- atd(14, b, y).
+view kidp14(p: str, py: int, b: str, y: int)
+kidp14(p, py, b, y) :- atd14(b, y), bpar(b, y, p, py).
+view par14(b: str, y: int, p: str, py: int)
+par14(b, y, p, py) :- kidp14(p, py, b, y).
+view it2_14(b: str, y: int, x: item2_t)
+it2_14(b, y, x) :- atd14(b, y), it2(b, y, x).
+view it3_14(b: str, y: int, x: item3_t)
+it3_14(b, y, x) :- atd14(b, y), it3(b, y, x).
+view atd15(b: str, y: int)
+atd15(b, y) :- atd(15, b, y).
+view kidp15(p: str, py: int, b: str, y: int)
+kidp15(p, py, b, y) :- atd15(b, y), bpar(b, y, p, py).
+view par15(b: str, y: int, p: str, py: int)
+par15(b, y, p, py) :- kidp15(p, py, b, y).
+view it2_15(b: str, y: int, x: item2_t)
+it2_15(b, y, x) :- atd15(b, y), it2(b, y, x).
+view it3_15(b: str, y: int, x: item3_t)
+it3_15(b, y, x) :- atd15(b, y), it3(b, y, x).
+view atd16(b: str, y: int)
+atd16(b, y) :- atd(16, b, y).
+view kidp16(p: str, py: int, b: str, y: int)
+kidp16(p, py, b, y) :- atd16(b, y), bpar(b, y, p, py).
+view par16(b: str, y: int, p: str, py: int)
+par16(b, y, p, py) :- kidp16(p, py, b, y).
+view it2_16(b: str, y: int, x: item2_t)
+it2_16(b, y, x) :- atd16(b, y), it2(b, y, x).
+view it3_16(b: str, y: int, x: item3_t)
+it3_16(b, y, x) :- atd16(b, y), it3(b, y, x).
+view atd17(b: str, y: int)
+atd17(b, y) :- atd(17, b, y).
+view kidp17(p: str, py: int, b: str, y: int)
+kidp17(p, py, b, y) :- atd17(b, y), bpar(b, y, p, py).
+view par17(b: str, y: int, p: str, py: int)
+par17(b, y, p, py) :- kidp17(p, py, b, y).
+view it2_17(b: str, y: int, x: item2_t)
+it2_17(b, y, x) :- atd17(b, y), it2(b, y, x).
+view it3_17(b: str, y: int, x: item3_t)
+it3_17(b, y, x) :- atd17(b, y), it3(b, y, x).
+view atd18(b: str, y: int)
+atd18(b, y) :- atd(18, b, y).
+view kidp18(p: str, py: int, b: str, y: int)
+kidp18(p, py, b, y) :- atd18(b, y), bpar(b, y, p, py).
+view par18(b: str, y: int, p: str, py: int)
+par18(b, y, p, py) :- kidp18(p, py, b, y).
+view it2_18(b: str, y: int, x: item2_t)
+it2_18(b, y, x) :- atd18(b, y), it2(b, y, x).
+view it3_18(b: str, y: int, x: item3_t)
+it3_18(b, y, x) :- atd18(b, y), it3(b, y, x).
+view atd19(b: str, y: int)
+atd19(b, y) :- atd(19, b, y).
+view kidp19(p: str, py: int, b: str, y: int)
+kidp19(p, py, b, y) :- atd19(b, y), bpar(b, y, p, py).
+view par19(b: str, y: int, p: str, py: int)
+par19(b, y, p, py) :- kidp19(p, py, b, y).
+view it2_19(b: str, y: int, x: item2_t)
+it2_19(b, y, x) :- atd19(b, y), it2(b, y, x).
+view it3_19(b: str, y: int, x: item3_t)
+it3_19(b, y, x) :- atd19(b, y), it3(b, y, x).
+view atd20(b: str, y: int)
+atd20(b, y) :- atd(20, b, y).
+view kidp20(p: str, py: int, b: str, y: int)
+kidp20(p, py, b, y) :- atd20(b, y), bpar(b, y, p, py).
+view par20(b: str, y: int, p: str, py: int)
+par20(b, y, p, py) :- kidp20(p, py, b, y).
+view it2_20(b: str, y: int, x: item2_t)
+it2_20(b, y, x) :- atd20(b, y), it2(b, y, x).
+view it3_20(b: str, y: int, x: item3_t)
+it3_20(b, y, x) :- atd20(b, y), it3(b, y, x).
+view atd21(b: str, y: int)
+atd21(b, y) :- atd(21, b, y).
+view kidp21(p: str, py: int, b: str, y: int)
+kidp21(p, py, b, y) :- atd21(b, y), bpar(b, y, p, py).
+view par21(b: str, y: int, p: str, py: int)
+par21(b, y, p, py) :- kidp21(p, py, b, y).
+view it2_21(b: str, y: int, x: item2_t)
+it2_21(b, y, x) :- atd21(b, y), it2(b, y, x).
+view it3_21(b: str, y: int, x: item3_t)
+it3_21(b, y, x) :- atd21(b, y), it3(b, y, x).
+view atd22(b: str, y: int)
+atd22(b, y) :- atd(22, b, y).
+view kidp22(p: str, py: int, b: str, y: int)
+kidp22(p, py, b, y) :- atd22(b, y), bpar(b, y, p, py).
+view par22(b: str, y: int, p: str, py: int)
+par22(b, y, p, py) :- kidp22(p, py, b, y).
+view it2_22(b: str, y: int, x: item2_t)
+it2_22(b, y, x) :- atd22(b, y), it2(b, y, x).
+view it3_22(b: str, y: int, x: item3_t)
+it3_22(b, y, x) :- atd22(b, y), it3(b, y, x).
+view atd23(b: str, y: int)
+atd23(b, y) :- atd(23, b, y).
+view kidp23(p: str, py: int, b: str, y: int)
+kidp23(p, py, b, y) :- atd23(b, y), bpar(b, y, p, py).
+view par23(b: str, y: int, p: str, py: int)
+par23(b, y, p, py) :- kidp23(p, py, b, y).
+view it2_23(b: str, y: int, x: item2_t)
+it2_23(b, y, x) :- atd23(b, y), it2(b, y, x).
+view it3_23(b: str, y: int, x: item3_t)
+it3_23(b, y, x) :- atd23(b, y), it3(b, y, x).
 
+// pass 1, going down: inherited text properties
+view fnt0(b: str, y: int, h: inh_t)
+fnt0(b, y, inherit(r, root_inh())) :- atd0(b, y), blr(b, y, r).
+view fnt1(b: str, y: int, h: inh_t)
+fnt1(b, y, inherit(r, h)) :- par1(b, y, p, py), fnt0(p, py, h), blr(b, y, r).
+view fnt2(b: str, y: int, h: inh_t)
+fnt2(b, y, inherit(r, h)) :- par2(b, y, p, py), fnt1(p, py, h), blr(b, y, r).
+view fnt3(b: str, y: int, h: inh_t)
+fnt3(b, y, inherit(r, h)) :- par3(b, y, p, py), fnt2(p, py, h), blr(b, y, r).
+view fnt4(b: str, y: int, h: inh_t)
+fnt4(b, y, inherit(r, h)) :- par4(b, y, p, py), fnt3(p, py, h), blr(b, y, r).
+view fnt5(b: str, y: int, h: inh_t)
+fnt5(b, y, inherit(r, h)) :- par5(b, y, p, py), fnt4(p, py, h), blr(b, y, r).
+view fnt6(b: str, y: int, h: inh_t)
+fnt6(b, y, inherit(r, h)) :- par6(b, y, p, py), fnt5(p, py, h), blr(b, y, r).
+view fnt7(b: str, y: int, h: inh_t)
+fnt7(b, y, inherit(r, h)) :- par7(b, y, p, py), fnt6(p, py, h), blr(b, y, r).
+view fnt8(b: str, y: int, h: inh_t)
+fnt8(b, y, inherit(r, h)) :- par8(b, y, p, py), fnt7(p, py, h), blr(b, y, r).
+view fnt9(b: str, y: int, h: inh_t)
+fnt9(b, y, inherit(r, h)) :- par9(b, y, p, py), fnt8(p, py, h), blr(b, y, r).
+view fnt10(b: str, y: int, h: inh_t)
+fnt10(b, y, inherit(r, h)) :- par10(b, y, p, py), fnt9(p, py, h), blr(b, y, r).
+view fnt11(b: str, y: int, h: inh_t)
+fnt11(b, y, inherit(r, h)) :- par11(b, y, p, py), fnt10(p, py, h), blr(b, y, r).
+view fnt12(b: str, y: int, h: inh_t)
+fnt12(b, y, inherit(r, h)) :- par12(b, y, p, py), fnt11(p, py, h), blr(b, y, r).
+view fnt13(b: str, y: int, h: inh_t)
+fnt13(b, y, inherit(r, h)) :- par13(b, y, p, py), fnt12(p, py, h), blr(b, y, r).
+view fnt14(b: str, y: int, h: inh_t)
+fnt14(b, y, inherit(r, h)) :- par14(b, y, p, py), fnt13(p, py, h), blr(b, y, r).
+view fnt15(b: str, y: int, h: inh_t)
+fnt15(b, y, inherit(r, h)) :- par15(b, y, p, py), fnt14(p, py, h), blr(b, y, r).
+view fnt16(b: str, y: int, h: inh_t)
+fnt16(b, y, inherit(r, h)) :- par16(b, y, p, py), fnt15(p, py, h), blr(b, y, r).
+view fnt17(b: str, y: int, h: inh_t)
+fnt17(b, y, inherit(r, h)) :- par17(b, y, p, py), fnt16(p, py, h), blr(b, y, r).
+view fnt18(b: str, y: int, h: inh_t)
+fnt18(b, y, inherit(r, h)) :- par18(b, y, p, py), fnt17(p, py, h), blr(b, y, r).
+view fnt19(b: str, y: int, h: inh_t)
+fnt19(b, y, inherit(r, h)) :- par19(b, y, p, py), fnt18(p, py, h), blr(b, y, r).
+view fnt20(b: str, y: int, h: inh_t)
+fnt20(b, y, inherit(r, h)) :- par20(b, y, p, py), fnt19(p, py, h), blr(b, y, r).
+view fnt21(b: str, y: int, h: inh_t)
+fnt21(b, y, inherit(r, h)) :- par21(b, y, p, py), fnt20(p, py, h), blr(b, y, r).
+view fnt22(b: str, y: int, h: inh_t)
+fnt22(b, y, inherit(r, h)) :- par22(b, y, p, py), fnt21(p, py, h), blr(b, y, r).
+view fnt23(b: str, y: int, h: inh_t)
+fnt23(b, y, inherit(r, h)) :- par23(b, y, p, py), fnt22(p, py, h), blr(b, y, r).
+view fnt(b: str, y: int, h: inh_t)
+fnt(b, y, h) :- fnt0(b, y, h).
+fnt(b, y, h) :- fnt1(b, y, h).
+fnt(b, y, h) :- fnt2(b, y, h).
+fnt(b, y, h) :- fnt3(b, y, h).
+fnt(b, y, h) :- fnt4(b, y, h).
+fnt(b, y, h) :- fnt5(b, y, h).
+fnt(b, y, h) :- fnt6(b, y, h).
+fnt(b, y, h) :- fnt7(b, y, h).
+fnt(b, y, h) :- fnt8(b, y, h).
+fnt(b, y, h) :- fnt9(b, y, h).
+fnt(b, y, h) :- fnt10(b, y, h).
+fnt(b, y, h) :- fnt11(b, y, h).
+fnt(b, y, h) :- fnt12(b, y, h).
+fnt(b, y, h) :- fnt13(b, y, h).
+fnt(b, y, h) :- fnt14(b, y, h).
+fnt(b, y, h) :- fnt15(b, y, h).
+fnt(b, y, h) :- fnt16(b, y, h).
+fnt(b, y, h) :- fnt17(b, y, h).
+fnt(b, y, h) :- fnt18(b, y, h).
+fnt(b, y, h) :- fnt19(b, y, h).
+fnt(b, y, h) :- fnt20(b, y, h).
+fnt(b, y, h) :- fnt21(b, y, h).
+fnt(b, y, h) :- fnt22(b, y, h).
+fnt(b, y, h) :- fnt23(b, y, h).
+
+// pass 2, going up: a box's own sizes from what its children add
+view isz23(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz23(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_23(b, y, x).
+view kidsum23(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum23(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp23(p, py, b, y), isz23(b, y, s, _), it2_23(b, y, x).
+view isz22(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz22(p, py, own_sizes(x, k), k) :- it2_22(p, py, x), kidsum23(p, py, ks), k = sum_kids(ks).
+isz22(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_22(b, y, x), not haskid(b, y).
+view kidsum22(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum22(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp22(p, py, b, y), isz22(b, y, s, _), it2_22(b, y, x).
+view isz21(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz21(p, py, own_sizes(x, k), k) :- it2_21(p, py, x), kidsum22(p, py, ks), k = sum_kids(ks).
+isz21(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_21(b, y, x), not haskid(b, y).
+view kidsum21(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum21(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp21(p, py, b, y), isz21(b, y, s, _), it2_21(b, y, x).
+view isz20(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz20(p, py, own_sizes(x, k), k) :- it2_20(p, py, x), kidsum21(p, py, ks), k = sum_kids(ks).
+isz20(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_20(b, y, x), not haskid(b, y).
+view kidsum20(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum20(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp20(p, py, b, y), isz20(b, y, s, _), it2_20(b, y, x).
+view isz19(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz19(p, py, own_sizes(x, k), k) :- it2_19(p, py, x), kidsum20(p, py, ks), k = sum_kids(ks).
+isz19(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_19(b, y, x), not haskid(b, y).
+view kidsum19(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum19(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp19(p, py, b, y), isz19(b, y, s, _), it2_19(b, y, x).
+view isz18(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz18(p, py, own_sizes(x, k), k) :- it2_18(p, py, x), kidsum19(p, py, ks), k = sum_kids(ks).
+isz18(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_18(b, y, x), not haskid(b, y).
+view kidsum18(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum18(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp18(p, py, b, y), isz18(b, y, s, _), it2_18(b, y, x).
+view isz17(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz17(p, py, own_sizes(x, k), k) :- it2_17(p, py, x), kidsum18(p, py, ks), k = sum_kids(ks).
+isz17(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_17(b, y, x), not haskid(b, y).
+view kidsum17(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum17(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp17(p, py, b, y), isz17(b, y, s, _), it2_17(b, y, x).
+view isz16(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz16(p, py, own_sizes(x, k), k) :- it2_16(p, py, x), kidsum17(p, py, ks), k = sum_kids(ks).
+isz16(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_16(b, y, x), not haskid(b, y).
+view kidsum16(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum16(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp16(p, py, b, y), isz16(b, y, s, _), it2_16(b, y, x).
+view isz15(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz15(p, py, own_sizes(x, k), k) :- it2_15(p, py, x), kidsum16(p, py, ks), k = sum_kids(ks).
+isz15(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_15(b, y, x), not haskid(b, y).
+view kidsum15(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum15(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp15(p, py, b, y), isz15(b, y, s, _), it2_15(b, y, x).
+view isz14(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz14(p, py, own_sizes(x, k), k) :- it2_14(p, py, x), kidsum15(p, py, ks), k = sum_kids(ks).
+isz14(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_14(b, y, x), not haskid(b, y).
+view kidsum14(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum14(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp14(p, py, b, y), isz14(b, y, s, _), it2_14(b, y, x).
+view isz13(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz13(p, py, own_sizes(x, k), k) :- it2_13(p, py, x), kidsum14(p, py, ks), k = sum_kids(ks).
+isz13(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_13(b, y, x), not haskid(b, y).
+view kidsum13(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum13(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp13(p, py, b, y), isz13(b, y, s, _), it2_13(b, y, x).
+view isz12(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz12(p, py, own_sizes(x, k), k) :- it2_12(p, py, x), kidsum13(p, py, ks), k = sum_kids(ks).
+isz12(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_12(b, y, x), not haskid(b, y).
+view kidsum12(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum12(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp12(p, py, b, y), isz12(b, y, s, _), it2_12(b, y, x).
+view isz11(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz11(p, py, own_sizes(x, k), k) :- it2_11(p, py, x), kidsum12(p, py, ks), k = sum_kids(ks).
+isz11(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_11(b, y, x), not haskid(b, y).
+view kidsum11(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum11(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp11(p, py, b, y), isz11(b, y, s, _), it2_11(b, y, x).
+view isz10(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz10(p, py, own_sizes(x, k), k) :- it2_10(p, py, x), kidsum11(p, py, ks), k = sum_kids(ks).
+isz10(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_10(b, y, x), not haskid(b, y).
+view kidsum10(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum10(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp10(p, py, b, y), isz10(b, y, s, _), it2_10(b, y, x).
+view isz9(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz9(p, py, own_sizes(x, k), k) :- it2_9(p, py, x), kidsum10(p, py, ks), k = sum_kids(ks).
+isz9(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_9(b, y, x), not haskid(b, y).
+view kidsum9(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum9(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp9(p, py, b, y), isz9(b, y, s, _), it2_9(b, y, x).
+view isz8(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz8(p, py, own_sizes(x, k), k) :- it2_8(p, py, x), kidsum9(p, py, ks), k = sum_kids(ks).
+isz8(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_8(b, y, x), not haskid(b, y).
+view kidsum8(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum8(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp8(p, py, b, y), isz8(b, y, s, _), it2_8(b, y, x).
+view isz7(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz7(p, py, own_sizes(x, k), k) :- it2_7(p, py, x), kidsum8(p, py, ks), k = sum_kids(ks).
+isz7(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_7(b, y, x), not haskid(b, y).
+view kidsum7(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum7(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp7(p, py, b, y), isz7(b, y, s, _), it2_7(b, y, x).
+view isz6(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz6(p, py, own_sizes(x, k), k) :- it2_6(p, py, x), kidsum7(p, py, ks), k = sum_kids(ks).
+isz6(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_6(b, y, x), not haskid(b, y).
+view kidsum6(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum6(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp6(p, py, b, y), isz6(b, y, s, _), it2_6(b, y, x).
+view isz5(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz5(p, py, own_sizes(x, k), k) :- it2_5(p, py, x), kidsum6(p, py, ks), k = sum_kids(ks).
+isz5(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_5(b, y, x), not haskid(b, y).
+view kidsum5(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum5(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp5(p, py, b, y), isz5(b, y, s, _), it2_5(b, y, x).
+view isz4(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz4(p, py, own_sizes(x, k), k) :- it2_4(p, py, x), kidsum5(p, py, ks), k = sum_kids(ks).
+isz4(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_4(b, y, x), not haskid(b, y).
+view kidsum4(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum4(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp4(p, py, b, y), isz4(b, y, s, _), it2_4(b, y, x).
+view isz3(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz3(p, py, own_sizes(x, k), k) :- it2_3(p, py, x), kidsum4(p, py, ks), k = sum_kids(ks).
+isz3(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_3(b, y, x), not haskid(b, y).
+view kidsum3(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum3(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp3(p, py, b, y), isz3(b, y, s, _), it2_3(b, y, x).
+view isz2(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz2(p, py, own_sizes(x, k), k) :- it2_2(p, py, x), kidsum3(p, py, ks), k = sum_kids(ks).
+isz2(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_2(b, y, x), not haskid(b, y).
+view kidsum2(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum2(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp2(p, py, b, y), isz2(b, y, s, _), it2_2(b, y, x).
+view isz1(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz1(p, py, own_sizes(x, k), k) :- it2_1(p, py, x), kidsum2(p, py, ks), k = sum_kids(ks).
+isz1(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_1(b, y, x), not haskid(b, y).
+view kidsum1(p: str, py: int, l: list<(str, (int, kagg_t))>)
+kidsum1(p, py, collect((b, (y, add_kid(no_kids(), x, s))))) :- kidp1(p, py, b, y), isz1(b, y, s, _), it2_1(b, y, x).
+view isz0(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz0(p, py, own_sizes(x, k), k) :- it2_0(p, py, x), kidsum1(p, py, ks), k = sum_kids(ks).
+isz0(b, y, own_sizes(x, no_kids()), no_kids()) :- it2_0(b, y, x), not haskid(b, y).
+view isz(b: str, y: int, s: (int, (int, int)), k: kagg_t)
+isz(b, y, s, k) :- isz0(b, y, s, k).
+isz(b, y, s, k) :- isz1(b, y, s, k).
+isz(b, y, s, k) :- isz2(b, y, s, k).
+isz(b, y, s, k) :- isz3(b, y, s, k).
+isz(b, y, s, k) :- isz4(b, y, s, k).
+isz(b, y, s, k) :- isz5(b, y, s, k).
+isz(b, y, s, k) :- isz6(b, y, s, k).
+isz(b, y, s, k) :- isz7(b, y, s, k).
+isz(b, y, s, k) :- isz8(b, y, s, k).
+isz(b, y, s, k) :- isz9(b, y, s, k).
+isz(b, y, s, k) :- isz10(b, y, s, k).
+isz(b, y, s, k) :- isz11(b, y, s, k).
+isz(b, y, s, k) :- isz12(b, y, s, k).
+isz(b, y, s, k) :- isz13(b, y, s, k).
+isz(b, y, s, k) :- isz14(b, y, s, k).
+isz(b, y, s, k) :- isz15(b, y, s, k).
+isz(b, y, s, k) :- isz16(b, y, s, k).
+isz(b, y, s, k) :- isz17(b, y, s, k).
+isz(b, y, s, k) :- isz18(b, y, s, k).
+isz(b, y, s, k) :- isz19(b, y, s, k).
+isz(b, y, s, k) :- isz20(b, y, s, k).
+isz(b, y, s, k) :- isz21(b, y, s, k).
+isz(b, y, s, k) :- isz22(b, y, s, k).
+isz(b, y, s, k) :- isz23(b, y, s, k).
+
+// pass 3, going down: each box's frame, from its parent's run
+view kidsa0(l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa0(collect((k, (b, (y, it))))) :- it3_0(b, y, it), dkey(b, y, k).
+view frg0(g: list<(str, int, frame_t)>)
+frg0(arun(root_frame(w, h), l)) :- kidsa0(l), vp(w, h).
+view fr0(b: str, y: int, f: frame_t)
+fr0(z.0, z.1.0, z.1.1) :- frg0(g), z in g.
+view kidsa1(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa1(p, py, collect((k, (b, (y, it))))) :- kidp1(p, py, b, y), it3_1(b, y, it), dkey(b, y, k).
+view frg1(p: str, py: int, g: list<(str, int, frame_t)>)
+frg1(p, py, arun(f, l)) :- fr0(p, py, f), kidsa1(p, py, l).
+view fr1(b: str, y: int, f: frame_t)
+fr1(b, y, z.1.1) :- par1(b, y, p, py), frg1(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa2(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa2(p, py, collect((k, (b, (y, it))))) :- kidp2(p, py, b, y), it3_2(b, y, it), dkey(b, y, k).
+view frg2(p: str, py: int, g: list<(str, int, frame_t)>)
+frg2(p, py, arun(f, l)) :- fr1(p, py, f), kidsa2(p, py, l).
+view fr2(b: str, y: int, f: frame_t)
+fr2(b, y, z.1.1) :- par2(b, y, p, py), frg2(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa3(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa3(p, py, collect((k, (b, (y, it))))) :- kidp3(p, py, b, y), it3_3(b, y, it), dkey(b, y, k).
+view frg3(p: str, py: int, g: list<(str, int, frame_t)>)
+frg3(p, py, arun(f, l)) :- fr2(p, py, f), kidsa3(p, py, l).
+view fr3(b: str, y: int, f: frame_t)
+fr3(b, y, z.1.1) :- par3(b, y, p, py), frg3(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa4(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa4(p, py, collect((k, (b, (y, it))))) :- kidp4(p, py, b, y), it3_4(b, y, it), dkey(b, y, k).
+view frg4(p: str, py: int, g: list<(str, int, frame_t)>)
+frg4(p, py, arun(f, l)) :- fr3(p, py, f), kidsa4(p, py, l).
+view fr4(b: str, y: int, f: frame_t)
+fr4(b, y, z.1.1) :- par4(b, y, p, py), frg4(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa5(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa5(p, py, collect((k, (b, (y, it))))) :- kidp5(p, py, b, y), it3_5(b, y, it), dkey(b, y, k).
+view frg5(p: str, py: int, g: list<(str, int, frame_t)>)
+frg5(p, py, arun(f, l)) :- fr4(p, py, f), kidsa5(p, py, l).
+view fr5(b: str, y: int, f: frame_t)
+fr5(b, y, z.1.1) :- par5(b, y, p, py), frg5(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa6(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa6(p, py, collect((k, (b, (y, it))))) :- kidp6(p, py, b, y), it3_6(b, y, it), dkey(b, y, k).
+view frg6(p: str, py: int, g: list<(str, int, frame_t)>)
+frg6(p, py, arun(f, l)) :- fr5(p, py, f), kidsa6(p, py, l).
+view fr6(b: str, y: int, f: frame_t)
+fr6(b, y, z.1.1) :- par6(b, y, p, py), frg6(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa7(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa7(p, py, collect((k, (b, (y, it))))) :- kidp7(p, py, b, y), it3_7(b, y, it), dkey(b, y, k).
+view frg7(p: str, py: int, g: list<(str, int, frame_t)>)
+frg7(p, py, arun(f, l)) :- fr6(p, py, f), kidsa7(p, py, l).
+view fr7(b: str, y: int, f: frame_t)
+fr7(b, y, z.1.1) :- par7(b, y, p, py), frg7(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa8(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa8(p, py, collect((k, (b, (y, it))))) :- kidp8(p, py, b, y), it3_8(b, y, it), dkey(b, y, k).
+view frg8(p: str, py: int, g: list<(str, int, frame_t)>)
+frg8(p, py, arun(f, l)) :- fr7(p, py, f), kidsa8(p, py, l).
+view fr8(b: str, y: int, f: frame_t)
+fr8(b, y, z.1.1) :- par8(b, y, p, py), frg8(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa9(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa9(p, py, collect((k, (b, (y, it))))) :- kidp9(p, py, b, y), it3_9(b, y, it), dkey(b, y, k).
+view frg9(p: str, py: int, g: list<(str, int, frame_t)>)
+frg9(p, py, arun(f, l)) :- fr8(p, py, f), kidsa9(p, py, l).
+view fr9(b: str, y: int, f: frame_t)
+fr9(b, y, z.1.1) :- par9(b, y, p, py), frg9(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa10(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa10(p, py, collect((k, (b, (y, it))))) :- kidp10(p, py, b, y), it3_10(b, y, it), dkey(b, y, k).
+view frg10(p: str, py: int, g: list<(str, int, frame_t)>)
+frg10(p, py, arun(f, l)) :- fr9(p, py, f), kidsa10(p, py, l).
+view fr10(b: str, y: int, f: frame_t)
+fr10(b, y, z.1.1) :- par10(b, y, p, py), frg10(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa11(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa11(p, py, collect((k, (b, (y, it))))) :- kidp11(p, py, b, y), it3_11(b, y, it), dkey(b, y, k).
+view frg11(p: str, py: int, g: list<(str, int, frame_t)>)
+frg11(p, py, arun(f, l)) :- fr10(p, py, f), kidsa11(p, py, l).
+view fr11(b: str, y: int, f: frame_t)
+fr11(b, y, z.1.1) :- par11(b, y, p, py), frg11(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa12(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa12(p, py, collect((k, (b, (y, it))))) :- kidp12(p, py, b, y), it3_12(b, y, it), dkey(b, y, k).
+view frg12(p: str, py: int, g: list<(str, int, frame_t)>)
+frg12(p, py, arun(f, l)) :- fr11(p, py, f), kidsa12(p, py, l).
+view fr12(b: str, y: int, f: frame_t)
+fr12(b, y, z.1.1) :- par12(b, y, p, py), frg12(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa13(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa13(p, py, collect((k, (b, (y, it))))) :- kidp13(p, py, b, y), it3_13(b, y, it), dkey(b, y, k).
+view frg13(p: str, py: int, g: list<(str, int, frame_t)>)
+frg13(p, py, arun(f, l)) :- fr12(p, py, f), kidsa13(p, py, l).
+view fr13(b: str, y: int, f: frame_t)
+fr13(b, y, z.1.1) :- par13(b, y, p, py), frg13(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa14(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa14(p, py, collect((k, (b, (y, it))))) :- kidp14(p, py, b, y), it3_14(b, y, it), dkey(b, y, k).
+view frg14(p: str, py: int, g: list<(str, int, frame_t)>)
+frg14(p, py, arun(f, l)) :- fr13(p, py, f), kidsa14(p, py, l).
+view fr14(b: str, y: int, f: frame_t)
+fr14(b, y, z.1.1) :- par14(b, y, p, py), frg14(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa15(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa15(p, py, collect((k, (b, (y, it))))) :- kidp15(p, py, b, y), it3_15(b, y, it), dkey(b, y, k).
+view frg15(p: str, py: int, g: list<(str, int, frame_t)>)
+frg15(p, py, arun(f, l)) :- fr14(p, py, f), kidsa15(p, py, l).
+view fr15(b: str, y: int, f: frame_t)
+fr15(b, y, z.1.1) :- par15(b, y, p, py), frg15(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa16(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa16(p, py, collect((k, (b, (y, it))))) :- kidp16(p, py, b, y), it3_16(b, y, it), dkey(b, y, k).
+view frg16(p: str, py: int, g: list<(str, int, frame_t)>)
+frg16(p, py, arun(f, l)) :- fr15(p, py, f), kidsa16(p, py, l).
+view fr16(b: str, y: int, f: frame_t)
+fr16(b, y, z.1.1) :- par16(b, y, p, py), frg16(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa17(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa17(p, py, collect((k, (b, (y, it))))) :- kidp17(p, py, b, y), it3_17(b, y, it), dkey(b, y, k).
+view frg17(p: str, py: int, g: list<(str, int, frame_t)>)
+frg17(p, py, arun(f, l)) :- fr16(p, py, f), kidsa17(p, py, l).
+view fr17(b: str, y: int, f: frame_t)
+fr17(b, y, z.1.1) :- par17(b, y, p, py), frg17(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa18(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa18(p, py, collect((k, (b, (y, it))))) :- kidp18(p, py, b, y), it3_18(b, y, it), dkey(b, y, k).
+view frg18(p: str, py: int, g: list<(str, int, frame_t)>)
+frg18(p, py, arun(f, l)) :- fr17(p, py, f), kidsa18(p, py, l).
+view fr18(b: str, y: int, f: frame_t)
+fr18(b, y, z.1.1) :- par18(b, y, p, py), frg18(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa19(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa19(p, py, collect((k, (b, (y, it))))) :- kidp19(p, py, b, y), it3_19(b, y, it), dkey(b, y, k).
+view frg19(p: str, py: int, g: list<(str, int, frame_t)>)
+frg19(p, py, arun(f, l)) :- fr18(p, py, f), kidsa19(p, py, l).
+view fr19(b: str, y: int, f: frame_t)
+fr19(b, y, z.1.1) :- par19(b, y, p, py), frg19(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa20(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa20(p, py, collect((k, (b, (y, it))))) :- kidp20(p, py, b, y), it3_20(b, y, it), dkey(b, y, k).
+view frg20(p: str, py: int, g: list<(str, int, frame_t)>)
+frg20(p, py, arun(f, l)) :- fr19(p, py, f), kidsa20(p, py, l).
+view fr20(b: str, y: int, f: frame_t)
+fr20(b, y, z.1.1) :- par20(b, y, p, py), frg20(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa21(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa21(p, py, collect((k, (b, (y, it))))) :- kidp21(p, py, b, y), it3_21(b, y, it), dkey(b, y, k).
+view frg21(p: str, py: int, g: list<(str, int, frame_t)>)
+frg21(p, py, arun(f, l)) :- fr20(p, py, f), kidsa21(p, py, l).
+view fr21(b: str, y: int, f: frame_t)
+fr21(b, y, z.1.1) :- par21(b, y, p, py), frg21(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa22(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa22(p, py, collect((k, (b, (y, it))))) :- kidp22(p, py, b, y), it3_22(b, y, it), dkey(b, y, k).
+view frg22(p: str, py: int, g: list<(str, int, frame_t)>)
+frg22(p, py, arun(f, l)) :- fr21(p, py, f), kidsa22(p, py, l).
+view fr22(b: str, y: int, f: frame_t)
+fr22(b, y, z.1.1) :- par22(b, y, p, py), frg22(p, py, g), z in g, z.0 == b, z.1.0 == y.
+view kidsa23(p: str, py: int, l: list<((int, (int, int)), (str, (int, item3_t)))>)
+kidsa23(p, py, collect((k, (b, (y, it))))) :- kidp23(p, py, b, y), it3_23(b, y, it), dkey(b, y, k).
+view frg23(p: str, py: int, g: list<(str, int, frame_t)>)
+frg23(p, py, arun(f, l)) :- fr22(p, py, f), kidsa23(p, py, l).
+view fr23(b: str, y: int, f: frame_t)
+fr23(b, y, z.1.1) :- par23(b, y, p, py), frg23(p, py, g), z in g, z.0 == b, z.1.0 == y.
+
+// pass 3, going up: each box closed (its height, its children's places)
+view hb23(b: str, y: int, r: (h: int, out: out_t))
+hb23(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr23(b, y, f).
+view kidsb23(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb23(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp23(p, py, b, y), hb23(b, y, r), it3_23(b, y, it), dkey(b, y, k).
+view hb22(b: str, y: int, r: (h: int, out: out_t))
+hb22(b, y, brun(f, l)) :- fr22(b, y, f), kidsb23(b, y, l).
+hb22(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr22(b, y, f), not haskid(b, y).
+view kidsb22(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb22(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp22(p, py, b, y), hb22(b, y, r), it3_22(b, y, it), dkey(b, y, k).
+view hb21(b: str, y: int, r: (h: int, out: out_t))
+hb21(b, y, brun(f, l)) :- fr21(b, y, f), kidsb22(b, y, l).
+hb21(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr21(b, y, f), not haskid(b, y).
+view kidsb21(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb21(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp21(p, py, b, y), hb21(b, y, r), it3_21(b, y, it), dkey(b, y, k).
+view hb20(b: str, y: int, r: (h: int, out: out_t))
+hb20(b, y, brun(f, l)) :- fr20(b, y, f), kidsb21(b, y, l).
+hb20(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr20(b, y, f), not haskid(b, y).
+view kidsb20(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb20(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp20(p, py, b, y), hb20(b, y, r), it3_20(b, y, it), dkey(b, y, k).
+view hb19(b: str, y: int, r: (h: int, out: out_t))
+hb19(b, y, brun(f, l)) :- fr19(b, y, f), kidsb20(b, y, l).
+hb19(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr19(b, y, f), not haskid(b, y).
+view kidsb19(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb19(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp19(p, py, b, y), hb19(b, y, r), it3_19(b, y, it), dkey(b, y, k).
+view hb18(b: str, y: int, r: (h: int, out: out_t))
+hb18(b, y, brun(f, l)) :- fr18(b, y, f), kidsb19(b, y, l).
+hb18(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr18(b, y, f), not haskid(b, y).
+view kidsb18(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb18(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp18(p, py, b, y), hb18(b, y, r), it3_18(b, y, it), dkey(b, y, k).
+view hb17(b: str, y: int, r: (h: int, out: out_t))
+hb17(b, y, brun(f, l)) :- fr17(b, y, f), kidsb18(b, y, l).
+hb17(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr17(b, y, f), not haskid(b, y).
+view kidsb17(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb17(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp17(p, py, b, y), hb17(b, y, r), it3_17(b, y, it), dkey(b, y, k).
+view hb16(b: str, y: int, r: (h: int, out: out_t))
+hb16(b, y, brun(f, l)) :- fr16(b, y, f), kidsb17(b, y, l).
+hb16(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr16(b, y, f), not haskid(b, y).
+view kidsb16(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb16(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp16(p, py, b, y), hb16(b, y, r), it3_16(b, y, it), dkey(b, y, k).
+view hb15(b: str, y: int, r: (h: int, out: out_t))
+hb15(b, y, brun(f, l)) :- fr15(b, y, f), kidsb16(b, y, l).
+hb15(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr15(b, y, f), not haskid(b, y).
+view kidsb15(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb15(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp15(p, py, b, y), hb15(b, y, r), it3_15(b, y, it), dkey(b, y, k).
+view hb14(b: str, y: int, r: (h: int, out: out_t))
+hb14(b, y, brun(f, l)) :- fr14(b, y, f), kidsb15(b, y, l).
+hb14(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr14(b, y, f), not haskid(b, y).
+view kidsb14(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb14(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp14(p, py, b, y), hb14(b, y, r), it3_14(b, y, it), dkey(b, y, k).
+view hb13(b: str, y: int, r: (h: int, out: out_t))
+hb13(b, y, brun(f, l)) :- fr13(b, y, f), kidsb14(b, y, l).
+hb13(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr13(b, y, f), not haskid(b, y).
+view kidsb13(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb13(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp13(p, py, b, y), hb13(b, y, r), it3_13(b, y, it), dkey(b, y, k).
+view hb12(b: str, y: int, r: (h: int, out: out_t))
+hb12(b, y, brun(f, l)) :- fr12(b, y, f), kidsb13(b, y, l).
+hb12(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr12(b, y, f), not haskid(b, y).
+view kidsb12(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb12(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp12(p, py, b, y), hb12(b, y, r), it3_12(b, y, it), dkey(b, y, k).
+view hb11(b: str, y: int, r: (h: int, out: out_t))
+hb11(b, y, brun(f, l)) :- fr11(b, y, f), kidsb12(b, y, l).
+hb11(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr11(b, y, f), not haskid(b, y).
+view kidsb11(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb11(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp11(p, py, b, y), hb11(b, y, r), it3_11(b, y, it), dkey(b, y, k).
+view hb10(b: str, y: int, r: (h: int, out: out_t))
+hb10(b, y, brun(f, l)) :- fr10(b, y, f), kidsb11(b, y, l).
+hb10(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr10(b, y, f), not haskid(b, y).
+view kidsb10(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb10(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp10(p, py, b, y), hb10(b, y, r), it3_10(b, y, it), dkey(b, y, k).
+view hb9(b: str, y: int, r: (h: int, out: out_t))
+hb9(b, y, brun(f, l)) :- fr9(b, y, f), kidsb10(b, y, l).
+hb9(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr9(b, y, f), not haskid(b, y).
+view kidsb9(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb9(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp9(p, py, b, y), hb9(b, y, r), it3_9(b, y, it), dkey(b, y, k).
+view hb8(b: str, y: int, r: (h: int, out: out_t))
+hb8(b, y, brun(f, l)) :- fr8(b, y, f), kidsb9(b, y, l).
+hb8(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr8(b, y, f), not haskid(b, y).
+view kidsb8(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb8(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp8(p, py, b, y), hb8(b, y, r), it3_8(b, y, it), dkey(b, y, k).
+view hb7(b: str, y: int, r: (h: int, out: out_t))
+hb7(b, y, brun(f, l)) :- fr7(b, y, f), kidsb8(b, y, l).
+hb7(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr7(b, y, f), not haskid(b, y).
+view kidsb7(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb7(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp7(p, py, b, y), hb7(b, y, r), it3_7(b, y, it), dkey(b, y, k).
+view hb6(b: str, y: int, r: (h: int, out: out_t))
+hb6(b, y, brun(f, l)) :- fr6(b, y, f), kidsb7(b, y, l).
+hb6(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr6(b, y, f), not haskid(b, y).
+view kidsb6(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb6(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp6(p, py, b, y), hb6(b, y, r), it3_6(b, y, it), dkey(b, y, k).
+view hb5(b: str, y: int, r: (h: int, out: out_t))
+hb5(b, y, brun(f, l)) :- fr5(b, y, f), kidsb6(b, y, l).
+hb5(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr5(b, y, f), not haskid(b, y).
+view kidsb5(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb5(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp5(p, py, b, y), hb5(b, y, r), it3_5(b, y, it), dkey(b, y, k).
+view hb4(b: str, y: int, r: (h: int, out: out_t))
+hb4(b, y, brun(f, l)) :- fr4(b, y, f), kidsb5(b, y, l).
+hb4(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr4(b, y, f), not haskid(b, y).
+view kidsb4(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb4(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp4(p, py, b, y), hb4(b, y, r), it3_4(b, y, it), dkey(b, y, k).
+view hb3(b: str, y: int, r: (h: int, out: out_t))
+hb3(b, y, brun(f, l)) :- fr3(b, y, f), kidsb4(b, y, l).
+hb3(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr3(b, y, f), not haskid(b, y).
+view kidsb3(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb3(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp3(p, py, b, y), hb3(b, y, r), it3_3(b, y, it), dkey(b, y, k).
+view hb2(b: str, y: int, r: (h: int, out: out_t))
+hb2(b, y, brun(f, l)) :- fr2(b, y, f), kidsb3(b, y, l).
+hb2(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr2(b, y, f), not haskid(b, y).
+view kidsb2(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb2(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp2(p, py, b, y), hb2(b, y, r), it3_2(b, y, it), dkey(b, y, k).
+view hb1(b: str, y: int, r: (h: int, out: out_t))
+hb1(b, y, brun(f, l)) :- fr1(b, y, f), kidsb2(b, y, l).
+hb1(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr1(b, y, f), not haskid(b, y).
+view kidsb1(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb1(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp1(p, py, b, y), hb1(b, y, r), it3_1(b, y, it), dkey(b, y, k).
+view hb0(b: str, y: int, r: (h: int, out: out_t))
+hb0(b, y, brun(f, l)) :- fr0(b, y, f), kidsb1(b, y, l).
+hb0(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr0(b, y, f), not haskid(b, y).
+view kidsb0(l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
+kidsb0(collect((k, (b, (y, (it, r.h)))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).
+view hbroot(r: (h: int, out: out_t))
+hbroot(brun(root_frame(w, h), l)) :- kidsb0(l), vp(w, h).
+view hbr(b: str, y: int, r: (h: int, out: out_t))
+hbr(b, y, r) :- hb0(b, y, r).
+hbr(b, y, r) :- hb1(b, y, r).
+hbr(b, y, r) :- hb2(b, y, r).
+hbr(b, y, r) :- hb3(b, y, r).
+hbr(b, y, r) :- hb4(b, y, r).
+hbr(b, y, r) :- hb5(b, y, r).
+hbr(b, y, r) :- hb6(b, y, r).
+hbr(b, y, r) :- hb7(b, y, r).
+hbr(b, y, r) :- hb8(b, y, r).
+hbr(b, y, r) :- hb9(b, y, r).
+hbr(b, y, r) :- hb10(b, y, r).
+hbr(b, y, r) :- hb11(b, y, r).
+hbr(b, y, r) :- hb12(b, y, r).
+hbr(b, y, r) :- hb13(b, y, r).
+hbr(b, y, r) :- hb14(b, y, r).
+hbr(b, y, r) :- hb15(b, y, r).
+hbr(b, y, r) :- hb16(b, y, r).
+hbr(b, y, r) :- hb17(b, y, r).
+hbr(b, y, r) :- hb18(b, y, r).
+hbr(b, y, r) :- hb19(b, y, r).
+hbr(b, y, r) :- hb20(b, y, r).
+hbr(b, y, r) :- hb21(b, y, r).
+hbr(b, y, r) :- hb22(b, y, r).
+hbr(b, y, r) :- hb23(b, y, r).
+// ---- end of levels ----
+
+// what the parents' runs say: where each box goes (its parent's run), how
+// it moves, its lines (a text box's parent's run), its extent (its own)
 view lay(b: str, y: int, x: int, yy: int, w: int, h: int)
-lay(b, y, x, yy, w, h) :- p3(o), (b, y, x, yy, w, h) in o.lays.
+lay(b, y, z.1.1.0, z.1.1.1.0, z.1.1.1.1.0, z.1.1.1.1.1) :- bpar(b, y, p, py), hbr(p, py, r), z in r.out.lays, z.0 == b,
+  z.1.0 == y.
+lay(z.0, z.1.0, z.1.1.0, z.1.1.1.0, z.1.1.1.1.0, z.1.1.1.1.1) :- hbroot(r), z in r.out.lays.
 view tline(b: str, y: int, i: int, x: int, yy: int, s: str, w: int)
-tline(b, y, i, x, yy, s, w) :- p3(o), (b, y, i, x, yy, s, w) in o.lines.
+tline(b, y, z.1.1.0, z.1.1.1.0, z.1.1.1.1.0, z.1.1.1.1.1.0, z.1.1.1.1.1.1) :- bpar(b, y, p, py), hbr(p, py, r),
+  z in r.out.lines, z.0 == b, z.1.0 == y.
 view extent(b: str, y: int, content: int, room: int)
-extent(b, y, c, r) :- p3(o), (b, y, c, r) in o.ext.
+extent(b, y, z.1.1.0, z.1.1.1) :- hbr(b, y, r), z in r.out.ext, z.0 == b, z.1.0 == y.
 
 // ---------- where boxes are ----------
 
 view sh(b: str, y: int, j: int, dx: int, dy: int)
-sh(s.0, s.1.0, j, s.1.1.0, s.1.1.1) :- p3(o), (j, s) in enumerate(o.shifts).
+sh(b, y, j, s.1.1.0, s.1.1.1) :- bpar(b, y, p, py), hbr(p, py, r), (j, s) in enumerate(r.out.shifts), s.0 == b,
+  s.1.0 == y.
+sh(s.0, s.1.0, j, s.1.1.0, s.1.1.1) :- hbroot(r), (j, s) in enumerate(r.out.shifts).
 sh(b, y, -1, 0, 0) :- lay(b, y, _, _, _, _).
 view sdx(b: str, y: int, dx: int)
 sdx(b, y, sum(dx)) :- sh(b, y, j, dx, _).
@@ -831,7 +1608,8 @@ view sdy(b: str, y: int, dy: int)
 sdy(b, y, sum(dy)) :- sh(b, y, j, _, dy).
 
 view fixh(b: str, y: int, h: int)
-fixh(b, y, max(h)) :- p3(o), (b, y, h) in o.fixes.
+fixh(b, y, max(z.1.1)) :- bpar(b, y, p, py), hbr(p, py, r), z in r.out.fixes, z.0 == b, z.1.0 == y.
+fixh(z.0, z.1.0, max(z.1.1)) :- hbroot(r), z in r.out.fixes.
 
 // position against the parent, and size
 view rel(b: str, y: int, x: int, yy: int, w: int, h: int)

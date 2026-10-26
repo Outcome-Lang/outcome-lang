@@ -211,9 +211,15 @@ fn lay_tracks(ts: list<len_t>, room: int, gap: int, fs: int) =
 
 fn total_ints(l: list<int>) = fold l from 0 with (x, a) => a + (if x < 0 then 0 else x).
 
+// what a closed box tells its parent
+fn closed_of(f: fixed_t, h: int) =
+  (b: f.b, y: f.y, role: f.role, w: f.w, h: h, ml: f.ml, mr: f.mr, mt: f.mt, mb: f.mb, align: f.align, autoh: f.autoh,
+   ins: f.ins).
+
 // a box closes: its height, its line or row aligned, its absolutely
-// positioned children placed; what its parent needs of it
-fn close_one(p: frame_t, o0: out_t) =
+// positioned children placed; what its parent needs of it (its own place
+// is its parent's to say: close_one adds it)
+fn close_core(p: frame_t, o0: out_t) =
   let f = p.f in
   let c = p.c in
   // the last line or row (a button's line in the middle of its height)
@@ -246,9 +252,13 @@ fn close_one(p: frame_t, o0: out_t) =
   let o4 = if f.scroll then
              (lays: o3.lays, shifts: o3.shifts, fixes: o3.fixes, lines: o3.lines, ext: (f.b, f.y, measured, ch) :: o3.ext)
            else o3 in
-  let o5 = (lays: (f.b, f.y, f.x, f.yy, f.w, h) :: o4.lays, shifts: o4.shifts, fixes: o4.fixes, lines: o4.lines, ext: o4.ext) in
-  ((b: f.b, y: f.y, role: f.role, w: f.w, h: h, ml: f.ml, mr: f.mr, mt: f.mt, mb: f.mb, align: f.align, autoh: f.autoh,
-    ins: f.ins), o5).
+  (closed_of(f, h), o4).
+
+fn close_one(p: frame_t, o0: out_t) =
+  let c = close_core(p, o0) in
+  let f = p.f in
+  let o = c.1 in
+  (c.0, (lays: (f.b, f.y, f.x, f.yy, f.w, c.0.h) :: o.lays, shifts: o.shifts, fixes: o.fixes, lines: o.lines, ext: o.ext)).
 
 // a closed child moves its parent's cursor on
 fn apply_child(p: frame_t, k: closed_t, o: out_t) =
@@ -495,3 +505,55 @@ fn pass3(l: list<(int, item3_t)>, vw: int, vh: int) =
     none => cl
     | some(p) => let ob = open_box(p, x, cl.1) in (ob.1.0 :: ob.0 :: ht.1, ob.1.1) in
   close_to(r.0, 0, r.1).1.
+
+// ---------- layout by parent ----------
+//
+// The same passes, one parent at a time (olr.ol runs them level by level,
+// so a change lays out again only the parents it reaches). A parent's
+// children come as a list in document order, last first (folds see the
+// last element first).
+
+// pass 2: what one child adds to its parent's sums, and two sums together
+fn add_kid(p: kagg_t, x: item2_t, s: (int, (int, int))) =
+  let r = x.r in
+  let fs = x.fs in
+  let mh = px(r.ml, fs, -1) + px(r.mr, fs, -1) in
+  let mv = px(r.mt, fs, -1) + px(r.mb, fs, -1) in
+  let rb = (if is_set(r.basis) then px(r.basis, fs, -1) else s.1.0) + mh in
+  let cb = (if is_set(r.basis) then px(r.basis, fs, -1) else s.1.1) + mv in
+  let inl = is_inline(r.disp) in
+  if r.pos >= 2 || r.disp == 0 then p
+  else (n: p.n + 1, smax: p.smax + s.1.0 + mh, mmax: max2(p.mmax, s.1.0 + mh), mmin: max2(p.mmin, s.0 + mh),
+        smin: p.smin + s.0 + mh, sih: p.sih + s.1.1 + mv, mih: max2(p.mih, s.1.1 + mv),
+        inl: (if inl then p.inl + s.1.0 + mh else p.inl), blk: (if inl then p.blk else max2(p.blk, s.1.0 + mh)),
+        rb: p.rb + rb, cb: p.cb + cb, g: p.g + r.grow, srb: p.srb + r.shrink * rb / 100,
+        scb: p.scb + r.shrink * cb / 100, ninl: (if inl then p.ninl + 1 else p.ninl)).
+
+fn merge_kids(a: kagg_t, b: kagg_t) =
+  (n: a.n + b.n, smax: a.smax + b.smax, mmax: max2(a.mmax, b.mmax), mmin: max2(a.mmin, b.mmin), smin: a.smin + b.smin,
+   sih: a.sih + b.sih, mih: max2(a.mih, b.mih), inl: a.inl + b.inl, blk: max2(a.blk, b.blk), rb: a.rb + b.rb,
+   cb: a.cb + b.cb, g: a.g + b.g, srb: a.srb + b.srb, scb: a.scb + b.scb, ninl: a.ninl + b.ninl).
+
+// pass 3, going down: the frames of a parent's children (but where they go:
+// that waits for their heights, which no frame depends on)
+fn arun(p: frame_t, kids: list<((int, (int, int)), (str, (int, item3_t)))>) =
+  (fold kids from (p, no_out(), nil<(str, int, frame_t)>) with (e, acc) =>
+     let x = e.1.1.1 in
+     let ob = open_box(acc.0, x, acc.1.0) in
+     let a = apply_child(ob.0, closed_of(ob.1.0.f, 0), ob.1.1) in
+     (a.0, a.1, (x.b, x.y, ob.1.0) :: acc.1.1)).1.1.
+
+// pass 3, going up: a parent's children placed (with their heights), and
+// the parent closed: its height, and where its children go (out.lays), how
+// they move (shifts, fixes), the lines of its text children, its extent
+fn brun(p: frame_t, kids: list<((int, (int, int)), (str, (int, (item3_t, int))))>) =
+  let r = fold kids from (p, no_out()) with (e, acc) =>
+    let x = e.1.1.1.0 in
+    let h = e.1.1.1.1 in
+    let ob = open_box(acc.0, x, acc.1) in
+    let f = ob.1.0.f in
+    let o = ob.1.1 in
+    let o2 = (lays: (f.b, f.y, f.x, f.yy, f.w, h) :: o.lays, shifts: o.shifts, fixes: o.fixes, lines: o.lines, ext: o.ext) in
+    apply_child(ob.0, closed_of(f, h), o2) in
+  let c = close_core(r.0, r.1) in
+  (h: c.0.h, out: c.1).
