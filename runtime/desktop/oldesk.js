@@ -71,34 +71,42 @@
   const termPages = new Map();
   host._term = (id, out) => {
     termPages.set(id, out);
-    for (const el of document.querySelectorAll('[data-term="' + id + '"]')) if (host.renderInto) host.renderInto(el, out);
+    for (const el of document.querySelectorAll('[data-term="' + id + '"]')) {
+      if (host.renderInto) host.renderInto(el, out);
+      if (!sized.has(el)) measure(el);
+    }
   };
+  // the size of a cell, in the font of the screen the program drew (none
+  // drawn yet: not known)
   const cell = el => {
-    const cs = getComputedStyle(el.firstElementChild || el);
+    const scr = el.firstElementChild;
+    if (!scr) return null;
+    const cs = getComputedStyle(scr);
     const c = cell.canvas || (cell.canvas = document.createElement("canvas").getContext("2d"));
     c.font = cs.font;
     const w = c.measureText("MMMMMMMMMM").width / 10;
     const h = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
-    return { w: w || 8, h: h || 16 };
+    return w > 0 && h > 0 ? { w, h } : null;
   };
   const sized = new WeakMap();
-  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
-    for (const e of entries) {
-      const el = e.target;
-      if (!el.isConnected || !el.offsetWidth) continue;
-      const c = cell(el);
-      const cols = Math.max(2, Math.floor((el.clientWidth - 8) / c.w)), rows = Math.max(1, Math.floor((el.clientHeight - 4) / c.h));
-      const key = cols + "x" + rows;
-      if (sized.get(el) === key) continue;
-      sized.set(el, key);
-      __ol_term(+el.dataset.term, "size", cols, rows);
-    }
-  }) : null;
+  const measure = el => {
+    if (!el.isConnected || !el.offsetWidth) return;
+    const c = cell(el);
+    if (!c) return;
+    const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight);
+    const cols = Math.max(2, Math.floor((el.clientWidth - pad) / c.w)), rows = Math.max(1, Math.floor((el.clientHeight - 4) / c.h));
+    const key = cols + "x" + rows;
+    if (sized.get(el) === key) return;
+    sized.set(el, key);
+    __ol_term(+el.dataset.term, "size", cols, rows);
+  };
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => { for (const e of entries) measure(e.target); }) : null;
   // after each page: the terminal elements it drew, filled and watched
   host.rendered = () => {
     for (const el of document.querySelectorAll("[data-term]")) {
       if (!el._olSub && termPages.has(+el.dataset.term) && host.renderInto) host.renderInto(el, termPages.get(+el.dataset.term));
       if (observer && !el._olObserved) { el._olObserved = true; observer.observe(el); }
+      if (!sized.has(el)) measure(el);
     }
   };
   const termOf = t => t && t.closest ? t.closest("[data-term]") : null;
@@ -130,6 +138,14 @@
     e.preventDefault();
     __ol_term(+el.dataset.term, "paste", e.clipboardData ? e.clipboardData.getData("text") : "");
   }, true);
+  // the wheel: lines up (positive) or down, three a notch
+  document.addEventListener("wheel", e => {
+    const el = termOf(e.target);
+    if (!el || !e.deltaY) return;
+    e.preventDefault();
+    const lines = Math.round(-e.deltaY / 100 * 3) || (e.deltaY < 0 ? 1 : -1);
+    __ol_term(+el.dataset.term, "wheel", lines);
+  }, { capture: true, passive: false });
   document.addEventListener("focusin", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", true); }, true);
   document.addEventListener("focusout", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", false); }, true);
   window.olhost = host;

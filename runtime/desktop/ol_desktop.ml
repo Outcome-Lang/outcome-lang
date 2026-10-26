@@ -1069,6 +1069,35 @@ type vterm = { mutable ist : C.ist; mutable trid : int; tbuf : Buffer.t; mutable
 let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
 let term_fuel = 100_000
 
+(* each terminal's state (its screen, scrollback and modes), kept across
+   runs: scroll_dir/ID.term, with the program's declarations, so a state the
+   terminal program no longer has the shape of is not loaded *)
+let term_file id = Filename.concat (scroll_dir ()) (string_of_int id ^ ".term")
+
+let save_terms () =
+  match !app.Olart.terminal with
+  | None -> ()
+  | Some tp ->
+      Hashtbl.iter
+        (fun id (t : vterm) ->
+          try
+            mkdir_p (scroll_dir ());
+            write_file (term_file id)
+              (Olart.to_string
+                 (Olart.L
+                    [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx tp.Olart.prog.C.decls);
+                      Olart.L (List.map Olart.fact_sx t.ist.C.ist_db) ]))
+          with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
+        vterms
+
+let load_term (tp : Olart.t) id =
+  match Olart.of_string (read_file (term_file id)) with
+  | Olart.L [ Olart.A "ol-term-1"; Olart.L decls; Olart.L facts ] ->
+      let had = List.map Olart.sx_decl decls in
+      if had = tp.Olart.prog.C.decls then Some (C.add_facts (List.map Olart.sx_fact facts) []) else None
+  | _ -> None
+  | exception (Sys_error _ | Olart.Bad _) -> None
+
 let vterm id =
   match Hashtbl.find_opt vterms id with
   | Some t -> Some t
@@ -1076,10 +1105,8 @@ let vterm id =
       match !app.Olart.terminal with
       | None -> None
       | Some tp ->
-          let t =
-            { ist = C.ist_new term_fuel tp.Olart.prog (C.add_facts tp.Olart.init []); trid = 0; tbuf = Buffer.create 4096;
-              tail = ""; drawn = "" }
-          in
+          let db = match load_term tp id with Some db -> db | None -> C.add_facts tp.Olart.init [] in
+          let t = { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = "" } in
           Hashtbl.replace vterms id t;
           Some t)
 
@@ -1126,7 +1153,7 @@ let term_page (t : vterm) =
   match !app.Olart.terminal with
   | None -> ""
   | Some tp -> (
-      match C.tick term_fuel tp.Olart.prog t.ist.C.ist_db [] with
+      match C.tick term_fuel tp.Olart.prog t.ist.C.ist_db (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
       | None -> ""
       | Some (_, out) ->
           let b = Buffer.create 8192 in
@@ -1187,7 +1214,7 @@ let pump () =
   if not !pumping then begin
     pumping := true;
     Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
-        if Unix.gettimeofday () -. !last_scroll_save > 60. then save_scrollback ();
+        if Unix.gettimeofday () -. !last_scroll_save > 60. then (save_scrollback (); save_terms ());
         flush_titles ();
         flush_terms ();
         while not (Queue.is_empty pending) do
@@ -1342,6 +1369,8 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "key"; JStr key; JNum mods; JStr text ] ->
          term_event (int_of_float id) [ ("key", [ vstr key; vint (int_of_float mods); vstr text ]) ]
      | "__ol_term", JArr [ JNum id; JStr "paste"; JStr text ] -> term_event (int_of_float id) [ ("paste", [ vstr text ]) ]
+     | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines ] ->
+         term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines) ]) ]
      | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]
      | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
          let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in
@@ -1450,5 +1479,6 @@ let () =
   started := true;
   wv_run ();
   save_scrollback ();
+  save_terms ();
   (* the last window closed: no process outlives the app *)
   Hashtbl.iter (fun _ p -> if p.alive then pty_kill p.h) procs

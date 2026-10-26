@@ -4,7 +4,9 @@
 //   input  data(rid, bytes)        what the program in the terminal printed
 //                                  (UTF-8, cut only between characters)
 //   input  size(rid, cols, rows)   the terminal's size, in cells
-//   output line(rid, row, text)    each row of the screen, as text
+//   input  draw(rid)               a tick for the page: it draws the screen
+//   input  peek(rid)               a tick that asks for the screen as text
+//   output line(rid, row, text)    each row of the screen, as text (on peek)
 //   output span(rid, row, k, col, text, style)
 //                                  the runs of a row that share a style
 //   output reply(rid, bytes)       answers to send back (cursor position,
@@ -32,6 +34,8 @@ type sgr = (p: pen, skip: int).
 
 input data(rid: int, bytes: str)
 input size(rid: int, cols: int, rows: int)
+input draw(rid: int)                    // a tick for the page: only it works out the spans
+input peek(rid: int)                    // a tick that wants the rows as text (line)
 output line(rid: int, row: int, text: str)
 output span(rid: int, row: int, k: int, col: int, text: str, style: str)
 output reply(rid: int, bytes: str)
@@ -45,6 +49,9 @@ state sb(n: int, t: str, s: str)        // the scrollback, oldest first
 key term().
 key row(y).
 key alt_row(y).
+key sb(n).
+state voff(n: int)                      // how many lines up the view is scrolled (0: at the bottom)
+key voff().
 
 // ---------- small things ----------
 
@@ -156,10 +163,40 @@ fn write(s: scr, t: str, n: int) =
   s with (ls: set_l(s.ls, v.y, put(l1, v.cols, v.x, t, n, v.pen)),
           v: v with (x: if x2 >= v.cols then v.cols - 1 else x2, wrap: x2 >= v.cols && has_bit(v.modes, m_wrap()))).
 
+// ---------- wide characters ----------
+
+// East Asian wide and fullwidth characters and emoji take two cells: in a
+// row, the character and then pad(), a placeholder drawing leaves out.
+fn pad() = from_byte(226) ++ from_byte(128) ++ from_byte(139).   // U+200B
+// the code point of the UTF-8 character c
+fn code_of(c: str) =
+  let b0 = byte(c, 0) in
+  if b0 < 128 then b0
+  else if b0 < 224 then (b0 - 192) * 64 + (byte(c, 1) - 128)
+  else if b0 < 240 then ((b0 - 224) * 64 + (byte(c, 1) - 128)) * 64 + (byte(c, 2) - 128)
+  else (((b0 - 240) * 64 + (byte(c, 1) - 128)) * 64 + (byte(c, 2) - 128)) * 64 + (byte(c, 3) - 128).
+fn in_r(n: int, lo: int, hi: int) = n >= lo && n <= hi.
+fn wide(u: int) =
+  in_r(u, 4352, 4447) || in_r(u, 11904, 12350) || in_r(u, 12353, 13311) || in_r(u, 13312, 19903)
+  || in_r(u, 19968, 40959) || in_r(u, 40960, 42191) || in_r(u, 44032, 55203) || in_r(u, 63744, 64255)
+  || in_r(u, 65072, 65103) || in_r(u, 65280, 65376) || in_r(u, 65504, 65510) || in_r(u, 127744, 128591)
+  || in_r(u, 128640, 128767) || in_r(u, 129280, 129535) || in_r(u, 131072, 196605) || in_r(u, 196608, 262141).
+// text as cells: each wide character followed by pad() (plain ASCII as it is)
+fn cells(t: str) =
+  if len(t) == length(t) then t
+  else
+    // the characters, built from the bytes (a byte that continues one joins it)
+    let r = fold rev(chars(t)) from (out: nil<str>, cur: "") with (c, a) =>
+              if byte(c, 0) >= 128 && byte(c, 0) < 192 then a with (cur: a.cur ++ c)
+              else (out: if a.cur == "" then a.out else (if wide(code_of(a.cur)) then a.cur ++ pad() else a.cur) :: a.out, cur: c) in
+    let all = if r.cur == "" then r.out else (if wide(code_of(r.cur)) then r.cur ++ pad() else r.cur) :: r.out in
+    join(rev(all)).
+
 // text: what fits on this line, then (with autowrap) the rest on the lines
 // below, a line of cols at a time
-fn text(s0: scr, t: str) =
+fn put_text(s0: scr, t0: str) =
   let s = if s0.v.wrap then newline(s0) else s0 in
+  let t = cells(t0) in
   let n = length(t) in
   let room = s.v.cols - s.v.x in
   if n <= room then write(s, t, n)
@@ -175,8 +212,8 @@ fn text(s0: scr, t: str) =
 
 // ---------- erasing ----------
 
-fn erase_in(l: ln, cols: int, from: int, to: int, pc: str) =
-  let a = clamp(from, 0, cols) in let b = clamp(to, a, cols) in put(l, cols, a, repeat(" ", b - a), b - a, pc).
+fn erase_in(l: ln, cols: int, x0: int, x1: int, pc: str) =
+  let a = clamp(x0, 0, cols) in let b = clamp(x1, a, cols) in put(l, cols, a, repeat(" ", b - a), b - a, pc).
 fn erase_line(s: scr, mode: int) =
   let v = s.v in let pc = erase_pc(v) in let l = get_l(s.ls, v.y) in
   s with (ls: set_l(s.ls, v.y,
@@ -324,7 +361,7 @@ fn ctl(s: scr, c: str) =
   else s.
 
 fn step(s: scr, t: tok) =
-  if t.k == 0 then text(s, t.a)
+  if t.k == 0 then put_text(s, t.a)
   else if t.k == 1 then ctl(s, t.a)
   else if t.k == 2 then csi(s, t.a, t.b)
   else if t.k == 3 then osc(s, t.a)
@@ -384,15 +421,15 @@ fn piece_toks(p: str, last: bool) =
 
 // what came, with what was left over from the last tick: its tokens, and the
 // start of a sequence it ends with
-fn tokens(input: str) =
-  let ps = split(input, "\e") in
+fn tokens(src: str) =
+  let ps = split(src, "\e") in
   let n = fold ps from 0 with (p, k) => k + 1 in
   fold enumerate(ps) from (toks: nil<tok>, pend: "") with (e, acc) =>
     if e.0 == 0 then acc with (toks: app_t(text_toks(e.1), acc.toks))
     else let r = piece_toks(e.1, e.0 == n - 1) in (toks: app_t(r.toks, acc.toks), pend: if e.0 == n - 1 then r.pend else acc.pend).
 
-fn run(v: vt, ls: list<ln>, sv: list<ln>, input: str) =
-  let tt = tokens(v.pend ++ input) in
+fn run(v: vt, ls: list<ln>, sv: list<ln>, src: str) =
+  let tt = tokens(v.pend ++ src) in
   let s0 = (v: v with (pend: tt.pend, bell: false, reply: ""), ls: ls, gone: nil<ln>, sv: sv) in
   let s1 = fold rev(tt.toks) from s0 with (t, s) => step(s, t) in
   s1 with (v: s1.v with (sbn: s1.v.sbn + count_l(s1.gone))).
@@ -438,9 +475,22 @@ sv_now(vals(l)) :- alts_now(l).
 sv_now(nil<ln>) :- not alts_now(_).
 key sv_now().
 
+// what came this tick, as one chunk (the host sends one), and the size
+// asked for (the first, if several)
+view chunks(l: list<(int, str)>)
+chunks(collect((r, b))) :- data(r, b).
+view chunk(b: str)
+chunk(join(fold l from nil<str> with (e, acc) => e.1 :: acc)) :- chunks(l).
+key chunk().
+view sizes(l: list<(int, int)>)
+sizes(collect((c, r))) :- size(_, c, r), c > 0, r > 0.
+view new_size(c: int, r: int)
+new_size(s.0, s.1) :- sizes(l), s = fold l from (0, 0) with (e, acc) => e.
+key new_size().
+
 view out(o: scr)
-out(run(v, l, a, b)) :- data(_, b), vt_now(v), ls_now(l), sv_now(a), not size(_, _, _).
-out(resize(v, l, a, c, r)) :- size(_, c, r), c > 0, r > 0, vt_now(v), ls_now(l), sv_now(a).
+out(run(v, l, a, b)) :- chunk(b), vt_now(v), ls_now(l), sv_now(a), not new_size(_, _).
+out(resize(v, l, a, c, r)) :- new_size(c, r), c > 0, r > 0, vt_now(v), ls_now(l), sv_now(a).
 key out().
 
 next term(o.v) :- out(o).
@@ -451,11 +501,14 @@ next alt_row(y, e.t, e.s) :- out(o), (y, e) in enumerate(o.sv).
 next alt_row(y, t, s) :- alt_row(y, t, s), not out(_).
 // the scrollback: the lines that went, after the old ones; the oldest go
 // past sb_max()
-next sb(v.sbn + k, e.t, e.s) :- out(o), vt_now(v), (k, e) in enumerate(o.gone).
-next sb(n, t, s) :- sb(n, t, s), out(o), n >= o.v.sbn - sb_max().
+view sbn_now(n: int)
+sbn_now(v.sbn) :- vt_now(v).
+key sbn_now().
+next sb(b + k, e.t, e.s) :- out(o), sbn_now(b), (k, e) in enumerate(o.gone), k >= 0.
+next sb(n, t, s) :- sb(n, t, s), out(o), sbn_now(b), n < b, n >= o.v.sbn - sb_max().
 next sb(n, t, s) :- sb(n, t, s), not out(_).
 
-line(rid, y, e.t) :- data(rid, _), out(o), (y, e) in enumerate(o.ls).
+line(rid, y, t) :- peek(rid), row(y, t, _).
 reply(rid, o.v.reply) :- data(rid, _), out(o), o.v.reply != "".
 title(rid, o.v.title) :- data(rid, _), out(o), vt_now(v), o.v.title != v.title.
 bell(rid) :- data(rid, _), out(o), o.v.bell.
@@ -506,7 +559,34 @@ input paste(rid: int, text: str)
 input focus(rid: int, on: bool)
 output send(rid: int, bytes: str)
 
-send(rid, b) :- key(rid, k, m, t), vt_now(v), b = key_bytes(k, m, t, v.modes), b != "".
+send(rid, b) :- key(rid, k, m, t), vt_now(v), b = key_bytes(k, m, t, v.modes), b != "", !page_key(k, m).
+
+// ---------- the scrollback, scrolled through ----------
+
+// the wheel (lines up, negative for down) and shift+PageUp/PageDown move the
+// view up into the scrollback and back; a key that types something brings it
+// back to the bottom. On the alternate screen (a full-screen program) the
+// wheel is the up and down keys instead, as in xterm.
+input wheel(rid: int, lines: int)
+fn page_key(k: str, m: int) = m % 8 == 1 && (k == "PageUp" || k == "PageDown").
+view kept_lines(n: int)
+kept_lines(min2(v.sbn, sb_max())) :- vt_now(v).
+key kept_lines().
+view voff_now(n: int)
+voff_now(n) :- voff(n).
+voff_now(0) :- not voff(_).
+key voff_now().
+view scroll_step(n: int)
+scroll_step(l) :- wheel(_, l), vt_now(v), !v.alt.
+scroll_step(if k == "PageUp" then v.rows - 1 else 1 - v.rows) :- key(_, k, m, _), page_key(k, m), vt_now(v).
+view scroll_by(n: int)
+scroll_by(sum(d)) :- scroll_step(d).
+next voff(clamp(o + d, 0, n)) :- scroll_by(d), voff_now(o), kept_lines(n).
+next voff(0) :- key(_, k, m, _), !page_key(k, m), not scroll_by(_).
+next voff(o) :- voff(o), not scroll_by(_), not key(_, _, _, _).
+send(rid, repeat(if l > 0 then arrow("A", 0, has_bit(v.modes, m_appcur())) else arrow("B", 0, has_bit(v.modes, m_appcur())),
+                 min2(if l > 0 then l else 0 - l, 20))) :-
+  wheel(rid, l), vt_now(v), v.alt, l != 0.
 send(rid, if has_bit(v.modes, m_paste()) then "\e[200~" ++ t ++ "\e[201~" else t) :- paste(rid, t), vt_now(v), t != "".
 send(rid, if on then "\e[I" else "\e[O") :- focus(rid, on), vt_now(v), has_bit(v.modes, m_focus()).
 
@@ -556,20 +636,28 @@ fn runs(l: ln, cols: int, cx: int) =
 view screen_rows(y: int, t: str, s: str)
 screen_rows(y, t, s) :- row(y, t, s).
 view cursor_at(x: int, y: int)
-cursor_at(v.x, v.y) :- vt_now(v), has_bit(v.modes, m_cursor()).
-cursor_at(-1, -1) :- vt_now(v), !has_bit(v.modes, m_cursor()).
+cursor_at(if c then v.x else -1, if c then v.y else -1) :- vt_now(v), c = has_bit(v.modes, m_cursor()).
 key cursor_at().
+
+// the lines on view: the screen, or (scrolled up by off) the last off lines
+// of the scrollback and the top of the screen
+view vis(y: int, t: str, s: str)
+vis(y, t, s) :- row(y, t, s), voff_now(0).
+vis(r + off, t, s) :- row(r, t, s), voff_now(off), off > 0, vt_now(v), r >= 0, r + off < v.rows.
+vis(y, t, s) :- sb(n, t, s), voff_now(off), off > 0, vt_now(v), sbn_now(b), y = n - b + off, y >= 0, y < off, y < v.rows.
+key vis(y).
 
 // the spans of each row: k-th run of row y, its text and style
 view cell_run(y: int, k: int, text: str, style: str)
-cell_run(y, k, slice_chars(t, r.at, r.n), style_of(slice(r.pc, 0, pw()), ends_with_hash(r.pc))) :-
-  row(y, t, s), vt_now(v), cursor_at(cx, cy), (k, r) in enumerate(runs((t: t, s: s), v.cols, if cy == y then cx else -1)),
-  k < 1000, y >= 0.
+cell_run(y, k, join(split(slice_chars(t, r.at, r.n), pad())), style_of(slice(r.pc, 0, pw()), ends_with_hash(r.pc))) :-
+  draw(_), vis(y, t, s), vt_now(v), cursor_at(cx0, cy0), voff_now(off), cx = cx0, cy = cy0 + off, (k, r) in enumerate(runs((t: t, s: s), v.cols, if cy == y then cx else -1)),
+  k >= 0, k < 1000, y >= 0.
+key cell_run(y, k).
 fn ends_with_hash(s: str) = len(s) > pw().
 
 page {
   <div #tscreen[0] class="tscreen">
-    {for row(y, _, _)}
+    {for vis(y, _, _)}
       <div #trow[y] class="trow" order={y}>
         {for cell_run(y, k, ct, cs)}<span #tsp[y * 1000 + k] style={cs} order={k}>{ct}</span>{/for}
       </div>
