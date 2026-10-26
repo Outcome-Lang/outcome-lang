@@ -141,6 +141,47 @@ let show_core ?(indent = "") (p : Elab.program) =
   let rules = List.concat p.Elab.prog.Oc_core.strata @ p.Elab.prog.Oc_core.next_rules in
   section "rules" rules (fun r -> [ line r; Coreshow.rule r ])
 
+(* A proof that got much costlier since the last compile, noticed before it
+   runs out of steps or time: each proof's CPU time is kept in
+   .ol-cache/FILE.costs, and one that now takes at least 0.5 s and four times
+   as long as it did is reported. (Proofs remembered in the proof cache are
+   not run, and keep their last time.) *)
+let cost_report file (p : Elab.program) =
+  let grow_secs = match Option.bind (Sys.getenv_opt "OL_GROW_SECS") float_of_string_opt with Some s -> s | None -> 0.5 in
+  let dir = Filename.concat (Filename.dirname file) ".ol-cache" in
+  let path = Filename.concat dir (Filename.basename file ^ ".costs") in
+  let old = Hashtbl.create 64 in
+  (try
+     let ic = open_in path in
+     (try
+        while true do
+          let l = input_line ic in
+          match String.rindex_opt l '\t' with
+          | Some i -> (
+              match float_of_string_opt (String.sub l (i + 1) (String.length l - i - 1)) with
+              | Some t -> Hashtbl.replace old (String.sub l 0 i) t
+              | None -> ())
+          | None -> ()
+        done
+      with End_of_file -> close_in ic)
+   with Sys_error _ -> ());
+  List.iter
+    (fun (label, t) ->
+      match Hashtbl.find_opt old label with
+      | Some t0 when t >= grow_secs && t >= 4. *. Float.max t0 0.0001 ->
+          Printf.printf "WARNING: proof grew: %s took %.1f s of CPU, %.0fx its %.2f s last time (a change made its case split larger)\n"
+            label t (t /. Float.max t0 0.0001) t0
+      | _ -> ())
+    p.Elab.check_times;
+  List.iter (fun (label, t) -> Hashtbl.replace old label t) p.Elab.check_times;
+  if Sys.getenv_opt "OL_NO_CACHE" <> Some "1" then
+    try
+      if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
+      let oc = open_out path in
+      Hashtbl.iter (fun l t -> Printf.fprintf oc "%s\t%.4f\n" l t) old;
+      close_out oc
+    with Sys_error _ -> ()
+
 let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   let pr fmt = Printf.printf ("%s" ^^ fmt) indent in
   pr "ok: %d relations, %d rules in %d strata (+%d next rules); verified checker accepted\n"
@@ -352,6 +393,7 @@ let () =
   | _ :: "check" :: file :: rest ->
       let p = compile file in
       summary ~cache:!cache_note p;
+      cost_report file p;
       if List.mem "--show-core" rest then show_core p;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of file p)

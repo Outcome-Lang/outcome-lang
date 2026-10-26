@@ -248,7 +248,10 @@ steps, later failures say so, since that lemma may be what was missing.
 
 `ol check` reports the CPU time all proofs took and the slowest one, and warns about any
 single proof that takes 2 seconds or more (`OL_SLOW_SECS` changes the threshold), so a
-proof that is growing gets noticed before it gives up. `--check-budget N` on `ol check`
+proof that is growing gets noticed before it gives up. It also keeps each proof's time in
+`.ol-cache/FILE.costs` and warns about one that now takes at least 0.5 s
+(`OL_GROW_SECS`) and four times as long as it did the last time it ran: a refactor that
+made a cheap proof's case split much larger shows up on the compile it happened in. `--check-budget N` on `ol check`
 or `ol run` sets the budget: lower it in CI to fail fast, raise it for a hard proof.
 
 Steps bound the size of a case split, not its time: one step can be slow when the rules are
