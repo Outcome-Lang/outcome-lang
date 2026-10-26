@@ -1,10 +1,12 @@
 # A proved code generator: GIR
 
-Status (2026-10-26): M1 proved. `GirProof.gen_run_spec` (below) has no
-admits and `Print Assumptions gen_run_spec` is "Closed under the global
-context". Generated code is still opt-in only (`OL_GEN`): the printer and
-runtime it runs through are trusted, not proved, so nothing on a default
-path uses it.
+Status (2026-10-26): M1 and M4 proved. `GirProof.gen_run_spec` (a tick
+through the generated program) and `GirCarried.genc_tick_spec`,
+`genc_load_spec`, `genc_dump_spec` (ticks on state carried as the generated
+code's own tables) have no admits, and `Print Assumptions` of each is
+"Closed under the global context". Generated code is still opt-in only
+(`OL_GEN`): the printer and runtime it runs through are trusted, not proved,
+so nothing on a default path uses it.
 
 ## Design
 
@@ -33,6 +35,20 @@ path uses it.
   (`runtime/gen/rt.ml`): GIR to OCaml text; `olgen FILE.ol OUT.ml` prints a
   program's module (dune rules in `runtime/bench/dune` and
   `runtime/test/dune` print the suite's and the tests' modules).
+- **Carried state (M4)** (`GirGen.genc`, `genc_tick`, `genc_load`,
+  `genc_dump`): three GIR programs per ol program. The state lives between
+  ticks as the generated code's own tables (one sorted native array per state
+  relation). The step program takes the input facts and the carried tables;
+  a state relation's table for the tick is the carried one merged with that
+  relation's input rows (the carried one itself when there are none). It
+  returns the outputs, each state relation's added and removed rows (next
+  table minus carried one and back, natively, then decoded), and the next
+  tables, so a tick neither encodes the whole state nor decodes the whole
+  next state. **Delta next state**: when a state relation's next rules
+  include a copy rule (`Rules.copy_of`, of the relation's arity), the next
+  table is the tick's table itself, merged with the other rules' rows only
+  when there are some; nothing is removed, and the added rows are computed
+  only when something can have been added.
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -60,6 +76,19 @@ path uses it.
     gen_run g state inputs = Some (s', outs) -> tick fuel p state inputs =
     Some (s', outs)`. With `ir_exec` realized by the hook, this covers the
     compiled code exactly as far as the trusted base below is right.
+  - `GirCarried` (M4): `crep p tabs s` (each state relation's table's rows
+    are exactly its facts in `s`); `enc_c_ok`, `encs_c_ok` (carried tables
+    merged with the inputs stand for `add_facts inputs s`); `copy_n_out`
+    (a copy rule's output is its relation's facts); `cgc_next_ok` (next
+    tables and decoded deltas, both the copy and the general case);
+    `strata_keep_states` (strata never change state relations: their heads
+    are derived or output);
+  - **`genc_tick_spec`**: `genc fuel p = Some g -> crep p tabs s ->
+    genc_tick g tabs inputs = Some (tabs', a, dl, outs) -> exists s', tick
+    fuel p s inputs = Some (s', outs) /\ crep p tabs' s' /\ a = fresh s' s /\
+    dl = fresh s s'`; **`genc_load_spec`** (a sorted state of state
+    relations loads to tables that stand for it) and **`genc_dump_spec`**
+    (tables that stand for a state dump to it).
   - Proof method: the generated code is matched with `Plan.gexec` and
     `Rules.sat_split` as sets, and strict sortedness turns equal sets into
     equal lists (`fsorted_unique`, `rlt_unique`), so the theorem is an
@@ -95,9 +124,25 @@ existing extraction:
    (the generated comparators are, on well-typed rows), the string built-ins
    through the core's own realizations with `Z` conversions, boxed/native
    conversions.
-3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module is used
-   only for the program it was printed from (structural equality on the
-   GIR program, the program embedded in the module by `Marshal`).
+3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
+   function is used only for the entry point (`Exec`, `Step`, `Load`,
+   `Dump`) and the program it was printed for (structural equality on the
+   GIR program, embedded in the module by `Marshal`). The entry point is
+   part of the key: a program with no state relations has a step program
+   equal to its tick program, and keyed by program alone the step function
+   (another calling convention) was found for the tick (caught by
+   gen_agrees on csi.ol, fixed).
+4. **Carried tables across extraction** (`extraction/Extract.v`,
+   `ir_step`/`ir_load`/`ir_dump`, and `Gir_hook.step`/`load`/`dump`): the
+   tables a compiled load or step returns are that module's own OCaml
+   arrays, not extracted `gv` values. Each is wrapped as `(mark, array)`, a
+   two-field block whose first field is a unique mark (no `gv` constructor
+   has two fields), and every call checks where its tables came from:
+   wrapped tables go only to the compiled step and dump, `gv` tables only
+   to the GIR semantics, a mixed list gives `None`, and a compiled step
+   given an unwrapped table bails. (An earlier version assumed the
+   tables' origin instead; gen_agrees under `OL_GEN=check`, which hands the
+   GIR semantics' tables to `genc_tick`, segfaulted on it.)
 
 Checks of the trusted base:
 - `runtime/test/gen_agrees.ml` (in `dune test`): for 8 programs
@@ -106,8 +151,11 @@ Checks of the trusted base:
   and inputs each, with integers at and past the 63-bit edge and unusual
   strings: the printed module's result is exactly `ir_exec_ref`'s (the
   extracted GIR semantics), including where both bail, and every generated
-  tick that does not bail equals `tick`. Clean on 4000 rounds per program
-  (seed 7) on OCaml 5.3 and on the default rounds on 4.14.
+  tick that does not bail equals `tick`. For carried state, the compiled
+  load, step and dump agree with the GIR semantics' (rows and dumps), and
+  every `genc_tick` that does not bail gives `tick`'s outputs and next state
+  and exactly `fresh s' s` and `fresh s s'`. Clean on 1000 to 4000 rounds
+  per program on OCaml 5.3 and on the default rounds on 4.14.
 - `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
   `ist_tick`.
 
@@ -119,3 +167,20 @@ Checks of the trusted base:
   tick. `suite.exe` adds it and now refuses a response that differs from
   bench/rust's (size and fnv); `cgproto` and the `*prof` tools in
   `runtime/bench` have not been fixed or checked yet.
+
+## Measurements (benchq headless, 2 cores, medians of 3 alternating runs, µs)
+
+| benchmark | ist_tick | gen (M1) | genc (M4) | Rust |
+|---|---|---|---|---|
+| todo-get-10 | 5.28 | 3.25 | 2.61 | 0.41 |
+| todo-get-100 | 47.9 | 33.3 | 26.1 | 3.35 |
+| todo-get-1000 | 629 | 391 | 277 | 32.6 |
+| todo-post-1000 | 20.3 | 118 | 13.2 | — |
+| reach-200 | 218 | 129 | 111 | 5.5 |
+| report-300x1500 | 574 | 355 | 258 | 21.4 |
+
+Responses checked against bench/rust's (size, fnv) by `suite.exe`. The
+remaining cost of todo-post is the O(n) merge of a new row into the
+1000-row array and the native difference that finds it; making that O(delta)
+needs in-place mutation (M5). Beating `ist_tick` by more on renders needs
+incremental derived relations (M6).

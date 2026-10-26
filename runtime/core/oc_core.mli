@@ -6577,3 +6577,44 @@ val facts_of : rel list -> value list list list -> db
 val gen_run : gcode -> db -> db -> (db * db) option
 
 val gen_tick : gcode -> db -> db -> (((db * db) * db) * db) option
+
+val enc_rows : int -> ty list -> ge
+
+val dec_rows : ge -> ty list -> ge
+
+type gcodec = { gk_step : gprog; gk_load : gprog; gk_dump : gprog;
+                gk_rels : rel list; gk_outs : rel list; gk_states : rel list }
+
+val copy_n : int -> rule -> bool
+
+val cgc_next :
+  cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+  (int * (ge * ge)) list -> (gstate * (int * (ge * ge)) list) option
+
+val genc : int -> prog -> gcodec option
+
+val raw_rows : value list list -> gv
+
+type ctabs = gv list
+
+val ir_step_ref :
+  gprog -> value list list list -> ctabs -> (value list list list * ctabs)
+  option
+
+val ir_load_ref : gprog -> value list list list -> ctabs option
+
+val ir_dump_ref : gprog -> ctabs -> value list list list option
+
+val ir_step :
+  gprog -> value list list list -> ctabs -> (value list list list * ctabs)
+  option
+
+val ir_load : gprog -> value list list list -> ctabs option
+
+val ir_dump : gprog -> ctabs -> value list list list option
+
+val genc_load : gcodec -> db -> ctabs option
+
+val genc_dump : gcodec -> ctabs -> db option
+
+val genc_tick : gcodec -> ctabs -> db -> (((ctabs * db) * db) * db) option
