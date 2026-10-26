@@ -35,6 +35,15 @@ let incr_plan = Sys.getenv_opt "OL_INCR" = Some "plan"
 let incr = Sys.getenv_opt "OL_INCR" = Some "1" || incr_plan
 let incr_ist = Sys.getenv_opt "OL_INCR" = Some "ist"
 
+(* OL_INCR=gen times the generated program (GirGen.gen_tick: the next state,
+   its delta and the outputs), compiled from the printed modules linked
+   below when OL_GEN=1 or OL_GEN=check, else interpreted (the GIR
+   semantics). Its result is checked against ist_tick before timing; with
+   OL_GEN=check, on every timed tick too. *)
+let incr_gen = Sys.getenv_opt "OL_INCR" = Some "gen"
+let gen_check = Sys.getenv_opt "OL_GEN" = Some "check"
+let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
+
 let run name file state inputs =
   let p = Elab.compile (read_file file) in
   let state = C.add_facts state [] in
@@ -53,6 +62,29 @@ let run name file state inputs =
        | Some (s', out), Some (((i', _), _), out') when C.db_eqb s' i'.C.ist_db && C.db_eqb out out' -> ()
        | _ -> failwith "incremental tick differs");
       fun () -> Option.map snd (C.ist_tick i inputs)
+    end
+    else if incr_gen then begin
+      let g = match C.gen fuel p.Elab.prog with Some g -> g | None -> failwith "the generator does not cover this program" in
+      let cold = C.ist_new fuel p.Elab.prog state in
+      let reference () =
+        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
+      let same r =
+        match (r, reference ()) with
+        | Some (s, a, d, o), Some (s', a', d', o') -> C.db_eqb s s' && C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
+        | None, None -> true
+        | _ -> false
+      in
+      let gt () =
+        match C.gen_tick g state inputs with
+        | Some (((s, a), d), o) -> Some (s, a, d, o)
+        | None -> None
+      in
+      (match gt () with
+       | Some r when same (Some r) -> Printf.printf "suite %s generated (OL_GEN=%s)\n" name (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _ -> failwith "generated tick differs from ist_tick"
+       | None -> failwith "generated tick bailed");
+      if gen_check then fun () -> (let r = gt () in if not (same r) then failwith "generated tick differs"; Option.map (fun (_, _, _, o) -> o) r)
+      else fun () -> Option.map (fun (_, _, _, o) -> o) (gt ())
     end
     else if not incr then fun () -> Option.map snd (C.tick fuel p.Elab.prog state inputs)
     else begin
