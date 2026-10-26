@@ -1797,6 +1797,10 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("browser", (ROutput, [ TyInt; TyStr ]), "output browser(id: int, url: str)");
     ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
     ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
+    ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
+    ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
+    ("write_text", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output write_text(rid: int, id: int, path: str, text: str)");
+    ("text_written", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input text_written(rid: int, id: int, code: int, msg: str)");
     ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
     ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
     ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
@@ -1817,7 +1821,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
     ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
-    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("browser_closed", []); ("tz", []) ]
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []) ]
 
 (* required, like the page's: one process per id, one title per window *)
 let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]

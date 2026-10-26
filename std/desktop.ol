@@ -38,6 +38,14 @@
 //                                    and olhost.text.watch(id, cb)
 //   piped(rid, id, code)             it ended with this code
 //
+// Files:
+//   read_text(rid, id, path)         read a file (at most 4 MB) to the pages, as
+//                                    a pipe's output is: olhost.text.get(id)
+//   text_read(rid, id, code)         done: 0, or 1 (could not be read), 2 (too big)
+//   write_text(rid, id, path, text)  write a file (all of it, at once: a new file
+//                                    beside it, renamed over it)
+//   text_written(rid, id, code, msg) done: 0, or 1 and why not
+//
 // Choosing a folder, with the OS's own dialog:
 //   pick_folder(rid, key, title)     open it (one at a time; after this tick)
 //   folder_picked(rid, key, path)    what was chosen, "" when cancelled; key
@@ -118,6 +126,10 @@ input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)
+output read_text(rid: int, id: int, path: str)
+input  text_read(rid: int, id: int, code: int)
+output write_text(rid: int, id: int, path: str, text: str)
+input  text_written(rid: int, id: int, code: int, msg: str)
 output browser(id: int, url: str)
 input  browser_closed(rid: int, id: int)
 input  piped(rid: int, id: int, code: int)

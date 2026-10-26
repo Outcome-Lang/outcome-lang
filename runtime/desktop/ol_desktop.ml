@@ -873,6 +873,29 @@ let tick ?viewer (given : (string * C.value list) list) =
            wv_pick_folder (match viewer with Some w -> w | None -> -1) (Z.to_int key) t
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
+      (* files: read to the pages (like a pipe), written from the app *)
+      List.iter
+        (function
+          | [ _; C.VInt id; C.VStr path ] ->
+              let id = Z.to_int id in
+              (match read_file path with
+               | s when String.length s <= 4 * 1024 * 1024 ->
+                   Hashtbl.replace texts id s;
+                   let js = text_js id s in
+                   Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows;
+                   Queue.add ("text_read", [ vint id; vint 0 ]) pending
+               | _ -> Queue.add ("text_read", [ vint id; vint 2 ]) pending
+               | exception Sys_error _ -> Queue.add ("text_read", [ vint id; vint 1 ]) pending)
+          | _ -> ())
+        (rows "read_text");
+      List.iter
+        (function
+          | [ _; C.VInt id; C.VStr path; C.VStr text ] -> (
+              match write_file path text with
+              | () -> Queue.add ("text_written", [ C.VInt id; vint 0; vstr "" ]) pending
+              | exception Sys_error m -> Queue.add ("text_written", [ C.VInt id; vint 1; vstr m ]) pending)
+          | _ -> ())
+        (rows "write_text");
       reconcile_windows out;
       reconcile_browsers out;
       List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");

@@ -74,7 +74,8 @@
   // window, it gives dragged_out(kind, key) as soon as the mouse leaves the
   // window (the app opens a window for it, which the host moves with the
   // mouse until it is let go). Inside the window, a label follows the mouse:
-  // the element's data-drag-label, or its first line of text, and a hint.
+  // the element's data-drag-label, or its first line of text, and a hint
+  // (its data-drag-hint, or one about a new window).
   let drag = null;
   const THRESHOLD = 6;
   const endDrag = () => {
@@ -94,8 +95,9 @@
     const g = document.createElement("div");
     g.className = "ol-drag-ghost";
     const label = el.dataset.dragLabel || (el.innerText || "").trim().split("\n")[0];
-    g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint">Drop outside the window to open it in a new one</div>';
+    g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint"></div>';
     g.firstChild.textContent = label;
+    g.lastChild.textContent = el.dataset.dragHint || "Drop outside the window to open it in a new one";
     Object.assign(g.style, {
       position: "fixed", left: "0", top: "0", zIndex: "2147483647", pointerEvents: "none",
       padding: "9px 13px", borderRadius: "10px", maxWidth: "280px",
