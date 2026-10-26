@@ -90,6 +90,7 @@ type program = {
   contract_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
   desktop : (string * string * string option) option;
+  terminal : string option; (* the program a desktop app's terminals run, as written *)
       (* [desktop "name" page "shell.html" icon "icon.png".]: a desktop app (the icon optional) *)
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
@@ -245,6 +246,21 @@ let field_proj fs f ce =
 
 (* ---------- expressions ---------- *)
 
+(* r with (f: e, ...), r of record type [t]: the record whose fields are r's,
+   except those given (r is evaluated once) *)
+let with_record p (t : sty) (a : expr) (ups : (string * expr) list) : expr =
+  match t with
+  | TyRec fs ->
+      List.iter
+        (fun (f, _) ->
+          if not (List.mem_assoc f fs) then
+            error p "%s has no field %s (its fields: %s)" (show_sty t) f (String.concat ", " (List.map fst fs)))
+        ups;
+      let w = { e = EVar "%with"; pos = p } in
+      let field (f, _) = (f, match List.assoc_opt f ups with Some u -> u | None -> { e = EField (w, f); pos = p }) in
+      { e = ELet ("%with", a, { e = ERecord (List.map field fs); pos = p }); pos = p }
+  | _ -> error p "only a record can be changed with `with`, but this is a %s" (show_sty t)
+
 let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   let p = e.pos in
   let want t (ce, t') (what : expr) =
@@ -271,6 +287,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
         | [] -> C.EConst (C.VUnit, C.TUnit)
       in
       (go parts, TyRec (List.map (fun (f, (_, t)) -> (f, t)) parts))
+  | EWith (a, ups) -> elab c env (with_record p (snd (elab c env a)) a ups)
   | EField (a, f) -> (
       let ca, ta = elab c env a in
       match ta with
@@ -532,6 +549,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
   | ERecord fs ->
       let rec go = function [ (_, a) ] -> s a | (_, a) :: r -> C.SPair (s a, go r) | [] -> C.SConst (C.VUnit, C.TUnit) in
       go fs
+  | EWith (a, ups) -> s (with_record e.pos (snd (elab c env a)) a ups)
   | EField (a, f) -> (
       match snd (elab c env a) with
       | TyRec fs ->
@@ -2184,6 +2202,7 @@ let rec rename_expr f (e : expr) : expr =
     | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
     | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
     | EField (a, k) -> EField (r a, k)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
     | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
     | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
   in
@@ -2228,8 +2247,8 @@ let rec rename_decl f (d : decl) : decl =
 let decl_pos = function
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DKey (_, _, p) | DAnswers (_, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
-  | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
-  | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p) | DDesktop (_, _, _, p) ->
+  | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DType (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
+  | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p) | DDesktop (_, _, _, p) | DTerminal (_, p) ->
       p
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
   | DProp pd -> pd.ppos
@@ -3219,6 +3238,7 @@ let compile ?(file = "") (src : string) : program =
       | _ -> ())
     dom_rels;
   let desktop = List.find_map (function DDesktop (n, f, i, _) -> Some (n, f, i) | _ -> None) decls in
+  let terminal = List.find_map (function DTerminal (f, _) -> Some f | _ -> None) decls in
   if desktop <> None then begin
     List.iter
       (fun (n, (role, tys), sg) ->
@@ -4415,6 +4435,7 @@ let compile ?(file = "") (src : string) : program =
     exts; jsons; contracts; contract_report = List.map fst contract_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
     desktop;
+    terminal;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));

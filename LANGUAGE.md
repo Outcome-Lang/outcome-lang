@@ -53,6 +53,10 @@ are `.0`, `.1.0`, `.1.1`.
 **Records** name their parts: `(id: int, title: str)` is a type, `(id: 1, title: "x")` a
 value, and `r.title` a part of one (written right after it, with no space). A record is
 only equal, as a type, to a record with the same fields in the same order.
+`r with (title: "y")` is the record `r` with some of its fields changed (the others are
+`r`'s; `r` is evaluated once). `type cursor = (x: int, y: int).` names a type, from there
+to the end of the file, so functions can say `fn right(c: cursor) = c with (x: c.x + 1).`
+Both are only notation: the core sees records built field by field.
 
 **Enums** are types with a fixed set of cases:
 

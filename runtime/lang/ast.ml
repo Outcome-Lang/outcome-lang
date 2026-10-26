@@ -86,6 +86,7 @@ and expr_desc =
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
   | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EWith of expr * (string * expr) list (* r with (title: "y"): r, some fields changed *)
   | EField of expr * string (* r.title *)
   | ENone of sty (* none<T> *)
   | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
@@ -108,6 +109,7 @@ type decl =
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DType of string * sty * pos (* [type point = (x: int, y: int).]: a name for a type, in this file *)
   | DUpdate of string * head * literal list
       (* [change R(...) :- ...], [delete R(...) :- ...], [add R(...) :- ...]: next rules for a
          state relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
@@ -141,6 +143,7 @@ type decl =
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
   | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
+  | DTerminal of string * pos (* [terminal "std/term.ol".]: the program a desktop app's terminals run *)
       (* [desktop "name" page "shell.html".]: a desktop app (runtime/desktop), its name and page shell *)
   | DEventually of live_decl
   | DPort of string * bool * string * pos

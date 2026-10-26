@@ -263,7 +263,9 @@ let decode (src : string) : t = sx_client (of_string src)
    by `ol build`, into one file the native host (runtime/desktop) runs: the
    compiled program, as for a browser, the files its page needs (the page
    shell, then each widget script in the order the program names them), and
-   its icon (a PNG, optional; at the end, so older files still load). *)
+   its icon (a PNG, optional; at the end, so older files still load), and the
+   program its terminals run ([terminal "std/term.ol".], compiled and proved
+   the same way; optional, after the icon). *)
 
 type app = {
   app_name : string;
@@ -273,6 +275,7 @@ type app = {
   widgets : (string * string) list; (* widget scripts: name as written, contents *)
   state_props : C.props; (* the properties of state relations: a saved state must meet them *)
   state_keys : (string * int list) list; (* and the keys of state *)
+  terminal : t option; (* the program each terminal runs, one instance per terminal *)
 }
 
 let rec pf_sx = function
@@ -296,18 +299,21 @@ let sx_prop = function
 
 let encode_app (a : app) : string =
   to_string
-    (L [ A "ol-desktop-1"; S a.app_name; S a.page;
+    (L ([ A "ol-desktop-1"; S a.app_name; S a.page;
          L (List.map (fun (n, c) -> L [ S n; S c ]) a.widgets);
          L (List.map prop_sx a.state_props);
          L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.state_keys);
-         client_sx a.client; S a.icon ])
+         client_sx a.client; S a.icon ]
+       @ match a.terminal with Some t -> [ client_sx t ] | None -> []))
 
 let decode_app (src : string) : app =
   match of_string src with
   | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client ] as l)
-  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _ ] as l) ->
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _ ] as l)
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _; _ ] as l) ->
       let icon = match List.nth_opt l 7 with Some (S b) -> b | _ -> "" in
-      { app_name; page; icon;
+      let terminal = match List.nth_opt l 8 with Some t -> Some (sx_client t) | None -> None in
+      { app_name; page; icon; terminal;
         widgets = List.map (function L [ S n; S c ] -> (n, c) | _ -> bad "a widget") widgets;
         state_props = List.map sx_prop props;
         state_keys =

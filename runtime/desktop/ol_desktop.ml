@@ -520,10 +520,14 @@ let restored ~raw s =
 let texts : (int, string) Hashtbl.t = Hashtbl.create 8
 let text_js id s = Printf.sprintf "olhost._text(%d,\"%s\")" id (base64 s)
 
+(* the pages the terminal program draws, for a window that starts (set below) *)
+let prime_terms : (win -> unit) ref = ref (fun _ -> ())
+
 (* a window's page, once it runs: everything printed so far *)
 let prime (w : win) =
   if not w.primed then begin
     w.primed <- true;
+    !prime_terms w;
     Hashtbl.iter
       (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
       hist;
@@ -830,7 +834,8 @@ let page () =
 
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
-  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open" ];
+  List.iter (wv_bind wid)
+    [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
   wv_set_html wid (page ())
 
@@ -1049,6 +1054,131 @@ let tick ?viewer (given : (string * C.value list) list) =
       List.iter (function [ _; C.VInt w ] -> wv_raise (Z.to_int w) | _ -> ()) (rows "raise_window");
       render_all ~set_text:(rows "set_text") ()
 
+(* ---------- terminals drawn by an OL program ----------
+
+   With [terminal "std/term.ol".], each terminal runs an instance of that
+   program (compiled and proved by `ol build`, like the app): what its process
+   prints is its input data(rid, bytes), a tick for all that came since the
+   last wake, cut where a character ends (inputs are UTF-8); its outputs
+   send(rid, bytes) and reply(rid, bytes) go to the process; and the page it
+   draws (node, text, attr) is drawn into the elements of the app's page with
+   data-term="ID" (olhost._term). Keys, pastes and focus there, and their
+   size in cells, are its inputs key, paste, focus and size. *)
+type vterm = { mutable ist : C.ist; mutable trid : int; tbuf : Buffer.t; mutable tail : string; mutable drawn : string }
+
+let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
+let term_fuel = 100_000
+
+let vterm id =
+  match Hashtbl.find_opt vterms id with
+  | Some t -> Some t
+  | None -> (
+      match !app.Olart.terminal with
+      | None -> None
+      | Some tp ->
+          let t =
+            { ist = C.ist_new term_fuel tp.Olart.prog (C.add_facts tp.Olart.init []); trid = 0; tbuf = Buffer.create 4096;
+              tail = ""; drawn = "" }
+          in
+          Hashtbl.replace vterms id t;
+          Some t)
+
+let term_declared name = match !app.Olart.terminal with Some tp -> List.mem_assoc name tp.Olart.inputs | None -> false
+
+(* where s stops being whole characters: a sequence its last bytes start
+   but do not finish waits for the next chunk *)
+let utf8_cut s =
+  let n = String.length s in
+  let rec back i k =
+    if i < 0 || k > 3 then n
+    else
+      let c = Char.code s.[i] in
+      if c land 0xC0 = 0x80 then back (i - 1) (k + 1)
+      else if c >= 0xC0 then
+        let need = if c >= 0xF0 then 4 else if c >= 0xE0 then 3 else 2 in
+        if n - i < need then i else n
+      else n
+  in
+  back (n - 1) 0
+
+(* one tick of a terminal's program; what it sends goes to its process *)
+let term_tick id (t : vterm) (given : (string * C.value list) list) =
+  t.trid <- t.trid + 1;
+  let r = vint t.trid in
+  let facts = List.filter_map (fun (n, vs) -> if term_declared n then Some (fact n (r :: vs)) else None) given in
+  match C.ist_tick t.ist facts with
+  | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
+  | Some (((i, _), _), out) ->
+      t.ist <- i;
+      let bytes = List.filter_map (function [ _; C.VStr b ] -> Some b | _ -> None) (rows_of out "send" @ rows_of out "reply") in
+      if bytes <> [] then
+        match Hashtbl.find_opt procs id with
+        | Some p when p.alive -> pty_write p.h (String.concat "" bytes)
+        | _ -> ()
+
+let term_feed id data =
+  match vterm id with
+  | Some t -> Buffer.add_string t.tbuf data
+  | None -> ()
+
+(* a terminal's page, as JSON for olhost._term *)
+let term_page (t : vterm) =
+  match !app.Olart.terminal with
+  | None -> ""
+  | Some tp -> (
+      match C.tick term_fuel tp.Olart.prog t.ist.C.ist_db [] with
+      | None -> ""
+      | Some (_, out) ->
+          let b = Buffer.create 8192 in
+          Buffer.add_char b '{';
+          List.iteri
+            (fun k name ->
+              if k > 0 then Buffer.add_char b ',';
+              Buffer.add_string b (json_string name);
+              Buffer.add_string b ":[";
+              List.iteri
+                (fun j vs ->
+                  if j > 0 then Buffer.add_char b ',';
+                  Buffer.add_char b '[';
+                  Buffer.add_string b (String.concat "," (List.map value_json vs));
+                  Buffer.add_char b ']')
+                (rows_of out name);
+              Buffer.add_char b ']')
+            page_rels;
+          Buffer.add_char b '}';
+          Buffer.contents b)
+
+let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
+
+(* what came for each terminal since the last wake, a tick each; then each
+   page that changed, to every window *)
+let flush_terms () =
+  Hashtbl.iter
+    (fun id (t : vterm) ->
+      if Buffer.length t.tbuf > 0 then begin
+        let s = t.tail ^ Buffer.contents t.tbuf in
+        Buffer.clear t.tbuf;
+        let cut = utf8_cut s in
+        t.tail <- String.sub s cut (String.length s - cut);
+        if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
+      end;
+      let page = term_page t in
+      if page <> "" && page <> t.drawn then begin
+        t.drawn <- page;
+        Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
+      end)
+    vterms
+
+let () = prime_terms := fun w -> Hashtbl.iter (fun id (t : vterm) -> if t.drawn <> "" then wv_eval w.wid (term_js id t.drawn)) vterms
+
+(* an event from a terminal's element *)
+let term_event id given =
+  match vterm id with
+  | Some t ->
+      term_tick id t given;
+      flush_terms ()
+  | None -> ()
+
 let pumping = ref false
 
 (* every event waiting, one tick each; a command line's request the app did
@@ -1059,6 +1189,7 @@ let pump () =
     Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
         if Unix.gettimeofday () -. !last_scroll_save > 60. then save_scrollback ();
         flush_titles ();
+        flush_terms ();
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
           cli_answered := false;
@@ -1071,6 +1202,22 @@ let pump () =
 
 (* the process its tab runs now (not one killed since) *)
 let current (p : proc) = match Hashtbl.find_opt procs p.id with Some q -> q == p | None -> false
+
+(* OL_DESKTOP_RECORD=DIR keeps what each terminal printed, as it came (for
+   testing terminal emulators): DIR/ID.rec, each chunk its length in decimal,
+   a newline, and its bytes *)
+let record_dir = getenv "OL_DESKTOP_RECORD"
+
+let record id data =
+  match record_dir with
+  | None -> ()
+  | Some d -> (
+      try
+        mkdir_p d;
+        let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o644 (Filename.concat d (string_of_int id ^ ".rec")) in
+        Printf.fprintf oc "%d\n%s" (String.length data) data;
+        close_out oc
+      with Sys_error m -> Printf.eprintf "could not record: %s\n%!" m)
 
 (* what the processes and windows did since the last wake *)
 
@@ -1087,6 +1234,8 @@ and drain () =
         match Hashtbl.find_opt by_handle h with
         | Some p when current p ->
             page_data p.id data;
+            term_feed p.id data;
+            record p.id data;
             scan p data
         | _ -> ())
       else if kind = ev_exit then begin
@@ -1189,6 +1338,20 @@ let on_call wid name id req =
              p.last_input <- now ();
              pty_write p.h text
          | _ -> ())
+     (* a terminal's element: a key, a paste, focus, or its size in cells *)
+     | "__ol_term", JArr [ JNum id; JStr "key"; JStr key; JNum mods; JStr text ] ->
+         term_event (int_of_float id) [ ("key", [ vstr key; vint (int_of_float mods); vstr text ]) ]
+     | "__ol_term", JArr [ JNum id; JStr "paste"; JStr text ] -> term_event (int_of_float id) [ ("paste", [ vstr text ]) ]
+     | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]
+     | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
+         let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in
+         if cols >= 2 && rows >= 1 then begin
+           Hashtbl.replace sizes id (cols, rows);
+           term_event id [ ("size", [ vint cols; vint rows ]) ];
+           match Hashtbl.find_opt procs id with
+           | Some p when p.alive -> pty_resize p.h cols rows
+           | _ -> ()
+         end
      | "__ol_pty_snapshot", JArr [ JNum id; JStr text ] ->
          if Hashtbl.mem procs (int_of_float id) then begin
            Hashtbl.replace snapshots (int_of_float id) text;

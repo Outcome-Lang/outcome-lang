@@ -63,7 +63,6 @@
   const HOST = typeof window.olhost === "object" && window.olhost ? window.olhost : null;
   const app = document.getElementById("app");
   const ident = (kind, key) => kind + "\u0000" + key;
-  const els = new Map(); // ident -> element
   let prog = null;
   let ws = null;
 
@@ -83,6 +82,12 @@
     return /^[a-z][a-z0-9_:.-]*$/i.test(name);
   }
 
+  // A renderer keeps the elements drawn under one root: the page's (#app),
+  // or an element another program draws into (a desktop host's terminals:
+  // olhost.renderInto). An element that holds another program's page
+  // (el._olSub) keeps its children: its own renderer owns them.
+  function renderer(root) {
+  const els = new Map(); // ident -> element
   function render(out) {
     // what the facts ask for
     const want = new Map();
@@ -160,15 +165,25 @@
         if (parentEl.childNodes[at] !== k) parentEl.insertBefore(k, parentEl.childNodes[at] || null);
         at++;
       }
-      while (parentEl.childNodes.length > at) parentEl.removeChild(parentEl.lastChild);
+      if (!parentEl._olSub) while (parentEl.childNodes.length > at) parentEl.removeChild(parentEl.lastChild);
       for (const i of list) place(els.get(i), i);
     };
-    place(app, ROOT);
+    place(root, ROOT);
     // a new element drawn with autofocus takes the focus (the browser only
     // does that for the page it loads)
     const af = fresh.find(el => el.hasAttribute("autofocus"));
     if (af) af.focus();
   }
+  return { render, els };
+  }
+  const main = renderer(app);
+  const render = main.render;
+  const els = main.els;
+  // another program's page, drawn inside el (which then keeps its children)
+  if (HOST) HOST.renderInto = (el, out) => {
+    if (!el._olSub) { el._olSub = renderer(el); }
+    el._olSub.render(out || {});
+  };
 
   // what the browser tells every tick, for the inputs the program declares
   let declared = new Set();
@@ -209,6 +224,7 @@
       return;
     }
     render(r.out || {});
+    if (HOST && HOST.rendered) HOST.rendered();
     for (const row of (r.out && r.out.set_text) || []) setText(row);
     // the program's own state changed in this tick (a toggle, a selection):
     // draw what it now shows at once, rather than at the next event

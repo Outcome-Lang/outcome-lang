@@ -468,8 +468,25 @@ let () =
         try read_file path with Sys_error _ -> Printf.eprintf "%s: missing %s
 " file path; exit 1
       in
+      (* the program its terminals run: compiled and proved here too *)
+      let terminal =
+        match p.Elab.terminal with
+        | None -> None
+        | Some f ->
+            let path =
+              if String.length f > 4 && String.sub f 0 4 = "std/" then
+                Filename.concat (Elab.std_dir ()) (String.sub f 4 (String.length f - 4))
+              else if Filename.is_relative f then Filename.concat dir f
+              else f
+            in
+            if not (Sys.file_exists path) then (Printf.eprintf "%s: missing %s\n" file path; exit 1);
+            let tp = compile path in
+            summary ~cache:!cache_note tp;
+            strict path tp;
+            Some (Server.client_artifact tp)
+      in
       let app =
-        { Olart.app_name = name; client = Server.client_artifact p; page = asset page;
+        { Olart.app_name = name; client = Server.client_artifact p; page = asset page; terminal;
           icon = (match icon with Some f -> asset f | None -> "");
           widgets = List.map (fun w -> (w, asset w)) p.Elab.widgets;
           state_props =

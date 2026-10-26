@@ -64,6 +64,74 @@
       snapshot(id, text) { __ol_pty_snapshot(id, String(text)); },
     },
   };
+  // Terminals drawn by the app's terminal program (terminal "std/term.ol"):
+  // the host sends each one's page (olhost._term), drawn into the elements
+  // with data-term="ID" by ol-dom.js's renderer; a key, a paste, focus and
+  // the element's size in cells go back to the host (__ol_term).
+  const termPages = new Map();
+  host._term = (id, out) => {
+    termPages.set(id, out);
+    for (const el of document.querySelectorAll('[data-term="' + id + '"]')) if (host.renderInto) host.renderInto(el, out);
+  };
+  const cell = el => {
+    const cs = getComputedStyle(el.firstElementChild || el);
+    const c = cell.canvas || (cell.canvas = document.createElement("canvas").getContext("2d"));
+    c.font = cs.font;
+    const w = c.measureText("MMMMMMMMMM").width / 10;
+    const h = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+    return { w: w || 8, h: h || 16 };
+  };
+  const sized = new WeakMap();
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+    for (const e of entries) {
+      const el = e.target;
+      if (!el.isConnected || !el.offsetWidth) continue;
+      const c = cell(el);
+      const cols = Math.max(2, Math.floor((el.clientWidth - 8) / c.w)), rows = Math.max(1, Math.floor((el.clientHeight - 4) / c.h));
+      const key = cols + "x" + rows;
+      if (sized.get(el) === key) continue;
+      sized.set(el, key);
+      __ol_term(+el.dataset.term, "size", cols, rows);
+    }
+  }) : null;
+  // after each page: the terminal elements it drew, filled and watched
+  host.rendered = () => {
+    for (const el of document.querySelectorAll("[data-term]")) {
+      if (!el._olSub && termPages.has(+el.dataset.term) && host.renderInto) host.renderInto(el, termPages.get(+el.dataset.term));
+      if (observer && !el._olObserved) { el._olObserved = true; observer.observe(el); }
+    }
+  };
+  const termOf = t => t && t.closest ? t.closest("[data-term]") : null;
+  document.addEventListener("keydown", e => {
+    const el = termOf(e.target);
+    if (!el || e.isComposing || e.key === "Dead" || e.key === "Process") return;
+    // the app's own keys (data-keys) are the app's
+    let k = e.key.toLowerCase();
+    if (k === " ") k = "space";
+    const mod = e.ctrlKey || e.metaKey;
+    const combo = (mod ? "mod+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey && (mod || e.altKey || k.length > 1) ? "shift+" : "") + k;
+    if (el.dataset.keys && el.dataset.keys.split(/\s+/).includes(combo)) return;
+    // copy what is selected; paste what is copied
+    const sel = String(window.getSelection && window.getSelection());
+    if (mod && k === "c" && sel) return;
+    if ((mod && k === "v") || (e.shiftKey && k === "insert")) {
+      e.preventDefault();
+      if (navigator.clipboard) navigator.clipboard.readText().then(t => __ol_term(+el.dataset.term, "paste", String(t)), () => {});
+      return;
+    }
+    if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+    e.preventDefault();
+    const mods = (e.shiftKey ? 1 : 0) + (e.altKey ? 2 : 0) + (e.ctrlKey ? 4 : 0) + (e.metaKey ? 8 : 0);
+    __ol_term(+el.dataset.term, "key", e.key, mods, e.key.length <= 2 ? e.key : "");
+  }, true);
+  document.addEventListener("paste", e => {
+    const el = termOf(e.target);
+    if (!el) return;
+    e.preventDefault();
+    __ol_term(+el.dataset.term, "paste", e.clipboardData ? e.clipboardData.getData("text") : "");
+  }, true);
+  document.addEventListener("focusin", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", true); }, true);
+  document.addEventListener("focusout", e => { const el = termOf(e.target); if (el) __ol_term(+el.dataset.term, "focus", false); }, true);
   window.olhost = host;
   // focus, from the start (ol-dom.js sets host.act as it loads, right after this)
   window.addEventListener("focus", () => host.act && host.act({ focused: [[true]] }));
