@@ -1,0 +1,83 @@
+80 24
+80
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;24r[?12h[?12l[22;2t[22;1t48
+[27m[23m[29m[m[H[2J[?25l[24;1H"long.txt"13
+ 200L, 15900B83
+[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?2003
+[1;1H[38;5;130m  1 [mline   0: the quick brown fox jumps over the lazy dog
+[38;5;130m  2 [mline   1: the quick brown fox jumps over the lazy dog x[2;60H[K[3;1H[38;5;130m  3 [mline   2: the quick brown fox jumps over the lazy dog xx[3;61H[K[4;1H[38;5;130m  4 [mline   3: the quick brown fox jumps over the lazy dog xxx
+[38;5;130m  5 [mline   4: the quick brown fox jumps over the lazy dog xxxx
+[38;5;130m  6 [mline   5: the quick brown fox jumps over the lazy dog xxxxx
+[38;5;130m  7 [mline   6: the quick brown fox jumps over the lazy dog xxxxxx
+[38;5;130m  8 [mline   7: the quick brown fox jumps over the lazy dog xxxxxxx
+[38;5;130m  9 [mline   8: the quick brown fox jumps over the lazy dog xxxxxxxx
+[38;5;130m 10 [mline   9: the quick brown fox jumps over the lazy dog xxxxxxxxx
+[38;5;130m 11 [mline  10: the quick brown fox jumps over the lazy dog xxxxxxxxxx
+[38;5;130m 12 [mline  11: the quick brown fox jumps over the lazy dog xxxxxxxxxxx
+[38;5;130m 13 [mline  12: the quick brown fox jumps over the lazy dog xxxxxxxxxxxx
+[38;5;130m 14 [mline  13: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxx
+[38;5;130m 15 [mline  14: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxx
+[38;5;130m 16 [mline  15: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxx
+[38;5;130m 17 [mline  16: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxx
+[38;5;130m 18 [mline  17: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxx
+[38;5;130m 19 [mline  18: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxx
+[38;5;130m 20 [mline  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx
+[38;5;130m 21 [mline  20: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxx
+[38;5;130m 22 [mline  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+[38;5;130m 23 [mline  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[1;5H[?25h[?4m1715
+[?25l[27m[23m[29m[m[H[2J[1;1H[38;5;130m 22 [mline  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+[38;5;130m 23 [mline  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[3;1H[38;5;130m 24 [mline  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[4;1H[38;5;130m    [mx
+[38;5;130m 25 [mline  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[6;1H[38;5;130m    [mxx
+[38;5;130m 26 [mline  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[8;1H[38;5;130m    [mxxx
+[38;5;130m 27 [mline  26: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[10;1H[38;5;130m    [mxxxx
+[38;5;130m 28 [mline  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[12;1H[38;5;130m    [mxxxxx
+[38;5;130m 29 [mline  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[14;1H[38;5;130m    [mxxxxxx
+[38;5;130m 30 [mline  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[16;1H[38;5;130m    [mxxxxxxx
+[38;5;130m 31 [mline  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[18;1H[38;5;130m    [mxxxxxxxx
+[38;5;130m 32 [mline  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[20;1H[38;5;130m    [mxxxxxxxxx
+[38;5;130m 33 [mline  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[22;1H[38;5;130m    [mxxxxxxxxxx
+[38;5;130m 34 [mline  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[23;2H[38;5;130m   [m[94m@                                                                           [1;5H[?25h1484
+[?25l[1;23r[m[1;1H[18M[1;24r[5;2H[38;5;130m34[m[1Cline  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[6;1H[38;5;130m    [mxxxxxxxxxxx
+[38;5;130m 35 [mline  34: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[8;1H[38;5;130m    [mxxxxxxxxxxxx
+[38;5;130m 36 [mline  35: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[10;1H[38;5;130m    [mxxxxxxxxxxxxx
+[38;5;130m 37 [mline  36: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[12;1H[38;5;130m    [mxxxxxxxxxxxxxx
+[38;5;130m 38 [mline  37: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[14;1H[38;5;130m    [mxxxxxxxxxxxxxxx
+[38;5;130m 39 [mline  38: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[16;1H[38;5;130m    [mxxxxxxxxxxxxxxxx
+[38;5;130m 40 [mline  39: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[18;1H[38;5;130m    [mxxxxxxxxxxxxxxxxx
+[38;5;130m 41 [mline  40: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[20;1H[38;5;130m    [mxxxxxxxxxxxxxxxxxx
+[38;5;130m 42 [mline  41: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[22;1H[38;5;130m    [mxxxxxxxxxxxxxxxxxxx
+[38;5;130m 43 [mline  42: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[23;2H[38;5;130m   [m[94m@                                                                           [1;5H[?25h1772
+[?25l[27m[23m[29m[m[H[2J[1;1H[38;5;130m 20 [mline  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx
+[38;5;130m 21 [mline  20: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxx
+[38;5;130m 22 [mline  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+[38;5;130m 23 [mline  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[5;1H[38;5;130m 24 [mline  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[6;1H[38;5;130m    [mx
+[38;5;130m 25 [mline  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[8;1H[38;5;130m    [mxx
+[38;5;130m 26 [mline  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[10;1H[38;5;130m    [mxxx
+[38;5;130m 27 [mline  26: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[12;1H[38;5;130m    [mxxxx
+[38;5;130m 28 [mline  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[14;1H[38;5;130m    [mxxxxx
+[38;5;130m 29 [mline  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[16;1H[38;5;130m    [mxxxxxx
+[38;5;130m 30 [mline  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[18;1H[38;5;130m    [mxxxxxxx
+[38;5;130m 31 [mline  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[20;1H[38;5;130m    [mxxxxxxxx
+[38;5;130m 32 [mline  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[22;1H[38;5;130m    [mxxxxxxxxx
+[38;5;130m 33 [mline  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[23;2H[38;5;130m   [m[94m@                                                                           [21;5H[?25h1103
+[?25l[m[1;2H[38;5;130m42[m[7C41[65Cxxxx[2;1H[38;5;130m   [m[1Cxxxxxxxxxxxxxxxxxxx[2;25H[K[3;2H[38;5;130m43[m[7C42[67Cxx[4;1H[38;5;130m   [m[1Cxxxxxxxxxxxxxxxxxxxx[4;25H[K[5;2H[38;5;130m4[m[8C4[68Cxx[6;1H[38;5;130m [m[4Cxxxxxxxxxxxxxxxxxxxx[7;2H[38;5;130m4[m[8C4[68Cxx[8;1H[38;5;130m [m[5Cxxxxxxxxxxxxxxxxxxxx[9;2H[38;5;130m4[m[8C4[68Cxx[10;1H[38;5;130m [m[6Cxxxxxxxxxxxxxxxxxxxx[11;2H[38;5;130m4[m[8C4[68Cxx[12;1H[38;5;130m [m[7Cxxxxxxxxxxxxxxxxxxxx[13;2H[38;5;130m4[m[8C4[68Cxx[14;1H[38;5;130m [m[8Cxxxxxxxxxxxxxxxxxxxx[15;2H[38;5;130m4[m[8C4[68Cxx[16;1H[38;5;130m [m[9Cxxxxxxxxxxxxxxxxxxxx[17;2H[38;5;130m5[m[8C4[68Cxx[18;1H[38;5;130m [m[10Cxxxxxxxxxxxxxxxxxxxx[19;2H[38;5;130m5[m[8C5[19;59H[K[20;2H[38;5;130m52[m[1Cline  51: the quick brown fox jumps over the lazy dog x[21;2H[38;5;130m53[m[7C52[21;61H[K[22;2H[38;5;130m54[m[1Cline  53: the quick brown fox jumps over the lazy dog xxx[23;2H[38;5;130m55[m[1Cline  54: the quick brown fox jumps over the lazy dog xxxx[23;63H[K[11;5H[?25h630
+[?25l[1;23r[1;1H[2M[1;24r[22;1H[38;5;130m 56 [mline  55: the quick brown fox jumps over the lazy dog xxxxx
+[38;5;130m 57 [mline  56: the quick brown fox jumps over the lazy dog xxxxxx[9;5H[?25h[?25l[1;23r[1;1H[2M[1;24r[22;1H[38;5;130m 58 [mline  57: the quick brown fox jumps over the lazy dog xxxxxxx
+[38;5;130m 59 [mline  58: the quick brown fox jumps over the lazy dog xxxxxxxx[7;5H[?25h[?25l[1;23r[1;1H[2M[1;24r[22;1H[38;5;130m 60 [mline  59: the quick brown fox jumps over the lazy dog xxxxxxxxx
+[38;5;130m 61 [mline  60: the quick brown fox jumps over the lazy dog xxxxxxxxxx[5;5H[?25h375
+[?25l[1;23r[1;1H[2L[1;24r[1;1H[38;5;130m 44 [mline  43: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[2;1H[38;5;130m    [mxxxxxxxxxxxxxxxxxxxxx[7;5H[?25h[?25l[1;23r[1;1H[2L[1;24r[1;1H[38;5;130m 43 [mline  42: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx[2;1H[38;5;130m    [mxxxxxxxxxxxxxxxxxxxx[9;5H[?25h1032
+[?25l[1;1H[38;5;130m190[m[6C189[67Cxx[2;1H[38;5;130m [m[2;22H[K[3;1H[38;5;130m191[m[6C190[67Cxx[4;1H[38;5;130m [m[4;23H[K[5;1H[38;5;130m192[m[6C191[67Cxx[6;1H[38;5;130m [m[6;24H[K[7;1H[38;5;130m193[m[6C192[67Cxx[8;1H[38;5;130m [m[8;25H[K[9;1H[38;5;130m194[m[6C193[67Cxx[10;1H[38;5;130m [m[10;26H[K[11;1H[38;5;130m195[m[6C194[67Cxx[12;1H[38;5;130m [m[12;27H[K[13;1H[38;5;130m196[m[6C195[67Cxx[14;1H[38;5;130m [m[14;28H[K[15;1H[38;5;130m197[m[6C196[67Cxx[16;1H[38;5;130m [m[16;29H[K[17;1H[38;5;130m198[m[6C197[46Cxxxxxxxxxxxxxxxxxxxxxxx[18;1H[38;5;130m   [m[1Cxxxxxxxxxxxxxxxxxxxxxxxxx[18;31H[K[19;1H[38;5;130m199[m[6C198[48Cxxxxxxxxxxxxxxxxxxxxx[20;1H[38;5;130m   [m[1Cxxxxxxxxxxxxxxxxxxxxxxxxxx[20;31H[K[21;1H[38;5;130m200[m[6C199[50Cxxxxxxxxxxxxxxxxxxx[22;1H[38;5;130m   [m[1Cxxxxxxxxxxxxxxxxxxxxxxxxxxx[22;32H[K[23;1H[94m~                                                                               [21;5H[?25h1525
+[?25l[m[1;1H[38;5;130m  1[m[6C  0[1;59H[K[2;3H[38;5;130m2[m[1Cline   1: the quick brown fox jumps over the lazy dog x
+[38;5;130m  3[m[6C  2[3;61H[K[4;3H[38;5;130m4[m[1Cline   3: the quick brown fox jumps over the lazy dog xxx
+[38;5;130m  5[m[6C  4[5;63H[K[6;3H[38;5;130m6[m[1Cline   5: the quick brown fox jumps over the lazy dog xxxxx
+[38;5;130m  7[m[6C  6[7;65H[K[8;3H[38;5;130m8[m[1Cline   7: the quick brown fox jumps over the lazy dog xxxxxxx
+[38;5;130m  9[m[6C  8[9;67H[K[10;2H[38;5;130m10[m[1Cline   9: the quick brown fox jumps over the lazy dog xxxxxxxxx
+[38;5;130m 11[m[6C 10[11;69H[K[12;2H[38;5;130m12[m[1Cline  11: the quick brown fox jumps over the lazy dog xxxxxxxxxxx
+[38;5;130m 13[m[6C 12[13;71H[K[14;2H[38;5;130m14[m[1Cline  13: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxx
+[38;5;130m 15[m[6C 14[15;73H[K[16;2H[38;5;130m16[m[1Cline  15: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxx
+[38;5;130m 17[m[6C 16[17;75H[K[18;2H[38;5;130m18[m[1Cline  17: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxx
+[38;5;130m 1[m[7C 1[19;77H[K[20;2H[38;5;130m20[m[1Cline  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx
+[38;5;130m 21[m[6C 20[21;79H[K[22;2H[38;5;130m22[m[1Cline  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+[38;5;130m 23 [mline  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[1;5H[?25h20
+[?25l[24;1H/fox 1111
+[31msearch hit BOTTOM, continuing at TOP[m[97m[41mE486: Pattern not found: fox 1[m[24;31H[K[1;5H[?25h

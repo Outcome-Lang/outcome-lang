@@ -1,0 +1,50 @@
+80 24
+80
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;24r[?12h[?12l[22;2t[22;1t48
+[27m[23m[29m[m[H[2J[?25l[24;1H"long.txt"13
+ 200L, 15900B69
+[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c14
+]10;?]11;?1589
+[1;1Hline   0: the quick brown fox jumps over the lazy dog
+line   1: the quick brown fox jumps over the lazy dog x[2;56H[K[3;1Hline   2: the quick brown fox jumps over the lazy dog xx[3;57H[K[4;1Hline   3: the quick brown fox jumps over the lazy dog xxx
+line   4: the quick brown fox jumps over the lazy dog xxxx
+line   5: the quick brown fox jumps over the lazy dog xxxxx
+line   6: the quick brown fox jumps over the lazy dog xxxxxx
+line   7: the quick brown fox jumps over the lazy dog xxxxxxx
+line   8: the quick brown fox jumps over the lazy dog xxxxxxxx
+line   9: the quick brown fox jumps over the lazy dog xxxxxxxxx
+line  10: the quick brown fox jumps over the lazy dog xxxxxxxxxx
+line  11: the quick brown fox jumps over the lazy dog xxxxxxxxxxx
+line  12: the quick brown fox jumps over the lazy dog xxxxxxxxxxxx
+line  13: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxx
+line  14: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxx
+line  15: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxx
+line  16: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxx
+line  17: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxx
+line  18: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxx
+line  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx
+line  20: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxx
+line  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+line  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[1;1H[?25h[?4m6
+[5;1H43
+[?25l[24;1H[1m-- INSERT --[m[24;13H[K17
+[24;1H[K[6;17H85
+[6;23r[6;1H[L[1;24r[6;1Hnew line here 日本[24;1H[1m-- INSERT --[6;19H[?25h19
+[?25l[m[24;1H[K137
+[6;17H[?25h[?25l[6;23r[23;1H
+[1;24r[23;1Hline  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx[6;1H[?25h26
+[?25l[24;1H3 fewer lines311
+[6;23r[6;1H[3M[1;24r[21;1Hline  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx
+line  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxx
+line  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxx[24;1H[K[24;1H3 fewer lines[6;1H[?25h34
+[?25l[24;3Hmore lines[24;13H[K255
+[7;23r[7;1H[3L[1;24r[7;1Hline   5: the quick brown fox jumps over the lazy dog xxxxx
+line   6: the quick brown fox jumps over the lazy dog xxxxxx
+line   7: the quick brown fox jumps over the lazy dog xxxxxxx[24;1H[K[24;1H3 more lines[7;1H[?25h29
+[?25l[24;1H[1m-- INSERT --99
+[m[24;1H[K[7;14H[7;23r[7;1H[L[1;24r[7;1Hinserted above[24;1H[1m-- INSERT --[7;15H[?25h19
+[?25l[m[24;1H[K42
+[7;14H[?25h[?25l[7;14H[K[7;13H[?25h62
+[?25l[24;1H1 change; before #6  0 seconds ago[7;14He[?25h35
+[?25l[24;1H[K[24;1H:s/fox/FOX/51
+[97m[41mE486: Pattern not found: fox[7;14H[?25h

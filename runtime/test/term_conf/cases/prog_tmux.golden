@@ -1,0 +1,66 @@
+size 90 28
+cursor 29 26
+pendwrap 0
+alt 1
+region 0 27
+modes cursor=1 wrap=1 appcur=1 paste=1 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=1
+title ""
+bell 0
+reply "\x1b[>0;276;0c"
+row 0 "17                                           │lrwxrwxrwx   1 root root    8 Oct 20 21:32 s"
+style 0 45-45 0:2:-1
+row 1 "18                                           │bin -> usr/sbin"
+style 1 45-45 0:2:-1
+row 2 "19                                           │drwxr-xr-x   2 root root 4096 Oct 20 21:32 s"
+style 2 45-45 0:2:-1
+row 3 "20                                           │rv"
+style 3 45-45 0:2:-1
+row 4 "21                                           │dr-xr-xr-x  12 root root    0 Oct 26 21:10 s"
+style 4 45-45 0:2:-1
+row 5 "22                                           │ys"
+style 5 45-45 0:2:-1
+row 6 "23                                           │drwxrwxrwt   1 root root 4096 Oct 26 21:10 t"
+style 6 45-45 0:2:-1
+row 7 "24                                           │mp"
+style 7 45-45 0:2:-1
+row 8 "25                                           │drwxr-xr-x   1 root root 4096 Oct 20 21:32 u"
+style 8 45-45 0:2:-1
+row 9 "26                                           │sr"
+style 9 45-45 0:2:-1
+row 10 "27                                           │drwxr-xr-x   1 root root 4096 Oct 20 21:32 v"
+style 10 45-45 0:2:-1
+row 11 "28                                           │ar"
+style 11 45-45 0:2:-1
+row 12 "29                                           │root@ee66cd72be73:/tmp/work#"
+style 12 45-45 0:2:-1
+row 13 "30                                           ├────────────────────────────────────────────"
+style 13 45-45 0:2:-1
+row 14 "31                                           │89"
+style 14 45-45 0:2:-1
+row 15 "32                                           │90"
+style 15 45-45 0:2:-1
+row 16 "33                                           │91"
+style 16 45-45 0:2:-1
+row 17 "34                                           │92"
+style 17 45-45 0:2:-1
+row 18 "35                                           │93"
+style 18 45-45 0:2:-1
+row 19 "36                                           │94"
+style 19 45-45 0:2:-1
+row 20 "37                                           │95"
+style 20 45-45 0:2:-1
+row 21 "38                                           │96"
+style 21 45-45 0:2:-1
+row 22 "39                                           │97"
+style 22 45-45 0:2:-1
+row 23 "40                                           │98"
+style 23 45-45 0:2:-1
+row 24 "root@ee66cd72be73:/tmp/work# echo back       │99"
+style 24 45-45 0:2:-1
+row 25 "back                                         │100"
+style 25 45-45 0:2:-1
+row 26 "root@ee66cd72be73:/tmp/work#                 │root@ee66cd72be73:/tmp/work#"
+style 26 45-45 0:2:-1
+row 27 "[0] 0:bash*                                                 \"ee66cd72be73\" 21:10 26-Oct-26"
+style 27 0-89 0:0:2
+sbcount 0

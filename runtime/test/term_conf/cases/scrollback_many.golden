@@ -1,0 +1,25 @@
+size 10 4
+cursor 5 3
+pendwrap 0
+alt 0
+region 0 3
+modes cursor=1 wrap=1 appcur=0 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "LLLLL"
+row 1 "MMMMM"
+row 2 "NNNNN"
+row 3 "OOOOO"
+sbcount 11
+sb 0 "AAAAA"
+sb 1 "BBBBB"
+sb 2 "CCCCC"
+sb 3 "DDDDD"
+sb 4 "EEEEE"
+sb 5 "FFFFF"
+sb 6 "GGGGG"
+sb 7 "HHHHH"
+sb 8 "IIIII"
+sb 9 "JJJJJ"
+sb 10 "KKKKK"
