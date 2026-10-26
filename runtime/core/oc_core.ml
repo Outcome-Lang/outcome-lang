@@ -22898,10 +22898,28 @@ let int_col cp r k =
 let an_iz cp =
   BV (izsym (an_R cp))
 
-(** val an_cs : cplan -> rel -> int -> shape **)
+(** val col_lim :
+    cplan -> ((rel * int) * int) list -> rel -> int -> int option **)
 
-let an_cs cp r k =
-  if int_col cp r k then SN (an_iz cp) else SL (an_sz cp r)
+let col_lim cp lims r k =
+  if mem0 r (an_pl cp).ip_hs
+  then None
+  else option_map snd
+         (find (fun l0 ->
+           (&&)
+             ((fun (a : string) b -> a == b || String.equal a b)
+               (fst (fst l0)) r)
+             ((=) (snd (fst l0)) k))
+           lims)
+
+(** val an_cs : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
+
+let an_cs cp lims r k =
+  if int_col cp r k
+  then SN (an_iz cp)
+  else (match col_lim cp lims r k with
+        | Some b -> SL (BC b)
+        | None -> SL (an_sz cp r))
 
 (** val an_kz : (rel * int list) list -> rel -> int list list **)
 
@@ -22911,27 +22929,30 @@ let an_kz keys r =
       (fun (a : string) b -> a == b || String.equal a b) (fst k) r) keys)
 
 (** val an_rb :
-    cplan -> (rel * int list) list -> rule -> (bexp * bexp) * bexp **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
+    (bexp * bexp) * bexp **)
 
-let an_rb cp keys r =
+let an_rb cp keys lims r =
   rbd
-    (rbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp)
-      (an_MC cp) (an_n cp) (an_lg cp) r)
+    (rbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims) (an_A cp)
+      (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)
 
 (** val an_nb :
-    cplan -> (rel * int list) list -> nplan -> ((bexp * bexp) * bexp) * bexp **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
+    ((bexp * bexp) * bexp) * bexp **)
 
-let an_nb cp keys np =
+let an_nb cp keys lims np =
   nbd
-    (dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp) (an_L cp)
-      (an_MC cp) (an_n cp) (an_lg cp) np)
+    (dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims) (an_A cp)
+      (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np)
 
-(** val an_scbs : cplan -> (rel * int list) list -> bexp list **)
+(** val an_scbs :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list **)
 
-let an_scbs cp keys =
+let an_scbs cp keys lims =
   map (fun p ->
     stratB (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp)
-      (an_rb cp keys) (an_lg cp) (fst p))
+      (an_rb cp keys lims) (an_lg cp) (fst p))
     cp.cp_strata
 
 (** val an_NI : bexp **)
@@ -22954,11 +22975,12 @@ let an_CTM cp =
 let an_FI cp =
   fSb (an_A cp) (an_L cp) (BV 0)
 
-(** val an_FD : cplan -> (rel * int list) list -> bexp **)
+(** val an_FD :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp **)
 
-let an_FD cp keys =
+let an_FD cp keys lims =
   BMax ((fSb (an_A cp) (an_L cp) (BV 0)),
-    (maxb (map (nfB (an_nb cp keys)) (an_pl cp).ip_next)))
+    (maxb (map (nfB (an_nb cp keys lims)) (an_pl cp).ip_next)))
 
 (** val an_FO : cplan -> bexp **)
 
@@ -22970,43 +22992,48 @@ let an_FO cp =
 let an_DL cp =
   BAdd ((BC (add (length (an_KS cp)) (length (an_pl cp).ip_next))), an_NI)
 
-(** val an_W : cplan -> (rel * int list) list -> bexp **)
+(** val an_W :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp **)
 
-let an_W cp keys =
+let an_W cp keys lims =
   istB (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) (an_KS cp)
-    (an_nb cp keys) (an_CTM cp) (an_lg cp) (an_DL cp) an_NI an_NS (an_FI cp)
-    (an_FD cp keys) (an_FO cp) (an_D cp) (an_pl cp) cp.cp_strata
-    (an_scbs cp keys)
+    (an_nb cp keys lims) (an_CTM cp) (an_lg cp) (an_DL cp) an_NI an_NS
+    (an_FI cp) (an_FD cp keys lims) (an_FO cp) (an_D cp) (an_pl cp)
+    cp.cp_strata (an_scbs cp keys lims)
 
-(** val gcntb : cplan -> (rel * int list) list -> rule list -> bexp **)
+(** val gcntb :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule list
+    -> bexp **)
 
-let gcntb cp keys rs =
-  match gbounds (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp)
+let gcntb cp keys lims rs =
+  match gbounds (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims) (an_A cp)
           (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) rs with
   | Some gs -> gcnt gs
   | None -> BC 0
 
-(** val an_TB : cplan -> (rel * int list) list -> bexp **)
+(** val an_TB :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp **)
 
-let an_TB cp keys =
+let an_TB cp keys lims =
   sumb
-    (an_NI :: ((sumb (map (naB (an_nb cp keys)) (an_pl cp).ip_next)) :: (
-    (sumb (map (nrB (an_nb cp keys)) (an_pl cp).ip_next)) :: ((sumb
-                                                                (map
-                                                                  (an_ct cp)
-                                                                  (an_pl cp).ip_outs)) :: (
+    (an_NI :: ((sumb (map (naB (an_nb cp keys lims)) (an_pl cp).ip_next)) :: (
+    (sumb (map (nrB (an_nb cp keys lims)) (an_pl cp).ip_next)) :: ((sumb
+                                                                    (map
+                                                                    (an_ct cp)
+                                                                    (an_pl cp).ip_outs)) :: (
     (sumb
       (map
-        (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp)
+        (rsols (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims) (an_A cp)
           (an_L cp) (an_MC cp) (an_n cp))
         (an_srules cp))) :: ((sumb
-                               (map (fun p -> nfS (an_rb cp keys) (fst p))
+                               (map (fun p ->
+                                 nfS (an_rb cp keys lims) (fst p))
                                  cp.cp_strata)) :: ((sumb
                                                       (map (fun r -> BAdd
                                                         ((isols (an_ct cp)
                                                            (an_sz cp)
                                                            (an_kz keys)
-                                                           (an_cs cp)
+                                                           (an_cs cp lims)
                                                            (an_A cp)
                                                            (an_L cp)
                                                            (an_MC cp)
@@ -23014,14 +23041,14 @@ let an_TB cp keys =
                                                         (rsols (an_ct cp)
                                                           (an_sz cp)
                                                           (an_kz keys)
-                                                          (an_cs cp)
+                                                          (an_cs cp lims)
                                                           (an_A cp) (an_L cp)
                                                           (an_MC cp)
                                                           (an_n cp) r)))
                                                         (an_nrules cp))) :: (
     (sumb
-      (map (fun np -> BAdd ((gcntb cp keys np.np_gens),
-        (gcntb cp keys (cands0 np)))) (an_pl cp).ip_next)) :: []))))))))
+      (map (fun np -> BAdd ((gcntb cp keys lims np.np_gens),
+        (gcntb cp keys lims (cands0 np)))) (an_pl cp).ip_next)) :: []))))))))
 
 (** val ctc : cplan -> rel -> bexp -> bcon list **)
 
@@ -23057,29 +23084,32 @@ let an_base cp =
          else if mem0 x (an_pl cp).ip_hs then BC 0 else ilb (an_R cp) x)))
     (an_R cp)
 
-(** val an_derived : cplan -> (rel * int list) list -> bcon list **)
+(** val an_derived :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
-let an_derived cp keys =
+let an_derived cp keys lims =
   flat_map (fun p ->
     let sp = fst p in
     app
       (flat_map (fun h ->
         ctc cp h
           (sumb
-            (map (rkB (an_rb cp keys))
+            (map (rkB (an_rb cp keys lims))
               (filter (fun r ->
                 (fun (a : string) b -> a == b || String.equal a b) r.head h)
                 sp.sp_rules))))
         sp.sp_heads)
-      (flat_map (fun r -> szc cp r.head (rzB (an_rb cp keys) r)) sp.sp_rules))
+      (flat_map (fun r -> szc cp r.head (rzB (an_rb cp keys lims) r))
+        sp.sp_rules))
     cp.cp_strata
 
-(** val an_cons : cplan -> (rel * int list) list -> bcon list **)
+(** val an_cons :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
-let an_cons cp keys =
+let an_cons cp keys lims =
   app (an_base cp)
-    (app (an_derived cp keys) ((CLog ((lgsym (an_R cp)),
-      (an_TB cp keys))) :: []))
+    (app (an_derived cp keys lims) ((CLog ((lgsym (an_R cp)),
+      (an_TB cp keys lims))) :: []))
 
 (** val subR : cplan -> rel list -> bool **)
 
@@ -23096,9 +23126,11 @@ let rule_okb cp x r =
      | Some h -> (fun (a : string) b -> a == b || String.equal a b) r.head h
      | None -> true)
 
-(** val sp_okb : cplan -> (rel * int list) list -> splan -> bool **)
+(** val sp_okb :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> splan ->
+    bool **)
 
-let sp_okb cp keys sp =
+let sp_okb cp keys lims sp =
   (&&)
     ((&&)
       ((&&)
@@ -23116,36 +23148,40 @@ let sp_okb cp keys sp =
     (forallb (fun r ->
       (&&) ((&&) (rule_okb cp None r) (mem0 r.head sp.sp_heads))
         (is_some
-          (rbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp)
-            (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)))
+          (rbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims)
+            (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)))
       sp.sp_rules)
 
-(** val np_okb : cplan -> (rel * int list) list -> nplan -> bool **)
+(** val np_okb :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
+    bool **)
 
-let np_okb cp keys np =
+let np_okb cp keys lims np =
   (&&)
     ((&&)
       ((&&)
         ((&&)
           (is_some
-            (dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp) (an_A cp)
-              (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np))
+            (dbound (an_ct cp) (an_sz cp) (an_kz keys) (an_cs cp lims)
+              (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np))
           (mem0 np.np_rel (an_R cp)))
         (subR cp (np_reads np)))
       (forallb (rule_okb cp (Some np.np_rel)) (app np.np_gens (cands0 np))))
     (forallb (fun k -> subR cp (body_rels (snd k))) np.np_keeps)
 
-(** val an_ok : cplan -> (rel * int list) list -> bool **)
+(** val an_ok :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bool **)
 
-let an_ok cp keys =
+let an_ok cp keys lims =
   (&&)
     ((&&)
       ((&&)
         ((&&)
           ((&&)
             ((&&)
-              ((&&) (forallb (fun p -> sp_okb cp keys (fst p)) cp.cp_strata)
-                (forallb (np_okb cp keys) (an_pl cp).ip_next))
+              ((&&)
+                (forallb (fun p -> sp_okb cp keys lims (fst p)) cp.cp_strata)
+                (forallb (np_okb cp keys lims) (an_pl cp).ip_next))
               (subR cp (an_pl cp).ip_nix))
             (subR cp (an_pl cp).ip_outs))
           (subR cp (an_pl cp).ip_hs))
@@ -23154,17 +23190,22 @@ let an_ok cp keys =
     (forallb (fun d -> (<=) (length d.rcols) (an_A cp)) (an_D cp))
 
 (** val ints_vals :
-    cplan -> Big_int_Z.big_int -> rel -> int -> value list -> bool **)
+    cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int ->
+    value list -> bool **)
 
-let rec ints_vals cp zl r k = function
+let rec ints_vals cp lims zl r k = function
 | [] -> true
 | v :: vs' ->
   (&&)
-    ((||) (negb (int_col cp r k))
-      (match v with
-       | VInt z0 -> Z.leb (Z.abs z0) zl
-       | _ -> false))
-    (ints_vals cp zl r (Stdlib.Int.succ k) vs')
+    ((&&)
+      ((||) (negb (int_col cp r k))
+        (match v with
+         | VInt z0 -> Z.leb (Z.abs z0) zl
+         | _ -> false))
+      (match col_lim cp lims r k with
+       | Some b -> (<=) (vsize v) b
+       | None -> true))
+    (ints_vals cp lims zl r (Stdlib.Int.succ k) vs')
 
 type inputs_ok0 = __
 
@@ -23248,24 +23289,26 @@ let limitsN cp s nin nst zl one0 j =
           j)
 
 (** val sandbox_symbols :
-    cplan -> (rel * int list) list -> Big_int_Z.big_int -> Big_int_Z.big_int
-    -> Big_int_Z.big_int -> Big_int_Z.big_int -> int -> Big_int_Z.big_int **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list ->
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> int -> Big_int_Z.big_int **)
 
-let sandbox_symbols cp keys s nin nst zl =
-  solveN (an_cons cp keys) (limitsN cp s nin nst zl one_per_event)
+let sandbox_symbols cp keys lims s nin nst zl =
+  solveN (an_cons cp keys lims) (limitsN cp s nin nst zl one_per_event)
 
 (** val sandbox_ok :
-    cplan -> (rel * int list) list -> (int -> Big_int_Z.big_int) -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+    Big_int_Z.big_int) -> bool **)
 
-let sandbox_ok cp keys sg =
-  (&&) (an_ok cp keys) (checkN (an_cons cp keys) sg)
+let sandbox_ok cp keys lims sg =
+  (&&) (an_ok cp keys lims) (checkN (an_cons cp keys lims) sg)
 
 (** val sandbox_W :
-    cplan -> (rel * int list) list -> (int -> Big_int_Z.big_int) ->
-    Big_int_Z.big_int **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+    Big_int_Z.big_int) -> Big_int_Z.big_int **)
 
-let sandbox_W cp keys sg =
-  bevalN sg (an_W cp keys)
+let sandbox_W cp keys lims sg =
+  bevalN sg (an_W cp keys lims)
 
 (** val vals_okb : (int -> Big_int_Z.big_int) -> value list -> bool **)
 
@@ -23277,16 +23320,19 @@ let vals_okb sg vs =
 let keys_okb keys d =
   forallb (fun k -> key_check d (fst k) (snd k)) keys
 
-(** val ints_okb : cplan -> (int -> Big_int_Z.big_int) -> db -> bool **)
+(** val ints_okb :
+    cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) -> db ->
+    bool **)
 
-let ints_okb cp sg d =
+let ints_okb cp lims sg d =
   forallb (fun f ->
-    ints_vals cp (Z.of_N (sg (izsym (an_R cp)))) (fst f) 0 (snd f)) d
+    ints_vals cp lims (Z.of_N (sg (izsym (an_R cp)))) (fst f) 0 (snd f)) d
 
 (** val inputs_okb :
-    cplan -> (rel * int list) list -> (int -> Big_int_Z.big_int) -> db -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+    Big_int_Z.big_int) -> db -> bool **)
 
-let inputs_okb cp keys sg inputs =
+let inputs_okb cp keys lims sg inputs =
   (&&)
     ((&&)
       ((&&)
@@ -23302,17 +23348,17 @@ let inputs_okb cp keys sg inputs =
               (bevalN sg (ilb (an_R cp) r)))
             (an_R cp)))
         (keys_okb keys inputs))
-      (ints_okb cp sg inputs))
+      (ints_okb cp lims sg inputs))
     (forallb (fun f ->
       (&&) ((&&) (mem0 (fst f) (an_R cp)) ((<=) (length (snd f)) (an_A cp)))
         (vals_okb sg (snd f)))
       inputs)
 
 (** val commit_okb :
-    cplan -> (rel * int list) list -> (int -> Big_int_Z.big_int) -> db -> db
-    -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+    Big_int_Z.big_int) -> db -> db -> bool **)
 
-let commit_okb cp keys sg s' adds =
+let commit_okb cp keys lims sg s' adds =
   (&&) (forallb (fun k -> key_inc adds s' (fst k) (snd k)) keys)
     (match adds with
      | [] -> true
@@ -23322,12 +23368,13 @@ let commit_okb cp keys sg s' adds =
            (N.leb (N.of_nat (length s'))
              (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
            (forallb (fun f -> vals_okb sg (snd f)) adds))
-         (ints_okb cp sg adds))
+         (ints_okb cp lims sg adds))
 
 (** val state_okb :
-    cplan -> (rel * int list) list -> (int -> Big_int_Z.big_int) -> db -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+    Big_int_Z.big_int) -> db -> bool **)
 
-let state_okb cp keys sg s =
+let state_okb cp keys lims sg s =
   (&&)
     ((&&)
       ((&&)
@@ -23336,6 +23383,6 @@ let state_okb cp keys sg s =
             (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
           (db_okb (an_D cp) s))
         (keys_okb keys s))
-      (ints_okb cp sg s))
+      (ints_okb cp lims sg s))
     (forallb (fun f ->
       (&&) (mem0 (fst f) (an_pl cp).ip_nh) (vals_okb sg (snd f))) s)

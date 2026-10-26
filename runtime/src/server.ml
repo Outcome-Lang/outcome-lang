@@ -579,9 +579,39 @@ type limits = { in_facts : int; st_facts : int; width : int; vsize : int; int_ma
 let limits : limits option ref = ref None
 
 (* the sandbox's plan, its symbols, and its bound *)
-type sbox = { sb_cp : cplan; sb_keys : (rel * int list) list; sb_sg : int -> Big_int_Z.big_int; sb_w : Big_int_Z.big_int }
+type sbox = {
+  sb_cp : cplan;
+  sb_keys : (rel * int list) list;
+  sb_lims : ((rel * int) * int) list;
+  sb_sg : int -> Big_int_Z.big_int;
+  sb_w : Big_int_Z.big_int;
+}
 
 let sbox : sbox option ref = ref None
+
+(* The column limits the bound may use: column [k] of a state relation whose
+   proved property says [len(x) <= n] of its [k]-th variable, at the top of
+   its conjunctions, as a limit on the value's size. Like the keys, they are
+   checked on what each tick commits (CostCheck.commit_okb), so the bound
+   does not rest on how they were found. *)
+let column_limits (p : Elab.program) : ((rel * int) * int) list =
+  let rec conj = function EBin (OAnd, a, b) -> conj a @ conj b | e -> [ e ] in
+  let rec guards = function PfAnd (a, b) -> guards a @ guards b | PfGuard e -> conj e | _ -> [] in
+  let size_of_len n = vsize (VStr (String.make n 'a')) in
+  List.sort_uniq compare
+    (List.concat_map
+       (fun (r, (pr : prop)) ->
+         if not (is_state p r) then []
+         else
+           List.filter_map
+             (function
+               | EBin (OLe, EUn (OStrLen, EVar x), EConst (VInt z, _)) when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0 -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z))
+                   | None -> None)
+               | _ -> None)
+             (guards pr.pbody))
+       p.Elab.props)
 
 (* what [ol run --sandbox] asks for; the width and name come from the
    program's declarations *)
@@ -832,9 +862,9 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
   match !sbox with
-  | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_sg inputs) ->
+  | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
   | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
       failed "This request would take the full evaluator, which a sandbox does not run\n"
@@ -1785,19 +1815,20 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        let keys =
          List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
        in
-       if not (an_ok cp keys) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
+       let lims = column_limits p in
+       if not (an_ok cp keys lims) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
        let n = Big_int_Z.big_int_of_int in
-       let sg = sandbox_symbols cp keys (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
-       if not (sandbox_ok cp keys sg) then refuse "the bound's symbols do not meet its constraints";
-       let w = sandbox_W cp keys sg in
+       let sg = sandbox_symbols cp keys lims (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+       if not (sandbox_ok cp keys lims sg) then refuse "the bound's symbols do not meet its constraints";
+       let w = sandbox_W cp keys lims sg in
        Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
          (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
        if Big_int_Z.gt_big_int w (n !tick_limit) then
          refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
-       if not (state_okb cp keys sg (db_of st)) then
+       if not (state_okb cp keys lims sg (db_of st)) then
          refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d, integers of at most %d)" l.st_facts l.vsize l.int_max);
        limits := Some l;
-       sbox := Some { sb_cp = cp; sb_keys = keys; sb_sg = sg; sb_w = w }
+       sbox := Some { sb_cp = cp; sb_keys = keys; sb_lims = lims; sb_sg = sg; sb_w = w }
    | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. A sandbox runs
