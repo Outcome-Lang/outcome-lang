@@ -51,14 +51,14 @@ let () =
   ignore (Olc.Server.load_state p1 ~db_path:(Some path) ~import:None);
   let p2 = compile "v2.ol" v2 in
   let st = Olc.Server.load_state p2 ~db_path:(Some path) ~import:None in
-  let items = List.sort compare (List.filter (fun (r, _) -> r = "item") st.Olc.Server.db) in
+  let items = List.sort compare (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of st)) in
   let z n = VInt (Zint.z_of_int n) in
   let want = [ ("item", [ z 1; VStr "one"; z 5 ]); ("item", [ z 2; VStr "two"; z 5 ]); ("item", [ z 3; VStr "three"; z 5 ]) ] in
   if items <> want then fail "items after migrating: %s" (String.concat " " (List.map Zint.show_fact items));
-  if not (List.mem ("note", [ VStr "kept as it is" ]) st.Olc.Server.db) then fail "the unchanged relation was not kept";
+  if not (List.mem ("note", [ VStr "kept as it is" ]) (Olc.Server.db_of st)) then fail "the unchanged relation was not kept";
   (* opening it again: nothing more to migrate, and the same state *)
   let st' = Olc.Server.load_state p2 ~db_path:(Some path) ~import:None in
-  if List.sort compare st'.Olc.Server.db <> List.sort compare st.Olc.Server.db then fail "reopening changed the state";
+  if List.sort compare (Olc.Server.db_of st') <> List.sort compare (Olc.Server.db_of st) then fail "reopening changed the state";
   print_endline "migrate: a new column with a default, every fact kept, the other relations as they were";
   (* a migration that breaks a property does not compile *)
   (match Elab.compile ~file:"v3.ol" (v2 ^ "next item(id, t, 10) :- old_item(id, t).\n") with
@@ -82,7 +82,7 @@ next note(t) :- old_note(t).
   in
   expect_exit "a changed table no input reads" (fun () -> ignore (Olc.Server.load_state no_input ~db_path:(Some path2) ~import:None));
   let again = Olc.Server.load_state p1 ~db_path:(Some path2) ~import:None in
-  if List.length (List.filter (fun (r, _) -> r = "item") again.Olc.Server.db) <> 3 then fail "a refused migration changed the database";
+  if List.length (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of again)) <> 3 then fail "a refused migration changed the database";
   print_endline "migrate: a changed table that no input reads is refused, and the database is left as it was";
   (* stored facts that break what the program says of them are refused *)
   let path3 = Filename.temp_file "ol_migrate" ".sqlite" in

@@ -118,5 +118,5 @@ next did(i, a, h) :- did(i, a, h).
   let first = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
   let again = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
   Sys.remove path;
-  if List.sort compare first.Olc.Server.db <> List.sort compare again.Olc.Server.db then fail "enum and html columns change when stored";
+  if List.sort compare (Olc.Server.db_of first) <> List.sort compare (Olc.Server.db_of again) then fail "enum and html columns change when stored";
   print_endline "types: enum and html columns read back from SQLite as they were stored"

@@ -38,6 +38,7 @@ work running on the machine; ratios are more reliable than absolute numbers.
 | `join(list<str>)` primitive | linear page building instead of quadratic `++` | `unop_sound` (Expr.v) |
 | decimal printing by double-and-add over bits | no binary long division per digit | (no spec; tested against `string_of_int`) |
 | ticks start from `add_facts inputs state` | no re-deduplication of the whole state | `tick_state_nodup`, `tick_terminates` (Termination.v) |
+| a serial local tick runs on the partitions it may touch, chosen from each partition's remembered quiet tick (`OL_PLOCAL=1`, off by default) | Friendzi, 50 lobbies x 8 players: a report tick 104 → 2.4 ms | `pl_tick_correct` (PLocal.v); the quiet-tick cache it assumes (`cache_ok`) is trusted |
 | **trusted:** `str_cmp` runs as OCaml's native string comparison | fast fact and value ordering | same order as the proved one; `runtime/test/str_cmp_agrees.ml` |
 
 ## Suite epochs (geometric mean of ol/Rust over six benchmarks)
@@ -80,7 +81,88 @@ profile of the remaining time shows no single hotspot: comparisons, allocation a
 and per-row expression work (an experiment compiling expressions to closures gained
 nothing). Closing most of the rest needs *incremental* evaluation
 (keep indexed state between ticks and process only what changed), which can also be
-proved against the existing declarative semantics.
+proved against the existing declarative semantics. A first, proved version is below
+("Incremental ticks").
+
+## A large program: Friendzi
+
+Friendzi (`friendzi-ol/friendzi.ol`, about 1,000 lines: 106 strata, 246 rules, 56
+`next` rules) under `runtime/bench/fzprof.ml` (`FZ_NOSHARE=1 fzprof friendzi.ol L 8 2`:
+L lobbies of 8 players, sharing off so only the tick is timed). Tick ms per event,
+median of 3 runs alternating old and new binaries, one pinned core, through `benchq`:
+
+| lobbies (state facts) | report, before | report, after | clock, before | clock, after | all events, mean |
+|---|---|---|---|---|---|
+| 10 (691) | 6.45 | **0.73** | 6.42 | **0.65** | 3.54 → 0.48 |
+| 25 (1,729) | 28.4 | **1.92** | 29.2 | **2.05** | 14.5 → 1.18 |
+| 50 (3,460) | 101.2 | **3.83** | 99.8 | **4.11** | 49.8 → 2.27 |
+
+The tick was super-linear in the state: every stratum rebuilt its join index from
+the whole database, a negated literal scanned the whole database for every
+environment (`next secret(l,p,s) :- secret(l,p,s), not out(l,p)` was
+O(|secret| x |db|)), and a positive literal with nothing bound scanned the whole
+database. Now (all proved, `tick_eq` in Safety.v ties the new `tick` to the
+reference one):
+
+| change | proof |
+|---|---|
+| negated literals and unbound positive literals look up their relation's facts (or, with a bound first argument, the first-key index) instead of scanning the database | `cands_sound`, `cands_complete`, `cands_exists`, `eval_body_ix_iff`, `sols_iff`, `sols_c_iff` |
+| indexes are relation maps (verified AVL maps from relation to facts), with first-key indexes built only for relations some rule looks up by first argument | `build_kindex_spec`, `build_rmap_ok`, `rm_index_ok`, `rm_first_spec`, `rm_ix_ok`, `build_index_ok` |
+| strata that read none of their own relations run against one relation map of the whole database, kept up to date with each stratum's new facts; the new facts are merged into the database once, after the last stratum (recursive strata still use `saturate`) | `run_strata_p_spec`, `strata_m_spec`, `rm_add_ok`, `flat_out_iff`, `saturate_ref_grow` |
+| the next state from the final relation map, rules ordered by head relation so merges mostly prepend; copy rules take their relation's slice | `next_state_m_eq`, `fast_out_iff` |
+| `lower`/`upper` work on the character's bits instead of converting through `nat` | `low_char_eq`, `up_char_eq` (Expr.v) |
+
+The suite is unchanged within noise (todo-post-1000 is faster, 46 → 30 µs, since the
+next state's copy rule now takes the relation's slice). At 50 lobbies the tick is
+now about linear in the state; what remains: building the next state (`next_state_m`,
+about a quarter of the tick, mostly copy-like rules such as the one above, which
+re-derive every state fact), building first-key indexes for the relations read by
+first argument (about a fifth), rule evaluation, and GC (a third of all samples).
+Timings were taken with other work running on the machine.
+
+## Incremental ticks
+
+`Incr.itick` (design and proof: [research_notes/incremental_evaluation.md](../research_notes/incremental_evaluation.md))
+keeps the state's relation map, its first-key indexes and the previous tick's derived
+facts between ticks, re-runs only the strata that read a relation whose facts changed,
+and computes the next state as a delta (keep rules `next R(..) :- R(..), not d(..)` lose
+only the facts matching a `d` fact, found from `d`'s side). Proved: `itick_spec`
+(IncrProof.v) gives exactly `tick`'s next state and outputs, plus the facts added and
+removed. The server uses it by default (`OL_INCR=0` turns it off, and so does `OL_PLOCAL`), carrying the state and its
+`pstate` together as an `IncrState.ist` (`ist_tick_spec`, `ist_built_ok`: no cache to keep
+in sync). Checked against the full tick on every tick of fzprof runs
+(`FZ_INCR=check`, 10/25/50 lobbies, 2,616 ticks), random runs of every program in bench/
+and examples/ (`runtime/bench/incrcheck.ml`, 22,400 ticks), and the server path
+(`runtime/test/incr_agrees.ml`, with rolled-back ticks).
+
+Friendzi, tick ms per event (`FZ_NOSHARE=1 fzprof friendzi.ol L 8 2`; baseline 5a0603a,
+new with `FZ_INCR=1`), median of 3 alternating runs, one pinned core, through `benchq`:
+
+| lobbies | report | clock | open | join | all events, mean |
+|---|---|---|---|---|---|
+| 10 | 0.69 → **0.13** | 0.61 → 0.20 | 0.31 → 0.21 | 0.37 → 0.13 | 0.44 → **0.16** |
+| 25 | 1.65 → **0.18** | 1.93 → 0.48 | 0.64 → 0.37 | 0.77 → 0.16 | 0.99 → **0.25** |
+| 50 | 3.29 → **0.29** | 3.76 → 0.71 | 1.32 → 0.71 | 1.58 → 0.20 | 1.98 → **0.40** |
+
+Suite (ns, median of 3, alternating with the baseline; GETs and POST on the state as a
+previous tick left it, reach and report with no previous tick, since no next rule keeps
+their state):
+
+| benchmark | Rust | ol before | ol incremental |
+|---|---|---|---|
+| todo-get-10 | 414 | 5,434 (13.1x) | 5,224 (12.6x) |
+| todo-get-100 | 3,547 | 48,984 (13.8x) | 45,560 (12.8x) |
+| todo-get-1000 | 33,271 | 596,464 (17.9x) | 593,245 (17.8x) |
+| todo-post-1000 | 12 | 29,966 (2,497x) | **12,840** (1,070x) |
+| reach-200 | 6,051 | 250,995 (41.5x) | 252,634 (41.8x) |
+| report-300x1500 | 22,700 | 770,271 (33.9x) | 671,506 (29.6x) |
+| geometric mean | | 47.4x | **39.5x** |
+
+What is left: a changed relation still costs O(its facts) (entries are sorted lists; that
+is most of todo-post-1000), and a dirty stratum is re-run over all its facts (on Friendzi
+an `open` re-runs 54 of 106 strata over every lobby; `runtime/bench/incrprobe.ml` lists
+the costly ones). The server still turns the next state into a list for key checks,
+storage and sharing. Timings were taken with other work running on the machine.
 
 ## A large program: Friendzi
 
