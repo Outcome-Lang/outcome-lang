@@ -24,8 +24,8 @@ export interface SubParser {
   skip(): void;
   /** Fails unless every token was used: "unexpected X in [what]". */
   atEnd(what: string): void;
-  /** Whether the piece has a [then] keyword. */
-  hasThen(): boolean;
+  /** Whether the piece is an {if cond} block (rather than an if-expression). */
+  ifBlock(): boolean;
 }
 
 type TAttr = { k: "str"; s: string } | { k: "expr"; e: Expr } | { k: "flag" };
@@ -34,7 +34,8 @@ type TItem =
   | { k: "elem"; el: TElem }
   | { k: "text"; s: string }
   | { k: "textExpr"; e: Expr }
-  | { k: "for"; lits: Literal[]; body: TItem[] };
+  | { k: "for"; lits: Literal[]; body: TItem[] }
+  | { k: "if"; e: Expr; body: TItem[] };
 
 interface TElem {
   tag: string;
@@ -179,13 +180,13 @@ export function parsePage(
           const lits = s.sepBy(() => s.parseLiteral(), ",");
           s.atEnd("{for ...}");
           acc.push({ k: "for", lits, body: items("{/for}") });
-        } else if ((starts("if ") || starts("if\n")) && !sub(body, p).hasThen()) {
+        } else if ((starts("if ") || starts("if\n")) && sub(body, p).ifBlock()) {
           // {if cond} ... {/if}; an {if c then a else b} is an expression
           const s = sub(body, p);
           s.skip();
           const e = s.parseExpr();
           s.atEnd("{if ...}");
-          acc.push({ k: "for", lits: [{ l: "expr", e }], body: items("{/if}") });
+          acc.push({ k: "if", e, body: items("{/if}") });
         } else acc.push({ k: "textExpr", e: exprOf(body, p) });
       } else {
         text += raw[i];
@@ -307,7 +308,10 @@ export function parsePage(
       );
       add("text", [me[0], me[1], e], conds, el);
     }
-    for (const k of kids) if (k.k === "for") texts(me, [...conds, ...k.lits], k.body, el);
+    for (const k of kids) {
+      if (k.k === "for") texts(me, [...conds, ...k.lits], k.body, el);
+      else if (k.k === "if") texts(me, [...conds, { l: "expr", e: k.e }], k.body, el);
+    }
   };
   let counter = 0;
   const walk = (inside: boolean, parent: [Expr, Expr], keyed: boolean, conds: Literal[], kids: TItem[]) => {
@@ -336,6 +340,8 @@ export function parsePage(
         texts(me, conds, el.kids, el);
         walk(true, me, isKeyed, conds, el.kids);
       } else if (item.k === "for") walk(inside, parent, false, [...conds, ...item.lits], item.body);
+      // an {if} does not repeat what it holds: a key from above still names it
+      else if (item.k === "if") walk(inside, parent, keyed, [...conds, { l: "expr", e: item.e }], item.body);
       // an element's text is its text fact (see texts)
       else if (item.k === "text") {
         if (!inside && item.s.trim() !== "") fail(base, `text outside an element: ${item.s.trim()}`);

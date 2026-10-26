@@ -20,7 +20,7 @@ let request port meth target body =
   Fun.protect ~finally:(fun () -> Unix.close s) (fun () ->
       Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
       let req =
-        Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
+        Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
           meth target (String.length body) body
       in
       let b = Bytes.of_string req in

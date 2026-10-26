@@ -49,6 +49,10 @@ type sty =
   | TyUnit
   | TyList of sty
   | TyPair of sty * sty
+  | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
+  | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
+  | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -57,6 +61,10 @@ let rec show_sty = function
   | TyUnit -> "unit"
   | TyList t -> "list<" ^ show_sty t ^ ">"
   | TyPair (a, b) -> "(" ^ show_sty a ^ ", " ^ show_sty b ^ ")"
+  | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
+  | TyEnum n -> n
+  | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
 
@@ -77,10 +85,15 @@ and expr_desc =
   | EIf of expr * expr * expr
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
+  | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EField of expr * string (* r.title *)
+  | ENone of sty (* none<T> *)
+  | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
 
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
+  | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
 
 type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos }
@@ -92,6 +105,14 @@ type decl =
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
+  | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DUpdate of string * head * literal list
+      (* [change R(...) :- ...], [delete R(...) :- ...], [add R(...) :- ...]: next rules for a
+         state relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
+  | DKeep of string * pos (* [keep R.] *)
+  | DStored of string * string * pos
+      (* [input old_todo(...) from stored todo]: the input that holds, when the database is
+         migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
@@ -107,6 +128,14 @@ type decl =
   | DPartition of (string * pos) list * string * pos
       (* [partition lobby, stage by l.]: these state relations are partitioned by their column [l] *)
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
+  | DUseAs of string * string * (string * expr * pos) list * pos
+      (* [use "std/ratelimit.ol" as login with attempt = tries, limit = 5.]: an instance of a
+         module, its names qualified ([login.allowed]), its parameters given (Elab.instantiate) *)
+  | DParam of string * (string * sty) list * pos
+      (* in a module, [param attempt(rid: int, key: str).]: a relation its user gives; after
+         instantiation, a check that the given relation has these column types *)
+  | DParamConst of string * sty * expr option * pos (* in a module, [param limit: int = 5.] *)
+  | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
   | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
@@ -126,6 +155,9 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  nreply : ((string * sty) list * pos) option;
+      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
+         which come in as NAME_data (theories/Json.v) *)
   npos : pos;
 }
 

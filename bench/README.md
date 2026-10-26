@@ -68,7 +68,7 @@ vs 11 (Rust appends to a vector; ol rebuilds the next state); reach-200 247,121 
 (45.2x); report 686,228 vs 21,609 (31.8x). Timings were taken with other work running on
 the machine.
 
-Proofs for these changes: `show_int_eq` and `escape_eq` (Expr.v); `build_index_spec`,
+Proofs for these changes: `show_int_eq` and `escape_eq` (Expr.v); `build_kindex_spec` (was `build_index_spec`),
 `sat_loop_eq`, `sat_split_eq`, `saturate_eq`, `filter_rel_eq`, `norm_spec` (Safety.v).
 The trusted pieces are listed in LANGUAGE.md ("What is trusted").
 
@@ -81,6 +81,42 @@ and per-row expression work (an experiment compiling expressions to closures gai
 nothing). Closing most of the rest needs *incremental* evaluation
 (keep indexed state between ticks and process only what changed), which can also be
 proved against the existing declarative semantics.
+
+## A large program: Friendzi
+
+Friendzi (`friendzi-ol/friendzi.ol`, about 1,000 lines: 106 strata, 246 rules, 56
+`next` rules) under `runtime/bench/fzprof.ml` (`FZ_NOSHARE=1 fzprof friendzi.ol L 8 2`:
+L lobbies of 8 players, sharing off so only the tick is timed). Tick ms per event,
+median of 3 runs alternating old and new binaries, one pinned core, through `benchq`:
+
+| lobbies (state facts) | report, before | report, after | clock, before | clock, after | all events, mean |
+|---|---|---|---|---|---|
+| 10 (691) | 6.45 | **0.73** | 6.42 | **0.65** | 3.54 → 0.48 |
+| 25 (1,729) | 28.4 | **1.92** | 29.2 | **2.05** | 14.5 → 1.18 |
+| 50 (3,460) | 101.2 | **3.83** | 99.8 | **4.11** | 49.8 → 2.27 |
+
+The tick was super-linear in the state: every stratum rebuilt its join index from
+the whole database, a negated literal scanned the whole database for every
+environment (`next secret(l,p,s) :- secret(l,p,s), not out(l,p)` was
+O(|secret| x |db|)), and a positive literal with nothing bound scanned the whole
+database. Now (all proved, `tick_eq` in Safety.v ties the new `tick` to the
+reference one):
+
+| change | proof |
+|---|---|
+| negated literals and unbound positive literals look up their relation's facts (or, with a bound first argument, the first-key index) instead of scanning the database | `cands_sound`, `cands_complete`, `cands_exists`, `eval_body_ix_iff`, `sols_iff`, `sols_c_iff` |
+| indexes are relation maps (verified AVL maps from relation to facts), with first-key indexes built only for relations some rule looks up by first argument | `build_kindex_spec`, `build_rmap_ok`, `rm_index_ok`, `rm_first_spec`, `rm_ix_ok`, `build_index_ok` |
+| strata that read none of their own relations run against one relation map of the whole database, kept up to date with each stratum's new facts; the new facts are merged into the database once, after the last stratum (recursive strata still use `saturate`) | `run_strata_p_spec`, `strata_m_spec`, `rm_add_ok`, `flat_out_iff`, `saturate_ref_grow` |
+| the next state from the final relation map, rules ordered by head relation so merges mostly prepend; copy rules take their relation's slice | `next_state_m_eq`, `fast_out_iff` |
+| `lower`/`upper` work on the character's bits instead of converting through `nat` | `low_char_eq`, `up_char_eq` (Expr.v) |
+
+The suite is unchanged within noise (todo-post-1000 is faster, 46 → 30 µs, since the
+next state's copy rule now takes the relation's slice). At 50 lobbies the tick is
+now about linear in the state; what remains: building the next state (`next_state_m`,
+about a quarter of the tick, mostly copy-like rules such as the one above, which
+re-derive every state fact), building first-key indexes for the relations read by
+first argument (about a fifth), rule evaluation, and GC (a third of all samples).
+Timings were taken with other work running on the machine.
 
 ## Ticks in parallel
 
@@ -101,8 +137,20 @@ Requests per second, median of 3 runs:
 Reads scale until the main domain's share (sockets, logging, committing in order)
 and OCaml 5's stop-the-world minor collections take over: `runtime/bench/parcpu.ml`,
 the same GET ticks with no I/O at all, does about 1,400, 2,300 and 3,300 ticks per
-second on 1, 2 and 4 domains. Writes serialize, and with SQLite each write is a
-fully synced transaction (in a container, about 10 ms), which bounds every mixed load.
+second on 1, 2 and 4 domains. Writes serialize, and with SQLite a fully synced commit
+takes about 10 ms in a container. With one transaction per tick that bounded every
+mixed load; ticks that wait together now share one commit (group commit, up to 64
+ticks; `OL_GROUP_COMMIT=0` turns it off). Same build, `bench/par.sh 100 "1 4" "10 50"`,
+SQLite, two runs each (requests per second, p50 latency):
+
+| load | workers | one commit per tick | group commit |
+|---|---|---|---|
+| 10% POST | 1 | 894, 917 (15.5 ms) | 1,145, 1,161 (13.6 ms) |
+| 10% POST | 4 | 961, 973 (15.1 ms) | 1,367, 1,327 (11.9 ms) |
+| 50% POST | 1 | 220, 233 (71 ms) | 742, 770 (21 ms) |
+| 50% POST | 4 | 221, 227 (71 ms) | 711, 678 (22 ms) |
+
+Timings were taken with other work running on the machine.
 
 `bench/par_rooms.sh` does the same for writes to partitioned state: `rooms.ol` over
 WebSockets, each message adding a note to the sender's room (`partition ... by

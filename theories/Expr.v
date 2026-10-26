@@ -12,7 +12,54 @@ Inductive unop : Type :=
 | OParseInt (* str -> int: optional '-', then leading decimal digits; 0 if none *)
 | OChars    (* str -> list str: the string's characters (bytes), each as a string *)
 | OLower    (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
-| OUpper.   (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
+| OUpper    (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
+| OCharLen. (* str -> int: the characters (code points) of UTF-8 text: bytes that do not continue one *)
+
+(** ** UTF-8
+
+    A string is bytes; text is UTF-8. [utf8_valid] is RFC 3629's definition
+    (Table 3-7 of the Unicode standard): no overlong forms, no surrogates,
+    nothing above U+10FFFF. [char_count] counts the bytes that begin a
+    character, so on valid text it is the number of code points. Extraction
+    runs both as OCaml's own functions; [runtime/test/platform_agrees.ml]
+    checks them against these definitions. *)
+Definition in_range (lo hi n : nat) : bool := Nat.leb lo n && Nat.leb n hi.
+
+Definition cont (c : ascii) : bool := in_range 128 191 (nat_of_ascii c).
+
+Fixpoint utf8_bytes (l : list ascii) : bool :=
+  match l with
+  | [] => true
+  | c :: r =>
+      let b := nat_of_ascii c in
+      if Nat.ltb b 128 then utf8_bytes r
+      else if in_range 194 223 b then
+        match r with c1 :: r' => cont c1 && utf8_bytes r' | [] => false end
+      else if in_range 224 239 b then
+        match r with
+        | c1 :: c2 :: r' =>
+            let n1 := nat_of_ascii c1 in
+            (if Nat.eqb b 224 then in_range 160 191 n1 else if Nat.eqb b 237 then in_range 128 159 n1 else cont c1)
+            && cont c2 && utf8_bytes r'
+        | _ => false
+        end
+      else if in_range 240 244 b then
+        match r with
+        | c1 :: c2 :: c3 :: r' =>
+            let n1 := nat_of_ascii c1 in
+            (if Nat.eqb b 240 then in_range 144 191 n1 else if Nat.eqb b 244 then in_range 128 143 n1 else cont c1)
+            && cont c2 && cont c3 && utf8_bytes r'
+        | _ => false
+        end
+      else false
+  end.
+
+Definition utf8_valid (s : string) : bool := utf8_bytes (list_ascii_of_string s).
+
+Fixpoint char_count_l (l : list ascii) : nat :=
+  match l with [] => 0 | c :: r => (if cont c then 0 else 1) + char_count_l r end.
+
+Definition char_count (s : string) : nat := char_count_l (list_ascii_of_string s).
 
 (** Decimal printing. Integers are binary ([positive]), so the decimal digits
     are built by "double and add" over the bits, using only [nat] addition and
@@ -276,15 +323,42 @@ Fixpoint chars_val (l : list ascii) : value :=
   | c :: r => VCons (VStr (String c EmptyString)) (chars_val r)
   end.
 
-Definition low_char (c : ascii) : option string :=
+Definition low_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 65 n && Nat.leb n 90)%bool then Some (String (ascii_of_nat (n + 32)) EmptyString) else None.
 
-Definition lower (s : string) : string := str_rewrite low_char s.
-
-Definition up_char (c : ascii) : option string :=
+Definition up_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 97 n && Nat.leb n 122)%bool then Some (String (ascii_of_nat (n - 32)) EmptyString) else None.
+
+(** The same on the character's bits (no conversion through [nat]): a letter
+    has bits 7, 6, 5 = 0, 1, x and a low five bits from 1 to 26; changing
+    case flips bit 5. [low_char_eq] and [up_char_eq] show these are the
+    definitions above. *)
+Definition letter_bits (b0 b1 b2 b3 b4 b6 b7 : bool) : bool :=
+  negb b7 && b6 && (b0 || b1 || b2 || b3 || b4) && negb (b4 && b3 && (b2 || (b1 && b0))).
+
+Definition low_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && negb b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 true b6 b7) EmptyString) else None
+  end.
+
+Definition up_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 false b6 b7) EmptyString) else None
+  end.
+
+Lemma low_char_eq : forall c, low_char c = low_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Lemma up_char_eq : forall c, up_char c = up_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Definition lower (s : string) : string := str_rewrite low_char s.
 
 Definition upper (s : string) : string := str_rewrite up_char s.
 
@@ -349,6 +423,7 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | ONot, TBool => Some TBool
   | ONeg, TInt => Some TInt
   | OStrLen, TStr => Some TInt
+  | OCharLen, TStr => Some TInt
   | OShow, TInt => Some TStr
   | OEscape, TStr => Some TStr
   | OJoin, TList TStr => Some TStr
@@ -442,6 +517,7 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | ONot, VBool b => Some (VBool (negb b))
   | ONeg, VInt z => Some (VInt (- z))
   | OStrLen, VStr s => Some (VInt (Z.of_nat (String.length s)))
+  | OCharLen, VStr s => Some (VInt (Z.of_nat (char_count s)))
   | OShow, VInt z => Some (VStr (show_int z))
   | OEscape, VStr s => Some (VStr (escape s))
   | OParseInt, VStr s => Some (VInt (parse_int s))
@@ -569,6 +645,8 @@ Proof.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; [reflexivity |].
     induction (list_ascii_of_string s) as [|c l IH]; [reflexivity |]. simpl. exact IH.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.

@@ -155,7 +155,7 @@ Proof.
   destruct (tick_sound fuel p st inp st' out Hwf Hst Hinp Ht) as [Hst' _].
   pose proof Hwf as Hwf'. unfold wf_prog in Hwf'. repeat rewrite andb_true_iff in Hwf'.
   destruct Hwf' as [[[[_ _] Hnextc] _] _]. rewrite forallb_forall in Hnextc.
-  unfold tick in Ht.
+  rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; try discriminate.
   injection Ht as Hst'e _.
   destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hd Hall].

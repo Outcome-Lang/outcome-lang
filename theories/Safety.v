@@ -173,15 +173,16 @@ Proof.
   rewrite <- app_assoc. simpl. rewrite H2. exact H1.
 Qed.
 
-Lemma key_runs_spec : forall d k f,
-  (exists fs, In (k, fs) (key_runs d) /\ In f fs) <-> In f d /\ first_key f = k.
+Lemma key_runs_spec : forall key d k f,
+  (exists fs, In (k, fs) (key_runs key d) /\ In f fs) <-> In f d /\ key f = k.
 Proof.
-  assert (Hkeys : forall d k fs f, In (k, fs) (key_runs d) -> In f fs -> first_key f = k /\ In f d).
+  intros key.
+  assert (Hkeys : forall d k fs f, In (k, fs) (key_runs key d) -> In f fs -> key f = k /\ In f d).
   { induction d as [|g d IH]; intros k fs f Hk Hf; [contradiction |].
     cbn [key_runs] in Hk. revert Hk.
-    destruct (key_runs d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
+    destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
     - intros [Hk | []]. injection Hk as <- <-. destruct Hf as [<- | []]. simpl. auto.
-    - destruct (value_cmp (first_key g) k0) eqn:E; intros Hk; simpl in Hk.
+    - destruct (value_cmp (key g) k0) eqn:E; intros Hk; simpl in Hk.
       + apply value_cmp_eq in E. destruct Hk as [Hk | Hk].
         * injection Hk as <- <-. destruct Hf as [<- | Hf]; [simpl; auto |].
           destruct (IH k0 fs0 f (or_introl eq_refl) Hf). simpl. auto.
@@ -192,11 +193,11 @@ Proof.
       + destruct Hk as [Hk | Hk].
         * injection Hk as <- <-. destruct Hf as [<- | []]. simpl. auto.
         * destruct (IH k fs f Hk Hf). simpl. auto. }
-  assert (Hall : forall d f, In f d -> exists fs, In (first_key f, fs) (key_runs d) /\ In f fs).
+  assert (Hall : forall d f, In f d -> exists fs, In (key f, fs) (key_runs key d) /\ In f fs).
   { induction d as [|g d IH]; intros f Hf; [contradiction |]. cbn [key_runs].
-    destruct (key_runs d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
+    destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
     - destruct Hf as [-> | Hf]; [exists [f]; simpl; auto |]. destruct (IH f Hf) as [fs [[] _]].
-    - destruct (value_cmp (first_key g) k0) eqn:E.
+    - destruct (value_cmp (key g) k0) eqn:E.
       + apply value_cmp_eq in E. destruct Hf as [-> | Hf].
         * exists (f :: fs0). rewrite E. simpl. auto.
         * destruct (IH f Hf) as [fs [[H | H] Hf']].
@@ -223,13 +224,13 @@ Proof.
     apply (value_cmp_trans _ k'); [exact E | apply (F _ Hin)].
 Qed.
 
-Lemma build_index_spec : forall d k f,
-  In f (ix_find k (build_index d)) <-> In f d /\ first_key f = k.
+Lemma build_kindex_spec : forall key d k f,
+  In f (kix_find k (build_kindex key d)) <-> In f d /\ key f = k.
 Proof.
-  intros d k f. rewrite <- key_runs_spec. unfold build_index.
-  destruct (keys_sorted (key_runs d)) eqn:Hs; [| apply runs_find_spec].
-  pose proof (ixt_mk_inorder (length (key_runs d)) (length (key_runs d)) (key_runs d)) as Hin.
-  destruct (ixt_mk (length (key_runs d)) (length (key_runs d)) (key_runs d)) as [t rest].
+  intros key d k f. rewrite <- key_runs_spec. unfold build_kindex.
+  destruct (keys_sorted (key_runs key d)) eqn:Hs; [| apply runs_find_spec].
+  pose proof (ixt_mk_inorder (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as Hin.
+  destruct (ixt_mk (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as [t rest].
   simpl in Hin. simpl. rewrite in_app_iff, runs_find_spec.
   assert (St : StronglySorted klt (inorder t)).
   { apply keys_sorted_ok in Hs. rewrite <- Hin in Hs. apply ss_app in Hs. tauto. }
@@ -239,52 +240,38 @@ Proof.
 Qed.
 
 
-Definition ix_ok (rels : list rel) (ix : index) (d : db) : Prop :=
-  forall r v f, mem r rels = true ->
-    (In f (ix_find (VPair (VStr r) v) ix) <-> In f d /\ first_key f = VPair (VStr r) v).
+(** What an index answers correctly: first-key lookups for [rels], relation
+    slices for [srels]. *)
+Definition ix_ok2 (rels srels : list rel) (ix : index) (d : db) : Prop :=
+  (forall r v f, mem r rels = true ->
+    (In f (ix_find (VPair (VStr r) v) ix) <-> In f d /\ first_key f = VPair (VStr r) v)) /\
+  (forall r f, mem r srels = true -> (In f (rel_find r ix) <-> In f d /\ fst f = r)).
 
-Lemma match_first : forall E p0 ps vs E1 v,
-  match_pats E (p0 :: ps) vs = Some E1 -> bound_val E p0 = Some v ->
-  exists vs', vs = v :: vs'.
+Definition ix_ok (rels : list rel) (ix : index) (d : db) : Prop := ix_ok2 rels (ix_srels ix) ix d.
+
+Lemma ix_ok2_sub : forall rels srels rels' srels' ix d, ix_ok2 rels srels ix d ->
+  (forall x, mem x rels' = true -> mem x rels = true) ->
+  (forall x, mem x srels' = true -> mem x srels = true) -> ix_ok2 rels' srels' ix d.
 Proof.
-  intros E p0 ps vs E1 v Hm Hb. destruct vs as [|w vs]; simpl in Hm; try discriminate.
-  destruct p0 as [x| |c]; simpl in Hb; try discriminate.
-  - rewrite Hb in Hm. destruct (value_eqb v w) eqn:E2; try discriminate.
-    apply value_eqb_eq in E2. subst. eauto.
-  - inversion Hb; subst. destruct (value_eqb v w) eqn:E2; try discriminate.
-    apply value_eqb_eq in E2. subst. eauto.
+  intros rels srels rels' srels' ix d [H1 H2] Hr Hs. split.
+  - intros r v f Hm. apply H1, Hr, Hm.
+  - intros r f Hm. apply H2, Hs, Hm.
 Qed.
 
-Lemma eval_body_ix_iff : forall rels ix d, ix_ok rels ix d ->
-  forall ls E E', In E' (eval_body_ix rels ix d ls E) <-> In E' (eval_body d ls E).
+(** An index stays right for any database with the same facts of its
+    relations. *)
+Lemma ix_ok2_same : forall rels srels ix d1 d2,
+  (forall x vs, mem x rels = true \/ mem x srels = true -> (In (x, vs) d1 <-> In (x, vs) d2)) ->
+  ix_ok2 rels srels ix d1 -> ix_ok2 rels srels ix d2.
 Proof.
-  intros rels ix d Hix. induction ls as [|l ls IH]; intros E E'; simpl; [tauto |].
-  destruct l as [r ps | r ps | x e | e].
-  - rewrite !in_flat_map. split.
-    + intros [f [Hf Hin]]. exists f. split.
-      * destruct (mem r rels) eqn:Hm; [| exact Hf].
-        destruct ps as [|p0 ps']; [exact Hf |].
-        destruct (bound_val E p0) as [v|]; [| exact Hf].
-        apply (Hix r v f Hm) in Hf. tauto.
-      * destruct (String.eqb (fst f) r); [| contradiction].
-        destruct (match_pats E ps (snd f)) as [E1|]; [| contradiction]. apply IH. auto.
-    + intros [f [Hf Hin]]. exists f. split.
-      * destruct (mem r rels) eqn:Hm; [| exact Hf].
-        destruct ps as [|p0 ps']; [exact Hf |].
-        destruct (bound_val E p0) as [v|] eqn:Hb; [| exact Hf].
-        apply (Hix r v f Hm). split; auto.
-        destruct (String.eqb (fst f) r) eqn:Hr; [| contradiction].
-        destruct (match_pats E (p0 :: ps') (snd f)) as [E1|] eqn:Hmp; [| contradiction].
-        apply String.eqb_eq in Hr. destruct (match_first _ _ _ _ _ _ Hmp Hb) as [vs' Hvs].
-        destruct f as [fr fvs]. unfold first_key. simpl in *. subst. reflexivity.
-      * destruct (String.eqb (fst f) r); [| contradiction].
-        destruct (match_pats E ps (snd f)) as [E1|]; [| contradiction]. apply IH. auto.
-  - destruct (existsb (matches E r ps) d); [tauto | apply IH].
-  - destruct (eval E e); [apply IH | tauto].
-  - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH | tauto].
+  intros rels srels ix d1 d2 H [H1 H2]. split.
+  - intros r v f Hm. rewrite (H1 r v f Hm). destruct f as [fr fvs].
+    split; intros [Hf Hk]; split; auto; unfold first_key in Hk; simpl in Hk;
+      injection Hk as Hk _; subst fr; apply (H r fvs); auto.
+  - intros r f Hm. rewrite (H2 r f Hm). destruct f as [fr fvs].
+    split; intros [Hf Hk]; split; auto; simpl in Hk; subst fr; apply (H r fvs); auto.
 Qed.
 
-(** Indexed evaluation finds exactly the solutions of a full scan. *)
 Lemma filter_rel_go_eq : forall p q d last b, b = p last ->
   filter_rel_go p q last b d = filter (fun f => p (fst f) && q f) d.
 Proof.
@@ -303,18 +290,223 @@ Proof.
   intros p d. rewrite filter_rel_eq. apply filter_ext. intros f. apply andb_true_r.
 Qed.
 
+(** *** Relation maps *)
+
+(** Every first-key index in the map is the one of its relation's facts. *)
+Definition rm_wf (m : rmap) : Prop :=
+  forall k fs ki, VMap.find k m = Some (fs, Some ki) -> ki = build_kindex first_key fs.
+
+Definition rm_ok (m : rmap) (d : db) : Prop :=
+  rm_wf m /\ forall r f, In f (rm_get m (VStr r)) <-> In f d /\ fst f = r.
+
+Lemma rm_get_put : forall m kr k f,
+  In f (rm_get (rm_put m kr) k) <-> (fst kr = k /\ In f (snd kr)) \/ In f (rm_get m k).
+Proof.
+  intros m [k0 fs] k f. unfold rm_put. cbn [fst snd]. unfold rm_get at 1. rewrite VMapF.add_o.
+  destruct (VMap.E.eq_dec k0 k) as [He | Hne].
+  - unfold VMap.E.eq, ValueOTF.eq in He. subst k0. cbn [fst].
+    destruct (rm_get m k) as [|g gs]; [simpl; tauto |]. rewrite in_app_iff. tauto.
+  - unfold rm_get. split; [auto |]. intros [[He _] | H]; [| exact H].
+    exfalso. apply Hne. exact He.
+Qed.
+
+Lemma rm_wf_none : forall m k fs, rm_wf m -> rm_wf (VMap.add k (fs, None) m).
+Proof.
+  intros m k fs H k' fs' ki. rewrite VMapF.add_o.
+  destruct (VMap.E.eq_dec k k'); [intros E; discriminate E | apply H].
+Qed.
+
+Lemma rm_wf_put : forall m kr, rm_wf m -> rm_wf (rm_put m kr).
+Proof. intros m kr H. unfold rm_put. apply rm_wf_none. exact H. Qed.
+
+Lemma rm_fold : forall L m, rm_wf m ->
+  rm_wf (fold_left rm_put L m) /\
+  forall k f, In f (rm_get (fold_left rm_put L m) k) <->
+              (exists fs, In (k, fs) L /\ In f fs) \/ In f (rm_get m k).
+Proof.
+  induction L as [|kr L IH]; intros m Hm; cbn [fold_left].
+  - split; [exact Hm |]. intros k f. split; [auto | intros [[fs [[] _]] | H]; exact H].
+  - destruct (IH (rm_put m kr) (rm_wf_put m kr Hm)) as [W I]. split; [exact W |].
+    intros k f. rewrite I, rm_get_put. destruct kr as [k0 fs0]. cbn [fst snd]. split.
+    + intros [[fs [H1 H2]] | [[<- H] | H]].
+      * left. exists fs. simpl. auto.
+      * left. exists fs0. simpl. auto.
+      * right. exact H.
+    + intros [[fs [[H1 | H1] H2]] | H].
+      * injection H1 as <- <-. right. left. auto.
+      * left. exists fs. auto.
+      * right. right. exact H.
+Qed.
+
+Lemma rm_wf_empty : rm_wf (VMap.empty rentry).
+Proof. intros k fs ki. rewrite VMapF.empty_o. discriminate. Qed.
+
+Lemma rm_get_empty : forall k f, ~ In f (rm_get (VMap.empty rentry) k).
+Proof. intros k f. unfold rm_get. rewrite VMapF.empty_o. simpl. tauto. Qed.
+
+Lemma build_rmap_ok : forall d, rm_ok (build_rmap d) d.
+Proof.
+  intros d. unfold build_rmap.
+  destruct (rm_fold (key_runs rel_key d) (VMap.empty rentry) rm_wf_empty) as [W I].
+  split; [exact W |]. intros r f. rewrite I, key_runs_spec. unfold rel_key. split.
+  - intros [[Hf Hk] | H]; [injection Hk as Hk; auto | apply rm_get_empty in H; contradiction].
+  - intros [Hf Hk]. left. rewrite Hk. auto.
+Qed.
+
+Lemma rm_index1_ok : forall m d r, rm_ok m d -> rm_ok (rm_index1 m r) d.
+Proof.
+  intros m d r [W H]. unfold rm_index1.
+  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; [split; auto | | split; auto].
+  split.
+  - intros k fs' ki'. rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k).
+    + intros E. injection E as <- <-. reflexivity.
+    + apply W.
+  - intros r' f. rewrite <- H. unfold rm_get. rewrite VMapF.add_o.
+    destruct (VMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; [| reflexivity].
+    unfold VMap.E.eq, ValueOTF.eq in E. rewrite <- E, He. reflexivity.
+Qed.
+
+Lemma rm_index_ok : forall rels m d, rm_ok m d -> rm_ok (rm_index rels m) d.
+Proof.
+  intros rels. unfold rm_index. induction rels as [|r rels IH]; intros m d H; cbn [fold_left];
+    [exact H | apply IH; apply rm_index1_ok; exact H].
+Qed.
+
+Lemma rm_first_spec : forall m r v f, rm_wf m ->
+  (In f (rm_first m (VPair (VStr r) v)) <-> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v).
+Proof.
+  intros m r v f W. unfold rm_first, rm_get. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He.
+  - rewrite (W _ _ _ He). apply build_kindex_spec.
+  - cbn [fst]. rewrite filter_In. split.
+    + intros [Hf Hk]. split; [exact Hf | apply value_eqb_eq; exact Hk].
+    + intros [Hf Hk]. split; [exact Hf |]. rewrite Hk. unfold value_eqb.
+      destruct (value_eq_dec (VPair (VStr r) v) (VPair (VStr r) v)); congruence.
+  - simpl. tauto.
+Qed.
+
+(** A relation map of the whole database is a right index for any relations. *)
+Lemma rm_ix_ok : forall rels srels srels0 m d, rm_ok m d -> ix_ok2 rels srels (mk_index m srels0) d.
+Proof.
+  intros rels srels srels0 m d [W H]. split.
+  - intros r v f _. unfold ix_find. cbn [ix_map]. rewrite (rm_first_spec m r v f W), H.
+    split; [intros [[Hf _] Hk]; auto |].
+    intros [Hf Hk]. split; [| exact Hk]. split; [exact Hf |].
+    destruct f as [fr fvs]. unfold first_key in Hk. simpl in Hk. injection Hk as Hr _. exact Hr.
+  - intros r f _. unfold rel_find. cbn [ix_map]. apply H.
+Qed.
+
+Lemma build_index_ok : forall rels srels d,
+  (forall x, mem x rels = true -> mem x srels = true) ->
+  ix_ok2 rels srels (build_index rels srels d) d.
+Proof.
+  intros rels srels d Hsub. unfold build_index.
+  destruct (rm_index_ok rels _ _ (build_rmap_ok (filter_rel (fun x => mem x srels) (fun _ => true) d)))
+    as [W H0]. split.
+  - intros r v f Hm. unfold ix_find. cbn [ix_map].
+    rewrite (rm_first_spec _ r v f W), H0, filter_rel_eq1, filter_In. split.
+    + intros [[[Hf _] _] Hk]. auto.
+    + intros [Hf Hk]. split; [| exact Hk]. destruct f as [fr fvs]. unfold first_key in Hk. simpl in Hk.
+      injection Hk as Hr _. subst fr. simpl. repeat split; auto.
+  - intros r f Hm. unfold rel_find. cbn [ix_map]. rewrite H0, filter_rel_eq1, filter_In. split.
+    + intros [[Hf _] Hr]. auto.
+    + intros [Hf Hr]. subst r. repeat split; auto.
+Qed.
+
+Lemma match_first : forall E p0 ps vs E1 v,
+  match_pats E (p0 :: ps) vs = Some E1 -> bound_val E p0 = Some v ->
+  exists vs', vs = v :: vs'.
+Proof.
+  intros E p0 ps vs E1 v Hm Hb. destruct vs as [|w vs]; simpl in Hm; try discriminate.
+  destruct p0 as [x| |c]; simpl in Hb; try discriminate.
+  - rewrite Hb in Hm. destruct (value_eqb v w) eqn:E2; try discriminate.
+    apply value_eqb_eq in E2. subst. eauto.
+  - inversion Hb; subst. destruct (value_eqb v w) eqn:E2; try discriminate.
+    apply value_eqb_eq in E2. subst. eauto.
+Qed.
+
+Lemma cands_sound : forall rels srels ix d E r ps f, ix_ok2 rels srels ix d ->
+  In f (cands rels srels ix d E r ps) -> In f d.
+Proof.
+  intros rels srels ix d E r ps f [H1 H2]. unfold cands.
+  destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|]] |].
+  all: try (intros Hf; apply (H1 r v f Hm) in Hf; tauto).
+  all: destruct (mem r srels) eqn:Hs; [intros Hf; apply (H2 r f Hs) in Hf; tauto | auto].
+Qed.
+
+Lemma cands_complete : forall rels srels ix d E r ps f E1, ix_ok2 rels srels ix d ->
+  In f d -> fst f = r -> match_pats E ps (snd f) = Some E1 -> In f (cands rels srels ix d E r ps).
+Proof.
+  intros rels srels ix d E r ps f E1 [H1 H2] Hf Hr Hmp. unfold cands.
+  assert (Hsl : (if mem r srels then rel_find r ix else d) = (if mem r srels then rel_find r ix else d))
+    by reflexivity.
+  destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|] eqn:Hb] |].
+  2: { apply (H1 r v f Hm). split; auto.
+       destruct (match_first _ _ _ _ _ _ Hmp Hb) as [vs' Hvs].
+       destruct f as [fr fvs]. unfold first_key. simpl in *. subst. reflexivity. }
+  all: destruct (mem r srels) eqn:Hs; [apply (H2 r f Hs); auto | exact Hf].
+Qed.
+
+Lemma cands_exists : forall rels srels ix d E r ps, ix_ok2 rels srels ix d ->
+  existsb (matches E r ps) (cands rels srels ix d E r ps) = existsb (matches E r ps) d.
+Proof.
+  intros rels srels ix d E r ps Hix.
+  apply eq_true_iff_eq. rewrite !existsb_exists. split; intros [f [Hf Hm]]; exists f; split; auto.
+  - eapply cands_sound; eauto.
+  - unfold matches in Hm. apply andb_true_iff in Hm as [Hr Hm]. apply String.eqb_eq in Hr.
+    destruct (match_pats E ps (snd f)) as [E1|] eqn:Hmp; [| discriminate].
+    eapply cands_complete; eauto.
+Qed.
+
+Lemma eval_body_ix_iff : forall rels srels ix d, ix_ok2 rels srels ix d ->
+  forall ls E E', In E' (eval_body_ix rels srels ix d ls E) <-> In E' (eval_body d ls E).
+Proof.
+  intros rels srels ix d Hix. induction ls as [|l ls IH]; intros E E'; simpl; [tauto |].
+  destruct l as [r ps | r ps | x e | e].
+  - rewrite !in_flat_map. split.
+    + intros [f [Hf Hin]]. exists f. split; [eapply cands_sound; eauto |].
+      destruct (String.eqb (fst f) r); [| contradiction].
+      destruct (match_pats E ps (snd f)) as [E1|]; [| contradiction]. apply IH. auto.
+    + intros [f [Hf Hin]]. exists f.
+      destruct (String.eqb (fst f) r) eqn:Hr; [| contradiction].
+      destruct (match_pats E ps (snd f)) as [E1|] eqn:Hmp; [| contradiction].
+      split; [| apply IH; auto].
+      apply String.eqb_eq in Hr. eapply cands_complete; eauto.
+  - rewrite (cands_exists rels srels ix d E r ps Hix).
+    destruct (existsb (matches E r ps) d); [tauto | apply IH].
+  - destruct (eval E e); [apply IH | tauto].
+  - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH | tauto].
+Qed.
+
+(** Indexed evaluation finds exactly the solutions of a full scan. *)
 Lemma outputs_eq : forall D d, outputs D d = filter (has_role D Output) d.
 Proof.
   intros D d. unfold outputs. rewrite filter_rel_eq1. apply filter_ext. intros [r vs]. reflexivity.
 Qed.
 
+Lemma ix_rels_body : forall ls bound x, In x (ix_rels bound ls) -> In x (body_rels ls).
+Proof.
+  induction ls as [|l ls IH]; intros bound x H; [exact H |].
+  destruct l as [r ps | r ps | y e | e]; cbn [ix_rels body_rels] in *.
+  - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
+    right. eapply IH; eauto.
+  - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
+    right. eapply IH; eauto.
+  - eapply IH; eauto.
+  - eapply IH; eauto.
+Qed.
+
+Lemma mem_In : forall x l, mem x l = true <-> In x l.
+Proof.
+  unfold mem. intros x l. rewrite existsb_exists. split.
+  - intros [y [Hy Heq]]. apply String.eqb_eq in Heq. subst. auto.
+  - intros H. exists x. rewrite String.eqb_refl. auto.
+Qed.
+
 Lemma sols_iff : forall d r E, In E (sols d r) <-> In E (eval_body d (body r) []).
 Proof.
-  intros d r E. unfold sols. destruct (ix_rels [] (body r)) as [|r0 rs0] eqn:Hx; [tauto |].
-  apply eval_body_ix_iff. intros r' v f Hm. rewrite build_index_spec, filter_rel_eq1, filter_In. split.
-  - intros [[Hf _] Hk]. auto.
-  - intros [Hf Hk]. split; auto. split; auto.
-    unfold first_key in Hk. injection Hk as Hr _. rewrite Hr. exact Hm.
+  intros d r E. unfold sols. destruct (body_rels (body r)) as [|r0 rs0] eqn:Hx; [tauto |].
+  cbv zeta. apply eval_body_ix_iff. apply build_index_ok.
+  intros x Hm. apply mem_In in Hm. apply mem_In. rewrite <- Hx. eapply ix_rels_body. exact Hm.
 Qed.
 
 (** No silent drops: every solution of a checked plain rule's body produces a
@@ -1121,9 +1313,15 @@ Lemma sols_c_iff : forall rels ix d r E, ix_ok rels ix d ->
   (In E (sols_c rels ix d r) <-> In E (eval_body d (body r) [])).
 Proof.
   intros rels ix d r E Hix. unfold sols_c.
-  destruct (filter (fun x => mem x rels) (ix_rels [] (body r))) as [|x xs] eqn:Hf; [tauto |].
-  apply eval_body_ix_iff. intros r' v f Hm. apply Hix.
-  apply mem_iff in Hm. rewrite <- Hf in Hm. apply filter_In in Hm as [_ Hm]. exact Hm.
+  assert (Hix' : forall l1 l2, l1 = filter (fun x => mem x rels) (ix_rels [] (body r)) ->
+             l2 = filter (fun x => mem x (ix_srels ix)) (body_rels (body r)) ->
+             In E (eval_body_ix l1 l2 ix d (body r) []) <-> In E (eval_body d (body r) [])).
+  { intros l1 l2 H1 H2. apply eval_body_ix_iff. apply (ix_ok2_sub rels (ix_srels ix)); [exact Hix | |].
+    - intros x Hm. apply mem_iff in Hm. rewrite H1 in Hm. apply filter_In in Hm as [_ Hm]. exact Hm.
+    - intros x Hm. apply mem_iff in Hm. rewrite H2 in Hm. apply filter_In in Hm as [_ Hm]. exact Hm. }
+  destruct (filter (fun x => mem x rels) (ix_rels [] (body r))) as [|x xs] eqn:Hf;
+    destruct (filter (fun x => mem x (ix_srels ix)) (body_rels (body r))) as [|y ys] eqn:Hg;
+    try tauto; apply Hix'; reflexivity.
 Qed.
 
 (** One round only adds facts of the stratum's own relations. *)
@@ -1142,7 +1340,10 @@ Lemma fast_out_iff : forall rels ix src r f, ix_ok rels ix src ->
   (In f (fast_out rels ix src r) <-> In f (rule_out src r)).
 Proof.
   intros rels ix src r f Hix. unfold fast_out, rule_out.
-  destruct (copy_of r) as [[x n]|]; [tauto |].
+  destruct (copy_of r) as [[x n]|].
+  { unfold copy_out_ix. destruct (mem x (ix_srels ix)) eqn:Hm; [| tauto].
+    unfold copy_out. rewrite filter_In, filter_rel_eq, filter_In, ((proj2 Hix) x f Hm).
+    rewrite andb_true_iff, String.eqb_eq. tauto. }
   rewrite apply_rule_of. apply rule_of_ext. intros E.
   rewrite (sols_c_iff rels ix src r E Hix). symmetry. apply sols_iff.
 Qed.
@@ -1465,6 +1666,7 @@ Qed.
 
 Lemma sat_loop_eq : forall rs rels ix frz fuel delta d,
   (forall x, In x rels -> frozen_rel rs x = true) ->
+  (forall x, In x (ix_srels ix) -> frozen_rel rs x = true) ->
   ix_ok rels ix d ->
   (reads_own rs = true -> forall f, In f frz <-> In f d /\ frozen_rel rs (fst f) = true) ->
   (reads_own rs = true -> StronglySorted flt d) ->
@@ -1472,7 +1674,7 @@ Lemma sat_loop_eq : forall rs rels ix frz fuel delta d,
      forall r, In r rs -> body_frozen rs r = true -> incl (apply_rule d r) d) ->
   sat_loop fuel rels ix rs frz delta d = saturate_ref fuel rs d.
 Proof.
-  intros rs rels ix frz fuel. induction fuel as [|n IH]; intros delta d Hfr Hix Hfrz Hro Hinv;
+  intros rs rels ix frz fuel. induction fuel as [|n IH]; intros delta d Hfr Hfs Hix Hfrz Hro Hinv;
     [reflexivity |].
   cbn [sat_loop saturate_ref]. unfold apply_all_sn.
   (* the round's outputs, whichever kind of round it is *)
@@ -1499,11 +1701,11 @@ Proof.
           + destruct (linear_parts rs r Hlin) as [Hagg [Hcnt Hneg]].
             set (dx := dl ++ frz).
             assert (Hixx : ix_ok rels ix dx).
-            { intros r' v f Hm. rewrite (Hix r' v f Hm). unfold dx. rewrite in_app_iff, Hfrz.
-              split; intros [Hf Hk]; split; auto.
-              - right. split; auto. destruct f as [fr fvs]. unfold first_key in Hk. simpl in Hk.
-                injection Hk as Hk _. subst fr. apply Hfr, mem_iff, Hm.
-              - destruct Hf as [Hf | [Hf _]]; auto. }
+            { apply (ix_ok2_same rels (ix_srels ix) ix d dx); [| exact Hix].
+              intros x vs Hm. unfold dx. rewrite in_app_iff, Hfrz. simpl.
+              assert (Hx : frozen_rel rs x = true)
+                by (destruct Hm as [Hm | Hm]; apply mem_iff in Hm; auto).
+              split; [intros H; right; auto |]. intros [H | [H _]]; auto. }
             assert (Hother : forall x vs, mem x (heads rs) = false ->
                       (In (x, vs) d <-> In (x, vs) dx) /\ (In (x, vs) d <-> In (x, vs) dp)).
             { intros x vs Hx.
@@ -1561,10 +1763,9 @@ Proof.
   destruct (apply_all_spec d rs d) as [Hall [_ [Hsort _]]].
   rewrite <- R1 in Hall, Hsort, Hsame. simpl in Hall, Hsort, Hsame.
   apply IH; auto.
-  - intros r v f Hm. rewrite (Hix r v f Hm). destruct f as [fr fvs]. split; intros [Hf Hk]; split; auto.
-    + apply Hall. auto.
-    + unfold first_key in Hk. simpl in Hk. injection Hk as Hr _. subst fr.
-      apply (Hsame r fvs); auto. apply Hfr. apply mem_iff. exact Hm.
+  - apply (ix_ok2_same rels (ix_srels ix) ix d l); [| exact Hix].
+    intros x vs Hm. symmetry. apply Hsame.
+    destruct Hm as [Hm | Hm]; apply mem_iff in Hm; auto.
   - intros _ f. rewrite (Hfrz eq_refl). destruct f as [fr fvs]. simpl. split; intros [Hf Hk]; split; auto.
     + apply Hall. auto.
     + apply (Hsame fr fvs Hk). exact Hf.
@@ -1671,14 +1872,13 @@ Section Split.
   Qed.
 
   Lemma ix_ok_frozen : forall rels ix frz s,
-    (forall x, In x rels -> frozen_rel rs x = true) -> ix_ok rels ix frz ->
+    (forall x, In x rels -> frozen_rel rs x = true) ->
+    (forall x, In x (ix_srels ix) -> frozen_rel rs x = true) -> ix_ok rels ix frz ->
     (forall f, frozen f = true -> (In f s <-> In f frz)) -> ix_ok rels ix s.
   Proof.
-    intros rels ix frz s Hr Hix Hs r v f Hm. rewrite (Hix r v f Hm). split; intros [H Hk]; split; auto.
-    - apply Hs; auto. unfold frozen. unfold first_key in Hk. injection Hk as Hk _. rewrite Hk.
-      apply Hr, mem_iff, Hm.
-    - apply Hs; auto. unfold frozen. unfold first_key in Hk. injection Hk as Hk _. rewrite Hk.
-      apply Hr, mem_iff, Hm.
+    intros rels ix frz s Hr Hsr Hix Hs. apply (ix_ok2_same rels (ix_srels ix) ix frz s); [| exact Hix].
+    intros x vs Hm. symmetry. apply Hs. unfold frozen. simpl.
+    destruct Hm as [Hm | Hm]; apply mem_iff in Hm; auto.
   Qed.
 
   Lemma apply_rule_ext : forall s1 s2 r, (forall f, In f s1 <-> In f s2) ->
@@ -1755,13 +1955,14 @@ End Split.
 
 Lemma sat_split_eq : forall rs rels ix (frz : db) fuel delta1 delta2 (own : db),
   reads_own rs = true ->
-  (forall x, In x rels -> frozen_rel rs x = true) -> ix_ok rels ix frz ->
+  (forall x, In x rels -> frozen_rel rs x = true) ->
+  (forall x, In x (ix_srels ix) -> frozen_rel rs x = true) -> ix_ok rels ix frz ->
   StronglySorted flt frz -> (forall f, In f frz -> frozen_rel rs (fst f) = true) ->
   StronglySorted flt own -> (forall f, In f own -> frozen_rel rs (fst f) = false) ->
   delta_rel rs delta1 delta2 ->
   sat_loop fuel rels ix rs frz delta1 (fst (merge own frz)) = sat_split fuel rels ix rs frz delta2 own.
 Proof.
-  intros rs rels ix frz fuel. induction fuel as [|n IH]; intros delta1 delta2 own Hro Hr Hix Sf Hf So Ho Hd;
+  intros rs rels ix frz fuel. induction fuel as [|n IH]; intros delta1 delta2 own Hro Hr Hsr Hix Sf Hf So Ho Hd;
     [reflexivity |]. unfold delta_rel in Hd.
   cbn [sat_loop sat_split]. unfold apply_all_sn.
   set (D := fst (merge own frz)).
@@ -1769,9 +1970,9 @@ Proof.
   assert (HfD : forall f, frozen_rel rs (fst f) = true -> (In f D <-> In f frz)).
   { intros f Hz. rewrite ID. split; [intros [H | H]; auto | auto].
     specialize (Ho f H). congruence. }
-  assert (HixD : ix_ok rels ix D) by exact (ix_ok_frozen rs rels ix frz D Hr Hix HfD).
+  assert (HixD : ix_ok rels ix D) by exact (ix_ok_frozen rs rels ix frz D Hr Hsr Hix HfD).
   assert (HixO : ix_ok rels ix (own ++ frz)).
-  { apply (ix_ok_frozen rs rels ix frz (own ++ frz) Hr Hix). intros f Hz. rewrite in_app_iff.
+  { apply (ix_ok_frozen rs rels ix frz (own ++ frz) Hr Hsr Hix). intros f Hz. rewrite in_app_iff.
     split; [intros [H | H]; auto | auto].
     specialize (Ho f H). congruence. }
   assert (HDO : forall f, In f D <-> In f (own ++ frz)) by (intros f; rewrite ID, in_app_iff; tauto).
@@ -1785,11 +1986,11 @@ Proof.
     - destruct Hd as [Hab Hb]. destruct (body_frozen rs r); [left; auto |]. right.
       destruct (linear rs r).
       + assert (Ha' : ix_ok rels ix (a ++ frz)).
-        { apply (ix_ok_frozen rs rels ix frz (a ++ frz) Hr Hix). intros f Hz. rewrite in_app_iff.
+        { apply (ix_ok_frozen rs rels ix frz (a ++ frz) Hr Hsr Hix). intros f Hz. rewrite in_app_iff.
           split; [intros [H | H]; auto | auto].
           apply Hab, Hb in H. congruence. }
         assert (Hb' : ix_ok rels ix (b ++ frz)).
-        { apply (ix_ok_frozen rs rels ix frz (b ++ frz) Hr Hix). intros f Hz. rewrite in_app_iff.
+        { apply (ix_ok_frozen rs rels ix frz (b ++ frz) Hr Hsr Hix). intros f Hz. rewrite in_app_iff.
           split; [intros [H | H]; auto | auto].
           apply Hb in H. congruence. }
         eexists. eexists. split; [reflexivity |]. split; [reflexivity |]. split.
@@ -1823,19 +2024,23 @@ Theorem saturate_eq : forall fuel rs d, saturate fuel rs d = saturate_ref fuel r
 Proof.
   intros fuel rs d. unfold saturate. rewrite !filter_rel_eq1.
   set (rels := stratum_ix_rels rs).
+  set (srels := stratum_rd_rels rs).
   assert (Hfr : forall x, In x rels -> frozen_rel rs x = true).
   { intros x Hx. unfold rels, stratum_ix_rels in Hx. apply filter_In in Hx. tauto. }
-  assert (Hix : ix_ok rels (build_index (filter (fun f => mem (fst f) rels) d)) d).
-  { intros r' v f Hm. rewrite build_index_spec, filter_In. split.
-    - intros [[Hf _] Hk]. auto.
-    - intros [Hf Hk]. split; auto. split; auto.
-      unfold first_key in Hk. injection Hk as Hr _. cbv beta. rewrite Hr. exact Hm. }
+  assert (Hfs : forall x, In x (ix_srels (build_index rels srels d)) -> frozen_rel rs x = true).
+  { intros x Hx. unfold srels, stratum_rd_rels in Hx. apply filter_In in Hx. tauto. }
+  assert (Hix : ix_ok rels (build_index rels srels d) d).
+  { apply build_index_ok. intros x Hx. apply mem_iff in Hx. apply mem_iff.
+    unfold rels, stratum_ix_rels in Hx. unfold srels, stratum_rd_rels.
+    apply filter_In in Hx as [Hx Hz]. apply filter_In. split; [| exact Hz].
+    apply in_flat_map in Hx as [r [Hr Hx]]. apply in_flat_map. exists r. split; auto.
+    eapply ix_rels_body. exact Hx. }
   assert (Hfrz : forall f, In f (filter (fun f => frozen_rel rs (fst f)) d) <->
                           In f d /\ frozen_rel rs (fst f) = true) by (intros f; apply filter_In).
   destruct (reads_own rs) eqn:Hro.
   - destruct (sorted_b d) eqn:Hs; [| reflexivity].
     apply sorted_b_sorted in Hs. cbv beta.
-    set (ix0 := build_index (filter (fun f => mem (fst f) rels) d)) in *.
+    set (ix0 := build_index rels srels d) in *.
     set (frz := filter (fun f => frozen_rel rs (fst f)) d) in *.
     set (own := filter (fun f => negb (frozen_rel rs (fst f))) d).
     assert (Sfrz : StronglySorted flt frz) by (apply sorted_filter; exact Hs).
@@ -1846,7 +2051,7 @@ Proof.
       destruct (frozen_rel rs (fst f)); simpl; tauto. }
     transitivity (sat_loop fuel rels ix0 rs frz None d).
     + rewrite <- Hd. symmetry. apply sat_split_eq; auto.
-      * apply (ix_ok_frozen rs rels ix0 d frz Hfr Hix). intros f Hz. unfold frz. rewrite filter_In. tauto.
+      * apply (ix_ok_frozen rs rels ix0 d frz Hfr Hfs Hix). intros f Hz. unfold frz. rewrite filter_In. tauto.
       * intros f H. unfold frz in H. apply filter_In in H. tauto.
       * intros f H. unfold own in H. apply filter_In in H as [_ H]. apply negb_true_iff. exact H.
       * exact I.
@@ -1855,6 +2060,219 @@ Proof.
     + intros H. congruence.
     + intros H. congruence.
     + intros dl H. discriminate.
+Qed.
+
+(** ** Strata over a relation map compute [run_strata] *)
+
+Lemma rm_get_merge : forall m kr k f,
+  In f (rm_get (rm_merge m kr) k) <-> (fst kr = k /\ In f (snd kr)) \/ In f (rm_get m k).
+Proof.
+  intros m [k0 fs] k f. unfold rm_merge. cbn [fst snd]. unfold rm_get at 1. rewrite VMapF.add_o.
+  destruct (VMap.E.eq_dec k0 k) as [He | Hne].
+  - unfold VMap.E.eq, ValueOTF.eq in He. subst k0. cbn [fst].
+    rewrite (proj1 (merge_spec fs (rm_get m k))). tauto.
+  - unfold rm_get. split; [auto |]. intros [[He _] | H]; [| exact H].
+    exfalso. apply Hne. exact He.
+Qed.
+
+Lemma rm_fold_merge : forall L m, rm_wf m ->
+  rm_wf (fold_left rm_merge L m) /\
+  forall k f, In f (rm_get (fold_left rm_merge L m) k) <->
+              (exists fs, In (k, fs) L /\ In f fs) \/ In f (rm_get m k).
+Proof.
+  induction L as [|kr L IH]; intros m Hm; cbn [fold_left].
+  - split; [exact Hm |]. intros k f. split; [auto | intros [[fs [[] _]] | H]; exact H].
+  - assert (Wm : rm_wf (rm_merge m kr)) by (unfold rm_merge; apply rm_wf_none; exact Hm).
+    destruct (IH (rm_merge m kr) Wm) as [W I]. split; [exact W |].
+    intros k f. rewrite I, rm_get_merge. destruct kr as [k0 fs0]. cbn [fst snd]. split.
+    + intros [[fs [H1 H2]] | [[<- H] | H]].
+      * left. exists fs. simpl. auto.
+      * left. exists fs0. simpl. auto.
+      * right. exact H.
+    + intros [[fs [[H1 | H1] H2]] | H].
+      * injection H1 as <- <-. right. left. auto.
+      * left. exists fs. auto.
+      * right. right. exact H.
+Qed.
+
+Lemma rm_add_ok : forall m d nd d', rm_ok m d -> (forall f, In f d' <-> In f d \/ In f nd) ->
+  rm_ok (rm_add nd m) d'.
+Proof.
+  intros m d nd d' [W H] Hd. unfold rm_add.
+  destruct (rm_fold_merge (key_runs rel_key (norm nd)) m W) as [W' I]. split; [exact W' |].
+  intros r f. rewrite I, key_runs_spec, H, Hd, (proj1 (norm_spec nd)). unfold rel_key. split.
+  - intros [[Hf Hk] | [Hf Hr]]; [injection Hk as Hk; auto | auto].
+  - intros [[Hf | Hf] Hr]; [right; auto | left; rewrite Hr; auto].
+Qed.
+
+(** When every relation a body reads is in [srels], its evaluation does not
+    look at the database passed for the other relations. *)
+Lemma cands_cov : forall rels srels ix d1 d2 E r ps, mem r srels = true ->
+  cands rels srels ix d1 E r ps = cands rels srels ix d2 E r ps.
+Proof. intros rels srels ix d1 d2 E r ps H. unfold cands. rewrite H. reflexivity. Qed.
+
+Lemma eval_body_ix_cov : forall rels srels ix d1 d2 ls E,
+  (forall x, In x (body_rels ls) -> mem x srels = true) ->
+  eval_body_ix rels srels ix d1 ls E = eval_body_ix rels srels ix d2 ls E.
+Proof.
+  intros rels srels ix d1 d2. induction ls as [|l ls IH]; intros E H; [reflexivity |].
+  destruct l as [r ps | r ps | x e | e]; cbn [eval_body_ix body_rels] in *.
+  - rewrite (cands_cov rels srels ix d1 d2 E r ps (H r (or_introl eq_refl))).
+    apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
+    destruct (match_pats E ps (snd f)) as [E1|]; [| reflexivity].
+    apply IH. intros x Hx. apply H. right. exact Hx.
+  - rewrite (cands_cov rels srels ix d1 d2 E r ps (H r (or_introl eq_refl))).
+    destruct (existsb (matches E r ps) (cands rels srels ix d2 E r ps)); [reflexivity |].
+    apply IH. intros x Hx. apply H. right. exact Hx.
+  - destruct (eval E e); [apply IH; exact H | reflexivity].
+  - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH; exact H | reflexivity].
+Qed.
+
+(** A rule's output through a relation map of the database is its output. *)
+Lemma flat_out_iff : forall m d r f, rm_ok m d -> (In f (flat_out m r) <-> In f (rule_out d r)).
+Proof.
+  intros m d r f Hm. unfold flat_out, rule_out. destruct (copy_of r) as [[x n]|].
+  - unfold copy_out. destruct Hm as [W H]. rewrite filter_In, filter_rel_eq, filter_In, H.
+    rewrite andb_true_iff, String.eqb_eq. tauto.
+  - rewrite apply_rule_of. apply rule_of_ext. intros E.
+    rewrite (eval_body_ix_cov _ _ _ [] d) by (intros x Hx; apply mem_iff; exact Hx).
+    rewrite (eval_body_ix_iff (ix_rels [] (body r)) (body_rels (body r)) (mk_index m []) d
+               (rm_ix_ok _ _ _ m d Hm)).
+    symmetry. apply sols_iff.
+Qed.
+
+Lemma saturate_ref_sorted : forall fuel rs d d', StronglySorted flt d ->
+  saturate_ref fuel rs d = Some d' -> StronglySorted flt d'.
+Proof.
+  induction fuel as [|n IH]; intros rs d d' Sd H; cbn [saturate_ref] in H; [discriminate |].
+  pose proof (proj1 (proj2 (proj2 (apply_all_spec d rs d))) Sd) as S.
+  destruct (apply_all d rs d) as [d1 ch]. cbn [fst] in S.
+  destruct (negb (reads_own rs)); [injection H as <-; exact S |].
+  destruct ch; [eapply IH; eauto | injection H as <-; exact Sd].
+Qed.
+
+(** Saturation keeps every fact and adds only facts of the stratum's own relations. *)
+Lemma saturate_ref_grow : forall fuel rs d d', saturate_ref fuel rs d = Some d' ->
+  (forall f, In f d -> In f d') /\
+  (forall x vs, frozen_rel rs x = true -> In (x, vs) d' -> In (x, vs) d).
+Proof.
+  induction fuel as [|n IH]; intros rs d d' H; cbn [saturate_ref] in H; [discriminate |].
+  pose proof (frozen_same rs d) as Fz.
+  pose proof (proj1 (apply_all_spec d rs d)) as A.
+  destruct (apply_all d rs d) as [d1 ch]. cbn [fst] in Fz, A.
+  assert (G1 : forall f, In f d -> In f d1) by (intros f Hf; apply A; auto).
+  destruct (negb (reads_own rs)).
+  - injection H as <-. split; [exact G1 |]. intros x vs Hx Hin. apply (Fz x vs Hx). exact Hin.
+  - destruct ch.
+    + destruct (IH rs d1 d' H) as [G2 F2]. split; [auto |].
+      intros x vs Hx Hin. apply (Fz x vs Hx). apply F2; auto.
+    + injection H as <-. split; auto.
+Qed.
+
+(** The database the kept-aside facts stand for. *)
+Lemma pend_db : forall d0 pend d, StronglySorted flt d0 -> StronglySorted flt d ->
+  (forall f, In f d <-> In f d0 \/ In f pend) -> fst (merge (norm pend) d0) = d.
+Proof.
+  intros d0 pend d S0 Sd Hd. apply fsorted_unique; [apply merge_sorted; [apply (proj2 (norm_spec _)) | exact S0] | exact Sd |].
+  intros f. rewrite (proj1 (merge_spec _ _)), (proj1 (norm_spec _)), Hd. tauto.
+Qed.
+
+Theorem run_strata_p_spec : forall fuel ss d0 pend m d,
+  StronglySorted flt d0 -> StronglySorted flt d -> (forall f, In f d <-> In f d0 \/ In f pend) ->
+  rm_ok m d ->
+  match run_strata_p fuel ss d0 pend m with
+  | Some (d', m') => run_strata fuel ss d = Some d' /\ rm_ok m' d'
+  | None => run_strata fuel ss d = None
+  end.
+Proof.
+  intros fuel ss. induction ss as [|s ss IH]; intros d0 pend m d S0 Sd Hd Hm; cbn [run_strata_p run_strata].
+  - rewrite (pend_db d0 pend d S0 Sd Hd). auto.
+  - rewrite (pend_db d0 pend d S0 Sd Hd).
+    destruct (reads_own s) eqn:Hro.
+    + destruct (saturate fuel s d) as [d'|] eqn:Hs; [| reflexivity].
+      assert (Sd' : StronglySorted flt d') by (rewrite saturate_eq in Hs; eapply saturate_ref_sorted; eauto).
+      apply IH; auto.
+      * intros f. simpl. tauto.
+      * apply (rm_add_ok m d _ d' Hm). intros f. rewrite filter_rel_eq1, filter_In.
+        rewrite saturate_eq in Hs. destruct (saturate_ref_grow fuel s d d' Hs) as [G F].
+        destruct f as [x vs]. cbn [fst]. split.
+        -- intros H. destruct (mem x (heads s)) eqn:Hx; [right; auto |].
+           left. apply F; [unfold frozen_rel; rewrite Hx; reflexivity | exact H].
+        -- intros [H | [H _]]; [apply G; exact H | exact H].
+    + rewrite saturate_eq. destruct fuel as [|n]; [reflexivity |]. cbn [saturate_ref].
+      destruct (apply_all_spec d s d) as [A [_ [B _]]].
+      destruct (apply_all d s d) as [d' ch] eqn:Ha. cbn [fst] in A, B. rewrite Hro. cbn [negb].
+      set (m1 := rm_index (rules_ix_rels s) m).
+      assert (Hm1 : rm_ok m1 d) by (apply rm_index_ok; exact Hm).
+      set (out := flat_map (flat_out m1) s).
+      assert (Hout : forall f, In f out <-> In f (flat_map (apply_rule d) s)).
+      { intros f. unfold out. rewrite !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto.
+        - apply rule_out_iff. apply (flat_out_iff m1 d r f Hm1). exact Hf.
+        - apply (flat_out_iff m1 d r f Hm1). apply rule_out_iff. exact Hf. }
+      assert (Hd' : forall f, In f d' <-> In f d \/ In f out) by (intros f; rewrite A, Hout; tauto).
+      apply IH; [exact S0 | apply B; exact Sd | |].
+      * intros f. rewrite Hd', in_app_iff, Hd. tauto.
+      * apply (rm_add_ok m1 d out d' Hm1). exact Hd'.
+Qed.
+
+Theorem strata_m_spec : forall fuel ss d0,
+  match strata_m fuel ss d0 with
+  | Some (d, m) => run_strata fuel ss d0 = Some d /\ rm_ok m d
+  | None => run_strata fuel ss d0 = None
+  end.
+Proof.
+  intros fuel ss d0. unfold strata_m. destruct (sorted_b d0) eqn:Hs.
+  - apply sorted_b_sorted in Hs. apply run_strata_p_spec; auto.
+    + intros f. simpl. tauto.
+    + apply build_rmap_ok.
+  - destruct (run_strata fuel ss d0) as [d|]; [| reflexivity]. split; [reflexivity | apply build_rmap_ok].
+Qed.
+
+(** ** The next state through one relation map is [apply_all]'s *)
+
+Lemma fold_merge_ext : forall (g1 g2 : rule -> db) L st, (forall r, norm (g1 r) = norm (g2 r)) ->
+  fold_left (fun (st : db * bool) r =>
+    let (l, ch) := st in let (l', ch') := merge (norm (g1 r)) l in (l', orb ch ch')) L st =
+  fold_left (fun (st : db * bool) r =>
+    let (l, ch) := st in let (l', ch') := merge (norm (g2 r)) l in (l', orb ch ch')) L st.
+Proof.
+  intros g1 g2 L. induction L as [|r L IH]; intros st H; [reflexivity |].
+  cbn [fold_left]. destruct st as [l ch]. rewrite (H r). apply IH. exact H.
+Qed.
+
+Theorem next_state_m_eq : forall rs d m, rm_ok m d -> next_state_m rs m = fst (apply_all d rs []).
+Proof.
+  intros rs d m Hm. unfold next_state_m. cbv zeta.
+  assert (Hm1 : rm_ok (rm_index (rules_ix_rels rs) m) d) by (apply rm_index_ok; exact Hm).
+  rewrite (fold_merge_ext (flat_out (rm_index (rules_ix_rels rs) m)) (rule_out d))
+    by (intros r; apply norm_ext; intros f; apply flat_out_iff; exact Hm1).
+  change (fst (apply_all d (RuleSort.sort rs) []) = fst (apply_all d rs [])).
+  destruct (apply_all_spec d (RuleSort.sort rs) []) as [A1 [_ [B1 _]]].
+  destruct (apply_all_spec d rs []) as [A2 [_ [B2 _]]].
+  apply fsorted_unique; [apply B1; constructor | apply B2; constructor |].
+  intros f. rewrite A1, A2, !in_flat_map.
+  pose proof (RuleSort.Permuted_sort rs) as P.
+  split; intros [H | [r [Hr Hf]]]; auto; right; exists r; split; auto.
+  - apply (Permutation_in r (Permutation_sym P) Hr).
+  - apply (Permutation_in r P Hr).
+Qed.
+
+(** [tick] computes the reference reaction: strata by [run_strata], the next
+    state by [apply_all]. Proofs about ticks start from this. *)
+Theorem tick_eq : forall fuel p state inputs, tick fuel p state inputs =
+  match run_strata fuel (strata p) (add_facts inputs state) with
+  | Some d =>
+      let outs := outputs (decls p) d in
+      let state' := fst (apply_all d (next_rules p) []) in
+      Some (state', outs)
+  | None => None
+  end.
+Proof.
+  intros fuel p state inputs. unfold tick.
+  pose proof (strata_m_spec fuel (strata p) (add_facts inputs state)) as H.
+  destruct (strata_m fuel (strata p) (add_facts inputs state)) as [[d m]|].
+  - destruct H as [H1 H2]. rewrite H1. rewrite (next_state_m_eq _ _ _ H2). reflexivity.
+  - rewrite H. reflexivity.
 Qed.
 
 Lemma saturate_ok : forall fuel D rs d d',
@@ -1901,7 +2319,7 @@ Theorem tick_sound : forall fuel p st inp st' out,
   (forall f, In f st' -> has_role (decls p) State f = true) /\
   (forall f, In f out -> has_role (decls p) Output f = true).
 Proof.
-  unfold wf_prog, tick. intros fuel p st inp st' out Hwf Hst Hinp Ht.
+  unfold wf_prog. intros fuel p st inp st' out Hwf Hst Hinp Ht. rewrite tick_eq in Ht.
   repeat rewrite andb_true_iff in Hwf.
   destruct Hwf as [[[[Hnow _] Hnext] Hnextw] _].
   rewrite forallb_forall in Hnow, Hnext, Hnextw.

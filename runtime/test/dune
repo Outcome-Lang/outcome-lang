@@ -1,6 +1,7 @@
 (tests
- (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks)
- (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks)
+ (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks)
+ (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks)
+
  (libraries oc_core ollang olc))
 
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)
@@ -10,4 +11,19 @@
  (enabled_if (>= %{ocaml_version} 5.0))
  (build_if (>= %{ocaml_version} 5.0))
  (libraries oc_core ollang olc unix)
+ (action (run %{test} %{dep:../bin/ol.exe})))
+
+; migrations: a database of one version of a program opened by the next
+(test
+ (name migrate_checks)
+ (modules migrate_checks)
+ (libraries oc_core ollang olc unix))
+
+; a primary and its standby: killing the primary loses no answered tick
+(test
+ (name failover_check)
+ (modules failover_check)
+ (enabled_if (>= %{ocaml_version} 5.0))
+ (build_if (>= %{ocaml_version} 5.0))
+ (libraries unix)
  (action (run %{test} %{dep:../bin/ol.exe})))

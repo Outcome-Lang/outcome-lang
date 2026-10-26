@@ -311,7 +311,7 @@ Definition is_int (G : aenv) (t : tm) : bool :=
   | TA a => match G a with Some TInt => true | _ => false end
   | TC (VInt _) => true
   | TBin (OAdd | OSub | OMul | ODiv | OMod) _ _ => true
-  | TUn (ONeg | OStrLen | OParseInt) _ => true
+  | TUn (ONeg | OStrLen | OCharLen | OParseInt) _ => true
   | _ => false
   end.
 
@@ -1943,7 +1943,7 @@ Proof.
   pose proof Hwf as Hwf'. unfold wf_prog in Hwf'. repeat rewrite andb_true_iff in Hwf'.
   destruct Hwf' as [[[[Hrules _] Hnextc] Hnextw] _].
   rewrite forallb_forall in Hrules, Hnextc, Hnextw.
-  unfold tick in Ht.
+  rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; try discriminate.
   injection Ht as Hst'e Hout.
   assert (Hd : db_ok (decls p) d).

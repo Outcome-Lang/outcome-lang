@@ -5,7 +5,7 @@
 import { Decl, Expr, Literal, Name, Role, Span, Ty } from "./ast";
 import { existsSync, readFileSync } from "fs";
 import * as path from "path";
-import { BUILTINS, CheckResult, Module, check } from "./check";
+import { AGGREGATES, BUILTINS, CheckResult, Module, check } from "./check";
 import { Comment, Token } from "./lexer";
 import { SyntaxError, parseProgram } from "./parser";
 
@@ -45,7 +45,7 @@ class Resolver {
   occ: Occurrence[] = [];
   defs = new Map<string, Span>();
   apps: Application[] = [];
-  constructor(private rels: Set<string>, private fns: Set<string>) {}
+  constructor(private rels: Set<string>, private fns: Set<string>, private cases: Set<string> = new Set()) {}
 
   add(kind: OccKind, n: Name, target: string | undefined, isDef: boolean): void {
     this.occ.push({ kind, name: n.name, start: n.start, end: n.end, target, isDef });
@@ -72,10 +72,13 @@ class Resolver {
 
   expr(scope: Scope, e: Expr): void {
     switch (e.k) {
-      case "var": this.useVar(scope, { name: e.name, start: e.start, end: e.end }); return;
+      case "var":
+        // an enum's case is a constant
+        if (!this.cases.has(e.name)) this.useVar(scope, { name: e.name, start: e.start, end: e.end });
+        return;
       case "call": {
         const f = e.f.name;
-        if (f in BUILTINS) this.add("builtin", e.f, `builtin:${f}`, false);
+        if (f in BUILTINS && !(AGGREGATES.includes(f) && this.fns.has(f))) this.add("builtin", e.f, `builtin:${f}`, false);
         else if (this.rels.has(f)) {
           this.rel(e.f);
           this.apps.push({ rel: e.f, args: e.args });
@@ -84,8 +87,14 @@ class Resolver {
         return;
       }
       case "bin": this.expr(scope, e.a); this.expr(scope, e.b); return;
-      case "un": case "proj": this.expr(scope, e.a); return;
+      case "un": case "proj": case "field": this.expr(scope, e.a); return;
       case "tuple": case "list": e.es.forEach((a) => this.expr(scope, a)); return;
+      case "record": e.fs.forEach((f) => this.expr(scope, f.e)); return;
+      case "match":
+        this.expr(scope, e.e);
+        this.expr(scope, e.none);
+        this.expr(this.bindVar(scope, e.x), e.some);
+        return;
       case "if": this.expr(scope, e.c); this.expr(scope, e.a); this.expr(scope, e.b); return;
       case "let": this.expr(scope, e.a); this.expr(this.bindVar(scope, e.x), e.b); return;
       case "fold": {
@@ -104,6 +113,7 @@ class Resolver {
     this.apps.push({ rel, args });
     const before = scope;
     for (const a of args) {
+      if (a.k === "var" && this.cases.has(a.name)) continue;
       if (a.k === "var") {
         const n = { name: a.name, start: a.start, end: a.end };
         if (scope.some((v) => v.name === a.name) || negated) this.useVar(scope, n);
@@ -121,6 +131,9 @@ class Resolver {
         this.expr(scope, l.e);
         if (scope.some((v) => v.name === l.x.name)) this.useVar(scope, l.x);
         else scope = this.bindVar(scope, l.x);
+      } else if (l.l === "some") {
+        this.expr(scope, l.e);
+        scope = this.bindVar(scope, l.x);
       } else if (l.e.k === "call" && this.rels.has(l.e.f.name)) scope = this.atom(scope, l.e.f, l.e.args, false);
       else this.expr(scope, l.e);
     }
@@ -161,6 +174,30 @@ class Resolver {
         }
         return;
       case "use":
+        // [with attempt = tries, limit = 5]: relations and values given to an instance
+        for (const a of d.args ?? []) {
+          if (a.e.k === "var" && this.rels.has(a.e.name)) this.rel({ name: a.e.name, start: a.e.start, end: a.e.end });
+          else this.expr([], a.e);
+        }
+        return;
+      case "param":
+        this.add("rel", d.name, `rel:${d.name.name}`, true);
+        d.cols.forEach((c) => this.col(d.name, c.name, true));
+        return;
+      case "paramConst":
+        this.add("fn", d.name, `fn:${d.name.name}`, true);
+        if (d.dflt) this.expr([], d.dflt);
+        return;
+      case "export":
+        for (const n of d.names) {
+          if (this.rels.has(n.name)) this.rel(n);
+          else this.add("fn", n, this.fns.has(n.name) ? `fn:${n.name}` : undefined, false);
+        }
+        return;
+      case "keep":
+        this.rel(d.name);
+        return;
+      case "enum":
       case "widget":
       case "extern":
         return;
@@ -221,7 +258,7 @@ class Resolver {
         const args = d.head.aggCall ? [...d.head.args, d.head.aggCall] : d.head.args;
         this.apps.push({ rel: d.head.name, args });
         d.head.args.forEach((a) => this.expr(scope, a));
-        if (d.head.aggCall && d.head.aggCall.k === "call") this.add("builtin", d.head.aggCall.f, "builtin:collect", false);
+        if (d.head.aggCall && d.head.aggCall.k === "call") this.add("builtin", d.head.aggCall.f, `builtin:${d.head.aggKind}`, false);
         if (d.head.agg) this.expr(scope, d.head.agg);
         return;
       }
@@ -284,12 +321,13 @@ export function modulePath(file: string, dir: string, root?: string): string | u
 }
 
 /** The modules [decls] use, parsed (each file once). */
-function loadModules(decls: Decl[], dir: string, root: string | undefined, seen: Set<string>): Module[] {
+function loadModules(decls: Decl[], dir: string, root: string | undefined, seen: Set<string>, stack: string[]): Module[] {
   const out: Module[] = [];
   for (const d of decls) {
     if (d.d !== "use") continue;
     const p = modulePath(d.file, dir, root);
-    if (!p || seen.has(p)) continue;
+    // an instance ([use FILE as NAME]) is a copy of its module each time
+    if (!p || (seen.has(p) && !d.as)) continue;
     seen.add(p);
     let msrc: string;
     try {
@@ -298,7 +336,9 @@ function loadModules(decls: Decl[], dir: string, root: string | undefined, seen:
       continue;
     }
     const parsed = parseProgram(msrc);
-    out.push({ use: d, src: msrc, decls: parsed.decls, modules: loadModules(parsed.decls, path.dirname(p), root, seen) });
+    // (a module that uses itself as an instance is not read again)
+    if (stack.includes(p)) continue;
+    out.push({ use: d, src: msrc, decls: parsed.decls, modules: loadModules(parsed.decls, path.dirname(p), root, seen, [...stack, p]) });
   }
   return out;
 }
@@ -306,7 +346,8 @@ function loadModules(decls: Decl[], dir: string, root: string | undefined, seen:
 /** [file]: where the program is, so the modules it uses can be read; [root]: the outcome-lang checkout. */
 export function analyze(src: string, file?: string, root?: string): Analysis {
   const parsed = parseProgram(src);
-  const modules = file ? loadModules(parsed.decls, path.dirname(file), root, new Set([path.resolve(file)])) : [];
+  const self = file ? path.resolve(file) : "";
+  const modules = file ? loadModules(parsed.decls, path.dirname(file), root, new Set([self]), [self]) : [];
   const result = check(parsed.decls, src, modules);
   // a use that names a missing module, as the compiler reports it
   if (file)
@@ -315,7 +356,8 @@ export function analyze(src: string, file?: string, root?: string): Analysis {
         result.errors.push({ pos: d.pos, start: d.fileSpan.start, end: d.fileSpan.end, message: `no module ${d.file}` });
   const rels = new Set([...result.rels.keys(), ...parsed.decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : []))]);
   const fns = new Set([...result.fns.keys(), ...parsed.decls.flatMap((d) => (d.d === "fn" ? [d.name.name] : []))]);
-  const r = new Resolver(rels, fns);
+  const cases = new Set([...result.enums.values()].flat());
+  const r = new Resolver(rels, fns, cases);
   parsed.decls.forEach((d) => r.decl(d));
   r.occ.sort((a, b) => a.start - b.start);
   // A page template's {for ...} is the body of every rule made from the elements inside it: once each.
@@ -394,6 +436,9 @@ export function showTyShort(t: Ty): string {
       parts.push(cur);
       return `(${parts.map(showTyShort).join(", ")})`;
     }
+    case "opt": return `option<${showTyShort(t.elem)}>`;
+    case "rec": return `(${t.fs.map(([f, x]) => `${f}: ${showTyShort(x)}`).join(", ")})`;
+    case "enum": return t.name;
     default: return t.t;
   }
 }

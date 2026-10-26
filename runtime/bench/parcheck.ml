@@ -27,6 +27,8 @@ let () =
   Printf.printf "%s: %d messages, partitioned: %s\n%!" file (List.length msgs)
     (if p.Elab.pspec = [] then "no" else String.concat ", " (List.map fst p.Elab.pspec));
   let pl = Pool.create 4 in
+  (* OL_REMOTE=host:port,...: the parallel runs also use remote workers (Remote) *)
+  (match Sys.getenv_opt "OL_REMOTE" with Some l -> Remote.connect p (String.split_on_char ',' l) | None -> ());
   let fresh () =
     let st = Server.load_state p ~db_path:None ~import:None in
     st.Server.last_rid <- 10_000_000_000_000;
@@ -98,9 +100,9 @@ let () =
                 let z = Zint.z_of_int in
                 let ev =
                   match e with
-                  | `Clock -> EvClock (z rid)
-                  | `Close c -> EvWsClose (z rid, z c)
-                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z c, encode name vs)
+                  | `Clock -> EvClock (z rid, z rid)
+                  | `Close c -> EvWsClose (z rid, z rid, z c)
+                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z rid, z c, encode name vs)
                   | `Idle -> assert false
                 in
                 Server.enqueue st ~what:"" ~rid ev (fun res ->
@@ -132,5 +134,8 @@ let () =
       exit 1
     end
   done;
-  Printf.printf "%d runs, %d ticks: parallel agrees with serial (outputs and final state); %d ticks brought up to date on the partitions that changed, %d run again\n%!"
+  Printf.printf "%d runs, %d ticks: parallel agrees with serial (outputs and final state); %d ticks brought up to date on the partitions that changed, %d run again%s\n%!"
     runs !total !patched !rerun
+    (match !Remote.workers with
+     | [] -> ""
+     | ws -> Printf.sprintf "; remote workers %s" (String.concat ", " (List.map (fun w -> w.Remote.name ^ if w.Remote.alive then "" else " (lost)") ws)))

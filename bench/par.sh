@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 host="$(pwd -W 2>/dev/null || pwd)"
 todos=${1:-100}; workers=${2:-"1 2 4"}; mixes=${3:-"0 10"}; clients=${4:-16}; secs=${5:-4}
-MSYS_NO_PATHCONV=1 docker run --rm ${PAR_FIXED:+-e OL_PAR_FIXED=1} --cpuset-cpus=12-19 -v "$host":/work -w /work ol-dev:par bash -c '
+MSYS_NO_PATHCONV=1 docker run --rm ${PAR_FIXED:+-e OL_PAR_FIXED=1} ${OL_GROUP_COMMIT:+-e OL_GROUP_COMMIT=$OL_GROUP_COMMIT} --cpuset-cpus=12-19 -v "$host":/work -w /work ol-dev:par bash -c '
   set -e
   dbopt="--db /tmp/par_bench.sqlite"; [ "'"${PAR_NODB:-0}"'" = 1 ] && dbopt=""
   ol=./runtime/_build/default/bin/ol.exe; load=./runtime/_build/default/bench/parload.exe

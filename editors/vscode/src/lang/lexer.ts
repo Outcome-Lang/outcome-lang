@@ -3,11 +3,11 @@
 // Offsets and columns count UTF-16 code units (what editors use); the OCaml
 // lexer counts bytes, so columns differ only on lines with non-ASCII text.
 
-export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "sym" | "template" | "eof";
+export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "field" | "sym" | "template" | "eof";
 
 export interface Token {
   kind: TokKind;
-  /** Name, keyword, symbol, or the decoded string contents. */
+  /** Name, keyword, symbol, the decoded string contents, or a field's name (without its "."). */
   text: string;
   /** For a "template" (the text inside page { ... }): where its "{" is. */
   open?: number;
@@ -33,6 +33,7 @@ export interface LexError {
 export const KEYWORDS = [
   "input", "state", "view", "output", "init", "next", "not", "if", "then", "else",
   "let", "in", "fold", "from", "with", "true", "false", "fn", "answers", "by", "nil",
+  "none", "match", "enum",
 ];
 
 /** Keywords only at the start of a declaration (followed by a name). */
@@ -41,7 +42,7 @@ export const SOFT_KEYWORDS = ["key", "always", "assume"];
 // Longest first, so that "==" wins over "=".
 const SYMBOLS = [
   ":-", "::", "==", "!=", "<=", ">=", "=>", "++", "&&", "||", "(", ")", "[", "]", ",",
-  ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!",
+  ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|",
 ];
 
 const kwSet = new Set(KEYWORDS);
@@ -50,6 +51,7 @@ export function showToken(t: Token): string {
   switch (t.kind) {
     case "string": return JSON.stringify(t.text);
     case "proj": return "." + t.num;
+    case "field": return "." + t.text;
     case "template": return "a page template";
     case "eof": return "end of file";
     default: return t.text;
@@ -163,6 +165,14 @@ export function tokenize(src: string): LexResult {
       i++;
       while (i < n && isDigit(src[i])) i++;
       tokens.push({ kind: "proj", text: src.slice(start, i), num: Number(src.slice(start + 1, i)), start, end: i });
+    } else if (c === "." && i > 0 && isIdentStart(src[i + 1] ?? "") && (isIdent(src[i - 1]) || src[i - 1] === ")")) {
+      // r.title: a field, written right after what it is a field of (a "."
+      // that ends a declaration is followed by a space or a line break)
+      const start = i;
+      i++;
+      const fs = i;
+      while (i < n && isIdent(src[i])) i++;
+      tokens.push({ kind: "field", text: src.slice(fs, i), start, end: i });
     } else {
       const sym = SYMBOLS.find((s) => src.startsWith(s, i));
       if (sym) {
