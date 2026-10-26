@@ -816,13 +816,14 @@ Section StepsThm.
     fold_c (fun st np => qc np + if q np then 0 else next_one_c m st np)
            (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) <=
       1 + list_sum (map (fun np => qc np + nb_c np) nps) /\
-    let '(acc', ad', rm', ch') := fold_left (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) in
+    forall acc' ad' rm' ch', fold_left (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) = (acc', ad', rm', ch') ->
     keys_in KS acc' /\ length ad' <= list_sum (map nb_a nps) + length ad /\ length rm' <= list_sum (map nb_r nps) + length rm /\
     (forall f, In f ad' -> In f ad \/ fsize f <= FM) /\ (forall f, In f rm' -> In f rm \/ fsize f <= FM) /\
     length ch' <= length nps + length ch.
   Proof.
     intros q qc m nps. induction nps as [|np nps IH]; intros acc ad rm ch FM Hn Hm Hso Hk.
-    - cbn. split; [lia |]. split; [exact Hk |]. split; [lia |]. split; [lia |]. split; [auto |]. split; [auto | lia].
+    - cbn. split; [lia |]. intros acc' ad' rm' ch' Eq. injection Eq as <- <- <- <-.
+      split; [exact Hk |]. split; [lia |]. split; [lia |]. split; [auto |]. split; [auto | lia].
     - destruct (Hn np (or_introl eq_refl)) as [Hd [Hok HF]].
       cbn [fold_c fold_left map]. rewrite !lsum_cons.
       destruct (nb np) as [[[c na] nr] F] eqn:Enb.
@@ -830,16 +831,16 @@ Section StepsThm.
       destruct (q np).
       + destruct (IH acc ad rm ch FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hk) as [I1 I2].
         split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; lia |].
-        destruct (fold_left _ nps (acc, ad, rm, ch)) as [[[acc' ad'] rm'] ch'].
-        destruct I2 as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
+        intros acc' ad' rm' ch' Ef. cbv iota in Ef.
+        destruct (I2 acc' ad' rm' ch' Ef) as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
         split; [exact K1 |]. split; [lia |]. split; [lia |]. split; [exact K4 |]. split; [exact K5 | cbn [length]; lia].
       + destruct (next_one m (acc, ad, rm, ch) np) as [[[acc1 ad1] rm1] ch1] eqn:Eno.
         destruct (C2 acc1 ad1 rm1 ch1 Eno) as [N1 [N2 [N3 [N4 [N5 N6]]]]].
         destruct (IH acc1 ad1 rm1 ch1 FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso N1) as [I1 I2].
         unfold nb_f in HF. rewrite Enb in HF.
         split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; eapply Nat.le_trans; [apply Nat.add_le_mono; [apply Nat.add_le_mono_l; exact C1 | exact I1] |]; lia |].
-        destruct (fold_left _ nps (acc1, ad1, rm1, ch1)) as [[[acc' ad'] rm'] ch'].
-        destruct I2 as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
+        intros acc' ad' rm' ch' Ef. cbv iota in Ef.
+        destruct (I2 acc' ad' rm' ch' Ef) as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
         split; [exact K1 |]. split; [lia |]. split; [lia |].
         split; [intros f Hf; destruct (K4 f Hf) as [H | H]; [destruct (N4 f H) as [H' | [_ H']]; [left; exact H' | right; lia] | right; exact H] |].
         split; [intros f Hf; destruct (K5 f Hf) as [H | H]; [destruct (N5 f H) as [H' | [_ H']]; [left; exact H' | right; lia] | right; exact H] |].
