@@ -21,6 +21,7 @@ theories/Cache.v
 theories/Live.v
 theories/Flow.v
 theories/Parallel.v
+theories/Share.v
 theories/Partition.v
 theories/PLocal.v
 theories/Incr.v

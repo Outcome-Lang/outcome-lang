@@ -1,5 +1,7 @@
-(* Server.share_texts (one diff per relation, routed to connections by their
-   scope: Replica.conn_sync_correct, plus the server's glue around it) against
+(* Server.share_texts (Share.share_all: one diff per relation, routed to
+   connections by their scope, proved equal to the definition by
+   Share.share_all_correct; this test is an extra check of it and of the
+   server's name interning around it) against
    the definition it replaces, each connection's [sync_texts] of its
    [scoped] views of the old and new states (Replica.scoped_correct), on
    random states and connections: the same messages for every connection, in

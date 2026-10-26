@@ -731,72 +731,33 @@ let ws_open ?(and_then = ignore) st fd key =
 (* What each connection in [cs] is sent after a tick from [old_st] to
    [new_st]: the changes of every shared relation (the open ones, then the
    scoped ones, each in [shares] order) restricted to its view (Replica.sync_correct,
-   Replica.scoped_correct). [share_texts st] does the work that doesn't depend
-   on the states once; apply it to the states for each tick.
+   Replica.scoped_correct). [share_texts st] interns the relation names once;
+   apply it to the states for each tick.
 
-   The definition, [sync_texts r (scoped r v i c old) (scoped r v i c new)]
-   per connection and relation, reads the whole state each time: quadratic
-   when every connection has its own slice. The same messages come from work
-   shared by all connections (Replica.conn_sync_correct, on sorted states,
-   which [sorted_b] checks; otherwise the definition is used as is): each
-   scoped relation diffed once (rel_prep), each connection's scope values
-   found once per scope relation, from that relation's facts alone
-   (conn_scope), and the diff routed to each connection (conn_sync). A
-   relation whose diff is empty while its scope relation's facts are
-   unchanged sends nothing to anyone (its connections' scope values are the
-   same lists before and after, so conn_sync gives []) and is skipped. *)
+   The computation is Share.share_all, proved (Share.share_all_correct, for
+   all states, sorted or not) to give each connection exactly the
+   definition's messages, [sync_texts r (scoped r v i c old) (scoped r v i c new)]
+   per scoped relation after the open relations' [sync_texts r old new], in
+   order, while sharing the work between connections (one diff per relation,
+   routed by each connection's scope; relations that can send nothing
+   skipped). Here only names are interned and connection numbers converted:
+   share_all returns one entry per connection of [cs], in order, whose
+   connection is that one (share_all_correct), so pairing the results with
+   [cs] keeps the native numbers. *)
 let share_texts st =
   let open_rels, scoped_rels =
     List.partition (fun (r, _) -> not (List.mem_assoc r st.program.Elab.scopes)) st.program.Elab.shares
   in
   let open_rs = List.map (fun (r, _) -> Lexer.intern r) open_rels in
-  (* each scoped relation with its scope relation and column, interned once *)
   let scoped_rs =
     List.map
       (fun (r, _) ->
         let v, i = List.assoc r st.program.Elab.scopes in
-        (r, Lexer.intern r, Lexer.intern v, i))
+        ((Lexer.intern r, Lexer.intern v), i))
       scoped_rels
   in
-  let views = List.sort_uniq compare (List.map (fun (_, _, v, _) -> v) scoped_rs) in
   fun old_st new_st cs ->
-    let texts = List.concat_map (fun r -> sync_texts r old_st new_st) open_rs in
-    if scoped_rs = [] || not (sorted_b old_st && sorted_b new_st) then
-      List.map
-        (fun c ->
-          ( c,
-            texts
-            @ List.concat_map
-                (fun (r, _, _, _) -> sync_texts (Lexer.intern r) (view_of st r c old_st) (view_of st r c new_st))
-                scoped_rs ))
-        cs
-    else begin
-      let vrows =
-        List.map
-          (fun v ->
-            let vo = rows_of v old_st and vn = rows_of v new_st in
-            (v, (vo, vn, db_eqb vo vn)))
-          views
-      in
-      let preps =
-        List.filter_map
-          (fun (_, r, v, i) ->
-            let prep = rel_prep r old_st new_st in
-            let ((_, _), rem), add = prep in
-            let _, _, vsame = List.assoc v vrows in
-            if vsame && rem = [] && add = [] then None else Some (r, v, i, prep))
-          scoped_rs
-      in
-      List.map
-        (fun c ->
-          if preps = [] then (c, texts)
-          else begin
-            let zc = Zint.z_of_int c in
-            let scopes = List.map (fun (v, (vo, vn, _)) -> (v, lazy (conn_scope v zc vo vn))) vrows in
-            (c, texts @ List.concat_map (fun (r, v, i, prep) -> conn_sync r i (Lazy.force (List.assoc v scopes)) prep) preps)
-          end)
-        cs
-    end
+    List.map2 (fun c (_, ts) -> (c, ts)) cs (share_all open_rs scoped_rs old_st new_st (List.map Zint.z_of_int cs))
 
 let install_sharing st =
   if st.program.Elab.shares <> [] then begin

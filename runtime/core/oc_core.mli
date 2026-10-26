@@ -216,6 +216,8 @@ val firstn : int -> 'a1 list -> 'a1 list
 
 val skipn : int -> 'a1 list -> 'a1 list
 
+val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
+
 val nth_error : 'a1 list -> int -> 'a1 option
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
@@ -239,6 +241,8 @@ val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
+
+val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list
 
 module Z :
  sig
@@ -3775,6 +3779,38 @@ val after : db -> (db * db) option -> db
 val db_eqb : db -> db -> bool
 
 val commit_count : db -> (db * db) option list -> int
+
+type scoped_share = (rel * rel) * int
+
+val open_texts : rel list -> db -> db -> string list
+
+val scoped_def :
+  scoped_share list -> db -> db -> Big_int_Z.big_int -> string list
+
+val opt_map : ('a1 -> 'a2 option) -> 'a1 list -> 'a2 list
+
+val lookup0 : rel -> (rel * 'a1) list -> 'a1 option
+
+val view_info : db -> db -> rel -> rel * ((db * db) * bool)
+
+val share_prep :
+  (rel * ((db * db) * bool)) list -> db -> db -> scoped_share ->
+  (((rel * rel) * int) * (((db * db) * db) * db)) option
+
+val prep_view : (((rel * rel) * int) * (((db * db) * db) * db)) -> rel
+
+val conn_texts :
+  db -> db -> (rel * ((db * db) * bool)) list ->
+  (((rel * rel) * int) * (((db * db) * db) * db)) list -> Big_int_Z.big_int
+  -> string list
+
+val share_fast :
+  scoped_share list -> db -> db -> string list -> Big_int_Z.big_int list ->
+  (Big_int_Z.big_int * string list) list
+
+val share_all :
+  rel list -> scoped_share list -> db -> db -> Big_int_Z.big_int list ->
+  (Big_int_Z.big_int * string list) list
 
 type pspec = (rel * int) list
 

@@ -642,6 +642,12 @@ let rec skipn n0 l0 =
                | _ :: l1 -> skipn n1 l1)
     n0
 
+(** val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
+
+let rec in_dec h a = function
+| [] -> false
+| y :: l1 -> let s = h y a in if s then true else in_dec h a l1
+
 (** val nth_error : 'a1 list -> int -> 'a1 option **)
 
 let rec nth_error l0 n0 =
@@ -731,6 +737,12 @@ let rec combine l0 l' =
     (match l' with
      | [] -> []
      | y :: tl' -> (x, y) :: (combine tl tl'))
+
+(** val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let rec nodup decA = function
+| [] -> []
+| x :: xs -> if in_dec decA x xs then nodup decA xs else x :: (nodup decA xs)
 
 module Z =
  struct
@@ -10246,6 +10258,130 @@ let rec commit_count st = function
   if db_eqb (after st r) st
   then Stdlib.Int.succ (commit_count st rs')
   else Stdlib.Int.succ 0
+
+type scoped_share = (rel * rel) * int
+
+(** val open_texts : rel list -> db -> db -> string list **)
+
+let open_texts opens old new0 =
+  flat_map (fun r -> sync_texts r old new0) opens
+
+(** val scoped_def :
+    scoped_share list -> db -> db -> Big_int_Z.big_int -> string list **)
+
+let scoped_def scs old new0 c =
+  flat_map (fun s ->
+    let (y, i) = s in
+    let (r, v) = y in sync_texts r (scoped r v i c old) (scoped r v i c new0))
+    scs
+
+(** val opt_map : ('a1 -> 'a2 option) -> 'a1 list -> 'a2 list **)
+
+let rec opt_map f = function
+| [] -> []
+| x :: l' ->
+  (match f x with
+   | Some y -> y :: (opt_map f l')
+   | None -> opt_map f l')
+
+(** val lookup0 : rel -> (rel * 'a1) list -> 'a1 option **)
+
+let lookup0 k l0 =
+  match find (fun p ->
+          (fun (a : string) b -> a == b || String.equal a b) (fst p) k) l0 with
+  | Some p -> let (_, x) = p in Some x
+  | None -> None
+
+(** val view_info : db -> db -> rel -> rel * ((db * db) * bool) **)
+
+let view_info old new0 v =
+  let vo = rows_of v old in
+  let vn = rows_of v new0 in (v, ((vo, vn), (db_eqb vo vn)))
+
+(** val share_prep :
+    (rel * ((db * db) * bool)) list -> db -> db -> scoped_share ->
+    (((rel * rel) * int) * (((db * db) * db) * db)) option **)
+
+let share_prep vrows old new0 = function
+| (p, i) ->
+  let (r, v) = p in
+  let prep0 = rel_prep r old new0 in
+  let (p0, d) = prep0 in
+  let (_, d0) = p0 in
+  (match d0 with
+   | [] ->
+     (match d with
+      | [] ->
+        (match lookup0 v vrows with
+         | Some p1 ->
+           let (_, b) = p1 in if b then None else Some (((r, v), i), prep0)
+         | None -> Some (((r, v), i), prep0))
+      | _ :: _ -> Some (((r, v), i), prep0))
+   | _ :: _ -> Some (((r, v), i), prep0))
+
+(** val prep_view : (((rel * rel) * int) * (((db * db) * db) * db)) -> rel **)
+
+let prep_view = function
+| (p0, _) -> let (p2, _) = p0 in let (_, v) = p2 in v
+
+(** val conn_texts :
+    db -> db -> (rel * ((db * db) * bool)) list ->
+    (((rel * rel) * int) * (((db * db) * db) * db)) list -> Big_int_Z.big_int
+    -> string list **)
+
+let conn_texts old new0 used preps c =
+  let scopes =
+    map (fun e ->
+      let (v, y) = e in
+      let (y0, _) = y in let (vo, vn) = y0 in (v, (conn_scope v c vo vn)))
+      used
+  in
+  flat_map (fun p ->
+    let (y, prep0) = p in
+    let (y0, i) = y in
+    let (r, v) = y0 in
+    (match lookup0 v scopes with
+     | Some sc -> conn_sync r i sc prep0
+     | None ->
+       conn_sync r i (conn_scope v c (rows_of v old) (rows_of v new0)) prep0))
+    preps
+
+(** val share_fast :
+    scoped_share list -> db -> db -> string list -> Big_int_Z.big_int list ->
+    (Big_int_Z.big_int * string list) list **)
+
+let share_fast scs old new0 texts cs =
+  let views =
+    nodup String.equal
+      (map (fun s -> let (y, _) = s in let (_, v) = y in v) scs)
+  in
+  let vrows = map (view_info old new0) views in
+  let preps = opt_map (share_prep vrows old new0) scs in
+  (match preps with
+   | [] -> map (fun c -> (c, texts)) cs
+   | _ :: _ ->
+     let used =
+       filter (fun e ->
+         existsb (fun p ->
+           (fun (a : string) b -> a == b || String.equal a b) (prep_view p)
+             (fst e))
+           preps)
+         vrows
+     in
+     map (fun c -> (c, (app texts (conn_texts old new0 used preps c)))) cs)
+
+(** val share_all :
+    rel list -> scoped_share list -> db -> db -> Big_int_Z.big_int list ->
+    (Big_int_Z.big_int * string list) list **)
+
+let share_all opens scs old new0 cs =
+  let texts = open_texts opens old new0 in
+  (match scs with
+   | [] -> map (fun c -> (c, texts)) cs
+   | _ :: _ ->
+     if (&&) (sorted_b old) (sorted_b new0)
+     then share_fast scs old new0 texts cs
+     else map (fun c -> (c, (app texts (scoped_def scs old new0 c)))) cs)
 
 type pspec = (rel * int) list
 

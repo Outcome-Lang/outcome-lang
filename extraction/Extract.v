@@ -20,7 +20,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow Parallel Partition PLocal Incr.
+From OC Require Import Types Order Expr Rules Outcomes Props Protocol Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr.
 
 Extraction Language OCaml.
 
@@ -89,7 +89,7 @@ Extraction "runtime/core/oc_core.ml"
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
-  rel_prep conn_scope conn_sync rows_of sorted_b
+  rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case
   gave_up
