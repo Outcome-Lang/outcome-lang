@@ -13,7 +13,6 @@ From Stdlib Require Import ZArith String List Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Termination Counts Cost Bound TickBound
   CostEval CostBody CostRule.
 Import ListNotations.
-Set Default Timeout 120.
 
 (** ** One rule, all rules *)
 
@@ -284,4 +283,257 @@ Proof.
         lia.
       * pose proof (le_mul_l (S U - length d) R ltac:(lia)).
         eapply le_weaken; [eapply rbind_some_le; [exact Hround | bstep] | lia].
+Qed.
+
+(** ** All strata *)
+
+(** Deciding whether a stratum reads its own relations: every literal of
+    every rule against every head. *)
+Definition ro_cost (rs : list rule) : nat :=
+  1 + list_sum (map (fun r => length (body r)) rs) * (1 + length rs * (1 + hname rs)).
+
+Fixpoint strata_b (fuel : nat) (ss : list (list rule)) (d : db) (b : nat) : res (option db) :=
+  match ss with
+  | [] => ROk (Some d) b
+  | s :: ss' =>
+      spend (ro_cost s) b (fun b =>
+      rbind (sat_b fuel (reads_own s) s d b) (fun o b =>
+        match o with Some d' => strata_b fuel ss' d' b | None => ROk None b end))
+  end.
+
+Lemma rsum_mono : forall cs sz sz' n n', sz <= sz' -> n <= n' -> rsum (sg2 sz n) cs <= rsum (sg2 sz' n') cs.
+Proof.
+  intros cs sz sz' n n' Hs Hn. unfold rsum. apply list_sum_map_le. intros c _. apply beval_mono.
+  intro i. unfold sg2. destruct (Nat.eqb i 0); lia.
+Qed.
+
+Lemma ncount_mono : forall rs n n', n <= n' -> ncount rs n <= ncount rs n'.
+Proof. intros rs n n' H. unfold ncount. apply list_sum_map_le. intros r _. apply Nat.pow_le_mono_l. exact H. Qed.
+
+Lemma fbound_mono : forall L L' A A' sz sz', L <= L' -> A <= A' -> sz <= sz' -> fbound L A sz <= fbound L' A' sz'.
+Proof. intros. unfold fbound. assert (A * (1 + sz) <= A' * (1 + sz')) by (apply Nat.mul_le_mono; lia). lia. Qed.
+
+Lemma round_cost_mono : forall rs cs L L' A A' sz sz' N N',
+  L <= L' -> A <= A' -> sz <= sz' -> N <= N' -> round_cost rs cs L A sz N <= round_cost rs cs L' A' sz' N'.
+Proof.
+  intros. unfold round_cost.
+  pose proof (rsum_mono cs sz sz' N N' H1 H2). pose proof (ncount_mono rs N N' H2).
+  pose proof (fbound_mono L L' A A' sz sz' H H0 H1).
+  assert ((ncount rs N + N) * (1 + fbound L A sz) <= (ncount rs N' + N') * (1 + fbound L' A' sz'))
+    by (apply Nat.mul_le_mono; lia).
+  assert (ncount rs N * (1 + (ncount rs N + N) * (1 + fbound L A sz)) <=
+          ncount rs N' * (1 + (ncount rs N' + N') * (1 + fbound L' A' sz'))) by (apply Nat.mul_le_mono; lia).
+  lia.
+Qed.
+
+(** The cost of all strata, from the base's number, width, size and longest
+    name. *)
+Fixpoint scost (ss : list (list rule)) (n a sz L : nat) : option nat :=
+  match ss with
+  | [] => Some 0
+  | s :: ss' =>
+      match rules_cost s, gsize s with
+      | Some cs, Some H =>
+          let U := ucount s n a in
+          let Su := usize s H sz n in
+          let R := round_cost s cs (Nat.max L (hname s)) (Nat.max a (hmax s)) Su U in
+          match scost ss' U (Nat.max a (hmax s)) Su (Nat.max L (hname s)) with
+          | Some t => Some (ro_cost s + S U * R + t)
+          | None => None
+          end
+      | _, _ => None
+      end
+  end.
+
+Theorem strata_b_le : forall D ss fuel d n a sz L T,
+  strata_term_ok D ss -> StronglySorted flt d ->
+  length d <= n -> amax d <= a -> dsize d <= sz -> nmax d <= L ->
+  scost ss n a sz L = Some T ->
+  costs_le (strata_b fuel ss d) (Some (run_strata fuel ss d)) T.
+Proof.
+  intros D ss. induction ss as [|s ss IH]; intros fuel d n a sz L T Hok Hs Hn Ha Hsz HL Hc; simpl in Hc.
+  - inversion Hc; subst. cbn [strata_b run_strata]. eapply le_weaken; [bstep | lia].
+  - inversion Hok as [|s0 ss0 [Hrs [Hfz Hiso]] Hok']; subst.
+    destruct (rules_cost s) as [cs|] eqn:Hcs; [| discriminate].
+    destruct (gsize s) as [H|] eqn:Hg; [| discriminate].
+    destruct (scost ss (ucount s n a) (Nat.max a (hmax s)) (usize s H sz n) (Nat.max L (hname s))) as [t|] eqn:Ht;
+      [| discriminate].
+    inversion Hc; subst T. clear Hc.
+    cbn [strata_b run_strata]. rewrite saturate_eq.
+    pose proof (sat_b_le D s d cs H fuel d Hrs Hiso Hcs Hg Hs ltac:(intros f Hf; exact Hf)
+                  ltac:(intros f Hf; auto) ltac:(intros f Hf; unfold universe_with; apply in_or_app; auto)) as Hsat.
+    cbv zeta in Hsat.
+    set (U := ucount s n a). set (Su := usize s H sz n).
+    set (R := round_cost s cs (Nat.max L (hname s)) (Nat.max a (hmax s)) Su U).
+    assert (Cs : (S (ucount s (length d) (amax d)) - length d) *
+                 round_cost s cs (Nat.max (nmax d) (hname s)) (Nat.max (amax d) (hmax s))
+                   (usize s H (dsize d) (length d)) (ucount s (length d) (amax d)) <= S U * R).
+    { apply Nat.mul_le_mono.
+      - pose proof (ucount_mono s (length d) n (amax d) a Hn Ha). unfold U. lia.
+      - unfold R. apply round_cost_mono; try lia.
+        + apply usize_mono; lia.
+        + apply ucount_mono; lia. }
+    destruct (saturate_ref fuel s d) as [M|] eqn:Hsr.
+    + destruct (saturate_ref_count D s d (gens s d) fuel M Hrs Hiso (gens_covers s d) Hs Hsr) as [Hin _].
+      destruct (stratum_count D s d fuel M Hrs Hiso Hs Hsr) as [CM AM].
+      pose proof (stratum_size D s d fuel M H (dsize d) (length d) Hrs Hiso Hs Hsr Hg (le_n _) (le_n _)) as SM.
+      assert (Hs' : StronglySorted flt M) by (eapply saturate_ref_sorted; eauto).
+      assert (NM : nmax M <= Nat.max L (hname s)).
+      { apply nmax_le. intros [fr fvs] Hf. pose proof (universe_name s d (fr, fvs) (Hin _ Hf)). simpl in *. lia. }
+      pose proof (IH fuel M U (Nat.max a (hmax s)) Su (Nat.max L (hname s)) t Hok' Hs'
+                    ltac:(eapply Nat.le_trans; [exact CM | apply ucount_mono; lia])
+                    ltac:(lia) ltac:(eapply Nat.le_trans; [exact SM | apply usize_mono; lia]) NM Ht) as Hr.
+      eapply le_weaken; [bstep; eapply rbind_some_le; [exact Hsat | exact Hr] | unfold ro_cost in *; lia].
+    + eapply le_weaken; [bstep; eapply rbind_some_le; [exact Hsat | bstep] | unfold ro_cost in *; lia].
+Qed.
+
+(** ** A tick *)
+
+Definition dname (D : list reldecl) : nat := fold_right (fun dc m => Nat.max (String.length (rname dc)) m) 0 D.
+
+(** Looking a fact's relation up among the declarations. *)
+Definition role_cost (D : list reldecl) : nat := 1 + length D * (1 + dname D).
+
+Definition outputs_b (D : list reldecl) (d : db) (b : nat) : res db :=
+  fm_b (fun f b => spend (role_cost D) b (fun b => ROk (if has_role D Output f then [f] else []) b)) d b.
+
+Lemma outputs_b_le : forall D d, costs_le (outputs_b D d) (Some (outputs D d)) (length d * (role_cost D + 1)).
+Proof.
+  intros D d. rewrite outputs_eq.
+  replace (filter (has_role D Output) d) with (flat_map (fun f => if has_role D Output f then [f] else []) d).
+  - apply fm_b_le.
+    + intros f _. cbv beta. eapply le_weaken; [bstep; bstep | lia].
+    + intros f _. destruct (has_role D Output f); simpl; lia.
+  - induction d as [|f d IH]; [reflexivity |]. simpl. rewrite IH. destruct (has_role D Output f); reflexivity.
+Qed.
+
+Definition tick_b (fuel : nat) (p : prog) (st inp : db) (b : nat) : res (option (db * db)) :=
+  rbind (ins_all_b inp st b) (fun base b =>
+  rbind (strata_b fuel (strata p) base b) (fun o b =>
+    match o with
+    | None => ROk None b
+    | Some d =>
+        rbind (outputs_b (decls p) d b) (fun outs b =>
+        rbind (rules_b (next_rules p) d b) (fun X b =>
+        rbind (ins_all_b X [] b) (fun st' b => ROk (Some (st', outs)) b)))
+    end)).
+
+Fixpoint snames (ss : list (list rule)) (L : nat) : nat :=
+  match ss with [] => L | s :: ss' => snames ss' (Nat.max L (hname s)) end.
+
+Lemma snames_mono : forall ss L L', L <= L' -> snames ss L <= snames ss L'.
+Proof. induction ss as [|s ss IH]; simpl; intros L L' H; [exact H | apply IH; lia]. Qed.
+
+Lemma run_strata_names : forall D ss fuel B M, strata_term_ok D ss -> StronglySorted flt B ->
+  run_strata fuel ss B = Some M -> nmax M <= snames ss (nmax B).
+Proof.
+  intros D ss. induction ss as [|s ss IH]; intros fuel B M Hok Hs Hr; simpl in Hr.
+  - inversion Hr; subst. simpl. lia.
+  - inversion Hok as [|s0 ss0 [Hrs [Hfz Hiso]] Hok']; subst.
+    destruct (saturate fuel s B) as [M1|] eqn:Hsat; [| discriminate]. rewrite saturate_eq in Hsat.
+    destruct (saturate_ref_count D s B (gens s B) fuel M1 Hrs Hiso (gens_covers s B) Hs Hsat) as [Hin _].
+    assert (N1 : nmax M1 <= Nat.max (nmax B) (hname s)).
+    { apply nmax_le. intros [fr fvs] Hf. pose proof (universe_name s B (fr, fvs) (Hin _ Hf)). simpl in *. lia. }
+    assert (Hs1 : StronglySorted flt M1) by (eapply saturate_ref_sorted; eauto).
+    pose proof (IH fuel M1 M Hok' Hs1 Hr) as H2.
+    simpl. eapply Nat.le_trans; [exact H2 | apply snames_mono; exact N1].
+Qed.
+
+(** What a tick costs, from the number, width and size of its inputs and
+    state and their longest relation name. *)
+Definition tick_cost (p : prog) (N A S L : nat) : option nat :=
+  match scost (strata p) N A S L, sbound (strata p) N A S, rules_cost (next_rules p), nsize (next_rules p) with
+  | Some T, Some (n, a, s), Some cs, Some Hn =>
+      let L' := snames (strata p) L in
+      let X := ncount (next_rules p) n in
+      Some (N * (1 + N * (1 + fbound L A S)) + T + n * (role_cost (decls p) + 1) +
+            (rsum (sg2 s n) cs + ncount (next_rules p) n) +
+            X * (1 + X * (1 + fbound (hname (next_rules p)) (hmax (next_rules p)) (beval (sg2 s n) Hn))))
+  | _, _, _, _ => None
+  end.
+
+Lemma add_facts_ins_all : forall inp st, StronglySorted flt st -> add_facts inp st = ins_all inp st.
+Proof.
+  intros inp st Hs. apply sorted_uniq; [apply add_facts_sorted, Hs | apply ins_all_sorted, Hs |].
+  intros f. rewrite ins_all_in. split.
+  - intros Hf. apply in_add_facts in Hf. exact Hf.
+  - intros [Hf | Hf]; [apply add_facts_in | apply add_facts_keep]; exact Hf.
+Qed.
+
+(** [tick_b] computes exactly [tick], at a cost no more than [tick_cost]. *)
+Theorem tick_b_le : forall fuel p st inp N A S L W,
+  wf_prog p = true -> StronglySorted flt st ->
+  length inp + length st <= N -> amax inp <= A -> amax st <= A -> dsize inp <= S -> dsize st <= S ->
+  nmax inp <= L -> nmax st <= L ->
+  tick_cost p N A S L = Some W ->
+  costs_le (tick_b fuel p st inp) (Some (tick fuel p st inp)) W.
+Proof.
+  intros fuel p st inp N A S L W Hwf Hst HN HA1 HA2 HS1 HS2 HL1 HL2 Hc.
+  unfold tick_cost in Hc.
+  destruct (scost (strata p) N A S L) as [T|] eqn:HT; [| discriminate].
+  destruct (sbound (strata p) N A S) as [[[n a] s]|] eqn:Hsb; [| discriminate].
+  destruct (rules_cost (next_rules p)) as [cs|] eqn:Hcs; [| discriminate].
+  destruct (nsize (next_rules p)) as [Hn|] eqn:Hns; [| discriminate].
+  inversion Hc; subst W. clear Hc.
+  rewrite tick_eq. rewrite (add_facts_ins_all inp st Hst).
+  set (base := ins_all inp st).
+  assert (Sb : StronglySorted flt base) by (apply ins_all_sorted, Hst).
+  assert (Lb : length base <= N) by (pose proof (ins_all_length inp st); unfold base; lia).
+  assert (Ab : amax base <= A).
+  { apply amax_le. intros f Hf. apply ins_all_in in Hf as [Hf | Hf]; [pose proof (amax_in _ _ Hf) | pose proof (amax_in _ _ Hf)]; lia. }
+  assert (Zb : dsize base <= S).
+  { apply dsize_le. intros f v Hf Hv. apply ins_all_in in Hf as [Hf | Hf];
+      [pose proof (dsize_in _ _ _ Hf Hv) | pose proof (dsize_in _ _ _ Hf Hv)]; lia. }
+  assert (Nb : nmax base <= L).
+  { apply nmax_le. intros [fr fvs] Hf. apply ins_all_in in Hf as [Hf | Hf];
+      [pose proof (nmax_in _ _ Hf) | pose proof (nmax_in _ _ Hf)]; simpl in *; lia. }
+  (* the inputs *)
+  assert (Hi : costs_le (ins_all_b inp st) (Some base) (N * (1 + N * (1 + fbound L A S)))).
+  { eapply le_weaken; [apply (ins_all_b_le inp st N (fbound L A S) HN) |].
+    - intros [fr fvs] Hf. apply fsize_le; simpl.
+      + pose proof (nmax_in _ _ Hf). simpl in *. lia.
+      + pose proof (amax_in _ _ Hf). simpl in *. lia.
+      + intros v Hv. pose proof (dsize_in _ _ v Hf Hv). lia.
+    - apply Nat.mul_le_mono_r. lia. }
+  (* the strata *)
+  pose proof (strata_b_le _ _ fuel base N A S L T (wf_strata_term_ok p Hwf) Sb Lb Ab Zb Nb HT) as Hs.
+  unfold tick_b.
+  destruct (run_strata fuel (strata p) base) as [M|] eqn:Hr.
+  - destruct (run_strata_size _ _ _ _ _ _ _ _ _ _ _ (wf_strata_term_ok p Hwf) Sb Lb Ab Zb Hsb Hr) as [CM [AM SM]].
+    pose proof (run_strata_names _ _ _ _ _ (wf_strata_term_ok p Hwf) Sb Hr) as NM.
+    pose proof (outputs_b_le (decls p) M) as Ho.
+    pose proof (rules_b_le (next_rules p) cs M (sg2 s n) Hcs SM CM) as Hx.
+    set (X := flat_map (gcover M) (next_rules p)).
+    assert (LX : length X <= ncount (next_rules p) n).
+    { unfold X, ncount. rewrite length_flat_map. apply list_sum_map_le. intros r _.
+      eapply Nat.le_trans; [apply gcover_length | apply Nat.pow_le_mono_l; exact CM]. }
+    assert (FX : forall f, In f X -> fsize f <= fbound (hname (next_rules p)) (hmax (next_rules p)) (beval (sg2 s n) Hn)).
+    { intros [fr fvs] Hf. unfold X in Hf. apply in_flat_map in Hf as [r [Hr' Hf]].
+      apply fsize_le; simpl.
+      - pose proof (gcover_head _ _ _ Hf) as Eh. simpl in Eh. rewrite Eh. apply hname_in. exact Hr'.
+      - pose proof (hmax_in _ r Hr') as Hh. unfold harity in Hh.
+        unfold gcover in Hf. destruct (ragg r) as [e|].
+        + unfold gagg in Hf. apply in_map_iff in Hf as [k [Ek Hk]]. injection Ek as _ Efv. rewrite <- Efv.
+          unfold gkeys in Hk. apply in_flat_map in Hk as [E [_ Hk]].
+          destruct (eval_exprs E (head_args r)) as [k'|] eqn:He, (eval E e); try contradiction.
+          destruct Hk as [<- | []]. apply eval_exprs_length in He. rewrite length_app. simpl. lia.
+        + unfold gplain in Hf. apply in_flat_map in Hf as [E [_ Hf]].
+          destruct (eval_exprs E (head_args r)) as [vs|] eqn:He; [| contradiction].
+          destruct Hf as [Hf | []]. injection Hf as _ Efv. rewrite <- Efv. apply eval_exprs_length in He. lia.
+      - intros v Hv. destruct (nsize_sound _ _ _ Hns Hr') as [hr [Ehr Bhr]].
+        eapply Nat.le_trans; [| apply Bhr].
+        eapply (rule_hsize_sound r hr M (sg2 s n) Ehr); [unfold sg2; simpl; exact SM | unfold sg2; simpl; exact CM | exact Hf | exact Hv]. }
+    pose proof (ins_all_b_le X [] (length X) _ ltac:(simpl; lia) FX) as Hn'.
+    rewrite (ins_all_apply_all X M (next_rules p) [] (SSorted_nil _) (rules_iff (next_rules p) M)).
+    simpl.
+    eapply le_weaken; [eapply rbind_some_le; [exact Hi |]; eapply rbind_some_le; [exact Hs |];
+                       eapply rbind_some_le; [exact Ho |]; eapply rbind_some_le; [exact Hx |];
+                       eapply rbind_some_le; [exact Hn' | bstep] |].
+    assert (length M * (role_cost (decls p) + 1) <= n * (role_cost (decls p) + 1)) by (apply Nat.mul_le_mono_r; exact CM).
+    assert (length X * (1 + length X * (1 + fbound (hname (next_rules p)) (hmax (next_rules p)) (beval (sg2 s n) Hn))) <=
+            ncount (next_rules p) n * (1 + ncount (next_rules p) n *
+              (1 + fbound (hname (next_rules p)) (hmax (next_rules p)) (beval (sg2 s n) Hn))))
+      by (apply Nat.mul_le_mono; [exact LX | apply Nat.add_le_mono_l; apply Nat.mul_le_mono_r; exact LX]).
+    change (sg2 s n 1) with n. unfold role_cost in *. lia.
+  - eapply le_weaken; [eapply rbind_some_le; [exact Hi |]; eapply rbind_some_le; [exact Hs | bstep] | lia].
 Qed.

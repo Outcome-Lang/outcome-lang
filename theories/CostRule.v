@@ -9,7 +9,6 @@
 From Stdlib Require Import ZArith String List Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Termination Counts Cost Bound TickBound CostEval CostBody.
 Import ListNotations.
-Set Default Timeout 60.
 
 (** ** Head expressions *)
 
