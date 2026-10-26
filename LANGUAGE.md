@@ -329,8 +329,9 @@ two solutions with equal key columns and derives that the facts are equal. It us
 
 An aggregate's group columns are a key by construction. The checker also proves "at most
 one fact per tick" for views where it can. Keys of state are proved by induction over
-ticks (`tick_keys`), so a server also checks them on the state it loads from its
-database.
+ticks (`tick_keys` for one tick, `reach_keys` for every run: the initial state is
+checked and each tick keeps them), so a server also checks them on the state it loads
+from its database.
 
 A common shape for state that a request replaces: compute the new fact in a view, then
 carry the old one over only if there is no new one:
@@ -342,7 +343,7 @@ next score(n, g) :- new_score(n, g).
 next score(n, g) :- score(n, g), not new_score(n, _).
 ```
 
-**Answers** (`theories/Answers.v`, `tick_answers`). For a request fact, the checker
+**Answers** (`theories/Answers.v`, `tick_answers`; `reach_answers` for every run). For a request fact, the checker
 writes down when each target rule fires for it:
 
 - the rule's pattern matched against the request, its conditions, and its `not`

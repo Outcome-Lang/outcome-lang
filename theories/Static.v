@@ -19,7 +19,14 @@
     Main results:
     - [strata_closed]: the facts of a tick are closed under the program's
       rules (every rule whose body holds has its head fact there).
-    - [key_pair_sound]: what the pair check proves holds of the tick. *)
+    - [key_pair_sound]: what the pair check proves holds of the tick.
+    - [tick_keys]: one tick, from a state with the state's keys, has the
+      keys of views and outputs on its facts and the state's on its next
+      state.
+    - [reach_keys]: the same for every run of the platform: every reachable
+      state has the state's keys (the initial state is checked, each tick
+      keeps them), and every tick from one has the keys of views and
+      outputs. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia Arith.
 From OC Require Import Types Order Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal.
@@ -1953,8 +1960,10 @@ Proof.
 Qed.
 
 (** One tick keeps the keys: if the old state has its keys and the inputs
-    the platform's, the tick's views and outputs have theirs, and the next
-    state has the state's keys again. *)
+    the platform's, the tick's facts [d] (what [run_strata] computes: its
+    views, and the outputs it sends, which are exactly [d]'s output facts)
+    have the keys of views and outputs, and the next state has the state's
+    keys again. *)
 Theorem tick_keys : forall fuel p I st inp st' out KI Ks Kd,
   wf_prog p = true -> props_ok p I = true ->
   db_ok (decls p) st -> db_ok (decls p) inp ->
@@ -1967,8 +1976,10 @@ Theorem tick_keys : forall fuel p I st inp st' out KI Ks Kd,
   derived_keys_ok p I (KI ++ Ks) Kd = true ->
   state_keys_ok p I (KI ++ Ks ++ Kd) Ks = true ->
   tick fuel p st inp = Some (st', out) ->
-  (exists d, (forall f, In f out -> In f d) /\ forall r k, In (r, k) Kd -> key_holds (in_db d) r k) /\
-  (forall r k, In (r, k) Ks -> key_holds (in_db st') r k).
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+    (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
+    (forall r k, In (r, k) Kd -> key_holds (in_db d) r k) /\
+    (forall r k, In (r, k) Ks -> key_holds (in_db st') r k).
 Proof.
   intros fuel p I st inp st' out KI Ks Kd Hwf Hok Hst Hinp Hist Hiinp Hri Hrs HKI HKs Hdk Hsk Ht.
   destruct (tick_sound fuel p st inp st' out Hwf Hst Hinp Ht) as [Hst' _].
@@ -1998,9 +2009,8 @@ Proof.
       intros f Hf Hrf. apply (proj2 (Hsrc f Hf) Hrf). }
   assert (HKd : forall r k, In (r, k) Kd -> key_holds (in_db d) r k)
     by (eapply derived_keys_hold; eauto; apply typed_db, Hd).
-  split.
-  - exists d. split; [| exact HKd].
-    intros f Hf. rewrite <- Hout, outputs_eq in Hf. apply filter_In in Hf as [Hf _]. exact Hf.
+  exists d. split; [reflexivity | split; [| split; [exact HKd |]]].
+  - intros f. rewrite <- Hout, outputs_eq. apply filter_In.
   - intros r k Hin. destruct (state_keys_role p I _ Ks r k Hsk Hin) as [_ Hrules].
     assert (HK : forall r' k', In (r', k') (KI ++ Ks ++ Kd) -> key_holds (in_db d) r' k').
     { intros r' k' H. rewrite app_assoc in H. apply in_app_or in H as [H | H]; auto. }
@@ -2016,4 +2026,85 @@ Proof.
              Hrules Hc1 (typed_db _ _ Hd) Hall HK (wf_defs p Hwf)
              (fun rq f Hrq Hc => strata_closed _ _ _ Hm (wf_strat p Hwf) rq f Hrq Hc)
              vs1 vs2 Hv1 Hv2 (Hmade vs1 H1) (Hmade vs2 H2) Hp).
+Qed.
+
+(** ** Keys for a whole run
+
+    Over every run of the platform ([Platform.reach_ev]: any sequence of
+    events from [init]), with the hypotheses the compiler discharges: the
+    program checks ([wf_prog], [props_ok], [no_input_props]), the initial
+    facts (well typed, of state relations, meeting the properties, and
+    meeting the state's keys: [key_check] on each), and the two key checks
+    ([derived_keys_ok], [state_keys_ok], through [Cache]'s
+    [derived_keys_ok_c_sound] and [state_keys_ok_c_sound]). The keys [KI] of
+    inputs are ones that hold of every event's input facts:
+    [platform_keys_hold] gives them for [platform_keys]. *)
+
+Lemma inputs_of_roles : forall D S ev f, In f (inputs_of D S ev) -> has_role D Input f = true.
+Proof.
+  intros D S ev f Hf. unfold inputs_of in Hf. apply filter_In in Hf as [_ Hf].
+  apply andb_true_iff in Hf as [Hf _]. unfold input_ok in Hf. unfold has_role.
+  destruct (find_decl D (fst f)) as [dcl|]; try discriminate.
+  apply andb_true_iff in Hf as [Hf _]. apply andb_true_iff in Hf as [Hf _]. exact Hf.
+Qed.
+
+Lemma reach_ev_db_ok : forall fuel p S init st, wf_prog p = true ->
+  db_okb (decls p) init = true -> reach_ev fuel p S init st -> db_ok (decls p) st.
+Proof.
+  intros fuel p S init st Hwf Hdb Hr. induction Hr as [| st ev st' out Hr IH Ht]; [apply db_okb_ok; exact Hdb |].
+  destruct (tick_sound fuel p st _ st' out Hwf IH (inputs_db_ok _ S ev) Ht) as [H _]. exact H.
+Qed.
+
+Lemma reach_ev_state_roles : forall fuel p S init st, wf_prog p = true ->
+  db_okb (decls p) init = true -> forallb (has_role (decls p) State) init = true ->
+  reach_ev fuel p S init st -> forall f, In f st -> has_role (decls p) State f = true.
+Proof.
+  intros fuel p S init st Hwf Hdb Hro Hr. induction Hr as [| st ev st' out Hr IH Ht].
+  - intros f Hf. rewrite forallb_forall in Hro. auto.
+  - destruct (tick_sound fuel p st _ st' out Hwf (reach_ev_db_ok fuel p S init st Hwf Hdb Hr)
+                (inputs_db_ok _ S ev) Ht) as [_ [_ [H _]]]. exact H.
+Qed.
+
+(** Every reachable state has the state's keys, and every tick taken from
+    one has the keys of views and outputs on its facts [d] (whose output
+    facts are exactly what it sends), and of state on its next state. *)
+Theorem reach_keys : forall fuel p S U init KI Ks Kd,
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
+  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
+  db_okb (decls p) init = true -> inv_check I init init = true ->
+  forallb (has_role (decls p) State) init = true ->
+  forallb (fun rk => key_check init (fst rk) (snd rk)) Ks = true ->
+  (forall r k, In (r, k) KI ->
+     role_of (decls p) r = Some Input /\ forall ev, key_holds (in_db (inputs_of (decls p) S ev)) r k) ->
+  derived_keys_ok p I (KI ++ Ks) Kd = true ->
+  state_keys_ok p I (KI ++ Ks ++ Kd) Ks = true ->
+  (forall st, reach_ev fuel p S init st -> forall r k, In (r, k) Ks -> key_holds (in_db st) r k) /\
+  (forall st ev st' out, reach_ev fuel p S init st ->
+     tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
+     exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+       (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
+       (forall r k, In (r, k) Kd -> key_holds (in_db d) r k) /\
+       (forall r k, In (r, k) Ks -> key_holds (in_db st') r k)).
+Proof.
+  intros fuel p S U init KI Ks Kd I Hwf Hok HU Hdb Hinit Hro Hkinit HKI Hdk Hsk.
+  assert (Hstep : forall st ev st' out, reach_ev fuel p S init st ->
+     (forall r k, In (r, k) Ks -> key_holds (in_db st) r k) ->
+     tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
+     exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+       (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
+       (forall r k, In (r, k) Kd -> key_holds (in_db d) r k) /\
+       (forall r k, In (r, k) Ks -> key_holds (in_db st') r k)).
+  { intros st ev st' out Hr HKs Ht.
+    destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hr) as [Hst Hinv].
+    apply (tick_keys fuel p I st _ st' out KI Ks Kd Hwf Hok Hst (inputs_db_ok _ S ev) Hinv
+             (fun f Hf => inputs_inv _ S U ev f HU Hf) (inputs_of_roles _ S ev)
+             (reach_ev_state_roles fuel p S init st Hwf Hdb Hro Hr)); try assumption.
+    intros r k Hin. destruct (HKI r k Hin) as [Hrole Hk]. exact (conj (Hk ev) Hrole). }
+  assert (Hst : forall st, reach_ev fuel p S init st -> forall r k, In (r, k) Ks -> key_holds (in_db st) r k).
+  { intros st Hr. induction Hr as [| st ev st' out Hr IH Ht].
+    - intros r k Hin. rewrite forallb_forall in Hkinit.
+      apply key_check_correct. exact (Hkinit (r, k) Hin).
+    - destruct (Hstep st ev st' out Hr IH Ht) as [d [_ [_ [_ H]]]]. exact H. }
+  split; [exact Hst |].
+  intros st ev st' out Hr Ht. exact (Hstep st ev st' out Hr (Hst st Hr) Ht).
 Qed.
