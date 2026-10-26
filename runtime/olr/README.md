@@ -79,11 +79,21 @@ most one event. Everything is integers: lengths in 1/100 px.
      placement), absolutely positioned boxes against their parent.
 8. **Geometry** by aggregates over each box's ancestors (sums of offsets,
    scroll offsets and `translate()`s; intersections of clips), **paint**
-   (backgrounds, borders, radii, text runs with ellipsis, scroll thumbs, a
-   field's caret), and **the pointer and keyboard**: hit tests, hover, press,
-   click (with a link followed instead), form submission with its fields,
-   focus, typing into fields (`edited`, `set_text`), `data-keys`, the wheel,
-   the cursor's shape, a frameless window's `data-window` buttons.
+   (backgrounds, borders, radii, inset box shadows, text runs with ellipsis,
+   scroll thumbs, a field's caret), and **the pointer and keyboard**: hit
+   tests, hover, press, click (a link is followed instead), form submission
+   with its fields, focus (Tab and Shift+Tab move it), typing into fields
+   (`edited`, `set_text`), `data-keys`, the wheel, the cursor's shape, a
+   frameless window's `data-window` buttons, and drag and drop
+   (`data-drag-out`, `data-drop`, `dragged_out`, `dropped`, a label that
+   follows the pointer).
+9. **Widgets** (custom elements, like `<ol-term>`) are boxes the host draws
+   into, as a browser draws a canvas: olr reports each one's box, paint order
+   and clip, and what is typed, scrolled or pointed at while it has the focus
+   or the pointer. ol-desktop draws terminals there (vt.ml keeps each
+   process's screen and 5000 rows of history; the wheel scrolls back; the
+   pointer selects, Ctrl+C copies, Ctrl+V pastes); other widgets need their
+   scripts, and say so.
 
 Hover, press and focus are state: the tick after one changes draws the new
 styles (the host runs it at once).
@@ -96,11 +106,14 @@ styles (the host runs it at once).
   checkbox, a `[data-click]` element) that the button went down on or inside,
   when it comes up over it or over something inside it.
 - A submission is of a form, from its submit button or Enter in its input.
+- A drop is of the element being dragged, onto a drop target (not it, nor in
+  it), at a place the target lists.
 - Typed text goes only into the text field with the focus (or one the app
   sets), keys only to the element with the focus, and a widget gets typed
-  text and keys only while it has the focus.
-- The focus moves only to an element that can take it (or one drawn with
-  `autofocus`).
+  text and keys only while it has the focus (and the wheel and pointer only
+  over it).
+- The focus moves only to an element that can take it (by the pointer, Tab,
+  or `autofocus`).
 - A scroll offset is never negative.
 - Everything drawn has a clip that is not empty and starts inside the window.
 
@@ -111,14 +124,17 @@ keys it infers (one best rank per element and property, one depth per box,
 ## How fast
 
 terminol's page (about 90 elements, a 37 KB stylesheet), on this machine:
-parsing the stylesheet once ~120 ms; the first layout ~120 ms; a frame with
-nothing new ~1-4 ms (incremental ticks); a hover that restyles ~55 ms; a key
-typed into a terminal ~1-2 ms (its output only repaints).
+parsing the stylesheet once ~120 ms; the first layout ~130 ms; a frame with
+nothing new ~1-4 ms (incremental ticks); a hover that restyles ~35-45 ms (one
+that only ends ~16 ms); a key typed into a terminal ~1-2 ms (its output only
+repaints). `dune build @olr/runtest` checks the renderer on small pages.
 
 ## Not done (yet)
 
-Drag and drop (`data-drag-out`, `data-drop`), text selection, `title`
-tooltips, transitions and animations, shadows, images, gradients (drawn as
-their first color), `transform` other than `translate`, `z-index`, floats,
-tables (drawn as blocks), `@media`, scrolling a terminal's history, and
-widgets other than terminals. Only Windows has a native window so far.
+Text selection outside terminals, `title` tooltips, transitions and
+animations, outer and blurred shadows, images, gradients (drawn as their
+first color), `transform` other than `translate`, `z-index` (absolutely
+positioned boxes are painted over the rest), `direction: rtl`, floats,
+tables (drawn as blocks), `@media`, wide (CJK, emoji) characters in
+terminals, and widgets other than terminals. Only Windows has a native window
+so far.
