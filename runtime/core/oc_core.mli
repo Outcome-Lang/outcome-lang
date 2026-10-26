@@ -5615,34 +5615,6 @@ val canon_c : value list -> int
 
 val apply_agg_c : (value list * value) list -> int
 
-val ceval_list_c : value list -> cexpr list -> int
-
-val heads_out_c : prule -> value list list -> int
-
-val resolve_c : rmap -> pplan -> int
-
-val plan_out_c : rmap -> prule -> int
-
-val maxb : bexp list -> bexp
-
-val sumb : bexp list -> bexp
-
-val ebounds :
-  int -> (string * shape) list -> expr list -> (shape * bexp) list option
-
-val rule_K : rule -> int
-
-val rbound :
-  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
-  shape) -> int -> int -> int -> int -> bexp -> rule ->
-  ((bexp * bexp) * bexp) option
-
-val rsols :
-  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
-  shape) -> int -> int -> int -> int -> rule -> bexp
-
-val stratum_c : splan -> prule list -> rmap -> int
-
 val lookup_c : (string * 'a1) list -> string -> int
 
 val emaxn : expr -> int
@@ -5675,6 +5647,42 @@ val ibound :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> int -> int -> int -> (string * shape)
   list -> literal list -> (bexp * bexp) option
+
+val ceval_list_c : value list -> cexpr list -> int
+
+val heads_out_c : prule -> value list list -> int
+
+val resolve_c : rmap -> pplan -> int
+
+val plan_out_c : rmap -> prule -> int
+
+val maxb : bexp list -> bexp
+
+val sumb : bexp list -> bexp
+
+val ebounds :
+  int -> (string * shape) list -> expr list -> (shape * bexp) list option
+
+val rule_K : rule -> int
+
+val pis : string -> pat -> bool
+
+val lbinds : literal -> string list
+
+val key_lit : string list -> literal list -> (rel * pat list) option
+
+val key_src : rule -> rel option
+
+val rbound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> bexp -> rule ->
+  ((bexp * bexp) * bexp) option
+
+val rsols :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> rule -> bexp
+
+val stratum_c : splan -> prule list -> rmap -> int
 
 val eval_exprs_c : env -> expr list -> int
 

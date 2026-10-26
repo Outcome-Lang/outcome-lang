@@ -10,7 +10,7 @@
     ([plan_out_le]). *)
 
 From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted Permutation.
-From OC Require Import Types Order Expr Rules Safety Cost Bound Incr Plan CostBase CostMap CostRmap CostExpr CostPlan CostAgg.
+From OC Require Import Types Order Expr Rules Safety Cost Bound Incr Plan CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostIx.
 Import ListNotations.
 Set Default Timeout 120.
 
@@ -61,6 +61,29 @@ Fixpoint ebounds (n : nat) (G : list (string * shape)) (es : list expr) : option
 Definition rule_K (r : rule) : nat :=
   2 + lvars (body r) + list_sum (map bdepth (head_args r)) + match ragg r with Some e => bdepth e | None => 0 end.
 
+(** An aggregate's groups: when every group key of an aggregate rule is a
+    variable that one positive literal [x(ps)] of its body binds, and no
+    [y = e] or [y in e] of the body binds it again, a group's key is a
+    function of the fact of [x] the literal matched, so the rule makes at
+    most as many facts as [x] has ([agg_count_le]). *)
+Definition pis (y : string) (p : pat) : bool := match p with PVar z => String.eqb z y | _ => false end.
+Definition lbinds (l : literal) : list string := match l with LBind x _ | LIn x _ => [x] | _ => [] end.
+
+Fixpoint key_lit (ys : list string) (ls : list literal) : option (rel * list pat) :=
+  match ls with
+  | [] => None
+  | LPos x ps :: ls' => if forallb (fun y => existsb (pis y) ps) ys then Some (x, ps) else key_lit ys ls'
+  | _ :: ls' => key_lit ys ls'
+  end.
+
+Definition key_src (r : rule) : option rel :=
+  match evars (head_args r) with
+  | Some ys =>
+      if forallb (fun l => forallb (fun y => negb (existsb (String.eqb y) (lbinds l))) ys) (body r)
+      then option_map fst (key_lit ys (body r)) else None
+  | None => None
+  end.
+
 Section Rule.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
@@ -92,7 +115,8 @@ Section Rule.
                         let vz := flat se in
                         Some (BAdd res (BAdd cb (BAdd (BC 1) (BAdd (BMul sb (BAdd (BC 4) (BAdd argc (BMul (BC K) ce))))
                                 (BMul (BC 20) (BMul (BAdd kzb (BAdd vz (BC 2))) (BMul lg (BAdd sb (BC 1)))))))),
-                              sb, BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
+                              match key_src r with Some x => ct x | None => sb end,
+                              BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
                     | None => None
                     end
                 end
@@ -153,6 +177,185 @@ Proof.
   intros h ps. unfold apply_agg_ps. destruct ps as [|[k0 v0] ps']; [cbn; lia |].
   destruct (forallb _ _); [cbn; lia |]. rewrite length_map.
   destruct (runs_parts (ksort ((k0, v0) :: ps'))) as [_ [_ RL]]. rewrite (Permutation_length (ksort_perm _)) in RL. exact RL.
+Qed.
+
+Fixpoint pidx (y : string) (ps : list pat) : nat :=
+  match ps with [] => 0 | p :: ps' => if pis y p then 0 else S (pidx y ps') end.
+
+Lemma pidx_spec : forall y ps, existsb (pis y) ps = true -> nth_error ps (pidx y ps) = Some (PVar y).
+Proof.
+  intros y. induction ps as [|p ps IH]; intros H; [discriminate |]. cbn [existsb] in H. cbn [pidx].
+  destruct (pis y p) eqn:E.
+  - destruct p; cbn in E; try discriminate. apply String.eqb_eq in E. subst. reflexivity.
+  - cbn [orb] in H. apply IH, H.
+Qed.
+
+Lemma lookup_cons_other : forall (E : env) x v y, x <> y -> lookup ((x, v) :: E) y = lookup E y.
+Proof. intros E x v y H. cbn [lookup]. destruct (String.eqb y x) eqn:Ey; [apply String.eqb_eq in Ey; congruence | reflexivity]. Qed.
+
+Lemma match_pats_keep : forall ps vs E E', match_pats E ps vs = Some E' -> forall y v, lookup E y = Some v -> lookup E' y = Some v.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' H y v Hy; destruct vs as [|w vs]; cbn [match_pats] in H; try discriminate.
+  - injection H as <-. exact Hy.
+  - destruct p as [x | | c].
+    + destruct (lookup E x) as [v'|] eqn:Ex.
+      * destruct (value_eqb v' w); [| discriminate]. exact (IH vs E E' H y v Hy).
+      * apply (IH vs ((x, w) :: E) E' H y v). rewrite lookup_cons_other; [exact Hy | intros <-; congruence].
+    + exact (IH vs E E' H y v Hy).
+    + destruct (value_eqb c w); [| discriminate]. exact (IH vs E E' H y v Hy).
+Qed.
+
+Lemma match_pats_at : forall ps vs E E', match_pats E ps vs = Some E' -> forall j y, nth_error ps j = Some (PVar y) ->
+  exists v, nth_error vs j = Some v /\ lookup E' y = Some v.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' H j y Hj; [destruct j; discriminate |].
+  destruct vs as [|w vs]; cbn [match_pats] in H; [discriminate |].
+  destruct j as [|j]; cbn [nth_error] in Hj |- *.
+  - injection Hj as ->. exists w. split; [reflexivity |].
+    destruct (lookup E y) as [v'|] eqn:Ey.
+    + destruct (value_eqb v' w) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst v'.
+      exact (match_pats_keep ps vs E E' H y w Ey).
+    + apply (match_pats_keep ps vs ((y, w) :: E) E' H y w). cbn [lookup]. rewrite String.eqb_refl. reflexivity.
+  - destruct p as [x | | c].
+    + destruct (lookup E x) as [v'|]; [destruct (value_eqb v' w); [| discriminate] |]; eapply IH; eauto.
+    + eapply IH; eauto.
+    + destruct (value_eqb c w); [| discriminate]. eapply IH; eauto.
+Qed.
+
+(** A variable no later literal binds keeps its value. *)
+Lemma ebix_keep : forall rels srels ix d ls E E', In E' (eval_body_ix rels srels ix d ls E) ->
+  forall y v, (forall l, In l ls -> ~ In y (lbinds l)) -> lookup E y = Some v -> lookup E' y = Some v.
+Proof.
+  induction ls as [|l ls IH]; intros E E' Hin y v Hb Hy; cbn [eval_body_ix] in Hin.
+  - destruct Hin as [<- | []]. exact Hy.
+  - assert (Hb' : forall l', In l' ls -> ~ In y (lbinds l')) by (intros l' H'; apply Hb; right; exact H').
+    destruct l as [r ps | r ps | x e | e | x e].
+    + apply in_flat_map in Hin as [f [_ Hf]]. destruct (String.eqb (fst f) r); [| contradiction].
+      destruct (match_pats E ps (snd f)) as [E1|] eqn:Em; [| contradiction].
+      exact (IH E1 E' Hf y v Hb' (match_pats_keep ps (snd f) E E1 Em y v Hy)).
+    + destruct (existsb _ _); [contradiction | exact (IH E E' Hin y v Hb' Hy)].
+    + destruct (eval E e) as [w|]; [| contradiction]. apply (IH _ E' Hin y v Hb').
+      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+    + destruct (eval E e) as [w|]; [| contradiction]. destruct w; try contradiction.
+      destruct b; [exact (IH E E' Hin y v Hb' Hy) | contradiction].
+    + destruct (eval E e) as [w|]; [| contradiction]. apply in_flat_map in Hin as [u [_ Hin]].
+      apply (IH _ E' Hin y v Hb').
+      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+Qed.
+
+(** A solution's values of a positive literal's variables are those of a fact it matched. *)
+Lemma ebix_src : forall rels srels ix d ls E E' x ps, In E' (eval_body_ix rels srels ix d ls E) -> In (LPos x ps) ls ->
+  exists Ef f, In f (cands rels srels ix d Ef x ps) /\
+    forall j y, nth_error ps j = Some (PVar y) -> (forall l, In l ls -> ~ In y (lbinds l)) ->
+      exists v, nth_error (snd f) j = Some v /\ lookup E' y = Some v.
+Proof.
+  induction ls as [|l ls IH]; intros E E' x ps Hin Hl; [destruct Hl |]. cbn [eval_body_ix] in Hin.
+  assert (Tail : forall E1, In E' (eval_body_ix rels srels ix d ls E1) -> In (LPos x ps) ls ->
+            exists Ef f, In f (cands rels srels ix d Ef x ps) /\
+              forall j y, nth_error ps j = Some (PVar y) -> (forall l', In l' (l :: ls) -> ~ In y (lbinds l')) ->
+                exists v, nth_error (snd f) j = Some v /\ lookup E' y = Some v).
+  { intros E1 H1 H2. destruct (IH E1 E' x ps H1 H2) as [Ef [f [Hf Hv]]]. exists Ef, f. split; [exact Hf |].
+    intros j y Hj Hb. apply Hv; [exact Hj | intros l' H'; apply Hb; right; exact H']. }
+  destruct l as [r qs | r qs | z e | e | z e].
+  - apply in_flat_map in Hin as [f [Hf Hin]]. destruct (String.eqb (fst f) r); [| contradiction].
+    destruct (match_pats E qs (snd f)) as [E1|] eqn:Em; [| contradiction].
+    destruct Hl as [El | Hl]; [| exact (Tail E1 Hin Hl)].
+    injection El as -> ->. exists E, f. split; [exact Hf |]. intros j y Hj Hb.
+    destruct (match_pats_at ps (snd f) E E1 Em j y Hj) as [v [Hv Hl1]]. exists v. split; [exact Hv |].
+    exact (ebix_keep rels srels ix d ls E1 E' Hin y v (fun l' H' => Hb l' (or_intror H')) Hl1).
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (existsb _ _); [contradiction | exact (Tail E Hin Hl)].
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (eval E e) as [w|]; [exact (Tail _ Hin Hl) | contradiction].
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (eval E e) as [w|]; [| contradiction]. destruct w; try contradiction.
+    destruct b; [exact (Tail E Hin Hl) | contradiction].
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (eval E e) as [w|]; [| contradiction]. apply in_flat_map in Hin as [u [_ Hin]]. exact (Tail _ Hin Hl).
+Qed.
+
+Lemma runs_keys_nodup : forall l, StronglySorted run_lt l -> NoDup (map fst l).
+Proof.
+  induction l as [|a l IH]; intros H; [constructor |]. inversion H as [|a' l' H1 F]; subst. cbn [map]. constructor; [| apply IH, H1].
+  intros Hin. apply in_map_iff in Hin as [b [Eb Hb]]. rewrite Forall_forall in F. specialize (F b Hb). unfold run_lt in F.
+  rewrite Eb, value_cmp_refl in F. discriminate.
+Qed.
+
+(** An aggregate makes one fact per key: no more than a list each key is a function of an element of. *)
+Lemma apply_agg_src_le : forall {X : Type} h ps (D : list X) (g : X -> list value),
+  (forall k v, In (k, v) ps -> exists d, In d D /\ k = g d) -> length (apply_agg_ps h ps) <= length D.
+Proof.
+  intros X h ps D g H. unfold apply_agg_ps. destruct ps as [|[k0 v0] ps']; [cbn; lia |].
+  destruct (forallb _ _).
+  - destruct (H k0 v0 (or_introl eq_refl)) as [d [Hd _]]. destruct D; [destruct Hd | cbn; lia].
+  - rewrite length_map. set (ps := (k0, v0) :: ps') in *.
+    assert (Hs : StronglySorted key_le (ksort ps)) by (apply Sorted_StronglySorted; [intros a b c; apply key_le_trans | apply ksort_sorted]).
+    destruct (runs_spec _ Hs) as [Hrun [_ [Hlt _]]].
+    rewrite <- (length_map fst (runs (ksort ps))), <- (length_map g D).
+    apply NoDup_incl_length; [apply runs_keys_nodup, Hlt |].
+    intros k Hk. apply in_map_iff in Hk as [[k1 vs] [<- Hin]]. cbn [fst].
+    destruct (Hrun k1 vs Hin) as [Hne Hvs]. destruct vs as [|v vs']; [exfalso; apply Hne; reflexivity |].
+    assert (Hkv : In (k1, v) ps) by (eapply Permutation_in; [apply ksort_perm | apply Hvs; left; reflexivity]).
+    destruct (H k1 v Hkv) as [d [Hd ->]]. apply in_map, Hd.
+Qed.
+
+Lemma evars_spec : forall es ys, evars es = Some ys -> es = map EVar ys.
+Proof.
+  induction es as [|e es IH]; intros ys H; cbn [evars] in H; [injection H as <-; reflexivity |].
+  destruct e; try discriminate. destruct (evars es) as [zs|] eqn:E; [| discriminate]. injection H as <-.
+  cbn [map]. f_equal. exact (IH zs eq_refl).
+Qed.
+
+Lemma eval_evars_eq : forall E ys k (h : string -> value), eval_exprs E (map EVar ys) = Some k ->
+  (forall y, In y ys -> lookup E y = Some (h y)) -> k = map h ys.
+Proof.
+  intros E. induction ys as [|y ys IH]; intros k h He Hh; cbn [map eval_exprs] in He.
+  - injection He as <-. reflexivity.
+  - cbn [eval] in He. rewrite (Hh y (or_introl eq_refl)) in He.
+    destruct (eval_exprs E (map EVar ys)) as [k'|] eqn:Ek; [| discriminate]. injection He as <-.
+    cbn [map]. f_equal. apply IH; [reflexivity | intros z Hz; apply Hh; right; exact Hz].
+Qed.
+
+Lemma key_lit_spec : forall ys ls x ps, key_lit ys ls = Some (x, ps) ->
+  In (LPos x ps) ls /\ forall y, In y ys -> existsb (pis y) ps = true.
+Proof.
+  intros ys. induction ls as [|l ls IH]; intros x ps H; cbn [key_lit] in H; [discriminate |].
+  destruct l as [r qs | r qs | z e | e | z e]; try (destruct (IH x ps H) as [A B]; split; [right; exact A | exact B]).
+  destruct (forallb (fun y => existsb (pis y) qs) ys) eqn:Ef.
+  - injection H as <- <-. split; [left; reflexivity |]. intros y Hy. rewrite forallb_forall in Ef. apply Ef, Hy.
+  - destruct (IH x ps H) as [A B]. split; [right; exact A | exact B].
+Qed.
+
+Lemma body_rels_pos : forall ls x ps, In (LPos x ps) ls -> In x (body_rels ls).
+Proof.
+  induction ls as [|l ls IH]; intros x ps H; [destruct H |].
+  destruct H as [-> | H]; [cbn [body_rels]; left; reflexivity |]. destruct l; cbn [body_rels]; try right; eapply IH; eauto.
+Qed.
+
+Lemma agg_count_le : forall r m x e, rm_wf m -> copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
+  length (plan_out m (compile_rule r)) <= length (rm_get m (VStr x)).
+Proof.
+  intros r m x e W Hcp Ha Hk. rewrite plan_out_eq. unfold flat_out. rewrite Hcp. unfold rule_of. rewrite Ha.
+  unfold key_src in Hk. destruct (evars (head_args r)) as [ys|] eqn:Hys; [| discriminate].
+  destruct (forallb _ (body r)) eqn:Hnb; [| discriminate].
+  destruct (key_lit ys (body r)) as [[x' ps]|] eqn:Hkl; [| discriminate]. cbn [option_map fst] in Hk. injection Hk as <-.
+  destruct (key_lit_spec ys (body r) x' ps Hkl) as [Hl Hps].
+  apply (apply_agg_src_le (head r) _ (rm_get m (VStr x')) (fun f => map (fun y => nth (pidx y ps) (snd f) VUnit) ys)).
+  intros k v Hkv. unfold pairs_of in Hkv. apply in_flat_map in Hkv as [E' [HE Hkv]].
+  destruct (eval_exprs E' (head_args r)) as [k1|] eqn:Ek; [| contradiction].
+  destruct (eval E' e) as [v1|]; [| contradiction]. destruct Hkv as [Eq | []]. injection Eq as <- <-.
+  destruct (ebix_src _ _ _ _ _ _ _ x' ps HE Hl) as [Ef [f [Hf Hv]]].
+  exists f. split.
+  - eapply cands_sub; [exact W | apply mem_iff; eapply body_rels_pos; exact Hl | exact Hf].
+  - rewrite (evars_spec _ _ Hys) in Ek. apply (eval_evars_eq E' ys k1 _ Ek).
+    intros y Hy.
+    assert (Hb : forall l, In l (body r) -> ~ In y (lbinds l)).
+    { intros l Hl' Hin. rewrite forallb_forall in Hnb. specialize (Hnb l Hl'). rewrite forallb_forall in Hnb.
+      specialize (Hnb y Hy). apply negb_true_iff in Hnb.
+      assert (existsb (String.eqb y) (lbinds l) = true) by (apply existsb_exists; exists y; split; [exact Hin | apply String.eqb_refl]).
+      congruence. }
+    destruct (Hv (pidx y ps) y (pidx_spec y ps (Hps y Hy)) Hb) as [w [Hw Hl1]].
+    rewrite Hl1. f_equal. symmetry. apply nth_error_nth, Hw.
 Qed.
 
 Lemma beval_sumb : forall sg l, beval sg (sumb l) = list_sum (map (beval sg) l).
@@ -276,6 +479,9 @@ Section RuleThm.
   Proof.
     intros r KS m lg c cnt z Hb Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hlg.
     pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
+    assert (Hgc : forall x e, copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
+              length (plan_out m (compile_rule r)) <= beval sg (ct x)).
+    { intros x e H1 H2 H3. eapply Nat.le_trans; [exact (agg_count_le r m x e W H1 H2 H3) | exact (proj1 (Hrel x))]. }
     unfold rbound in Hb. unfold compile_rule.
     destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hcb.
     unfold plan_out, plan_out_c. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
@@ -381,7 +587,10 @@ Section RuleThm.
         split; [| split].
         * unfold heads_out_c. cbn [pr_agg pr_args]. fold pairs.
           cbn [beval]. destruct (rp_empty (resolve_plan m p)); lia.
-        * destruct (rp_empty (resolve_plan m p)); [cbn; lia |]. unfold heads_out. cbn [pr_agg pr_args pr_head].
+        * destruct (key_src r) as [x|] eqn:Hks.
+          { unfold compile_rule in Hgc. rewrite Hcb in Hgc. unfold plan_out in Hgc. rewrite Hcp, Ha in Hgc.
+            exact (Hgc x e eq_refl eq_refl eq_refl). }
+          destruct (rp_empty (resolve_plan m p)); [cbn; lia |]. unfold heads_out. cbn [pr_agg pr_args pr_head].
           fold pairs. pose proof (apply_agg_length (head r) pairs). lia.
         * intros f Hin. destruct (rp_empty (resolve_plan m p)); [contradiction |].
           unfold heads_out in Hin. cbn [pr_agg pr_args pr_head] in Hin. fold pairs in Hin.

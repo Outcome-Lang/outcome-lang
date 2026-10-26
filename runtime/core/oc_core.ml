@@ -21160,199 +21160,6 @@ let apply_agg_c ps = match ps with
                   (length (canon (snd kvs))))
                 (runs (ksort ps)))))
 
-(** val ceval_list_c : value list -> cexpr list -> int **)
-
-let ceval_list_c sv es =
-  add (Stdlib.Int.succ 0)
-    (list_sum (map (fun e -> add (Stdlib.Int.succ 0) (ccost sv e)) es))
-
-(** val heads_out_c : prule -> value list list -> int **)
-
-let heads_out_c pr sl =
-  match pr.pr_agg with
-  | Some ce ->
-    add
-      (add (Stdlib.Int.succ 0)
-        (list_sum
-          (map (fun sv ->
-            add
-              (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
-                (ceval_list_c sv pr.pr_args))
-              (ccost sv ce))
-            sl)))
-      (apply_agg_c
-        (flat_map (fun sv ->
-          match ceval_list sv pr.pr_args with
-          | Some k ->
-            (match ceval sv ce with
-             | Some v -> (k, v) :: []
-             | None -> [])
-          | None -> []) sl))
-  | None ->
-    add (Stdlib.Int.succ 0)
-      (list_sum
-        (map (fun sv ->
-          add (Stdlib.Int.succ (Stdlib.Int.succ 0))
-            (ceval_list_c sv pr.pr_args))
-          sl))
-
-(** val resolve_c : rmap -> pplan -> int **)
-
-let resolve_c m p =
-  add (Stdlib.Int.succ 0)
-    (list_sum
-      (map (fun st ->
-        add (Stdlib.Int.succ 0)
-          (match st with
-           | PScan (r, _, _) -> find_c (VStr r) m
-           | PNot (r, _, _) -> find_c (VStr r) m
-           | _ -> 0))
-        p))
-
-(** val plan_out_c : rmap -> prule -> int **)
-
-let plan_out_c m pr =
-  match pr.pr_copy with
-  | Some p ->
-    let (x, _) = p in
-    add (add (rm_get_c m (VStr x)) (Stdlib.Int.succ 0))
-      (list_sum
-        (map (fun f ->
-          add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (length (snd f)))
-          (rm_get m (VStr x))))
-  | None ->
-    let rp = resolve_plan m pr.pr_plan in
-    add (add (add (resolve_c m pr.pr_plan) (Stdlib.Int.succ 0)) (length rp))
-      (if rp_empty rp
-       then 0
-       else add (rexec_c rp []) (heads_out_c pr (rexec rp [])))
-
-(** val maxb : bexp list -> bexp **)
-
-let rec maxb = function
-| [] -> BC 0
-| b :: l' -> BMax (b, (maxb l'))
-
-(** val sumb : bexp list -> bexp **)
-
-let rec sumb = function
-| [] -> BC 0
-| b :: l' -> BAdd (b, (sumb l'))
-
-(** val ebounds :
-    int -> (string * shape) list -> expr list -> (shape * bexp) list option **)
-
-let rec ebounds n0 g = function
-| [] -> Some []
-| e :: es' ->
-  (match ebound n0 g e with
-   | Some p ->
-     (match ebounds n0 g es' with
-      | Some ps -> Some (p :: ps)
-      | None -> None)
-   | None -> None)
-
-(** val rule_K : rule -> int **)
-
-let rule_K r =
-  add
-    (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (lvars r.body))
-      (list_sum (map bdepth r.head_args)))
-    (match r.ragg with
-     | Some e -> bdepth e
-     | None -> 0)
-
-(** val rbound :
-    (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
-    -> shape) -> int -> int -> int -> int -> bexp -> rule ->
-    ((bexp * bexp) * bexp) option **)
-
-let rbound ct sz kz cols0 a l0 mCc n0 lg r =
-  let k = rule_K r in
-  (match copy_of r with
-   | Some p ->
-     let (x, _) = p in
-     Some (((BAdd ((BC
-     (add mCc (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
-     (BMul ((ct x), (BC (add a (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))),
-     (ct x)), (sz x))
-   | None ->
-     (match lbound ct sz kz cols0 a l0 k mCc n0 [] r.body with
-      | Some p ->
-        let (cb, sb) = p in
-        (match lgamma cols0 n0 [] r.body with
-         | Some gf0 ->
-           (match ebounds n0 gf0 r.head_args with
-            | Some hs ->
-              let argc =
-                sumb
-                  (map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)), (BMul ((BC
-                    k), (snd p0))))) hs)
-              in
-              let argz = maxb (map (fun p0 -> flat (fst p0)) hs) in
-              let res0 = BC
-                (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
-                  (mul
-                    (mul (Stdlib.Int.succ (Stdlib.Int.succ 0))
-                      (length r.body))
-                    (add mCc (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
-              in
-              (match r.ragg with
-               | Some e ->
-                 (match ebound n0 gf0 e with
-                  | Some p0 ->
-                    let (se, ce) = p0 in
-                    let kzb = BAdd ((BC (Stdlib.Int.succ 0)),
-                      (sumb
-                        (map (fun p1 -> BAdd ((BC (Stdlib.Int.succ 0)),
-                          (flat (fst p1)))) hs)))
-                    in
-                    let vz = flat se in
-                    Some (((BAdd (res0, (BAdd (cb, (BAdd ((BC
-                    (Stdlib.Int.succ 0)), (BAdd ((BMul (sb, (BAdd ((BC
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ 0))))), (BAdd (argc, (BMul ((BC k),
-                    ce)))))))), (BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-                    0))))))))))))))))))))), (BMul ((BAdd (kzb, (BAdd (vz, (BC
-                    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (BMul (lg,
-                    (BAdd (sb, (BC (Stdlib.Int.succ 0)))))))))))))))))), sb),
-                    (BMax (argz, (BAdd ((BC (Stdlib.Int.succ 0)), (BMul (sb,
-                    (BAdd ((BC (Stdlib.Int.succ 0)), vz)))))))))
-                  | None -> None)
-               | None ->
-                 Some (((BAdd (res0, (BAdd (cb, (BAdd ((BC (Stdlib.Int.succ
-                   0)), (BMul (sb, (BAdd ((BC (Stdlib.Int.succ
-                   (Stdlib.Int.succ (Stdlib.Int.succ 0)))), argc)))))))))),
-                   sb), argz))
-            | None -> None)
-         | None -> None)
-      | None -> None))
-
-(** val rsols :
-    (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
-    -> shape) -> int -> int -> int -> int -> rule -> bexp **)
-
-let rsols ct sz kz cols0 a l0 mCc n0 r =
-  match lbound ct sz kz cols0 a l0 (rule_K r) mCc n0 [] r.body with
-  | Some p -> let (_, sb) = p in sb
-  | None -> BC 0
-
-(** val stratum_c : splan -> prule list -> rmap -> int **)
-
-let stratum_c sp prs m =
-  let m1 = rm_index sp.sp_ix m in
-  add
-    (add (add (rm_index_c sp.sp_ix m) (Stdlib.Int.succ 0))
-      (list_sum
-        (map (fun pr -> add (plan_out_c m1 pr) (length (plan_out m1 pr))) prs)))
-    (rm_add_c (flat_map (plan_out m1) prs) m1)
-
 (** val lookup_c : (string * 'a1) list -> string -> int **)
 
 let rec lookup_c e x =
@@ -21706,6 +21513,243 @@ let rec ibound ct sz kz cols0 a l0 k mCc n0 nL r g = function
            (BMul ((flat s), sb)))
          | None -> None)
       | None -> None))
+
+(** val ceval_list_c : value list -> cexpr list -> int **)
+
+let ceval_list_c sv es =
+  add (Stdlib.Int.succ 0)
+    (list_sum (map (fun e -> add (Stdlib.Int.succ 0) (ccost sv e)) es))
+
+(** val heads_out_c : prule -> value list list -> int **)
+
+let heads_out_c pr sl =
+  match pr.pr_agg with
+  | Some ce ->
+    add
+      (add (Stdlib.Int.succ 0)
+        (list_sum
+          (map (fun sv ->
+            add
+              (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+                (ceval_list_c sv pr.pr_args))
+              (ccost sv ce))
+            sl)))
+      (apply_agg_c
+        (flat_map (fun sv ->
+          match ceval_list sv pr.pr_args with
+          | Some k ->
+            (match ceval sv ce with
+             | Some v -> (k, v) :: []
+             | None -> [])
+          | None -> []) sl))
+  | None ->
+    add (Stdlib.Int.succ 0)
+      (list_sum
+        (map (fun sv ->
+          add (Stdlib.Int.succ (Stdlib.Int.succ 0))
+            (ceval_list_c sv pr.pr_args))
+          sl))
+
+(** val resolve_c : rmap -> pplan -> int **)
+
+let resolve_c m p =
+  add (Stdlib.Int.succ 0)
+    (list_sum
+      (map (fun st ->
+        add (Stdlib.Int.succ 0)
+          (match st with
+           | PScan (r, _, _) -> find_c (VStr r) m
+           | PNot (r, _, _) -> find_c (VStr r) m
+           | _ -> 0))
+        p))
+
+(** val plan_out_c : rmap -> prule -> int **)
+
+let plan_out_c m pr =
+  match pr.pr_copy with
+  | Some p ->
+    let (x, _) = p in
+    add (add (rm_get_c m (VStr x)) (Stdlib.Int.succ 0))
+      (list_sum
+        (map (fun f ->
+          add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (length (snd f)))
+          (rm_get m (VStr x))))
+  | None ->
+    let rp = resolve_plan m pr.pr_plan in
+    add (add (add (resolve_c m pr.pr_plan) (Stdlib.Int.succ 0)) (length rp))
+      (if rp_empty rp
+       then 0
+       else add (rexec_c rp []) (heads_out_c pr (rexec rp [])))
+
+(** val maxb : bexp list -> bexp **)
+
+let rec maxb = function
+| [] -> BC 0
+| b :: l' -> BMax (b, (maxb l'))
+
+(** val sumb : bexp list -> bexp **)
+
+let rec sumb = function
+| [] -> BC 0
+| b :: l' -> BAdd (b, (sumb l'))
+
+(** val ebounds :
+    int -> (string * shape) list -> expr list -> (shape * bexp) list option **)
+
+let rec ebounds n0 g = function
+| [] -> Some []
+| e :: es' ->
+  (match ebound n0 g e with
+   | Some p ->
+     (match ebounds n0 g es' with
+      | Some ps -> Some (p :: ps)
+      | None -> None)
+   | None -> None)
+
+(** val rule_K : rule -> int **)
+
+let rule_K r =
+  add
+    (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (lvars r.body))
+      (list_sum (map bdepth r.head_args)))
+    (match r.ragg with
+     | Some e -> bdepth e
+     | None -> 0)
+
+(** val pis : string -> pat -> bool **)
+
+let pis y = function
+| PVar z0 -> (fun (a : string) b -> a == b || String.equal a b) z0 y
+| _ -> false
+
+(** val lbinds : literal -> string list **)
+
+let lbinds = function
+| LBind (x, _) -> x :: []
+| LIn (x, _) -> x :: []
+| _ -> []
+
+(** val key_lit : string list -> literal list -> (rel * pat list) option **)
+
+let rec key_lit ys = function
+| [] -> None
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (x, ps) ->
+     if forallb (fun y -> existsb (pis y) ps) ys
+     then Some (x, ps)
+     else key_lit ys ls'
+   | _ -> key_lit ys ls')
+
+(** val key_src : rule -> rel option **)
+
+let key_src r =
+  match evars r.head_args with
+  | Some ys ->
+    if forallb (fun l0 ->
+         forallb (fun y ->
+           negb
+             (existsb ((fun (a : string) b -> a == b || String.equal a b) y)
+               (lbinds l0)))
+           ys)
+         r.body
+    then option_map fst (key_lit ys r.body)
+    else None
+  | None -> None
+
+(** val rbound :
+    (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
+    -> shape) -> int -> int -> int -> int -> bexp -> rule ->
+    ((bexp * bexp) * bexp) option **)
+
+let rbound ct sz kz cols0 a l0 mCc n0 lg r =
+  let k = rule_K r in
+  (match copy_of r with
+   | Some p ->
+     let (x, _) = p in
+     Some (((BAdd ((BC
+     (add mCc (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+     (BMul ((ct x), (BC (add a (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))),
+     (ct x)), (sz x))
+   | None ->
+     (match lbound ct sz kz cols0 a l0 k mCc n0 [] r.body with
+      | Some p ->
+        let (cb, sb) = p in
+        (match lgamma cols0 n0 [] r.body with
+         | Some gf0 ->
+           (match ebounds n0 gf0 r.head_args with
+            | Some hs ->
+              let argc =
+                sumb
+                  (map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)), (BMul ((BC
+                    k), (snd p0))))) hs)
+              in
+              let argz = maxb (map (fun p0 -> flat (fst p0)) hs) in
+              let res0 = BC
+                (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                  (mul
+                    (mul (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                      (length r.body))
+                    (add mCc (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+              in
+              (match r.ragg with
+               | Some e ->
+                 (match ebound n0 gf0 e with
+                  | Some p0 ->
+                    let (se, ce) = p0 in
+                    let kzb = BAdd ((BC (Stdlib.Int.succ 0)),
+                      (sumb
+                        (map (fun p1 -> BAdd ((BC (Stdlib.Int.succ 0)),
+                          (flat (fst p1)))) hs)))
+                    in
+                    let vz = flat se in
+                    Some (((BAdd (res0, (BAdd (cb, (BAdd ((BC
+                    (Stdlib.Int.succ 0)), (BAdd ((BMul (sb, (BAdd ((BC
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ 0))))), (BAdd (argc, (BMul ((BC k),
+                    ce)))))))), (BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    0))))))))))))))))))))), (BMul ((BAdd (kzb, (BAdd (vz, (BC
+                    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (BMul (lg,
+                    (BAdd (sb, (BC (Stdlib.Int.succ 0)))))))))))))))))),
+                    (match key_src r with
+                     | Some x -> ct x
+                     | None -> sb)),
+                    (BMax (argz, (BAdd ((BC (Stdlib.Int.succ 0)), (BMul (sb,
+                    (BAdd ((BC (Stdlib.Int.succ 0)), vz)))))))))
+                  | None -> None)
+               | None ->
+                 Some (((BAdd (res0, (BAdd (cb, (BAdd ((BC (Stdlib.Int.succ
+                   0)), (BMul (sb, (BAdd ((BC (Stdlib.Int.succ
+                   (Stdlib.Int.succ (Stdlib.Int.succ 0)))), argc)))))))))),
+                   sb), argz))
+            | None -> None)
+         | None -> None)
+      | None -> None))
+
+(** val rsols :
+    (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
+    -> shape) -> int -> int -> int -> int -> rule -> bexp **)
+
+let rsols ct sz kz cols0 a l0 mCc n0 r =
+  match lbound ct sz kz cols0 a l0 (rule_K r) mCc n0 [] r.body with
+  | Some p -> let (_, sb) = p in sb
+  | None -> BC 0
+
+(** val stratum_c : splan -> prule list -> rmap -> int **)
+
+let stratum_c sp prs m =
+  let m1 = rm_index sp.sp_ix m in
+  add
+    (add (add (rm_index_c sp.sp_ix m) (Stdlib.Int.succ 0))
+      (list_sum
+        (map (fun pr -> add (plan_out_c m1 pr) (length (plan_out m1 pr))) prs)))
+    (rm_add_c (flat_map (plan_out m1) prs) m1)
 
 (** val eval_exprs_c : env -> expr list -> int **)
 
