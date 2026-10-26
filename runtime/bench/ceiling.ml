@@ -905,6 +905,7 @@ let fz_trace file trace =
   close_in ic;
   let times : (string, float list * float list) Hashtbl.t = Hashtbl.create 8 in
   let per : (int, float * float * int) Hashtbl.t = Hashtbl.create 8 in
+  let recs : (int, float * float * int) Hashtbl.t = Hashtbl.create 8 in
   let ps = ref None and pm = ref None in
   List.iter (fun (kind, s, inputs) ->
       let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
@@ -921,6 +922,11 @@ let fz_trace file trace =
                if C.dirty_in (Some !d) sp.C.sp_reads then begin
                  let t_i = time1 (fun () -> C.stratum_ivm fuel sp prs pmap !d !m) in
                  let t_m = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
+                 if sp.C.sp_own then begin
+                   let t_o = time1 (fun () -> C.stratum_m fuel sp (C.rm_clear sp.C.sp_heads !m)) in
+                   let (a, b, n) = try Hashtbl.find recs k with Not_found -> (0., 0., 0) in
+                   Hashtbl.replace recs k (a +. t_m, b +. t_o, n + 1)
+                 end;
                  let (a, b, n) = try Hashtbl.find per k with Not_found -> (0., 0., 0) in
                  Hashtbl.replace per k (a +. t_i, b +. t_m, n + 1);
                  let m1 = Option.get (C.stratum_ivm fuel sp prs pmap !d !m) in
@@ -939,6 +945,8 @@ let fz_trace file trace =
   Hashtbl.iter (fun k (a, b) ->
       Printf.printf "trace %-10s n=%3d  maintained: median %.1f us total %.0f us | recomputed: median %.1f us total %.0f us\n"
         k (List.length a) (med a) (tot a) (med b) (tot b)) times;
+  Hashtbl.iter (fun k (a, b, n) ->
+      Printf.printf "  recursive stratum %3d runs %3d: saturate_x %.0f us, saturate %.0f us\n" k n a b) recs;
   let rows = Hashtbl.fold (fun k (a, b, n) acc -> (a -. b, k, a, b, n) :: acc) per [] in
   let rows = List.sort (fun (x, _, _, _, _) (y, _, _, _, _) -> compare (abs_float y) (abs_float x)) rows in
   List.iteri (fun i (_, k, a, b, n) ->
