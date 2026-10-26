@@ -1385,7 +1385,7 @@ let term_feed id data =
 let term_page (t : vterm) =
   match !app.Olart.terminal with
   | None -> ""
-  | Some tp -> (
+  | Some _ -> (
       (* incrementally, from its carried state (IncrState.ist_tick_spec: the
          same outputs as a full tick); a draw changes nothing, so the carried
          state stays as it was *)
