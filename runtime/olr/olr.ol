@@ -531,6 +531,9 @@ banc(b, y, a, ay) :- box(b, y, k, kind), kind > 0, anc(k, y, a, ay).
 view bself(b: str, y: int, a: str, ay: int)
 bself(b, y, b, y) :- box(b, y, _, _).
 bself(b, y, a, ay) :- banc(b, y, a, ay).
+// the same, by the box above (a change to it finds the boxes below)
+view bdesc(a: str, ay: int, b: str, y: int)
+bdesc(a, ay, b, y) :- bself(b, y, a, ay).
 
 view bdepth(b: str, y: int, d: int)
 bdepth(k, y, d) :- box(k, y, k, 0), depth(k, y, d).
@@ -1688,10 +1691,13 @@ fn translate_x(v: str, w: int) = px(css_len(translate_arg(v, 0)), 1600, w).
 fn translate_y(v: str, h: int) = px(css_len(translate_arg(v, 1)), 1600, h).
 
 // where each box is in the window
+// each box's offsets from itself and each box above it
+view axy(b: str, y: int, a: str, ay: int, x: int, yy: int)
+axy(b, y, a, ay, x, yy) :- bdesc(a, ay, b, y), rel(a, ay, x, yy, _, _).
 view ax(b: str, y: int, x: int)
-ax(b, y, sum(x)) :- bself(b, y, a, ay), rel(a, ay, x, _, _, _).
+ax(b, y, sum(x)) :- axy(b, y, a, ay, x, _).
 view ay(b: str, y: int, yy: int)
-ay(b, y, sum(yy)) :- bself(b, y, a, ay), rel(a, ay, _, yy, _, _).
+ay(b, y, sum(yy)) :- axy(b, y, a, ay, _, yy).
 
 // where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
@@ -1744,8 +1750,10 @@ clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx
 // inherited values that only painting and the pointer read: the nearest
 // declaration above (or on) the box
 fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" || p == "pointer-events".
+view ipa(b: str, y: int, a: str, ay: int, p: str, d: int, v: str)
+ipa(b, y, a, ay, p, d, v) :- bdesc(a, ay, b, y), ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d).
 view ipc(b: str, y: int, p: str, d: int, v: str)
-ipc(b, y, p, d, v) :- bself(b, y, a, ay), ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d).
+ipc(b, y, p, d, v) :- ipa(b, y, _, _, p, d, v).
 view ipd(b: str, y: int, p: str, d: int)
 ipd(b, y, p, max(d)) :- ipc(b, y, p, d, _).
 view ipv(b: str, y: int, p: str, v: str)
@@ -1759,7 +1767,9 @@ fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 view opv(b: str, y: int, o: int)
 opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v).
 view opacity(b: str, y: int, o: int)
-opacity(b, y, min(o)) :- bself(b, y, a, ay), opv(a, ay, o).
+opacity(b, y, min(o)) :- opa(b, y, a, ay, o).
+view opa(b: str, y: int, a: str, ay: int, o: int)
+opa(b, y, a, ay, o) :- bdesc(a, ay, b, y), opv(a, ay, o).
 view alpha_by(b: str, y: int, o: int)
 alpha_by(b, y, o) :- opacity(b, y, o).
 alpha_by(b, y, 100) :- box(b, y, _, _), not opacity(b, y, _).
