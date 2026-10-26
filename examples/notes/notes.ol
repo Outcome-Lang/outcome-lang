@@ -50,11 +50,13 @@ written(rid, u, t) :-
 always next note(id, owner, text) => note(id, owner, text) || written(id, owner, text).
 
 next note(id, u, t) :- written(id, u, t), not note(id, _, _).
-next note(id, u, t) :- note(id, u, t), not removed(id).
+next note(id, u, t) :- note(id, u, t), not removed(_, id, _).
 
-// A user may delete their own notes, and only those.
-view removed(id: int)
-removed(id) :- request(rid, "POST", "/delete"), viewer(rid, u), form(rid, "id", s), note(id, u, _), s == show(id).
+// A user may delete their own notes, and only those: what removes a note is
+// a request whose viewer owns it.
+view removed(rid: int, id: int, owner: str)
+removed(rid, id, u) :- request(rid, "POST", "/delete"), viewer(rid, u), form(rid, "id", s), note(id, u, _), s == show(id).
+always removed(rid, id, owner) => viewer(rid, owner) && note(id, owner, _).
 
 // ---------- signing in and out ----------
 

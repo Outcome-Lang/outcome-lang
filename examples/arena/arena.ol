@@ -32,6 +32,7 @@ key player(conn).
 key lobby(lobby).
 key line(lobby, slot).
 key response(rid).
+answers request(rid) by response(rid).
 
 response(rid, 200, "text/plain", "arena: connect over a WebSocket\n") :- request(rid, _, _).
 

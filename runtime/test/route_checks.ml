@@ -84,6 +84,25 @@ let () =
   expect "GET /nowhere" (fst (reply 110 "GET" "/nowhere" [])) 404;
   expect "DELETE / (another method)" (fst (reply 111 "DELETE" "/" [])) 404;
   print_endline "route: requests decode to commands, or to #bad or unrouted; replies and keys proved";
+  (* success without its effect: the promise that an add makes its todo,
+     with the rule that makes it gone. It is checked on the next state, so
+     the tick that answers 303 and writes nothing is refused. *)
+  let promised = "promise add(rid) => next todo(id).\n" in
+  let broken =
+    let cut = "add todo(TodoId(rid), t, false) :- add(rid, t).\n" in
+    let i = Option.get (List.find_opt (fun i -> String.sub src i (String.length cut) = cut) (List.init (String.length src - String.length cut) Fun.id)) in
+    String.sub src 0 i ^ String.sub src (i + String.length cut) (String.length src - i - String.length cut)
+  in
+  let refused text =
+    let p = Elab.compile ~file:"promise.ol" (text ^ promised) in
+    let inputs = C.norm (req 200 "POST" "/add" [ ("title", "eggs") ]) in
+    match C.tick 1000 p.Elab.prog st inputs with
+    | None -> fail "tick failed"
+    | Some (st', out) -> Olc.Server.violations p ~before:st inputs st' out <> []
+  in
+  if refused src then fail "an add that makes its todo is refused";
+  if not (refused broken) then fail "an add that writes nothing is not refused";
+  print_endline "route: a promise refuses a command that answers without its effect";
   let rejects what text needle =
     match Elab.compile ~file:"bad.ol" text with
     | _ -> fail "%s compiles" what

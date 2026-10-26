@@ -475,3 +475,45 @@ not on that list). Dependencies are noted where a task needs another first.
 5. Web apps: P1, P3, P2, then L9.
 6. Operations: S4, S8, P5.
 7. Longer term: S5, S6, S7, L10, L6, and the rest.
+
+## Second review: a GPT critique (2026-10-26)
+
+A second outside review asked for six things. Each is done, on the branch
+`critique-fixes`:
+
+- [x] **G1. `--strict` covers served clients; the browser checks `checked`
+  outcomes; the TypeScript client keeps ints exact.** A client tick that breaks a
+  `checked` outcome is not applied (`olweb.ml`, `violations`). Generated
+  TypeScript uses `Int = number | bigint`, and rows are keyed by wire text.
+- [x] **G2. Mutation syntax with a required retention policy.** `add`, `update`,
+  `upsert`, `delete`, `keep R.` / `rebuild R.` (required, once), `prefer delete|update
+  R.`, no mixing with raw `next` rules, and `R#updated`, `R#deleted`, `R#missing` and
+  `R#exists` for answers. `keep` is checked by the verified `Keep.keep_rule`
+  (`Keep.tick_keeps`).
+- [x] **G3. Typed routes and answered commands.** `route METH "/a/{x: T}" form(f: T)
+  => name.` gives `name`, `name#bad` and `unrouted`, each with a generated, proved
+  `answers`. `promise R(c) => next T(d).` ties a command's success to its effect (it
+  is checked on every tick). Proving the route keys needed two prover upgrades:
+  keys read through views (`Static.unfold_rules`), and congruence closure
+  (`Props.theory_cc_sound`).
+- [x] **G4. newtype, refine, enums with values, result, and exhaustive match.**
+- [x] **G5. Aggregates and arithmetic.** Counts, and sums of nonnegative values,
+  are proved nonnegative (`Props.agg_fold_ok`). Divisions whose divisor may be 0
+  are warned about (`--strict` rejects them), and `safe_div` / `safe_mod` exist.
+  `foreign S(c) references T(d).` is added.
+- [x] **G6. A requirements report** (`ol check --report`), with warnings for what
+  is undeclared. `runtime/test/requirements_checks.ml` breaks todo, notes and shop
+  on purpose and checks that each break is caught. That work found two gaps in the
+  examples: notes stated "only the owner deletes a note" only as a comment (it is
+  now a proved property), and arena declared no reply for its requests.
+
+What is still open:
+
+- A break that the stated properties don't cover is not caught. Example: shop
+  summing over a view of distinct prices instead of over the lines. Only what is
+  stated is checked, and the report shows what is stated.
+- `promise` and `foreign` are checked at run time, not proved. The static
+  checker reads the tick's facts, not the next state.
+- Proving keys through views costs time on synthetic worst cases. stress_12_3
+  went from 0.33 s to 0.41 s (benchq headless, the machine under load); the
+  examples are unchanged.

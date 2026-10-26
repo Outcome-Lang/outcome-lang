@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report]
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
@@ -27,6 +27,11 @@
    of the search for eventually certificates, OL_LIVE_SECS): only step
    budgets bound the proofs, so the result does not depend on the machine or
    its load (for CI). OL_DETERMINISTIC=1 does the same.
+   --report prints the requirements: for each state relation what keeps its
+   facts across ticks, what wins when an update and a delete meet, its key and
+   the properties about it; for each request or route whether it is answered
+   and the properties about who may run it; each proved, checked on every
+   tick, or not declared.
    --show-core prints what the verified checkers were handed, exactly: the
    properties, keys, answers and eventually statements as the compiler
    translated them, and the core rules (LANGUAGE.md, "What was proved").
@@ -284,6 +289,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
   List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" l) p.Elab.div_report;
+  List.iter (fun (u, l) -> if u then pr "WARNING: not declared: %s (ol check --report lists every requirement)\n" l) p.Elab.requirements;
   if p.Elab.live_report <> [] then begin
     pr
       "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";
@@ -452,6 +458,11 @@ let () =
       summary ~cache:!cache_note p;
       cost_report file p;
       if List.mem "--show-core" rest then show_core p;
+      if List.mem "--report" rest then begin
+        (* what the program says of its state and requests, and what it leaves unsaid *)
+        print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
+        List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
+      end;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of ~strict_:(List.mem "--strict" rest) file p)
   | _ :: "gen" :: "ts" :: file :: rest ->
@@ -626,5 +637,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
       exit 2

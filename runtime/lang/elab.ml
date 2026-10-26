@@ -103,6 +103,9 @@ type program = {
   egress_report : string list; (* each request's contract, proved *)
   pspec : (string * int) list; (* partitioned relations and their partition columns (Partition.v) *)
   part_report : string list; (* what runs in parallel *)
+  requirements : (bool * string) list;
+      (* what the program says of each state relation and request, and what it leaves
+         unsaid (true: undeclared); `ol check --report` (Elab.requirements_report) *)
 }
 
 (* The program's own types beyond enums, set by [compile] before it
@@ -3845,11 +3848,106 @@ let expand_routes (decls : decl list) : decl list =
     in
     List.concat_map (function DRoute _ -> [] | d -> [ d ]) decls @ List.concat_map expand routes @ unrouted
 
+(* The requirements report: for each state relation, what keeps its facts
+   across ticks, what wins when an update and a delete meet, its key, and the
+   properties about it; for requests and routes, whether each is answered and
+   the properties about who may run it; and the keys of outputs. Each is
+   proved, checked on every tick (monitored), or not declared at all: the
+   undeclared ones are flagged (true), since nothing checks what was never
+   said. Authorization is whatever the program states as properties: the
+   report lists them, and says when there are none. *)
+let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answers ~proved_answers ~answer_text ~prop_report
+    ~next_report =
+  let role r = Option.map (fun ri -> ri.role) (List.assoc_opt r rels) in
+  let status_key k = if List.mem k proved_keys then "proved" else "checked on every tick" in
+  let key_of r =
+    match List.find_opt (fun (n, _) -> n = r) keys with
+    | Some k -> Printf.sprintf "key %s: %s" (key_text k) (status_key k)
+    | None -> "no key"
+  in
+  let props_on ~next r =
+    let ds = List.filter (fun ((d : prop_decl), _) -> d.prel = r) (if next then next_report else prop_report) in
+    (* the compiler's own (a route's shape, a refinement) say nothing of who may *)
+    let ds =
+      List.filter
+        (fun ((d : prop_decl), _) ->
+          let t = d.ptext and sub = " request (route " in
+          let n = String.length sub in
+          let rec has_at i = i + n <= String.length t && (String.sub t i n = sub || has_at (i + 1)) in
+          not (has_at 0))
+        ds
+    in
+    List.map (fun ((d : prop_decl), _) -> Printf.sprintf "line %d, proved: %s" d.ppos.line d.ptext) ds
+  in
+  let answered src =
+    match List.filter (fun (s, _, _) -> s = src) answers with
+    | [] -> (true, "NOT DECLARED: nothing says it gets a reply")
+    | l ->
+        ( false,
+          String.concat "; "
+            (List.map
+               (fun a -> answer_text a ^ ": " ^ if List.mem a proved_answers then "proved" else "checked on every tick")
+               l) )
+  in
+  let states = List.filter_map (fun (n, ri) -> if ri.role = RState && not (String.contains n '#') then Some n else None) rels in
+  let has f = List.exists f written in
+  let state_line r =
+    let next_rules = List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && ru.C.rwhen = C.Next) rules in
+    let kept = has (function DKeep (n, _) -> n = r | _ -> false) in
+    let rebuilt = has (function DRebuild (n, _) -> n = r | _ -> false) in
+    let undeclared, retention =
+      if kept then (false, "keep (proved: every fact no update or delete accepted is carried over, Keep.tick_keeps)")
+      else if rebuilt then (false, "rebuild (only what its rules make each tick)")
+      else if next_rules = [] then (true, "NONE: no rule carries its facts over, so it is empty after every tick")
+      else
+        ( false,
+          Printf.sprintf "%d next rule%s written by hand (what survives a tick is what they make; no keep R. to prove it)"
+            (List.length next_rules)
+            (if List.length next_rules = 1 then "" else "s") )
+    in
+    let ops k = has (function DUpdate (k', h, _) -> k' = k && h.hname = r | _ -> false) in
+    let conflicts =
+      match List.find_map (function DPrefer (k, n, _) when n = r -> Some k | _ -> None) written with
+      | Some k -> [ "an update and a delete of one key: prefer " ^ k ]
+      | None when (ops "update" || ops "upsert") && ops "delete" -> [ "an update and a delete of one key: proved never to meet" ]
+      | None -> []
+    in
+    let across = props_on ~next:true r and always = props_on ~next:false r in
+    ( undeclared,
+      Printf.sprintf "state %s: retention: %s; %s%s; properties: %s" r retention (key_of r)
+        (String.concat "" (List.map (fun c -> "; " ^ c) conflicts))
+        (match always @ across with [] -> "none stated" | l -> String.concat "; " l) )
+  in
+  let routes = List.filter_map (function DRoute (m, segs, form, name, _) -> Some (m, segs, form, name) | _ -> None) written in
+  let route_line (m, segs, form, name) =
+    let path = "/" ^ String.concat "/" (List.map (function RLit s -> s | RParam (x, t) -> "{" ^ x ^ ": " ^ show_sty t ^ "}") segs) in
+    let form = if form = [] then "" else " form(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) form) ^ ")" in
+    let u1, a = answered name in
+    let bad = if List.exists (fun (s, _, _) -> s = name ^ "#bad") answers then [ "malformed: " ^ snd (answered (name ^ "#bad")) ] else [] in
+    let who = props_on ~next:false name in
+    ( u1,
+      Printf.sprintf "route %s %s%s => %s: %s%s; who may run it: %s" m path form name a
+        (String.concat "" (List.map (fun b -> "; " ^ b) bad))
+        (match who with [] -> "no property stated (anyone who sends the request)" | l -> String.concat "; " l) )
+  in
+  let requests =
+    if role "request" <> Some RInput then []
+    else if routes = [] then [ (let u, a = answered "request" in (u, "requests: " ^ a)) ]
+    else List.map route_line routes @ [ (let u, a = answered "unrouted" in (u, "requests of no route's shape: " ^ a)) ]
+  in
+  let outputs =
+    List.filter_map
+      (fun (n, ri) -> if ri.role = ROutput && List.mem_assoc n keys then Some (false, "output " ^ n ^ ": " ^ key_of n) else None)
+      rels
+  in
+  List.map state_line states @ requests @ outputs
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
-  let decls = desugar_updates (expand_uses file (Parser.parse_program src)) in
+  let written = expand_uses file (Parser.parse_program src) in
+  let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = refinement_props decls in
   let rels =
@@ -4894,6 +4992,7 @@ let compile ?(file = "") (src : string) : program =
         (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ if !proving then answer_why a else "")
         runtime_answers
   in
+  let requirements = requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answers ~proved_answers ~answer_text ~prop_report ~next_report in
   (* an outcome not marked [checked] must be proved, like a property *)
   let proved_k = ki @ ks_state @ kd in
   (* Keys are proved assuming each other, so one that fails can take others
@@ -5171,7 +5270,7 @@ let compile ?(file = "") (src : string) : program =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
       cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
   in
-  { prog; core_spec; init; pspec; part_report; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
