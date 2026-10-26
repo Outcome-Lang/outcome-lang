@@ -3147,10 +3147,23 @@ val keys_sorted : (value * fact list) list -> bool
 type kindex =
 | IxTree of ixt * (value * fact list) list
 | IxRuns of (value * fact list) list
+| IxCols of kindex * (int list * kindex) list
 
 val build_kindex : (fact -> value) -> db -> kindex
 
 val kix_find : value -> kindex -> fact list
+
+val cols_key : int list -> fact -> value
+
+val cols_assoc : int list -> (int list * kindex) list -> kindex option
+
+val kix_cols : int list -> kindex -> kindex option
+
+val build_cols : int list -> fact list -> kindex
+
+val prefix_len : int list -> int -> int
+
+val add_cols : int list -> kindex -> kindex -> kindex
 
 type rentry = fact list * kindex option
 
@@ -3167,6 +3180,14 @@ val build_rmap : db -> rmap
 val rm_index1 : rmap -> rel -> rmap
 
 val rm_index : rel list -> rmap -> rmap
+
+val rm_index_cols1 : rmap -> (rel * int list) -> rmap
+
+val rm_index_cols : (rel * int list) list -> rmap -> rmap
+
+val rm_cols : rmap -> rel -> int list -> value list -> fact list
+
+val rm_has_cols : rmap -> rel -> int list -> bool
 
 type index = { ix_map : rmap; ix_srels : rel list }
 
@@ -4784,13 +4805,32 @@ val rm_facts : (rel -> bool) -> rmap -> db
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list }
+               sp_all : rel list; sp_cix : (rel * int list) list }
 
 val ins_rel : rel -> rel list -> rel list
 
 val sort_rels : rel list -> rel list
 
+val bound_pos : string list -> pat list -> int -> int list
+
+val body_cols :
+  string list -> int option -> literal list -> (rel * int list) list
+
+val head_vars : rule -> string list
+
+val rule_cols : rule -> (rel * int list) list
+
+val cols_worth : int list -> bool
+
+val cols_prefix : int list -> int list
+
+val dedup_rc : (rel * int list) list -> (rel * int list) list
+
+val rules_cix : rule list -> (rel * int list) list
+
 val splan_of : rule list -> splan
+
+val sp_index : splan -> rmap -> rmap
 
 val stratum_m : int -> splan -> rmap -> rmap option
 
@@ -4882,13 +4922,23 @@ val evd_c :
 
 val cands_rm : rmap -> env -> rel -> pat list -> fact list
 
-val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+val bound_cols : env -> pat list -> int -> int list * value list
+
+val cands_c : rmap -> env -> rel -> pat list -> fact list
+
+val cUd : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_map : db -> rel list -> rmap
+
+val eval_body_c :
+  (env -> rel -> pat list -> fact list) -> literal list -> env -> env list
 
 val dl_of : rmap -> rmap -> rel list -> db
 
 val recheck_m : rmap -> rule -> fact -> bool
 
-val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
+val cand_rule_s :
+  (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db
 
 val ivm_out_cs : rmap -> rule list -> db -> db -> db
 

@@ -304,9 +304,43 @@ Qed.
 
 (** *** Relation maps *)
 
-(** Every first-key index in the map is the one of its relation's facts. *)
+(** An index of facts [fs]: by first key it finds the facts with that key,
+    and so does each of its indexes by columns ([cols_key]). *)
+Definition kix_ok (fs : list fact) (ix : kindex) : Prop :=
+  (forall k f, In f (kix_find k ix) <-> In f fs /\ first_key f = k) /\
+  (forall cs t, kix_cols cs ix = Some t -> forall k f, In f (kix_find k t) <-> In f fs /\ cols_key cs f = k).
+
+(** Every index in the map is right about its relation's facts. *)
 Definition rm_wf (m : rmap) : Prop :=
-  forall k fs ki, RMap.find k m = Some (fs, Some ki) -> ki = build_kindex first_key fs.
+  forall k fs ki, RMap.find k m = Some (fs, Some ki) -> kix_ok fs ki.
+
+Lemma kix_ok_build : forall fs, kix_ok fs (build_kindex first_key fs).
+Proof.
+  intros fs. split; [intros k f; apply build_kindex_spec |].
+  intros cs t H. unfold build_kindex in H. destruct (keys_sorted _); [destruct (ixt_mk _ _ _) |]; discriminate.
+Qed.
+
+Lemma build_cols_spec : forall cs fs k f, In f (kix_find k (build_cols cs fs)) <-> In f fs /\ cols_key cs f = k.
+Proof. intros cs fs k f. unfold build_cols. apply build_kindex_spec. Qed.
+
+Lemma cols_assoc_in : forall cs l t, cols_assoc cs l = Some t -> In (cs, t) l.
+Proof.
+  intros cs l. induction l as [|[cs' t'] l IH]; intros t H; cbn in H; [discriminate |].
+  destruct (list_eq_dec Nat.eq_dec cs cs') as [<- | _]; [injection H as <-; left; reflexivity | right; apply IH, H].
+Qed.
+
+Lemma kix_ok_add_cols : forall fs ix cs t, kix_ok fs ix ->
+  (forall k f, In f (kix_find k t) <-> In f fs /\ cols_key cs f = k) -> kix_ok fs (add_cols cs t ix).
+Proof.
+  intros fs ix cs t [Hb Hc] Ht. unfold add_cols. destruct ix as [tt rest | l | b more].
+  - split; [exact Hb |]. intros cs' t' H. cbn in H.
+    destruct (list_eq_dec Nat.eq_dec cs' cs) as [-> | _]; [injection H as <-; exact Ht | discriminate].
+  - split; [exact Hb |]. intros cs' t' H. cbn in H.
+    destruct (list_eq_dec Nat.eq_dec cs' cs) as [-> | _]; [injection H as <-; exact Ht | discriminate].
+  - split; [exact Hb |]. intros cs' t' H. cbn [kix_cols cols_assoc] in H.
+    destruct (list_eq_dec Nat.eq_dec cs' cs) as [-> | _]; [injection H as <-; exact Ht |].
+    apply (Hc cs' t'). exact H.
+Qed.
 
 Definition rm_ok (m : rmap) (d : db) : Prop :=
   rm_wf m /\ forall r f, In f (rm_get m (VStr r)) <-> In f d /\ fst f = r.
@@ -371,7 +405,7 @@ Proof.
   destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; [split; auto | | split; auto].
   split.
   - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
-    + intros E. injection E as <- <-. reflexivity.
+    + intros E. injection E as <- <-. apply kix_ok_build.
     + apply W.
   - intros r' f. rewrite <- H. unfold rm_get. rewrite RMapF.add_o.
     destruct (RMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; [| reflexivity].
@@ -384,11 +418,69 @@ Proof.
     [exact H | apply IH; apply rm_index1_ok; exact H].
 Qed.
 
+(** *** Indexes by columns keep a map's facts, and are right about them *)
+
+Lemma rm_get_index_cols1 : forall m rc k, rm_get (rm_index_cols1 m rc) k = rm_get m k.
+Proof.
+  intros m [r cs] k. unfold rm_index_cols1.
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [destruct (kix_cols cs ix); [reflexivity |] | | reflexivity];
+    unfold rm_get; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k) as [E|E]; try reflexivity;
+    unfold RMap.E.eq, ValueOTF.eq in E; rewrite <- E, He; reflexivity.
+Qed.
+
+Lemma rm_get_index_cols : forall rcs m k, rm_get (rm_index_cols rcs m) k = rm_get m k.
+Proof.
+  intros rcs. unfold rm_index_cols. induction rcs as [|rc rcs IH]; intros m k; cbn [fold_left]; [reflexivity |].
+  rewrite IH. apply rm_get_index_cols1.
+Qed.
+
+Lemma rm_wf_index_cols1 : forall m rc, rm_wf m -> rm_wf (rm_index_cols1 m rc).
+Proof.
+  intros m [r cs] W. unfold rm_index_cols1.
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He.
+  - destruct (kix_cols cs ix); [exact W |].
+    intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
+    + intros E. injection E as <- <-. apply kix_ok_add_cols; [exact (W _ _ _ He) |]. apply build_cols_spec.
+    + apply W.
+  - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
+    + intros E. injection E as <- <-. apply kix_ok_add_cols; [apply kix_ok_build |]. apply build_cols_spec.
+    + apply W.
+  - exact W.
+Qed.
+
+Lemma rm_wf_index_cols : forall rcs m, rm_wf m -> rm_wf (rm_index_cols rcs m).
+Proof.
+  intros rcs. unfold rm_index_cols. induction rcs as [|rc rcs IH]; intros m W; cbn [fold_left]; [exact W |].
+  apply IH, rm_wf_index_cols1, W.
+Qed.
+
+Lemma rm_index_cols_ok : forall rcs m d, rm_ok m d -> rm_ok (rm_index_cols rcs m) d.
+Proof.
+  intros rcs m d [W H]. split; [apply rm_wf_index_cols, W |].
+  intros r f. rewrite rm_get_index_cols. apply H.
+Qed.
+
+Lemma rm_cols_spec : forall m r cs vs f, rm_wf m ->
+  (In f (rm_cols m r cs vs) <-> In f (rm_get m (VStr r)) /\ cols_key cs f = VPair (VStr r) (list_to_value vs)).
+Proof.
+  intros m r cs vs f W. unfold rm_cols, rm_get.
+  assert (Hs : forall fs, In f (filter (fun g => value_eqb (cols_key cs g) (VPair (VStr r) (list_to_value vs))) fs) <->
+                          In f fs /\ cols_key cs f = VPair (VStr r) (list_to_value vs)).
+  { intros fs. rewrite filter_In. split; intros [Hf Hk]; split; try exact Hf.
+    - apply value_eqb_eq, Hk.
+    - rewrite Hk. unfold value_eqb. destruct (value_eq_dec _ _); congruence. }
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He.
+  - destruct (kix_cols cs ix) as [t|] eqn:Ht; [| apply Hs].
+    apply (proj2 (W _ _ _ He) cs t Ht).
+  - apply Hs.
+  - simpl. tauto.
+Qed.
+
 Lemma rm_first_spec : forall m r v f, rm_wf m ->
   (In f (rm_first m (VPair (VStr r) v)) <-> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v).
 Proof.
   intros m r v f W. unfold rm_first, rm_get. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He.
-  - rewrite (W _ _ _ He). apply build_kindex_spec.
+  - apply (proj1 (W _ _ _ He)).
   - cbn [fst]. rewrite filter_In. split.
     + intros [Hf Hk]. split; [exact Hf | apply value_eqb_eq; exact Hk].
     + intros [Hf Hk]. split; [exact Hf |]. rewrite Hk. unfold value_eqb.

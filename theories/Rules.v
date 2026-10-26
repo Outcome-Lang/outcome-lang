@@ -429,7 +429,9 @@ Fixpoint keys_sorted (l : list (value * list fact)) : bool :=
 
 Inductive kindex : Type :=
 | IxTree (t : ixt) (rest : list (value * list fact))
-| IxRuns (l : list (value * list fact)).
+| IxRuns (l : list (value * list fact))
+(* a first-key index, and indexes keyed by other columns ([cols_key]) *)
+| IxCols (base : kindex) (more : list (list nat * kindex)).
 
 Definition build_kindex (key : fact -> value) (d : db) : kindex :=
   let rs := key_runs key d in
@@ -438,10 +440,49 @@ Definition build_kindex (key : fact -> value) (d : db) : kindex :=
     let (t, rest) := ixt_mk n n rs in IxTree t rest
   else IxRuns rs.
 
-Definition kix_find (k : value) (ix : kindex) : list fact :=
+Fixpoint kix_find (k : value) (ix : kindex) : list fact :=
   match ix with
   | IxTree t rest => ixt_find k t ++ runs_find k rest
   | IxRuns l => runs_find k l
+  | IxCols b _ => kix_find k b
+  end.
+
+(** *** Indexes by columns
+
+    A fact's values at some positions, with its relation, as one key. A
+    lookup whose pattern has those positions bound finds just the facts
+    with those values (a fact's first value alone is the first key, which
+    every index has). *)
+
+Definition cols_key (cs : list nat) (f : fact) : value :=
+  VPair (VStr (fst f)) (list_to_value (map (fun i => nth i (snd f) VUnit) cs)).
+
+Fixpoint cols_assoc (cs : list nat) (l : list (list nat * kindex)) : option kindex :=
+  match l with
+  | [] => None
+  | (cs', t) :: l' => if list_eq_dec Nat.eq_dec cs cs' then Some t else cols_assoc cs l'
+  end.
+
+Definition kix_cols (cs : list nat) (ix : kindex) : option kindex :=
+  match ix with IxCols _ more => cols_assoc cs more | _ => None end.
+
+(** The facts cut into runs of one key at [cs]. Indexes are by the first
+    columns ([0; 1; ...]), so a relation's facts, sorted, have their keys in
+    order and the runs make a search tree in one pass (any columns would
+    do, more slowly: [build_kindex] then keeps a list of runs). *)
+Definition build_cols (cs : list nat) (fs : list fact) : kindex := build_kindex (cols_key cs) fs.
+
+(** How many of the positions [is] are [i], [i + 1], ... in order. *)
+Fixpoint prefix_len (is : list nat) (i : nat) : nat :=
+  match is with
+  | j :: is' => if Nat.eqb j i then S (prefix_len is' (S i)) else 0
+  | [] => 0
+  end.
+
+Definition add_cols (cs : list nat) (t : kindex) (ix : kindex) : kindex :=
+  match ix with
+  | IxCols b more => IxCols b ((cs, t) :: more)
+  | _ => IxCols ix [(cs, t)]
   end.
 
 (** *** Relation maps
@@ -484,6 +525,42 @@ Definition rm_index1 (m : rmap) (r : rel) : rmap :=
   end.
 
 Definition rm_index (rels : list rel) (m : rmap) : rmap := fold_left rm_index1 rels m.
+
+(** An index of relation [r] by columns [cs] (with its first-key index). *)
+Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
+  let (r, cs) := rc in
+  match RMap.find (VStr r) m with
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) (build_kindex first_key fs))) m
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some _ => m
+      | None => RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) ix)) m
+      end
+  | None => m
+  end.
+
+Definition rm_index_cols (rcs : list (rel * list nat)) (m : rmap) : rmap := fold_left rm_index_cols1 rcs m.
+
+(** The facts of [r] whose values at [cs] are [vs]: through an index by
+    those columns when there is one, else by a scan. *)
+Definition rm_cols (m : rmap) (r : rel) (cs : list nat) (vs : list value) : list fact :=
+  let k := VPair (VStr r) (list_to_value vs) in
+  match RMap.find (VStr r) m with
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some t => kix_find k t
+      | None => filter (fun f => value_eqb (cols_key cs f) k) fs
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (cols_key cs f) k) fs
+  | None => []
+  end.
+
+(** Whether [r] has an index by [cs]. *)
+Definition rm_has_cols (m : rmap) (r : rel) (cs : list nat) : bool :=
+  match RMap.find (VStr r) m with
+  | Some (_, Some ix) => match kix_cols cs ix with Some _ => true | None => false end
+  | _ => false
+  end.
 
 (** *** The index of a rule or a stratum
 

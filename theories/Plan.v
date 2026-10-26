@@ -478,15 +478,13 @@ Record prule : Type := mk_prule {
   pr_args : list cexpr;
   pr_agg : option cexpr;
   pr_ivm : bool;                   (* maintainable incrementally ([Ivm.ivm_ok]) *)
-  pr_join : bool                   (* joins two atoms or more, or computes (worth maintaining) *)
+  pr_join : bool                   (* not a copy of a relation (worth maintaining) *)
 }.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
   mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)) (ivm_ok r)
-    ((match body_rels (body r) with _ :: _ :: _ => true | _ => false end)
-     || negb (forallb copy_arg (head_args r)) || existsb is_bind (body r)
-     || match ragg r with Some _ => true | None => false end).
+    (match copy_of r with Some _ => false | None => true end).
 
 (** The head of a compiled rule over its body's slot lists. *)
 Definition heads_out (pr : prule) (sl : list (list value)) : db :=
@@ -620,7 +618,7 @@ Lemma entry_empty_cands : forall e sv r k, entry_empty e = true -> ecands e sv r
 Proof.
   intros e sv r k H. unfold entry_empty in H. unfold ecands.
   destruct e as [[fs [ki|]]|]; [| | destruct (kval sv k); reflexivity].
-  - destruct fs; [| discriminate]. destruct ki as [t rest | l]; [| discriminate].
+  - destruct fs; [| discriminate]. destruct ki as [t rest | l | b more]; [| discriminate | discriminate].
     destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); reflexivity.
   - destruct fs; [| discriminate]. destruct (kval sv k); reflexivity.
 Qed.
@@ -1037,7 +1035,7 @@ Definition stratum_mp (fuel : nat) (sp : splan) (prs : list prule) (m : rmap) : 
   else
     match fuel with
     | O => None
-    | S _ => let m1 := rm_index (sp_ix sp) m in Some (rm_add (flat_map (plan_out m1) prs) m1)
+    | S _ => let m1 := sp_index sp m in Some (rm_add (flat_map (plan_out m1) prs) m1)
     end.
 
 Lemma stratum_mp_eq : forall fuel sp m,

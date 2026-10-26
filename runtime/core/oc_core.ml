@@ -7275,6 +7275,7 @@ let rec keys_sorted = function
 type kindex =
 | IxTree of ixt * (value * fact list) list
 | IxRuns of (value * fact list) list
+| IxCols of kindex * (int list * kindex) list
 
 (** val build_kindex : (fact -> value) -> db -> kindex **)
 
@@ -7287,9 +7288,51 @@ let build_kindex key1 d =
 
 (** val kix_find : value -> kindex -> fact list **)
 
-let kix_find k = function
+let rec kix_find k = function
 | IxTree (t0, rest) -> app (ixt_find k t0) (runs_find k rest)
 | IxRuns l0 -> runs_find k l0
+| IxCols (b, _) -> kix_find k b
+
+(** val cols_key : int list -> fact -> value **)
+
+let cols_key cs f =
+  VPair ((VStr (fst f)),
+    (list_to_value (map (fun i -> nth i (snd f) VUnit) cs)))
+
+(** val cols_assoc : int list -> (int list * kindex) list -> kindex option **)
+
+let rec cols_assoc cs = function
+| [] -> None
+| p :: l' ->
+  let (cs', t0) = p in
+  if list_eq_dec (=) cs cs' then Some t0 else cols_assoc cs l'
+
+(** val kix_cols : int list -> kindex -> kindex option **)
+
+let kix_cols cs = function
+| IxCols (_, more) -> cols_assoc cs more
+| _ -> None
+
+(** val build_cols : int list -> fact list -> kindex **)
+
+let build_cols cs fs =
+  build_kindex (cols_key cs) fs
+
+(** val prefix_len : int list -> int -> int **)
+
+let rec prefix_len is i =
+  match is with
+  | [] -> 0
+  | j :: is' ->
+    if (=) j i
+    then Stdlib.Int.succ (prefix_len is' (Stdlib.Int.succ i))
+    else 0
+
+(** val add_cols : int list -> kindex -> kindex -> kindex **)
+
+let add_cols cs t0 ix = match ix with
+| IxCols (b, more) -> IxCols (b, ((cs, t0) :: more))
+| _ -> IxCols (ix, ((cs, t0) :: []))
 
 type rentry = fact list * kindex option
 
@@ -7344,6 +7387,58 @@ let rm_index1 m r =
 
 let rm_index rels m =
   fold_left rm_index1 rels m
+
+(** val rm_index_cols1 : rmap -> (rel * int list) -> rmap **)
+
+let rm_index_cols1 m = function
+| (r, cs) ->
+  (match VMap.find (VStr r) m with
+   | Some r0 ->
+     let (fs, o) = r0 in
+     (match o with
+      | Some ix ->
+        (match kix_cols cs ix with
+         | Some _ -> m
+         | None ->
+           VMap.add (VStr r) (fs, (Some (add_cols cs (build_cols cs fs) ix)))
+             m)
+      | None ->
+        VMap.add (VStr r) (fs, (Some
+          (add_cols cs (build_cols cs fs) (build_kindex first_key fs)))) m)
+   | None -> m)
+
+(** val rm_index_cols : (rel * int list) list -> rmap -> rmap **)
+
+let rm_index_cols rcs m =
+  fold_left rm_index_cols1 rcs m
+
+(** val rm_cols : rmap -> rel -> int list -> value list -> fact list **)
+
+let rm_cols m r cs vs =
+  let k = VPair ((VStr r), (list_to_value vs)) in
+  (match VMap.find (VStr r) m with
+   | Some r0 ->
+     let (fs, o) = r0 in
+     (match o with
+      | Some ix ->
+        (match kix_cols cs ix with
+         | Some t0 -> kix_find k t0
+         | None -> filter (fun f -> value_eqb (cols_key cs f) k) fs)
+      | None -> filter (fun f -> value_eqb (cols_key cs f) k) fs)
+   | None -> [])
+
+(** val rm_has_cols : rmap -> rel -> int list -> bool **)
+
+let rm_has_cols m r cs =
+  match VMap.find (VStr r) m with
+  | Some r0 ->
+    let (_, o) = r0 in
+    (match o with
+     | Some ix -> (match kix_cols cs ix with
+                   | Some _ -> true
+                   | None -> false)
+     | None -> false)
+  | None -> false
 
 type index = { ix_map : rmap; ix_srels : rel list }
 
@@ -17007,7 +17102,7 @@ let rm_facts keep m =
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list }
+               sp_all : rel list; sp_cix : (rel * int list) list }
 
 (** val ins_rel : rel -> rel list -> rel list **)
 
@@ -17025,13 +17120,133 @@ let rec ins_rel x l0 = match l0 with
 let sort_rels l0 =
   fold_left (fun acc x -> ins_rel x acc) l0 []
 
+(** val bound_pos : string list -> pat list -> int -> int list **)
+
+let rec bound_pos b ps i =
+  match ps with
+  | [] -> []
+  | p :: ps' ->
+    (match p with
+     | PVar x ->
+       if mem0 x b
+       then i :: (bound_pos b ps' (Stdlib.Int.succ i))
+       else bound_pos b ps' (Stdlib.Int.succ i)
+     | PWild -> bound_pos b ps' (Stdlib.Int.succ i)
+     | PConst _ -> i :: (bound_pos b ps' (Stdlib.Int.succ i)))
+
+(** val body_cols :
+    string list -> int option -> literal list -> (rel * int list) list **)
+
+let rec body_cols b skip ls =
+  let nx =
+    match skip with
+    | Some n0 ->
+      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+         (fun _ -> None)
+         (fun k -> Some k)
+         n0)
+    | None -> None
+  in
+  (match ls with
+   | [] -> []
+   | l0 :: ls' ->
+     (match l0 with
+      | LPos (r, ps) ->
+        app
+          (match skip with
+           | Some n0 ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> [])
+                (fun _ -> (r, (bound_pos b ps 0)) :: [])
+                n0)
+           | None -> (r, (bound_pos b ps 0)) :: [])
+          (body_cols (app (pat_vars ps) b) nx ls')
+      | LNeg (r, ps) ->
+        app
+          (match skip with
+           | Some n0 ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> [])
+                (fun _ -> (r, (bound_pos b ps 0)) :: [])
+                n0)
+           | None -> (r, (bound_pos b ps 0)) :: [])
+          (body_cols b nx ls')
+      | LBind (x, _) -> body_cols (x :: b) nx ls'
+      | LGuard _ -> body_cols b nx ls'
+      | LIn (x, _) -> body_cols (x :: b) nx ls'))
+
+(** val head_vars : rule -> string list **)
+
+let head_vars r =
+  flat_map (fun e -> match e with
+                     | EVar x -> x :: []
+                     | _ -> []) r.head_args
+
+(** val rule_cols : rule -> (rel * int list) list **)
+
+let rule_cols r =
+  app (body_cols (head_vars r) None r.body)
+    (flat_map (fun k ->
+      match nth_error r.body k with
+      | Some l0 ->
+        (match l0 with
+         | LPos (_, ps) -> body_cols (pat_vars ps) (Some k) r.body
+         | LNeg (_, ps) -> body_cols (pat_vars ps) (Some k) r.body
+         | _ -> [])
+      | None -> []) (seq 0 (length r.body)))
+
+(** val cols_worth : int list -> bool **)
+
+let cols_worth = function
+| [] -> false
+| n0 :: l0 ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> match l0 with
+               | [] -> false
+               | _ :: _ -> true)
+     (fun _ -> true)
+     n0)
+
+(** val cols_prefix : int list -> int list **)
+
+let cols_prefix cs =
+  firstn (Stdlib.min (Stdlib.Int.succ (Stdlib.Int.succ 0)) (prefix_len cs 0))
+    cs
+
+(** val dedup_rc : (rel * int list) list -> (rel * int list) list **)
+
+let rec dedup_rc = function
+| [] -> []
+| x :: l' ->
+  let rest = dedup_rc l' in
+  if existsb (fun y ->
+       (&&)
+         ((fun (a : string) b -> a == b || String.equal a b) (fst x) (fst y))
+         (if list_eq_dec (=) (snd x) (snd y) then true else false))
+       rest
+  then rest
+  else x :: rest
+
+(** val rules_cix : rule list -> (rel * int list) list **)
+
+let rules_cix s =
+  dedup_rc
+    (filter (fun rc -> cols_worth (snd rc))
+      (map (fun rc -> ((fst rc), (cols_prefix (snd rc))))
+        (flat_map rule_cols s)))
+
 (** val splan_of : rule list -> splan **)
 
 let splan_of s =
   let rd = flat_map (fun r -> body_rels r.body) s in
   { sp_rules = s; sp_reads = rd; sp_heads = (heads s); sp_ix =
   (rules_ix_rels s); sp_own = (reads_own s); sp_all =
-  (sort_rels (app rd (heads s))) }
+  (sort_rels (app rd (heads s))); sp_cix = (rules_cix s) }
+
+(** val sp_index : splan -> rmap -> rmap **)
+
+let sp_index sp m =
+  rm_index_cols sp.sp_cix (rm_index sp.sp_ix m)
 
 (** val stratum_m : int -> splan -> rmap -> rmap option **)
 
@@ -17046,7 +17261,7 @@ let stratum_m fuel sp m =
   else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
           (fun _ -> None)
           (fun _ ->
-          let m1 = rm_index sp.sp_ix m in
+          let m1 = sp_index sp m in
           Some (rm_add (flat_map (flat_out m1) sp.sp_rules) m1))
           fuel)
 
@@ -17480,10 +17695,74 @@ let cands_rm m e r = function
    | Some v -> rm_first m (VPair ((VStr r), v))
    | None -> rm_get m (VStr r))
 
-(** val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list **)
+(** val bound_cols : env -> pat list -> int -> int list * value list **)
 
-let cU2 p m e r ps =
-  app (cands_rm p e r ps) (cands_rm m e r ps)
+let rec bound_cols e ps i =
+  match ps with
+  | [] -> ([], [])
+  | p :: ps' ->
+    let bc = bound_cols e ps' (Stdlib.Int.succ i) in
+    (match bound_val e p with
+     | Some v -> ((i :: (fst bc)), (v :: (snd bc)))
+     | None -> bc)
+
+(** val cands_c : rmap -> env -> rel -> pat list -> fact list **)
+
+let cands_c m e r ps =
+  let bc = bound_cols e ps 0 in
+  let n0 =
+    Stdlib.min (Stdlib.Int.succ (Stdlib.Int.succ 0)) (prefix_len (fst bc) 0)
+  in
+  let cs = firstn n0 (fst bc) in
+  if (&&) (cols_worth cs) (rm_has_cols m r cs)
+  then rm_cols m r cs (firstn n0 (snd bc))
+  else cands_rm m e r ps
+
+(** val cUd : rmap -> rmap -> env -> rel -> pat list -> fact list **)
+
+let cUd m ml e r ps =
+  app (cands_c m e r ps) (cands_c ml e r ps)
+
+(** val dl_map : db -> rel list -> rmap **)
+
+let dl_map dl chs =
+  rm_index chs (build_rmap dl)
+
+(** val eval_body_c :
+    (env -> rel -> pat list -> fact list) -> literal list -> env -> env list **)
+
+let rec eval_body_c cS ls e =
+  match ls with
+  | [] -> e :: []
+  | l0 :: ls' ->
+    (match l0 with
+     | LPos (r, ps) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match match_pats e ps (snd f) with
+               | Some e' -> eval_body_c cS ls' e'
+               | None -> [])
+         else []) (cS e r ps)
+     | LNeg (r, ps) ->
+       if existsb (matches e r ps) (cS e r ps)
+       then []
+       else eval_body_c cS ls' e
+     | LBind (x, e0) ->
+       (match eval e e0 with
+        | Some v -> eval_body_c cS ls' ((x, v) :: e)
+        | None -> [])
+     | LGuard e0 ->
+       (match eval e e0 with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then eval_body_c cS ls' e else []
+           | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body_c cS ls' ((x, v) :: e)) (elems l1)
+        | None -> []))
 
 (** val dl_of : rmap -> rmap -> rel list -> db **)
 
@@ -17501,14 +17780,13 @@ let recheck_m m r h =
        existsb (fun f ->
          match eval_exprs f r.head_args with
          | Some vs -> vals_eqb vs (snd h)
-         | None -> false)
-         (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
-           ix_srels = [] } [] r.body e0)
+         | None -> false) (eval_body_c (cands_c m) r.body e0)
      | None -> false)
 
-(** val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db **)
+(** val cand_rule_s :
+    (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db **)
 
-let cand_rule_s p m dl chs r =
+let cand_rule_s cU dl chs r =
   flat_map (fun k ->
     match nth_error r.body k with
     | Some l0 ->
@@ -17519,8 +17797,7 @@ let cand_rule_s p m dl chs r =
                 if (fun (a : string) b -> a == b || String.equal a b) 
                      (fst f) x
                 then (match match_pats [] ps (snd f) with
-                      | Some e0 ->
-                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | Some e0 -> plain_of (evd_c cU dl (Some k) r.body e0) r
                       | None -> [])
                 else []) dl
          else []
@@ -17530,8 +17807,7 @@ let cand_rule_s p m dl chs r =
                 if (fun (a : string) b -> a == b || String.equal a b) 
                      (fst f) x
                 then (match match_pats [] ps (snd f) with
-                      | Some e0 ->
-                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | Some e0 -> plain_of (evd_c cU dl (Some k) r.body e0) r
                       | None -> [])
                 else []) dl
          else []
@@ -17577,11 +17853,7 @@ let grp_fact h k vs = match vs with
 let regroup_m m r e k =
   match match_pats [] (map hpat r.head_args) k with
   | Some e0 ->
-    grp_fact r.head k
-      (grp_vals
-        (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
-          ix_srels = [] } [] r.body e0)
-        r e k)
+    grp_fact r.head k (grp_vals (eval_body_c (cands_c m) r.body e0) r e k)
   | None -> []
 
 (** val key_set : db -> ValueSet.t **)
@@ -17909,19 +18181,9 @@ let compile_rule r =
   { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
   (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
   pr_ivm = (ivm_ok r); pr_join =
-  ((||)
-    ((||)
-      ((||)
-        (match body_rels r.body with
-         | [] -> false
-         | _ :: l0 -> (match l0 with
-                       | [] -> false
-                       | _ :: _ -> true))
-        (negb (forallb copy_arg r.head_args)))
-      (existsb is_bind r.body))
-    (match r.ragg with
-     | Some _ -> true
-     | None -> false)) }
+  (match copy_of r with
+   | Some _ -> false
+   | None -> true) }
 
 (** val heads_out : prule -> value list list -> db **)
 
@@ -18027,7 +18289,7 @@ let entry_empty = function
                          | [] -> true
                          | _ :: _ -> false)
             | IxNode (_, _, _, _) -> false)
-         | IxRuns _ -> false)
+         | _ -> false)
       | None -> true)
    | _ :: _ -> false)
 | None -> true
@@ -18261,7 +18523,7 @@ let stratum_mp fuel sp prs m =
   else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
           (fun _ -> None)
           (fun _ ->
-          let m1 = rm_index sp.sp_ix m in
+          let m1 = sp_index sp m in
           Some (rm_add (flat_map (plan_out m1) prs) m1))
           fuel)
 
@@ -18500,43 +18762,48 @@ let stratum_ivm fuel sp prs p d m =
   if (&&) ((&&) ivm_enabled (sp_ivm_p sp prs))
        (existsb (fun p0 -> p0.pr_join) prs)
   then let o = flat_map (rfacts m) (uniq sp.sp_heads) in
-       if at_least ivm_min o
-       then let m0 = rm_clear sp.sp_heads m in
-            let m1 = rm_index sp.sp_ix m0 in
-            let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
-            let dl = dl_of p m1 chs in
-            let lim = Stdlib.Int.succ (div (length o) ivm_ratio) in
-            if negb (at_least lim dl)
-            then if forallb (fun p0 -> p0.pr_ivm) prs
-                 then let c =
-                        norm (flat_map (cand_rule_s p m1 dl chs) sp.sp_rules)
-                      in
-                      if at_least lim c
-                      then stratum_mp fuel sp prs m0
-                      else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-                              (fun _ -> None)
-                              (fun _ -> Some
-                              (rm_add (ivm_out_cs m1 sp.sp_rules o c) m1))
-                              fuel)
-                 else (match sp.sp_rules with
-                       | [] -> stratum_mp fuel sp prs m0
-                       | r :: l0 ->
-                         (match l0 with
-                          | [] ->
-                            (match r.ragg with
-                             | Some e ->
-                               let c = norm (cand_rule_s p m1 dl chs r) in
-                               if at_least lim c
-                               then stratum_mp fuel sp prs m0
-                               else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-                                       (fun _ -> None)
-                                       (fun _ -> Some
-                                       (rm_add (ivm_agg_out_cs m1 r e o c) m1))
-                                       fuel)
-                             | None -> stratum_mp fuel sp prs m0)
-                          | _ :: _ -> stratum_mp fuel sp prs m0))
-            else stratum_mp fuel sp prs m0
-       else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
+       let m0 = rm_clear sp.sp_heads m in
+       let m1 = sp_index sp m0 in
+       let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
+       let dl = dl_of p m1 chs in
+       let lim =
+         Stdlib.max (Stdlib.Int.succ (div (length o) ivm_ratio)) ivm_min
+       in
+       if negb (at_least lim dl)
+       then if forallb (fun p0 -> p0.pr_ivm) prs
+            then let c =
+                   norm
+                     (flat_map (cand_rule_s (cUd m1 (dl_map dl chs)) dl chs)
+                       sp.sp_rules)
+                 in
+                 if at_least lim c
+                 then stratum_mp fuel sp prs m0
+                 else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                         (fun _ -> None)
+                         (fun _ -> Some
+                         (rm_add (ivm_out_cs m1 sp.sp_rules o c) m1))
+                         fuel)
+            else (match sp.sp_rules with
+                  | [] -> stratum_mp fuel sp prs m0
+                  | r :: l0 ->
+                    (match l0 with
+                     | [] ->
+                       (match r.ragg with
+                        | Some e ->
+                          let c =
+                            norm
+                              (cand_rule_s (cUd m1 (dl_map dl chs)) dl chs r)
+                          in
+                          if at_least lim c
+                          then stratum_mp fuel sp prs m0
+                          else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                  (fun _ -> None)
+                                  (fun _ -> Some
+                                  (rm_add (ivm_agg_out_cs m1 r e o c) m1))
+                                  fuel)
+                        | None -> stratum_mp fuel sp prs m0)
+                     | _ :: _ -> stratum_mp fuel sp prs m0))
+       else stratum_mp fuel sp prs m0
   else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
 
 (** val np_reads : nplan -> rel list **)
