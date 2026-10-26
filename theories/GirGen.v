@@ -14,7 +14,7 @@
     compute exactly [Plan.gexec] over it. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Plan Gir GirFacts.
+From OC Require Import Types Order Expr Rules Safety Plan Keep Gir GirFacts.
 Import ListNotations.
 
 Definition obind {A B} (o : option A) (f : A -> option B) : option B :=
@@ -587,6 +587,46 @@ Record gcodec : Type := mk_gcodec {
   gk_states : list rel    (* the carried tables, one per state relation *)
 }.
 
+(** A pure copy rule [next R(x1, ..., xn) :- R(x1, ..., xn).] (Keep.keep_vars
+    with no [not] literals): its rows are exactly [R]'s. *)
+Definition pure_copy (r : rule) : bool :=
+  match keep_vars r with Some _ => Nat.eqb (length (body r)) 1 | None => false end.
+
+(** Each state relation's next table and its added and removed rows (as
+    expressions decoding them). [hs]: each state relation with its carried
+    table's global and its row input's global. When a pure copy rule is
+    among the relation's next rules (a delta next state), the next table is
+    the tick's table itself, merged with the other rules' rows only when
+    there are some; nothing is removed (the carried table is part of the
+    tick's table, which the next one contains); and the added rows are
+    computed only when something can have been added (rows from the other
+    rules, or input facts of the relation). Otherwise the next table is
+    built from the rules, and both deltas computed. *)
+Fixpoint cgc_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+    (acc : list (nat * (ge * ge))) : option (gstate * list (nat * (ge * ge))) :=
+  match hs with
+  | [] => Some (s, acc)
+  | (h, (c, i)) :: hs' =>
+      do ts <- tyof C h;
+      do T <- tabof C h;
+      let rh := rules_of rs h in
+      if existsb pure_copy rh then
+        do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (pure_copy r)) rh) XNil;
+        let gA := gs_ng s in
+        let s1 := add_def s da in
+        let gN := gs_ng s1 in
+        let s2 := add_def s1 (XMatchL (XGlob gA) (XGlob T)
+                                (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob T]; XGlob gA]])) in
+        let addg := dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts in
+        cgc_next C rs hs' s2 (acc ++ [(gN, (XMatchL (XGlob gA) (XMatchL (XGlob i) XNil addg) addg, XNil))])
+      else
+        do d <- cg_head C rs h XNil;
+        let gN := gs_ng s in
+        cgc_next C rs hs' (add_def s d)
+          (acc ++ [(gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
+                         dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
+  end.
+
 Definition genc (fuel : nat) (p : prog) : option gcodec :=
   let D := decls p in
   let R := rsort (map rname D) in
@@ -598,6 +638,8 @@ Definition genc (fuel : nat) (p : prog) : option gcodec :=
   let k := length states in
   do stys <- all_some (map (lookup tys) states);
   let cidx := combine states (seq n k) in
+  let ridx := combine R (seq 0 n) in
+  do sins <- all_some (map (lookup ridx) states);
   let C0 := mk_cctx (combine R (seq (n + k) n)) tys in
   let encs := map (fun ir => match lookup tys (fst ir) with
                              | Some ts =>
@@ -610,19 +652,14 @@ Definition genc (fuel : nat) (p : prog) : option gcodec :=
                              end) (combine R (seq 0 n)) in
   let s0 := mk_gstate encs (n + k + n) C0 in
   do s1 <- cg_strata fuel s0 (strata p);
-  do s2n <- cg_next (gs_ctx s1) (next_rules p) states s1 [];
+  do s2n <- cgc_next (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
   let (s2, nexts) := s2n in
   do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
                                      | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
-  let nc := combine nexts (seq n k) in
-  let added := map (fun tc => dec_rows (XPrim (PMinusRows (snd (fst tc)))
-                                          [XPrim PToList [XGlob (fst (fst tc))]; XPrim PToList [XGlob (snd tc)]])
-                                       (snd (fst tc))) nc in
-  let removed := map (fun tc => dec_rows (XPrim (PMinusRows (snd (fst tc)))
-                                            [XPrim PToList [XGlob (snd tc)]; XPrim PToList [XGlob (fst (fst tc))]])
-                                         (snd (fst tc))) nc in
   let step := mk_gprog (gs_defs s2)
-                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt ++ added ++ removed ++ map (fun tt => XGlob (fst tt)) nexts)) in
+                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt
+                       ++ map (fun x => fst (snd x)) nexts ++ map (fun x => snd (snd x)) nexts
+                       ++ map (fun x => XGlob (fst x)) nexts)) in
   let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys))
                        (XTup (map XGlob (seq k k))) in
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
