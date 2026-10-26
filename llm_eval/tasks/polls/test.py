@@ -19,7 +19,7 @@ def votes(html):
 def run(t):
     src = t.src
     t.rec("states_keys", len(re.findall(r"^\s*key\s+\w+\s*\(", src, re.M)) >= 2)  # poll and option; the task does not ask for key response
-    t.rec("states_answers", "answers request" in src)
+    t.rec("states_answers", "answers request" in src or re.search(r"^\s*route\s", src, re.M) is not None)  # routes declare (and prove) their answers
     t.rec("states_votes_prop", re.search(r"always[^.]*>=\s*0", src, re.S) is not None)
 
     s, h, b = t.req("GET", "/")

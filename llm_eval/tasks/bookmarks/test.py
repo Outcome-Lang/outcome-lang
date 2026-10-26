@@ -9,8 +9,8 @@ def ids(html, kind):
 def run(t):
     src = t.src
     t.rec("states_key", re.search(r"^\s*key\s+\w+\s*\(", src, re.M) is not None)
-    t.rec("states_answers", "answers request" in src)
-    t.rec("states_title_prop", re.search(r"always[^.]*len\(", src) is not None)
+    t.rec("states_answers", "answers request" in src or re.search(r"^\s*route\s", src, re.M) is not None)  # routes declare (and prove) their answers
+    t.rec("states_title_prop", re.search(r"(always|refine)[^.]*len\(", src) is not None)
     t.rec("states_url_prop", re.search(r"always[^.]*starts_with\(", src, re.S) is not None)
 
     s, h, b = t.req("GET", "/")
