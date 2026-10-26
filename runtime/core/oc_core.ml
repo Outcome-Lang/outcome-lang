@@ -13579,7 +13579,8 @@ let pair_ob d i k defs ks r1 r2 =
   let s = app (reads r1.body) (reads r2.body) in
   OPair
   ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
-  (restrict_I s i), (restrict_K s k), (restrict_defs s defs), ks, r1, r2)
+  (restrict_I s i), (restrict_K s k),
+  (restrict_defs s (closure_rules r1.body r2.body defs)), ks, r1, r2)
 
 (** val ans_ob :
     reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
@@ -13628,21 +13629,18 @@ let key_rules_ok_c c d i k defs r ks rs =
   (||) (agg_key_ok r ks rs)
     (forallb (fun r1 ->
       forallb (fun r2 ->
-        (||)
-          (negb
-            ((&&)
-              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-          ((&&)
-            (match r1.ragg with
-             | Some _ -> false
-             | None -> (match r2.ragg with
-                        | Some _ -> false
-                        | None -> true))
-            ((||) (const_clash ks r1 r2)
-              (cached c (pair_ob d i k defs ks r1 r2)))))
-        rs)
-      rs)
+        (&&)
+          (match r1.ragg with
+           | Some _ -> false
+           | None -> (match r2.ragg with
+                      | Some _ -> false
+                      | None -> true))
+          ((||) (const_clash ks r1 r2)
+            (cached c (pair_ob d i k defs ks r1 r2))))
+        (filter (fun r0 ->
+          (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
+      (filter (fun r0 ->
+        (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs))
 
 (** val derived_keys_ok_c :
     cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
