@@ -89,8 +89,15 @@ img { display: inline-block }
 """
 .
 
+// the current sheet: the one this tick brings, else the last one
+view cur_sheet(css: str)
+cur_sheet(css) :- sheet(_, css).
+cur_sheet(css) :- st_sheet(css), not sheet(_, _).
+state st_sheet(css: str)
+next st_sheet(css) :- cur_sheet(css).
+
 view sheet_blocks(l: list<(str, str)>)
-sheet_blocks(blocks(uncomment(ua() ++ css))) :- sheet(_, css).
+sheet_blocks(blocks(uncomment(ua() ++ css))) :- cur_sheet(css).
 
 view pblock(ri: int, pre: str, body: str)
 pblock(ri, x.0, x.1) :- sheet_blocks(l), (ri, x) in enumerate(l), !starts_with(x.0, "@").
@@ -105,30 +112,24 @@ pselp(ri, si, selector(s)) :- psel(ri, si, s).
 view pdecl(ri: int, di: int, prop: str, value: str, imp: bool)
 pdecl(ri, di, d.0, d.1.0, d.1.1) :- pblock(ri, _, body), (di, s) in enumerate(split_top(body, ";")), d = decl(s), d.0 != "".
 
-// Kept from one sheet to the next: a selector (si) of a rule (ri), its
-// compounds' conditions and combinators, and the rule's declarations as
-// longhands, in the order they were written.
-state crule(ri: int, si: int, spec: int, pe: str, n: int)
-state ccond(ri: int, si: int, ci: int, j: int, ty: str, a: str, b: str)
-state ccomb(ri: int, si: int, ci: int, c: str)
-state cdecl(ri: int, order: int, prop: str, value: str, imp: bool)
+// The sheet compiled: a selector (si) of a rule (ri), its compounds'
+// conditions and combinators, and the rule's declarations as longhands, in
+// the order they were written.
+view crule(ri: int, si: int, spec: int, pe: str, n: int)
+view ccond(ri: int, si: int, ci: int, j: int, ty: str, a: str, b: str)
+view ccomb(ri: int, si: int, ci: int, c: str)
+view cdecl(ri: int, order: int, prop: str, value: str, imp: bool)
 
-next crule(ri, si, p.spec, p.pe, p.n) :- pselp(ri, si, p).
-next ccond(ri, si, x.0, j, x.1.0, x.1.1.0, x.1.1.1) :- pselp(ri, si, p), (j, x) in enumerate(p.conds).
-next ccomb(ri, si, x.0, x.1) :- pselp(ri, si, p), x in p.combs.
-next cdecl(ri, di * 100 + j, x.0, x.1, imp) :- pdecl(ri, di, prop, value, imp), (j, x) in enumerate(longhands(prop, value)).
-
-next crule(ri, si, spec, pe, n) :- crule(ri, si, spec, pe, n), not sheet(_, _).
-next ccond(ri, si, ci, j, ty, a, b) :- ccond(ri, si, ci, j, ty, a, b), not sheet(_, _).
-next ccomb(ri, si, ci, c) :- ccomb(ri, si, ci, c), not sheet(_, _).
-next cdecl(ri, o, p, v, imp) :- cdecl(ri, o, p, v, imp), not sheet(_, _).
+crule(ri, si, p.spec, p.pe, p.n) :- pselp(ri, si, p).
+ccond(ri, si, x.0, j, x.1.0, x.1.1.0, x.1.1.1) :- pselp(ri, si, p), (j, x) in enumerate(p.conds).
+ccomb(ri, si, x.0, x.1) :- pselp(ri, si, p), x in p.combs.
+cdecl(ri, di * 100 + j, x.0, x.1, imp) :- pdecl(ri, di, prop, value, imp), (j, x) in enumerate(longhands(prop, value)).
 
 // Selectors with :hover, :active, :focus or :focus-within (dynamic ones)
 // are matched apart from the others: what the pointer does then never makes
 // the core match the static ones again.
-state cdyn(ri: int, si: int)
-next cdyn(ri, si) :- pselp(ri, si, p), x in p.conds, dyn_cond(x.1.0, x.1.1.0, x.1.1.1).
-next cdyn(ri, si) :- cdyn(ri, si), not sheet(_, _).
+view cdyn(ri: int, si: int)
+cdyn(ri, si) :- pselp(ri, si, p), x in p.conds, dyn_cond(x.1.0, x.1.1.0, x.1.1.1).
 fn dyn_name(n: str) = n == "hover" || n == "active" || n == "focus" || n == "focus-within".
 fn dyn_cond(ty: str, a: str, b: str) =
   (ty == "pseudo" && dyn_name(a)) || (ty == "not" && a == "pseudo" && dyn_name(take(b, max_i(index_of(b, "\n"), 0)))).
@@ -136,9 +137,8 @@ fn max_i(a: int, b: int) = if a > b then a else b.
 
 // compound ci's next compound (left of it), as a fact (recursion through
 // ci + 1 would compute a value)
-state cnext(ri: int, si: int, ci: int, cj: int)
-next cnext(ri, si, x.0, x.0 + 1) :- pselp(ri, si, p), x in p.combs.
-next cnext(ri, si, c, c1) :- cnext(ri, si, c, c1), not sheet(_, _).
+view cnext(ri: int, si: int, ci: int, cj: int)
+cnext(ri, si, x.0, x.0 + 1) :- pselp(ri, si, p), x in p.combs.
 
 // ---------- the elements ----------
 
