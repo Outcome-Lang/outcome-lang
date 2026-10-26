@@ -236,3 +236,116 @@ Proof.
     rewrite (row_cmp_dec _ _ _ _ H1 H2), (row_cmp_dec _ _ _ _ H2 H3), (row_cmp_dec _ _ _ _ H1 H3).
     rewrite !vals_cmp_enc. apply value_cmp_trans.
 Qed.
+
+(** ** Merging and subtracting sorted lists *)
+
+Section Merge.
+  Variable cmp : gv -> gv -> comparison.
+  Variable P : gv -> Prop.
+  Hypothesis Heq : forall a b, P a -> P b -> cmp a b = Eq -> a = b.
+  Hypothesis Hrefl : forall a, P a -> cmp a a = Eq.
+  Hypothesis Hanti : forall a b, P a -> P b -> cmp b a = CompOpp (cmp a b).
+  Hypothesis Htrans : forall a b c, P a -> P b -> P c -> cmp a b = Lt -> cmp b c = Lt -> cmp a c = Lt.
+
+  Local Definition lt' (a b : gv) : Prop := cmp a b = Lt.
+
+  Lemma gmerge_cons_cons : forall x a y b, gmerge cmp (x :: a) (y :: b) =
+    match cmp x y with
+    | Lt => x :: gmerge cmp a (y :: b)
+    | Eq => x :: gmerge cmp a b
+    | Gt => y :: gmerge cmp (x :: a) b
+    end.
+  Proof. reflexivity. Qed.
+
+  Lemma gmerge_nil_r : forall a, gmerge cmp a [] = a.
+  Proof. intros [|x a]; reflexivity. Qed.
+
+  Lemma gmerge_in : forall a b, Forall P a -> Forall P b -> forall z, In z (gmerge cmp a b) <-> In z a \/ In z b.
+  Proof.
+    induction a as [|x a IHa]; intros b Pa Pb z; [cbn; tauto |].
+    induction b as [|y b IHb]; [rewrite gmerge_nil_r; cbn; tauto |].
+    inversion Pa as [| ? ? Px Pa']; subst. inversion Pb as [| ? ? Py Pb']; subst.
+    rewrite gmerge_cons_cons. destruct (cmp x y) eqn:E.
+    - apply (Heq x y Px Py) in E. subst y. cbn. rewrite (IHa b Pa' Pb' z). tauto.
+    - cbn. rewrite (IHa (y :: b) Pa' Pb z). cbn. tauto.
+    - cbn. rewrite (IHb Pb'). cbn. tauto.
+  Qed.
+
+  Lemma gmerge_sorted : forall a b, Forall P a -> Forall P b ->
+    StronglySorted lt' a -> StronglySorted lt' b -> StronglySorted lt' (gmerge cmp a b).
+  Proof.
+    induction a as [|x a IHa]; intros b Pa Pb Sa Sb; [exact Sb |].
+    induction b as [|y b IHb]; [rewrite gmerge_nil_r; exact Sa |].
+    inversion Pa as [| ? ? Px Pa']; subst. inversion Pb as [| ? ? Py Pb']; subst.
+    inversion Sa as [| ? ? Sa' Fa]; subst. inversion Sb as [| ? ? Sb' Fb]; subst.
+    rewrite Forall_forall in Fa, Fb.
+    rewrite gmerge_cons_cons. destruct (cmp x y) eqn:E.
+    - apply (Heq x y Px Py) in E. subst y. constructor; [apply IHa; auto |].
+      apply Forall_forall. intros z Hz. apply (gmerge_in a b Pa' Pb' z) in Hz as [Hz | Hz]; [apply Fa | apply Fb]; auto.
+    - constructor; [apply IHa; auto |].
+      apply Forall_forall. intros z Hz. apply (gmerge_in a (y :: b) Pa' Pb z) in Hz as [Hz | [<- | Hz]]; [apply Fa; auto | exact E |].
+      rewrite Forall_forall in Pb'. apply (Htrans x y z Px Py (Pb' z Hz) E), Fb, Hz.
+    - assert (Ey : cmp y x = Lt) by (rewrite (Hanti x y Px Py), E; reflexivity).
+      constructor; [apply IHb; auto |].
+      apply Forall_forall. intros z Hz. apply (gmerge_in (x :: a) b Pa Pb' z) in Hz as [[<- | Hz] | Hz]; [exact Ey | | apply Fb; auto].
+      rewrite Forall_forall in Pa'. apply (Htrans y x z Py Px (Pa' z Hz) Ey), Fa, Hz.
+  Qed.
+
+  Lemma gminus_cons_cons : forall x a y b, gminus cmp (x :: a) (y :: b) =
+    match cmp x y with
+    | Lt => x :: gminus cmp a (y :: b)
+    | Eq => gminus cmp a b
+    | Gt => gminus cmp (x :: a) b
+    end.
+  Proof. reflexivity. Qed.
+
+  Lemma gminus_nil_r : forall a, gminus cmp a [] = a.
+  Proof. intros [|x a]; reflexivity. Qed.
+
+  Lemma gminus_incl : forall a b z, In z (gminus cmp a b) -> In z a.
+  Proof.
+    induction a as [|x a IHa]; intros b z H; [destruct H |].
+    induction b as [|y b IHb]; [rewrite gminus_nil_r in H; exact H |].
+    rewrite gminus_cons_cons in H. destruct (cmp x y).
+    - right. exact (IHa b z H).
+    - destruct H as [<- | H]; [left; reflexivity | right; exact (IHa _ z H)].
+    - exact (IHb H).
+  Qed.
+
+  Lemma gminus_in : forall a b, Forall P a -> Forall P b -> StronglySorted lt' a -> StronglySorted lt' b ->
+    forall z, In z (gminus cmp a b) <-> In z a /\ ~ In z b.
+  Proof.
+    induction a as [|x a IHa]; intros b Pa Pb Sa Sb z; [cbn; tauto |].
+    induction b as [|y b IHb]; [rewrite gminus_nil_r; cbn; tauto |].
+    inversion Pa as [| ? ? Px Pa']; subst. inversion Pb as [| ? ? Py Pb']; subst.
+    inversion Sa as [| ? ? Sa' Fa]; subst. inversion Sb as [| ? ? Sb' Fb]; subst.
+    rewrite Forall_forall in Fa, Fb, Pa', Pb'. unfold lt' in Fa, Fb.
+    rewrite gminus_cons_cons. destruct (cmp x y) eqn:E.
+    - apply (Heq x y Px Py) in E. subst y.
+      rewrite (IHa b (proj2 (Forall_forall _ _) Pa') (proj2 (Forall_forall _ _) Pb') Sa' Sb' z). cbn. split.
+      + intros [Ha Hb]. split; [right; exact Ha |]. intros [Exz | Hz]; [| contradiction]. subst.
+        specialize (Fa _ Ha). rewrite Hrefl in Fa by auto. discriminate.
+      + intros [[<- | Ha] Hn]; [exfalso; apply Hn; left; reflexivity |]. split; [exact Ha | intros Hb; apply Hn; right; exact Hb].
+    - cbn. rewrite (IHa (y :: b) (proj2 (Forall_forall _ _) Pa') Pb Sa' Sb z). split.
+      + intros [<- | [Ha Hn]].
+        * split; [left; reflexivity |]. intros [<- | Hz]; [rewrite Hrefl in E by auto; discriminate |].
+          specialize (Fb x Hz). pose proof (Htrans x y x Px Py (Pb' x Hz) E Fb) as L. rewrite Hrefl in L by auto. discriminate.
+        * split; [right; exact Ha | exact Hn].
+      + intros [[<- | Ha] Hn]; [left; reflexivity | right; split; [exact Ha | exact Hn]].
+    - rewrite (IHb (proj2 (Forall_forall _ _) Pb') Sb'). cbn. split.
+      + intros [Ha Hn]. split; [exact Ha |]. intros [<- | Hz]; [| contradiction].
+        destruct Ha as [<- | Ha]; [rewrite Hrefl in E by auto; discriminate |].
+        specialize (Fa y Ha). congruence.
+      + intros [Ha Hn]. split; [exact Ha | intros Hb; apply Hn; right; exact Hb].
+  Qed.
+
+  Lemma gminus_sorted : forall a b, StronglySorted lt' a -> StronglySorted lt' (gminus cmp a b).
+  Proof.
+    induction a as [|x a IHa]; intros b Sa; [constructor |].
+    induction b as [|y b IHb]; [rewrite gminus_nil_r; exact Sa |].
+    inversion Sa as [| ? ? Sa' Fa]; subst. rewrite gminus_cons_cons. destruct (cmp x y).
+    - apply IHa, Sa'.
+    - constructor; [apply IHa, Sa' |]. rewrite Forall_forall in *. intros z Hz. apply Fa, (gminus_incl a _ z Hz).
+    - apply IHb.
+  Qed.
+End Merge.

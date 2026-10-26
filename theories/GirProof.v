@@ -1635,3 +1635,134 @@ Proof.
     apply PeanoNat.Nat.eqb_eq in Hl.
     exact (cg_rule_plain C r p cx ts code G d acc res Hb Hag Hts Hl Hc Ht Ha Sd Hg).
 Qed.
+
+(** ** Head tables: rules' rows merged in *)
+
+Lemma row_cmp_heq : forall a b, good_row a -> good_row b -> row_cmp a b = Eq -> a = b.
+Proof.
+  intros a b [l1 [u [-> H1]]] [l2 [w [-> H2]]] E. rewrite (row_cmp_dec _ _ _ _ H1 H2) in E.
+  apply vals_cmp_eq in E. subst w. rewrite (decs_inj _ _ _ H1 H2). reflexivity.
+Qed.
+
+Lemma row_cmp_hrefl : forall a, good_row a -> row_cmp a a = Eq.
+Proof. intros a [l1 [u [-> H1]]]. rewrite (row_cmp_dec _ _ _ _ H1 H1), vals_cmp_enc. apply value_cmp_refl. Qed.
+
+Lemma row_cmp_hanti : forall a b, good_row a -> good_row b -> row_cmp b a = CompOpp (row_cmp a b).
+Proof.
+  intros a b [l1 [u [-> H1]]] [l2 [w [-> H2]]]. rewrite (row_cmp_dec _ _ _ _ H1 H2), (row_cmp_dec _ _ _ _ H2 H1).
+  rewrite !vals_cmp_enc. apply value_cmp_antisym.
+Qed.
+
+Lemma row_cmp_htrans : forall a b c, good_row a -> good_row b -> good_row c -> row_cmp a b = Lt -> row_cmp b c = Lt -> row_cmp a c = Lt.
+Proof.
+  intros a b c [l1 [u [-> H1]]] [l2 [w [-> H2]]] [l3 [x [-> H3]]].
+  rewrite (row_cmp_dec _ _ _ _ H1 H2), (row_cmp_dec _ _ _ _ H2 H3), (row_cmp_dec _ _ _ _ H1 H3).
+  rewrite !vals_cmp_enc. apply value_cmp_trans.
+Qed.
+
+Definition nlt (a b : gv) : Prop := row_cmp a b = Lt.
+
+Lemma good_rows : forall gs vss, all_some (map row_args gs) = Some vss -> Forall good_row gs.
+Proof.
+  intros gs. induction gs as [|g gs IH]; intros vss H; [constructor |]. cbn in H.
+  destruct (row_args g) as [vs|] eqn:Eg; [| discriminate].
+  destruct (all_some (map row_args gs)) as [vss'|] eqn:E; [| discriminate].
+  constructor; [| apply (IH vss' eq_refl)].
+  destruct g as [| | | | l | | | | |]; try discriminate. exists l, vs. auto.
+Qed.
+
+Lemma rows_native_sorted : forall gs vss, all_some (map row_args gs) = Some vss ->
+  StronglySorted rlt vss -> StronglySorted nlt gs.
+Proof.
+  intros gs. induction gs as [|g gs IH]; intros vss H S; [constructor |]. cbn in H.
+  destruct (row_args g) as [vs|] eqn:Eg; [| discriminate].
+  destruct (all_some (map row_args gs)) as [vss'|] eqn:E; [| discriminate]. injection H as <-.
+  inversion S as [| ? ? S' F]; subst. constructor; [apply (IH vss' eq_refl S') |].
+  rewrite Forall_forall in *. intros h Hh. destruct (all_some_in row_args gs vss' h E Hh) as [w [Ew Iw]].
+  destruct g as [| | | | l1 | | | | |]; try discriminate. destruct h as [| | | | l2 | | | | |]; try discriminate.
+  unfold nlt. rewrite (row_cmp_dec _ _ _ _ Eg Ew). apply F, Iw.
+Qed.
+
+Lemma rows_decoded_sorted : forall gs vss, all_some (map row_args gs) = Some vss ->
+  StronglySorted nlt gs -> StronglySorted rlt vss.
+Proof.
+  intros gs vss H S. apply (ss_map nlt rlt row_args gs vss S H). intros a b x y _ _ Hab Ha Hb.
+  destruct a as [| | | | l1 | | | | |]; try discriminate. destruct b as [| | | | l2 | | | | |]; try discriminate.
+  unfold nlt in Hab. rewrite (row_cmp_dec _ _ _ _ Ha Hb) in Hab. exact Hab.
+Qed.
+
+Lemma decoded_exists : forall gs, Forall good_row gs -> exists vss, all_some (map row_args gs) = Some vss.
+Proof.
+  intros gs F. induction F as [| g gs [l [vs [-> Hl]]] F [vss IH]]; [exists []; reflexivity |].
+  exists (vs :: vss). cbn. rewrite Hl, IH. reflexivity.
+Qed.
+
+Lemma decoded_in : forall gs vss vs, all_some (map row_args gs) = Some vss ->
+  In vs vss <-> exists g, In g gs /\ row_args g = Some vs.
+Proof. intros. apply all_some_in_iff. exact H. Qed.
+
+(** If merging the rules' rows into [base] evaluates, so does [base]. *)
+Lemma cg_merge_base : forall ctx ts rs base code G rho res,
+  cg_merge ctx ts rs base = Some code -> geval G rho code = Some res -> exists b, geval G rho base = Some b.
+Proof.
+  intros ctx ts rs. induction rs as [|r rs IH]; intros base code G rho res Hc Hg; cbn [cg_merge] in Hc.
+  - injection Hc as <-. eauto.
+  - destruct (cg_rule (ctx r) r) as [c|] eqn:Ec; [| discriminate]. cbn [obind] in Hc.
+    destruct (IH _ code G rho res Hc Hg) as [b Hb]. rewrite geval_prim in Hb. cbn [gevals] in Hb.
+    destruct (geval G rho base) as [b0|]; [eauto | discriminate].
+Qed.
+
+Theorem cg_merge_ok : forall ctx (dbof : rule -> db) ts rs base code G rho bl bvs,
+  cg_merge ctx ts rs base = Some code ->
+  (forall r, In r rs -> tabs_ok G (ctx r) (dbof r) /\ arity_ok (ctx r) (dbof r) /\ StronglySorted flt (dbof r) /\
+                        tyof (ctx r) (head r) = Some ts) ->
+  geval G rho base = Some (GL bl) -> all_some (map row_args bl) = Some bvs -> StronglySorted rlt bvs ->
+  Forall (fun vs => length vs = length ts) bvs ->
+  forall res, geval G rho code = Some res ->
+  exists ol ovs, res = GL ol /\ all_some (map row_args ol) = Some ovs /\ StronglySorted rlt ovs /\
+    Forall (fun vs => length vs = length ts) ovs /\
+    (forall vs, In vs ovs <-> In vs bvs \/ exists r, In r rs /\ In (head r, vs) (rule_out (dbof r) r)).
+Proof.
+  intros ctx dbof ts rs. induction rs as [|r rs IH]; intros base code G rho bl bvs Hc Hr Hb Hbd Sb Lb res Hg;
+    cbn [cg_merge] in Hc.
+  - injection Hc as <-. rewrite Hb in Hg. injection Hg as <-. exists bl, bvs. repeat split; auto.
+    + intros [H | [r [[] _]]]. exact H.
+  - destruct (cg_rule (ctx r) r) as [c|] eqn:Ec; [| discriminate]. cbn [obind] in Hc.
+    destruct (Hr r (or_introl eq_refl)) as [Ht [Ha [Sd Hts]]].
+    destruct (cg_merge_base ctx ts rs _ code G rho res Hc Hg) as [b' Hb'].
+    pose proof Hb' as Hb'0. rewrite geval_prim in Hb'. cbn [gevals] in Hb'. rewrite Hb in Hb'.
+    rewrite geval_prim in Hb'. cbn [gevals] in Hb'. rewrite geval_with in Hb'. cbn [gevals geval nth_error] in Hb'.
+    destruct (geval G [GL []] c) as [cr|] eqn:Hcr; [| discriminate].
+    destruct (cg_rule_ok (ctx r) r c G (dbof r) [] cr ts Ec Hts Ht Ha Sd Hcr) as [out [vsr [-> [Hod [Lo Io]]]]].
+    rewrite app_nil_r in Hb'. cbn [prim_sem] in Hb'. injection Hb' as <-.
+    set (so := sort_dedup row_cmp out) in *.
+    destruct (sort_rows_ok out (good_rows out vsr Hod)) as [Sso Iso].
+    assert (Gso : Forall good_row so) by (apply Forall_forall; intros y Hy; apply Iso in Hy; exact (proj1 (Forall_forall _ _) (good_rows out vsr Hod) y Hy)).
+    assert (Gbl : Forall good_row bl) by exact (good_rows bl bvs Hbd).
+    set (m := gmerge row_cmp bl so) in *.
+    assert (Gm : Forall good_row m).
+    { apply Forall_forall. intros y Hy. apply (gmerge_in row_cmp good_row row_cmp_heq bl so Gbl Gso y) in Hy as [Hy | Hy];
+        [exact (proj1 (Forall_forall _ _) Gbl y Hy) | exact (proj1 (Forall_forall _ _) Gso y Hy)]. }
+    destruct (decoded_exists m Gm) as [mvs Hmd].
+    assert (Sm : StronglySorted nlt m).
+    { apply (gmerge_sorted row_cmp good_row row_cmp_heq row_cmp_hanti row_cmp_htrans bl so Gbl Gso);
+        [apply (rows_native_sorted bl bvs Hbd Sb) | exact Sso]. }
+    assert (Im : forall vs, In vs mvs <-> In vs bvs \/ In (head r, vs) (rule_out (dbof r) r)).
+    { intros vs. rewrite (decoded_in m mvs vs Hmd), (decoded_in bl bvs vs Hbd), <- Io, (decoded_in out vsr vs Hod).
+      split.
+      - intros [g [Hg' Rg]]. apply (gmerge_in row_cmp good_row row_cmp_heq bl so Gbl Gso g) in Hg' as [Hg' | Hg'];
+          [left | right; apply Iso in Hg']; exists g; auto.
+      - intros [[g [Hg' Rg]] | [g [Hg' Rg]]]; exists g; split; auto;
+          apply (gmerge_in row_cmp good_row row_cmp_heq bl so Gbl Gso g); [left | right; apply Iso]; exact Hg'. }
+    assert (Lm : Forall (fun vs => length vs = length ts) mvs).
+    { apply Forall_forall. intros vs Hvs. apply Im in Hvs as [Hvs | Hvs].
+      - exact (proj1 (Forall_forall _ _) Lb vs Hvs).
+      - apply Io in Hvs. exact (proj1 (Forall_forall _ _) Lo vs Hvs). }
+    destruct (IH _ code G rho m mvs Hc (fun r' Hr' => Hr r' (or_intror Hr')) Hb'0 Hmd
+                (rows_decoded_sorted m mvs Hmd Sm) Lm res Hg) as [ol [ovs [-> [Hod' [So [Lov Iov]]]]]].
+    exists ol, ovs. split; [reflexivity |]. split; [exact Hod' |]. split; [exact So |]. split; [exact Lov |].
+    intros vs. rewrite Iov, Im. split.
+    + intros [[H | H] | [r' [Hr' H]]]; [left; exact H | right; exists r; split; [left; reflexivity | exact H] |
+                                         right; exists r'; split; [right; exact Hr' | exact H]].
+    + intros [H | [r' [[<- | Hr'] H]]]; [left; left; exact H | left; right; exact H | right; exists r'; auto].
+Qed.
