@@ -18266,15 +18266,87 @@ let rec readers_go i sps rd =
 let readers_of sps =
   readers_go 0 sps RMap.empty
 
+(** val keep_holds_x :
+    rel list -> rel list -> rmap -> fact -> (string list * literal list) ->
+    bool **)
+
+let keep_holds_x ixr br m f k =
+  match match_pats [] (map (fun x -> PVar x) (fst k)) (snd f) with
+  | Some e ->
+    nonempty0 (eval_body_ix ixr br { ix_map = m; ix_srels = [] } [] (snd k) e)
+  | None -> false
+
+type cnplan = { cn_np : nplan; cn_gens : prule list; cn_cands : prule list;
+                cn_keeps : ((rel list * rel list) * (string list * literal
+                           list)) list }
+
+(** val cnplan_of : nplan -> cnplan **)
+
+let cnplan_of np =
+  { cn_np = np; cn_gens = (map compile_rule np.np_gens); cn_cands =
+    (match np.np_mode with
+     | KAnti cs -> map compile_rule cs
+     | _ -> []);
+    cn_keeps =
+    (map (fun k -> (((ix_rels (fst k) (snd k)), (body_rels (snd k))), k))
+      np.np_keeps) }
+
+(** val rel_delta_c : rmap -> cnplan -> db * db **)
+
+let rel_delta_c m cn =
+  let np = cn.cn_np in
+  let gen = norm (flat_map (plan_out m) cn.cn_gens) in
+  let added0 = filter (fun f -> negb (in_rmap m f)) gen in
+  let lost = fun f ->
+    negb
+      (existsb (fun x ->
+        keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) cn.cn_keeps)
+  in
+  let removed0 =
+    match np.np_mode with
+    | KAll -> []
+    | KAnti _ ->
+      fresh (filter lost (norm (flat_map (plan_out m) cn.cn_cands))) gen
+    | KScan -> fresh (filter lost (norm (rfacts m np.np_rel))) gen
+  in
+  (added0, removed0)
+
+(** val next_one_c :
+    rmap -> (((rmap * db) * db) * rel list) -> cnplan ->
+    ((rmap * db) * db) * rel list **)
+
+let next_one_c m st cn =
+  let (p, ch) = st in
+  let (p0, rm) = p in
+  let (acc, ad) = p0 in
+  let (a, r) = rel_delta_c m cn in
+  if (||) (nonempty0 a) (nonempty0 r)
+  then ((((rm_set acc cn.cn_np.np_rel
+            (fst (merge0 a (fresh (norm (rfacts m cn.cn_np.np_rel)) r)))),
+         (app a ad)), (app r rm)), (cn.cn_np.np_rel :: ch))
+  else (((acc, ad), rm), ch)
+
 type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
-               cp_rd : rdmap }
+               cp_rd : rdmap; cp_next : cnplan list; cp_hset : rset }
 
 (** val cplan_of : prog -> cplan **)
 
 let cplan_of p =
   let ip = iplan_of p in
   let sps = plans_of ip.ip_strata in
-  { cp_ip = ip; cp_strata = sps; cp_rd = (readers_of sps) }
+  { cp_ip = ip; cp_strata = sps; cp_rd = (readers_of sps); cp_next =
+  (map cnplan_of ip.ip_next); cp_hset = (rs_of (app ip.ip_hs ip.ip_nh)) }
+
+(** val itick_ok_c : cplan -> pstate -> db -> bool **)
+
+let itick_ok_c cp ps inputs =
+  (&&)
+    ((&&) cp.cp_ip.ip_ok
+      (negb (existsb (fun r -> rs_mem r cp.cp_hset) (fact_rels inputs))))
+    (match ps.ps_dirty with
+     | Some _ -> true
+     | None ->
+       negb (existsb (fun r -> nonempty0 (rfacts ps.ps_map r)) cp.cp_ip.ip_hs))
 
 (** val citick_go :
     cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
@@ -18375,14 +18447,6 @@ let np_reads np =
                     | KAnti cs -> flat_map (fun r -> body_rels r.body) cs
                     | _ -> [])))
 
-(** val next_step_q :
-    (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
-    list **)
-
-let next_step_q q m nps acc =
-  fold_left (fun st np -> if q np then st else next_one m st np) nps (((acc,
-    []), []), [])
-
 (** val skip_q : rmap -> rel list -> rmap -> nplan -> bool **)
 
 let skip_q p chp mf np =
@@ -18442,6 +18506,14 @@ let rec run_strata_ivm_r fuel rd i sps dS d p m =
           | None -> None)
     else run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps' dS d p m
 
+(** val next_step_qc :
+    (nplan -> bool) -> rmap -> cnplan list -> rmap ->
+    ((rmap * db) * db) * rel list **)
+
+let next_step_qc q m cns acc =
+  fold_left (fun st cn -> if q cn.cn_np then st else next_one_c m st cn) cns
+    (((acc, []), []), [])
+
 (** val citick_go_ivm :
     cplan -> rmap option -> int -> pstate -> db ->
     ((((pstate * db) * db) * db) * rmap) option **)
@@ -18462,7 +18534,7 @@ let citick_go_ivm cp po fuel ps inputs =
          | None -> run_strata_cp fuel cp.cp_strata dirty0 m with
    | Some mf ->
      let m1 = rm_index pl.ip_nix mf in
-     let (p, ch) = next_step_q (nskip po ps mf) m1 pl.ip_next m1 in
+     let (p, ch) = next_step_qc (nskip po ps mf) m1 cp.cp_next m1 in
      let (p0, rm) = p in
      let (m2, ad) = p0 in
      Some (((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
@@ -18476,7 +18548,7 @@ let citick_go_ivm cp po fuel ps inputs =
     ((((pstate * db) * db) * db) * rmap option) option **)
 
 let citick_ivm cp po fuel ps inputs =
-  if itick_ok cp.cp_ip ps inputs
+  if itick_ok_c cp ps inputs
   then (match citick_go_ivm cp po fuel ps inputs with
         | Some p ->
           let (p0, mf) = p in

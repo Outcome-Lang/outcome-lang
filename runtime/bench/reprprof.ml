@@ -104,7 +104,7 @@ let () =
               a.(2) <- a.(2) +. dt;
               let m1, dt = t (fun () -> C.rm_index pl.C.ip_nix mf) in
               a.(5) <- a.(5) +. dt;
-              let res, dt = t (fun () -> C.next_step_q (C.nskip po ps mf) m1 pl.C.ip_next m1) in
+              let res, dt = t (fun () -> C.next_step_qc (C.nskip po ps mf) m1 cp.C.cp_next m1) in
               a.(6) <- a.(6) +. dt;
               let (((m2, ad), rm), ch) = res in
               let _, dt =

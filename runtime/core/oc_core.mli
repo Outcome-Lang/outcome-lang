@@ -5346,10 +5346,27 @@ val readers_go : int -> (splan * prule list) list -> rdmap -> rdmap
 
 val readers_of : (splan * prule list) list -> rdmap
 
+val keep_holds_x :
+  rel list -> rel list -> rmap -> fact -> (string list * literal list) -> bool
+
+type cnplan = { cn_np : nplan; cn_gens : prule list; cn_cands : prule list;
+                cn_keeps : ((rel list * rel list) * (string list * literal
+                           list)) list }
+
+val cnplan_of : nplan -> cnplan
+
+val rel_delta_c : rmap -> cnplan -> db * db
+
+val next_one_c :
+  rmap -> (((rmap * db) * db) * rel list) -> cnplan ->
+  ((rmap * db) * db) * rel list
+
 type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
-               cp_rd : rdmap }
+               cp_rd : rdmap; cp_next : cnplan list; cp_hset : rset }
 
 val cplan_of : prog -> cplan
+
+val itick_ok_c : cplan -> pstate -> db -> bool
 
 val citick_go :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
@@ -5372,10 +5389,6 @@ val stratum_ivm :
 
 val np_reads : nplan -> rel list
 
-val next_step_q :
-  (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
-  list
-
 val skip_q : rmap -> rel list -> rmap -> nplan -> bool
 
 val nskip : rmap option -> pstate -> rmap -> nplan -> bool
@@ -5389,6 +5402,10 @@ val ds_of : rdmap -> rset -> NatSet.t
 val run_strata_ivm_r :
   int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->
   rmap -> rmap -> rmap option
+
+val next_step_qc :
+  (nplan -> bool) -> rmap -> cnplan list -> rmap -> ((rmap * db) * db) * rel
+  list
 
 val citick_go_ivm :
   cplan -> rmap option -> int -> pstate -> db ->

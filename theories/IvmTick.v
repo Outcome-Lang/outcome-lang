@@ -740,6 +740,17 @@ Proof.
     + intros [x [HD Hx]]. exists x. split; [exact HD |]. apply readers_of_spec. eauto.
 Qed.
 
+(** [next_step_q] over the compiled next step ([Plan.cnplan]). *)
+Definition next_step_qc (q : nplan -> bool) (m : rmap) (cns : list cnplan) (acc : rmap) : rmap * db * db * list rel :=
+  fold_left (fun st cn => if q (cn_np cn) then st else next_one_c m st cn) cns (acc, [], [], []).
+
+Lemma next_step_qc_eq : forall q m nps acc, next_step_qc q m (map cnplan_of nps) acc = next_step_q q m nps acc.
+Proof.
+  intros q m nps acc. unfold next_step_qc, next_step_q. generalize (acc, @nil fact, @nil fact, @nil rel) as st.
+  induction nps as [|np nps IH]; intros st; [reflexivity |]. cbn [map fold_left].
+  replace (cn_np (cnplan_of np)) with np by reflexivity. rewrite next_one_c_eq. apply IH.
+Qed.
+
 (** ** Incremental ticks that maintain strata *)
 
 Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstate) (inputs : db)
@@ -755,7 +766,7 @@ Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : psta
          end) with
   | Some mf =>
       let m1 := rm_index (ip_nix pl) mf in
-      let '(m2, ad, rm, ch) := next_step_q (nskip Po ps mf) m1 (ip_next pl) m1 in
+      let '(m2, ad, rm, ch) := next_step_qc (nskip Po ps mf) m1 (cp_next cp) m1 in
       Some (mk_pst (rm_clear (junk ++ irs) m2) (Some (junk ++ ch ++ irs)), norm ad,
             norm (flat_map (rfacts (ps_map ps)) junk ++ rm), norm (flat_map (rfacts mf) (ip_outs pl)), mf)
   | None => None
@@ -765,7 +776,7 @@ Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : psta
     final map for the next reaction ([None] after a full tick). *)
 Definition citick_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstate) (inputs : db)
     : option (pstate * db * db * db * option rmap) :=
-  if itick_ok (cp_ip cp) ps inputs then
+  if itick_ok_c cp ps inputs then
     match citick_go_ivm cp Po fuel ps inputs with
     | Some (ps', a, d, o, mf) =>
         (* without a previous map, strata skipped as clean may not be models of it *)
@@ -875,10 +886,10 @@ Qed.
 Theorem citick_ivm_eq : forall p Po fuel ps inputs, (match Po with Some P => cinv p P ps | None => True end) ->
   drop5 (citick_ivm (cplan_of p) Po fuel ps inputs) = citick (cplan_of p) fuel ps inputs.
 Proof.
-  intros p Po fuel ps inputs HP. unfold citick_ivm, citick. cbn [cp_ip cplan_of].
+  intros p Po fuel ps inputs HP. unfold citick_ivm, citick. rewrite itick_ok_c_eq. cbn [cp_ip cplan_of].
   destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
   2: { destruct (itick_full (iplan_of p) fuel ps inputs) as [[[[? ?] ?] ?]|]; reflexivity. }
-  unfold citick_go_ivm, citick_go. cbn [cp_ip cp_strata cp_rd cplan_of].
+  unfold citick_go_ivm, citick_go. cbn [cp_ip cp_strata cp_rd cp_next cplan_of].
   assert (Hrun : match Po, option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) with
                  | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (ip_strata (iplan_of p)))) 0 (plans_of (ip_strata (iplan_of p))) (ds_of (readers_of (plans_of (ip_strata (iplan_of p)))) D) D P (rm_add inputs (ps_map ps))
                  | _, _ => run_strata_cp fuel (plans_of (ip_strata (iplan_of p))) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))
@@ -891,7 +902,7 @@ Proof.
   assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf /\ keyed mf | None => True end).
   { destruct Po as [P|]; [| exact I]. pose proof HP as [Wm [Km _]].
     split; [exact HP |]. apply (run_keyed fuel (strata p) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps)) mf); [apply rm_wf_add, Wm | apply keyed_add; assumption | exact Hr]. }
-  rewrite (next_q_eq p Po ps mf HQ).
+  rewrite next_step_qc_eq, (next_q_eq p Po ps mf HQ).
   destruct (next_step _ _ _) as [[[m2 ad] rm] ch]. reflexivity.
 Qed.
 
@@ -901,7 +912,7 @@ Theorem citick_ivm_next : forall p Po fuel ps inputs ps' a d o P',
   (match Po with Some P => cinv p P ps | None => True end) ->
   citick_ivm (cplan_of p) Po fuel ps inputs = Some (ps', a, d, o, Some P') -> cinv p P' ps'.
 Proof.
-  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. cbn [cp_ip cplan_of] in H.
+  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. rewrite itick_ok_c_eq in H. cbn [cp_ip cplan_of] in H.
   destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
   2: { destruct (itick_full _ _ _ _) as [[[[? ?] ?] ?]|]; discriminate. }
   destruct (citick_go_ivm (cplan_of p) Po fuel ps inputs) as [[[[[ps1 a1] d1] o1] mf]|] eqn:Hg; [| discriminate].
@@ -920,12 +931,12 @@ Proof.
                     end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
   { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map]. rewrite run_strata_ivm_r_top.
     apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
-  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cplan_of] in Hg.
+  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cp_next cplan_of] in Hg.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
   assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf' /\ keyed mf' | None => True end).
   { destruct Po as [P|]; [| exact I]. split; [exact HP |]. exact (run_keyed fuel (strata p) dirty m mf' W0 K0 Hr). }
-  rewrite (next_q_eq p Po ps mf' HQ) in Hg.
+  rewrite next_step_qc_eq in Hg. rewrite (next_q_eq p Po ps mf' HQ) in Hg.
   set (nh := uniq (heads (next_rules p))) in *.
   change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
   destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))
@@ -969,7 +980,7 @@ Theorem citick_ivm_keyed : forall p Po fuel ps inputs ps' a d o P',
   (match Po with Some P => cinv p P ps | None => True end) ->
   citick_ivm (cplan_of p) Po fuel ps inputs = Some (ps', a, d, o, P') -> keyed (ps_map ps').
 Proof.
-  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. cbn [cp_ip cplan_of] in H.
+  intros p Po fuel ps inputs ps' a d o P' Wm Km HP H. unfold citick_ivm in H. rewrite itick_ok_c_eq in H. cbn [cp_ip cplan_of] in H.
   destruct (itick_ok (iplan_of p) ps inputs) eqn:Hok.
   2: { unfold itick_full in H. destruct (tick _ _ _ _) as [[s' outs]|]; [| discriminate].
        injection H as <- _ _ _ _. apply keyed_build_rmap. }
@@ -986,13 +997,13 @@ Proof.
                     end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
   { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map]. rewrite run_strata_ivm_r_top.
     apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
-  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cplan_of] in Hg.
+  unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cp_next cplan_of] in Hg.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
   destruct (run_keyed fuel (strata p) dirty m mf' W0 K0 Hr) as [Wf Kf].
   assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf' /\ keyed mf' | None => True end).
   { destruct Po as [P|]; [| exact I]. split; [exact HP |]. split; assumption. }
-  rewrite (next_q_eq p Po ps mf' HQ) in Hg.
+  rewrite next_step_qc_eq in Hg. rewrite (next_q_eq p Po ps mf' HQ) in Hg.
   set (nh := uniq (heads (next_rules p))) in *.
   change (ip_next (iplan_of p)) with (map (nplan_of (next_rules p)) nh) in Hg.
   destruct (next_step (rm_index (ip_nix (iplan_of p)) mf') (map (nplan_of (next_rules p)) nh) (rm_index (ip_nix (iplan_of p)) mf'))
