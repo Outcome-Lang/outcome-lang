@@ -45,7 +45,7 @@ let run name file state inputs =
       let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
       let i =
         match C.ist_tick cold warm_in with
-        | Some (((i, _), _), _) when C.db_eqb i.C.ist_db state && i.C.ist_ps <> None ->
+        | Some (((i, _), _), _) when C.db_eqb i.C.ist_db state ->
             Printf.printf "suite %s incremental (ist), warm\n" name; i
         | _ -> Printf.printf "suite %s incremental (ist), cold\n" name; cold
       in

@@ -11,6 +11,7 @@ Makefile.rocq.conf
 
 # OCaml / dune
 _build/
+_build_win/
 
 # Rust benchmark builds
 bench/rust/target/

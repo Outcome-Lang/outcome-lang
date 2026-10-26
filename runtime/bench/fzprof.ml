@@ -323,6 +323,14 @@ let () =
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
   rounds_started := true;
+  (* a trace shorter than FZ_TRACE_LEN (the rounds ended first) is written at exit *)
+  at_exit (fun () ->
+      match Sys.getenv_opt "FZ_TRACE" with
+      | Some f when not !trace_written && !traced <> [] ->
+          let oc = open_out_bin f in
+          Marshal.to_channel oc (List.rev !traced : (string * db * db) list) [];
+          close_out oc
+      | _ -> ());
   Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do

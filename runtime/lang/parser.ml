@@ -7,6 +7,7 @@ type st = { toks : (token * pos) array; mutable i : int; slice : pos -> pos -> s
 
 let peek s = fst s.toks.(s.i)
 let peek2 s = if s.i + 1 < Array.length s.toks then fst s.toks.(s.i + 1) else EOF
+let peek_at s k = if s.i + k < Array.length s.toks then fst s.toks.(s.i + k) else EOF
 let pos s = snd s.toks.(s.i)
 let advance s = s.i <- s.i + 1
 
@@ -64,6 +65,10 @@ let record_type p fs =
       if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error p "the record names %s twice" f)
     fs;
   TyRec fs
+
+(* [type name = T.]: names for types, each from its declaration to the end
+   of its file *)
+let aliases : (string, sty) Hashtbl.t = Hashtbl.create 8
 
 (* [ok<T>(], [err<T>(]: a result constructor, not a comparison ok < x *)
 let rec result_ctor s =
@@ -125,7 +130,9 @@ and parse_type s =
       in
       expect_sym s ")";
       record_type p fs
-  | IDENT n -> advance s; TyEnum n
+  | IDENT n -> (
+      advance s;
+      match Hashtbl.find_opt aliases n with Some t -> t | None -> TyEnum n)
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
@@ -253,6 +260,28 @@ and parse_postfix s =
         let p = pos s in
         advance s;
         loop (mk (EField (a, f)) p)
+    | KW "with"
+      when s.i + 1 < Array.length s.toks
+           && fst s.toks.(s.i + 1) = SYM "("
+           && (s.i <- s.i + 1;
+               let named = named_parts s in
+               s.i <- s.i - 1;
+               named) ->
+        (* r with (title: "y"): a record with some of its fields changed *)
+        let p = pos s in
+        advance s;
+        advance s;
+        let fs =
+          sep_by s
+            (fun s ->
+              let f = ident s in
+              expect_sym s ":";
+              (f, parse_expr s))
+            ","
+        in
+        expect_sym s ")";
+        ignore (record_type p (List.map (fun (f, _) -> (f, TyUnit)) fs));
+        loop (mk (EWith (a, fs)) p)
     | _ -> a
   in
   loop (parse_primary s)
@@ -511,6 +540,16 @@ let rec parse_decl s =
       expect_sym s ")";
       expect_dot s "init";
       DInit (name, args, p)
+  | IDENT "type" when (match (peek_at s 1, peek_at s 2) with IDENT _, SYM "=" -> true | _ -> false) ->
+      (* type point = (x: int, y: int). *)
+      advance s;
+      let name = ident s in
+      expect_sym s "=";
+      let t = parse_type s in
+      expect_sym s ".";
+      if Hashtbl.mem aliases name then error p "the type %s is named twice" name;
+      Hashtbl.replace aliases name t;
+      DType (name, t, p)
   | KW "enum" ->
       (* enum action = Toggle | Delete | Clear.
          enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.  (cases with values) *)
@@ -762,6 +801,42 @@ let rec parse_decl s =
           advance s;
           ignore (end_decl s p);
           DUse (f, p)
+      | _ -> assert false)
+  | IDENT "desktop" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      (* [desktop "name" page "shell.html".] *)
+      advance s;
+      match peek s with
+      | STRING name -> (
+          advance s;
+          (match peek s with
+           | IDENT "page" -> advance s
+           | t -> error (pos s) "expected page \"FILE.html\" (the app's page shell) but found %s" (show_token t));
+          match peek s with
+          | STRING f -> (
+              advance s;
+              (* optionally its icon: icon "FILE.png" *)
+              match peek s with
+              | IDENT "icon" -> (
+                  advance s;
+                  match peek s with
+                  | STRING i ->
+                      advance s;
+                      ignore (end_decl s p);
+                      DDesktop (name, f, Some i, p)
+                  | t -> error (pos s) "expected the icon's file name (a PNG, a string) but found %s" (show_token t))
+              | _ ->
+                  ignore (end_decl s p);
+                  DDesktop (name, f, None, p))
+          | t -> error (pos s) "expected the page shell's file name (a string) but found %s" (show_token t))
+      | _ -> assert false)
+  | IDENT "terminal" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      (* [terminal "std/term.ol".] *)
+      advance s;
+      match peek s with
+      | STRING f ->
+          advance s;
+          ignore (end_decl s p);
+          DTerminal (f, p)
       | _ -> assert false)
   | IDENT "param" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
@@ -1304,6 +1379,7 @@ let parse_page (raw : string) (base : pos) : decl list =
         | TElem el ->
             let p = el.tpos in
             let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
+            if kind = "root" then error p "#root is the page's own name (its elements' parent); give the element another";
             let key, keyed =
               match el.tkey with Some k -> (k, true) | None -> (snd parent, keyed)
             in
@@ -1341,6 +1417,7 @@ let parse_page (raw : string) (base : pos) : decl list =
   List.rev !rules
 
 let parse_program ?(base = 0) (src : string) : decl list =
+  Hashtbl.reset aliases;
   let starts =
     let l = ref [ 0 ] in
     String.iteri (fun i c -> if c = '\n' then l := (i + 1) :: !l) src;

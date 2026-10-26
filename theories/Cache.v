@@ -454,6 +454,16 @@ Proof.
   destruct (g x) eqn:Eg; destruct (f x) eqn:Ef; cbn [filter]; rewrite ?Eg, ?Ef, IH; reflexivity.
 Qed.
 
+(** A pair's slice keeps only the rules its closures may use: those writing
+    a relation one of the two rules negates ([closure_rules]) whose first
+    literal reads what the two rules read ([restrict_defs]). So a change to
+    any other rule leaves the obligation, and its cache entry, as it was. *)
+Lemma closure_rules_restrict : forall b1 b2 S defs,
+  closure_rules b1 b2 (restrict_defs S (closure_rules b1 b2 defs)) = restrict_defs S (closure_rules b1 b2 defs).
+Proof.
+  intros b1 b2 S defs. unfold restrict_defs, closure_rules. rewrite filter_comm. f_equal. apply filter_idem.
+Qed.
+
 Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   let all := insts (body r1) ++ insts (body r2) in
   cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
@@ -582,6 +592,8 @@ Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (
        || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
            && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2)))) rs.
 
+(** Only the pairs of rules writing [R] are looked at (not every pair of
+    the program's rules, most of which write something else). *)
 Theorem key_rules_ok_c_sound : forall c D I K defs R ks rs, cache_ok c ->
   key_rules_ok_c c D I K defs R ks rs = true -> key_rules_ok D I K defs R ks rs = true.
 Proof.

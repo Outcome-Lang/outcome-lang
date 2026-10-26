@@ -90,6 +90,9 @@ type program = {
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
+  desktop : (string * string * string option) option;
+  terminal : string option; (* the program a desktop app's terminals run, as written *)
+      (* [desktop "name" page "shell.html" icon "icon.png".]: a desktop app (the icon optional) *)
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
@@ -196,6 +199,41 @@ type ctx = {
 let fresh c base =
   c.fresh <- c.fresh + 1;
   Printf.sprintf "%%%s%d" base c.fresh
+
+(* Names an expression binds (let, fold, a function's parameters) are
+   renamed [%.x], apart from every rule variable. The checkers count every
+   name an expression mentions as one it reads, bound or not
+   (Static.restrict), so a rule variable named like a binder inside a
+   function would make "the same expression of equal variables is equal"
+   (Static.same_bind_hyps) assume what it has to prove. The renaming is
+   deterministic, so the same call in two rules is still the same
+   expression. The compiler's own binders (%x, from a sum's expansion) are
+   apart from rule variables already, and lemmas guessed about them name
+   them as they are: they stay. *)
+let bound_name x = if String.length x > 0 && x.[0] = '%' then x else "%." ^ x
+
+(* [x] free in [e] as [x'] ([e]'s own binders are already renamed, so every
+   [EVar x] left in it is free) *)
+let rec rename_free x x' (e : C.expr) : C.expr =
+  let r = rename_free x x' in
+  match e with
+  | C.EVar y -> if y = x then C.EVar x' else e
+  | C.EConst _ | C.ENil _ -> e
+  | C.EUn (o, a) -> C.EUn (o, r a)
+  | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+  | C.EPair (a, b) -> C.EPair (r a, r b)
+  | C.EFst a -> C.EFst (r a)
+  | C.ESnd a -> C.ESnd (r a)
+  | C.EInl (t, a) -> C.EInl (t, r a)
+  | C.EInr (t, a) -> C.EInr (t, r a)
+  | C.ECase (a, y, l, z, rr) -> C.ECase (r a, y, (if y = x then l else r l), z, if z = x then rr else r rr)
+  | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+  | C.ELet (y, a, b) -> C.ELet (y, r a, if y = x then b else r b)
+  | C.ECons (a, b) -> C.ECons (r a, r b)
+  | C.EFold (l, i, y, acc, b) -> C.EFold (r l, r i, y, acc, if y = x || acc = x then b else r b)
+
+(* [let x = a in b], with x renamed apart *)
+let bind_let x a b = let x' = bound_name x in C.ELet (x', a, rename_free x x' b)
 
 (* int(s): some(n) when s is n's decimal text, none otherwise *)
 let int_of_str s =
@@ -415,6 +453,21 @@ let build_match mk c (scrut : 'e) (plan : plan) (bodies : 'e list) : 'e =
 
 (* ---------- expressions ---------- *)
 
+(* r with (f: e, ...), r of record type [t]: the record whose fields are r's,
+   except those given (r is evaluated once) *)
+let with_record p (t : sty) (a : expr) (ups : (string * expr) list) : expr =
+  match t with
+  | TyRec fs ->
+      List.iter
+        (fun (f, _) ->
+          if not (List.mem_assoc f fs) then
+            error p "%s has no field %s (its fields: %s)" (show_sty t) f (String.concat ", " (List.map fst fs)))
+        ups;
+      let w = { e = EVar "%with"; pos = p } in
+      let field (f, _) = (f, match List.assoc_opt f ups with Some u -> u | None -> { e = EField (w, f); pos = p }) in
+      { e = ELet ("%with", a, { e = ERecord (List.map field fs); pos = p }); pos = p }
+  | _ -> error p "only a record can be changed with `with`, but this is a %s" (show_sty t)
+
 let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   let p = e.pos in
   let want t (ce, t') (what : expr) =
@@ -446,6 +499,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
         | [] -> C.EConst (C.VUnit, C.TUnit)
       in
       (go parts, TyRec (List.map (fun (f, (_, t)) -> (f, t)) parts))
+  | EWith (a, ups) -> elab c env (with_record p (snd (elab c env a)) a ups)
   | EField (a, "value") when (match snd (elab c env a) with TyEnum n -> nominal_of n <> None | _ -> false) -> (
       (* n.value: a newtype's or refinement's value, as its base type *)
       let ca, ta = elab c env a in
@@ -589,7 +643,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | ELet (x, a, b) ->
       let ca, ta = elab c env a in
       let cb, tb = elab c ((x, ta) :: env) b in
-      (C.ELet (x, ca, cb), tb)
+      (bind_let x ca cb, tb)
   | EFold (l, i, x, acc, b) ->
       let cl, tl = elab c env l in
       let te =
@@ -599,7 +653,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       in
       let ci, ti = elab c env i in
       let cb = want ti (elab c ((x, te) :: (acc, ti) :: env) b) b in
-      (C.EFold (cl, ci, x, acc, cb), ti)
+      let x' = bound_name x and acc' = bound_name acc in
+      (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
 
 and elab_call c env p f args =
@@ -669,15 +724,61 @@ and elab_call c env p f args =
       arity 2;
       let s = arg 0 TyStr in
       (C.EBin (C.OPrefix, arg 1 TyStr, s), TyBool)
+  (* byte strings: positions count bytes from 0 (Expr.v, "Byte strings") *)
+  | "slice" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSlice, s, C.EPair (i, n)), TyStr)
+  | "slice_chars" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSliceChars, s, C.EPair (i, n)), TyStr)
+  | "byte" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OByte, s, arg 1 TyInt), TyInt)
+  | "from_byte" -> arity 1; (C.EUn (C.OFromByte, arg 0 TyInt), TyStr)
+  | "find" ->
+      (* find(s, sub) is find(s, sub, 0) *)
+      if List.length args <> 2 && List.length args <> 3 then
+        error p "find takes 2 or 3 arguments but %d were given" (List.length args);
+      let s = arg 0 TyStr in
+      let sub = arg 1 TyStr in
+      let from = if List.length args = 3 then arg 2 TyInt else C.EConst (C.VInt (Z.of_int 0), C.TInt) in
+      (C.EBin (C.OFind, s, C.EPair (sub, from)), TyInt)
+  | "split" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OSplit, s, arg 1 TyStr), TyList TyStr)
+  | "repeat" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.ORepeat, s, arg 1 TyInt), TyStr)
+  | "rev" -> (
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList _ -> (C.EUn (C.ORev, cl), tl)
+      | _ -> error p "rev takes a list, but this is a %s" (show_sty tl))
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
   | "enumerate" -> (
       (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
-         as two folds (fold takes a list from its last element) *)
+         as two folds (fold takes a list from its last element). The key
+         checker knows this shape (Static.enum_shape: positions are unique,
+         so a position determines its element). Its names are always the
+         same, so enumerate of the same list in two rules is the same
+         expression; none of them can capture a name of the list's
+         expression (user names and fresh ones never are these, and an
+         inner enumerate binds its own). *)
       arity 1;
       let cl, tl = elab c env (List.hd args) in
       match tl with
       | TyList te ->
-          let n = fresh c "n" and x = fresh c "x" and a = fresh c "a" in
+          let n = "%en" and x = "%ex" and a = "%ea" in
           let int k = C.EConst (C.VInt (Z.of_int k), C.TInt) in
           let count = C.EFold (cl, int 0, x, a, C.EBin (C.OAdd, C.EVar a, int 1)) in
           let pairs =
@@ -709,22 +810,15 @@ and elab_call c env p f args =
           c.calling <- f :: c.calling;
           let cbody, tbody = elab c params body in
           c.calling <- List.tl c.calling;
-          (* Arguments that are constants, or variables not named like any
-             parameter, can be bound to the parameters directly: no earlier
-             binding can capture them. Otherwise go through fresh names. *)
-          let simple = function
-            | C.EConst _ -> true
-            | C.EVar y -> not (List.mem_assoc y params)
-            | _ -> false
-          in
-          if List.for_all simple cargs then
-            (List.fold_right2 (fun (x, _) ca acc -> C.ELet (x, ca, acc)) params cargs cbody, tbody)
-          else
-            let tmps = List.map (fun _ -> fresh c "a") params in
-            let inner =
-              List.fold_right2 (fun (x, _) tmp acc -> C.ELet (x, C.EVar tmp, acc)) params tmps cbody
-            in
-            (List.fold_right2 (fun tmp ca acc -> C.ELet (tmp, ca, acc)) tmps cargs inner, tbody))
+          (* The parameters, renamed [%.f.x], are bound to the arguments. An
+             argument mentions no free name of that form (the function
+             cannot call itself, and a call of it inside an argument binds
+             its own), so no parameter bound before it can capture one. *)
+          let pname x = "%." ^ f ^ "." ^ x in
+          let body = List.fold_left (fun b (x, _) -> rename_free x (pname x) b) cbody params in
+          (List.fold_right2 (fun (x, _) ca acc -> C.ELet (pname x, ca, acc)) params cargs body, tbody))
+
+
 
 let constant_value c (e : expr) (t : sty) : C.value =
   let ce, t' = elab c [] e in
@@ -745,9 +839,15 @@ let surf_bin = function
   | "&&" -> C.SAnd | "||" -> C.SOr | "++" -> C.SConcat
   | op -> failwith ("surf: operator " ^ op)
 
+(* the names [elab_call] takes as built-ins, before the program's functions *)
+let builtin_names =
+  [ "show"; "escape"; "len"; "join"; "text"; "raw"; "int"; "some"; "chars"; "lower"; "upper"; "length";
+    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
+
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
   | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper | "length" -> Some C.OCharLen
+  | "from_byte" -> Some C.OFromByte | "rev" -> Some C.ORev
   | _ -> None
 
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
@@ -763,6 +863,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
   | ERecord fs ->
       let rec go = function [ (_, a) ] -> s a | (_, a) :: r -> C.SPair (s a, go r) | [] -> C.SConst (C.VUnit, C.TUnit) in
       go fs
+  | EWith (a, ups) -> s (with_record e.pos (snd (elab c env a)) a ups)
   | ECall (f, args) when union_case f <> None ->
       let _, i, _, cs = Option.get (union_case f) in
       build_ctor surf_mk cs i (List.map s args)
@@ -815,6 +916,13 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
       let te = match tl with TyList te -> te | _ -> assert false in
       C.SFold (s l, s i, x, acc, surf c ((x, te) :: (acc, ti) :: env) b)
   | ECall ("starts_with", [ a; p ]) -> C.SStarts (s a, s p)
+  | ECall ("slice", [ a; i; n ]) -> C.SBin (C.SOp C.OSlice, s a, C.SPair (s i, s n))
+  | ECall ("slice_chars", [ a; i; n ]) -> C.SBin (C.SOp C.OSliceChars, s a, C.SPair (s i, s n))
+  | ECall ("byte", [ a; i ]) -> C.SBin (C.SOp C.OByte, s a, s i)
+  | ECall ("find", [ a; b ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, C.SConst (C.VInt (Zint.z_of_int 0), C.TInt)))
+  | ECall ("find", [ a; b; f ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, s f))
+  | ECall ("split", [ a; b ]) -> C.SBin (C.SOp C.OSplit, s a, s b)
+  | ECall ("repeat", [ a; n ]) -> C.SBin (C.SOp C.ORepeat, s a, s n)
   | ECall ((("safe_div" | "safe_mod") as f), [ a; d ]) ->
       let zero = C.SConst (C.VInt (Zint.z_of_int 0), C.TInt) in
       C.SIf
@@ -1001,6 +1109,51 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
     lits;
   (List.rev !out, !env)
 
+(* [e] with every occurrence of [t] replaced by [EVar v] *)
+let rec replace_sub (t : C.expr) v (e : C.expr) : C.expr =
+  if e = t then C.EVar v
+  else
+    let r = replace_sub t v in
+    match e with
+    | C.EVar _ | C.EConst _ | C.ENil _ -> e
+    | C.EUn (o, a) -> C.EUn (o, r a)
+    | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+    | C.EPair (a, b) -> C.EPair (r a, r b)
+    | C.EFst a -> C.EFst (r a)
+    | C.ESnd a -> C.ESnd (r a)
+    | C.EInl (ty, a) -> C.EInl (ty, r a)
+    | C.EInr (ty, a) -> C.EInr (ty, r a)
+    | C.ECase (a, x, l, y, rr) -> C.ECase (r a, x, r l, y, r rr)
+    | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+    | C.ELet (x, a, b) -> C.ELet (x, r a, r b)
+    | C.ECons (a, b) -> C.ECons (r a, r b)
+    | C.EFold (l, i, x, acc, b) -> C.EFold (r l, r i, x, acc, r b)
+
+let has_sub (t : C.expr) (e : C.expr) = replace_sub t "%" e <> e
+
+(* A head column computed by an expression that a condition of the rule also
+   tests ([p(f(x)) :- ..., f(x) != ""]) is bound once, before that condition,
+   and both use the name: the checkers then know the column meets the
+   condition even when [f] is opaque to them (an opaque expression is a new
+   unknown each time it appears, a name the same one). *)
+let share_head_exprs c (body : C.literal list) (args : C.expr list) : C.literal list * C.expr list =
+  List.fold_left
+    (fun (body, args) a ->
+      match a with
+      | C.EVar _ | C.EConst _ | C.ENil _ -> (body, args)
+      | _ when List.exists (function C.LGuard g -> has_sub a g | _ -> false) body ->
+          let v = fresh c "h" in
+          let rec go seen = function
+            | C.LGuard g :: rest when not seen && has_sub a g ->
+                C.LBind (v, a) :: C.LGuard (replace_sub a v g) :: go true rest
+            | C.LGuard g :: rest when seen -> C.LGuard (replace_sub a v g) :: go seen rest
+            | l :: rest -> l :: go seen rest
+            | [] -> []
+          in
+          (go false body, List.map (replace_sub a v) args)
+      | _ -> (body, args))
+    (body, args) args
+
 let elab_rule c next (h : head) lits : C.rule =
   let ri = rel_info c h.hname h.hpos in
   (match (next, ri.role) with
@@ -1026,7 +1179,9 @@ let elab_rule c next (h : head) lits : C.rule =
   | None ->
       if List.length h.hargs <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols (List.length h.hargs);
-      { C.head = h.hname; head_args = args ri.cols h.hargs; rwhen; body; ragg = None }
+      let body, head_args = share_head_exprs c body (args ri.cols h.hargs) in
+      { C.head = h.hname; head_args; rwhen; body; ragg = None }
+
   | Some ae ->
       if List.length h.hargs + 1 <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols
@@ -1284,6 +1439,8 @@ let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
   | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
+  | C.OSliceChars -> "slice_chars"
 
 let rec show_tm name (t : C.tm) : string =
   let call f a = f ^ "(" ^ show_tm name a ^ ")" in
@@ -1301,7 +1458,11 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
   | C.TUn (C.OCharLen, a) -> call "length" a
+  | C.TUn (C.OFromByte, a) -> call "from_byte" a
+  | C.TUn (C.ORev, a) -> call "rev" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
+  | C.TBin ((C.OSlice | C.OSliceChars | C.OByte | C.OFind | C.OSplit | C.ORepeat) as o, a, b) ->
+      binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
@@ -1765,6 +1926,11 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OFromByte, a) -> "from_byte(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.ORev, a) -> "rev(" ^ pp_expr env a ^ ")"
+  | C.EBin (((C.OSlice | C.OSliceChars | C.OFind) as o), a, C.EPair (b, c)) ->
+      binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ", " ^ pp_expr env c ^ ")"
+  | C.EBin (((C.OByte | C.OSplit | C.ORepeat) as o), a, b) -> binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
@@ -2009,11 +2175,75 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
 (* What the browser runtime gives a client program, by construction (ol.js
    and ol-dom.js, trusted like the server's I/O): each tick has one id, at
    most one click, one form submission, one clock reading, one connection
-   event and one batch of random bits, one value per URL parameter and per
-   stored key, and at most one edited field, key press and file. *)
+   event and one batch of random bits, one value per URL parameter, per
+   stored key and per form field (the first, as for a server's form), and at
+   most one edited field, key press and file. *)
 let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+
+(* ---------- desktop apps ---------- *)
+
+(* A desktop app ([desktop "name" page "shell.html".]) is a page drawn from
+   facts, like a client program, run by the native host (runtime/desktop)
+   instead of a browser and a server. Besides the page's inputs, the host
+   gives it processes in pseudo-terminals, OS notifications and the window.
+   [pty], [window] and [window_title] are drawn like the page: they say what
+   should be running and shown now, so they have no tick id. *)
+let desktop_rels : (string * (role * sty list) * string) list =
+  [ ("pty", (ROutput, [ TyInt; TyStr; TyStr ]), "output pty(id: int, cmd: str, cwd: str)");
+    ("pty_write", (ROutput, [ TyInt; TyInt; TyStr ]), "output pty_write(rid: int, id: int, text: str)");
+    ("pty_output", (RInput, [ TyInt; TyInt ]), "input pty_output(rid: int, id: int)");
+    ("pty_exit", (RInput, [ TyInt; TyInt; TyInt ]), "input pty_exit(rid: int, id: int, code: int)");
+    ("pty_stopped", (RInput, [ TyInt; TyInt ]), "input pty_stopped(rid: int, id: int)");
+    ("pty_status", (RInput, [ TyInt; TyInt; TyStr; TyStr; TyStr; TyStr ]),
+     "input pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)");
+    ("pty_title", (RInput, [ TyInt; TyInt; TyStr ]), "input pty_title(rid: int, id: int, title: str)");
+    ("pty_bell", (RInput, [ TyInt; TyInt ]), "input pty_bell(rid: int, id: int)");
+    ("pty_notify", (RInput, [ TyInt; TyInt; TyStr; TyStr ]), "input pty_notify(rid: int, id: int, title: str, body: str)");
+    ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
+    ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
+    ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
+    ("exec_input", (ROutput, [ TyInt; TyInt; TyStr; TyStr; TyStr ]), "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)");
+    ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
+    ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
+    ("open_url", (ROutput, [ TyInt; TyStr ]), "output open_url(rid: int, url: str)");
+    ("browser", (ROutput, [ TyInt; TyStr ]), "output browser(id: int, url: str)");
+    ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
+    ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
+    ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
+    ("read_file", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_file(rid: int, id: int, path: str)");
+    ("file_read", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input file_read(rid: int, id: int, code: int, text: str)");
+    ("cli", (RInput, [ TyInt; TyInt; TyStr ]), "input cli(rid: int, conn: int, words: str)");
+    ("cli_reply", (ROutput, [ TyInt; TyInt; TyStr ]), "output cli_reply(rid: int, conn: int, text: str)");
+    ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
+    ("write_text", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output write_text(rid: int, id: int, path: str, text: str)");
+    ("text_written", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input text_written(rid: int, id: int, code: int, msg: str)");
+    ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
+    ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
+    ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
+    ("notice_clicked", (RInput, [ TyInt; TyInt ]), "input notice_clicked(rid: int, key: int)");
+    ("focused", (RInput, [ TyInt; TyBool ]), "input focused(rid: int, on: bool)");
+    ("host", (RInput, [ TyInt; TyStr; TyStr; TyStr ]), "input host(rid: int, os: str, home: str, shell: str)");
+    ("boot", (RInput, [ TyInt ]), "input boot(rid: int)");
+    ("window_title", (ROutput, [ TyStr ]), "output window_title(title: str)");
+    ("window", (ROutput, [ TyInt; TyStr ]), "output window(id: int, title: str)");
+    ("window_closed", (RInput, [ TyInt; TyInt ]), "input window_closed(rid: int, id: int)");
+    ("viewer", (RInput, [ TyInt; TyInt ]), "input viewer(rid: int, id: int)");
+    ("raise_window", (ROutput, [ TyInt; TyInt ]), "output raise_window(rid: int, id: int)");
+    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)");
+    ("dropped", (RInput, [ TyInt; TyStr; TyInt; TyStr; TyInt; TyStr ]), "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)") ]
+
+(* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
+   like ol-dom.js): one event per tick, so at most one fact of each of these,
+   and one host fact. *)
+let desktop_keys =
+  [ ("pty_output", []); ("pty_exit", []); ("pty_stopped", []); ("pty_status", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
+    ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
+
+(* required, like the page's: one process per id, one title per window *)
+let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]
 
 (* ---------- the cost of proving ---------- *)
 
@@ -2322,15 +2552,17 @@ let proving = ref true
 
 (* ---------- modules ---------- *)
 
-(* The standard modules: OL_STD, or std/ in the outcome-lang checkout the
-   compiler was built in. *)
+(* The standard modules: OL_STD, or std/ beside a released ol (bin/../std),
+   or std/ in the outcome-lang checkout the compiler was built in. *)
 let std_dir () =
   match Sys.getenv_opt "OL_STD" with
   | Some d -> d
   | None ->
       let exe = Sys.executable_name in
       let up d = Filename.dirname d in
-      Filename.concat (up (up (up (up (up exe))))) "std"
+      let release = Filename.concat (up (up exe)) "std" in
+      if Sys.file_exists (Filename.concat release "lists.ol") then release
+      else Filename.concat (up (up (up (up (up exe))))) "std"
 
 (* module files by path, numbered (their positions are offset by the number) *)
 let module_index : (string, int) Hashtbl.t = Hashtbl.create 8
@@ -2362,6 +2594,7 @@ let rec rename_expr f (e : expr) : expr =
     | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
     | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
     | EField (a, k) -> EField (r a, k)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
     | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
     | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
     | EOk (t, a) -> EOk (t, r a)
@@ -2416,7 +2649,8 @@ let decl_pos = function
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
-  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) ->
+  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DDesktop (_, _, _, p)
+  | DTerminal (_, p) ->
       p
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
   | DProp pd -> pd.ppos
@@ -2499,6 +2733,76 @@ let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : d
    (each once). A module may declare a relation or function the program also
    declares, if exactly the same. An instance ([use ... as m]) is a copy of
    its module each time, named [m.NAME]. *)
+(* [type name = T.] across files: a module's names for types are its users'
+   too. The parser resolves a name declared earlier in the same file; what
+   is left (a name from a module) is resolved here, in every declaration's
+   types and the types written in expressions (nil<T>, none<T>). *)
+let resolve_types (decls : decl list) : decl list =
+  let aliases = List.filter_map (function DType (n, t, _) -> Some (n, t) | _ -> None) decls in
+  if aliases = [] then decls
+  else
+    let rec ty t =
+      match t with
+      | TyEnum n -> (match List.assoc_opt n aliases with Some t' -> ty t' | None -> t)
+      | TyList t -> TyList (ty t)
+      | TyOpt t -> TyOpt (ty t)
+      | TyResult (a, b) -> TyResult (ty a, ty b)
+      | TyPair (a, b) -> TyPair (ty a, ty b)
+      | TyRec fs -> TyRec (List.map (fun (f, t) -> (f, ty t)) fs)
+      | t -> t
+    in
+    let rec ex (e : expr) : expr =
+      let d =
+        match e.e with
+        | ECall (n, args) -> ECall (n, List.map ex args)
+        | EBin (o, a, b) -> EBin (o, ex a, ex b)
+        | EUn (o, a) -> EUn (o, ex a)
+        | ETuple es -> ETuple (List.map ex es)
+        | EProj (a, i) -> EProj (ex a, i)
+        | EList es -> EList (List.map ex es)
+        | ENil t -> ENil (ty t)
+        | ENone t -> ENone (ty t)
+        | EIf (a, b, c) -> EIf (ex a, ex b, ex c)
+        | ELet (x, a, b) -> ELet (x, ex a, ex b)
+        | EFold (l, i, x, acc, b) -> EFold (ex l, ex i, x, acc, ex b)
+        | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, ex v)) fs)
+        | EWith (a, fs) -> EWith (ex a, List.map (fun (k, v) -> (k, ex v)) fs)
+        | EField (a, k) -> EField (ex a, k)
+        | EMatch (a, b, x, c) -> EMatch (ex a, ex b, x, ex c)
+        | EMatchCases (a, cs) -> EMatchCases (ex a, List.map (fun (k, xs, b, p) -> (k, xs, ex b, p)) cs)
+        | EOk (t, a) -> EOk (ty t, ex a)
+        | EErr (t, a) -> EErr (ty t, ex a)
+        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild) as x -> x
+      in
+      { e with e = d }
+    in
+    let lit = function
+      | LNot (n, args, p) -> LNot (n, List.map ex args, p)
+      | LBind (x, e, p) -> LBind (x, ex e, p)
+      | LSome (x, e, p) -> LSome (x, ex e, p)
+      | LIn (xs, e, p) -> LIn (xs, ex e, p)
+      | LExpr e -> LExpr (ex e)
+    in
+    let head h = { h with hargs = List.map ex h.hargs; hagg = Option.map ex h.hagg } in
+    let cols = List.map (fun (n, t) -> (n, ty t)) in
+    List.map
+      (function
+        | DRel (r, n, cs, p) -> DRel (r, n, cols cs, p)
+        | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
+        | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
+        | DInit (n, es, p) -> DInit (n, List.map ex es, p)
+        | DFn (n, ps, e, p) -> DFn (n, cols ps, ex e, p)
+        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols cs, p)
+        | DShared (n, cs, p) -> DShared (n, cols cs, p)
+        | DParam (n, cs, p) -> DParam (n, cols cs, p)
+        | DParamConst (n, t, e, p) -> DParamConst (n, ty t, Option.map ex e, p)
+        | DType (n, t, p) -> DType (n, ty t, p)
+        | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols fs)) cs, p)
+        | DNominal (n, t, w, p) -> DNominal (n, ty t, Option.map ex w, p)
+        | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols fs, v, p)
+        | d -> d)
+      decls
+
 let expand_uses (file : string) (decls : decl list) : decl list =
   let seen = Hashtbl.create 8 in
   let instances = Hashtbl.create 8 in
@@ -2853,6 +3157,7 @@ let inline_binds (decls : decl list) : decl list =
     | ELet (y, a, b) -> names (names (y :: acc) a) b
     | EFold (a, b, y, z, c) -> names (names (names (y :: z :: acc) a) b) c
     | ERecord fs -> List.fold_left (fun acc (_, v) -> names acc v) acc fs
+    | EWith (a, fs) -> List.fold_left (fun acc (_, v) -> names acc v) (names acc a) fs
     | EMatch (a, b, y, c) -> names (names (names (y :: acc) a) b) c
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, vs, b, _) -> names (vs @ acc) b) (names acc a) cs
     | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
@@ -2883,6 +3188,7 @@ let inline_binds (decls : decl list) : decl list =
             EMatchCases (s a, List.map (fun (n, vs, b, p) -> (n, vs, s b, p)) cs)
         | EOk (t, a) -> EOk (t, s a)
         | EErr (t, a) -> EErr (t, s a)
+        | EWith (a, fs) -> EWith (s a, List.map (fun (n, v) -> (n, s v)) fs)
       in
       { e with e = d }
     in
@@ -4443,7 +4749,7 @@ let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   inference_gave_up := [];
   fixes := [];
-  let written = expand_uses file (Parser.parse_program src) in
+  let written = resolve_types (expand_uses file (Parser.parse_program src)) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
@@ -4533,6 +4839,11 @@ let compile ?(file = "") (src : string) : program =
       (function DFn (name, params, body, p) -> Some (name, (params, body, p)) | _ -> None)
       decls
   in
+  (* a call of a built-in's name is the built-in, so a function of that name
+     could never be called *)
+  List.iter
+    (fun (n, (_, _, p)) -> if List.mem n builtin_names then error p "%s is a built-in function; name this function differently" n)
+    fns;
   let shared_names = List.filter_map (function DShared (n, _, _) -> Some n | _ -> None) decls in
   List.iter
     (fun (n, (role, tys)) ->
@@ -4541,6 +4852,28 @@ let compile ?(file = "") (src : string) : program =
           error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
       | _ -> ())
     dom_rels;
+  let desktop = List.find_map (function DDesktop (n, f, i, _) -> Some (n, f, i) | _ -> None) decls in
+  let terminal = List.find_map (function DTerminal (f, _) -> Some f | _ -> None) decls in
+  if desktop <> None then begin
+    List.iter
+      (fun (n, (role, tys), sg) ->
+        match List.assoc_opt n rels with
+        | Some ri when ri.role <> role || List.map snd ri.cols <> tys ->
+            error ri.rpos "%s is the desktop host's relation; declare it as %s (or use \"std/desktop.ol\")" n sg
+        | _ -> ())
+      desktop_rels;
+    List.iter
+      (function
+        | DDesktop (_, _, _, p) when List.length (List.filter (function DDesktop _ -> true | _ -> false) decls) > 1 ->
+            error p "only one desktop declaration is allowed"
+        | DMsg (_, _, _, _, p) | DShared (_, _, p) | DServeClient (_, p) | DShare (_, _, p) ->
+            error p "a desktop app has no server: it talks to no clients and to no server"
+        | DNet n -> error n.npos "a desktop app makes no requests to the network (yet)"
+        | DExtern (_, _, p) | DPort (_, _, _, p) -> error p "a desktop app has no ports (yet); run processes with pty facts"
+        | DPartition (_, _, p) -> error p "a desktop app runs one tick at a time: no partitions"
+        | _ -> ())
+      decls
+  end;
   let enums =
     List.fold_left
       (fun acc d ->
@@ -4781,7 +5114,7 @@ let compile ?(file = "") (src : string) : program =
           match List.assoc_opt n rels with
           | Some ri when not (List.exists (fun ((r, _), _, _) -> r = n) keys_c) -> Some ((n, ks), false, ri.rpos)
           | _ -> None)
-        dom_keys
+        (dom_keys @ if desktop <> None then desktop_required_keys else [])
   in
   let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
   (* keys of the inputs that read stored tables: assumed, and checked on the
@@ -4988,7 +5321,8 @@ let compile ?(file = "") (src : string) : program =
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
-       @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ (if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ if desktop <> None then browser_keys @ desktop_keys else [])
     @ imported_keys @ stored_keys
   in
   if trace then
@@ -5723,7 +6057,7 @@ let compile ?(file = "") (src : string) : program =
   let peers = List.filter_map (function DMsg (_, pc, _, _, p) -> Some (pc, p) | _ -> None) decls in
   let side =
     match peers with
-    | [] -> ""
+    | [] -> if desktop <> None then "desktop" else ""
     | (pc, _) :: _ ->
         (match List.find_opt (fun (pc', _) -> pc' <> pc) peers with
          | Some (_, p) -> error p "a program talks either to clients (it is a server) or to a server, not both"
@@ -5797,6 +6131,8 @@ let compile ?(file = "") (src : string) : program =
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
     exts; jsons; contracts; contract_report = List.map fst contract_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
+    desktop;
+    terminal;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));

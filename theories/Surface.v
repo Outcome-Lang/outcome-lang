@@ -67,7 +67,8 @@ Proof. intros x k H E. subst. rewrite wild_not_user in H. discriminate. Qed.
 Inductive sbin : Type :=
 | SAdd | SSub | SMul | SDiv | SMod
 | SLt | SLe | SGt | SGe | SEq | SNe
-| SAnd | SOr | SConcat.
+| SAnd | SOr | SConcat
+| SOp (o : binop).   (* a core operation as it is: slice, byte, find, split, repeat *)
 
 Inductive sexpr : Type :=
 | SVar (x : string)
@@ -111,6 +112,7 @@ Definition sbin_eval (o : sbin) (a b : value) : option value :=
   | SAnd, VBool x, VBool y => Some (VBool (x && y))
   | SOr, VBool x, VBool y => Some (VBool (x || y))
   | SConcat, VStr x, VStr y => Some (VStr (String.append x y))
+  | SOp o, x, y => eval_binop o x y
   | _, _, _ => None
   end.
 
@@ -365,6 +367,7 @@ Definition tr_bin (o : sbin) (a b : expr) : expr :=
   | SAnd => EBin OAnd a b
   | SOr => EBin OOr a b
   | SConcat => EBin OConcat a b
+  | SOp o => EBin o a b
   end.
 
 (** A call: the arguments into temporaries, then the parameters, the last

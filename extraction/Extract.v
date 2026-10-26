@@ -4,7 +4,8 @@
     property, key, answer, liveness and flow checks, and their cached forms
     from [Cache.v]), one reaction ([tick]) and the ways of running it that are
     proved to compute the same thing (the incremental tick through its carried
-    state, [IncrState.ist_tick]; parallel and partition-local ticks,
+    state, [IncrState.ist_tick], on relation ids once a tick has run ([IdMap]);
+    parallel and partition-local ticks,
     [Parallel.v], [Partition.v], [PLocal.v]), the outcome monitors, the
     platform's input facts and wire format, and replication ([share_all],
     [conn_sync] and the rest of [Replica.v] and [Share.v]). The list at the
@@ -36,7 +37,12 @@
     [str_rewrite] (character-wise rewriting, defined over character lists) runs
     as a buffer loop; it is used by [escape] and by the [lower] and [upper]
     built-ins; [runtime/test/escape_agrees.ml] checks [escape] against the
-    list-based [escape_ref] on random strings. [Props.refute_fuel], a
+    list-based [escape_ref] on random strings. The byte-string built-ins
+    ([Expr.str_slice], [str_slice_chars], [str_byte], [str_of_byte], [str_find], [str_splits],
+    [str_repeat], defined on byte lists) run as OCaml string operations;
+    [runtime/test/bytes_agrees.ml] checks each against its list-based
+    definition ([slice_l], [cslice_l], [byte_l], [of_byte_l], [find_l], [split_l],
+    [repeat_l]). [Props.refute_fuel], a
     constant in Rocq, runs as a mutable budget (see its realization below). *)
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
@@ -86,6 +92,81 @@ Extract Constant url_dec =>
        incr i
      done;
      Buffer.contents b)".
+
+(* The byte-string built-ins ([Expr.v]: [slice], [byte], [from_byte],
+   [find], [split], [repeat]) as OCaml's own string operations, instead of
+   the definitions' byte lists. Integer arguments are exact (Zarith), so they
+   are compared as big integers before any becomes an OCaml int; every int
+   computed is at most the string's length. [repeat] raises Out_of_memory
+   when its result could not be an OCaml string at all (the definition's
+   value has more than [Sys.max_string_length] bytes).
+   [runtime/test/bytes_agrees.ml] checks each against its definition. *)
+Extract Constant str_slice =>
+  "(fun s i n ->
+     let lo = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi = Big_int_Z.min_big_int (Big_int_Z.add_big_int i n) (Big_int_Z.big_int_of_int (String.length s)) in
+     if Big_int_Z.lt_big_int lo hi then
+       let lo = Big_int_Z.int_of_big_int lo in String.sub s lo (Big_int_Z.int_of_big_int hi - lo)
+     else """")".
+(* By characters: the byte offsets of character [max i 0] and of character
+   [i + n] (or the end), found by scanning the bytes that begin one. *)
+Extract Constant str_slice_chars =>
+  "(fun s i n ->
+     let len = String.length s in
+     let lo_t = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi_t = Big_int_Z.add_big_int i n in
+     let lim = Big_int_Z.big_int_of_int (len + 1) in
+     if Big_int_Z.le_big_int hi_t lo_t || Big_int_Z.le_big_int lim lo_t then """" else
+     let lo_k = Big_int_Z.int_of_big_int lo_t in
+     let hi_k = if Big_int_Z.lt_big_int hi_t lim then Big_int_Z.int_of_big_int hi_t else len + 1 in
+     let cont c = let b = Char.code c in b >= 128 && b <= 191 in
+     let rec start k j cnt =
+       if j >= len then len
+       else if cont (String.get s j) then start k (j + 1) cnt
+       else if cnt = k then j else start k (j + 1) (cnt + 1) in
+     let lo = start lo_k 0 0 in
+     let hi = start (hi_k - lo_k) lo 0 in
+     String.sub s lo (hi - lo))".
+Extract Constant str_byte =>
+  "(fun s i ->
+     if Big_int_Z.sign_big_int i >= 0 && Big_int_Z.lt_big_int i (Big_int_Z.big_int_of_int (String.length s))
+     then Big_int_Z.big_int_of_int (Char.code (String.get s (Big_int_Z.int_of_big_int i)))
+     else Big_int_Z.big_int_of_int (-1))".
+Extract Constant str_of_byte =>
+  "(fun n ->
+     if Big_int_Z.sign_big_int n >= 0 && Big_int_Z.le_big_int n (Big_int_Z.big_int_of_int 255)
+     then String.make 1 (Char.chr (Big_int_Z.int_of_big_int n)) else """")".
+Extract Constant str_find =>
+  "(fun s sub from ->
+     let n = String.length s and m = String.length sub in
+     let start =
+       if Big_int_Z.sign_big_int from <= 0 then 0
+       else if Big_int_Z.le_big_int from (Big_int_Z.big_int_of_int n) then Big_int_Z.int_of_big_int from
+       else n + 1 in
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sub j && at i (j + 1)) in
+     let rec go i = if i + m > n then -1 else if at i 0 then i else go (i + 1) in
+     Big_int_Z.big_int_of_int (go start))".
+Extract Constant str_splits =>
+  "(fun s sep ->
+     let n = String.length s and m = String.length sep in
+     if m = 0 then [s] else
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sep j && at i (j + 1)) in
+     let rec go start i acc =
+       if i + m > n then List.rev (String.sub s start (n - start) :: acc)
+       else if at i 0 then go (i + m) (i + m) (String.sub s start (i - start) :: acc)
+       else go start (i + 1) acc in
+     go 0 0 [])".
+Extract Constant str_repeat =>
+  "(fun s n ->
+     let m = String.length s in
+     if m = 0 || Big_int_Z.sign_big_int n <= 0 then """"
+     else if not (Big_int_Z.is_int_big_int n) || Big_int_Z.int_of_big_int n > Sys.max_string_length / m then raise Out_of_memory
+     else begin
+       let k = Big_int_Z.int_of_big_int n in
+       let b = Bytes.create (k * m) in
+       for j = 0 to k - 1 do Bytes.blit_string s 0 b (j * m) m done;
+       Bytes.unsafe_to_string b
+     end)".
 
 (* String length and the conversion of a length to an integer, as OCaml's
    own operations instead of the definitions' unary recursion (which would
@@ -142,6 +223,7 @@ Extraction "runtime/core/oc_core.ml"
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
+  str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
   json_get jparse json_enc
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog

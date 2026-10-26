@@ -1,0 +1,46 @@
+# Builds ol-desktop, the native host of desktop apps, on macOS (Apple
+# silicon): the host with the GMP it links beside it, so it runs without
+# Homebrew. An app (.olapp) is the same file on every OS; packaged with this
+# host it is a program of its own (ol-desktop APP.olapp --package OUT).
+name: desktop-macos
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: brew install gmp pkg-config
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.3"
+
+      - run: opam install -y dune zarith
+
+      - name: build
+        working-directory: runtime
+        run: OL_DESKTOP=1 opam exec -- dune build desktop/ol_desktop.exe
+
+      - name: package
+        run: |
+          mkdir -p out
+          cp runtime/_build/default/desktop/ol_desktop.exe out/ol-desktop
+          chmod +w out/ol-desktop
+          gmp=$(otool -L out/ol-desktop | awk '/libgmp/ {print $1}')
+          echo "links $gmp"
+          cp "$(realpath "$gmp")" out/libgmp.10.dylib
+          chmod +w out/libgmp.10.dylib
+          install_name_tool -id @executable_path/libgmp.10.dylib out/libgmp.10.dylib
+          install_name_tool -change "$gmp" @executable_path/libgmp.10.dylib out/ol-desktop
+          codesign --force -s - out/libgmp.10.dylib
+          codesign --force -s - out/ol-desktop
+          otool -L out/ol-desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ol-desktop-macos-arm64
+          path: out/
