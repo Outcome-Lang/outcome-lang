@@ -66,14 +66,12 @@
     }
     drag = null;
   };
-  let lastLabel = "";
-  const labelOf = el => el.dataset.dragLabel || (el.innerText || "").trim().split("\n")[0];
-  const ghostOf = (label, hint) => {
+  const ghostOf = el => {
     const g = document.createElement("div");
     g.className = "ol-drag-ghost";
-    g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint"></div>';
+    const label = el.dataset.dragLabel || (el.innerText || "").trim().split("\n")[0];
+    g.innerHTML = '<div class="ol-drag-title"></div><div class="ol-drag-hint">Drop outside the window to open it in a new one</div>';
     g.firstChild.textContent = label;
-    g.lastChild.textContent = hint || "Drop outside the window to open it in a new one";
     Object.assign(g.style, {
       position: "fixed", left: "0", top: "0", zIndex: "2147483647", pointerEvents: "none",
       padding: "9px 13px", borderRadius: "10px", maxWidth: "280px",
@@ -100,7 +98,7 @@
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < THRESHOLD) return;
       drag.moved = true;
-      drag.ghost = ghostOf(lastLabel = labelOf(drag.el));
+      drag.ghost = ghostOf(drag.el);
       drag.el.classList.add("ol-dragging");
       document.documentElement.classList.add("ol-drag-active");
       window.getSelection && window.getSelection().removeAllRanges();
@@ -113,21 +111,6 @@
     }
     if (!drag.out) drag.ghost.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 12}px) rotate(-2deg)`;
   }, true);
-  // The host, while a window torn off from this one is dragged back over it:
-  // "in" (x, y in device pixels in the window) shows the label again, "out"
-  // hides it, "end" (let go over this window: the tear-off is undone) too.
-  let back = null;
-  host._drag = (phase, x, y) => {
-    if (phase === "in") {
-      if (!back) back = ghostOf(lastLabel, "Let go to keep it in this window");
-      const r = window.devicePixelRatio || 1;
-      back.style.opacity = "1";
-      back.style.transform = `translate(${x / r + 14}px, ${y / r + 12}px) rotate(-2deg)`;
-    } else if (back) {
-      back.remove();
-      back = null;
-    }
-  };
   document.addEventListener("pointerup", endDrag, true);
   document.addEventListener("pointercancel", endDrag, true);
   document.addEventListener("lostpointercapture", e => { if (drag && drag.out) endDrag(); }, true);
