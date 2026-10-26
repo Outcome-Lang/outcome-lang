@@ -524,6 +524,11 @@ let () =
       Printf.printf "wrote %s: desktop app %S (%d widgets); run it with ol-desktop %s
 " out name
         (List.length app.Olart.widgets) out
+  | _ :: "fuzz" :: file :: rest ->
+      (* random event sequences, checking the program's stuck_* monitors (src/fuzz.ml) *)
+      let p = compile file in
+      let st = Fuzz.main (Fuzz.parse_args rest) ~file p in
+      if st.Fuzz.hits <> [] then exit 1
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -696,5 +701,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2

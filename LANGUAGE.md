@@ -859,6 +859,48 @@ Examples:
 - Friendzi: every lobby's results screen moves on by its deadline
   (`eventually stage(l, "results", r, e), e > 0 => go(l, _) || closing(l) by e on clock.`).
 
+### Stuck states, tested: `ol fuzz` and `stuck_` views
+
+What no `eventually` states yet (a desktop app's host has no `time`; a stuck state may be
+a fact that should go, rather than one that should come) can be tested instead. A view
+whose name starts with `stuck_` is a monitor: it must be empty once the app has been left
+alone for a while.
+
+```
+// a tab shown working while its output has been quiet for two minutes
+view stuck_working(id: int)
+stuck_working(i) :- working(i, _), last_out(i, t), clock(ms), ms - t > 120000.
+// a ping for a tab that is gone
+view stuck_ping(id: int)
+stuck_ping(i) :- unseen(i, _, _), not tab(i, _, _, _, _, _).
+```
+
+`ol fuzz FILE` compiles the program and runs seeded random sequences of events through it,
+one event per tick as the host gives them, on the verified incremental tick. A few times
+per sequence it forks a quiet period: no one acts and no process prints; the host only
+finishes what the program asked of it (every command it ran ends, every process it stopped
+reports so) and its clock ticks (`--quiet 40` ticks `--quiet-ms 5000` apart: 200 s). Then
+every `stuck_` view must be empty. A monitor that is not, or a tick that runs out of fuel,
+is reported with its events, shrunk (delta debugging) to a short sequence that still does
+it, and the seed that reproduces it (`--seed N --runs 1`; `--watch rel1,rel2` shows how
+those relations change along the shrunk sequence).
+
+The events follow the program: the page is drawn and what it shows is acted on (buttons and
+`data-click` elements, forms with their named fields, `data-keys`, `data-edit`,
+`data-drag-out` and `data-drop`), now and then on the page as drawn a tick earlier; the
+processes (`pty` facts) print, report, exit and stop; commands, files and folder pickers
+are answered later, in any order, sometimes failing; windows open and close; and the app
+quits and starts again now and then (`boot`: nothing it was waiting for survives, see
+`--no-restart`). Strings come from the program's own constants and a few paths and words,
+numbers from the state. `-v` says how often each event came and which state relations no
+run reached (the parts of the program the runs did not explore). Because monitors are
+checked only after a quiet period, they can be plain: `stuck_wt(w) :- wt_state(w,
+Creating, _).` says that a worktree is never still being created once git has long
+finished.
+
+A fuzzed sequence is no proof: a monitor that stays empty says only that these runs did
+not get stuck. One that can be stated with `eventually` is better proved.
+
 ## The HTTP platform
 
 The runtime hands the verified core one raw event per tick: the request's method, target,
