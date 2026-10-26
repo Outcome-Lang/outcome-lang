@@ -165,3 +165,123 @@ Proof.
   { apply Nat.mul_le_mono; [exact LX |]. apply Nat.add_le_mono_l. apply Nat.mul_le_mono_r. lia. }
   unfold round_cost. fold sg. rewrite E0, E1 in *. lia.
 Qed.
+
+(** ** What the universe holds *)
+
+Lemma universe_vsize : forall rs B H Sb Nb f v, gsize rs = Some H -> dsize B <= Sb -> length B <= Nb ->
+  In f (universe_with (gens rs B) rs B) -> In v (snd f) -> vsize v <= usize rs H Sb Nb.
+Proof.
+  intros rs B H Sb Nb f v Hg HS HN Hin Hv.
+  assert (HG : forall f v, In f (gens rs B) -> In v (snd f) -> vsize v <= beval (sg2 Sb Nb) H).
+  { intros g w Hf Hw. unfold gens in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
+    apply filter_In in Hr as [Hr Hgen].
+    destruct (gsize_sound rs H r Hg Hr Hgen) as [hr [Ehr Bhr]].
+    eapply Nat.le_trans; [| apply Bhr].
+    eapply (rule_hsize_sound r hr B (sg2 Sb Nb) Ehr); [exact HS | exact HN | exact Hf | exact Hw]. }
+  unfold universe_with in Hin. unfold usize.
+  apply in_app_or in Hin as [Hin | Hin]; [pose proof (dsize_in B f v Hin Hv); lia |].
+  apply in_app_or in Hin as [Hin | Hin]; [pose proof (HG f v Hin Hv); lia |].
+  apply in_flat_map in Hin as [r [_ Hin]]. apply in_map_iff in Hin as [vs [<- Hvs]].
+  pose proof (tuples_sound _ _ _ Hvs v Hv) as Hvv.
+  apply in_app_or in Hvv as [Hvv | Hvv].
+  - apply in_flat_map in Hvv as [g [Hg' Hw]]. pose proof (dsize_in B g v Hg' Hw). lia.
+  - apply in_app_or in Hvv as [Hvv | Hvv].
+    + apply in_flat_map in Hvv as [g [Hg' Hw]]. pose proof (HG g v Hg' Hw). lia.
+    + pose proof (vmax_in _ _ Hvv). lia.
+Qed.
+
+Lemma universe_width : forall rs B f, In f (universe_with (gens rs B) rs B) ->
+  length (snd f) <= Nat.max (amax B) (hmax rs).
+Proof.
+  intros rs B f Hin. unfold universe_with in Hin.
+  apply in_app_or in Hin as [Hin | Hin]; [pose proof (amax_in B f Hin); lia |].
+  apply in_app_or in Hin as [Hin | Hin]; [pose proof (amax_in _ f Hin); pose proof (gens_amax rs B); lia |].
+  apply in_flat_map in Hin as [r [Hr Hin]]. apply filter_In in Hr as [Hr _].
+  apply in_map_iff in Hin as [vs [<- Hvs]]. simpl.
+  pose proof (hmax_in rs r Hr) as Hh. unfold harity in Hh. rewrite (tuples_len _ _ _ Hvs). lia.
+Qed.
+
+Lemma gens_head : forall rs B f, In f (gens rs B) -> exists r, In r rs /\ fst f = head r.
+Proof.
+  intros rs B f Hf. unfold gens in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
+  apply filter_In in Hr as [Hr _]. exists r. split; [exact Hr | eapply gcover_head; eauto].
+Qed.
+
+Lemma universe_name : forall rs B f, In f (universe_with (gens rs B) rs B) ->
+  String.length (fst f) <= Nat.max (nmax B) (hname rs).
+Proof.
+  intros rs B [fr fvs] Hin. cbn [fst]. unfold universe_with in Hin.
+  apply in_app_or in Hin as [Hin | Hin]; [pose proof (nmax_in B _ Hin); simpl in *; lia |].
+  apply in_app_or in Hin as [Hin | Hin].
+  - destruct (gens_head rs B _ Hin) as [r [Hr Eh]]. simpl in Eh. rewrite Eh.
+    pose proof (hname_in rs r Hr). lia.
+  - apply in_flat_map in Hin as [r [Hr Hin]]. apply filter_In in Hr as [Hr _].
+    apply in_map_iff in Hin as [vs [Ev _]]. injection Ev as Er _. rewrite <- Er.
+    pose proof (hname_in rs r Hr). lia.
+Qed.
+
+(** ** A stratum *)
+
+Lemma le_mul_l : forall k R, 1 <= k -> R <= k * R.
+Proof. intros k R H. rewrite <- (Nat.mul_1_l R) at 1. apply Nat.mul_le_mono_r. exact H. Qed.
+
+Fixpoint sat_b (fuel : nat) (ro : bool) (rs : list rule) (d : db) (b : nat) : res (option db) :=
+  match fuel with
+  | O => ROk None b
+  | S n =>
+      rbind (round_b rs d b) (fun dc b =>
+        if negb ro then ROk (Some (fst dc)) b
+        else if snd dc then sat_b n ro rs (fst dc) b else ROk (Some d) b)
+  end.
+
+Lemma sat_b_le : forall D rs B cs H fuel d,
+  rules_ok D rs -> gen_isolated rs -> rules_cost rs = Some cs -> gsize rs = Some H ->
+  StronglySorted flt d -> sub (in_db B) (in_db d) -> framed rs (in_db B) (in_db d) ->
+  incl d (universe_with (gens rs B) rs B) ->
+  let U := ucount rs (length B) (amax B) in
+  let Su := usize rs H (dsize B) (length B) in
+  let R := round_cost rs cs (Nat.max (nmax B) (hname rs)) (Nat.max (amax B) (hmax rs)) Su U in
+  costs_le (sat_b fuel (reads_own rs) rs d) (Some (saturate_ref fuel rs d)) ((S U - length d) * R).
+Proof.
+  intros D rs B cs H fuel. induction fuel as [|fuel IH]; intros d Hok Hiso Hc Hg Hs HBd HFd Hinc U Su R.
+  - cbn [sat_b saturate_ref]. eapply le_weaken; [bstep | apply Nat.le_0_l].
+  - cbn [sat_b saturate_ref].
+    assert (LU : length d <= U).
+    { eapply Nat.le_trans; [apply NoDup_incl_length; [apply sorted_nodup; exact Hs | exact Hinc] |].
+      apply universe_with_length. }
+    assert (Hround : costs_le (round_b rs d) (Some (apply_all d rs d)) R).
+    { apply round_b_le; [exact Hc | exact Hs | | exact LU | | | | | ].
+      - apply dsize_le. intros f v Hf Hv. eapply universe_vsize; [exact Hg | apply le_n | apply le_n | apply Hinc; exact Hf | exact Hv].
+      - apply nmax_le. intros f Hf. apply universe_name. apply Hinc. exact Hf.
+      - apply amax_le. intros f Hf. apply universe_width. apply Hinc. exact Hf.
+      - lia.
+      - lia.
+      - intros f v Hf Hv. apply rules_iff in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
+        eapply universe_vsize; [exact Hg | apply le_n | apply le_n | | exact Hv].
+        eapply step_in_universe_with; eauto. apply gens_covers. }
+    pose proof (step_framed rs B d HFd) as HFd'.
+    destruct (apply_all_spec d rs d) as [Hall [_ [Hsort [_ Hgrow]]]].
+    destruct (apply_all d rs d) as [d' ch] eqn:Ea. simpl in Hall, Hsort, Hgrow, HFd'.
+    destruct (negb (reads_own rs)) eqn:Ero.
+    + pose proof (le_mul_l (S U - length d) R ltac:(lia)).
+      eapply le_weaken; [eapply rbind_some_le; [exact Hround | bstep] | lia].
+    + destruct ch.
+      * specialize (Hgrow eq_refl).
+        assert (Hinc' : incl d' (universe_with (gens rs B) rs B)).
+        { intros f Hf. apply Hall in Hf as [Hf | Hf]; auto.
+          apply in_flat_map in Hf as [r [Hr Hf]]. eapply step_in_universe_with; eauto. apply gens_covers. }
+        assert (HBd' : sub (in_db B) (in_db d')) by (intros f Hf; apply Hall; left; apply HBd; exact Hf).
+        pose proof (IH d' Hok Hiso Hc Hg (Hsort Hs) HBd' HFd' Hinc') as Hr.
+        fold U Su R in Hr.
+        assert (LU' : length d' <= U).
+        { eapply Nat.le_trans; [apply NoDup_incl_length; [apply sorted_nodup; apply Hsort; exact Hs | exact Hinc'] |].
+          apply universe_with_length. }
+        eapply le_weaken; [eapply rbind_some_le; [exact Hround | exact Hr] |].
+        assert ((S U - length d') * R + R <= (S U - length d) * R).
+        { replace ((S U - length d) * R) with ((S U - length d') * R + (length d' - length d) * R)
+            by (rewrite <- Nat.mul_add_distr_r; f_equal; lia).
+          apply Nat.add_le_mono_l. rewrite <- (Nat.mul_1_l R) at 1. apply Nat.mul_le_mono_r. lia. }
+        lia.
+      * pose proof (le_mul_l (S U - length d) R ltac:(lia)).
+        eapply le_weaken; [eapply rbind_some_le; [exact Hround | bstep] | lia].
+Qed.
