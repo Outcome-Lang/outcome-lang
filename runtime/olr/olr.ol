@@ -79,7 +79,8 @@ hr { border: 1px solid #808080; margin: 0.5em 0 }
 center { text-align: center }
 button, input, select, textarea { display: inline-block; font-size: 13.33px; font-family: sans-serif; font-weight: normal;
   line-height: normal; color: #000; letter-spacing: normal; text-transform: none }
-button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default }
+button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default;
+  display: inline-flex; align-items: center; justify-content: center }
 input, select { padding: 1px 2px; border: 2px solid #767676; background-color: #fff; width: 150px; white-space: pre }
 textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px; height: 36px }
 input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; margin: 3px 3px 3px 4px }

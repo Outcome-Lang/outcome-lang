@@ -355,8 +355,9 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
     else if pf.mode == 0 then
       let fl = flush_flow(p0, o0) in
       let w = clamp_w(if ew >= 0 then ew else avail, lo, hi) in
-      let mlx = if ew >= 0 && r.ml.0 == u_auto() && r.mr.0 == u_auto() then (cbw - w) / 2
-                else if ew >= 0 && r.ml.0 == u_auto() then cbw - w - mr else ml in
+      // auto margins take what the width (or max-width) leaves
+      let mlx = if w < avail && r.ml.0 == u_auto() && r.mr.0 == u_auto() then (cbw - w) / 2
+                else if w < avail && r.ml.0 == u_auto() then cbw - w - mr else ml in
       (p: fl.0, o: fl.1, role: 0, x: pf.cl + mlx, yy: pf.ct + fl.0.c.cy + mt, w: w, hbb: eh, align: 1, autoh: eh < 0,
        ml: mlx)
     else if pf.mode == 1 then
@@ -426,7 +427,11 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
              else if r.disp == 6 || r.disp == 7 then 3 else 0 in
   let w = pl0.w in
   let cw = max2(w - hor, 0) in
-  let hdef0 = if pl0.hbb >= 0 then max2(pl0.hbb - ver, 0) else -1 in
+  // (a flex row of no set height is as tall as its tallest item: known now,
+  // so the items it stretches lay out at that height)
+  let hdef0 = if pl0.hbb >= 0 then max2(pl0.hbb - ver, 0)
+              else if mode == 1 && x.k.n > 0 && !r.wrap then x.k.mih
+              else -1 in
   // a run of text: its lines
   let nowrap = x.inh.ws == 1 || x.inh.ws == 2 in
   let tl = if mode == 4 then wrap(x.txt.rwords, x.txt.space, cw, nowrap) else (nil<(int, str, int)>, 0) in

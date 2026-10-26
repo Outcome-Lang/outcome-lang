@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>olr notes</title>
+<style>
+  :root { --bg: #0f1218; --panel: #161b24; --line: #252c3a; --text: #e3e8f0; --dim: #8a93a6; --accent: #7cc4fa; --ok: #6fd99a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  #app { height: 100%; }
+  .app { display: flex; flex-direction: column; gap: 18px; max-width: 640px; height: 100%; margin: 0 auto; padding: 28px 24px; }
+  .top { display: flex; align-items: baseline; gap: 12px; }
+  .top h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: .02em; }
+  .sub { color: var(--dim); font-size: 13px; }
+  .add { display: flex; gap: 8px; }
+  .add input { flex: 1; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 12px; font: inherit; width: auto; }
+  .add input:focus { border-color: var(--accent); }
+  .go { background: var(--accent); color: #08131d; border: none; border-radius: 8px; padding: 0 18px; font: 600 14px "Segoe UI", sans-serif; }
+  .go:hover { background: #a3d6ff; }
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; flex: 1; overflow-y: auto; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; }
+  .row:hover { border-color: #3a4558; }
+  .check { width: 22px; height: 22px; border-radius: 6px; border: 2px solid var(--dim); background: transparent; color: var(--bg);
+    padding: 0; font: 700 13px "Segoe UI", sans-serif; display: grid; place-items: center; }
+  .done .check { background: var(--ok); border-color: var(--ok); }
+  .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .done .text { color: var(--dim); }
+  .del { background: none; border: none; color: var(--dim); font-size: 18px; padding: 0 4px; }
+  .del:hover { color: #f2777a; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 8px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+    display: flex; flex-direction: column; }
+  .stat b { font-size: 22px; }
+  .stat span { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+  .wide b { color: var(--accent); }
+</style>
+</head>
+<body><div id="app"></div></body>
+</html>
