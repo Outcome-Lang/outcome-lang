@@ -72,6 +72,11 @@ let tokenize (src : string) : (token * pos) array =
       let p = pos_at !i in
       let start = !i in
       while !i < n && is_ident src.[!i] do incr i done;
+      (* todo#missing: a view the compiler makes for todo (Elab.desugar_updates) *)
+      if !i + 1 < n && src.[!i] = '#' && is_ident_start src.[!i + 1] then begin
+        incr i;
+        while !i < n && is_ident src.[!i] do incr i done
+      end;
       let s = String.sub src start (!i - start) in
       emit (if List.mem s keywords then KW s else IDENT (intern s)) p
     end

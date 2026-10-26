@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report]
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
@@ -30,6 +30,11 @@
    of the search for eventually certificates, OL_LIVE_SECS): only step
    budgets bound the proofs, so the result does not depend on the machine or
    its load (for CI). OL_DETERMINISTIC=1 does the same.
+   --report prints the requirements: for each state relation what keeps its
+   facts across ticks, what wins when an update and a delete meet, its key and
+   the properties about it; for each request or route whether it is answered
+   and the properties about who may run it; each proved, checked on every
+   tick, or not declared.
    --show-core prints what the verified checkers were handed, exactly: the
    properties, keys, answers and eventually statements as the compiler
    translated them, and the core rules (LANGUAGE.md, "What was proved").
@@ -107,6 +112,12 @@ let unproved (p : Elab.program) = List.length p.Elab.keys + List.length p.Elab.a
 
 let strict file (p : Elab.program) =
   let n = unproved p in
+  if p.Elab.div_report <> [] then begin
+    Printf.eprintf "%s: --strict: %d division%s whose divisor may be 0:\n" file (List.length p.Elab.div_report)
+      (if List.length p.Elab.div_report = 1 then "" else "s");
+    List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.div_report;
+    exit 1
+  end;
   if n > 0 then begin
     Printf.eprintf "%s: --strict: %d outcome%s not proved (marked checked); prove %s or drop --strict\n" file n
       (if n = 1 then " is" else "s are") (if n = 1 then "it" else "them");
@@ -280,6 +291,8 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
    if n > 0 then
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
+  List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" l) p.Elab.div_report;
+  List.iter (fun (u, l) -> if u then pr "WARNING: not declared: %s (ol check --report lists every requirement)\n" l) p.Elab.requirements;
   if p.Elab.live_report <> [] then begin
     pr
       "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";
@@ -295,7 +308,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
 
 (* The client program a server serves, compiled and checked like the server,
    and checked to agree with it on every message. *)
-let client_of file (p : Elab.program) =
+let client_of ?(strict_ = false) file (p : Elab.program) =
   match p.Elab.client_file with
   | None -> None
   | Some (f, pos) ->
@@ -305,6 +318,9 @@ let client_of file (p : Elab.program) =
         exit 1
       end;
       let c = compile path in
+      (* --strict covers the client too: checking it alone or through its
+         server gives the same answer *)
+      if strict_ then strict path c;
       let cache = !cache_note in
       let errs, report = Elab.check_pair p c in
       if errs <> [] then begin
@@ -445,8 +461,13 @@ let () =
       summary ~cache:!cache_note p;
       cost_report file p;
       if List.mem "--show-core" rest then show_core p;
+      if List.mem "--report" rest then begin
+        (* what the program says of its state and requests, and what it leaves unsaid *)
+        print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
+        List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
+      end;
       if List.mem "--strict" rest then strict file p;
-      ignore (client_of file p)
+      ignore (client_of ~strict_:(List.mem "--strict" rest) file p)
   | _ :: "build" :: file :: out :: rest ->
       (* a desktop app: compiled and proved here, once; the native host only runs it *)
       let p = compile file in
@@ -638,7 +659,7 @@ let () =
       let p = compile file in
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
-      let client = client_of file p in
+      let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
         | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->
@@ -675,5 +696,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
       exit 2

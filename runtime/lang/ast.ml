@@ -52,6 +52,7 @@ type sty =
   | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
   | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
   | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyResult of sty * sty (* result<T, E>: ok(x) or err(e) *)
   | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
@@ -64,6 +65,7 @@ let rec show_sty = function
   | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
   | TyEnum n -> n
   | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyResult (a, b) -> "result<" ^ show_sty a ^ ", " ^ show_sty b ^ ">"
   | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
@@ -90,6 +92,11 @@ and expr_desc =
   | EField of expr * string (* r.title *)
   | ENone of sty (* none<T> *)
   | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
+  | EMatchCases of expr * (string * string list * expr * pos) list
+      (* match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases, every
+         case once (Elab.match_plan) *)
+  | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
+  | EErr of sty * expr (* err<T>(e): a result<T, E> *)
 
 type literal =
   | LNot of string * expr list * pos
@@ -103,6 +110,9 @@ type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos 
 
 type role = RInput | RState | RView | ROutput
 
+(* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
+type route_seg = RLit of string | RParam of string * sty
+
 type decl =
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
@@ -110,10 +120,19 @@ type decl =
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
   | DType of string * sty * pos (* [type point = (x: int, y: int).]: a name for a type, in this file *)
+  | DUnion of string * (string * (string * sty) list) list * pos
+      (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
+  | DNominal of string * sty * expr option * pos
+      (* [newtype UserId = int.], [refine Title = str where len(value) > 0.] *)
+  | DRoute of string * route_seg list * (string * sty) list * string * pos
+      (* [route POST "/toggle/{id: TodoId}" form(note: str) => toggle.]: method, path, form
+         fields, the view of the requests it decodes (Elab.expand_routes) *)
   | DUpdate of string * head * literal list
-      (* [change R(...) :- ...], [delete R(...) :- ...], [add R(...) :- ...]: next rules for a
-         state relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
+      (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
+         relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
   | DKeep of string * pos (* [keep R.] *)
+  | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)

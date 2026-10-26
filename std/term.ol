@@ -213,7 +213,7 @@ fn put_text(s0: scr, t0: str) =
     write(s, slice_chars(t, 0, room - 1) ++ slice_chars(t, n - 1, 1), room)
   else
     let first = write(s, slice_chars(t, 0, room), room) in
-    let cols = s.v.cols in
+    let cols = if s.v.cols > 0 then s.v.cols else 1 in
     let pieces = (n - room + cols - 1) / cols in
     fold rev(enumerate(times(pieces, 100000))) from first with (e, a) =>
       let piece = slice_chars(t, room + e.0 * cols, cols) in

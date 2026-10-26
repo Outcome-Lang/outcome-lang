@@ -85,6 +85,9 @@ Proof. intros G G' lits H. unfold theory0. cbv zeta. rewrite (fm_contra_ext G G'
 Lemma theory_ext : forall G G' lits, aenv_eq G G' -> theory G lits = theory G' lits.
 Proof. intros G G' lits H. unfold theory. rewrite !(theory0_ext G G' _ H). reflexivity. Qed.
 
+Lemma theory_full_ext : forall G G' lits, aenv_eq G G' -> theory_full G lits = theory_full G' lits.
+Proof. intros G G' lits H. unfold theory_full. rewrite (theory_ext G G' _ H). reflexivity. Qed.
+
 Lemma prune_ext : forall G G' lits h, aenv_eq G G' -> prune G lits h = prune G' lits h.
 Proof.
   intros G G' lits h H. induction h as [| | l | a IHa b IHb | a IHa b IHb]; cbn [prune]; try reflexivity.
@@ -97,7 +100,7 @@ Lemma refute_go_ext : forall fuel budget G G' lits todo, aenv_eq G G' ->
 Proof.
   intros fuel. induction fuel as [|n IH]; intros budget G G' lits todo H; [reflexivity |].
   destruct budget as [|k]; [reflexivity |].
-  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_ext G G' _ H); reflexivity |].
+  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_full_ext G G' _ H); reflexivity |].
   destruct h as [| | l | a b | a b].
   - apply IH; exact H.
   - reflexivity.
@@ -505,11 +508,13 @@ Definition props_ok_c (c : cache) (p : prog) (I : props) : bool :=
   forallb (prop_wf (decls p)) I
   && forallb (fun r =>
        match check_body (decls p) [] (body r) with
-       | Some _ => forallb (fun pr => cached c (prop_ob (decls p) I r pr)) (props_of I (head r))
+       | Some _ =>
+           (* an aggregate's sum or count is not a cached obligation: Props.alt_ok *)
+           forallb (fun pr => cached c (prop_ob (decls p) I r pr) || alt_ok (decls p) I r pr) (props_of I (head r))
        | None => false
        end) (concat (strata p) ++ next_rules p).
 
-Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+Lemma prop_obs_sound0 : forall c D I r prs, cache_ok c ->
   match check_body D [] (body r) with
   | Some _ => forallb (fun pr => cached c (prop_ob D I r pr)) prs
   | None => false
@@ -522,6 +527,24 @@ Proof.
   intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
   rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
   apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H. exact H.
+Qed.
+
+Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+  match check_body D [] (body r) with
+  | Some _ => forallb (fun pr => cached c (prop_ob D I r pr) || alt_ok D I r pr) prs
+  | None => false
+  end = true ->
+  match check_body D [] (body r) with
+  | Some G => forallb (fun pr => match prove_prop D I r G pr with None => true | Some _ => alt_ok D I r pr end) prs
+  | None => false
+  end = true.
+Proof.
+  intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
+  rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
+  apply orb_true_iff in H as [H | H].
+  - apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H.
+    destruct (prove_prop D I r G pr); [discriminate | reflexivity].
+  - destruct (prove_prop D I r G pr); [exact H | reflexivity].
 Qed.
 
 Theorem props_ok_c_sound : forall c p I, cache_ok c -> props_ok_c c p I = true -> props_ok p I = true.
@@ -543,7 +566,7 @@ Theorem next_ok_c_sound : forall c p I N, cache_ok c -> next_ok_c c p I N = true
 Proof.
   intros c p I N Hc H. unfold next_ok_c in H. apply andb_true_iff in H as [Hwf Hr].
   unfold next_ok. rewrite Hwf. simpl. rewrite forallb_forall in *. intros r Hin.
-  exact (prop_obs_sound c _ I r _ Hc (Hr r Hin)).
+  exact (prop_obs_sound0 c _ I r _ Hc (Hr r Hin)).
 Qed.
 
 Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (rel * list nat))
@@ -574,7 +597,8 @@ Fixpoint derived_keys_ok_c (c : cache) (p : prog) (I : props) (K0 Kd : list (rel
   | [] => true
   | (R, ks) :: rest =>
       match role_of (decls p) R with Some Derived | Some Output => true | _ => false end
-      && key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+      && (key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+          || key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (unfolded p))
       && derived_keys_ok_c c p I (K0 ++ [(R, ks)]) rest
   end.
 
@@ -584,7 +608,8 @@ Proof.
   intros c p I K0 Kd Hc. revert K0. induction Kd as [|[R ks] Kd IH]; intros K0 H; [reflexivity |].
   cbn [derived_keys_ok_c] in H. cbn [derived_keys_ok].
   apply andb_true_iff in H as [H Hrest]. apply andb_true_iff in H as [Hrole Hk].
-  rewrite Hrole, (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk), (IH _ Hrest). reflexivity.
+  rewrite Hrole, (IH _ Hrest). apply orb_true_iff in Hk as [Hk | Hk];
+    rewrite (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk); [reflexivity | rewrite orb_true_r; reflexivity].
 Qed.
 
 Definition state_keys_ok_c (c : cache) (p : prog) (I : props) (K Ks : list (rel * list nat)) : bool :=

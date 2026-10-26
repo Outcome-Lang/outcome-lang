@@ -80,6 +80,47 @@ and the checker proves it like any inferred lemma; so properties can split on th
 takes one apart in an expression, and the body literal `some(x) = e` has a solution only
 when `e` is `some(v)`, binding `x` to `v`.
 
+**Newtypes** keep values of one base type apart:
+
+```
+newtype UserId = int.
+newtype NoteId = int.
+state note(id: NoteId, owner: UserId, text: str)
+next note(NoteId(rid), UserId(u), t) :- ...
+```
+
+`UserId(n)` makes one from an `int` and `u.value` is its `int` again. A `UserId` is not an
+`int` and not a `NoteId`: passing one where the other goes, or adding 1 to it, is a type
+error. In the core, and in SQLite, it is its base value.
+
+**Refinements** are a base type and a condition on its `value`:
+
+```
+refine Title = str where len(value) > 0 && len(value) <= 200.
+```
+
+`Title(t)` is allowed only where the checker can prove the condition of `t`, from the
+rule's body (`t != "", len(t) <= 200`); otherwise it is a compile error. The compiler
+then proves `always R(..., x, ...) => <the condition of x>` for every column of type
+`Title`, like any property, so the rest of the program can rely on it. A refinement
+cannot be an input column (a decoder could hand the program anything; decode into one
+with a rule) or sit inside another type (`option<Title>`).
+
+**Enums with values**: cases may carry fields.
+
+```
+enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.
+fn area(s: shape) = match s with Circle(r) => 3 * r * r | Rect(w, h) => w * h | Empty => 0.
+```
+
+**Results**: `result<T, E>` is `ok<E>(x)` or `err<T>(e)` (the type argument names the
+other side), taken apart with `match r with ok(x) => ... | err(e) => ...`.
+
+**Matches are exhaustive**: a `match` that misses a case of its enum, option or result is
+a compile error naming the case (or the cases) it misses, as is a case matched twice, a
+case of another enum, a wrong number of fields, or an `_ => ...` that no case reaches.
+So adding a case to an enum breaks every match that does not handle it, at compile time.
+
 ## Rules
 
 ```
@@ -116,19 +157,52 @@ For a state relation with a key, the usual rules can be written as what they do:
 ```
 key todo(id).
 add todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t), t != "".
-change todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
+update todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
 delete todo(id, _, _) :- target(Delete, id).
+prefer delete todo.
 keep todo.
 ```
 
-`add` makes a fact only for a key no fact has; `change` replaces the fact of a key (or
-makes it); `delete` drops it; `keep R.` carries every other fact over. They expand to
-ordinary rules: `keep` is `next todo(id, t, d) :- todo(id, t, d), not todo#changed(id),
-not todo#deleted(id).`, with the views `todo#changed` and `todo#deleted` made by the
-change and delete rules, and each change rule also reads its own `todo#changed` fact
-(which its body implies anyway). So no fact is both carried over and changed, an added
-fact has a new key, and the key's proof follows from the rules' shape: only two change
-rules for one key, or two adds, can still clash.
+| written | does |
+|---|---|
+| `add R(...) :- body.` | makes the fact, only for a key no fact has |
+| `update R(...) :- body.` | replaces the fact of a key that has one (a key with none: nothing) |
+| `upsert R(...) :- body.` | replaces the fact of a key, or makes it if the key has none |
+| `delete R(...) :- body.` | drops the fact of a key |
+| `keep R.` | carries every fact nothing updated or deleted over to the next state |
+| `rebuild R.` | carries nothing over: the next state of `R` is only what its rules make |
+| `prefer delete R.` / `prefer update R.` | which applies when an update and a delete meet on a key |
+
+They expand to ordinary rules, proved like any: `keep` is `next todo(id, t, d) :- todo(id,
+t, d), not todo#updated(id), not todo#deleted(id).`, with the views `todo#updated` and
+`todo#deleted` made by the update and delete rules, and each update rule also reads its own
+`todo#updated` fact (which its body implies anyway). So no fact is both carried over and
+changed, an added fact has a new key, and the key's proof follows from the rules' shape:
+only two updates of one key, or two adds, can still clash.
+
+Mistakes these catch at compile time:
+
+- A relation written with them must say what happens to the facts nothing touches: `keep
+  R.` or `rebuild R.`, once. Without one, every unrelated tick would drop them.
+- It cannot also have `next R` rules of its own (a migration's, from an input `from stored
+  R`, is the exception; `keep` then carries over only while that input is empty).
+- An update and a delete of one key in one tick: the compiler proves their conditions
+  cannot both hold (as the key of a view `R#op` made from both bodies), or the program says
+  which wins with `prefer`. Otherwise it is a compile error showing a tick where both
+  apply. `change`, which made the fact when the key had none, is now `update` or `upsert`.
+
+`ol check` reports `proved: keep todo` when the compiled program has the copy rule above:
+the verified `Keep.keep_rule` finds it, and `Keep.tick_keeps` says what it guarantees. For
+a well-formed program, every fact of `todo` in the old state is in the next state unless
+the tick has a `todo#updated` or `todo#deleted` fact for its key. So a tick in which nothing
+updates or deletes a key keeps its fact, whatever else the program does.
+
+The program can read what was accepted and what was not, to answer truthfully:
+`todo#updated(id)`, `todo#deleted(id)`, `todo#missing(id)` (an update or delete of a key
+with no fact) and `todo#exists(id)` (an add of a key that has one). For example
+`response(rid, 404, "text/plain", "no such todo") :- target(rid, Toggle, id),
+todo#missing(id).` The last two views are made only when the program reads them.
+`runtime/test/mutation_checks.ml` runs random ticks against all of this.
 
 ### Aggregation
 
@@ -163,9 +237,13 @@ has a fact.
 The compiler writes each of these as `collect` over one tuple per solution (the value,
 then every variable of the body), and then a `fold` over that list
 (`Elab.expand_aggregates`). So what runs, and what the checker sees, is the verified
-`collect`. The group columns are a key without being declared. The checker cannot see
-into a `fold`, though, so a property of the result (`always total(rid, t) => t >= 0`)
-is not proved. The same holds for the existence of a group-less count: when a response
+`collect`. The group columns are a key without being declared. The checker proves the
+sign of an aggregate (`Props.agg_fold_ok`, `fold_rule_ok`): a `count()` is never
+negative, and a `sum(e)` is not when `e` is not, for every solution of the body (from
+its conditions and the properties of the facts it reads). So
+`always total(rid, t) => t >= 0` is proved when `always line(id, item, price) => price
+>= 0` is. Beyond the sign, the checker cannot see into the `fold`: the existence of a
+group-less count, or that a sum equals some other sum, is not proved. When a response
 depends on one, answer the empty case with its own rule. `runtime/test/aggregates_agree.ml`
 compares the four aggregates with direct counts over the matching facts on random data.
 
@@ -228,8 +306,13 @@ Pure and total: every expression terminates.
 
 - Arithmetic `+ - * / %`, comparisons `== != < <= > >=`, `&& || !`, string `++`.
   Division rounds down, and `x / 0` is `0` and `x % 0` is `x` (as in Lean, Isabelle and
-  Rocq): every expression has a value. Guard a divisor that may be zero (`d != 0`), and
-  the checker can then use it.
+  Rocq): every expression has a value. Since that can quietly make a number the program
+  did not mean, the compiler proves each divisor nonzero where it is divided by: from
+  the rule's body (`d != 0`, `d > 0`) and the `if`s, `let`s and `match` cases on the way
+  to the division, with functions inlined (`if n == 0 then 0 else 100 / n` is fine). A
+  division it cannot prove is a `WARNING` naming its line, and `--strict` rejects it.
+  `safe_div(x, d)` and `safe_mod(x, d)` are `option<int>`: `none` when `d` is 0, so the
+  program says what that means.
 - `if c then a else b`, `let x = e in body`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
@@ -348,8 +431,9 @@ rule that produces `R` facts, it shows that the facts satisfy `R`'s properties. 
 - what the platform proves about the inputs it reads.
 
 A required fact must be one the rule reads. The reasoning is a decision procedure for
-`&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`) and
-linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
+`&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`, and
+`f(a, b) == f(c, d)` when `a == c` and `b == d`, by congruence closure:
+`Props.theory_cc_sound`) and linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
 is complete only over the rationals. Lists, pairs and folds are opaque to it.
 
 The compiler also checks the `init` facts directly. When the server opens an existing
@@ -568,7 +652,49 @@ checked key note(id).
 
 A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
 it on every tick, and if it fails the tick is rolled back and the client gets a 500
-naming it. `ol check` lists every outcome as proved or as checked on every tick, and
+naming it. A server's client (`serve client`) runs the same checks in the browser: a
+client tick that breaks a `checked` outcome is not applied.
+
+To prove a key of a view or an output, the checker reads the rules that make it, and,
+for a key the program declares, also the rules read through the views they read
+(`Static.unfold_rules`, proved: `unfold_consequence`): a rule that reads `toggle(rid,
+id)`, a view made from `request(rid, "POST", _), segment(rid, 0, "toggle"), ...`, is seen
+to need that request. So two replies made by rules that read different routes' views
+are seen never to meet.
+
+Two outcomes are about the next state, and are checked on every tick (the static
+checker reads the tick's facts, not the state the tick makes):
+
+```
+foreign tag(todo) references todo(id).   // every tag of the next state has its todo
+promise add(rid) => next todo(id).       // every add makes the todo it names
+```
+
+`foreign S(c) references T(d).` says every `S` fact of the next state has a `T` fact with
+its `c` as `d`. `promise R(c) => next T(d).` says every `R` fact of a tick has a `T` fact
+in the state it makes: so a command that answers "done" and writes nothing is caught,
+and its tick rolled back.
+
+`ol check --report` lists the requirements: for each state relation, what keeps its
+facts across ticks (`keep`, proved; `rebuild`; or `next` rules written by hand), what wins
+when an update and a delete meet, its key, and the properties about it; for each request
+or route, whether it is answered, and the properties about who may run it; for each
+output, its key. Each is proved, checked on every tick, or NOT DECLARED, and `ol check`
+warns about the undeclared ones (a state relation nothing carries over, requests
+nothing says get a reply). Who may do what is whatever the program states as properties:
+the report lists them, and says "anyone who sends the request" when there are none.
+
+```
+requirements (proved, checked on every tick, or NOT DECLARED):
+  state todo: retention: keep (proved: ...); key todo(id): proved; an update and a delete of one key: prefer delete; properties: line 23, proved: ...
+  route POST /toggle/{id: TodoId} => toggle: answers toggle(rid) by response(rid), redirect(rid): proved; malformed: ...: proved; who may run it: no property stated (anyone who sends the request)
+  requests of no route's shape: answers unrouted(rid) by response(rid), redirect(rid): proved
+  output response: key response(rid): proved
+```
+
+`runtime/test/requirements_checks.ml` breaks `todo`, `notes` and `shop` on purpose (no
+retention policy, an unanswered request, another user's notes shown, deleted or written,
+a negative price, ...) and checks that each break is caught. `ol check` lists every outcome as proved or as checked on every tick, and
 warns when any is not proved. `ol check --strict` and `ol run --strict` reject such a
 program, for deployments where everything must be proved.
 
@@ -658,11 +784,11 @@ Whenever the state has a fact `waiting(id, since)`, a `words(id, _)` or `uncount
 fact is made no later than the first `clock` tick whose time (`time(rid, ms)`) is at least
 `since + 10000` and that commits (`eventually_met` is about the ticks that happen; it does
 not make one happen). The platform sends a clock tick every second to a program that
-declares `input clock(rid: int)`, so while those ticks commit, that is within about a second
-of the deadline. Without `on clock`, the deadline is met by the first tick of any kind at or
-after it that commits, and nothing makes such a tick come: with no events, a goal may never
-be made. A tick that is rolled back (a `checked` outcome that fails, out of fuel, a failed
-write) makes nothing, so it does not count.
+declares `input clock(rid: int)`, so while those ticks commit, that is within about a
+second of the deadline. Without `on clock`, the deadline is met by the first tick of any
+kind at or after it that commits, and nothing makes such a tick come: with no events, a
+goal may never be made. A tick that is rolled back (a `checked` outcome that fails, out of
+fuel, a failed write) makes nothing, so it does not count.
 
 The form is `eventually R(xs), conditions => G1(...) || G2(...) by DEADLINE [on EVENT].`:
 
@@ -779,12 +905,50 @@ cookie is a source a `to net` contract has to list to let it leave
 `examples/notes/notes.ol` keeps a session per browser: signing in stores
 `session(token, user)` with a fresh `random` token, set as an `HttpOnly` cookie, and
 `viewer(rid, user)` is the session a request's cookie names. Its properties prove that a
-page only shows its viewer's notes, and that no request changes another user's:
+page only shows its viewer's notes, that no request changes or adds another user's, and
+that only a note's owner removes it:
 
 ```
 always shown(rid, id, owner, text) => viewer(rid, owner) && note(id, owner, text).
 always next note(id, owner, text) => note(id, owner, text) || written(id, owner, text).
+always removed(rid, id, owner) => viewer(rid, owner) && note(id, owner, _).
 ```
+
+### Routes
+
+A route decodes a request into a command:
+
+```
+newtype TodoId = int.
+refine Title = str where len(value) > 0 && len(value) <= 200.
+route POST "/add" form(title: Title) => add.
+route POST "/toggle/{id: TodoId}" => toggle.
+route GET "/" => home.
+```
+
+Each makes a view named after it, with the request's `rid` and the decoded values
+(`toggle(rid, id)`), for a request of its method and path whose values decode: an `int`
+is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any segment, and
+a newtype or refinement its base, with the refinement's condition. The view
+`toggle#bad(rid)` holds a request of its method and shape whose values do not (a missing
+form field, a value that is not an int, a title too long), and `unrouted(rid)` a request
+of no route's shape (another path, or another method). Each route's view has the key
+`rid`, proved. When the program declares its replies (`output response(...)`, and
+`redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid),
+redirect(rid).` for each route's view, its `#bad` view (when it has a value to decode)
+and `unrouted`, proved like any:
+
+```
+redirect(rid, "/") :- toggle(rid, id), todo(id, _, _).
+response(rid, 404, "text/plain", "no such todo") :- toggle(rid, id), not todo(id, _, _).
+response(rid, 400, "text/plain", "bad request") :- toggle#bad(rid).
+response(rid, 404, "text/plain", "not found") :- unrouted(rid).
+```
+
+So every command, every malformed request and every unknown route has its reply, and
+the compiler says which one is missing. A route reads `request`, `segment` and (with
+`form(...)`) `form`, which the program declares as inputs. `runtime/test/route_checks.ml`
+sends requests of every kind through one.
 
 ### WebSockets
 
@@ -1584,10 +1748,17 @@ of every shared relation the way `Replica.v`'s client does:
 ```ts
 import { OlClient } from "./pad_client";
 const c = new OlClient();                   // the page's own server, /ws
-c.onState(s => draw(s.line));               // s.line: { id: number; points: string }[]
+c.onState(s => draw(s.line));               // s.line: { id: Int; points: string }[]
 c.send("stroke", { points: "10,10 20,20" }); // only what the server declares it receives
 c.on("welcome", w => console.log(w.code));  // typed messages from the server
 ```
+
+An ol `int` has no bound, so the client never rounds one: `Int` is a `number` while it is
+a safe integer (below 2^53 in size) and a `bigint` beyond, and a field sent to the server
+(`IntIn`) may also be a decimal string. Rows of shared state are told apart by their wire
+text, so two ids that a `number` would round to one stay two rows. A `newtype` is a
+branded type (`TodoId`, made with `asTodoId(n)`), so ids of different kinds do not mix in
+TypeScript either.
 
 So an existing TypeScript or JavaScript front end (or a mobile app) can use an ol server.
 The generated code uses only erasable TypeScript syntax, and passes `tsc --strict`.
@@ -1788,7 +1959,7 @@ l is str, but S's is int: a partition column has one type`.
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
-| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick at or after the deadline that commits" into about a second after it; without `on clock`, nothing makes a tick come |
+| a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick whose time is at or after the deadline and that commits" into about a second after it; without `on clock`, nothing makes a tick come |
 | port handlers and widget scripts | not trusted and not needed: proofs hold whatever they send (port messages are let in by their contracts). They can reach the network themselves, which is why `--sandbox` forbids them |
 | outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`, about runs in which every tick commits: the whole guarantee only under `--sandbox`, which keeps rollbacks from depending on secrets), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |

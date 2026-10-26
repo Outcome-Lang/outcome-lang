@@ -43,7 +43,7 @@ new_epoch(n, l, a, b, c, d) :-
   form(rid, "get10", sa), form(rid, "get100", sb), form(rid, "get1000", sc), form(rid, "post1000", sd),
   some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd).
 
-change epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
+upsert epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
 keep epoch.
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
@@ -51,7 +51,7 @@ view new_score(n: int, geo: int)
 new_score(n, g) :-
   request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
   some(n) = int(sn), some(g) = int(sg).
-change score(n, g) :- new_score(n, g).
+upsert score(n, g) :- new_score(n, g).
 keep score.
 
 view new_result(n: int, bench: str, ol: int, rust: int)
@@ -59,7 +59,7 @@ new_result(n, b, o, r) :-
   request(rid, "POST", _), segment(rid, 0, "result"), segment(rid, 1, sn), segment(rid, 2, b),
   segment(rid, 3, so), segment(rid, 4, sr),
   some(n) = int(sn), some(o) = int(so), some(r) = int(sr).
-change result(n, b, o, r) :- new_result(n, b, o, r).
+upsert result(n, b, o, r) :- new_result(n, b, o, r).
 keep result.
 
 redirect(rid, "/") :- request(rid, "POST", _).
@@ -74,6 +74,8 @@ fn dur(ns: int) =
 
 // Speedups are kept in hundredths.
 fn speedup(base: int, cur: int) = if cur == 0 then 0 else base * 100 / cur.
+// a / b, or 0 before there is anything to divide by
+fn over(a: int, b: int) = if b == 0 then 0 else a / b.
 fn times(x: int) = show(x / 100) ++ "." ++ two(x % 100) ++ "×".
 
 // ---------- the history ----------
@@ -135,8 +137,8 @@ fn chart(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
     fold es from (0, "") with (e, acc) =>
       let i = acc.0 in
       let x = 40 + i * 56 in
-      let h10 = speedup(b10, e.1.1.1.0) * 200 / top in
-      let h1000 = speedup(b1000, e.1.1.1.1.1.0) * 200 / top in
+      let h10 = over(speedup(b10, e.1.1.1.0) * 200, top) in
+      let h1000 = over(speedup(b1000, e.1.1.1.1.1.0) * 200, top) in
       (i + 1, acc.1
         ++ "<rect class=\"b10\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(220 - h10) ++ "\" width=\"20\" height=\"" ++ show(h10) ++ "\"/>"
         ++ "<rect class=\"b1000\" x=\"" ++ show(x + 22) ++ "\" y=\"" ++ show(220 - h1000) ++ "\" width=\"20\" height=\"" ++ show(h1000) ++ "\"/>"
@@ -171,10 +173,10 @@ fn walk_scores(ss: list<(int, (int, int))>) =
       else if improved then "<span class=\"pill up\">−" ++ show((best - g) * 100 / best) ++ "%</span>"
       else "<span class=\"pill stall\">stall " ++ show(streak) ++ "</span>" in
     let row = "<tr><td class=\"num\">" ++ show(n) ++ "</td><td class=\"num strong\">" ++ ratio(g)
-      ++ "</td><td class=\"num\">" ++ ratio(base * 100 / g) ++ "</td><td>" ++ status ++ "</td></tr>" in
+      ++ "</td><td class=\"num\">" ++ ratio(over(base * 100, g)) ++ "</td><td>" ++ status ++ "</td></tr>" in
     let i = acc.1.1.1.1.0 in
     let x = 40 + i * 44 in
-    let h = 100 * base / g in
+    let h = over(100 * base, g) in
     let bar = "<rect class=\"b1000\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(220 - h / 2) ++ "\" width=\"30\" height=\"" ++ show(h / 2) ++ "\"/>"
       ++ "<text class=\"tick\" x=\"" ++ show(x + 15) ++ "\" y=\"238\">" ++ show(n) ++ "</text>" in
     (if first || g < best then g else best, (streak, (row ++ acc.1.1.0, (acc.1.1.1.0 ++ bar, (i + 1, base))))).
@@ -195,7 +197,7 @@ fn suite_section(ss: list<(int, (int, int))>, rows: list<(str, str)>) =
   let width = 60 + w.1.1.1.1.0 * 44 in
   "<section class=\"cards\">"
   ++ "<div class=\"card\"><div class=\"k\">suite: ol / Rust (geometric mean)</div><div class=\"v\">" ++ ratio(w.0) ++ "</div></div>"
-  ++ "<div class=\"card\"><div class=\"k\">suite speedup since its baseline</div><div class=\"v\">" ++ ratio(w.1.1.1.1.1 * 100 / w.0) ++ "</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">suite speedup since its baseline</div><div class=\"v\">" ++ ratio(over(w.1.1.1.1.1 * 100, w.0)) ++ "</div></div>"
   ++ "<div class=\"card " ++ (if paused then "warn" else "ok") ++ "\"><div class=\"k\">suite stalls in a row</div><div class=\"v\">"
   ++ show(streak) ++ " / " ++ show(stall_limit()) ++ "</div><div class=\"note\">"
   ++ (if paused then "paused: no gain of " ++ show(stall_pct()) ++ "% or more" else "running") ++ "</div></div>"

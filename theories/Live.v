@@ -1681,7 +1681,7 @@ Qed.
 
 (** The theorem: from a reachable state with a source fact meeting the
     conditions, take any run of successful ticks ([run]) in which the [k]-th
-    event is at or past the deadline ([dl <= ev_time ev]) and carries the
+    event is at or past the deadline ([dl <= ev_time ev], its time: [time(rid, ms)]) and carries the
     trigger fact [lv_trig(rid)]. Then a goal is met in one of the first
     [k + 1] ticks: at the [k]-th at the latest, or earlier (while the source
     fact persists, every tick either keeps it or meets a goal).

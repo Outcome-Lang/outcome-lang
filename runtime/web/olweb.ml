@@ -83,11 +83,35 @@ let make (a : Olart.t) =
   let copy_facts () =
     List.concat_map (fun (r, _, rho) -> List.map (fun vs -> (Olart.intern r, vs)) !rho) copies
   in
-  (* one tick of the verified core on the given facts *)
+  let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) a.Olart.prog.C.decls in
+  (* The [checked] outcomes, as the server checks them (Server.violations):
+     a key on the tick's facts of its relation (the next state's, for
+     state), and every source fact answered by one of its targets. *)
+  let violations d st' =
+    (* [d]: all the tick's facts (Partition.tick_d, the same tick: tick_tick_d) *)
+    let tick_db r = match role r with Some C.State -> st' | _ -> d in
+    List.filter_map
+      (fun (r, ks) -> if C.key_check (tick_db r) r ks then None else Some (Printf.sprintf "key %s does not hold: two facts share a key" r))
+      a.Olart.keys
+    @ List.concat_map
+        (fun (src, k, targets) ->
+          List.filter_map
+            (fun ((r, _) as f : C.fact) ->
+              if r <> src || List.exists (fun (t, kt) -> C.answers_check [ f ] (tick_db t) src [ k ] t [ kt ]) targets then None
+              else Some (src ^ " fact is not answered"))
+            (tick_db src))
+        a.Olart.answers
+  in
+  (* one tick of the verified core on the given facts; a tick that breaks a
+     [checked] outcome is refused (an exception naming it), and the state
+     stays as it was *)
   let run (facts : C.db) : Js.Unsafe.any =
-    match C.tick fuel a.Olart.prog !state facts with
+    match C.tick_d fuel a.Olart.prog !state facts with
     | None -> fail "tick did not reach a fixpoint within the fuel bound"
-    | Some (st', out) ->
+    | Some (d, (st', out)) ->
+        (match violations d st' with
+         | [] -> ()
+         | errs -> fail ("tick refused (a checked outcome failed, as the server would refuse it): " ^ String.concat "; " errs));
         let changed = st' <> !state in
         state := st';
         let by_rel = Hashtbl.create 8 in

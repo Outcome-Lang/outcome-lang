@@ -1511,7 +1511,7 @@ let client_artifact (c : Elab.program) : Olart.t =
         c.Elab.imports
   in
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
-    msgs_out = c.Elab.msgs_out; report }
+    msgs_out = c.Elab.msgs_out; report; keys = c.Elab.keys; answers = c.Elab.answers }
 
 (* ---------- ports ----------
 

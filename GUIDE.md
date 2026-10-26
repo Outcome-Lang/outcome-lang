@@ -52,18 +52,22 @@ For a `GET /` request, `items` collects every todo's row. A rule like
 turns it into the page. `fn` declares functions (`row`, `page`), and `text(title)`
 escapes a title for HTML. Forgetting it is a type error, because `body` is `html`.
 
-**The next state** is made by `add`, `change`, `delete` and `keep`:
+**The next state** is made by `add`, `update`, `delete` and `keep`:
 
 ```
 add todo(rid, t, false) :-
   request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
-change todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
 delete todo(id, _, _) :- target("delete", id).
+prefer delete todo.
 keep todo.
 ```
 
 A new todo is named by the id of the request that made it (`rid`, unique forever). A
-todo that no rule changes or deletes is kept.
+todo that no rule updates or deletes is kept: `keep todo.` says so, and the compiler
+proves its rule does it. A relation written this way has to say that (or `rebuild
+todo.`, which drops them), so forgetting it is a compile error, not todos that vanish.
+`prefer delete todo.` says what happens when one tick both updates and deletes a todo.
 
 **What the program says of itself** is proved when it compiles:
 
@@ -83,10 +87,10 @@ every run, before the server starts. A program that could break one does not sta
 ## Changing it
 
 Let's add renaming: `POST /rename/<id>` with a `title` field. Add this rule after the
-others that change `todo`:
+other update of `todo`:
 
 ```
-change todo(id, t, d) :-
+update todo(id, t, d) :-
   request(rid, "POST", _), segment(rid, 0, "rename"), segment(rid, 1, s),
   todo(id, _, d), s == show(id), form(rid, "title", t), t != "", len(t) <= 200.
 ```
@@ -96,15 +100,16 @@ and run `bash ol.sh check examples/todo/todo.ol`. It fails, and says why:
 ```
 cannot prove this property:
     always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
-  The rule at line 139 produces todo facts:
-    change todo(id, t, d) :- request(rid, "POST", _), segment(rid, 0, "rename"), ...
+  The rule at line 104 produces todo facts:
+    update todo(id, t, d) :- request(rid, "POST", _), segment(rid, 0, "rename"), ...
   Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
     request(2, "POST", "")
     segment(2, 0, "rename")
     segment(2, 1, "1")
-    todo(1, "b", true)
     form(2, "title", "a")
-  the rule at line 139 makes todo(1, "a", true), which breaks it
+    todo(1, "b", false)
+    todo#updated(1)
+  the rule at line 104 makes todo(1, "a", false), which breaks it
 ```
 
 The program said a title never changes, and renaming changes one. The example is a
@@ -119,8 +124,11 @@ Check again. Now the key fails:
 
 ```
 cannot prove key todo(id): two todo facts could agree on it and still differ.
-  One made by line 101: change todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
-  and one by line 139: change todo(id, t, d) :- ...
+  One made by line 103: update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+  and one by line 104: update todo(id, t, d) :- ...
+  ...
+  Suggested fix (with it, the checker proves these two rules agree on the key; `ol check --fix` applies it):
+    line 104: add `not target("toggle", id)`
 ```
 
 Could one request both toggle a todo and rename it? Not really, since a path is

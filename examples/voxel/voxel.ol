@@ -125,7 +125,7 @@ edit(rid, x, y, z, k) :-
   set(rid, c, x, y, z, k), player(c, _), in_world(x, y, z), k >= 0, k <= 8.
 
 
-change cell(x, y, z, k) :- edit(_, x, y, z, k).
+upsert cell(x, y, z, k) :- edit(_, x, y, z, k).
 keep cell.
 
 
