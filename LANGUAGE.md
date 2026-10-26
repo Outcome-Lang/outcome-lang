@@ -315,6 +315,41 @@ cannot prove key cell(x, y, z): gave up proving it for the rules at lines 129 an
   smaller: split the relation, or state narrower properties of what it reads.
 ```
 
+Two kinds of program that used to make the case split explode no longer do:
+
+- **Arithmetic over values with `||` properties.** Suppose `always s(x) => x == 1 || x
+  == 2 || x == 3` holds for six relations and a rule adds their values up. The checker
+  once split into every combination (3^6) and gave up after a minute. It now first takes
+  in the bounds each disjunction implies, whichever option holds (here `1 <= x` and
+  `x <= 3`: `Props.new_bounds`). Comparisons with constants usually settle the
+  arithmetic with no split at all. Twelve such values take 0.3 s.
+- **Many rules writing one relation.** A key proof for two rules used to take in every
+  one-atom rule in the program reading the same facts, so each pair's proof grew with
+  the number of rules. It now takes only the rules that make a relation the two rules
+  negate (`Static.key_pair`), since only those can matter. 60 rules for one reply went
+  from 45 s to 0.2 s, and 150 from giving up to 2 s.
+
+`ol check` also predicts what each proof will cost before any runs, from the program's
+shape (`Elab.estimate_costs`):
+- the pairs of rules writing a relation, and their `not`s;
+- the `||` alternatives of what each rule reads;
+- the values one expression ties together, when their alternatives are ones the bounds
+  above cannot settle (`x == y || x == y + 2`);
+- the size of each rule.
+
+It warns, before proving, about a proof predicted to take 2 s or more (`OL_WARN_SECS`),
+or one with a rule of 5000 or more expression nodes (`OL_WARN_NODES`):
+
+```
+WARNING: likely slow to prove: property at line 45 (rule at line 44) (45:1), predicted 2.56 s of CPU;
+  from properties of s0 with 2 cases (||); ...; arithmetic over 10 values with || properties (line 44)
+```
+
+`ol check FILE --estimate` proves nothing and lists every proof by its predicted time,
+next to the time it took the last time it ran (from `.ol-cache/FILE.costs`). The
+predictions are calibrated on programs built to make each kind of proof grow, and come
+within about 2× of the measured times, but they are only predictions.
+
 When it can, the message names the largest sources ("18 rules write response", "3
 properties of player with ||"). If an inferred lemma about a view was dropped for lack of
 steps, later failures say so, since that lemma may be what was missing.

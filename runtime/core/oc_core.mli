@@ -178,6 +178,8 @@ module Z :
 
   val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val min : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val to_nat : Big_int_Z.big_int -> int
 
   val pos_div_eucl :
@@ -2422,6 +2424,40 @@ val width : hf -> int
 
 val pick_small : hf list -> hf list
 
+type bnd = (tm * Big_int_Z.big_int option) * Big_int_Z.big_int option
+
+val const_int : tm -> Big_int_Z.big_int option
+
+val right_bound : bool -> binop -> tm -> Big_int_Z.big_int -> bnd option
+
+val left_bound : bool -> binop -> Big_int_Z.big_int -> tm -> bnd option
+
+val cmp_bound : bool -> binop -> tm -> tm -> bnd option
+
+val bmin :
+  Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+  option
+
+val bmax :
+  Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+  option
+
+val bfind : tm -> bnd list -> bnd option
+
+val bjoin : bnd list -> bnd list -> bnd list
+
+val tm_bound : bool -> tm -> bnd list
+
+val lit_bound : lit -> bnd list
+
+val hull : hf -> bnd list
+
+val bnd_lits : bnd -> lit list
+
+val lit_eqb : lit -> lit -> bool
+
+val new_bounds : lit list -> hf list -> lit list
+
 val refute_go :
   int -> int -> aenv -> lit list -> hf list -> lit list option * int
 
@@ -2901,6 +2937,14 @@ val same_col_hyps : ctx -> ctx -> rule -> rule -> int -> hf list
 val binds : literal list -> (string * expr) list
 
 val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list
+
+val key_pair0 :
+  reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
+  rule -> rule -> lit list option
+
+val neg_rels : literal list -> rel list
+
+val closure_rules : literal list -> literal list -> rule list -> rule list
 
 val key_pair :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->

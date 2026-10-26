@@ -86,6 +86,7 @@ Proof.
   - apply IH; exact H.
   - destruct (existsb (fun x => negb (is_or x)) rest); [apply IH; exact H |].
     rewrite (theory_ext G G' _ H). destruct (theory G' lits); [reflexivity |].
+    destruct (new_bounds lits (HO a b :: rest)) as [| bl bs]; [| apply IH; exact H].
     rewrite (map_ext (prune G lits) (prune G' lits)) by (intros; apply prune_ext; exact H).
     destruct (existsb is_hf _); [reflexivity |].
     destruct (existsb (fun x => negb (is_or x)) _); [apply IH; exact H |].
@@ -249,14 +250,14 @@ Proof.
   - rewrite (HD h); [reflexivity | left; reflexivity].
 Qed.
 
-Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
+Theorem key_pair0_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   let all := insts (body r1) ++ insts (body r2) in
   cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
   props_agree (map fst all) I I' -> keys_agree (map fst all) K K' ->
   closures defs all = closures defs' all ->
-  key_pair D I K defs ks r1 r2 = key_pair D' I' K' defs' ks r1 r2.
+  key_pair0 D I K defs ks r1 r2 = key_pair0 D' I' K' defs' ks r1 r2.
 Proof.
-  intros D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair.
+  intros D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair0.
   rewrite (check_body_agree D D' [] (body r1)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
   rewrite (check_body_agree D D' [] (body r2)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
   rewrite (HD (head r1)) by (left; reflexivity).
@@ -394,6 +395,20 @@ Proof.
   - apply props_restrict.
 Qed.
 
+Lemma filter_comm : forall {A} (f g : A -> bool) l, filter f (filter g l) = filter g (filter f l).
+Proof.
+  intros A f g l. induction l as [|x l IH]; [reflexivity |]. cbn [filter].
+  destruct (g x) eqn:Eg; destruct (f x) eqn:Ef; cbn [filter]; rewrite ?Eg, ?Ef, IH; reflexivity.
+Qed.
+
+Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
+  let all := insts (body r1) ++ insts (body r2) in
+  cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
+  props_agree (map fst all) I I' -> keys_agree (map fst all) K K' ->
+  closures (closure_rules (body r1) (body r2) defs) all = closures (closure_rules (body r1) (body r2) defs') all ->
+  key_pair D I K defs ks r1 r2 = key_pair D' I' K' defs' ks r1 r2.
+Proof. intros. unfold key_pair. apply key_pair0_agree; assumption. Qed.
+
 Theorem pair_ob_ok : forall D I K defs ks r1 r2,
   ob_ok (pair_ob D I K defs ks r1 r2) = match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end.
 Proof.
@@ -404,7 +419,10 @@ Proof.
   - apply cols_restrict.
   - rewrite Hall. apply props_restrict.
   - rewrite Hall. apply keys_restrict.
-  - apply closures_restrict. rewrite Hall. auto.
+  - unfold closure_rules, restrict_defs. rewrite filter_comm.
+    fold (restrict_defs (reads (body r1) ++ reads (body r2))
+            (filter (fun rq => existsb (String.eqb (head rq)) (neg_rels (body r1) ++ neg_rels (body r2))) defs)).
+    apply closures_restrict. rewrite Hall. auto.
 Qed.
 
 Theorem ans_ob_ok : forall D I src kr targets defs,

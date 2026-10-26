@@ -1284,7 +1284,7 @@ Proof.
     simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
-Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
   | Some G1, Some G2, Some ts =>
@@ -1336,8 +1336,8 @@ Qed.
 Lemma in_seq_lt : forall i n, In i (seq 0 n) -> i < n.
 Proof. intros i n H. apply in_seq in H. lia. Qed.
 
-Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
-  key_pair D I K defs ks r1 r2 = None ->
+Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair0 D I K defs ks r1 r2 = None ->
   cols D (head r1) = Some ts ->
   typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
   (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
@@ -1349,7 +1349,7 @@ Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
   project ks vs1 = project ks vs2 -> vs1 = vs2.
 Proof.
   intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl Hb1 Hb2 He1 He2 Ht1 Ht2 Hp.
-  unfold key_pair in Hk.
+  unfold key_pair0 in Hk.
   destruct (check_body D [] (body r1)) as [G1|] eqn:Hg1; try discriminate.
   destruct (check_body D [] (body r2)) as [G2|] eqn:Hg2; try discriminate.
   rewrite Hc in Hk.
@@ -1465,6 +1465,42 @@ Proof.
       replace (V (AH i)) with (nth i vs1 VUnit) by reflexivity. simpl.
       destruct (value_eqb (nth i vs1 VUnit) (nth i vs2 VUnit)) eqn:Eb; [| reflexivity].
       apply value_eqb_eq in Eb. contradiction.
+Qed.
+
+(** The pair check proper. Its closures (a one-atom rule firing forward
+    from a fact the pair reads) only ever meet a contradiction through a
+    fact the two rules ask about with [not]: nothing else says that a fact
+    asked about is missing. So only the rules making a relation the pair
+    negates are offered, and the rest are left out, which is always sound
+    (fewer hypotheses). With many one-atom rules reading what the pair reads
+    (many rules for one reply, each on its own path), this keeps one pair's
+    proof from growing with the program. *)
+Definition neg_rels (ls : list literal) : list rel :=
+  flat_map (fun l => match l with LNeg r _ => [r] | _ => [] end) ls.
+
+Definition closure_rules (b1 b2 : list literal) (defs : list rule) : list rule :=
+  filter (fun rq => existsb (String.eqb (head rq)) (neg_rels b1 ++ neg_rels b2)) defs.
+
+Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+    (ks : list nat) (r1 r2 : rule) : option (list lit) :=
+  key_pair0 D I K (closure_rules (body r1) (body r2) defs) ks r1 r2.
+
+Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair D I K defs ks r1 r2 = None ->
+  cols D (head r1) = Some ts ->
+  typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
+  (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
+  (forall rq, In rq defs -> check_rule D rq = true) ->
+  (forall rq f, In rq defs -> consequence (in_db d) rq f -> In f d) ->
+  Forall (holds (in_db d) s1) (body r1) -> Forall (holds (in_db d) s2) (body r2) ->
+  eval_exprs s1 (head_args r1) = Some vs1 -> eval_exprs s2 (head_args r2) = Some vs2 ->
+  check_values vs1 ts = true -> check_values vs2 ts = true ->
+  project ks vs1 = project ks vs2 -> vs1 = vs2.
+Proof.
+  intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl.
+  eapply key_pair0_sound; [exact Hk | exact Hc | exact Hty | exact Hall | exact HK | |].
+  - intros rq Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hdefs rq Hrq).
+  - intros rq f Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hcl rq f Hrq).
 Qed.
 
 (** ** Every derived fact has a rule that made it *)

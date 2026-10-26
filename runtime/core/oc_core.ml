@@ -774,6 +774,11 @@ module Z =
 
   let max = Big_int_Z.max_big_int
 
+  (** val min :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let min = Big_int_Z.min_big_int
+
   (** val to_nat : Big_int_Z.big_int -> int **)
 
   let to_nat z0 =
@@ -7750,6 +7755,161 @@ let rec pick_small = function
    | y :: r' ->
      if Nat.ltb (width y) (width x) then y :: (x :: r') else x :: (y :: r'))
 
+type bnd = (tm * Big_int_Z.big_int option) * Big_int_Z.big_int option
+
+(** val const_int : tm -> Big_int_Z.big_int option **)
+
+let const_int = function
+| TC v -> (match v with
+           | VInt c -> Some c
+           | _ -> None)
+| _ -> None
+
+(** val right_bound :
+    bool -> binop -> tm -> Big_int_Z.big_int -> bnd option **)
+
+let right_bound pos o a c =
+  if pos
+  then (match o with
+        | OLt -> Some ((a, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
+        | OLe -> Some ((a, None), (Some c))
+        | OEq -> Some ((a, (Some c)), (Some c))
+        | _ -> None)
+  else (match o with
+        | OLt -> Some ((a, (Some c)), None)
+        | OLe -> Some ((a, (Some (Z.add c Big_int_Z.unit_big_int))), None)
+        | _ -> None)
+
+(** val left_bound :
+    bool -> binop -> Big_int_Z.big_int -> tm -> bnd option **)
+
+let left_bound pos o c b =
+  if pos
+  then (match o with
+        | OLt -> Some ((b, (Some (Z.add c Big_int_Z.unit_big_int))), None)
+        | OLe -> Some ((b, (Some c)), None)
+        | OEq -> Some ((b, (Some c)), (Some c))
+        | _ -> None)
+  else (match o with
+        | OLt -> Some ((b, None), (Some c))
+        | OLe -> Some ((b, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
+        | _ -> None)
+
+(** val cmp_bound : bool -> binop -> tm -> tm -> bnd option **)
+
+let cmp_bound pos o a b =
+  match const_int b with
+  | Some c -> right_bound pos o a c
+  | None ->
+    (match const_int a with
+     | Some c -> left_bound pos o c b
+     | None -> None)
+
+(** val bmin :
+    Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+    option **)
+
+let bmin a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> Some (Z.min x y)
+               | None -> None)
+  | None -> None
+
+(** val bmax :
+    Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+    option **)
+
+let bmax a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> Some (Z.max x y)
+               | None -> None)
+  | None -> None
+
+(** val bfind : tm -> bnd list -> bnd option **)
+
+let rec bfind t0 = function
+| [] -> None
+| b :: r ->
+  let (p, _) = b in
+  let (u, _) = p in if tm_eqb t0 u then Some b else bfind t0 r
+
+(** val bjoin : bnd list -> bnd list -> bnd list **)
+
+let bjoin xs ys =
+  flat_map (fun b ->
+    let (y, h) = b in
+    let (t0, l0) = y in
+    (match bfind t0 ys with
+     | Some b0 ->
+       let (p, h') = b0 in
+       let (_, l') = p in ((t0, (bmin l0 l')), (bmax h h')) :: []
+     | None -> []))
+    xs
+
+(** val tm_bound : bool -> tm -> bnd list **)
+
+let rec tm_bound pos = function
+| TBin (o, a, b) ->
+  (match o with
+   | OAnd ->
+     if pos
+     then app (tm_bound true a) (tm_bound true b)
+     else bjoin (tm_bound false a) (tm_bound false b)
+   | OOr ->
+     if pos
+     then bjoin (tm_bound true a) (tm_bound true b)
+     else app (tm_bound false a) (tm_bound false b)
+   | _ -> (match cmp_bound pos o a b with
+           | Some x -> x :: []
+           | None -> []))
+| _ -> []
+
+(** val lit_bound : lit -> bnd list **)
+
+let lit_bound = function
+| LTrue t0 -> tm_bound true t0
+| LFalse t0 -> tm_bound false t0
+
+(** val hull : hf -> bnd list **)
+
+let rec hull = function
+| HL l0 -> lit_bound l0
+| HA (a, b) -> app (hull a) (hull b)
+| HO (a, b) -> bjoin (hull a) (hull b)
+| _ -> []
+
+(** val bnd_lits : bnd -> lit list **)
+
+let bnd_lits = function
+| (p, hi) ->
+  let (t0, lo) = p in
+  app
+    (match lo with
+     | Some l0 -> (LTrue (TBin (OLe, (TC (VInt l0)), t0))) :: []
+     | None -> [])
+    (match hi with
+     | Some h -> (LTrue (TBin (OLe, t0, (TC (VInt h))))) :: []
+     | None -> [])
+
+(** val lit_eqb : lit -> lit -> bool **)
+
+let lit_eqb a b =
+  match a with
+  | LTrue x -> (match b with
+                | LTrue y -> tm_eqb x y
+                | LFalse _ -> false)
+  | LFalse x -> (match b with
+                 | LTrue _ -> false
+                 | LFalse y -> tm_eqb x y)
+
+(** val new_bounds : lit list -> hf list -> lit list **)
+
+let new_bounds lits todo =
+  filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
+    (flat_map bnd_lits (flat_map hull todo))
+
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
 
@@ -7778,26 +7938,33 @@ let rec refute_go fuel budget g lits todo =
                     (app (filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k)
-                else let ps = map (prune g lits) ((HO (a, b)) :: rest) in
-                     if existsb is_hf ps
-                     then (None, k)
-                     else if existsb (fun x -> negb (is_or x)) ps
-                          then refute_go n0 k g lits
-                                 (app (filter (fun x -> negb (is_or x)) ps)
-                                   (filter is_or ps))
-                          else (match pick_small ps with
-                                | [] -> ((Some lits), k)
-                                | h0 :: rest' ->
-                                  (match h0 with
-                                   | HO (a', b') ->
-                                     let (o, k') =
-                                       refute_go n0 k g lits (a' :: rest')
-                                     in
-                                     (match o with
-                                      | Some w -> ((Some w), k')
-                                      | None ->
-                                        refute_go n0 k' g lits (b' :: rest'))
-                                   | _ -> ((Some lits), k)))))
+                else (match new_bounds lits ((HO (a, b)) :: rest) with
+                      | [] ->
+                        let ps = map (prune g lits) ((HO (a, b)) :: rest) in
+                        if existsb is_hf ps
+                        then (None, k)
+                        else if existsb (fun x -> negb (is_or x)) ps
+                             then refute_go n0 k g lits
+                                    (app
+                                      (filter (fun x -> negb (is_or x)) ps)
+                                      (filter is_or ps))
+                             else (match pick_small ps with
+                                   | [] -> ((Some lits), k)
+                                   | h0 :: rest' ->
+                                     (match h0 with
+                                      | HO (a', b') ->
+                                        let (o, k') =
+                                          refute_go n0 k g lits (a' :: rest')
+                                        in
+                                        (match o with
+                                         | Some w -> ((Some w), k')
+                                         | None ->
+                                           refute_go n0 k' g lits
+                                             (b' :: rest'))
+                                      | _ -> ((Some lits), k)))
+                      | l0 :: l1 ->
+                        refute_go n0 k g (app (l0 :: l1) lits) ((HO (a,
+                          b)) :: rest))))
       budget)
     fuel
 
@@ -11426,11 +11593,11 @@ let same_bind_hyps g1 g2 r1 r2 =
       else []) (binds r2.body))
     (binds r1.body)
 
-(** val key_pair :
+(** val key_pair0 :
     reldecl list -> props -> (rel * int list) list -> rule list -> int list
     -> rule -> rule -> lit list option **)
 
-let key_pair d i k defs ks r1 r2 =
+let key_pair0 d i k defs ks r1 r2 =
   match check_body d [] r1.body with
   | Some g1 ->
     (match check_body d [] r2.body with
@@ -11475,6 +11642,29 @@ let key_pair d i k defs ks r1 r2 =
         | None -> Some [])
      | None -> Some [])
   | None -> Some []
+
+(** val neg_rels : literal list -> rel list **)
+
+let neg_rels ls =
+  flat_map (fun l0 -> match l0 with
+                      | LNeg (r, _) -> r :: []
+                      | _ -> []) ls
+
+(** val closure_rules :
+    literal list -> literal list -> rule list -> rule list **)
+
+let closure_rules b1 b2 defs =
+  filter (fun rq ->
+    existsb ((fun (a : string) b -> a == b || String.equal a b) rq.head)
+      (app (neg_rels b1) (neg_rels b2)))
+    defs
+
+(** val key_pair :
+    reldecl list -> props -> (rel * int list) list -> rule list -> int list
+    -> rule -> rule -> lit list option **)
+
+let key_pair d i k defs ks r1 r2 =
+  key_pair0 d i k (closure_rules r1.body r2.body defs) ks r1 r2
 
 (** val head_const : rule -> int -> value option **)
 
