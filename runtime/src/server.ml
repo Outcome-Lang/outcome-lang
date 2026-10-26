@@ -295,15 +295,38 @@ let vint n = VInt (Zint.z_of_int n)
 let declared st name = List.mem_assoc name st.program.Elab.rels
 
 (* [key name ks] and [answered f src k t kt] check a key and an answer on
-   the next state for state relations; [state']: the next state, as a list
-   only if some check reads it (dev mode's properties) *)
-let violations_gen (p : Elab.program) (inputs : db) ~key ~answered (state' : db Lazy.t) (out : db) : string list =
+   the next state for state relations, and [state_rows r] gives its facts of
+   [r]; [state']: the next state, as a list only if some check reads it (dev
+   mode's properties). Keys and answers of other relations are checked
+   against the tick's facts of them, as their proved forms say
+   ([Static.tick_keys], [Answers.tick_answers]): its inputs, its outputs,
+   and its views, which the tick does not keep, so they are computed again
+   from the state [before] it ([Partition.tick_d]), only when a check is
+   about a view. *)
+let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~answered ~state_rows (state' : db Lazy.t)
+    (out : db) : string list =
   let state_rel name = is_state p name in
   let state' = if !dev_mode then Lazy.force state' else [] in
+  let derived =
+    lazy (match tick_d (fuel ()) p.Elab.prog (Lazy.force before) inputs with Some (d, _) -> Some d | None -> None)
+  in
+  (* the tick's facts of a relation that is not state ([None]: they could
+     not be computed again) *)
+  let tick_db name =
+    match List.assoc_opt name p.Elab.rels with
+    | Some { Elab.role = Ast.RInput; _ } -> Some inputs
+    | Some { Elab.role = Ast.ROutput; _ } -> Some out
+    | _ -> Lazy.force derived
+  in
+  let lost = "the tick's facts could not be computed again to check it" in
   let key_errs =
     List.filter_map
       (fun (name, ks) ->
-        if (if state_rel name then key name ks else key_check out name ks) then None
+        let ok =
+          if state_rel name then Some (key name ks) else Option.map (fun d -> key_check d name ks) (tick_db name)
+        in
+        if ok = None then Some (Printf.sprintf "key %s: %s" name lost)
+        else if ok = Some true then None
         else
           let cols = match List.assoc_opt name p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
           let col k = match List.nth_opt cols k with Some (c, _) -> c | None -> string_of_int k in
@@ -314,13 +337,25 @@ let violations_gen (p : Elab.program) (inputs : db) ~key ~answered (state' : db 
   let answer_errs =
     List.concat_map
       (fun (src, k, targets) ->
-        List.filter_map
-          (fun ((r, _) as f) ->
-            if r <> src then None
-            else if List.exists (fun (t, kt) -> if state_rel t then answered f src k t kt else answers_check [ f ] out src [ k ] t [ kt ]) targets
-            then None
-            else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
-          inputs)
+        let srcs = if state_rel src then Some (state_rows src) else tick_db src in
+        let targets =
+          List.map (fun (t, kt) -> (t, kt, if state_rel t then Some [] else tick_db t)) targets
+        in
+        match srcs with
+        | Some srcs when List.for_all (fun (_, _, d) -> d <> None) targets ->
+            List.filter_map
+              (fun ((r, _) as f) ->
+                if r <> src then None
+                else if
+                  List.exists
+                    (fun (t, kt, d) ->
+                      if state_rel t then answered f src k t kt
+                      else match d with Some d -> answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
+                    targets
+                then None
+                else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
+              srcs
+        | _ -> [ Printf.sprintf "answers %s: %s" src lost ])
       p.Elab.answers
   in
   let prop_errs =
@@ -333,20 +368,22 @@ let violations_gen (p : Elab.program) (inputs : db) ~key ~answered (state' : db 
   in
   key_errs @ answer_errs @ prop_errs
 
-(* on the next state as a list *)
-let violations p inputs (state' : db) out =
-  violations_gen p inputs
+(* on the next state as a list, of a tick from [before] *)
+let violations p ~before inputs (state' : db) out =
+  violations_gen p ~before:(Lazy.from_val before) inputs
     ~key:(fun name ks -> key_check state' name ks)
     ~answered:(fun f src k t kt -> answers_check [ f ] state' src [ k ] t [ kt ])
+    ~state_rows:(fun r -> List.filter (fun (r', _) -> r' = r) state')
     (Lazy.from_val state') out
 
 (* on a step's new state, from its delta: [Carried.key_step_correct] (the
    same as [key_check] on the new state) and [Carried.answers_rows_correct]
    (the same as [answers_check] on it) *)
 let violations_step p inputs (sp : Cur.step) out =
-  violations_gen p inputs
+  violations_gen p ~before:(lazy (Cur.db (Cur.prev sp))) inputs
     ~key:(fun name ks -> Cur.key_ok sp name ks)
     ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
+    ~state_rows:(fun r -> Cur.rows (Cur.next sp) r)
     (lazy (Cur.db (Cur.next sp))) out
 
 type outcome = Committed of db | Failed of string
@@ -541,10 +578,11 @@ let local_memo : (string list, bool) Hashtbl.t = Hashtbl.create 16
 let local_prog : prog option ref = ref None
 
 let local_tick (p : Elab.program) inputs =
-  if !local_prog != Some p.Elab.prog then begin
-    Hashtbl.reset local_memo;
-    local_prog := Some p.Elab.prog
-  end;
+  (match !local_prog with
+   | Some q when q == p.Elab.prog -> ()
+   | _ ->
+       Hashtbl.reset local_memo;
+       local_prog := Some p.Elab.prog);
   let names = List.sort_uniq compare (List.map fst inputs) in
   match Hashtbl.find_opt local_memo names with
   | Some b -> b
@@ -596,13 +634,14 @@ let drain st =
         let n = min !width (Queue.length waiting) in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
         let s = (db_of st) and p = st.program in
-        let ok inputs state' out = violations p inputs state' out = [] in
+        (* the outcomes of a tick on state [before] *)
+        let ok before inputs state' out = violations p ~before inputs state' out = [] in
         (* [Some (d, r)]: [Partition.step_d]'s result (the tick's derived
            facts, and [Parallel.step]'s result: [Partition.step_d_step]);
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
-        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d (ok s) (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
         (* the results before the first that raised *)
@@ -646,7 +685,7 @@ let drain st =
                 let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
-                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
+                let res = resolve (ok cur) (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
                 if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
                 match res with
                 | None -> i
@@ -928,6 +967,16 @@ let ws_read st c w =
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
 let load_state (p : Elab.program) ~db_path ~import =
   let mk db last_rid store =
+    (* The proofs cover runs that start from a state of state facts only
+       (Static.reach_keys, Live: as the compiler checks of init facts); a
+       stored or imported state has to be one too. *)
+    let not_state = List.filter (fun f -> not (has_role p.Elab.prog.decls State f)) db in
+    if not_state <> [] then begin
+      Printf.eprintf "the stored state has facts of relations that are not state in this program; %d fact%s, e.g.:\n"
+        (List.length not_state) (if List.length not_state = 1 then "" else "s");
+      List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) not_state;
+      exit 1
+    end;
     (* The proofs cover runs that start from a state meeting the properties;
        a stored state (perhaps written by an earlier version of the program)
        has to meet them too. *)

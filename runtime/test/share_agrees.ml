@@ -137,7 +137,7 @@ let step_phase () =
     let got = List.map (fun c -> (c, opens @ List.concat_map (fun (c', ts) -> if c' = c then ts else []) per)) cs in
     msgs := !msgs + List.fold_left (fun a (_, ts) -> a + List.length ts) 0 want;
     (* keys from the delta (Carried.key_step) against key_check on the new state *)
-    let vs = Server.violations_step p [] sp [] and vl = Server.violations p [] new_st [] in
+    let vs = Server.violations_step p [] sp [] and vl = Server.violations p ~before:old_st [] new_st [] in
     if vs <> vl then begin
       Printf.printf "step %d: key checks from the delta differ: [%s] vs [%s]\n" k (String.concat "; " vs) (String.concat "; " vl);
       exit 1

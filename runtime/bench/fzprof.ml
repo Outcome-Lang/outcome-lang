@@ -225,7 +225,7 @@ let () =
     | Some (state', out) ->
         let t1 = Unix.gettimeofday () in
         (* the list of the state, only if a check reads it (as Server.run_tick) *)
-        let errs = match !pending with Some sp -> Server.violations_step p inputs sp out | None -> Server.violations p inputs (state' ()) out in
+        let errs = match !pending with Some sp -> Server.violations_step p inputs sp out | None -> Server.violations p ~before inputs (state' ()) out in
         let t2 = Unix.gettimeofday () in
         if errs <> [] then failwith (String.concat "; " errs);
         share_t := 0.;
