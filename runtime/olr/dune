@@ -1,0 +1,33 @@
+; olr: the native renderer of pages drawn from facts (olr.ol, proved by ol),
+; and olr_tool, which runs it on facts from a file (for tests and benches).
+
+(executable
+ (name olr_tool)
+ (modules olr_tool)
+ (libraries oc_core olart zarith unix str))
+
+; olr, decoded and its equal parts shared, marshaled (for ol-desktop to have
+; built in: quick to load)
+(executable
+ (name olc_pack)
+ (modules olc_pack)
+ (libraries oc_core olart zarith unix))
+
+(rule
+ (targets olr_packed.ml)
+ (deps olr.olc)
+ (action (run %{exe:olc_pack.exe} olr.olc olr_packed.ml)))
+
+; the renderer, compiled and proved (ol-desktop --native has it built in)
+(rule
+ (targets olr.olc)
+ (deps olr.ol css.ol values.ol style.ol layout.ol)
+ (action
+  (run %{exe:../bin/ol.exe} build olr.ol olr.olc)))
+
+; the renderer on small pages, against what a browser draws for them
+(test
+ (name olr_checks)
+ (modules olr_checks)
+ (libraries oc_core olart zarith)
+ (action (run %{test} %{dep:olr.olc})))

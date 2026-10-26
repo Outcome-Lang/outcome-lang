@@ -474,6 +474,15 @@ let () =
       summary ~cache:!cache_note p;
       (* the host has no run-time monitors: every outcome must be proved *)
       ignore rest;
+      if Filename.check_suffix out ".olc" then begin
+        (* a program the host runs beside an app (the renderer, runtime/olr):
+           compiled and proved, written as a browser's client program is *)
+        let oc = open_out_bin out in
+        output_string oc (Olart.encode (Server.client_artifact p));
+        close_out oc;
+        Printf.printf "wrote %s\n" out;
+        exit 0
+      end;
       strict file p;
       let name, page, icon =
         match p.Elab.desktop with
