@@ -270,6 +270,73 @@ Proof.
   cbn [fold_left]. unfold rm_index. cbn [fold_left]. apply IH. apply (iindex1_ag T M m r i); assumption.
 Qed.
 
+(** Column indexes, by id: [rm_index_cols] *)
+
+Definition iindex_cols1 (M : imap) (ic : nat * list nat) : imap :=
+  let (i, cs) := ic in
+  match NMap.find i M with
+  | Some (fs, None) => NMap.add i (fs, Some (add_cols cs (build_cols cs fs) (build_kindex first_key fs))) M
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some _ => M
+      | None => NMap.add i (fs, Some (add_cols cs (build_cols cs fs) ix)) M
+      end
+  | None => M
+  end.
+
+Definition iindex_cols (ics : list (nat * list nat)) (M : imap) : imap := fold_left iindex_cols1 ics M.
+
+Lemma iindex_cols1_ag : forall T M m r i cs, tab_ok T -> iag T M m -> tid T r = Some i ->
+  iag T (iindex_cols1 M (i, cs)) (rm_index_cols1 m (r, cs)).
+Proof.
+  intros T M m r i cs Ht HA Hi. unfold iindex_cols1, rm_index_cols1.
+  pose proof HA as [H1 _]. rewrite (H1 r i Hi).
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|]; [| | exact HA].
+  - destruct (kix_cols cs ix); [exact HA |]. apply (iset_id_ag T M m r i); assumption.
+  - apply (iset_id_ag T M m r i); assumption.
+Qed.
+
+Lemma iindex_cols_ag : forall T M m rcs ics, tab_ok T -> iag T M m ->
+  Forall2 (fun rc ic => tid T (fst rc) = Some (fst ic) /\ snd ic = snd rc) rcs ics ->
+  iag T (iindex_cols ics M) (rm_index_cols rcs m).
+Proof.
+  intros T M m rcs ics Ht HA H. revert M m HA. induction H as [|[r cs] [i cs'] rcs ics [Hi Hc] H IH]; intros M m HA; [exact HA |].
+  cbn [fst snd] in *. subst cs'. cbn [iindex_cols rm_index_cols fold_left]. apply IH.
+  apply (iindex_cols1_ag T M m r i cs); assumption.
+Qed.
+
+Definition ibnd_pre (T : itab) (M : imap) : Prop := forall i e, NMap.find i M = Some e -> i < it_next T.
+
+Lemma iindex_cols_bnd : forall T M ics, tab_ok T -> ibnd_pre T M -> ibnd_pre T (iindex_cols ics M).
+Proof.
+  intros T M ics Ht. revert M. induction ics as [|[i cs] ics IH]; intros M Hb; [exact Hb |].
+  cbn [iindex_cols fold_left]. apply IH. unfold iindex_cols1.
+  destruct (NMap.find i M) as [[fs [ix|]]|] eqn:E; try exact Hb.
+  - destruct (kix_cols cs ix); [exact Hb |].
+    intros j e' Hj. rewrite NMapF.add_o in Hj. destruct (NMap.E.eq_dec i j) as [Q|Q].
+    + unfold NMap.E.eq, NatOTF.eq in Q. subst. exact (Hb j _ E).
+    + exact (Hb j e' Hj).
+  - intros j e' Hj. rewrite NMapF.add_o in Hj. destruct (NMap.E.eq_dec i j) as [Q|Q].
+    + unfold NMap.E.eq, NatOTF.eq in Q. subst. exact (Hb j _ E).
+    + exact (Hb j e' Hj).
+Qed.
+
+(** Ids of a stratum's column indexes. *)
+Definition tcix (T : itab) (rcs : list (rel * list nat)) : option (list (nat * list nat)) :=
+  fold_right (fun rc acc => match tid T (fst rc), acc with Some i, Some l => Some ((i, snd rc) :: l) | _, _ => None end)
+    (Some []) rcs.
+
+Lemma tcix_ext : forall T0 T rcs ics, tab_ext T0 T -> tcix T0 rcs = Some ics ->
+  Forall2 (fun rc ic => tid T (fst rc) = Some (fst ic) /\ snd ic = snd rc) rcs ics.
+Proof.
+  intros T0 T rcs. induction rcs as [|rc rcs IH]; intros ics Hx H.
+  - cbn in H. injection H as <-. constructor.
+  - change (match tid T0 (fst rc), tcix T0 rcs with Some i, Some l => Some ((i, snd rc) :: l) | _, _ => None end = Some ics) in H.
+    destruct (tid T0 (fst rc)) as [i|] eqn:Ei; [| discriminate].
+    destruct (tcix T0 rcs) as [l|] eqn:El; [| discriminate]. injection H as <-.
+    constructor; [split; [apply Hx, Ei | reflexivity] | apply IH; [exact Hx | reflexivity]].
+Qed.
+
 (** Ids of a list of relations, from a table that has them all. *)
 Definition tids (T : itab) (rs : list rel) : option (list nat) :=
   fold_right (fun r acc => match tid T r, acc with Some i, Some l => Some (i :: l) | _, _ => None end) (Some []) rs.
@@ -369,16 +436,17 @@ Record isplan : Type := mk_isplan {
   is_heads : list nat;
   is_ix : list nat;
   is_all : list nat;
-  is_hrd : list (nat * list nat)
+  is_hrd : list (nat * list nat);
+  is_cix : list (nat * list nat)
 }.
 
 Definition isplan_of (T0 : itab) (rd : rdmap) (spr : splan * list prule) : option isplan :=
   let (sp, prs) := spr in
-  match tids T0 (sp_heads sp), tids T0 (sp_ix sp), tids T0 (sp_all sp) with
-  | Some hs, Some ix, Some al =>
+  match tids T0 (sp_heads sp), tids T0 (sp_ix sp), tids T0 (sp_all sp), tcix T0 (sp_cix sp) with
+  | Some hs, Some ix, Some al, Some cix =>
       Some (mk_isplan sp prs (map (iprule_of T0) prs) hs ix al
-              (map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp)))
-  | _, _, _ => None
+              (map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp)) cix)
+  | _, _, _, _ => None
   end.
 
 (** [stratum_mp] on ids (for the stratum's heads already cleared). *)
@@ -392,19 +460,23 @@ Definition istratum (fuel : nat) (isp : isplan) (T : itab) (M : imap) : option (
   else
     match fuel with
     | O => None
-    | S _ => let M1 := iindex (is_ix isp) M in Some (iadd (flat_map (plan_out_i T M1) (is_iprs isp)) (T, M1))
+    | S _ =>
+        let M1 := iindex_cols (is_cix isp) (iindex (is_ix isp) M) in
+        Some (iadd (flat_map (plan_out_i T M1) (is_iprs isp)) (T, M1))
     end.
 
 Lemma isplan_of_spec : forall T0 rd sp prs isp, isplan_of T0 rd (sp, prs) = Some isp ->
   is_sp isp = sp /\ is_prs isp = prs /\ is_iprs isp = map (iprule_of T0) prs /\
   tids T0 (sp_heads sp) = Some (is_heads isp) /\ tids T0 (sp_ix sp) = Some (is_ix isp) /\
   tids T0 (sp_all sp) = Some (is_all isp) /\
-  is_hrd isp = map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp).
+  is_hrd isp = map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp) /\
+  tcix T0 (sp_cix sp) = Some (is_cix isp).
 Proof.
   intros T0 rd sp prs isp H. unfold isplan_of in H.
   destruct (tids T0 (sp_heads sp)) as [hs|] eqn:E1; [| discriminate].
   destruct (tids T0 (sp_ix sp)) as [ix|] eqn:E2; [| discriminate].
   destruct (tids T0 (sp_all sp)) as [al|] eqn:E3; [| discriminate].
+  destruct (tcix T0 (sp_cix sp)) as [cx|] eqn:E4; [| discriminate].
   injection H as <-. cbn. auto 10.
 Qed.
 
@@ -425,17 +497,19 @@ Lemma istratum_ag : forall fuel T0 rd sp prs isp T M m, isplan_of T0 rd (sp, prs
   end.
 Proof.
   intros fuel T0 rd sp prs isp T M m Hi Ht Hx HA.
-  destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall Ehrd]]]]]].
+  destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
   unfold istratum, stratum_mp. rewrite Esp.
   destruct (sp_own sp).
   - rewrite (flat_map_iget T0 T M m (sp_all sp) (is_all isp) Hx HA Eall).
     destruct (saturate_x fuel (sp_rules sp) _); [| exact I]. apply iadd_ag2; assumption.
   - destruct fuel; [exact I |].
-    assert (HA1 : iag T (iindex (is_ix isp) M) (rm_index (sp_ix sp) m))
+    assert (HA0 : iag T (iindex (is_ix isp) M) (rm_index (sp_ix sp) m))
       by (apply (iindex_ag T M m (sp_ix sp)); [exact Ht | exact HA | exact (tids_ext T0 T _ _ Hx Eix)]).
+    assert (HA1 : iag T (iindex_cols (is_cix isp) (iindex (is_ix isp) M)) (sp_index sp m))
+      by (unfold sp_index; apply (iindex_cols_ag T _ _ (sp_cix sp)); [exact Ht | exact HA0 | exact (tcix_ext T0 T _ _ Hx Ecix)]).
     rewrite Eip.
-    replace (flat_map (plan_out_i T (iindex (is_ix isp) M)) (map (iprule_of T0) prs))
-      with (flat_map (plan_out (rm_index (sp_ix sp) m)) prs).
+    replace (flat_map (plan_out_i T (iindex_cols (is_cix isp) (iindex (is_ix isp) M))) (map (iprule_of T0) prs))
+      with (flat_map (plan_out (sp_index sp m)) prs).
     + apply iadd_ag2; assumption.
     + rewrite flat_map_map. apply flat_map_ext. intros pr. symmetry. apply (plan_out_i_ag T0); assumption.
 Qed.
@@ -460,9 +534,9 @@ Fixpoint irun (fuel : nat) (i : nat) (isps : list isplan) (DS : NatSet.t) (T : i
       else irun fuel (S i) isps' DS T M
   end.
 
-Lemma stratum_ivm_off : forall fuel sp prs P D m, ivm_enabled = false ->
-  stratum_ivm fuel sp prs P D m = stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
-Proof. intros fuel sp prs P D m H. unfold stratum_ivm. rewrite H. reflexivity. Qed.
+Lemma stratum_ivm_off : forall fuel sp prs P D m dlf, ivm_enabled = false ->
+  stratum_ivm fuel sp prs P D m dlf = stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
+Proof. intros fuel sp prs P D m dlf H. unfold stratum_ivm. rewrite H. reflexivity. Qed.
 
 Lemma ds_chh : forall T0 T T1 M M1 m m1 rd hs DS, tab_ext T0 T -> tab_ext T T1 -> iag T M m -> iag T1 M1 m1 ->
   (forall h, In h hs -> exists i, tid T0 h = Some i) ->
@@ -490,18 +564,18 @@ Qed.
 
 Theorem irun_ag : forall T0 rd fuel sps isps, ivm_enabled = false ->
   Forall2 (fun spr isp => isplan_of T0 rd spr = Some isp) sps isps ->
-  forall i DS D P T M m, tab_ok T -> tab_ext T0 T -> iag T M m ->
-  match irun fuel i isps DS T M, run_strata_ivm_r fuel rd i sps DS D P m with
+  forall i DS D P T M m c, tab_ok T -> tab_ext T0 T -> iag T M m ->
+  match irun fuel i isps DS T M, run_strata_ivm_r fuel rd i sps DS D P m c with
   | Some (T', M'), Some m' => tab_ok T' /\ tab_ext T T' /\ iag T' M' m'
   | None, None => True
   | _, _ => False
   end.
 Proof.
-  intros T0 rd fuel sps isps Hoff H. induction H as [|[sp prs] isp sps isps Hi H IH]; intros i DS D P T M m Ht Hx HA.
+  intros T0 rd fuel sps isps Hoff H. induction H as [|[sp prs] isp sps isps Hi H IH]; intros i DS D P T M m c Ht Hx HA.
   - cbn. split; [exact Ht |]. split; [apply tab_ext_refl | exact HA].
   - cbn [irun run_strata_ivm_r]. destruct (NatSet.mem i DS).
-    + rewrite (stratum_ivm_off fuel sp prs P D m Hoff).
-      destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall Ehrd]]]]]].
+    + rewrite (stratum_ivm_off fuel sp prs P D m (cdl P m c) Hoff).
+      destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
       assert (HA0 : iag T (iclear (is_heads isp) M) (rm_clear (sp_heads sp) m))
         by (apply (iclear_ag T M m (sp_heads sp)); [exact Ht | exact HA | exact (tids_ext T0 T _ _ Hx Eh)]).
       pose proof (istratum_ag fuel T0 rd sp prs isp T _ _ Hi Ht Hx HA0) as S.
@@ -511,10 +585,12 @@ Proof.
       rewrite Ehrd, (ds_chh T0 T T1 M M1 m m1 rd (sp_heads sp) DS Hx Hx1 HA HA1 (tids_some T0 _ _ Eh)).
       pose proof (IH (S i) (ds_add rd (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) DS)
                     (rs_add_all (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) D)
-                    P T1 M1 m1 Ht1 (tab_ext_trans _ _ _ Hx Hx1) HA1) as R.
-      destruct (irun _ _ _ _ _ _) as [[T' M']|]; destruct (run_strata_ivm_r _ _ _ _ _ _ _ _) as [m'|]; try exact R.
+                    P T1 M1 m1
+                    (map (fun h => (h, Ivm.dl1 P m1 h)) (uniq (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp))) ++ c)
+                    Ht1 (tab_ext_trans _ _ _ Hx Hx1) HA1) as R.
+      destruct (irun _ _ _ _ _ _) as [[T' M']|]; destruct (run_strata_ivm_r _ _ _ _ _ _ _ _ _) as [m'|]; try exact R.
       destruct R as [Ht' [Hx' HA']]. split; [exact Ht' |]. split; [exact (tab_ext_trans _ _ _ Hx1 Hx') | exact HA'].
-    + exact (IH (S i) DS D P T M m Ht Hx HA).
+    + exact (IH (S i) DS D P T M m c Ht Hx HA).
 Qed.
 
 (** ** Rule bodies over any way of finding a relation's entry
@@ -533,7 +609,7 @@ Definition efirst (o : option rentry) (k : value) : list fact :=
 Definition cands_f (fnd : rel -> option rentry) (rels srels : list rel) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => efirst (fnd r) (VPair (VStr r) v)
+  | Some v => first2_e (fnd r) r v (second_val E ps)
   | None => if mem r srels then ientry_facts (fnd r) else d
   end.
 
@@ -575,7 +651,7 @@ Fixpoint eval_body_f (fnd : rel -> option rentry) (rels srels : list rel) (d : d
 Lemma cands_f_eq : forall fnd m rels srels d E r ps, (forall r, fnd r = RMap.find (VStr r) m) ->
   cands_f fnd rels srels d E r ps = cands rels srels (mk_index m []) d E r ps.
 Proof.
-  intros fnd m rels srels d E r ps H. unfold cands_f, cands, ix_find, rel_find, rm_first, rm_get. cbn [ix_map].
+  intros fnd m rels srels d E r ps H. unfold cands_f, cands, ix_find, rel_find, first2, rm_get. cbn [ix_map].
   rewrite H. destruct (if mem r rels then _ else None); [reflexivity |].
   destruct (mem r srels); [| reflexivity]. unfold ientry_facts. destruct (RMap.find (VStr r) m); reflexivity.
 Qed.
@@ -714,16 +790,19 @@ Lemma istratum_grow : forall fuel T0 rd sp prs isp T M, isplan_of T0 rd (sp, prs
   end.
 Proof.
   intros fuel T0 rd sp prs isp T M Hi Ht Hx Hb.
-  destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall Ehrd]]]]]].
+  destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
   unfold istratum. rewrite Esp. destruct (sp_own sp).
   - destruct (saturate_x _ _ _) as [l|]; [| exact I].
     pose proof (iadd_tab (filter_rel (fun x => mem x (sp_heads sp)) (fun _ => true) l) T M Ht) as A.
     pose proof (iadd_grow (filter_rel (fun x => mem x (sp_heads sp)) (fun _ => true) l) T M Ht Hb) as [G B].
     destruct (iadd _ (T, M)) as [T' M']. auto.
   - destruct fuel; [exact I |].
-    assert (Hb1 : ibnd T (iindex (is_ix isp) M)) by (apply iindex_bnd; assumption).
-    pose proof (iadd_tab (flat_map (plan_out_i T (iindex (is_ix isp) M)) (is_iprs isp)) T (iindex (is_ix isp) M) Ht) as A.
-    pose proof (iadd_grow (flat_map (plan_out_i T (iindex (is_ix isp) M)) (is_iprs isp)) T (iindex (is_ix isp) M) Ht Hb1) as [G B].
+    assert (Hb1 : ibnd T (iindex_cols (is_cix isp) (iindex (is_ix isp) M)))
+      by (apply iindex_cols_bnd; [exact Ht | apply iindex_bnd; assumption]).
+    pose proof (iadd_tab (flat_map (plan_out_i T (iindex_cols (is_cix isp) (iindex (is_ix isp) M))) (is_iprs isp)) T
+                  (iindex_cols (is_cix isp) (iindex (is_ix isp) M)) Ht) as A.
+    pose proof (iadd_grow (flat_map (plan_out_i T (iindex_cols (is_cix isp) (iindex (is_ix isp) M))) (is_iprs isp)) T
+                  (iindex_cols (is_cix isp) (iindex (is_ix isp) M)) Ht Hb1) as [G B].
     destruct (iadd _ (T, _)) as [T' M']. auto.
 Qed.
 
@@ -738,7 +817,7 @@ Proof.
   intros T0 rd fuel sps isps H. induction H as [|[sp prs] isp sps isps Hi H IH]; intros i DS T M Ht Hx Hb.
   - cbn. split; [exact Ht |]. split; [apply tab_grow_refl | exact Hb].
   - cbn [irun]. destruct (NatSet.mem i DS); [| apply IH; assumption].
-    destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall Ehrd]]]]]].
+    destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
     assert (Hb0 : ibnd T (iclear (is_heads isp) M)) by (apply iclear_bnd; [exact Ht | apply (tids_lt T0 T (sp_heads sp)); assumption | exact Hb]).
     pose proof (istratum_grow fuel T0 rd sp prs isp T _ Hi Ht Hx Hb0) as S.
     destruct (istratum fuel isp T (iclear (is_heads isp) M)) as [[T1 M1]|]; [| exact I].
@@ -1048,12 +1127,12 @@ Definition citick_go_id (ic : icplan) (Po : option imap) (fuel : nat) (T : itab)
   | None => None
   end.
 
-Lemma run_cp_ivm_off : forall fuel sps D P m, ivm_enabled = false ->
-  run_strata_cp fuel sps (Some D) m = run_strata_ivm fuel sps D P m.
+Lemma run_cp_ivm_off : forall fuel sps D P m c, ivm_enabled = false ->
+  run_strata_cp fuel sps (Some D) m = run_strata_ivm fuel sps D P m c.
 Proof.
-  intros fuel sps. induction sps as [|[sp prs] sps IH]; intros D P m Hoff; [reflexivity |].
+  intros fuel sps. induction sps as [|[sp prs] sps IH]; intros D P m c Hoff; [reflexivity |].
   cbn [run_strata_cp run_strata_ivm]. destruct (dirty_in (Some D) (sp_reads sp)); [| apply IH, Hoff].
-  rewrite (stratum_ivm_off fuel sp prs P D m Hoff).
+  rewrite (stratum_ivm_off fuel sp prs P D m (cdl P m c) Hoff).
   destruct (stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)); [apply IH, Hoff | reflexivity].
 Qed.
 
@@ -1131,12 +1210,12 @@ Proof.
   f_equal. apply (flat_map_iget (ic_T0 ic) T2 Mf mf); assumption.
 Qed.
 
-Lemma run_ivm_r_P : forall fuel rd i sps DS D P P' m, ivm_enabled = false ->
-  run_strata_ivm_r fuel rd i sps DS D P m = run_strata_ivm_r fuel rd i sps DS D P' m.
+Lemma run_ivm_r_P : forall fuel rd i sps DS D P P' m c c', ivm_enabled = false ->
+  run_strata_ivm_r fuel rd i sps DS D P m c = run_strata_ivm_r fuel rd i sps DS D P' m c'.
 Proof.
-  intros fuel rd i sps. revert i. induction sps as [|[sp prs] sps IH]; intros i DS D P P' m Hoff; [reflexivity |].
+  intros fuel rd i sps. revert i. induction sps as [|[sp prs] sps IH]; intros i DS D P P' m c c' Hoff; [reflexivity |].
   cbn [run_strata_ivm_r]. destruct (NatSet.mem i DS); [| apply IH, Hoff].
-  rewrite (stratum_ivm_off fuel sp prs P D m Hoff), (stratum_ivm_off fuel sp prs P' D m Hoff).
+  rewrite (stratum_ivm_off fuel sp prs P D m (cdl P m c) Hoff), (stratum_ivm_off fuel sp prs P' D m (cdl P' m c') Hoff).
   destruct (stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)); [apply IH, Hoff | reflexivity].
 Qed.
 
@@ -1165,21 +1244,21 @@ Proof.
   assert (Hx1' : tab_ext (ic_T0 ic) T1) by exact (tab_ext_trans _ _ _ Hx Hx1).
   set (rd := cp_rd (ic_cp ic)) in *. set (sps := cp_strata (ic_cp ic)) in *.
   (* the strata: both branches of the old tick are [run_strata_ivm_r] with strata re-evaluated *)
-  assert (Hrun : forall Pr, match Pg with Some P => run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D P m
+  assert (Hrun : forall Pr, match Pg with Some P => run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D P m []
                                         | None => run_strata_cp fuel sps (Some D) m end
-                            = run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D Pr m).
+                            = run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D Pr m []).
   { intros Pr. destruct Pg as [P|].
     - apply run_ivm_r_P, Hoff.
-    - rewrite (run_cp_ivm_off fuel sps D Pr m Hoff), <- (run_strata_ivm_r_top fuel sps D Pr m). rewrite <- Hrd. reflexivity. }
+    - rewrite (run_cp_ivm_off fuel sps D Pr m [] Hoff), <- (run_strata_ivm_r_top fuel sps D Pr m []). rewrite <- Hrd. reflexivity. }
   replace (match Pg, Some D with
-           | Some P, Some D0 => run_strata_ivm_r fuel rd 0 sps (ds_of rd D0) D0 P m
+           | Some P, Some D0 => run_strata_ivm_r fuel rd 0 sps (ds_of rd D0) D0 P m []
            | _, _ => run_strata_cp fuel sps (Some D) m
-           end) with (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m)
+           end) with (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m [])
     by (rewrite <- (Hrun (RMap.empty rentry)); destruct Pg; reflexivity).
-  pose proof (irun_ag (ic_T0 ic) rd fuel sps (ic_isps ic) Hoff Hsp 0 (ds_of rd D) D (RMap.empty rentry) T1 M1 m Ht1 Hx1' HA1) as R.
+  pose proof (irun_ag (ic_T0 ic) rd fuel sps (ic_isps ic) Hoff Hsp 0 (ds_of rd D) D (RMap.empty rentry) T1 M1 m [] Ht1 Hx1' HA1) as R.
   pose proof (irun_grow (ic_T0 ic) rd fuel sps (ic_isps ic) Hsp 0 (ds_of rd D) T1 M1 Ht1 Hx1' B1) as RG.
   destruct (irun fuel 0 (ic_isps ic) (ds_of rd D) T1 M1) as [[T2 Mf]|];
-    destruct (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m) as [mf|]; try contradiction; [| exact I].
+    destruct (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m []) as [mf|]; try contradiction; [| exact I].
   destruct R as [Ht2 [Hx2 HA2]]. destruct RG as [_ [G2 B2]].
   assert (HX2 : tab_ext (ic_T0 ic) T2) by exact (tab_ext_trans _ _ _ Hx1' Hx2).
   apply tail_ag; try assumption.

@@ -1016,6 +1016,13 @@ Definition dl_of (P m : rmap) (chs : list rel) : db :=
   flat_map (fun x => let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in
                      fresh o n ++ fresh n o) chs.
 
+(** One relation's part of [dl_of]. *)
+Definition dl1 (P m : rmap) (x : rel) : db :=
+  let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in fresh o n ++ fresh n o.
+
+Lemma dl_of_dl1 : forall P m chs, dl_of P m chs = flat_map (dl1 P m) chs.
+Proof. reflexivity. Qed.
+
 Definition recheck_m (m : rmap) (r : rule) (h : fact) : bool :=
   String.eqb (fst h) (head r) &&
   match match_pats [] (map hpat (head_args r)) (snd h) with
