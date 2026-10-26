@@ -214,11 +214,16 @@ Definition expand_event (S : schema) (ev : event) : db :=
   | EvExtern rid _ text => ext_facts (exts S) rid text
   end.
 
+(** A string a program receives is UTF-8 text ([Expr.utf8_valid]): a fact
+    with bytes that are not is no fact at all, so [char_count] counts its
+    characters. *)
+Definition text_ok (v : value) : bool := match v with VStr s => utf8_valid s | _ => true end.
+
 (** The facts a program receives: those of the input relations it declares,
-    with their declared types. *)
+    with their declared types, and their text UTF-8. *)
 Definition input_ok (D : list reldecl) (f : fact) : bool :=
   match find_decl D (fst f) with
-  | Some d => role_eqb (rrole d) Input && check_values (snd f) (rcols d)
+  | Some d => role_eqb (rrole d) Input && check_values (snd f) (rcols d) && forallb text_ok (snd f)
   | None => false
   end.
 
@@ -442,7 +447,7 @@ Proof.
   unfold inputs_of, input_ok. intros D S ev f Hf. apply filter_In in Hf as [_ Hf].
   apply andb_true_iff in Hf as [Hf _].
   destruct (find_decl D (fst f)) as [d|] eqn:Hd; try discriminate.
-  apply andb_true_iff in Hf as [_ Hf]. exists (rcols d). unfold cols. rewrite Hd. auto.
+  apply andb_true_iff in Hf as [Hf _]. apply andb_true_iff in Hf as [_ Hf]. exists (rcols d). unfold cols. rewrite Hd. auto.
 Qed.
 
 Lemma inputs_inv : forall D S U ev f, no_input_props D U = true ->
@@ -458,7 +463,7 @@ Proof.
   - exfalso. unfold no_input_props in HU. rewrite forallb_forall in HU.
     specialize (HU _ Hpr). simpl in HU. unfold input_ok in Hok.
     destruct (find_decl D (fst f)) as [d|]; try discriminate.
-    apply andb_true_iff in Hok as [Hr _]. rewrite Hr in HU. discriminate.
+    apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [Hr _]. rewrite Hr in HU. discriminate.
 Qed.
 
 (** The states reachable from [init] through any sequence of events. *)

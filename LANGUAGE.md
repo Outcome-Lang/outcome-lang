@@ -152,7 +152,11 @@ Pure and total: every expression terminates.
   `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
   `s == show(n)`), `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
-  `lower(str)` and `upper(str)` (ASCII letters only).
+  `lower(str)` and `upper(str)` (ASCII letters only), and `length(str)`: the number of
+  characters (code points), where `len(str)` is the number of bytes. Every string a
+  program receives is UTF-8 (`Platform.text_ok`: an input fact whose text is not is no
+  fact, and a request whose text is not gets a 400), so `length(name) <= 16` limits a
+  name to 16 characters however they are written.
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
@@ -608,7 +612,9 @@ of the tick that opened it:
 | `time(rid: int, ms: int)` | input | every tick: the platform's clock, in milliseconds, when the event arrived |
 | `clock(rid: int)` | input | a tick every second, if declared |
 
-A tick's `rid` names it: ids count up by one, from where the stored state left off, so
+A tick's `rid` names it: ids count up by one (from the clock's milliseconds when the state was
+first made, so they never meet the small ids `init` facts use, then from where the stored
+state left off), so
 they are unique forever, but they are not the time and do not say when what they name
 was made. The time is `time(rid, ms)` (one per tick; `Platform.ev_time`), and several
 ticks can share one. Timers are rules: store a deadline (a time), and compare it with

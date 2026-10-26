@@ -74,6 +74,13 @@ Extract Inlined Constant String.length => "String.length".
 Extract Inlined Constant Z.of_nat => "Big_int_Z.big_int_of_int".
 Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.code c - 48) else None)".
 
+(* UTF-8 ([Expr.utf8_valid], [Expr.char_count]) as OCaml's own string
+   functions; [runtime/test/platform_agrees.ml] checks both against the
+   list-based definitions on random byte strings. *)
+Extract Constant utf8_valid => "String.is_valid_utf_8".
+Extract Constant char_count =>
+  "(fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)".
+
 (* The checker's step budget, read when it runs so that [ol --check-budget N]
    can change it. Every soundness theorem holds for any budget (refute_sound
    is for all fuel), so this realization cannot make the checker unsound. *)
@@ -97,4 +104,5 @@ Extraction "runtime/core/oc_core.ml"
   flow_check rule_flow flow_ok inputs_ok init_ok sink_ok lits_ok src_plab
   step after commit_count db_eqb
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
-  tr_sprop tr_cols sxtr seval.
+  tr_sprop tr_cols sxtr seval
+  utf8_valid utf8_bytes char_count char_count_l.

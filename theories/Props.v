@@ -311,7 +311,7 @@ Definition is_int (G : aenv) (t : tm) : bool :=
   | TA a => match G a with Some TInt => true | _ => false end
   | TC (VInt _) => true
   | TBin (OAdd | OSub | OMul | ODiv | OMod) _ _ => true
-  | TUn (ONeg | OStrLen | OParseInt) _ => true
+  | TUn (ONeg | OStrLen | OCharLen | OParseInt) _ => true
   | _ => false
   end.
 

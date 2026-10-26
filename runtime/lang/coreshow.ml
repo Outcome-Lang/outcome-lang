@@ -62,6 +62,7 @@ let unop = function
   | C.OChars -> "chars"
   | C.OLower -> "lower"
   | C.OUpper -> "upper"
+  | C.OCharLen -> "length"
 
 let binop = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"

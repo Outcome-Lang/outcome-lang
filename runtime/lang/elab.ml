@@ -400,6 +400,7 @@ and elab_call c env p f args =
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
+  | "length" -> arity 1; (C.EUn (C.OCharLen, arg 0 TyStr), TyInt)
   | "starts_with" ->
       arity 2;
       let s = arg 0 TyStr in
@@ -457,7 +458,7 @@ let surf_bin = function
 
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
-  | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper
+  | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper | "length" -> Some C.OCharLen
   | _ -> None
 
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
@@ -921,6 +922,7 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OChars, a) -> call "chars" a
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
+  | C.TUn (C.OCharLen, a) -> call "length" a
   | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
@@ -1376,6 +1378,7 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b

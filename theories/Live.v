@@ -1542,7 +1542,8 @@ Lemma inputs_roles : forall D S ev f, In f (inputs_of D S ev) -> has_role D Inpu
 Proof.
   intros D S ev f Hf. unfold inputs_of in Hf. apply filter_In in Hf as [_ Hf].
   apply andb_true_iff in Hf as [Hf _]. unfold input_ok in Hf. unfold has_role.
-  destruct (find_decl D (fst f)) as [dcl|]; try discriminate. apply andb_true_iff in Hf as [Hf _]. exact Hf.
+  destruct (find_decl D (fst f)) as [dcl|]; try discriminate.
+  apply andb_true_iff in Hf as [Hf _]. apply andb_true_iff in Hf as [Hf _]. exact Hf.
 Qed.
 
 Lemma reach_roles : forall fuel p S init st, wf_prog p = true ->

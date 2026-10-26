@@ -468,6 +468,11 @@ let next_rid st =
   st.last_rid <- rid;
   rid
 
+(* Where a new state's ids start: the clock when the state was made, in
+   milliseconds, so they never meet the small ids a program's init facts use
+   for their own entities. After that they count up by one. *)
+let first_rid () = int_of_float (Unix.gettimeofday () *. 1000.)
+
 (* The time of an event: the clock, in milliseconds (time(rid, ms)). *)
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 let now_z () = Zint.z_of_int (now_ms ())
@@ -940,8 +945,16 @@ let handle st fd (req : request) =
   let t0 = Unix.gettimeofday () in
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
-  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, random_hex ())) in
+  let ev = EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, random_hex ()) in
   let close () = release fd in
+  (* a program only gets UTF-8 text (Platform.text_ok): a request whose path,
+     fields or headers are not is answered here *)
+  if List.exists (fun (_, vs) -> not (List.for_all text_ok vs)) (expand_event (schema st.program) ev) then begin
+    send fd 400 [ ("Content-Type", "text/plain; charset=utf-8") ] "the request's text is not UTF-8\n";
+    close ()
+  end
+  else
+  let inputs = event_inputs st ev in
   enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())
     (fun res ->
@@ -1185,7 +1198,7 @@ let load_state (p : Elab.program) ~db_path ~import =
     { program = p; db = add_facts db []; last_rid; ticks = 0; written = (0, 0); store }
   in
   match db_path with
-  | None -> mk p.Elab.init 0 None
+  | None -> mk p.Elab.init (first_rid ()) None
   | Some path ->
       migrate p path;
       let store, stored, last_rid, fresh = Storage.open_db path p in
@@ -1200,7 +1213,7 @@ let load_state (p : Elab.program) ~db_path ~import =
               close_in ic;
               Printf.printf "imported %d state facts from %s\n" (List.length db) f;
               (db, last_rid)
-          | None -> (p.Elab.init, 0)
+          | None -> (p.Elab.init, first_rid ())
         in
         let st = mk facts last_rid (Some store) in
         Storage.write_all store st.db ~last_rid;

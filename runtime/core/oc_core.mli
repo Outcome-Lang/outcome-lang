@@ -1764,6 +1764,19 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OCharLen
+
+val in_range : int -> int -> int -> bool
+
+val cont : char -> bool
+
+val utf8_bytes : char list -> bool
+
+val utf8_valid : string -> bool
+
+val char_count_l : char list -> int
+
+val char_count : string -> int
 
 val dbl_add : int list -> int -> int list
 
@@ -2652,6 +2665,8 @@ type schema = { msgs : (string * ty list) list;
 val ext_facts : (string * ty list) list -> Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
+
+val text_ok : value -> bool
 
 val input_ok : reldecl list -> fact -> bool
 
