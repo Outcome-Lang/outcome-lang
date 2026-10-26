@@ -818,3 +818,142 @@ Proof.
     + left. apply (cands_rm_complete P E r ps f E1 WP); [apply (AP r f HQ); auto | exact Hr | exact Hm].
     + right. apply (cands_rm_complete m E r ps f E1 Wm); [apply (Am r f HQ); auto | exact Hr | exact Hm].
 Qed.
+
+Lemma ex_iff_local : forall {A} (P Q : A -> Prop), (forall x, P x <-> Q x) -> ((exists x, P x) <-> (exists x, Q x)).
+Proof. intros A P Q H. split; intros [x Hx]; exists x; apply H, Hx. Qed.
+
+Lemma filter_ext_in_local : forall {A} (f g : A -> bool) (l : list A), (forall x, In x l -> f x = g x) -> filter f l = filter g l.
+Proof.
+  intros A f g l H. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite H by (left; reflexivity).
+  rewrite IH by (intros y Hy; apply H; right; exact Hy). reflexivity.
+Qed.
+
+Lemma existsb_ext_in_local : forall {A} (f g : A -> bool) (l : list A), (forall x, In x l -> f x = g x) -> existsb f l = existsb g l.
+Proof.
+  intros A f g l H. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite H by (left; reflexivity).
+  rewrite IH by (intros y Hy; apply H; right; exact Hy). reflexivity.
+Qed.
+
+(** *** Delete and rederive on relation maps
+
+    [P] holds the previous database, [m] the new one; [chs] are the
+    relations (of those the rules read) whose facts may differ. *)
+
+Definition dl_of (P m : rmap) (chs : list rel) : db :=
+  flat_map (fun x => let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in
+                     fresh o n ++ fresh n o) chs.
+
+Definition cand_rule_m (P m : rmap) (dl : db) (chs : list rel) (r : rule) : db :=
+  flat_map (fun k => match nth_error (body r) k with
+                     | Some (LPos x _) | Some (LNeg x _) =>
+                         if mem x chs then plain_of (evd_c (cU2 P m) dl (Some k) (body r) []) r else []
+                     | _ => []
+                     end) (seq 0 (length (body r))).
+
+Definition recheck_m (m : rmap) (r : rule) (h : fact) : bool :=
+  String.eqb (fst h) (head r) &&
+  match match_pats [] (map hpat (head_args r)) (snd h) with
+  | Some E0 =>
+      existsb (fun F => match eval_exprs F (head_args r) with Some vs => vals_eqb vs (snd h) | None => false end)
+              (eval_body_ix (body_rels (body r)) (body_rels (body r)) (mk_index m []) [] (body r) E0)
+  | None => false
+  end.
+
+Definition ivm_out_m (P m : rmap) (chs : list rel) (rs : list rule) (O : db) : db :=
+  let dl := dl_of P m chs in
+  let C := flat_map (cand_rule_m P m dl chs) rs in
+  filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C.
+
+Lemma existsb_In_ext : forall {A} (g : A -> bool) l1 l2, (forall x, In x l1 <-> In x l2) -> existsb g l1 = existsb g l2.
+Proof.
+  intros A g l1 l2 H. destruct (existsb g l1) eqn:E1; destruct (existsb g l2) eqn:E2; auto.
+  - apply existsb_exists in E1 as [x [Hx Hg]]. assert (existsb g l2 = true) by (apply existsb_exists; exists x; split; [apply H, Hx | exact Hg]). congruence.
+  - apply existsb_exists in E2 as [x [Hx Hg]]. assert (existsb g l1 = true) by (apply existsb_exists; exists x; split; [apply H, Hx | exact Hg]). congruence.
+Qed.
+
+Lemma recheck_m_eq : forall m (qs : list rel) d r h, rm_wf m -> agree_on (fun x => In x qs) m d ->
+  (forall x, In x (body_rels (body r)) -> In x qs) -> recheck_m m r h = recheck d r h.
+Proof.
+  intros m qs d r h W A Hq. unfold recheck_m, recheck. f_equal.
+  destruct (match_pats [] (map hpat (head_args r)) (snd h)) as [E0|]; [| reflexivity].
+  apply existsb_In_ext. intros F.
+  rewrite (eval_body_ix_cov _ _ _ [] d) by (intros x Hx; apply mem_iff; exact Hx).
+  apply (eval_body_ix_iff (body_rels (body r)) (body_rels (body r)) (mk_index m []) d).
+  apply ix_ok_agree; [exact W | intros x Hx; exact Hx |].
+  intros x f Hx. apply A, Hq, mem_iff, Hx.
+Qed.
+
+Lemma cand_rule_sub : forall P m (qs : list rel) U dl chs r h, srcs_ok (fun x => In x qs) (cU2 P m) U ->
+  (forall x, In x (body_rels (body r)) -> In x qs) -> In h (cand_rule U dl chs r) -> In h (cand_rule_m P m dl chs r).
+Proof.
+  intros P m qs U dl chs r h Hs Hq H. unfold cand_rule, cand_rule_m in *.
+  apply in_flat_map in H as [k [Hk H]]. apply in_flat_map. exists k. split; [exact Hk |].
+  destruct (nth_error (body r) k) as [l|]; [| exact H].
+  destruct l as [x ps | x ps | y e | e | y e]; try exact H; destruct (mem x chs); try exact H;
+    unfold plain_of in *; apply in_flat_map in H as [E1 [HE1 H]]; apply in_flat_map; exists E1;
+    (split; [apply (evd_c_iff _ _ U dl (body r) (Some k) [] E1 Hs Hq); exact HE1 | exact H]).
+Qed.
+
+Theorem ivm_m_spec : forall rs P m (dold dnew : db) (qs chs : list rel) O,
+  forallb ivm_ok rs = true -> rm_wf P -> rm_wf m ->
+  agree_on (fun x => In x qs) P dold -> agree_on (fun x => In x qs) m dnew ->
+  (forall r x, In r rs -> In x (body_rels (body r)) -> In x qs) ->
+  (forall x, In x chs -> In x qs) ->
+  (forall x f, In x qs -> ~ In x chs -> (In f (rm_get P (VStr x)) <-> In f (rm_get m (VStr x)))) ->
+  (forall f, In f O <-> In f (flat_map (rule_out dold) rs)) ->
+  forall f, In f (ivm_out_m P m chs rs O) <-> In f (flat_map (rule_out dnew) rs).
+Proof.
+  intros rs P m dold dnew qs chs O Hok WP Wm AP Am Hq Hch Hsame HO.
+  set (dqo := filter (fun f => mem (fst f) qs) dold).
+  set (dqn := filter (fun f => mem (fst f) qs) dnew).
+  assert (Hdqo : forall f, In f dqo <-> In f dold /\ In (fst f) qs) by (intros f; unfold dqo; rewrite filter_In, mem_iff; tauto).
+  assert (Hdqn : forall f, In f dqn <-> In f dnew /\ In (fst f) qs) by (intros f; unfold dqn; rewrite filter_In, mem_iff; tauto).
+  assert (AQo : agree_on (fun x => In x qs) P dqo) by (intros x f Hx; rewrite (AP x f Hx), Hdqo; split; [intros [H <-]; tauto | tauto]).
+  assert (AQn : agree_on (fun x => In x qs) m dqn) by (intros x f Hx; rewrite (Am x f Hx), Hdqn; split; [intros [H <-]; tauto | tauto]).
+  assert (Hro : forall r f, In r rs -> (In f (rule_out dold r) <-> In f (rule_out dqo r))).
+  { intros r f Hr. rewrite !rule_out_iff. apply apply_rule_same. intros x vs Hx. rewrite Hdqo. cbn [fst].
+    assert (In x qs) by (apply (Hq r x Hr), Hx). tauto. }
+  assert (Hrn : forall r f, In r rs -> (In f (rule_out dnew r) <-> In f (rule_out dqn r))).
+  { intros r f Hr. rewrite !rule_out_iff. apply apply_rule_same. intros x vs Hx. rewrite Hdqn. cbn [fst].
+    assert (In x qs) by (apply (Hq r x Hr), Hx). tauto. }
+  set (dl := dl_of P m chs).
+  assert (Hdl : forall f, In f dl <-> exists x, In x chs /\
+             ((In f (rm_get P (VStr x)) /\ ~ In f (rm_get m (VStr x))) \/ (In f (rm_get m (VStr x)) /\ ~ In f (rm_get P (VStr x))))).
+  { intros f. unfold dl, dl_of. rewrite in_flat_map. apply ex_iff_local. intros x. rewrite in_app_iff.
+    rewrite !fresh_iff by apply (proj2 (norm_spec _)). rewrite !(proj1 (norm_spec _)). tauto. }
+  assert (Hdlr : forall f, In f dl -> In (fst f) chs).
+  { intros f Hf. apply Hdl in Hf as [x [Hx [[H _] | [H _]]]];
+      [apply (AP x f (Hch x Hx)) in H | apply (Am x f (Hch x Hx)) in H]; destruct H as [_ <-]; exact Hx. }
+  assert (Hon : forall f, In f dqo -> ~ In f dqn -> In f dl).
+  { intros f Hf Hn. apply Hdl. apply Hdqo in Hf as [Hf Hfq]. exists (fst f).
+    assert (HP : In f (rm_get P (VStr (fst f)))) by (apply (AP _ f Hfq); auto).
+    assert (Hm : ~ In f (rm_get m (VStr (fst f)))) by (intros C; apply Hn, Hdqn; split; [apply (Am _ f Hfq) in C; apply C | exact Hfq]).
+    destruct (in_dec string_dec (fst f) chs) as [Hc | Hc]; [split; [exact Hc | left; auto] |].
+    exfalso. apply Hm, (Hsame _ f Hfq Hc), HP. }
+  assert (Hno : forall f, In f dqn -> ~ In f dqo -> In f dl).
+  { intros f Hf Hn. apply Hdl. apply Hdqn in Hf as [Hf Hfq]. exists (fst f).
+    assert (Hm : In f (rm_get m (VStr (fst f)))) by (apply (Am _ f Hfq); auto).
+    assert (HP : ~ In f (rm_get P (VStr (fst f)))) by (intros C; apply Hn, Hdqo; split; [apply (AP _ f Hfq) in C; apply C | exact Hfq]).
+    destruct (in_dec string_dec (fst f) chs) as [Hc | Hc]; [split; [exact Hc | right; auto] |].
+    exfalso. apply HP, (Hsame _ f Hfq Hc), Hm. }
+  set (U := dold ++ dnew).
+  assert (HUo : forall f, In f dqo -> In f U) by (intros f Hf; apply in_app_iff; left; apply Hdqo, Hf).
+  assert (HUn : forall f, In f dqn -> In f U) by (intros f Hf; apply in_app_iff; right; apply Hdqn, Hf).
+  assert (Hsrc : srcs_ok (fun x => In x qs) (cU2 P m) U) by (apply cU2_ok; assumption).
+  set (C := flat_map (cand_rule_m P m dl chs) rs).
+  assert (HC : cand_ok dqo dqn rs C).
+  { intros r E' vs Hr Hvs Hd. unfold C. apply in_flat_map. exists r. split; [exact Hr |].
+    apply (cand_rule_sub P m qs U dl chs r (head r, vs) Hsrc (fun x Hx => Hq r x Hr Hx)).
+    destruct Hd as [[H1 H2] | [H1 H2]];
+      [exact (cand_complete dqo dqn U dl chs r E' vs HUo Hon Hno Hdlr H1 H2 Hvs) |
+       exact (cand_complete dqn dqo U dl chs r E' vs HUn Hno Hon Hdlr H1 H2 Hvs)]. }
+  assert (HOq : forall f, In f O <-> In f (flat_map (rule_out dqo) rs)).
+  { intros f. rewrite HO, !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto; apply (Hro r f Hr); auto. }
+  pose proof (ivm_spec_c rs dqo dqn O C Hok HC HOq) as Hspec.
+  intros f. unfold ivm_out_m. fold dl. fold C.
+  assert (Hfil : filter (fun h => existsb (fun r => recheck_m m r h) rs) C = filter (fun h => existsb (fun r => recheck dqn r h) rs) C).
+  { apply filter_ext_in_local. intros h _. apply existsb_ext_in_local. intros r Hr.
+    apply (recheck_m_eq m qs dqn r h Wm AQn). intros x Hx. apply (Hq r x Hr Hx). }
+  rewrite Hfil. change (In f (ivm_out_c dqn rs O C) <-> In f (flat_map (rule_out dnew) rs)).
+  rewrite Hspec, !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto; apply (Hrn r f Hr); auto.
+Qed.
