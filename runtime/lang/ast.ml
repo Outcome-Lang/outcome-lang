@@ -94,6 +94,8 @@ type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
   | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
+  | LIn of string list * expr * pos
+      (* [x in e], [(k, x) in e]: one solution per element of the list e (a tuple's parts named) *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
 
 type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos }

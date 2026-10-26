@@ -20,7 +20,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Partition.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState.
 
 Extraction Language OCaml.
 
@@ -96,6 +96,7 @@ Extraction "runtime/core/oc_core.ml"
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
+  rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case
   gave_up
@@ -106,4 +107,6 @@ Extraction "runtime/core/oc_core.ml"
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
-  json_get jparse json_enc.
+  json_get jparse json_enc
+  pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
+  itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog.

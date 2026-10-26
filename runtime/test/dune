@@ -1,6 +1,6 @@
 (tests
- (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks)
- (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks)
+ (names str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees)
+ (modules str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees)
 
  (libraries oc_core ollang olc))
 

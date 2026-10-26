@@ -194,6 +194,8 @@ Fixpoint body_ok (G : aenv) (hs : list hf) (kn : list sfact) (ab : list spat) (m
       | Some te => entails G hs te && body_ok G hs kn ab m ls' uses
       | None => false
       end
+  (* that a list has a given element is not something this check proves *)
+  | LIn _ _ :: _ => false
   end.
 
 (** The columns of the [n]-th introduced fact, and what its pattern says of them. *)
@@ -305,6 +307,8 @@ Fixpoint intro (D : list reldecl) (ats : list rel) (kn : list sfact) (ab : list 
       | Some t => intro D ats kn ab (hs ++ [HL (LTrue t)]) m ls'
       | None => intro D ats kn ab hs m ls'
       end
+  (* an element of a list: nothing is known of it *)
+  | LIn _ _ :: ls' => intro D ats kn ab hs m ls'
   end.
 
 (** The head's columns equal the known fact's. *)
@@ -631,7 +635,7 @@ Lemma body_ok_sound : forall d kn ab ls uses,
   body_ok G hs kn ab m ls uses = true -> Forall (holds (in_db d) s) ls.
 Proof.
   intros d kn ab ls. induction ls as [|l ls IH]; intros uses Hkn Hab H; [constructor |].
-  destruct l as [x ps | x ps | x e | e]; simpl in H.
+  destruct l as [x ps | x ps | x e | e | x e]; simpl in H.
   - destruct uses as [|u us]; try discriminate.
     destruct (nth_error kn u) as [[x' ts]|] eqn:Hu; try discriminate.
     apply andb_true_iff in H as [H Hr]. apply andb_true_iff in H as [Hx Hp].
@@ -652,6 +656,7 @@ Proof.
   - destruct (trc m e) as [te|] eqn:Hte; try discriminate.
     apply andb_true_iff in H as [He Hr]. constructor; [| eapply IH; eauto].
     simpl. eapply trc_complete; eauto. exact (entails_sound G hs te V HV Hh He).
+  - discriminate.
 Qed.
 
 End Body.
@@ -1063,7 +1068,7 @@ Proof.
   - injection Hi as <- <- <- <- <-. exists V. split; [intros a _; reflexivity |]. split; [lia | exact Hc].
   - inversion Hh as [|l' ls' Hl Hrest]; subst.
     destruct Hc as [HV [Hkn [Hab [Hhs [Hm [Hmb [Bkn [Bab Bhs]]]]]]]].
-    destruct l as [x ps | x ps | x e | e].
+    destruct l as [x ps | x ps | x e | e | x e].
     + (* a fact the rule read: name its columns *)
       destruct (cols D x) as [cts|] eqn:Hcx; try discriminate.
       destruct (Nat.eqb (length ps) (length cts)) eqn:Hlen; try discriminate. apply Nat.eqb_eq in Hlen.
@@ -1117,6 +1122,8 @@ Proof.
            unfold trc in Ht. destruct (no_let e); try discriminate. eapply tr_sound; eauto. apply minv_agrees. exact Hm.
         -- apply Forall_app. split; [exact Bhs |]. constructor; [| constructor]. simpl. eapply trc_bnd; eauto.
       * eapply IH; eauto. repeat split; auto.
+    + (* an element of a list: nothing is learned *)
+      eapply IH; eauto. repeat split; auto.
 Qed.
 
 Lemma head_hyps_sound : forall m s V es ts vs,

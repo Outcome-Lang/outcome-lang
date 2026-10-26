@@ -18,7 +18,18 @@ Inductive literal : Type :=
 | LPos (r : rel) (ps : list pat)     (* R(p1, ..., pn): joins and binds *)
 | LNeg (r : rel) (ps : list pat)     (* not R(p1, ..., pn) *)
 | LBind (x : string) (e : expr)      (* x = e *)
-| LGuard (e : expr).                 (* guard e *)
+| LGuard (e : expr)                  (* guard e *)
+| LIn (x : string) (e : expr).       (* x in e: one solution per element of the list e *)
+
+(** The elements of a list value, in order. *)
+Fixpoint elems (v : value) : list value :=
+  match v with VCons h t => h :: elems t | _ => [] end.
+
+Lemma elems_typed : forall l t v, check_value l (TList t) = true -> In v (elems l) -> check_value v t = true.
+Proof.
+  induction l as [| | | | | | | | h IHh tl IHtl]; intros t v Hl Hin; simpl in *; try contradiction; try discriminate.
+  apply andb_true_iff in Hl as [Hh Ht]. destruct Hin as [<- | Hin]; [exact Hh | eapply IHtl; eauto].
+Qed.
 
 Inductive when : Type := Now | Next.
 
@@ -141,6 +152,11 @@ Fixpoint check_body (D : list reldecl) (G : ctx) (ls : list literal) : option ct
           | Some TBool => check_body D G ls'
           | _ => None
           end
+      | LIn x e =>
+          match lookup G x, typeof G e with
+          | None, Some (TList t) => check_body D ((x, t) :: G) ls'
+          | _, _ => None
+          end
       end
   end.
 
@@ -207,7 +223,7 @@ Definition copy_arg (e : expr) : bool :=
   match e with EVar _ | EConst _ _ => true | _ => false end.
 
 Definition is_bind (l : literal) : bool :=
-  match l with LBind _ _ => true | _ => false end.
+  match l with LBind _ _ | LIn _ _ => true | _ => false end.
 
 (** Aggregating rules count as value-creating: like negation, they need their
     whole input to be final, so they may only read earlier strata. *)
@@ -287,6 +303,11 @@ Fixpoint eval_body (d : db) (ls : list literal) (E : env) : list env :=
           match eval E e with
           | Some (VBool true) => eval_body d ls' E
           | _ => []
+          end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body d ls' ((x, v) :: E)) (elems l)
+          | None => []
           end
       end
   end.
@@ -507,6 +528,7 @@ Fixpoint ix_rels (bound : list string) (ls : list literal) : list rel :=
   | LNeg r ps :: ls' =>
       (if first_bound bound ps then [r] else []) ++ ix_rels bound ls'
   | LBind x _ :: ls' => ix_rels (x :: bound) ls'
+  | LIn x _ :: ls' => ix_rels (x :: bound) ls'
   | _ :: ls' => ix_rels bound ls'
   end.
 
@@ -555,6 +577,11 @@ Fixpoint eval_body_ix (rels srels : list rel) (ix : index) (d : db)
           match eval E e with
           | Some (VBool true) => eval_body_ix rels srels ix d ls' E
           | _ => []
+          end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body_ix rels srels ix d ls' ((x, v) :: E)) (elems l)
+          | None => []
           end
       end
   end.

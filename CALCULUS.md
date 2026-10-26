@@ -225,8 +225,10 @@ Outcome proofs are automated (keys, properties, `answers`, `always next` and
 The largest items:
 
 1. **Performance.** See [bench/README.md](bench/README.md): proved optimizations brought
-   the six-benchmark suite to 52.7× hand-written Rust (geometric mean). Each tick still
-   rebuilds the whole next state; next is incremental evaluation (indexed state kept
-   across ticks, only deltas processed), proved against the declarative semantics.
+   the six-benchmark suite to 52.7× hand-written Rust (geometric mean). Incremental
+   ticks (state map and derived facts kept across ticks, unchanged strata skipped, the
+   next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
+   research_notes/incremental_evaluation.md) and on by default. Next: fact-level
+   deltas inside strata.
 2. **More platform:** cookies, sessions and headers.
 3. **The proxy, proved** across ticks, and runs as ITrees.

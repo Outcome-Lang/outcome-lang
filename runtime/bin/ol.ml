@@ -149,10 +149,13 @@ let show_core ?(indent = "") (p : Elab.program) =
    .ol-cache/FILE.costs, and one that now takes at least 0.5 s and four times
    as long as it did is reported. (Proofs remembered in the proof cache are
    not run, and keep their last time.) *)
-let cost_report file (p : Elab.program) =
-  let grow_secs = match Option.bind (Sys.getenv_opt "OL_GROW_SECS") float_of_string_opt with Some s -> s | None -> 0.5 in
+let costs_path file =
   let dir = Filename.concat (Filename.dirname file) ".ol-cache" in
-  let path = Filename.concat dir (Filename.basename file ^ ".costs") in
+  (dir, Filename.concat dir (Filename.basename file ^ ".costs"))
+
+(* each proof's CPU time the last time it ran, by label *)
+let read_costs file =
+  let _, path = costs_path file in
   let old = Hashtbl.create 64 in
   (try
      let ic = open_in path in
@@ -168,6 +171,12 @@ let cost_report file (p : Elab.program) =
         done
       with End_of_file -> close_in ic)
    with Sys_error _ -> ());
+  old
+
+let cost_report file (p : Elab.program) =
+  let grow_secs = match Option.bind (Sys.getenv_opt "OL_GROW_SECS") float_of_string_opt with Some s -> s | None -> 0.5 in
+  let dir, path = costs_path file in
+  let old = read_costs file in
   List.iter
     (fun (label, t) ->
       match Hashtbl.find_opt old label with
@@ -393,6 +402,26 @@ let () =
     exit 2
   end;
   match Array.to_list Sys.argv with
+  | _ :: "check" :: file :: rest when List.mem "--estimate" rest ->
+      (* what each proof will cost, predicted from the program's shape,
+         without running any (Elab.estimate_costs); with the time each took
+         the last time it ran, when the cost file has it *)
+      Elab.proving := false;
+      ignore (compile file);
+      let last = read_costs file in
+      let es = !Elab.last_estimates in
+      Printf.printf "%d proofs, by their predicted CPU time (warned about from %s, or rules of %d nodes):\n"
+        (List.length es) (Elab.show_secs !Elab.warn_secs) !Elab.warn_nodes;
+      Printf.printf "  %12s %9s %12s %7s  %s\n" "predicted" "last run" "cases" "nodes" "proof";
+      List.iteri
+        (fun i (e : Elab.estimate) ->
+          if i < 30 || e.Elab.e_secs >= !Elab.warn_secs then
+            Printf.printf "  %12s %9s %12.0f %7d  %s%s\n" (Elab.show_secs e.Elab.e_secs)
+              (match Hashtbl.find_opt last e.Elab.e_label with Some t -> Printf.sprintf "%.3f s" t | None -> "-")
+              e.Elab.e_cases e.Elab.e_nodes e.Elab.e_label
+              (match e.Elab.e_why with [] -> "" | l -> "  [" ^ String.concat "; " l ^ "]"))
+        es;
+      if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
       let p = compile file in
       summary ~cache:!cache_note p;
@@ -611,5 +640,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp";
       exit 2

@@ -210,6 +210,7 @@ Fixpoint body_hyps_n (I : props) (j : nat) (ls : list literal) : list hf :=
       | Some t => guard_hf nmap e :: body_hyps_n I j ls'
       | None => guard_hf nmap e :: body_hyps_n I j ls'
       end
+  | LIn _ _ :: ls' => body_hyps_n I j ls' (* an element of a list: nothing more is known of it *)
   end.
 
 Fixpoint head_eqs_n (mkh : nat -> atom) (i : nat) (es : list expr) : list hf :=
@@ -260,7 +261,7 @@ Proof.
   inversion Hall as [|l' ls' Hl Hls]; subst.
   assert (Hinv' : body_inv I P Q s ls).
   { intros x ps vs Hin. apply Hinv. right. exact Hin. }
-  destruct l as [r ps | r ps | x e | e]; simpl in Hf.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl in Hf.
   - apply Forall_app. split.
     + destruct (Hf 0 r ps eq_refl) as [vs [Hp [Hm Hc]]].
       rewrite Nat.add_0_r in Hc. unfold inst_hyps_n. apply Forall_app. split.
@@ -279,6 +280,7 @@ Proof.
     simpl. rewrite (Hs x v Hx), (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
   - destruct (tr nmap e); constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
+  - apply IH; auto.
 Qed.
 
 Lemma head_eqs_n_hold : forall mkh V s es i k,
@@ -325,7 +327,7 @@ Lemma insts_facts_len : forall P s ls, Forall (holds P s) ls ->
 Proof.
   intros P s ls H. induction H as [|l ls Hl Hls IH]; simpl.
   - exists []. split; [reflexivity |]. intros k r ps Hn. destruct k; discriminate.
-  - destruct IH as [fs [Hlen IH]]. destruct l as [r ps | r ps | x e | e]; try (exists fs; split; [exact Hlen | exact IH]).
+  - destruct IH as [fs [Hlen IH]]. destruct l as [r ps | r ps | x e | e | x e]; try (exists fs; split; [exact Hlen | exact IH]).
     destruct Hl as [vs [Hf Hm]]. exists (vs :: fs). split; [simpl; f_equal; exact Hlen |].
     intros [|k] r' ps' Hn; simpl in Hn.
     + inversion Hn; subst. simpl. auto.
@@ -616,7 +618,7 @@ Lemma check_body_keeps : forall ls D G0 G, check_body D G0 ls = Some G ->
 Proof.
   induction ls as [|l ls IH]; intros D G0 G Hc x t Hx; simpl in Hc.
   - inversion Hc; subst. exact Hx.
-  - destruct l as [r ps | r ps | y e | e].
+  - destruct l as [r ps | r ps | y e | e | y e].
     + destruct (cols D r) as [ts|]; try discriminate.
       destruct (check_pats G0 ps ts) as [G1|] eqn:Hp; try discriminate.
       destruct (check_pats_ext _ _ _ _ Hp) as [Hext _]. eapply IH; eauto.
@@ -626,6 +628,10 @@ Proof.
       eapply IH; [exact Hc |]. simpl. destruct (String.eqb x y) eqn:E; [| exact Hx].
       apply String.eqb_eq in E. subst. congruence.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eapply IH; eauto.
+    + destruct (lookup G0 y) eqn:Hy; try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate.
+      eapply IH; [exact Hc |]. simpl. destruct (String.eqb x y) eqn:E; [| exact Hx].
+      apply String.eqb_eq in E. subst. congruence.
 Qed.
 
 Lemma neg_vars_bound : forall ls D G0 G, check_body D G0 ls = Some G ->
@@ -638,11 +644,13 @@ Proof.
     pose proof (check_neg_bound _ _ _ Hn x Hx) as Hb.
     destruct (lookup G0 x) as [t|] eqn:Hx0; [| contradiction].
     rewrite (check_body_keeps _ _ _ _ Hc x t Hx0). discriminate.
-  - destruct l as [r' ps' | r' ps' | y e | e].
+  - destruct l as [r' ps' | r' ps' | y e | e | y e].
     + destruct (cols D r'); try discriminate. destruct (check_pats G0 ps' l); try discriminate. eauto.
     + destruct (cols D r'); try discriminate. destruct (check_neg_pats G0 ps' l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e); try discriminate. eauto.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma args_pats : forall mkv V s ps vs,
@@ -680,11 +688,12 @@ Proof.
     destruct (HE x t HG) as [v [Hv _]]. eauto. }
   clear Hall.
   induction ls as [|l ls IH] in Hq, Hneg |- *; [contradiction |].
-  destruct l as [r ps | r ps | x e | e]; simpl in Hq.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl in Hq.
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - destruct Hq as [<- | Hq].
     + apply Hneg; [left; reflexivity | left; reflexivity].
     + apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | right; exact Hin].
+  - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
   - apply IH; auto. intros r' ps' Hl Hin. apply Hneg; [right; exact Hl | simpl; exact Hin].
 Qed.
@@ -949,7 +958,7 @@ Proof.
   inversion He; subst q eqs ts'. clear He.
   set (fvs := first_vars ps) in *. set (s := fire_env fvs vs).
   unfold closure_of in Hco. destruct (ragg rq) eqn:Hagg; try discriminate.
-  destruct (body rq) as [|[s0 ps' | | |] rest] eqn:Hb; try discriminate.
+  destruct (body rq) as [|[s0 ps' | | | |] rest] eqn:Hb; try discriminate.
   destruct (guards_of rest) as [gs'|] eqn:Hg; try discriminate.
   inversion Hco; subst s0 ps' gs'. clear Hco.
   pose proof (guards_of_spec _ _ Hg) as Hrest.
@@ -1242,7 +1251,7 @@ Lemma binds_holds : forall P s ls x e, Forall (holds P s) ls -> In (x, e) (binds
 Proof.
   intros P s ls x e Hf Hin. unfold binds in Hin. apply in_flat_map in Hin as [l [Hl Hx]].
   rewrite Forall_forall in Hf. pose proof (Hf l Hl) as H.
-  destruct l as [r ps | r ps | y e' | e']; simpl in Hx; try contradiction.
+  destruct l as [r ps | r ps | y e' | e' | y e']; simpl in Hx; try contradiction.
   destruct Hx as [E | []]. injection E as <- <-. exact H.
 Qed.
 
@@ -1284,7 +1293,7 @@ Proof.
     simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
-Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
   | Some G1, Some G2, Some ts =>
@@ -1310,7 +1319,7 @@ Lemma neg_queries_simple : forall mkv ls, (forall x, simple (TA (mkv x)) = true)
   forallb q_simple (neg_queries mkv ls) = true.
 Proof.
   intros mkv ls Hm. induction ls as [|l ls IH]; [reflexivity |].
-  destruct l as [r ps | r ps | x e | e]; simpl; auto.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl; auto.
   rewrite IH, andb_true_r. unfold q_simple. simpl. apply forallb_forall. intros a Ha.
   apply in_map_iff in Ha as [p [<- _]]. destruct p as [x| |c]; simpl; auto. exact (Hm x).
 Qed.
@@ -1336,8 +1345,8 @@ Qed.
 Lemma in_seq_lt : forall i n, In i (seq 0 n) -> i < n.
 Proof. intros i n H. apply in_seq in H. lia. Qed.
 
-Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
-  key_pair D I K defs ks r1 r2 = None ->
+Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair0 D I K defs ks r1 r2 = None ->
   cols D (head r1) = Some ts ->
   typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
   (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
@@ -1349,7 +1358,7 @@ Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
   project ks vs1 = project ks vs2 -> vs1 = vs2.
 Proof.
   intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl Hb1 Hb2 He1 He2 Ht1 Ht2 Hp.
-  unfold key_pair in Hk.
+  unfold key_pair0 in Hk.
   destruct (check_body D [] (body r1)) as [G1|] eqn:Hg1; try discriminate.
   destruct (check_body D [] (body r2)) as [G2|] eqn:Hg2; try discriminate.
   rewrite Hc in Hk.
@@ -1465,6 +1474,42 @@ Proof.
       replace (V (AH i)) with (nth i vs1 VUnit) by reflexivity. simpl.
       destruct (value_eqb (nth i vs1 VUnit) (nth i vs2 VUnit)) eqn:Eb; [| reflexivity].
       apply value_eqb_eq in Eb. contradiction.
+Qed.
+
+(** The pair check proper. Its closures (a one-atom rule firing forward
+    from a fact the pair reads) only ever meet a contradiction through a
+    fact the two rules ask about with [not]: nothing else says that a fact
+    asked about is missing. So only the rules making a relation the pair
+    negates are offered, and the rest are left out, which is always sound
+    (fewer hypotheses). With many one-atom rules reading what the pair reads
+    (many rules for one reply, each on its own path), this keeps one pair's
+    proof from growing with the program. *)
+Definition neg_rels (ls : list literal) : list rel :=
+  flat_map (fun l => match l with LNeg r _ => [r] | _ => [] end) ls.
+
+Definition closure_rules (b1 b2 : list literal) (defs : list rule) : list rule :=
+  filter (fun rq => existsb (String.eqb (head rq)) (neg_rels b1 ++ neg_rels b2)) defs.
+
+Definition key_pair (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+    (ks : list nat) (r1 r2 : rule) : option (list lit) :=
+  key_pair0 D I K (closure_rules (body r1) (body r2) defs) ks r1 r2.
+
+Theorem key_pair_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair D I K defs ks r1 r2 = None ->
+  cols D (head r1) = Some ts ->
+  typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
+  (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
+  (forall rq, In rq defs -> check_rule D rq = true) ->
+  (forall rq f, In rq defs -> consequence (in_db d) rq f -> In f d) ->
+  Forall (holds (in_db d) s1) (body r1) -> Forall (holds (in_db d) s2) (body r2) ->
+  eval_exprs s1 (head_args r1) = Some vs1 -> eval_exprs s2 (head_args r2) = Some vs2 ->
+  check_values vs1 ts = true -> check_values vs2 ts = true ->
+  project ks vs1 = project ks vs2 -> vs1 = vs2.
+Proof.
+  intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl.
+  eapply key_pair0_sound; [exact Hk | exact Hc | exact Hty | exact Hall | exact HK | |].
+  - intros rq Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hdefs rq Hrq).
+  - intros rq f Hrq. apply filter_In in Hrq as [Hrq _]. exact (Hcl rq f Hrq).
 Qed.
 
 (** ** Every derived fact has a rule that made it *)

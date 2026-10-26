@@ -51,7 +51,7 @@ let () =
         | VPair (a, b) -> add_v a; add_v b
         | _ -> ()
       in
-      List.iter (fun (_, vs) -> List.iter add_v vs) s1.Server.db;
+      List.iter (fun (_, vs) -> List.iter add_v vs) (Server.db_of s1);
       let pick l = List.nth l (Random.int (List.length l)) in
       let codes = List.filter (fun s -> String.length s = 5) !strs in
       let strs = Array.of_list !strs and ints = Array.of_list !ints in
@@ -126,8 +126,8 @@ let () =
       Server.pool := None
     done;
     total := !total + List.length !out1;
-    if !out1 <> !out2 || not (db_eqb s1.Server.db s2.Server.db) then begin
-      Printf.printf "run %d: parallel differs from serial%s\n" run (if db_eqb s1.Server.db s2.Server.db then "" else " (final state too)");
+    if !out1 <> !out2 || not (db_eqb (Server.db_of s1) (Server.db_of s2)) then begin
+      Printf.printf "run %d: parallel differs from serial%s\n" run (if db_eqb (Server.db_of s1) (Server.db_of s2) then "" else " (final state too)");
       List.iter2
         (fun (r1, a) (r2, b) -> if (r1, a) <> (r2, b) then Printf.printf "  rid %d: %s\n  vs rid %d: %s\n" r1 (String.concat " " a) r2 (String.concat " " b))
         (List.rev !out1) (List.rev !out2);

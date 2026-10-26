@@ -7,7 +7,9 @@
 
      fzprof FILE LOBBIES PLAYERS ROUNDS [DB]
 
-   DB: store the state in SQLite there (default: in memory). *)
+   DB: store the state in SQLite there (default: in memory).
+   FZ_INCR=1 times incremental ticks (Incr.itick) instead of tick;
+   FZ_INCR=check runs both on every event and fails if they differ. *)
 
 open Oc_core
 open Olc
@@ -21,7 +23,7 @@ let read f =
 let z = Zint.z_of_int
 let int_of = function VInt n -> Zint.int_of_z n | _ -> -1
 let str_of = function VStr s -> s | _ -> ""
-let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None) st.Server.db
+let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None) (Server.db_of st)
 
 (* time spent per step, by kind of event *)
 let acc : (string, float array) Hashtbl.t = Hashtbl.create 8
@@ -47,19 +49,84 @@ let () =
   let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
+  (* FZ_PLOCAL=1: ticks on the partitions they touch (Plocal); FZ_CHECK=1:
+     also the full tick, which must agree on the next state and outputs.
+     FZ_INCR=1: the incremental tick (Incr.itick) instead of tick;
+     FZ_INCR=check: run both on every event and compare. Not both modes:
+     their combination is not proved. *)
+  let plocal = Sys.getenv_opt "FZ_PLOCAL" <> None and check = Sys.getenv_opt "FZ_CHECK" <> None in
+  let incr_mode = Sys.getenv_opt "FZ_INCR" in
+  if plocal && incr_mode <> None then failwith "FZ_PLOCAL and FZ_INCR cannot both be set";
+  Printf.printf "mode: %s\n%!"
+    (match (plocal, incr_mode) with true, _ -> "plocal" | _, Some m -> "incr " ^ m | _ -> "full");
+  let pl = if plocal then Some (Plocal.create p (Server.db_of st)) else None in
+  let checked = ref 0 in
+  let rsize : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
+  let changed : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
+  (* the next carried state of an incremental tick, committed with it *)
+  let pending = ref None in
+  let iticks = ref 0 and ichecked = ref 0 in
+  at_exit (fun () ->
+      if incr_mode <> None then
+        Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
+  let run_tick kind inputs =
+    match (pl, incr_mode) with
+    | Some pl, _ ->
+        let r = Plocal.tick pl (Server.db_of st) inputs in
+        let n, k = try Hashtbl.find rsize kind with Not_found -> (0, 0) in
+        Hashtbl.replace rsize kind (n + 1, k + Plocal.stats.last_r);
+        Option.map (fun (s', out) -> ((fun () -> s'), out)) r
+    | None, None -> Option.map (fun (s', out) -> ((fun () -> s'), out)) (tick (Server.fuel ()) p.Elab.prog (Server.db_of st) inputs)
+    | None, Some "check" -> (
+        let s = Server.db_of st in
+        incr iticks;
+        match (tick (Server.fuel ()) p.Elab.prog s inputs, Server.incr_tick st inputs) with
+        | Some (s', out), Some (next, out') ->
+            if not (db_eqb (Server.Cur.db next) s' && db_eqb out out') then failwith "incremental tick differs";
+            pending := Some next;
+            incr ichecked;
+            Some ((fun () -> s'), out)
+        | None, None -> None
+        | _ -> failwith "incremental tick differs (fuel)")
+    | None, Some _ -> (
+        incr iticks;
+        match Server.incr_tick st inputs with
+        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db next), out)
+        | None -> None)
+  in
+  let verify kind inputs r =
+    if check then begin
+      let full = tick (Server.fuel ()) p.Elab.prog (Server.db_of st) inputs in
+      (match (full, r) with
+       | Some (s1, o1), Some (s2, o2) when db_eqb s1 (s2 ()) && db_eqb o1 o2 ->
+           let d = match dirty p.Elab.pspec (Server.db_of st) s1 with Some d -> List.length d | None -> -1 in
+           let n, k = try Hashtbl.find changed kind with Not_found -> (0, 0) in
+           Hashtbl.replace changed kind (n + 1, k + d)
+       | None, None -> ()
+       | _ -> Printf.printf "MISMATCH on a %s tick\n%!" kind; exit 2);
+      incr checked
+    end
+  in
   (* one event, through the steps of Server.run_tick *)
   let event kind ev rid =
     let inputs = Server.event_inputs st ev in
     let t0 = Unix.gettimeofday () in
-    match tick (Server.fuel ()) p.Elab.prog st.Server.db inputs with
+    let r = run_tick kind inputs in
+    let t0' = Unix.gettimeofday () in
+    verify kind inputs r;
+    let t0 = t0 +. (Unix.gettimeofday () -. t0') in
+    match r with
     | None -> failwith "out of fuel"
     | Some (state', out) ->
         let t1 = Unix.gettimeofday () in
+        (* the list of the state, outside the timed tick *)
+        let state' = state' () in
         let errs = Server.violations p inputs state' out in
         let t2 = Unix.gettimeofday () in
         if errs <> [] then failwith (String.concat "; " errs);
         share_t := 0.;
-        ignore (Server.commit st (state', out));
+        ignore (match !pending with Some next -> Server.commit_ist st next out | None -> Server.commit st (state', out));
+        pending := None;
         let t3 = Unix.gettimeofday () in
         Server.deliver st rid out;
         let t4 = Unix.gettimeofday () in
@@ -109,7 +176,7 @@ let () =
     hosts;
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
-  Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length st.Server.db)
+  Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do
     (* every open matchup gets one report, round-robin over lobbies *)
@@ -142,8 +209,8 @@ let () =
   let t_end = Unix.gettimeofday () in
   let phases = List.map (fun vs -> str_of (List.nth vs 1)) (rows st "stage") in
   let n ph = List.length (List.filter (( = ) ph) phases) in
-  Printf.printf "rounds: %.2f s; %d state facts; lobbies playing %d, results %d, finished %d\n" (t_end -. t_setup)
-    (List.length st.Server.db) (n "playing") (n "results") (n "finished");
+  Printf.printf "rounds: %.2f s; %d state facts; lobbies between %d, playing %d, results %d, finished %d\n" (t_end -. t_setup)
+    (List.length (Server.db_of st)) (n "between") (n "playing") (n "results") (n "finished");
   Printf.printf "%-14s %7s %10s %10s %10s %10s %10s\n" "event" "count" "tick ms" "viol ms" "commit ms" "deliver ms" "total ms";
   Hashtbl.iter
     (fun kind a ->
@@ -152,4 +219,20 @@ let () =
       Printf.printf "%-14s %7.0f %10.3f %10.3f %10.3f %10.3f %10.3f\n" kind c (a.(0) /. c *. 1e3) (a.(1) /. c *. 1e3)
         (a.(2) /. c *. 1e3) (a.(3) /. c *. 1e3) (tot /. c *. 1e3))
     acc;
+  (match pl with
+   | Some pl ->
+       Printf.printf "plocal: %s\n" (Plocal.describe pl);
+       let s = Plocal.stats and n = float (max 1 pl.Plocal.fast) in
+       let all = float (max 1 (pl.Plocal.fast + pl.Plocal.full)) in
+       Printf.printf "plocal: pl_tick %.3f ms per fast tick, %.3f per full one; quiet ticks kept up to date: %.3f ms per tick\n"
+         (s.t_run /. n *. 1e3) (s.t_full /. float (max 1 pl.Plocal.full) *. 1e3) (s.t_after /. all *. 1e3);
+       Printf.printf "plocal: %d fast, %d full ticks; %d checked against the full tick\n" pl.Plocal.fast pl.Plocal.full
+         !checked;
+       Hashtbl.iter
+         (fun kind (n, k) -> Printf.printf "  %-10s partitions run on: %.2f per tick (-1: full)\n" kind (float k /. float n))
+         rsize;
+       Hashtbl.iter
+         (fun kind (n, k) -> Printf.printf "  %-10s partitions changed: %.2f per tick\n" kind (float k /. float n))
+         changed
+   | None -> ());
   ignore parts

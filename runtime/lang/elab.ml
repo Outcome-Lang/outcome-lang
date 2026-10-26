@@ -444,6 +444,28 @@ and elab_call c env p f args =
       let s = arg 0 TyStr in
       (C.EBin (C.OPrefix, arg 1 TyStr, s), TyBool)
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
+  | "enumerate" -> (
+      (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
+         as two folds (fold takes a list from its last element) *)
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList te ->
+          let n = fresh c "n" and x = fresh c "x" and a = fresh c "a" in
+          let int k = C.EConst (C.VInt (Z.of_int k), C.TInt) in
+          let count = C.EFold (cl, int 0, x, a, C.EBin (C.OAdd, C.EVar a, int 1)) in
+          let pairs =
+            C.EFold
+              ( cl,
+                C.EPair (C.EBin (C.OSub, C.EVar n, int 1), C.ENil (C.TProd (C.TInt, core_ty te))),
+                x,
+                a,
+                C.EPair
+                  ( C.EBin (C.OSub, C.EFst (C.EVar a), int 1),
+                    C.ECons (C.EPair (C.EFst (C.EVar a), C.EVar x), C.ESnd (C.EVar a)) ) )
+          in
+          (C.ELet (n, count, C.ESnd pairs), TyList (TyPair (TyInt, te)))
+      | _ -> error p "enumerate takes a list, but this is a %s" (show_sty tl))
   | _ -> (
       if List.mem_assoc f c.rels then
         error p "%s is a relation; relations can only appear as literals in a rule body" f;
@@ -644,6 +666,45 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                | _ -> ());
               env := (x, t') :: !env
           | _ -> error p "some(x) = e needs an option, but this is a %s" (show_sty t))
+      | LIn (xs, e, p) -> (
+          (* one solution per element of a list (Rules.LIn): not recursion,
+             so there is nothing to prove about stopping, a list being
+             finite; a rule with it makes values, so it is not recursive *)
+          let ce, t = elab c !env e in
+          let fresh_name x =
+            not_a_case c p x;
+            if List.mem_assoc x !env then error p "%s is already bound; x in e names a new variable" x
+          in
+          match (t, xs) with
+          | TyList te, [ x ] ->
+              fresh_name x;
+              emit (C.LIn (x, ce));
+              env := (x, te) :: !env
+          | TyList te, _ ->
+              List.iter fresh_name xs;
+              (* the parts of a tuple (or record), which nest to the right *)
+              let rec parts t = function
+                | [ _ ] -> [ t ]
+                | _ :: rest -> (
+                    match t with
+                    | TyPair (a, b) -> a :: parts b rest
+                    | TyRec ((_, a) :: (_ :: _ as fs)) -> a :: parts (match fs with [ (_, b) ] -> b | _ -> TyRec fs) rest
+                    | _ -> error p "%s has %d parts, but the elements are %s" (String.concat ", " xs) (List.length xs) (show_sty te))
+                | [] -> []
+              in
+              let ts = parts te xs in
+              let v = fresh c "el" in
+              emit (C.LIn (v, ce));
+              let rec bind path = function
+                | [ x ], [ tx ] -> emit (C.LBind (x, path)); env := (x, tx) :: !env
+                | x :: xs, tx :: txs ->
+                    emit (C.LBind (x, C.EFst path));
+                    env := (x, tx) :: !env;
+                    bind (C.ESnd path) (xs, txs)
+                | _ -> ()
+              in
+              bind (C.EVar v) (xs, ts)
+          | _ -> error p "x in e needs a list, but this is a %s" (show_sty t))
       | LExpr ({ e = ECall (r, args); pos } : expr) when List.mem_assoc r c.rels ->
           let pats = atom_args r args pos ~negated:false in
           emit (C.LPos (r, pats))
@@ -1495,6 +1556,7 @@ let show_literal = function
   | C.LNeg (r, ps) -> "not " ^ r ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
   | C.LGuard e -> pp_expr [] e
   | C.LBind (x, e) -> clean x ^ " = " ^ pp_expr [] e
+  | C.LIn (x, e) -> clean x ^ " in " ^ pp_expr [] e
 
 (* Records a fix for the rule at [rp] and says what it is. *)
 let fix_text (rp : pos) (lits : C.literal list) (why : string) : string =
@@ -1553,7 +1615,7 @@ let key_fix_candidates (defs : C.rule list) (ks : int list) (x : C.rule) (y : C.
     List.concat_map
       (function
         | C.LPos (_, ps) | C.LNeg (_, ps) -> List.filter_map (function C.PVar v -> Some v | _ -> None) ps
-        | C.LBind (v, _) -> [ v ]
+        | C.LBind (v, _) | C.LIn (v, _) -> [ v ]
         | C.LGuard _ -> [])
       y.C.body
   in
@@ -1838,6 +1900,217 @@ let blowup_sources (all_rules : (C.rule * pos) list) (props : C.props) (rs : C.r
   in
   many @ disj @ if negs >= 3 then [ Printf.sprintf "%d not literals" negs ] else []
 
+(* ---------- predicting what a proof costs ----------
+
+   Before any proof runs, each one's case split is estimated from the
+   program's shape, the things [blowup_sources] names after a proof gave
+   up: a rule weighs (1 + its [not] literals) times the number of
+   alternatives (|| cases) of the properties of each relation it reads; a key
+   proof takes every pair of the rules that write the relation, so it costs
+   the sum, over those pairs, of the product of their weights; a property
+   proof, each writer's weight times the property's own alternatives. Steps
+   also get slow when a rule is large (big page templates, inlined
+   functions), so the size of each rule, in expression nodes, is counted
+   too. This only predicts: nothing proved depends on it. *)
+
+type estimate = {
+  e_label : string; (* as Elab.check_times labels the proof *)
+  e_secs : float; (* the predicted CPU time *)
+  e_cases : float;
+  e_nodes : int; (* the largest rule's size *)
+  e_why : string list;
+  e_pos : pos;
+}
+
+(* || in a guard is a case split too *)
+let rec guard_alts = function
+  | C.EBin (C.OOr, a, b) -> guard_alts a +. guard_alts b
+  | C.EBin (C.OAnd, a, b) -> guard_alts a *. guard_alts b
+  | _ -> 1.
+
+let rec pf_alts = function
+  | C.PfOr (a, b) -> pf_alts a +. pf_alts b
+  | C.PfAnd (a, b) -> pf_alts a *. pf_alts b
+  | C.PfGuard e -> guard_alts e
+  | _ -> 1.
+
+(* Alternatives that are all comparisons with a constant ([x == 1 || x ==
+   2], [x < 0 || x > 9]) cost the checker little: it takes in the bounds
+   they imply before splitting (Props.new_bounds), which usually settles
+   the arithmetic without a split. The others still split. *)
+let rec bound_leaf = function
+  | C.EBin ((C.OEq | C.OLe | C.OLt), C.EConst _, _) | C.EBin ((C.OEq | C.OLe | C.OLt), _, C.EConst _) -> true
+  | C.EUn (C.ONot, a) -> bound_leaf a
+  | _ -> false
+
+let rec all_bounds = function C.EBin ((C.OOr | C.OAnd), a, b) -> all_bounds a && all_bounds b | e -> bound_leaf e
+
+let rec pf_all_bounds = function
+  | C.PfOr (a, b) | C.PfAnd (a, b) -> pf_all_bounds a && pf_all_bounds b
+  | C.PfGuard e -> all_bounds e
+  | _ -> false
+
+let hard_alts p = if pf_all_bounds p then 1. else pf_alts p
+
+let rec expr_nodes = function
+  | C.EVar _ | C.EConst _ | C.ENil _ -> 1
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> 1 + expr_nodes a
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> 1 + expr_nodes a + expr_nodes b
+  | C.EIf (a, b, c) | C.ECase (a, _, b, _, c) -> 1 + expr_nodes a + expr_nodes b + expr_nodes c
+  | C.EFold (l, i, _, _, b) -> 1 + expr_nodes l + expr_nodes i + expr_nodes b
+
+let rule_nodes (r : C.rule) =
+  List.fold_left (fun n e -> n + expr_nodes e) 0 r.C.head_args
+  + (match r.C.ragg with Some e -> expr_nodes e | None -> 0)
+  + List.fold_left
+      (fun n l -> n + match l with C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_nodes e | C.LPos (_, ps) | C.LNeg (_, ps) -> List.length ps)
+      0 r.C.body
+
+let cap x = Float.min x 1e15
+
+let rec expr_vars = function
+  | C.EVar x -> [ x ]
+  | C.EConst _ | C.ENil _ -> []
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> expr_vars a
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> expr_vars a @ expr_vars b
+  | C.EIf (a, b, c) | C.ECase (a, _, b, _, c) -> expr_vars a @ expr_vars b @ expr_vars c
+  | C.EFold (l, i, _, _, b) -> expr_vars l @ expr_vars i @ expr_vars b
+
+(* The arithmetic of a rule: one expression (a head argument, a condition)
+   that ties together w variables, each read from a relation whose
+   properties have || the checker must split (a alternatives), makes it
+   search the combinations, at a cost measured (on programs made to grow
+   it) as about the product of the alternatives times w. A rule's score is
+   its costliest expression's. *)
+let arith_score (alts : string -> float) (r : C.rule) : float * int =
+  let from_atom = Hashtbl.create 16 in
+  List.iter
+    (function
+      | C.LPos (x, ps) ->
+          List.iter (function C.PVar v -> Hashtbl.replace from_atom v (Float.max (alts x) (Option.value ~default:1. (Hashtbl.find_opt from_atom v))) | _ -> ()) ps
+      | _ -> ())
+    r.C.body;
+  let binds = List.filter_map (function C.LBind (x, e) -> Some (x, e) | _ -> None) r.C.body in
+  (* a bound variable stands for the variables of its expression *)
+  let rec base seen v =
+    if List.mem v seen then []
+    else match List.assoc_opt v binds with Some e -> List.concat_map (base (v :: seen)) (expr_vars e) | None -> [ v ]
+  in
+  let exprs =
+    r.C.head_args @ Option.to_list r.C.ragg
+    @ List.filter_map (function C.LGuard e | C.LBind (_, e) -> Some e | _ -> None) r.C.body
+  in
+  List.fold_left
+    (fun (best, bw) e ->
+      let vs = List.sort_uniq compare (List.concat_map (base []) (expr_vars e)) in
+      let branching = List.filter_map (fun v -> match Hashtbl.find_opt from_atom v with Some a when a > 1. -> Some a | _ -> None) vs in
+      let w = List.length branching in
+      let s = cap (List.fold_left ( *. ) 1. branching *. float w) in
+      if s > best then (s, w) else (best, bw))
+    (1., 0) exprs
+
+(* measured costs, per case of a split and per unit of [arith_score] *)
+let secs_per_case = 5e-7
+let secs_per_pair = 4.5e-5
+let secs_per_arith = 2.5e-4
+
+let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * pos) list) ~(props : C.props)
+    ~(keys : (string * int list) list) ~(stated : (prop_decl * (string * C.prop)) list)
+    ~(answers : (string * int * (string * int) list) list) : estimate list =
+  let alts rel =
+    List.fold_left (fun a (r, (pr : C.prop)) -> if r = rel then a *. pf_alts pr.C.pbody else a) 1. props
+  in
+  let hard rel =
+    List.fold_left (fun a (r, (pr : C.prop)) -> if r = rel then a *. hard_alts pr.C.pbody else a) 1. props
+  in
+  let negs (r : C.rule) = List.length (List.filter (function C.LNeg _ -> true | _ -> false) r.C.body) in
+  let weight (r : C.rule) =
+    cap
+      (float (1 + negs r)
+      *. List.fold_left (fun a l -> match l with C.LPos (x, _) -> a *. alts x | _ -> a) 1. r.C.body)
+  in
+  let writers rel = List.filter (fun ((r : C.rule), _) -> r.C.head = rel) rules in
+  let why (rs : (C.rule * pos) list) =
+    let heads = List.sort_uniq compare (List.map (fun ((r : C.rule), _) -> r.C.head) rs) in
+    let many =
+      List.filter_map
+        (fun h -> let n = List.length (writers h) in if n >= 4 then Some (Printf.sprintf "%d rules write %s" n h) else None)
+        heads
+    in
+    let read = List.sort_uniq compare (List.concat_map (fun ((r : C.rule), _) -> List.filter_map (function C.LPos (x, _) -> Some x | _ -> None) r.C.body) rs) in
+    let disj =
+      List.filter_map (fun x -> let a = alts x in if a > 1. then Some (Printf.sprintf "properties of %s with %.0f cases (||)" x a) else None) read
+    in
+    let n = List.fold_left (fun a (r, _) -> a + negs r) 0 rs in
+    let big =
+      List.filter_map
+        (fun ((r : C.rule), rp) -> let k = rule_nodes r in if k >= 2000 then Some (Printf.sprintf "a rule of %d expression nodes (line %d)" k rp.line) else None)
+        rs
+    in
+    let arith =
+      List.filter_map
+        (fun ((r : C.rule), rp) ->
+          let _, w = arith_score hard r in
+          if w >= 3 then Some (Printf.sprintf "arithmetic over %d values with || properties (line %d)" w rp.line) else None)
+        rs
+    in
+    many @ disj @ (if n >= 6 then [ Printf.sprintf "%d not literals" n ] else []) @ arith @ big
+  in
+  let arith r = fst (arith_score hard r) in
+  let nodes rs = List.fold_left (fun a ((r : C.rule), _) -> max a (rule_nodes r)) 0 rs in
+  let first_pos rs = match rs with (_, p) :: _ -> p | [] -> { line = 1; col = 1 } in
+  let mk ?(per = secs_per_case) label cases ar rs pos =
+    { e_label = label; e_secs = (per *. cases) +. (secs_per_arith *. ar); e_cases = cases; e_nodes = nodes rs;
+      e_why = why rs; e_pos = pos }
+  in
+  let key_est ((rel, _) as k) =
+    let ws = writers rel in
+    (* a key proof compares two heads: it splits on their [not]s, and on the
+       properties of what they read only as far as the heads need, so (as
+       measured) the pairs of rules count, not the || of what they read *)
+    let w = Array.of_list (List.map (fun ((r : C.rule), _) -> float (1 + negs r)) ws) in
+    let s = ref 0. in
+    Array.iter (fun a -> Array.iter (fun b -> s := cap (!s +. (a *. b))) w) w;
+    mk ~per:secs_per_pair (label k) !s 0. ws (first_pos ws)
+  in
+  let prop_ests =
+    List.concat_map
+      (fun ((d : prop_decl), (rel, (pr : C.prop))) ->
+        List.map
+          (fun ((r, rp) as w) ->
+            mk (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line)
+              (cap (weight r *. pf_alts pr.C.pbody)) (cap (arith r *. hard_alts pr.C.pbody)) [ w ] d.ppos)
+          (writers rel))
+      stated
+  in
+  let ans_ests =
+    List.map
+      (fun (src, _, targets) ->
+        let ws = List.concat_map (fun (t, _) -> writers t) targets in
+        mk (Printf.sprintf "answers for %s" src)
+          (List.fold_left (fun a (r, _) -> cap (a +. weight r)) 0. ws)
+          (List.fold_left (fun a (r, _) -> cap (a +. arith r)) 0. ws)
+          ws (first_pos ws))
+      answers
+  in
+  List.sort (fun a b -> compare b.e_secs a.e_secs) (List.map key_est keys @ prop_ests @ ans_ests)
+
+(* the last compile's estimates (ol check --estimate prints them) *)
+let last_estimates : estimate list ref = ref []
+
+(* a proof predicted to take this many seconds, or with a rule this large, is
+   warned about before it runs (OL_WARN_SECS, OL_WARN_NODES) *)
+let env_num name dflt = match Option.bind (Sys.getenv_opt name) float_of_string_opt with Some x -> x | None -> dflt
+let warn_secs = ref (env_num "OL_WARN_SECS" 2.)
+let warn_nodes = ref (int_of_float (env_num "OL_WARN_NODES" 5000.))
+
+let show_secs x =
+  if x >= 1e9 then "far longer than any limit"
+  else if x >= 3600. then Printf.sprintf "%.0f h" (x /. 3600.)
+  else if x >= 10. then Printf.sprintf "%.0f s" x
+  else if x >= 0.01 then Printf.sprintf "%.2f s" x
+  else "< 0.01 s"
+
 let gave_up_msg what sources =
   Printf.sprintf
     "gave up proving %s after %d steps: the case split grew too large%s.\n  Raise the budget with --check-budget N, or make the proof smaller: split the relation, or state narrower properties of what it reads."
@@ -1902,6 +2175,7 @@ let rename_lit f = function
   | LNot (n, args, p) -> LNot (f n, List.map (rename_expr f) args, p)
   | LBind (x, e, p) -> LBind (x, rename_expr f e, p)
   | LSome (x, e, p) -> LSome (x, rename_expr f e, p)
+  | LIn (xs, e, p) -> LIn (xs, rename_expr f e, p)
   | LExpr e -> LExpr (rename_expr f e)
 
 let rename_head f h =
@@ -2124,7 +2398,7 @@ let rule_mentions s (r : C.rule) =
   || List.exists
        (function
          | C.LPos (_, ps) | C.LNeg (_, ps) -> List.exists (function C.PConst v -> value_mentions s v | _ -> false) ps
-         | C.LBind (_, e) | C.LGuard e -> expr_mentions s e)
+         | C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_mentions s e)
        r.C.body
 
 (* Inputs that bundle many elements: requests to different paths, a form's fields,
@@ -3216,6 +3490,27 @@ let compile ?(file = "") (src : string) : program =
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ contracts @ List.map snd imports @ List.map snd elaborated in
+  (* what each proof will cost, before any runs (estimate_costs) *)
+  let estimates =
+    let key_label (r, ks) =
+      let cols = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+      if ks = [] then Printf.sprintf "at most one %s per tick" r
+      else
+        Printf.sprintf "key %s(%s)" r
+          (String.concat ", " (List.map (fun i -> match List.nth_opt cols i with Some c -> c | None -> string_of_int i) ks))
+    in
+    estimate_costs ~label:key_label ~rules ~props:base ~keys ~stated:elaborated ~answers
+  in
+  last_estimates := estimates;
+  if !proving then
+    List.iter
+      (fun e ->
+        if e.e_secs >= !warn_secs || e.e_nodes >= !warn_nodes then
+          Printf.printf "WARNING: %s: %s (%s), predicted %s of CPU%s\n%!"
+            (if e.e_secs >= !proof_secs then "likely to give up" else "likely slow to prove")
+            e.e_label (show_pos e.e_pos) (show_secs e.e_secs)
+            (match e.e_why with [] -> "" | l -> "; from " ^ String.concat "; " l))
+      estimates;
   (* Guessed lemmas are optional (dropping one is always safe), so their proofs
      get a smaller budget than stated properties: a guess that needs a large
      case split is usually too weak to be worth it. OL_INFER_BUDGET changes it. *)

@@ -36,6 +36,7 @@ Definition holds (P : fset) (s : env) (l : literal) : Prop :=
   | LNeg r ps => ~ exists vs, P (r, vs) /\ Forall2 (pmatch s) ps vs
   | LBind x e => exists v, eval s e = Some v /\ lookup s x = Some v
   | LGuard e => eval s e = Some (VBool true)
+  | LIn x e => exists l v, eval s e = Some l /\ In v (elems l) /\ lookup s x = Some v
   end.
 
 Definition plain_consequence (P : fset) (r : rule) (f : fact) : Prop :=
@@ -267,7 +268,7 @@ Proof.
   induction ls as [|l ls IH]; intros D G G' E d E' Hc HD Hin; simpl in *.
   - inversion Hc; subst. destruct Hin as [<- | []].
     split; [intros x t _; auto | split; [intros x t H; exact H | constructor]].
-  - destruct l as [r ps | r ps | x e | e].
+  - destruct l as [r ps | r ps | x e | e | x e].
     + (* positive atom *)
       destruct (cols D r) as [ts|] eqn:Hcols; try discriminate.
       destruct (check_pats G ps ts) as [G1|] eqn:Hps; try discriminate.
@@ -333,6 +334,27 @@ Proof.
       destruct (IH _ _ _ _ _ _ Hc HD Hin) as [HA [Hcx Hall]].
       repeat split; auto. constructor; auto. simpl.
       rewrite <- (eval_agree e G E E' TBool Ht HA). auto.
+    + (* an element of a list *)
+      destruct (lookup G x) eqn:HGx; try discriminate.
+      destruct (typeof G e) as [t0|] eqn:Ht; try discriminate.
+      destruct t0 as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct (eval E e) as [lv|] eqn:Hv; [|contradiction].
+      apply in_flat_map in Hin as [v [Hvin Hin]].
+      assert (HEx : lookup E x = None) by (apply HD; auto).
+      destruct (IH _ _ _ _ _ _ Hc (dom_eq_cons G E x t v HD) Hin) as [HA1 [Hcx1 Hall]].
+      assert (HA : agree G E E').
+      { intros y ty Hy. rewrite <- (HA1 y ty).
+        - simpl. destruct (String.eqb y x) eqn:Hyx; auto.
+          apply String.eqb_eq in Hyx; subst y. congruence.
+        - simpl. destruct (String.eqb y x) eqn:Hyx; auto.
+          apply String.eqb_eq in Hyx; subst y. congruence. }
+      repeat split; auto.
+      * intros y ty Hy. apply Hcx1. simpl.
+        destruct (String.eqb y x) eqn:Hyx; auto.
+        apply String.eqb_eq in Hyx; subst y. congruence.
+      * constructor; auto. simpl. exists lv, v. split; [| split; [exact Hvin |]].
+        -- rewrite <- (eval_agree e G E E' (TList t) Ht HA). auto.
+        -- rewrite <- (HA1 x t); simpl; rewrite String.eqb_refl; auto.
 Qed.
 
 Lemma eval_body_complete : forall ls D G G' E d s,
@@ -343,7 +365,7 @@ Proof.
   induction ls as [|l ls IH]; intros D G G' E d s Hc HD HA Hall; simpl in *.
   - inversion Hc; subst. exists E. simpl. auto.
   - inversion Hall as [|l' ls' Hl Hall']; subst.
-    destruct l as [r ps | r ps | x e | e]; simpl in Hl.
+    destruct l as [r ps | r ps | x e | e | x e]; simpl in Hl.
     + destruct (cols D r) as [ts|] eqn:Hcols; try discriminate.
       destruct (check_pats G ps ts) as [G1|] eqn:Hps; try discriminate.
       destruct Hl as [vs [Hvs Hpm]].
@@ -380,6 +402,17 @@ Proof.
     + destruct (typeof G e) as [t|] eqn:Ht; try discriminate.
       destruct t; try discriminate.
       rewrite (eval_agree e G E s TBool Ht HA), Hl. eauto.
+    + destruct (lookup G x) eqn:HGx; try discriminate.
+      destruct (typeof G e) as [t0|] eqn:Ht; try discriminate.
+      destruct t0 as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct Hl as [lv [v [Hv [Hvin Hx]]]].
+      rewrite (eval_agree e G E s (TList t) Ht HA), Hv.
+      assert (HA2 : agree ((x, t) :: G) ((x, v) :: E) s).
+      { intros y ty Hy. simpl in *. destruct (String.eqb y x) eqn:Hyx.
+        * apply String.eqb_eq in Hyx; subst y. auto.
+        * eauto. }
+      destruct (IH D ((x, t) :: G) G' ((x, v) :: E) d s Hc (dom_eq_cons G E x t v HD) HA2 Hall') as [E' [Hin HA']].
+      exists E'. split; [apply in_flat_map; exists v; split; [exact Hvin | exact Hin] | exact HA'].
 Qed.
 
 (** ** One rule *)

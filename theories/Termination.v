@@ -113,7 +113,7 @@ Proof.
   induction ls as [|l ls IH]; intros d E E' Hnb HE Hin x v Hx; simpl in *.
   - destruct Hin as [<- | []]. eauto.
   - apply orb_false_iff in Hnb as [Hl Hnb].
-    destruct l as [r ps | r ps | y e | e]; simpl in Hl; try discriminate.
+    destruct l as [r ps | r ps | y e | e | y e]; simpl in Hl; try discriminate.
     + apply in_flat_map in Hin as [f [Hf Hin]].
       destruct (String.eqb (fst f) r); [|contradiction].
       destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [|contradiction].

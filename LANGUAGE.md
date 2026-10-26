@@ -172,6 +172,35 @@ into strata automatically. It rejects recursion *through* negation, aggregation 
 computed value, since those have no well-defined meaning. The verified checker re-checks
 the strata the compiler picks.
 
+### One solution per element: `x in e`
+
+`x in e` in a rule's body gives one solution per element of the list `e`. `(k, x) in e`
+names the parts of each element when they are tuples or records. With `enumerate(l)`,
+whose elements are `(position, element)` pairs counted from 0, and `lines(s)` from
+`std/text.ol`, a program can turn a block of text into a fact per line:
+
+```
+use "std/text.ol".
+new_repo(rid * 100 + k, p, x) :- scanned(rid, p, out), (k, x) in enumerate(lines(out)).
+```
+
+This is not recursion, so there is nothing to prove about it stopping: a list is finite.
+It is a body literal of the verified core (`Rules.LIn`), and the evaluator, the type
+checker and the checkers all handle it:
+
+- Evaluation is sound and complete against `x in e`'s declarative meaning (some
+  element equals `x`: `Semantics.eval_body_sound`, `eval_body_complete`).
+- A rule with it makes values, like `x = e` does, so recursion through it is rejected.
+  `n(y) :- n(x), y in [x + 1]` would never stop, and is a compile error.
+- For data flow (`to net` contracts), the list must be public, like a guard's condition,
+  because how many solutions there are depends on it (`Flow.body_ni`).
+
+The checker knows nothing about an element beyond its type. So a property or key that
+depends on an element's value is not proved from the rule alone: state a property of
+the facts the elements come from, or of a view built from them.
+`runtime/test/in_agrees.ml` checks lines, `enumerate` and lists of numbers against direct
+computations on random states.
+
 ## Expressions
 
 Pure and total: every expression terminates.
@@ -314,6 +343,41 @@ cannot prove key cell(x, y, z): gave up proving it for the rules at lines 129 an
   the case split grew too large. Raise the budget with --check-budget N, or make the proof
   smaller: split the relation, or state narrower properties of what it reads.
 ```
+
+Two kinds of program that used to make the case split explode no longer do:
+
+- **Arithmetic over values with `||` properties.** Suppose `always s(x) => x == 1 || x
+  == 2 || x == 3` holds for six relations and a rule adds their values up. The checker
+  once split into every combination (3^6) and gave up after a minute. It now first takes
+  in the bounds each disjunction implies, whichever option holds (here `1 <= x` and
+  `x <= 3`: `Props.new_bounds`). Comparisons with constants usually settle the
+  arithmetic with no split at all. Twelve such values take 0.3 s.
+- **Many rules writing one relation.** A key proof for two rules used to take in every
+  one-atom rule in the program reading the same facts, so each pair's proof grew with
+  the number of rules. It now takes only the rules that make a relation the two rules
+  negate (`Static.key_pair`), since only those can matter. 60 rules for one reply went
+  from 45 s to 0.2 s, and 150 from giving up to 2 s.
+
+`ol check` also predicts what each proof will cost before any runs, from the program's
+shape (`Elab.estimate_costs`):
+- the pairs of rules writing a relation, and their `not`s;
+- the `||` alternatives of what each rule reads;
+- the values one expression ties together, when their alternatives are ones the bounds
+  above cannot settle (`x == y || x == y + 2`);
+- the size of each rule.
+
+It warns, before proving, about a proof predicted to take 2 s or more (`OL_WARN_SECS`),
+or one with a rule of 5000 or more expression nodes (`OL_WARN_NODES`):
+
+```
+WARNING: likely slow to prove: property at line 45 (rule at line 44) (45:1), predicted 2.56 s of CPU;
+  from properties of s0 with 2 cases (||); ...; arithmetic over 10 values with || properties (line 44)
+```
+
+`ol check FILE --estimate` proves nothing and lists every proof by its predicted time,
+next to the time it took the last time it ran (from `.ol-cache/FILE.costs`). The
+predictions are calibrated on programs built to make each kind of proof grow, and come
+within about 2× of the measured times, but they are only predictions.
 
 When it can, the message names the largest sources ("18 rules write response", "3
 properties of player with ||"). If an inferred lemma about a view was dropped for lack of
@@ -887,7 +951,10 @@ connection sees exactly the `player` facts whose `lobby` column holds a value it
 switches lobby); the platform sends each connection the facts that came into or left its
 view. `Replica.scoped_correct` proves that each connection's copy is exactly its view of
 the server's state, and `Replica.scoped_props` that it satisfies the server's
-properties. Relations that are not shared, such as secrets, are never sent.
+properties. Relations that are not shared, such as secrets, are never sent. The server
+diffs each shared relation once per tick and routes the changes to the connections whose
+scope they are in (`Share.share_all_correct`: exactly the same messages), so with many
+lobbies a tick's sharing costs about one pass over the state, not one per connection.
 
 A client keeps a copy:
 
@@ -1147,7 +1214,7 @@ The standard modules are in `std/` (`use "std/..."`):
 |---|---|
 | `std/ws.ol` | `said(rid, conn, what)`: the tick's message by its first word (one per tick, so rules reacting to different messages never fire together); `now(t)`; `conn_closed(conn)` |
 | `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
-| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
+| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code), `lines(s)` (split at newlines, for `x in lines(s)`) |
 | `std/money.ol` | money as whole cents (exact ints): `cents(s)` (`"12.34"` as `some(1234)`, `none` for anything that is not an amount), `money(c)` (`1234` as `"12.34"`), `percent(c, bp)` (basis points, rounded to the cent), `times(c, n)`; `examples/shop/shop.ol` uses them |
 | `std/ratelimit.ol` (an instance) | at most `limit` attempts per key in any `window` ms, over a relation of attempts the program gives: `NAME.allowed(rid, key)`, `NAME.refused(rid, key)`, `NAME.used(key, n)` |
 
@@ -1635,6 +1702,11 @@ l is str, but S's is int: a partition column has one type`.
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
+| with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
+| each connection's share of a tick's changes, computed once for all connections (`Share.share_all`: each scoped relation diffed once with `rel_prep`, each connection's scope found once per scope relation with `conn_scope`, the diff routed with `conn_sync`, falling back to the definition on states `sorted_b` rejects, skipping a relation whose diff is empty while its scope relation is unchanged): the same messages, in the same order, as each connection's `sync_texts` of the open relations and of its `scoped` views, for all states | proved in Rocq (`Share.share_all_correct`, built on `Replica.conn_sync_correct`), extracted to OCaml |
+| interning the shared relations' names and pairing `share_all`'s results with the connection numbers (`Server.share_texts`) | trusted, small; `runtime/test/share_agrees.ml` also checks the whole against the definition on 20k random ticks |
+| incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
+| incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,

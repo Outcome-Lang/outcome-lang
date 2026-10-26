@@ -23,22 +23,63 @@ let body_of out =
     (function "response", [ _; _; _; C.VStr b ] -> Some b | "redirect", [ _; C.VStr l ] -> Some ("redirect " ^ l) | _ -> None)
     out
 
+(* OL_INCR=1 times the incremental tick (Incr.itick) instead: on the state
+   as a previous tick left it (a GET that matched nothing), when that tick
+   keeps the state; otherwise (programs whose state no next rule keeps) on
+   the state alone, with no previous tick. OL_INCR=ist times the tick the
+   server runs ([IncrState.ist_tick]: also checks the inputs' types and
+   builds the next state's list), from the carried state of such a tick. *)
+let incr = Sys.getenv_opt "OL_INCR" = Some "1"
+let incr_ist = Sys.getenv_opt "OL_INCR" = Some "ist"
+
 let run name file state inputs =
   let p = Elab.compile (read_file file) in
   let state = C.add_facts state [] in
+  (* one tick: its outputs, and whether it is the same as the full tick *)
+  let tick =
+    if incr_ist then begin
+      let cold = C.ist_new fuel p.Elab.prog state in
+      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+      let i =
+        match C.ist_tick cold warm_in with
+        | Some (((i, _), _), _) when C.db_eqb i.C.ist_db state && i.C.ist_ps <> None ->
+            Printf.printf "suite %s incremental (ist), warm\n" name; i
+        | _ -> Printf.printf "suite %s incremental (ist), cold\n" name; cold
+      in
+      (match (C.tick fuel p.Elab.prog state inputs, C.ist_tick i inputs) with
+       | Some (s', out), Some (((i', _), _), out') when C.db_eqb s' i'.C.ist_db && C.db_eqb out out' -> ()
+       | _ -> failwith "incremental tick differs");
+      fun () -> Option.map snd (C.ist_tick i inputs)
+    end
+    else if not incr then fun () -> Option.map snd (C.tick fuel p.Elab.prog state inputs)
+    else begin
+      let pl = C.iplan_of p.Elab.prog in
+      let cold = C.pst_init state in
+      let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+      let ps =
+        match C.itick pl fuel cold warm_in with
+        | Some (((ps, _), _), _) when C.db_eqb (C.pst_db pl ps) state -> Printf.printf "suite %s incremental, warm\n" name; ps
+        | _ -> Printf.printf "suite %s incremental, cold\n" name; cold
+      in
+      (match (C.tick fuel p.Elab.prog state inputs, C.itick pl fuel ps inputs) with
+       | Some (s', out), Some (((ps', _), _), out') when C.db_eqb s' (C.pst_db pl ps') && C.db_eqb out out' -> ()
+       | _ -> failwith "incremental tick differs");
+      fun () -> Option.map snd (C.itick pl fuel ps inputs)
+    end
+  in
   let body =
-    match C.tick fuel p.Elab.prog state inputs with
-    | Some (_, out) -> Option.value ~default:"<no response>" (body_of out)
+    match tick () with
+    | Some out -> Option.value ~default:"<no response>" (body_of out)
     | None -> "<out of fuel>"
   in
   Printf.printf "suite %s hash bytes=%d fnv=%016Lx\n%!" name (String.length body) (fnv body);
-  measure "suite" name 0 (fun () -> ignore (Sys.opaque_identity (C.tick fuel p.Elab.prog state inputs)));
+  measure "suite" name 0 (fun () -> ignore (Sys.opaque_identity (tick ())));
   (* OL_LOOP_SECS=S keeps ticking for S seconds, for an external profiler *)
   match Sys.getenv_opt "OL_LOOP_SECS" with
   | Some secs ->
       let stop = Unix.gettimeofday () +. float_of_string secs in
       while Unix.gettimeofday () < stop do
-        for _ = 1 to 20 do ignore (Sys.opaque_identity (C.tick fuel p.Elab.prog state inputs)) done
+        for _ = 1 to 20 do ignore (Sys.opaque_identity (tick ())) done
       done
   | None -> ()
 
