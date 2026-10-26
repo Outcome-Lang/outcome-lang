@@ -115,7 +115,7 @@ Section Rule.
                         let vz := flat se in
                         Some (BAdd res (BAdd cb (BAdd (BC 1) (BAdd (BMul sb (BAdd (BC 4) (BAdd argc (BMul (BC K) ce))))
                                 (BMul (BC 20) (BMul (BAdd kzb (BAdd vz (BC 2))) (BMul lg (BAdd sb (BC 1)))))))),
-                              match key_src r with Some x => ct x | None => sb end,
+                              match head_args r with [] => BC 1 | _ => match key_src r with Some x => ct x | None => sb end end,
                               BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
                     | None => None
                     end
@@ -332,6 +332,17 @@ Proof.
   destruct H as [-> | H]; [cbn [body_rels]; left; reflexivity |]. destruct l; cbn [body_rels]; try right; eapply IH; eauto.
 Qed.
 
+(** With no group keys, one group. *)
+Lemma agg_count_one : forall r m e, copy_of r = None -> ragg r = Some e -> head_args r = [] ->
+  length (plan_out m (compile_rule r)) <= 1.
+Proof.
+  intros r m e Hcp Ha Hn. rewrite plan_out_eq. unfold flat_out. rewrite Hcp. unfold rule_of. rewrite Ha.
+  apply (apply_agg_src_le (head r) _ [tt] (fun _ => [])).
+  intros k v Hkv. exists tt. split; [left; reflexivity |].
+  unfold pairs_of in Hkv. apply in_flat_map in Hkv as [E [_ Hkv]]. rewrite Hn in Hkv. cbn [eval_exprs] in Hkv.
+  destruct (eval E e); [| contradiction]. destruct Hkv as [Eq | []]. injection Eq as <- _. reflexivity.
+Qed.
+
 Lemma agg_count_le : forall r m x e, rm_wf m -> copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
   length (plan_out m (compile_rule r)) <= length (rm_get m (VStr x)).
 Proof.
@@ -546,6 +557,8 @@ Section RuleThm.
     assert (Hgc : forall x e, copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
               length (plan_out m (compile_rule r)) <= beval sg (ct x)).
     { intros x e H1 H2 H3. eapply Nat.le_trans; [exact (agg_count_le r m x e W H1 H2 H3) | exact (proj1 (Hrel x))]. }
+    assert (Hg0 : forall e, copy_of r = None -> ragg r = Some e -> head_args r = [] -> length (plan_out m (compile_rule r)) <= 1)
+      by (intros e H1 H2 H3; exact (agg_count_one r m e H1 H2 H3)).
     unfold rbound in Hb. unfold compile_rule.
     destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hcb.
     unfold plan_out, plan_out_c. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
@@ -656,9 +669,12 @@ Section RuleThm.
         split; [| split].
         * unfold heads_out_c. cbn [pr_agg pr_args]. fold pairs.
           cbn [beval]. destruct (rp_empty (resolve_plan m p)); lia.
-        * destruct (key_src r) as [x|] eqn:Hks.
+        * destruct (head_args r) as [|a0 l0] eqn:Hha.
+          { unfold compile_rule in Hg0. rewrite Hcb in Hg0. unfold plan_out in Hg0. rewrite Hcp, Ha in Hg0.
+            try rewrite Hha in Hg0. cbn [beval]. exact (Hg0 e eq_refl eq_refl eq_refl). }
+          destruct (key_src r) as [x|] eqn:Hks.
           { unfold compile_rule in Hgc. rewrite Hcb in Hgc. unfold plan_out in Hgc. rewrite Hcp, Ha in Hgc.
-            exact (Hgc x e eq_refl eq_refl eq_refl). }
+            try rewrite Hha in Hgc. exact (Hgc x e eq_refl eq_refl eq_refl). }
           destruct (rp_empty (resolve_plan m p)); [cbn; lia |]. unfold heads_out. cbn [pr_agg pr_args pr_head].
           fold pairs. pose proof (apply_agg_length (head r) pairs). lia.
         * intros f Hin. destruct (rp_empty (resolve_plan m p)); [contradiction |].

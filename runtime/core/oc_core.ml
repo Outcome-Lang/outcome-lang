@@ -21804,9 +21804,12 @@ let rbound ct sz kz cols0 a l0 mCc n0 lg r =
                     0))))))))))))))))))))), (BMul ((BAdd (kzb, (BAdd (vz, (BC
                     (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (BMul (lg,
                     (BAdd (sb, (BC (Stdlib.Int.succ 0)))))))))))))))))),
-                    (match key_src r with
-                     | Some x -> ct x
-                     | None -> sb)),
+                    (match r.head_args with
+                     | [] -> BC (Stdlib.Int.succ 0)
+                     | _ :: _ ->
+                       (match key_src r with
+                        | Some x -> ct x
+                        | None -> sb))),
                     (BMax (argz, (BAdd ((BC (Stdlib.Int.succ 0)), (BMul (sb,
                     (BAdd ((BC (Stdlib.Int.succ 0)), vz)))))))))
                   | None -> None)
@@ -22635,12 +22638,23 @@ let izsym r =
     0))))
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (length r))
 
-(** val nfresh : rel list -> int **)
+(** val slgsym : rel list -> int -> int **)
 
-let nfresh r =
-  add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0)))))
-    (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (length r))
+let slgsym r j =
+  add
+    (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))
+      (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (length r)))
+    j
+
+(** val nfresh : rel list -> int -> int **)
+
+let nfresh r ns =
+  add
+    (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))
+      (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (length r)))
+    ns
 
 type bcon =
 | CGe of int * bexp
@@ -23021,7 +23035,7 @@ let an_lg cp =
 (** val an_n : cplan -> int **)
 
 let an_n cp =
-  nfresh (an_R cp)
+  nfresh (an_R cp) (length cp.cp_strata)
 
 (** val int_col : cplan -> rel -> int -> bool **)
 
@@ -23154,14 +23168,21 @@ let an_tab cp keys lims =
 let an_cs cp keys lims r k =
   tcol cp lims (an_tab cp keys lims) r k
 
+(** val an_rbl :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp ->
+    rule -> (bexp * bexp) * bexp **)
+
+let an_rbl cp keys lims l0 r =
+  rbd
+    (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+      (an_A cp) (an_L cp) (an_MC cp) (an_n cp) l0 r)
+
 (** val an_rb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
     (bexp * bexp) * bexp **)
 
 let an_rb cp keys lims r =
-  rbd
-    (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
-      (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r)
+  an_rbl cp keys lims (an_lg cp) r
 
 (** val an_nb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
@@ -23172,14 +23193,21 @@ let an_nb cp keys lims np =
     (dbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
       (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np)
 
+(** val an_slb : cplan -> int -> bexp **)
+
+let an_slb cp j =
+  BV (slgsym (an_R cp) j)
+
 (** val an_scbs :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list **)
 
 let an_scbs cp keys lims =
-  map (fun p ->
-    stratB (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp)
-      (an_rb cp keys lims) (an_lg cp) (fst p))
-    cp.cp_strata
+  map (fun j ->
+    match nth_error cp.cp_strata j with
+    | Some p ->
+      stratB (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp)
+        (an_rbl cp keys lims (an_slb cp j)) (an_slb cp j) (fst p)
+    | None -> BC 0) (seq 0 (length cp.cp_strata))
 
 (** val an_NI : bexp **)
 
@@ -23330,13 +23358,35 @@ let an_derived cp keys lims =
         sp.sp_rules))
     cp.cp_strata
 
+(** val an_sbody :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> int -> bexp **)
+
+let an_sbody cp keys lims j =
+  match nth_error cp.cp_strata j with
+  | Some p ->
+    BAdd ((nfS (an_rb cp keys lims) (fst p)),
+      (sumb
+        (map
+          (rsols (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+            (an_A cp) (an_L cp) (an_MC cp) (an_n cp))
+          (fst p).sp_rules)))
+  | None -> BC 0
+
+(** val an_slog :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
+
+let an_slog cp keys lims =
+  map (fun j -> CLog ((slgsym (an_R cp) j), (an_sbody cp keys lims j)))
+    (seq 0 (length cp.cp_strata))
+
 (** val an_cons :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
 let an_cons cp keys lims =
   app (an_base cp)
-    (app (an_derived cp keys lims) ((CLog ((lgsym (an_R cp)),
-      (an_TB cp keys lims))) :: []))
+    (app (an_derived cp keys lims)
+      (app (an_slog cp keys lims) ((CLog ((lgsym (an_R cp)),
+        (an_TB cp keys lims))) :: [])))
 
 (** val subR : cplan -> rel list -> bool **)
 

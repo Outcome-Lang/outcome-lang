@@ -5839,7 +5839,9 @@ val lgb : rel list -> bexp
 
 val izsym : rel list -> int
 
-val nfresh : rel list -> int
+val slgsym : rel list -> int -> int
+
+val nfresh : rel list -> int -> int
 
 type bcon =
 | CGe of int * bexp
@@ -5975,6 +5977,10 @@ val an_cs :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
   shape
 
+val an_rbl :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp -> rule
+  -> (bexp * bexp) * bexp
+
 val an_rb :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
   (bexp * bexp) * bexp
@@ -5982,6 +5988,8 @@ val an_rb :
 val an_nb :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
   ((bexp * bexp) * bexp) * bexp
+
+val an_slb : cplan -> int -> bexp
 
 val an_scbs :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list
@@ -6015,6 +6023,12 @@ val szc : cplan -> rel -> bexp -> bcon list
 val an_base : cplan -> bcon list
 
 val an_derived :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
+
+val an_sbody :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> int -> bexp
+
+val an_slog :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
 
 val an_cons :
