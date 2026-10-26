@@ -2890,6 +2890,17 @@ let compile ?(file = "") (src : string) : program =
     | Some (_, p) -> p.line
     | None -> ( match List.find_opt (fun ((x : C.rule), _) -> x = ru) rules with Some (_, p) -> p.line | None -> 0)
   in
+  (* whether key [k] would be proved if the keys [kctx] held: no two rules
+     that make its facts could share it *)
+  let provable_assuming kctx (r, ks) =
+    let state = role_of_rel r = Some RState in
+    let writers = List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules in
+    List.for_all (fun ((ru : C.rule), _) -> ru.C.ragg = None) writers
+    && List.for_all
+         (fun (((r1 : C.rule), _), ((r2 : C.rule), _)) ->
+           C.const_clash ks r1 r2 || C.key_pair cdecls props kctx defs ks r1 r2 = None)
+         (List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers)
+  in
   (* why a key is not proved: two rules whose facts could share it *)
   let key_why kctx ((r, ks) as k) =
     let state = role_of_rel r = Some RState in
@@ -3143,11 +3154,29 @@ let compile ?(file = "") (src : string) : program =
   in
   (* an outcome not marked [checked] must be proved, like a property *)
   let proved_k = ki @ ks_state @ kd in
+  (* Keys are proved assuming each other, so one that fails can take others
+     with it. The root causes are those that fail even if every other declared
+     key held; the others would be proved if those were, and are listed after
+     them, briefly. *)
+  let failed_keys = if not !proving then [] else List.filter (fun (k, chk, _) -> not chk && not (List.mem k proved_keys)) keys_c in
+  let declared_keys = List.map (fun (k, _, _) -> k) keys_c in
+  let dependent =
+    if List.length failed_keys < 2 then []
+    else
+      List.filter_map
+        (fun (k, _, _) ->
+          match within (fun () -> provable_assuming (proved_k @ List.filter (fun x -> x <> k) declared_keys) k) with
+          | Some true -> Some k
+          | _ -> None)
+        failed_keys
+  in
+  (* if every failure depends on another, show them all: it is a cycle *)
+  let dependent = if List.length dependent = List.length failed_keys then [] else dependent in
   let unproved =
     if not !proving then [] else
     List.filter_map
-      (fun (k, chk, p) ->
-        if chk || List.mem k proved_keys then None
+      (fun (k, _, p) ->
+        if List.mem k dependent then None
         else
           Some
             ( p,
@@ -3156,7 +3185,15 @@ let compile ?(file = "") (src : string) : program =
               | None ->
                   Printf.sprintf "cannot prove key %s: %s.\n  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead."
                     (key_text k) (out_of_time "looking for an example of why") (key_text k) ))
-      keys_c
+      failed_keys
+    @ (match dependent with
+       | [] -> []
+       | ks ->
+           [ ( (match failed_keys with (_, _, p) :: _ -> p | [] -> { line = 1; col = 1 }),
+               Printf.sprintf "and %d more key%s that would be proved if the one%s above were: %s" (List.length ks)
+                 (if List.length ks = 1 then "" else "s")
+                 (if List.length failed_keys - List.length ks = 1 then "" else "s")
+                 (String.concat ", " (List.map key_text ks)) ) ])
     @ List.filter_map
         (fun (a, chk, p) ->
           if chk || List.mem a proved_answers then None

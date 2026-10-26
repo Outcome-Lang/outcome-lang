@@ -276,8 +276,18 @@ proof the cache remembers was proved by this build's checker, possibly with a la
 `--check-budget`; failures are only reused under the budget they were found with.)
 
 A key that fails often takes others with it: views read by many rules, and the keys of
-state, are proved assuming each other, so the first error in the list is usually the cause
-and the rest follow from it. Fix it first.
+state, are proved assuming each other. So the compiler shows in full only the keys that
+fail even when every other declared key holds (the root causes), and lists the others
+after them in one line:
+
+```
+cascade.ol:4:1: cannot prove key user(id): two user facts could agree on it and still differ.
+  ...
+and 2 more keys that would be proved if the one above were: uname(id), greet(rid, id)
+```
+
+Fix the ones shown in full. (When every failure depends on another, they form a cycle,
+and all are shown.)
 
 `OL_TRACE=1 ol check ...` shows on stderr what the checker works on: every proof as it
 starts, the lemmas it guessed about views (kept and dropped), and for a key that takes
