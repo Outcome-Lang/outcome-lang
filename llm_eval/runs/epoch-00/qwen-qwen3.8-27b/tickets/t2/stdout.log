@@ -1,20 +1,7 @@
-[1] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
-[2] read_file: '// std/lists.ol: functions on lists of ints.\n//\n//   use "std/lists.ol".\n\nfn size(xs: list<int>) = fold xs from 0 with (x, n) => n + 1.\nfn has(xs: list<int>, y: int) = fold xs from false with (x, b) ='
-[2] read_file: '// std/text.ol: strings: white space, names, short codes, plurals, hashing.\n//\n//   use "std/text.ol".\n\nfn is_space(c: str) = c == " " || c == "\\t" || c == "\\n".\n\n// White space runs become one space;'
-[3] ol_check: 'exit code 0\nok: 0 relations, 0 rules in 0 strata (+0 next rules); verified checker accepted\nproofs took 0.0 s of CPU\n'
-[3] list_files: 'tool error: path outside working directory'
-[4] read_file: "tool error: [Errno 2] No such file or directory: '/work/ol.sh'"
-[4] ol_check: 'exit code 0\nok: 0 relations, 0 rules in 0 strata (+0 next rules); verified checker accepted\nproofs took 0.0 s of CPU\n'
-[5] ol_check: 'exit code 2\nFatal error: exception Sys_error("/work/examples/todo/todo.ol: No such file or directory")\n'
-[5] ol_check: 'exit code 2\nFatal error: exception Sys_error("/work/examples/voxel/voxel.ol: No such file or directory")\n'
-[6] write_file: 'wrote 4719 chars to app.ol'
-[7] ol_check: 'exit code 1\n/work/app.ol:37:22: unknown function request\n'
-[8] write_file: 'wrote 4855 chars to app.ol'
-[9] ol_check: 'exit code 1\n/work/app.ol:52:70: unbound variable seg\n'
-[10] write_file: 'wrote 4855 chars to app.ol'
-[11] ol_check: 'exit code 1\n/work/app.ol:103:44: unknown relation starts_with\n'
-[12] write_file: 'wrote 4855 chars to app.ol'
-[13] ol_check: 'exit code 1\n/work/app.ol:26:1: cannot prove this property:\n    always next ticket(id, title, status) => ticket(id, title, _).\n  The rule at line 43 produces ticket facts:\n    next ticket(rid, t, "open'
-[14] read_file: '// A small ticket tracker over HTTP.\n//\n//   POST /tickets          (field "title", 1..100 chars) -> 201 + new id, or 400\n//   POST /tickets/ID/start|finish|reopen -> 200 + new status, 404, or 409\n// '
-[15] write_file: 'wrote 5041 chars to app.ol'
-[16] ol_check: 'exit code 1\n/work/app.ol:29:1: cannot prove key ticket(id): two ticket facts could agree on it and still differ.\n  One made by line 44: next ticket(rid, t, "open") :- request(rid, "POST", "/tickets"),'
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+hidden test: no app.ol

@@ -1,6 +1,6 @@
 # Epoch 0: baseline: main 5a6d96d, LANGUAGE.md as is
 
-commit d89d46d, harness v1, 5 trials, max 40 turns, 9 runs left out for API failures
+commit d89d46d, harness v1, 5 trials, max 40 turns, 18 runs left out for API failures
 
 ## qwen/qwen3.8-27b
 
@@ -44,16 +44,17 @@ first errors of failed `ol check` runs: unbound 39, parse 28, type 4, proof_answ
 
 ## claude-code/claude-haiku
 
-solve rate **75%**, mean hidden-test score 99%, proved 100%, median turns to proved 9.5, to compile 1.0, mean cost $0.0, median 698.5 s
+solve rate **100%**, mean hidden-test score 100%, proved 100%, median turns to proved 7, to compile 1, mean cost $0.0, median 700 s
 
 | task | solve | score | proved | turns to proved |
 |---|---|---|---|---|
 | bookmarks | 100% | 100% | 100% | 7 |
-| polls | 0% | 97% | 100% | 7 |
+| polls | 100% | 100% | 100% | 7 |
+| inventory | 100% | 100% | 100% | 7 |
 | reservations | 100% | 100% | 100% | 12 |
 | tickets | 100% | 100% | 100% | 12 |
 
-first errors of failed `ol check` runs: proof_key 25, proof_answers 8, proof_property 2, unbound 2, type 1
+first errors of failed `ol check` runs: proof_key 30, proof_answers 8, proof_property 3, type 2, unbound 2, parse 1
 
 ## claude-code/claude-sonnet
 

@@ -1,0 +1,179 @@
+{
+  "passed": 22,
+  "total": 34,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "y new_poll(rid)\n       proved: key opt_id(rid)\n       proved: key poll_id(rid)\n       proved: key poll_rows(rid)\n       proved: key poll_exists(rid)\n       proved: key options(rid, p)\n       proved: key new_option(rid)\n       proved: key vote_of(rid)\n       proved: key poll_page(rid)\n       proved: key redirect(rid)\n       proved: key response(rid)\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 209 proofs reused from earlier compiles, 0 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "l_exists(rid)\n       proved: key options(rid, p)\n       proved: key new_option(rid)\n       proved: key vote_of(rid)\n       proved: key poll_page(rid)\n       proved: key redirect(rid)\n       proved: key response(rid)\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 209 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_keys",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_votes_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "home_200",
+      "ok": true,
+      "detail": "200 <!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></fo"
+    },
+    {
+      "test": "home_form",
+      "ok": true,
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul></ul></body></html>"
+    },
+    {
+      "test": "create_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793000430929 "
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "303 /poll/1793000430940"
+    },
+    {
+      "test": "poll_empty",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_long",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_missing",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "home_lists",
+      "ok": true,
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793000430929\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793000430940\">Tabs or spaces</a></li></ul></body></html>"
+    },
+    {
+      "test": "home_escapes",
+      "ok": true,
+      "detail": "<!doctype html><html><head><meta charset=\"utf-8\"><title>polls</title></head><body><h1>polls</h1><form method=\"post\" action=\"/polls\"><input name=\"question\" maxlength=\"200\"><button>new poll</button></form><ul><li><a href=\"/poll/1793000430929\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793000430940\">Tabs or spaces</a></li></ul></body></html>"
+    },
+    {
+      "test": "home_sorted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "poll_page",
+      "ok": false,
+      "detail": "404 not found"
+    },
+    {
+      "test": "poll_option_form",
+      "ok": false,
+      "detail": "not found"
+    },
+    {
+      "test": "poll_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "add_option_redirects",
+      "ok": false,
+      "detail": "404 None not found"
+    },
+    {
+      "test": "option_empty",
+      "ok": false,
+      "detail": "404 not found"
+    },
+    {
+      "test": "option_long",
+      "ok": false,
+      "detail": "404 not found"
+    },
+    {
+      "test": "option_missing",
+      "ok": false,
+      "detail": "404 not found"
+    },
+    {
+      "test": "option_no_poll_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "options_listed",
+      "ok": false,
+      "detail": "[] not found"
+    },
+    {
+      "test": "options_sorted",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "test": "option_escaped",
+      "ok": false,
+      "detail": "not found"
+    },
+    {
+      "test": "options_per_poll",
+      "ok": false,
+      "detail": "[]"
+    },
+    {
+      "test": "vote_redirects",
+      "ok": false,
+      "detail": "no options"
+    },
+    {
+      "test": "votes_counted",
+      "ok": false,
+      "detail": "no options"
+    },
+    {
+      "test": "vote_wrong_poll_404",
+      "ok": false,
+      "detail": "no options on poll 2"
+    },
+    {
+      "test": "vote_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "patch_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 16 relations, 31 rules in 11 strata (+5 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       new_poll(rid, q) => q != \"\" && len(q) <= 200\n       new_option(rid, p, l) => l != \"\" && len(l) <= 50\nproved for every run:\n  23   always poll(id, question) => question != \"\" && len(question) <= 200.   (2 rules)\n  24   always option(id, poll_id, label, votes) => label != \"\" && len(label) <= 50 && votes >= 0.   (3 rules)\nkeys and answers:\n       proved: key poll(id)\n       proved: key option(id)\n       proved: key new_poll(rid)\n       proved: key opt_id(rid)\n       proved: key poll_id(rid)\n       proved: key poll_rows(rid)\n       proved: key poll_exists(rid)\n       proved: key options(rid, p)\n       proved: key new_option(rid)\n       proved: key vote_of(rid)\n       proved: key poll_page(rid)\n       proved: key redirect(rid)\n       proved: key response(rid)\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 209 proofs reused from earlier compiles, 0 checked now\n"
+}

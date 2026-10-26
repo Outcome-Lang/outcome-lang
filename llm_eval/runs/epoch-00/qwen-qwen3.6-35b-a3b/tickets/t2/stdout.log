@@ -1,23 +1,7 @@
-[0] write_file: 'wrote 5354 chars to /work/app.ol'
-[1] ol_check: 'exit code 1\n/work/app.ol:15:59: pairs only have .0 and .1 (tuples nest: (a, b, c) is (a, (b, c)))\n'
-[2] write_file: 'wrote 5371 chars to /work/app.ol'
-[3] ol_check: 'exit code 1\n/work/app.ol:22:3: unknown function request\n'
-[4] write_file: 'wrote 7030 chars to /work/app.ol'
-[5] ol_check: 'exit code 1\n/work/app.ol:21:3: unknown function request\n'
-[6] write_file: 'wrote 6522 chars to /work/app.ol'
-[7] write_file: 'wrote 6736 chars to /work/app.ol'
-[8] write_file: 'wrote 5225 chars to /work/app.ol'
-[9] ol_check: 'exit code 1\n/work/app.ol:22:3: unknown function request\n'
-[10] write_file: 'wrote 6736 chars to /work/app.ol'
-[11] write_file: 'wrote 5843 chars to /work/app.ol'
-[12] read_file: "tool error: [Errno 2] No such file or directory: '/work/examples/todo/todo.ol'"
-[13] list_files: 'app.ol\nstd/lists.ol\nstd/text.ol\nstd/ws.ol'
-[14] write_file: 'wrote 533 chars to /work/app.ol'
-[15] ol_check: 'exit code 1\n/work/app.ol:12:3: unknown function request\n'
-[16] write_file: 'wrote 317 chars to /work/app.ol'
-[17] ol_check: 'exit code 1\n/work/app.ol:11:1: unknown relation response\n'
-[18] write_file: 'wrote 395 chars to /work/app.ol'
-[19] ol_check: 'exit code 1\n/work/app.ol:14:3: unknown function request\n'
-[20] read_file: '// std/ws.ol: what a WebSocket server\'s rules usually start from.\n//\n//   use "std/ws.ol".\n//\n// said(rid, conn, what): the message of this tick, by its first word (its\n// name, for typed messages). A'
-[21] write_file: 'wrote 6934 chars to /work/app.ol'
-[22] ol_check: 'exit code 1\n/work/app.ol:72:12: expected . but found =\n'
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+hidden test: no app.ol

@@ -1,12 +1,7 @@
-[0] write_file: 'wrote 4744 chars to /work/app.ol'
-[1] ol_check: 'exit code 1\n/work/app.ol:33:7: expected ( but found =\n'
-[2] write_file: 'wrote 4723 chars to /work/app.ol'
-[3] ol_check: 'exit code 1\n/work/app.ol:33:7: expected ( but found =\n'
-[4] write_file: 'wrote 4723 chars to /work/app.ol'
-[5] ol_check: 'exit code 1\n/work/app.ol:33:7: expected ( but found =\n'
-[6] read_file: '// Room reservations API\n// State: rooms and bookings\nstate room(name: str, capacity: int, count: int)\nstate booking(room: str, person: str)\n\n// Properties of state\nalways room(n, c, k) => 1 <= c && c'
-[7] write_file: 'wrote 4724 chars to /work/app.ol'
-[8] ol_check: 'exit code 1\n/work/app.ol:33:7: expected ( but found =\n'
-[9] write_file: 'wrote 4724 chars to /work/app.ol'
-[10] ol_check: 'exit code 1\n/work/app.ol:33:7: expected ( but found =\n'
-[11] list_files: '(no files)'
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+hidden test: no app.ol

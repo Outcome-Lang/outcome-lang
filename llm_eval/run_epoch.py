@@ -107,6 +107,7 @@ def main():
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--refs", action="store_true")
     ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--build-only", action="store_true", help="build the image and write epoch.json only, for subagent runs (subagent/subrun.py)")
     a = ap.parse_args()
 
     if a.refs:
@@ -149,6 +150,7 @@ def main():
         meta["extended"] = old.get("extended", []) + [datetime.datetime.now().isoformat(timespec="seconds")]
         meta.pop("finished", None)
     json.dump(meta, open(path, "w"), indent=2)
+    if a.build_only: return
 
     key = fal_key()
     jobs = [(m, t, i) for i in range(1, max(trials.values()) + 1) for t in tasks for m in models if i <= trials[m]]

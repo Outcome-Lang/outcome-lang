@@ -1,34 +1,7 @@
-[0] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
-[0] list_files: '(no files)'
-[1] read_file: '// std/lists.ol: functions on lists of ints.\n//\n//   use "std/lists.ol".\n\nfn size(xs: list<int>) = fold xs from 0 with (x, n) => n + 1.\nfn has(xs: list<int>, y: int) = fold xs from false with (x, b) ='
-[1] read_file: '// std/text.ol: strings: white space, names, short codes, plurals, hashing.\n//\n//   use "std/text.ol".\n\nfn is_space(c: str) = c == " " || c == "\\t" || c == "\\n".\n\n// White space runs become one space;'
-[2] read_file: '// std/ws.ol: what a WebSocket server\'s rules usually start from.\n//\n//   use "std/ws.ol".\n//\n// said(rid, conn, what): the message of this tick, by its first word (its\n// name, for typed messages). A'
-[2] write_file: 'wrote 711 chars to /work/test_int.ol'
-[3] ol_check: 'tool error: path outside working directory'
-[4] ol_check: 'exit code 1\n/work/test_int.ol:7:61: unbound variable id\n'
-[5] write_file: 'wrote 710 chars to test_int.ol'
-[6] ol_check: 'exit code 1\n/work/test_int.ol:13:1: request is an input: the platform produces it, and what is known about it is what the platform proves (ol check lists it); a program cannot add assumptions\n'
-[7] write_file: 'wrote 674 chars to test_int.ol'
-[8] ol_check: 'exit code 1\n/work/test_int.ol:10:1: cannot prove key response(rid): two response facts could agree on it and still differ.\n  One made by line 13: response(rid, 200, "text/plain; charset=utf-8", show(i'
-[9] write_file: 'wrote 726 chars to test_int.ol'
-[10] write_file: 'wrote 617 chars to probe.ol'
-[11] ol_check: 'exit code 0\nok: 4 relations, 4 rules in 2 strata (+0 next rules); verified checker accepted\nproved of the platform\'s inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != "'
-[11] ol_check: 'exit code 0\nok: 3 relations, 3 rules in 1 strata (+0 next rules); verified checker accepted\nproved of the platform\'s inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != "'
-[12] start_server: "server listening on port 8080\nok: 3 relations, 3 rules in 1 strata (+0 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => po"
-[13] http: 'status 200\nheaders {"Content-Type": "text/plain; charset=utf-8"}\n\nseg=1793003950997 int=1793003950997'
-[13] http: 'status 200\nheaders {"Content-Type": "text/plain; charset=utf-8"}\n\nseg=abc int=0'
-[14] http: 'status 200\nheaders {"Content-Type": "text/plain; charset=utf-8"}\n\nseg=-5 int=-5'
-[14] http: 'status 200\nheaders {"Content-Type": "text/plain; charset=utf-8"}\n\nseg=12x int=12'
-[14] http: 'status 200\nheaders {"Content-Type": "text/plain; charset=utf-8"}\n\nseg=007 int=7'
-[15] write_file: 'wrote 653 chars to test_key.ol'
-[16] ol_check: 'exit code 1\n/work/test_key.ol:9:1: cannot prove key thing(id): two thing facts could agree on it and still differ.\n  One made by line 7: next thing(rid, v) :- request(rid, "POST", "/add"), form(rid, "'
-[17] write_file: 'wrote 672 chars to test_key.ol'
-[18] ol_check: 'exit code 1\n/work/test_key.ol:11:1: cannot prove answers request(rid) by response(rid)\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    request(0, "'
-[19] write_file: 'wrote 5425 chars to app.ol'
-[20] write_file: 'wrote 5422 chars to app.ol'
-[21] write_file: 'wrote 5723 chars to app.ol'
-[22] ol_check: 'exit code 1\n/work/app.ol:24:44: unbound variable id\n'
-[23] write_file: 'wrote 5723 chars to app.ol'
-[24] ol_check: 'exit code 1\n/work/app.ol:66:54: rid must be bound by an earlier literal before it is used under \'not\' (use _ for "any value")\n'
-[25] write_file: 'wrote 5687 chars to app.ol'
-[26] ol_check: 'exit code 1\n/work/app.ol:66:54: rid must be bound by an earlier literal before it is used under \'not\' (use _ for "any value")\n'
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+API error 403: {"detail":"User is locked. Reason: TOP_UP."}
+hidden test: no app.ol
