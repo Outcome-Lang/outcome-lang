@@ -166,3 +166,44 @@ response(rid, 404, "text/plain", "not found") :- unrouted(rid).
     [ (1, "/items/tea/add/3", 200); (2, "/items/tea/add/99", 409); (3, "/items/tea/add/x", 400);
       (4, "/items/milk/add/x", 404); (5, "/items/milk/add/3", 404); (6, "/items/tea/add/0", 400) ];
   print_endline "route: a #bad fact carries the str path values; 404 before 400, keys and answers proved"
+;;
+
+(* Replies that read a stored fact and split on its columns (Answers.v: the
+   fact's witness): 200 when the room has space, 409 when it is full, 404 when
+   there is no room, each its own rule; and without the 409 rule, the case is
+   named. *)
+let () =
+  let src =
+    {|input request(rid: int, method: str, path: str)
+input segment(rid: int, pos: int, seg: str)
+input form(rid: int, key: str, value: str)
+output response(rid: int, status: int, ctype: str, body: str)
+key response(rid).
+state room(name: str, cap: int, n: int)
+state booking(name: str, who: str)
+key room(name).
+key booking(name, who).
+keep room.
+keep booking.
+always room(name, c, n) => n >= 0 && n <= c.
+route POST "/rooms/{name: str}/book" form(who: str) => book.
+response(rid, 404, "text/plain", "no such room") :- book(rid, name, _), not room(name, _, _).
+response(rid, 409, "text/plain", "already booked") :- book(rid, name, who), room(name, _, _), booking(name, who).
+response(rid, 409, "text/plain", "full") :- book(rid, name, who), room(name, c, n), not booking(name, who), n >= c.
+response(rid, 200, "text/plain", "booked") :- book(rid, name, who), room(name, c, n), not booking(name, who), n < c.
+response(rid, 404, "text/plain", "no such room") :- book#bad(rid, name), not room(name, _, _).
+response(rid, 400, "text/plain", "invalid name") :- book#bad(rid, name), room(name, _, _).
+response(rid, 404, "text/plain", "not found") :- unrouted(rid).
+|}
+  in
+  let p = Elab.compile ~file:"witness.ol" src in
+  if p.Elab.answers <> [] then failwith "witness columns: an answers is left to run time";
+  let cut = "response(rid, 409, \"text/plain\", \"full\") :- book(rid, name, who), room(name, c, n), not booking(name, who), n >= c.\n" in
+  let i = Option.get (List.find_opt (fun i -> String.sub src i (String.length cut) = cut) (List.init (String.length src - String.length cut) Fun.id)) in
+  let broken = String.sub src 0 i ^ String.sub src (i + String.length cut) (String.length src - i - String.length cut) in
+  (match Elab.compile ~file:"witness.ol" broken with
+   | _ -> failwith "witness columns: a full room's booking unanswered, and it compiles"
+   | exception Ast.Error (_, m) ->
+       let has s = let n = String.length s in let rec go i = i + n <= String.length m && (String.sub m i n = s || go (i + 1)) in go 0 in
+       if not (has "room.n >= room.cap") then failwith ("witness columns: the case is not named: " ^ m));
+  print_endline "route: replies that split on a stored fact's columns are proved answered; a missing one is named"
