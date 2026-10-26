@@ -11,6 +11,7 @@ theories/Rules.v
 theories/Safety.v
 theories/Semantics.v
 theories/Termination.v
+theories/Counts.v
 theories/Outcomes.v
 theories/Props.v
 theories/Protocol.v
