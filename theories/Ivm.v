@@ -1140,9 +1140,30 @@ Qed.
 (** *** Delete and rederive on relation maps, with seeded candidates *)
 
 (** With the changed facts [dl] already computed ([dl_of]). *)
+(** The old output less the candidates (a linear pass over sorted lists),
+    merged with the candidates that recheck: the result stays sorted when
+    the old output is, so adding it to the map does not sort it again. *)
 Definition ivm_out_dl (P m : rmap) (dl : db) (chs : list rel) (rs : list rule) (O : db) : db :=
-  let C := flat_map (cand_rule_s P m dl chs) rs in
-  filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C.
+  let C := norm (flat_map (cand_rule_s P m dl chs) rs) in
+  fst (merge (filter (fun h => existsb (fun r => recheck_m m r h) rs) C) (fresh (norm O) C)).
+
+Lemma ivm_out_dl_iff : forall P m dl chs rs O f,
+  In f (ivm_out_dl P m dl chs rs O) <->
+  In f (let C := flat_map (cand_rule_s P m dl chs) rs in
+        filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C).
+Proof.
+  intros P m dl chs rs O f. unfold ivm_out_dl. cbv zeta.
+  set (C0 := flat_map (cand_rule_s P m dl chs) rs).
+  rewrite (proj1 (merge_spec _ _)), in_app_iff, !filter_In.
+  rewrite (fresh_iff _ _ _ (proj2 (norm_spec O)) (proj2 (norm_spec C0))).
+  rewrite !(proj1 (norm_spec _)).
+  assert (HC : existsb (fact_eqb f) C0 = true <-> In f C0).
+  { rewrite existsb_exists. split; [intros [g [Hg E]]; apply fact_eqb_iff in E; subst; exact Hg | intros H; exists f; split; [exact H | apply fact_eqb_iff; reflexivity]]. }
+  rewrite negb_true_iff. destruct (existsb (fact_eqb f) C0) eqn:E.
+  - split; [intros [[Hc Hr] | [Ho Hn]]; [right; auto | exfalso; apply Hn, (proj1 HC eq_refl)] | intros [[_ Hd] | H]; [discriminate | left; exact H]].
+  - assert (~ In f C0) by (intros C; apply HC in C; congruence).
+    split; [intros [[Hc Hr] | [Ho Hn]]; [contradiction | left; auto] | intros [[Ho _] | [Hc Hr]]; [right; auto | contradiction]].
+Qed.
 
 Definition ivm_out_m (P m : rmap) (chs : list rel) (rs : list rule) (O : db) : db :=
   ivm_out_dl P m (dl_of P m chs) chs rs O.
@@ -1203,7 +1224,7 @@ Proof.
   assert (HOq : forall f, In f O <-> In f (flat_map (rule_out dqo) rs)).
   { intros f. rewrite HO, !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto; apply (Hro r f Hr); auto. }
   pose proof (ivm_spec_c rs dqo dqn O C Hok HC HOq) as Hspec.
-  intros f. unfold ivm_out_m, ivm_out_dl. fold dl. fold C.
+  intros f. unfold ivm_out_m. rewrite ivm_out_dl_iff. cbv zeta. fold dl. fold C.
   assert (Hfil : filter (fun h => existsb (fun r => recheck_m m r h) rs) C = filter (fun h => existsb (fun r => recheck dqn r h) rs) C).
   { apply filter_ext_in_local. intros h _. apply existsb_ext_in_local. intros r Hr.
     apply (recheck_m_eq m qs dqn r h Wm AQn). intros x Hx. apply (Hq r x Hr Hx). }

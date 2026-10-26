@@ -242,7 +242,7 @@ let fz_breakdown file dump =
                     if C.dirty_in (Some !d) sp.C.sp_reads then begin
                       let t_ivm = time1 (fun () -> C.stratum_ivm fuel sp prs pm !d !m) in
                       let t_mp = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
-                      rows := (t_ivm, t_mp, k, C.sp_ivm sp) :: !rows;
+                      rows := (t_ivm, t_mp, k, C.sp_ivm_p sp prs) :: !rows;
                       let m1 = Option.get (C.stratum_ivm fuel sp prs pm !d !m) in
                       let chh = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
                       d := C.rs_add_all chh !d; m := m1
@@ -944,7 +944,7 @@ let fz_trace file trace =
   List.iteri (fun i (_, k, a, b, n) ->
       if i < 15 then
         Printf.printf "  stratum %3d (ivm=%b) runs %3d: maintained %.0f us, recomputed %.0f us\n" k
-          (C.sp_ivm (fst (List.nth cp.C.cp_strata k))) n a b) rows
+          (let (sp, prs) = List.nth cp.C.cp_strata k in C.sp_ivm_p sp prs) n a b) rows
 
 let () =
   Gcconf.apply ();

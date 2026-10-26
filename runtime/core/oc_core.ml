@@ -15892,6 +15892,200 @@ let itick pl fuel ps inputs =
   then itick_go pl fuel ps inputs
   else itick_full pl fuel ps inputs
 
+(** val escoped : string list -> expr -> bool **)
+
+let rec escoped b = function
+| EVar x -> mem0 x b
+| EUn (_, a) -> escoped b a
+| EBin (_, a, b0) -> (&&) (escoped b a) (escoped b b0)
+| EPair (a, b0) -> (&&) (escoped b a) (escoped b b0)
+| EFst a -> escoped b a
+| ESnd a -> escoped b a
+| EInl (_, a) -> escoped b a
+| EInr (_, a) -> escoped b a
+| ECase (a, x, l0, y, r) ->
+  (&&) ((&&) (escoped b a) (escoped (x :: b) l0)) (escoped (y :: b) r)
+| EIf (c, a, b0) -> (&&) ((&&) (escoped b c) (escoped b a)) (escoped b b0)
+| ELet (x, a, b0) -> (&&) (escoped b a) (escoped (x :: b) b0)
+| ECons (h, t0) -> (&&) (escoped b h) (escoped b t0)
+| EFold (l0, i, x, acc, b0) ->
+  (&&) ((&&) (escoped b l0) (escoped b i)) (escoped (x :: (acc :: b)) b0)
+| _ -> true
+
+(** val bscoped : string list -> literal list -> string list option **)
+
+let rec bscoped b = function
+| [] -> Some b
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (_, ps) -> bscoped (app (pat_vars ps) b) ls'
+   | LNeg (_, ps) ->
+     if forallb (fun x -> mem0 x b) (pat_vars ps) then bscoped b ls' else None
+   | LBind (x, e) ->
+     if (&&) (negb (mem0 x b)) (escoped b e)
+     then bscoped (x :: b) ls'
+     else None
+   | LGuard e -> if escoped b e then bscoped b ls' else None
+   | LIn (x, e) ->
+     if (&&) (negb (mem0 x b)) (escoped b e)
+     then bscoped (x :: b) ls'
+     else None)
+
+(** val hpat : expr -> pat **)
+
+let hpat = function
+| EVar x -> PVar x
+| EConst (c, _) -> PConst c
+| _ -> PWild
+
+(** val ivm_ok : rule -> bool **)
+
+let ivm_ok r =
+  (&&)
+    ((&&) (match r.ragg with
+           | Some _ -> false
+           | None -> true)
+      (forallb copy_arg r.head_args))
+    (match bscoped [] r.body with
+     | Some b -> forallb (escoped b) r.head_args
+     | None -> false)
+
+(** val evd_c :
+    (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
+    -> env -> env list **)
+
+let rec evd_c cU dl i ls e =
+  let nx =
+    match i with
+    | Some n0 ->
+      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+         (fun _ -> None)
+         (fun k -> Some k)
+         n0)
+    | None -> None
+  in
+  (match ls with
+   | [] -> e :: []
+   | l0 :: ls' ->
+     (match l0 with
+      | LPos (r, ps) ->
+        flat_map (fun f ->
+          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+          then (match match_pats e ps (snd f) with
+                | Some e' -> evd_c cU dl nx ls' e'
+                | None -> [])
+          else [])
+          (match i with
+           | Some n0 ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> dl)
+                (fun _ -> cU e r ps)
+                n0)
+           | None -> cU e r ps)
+      | LNeg (r, ps) ->
+        (match i with
+         | Some n0 ->
+           ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+              (fun _ ->
+              if existsb (matches e r ps) dl
+              then evd_c cU dl None ls' e
+              else [])
+              (fun _ -> evd_c cU dl nx ls' e)
+              n0)
+         | None -> evd_c cU dl nx ls' e)
+      | LBind (x, e0) ->
+        (match eval e e0 with
+         | Some v -> evd_c cU dl nx ls' ((x, v) :: e)
+         | None -> [])
+      | LGuard e0 ->
+        (match eval e e0 with
+         | Some v ->
+           (match v with
+            | VBool b -> if b then evd_c cU dl nx ls' e else []
+            | _ -> [])
+         | None -> [])
+      | LIn (x, e0) ->
+        (match eval e e0 with
+         | Some l1 ->
+           flat_map (fun v -> evd_c cU dl nx ls' ((x, v) :: e)) (elems l1)
+         | None -> [])))
+
+(** val cands_rm : rmap -> env -> rel -> pat list -> fact list **)
+
+let cands_rm m e r = function
+| [] -> rm_get m (VStr r)
+| p0 :: _ ->
+  (match bound_val e p0 with
+   | Some v -> rm_first m (VPair ((VStr r), v))
+   | None -> rm_get m (VStr r))
+
+(** val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list **)
+
+let cU2 p m e r ps =
+  app (cands_rm p e r ps) (cands_rm m e r ps)
+
+(** val dl_of : rmap -> rmap -> rel list -> db **)
+
+let dl_of p m chs =
+  flat_map (fun x ->
+    let o = norm (rm_get p (VStr x)) in
+    let n0 = norm (rm_get m (VStr x)) in app (fresh o n0) (fresh n0 o)) chs
+
+(** val recheck_m : rmap -> rule -> fact -> bool **)
+
+let recheck_m m r h =
+  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst h) r.head)
+    (match match_pats [] (map hpat r.head_args) (snd h) with
+     | Some e0 ->
+       existsb (fun f ->
+         match eval_exprs f r.head_args with
+         | Some vs -> vals_eqb vs (snd h)
+         | None -> false)
+         (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
+           ix_srels = [] } [] r.body e0)
+     | None -> false)
+
+(** val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db **)
+
+let cand_rule_s p m dl chs r =
+  flat_map (fun k ->
+    match nth_error r.body k with
+    | Some l0 ->
+      (match l0 with
+       | LPos (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | LNeg (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | _ -> [])
+    | None -> []) (seq 0 (length r.body))
+
+(** val ivm_out_dl :
+    rmap -> rmap -> db -> rel list -> rule list -> db -> db **)
+
+let ivm_out_dl p m dl chs rs o =
+  let c = norm (flat_map (cand_rule_s p m dl chs) rs) in
+  fst
+    (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
+      (fresh (norm o) c))
+
 (** val slot_of : string list -> string -> int option **)
 
 let rec slot_of cx x =
@@ -16190,14 +16384,21 @@ let rec cbody rels cx = function
      (((PIn (cexp cx e)) :: p), cx2))
 
 type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
-               pplan; pr_args : cexpr list; pr_agg : cexpr option }
+               pplan; pr_args : cexpr list; pr_agg : cexpr option;
+               pr_ivm : bool; pr_join : bool }
 
 (** val compile_rule : rule -> prule **)
 
 let compile_rule r =
   let (p, cx) = cbody (ix_rels [] r.body) [] r.body in
   { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
-  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg) }
+  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
+  pr_ivm = (ivm_ok r); pr_join =
+  (match body_rels r.body with
+   | [] -> false
+   | _ :: l0 -> (match l0 with
+                 | [] -> false
+                 | _ :: _ -> true)) }
 
 (** val heads_out : prule -> value list list -> db **)
 
@@ -16399,204 +16600,6 @@ let citick cp fuel ps inputs =
   then citick_go cp fuel ps inputs
   else itick_full cp.cp_ip fuel ps inputs
 
-(** val escoped : string list -> expr -> bool **)
-
-let rec escoped b = function
-| EVar x -> mem0 x b
-| EUn (_, a) -> escoped b a
-| EBin (_, a, b0) -> (&&) (escoped b a) (escoped b b0)
-| EPair (a, b0) -> (&&) (escoped b a) (escoped b b0)
-| EFst a -> escoped b a
-| ESnd a -> escoped b a
-| EInl (_, a) -> escoped b a
-| EInr (_, a) -> escoped b a
-| ECase (a, x, l0, y, r) ->
-  (&&) ((&&) (escoped b a) (escoped (x :: b) l0)) (escoped (y :: b) r)
-| EIf (c, a, b0) -> (&&) ((&&) (escoped b c) (escoped b a)) (escoped b b0)
-| ELet (x, a, b0) -> (&&) (escoped b a) (escoped (x :: b) b0)
-| ECons (h, t0) -> (&&) (escoped b h) (escoped b t0)
-| EFold (l0, i, x, acc, b0) ->
-  (&&) ((&&) (escoped b l0) (escoped b i)) (escoped (x :: (acc :: b)) b0)
-| _ -> true
-
-(** val bscoped : string list -> literal list -> string list option **)
-
-let rec bscoped b = function
-| [] -> Some b
-| l0 :: ls' ->
-  (match l0 with
-   | LPos (_, ps) -> bscoped (app (pat_vars ps) b) ls'
-   | LNeg (_, ps) ->
-     if forallb (fun x -> mem0 x b) (pat_vars ps) then bscoped b ls' else None
-   | LBind (x, e) ->
-     if (&&) (negb (mem0 x b)) (escoped b e)
-     then bscoped (x :: b) ls'
-     else None
-   | LGuard e -> if escoped b e then bscoped b ls' else None
-   | LIn (x, e) ->
-     if (&&) (negb (mem0 x b)) (escoped b e)
-     then bscoped (x :: b) ls'
-     else None)
-
-(** val hpat : expr -> pat **)
-
-let hpat = function
-| EVar x -> PVar x
-| EConst (c, _) -> PConst c
-| _ -> PWild
-
-(** val ivm_ok : rule -> bool **)
-
-let ivm_ok r =
-  (&&)
-    ((&&) (match r.ragg with
-           | Some _ -> false
-           | None -> true)
-      (forallb copy_arg r.head_args))
-    (match bscoped [] r.body with
-     | Some b -> forallb (escoped b) r.head_args
-     | None -> false)
-
-(** val evd_c :
-    (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
-    -> env -> env list **)
-
-let rec evd_c cU dl i ls e =
-  let nx =
-    match i with
-    | Some n0 ->
-      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-         (fun _ -> None)
-         (fun k -> Some k)
-         n0)
-    | None -> None
-  in
-  (match ls with
-   | [] -> e :: []
-   | l0 :: ls' ->
-     (match l0 with
-      | LPos (r, ps) ->
-        flat_map (fun f ->
-          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
-          then (match match_pats e ps (snd f) with
-                | Some e' -> evd_c cU dl nx ls' e'
-                | None -> [])
-          else [])
-          (match i with
-           | Some n0 ->
-             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-                (fun _ -> dl)
-                (fun _ -> cU e r ps)
-                n0)
-           | None -> cU e r ps)
-      | LNeg (r, ps) ->
-        (match i with
-         | Some n0 ->
-           ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-              (fun _ ->
-              if existsb (matches e r ps) dl
-              then evd_c cU dl None ls' e
-              else [])
-              (fun _ -> evd_c cU dl nx ls' e)
-              n0)
-         | None -> evd_c cU dl nx ls' e)
-      | LBind (x, e0) ->
-        (match eval e e0 with
-         | Some v -> evd_c cU dl nx ls' ((x, v) :: e)
-         | None -> [])
-      | LGuard e0 ->
-        (match eval e e0 with
-         | Some v ->
-           (match v with
-            | VBool b -> if b then evd_c cU dl nx ls' e else []
-            | _ -> [])
-         | None -> [])
-      | LIn (x, e0) ->
-        (match eval e e0 with
-         | Some l1 ->
-           flat_map (fun v -> evd_c cU dl nx ls' ((x, v) :: e)) (elems l1)
-         | None -> [])))
-
-(** val cands_rm : rmap -> env -> rel -> pat list -> fact list **)
-
-let cands_rm m e r = function
-| [] -> rm_get m (VStr r)
-| p0 :: _ ->
-  (match bound_val e p0 with
-   | Some v -> rm_first m (VPair ((VStr r), v))
-   | None -> rm_get m (VStr r))
-
-(** val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list **)
-
-let cU2 p m e r ps =
-  app (cands_rm p e r ps) (cands_rm m e r ps)
-
-(** val dl_of : rmap -> rmap -> rel list -> db **)
-
-let dl_of p m chs =
-  flat_map (fun x ->
-    let o = norm (rm_get p (VStr x)) in
-    let n0 = norm (rm_get m (VStr x)) in app (fresh o n0) (fresh n0 o)) chs
-
-(** val recheck_m : rmap -> rule -> fact -> bool **)
-
-let recheck_m m r h =
-  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst h) r.head)
-    (match match_pats [] (map hpat r.head_args) (snd h) with
-     | Some e0 ->
-       existsb (fun f ->
-         match eval_exprs f r.head_args with
-         | Some vs -> vals_eqb vs (snd h)
-         | None -> false)
-         (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
-           ix_srels = [] } [] r.body e0)
-     | None -> false)
-
-(** val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db **)
-
-let cand_rule_s p m dl chs r =
-  flat_map (fun k ->
-    match nth_error r.body k with
-    | Some l0 ->
-      (match l0 with
-       | LPos (x, ps) ->
-         if mem0 x chs
-         then flat_map (fun f ->
-                if (fun (a : string) b -> a == b || String.equal a b) 
-                     (fst f) x
-                then (match match_pats [] ps (snd f) with
-                      | Some e0 ->
-                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
-                      | None -> [])
-                else []) dl
-         else []
-       | LNeg (x, ps) ->
-         if mem0 x chs
-         then flat_map (fun f ->
-                if (fun (a : string) b -> a == b || String.equal a b) 
-                     (fst f) x
-                then (match match_pats [] ps (snd f) with
-                      | Some e0 ->
-                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
-                      | None -> [])
-                else []) dl
-         else []
-       | _ -> [])
-    | None -> []) (seq 0 (length r.body))
-
-(** val ivm_out_dl :
-    rmap -> rmap -> db -> rel list -> rule list -> db -> db **)
-
-let ivm_out_dl p m dl chs rs o =
-  let c = flat_map (cand_rule_s p m dl chs) rs in
-  app (filter (fun h -> negb (existsb (fact_eqb h) c)) o)
-    (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
-
-(** val sp_ivm : splan -> bool **)
-
-let sp_ivm sp =
-  (&&) (negb sp.sp_own) (forallb ivm_ok sp.sp_rules)
-
 (** val at_least : int -> 'a1 list -> bool **)
 
 let rec at_least n0 l0 =
@@ -16631,23 +16634,31 @@ let ivm_ratio =
 
 let ivm_enabled = (Sys.getenv_opt "OL_IVM" = Some "1")
 
+(** val sp_ivm_p : splan -> prule list -> bool **)
+
+let sp_ivm_p sp prs =
+  (&&) (negb sp.sp_own) (forallb (fun p -> p.pr_ivm) prs)
+
 (** val stratum_ivm :
     int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option **)
 
 let stratum_ivm fuel sp prs p d m =
-  let o = flat_map (rfacts m) sp.sp_heads in
-  if (&&) ((&&) ivm_enabled (sp_ivm sp)) (at_least ivm_min o)
-  then let m0 = rm_clear sp.sp_heads m in
-       let m1 = rm_index sp.sp_ix m0 in
-       let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
-       let dl = dl_of p m1 chs in
-       if negb (at_least (Stdlib.Int.succ (div (length o) ivm_ratio)) dl)
-       then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-               (fun _ -> None)
-               (fun _ -> Some
-               (rm_add (ivm_out_dl p m1 dl chs sp.sp_rules o) m1))
-               fuel)
-       else stratum_mp fuel sp prs m0
+  if (&&) ((&&) ivm_enabled (sp_ivm_p sp prs))
+       (existsb (fun p0 -> p0.pr_join) prs)
+  then let o = flat_map (rfacts m) (uniq sp.sp_heads) in
+       if at_least ivm_min o
+       then let m0 = rm_clear sp.sp_heads m in
+            let m1 = rm_index sp.sp_ix m0 in
+            let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
+            let dl = dl_of p m1 chs in
+            if negb (at_least (Stdlib.Int.succ (div (length o) ivm_ratio)) dl)
+            then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                    (fun _ -> None)
+                    (fun _ -> Some
+                    (rm_add (ivm_out_dl p m1 dl chs sp.sp_rules o) m1))
+                    fuel)
+            else stratum_mp fuel sp prs m0
+       else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
   else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
 
 (** val run_strata_ivm :

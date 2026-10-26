@@ -4338,6 +4338,30 @@ val itick_go :
 
 val itick : iplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
+val escoped : string list -> expr -> bool
+
+val bscoped : string list -> literal list -> string list option
+
+val hpat : expr -> pat
+
+val ivm_ok : rule -> bool
+
+val evd_c :
+  (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
+  -> env -> env list
+
+val cands_rm : rmap -> env -> rel -> pat list -> fact list
+
+val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_of : rmap -> rmap -> rel list -> db
+
+val recheck_m : rmap -> rule -> fact -> bool
+
+val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
+
+val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
+
 val slot_of : string list -> string -> int option
 
 type cexpr =
@@ -4401,7 +4425,8 @@ val exec : rmap -> pplan -> value list -> value list list
 val cbody : rel list -> string list -> literal list -> pplan * string list
 
 type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
-               pplan; pr_args : cexpr list; pr_agg : cexpr option }
+               pplan; pr_args : cexpr list; pr_agg : cexpr option;
+               pr_ivm : bool; pr_join : bool }
 
 val compile_rule : rule -> prule
 
@@ -4443,32 +4468,6 @@ val citick_go :
 val citick :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
-val escoped : string list -> expr -> bool
-
-val bscoped : string list -> literal list -> string list option
-
-val hpat : expr -> pat
-
-val ivm_ok : rule -> bool
-
-val evd_c :
-  (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
-  -> env -> env list
-
-val cands_rm : rmap -> env -> rel -> pat list -> fact list
-
-val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
-
-val dl_of : rmap -> rmap -> rel list -> db
-
-val recheck_m : rmap -> rule -> fact -> bool
-
-val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
-
-val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
-
-val sp_ivm : splan -> bool
-
 val at_least : int -> 'a1 list -> bool
 
 val ivm_min : int
@@ -4476,6 +4475,8 @@ val ivm_min : int
 val ivm_ratio : int
 
 val ivm_enabled : bool
+
+val sp_ivm_p : splan -> prule list -> bool
 
 val stratum_ivm :
   int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option

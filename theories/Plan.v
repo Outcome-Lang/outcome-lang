@@ -29,7 +29,7 @@
     environment [combine cx sv]. *)
 
 From Stdlib Require Import String List Bool Lia Setoid.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Ivm.
 Import ListNotations.
 
 (** ** Slots *)
@@ -394,9 +394,9 @@ Lemma existsb_ext : forall {A} (f g : A -> bool) (l : list A), (forall x, f x = 
 Proof. intros A f g l H. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite H, IH. reflexivity. Qed.
 
 Lemma pcands_correct : forall rels srels m cx sv r ps, length sv = length cx -> mem r srels = true ->
-  pcands m sv r (ckey rels cx r ps) = cands rels srels (mk_index m []) [] (combine cx sv) r ps.
+  pcands m sv r (ckey rels cx r ps) = Rules.cands rels srels (mk_index m []) [] (combine cx sv) r ps.
 Proof.
-  intros rels srels m cx sv r ps H Hs. unfold pcands, cands. rewrite ckey_correct by exact H.
+  intros rels srels m cx sv r ps H Hs. unfold pcands, Rules.cands. rewrite ckey_correct by exact H.
   rewrite Hs. reflexivity.
 Qed.
 
@@ -475,12 +475,15 @@ Record prule : Type := mk_prule {
   pr_copy : option (rel * nat);    (* a copy rule: its relation and arity *)
   pr_plan : pplan;
   pr_args : list cexpr;
-  pr_agg : option cexpr
+  pr_agg : option cexpr;
+  pr_ivm : bool;                   (* maintainable incrementally ([Ivm.ivm_ok]) *)
+  pr_join : bool                   (* joins two atoms or more (worth maintaining) *)
 }.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
-  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)).
+  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)) (ivm_ok r)
+    (match body_rels (body r) with _ :: _ :: _ => true | _ => false end).
 
 (** The head of a compiled rule over its body's slot lists. *)
 Definition heads_out (pr : prule) (sl : list (list value)) : db :=

@@ -80,19 +80,31 @@ Definition ivm_ratio : nat := 8.
     extracted code reads it from the environment (OL_IVM=1 turns it on). *)
 Definition ivm_enabled : bool := false.
 
+(** [sp_ivm], from the compiled rules (decided once, when compiled). *)
+Definition sp_ivm_p (sp : splan) (prs : list prule) : bool := negb (sp_own sp) && forallb pr_ivm prs.
+
+Lemma sp_ivm_p_eq : forall sp, sp_ivm_p sp (map compile_rule (sp_rules sp)) = sp_ivm sp.
+Proof.
+  intros sp. unfold sp_ivm_p, sp_ivm. f_equal. induction (sp_rules sp) as [|r rs IH]; [reflexivity |].
+  cbn [map forallb]. rewrite IH. f_equal. unfold compile_rule. destruct (cbody _ _ _). reflexivity.
+Qed.
+
 Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (D : rset) (m : rmap) : option rmap :=
-  let O := flat_map (rfacts m) (sp_heads sp) in
-  if ivm_enabled && sp_ivm sp && at_least ivm_min O then
-    let m0 := rm_clear (sp_heads sp) m in
-    let m1 := rm_index (sp_ix sp) m0 in
-    let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
-    let dl := dl_of P m1 chs in
-    if negb (at_least (S (Nat.div (length O) ivm_ratio)) dl) then
-      match fuel with
-      | O => None
-      | S _ => Some (rm_add (ivm_out_dl P m1 dl chs (sp_rules sp) O) m1)
-      end
-    else stratum_mp fuel sp prs m0
+  if ivm_enabled && sp_ivm_p sp prs && existsb pr_join prs then
+    (* the previous output, each head relation once *)
+    let O := flat_map (rfacts m) (uniq (sp_heads sp)) in
+    if at_least ivm_min O then
+      let m0 := rm_clear (sp_heads sp) m in
+      let m1 := rm_index (sp_ix sp) m0 in
+      let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
+      let dl := dl_of P m1 chs in
+      if negb (at_least (S (Nat.div (length O) ivm_ratio)) dl) then
+        match fuel with
+        | O => None
+        | S _ => Some (rm_add (ivm_out_dl P m1 dl chs (sp_rules sp) O) m1)
+        end
+      else stratum_mp fuel sp prs m0
+    else stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)
   else stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
 
 Lemma rm_add_norm : forall nd1 nd2 m, (forall f, In f nd1 <-> In f nd2) -> rm_add nd1 m = rm_add nd2 m.
@@ -135,8 +147,10 @@ Theorem stratum_ivm_eq : forall fuel s P D m,
 Proof.
   intros fuel s P D m WP Wm KP Km Hc. unfold stratum_ivm.
   destruct ivm_enabled; [| reflexivity]. cbn [andb].
+  change (map compile_rule s) with (map compile_rule (sp_rules (splan_of s))). rewrite sp_ivm_p_eq.
   destruct (sp_ivm (splan_of s)) eqn:Hiv; [| reflexivity]. cbn [andb].
-  destruct (at_least ivm_min _); [| reflexivity]. cbv zeta.
+  destruct (existsb pr_join _); [| reflexivity]. cbv zeta.
+  destruct (at_least ivm_min _); [| reflexivity].
   destruct (negb (at_least _ _)); [| reflexivity].
   change (ivm_out_dl P ?m1 (dl_of P ?m1 ?chs) ?chs ?rs ?O) with (ivm_out_m P m1 chs rs O).
   destruct (Hc eq_refl) as [Hcons [Hsame Hheads]]. clear Hc.
@@ -166,7 +180,9 @@ Proof.
   - intros x f' Hx Hn. rewrite Hm1 by exact Hx. apply Hsame; [exact Hx |].
     destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. auto.
   - intros f'. transitivity (In f' (flat_map (rfacts P) (heads s))); [| exact (Hcons f')]. rewrite !in_flat_map. unfold rfacts.
-    split; intros [h [Hh Hf]]; exists h; split; auto; apply (Hheads h f' Hh); auto.
+    split; intros [h [Hh Hf]]; exists h.
+    + apply (proj1 (uniq_In _ _)) in Hh. split; [exact Hh |]. apply (Hheads h f' Hh); exact Hf.
+    + split; [apply (proj2 (uniq_In _ _)), Hh |]. apply (Hheads h f' Hh); exact Hf.
 Qed.
 
 (** ** What one re-evaluated stratum does to the map *)
