@@ -49,6 +49,10 @@ let record_type p fs =
     fs;
   TyRec fs
 
+(* [type name = T.]: a name for a type, expanded where it is written (so
+   nothing after parsing ever sees it); defined before its uses *)
+let type_aliases : (string, sty) Hashtbl.t = Hashtbl.create 16
+
 let rec parse_type s =
   let p = pos s in
   match peek s with
@@ -87,7 +91,9 @@ let rec parse_type s =
       in
       expect_sym s ")";
       record_type p fs
-  | IDENT n -> advance s; TyEnum n
+  | IDENT n -> (
+      advance s;
+      match Hashtbl.find_opt type_aliases n with Some t -> t | None -> TyEnum n)
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
@@ -1202,6 +1208,14 @@ let parse_program ?(base = 0) (src : string) : decl list =
   let rec loop acc =
     match (peek s, peek2 s) with
     | EOF, _ -> List.rev acc
+    | IDENT "type", IDENT _ ->
+        advance s;
+        let name = ident s in
+        expect_sym s "=";
+        let t = parse_type s in
+        expect_sym s ".";
+        Hashtbl.replace type_aliases name t;
+        loop acc
     | IDENT "page", TEMPLATE raw ->
         advance s;
         let p = pos s in

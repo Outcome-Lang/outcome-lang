@@ -14,6 +14,9 @@
      ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
                                       "shell.html".) into one file the native host runs
                                       (runtime/desktop: ol-desktop OUT.olapp)
+     ol build FILE OUT.olc            compile and prove FILE into the compiled program alone
+                                      (as a browser's client gets it; the native renderer,
+                                      runtime/olr, is one)
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
      ol replay FILE LOG [--against OLD.ol]
@@ -436,6 +439,16 @@ let () =
       (* the host has no run-time monitors: every outcome must be proved *)
       ignore rest;
       strict file p;
+      if Filename.check_suffix out ".olc" then begin
+        (* a program the host runs beside an app (the renderer, runtime/olr):
+           compiled and proved, written as a browser's client program is *)
+        let oc = open_out_bin out in
+        output_string oc (Olart.encode (Server.client_artifact p));
+        close_out oc;
+        Printf.printf "wrote %s
+" out;
+        exit 0
+      end;
       let name, page, icon =
         match p.Elab.desktop with
         | Some d -> d

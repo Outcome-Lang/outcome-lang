@@ -1,0 +1,482 @@
+// layout.ol: the layout passes of olr.ol (functions only; the types they
+// use are named in olr.ol).
+//
+// Each pass is a fold over the boxes in document order, with a stack of the
+// boxes open above the current one; the stack's head is the innermost. Folds
+// are right folds (they see a list's last element first): a top-down pass
+// folds over the boxes listed last to first, a bottom-up pass over them
+// listed first to last.
+
+// ---------- stacks ----------
+
+fn inh_keep(st: list<(int, inh_t)>, d: int) = fold st from nil<(int, inh_t)> with (f, acc) => if f.0 < d then f :: acc else acc.
+fn inh_top(st: list<(int, inh_t)>, dflt: inh_t) = fold st from dflt with (f, acc) => f.1.
+
+// ---------- pass 1, top down: inherited text properties ----------
+
+fn root_inh() = (fs: 1600, lhk: (0, 0), mono: false, bold: false, ws: 0, ta: 0, tt: 0, ls: 0).
+
+// a line height: normal, a number of font sizes, or a length (already px)
+fn line_px(lhk: (int, int), fs: int) =
+  if lhk.0 == 0 then fs * 128 / 100 else if lhk.0 == 1 then fs * lhk.1 / 100 else lhk.1.
+
+fn inherit(r: lrec_t, p: inh_t) =
+  let fs = if r.fs.0 then px(r.fs.1, p.fs, p.fs) else p.fs in
+  (fs: fs,
+   lhk: (if !r.lh.0 then p.lhk
+         else if r.lh.1.0.0 == 0 then (0, 0)
+         else if r.lh.1.0.0 == 1 then (1, r.lh.1.0.1)
+         else (2, px(r.lh.1.1, fs, fs))),
+   mono: if r.mono.0 then r.mono.1 else p.mono,
+   bold: if r.bold.0 then r.bold.1 else p.bold,
+   ws: if r.ws.0 then r.ws.1 else p.ws,
+   ta: if r.ta.0 then r.ta.1 else p.ta,
+   tt: if r.tt.0 then r.tt.1 else p.tt,
+   ls: if r.ls.0 then px(r.ls.1, fs, 0) else p.ls).
+
+fn pass1(l: list<(int, item1_t)>) =
+  (fold l from (nil<(int, inh_t)>, nil<(str, int, inh_t)>) with (e, acc) =>
+     let x = e.1 in
+     let st = inh_keep(acc.0, x.d) in
+     let me = inherit(x.r, inh_top(st, root_inh())) in
+     ((x.d, me) :: st, (x.b, x.y, me) :: acc.1)).1.
+
+// ---------- text ----------
+
+// the words of a run of glyphs (glyph, width in 1/1000 em), widths in 1/100 px
+// at font size fs with letter spacing ls; nowrap: one word
+fn words_of(gl: list<(int, (str, int))>, fs: int, ls: int, nowrap: bool) =
+  let r = fold gl from (cur: nil<str>, cw: 0, out: nil<(str, int)>) with (x, a) =>
+    let g = x.1.0 in
+    let w = x.1.1 * fs / 1000 + ls in
+    if g == " " && !nowrap then
+      (cur: nil<str>, cw: 0, out: (if a.cur == nil<str> then a.out else (join(a.cur), a.cw) :: a.out))
+    else (cur: g :: a.cur, cw: a.cw + w, out: a.out) in
+  if r.cur == nil<str> then r.out else (join(r.cur), r.cw) :: r.out.
+
+fn space_w(gl: list<(int, (str, int))>, fs: int, ls: int) =
+  fold gl from fs * 28 / 100 + ls with (x, acc) => if x.1.0 == " " then x.1.1 * fs / 1000 + ls else acc.
+
+fn sum_w(ws: list<(str, int)>, space: int) =
+  let r = fold ws from (0, 0) with (x, acc) => (acc.0 + x.1, acc.1 + 1) in
+  r.0 + (if r.1 > 0 then (r.1 - 1) * space else 0).
+
+fn max_w(ws: list<(str, int)>) = fold ws from 0 with (x, acc) => if x.1 > acc then x.1 else acc.
+
+// lines of words (given last to first) in avail: (lines as (index, text,
+// width), how many)
+fn wrap(rwords: list<(str, int)>, space: int, avail: int, nowrap: bool) =
+  let r = fold rwords from (n: 0, cur: "", cw: -1, out: nil<(int, str, int)>) with (x, a) =>
+    if a.cw < 0 then (n: a.n, cur: x.0, cw: x.1, out: a.out)
+    else if nowrap || a.cw + space + x.1 <= avail then (n: a.n, cur: a.cur ++ " " ++ x.0, cw: a.cw + space + x.1, out: a.out)
+    else (n: a.n + 1, cur: x.0, cw: x.1, out: (a.n, a.cur, a.cw) :: a.out) in
+  if r.cw < 0 then (nil<(int, str, int)>, 0) else ((r.n, r.cur, r.cw) :: r.out, r.n + 1).
+
+// ---------- pass 2, bottom up: intrinsic sizes ----------
+
+fn no_kids() = (n: 0, smax: 0, mmax: 0, mmin: 0, smin: 0, sih: 0, mih: 0, inl: 0, blk: 0, rb: 0, cb: 0, g: 0, srb: 0, scb: 0, ninl: 0).
+
+fn agg_keep(st: list<(int, kagg_t)>, d: int) = fold st from nil<(int, kagg_t)> with (f, acc) => if f.0 <= d then f :: acc else acc.
+fn agg_kids(st: list<(int, kagg_t)>, d: int) = fold st from no_kids() with (f, acc) => if f.0 == d + 1 then f.1 else acc.
+
+fn max2(a: int, b: int) = if a > b then a else b.
+fn min2(a: int, b: int) = if a < b then a else b.
+
+fn is_set(l: len_t) = l.0 == u_px() || l.0 == u_em() || l.0 == u_rem().
+
+// a box's own sizes from its children's: (min width, max width, height at max width)
+fn own_sizes(x: item2_t, k: kagg_t) =
+  let r = x.r in
+  let fs = x.fs in
+  let hor = px(r.pl, fs, -1) + px(r.pr, fs, -1) + r.bl + r.br in
+  let ver = px(r.pt, fs, -1) + px(r.pb, fs, -1) + r.bt + r.bb in
+  let gaps_c = px(r.cgap, fs, -1) * max2(k.n - 1, 0) in
+  let gaps_r = px(r.rgap, fs, -1) * max2(k.n - 1, 0) in
+  let flex = r.disp == 4 || r.disp == 5 in
+  let grid = r.disp == 6 || r.disp == 7 in
+  let row = flex && r.dir == 0 in
+  let content =
+    if r.disp == 10 then (x.txt.min, x.txt.total, x.txt.lh)
+    else if row then (if r.wrap then k.mmin else k.smin + gaps_c, k.smax + gaps_c, k.mih)
+    else if flex then (k.mmin, k.mmax, k.sih + gaps_r)
+    else if grid then
+      (let nc = max2(1, ints_len_l(r.gcols)) in
+       (k.mmin, (if nc > 1 then k.mmax * nc + px(r.cgap, fs, -1) * (nc - 1) else k.mmax),
+        (k.sih + gaps_r) * 1 / nc))
+    else (k.mmin, max2(k.blk, k.inl), (if k.ninl == k.n then k.mih else k.sih)) in
+  let bb = r.bbox in
+  let ew = if is_set(r.w) then px(r.w, fs, -1) + (if bb then 0 else hor) else -1 in
+  let eh = if is_set(r.h) then px(r.h, fs, -1) + (if bb then 0 else ver) else -1 in
+  let maxw = if ew >= 0 then ew else content.1.0 + hor in
+  let minw = if ew >= 0 then ew else content.0 + hor in
+  let ih = if eh >= 0 then eh else content.1.1 + ver in
+  (minw, maxw, ih).
+
+fn ints_len_l(l: list<len_t>) = fold l from 0 with (x, n) => n + 1.
+
+fn pass2(l: list<(int, item2_t)>) =
+  (fold l from (nil<(int, kagg_t)>, nil<(str, int, (int, int, int), kagg_t)>) with (e, acc) =>
+     let x = e.1 in
+     let k = agg_kids(acc.0, x.d) in
+     let st = agg_keep(acc.0, x.d) in
+     let s = own_sizes(x, k) in
+     let r = x.r in
+     let fs = x.fs in
+     let mh = px(r.ml, fs, -1) + px(r.mr, fs, -1) in
+     let mv = px(r.mt, fs, -1) + px(r.mb, fs, -1) in
+     let rb = (if is_set(r.basis) then px(r.basis, fs, -1) else s.1.0) + mh in
+     let cb = (if is_set(r.basis) then px(r.basis, fs, -1) else s.1.1) + mv in
+     let out = r.pos >= 2 || r.disp == 0 in
+     let inl = is_inline(r.disp) in
+     // what this box adds to its parent's sums
+     let p = fold st from no_kids() with (f, a) => if f.0 == x.d then f.1 else a in
+     let p2 =
+       if out then p
+       else (n: p.n + 1, smax: p.smax + s.1.0 + mh, mmax: max2(p.mmax, s.1.0 + mh), mmin: max2(p.mmin, s.0 + mh),
+             smin: p.smin + s.0 + mh, sih: p.sih + s.1.1 + mv, mih: max2(p.mih, s.1.1 + mv),
+             inl: (if inl then p.inl + s.1.0 + mh else p.inl), blk: (if inl then p.blk else max2(p.blk, s.1.0 + mh)),
+             rb: p.rb + rb, cb: p.cb + cb, g: p.g + r.grow, srb: p.srb + r.shrink * rb / 100,
+             scb: p.scb + r.shrink * cb / 100, ninl: (if inl then p.ninl + 1 else p.ninl)) in
+     let rest = fold st from nil<(int, kagg_t)> with (f, a) => if f.0 == x.d then a else f :: a in
+     ((x.d, p2) :: rest, (x.b, x.y, s, k) :: acc.1)).1.
+
+// ---------- pass 3, top down: boxes ----------
+//
+// A frame is a box being laid out: where it is (relative to its parent's
+// border box), its size as far as known, and a cursor for its children. A
+// box's height is known when it closes; its parent then moves its cursor on,
+// and lines (and grid rows, and flex lines) are aligned when they end.
+
+fn auto_i() = -999999999.
+
+fn no_out() = (lays: nil<(str, int, int, int, int, int)>, shifts: nil<(str, int, int, int)>, fixes: nil<(str, int, int)>,
+               lines: nil<(str, int, int, int, int, str, int)>, ext: nil<(str, int, int, int)>).
+
+fn add_shift(o: out_t, b: str, y: int, dx: int, dy: int) =
+  if dx == 0 && dy == 0 then o
+  else (lays: o.lays, shifts: (b, y, dx, dy) :: o.shifts, fixes: o.fixes, lines: o.lines, ext: o.ext).
+
+fn add_fix(o: out_t, b: str, y: int, h: int) =
+  (lays: o.lays, shifts: o.shifts, fixes: (b, y, h) :: o.fixes, lines: o.lines, ext: o.ext).
+
+fn with_cur(p: frame_t, c: cur_t) = (f: p.f, c: c, cols: p.cols, rows: p.rows).
+
+fn cur0(cx: int, cy: int) =
+  (cx: cx, cy: cy, lineh: 0, line: nil<entry_t>, n: 0, gcol: 0, grow: 0, rowy: 0, rowh: 0, abs: nil<absent_t>).
+
+// the line of a flow box ends: its items aligned (text-align across, their
+// bottoms down), the cursor at the next line
+fn flush_flow(p: frame_t, o: out_t) =
+  let c = p.c in
+  if c.line == nil<entry_t> then (p, o)
+  else
+    let dx = if p.f.ta == 1 then (p.f.cw - c.cx) / 2 else if p.f.ta == 2 then p.f.cw - c.cx else 0 in
+    let o2 = fold c.line from o with (e, acc) => add_shift(acc, e.b, e.y, dx, c.lineh - (e.h + e.mt + e.mb)) in
+    (with_cur(p, (cx: 0, cy: c.cy + c.lineh, lineh: 0, line: nil<entry_t>, n: c.n, gcol: c.gcol, grow: c.grow,
+                  rowy: c.rowy, rowh: c.rowh, abs: c.abs)), o2).
+
+// items across a line of height h: stretched, centered or at the end
+fn align_items(l: list<entry_t>, h: int, o: out_t) =
+  fold l from o with (e, acc) =>
+    let room = h - e.h - e.mt - e.mb in
+    if e.align == 0 && e.autoh then add_fix(acc, e.b, e.y, h - e.mt - e.mb)
+    else if e.align == 2 || e.align == 4 then add_shift(acc, e.b, e.y, 0, room / 2)
+    else if e.align == 3 then add_shift(acc, e.b, e.y, 0, room)
+    else acc.
+
+// a grid row ends: its items aligned, the cursor at the next row
+fn flush_row(p: frame_t, o: out_t) =
+  let c = p.c in
+  let o2 = align_items(c.line, c.rowh, o) in
+  (with_cur(p, (cx: 0, cy: 0, lineh: 0, line: nil<entry_t>, n: c.n, gcol: 0, grow: c.grow + 1,
+                rowy: c.rowy + c.rowh + p.f.rgap, rowh: 0, abs: c.abs)), o2).
+
+fn track_at(l: list<(int, int)>, i: int, d: (int, int)) =
+  (fold l from (ints_len_p(l) - 1, d) with (x, acc) => (acc.0 - 1, if acc.0 == i then x else acc.1)).1.
+fn ints_len_p(l: list<(int, int)>) = fold l from 0 with (x, n) => n + 1.
+
+// tracks as (offset, size) in space room with gaps: px, fr (and auto, as 1fr)
+fn lay_tracks(ts: list<len_t>, room: int, gap: int, fs: int) =
+  let n = ints_len_l(ts) in
+  let fixed = fold ts from 0 with (t, a) => if t.0 == u_fr() || t.0 == u_auto() then a else a + px(t, fs, room) in
+  let frs = fold ts from 0 with (t, a) => if t.0 == u_fr() then a + t.1 else if t.0 == u_auto() then a + 100 else a in
+  let left = room - fixed - gap * max2(n - 1, 0) in
+  let sizes = fold ts from nil<int> with (t, l) =>
+    (if t.0 == u_fr() || t.0 == u_auto() then
+       (if room < 0 then -1 else if frs > 0 then max2(0, left) * (if t.0 == u_fr() then t.1 else 100) / frs else 0)
+     else px(t, fs, room)) :: l in
+  // offsets: the last track ends at the total, each one before it a gap earlier
+  (fold sizes from (nil<(int, int)>, total_ints(sizes) + gap * max2(n - 1, 0)) with (s, acc) =>
+     (((acc.1 - s), s) :: acc.0, acc.1 - s - gap)).0.
+
+fn total_ints(l: list<int>) = fold l from 0 with (x, a) => a + (if x < 0 then 0 else x).
+
+// a box closes: its height, its line or row aligned, its absolutely
+// positioned children placed; what its parent needs of it
+fn close_one(p: frame_t, o0: out_t) =
+  let f = p.f in
+  let c = p.c in
+  // the last line or row
+  let fl = if f.mode == 0 then flush_flow(p, o0) else (p, o0) in
+  let c1 = fl.0.c in
+  let o1 = fl.1 in
+  let measured =
+    if f.mode == 0 then c1.cy
+    else if f.mode == 1 then c1.lineh
+    else if f.mode == 2 then c1.cy
+    else if f.mode == 3 then c1.rowy + c1.rowh
+    else 0 in
+  let ch0 = if f.hdef >= 0 then f.hdef else measured in
+  let ch = max2(if f.maxh >= 0 then min2(ch0, f.maxh) else ch0, f.minh) in
+  let o2 =
+    if f.mode == 1 then align_items(c1.line, ch, o1)
+    else if f.mode == 3 then align_items(c1.line, c1.rowh, o1)
+    else o1 in
+  let h = ch + f.ct + f.pbv in
+  // absolutely positioned children, against the padding box
+  let o3 = fold c1.abs from o2 with (a, acc) =>
+    let ax = if a.ins.1.1.1 != auto_i() then f.bl + a.ins.1.1.1 + a.ml
+             else if a.ins.1.0 != auto_i() then f.w - f.br - a.ins.1.0 - a.w
+             else f.cl in
+    let ay = if a.ins.0 != auto_i() then f.bt + a.ins.0 + a.mt
+             else if a.ins.1.1.0 != auto_i() then h - f.bb - a.ins.1.1.0 - a.h
+             else f.ct in
+    add_shift(acc, a.b, a.y, ax, ay) in
+  let o4 = if f.scroll then
+             (lays: o3.lays, shifts: o3.shifts, fixes: o3.fixes, lines: o3.lines, ext: (f.b, f.y, measured, ch) :: o3.ext)
+           else o3 in
+  let o5 = (lays: (f.b, f.y, f.x, f.yy, f.w, h) :: o4.lays, shifts: o4.shifts, fixes: o4.fixes, lines: o4.lines, ext: o4.ext) in
+  ((b: f.b, y: f.y, role: f.role, w: f.w, h: h, ml: f.ml, mr: f.mr, mt: f.mt, mb: f.mb, align: f.align, autoh: f.autoh,
+    ins: f.ins), o5).
+
+// a closed child moves its parent's cursor on
+fn apply_child(p: frame_t, k: closed_t, o: out_t) =
+  let f = p.f in
+  let c = p.c in
+  let e = (b: k.b, y: k.y, x: 0, w: k.w, h: k.h, align: k.align, autoh: k.autoh, mt: k.mt, mb: k.mb) in
+  if k.role == 2 then
+    (with_cur(p, (cx: c.cx, cy: c.cy, lineh: c.lineh, line: c.line, n: c.n, gcol: c.gcol, grow: c.grow, rowy: c.rowy,
+                  rowh: c.rowh, abs: (b: k.b, y: k.y, w: k.w, h: k.h, ins: k.ins, ml: k.ml, mt: k.mt) :: c.abs)), o)
+  else if f.mode == 0 && k.role == 0 then
+    (with_cur(p, (cx: c.cx, cy: c.cy + k.h + k.mt + k.mb, lineh: c.lineh, line: c.line, n: c.n + 1, gcol: c.gcol,
+                  grow: c.grow, rowy: c.rowy, rowh: c.rowh, abs: c.abs)), o)
+  else if f.mode == 0 || f.mode == 1 then
+    (with_cur(p, (cx: c.cx + k.w + k.ml + k.mr, cy: c.cy, lineh: max2(c.lineh, k.h + k.mt + k.mb), line: e :: c.line,
+                  n: c.n + 1, gcol: c.gcol, grow: c.grow, rowy: c.rowy, rowh: c.rowh, abs: c.abs)), o)
+  else if f.mode == 2 then
+    (with_cur(p, (cx: c.cx, cy: c.cy + k.h + k.mt + k.mb, lineh: c.lineh, line: c.line, n: c.n + 1, gcol: c.gcol,
+                  grow: c.grow, rowy: c.rowy, rowh: c.rowh, abs: c.abs)), o)
+  else if f.mode == 3 then
+    (with_cur(p, (cx: c.cx, cy: c.cy, lineh: c.lineh, line: e :: c.line, n: c.n + 1, gcol: c.gcol, grow: c.grow,
+                  rowy: c.rowy, rowh: max2(c.rowh, k.h + k.mt + k.mb), abs: c.abs)), o)
+  else (p, o).
+
+fn rev_frames(l: list<frame_t>) = fold l from nil<frame_t> with (f, acc) => fold acc from [f] with (g, a) => g :: a.
+
+// close every frame at depth d or deeper, innermost first
+fn close_to(st: list<frame_t>, d: int, o: out_t) =
+  let popped = fold st from nil<frame_t> with (f, acc) => if f.f.d >= d then f :: acc else acc in
+  let rest = fold st from nil<frame_t> with (f, acc) => if f.f.d < d then f :: acc else acc in
+  let r = fold rev_frames(popped) from (none<closed_t>, o) with (f, acc) =>
+    let g = match acc.0 with none => (f, acc.1) | some(k) => apply_child(f, k, acc.1) in
+    let cl = close_one(g.0, g.1) in
+    (some(cl.0), cl.1) in
+  match r.0 with
+  none => (rest, r.1)
+  | some(k) =>
+      let ht = split_frames(rest) in
+      match ht.0 with
+      none => (rest, r.1)
+      | some(h) => let a = apply_child(h, k, r.1) in (a.0 :: ht.1, a.1).
+
+// a stack's head and tail
+fn split_frames(st: list<frame_t>) =
+  fold st from (none<frame_t>, nil<frame_t>) with (f, acc) =>
+    (some(f), match acc.0 with none => acc.1 | some(h) => h :: acc.1).
+
+fn clamp_w(w: int, lo: int, hi: int) = max2(lo, if hi >= 0 then min2(w, hi) else w).
+
+// a length that is set, or a percentage of a known size: in 1/100 px; or -1
+fn opt_px(l: len_t, fs: int, of: int) =
+  if is_set(l) then px(l, fs, of) else if l.0 == u_pct() && of >= 0 then px(l, fs, of) else -1.
+
+fn inset(l: len_t, fs: int, of: int) = let v = opt_px(l, fs, of) in if v == -1 && !is_set(l) then auto_i() else v.
+
+// a box opens under its parent p: where it goes, its width (and height, when
+// that is known now), and its own frame for its children
+fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
+  let r = x.r in
+  let fs = x.fs in
+  let pf = p0.f in
+  let cbw = pf.cw in
+  let ml = if r.ml.0 == u_auto() then 0 else px(r.ml, fs, cbw) in
+  let mr = if r.mr.0 == u_auto() then 0 else px(r.mr, fs, cbw) in
+  let mt = px(r.mt, fs, cbw) in
+  let mb = px(r.mb, fs, cbw) in
+  let pl = px(r.pl, fs, cbw) in
+  let pr = px(r.pr, fs, cbw) in
+  let pt = px(r.pt, fs, cbw) in
+  let pb = px(r.pb, fs, cbw) in
+  let hor = pl + pr + r.bl + r.br in
+  let ver = pt + pb + r.bt + r.bb in
+  let bbx = if r.bbox then 0 else hor in
+  let bby = if r.bbox then 0 else ver in
+  let ew0 = opt_px(r.w, fs, cbw) in
+  let ew = if ew0 >= 0 then ew0 + bbx else -1 in
+  let eh0 = opt_px(r.h, fs, pf.hdef) in
+  let eh = if eh0 >= 0 then eh0 + bby else -1 in
+  let lo = max2(opt_px(r.minw, fs, cbw), 0) + (if is_set(r.minw) then bbx else 0) in
+  let hi = let m = opt_px(r.maxw, fs, cbw) in if m >= 0 then m + bbx else -1 in
+  let minh = let m = opt_px(r.minh, fs, pf.hdef) in if m >= 0 then max2(m + bby - ver, 0) else 0 in
+  let maxh = let m = opt_px(r.maxh, fs, pf.hdef) in if m >= 0 then max2(m + bby - ver, 0) else -1 in
+  let smin = x.sz.0 in
+  let smax = x.sz.1.0 in
+  let sih = x.sz.1.1 in
+  let avail = cbw - ml - mr in
+  let stf = max2(min2(smax, avail), smin) in
+  let ins = (inset(r.it, fs, pf.hdef), inset(r.ir, fs, cbw), inset(r.ib, fs, pf.hdef), inset(r.il, fs, cbw)) in
+  let pl0 =
+    if r.pos >= 2 then
+      // out of flow: placed when the parent closes
+      let w = if ew >= 0 then ew
+              else if ins.1.1.1 != auto_i() && ins.1.0 != auto_i() then pf.w - pf.bl - pf.br - ins.1.1.1 - ins.1.0 - ml - mr
+              else max2(min2(smax, cbw), smin) in
+      let ph = pf.hdef + pf.ct + pf.pbv - pf.bt - pf.bb in
+      let hbb = if eh >= 0 then eh
+                else if ins.0 != auto_i() && ins.1.1.0 != auto_i() && pf.hdef >= 0 then ph - ins.0 - ins.1.1.0 - mt - mb
+                else -1 in
+      (p: p0, o: o0, role: 2, x: 0, yy: 0, w: clamp_w(w, lo, hi), hbb: hbb, align: 1, autoh: false, ml: ml)
+    else if pf.mode == 0 && is_inline(r.disp) then
+      let w = clamp_w(if ew >= 0 then ew else stf, lo, hi) in
+      let brk = p0.c.cx > 0 && (p0.c.cx + ml + w + mr > cbw || (r.disp == 10 && smax > cbw - p0.c.cx)) in
+      let fl = if brk then flush_flow(p0, o0) else (p0, o0) in
+      (p: fl.0, o: fl.1, role: 1, x: pf.cl + fl.0.c.cx + ml, yy: pf.ct + fl.0.c.cy + mt, w: w, hbb: eh, align: 1,
+       autoh: eh < 0, ml: ml)
+    else if pf.mode == 0 then
+      let fl = flush_flow(p0, o0) in
+      let w = clamp_w(if ew >= 0 then ew else avail, lo, hi) in
+      let mlx = if ew >= 0 && r.ml.0 == u_auto() && r.mr.0 == u_auto() then (cbw - w) / 2
+                else if ew >= 0 && r.ml.0 == u_auto() then cbw - w - mr else ml in
+      (p: fl.0, o: fl.1, role: 0, x: pf.cl + mlx, yy: pf.ct + fl.0.c.cy + mt, w: w, hbb: eh, align: 1, autoh: eh < 0,
+       ml: mlx)
+    else if pf.mode == 1 then
+      let gap = if p0.c.n > 0 then pf.jgap else 0 in
+      let base = if is_set(r.basis) then px(r.basis, fs, cbw) + bbx
+                 else if r.basis.0 == u_pct() then px(r.basis, fs, cbw) else if ew >= 0 then ew else smax in
+      let share = if pf.free > 0 && pf.sgrow > 0 then pf.free * r.grow / pf.sgrow
+                  else if pf.free < 0 && pf.sshrink > 0 then pf.free * (r.shrink * (base + ml + mr) / 100) / pf.sshrink
+                  else 0 in
+      let autolo = if is_set(r.minw) then lo else if r.ovx == 0 then min2(smin, base) else 0 in
+      let w = clamp_w(base + share, max2(lo, autolo), hi) in
+      let align = if r.aself >= 0 then r.aself else pf.ai in
+      let hbb = if eh >= 0 then eh else if align == 0 && pf.hdef >= 0 then pf.hdef - mt - mb else -1 in
+      let c = p0.c in
+      (p: with_cur(p0, (cx: c.cx + gap, cy: c.cy, lineh: c.lineh, line: c.line, n: c.n, gcol: c.gcol, grow: c.grow,
+                        rowy: c.rowy, rowh: c.rowh, abs: c.abs)),
+       o: o0, role: 3, x: pf.cl + c.cx + gap + ml, yy: pf.ct + mt, w: w, hbb: hbb, align: align, autoh: eh < 0, ml: ml)
+    else if pf.mode == 2 then
+      let gap = if p0.c.n > 0 then pf.jgap else 0 in
+      let align = if r.aself >= 0 then r.aself else pf.ai in
+      let w = clamp_w(if ew >= 0 then ew else if align == 0 then avail else stf, lo, hi) in
+      let xoff = if align == 2 then (avail - w) / 2 else if align == 3 then avail - w else 0 in
+      let base = if is_set(r.basis) then px(r.basis, fs, cbw) + bby else if eh >= 0 then eh else sih in
+      let share = if pf.hdef < 0 then 0
+                  else if pf.free > 0 && pf.sgrow > 0 then pf.free * r.grow / pf.sgrow
+                  else if pf.free < 0 && pf.sshrink > 0 then pf.free * (r.shrink * (base + mt + mb) / 100) / pf.sshrink
+                  else 0 in
+      let autolo = if is_set(r.minh) then minh + ver else if r.ovy == 0 && r.ovx == 0 then min2(sih, base) else 0 in
+      let hbb = if share != 0 || (is_set(r.basis) && pf.hdef >= 0) then max2(base + share, autolo) else eh in
+      let c = p0.c in
+      (p: with_cur(p0, (cx: c.cx, cy: c.cy + gap, lineh: c.lineh, line: c.line, n: c.n, gcol: c.gcol, grow: c.grow,
+                        rowy: c.rowy, rowh: c.rowh, abs: c.abs)),
+       o: o0, role: 3, x: pf.cl + ml + xoff, yy: pf.ct + c.cy + gap + mt, w: w, hbb: hbb, align: align, autoh: false,
+       ml: ml + xoff)
+    else
+      // a cell of a grid
+      let ncols = max2(1, ints_len_p(p0.cols)) in
+      let start0 = if r.gcs >= 1 && r.gcs < 1000 then r.gcs - 1 else if r.gcs < 0 then max2(0, ncols + 1 + r.gcs) else -1 in
+      let s0 = if start0 >= 0 then min2(start0, ncols - 1) else p0.c.gcol in
+      let endl = if r.gce >= 1000 then s0 + 1 + (r.gce - 1000)
+                 else if r.gce < 0 then ncols + 2 + r.gce
+                 else if r.gce >= 1 then r.gce
+                 else if r.gcs >= 1000 then s0 + 1 + (r.gcs - 1000)
+                 else s0 + 2 in
+      let span = max2(1, min2(endl - (s0 + 1), ncols - min2(s0, ncols - 1))) in
+      let full = p0.c.gcol > 0 && (if start0 < 0 then p0.c.gcol + span > ncols else s0 < p0.c.gcol) in
+      let s1 = if full && start0 < 0 then 0 else s0 in
+      let fl = if full then flush_row(p0, o0) else (p0, o0) in
+      let c = fl.0.c in
+      let rt = track_at(p0.rows, c.grow, (-1, -1)) in
+      let rowy = if rt.0 >= 0 && rt.1 >= 0 then rt.0 else c.rowy in
+      let cell = track_at(p0.cols, s1, (0, cbw)) in
+      let cend = track_at(p0.cols, min2(s1 + span - 1, ncols - 1), cell) in
+      let cellw = cend.0 + cend.1 - cell.0 in
+      let jal = if r.jself >= 0 then r.jself else pf.ji in
+      let cav = cellw - ml - mr in
+      let w = clamp_w(if ew >= 0 then ew else if jal == 0 then cav else max2(min2(smax, cav), smin), lo, hi) in
+      let xoff = if jal == 2 then (cav - w) / 2 else if jal == 3 then cav - w else 0 in
+      let align = if r.aself >= 0 then r.aself else pf.ai in
+      let hbb = if eh >= 0 then eh else if align == 0 && rt.1 >= 0 then rt.1 - mt - mb else -1 in
+      (p: with_cur(fl.0, (cx: c.cx, cy: c.cy, lineh: c.lineh, line: c.line, n: c.n, gcol: s1 + span, grow: c.grow,
+                          rowy: rowy, rowh: max2(c.rowh, if rt.1 >= 0 then rt.1 else 0), abs: c.abs)),
+       o: fl.1, role: 4, x: pf.cl + cell.0 + ml + xoff, yy: pf.ct + rowy + mt, w: w, hbb: hbb, align: align,
+       autoh: eh < 0, ml: ml) in
+  // the box: its own frame
+  let mode = if r.disp == 10 then 4 else if r.disp == 4 || r.disp == 5 then (if r.dir == 1 then 2 else 1)
+             else if r.disp == 6 || r.disp == 7 then 3 else 0 in
+  let w = pl0.w in
+  let cw = max2(w - hor, 0) in
+  let hdef0 = if pl0.hbb >= 0 then max2(pl0.hbb - ver, 0) else -1 in
+  // a run of text: its lines
+  let nowrap = x.inh.ws == 1 || x.inh.ws == 2 in
+  let tl = if mode == 4 then wrap(x.txt.rwords, x.txt.space, cw, nowrap) else (nil<(int, str, int)>, 0) in
+  let lh = x.txt.lh in
+  let o1 = fold tl.0 from pl0.o with (ln, acc) =>
+    let xo = if x.inh.ta == 1 then (w - ln.1.1) / 2 else if x.inh.ta == 2 then w - ln.1.1 else 0 in
+    (lays: acc.lays, shifts: acc.shifts, fixes: acc.fixes,
+     lines: (x.b, x.y, ln.0, max2(xo, 0), ln.0 * lh, ln.1.0, ln.1.1) :: acc.lines, ext: acc.ext) in
+  let hdef = if mode == 4 then tl.1 * lh else hdef0 in
+  // flex: the free space, and justify-content
+  let k = x.k in
+  let n = k.n in
+  let cgap = px(r.cgap, fs, cw) in
+  let rgap = px(r.rgap, fs, if hdef >= 0 then hdef else 0) in
+  let free = if mode == 1 then cw - k.rb - cgap * max2(n - 1, 0)
+             else if mode == 2 && hdef >= 0 then hdef - k.cb - rgap * max2(n - 1, 0)
+             else 0 in
+  let gap = if mode == 1 then cgap else rgap in
+  let fr = if k.g > 0 then 0 else max2(free, 0) in
+  let jstart = if r.jc == 1 then fr / 2 else if r.jc == 2 then fr else if r.jc == 4 then fr / max2(2 * n, 1)
+               else if r.jc == 5 then fr / (n + 1) else 0 in
+  let jgap = gap + (if r.jc == 3 && n > 1 then fr / (n - 1) else if r.jc == 4 then fr / max2(n, 1)
+                    else if r.jc == 5 then fr / (n + 1) else 0) in
+  // a grid: its column and row tracks
+  let cols = if mode != 3 then nil<(int, int)>
+             else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(r.gcols, cw, cgap, fs) in
+  let rows = if mode != 3 || r.grows == nil<len_t> || hdef < 0 then nil<(int, int)> else lay_tracks(r.grows, hdef, rgap, fs) in
+  let me = (f: (d: x.d, b: x.b, y: x.y, mode: mode, role: pl0.role, x: pl0.x, yy: pl0.yy, w: w, hdef: hdef,
+                cl: r.bl + pl, ct: r.bt + pt, cw: cw, pbv: pb + r.bb, ml: pl0.ml, mr: mr, mt: mt, mb: mb,
+                minh: minh, maxh: maxh, align: pl0.align, autoh: pl0.autoh, ai: r.ai, ji: r.ji, ta: x.inh.ta,
+                rgap: rgap, cgap: cgap, free: free, sgrow: k.g, sshrink: (if mode == 1 then k.srb else k.scb),
+                jgap: jgap, ins: ins, bl: r.bl, br: r.br, bt: r.bt, bb: r.bb, scroll: r.ovy == 2 || r.ovx == 2),
+            c: cur0(if mode == 1 then jstart else 0, if mode == 2 then jstart else 0),
+            cols: cols, rows: rows) in
+  (pl0.p, me, o1).
+
+// the root: the window
+fn root_frame(vw: int, vh: int) =
+  (f: (d: -1, b: "", y: 0, mode: 0, role: 0, x: 0, yy: 0, w: vw, hdef: vh, cl: 0, ct: 0, cw: vw, pbv: 0, ml: 0, mr: 0,
+       mt: 0, mb: 0, minh: 0, maxh: -1, align: 1, autoh: false, ai: 0, ji: 0, ta: 0, rgap: 0, cgap: 0, free: 0,
+       sgrow: 0, sshrink: 0, jgap: 0, ins: (auto_i(), auto_i(), auto_i(), auto_i()), bl: 0, br: 0, bt: 0, bb: 0,
+       scroll: false),
+   c: cur0(0, 0), cols: nil<(int, int)>, rows: nil<(int, int)>).
+
+fn pass3(l: list<(int, item3_t)>, vw: int, vh: int) =
+  let r = fold l from ([root_frame(vw, vh)], no_out()) with (e, acc) =>
+    let x = e.1 in
+    let cl = close_to(acc.0, x.d, acc.1) in
+    let ht = split_frames(cl.0) in
+    match ht.0 with
+    none => cl
+    | some(p) => let ob = open_box(p, x, cl.1) in (ob.1.0 :: ob.0 :: ht.1, ob.1.1) in
+  close_to(r.0, 0, r.1).1.

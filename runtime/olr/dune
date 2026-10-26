@@ -1,0 +1,7 @@
+; olr: the native renderer of pages drawn from facts (olr.ol, proved by ol),
+; and olr_tool, which runs it on facts from a file (for tests and benches).
+
+(executable
+ (name olr_tool)
+ (modules olr_tool)
+ (libraries oc_core olart zarith unix str))
