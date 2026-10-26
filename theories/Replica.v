@@ -8,10 +8,13 @@
 
     Main results:
     - [replica_correct]: a client that receives those messages in order holds
-      exactly the server's current [cell] facts, for any program and any
-      sequence of events.
-    - [replica_props]: every fact of the copy satisfies the server's proved
-      properties of [cell].
+      exactly the server's current [cell] facts, for any well-formed program
+      ([wf_prog]), any well-typed starting state (every reachable one is:
+      [reach_ev_typed]) and any sequence of events. It needs no properties.
+    - [scoped_correct]: the same for a copy shared by scope.
+    - [replica_props], [scoped_props]: every fact of the copy satisfies the
+      server's proved properties of [cell]; these do need the program's
+      properties checked ([props_ok]) and its initial facts to satisfy them.
     - [import_sound]: a property the client states of [cell] that the
       compiler derived from the server's ([rule_props_ok] on [import_rule])
       holds of every fact of the copy too. *)
@@ -230,35 +233,43 @@ Proof.
   rewrite Hc in Hc'. inversion Hc'; subst. exact Hv.
 Qed.
 
-(** A client that connects while the server is in a reachable state [st0],
-    and then receives, in order, every message the server sends it, holds
-    exactly the server's facts of [r] at every point. *)
-Theorem replica_correct : forall fuel p S U init st0 r ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
-  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
-  db_okb (decls p) init = true -> inv_check I init init = true ->
-  reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
+(** Ticks keep a state well typed ([Safety.tick_sound]), so every state
+    reachable from well-typed initial facts is well typed. This is all the
+    replication theorems need of the server: no properties, contracts or
+    invariants. *)
+Lemma reach_ev_typed : forall fuel p S init st,
+  wf_prog p = true -> db_ok (decls p) init -> reach_ev fuel p S init st -> db_ok (decls p) st.
+Proof.
+  intros fuel p S init st Hwf Hdb Hr. induction Hr as [| st ev st' out Hr IH Ht]; [exact Hdb |].
+  exact (proj1 (tick_sound fuel p st _ st' out Hwf IH (inputs_db_ok _ S ev) Ht)).
+Qed.
+
+(** A client that connects while the server is in any well-typed state
+    [st0] (every reachable one is: [reach_ev_typed]), and then receives, in
+    order, every message the server sends it, holds exactly the server's
+    facts of [r] at every point. This holds for every well-formed program:
+    it needs no properties of the server. *)
+Theorem replica_correct : forall fuel p S st0 r ts evs stn texts,
+  wf_prog p = true -> db_ok (decls p) st0 ->
+  cols (decls p) r = Some ts -> wire_ok r ts = true ->
   client_texts r fuel p S st0 evs = Some (stn, texts) ->
   forall vs, In vs (replica r ts (snapshot_texts r st0 ++ texts)) <-> In (r, vs) stn.
 Proof.
-  intros fuel p S U init st0 r ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct.
+  intros fuel p S st0 r ts evs stn texts Hwf Hst0 Hc Hw Hct.
   unfold replica. rewrite fold_left_app.
-  assert (Hgen : forall evs st texts rho, reach_ev fuel p S init st ->
+  assert (Hgen : forall evs st texts rho, db_ok (decls p) st ->
             client_texts r fuel p S st evs = Some (stn, texts) ->
             (forall vs, In vs rho <-> In (r, vs) st) ->
             forall vs, In vs (fold_left (apply_text r ts) texts rho) <-> In (r, vs) stn).
-  { induction evs0 as [|ev evs' IH]; intros st texts0 rho Hrs Hct0 Hrho vs; simpl in Hct0.
+  { induction evs0 as [|ev evs' IH]; intros st texts0 rho Hst Hct0 Hrho vs; simpl in Hct0.
     - inversion Hct0; subst. simpl. apply Hrho.
     - destruct (tick fuel p st (inputs_of (decls p) S ev)) as [[st' out]|] eqn:Ht; try discriminate.
       destruct (client_texts r fuel p S st' evs') as [[stn' ts']|] eqn:Hrest; try discriminate.
       inversion Hct0; subst stn' texts0. rewrite fold_left_app.
-      assert (Hrs' : reach_ev fuel p S init st') by (eapply rev_step; eauto).
-      destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hrs) as [Hst _].
-      destruct (reach_ev_props fuel p S U init st' Hwf Hok HU Hdb Hinit Hrs') as [Hst' _].
-      eapply IH; [exact Hrs' | exact Hrest |].
+      pose proof (proj1 (tick_sound fuel p st _ st' out Hwf Hst (inputs_db_ok _ S ev) Ht)) as Hst'.
+      eapply IH; [exact Hst' | exact Hrest |].
       apply sync_correct; auto; eapply rows_typed_db; eauto. }
-  apply (Hgen evs st0 texts); [exact Hr | exact Hct |].
-  destruct (reach_ev_props fuel p S U init st0 Hwf Hok HU Hdb Hinit Hr) as [Hst0 _].
+  apply (Hgen evs st0 texts); [exact Hst0 | exact Hct |].
   apply snapshot_correct; [exact Hw | eapply rows_typed_db; eauto].
 Qed.
 
@@ -272,7 +283,8 @@ Theorem replica_props : forall fuel p S U init st0 r ts evs stn texts,
   forall vs, In vs (replica r ts (snapshot_texts r st0 ++ texts)) -> inv_fact I (in_db stn) (r, vs).
 Proof.
   intros fuel p S U init st0 r ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct vs Hin.
-  apply (replica_correct fuel p S U init st0 r ts evs stn texts Hwf Hok HU Hdb Hinit Hr Hc Hw Hct) in Hin.
+  apply (replica_correct fuel p S st0 r ts evs stn texts Hwf
+           (proj1 (reach_ev_props fuel p S U init st0 Hwf Hok HU Hdb Hinit Hr)) Hc Hw Hct) in Hin.
   assert (Hrn : reach_ev fuel p S init stn).
   { clear Hin. revert st0 texts Hr Hct. induction evs as [|ev evs IH]; intros st0 texts Hr Hct; simpl in Hct.
     - inversion Hct; subst. exact Hr.
@@ -378,35 +390,31 @@ Qed.
 
 (** A connection that receives, in order, the snapshot of its view and then
     every message the server sends it, holds exactly its view of the server's
-    current facts of [r]. *)
-Theorem scoped_correct : forall fuel p S U init st0 r v i c ts evs stn texts,
-  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
-  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
-  db_okb (decls p) init = true -> inv_check I init init = true ->
-  reach_ev fuel p S init st0 -> cols (decls p) r = Some ts -> wire_ok r ts = true ->
+    current facts of [r]. Like [replica_correct], for every well-formed
+    program and well-typed starting state. *)
+Theorem scoped_correct : forall fuel p S st0 r v i c ts evs stn texts,
+  wf_prog p = true -> db_ok (decls p) st0 ->
+  cols (decls p) r = Some ts -> wire_ok r ts = true ->
   scoped_texts r v i c fuel p S st0 evs = Some (stn, texts) ->
   forall vs, In vs (replica r ts (snapshot_texts r (scoped r v i c st0) ++ texts)) <->
              In (r, vs) stn /\ sees v i c stn vs.
 Proof.
-  intros fuel p S U init st0 r v i c ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct.
+  intros fuel p S st0 r v i c ts evs stn texts Hwf Hst0 Hc Hw Hct.
   unfold replica. rewrite fold_left_app.
-  assert (Hgen : forall evs st texts rho, reach_ev fuel p S init st ->
+  assert (Hgen : forall evs st texts rho, db_ok (decls p) st ->
             scoped_texts r v i c fuel p S st evs = Some (stn, texts) ->
             (forall vs, In vs rho <-> In (r, vs) (scoped r v i c st)) ->
             forall vs, In vs (fold_left (apply_text r ts) texts rho) <-> In (r, vs) (scoped r v i c stn)).
-  { induction evs0 as [|ev evs' IH]; intros st texts0 rho Hrs Hct0 Hrho vs; simpl in Hct0.
+  { induction evs0 as [|ev evs' IH]; intros st texts0 rho Hst Hct0 Hrho vs; simpl in Hct0.
     - inversion Hct0; subst. simpl. apply Hrho.
     - destruct (tick fuel p st (inputs_of (decls p) S ev)) as [[st' out]|] eqn:Ht; try discriminate.
       destruct (scoped_texts r v i c fuel p S st' evs') as [[stn' ts']|] eqn:Hrest; try discriminate.
       inversion Hct0; subst stn' texts0. rewrite fold_left_app.
-      assert (Hrs' : reach_ev fuel p S init st') by (eapply rev_step; eauto).
-      destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hrs) as [Hst _].
-      destruct (reach_ev_props fuel p S U init st' Hwf Hok HU Hdb Hinit Hrs') as [Hst' _].
-      eapply IH; [exact Hrs' | exact Hrest |].
+      pose proof (proj1 (tick_sound fuel p st _ st' out Hwf Hst (inputs_db_ok _ S ev) Ht)) as Hst'.
+      eapply IH; [exact Hst' | exact Hrest |].
       apply sync_correct; auto; apply scoped_typed; eapply rows_typed_db; eauto. }
   intros vs. rewrite <- scoped_iff.
-  apply (Hgen evs st0 texts); [exact Hr | exact Hct |].
-  destruct (reach_ev_props fuel p S U init st0 Hwf Hok HU Hdb Hinit Hr) as [Hst0 _].
+  apply (Hgen evs st0 texts); [exact Hst0 | exact Hct |].
   intros w. exact (snapshot_correct r ts (scoped r v i c st0) Hw
                     (scoped_typed r v i c ts st0 (rows_typed_db _ _ _ _ Hc Hst0)) w).
 Qed.
@@ -422,7 +430,8 @@ Theorem scoped_props : forall fuel p S U init st0 r v i c ts evs stn texts,
              inv_fact I (in_db stn) (r, vs).
 Proof.
   intros fuel p S U init st0 r v i c ts evs stn texts I Hwf Hok HU Hdb Hinit Hr Hc Hw Hct vs Hin.
-  apply (scoped_correct fuel p S U init st0 r v i c ts evs stn texts Hwf Hok HU Hdb Hinit Hr Hc Hw Hct) in Hin.
+  apply (scoped_correct fuel p S st0 r v i c ts evs stn texts Hwf
+           (proj1 (reach_ev_props fuel p S U init st0 Hwf Hok HU Hdb Hinit Hr)) Hc Hw Hct) in Hin.
   pose proof (scoped_texts_reach _ _ _ _ _ _ _ _ _ _ _ _ Hr Hct) as Hrn.
   exact (proj2 (reach_ev_props fuel p S U init stn Hwf Hok HU Hdb Hinit Hrn) _ (proj1 Hin)).
 Qed.
@@ -681,6 +690,7 @@ Proof.
       assert (ws = vs) as -> by (destruct Hq as [Hq | Hq]; injection Hq; auto).
       apply (inv_fact_pure I (r, vs) P Q); [exact Hpr | exact Hinv].
     - unfold head_val. simpl. exact He.
+    - unfold agg_elems. simpl. trivial.
     - exists ts. split; assumption. }
   apply (inv_fact_pure I (imp, vs) Q P'); [exact Hpi | exact Hiq].
 Qed.
@@ -701,7 +711,8 @@ Theorem client_tick : forall fuel pc I st inp st' out r,
   (forall vs P, In (r, vs) inp -> inv_fact I P (r, vs)) ->
   tick fuel pc st inp = Some (st', out) ->
   (forall f, In f st' -> inv_fact I (in_db st') f) /\
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata pc) (add_facts inp st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel pc I st inp st' out r Hwf Hok Hst Hinp Hist Hpage Hcopy Ht.
   apply (tick_props fuel pc I st inp st' out Hwf Hok Hst Hinp Hist); [| exact Ht].

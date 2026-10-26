@@ -65,6 +65,39 @@ let oracle (o : C.oblig) : bool option =
 
 let holds o = oracle o = Some true
 
+(* Proves the obligations not known yet, in parallel (Par.map), and
+   remembers what the verified checker said of each, so the compiler's own
+   checks, one after another, then find them known. Building each
+   obligation and its key is parallel too; only the cache is touched on the
+   calling domain. An obligation not computed before [deadline] is left
+   unknown (checked later, as before). *)
+let prefetch ?deadline (os : (unit -> C.oblig) list) =
+  let arr = Array.of_list os in
+  if Array.length arr > 1 then begin
+    let built = Par.map ?deadline (fun mk -> let o = mk () in (key o, o)) arr in
+    let seen = Hashtbl.create 64 in
+    let todo =
+      Array.of_list
+        (List.filter_map
+           (function
+             | Some (k, o) when not (Hashtbl.mem seen k) -> (
+                 Hashtbl.replace seen k ();
+                 match Hashtbl.find_opt memo k with
+                 | Some Holds -> None
+                 | Some (Fails (b, gave)) when b >= !Ol_budget.steps || not gave -> None
+                 | _ -> Some (k, o))
+             | _ -> None)
+           (Array.to_list built))
+    in
+    let res = Par.map ?deadline (fun (_, o) -> C.ob_ok o) todo in
+    Array.iteri
+      (fun i (k, _) ->
+        match res.(i) with
+        | Some b -> remember k (if b then Holds else Fails (!Ol_budget.steps, true))
+        | None -> ())
+      todo
+  end
+
 (* Known to hold, without checking it. *)
 let known_true (o : C.oblig) = snd (known o) = Some Holds
 

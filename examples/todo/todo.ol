@@ -6,7 +6,10 @@
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+// The page is html: built from the program's own text, text(s) (escaped) and
+// raw(s) (trusted), so a title can only reach it escaped. Forgetting text(...)
+// around one is a type error.
+output response(rid: int, status: int, ctype: str, body: html)
 output redirect(rid: int, location: str)
 
 state  todo(id: int, title: str, done: bool)
@@ -34,42 +37,42 @@ init todo(4, "Spin up a web app", false).
 
 fn row(id: int, title: str, done: bool) =
   "<li class=\"" ++ (if done then "done" else "open") ++ "\">"
-  ++ "<form method=\"post\" action=\"/toggle/" ++ show(id) ++ "\">"
+  ++ "<form method=\"post\" action=\"/toggle/" ++ text(show(id)) ++ "\">"
   ++ "<button class=\"check\" aria-label=\"Toggle\">" ++ (if done then "✓" else "") ++ "</button></form>"
-  ++ "<span class=\"title\">" ++ escape(title) ++ "</span>"
-  ++ "<form method=\"post\" action=\"/delete/" ++ show(id) ++ "\">"
+  ++ "<span class=\"title\">" ++ text(title) ++ "</span>"
+  ++ "<form method=\"post\" action=\"/delete/" ++ text(show(id)) ++ "\">"
   ++ "<button class=\"del\" aria-label=\"Delete\">×</button></form></li>".
 
 // Each row carries (id, (done, html)); collect sorts rows by id.
-view items(rid: int, rows: list<(int, (bool, str))>)
+view items(rid: int, rows: list<(int, (bool, html))>)
 items(rid, collect((id, (done, row(id, title, done))))) :-
   request(rid, "GET", "/"), todo(id, title, done).
 
-fn count_open(rows: list<(int, (bool, str))>) =
+fn count_open(rows: list<(int, (bool, html))>) =
   fold rows from 0 with (r, n) => if r.1.0 then n else n + 1.
 
-fn render(rows: list<(int, (bool, str))>) =
-  join(fold rows from nil<str> with (r, acc) => r.1.1 :: acc).
+fn render(rows: list<(int, (bool, html))>) =
+  join(fold rows from nil<html> with (r, acc) => r.1.1 :: acc).
 
-fn page(rows: list<(int, (bool, str))>) =
+fn page(rows: list<(int, (bool, html))>) =
   let open_n = count_open(rows) in
   let total = fold rows from 0 with (r, n) => n + 1 in
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-  ++ "<title>todo · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
+  ++ "<title>todo · outcome-lang</title><style>" ++ raw(css()) ++ "</style></head><body><main>"
   ++ "<header><h1>todo</h1><p class=\"sub\">written as outcomes, running on a verified core</p></header>"
   ++ "<form class=\"add\" method=\"post\" action=\"/add\">"
   ++ "<input name=\"title\" placeholder=\"What needs doing?\" autofocus autocomplete=\"off\" maxlength=\"200\">"
   ++ "<button>Add</button></form>"
   ++ "<ul>" ++ render(rows) ++ "</ul>"
-  ++ "<footer><span>" ++ show(open_n) ++ " open · " ++ show(total - open_n) ++ " done</span>"
+  ++ "<footer><span>" ++ text(show(open_n)) ++ " open · " ++ text(show(total - open_n)) ++ " done</span>"
   ++ "<form method=\"post\" action=\"/clear\"><button class=\"link\">Clear done</button></form></footer>"
   ++ "</main></body></html>".
 
 response(rid, 200, "text/html; charset=utf-8", page(rows)) :- request(rid, "GET", "/"), items(rid, rows).
 
 // No todos at all: there is no group to collect, so render the empty page.
-response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, str))>)) :-
+response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, html))>)) :-
   request(rid, "GET", "/"), not items(rid, _).
 
 response(rid, 404, "text/plain; charset=utf-8", "not found") :-
@@ -80,10 +83,10 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 
 // ---------- writing ----------
 
-// A new todo is named by the id of the request that created it (unless a
-// todo already has that id).
-next todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200, not todo(rid, _, _).
+// A new todo is named by the id of the request that created it (add: only
+// if no todo has that id).
+add todo(rid, t, false) :-
+  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
 
 // POST /toggle/<id> and POST /delete/<id>
 view target(action: str, id: int)
@@ -94,13 +97,14 @@ target(a, id) :-
 view cleared(id: int)
 cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
 
-view touched(id: int)
-touched(id) :- target(_, id).
-touched(id) :- cleared(id).
-
-// Untouched todos carry over; toggled ones flip; deleted and cleared ones don't.
-next todo(id, t, d) :- todo(id, t, d), not touched(id).
-next todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+// Toggled todos flip, deleted and cleared ones go, and the rest are kept.
+// (The checker cannot see that a toggle and a clear never come in one tick,
+// so the program says which wins: a deleted todo is not also toggled.)
+update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+delete todo(id, _, _) :- target("delete", id).
+delete todo(id, _, _) :- cleared(id).
+prefer delete todo.
+keep todo.
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

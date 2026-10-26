@@ -177,7 +177,20 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
       case "fn":
         return { name: d.name.name, detail: "fn", kind: SymbolKind.Function, range: full, selectionRange: range(doc, d.name) };
       case "rule":
-        return { name: text, detail: d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
+        return { name: text, detail: d.update ? d.update.kind : d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
+      case "keep":
+        return { name: text, detail: "keep", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };
+      case "enum":
+        return {
+          name: d.name.name, detail: "enum", kind: SymbolKind.Enum, range: full, selectionRange: range(doc, d.name),
+          children: d.cases.map((c) => ({ name: c.name, kind: SymbolKind.EnumMember, range: range(doc, c), selectionRange: range(doc, c) })),
+        };
+      case "param":
+        return { name: d.name.name, detail: "param", kind: SymbolKind.Struct, range: full, selectionRange: range(doc, d.name) };
+      case "paramConst":
+        return { name: d.name.name, detail: `param: ${showTyShort(d.ty)}`, kind: SymbolKind.Constant, range: full, selectionRange: range(doc, d.name) };
+      case "export":
+        return { name: text, kind: SymbolKind.Namespace, range: full, selectionRange: range(doc, d.names[0] ?? d) };
       case "init":
         return { name: text, kind: SymbolKind.Constant, range: full, selectionRange: range(doc, d.name) };
       case "key":
@@ -363,7 +376,7 @@ function signatureFor(a: Analysis, name: string, active: number): SignatureHelp 
 
 // ---------- completion ----------
 
-const TYPES = ["int", "str", "bool", "unit", "list"];
+const TYPES = ["int", "str", "bool", "unit", "list", "option", "html"];
 const DECL_SNIPPETS: [string, string, string][] = [
   ["input", "input ${1:name}(${2:rid}: ${3:int})", "an input relation, filled by the platform"],
   ["state", "state ${1:name}(${2:id}: ${3:int})", "a state relation, carried between ticks"],
@@ -387,12 +400,21 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["share", "share ${1:state}.", "replicate a state relation to clients"],
   ["partition", "partition ${1:state} by ${2:col}.", "ticks of different partitions run in parallel"],
   ["shared", "shared ${1:name}(${2:x}: ${3:int})", "a client's copy of the server's shared state"],
+  ["enum", "enum ${1:name} = ${2:A} | ${0:B}.", "a type with these cases"],
+  ["change", "change ${1:state}(${2}) :- ${0}.", "replace the fact with this key (a keyed state relation)"],
+  ["add", "add ${1:state}(${2}) :- ${0}.", "add a fact for a key no fact has (a keyed state relation)"],
+  ["delete", "delete ${1:state}(${2}) :- ${0}.", "remove the fact with this key (a keyed state relation)"],
+  ["keep", "keep ${1:state}.", "carry over the facts no change or delete touches"],
+  ["use", "use \"${1:std/text.ol}\".", "the declarations of another file"],
+  ["use as", "use \"${1:std/ratelimit.ol}\" as ${2:name} with ${0}.", "an instance of a module, its names qualified (name.x)"],
 ];
 const EXPR_KEYWORDS: [string, string][] = [
   ["if", "if ${1:c} then ${2:a} else ${0:b}"],
   ["let", "let ${1:x} = ${2:e} in ${0}"],
   ["fold", "fold ${1:list} from ${2:init} with (${3:x}, ${4:acc}) => ${0}"],
   ["nil", "nil<${1:int}>"],
+  ["none", "none<${1:int}>"],
+  ["match", "match ${1:e} with none => ${2:a} | some(${3:x}) => ${0:b}"],
   ["not", "not "],
   ["true", "true"],
   ["false", "false"],
@@ -412,7 +434,7 @@ export function completion(doc: TextDocument, a: Analysis, offset: number): Comp
   const isSym = (t: Token | undefined, s: string) => t?.kind === "sym" && t.text === s;
   const typePosition =
     (isSym(prev, ":") && isTypeContext(toks, prevIdx)) ||
-    (isSym(prev, "<") && (prev2?.text === "list" || prev2?.text === "nil"));
+    (isSym(prev, "<") && ["list", "nil", "option", "none"].includes(prev2?.text ?? ""));
   if (typePosition) return TYPES.map((t) => ({ label: t, kind: CompletionItemKind.TypeParameter }));
 
   const items: CompletionItem[] = [];

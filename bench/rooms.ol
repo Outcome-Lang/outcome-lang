@@ -7,6 +7,7 @@
 input  request(rid: int, method: str, path: str)
 output response(rid: int, status: int, ctype: str, body: str)
 input  tick(rid: int)
+input  time(rid: int, ms: int)
 input  clock(rid: int)
 input  ws_msg(rid: int, conn: int, text: str)
 input  ws_arg(rid: int, pos: int, arg: str)
@@ -69,7 +70,7 @@ count(rid, c, r, size(ids)) :- adding(rid, c, r, _), notes(r, ids).
 count(rid, c, r, 0) :- adding(rid, c, r, _), not notes(r, _).
 
 // A room idle for a minute is emptied, on the clock: one tick, every room.
-next stamp(r, rid) :- adding(rid, _, r, _).
+next stamp(r, t) :- adding(rid, _, r, _), time(rid, t).
 next stamp(r, t) :- stamp(r, t), not adding(_, _, r, _), not stale(r).
 view stale(room: str)
-stale(r) :- clock(t), stamp(r, s), t - s > 60000.
+stale(r) :- clock(c), time(c, t), stamp(r, s), t - s > 60000.

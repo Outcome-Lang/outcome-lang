@@ -633,12 +633,18 @@ Proof.
   - eapply le_weaken; [bstep; bstep; apply rbind_none_le; exact IHt | cbn [vsize beval]; lia].
 Qed.
 
+Lemma char_count_le : forall t, char_count t <= String.length t.
+Proof.
+  intros t. unfold char_count. rewrite <- (length_list_ascii t). induction (list_ascii_of_string t) as [|c l IH];
+    simpl; [lia |]. destruct (cont c); simpl; lia.
+Qed.
+
 (** The size and the cost of a unary operation, from its operand's size. *)
 Definition usize (o : unop) (s : bexp) : bexp :=
   match o with
   | ONot => BC 1
   | ONeg | OJoin | OLower | OUpper => s
-  | OStrLen | OParseInt => BAdd s (BC 1)
+  | OStrLen | OCharLen | OParseInt => BAdd s (BC 1)
   | OShow => BAdd (BC 2) (BMul (BC 64) s)
   | OEscape => BMul (BC 6) s
   | OChars => BMul (BC 3) s
@@ -647,7 +653,7 @@ Definition usize (o : unop) (s : bexp) : bexp :=
 Definition ucost (o : unop) (s : bexp) : bexp :=
   match o with
   | ONot | OStrLen => BC 0
-  | ONeg | OJoin => s
+  | ONeg | OJoin | OCharLen => s
   | OShow => BAdd (BC k_show1) (BMul (BC k_show) (BMul s s))
   | OEscape | OLower | OUpper => BMul (BC 2) s
   | OParseInt => BAdd (BMul (BC 4) s) (BMul s s)
@@ -695,6 +701,8 @@ Proof.
     cbn [vsize]; try lia.
   all: first
     [ rewrite zwords_opp; lia
+    | match goal with |- context [zwords (Z.of_nat (char_count ?t))] =>
+        pose proof (zwords_of_nat (char_count t)); pose proof (char_count_le t); lia end
     | match goal with |- context [zwords (Z.of_nat ?n)] => pose proof (zwords_of_nat n); lia end
     | match goal with |- context [show_cost (zwords ?z)] =>
         pose proof (show_cost_le (zwords z));

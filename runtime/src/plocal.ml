@@ -11,7 +11,9 @@
    - [entries] holds, for every partition with facts in the current state,
      [quiet_part] of its facts and the global ones (and nothing else);
    - [loc] and [loc0] are [tick_local] of the tick's inputs and of none,
-     remembered for each set of input relations ([Partition.tick_local_set]);
+     remembered for each set of input relations ([Partition.tick_local_set])
+     in [local], which belongs to this [t] and so to its program (a new
+     program, after a reload, gets a new [t] and remembers afresh);
    - [prep] and [crels] are [PLocal.prep] and [PLocal.crels] of the program,
      computed once.
 
@@ -33,6 +35,7 @@ type t = {
   prog : Elab.program;
   prep : (rule * (string * pat list) list) list; (* [PLocal.prep] of it *)
   crels : string list; (* [PLocal.crels] of it *)
+  local : (string list, bool) Hashtbl.t; (* [tick_local] of [prog], for each set of input relations *)
   mutable globals : db; (* the global facts the quiet ticks are of *)
   mutable ge : (db * value list) option; (* [quiet_glob] of them *)
   mutable parts : db VM.t; (* each partition's facts, in order *)
@@ -154,21 +157,21 @@ let describe (t : t) =
 
 let create (p : Elab.program) (st : db) : t =
   let t =
-    { prog = p; prep = prep p.Elab.pspec p.Elab.prog; crels = crels p.Elab.pspec p.Elab.prog; globals = []; ge = None; parts = VM.empty; entries = VM.empty; last = []; fast = 0; full = 0; touched = 0 }
+    { prog = p; prep = prep p.Elab.pspec p.Elab.prog; crels = crels p.Elab.pspec p.Elab.prog; local = Hashtbl.create 16; globals = []; ge = None; parts = VM.empty; entries = VM.empty; last = []; fast = 0; full = 0; touched = 0 }
   in
   rebuild t st;
   t
 
-(* [tick_local] for each set of input relations ([Partition.tick_local_set]) *)
-let local_memo : (string list, bool) Hashtbl.t = Hashtbl.create 16
-
-let is_local (p : Elab.program) inputs =
+(* [tick_local] of [t.prog] for each set of input relations
+   ([Partition.tick_local_set]), remembered in [t] (never across programs:
+   [pl_tick_correct] needs loc = true -> tick_local of this program) *)
+let is_local (t : t) inputs =
   let names = List.sort_uniq compare (List.map fst inputs) in
-  match Hashtbl.find_opt local_memo names with
+  match Hashtbl.find_opt t.local names with
   | Some b -> b
   | None ->
-      let b = tick_local p.Elab.pspec p.Elab.prog inputs in
-      Hashtbl.replace local_memo names b;
+      let b = tick_local t.prog.Elab.pspec t.prog.Elab.prog inputs in
+      Hashtbl.replace t.local names b;
       b
 
 (* OL_PLOCAL_PROF=1: each fast tick's steps are redone one by one and
@@ -210,7 +213,7 @@ let tick (t : t) (st : db) (inputs : db) : (db * db) option =
   if st != t.last then refresh t st;
   let t1 = now () in
   let p = t.prog in
-  let loc = p.Elab.pspec <> [] && is_local p inputs and loc0 = p.Elab.pspec <> [] && is_local p [] in
+  let loc = p.Elab.pspec <> [] && is_local t inputs and loc0 = p.Elab.pspec <> [] && is_local t [] in
   let rsel, r = pl_tick (fuel ()) p.Elab.prog p.Elab.pspec t.prep loc loc0 t.ge (VM.bindings t.entries) st inputs in
   let t2 = now () in
   (match (rsel, r) with

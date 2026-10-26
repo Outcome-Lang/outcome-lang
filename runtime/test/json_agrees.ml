@@ -1,0 +1,179 @@
+(* The extracted JSON decoder (theories/Json.v, json_get) against Python's
+   json module, on random documents: numbers valid and not, every escape,
+   surrogate pairs and lone surrogates, raw UTF-8, nesting, whitespace,
+   duplicate and missing fields, wrong types, and mangled bytes. Python reads
+   them the way the decoder means to (RFC 8259: no NaN or Infinity; a string
+   with a lone surrogate is no text; a declared field given twice is no data),
+   and the two must give the same fields, or both none. Documents that are
+   not UTF-8 after mangling are left out (Python reads text, not bytes). *)
+
+module C = Oc_core
+
+let fs = [ ("a", C.TInt); ("b", C.TStr); ("c", C.TBool) ]
+
+let pick l = List.nth l (Random.int (List.length l))
+
+let ws () = pick [ ""; ""; ""; " "; "\n"; "\t"; "\r\n  "; "  " ]
+
+let gen_int () =
+  pick
+    [ string_of_int (Random.int 100);
+      string_of_int (- Random.int 100000);
+      "0"; "-0";
+      "123456789012345678901234567890";
+      "-98765432109876543210" ]
+
+let gen_float () = pick [ "1.5"; "1e3"; "-2E-2"; "0.0"; "3.25e+10"; "1E400"; "-0.5" ]
+
+let gen_bad_number () = pick [ "01"; "1."; ".5"; "-"; "1e"; "+1"; "0x10"; "NaN"; "Infinity"; "--1"; "1e+" ]
+
+let gen_str_body () =
+  let b = Buffer.create 16 in
+  for _ = 1 to Random.int 8 do
+    Buffer.add_string b
+      (pick
+         [ "a"; "z"; " "; "Q"; "7"; "\\n"; "\\\""; "\\\\"; "\\/"; "\\b"; "\\f"; "\\r"; "\\t";
+           "\\u00e9"; "\\u20AC"; "\\ud83d\\ude00"; "\\u0041"; "\\u0000"; "\xc3\xa9"; "\xe2\x82\xac";
+           "\xf0\x9f\x98\x80"; "\x7f";
+           (* rarely: what the decoder refuses *)
+           (if Random.int 20 = 0 then "\\ud800" else "x");
+           (if Random.int 20 = 0 then "\\udc00x" else "y");
+           (if Random.int 30 = 0 then "\\x" else "w");
+           (if Random.int 30 = 0 then "\x01" else "v");
+           (if Random.int 30 = 0 then "\\u12" else "u") ])
+  done;
+  Buffer.contents b
+
+let gen_str () = "\"" ^ gen_str_body () ^ "\""
+
+let rec gen_value depth =
+  match Random.int (if depth > 2 then 6 else 9) with
+  | 0 -> pick [ "null"; "true"; "false" ]
+  | 1 | 2 -> gen_int ()
+  | 3 -> gen_float ()
+  | 4 | 5 -> gen_str ()
+  | 6 -> "[" ^ ws () ^ String.concat ("," ^ ws ()) (List.init (Random.int 4) (fun _ -> gen_value (depth + 1))) ^ ws () ^ "]"
+  | 7 -> gen_object (depth + 1) (List.init (Random.int 3) (fun _ -> (pick [ "a"; "x"; "b"; "é" ], gen_value (depth + 1))))
+  | _ -> if Random.int 4 = 0 then gen_bad_number () else gen_int ()
+
+and gen_object _depth members =
+  "{" ^ ws ()
+  ^ String.concat ("," ^ ws ()) (List.map (fun (k, v) -> "\"" ^ k ^ "\"" ^ ws () ^ ":" ^ ws () ^ v ^ ws ()) members)
+  ^ "}"
+
+let shuffle l = List.map snd (List.sort compare (List.map (fun x -> (Random.bits (), x)) l))
+
+let gen_doc () =
+  let wanted =
+    [ ("a", if Random.int 6 = 0 then gen_value 1 else gen_int ());
+      ("b", if Random.int 6 = 0 then gen_value 1 else gen_str ());
+      ("c", if Random.int 6 = 0 then gen_value 1 else pick [ "true"; "false" ]) ]
+  in
+  let wanted = List.filter (fun _ -> Random.int 12 <> 0) wanted in
+  let extra = List.init (Random.int 3) (fun _ -> (pick [ "d"; "é"; "a\\u0062"; "aa"; "a"; "nested" ], gen_value 1)) in
+  let doc =
+    match Random.int 20 with
+    | 0 -> gen_value 0 (* not an object at all *)
+    | _ -> ws () ^ gen_object 0 (shuffle (wanted @ extra)) ^ ws ()
+  in
+  (* sometimes mangle a byte *)
+  if Random.int 8 = 0 && doc <> "" then begin
+    let i = Random.int (String.length doc) in
+    let c = pick [ ""; "{"; "}"; ","; ":"; "\""; "\\"; " "; "0"; "]" ] in
+    String.sub doc 0 i ^ c ^ String.sub doc (i + 1) (String.length doc - i - 1)
+  end
+  else doc
+
+let show_values = function
+  | None -> "none"
+  | Some vs ->
+      String.concat " "
+        (List.map
+           (function
+             | C.VInt z -> "i" ^ Big_int_Z.string_of_big_int z
+             | C.VBool b -> if b then "b1" else "b0"
+             | C.VStr s -> "s" ^ String.concat "" (List.init (String.length s) (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
+             | _ -> "?")
+           vs)
+
+let python =
+  {|import json, sys
+FS = [("a", "int"), ("b", "str"), ("c", "bool")]
+def no_const(x): raise ValueError(x)
+def strings_ok(o):
+    if isinstance(o, str): o.encode("utf-8")
+    elif isinstance(o, list): [strings_ok(x) for x in o]
+    elif isinstance(o, tuple):
+        for k, v in o[1]: strings_ok(k); strings_ok(v)
+def get(raw):
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError: return "skip"
+    try:
+        o = json.loads(text, object_pairs_hook=lambda ps: ("obj", ps), parse_constant=no_const)
+        strings_ok(o)
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    if not (isinstance(o, tuple) and o[0] == "obj"): return "none"
+    out = []
+    for f, t in FS:
+        vs = [v for k, v in o[1] if k == f]
+        if len(vs) != 1: return "none"
+        v = vs[0]
+        if t == "int" and type(v) is int: out.append("i%d" % v)
+        elif t == "str" and type(v) is str: out.append("s" + v.encode("utf-8").hex())
+        elif t == "bool" and type(v) is bool: out.append("b1" if v else "b0")
+        else: return "none"
+    return " ".join(out)
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f:
+        out.write(get(bytes.fromhex(line.strip())) + "\n")
+|}
+
+let () =
+  Random.init 2026;
+  (* the canonical encoding of random records decodes to them (json_get_enc, proved) *)
+  for _ = 1 to 2000 do
+    let s = String.init (Random.int 12) (fun _ -> Char.chr (Random.int 256)) in
+    let vs = [ C.VInt (Big_int_Z.big_int_of_int (Random.int 2000000 - 1000000)); C.VStr s; C.VBool (Random.bool ()) ] in
+    if C.json_get fs (C.json_enc fs vs) <> Some vs then begin
+      print_endline ("json: the encoding of a record does not decode to it: " ^ C.json_enc fs vs);
+      exit 1
+    end
+  done;
+  let docs = List.init 20000 (fun _ -> gen_doc ()) in
+  let dir = Filename.get_temp_dir_name () in
+  let docs_file = Filename.temp_file ~temp_dir:dir "json_docs" ".txt" in
+  let out_file = Filename.temp_file ~temp_dir:dir "json_out" ".txt" in
+  let py_file = Filename.temp_file ~temp_dir:dir "json_ref" ".py" in
+  Out_channel.with_open_bin py_file (fun oc -> output_string oc python);
+  Out_channel.with_open_bin docs_file (fun oc ->
+      List.iter
+        (fun d ->
+          String.iter (fun c -> Printf.fprintf oc "%02x" (Char.code c)) d;
+          output_char oc '\n')
+        docs);
+  if Sys.command "command -v python3 > /dev/null" <> 0 then begin
+    print_endline "json: python3 not found; only the encoding was checked";
+    exit 0
+  end;
+  if Sys.command (Printf.sprintf "python3 %s %s %s" (Filename.quote py_file) (Filename.quote docs_file) (Filename.quote out_file)) <> 0
+  then begin
+    print_endline "json: the Python reference failed";
+    exit 1
+  end;
+  let want = In_channel.with_open_bin out_file In_channel.input_all |> String.split_on_char '\n' in
+  let some = ref 0 and none = ref 0 and skipped = ref 0 in
+  List.iteri
+    (fun i d ->
+      match List.nth want i with
+      | "skip" -> incr skipped
+      | w ->
+          let got = show_values (C.json_get fs d) in
+          if got = "none" then incr none else incr some;
+          if got <> w then begin
+            Printf.printf "json: disagrees with Python on %S:\n  decoder %s\n  python  %s\n" d got w;
+            exit 1
+          end)
+    docs;
+  List.iter Sys.remove [ docs_file; out_file; py_file ];
+  Printf.printf "json: agrees with Python's json on %d random documents (%d with the fields, %d without; %d not UTF-8, left out); 2000 encoded records decode\n"
+    (List.length docs - !skipped) !some !none !skipped

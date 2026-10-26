@@ -3,8 +3,13 @@
     Main result ([tick_sound]): if a program passes the static checker and the
     platform supplies well-typed facts, then every tick produces a well-typed
     next state and well-typed outputs, the next state contains only facts of
-    [state] relations, and no rule ever silently drops a solution because a head
-    expression failed to evaluate. *)
+    [state] relations, and every output fact is of an [output] relation.
+
+    Separately, no checked rule silently drops a solution because a head
+    expression failed to evaluate: every solution of a plain rule's body
+    gives its head fact's columns ([head_total]), and every solution of an
+    aggregate rule's body gives its group key and the value it adds to the
+    group ([head_total_agg]). *)
 
 From Stdlib Require Import String List Bool.
 From Stdlib Require Import Arith Lia Sorting.Sorted Sorting.Permutation SetoidList.
@@ -48,7 +53,7 @@ Lemma eval_body_ok : forall ls D G G' E d E',
 Proof.
   induction ls as [|l ls IH]; intros D G G' E d E' Hc HE Hd Hin; simpl in *.
   - inversion Hc; subst. destruct Hin as [<- | []]. auto.
-  - destruct l as [r ps | r ps | x e | e].
+  - destruct l as [r ps | r ps | x e | e | x e].
     + (* positive atom *)
       destruct (cols D r) as [ts|] eqn:Hcols; try discriminate.
       destruct (check_pats G ps ts) as [G1|] eqn:Hps; try discriminate.
@@ -76,6 +81,13 @@ Proof.
       destruct (eval_sound e G E TBool Ht HE) as [v [Hv Hvt]].
       destruct (canon_bool v Hvt) as [[|] ->]; rewrite Hv in Hin; [|contradiction].
       eapply IH; eauto.
+    + (* an element of a list *)
+      destruct (lookup G x); try discriminate.
+      destruct (typeof G e) as [t|] eqn:Ht; try discriminate.
+      destruct t as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct (eval_sound e G E (TList t) Ht HE) as [v [Hv Hvt]].
+      rewrite Hv in Hin. apply in_flat_map in Hin as [w [Hw Hin]].
+      eapply IH; eauto using env_ok_cons, elems_typed.
 Qed.
 
 Lemma eval_exprs_ok : forall es ts G E,
@@ -165,11 +177,11 @@ Lemma ixt_mk_inorder : forall fuel n l,
 Proof.
   induction fuel as [|fuel IH]; intros n l; [reflexivity |].
   destruct n as [|n']; [reflexivity |]. cbn [ixt_mk].
-  pose proof (IH (Nat.div (S n') 2) l) as H1.
-  destruct (ixt_mk fuel (Nat.div (S n') 2) l) as [lt rest]. simpl in H1.
+  pose proof (IH (Nat.div2 (S n')) l) as H1.
+  destruct (ixt_mk fuel (Nat.div2 (S n')) l) as [lt rest]. simpl in H1.
   destruct rest as [|[k fs] rest']; [simpl; rewrite app_nil_r in H1; rewrite app_nil_r; exact H1 |].
-  pose proof (IH (S n' - 1 - Nat.div (S n') 2) rest') as H2.
-  destruct (ixt_mk fuel (S n' - 1 - Nat.div (S n') 2) rest') as [rt rest'']. simpl in *.
+  pose proof (IH (S n' - 1 - Nat.div2 (S n')) rest') as H2.
+  destruct (ixt_mk fuel (S n' - 1 - Nat.div2 (S n')) rest') as [rt rest'']. simpl in *.
   rewrite <- app_assoc. simpl. rewrite H2. exact H1.
 Qed.
 
@@ -461,7 +473,7 @@ Lemma eval_body_ix_iff : forall rels srels ix d, ix_ok2 rels srels ix d ->
   forall ls E E', In E' (eval_body_ix rels srels ix d ls E) <-> In E' (eval_body d ls E).
 Proof.
   intros rels srels ix d Hix. induction ls as [|l ls IH]; intros E E'; simpl; [tauto |].
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - rewrite !in_flat_map. split.
     + intros [f [Hf Hin]]. exists f. split; [eapply cands_sound; eauto |].
       destruct (String.eqb (fst f) r); [| contradiction].
@@ -475,9 +487,11 @@ Proof.
     destruct (existsb (matches E r ps) d); [tauto | apply IH].
   - destruct (eval E e); [apply IH | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    split; intros [w [Hw Hin]]; exists w; split; auto; apply IH; exact Hin.
 Qed.
 
-(** Indexed evaluation finds exactly the solutions of a full scan. *)
+(** A tick's outputs are its facts of output relations. *)
 Lemma outputs_eq : forall D d, outputs D d = filter (has_role D Output) d.
 Proof.
   intros D d. unfold outputs. rewrite filter_rel_eq1. apply filter_ext. intros [r vs]. reflexivity.
@@ -486,11 +500,12 @@ Qed.
 Lemma ix_rels_body : forall ls bound x, In x (ix_rels bound ls) -> In x (body_rels ls).
 Proof.
   induction ls as [|l ls IH]; intros bound x H; [exact H |].
-  destruct l as [r ps | r ps | y e | e]; cbn [ix_rels body_rels] in *.
+  destruct l as [r ps | r ps | y e | e | y e]; cbn [ix_rels body_rels] in *.
   - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
     right. eapply IH; eauto.
   - apply in_app_or in H as [H | H]; [destruct (first_bound bound ps); simpl in H; [destruct H as [<- | []]; left; auto | contradiction] |].
     right. eapply IH; eauto.
+  - eapply IH; eauto.
   - eapply IH; eauto.
   - eapply IH; eauto.
 Qed.
@@ -502,6 +517,7 @@ Proof.
   - intros H. exists x. rewrite String.eqb_refl. auto.
 Qed.
 
+(** Indexed evaluation finds exactly the solutions of a full scan. *)
 Lemma sols_iff : forall d r E, In E (sols d r) <-> In E (eval_body d (body r) []).
 Proof.
   intros d r E. unfold sols. destruct (body_rels (body r)) as [|r0 rs0] eqn:Hx; [tauto |].
@@ -522,6 +538,34 @@ Proof.
   apply andb_true_iff in Hc as [_ Hc].
   pose proof (eval_body_ok _ _ _ _ _ _ _ Hb env_ok_nil Hd Hin) as HE.
   destruct (eval_exprs_ok _ _ _ _ Hc HE) as [vs [Hvs _]]. eauto.
+Qed.
+
+Lemma agg_cols_eval : forall es G E t ts,
+  check_agg_cols G es t ts = true -> env_ok G E -> exists k, eval_exprs E es = Some k.
+Proof.
+  induction es as [|e es IH]; intros G E t ts Hc HE; [exists []; reflexivity |].
+  destruct ts as [|t' ts]; simpl in Hc; [discriminate |].
+  destruct (typeof G e) as [te|] eqn:Ht; try discriminate.
+  apply andb_true_iff in Hc as [_ Hc].
+  destruct (eval_sound e G E te Ht HE) as [v [Hv _]].
+  destruct (IH G E t ts Hc HE) as [k Hk]. exists (v :: k). simpl. rewrite Hv, Hk. reflexivity.
+Qed.
+
+(** The same for an aggregate rule: every solution of its body gives a
+    group key and a value to aggregate, so it is counted in [agg_pairs]. *)
+Theorem head_total_agg : forall D r d E e,
+  check_rule D r = true -> ragg r = Some e -> db_ok D d ->
+  In E (eval_body d (body r) []) ->
+  exists k v, eval_exprs E (head_args r) = Some k /\ eval E e = Some v.
+Proof.
+  unfold check_rule, check_head. intros D r d E e Hc Hagg Hd Hin. rewrite Hagg in Hc.
+  destruct (find_decl D (head r)) as [dcl|]; try discriminate.
+  destruct (check_body D [] (body r)) as [G|] eqn:Hb; try discriminate.
+  apply andb_true_iff in Hc as [_ Hc].
+  pose proof (eval_body_ok _ _ _ _ _ _ _ Hb env_ok_nil Hd Hin) as HE.
+  destruct (typeof G e) as [t|] eqn:Ht; try discriminate.
+  destruct (eval_sound e G E t Ht HE) as [v [Hv _]].
+  destruct (agg_cols_eval _ _ _ _ _ Hc HE) as [k Hk]. eauto.
 Qed.
 
 (** ** Aggregation plumbing *)
@@ -567,13 +611,101 @@ Definition run_lt (a b : list value * list value) : Prop :=
 
 Lemma key_le_trans : forall a b c, key_le a b -> key_le b c -> key_le a c.
 Proof.
-  unfold key_le, KeyOrder.leb. intros a b c H1 H2. rewrite !vals_cmp_enc in *.
+  unfold key_le. intros a b c H1 H2. rewrite !KeyOrder.leb_spec in *. rewrite !vals_cmp_enc in *.
   destruct (value_cmp (list_to_value (fst a)) (list_to_value (fst b))) eqn:E1; try discriminate;
   destruct (value_cmp (list_to_value (fst b)) (list_to_value (fst c))) eqn:E2; try discriminate.
   - apply value_cmp_eq in E1, E2. rewrite E1, E2, value_cmp_refl. auto.
   - apply value_cmp_eq in E1. rewrite E1, E2. auto.
   - apply value_cmp_eq in E2. rewrite <- E2, E1. auto.
   - rewrite (value_cmp_trans _ _ _ E1 E2). auto.
+Qed.
+
+(** ** The merge sort of key pairs *)
+
+Lemma kmerge_cons : forall a b l1 l2,
+  kmerge (a :: l1) (b :: l2) = if KeyOrder.leb a b then a :: kmerge l1 (b :: l2) else b :: kmerge (a :: l1) l2.
+Proof. reflexivity. Qed.
+
+Lemma kmerge_nil_l : forall l2, kmerge [] l2 = l2.
+Proof. intros [|b l2]; reflexivity. Qed.
+
+Lemma kmerge_nil_r : forall l1, kmerge l1 [] = l1.
+Proof. intros [|a l1]; reflexivity. Qed.
+
+Lemma kmerge_perm : forall l1 l2, Permutation (kmerge l1 l2) (l1 ++ l2).
+Proof.
+  induction l1 as [|a l1 IH1]; intros l2; [rewrite kmerge_nil_l; reflexivity |].
+  induction l2 as [|b l2 IH2]; [rewrite kmerge_nil_r, app_nil_r; reflexivity |].
+  rewrite kmerge_cons. destruct (KeyOrder.leb a b).
+  - cbn [app]. apply perm_skip, IH1.
+  - eapply perm_trans; [apply perm_skip, IH2 |]. apply Permutation_middle.
+Qed.
+
+Lemma kmerge_hd : forall x l1 l2, HdRel key_le x l1 -> HdRel key_le x l2 -> HdRel key_le x (kmerge l1 l2).
+Proof.
+  intros x l1 l2 H1 H2. destruct l1 as [|a l1]; [rewrite kmerge_nil_l; exact H2 |].
+  destruct l2 as [|b l2]; [rewrite kmerge_nil_r; exact H1 |]. rewrite kmerge_cons.
+  destruct (KeyOrder.leb a b); constructor; [inversion H1 | inversion H2]; assumption.
+Qed.
+
+Lemma kmerge_sorted : forall l1 l2, Sorted key_le l1 -> Sorted key_le l2 -> Sorted key_le (kmerge l1 l2).
+Proof.
+  induction l1 as [|a l1 IH1]; intros l2 S1 S2; [rewrite kmerge_nil_l; exact S2 |].
+  induction l2 as [|b l2 IH2]; [rewrite kmerge_nil_r; exact S1 |]. rewrite kmerge_cons.
+  destruct (KeyOrder.leb a b) eqn:E.
+  - inversion S1 as [|a' l1' S1' H1]; subst. constructor.
+    + apply IH1; assumption.
+    + apply kmerge_hd; [exact H1 | constructor; exact E].
+  - inversion S2 as [|b' l2' S2' H2]; subst. constructor.
+    + apply IH2, S2'.
+    + apply kmerge_hd; [| exact H2]. constructor.
+      destruct (KeyOrder.leb_total a b) as [C | C]; [congruence | exact C].
+Qed.
+
+Lemma kpairs_perm : forall ls, Permutation (concat (kpairs ls)) (concat ls).
+Proof.
+  fix IH 1. intros [|a [|b rest]]; [reflexivity | reflexivity |].
+  cbn [kpairs concat]. rewrite app_assoc. apply Permutation_app; [apply kmerge_perm | apply IH].
+Qed.
+
+Lemma kpairs_ok : forall ls, Forall (Sorted key_le) ls -> Forall (Sorted key_le) (kpairs ls).
+Proof.
+  fix IH 1. intros [|a [|b rest]] H; [exact H | exact H |].
+  inversion H as [|a' l1 S1 H' Ha]; subst. inversion H' as [|b' l2 S2 H'' Hb]; subst.
+  cbn [kpairs]. constructor; [apply kmerge_sorted; assumption | apply IH, H''].
+Qed.
+
+Lemma kpairs_len : forall ls, length (kpairs ls) <= length ls.
+Proof.
+  fix IH 1. intros [|a [|b rest]]; [reflexivity | reflexivity |].
+  cbn [kpairs length]. pose proof (IH rest). lia.
+Qed.
+
+Lemma kall_perm : forall fuel ls, Permutation (kall fuel ls) (concat ls).
+Proof.
+  induction fuel as [|f IH]; intros ls; destruct ls as [|a [|b ls']]; cbn [kall]; try reflexivity;
+    try (cbn [concat]; rewrite app_nil_r; reflexivity).
+  eapply perm_trans; [apply IH | apply kpairs_perm].
+Qed.
+
+Lemma kall_sorted : forall fuel ls, length ls <= S fuel -> Forall (Sorted key_le) ls -> Sorted key_le (kall fuel ls).
+Proof.
+  induction fuel as [|f IH]; intros ls Hl Hok; destruct ls as [|a [|b ls']]; cbn [kall];
+    try constructor; try (apply (Forall_inv Hok)); try (cbn [length] in Hl; lia).
+  apply IH; [| apply kpairs_ok, Hok].
+  cbn [kpairs length] in *. pose proof (kpairs_len ls'). lia.
+Qed.
+
+Lemma ksort_perm : forall l, Permutation (ksort l) l.
+Proof.
+  intros l. unfold ksort. eapply perm_trans; [apply kall_perm |].
+  clear. induction l as [|x l IH]; [reflexivity |]. cbn. apply perm_skip, IH.
+Qed.
+
+Lemma ksort_sorted : forall l, Sorted key_le (ksort l).
+Proof.
+  intros l. unfold ksort. apply kall_sorted; [rewrite length_map; lia |].
+  apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [x [<- _]]. repeat constructor.
 Qed.
 
 Lemma runs_spec : forall l, StronglySorted key_le l ->
@@ -590,7 +722,7 @@ Proof.
     (* every later key is at least [k] *)
     assert (Hge : forall kk ww, In (kk, ww) l ->
               value_cmp (list_to_value k) (list_to_value kk) <> Gt).
-    { intros kk ww Hin H. pose proof (F _ Hin) as Hle. unfold key_le, KeyOrder.leb in Hle.
+    { intros kk ww Hin H. pose proof (F _ Hin) as Hle. unfold key_le in Hle. rewrite KeyOrder.leb_spec in Hle.
       rewrite vals_cmp_enc in Hle. simpl in Hle. rewrite H in Hle. discriminate. }
     simpl. destruct (runs l) as [|[k' vs] rest] eqn:Er.
     + (* l is empty *)
@@ -704,13 +836,10 @@ Proof.
     - intros [k [Hin ->]]. left. apply in_map_iff in Hin as [[k' v] [Hk' Hin]]. simpl in Hk'.
       subst k'. rewrite (Hk _ _ Hin), Hcan. reflexivity. }
   (* several groups: sort by key, then cut into runs *)
-  assert (Hperm : forall kv, In kv ps <-> In kv (KeySort.sort ps)).
-  { intros kv. split; apply Permutation_in;
-      [apply KeySort.Permuted_sort | symmetry; apply KeySort.Permuted_sort]. }
-  assert (Hsorted : StronglySorted key_le (KeySort.sort ps)).
-  { apply Sorted_StronglySorted; [intros a b c; apply key_le_trans |].
-    pose proof (KeySort.LocallySorted_sort ps) as H.
-    apply Sorted_LocallySorted_iff. exact H. }
+  assert (Hperm : forall kv, In kv ps <-> In kv (ksort ps)).
+  { intros kv. split; apply Permutation_in; [symmetry |]; apply ksort_perm. }
+  assert (Hsorted : StronglySorted key_le (ksort ps)).
+  { apply Sorted_StronglySorted; [intros a b c; apply key_le_trans | apply ksort_sorted]. }
   assert (Hfm : forall k w, In w (flat_map (fun kv => if vals_eqb (fst kv) k then [snd kv] else []) ps)
                             <-> In (k, w) ps).
   { intros k w. rewrite in_flat_map. split.
@@ -1060,7 +1189,7 @@ Lemma rule_out_iff : forall src r f, In f (rule_out src r) <-> In f (apply_rule 
 Proof.
   intros src r f. unfold rule_out, copy_of.
   destruct (ragg r) as [e|] eqn:Hagg; [tauto |].
-  destruct (body r) as [|[R ps| | |] [|l ls]] eqn:Hb; try tauto.
+  destruct (body r) as [|[R ps| | | |] [|l ls]] eqn:Hb; try tauto.
   destruct (pvars ps) as [xs|] eqn:Hps; [| tauto].
   destruct (evars (head_args r)) as [ys|] eqn:Hes; [| tauto].
   destruct (String.eqb (head r) R) eqn:Hh; [| tauto].
@@ -1276,7 +1405,7 @@ Proof.
   assert (Hd' : forall x ps vs, In (LPos x ps) ls \/ In (LNeg x ps) ls ->
                                 (In (x, vs) d1 <-> In (x, vs) d2)).
   { intros x ps vs [H | H]; apply (Hd x ps vs); simpl; auto. }
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - assert (Hr : forall vs, In (r, vs) d1 <-> In (r, vs) d2).
     { intros vs. apply (Hd r ps vs). left. simpl. auto. }
     rewrite !in_flat_map. split; intros [[fr fvs] [Hf Hin]]; exists (fr, fvs); cbn [fst snd] in *;
@@ -1307,6 +1436,8 @@ Proof.
     rewrite He. destruct (existsb (matches E r ps) d2); [tauto | apply IH; auto].
   - destruct (eval E e); [apply IH; auto | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH; auto | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    split; intros [w [Hw Hin]]; exists w; split; auto; apply IH; auto.
 Qed.
 
 Lemma sols_c_iff : forall rels ix d r E, ix_ok rels ix d ->
@@ -1565,7 +1696,7 @@ Proof.
     by (intros; eapply Hp; simpl; eauto).
   assert (Hn' : forall x ps vs, In (LNeg x ps) ls -> (In (x, vs) d1 <-> In (x, vs) d2))
     by (intros; eapply Hn; simpl; eauto).
-  destruct l as [r ps | r ps | x e | e].
+  destruct l as [r ps | r ps | x e | e | x e].
   - rewrite !in_flat_map. intros [[fr fvs] [Hf Hin]]. cbn [fst snd] in Hin.
     destruct (String.eqb fr r) eqn:Hfr; [| contradiction]. apply String.eqb_eq in Hfr. subst fr.
     exists (r, fvs). cbn [fst snd]. rewrite String.eqb_refl.
@@ -1575,6 +1706,8 @@ Proof.
     destruct (existsb (matches E r ps) d2); [tauto | apply IH; auto].
   - destruct (eval E e); [apply IH; auto | tauto].
   - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH; auto | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    intros [w [Hw Hin]]. exists w. split; [exact Hw | apply (IH _ _ Hp' Hn'); exact Hin].
 Qed.
 
 (** A solution whose single own-relation fact is not in [dl] lives in [dp]. *)
@@ -1601,7 +1734,7 @@ Proof.
           end))). exact H. }
       split; apply Hag; intros x vs Hx; apply (Hother x vs Hx). }
     simpl in Hin |- *.
-    destruct l as [r ps | r ps | x e | e].
+    destruct l as [r ps | r ps | x e | e | x e].
     + simpl in Hcnt. rewrite in_flat_map in Hin. destruct Hin as [[fr fvs] [Hf Hin]].
       cbn [fst snd] in Hin.
       destruct (String.eqb fr r) eqn:Hfr; [| contradiction]. apply String.eqb_eq in Hfr. subst fr.
@@ -1624,6 +1757,9 @@ Proof.
       apply IH; auto.
     + destruct (eval E e); [apply IH; auto | contradiction].
     + destruct (eval E e) as [[]|]; try contradiction. destruct b; [apply IH; auto | contradiction].
+    + destruct (eval E e) as [l|]; [| contradiction]. rewrite in_flat_map in Hin. destruct Hin as [w [Hw Hin]].
+      simpl in Hcnt. rewrite !in_flat_map.
+      destruct (IH _ E' Hother Hown Hneg' Hcnt Hin) as [H | H]; [left | right]; exists w; auto.
 Qed.
 
 Lemma linear_parts : forall rs r, linear rs r = true ->
@@ -2116,7 +2252,7 @@ Lemma eval_body_ix_cov : forall rels srels ix d1 d2 ls E,
   eval_body_ix rels srels ix d1 ls E = eval_body_ix rels srels ix d2 ls E.
 Proof.
   intros rels srels ix d1 d2. induction ls as [|l ls IH]; intros E H; [reflexivity |].
-  destruct l as [r ps | r ps | x e | e]; cbn [eval_body_ix body_rels] in *.
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [eval_body_ix body_rels] in *.
   - rewrite (cands_cov rels srels ix d1 d2 E r ps (H r (or_introl eq_refl))).
     apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
     destruct (match_pats E ps (snd f)) as [E1|]; [| reflexivity].
@@ -2126,6 +2262,7 @@ Proof.
     apply IH. intros x Hx. apply H. right. exact Hx.
   - destruct (eval E e); [apply IH; exact H | reflexivity].
   - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH; exact H | reflexivity].
+  - destruct (eval E e); [apply flat_map_ext; intros w; apply IH; exact H | reflexivity].
 Qed.
 
 (** A rule's output through a relation map of the database is its output. *)

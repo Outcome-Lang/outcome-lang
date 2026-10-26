@@ -46,7 +46,14 @@ type ctx = {
   mutable gave_up : bool;
 }
 
-let out_of_time ctx = if Sys.time () > ctx.stop || ctx.nodes > ctx.budget then (ctx.gave_up <- true; true) else false
+(* The search gives up after [budget] nodes, and after OL_LIVE_SECS seconds of
+   CPU (20 by default). [no_cpu_limit] (ol check --deterministic) drops the
+   CPU limit, so whether a certificate is found depends only on the program. *)
+let no_cpu_limit = ref false
+
+let live_secs () = match Option.bind (Sys.getenv_opt "OL_LIVE_SECS") float_of_string_opt with Some s -> s | None -> 20.
+
+let out_of_time ctx =if Sys.time () > ctx.stop || ctx.nodes > ctx.budget then (ctx.gave_up <- true; true) else false
 
 let rules_for ctx here rel = Option.value ~default:[] (Hashtbl.find_opt ctx.by_head (here, rel))
 
@@ -235,7 +242,9 @@ let rec walk ctx st depth (inst : inst) (ls : C.literal list) (uses : int list) 
                   let eq = C.TBin (C.OEq, tx, t) in
                   if ent ctx st eq then walk ctx st depth inst rest uses pre
                   else if refuted ctx st eq then Dead
-                  else Blocked (Guard eq, List.length rest))))
+                  else Blocked (Guard eq, List.length rest)))
+      (* that a list has an element is not something this proves (Live.body_ok) *)
+      | C.LIn _ -> Dead)
 
 (* A fact like [pat] made by a rule (of the tick, or a next rule), without
    splitting: the certificate prefix, the new state, and the fact's index. *)
@@ -462,7 +471,7 @@ let prove ~decls ~props ~(prog : C.prog) ~goals ~derived (start : st) : C.cert o
           Hashtbl.replace by_head k (Option.value ~default:[] (Hashtbl.find_opt by_head k) @ [ (i, r) ]))
         rs)
     [ (true, nows); (false, nexts) ];
-  let secs = match Option.bind (Sys.getenv_opt "OL_LIVE_SECS") float_of_string_opt with Some s -> s | None -> 20. in
+  let secs = if !no_cpu_limit then infinity else live_secs () in
   let ctx =
     { decls; props; nows; nexts; goals; derived; nodes = 0; budget = 5_000; failure = None; by_head;
       stop = Sys.time () +. secs; gave_up = false }

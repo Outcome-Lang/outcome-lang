@@ -66,10 +66,10 @@ let program = lazy (Elab.compile ~file:"par_agrees.ol" prog_src)
 type kind = Get | Add | Noop | Slot
 
 let event rid tag = function
-  | Get -> EvHttp (Zint.z_of_int rid, "GET", "/?q=" ^ tag, "", "")
-  | Add -> EvHttp (Zint.z_of_int rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag)
-  | Noop -> EvHttp (Zint.z_of_int rid, "POST", "/noop", "", "")
-  | Slot -> EvHttp (Zint.z_of_int rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag)
+  | Get -> EvHttp (Zint.z_of_int rid, Zint.z_of_int rid, "GET", "/?q=" ^ tag, "", "", [], "")
+  | Add -> EvHttp (Zint.z_of_int rid, Zint.z_of_int rid, "POST", "/add", "application/x-www-form-urlencoded", "title=" ^ tag, [], "")
+  | Noop -> EvHttp (Zint.z_of_int rid, Zint.z_of_int rid, "POST", "/noop", "", "", [], "")
+  | Slot -> EvHttp (Zint.z_of_int rid, Zint.z_of_int rid, "POST", "/slot", "application/x-www-form-urlencoded", "title=" ^ tag, [], "")
 
 (* Runs the events through [Server.drain] (with [pool]) from a fresh state:
    each tick's reply, and the final state. Rids are fixed (far in the future,
@@ -125,7 +125,7 @@ let http port meth target body =
   let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
   let req =
-    Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
+    Printf.sprintf "%s %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
       meth target (String.length body) body
   in
   Server.write_all s req;
@@ -144,7 +144,7 @@ let rec wait_port port n =
   | exception _ when n > 0 -> Unix.sleepf 0.1; wait_port port (n - 1)
 
 let tag_of = function
-  | EvHttp (_, _, target, _, body) -> (
+  | EvHttp (_, _, _, target, _, body, _, _) -> (
       match String.index_opt target '=' with
       | Some i -> String.sub target (i + 1) (String.length target - i - 1)
       | None -> (match String.index_opt body '=' with Some i -> String.sub body (i + 1) (String.length body - i - 1) | None -> ""))
@@ -309,14 +309,14 @@ let drain_rooms pool evs =
       else begin
         let rid = Server.next_rid st in
         let z = Zint.z_of_int in
-        let msg c name vs = EvWsMsg (z rid, z c, encode name vs) in
+        let msg c name vs = EvWsMsg (z rid, z rid, z c, encode name vs) in
         let ev =
           match e with
           | Make r -> msg 1 "make" [ VStr r ]
           | Enter (c, r) -> msg c "enter" [ VStr r ]
           | Add (c, t) -> msg c "add" [ VStr t ]
-          | Clock -> EvClock (z rid)
-          | Close c -> EvWsClose (z rid, z c)
+          | Clock -> EvClock (z rid, z rid)
+          | Close c -> EvWsClose (z rid, z rid, z c)
           | Idle -> assert false
         in
         Server.enqueue st ~what:"" ~rid ev (fun res ->
@@ -371,6 +371,84 @@ let partitioned () =
     cases;
   Printf.printf
     "partitions: %d runs of %d ticks (adds in 6 rooms, makes, enters, clocks, closes) agree with serial runs, outputs and final state; %d batches, %d ticks brought up to date on the rooms that changed, %d run again\n%!"
+    (List.length cases) !ticks (!Server.batches_n - b0) (!Server.patched_n - pa0) (!Server.rerun_n - r0)
+
+(* ---------- 3b. two groups of partitions, in process ---------- *)
+
+(* examples/arena/arena.ol: players partitioned by connection, lobbies by
+   lobby, independently *)
+let arena_file =
+  let rec up d n = if n = 0 then d else up (Filename.dirname d) (n - 1) in
+  (* the test runs in runtime/_build/default/test *)
+  Filename.concat (up (Sys.getcwd ()) 4) "examples/arena/arena.ol"
+
+let arena = lazy (Elab.compile ~file:arena_file (Elab.read_text arena_file))
+
+type aev = Name of int * string | Open of string | Say of int * string * string | Leave of int
+
+let drain_arena pool evs =
+  let p = Lazy.force arena in
+  let st = Server.load_state p ~db_path:None ~import:None in
+  st.Server.last_rid <- 10_000_000_000_000;
+  Server.pool := pool;
+  let out = ref [] in
+  List.iter
+    (fun e ->
+      let rid = Server.next_rid st in
+      let z = Zint.z_of_int in
+      let msg c name vs = EvWsMsg (z rid, z rid, z c, encode name vs) in
+      let ev =
+        match e with
+        | Name (c, n) -> msg c "name" [ VStr n ]
+        | Open l -> msg 1 "open" [ VStr l ]
+        | Say (c, l, t) -> msg c "say" [ VStr l; VStr t ]
+        | Leave c -> EvWsClose (z rid, z rid, z c)
+      in
+      Server.enqueue st ~what:"" ~rid ev (fun res ->
+          let shown =
+            match res with
+            | Server.Committed o -> List.sort compare (List.map Zint.show_fact (Server.mine rid o))
+            | Server.Failed m -> [ "failed: " ^ m ]
+          in
+          out := (rid, shown) :: !out))
+    evs;
+  Server.drain st;
+  Server.pool := None;
+  (List.rev !out, Server.db_of st)
+
+let two_groups () =
+  let pl = Pool.create 4 in
+  Random.init 11;
+  let lobby () = Printf.sprintf "l%d" (Random.int 5) in
+  let conn () = 2 + Random.int 10 in
+  let pick () =
+    match Random.int 12 with
+    | 0 -> Open (lobby ())
+    | 1 -> Leave (conn ())
+    | 2 | 3 | 4 -> Name (conn (), if Random.int 8 = 0 then "" else Printf.sprintf "p%d" (Random.int 100))
+    | n -> Say (conn (), lobby (), Printf.sprintf "t%d" n)
+  in
+  let setup = List.init 5 (fun i -> Open (Printf.sprintf "l%d" i)) in
+  let cases = List.init 200 (fun _ -> setup @ List.init (1 + Random.int 40) (fun _ -> pick ())) in
+  let b0 = !Server.batches_n and pa0 = !Server.patched_n and r0 = !Server.rerun_n in
+  let ticks = ref 0 in
+  List.iteri
+    (fun n evs ->
+      let serial, st1 = drain_arena None evs in
+      let par, st2 = drain_arena (Some pl) evs in
+      ticks := !ticks + List.length serial;
+      if serial <> par || not (db_eqb st1 st2) then begin
+        Printf.printf "two partition groups: case %d differs from the serial run%s\n" n (if db_eqb st1 st2 then "" else " (final state too)");
+        List.iter2
+          (fun (r1, a) (r2, b) ->
+            if (r1, a) <> (r2, b) then
+              Printf.printf "  rid %d: %s\n  vs rid %d: %s\n" r1 (String.concat " " a) r2 (String.concat " " b))
+          serial par;
+        exit 1
+      end)
+    cases;
+  Printf.printf
+    "two partition groups (players by conn, lobbies by lobby): %d runs of %d ticks agree with serial runs, outputs and final state; %d batches, %d ticks brought up to date, %d run again\n%!"
     (List.length cases) !ticks (!Server.batches_n - b0) (!Server.patched_n - pa0) (!Server.rerun_n - r0)
 
 (* ---------- 4. partitions over WebSockets ---------- *)
@@ -463,7 +541,7 @@ let rooms_over_ws ol =
     (fun (rid, ev) ->
       Server.enqueue st ~what:"" ~rid ev (fun res ->
           match (ev, res) with
-          | EvWsMsg (_, _, text), Server.Committed o ->
+          | EvWsMsg (_, _, _, text), Server.Committed o ->
               List.iter
                 (fun (name, vs) ->
                   match vs with
@@ -536,11 +614,11 @@ let drain_http_rooms pool evs =
       let form = "application/x-www-form-urlencoded" in
       let ev =
         match e with
-        | Get r -> EvHttp (z, "GET", "/r/" ^ r, "", "")
-        | Post (r, t) -> EvHttp (z, "POST", "/r/" ^ r, form, "text=" ^ t)
-        | Clear r -> EvHttp (z, "POST", "/r/" ^ r, form, "clear=1")
-        | Count -> EvHttp (z, "POST", "/count", "", "")
-        | Counted -> EvHttp (z, "GET", "/count", "", "")
+        | Get r -> EvHttp (z, z, "GET", "/r/" ^ r, "", "", [], "")
+        | Post (r, t) -> EvHttp (z, z, "POST", "/r/" ^ r, form, "text=" ^ t, [], "")
+        | Clear r -> EvHttp (z, z, "POST", "/r/" ^ r, form, "clear=1", [], "")
+        | Count -> EvHttp (z, z, "POST", "/count", "", "", [], "")
+        | Counted -> EvHttp (z, z, "GET", "/count", "", "", [], "")
       in
       Server.enqueue st ~what:"" ~rid ev (fun res -> out := (rid, Server.respond rid res) :: !out))
     evs;
@@ -592,6 +670,7 @@ let () =
   Server.adaptive := false;
   in_process ();
   partitioned ();
+  two_groups ();
   partitioned_http ();
   if Array.length Sys.argv > 1 then begin
     over_http Sys.argv.(1);

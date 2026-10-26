@@ -41,6 +41,8 @@ let work_on t j =
   go ()
 
 let worker t () =
+  (* the GC settings are per domain: each worker takes the main domain's *)
+  Gcconf.apply ();
   let seen = ref 0 in
   while true do
     Mutex.lock t.m;

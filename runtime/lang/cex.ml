@@ -274,7 +274,9 @@ let show_query look ((qr, args) : C.query) =
 let query_parts look cols nneg (qs : C.query list) : C.fact list * string list =
   let pos = List.filteri (fun k _ -> look (C.AE k) = Some (C.VBool true)) qs in
   let neg = List.filteri (fun k _ -> k < nneg && look (C.AE k) = Some (C.VBool false)) qs in
-  (List.map (query_fact look cols) pos, List.map (fun q -> "no " ^ show_query look q) neg)
+  (* two rules' [not]s of one fact say it once *)
+  let neg = List.fold_left (fun acc q -> let t = "no " ^ show_query look q in if List.mem t acc then acc else acc @ [ t ]) [] neg in
+  (List.map (query_fact look cols) pos, neg)
 
 let conflict ks (outs : (C.rule * C.fact) list) =
   let agree (f : C.fact) (g : C.fact) = List.for_all (fun i -> List.nth_opt (snd f) i = List.nth_opt (snd g) i) ks in

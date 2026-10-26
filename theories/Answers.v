@@ -7,7 +7,8 @@
     its [not] literals as facts that must be absent, and at most one other
     fact it reads as one that must exist) and proves their disjunction.
 
-    Main result: [answer_sound]. *)
+    Main results: [answer_sound]; [tick_answers] for one tick; and
+    [reach_answers] for every tick of every run of the platform. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith Sorting.Permutation.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static.
@@ -146,7 +147,7 @@ Lemma src_split_perm : forall src ls ps0 rest, src_split src ls = Some (ps0, res
   Permutation ls (LPos src ps0 :: rest).
 Proof.
   intros src ls. induction ls as [|l ls IH]; intros ps0 rest H; simpl in H; [discriminate |].
-  destruct l as [x ps | x ps | y e | e].
+  destruct l as [x ps | x ps | y e | e | y e].
   - destruct (String.eqb x src) eqn:E.
     + injection H as <- <-. apply String.eqb_eq in E. subst. reflexivity.
     + destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
@@ -157,10 +158,12 @@ Proof.
     eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
   - destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
     eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
+  - destruct (src_split src ls) as [[p r]|] eqn:Es; try discriminate. injection H as <- <-.
+    eapply perm_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
 Qed.
 
 Definition is_pos (l : literal) : bool := match l with LPos _ _ => true | _ => false end.
-Definition is_bind (l : literal) : bool := match l with LBind _ _ => true | _ => false end.
+Definition is_bind (l : literal) : bool := match l with LBind _ _ | LIn _ _ => true | _ => false end.
 
 Fixpoint pvar_count (y : string) (ps : list pat) : nat :=
   match ps with
@@ -230,7 +233,7 @@ Fixpoint fire_rest (m : tmap) (allps : list pat) (ls : list literal) (Qs : list 
       | Some t, Some (cs, Qs2) => Some (t :: cs, Qs2)
       | _, _ => None
       end
-  | LBind _ _ :: _ => None
+  | LBind _ _ :: _ | LIn _ _ :: _ => None
   end.
 
 (** How a target rule meets the request: by reading it (the first literal of
@@ -411,11 +414,13 @@ Proof.
   destruct Hin as [-> | Hin].
   - destruct (typeof G0 e) as [[]|] eqn:Ht; try discriminate.
     exists G0. split; [exact Ht |]. intros x t H. eapply check_body_keeps; eauto.
-  - destruct l as [r ps | r ps | y e' | e'].
+  - destruct l as [r ps | r ps | y e' | e' | y e'].
     + destruct (cols D r); try discriminate. destruct (check_pats G0 ps l); try discriminate. eauto.
     + destruct (cols D r); try discriminate. destruct (check_neg_pats G0 ps l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e'); try discriminate. eauto.
     + destruct (typeof G0 e') as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e') as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma check_body_pos : forall ls D G0 G, check_body D G0 ls = Some G -> forallb (fun l => negb (is_bind l)) ls = true ->
@@ -423,10 +428,11 @@ Lemma check_body_pos : forall ls D G0 G, check_body D G0 ls = Some G -> forallb 
 Proof.
   induction ls as [|l ls IH]; intros D G0 G Hc Hb; simpl in *; [exact Hc |].
   apply andb_true_iff in Hb as [Hb Hbs].
-  destruct l as [r ps | r ps | y e | e]; simpl in *; try discriminate.
+  destruct l as [r ps | r ps | y e | e | y e]; simpl in *; try discriminate.
   - destruct (cols D r); try discriminate. destruct (check_pats G0 ps l); try discriminate. eauto.
   - destruct (cols D r); try discriminate. destruct (check_neg_pats G0 ps l); try discriminate. eauto.
   - destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+  all: match goal with |- ?g => idtac "OPEN" g end.
 Qed.
 
 Lemma holds_filter : forall P s ls, Forall (holds P s) ls -> Forall (holds P s) (filter is_pos ls).
@@ -456,7 +462,7 @@ Lemma fire_rest_spec : forall m allps ls Qs cs Qs', fire_rest m allps ls Qs = So
 Proof.
   intros m allps ls. induction ls as [|l ls IH]; intros Qs cs Qs' H; simpl in H.
   - injection H as <- <-. split; [constructor | split; auto].
-  - destruct l as [x ps | x ps | y e | e].
+  - destruct l as [x ps | x ps | y e | e | y e].
     + destruct (all_some (map (ex_arg m allps) ps)) as [args|] eqn:Ea; try discriminate.
       destruct (qadd Qs (x, args)) as [k Qs1] eqn:Eq.
       destruct (fire_rest m allps ls Qs1) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as <- <-.
@@ -472,6 +478,7 @@ Proof.
       destruct (fire_rest m allps ls Qs) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as <- <-.
       destruct (IH _ _ _ Er) as [Hf [Hm2 Hb]].
       split; [constructor; [econstructor; eauto | exact Hf] | split; [exact Hm2 | exact Hb]].
+    + discriminate.
 Qed.
 
 Lemma pos_typed : forall ls D G0 G r ps, check_body D G0 ls = Some G -> In (LPos r ps) ls ->
@@ -481,11 +488,13 @@ Proof.
   destruct Hin as [-> | Hin].
   - simpl in Hc. destruct (cols D r) as [ts|]; try discriminate.
     destruct (check_pats G0 ps ts) as [G1|] eqn:Hp; try discriminate. eauto.
-  - destruct l as [r' ps' | r' ps' | y e | e].
+  - destruct l as [r' ps' | r' ps' | y e | e | y e].
     + destruct (cols D r'); try discriminate. destruct (check_pats G0 ps' l); try discriminate. eauto.
     + destruct (cols D r'); try discriminate. destruct (check_neg_pats G0 ps' l); try discriminate. eauto.
     + destruct (lookup G0 y); try discriminate. destruct (typeof G0 e); try discriminate. eauto.
     + destruct (typeof G0 e) as [[]|]; try discriminate. eauto.
+    + destruct (lookup G0 y); try discriminate.
+      destruct (typeof G0 e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eauto.
 Qed.
 
 Lemma oeq_true : forall V a b, tsem V (TBin OEq a b) = Some (VBool true) -> tsem V a = tsem V b.
@@ -607,7 +616,7 @@ Proof.
   induction ls as [|l ls IH]; intros x ps y Hl Hy; [contradiction |].
   destruct Hl as [-> | Hl].
   - simpl. rewrite pvar_count_app. pose proof (pvar_count_in y ps Hy). lia.
-  - specialize (IH x ps y Hl Hy). destruct l as [x' ps' | | |]; simpl; try rewrite pvar_count_app; lia.
+  - specialize (IH x ps y Hl Hy). destruct l as [x' ps' | | | |]; simpl; try rewrite pvar_count_app; lia.
 Qed.
 
 Lemma fresh_env_binds : forall m ps wv y v, In (y, v) (fresh_env m ps wv) -> m y = None /\ In (PVar y) ps.
@@ -682,8 +691,8 @@ Proof.
   - assert (Hq' : forall x ps, In (LPos x ps) ls -> exists args wv, all_some (map (ex_arg m allps) ps) = Some args /\
                     In (x, wv) d /\ args_ok V0 args wv = true)
       by (intros x ps Hin; apply Hq; right; exact Hin).
-    destruct l as [x ps | x ps | y e | e]; simpl in Hle |- *.
-    2-4: destruct (IH Hle Hq') as [wenv [Hw1 Hw2]]; exists wenv; split; [exact Hw1 |];
+    destruct l as [x ps | x ps | y e | e | y e]; simpl in Hle |- *.
+    2-5: destruct (IH Hle Hq') as [wenv [Hw1 Hw2]]; exists wenv; split; [exact Hw1 |];
          intros x' ps' [E | Hin]; [discriminate | exact (Hw2 x' ps' Hin)].
     assert (Hle' : forall y, pvar_count y (pos_pats ls) <= pvar_count y allps).
     { intros y. specialize (Hle y). rewrite pvar_count_app in Hle. lia. }
@@ -790,7 +799,7 @@ Proof.
   { eapply holds_env_ok; [apply (check_body_pos _ _ _ _ Hb Hnb) | intros y t Hy; simpl in Hy; discriminate
                          | exact Hty |].
     apply Forall_forall. intros l Hl. apply filter_In in Hl as [Hl Hp].
-    destruct l as [x ps | | |]; try discriminate. apply Hposh. exact Hl. }
+    destruct l as [x ps | | | |]; try discriminate. apply Hposh. exact Hl. }
   assert (Hguard : forall e, In (LGuard e) rest -> eval s e = Some (VBool true)).
   { intros e Hin. destruct (Forall2_in_l _ _ _ _ _ Hconds Hrest_true Hin) as [c [Hrc Hct]].
     pose proof (rest_cond_guard _ _ _ _ _ Hrc) as Htr.
@@ -811,11 +820,12 @@ Proof.
     rewrite Hqh in Hct. discriminate. }
   assert (Hbody : Forall (holds (in_db d) s) (body ra)).
   { apply Forall_forall. intros l Hl. destruct (Hin_body _ Hl) as [Hl' | Hl']; [exact (Hpre_holds _ Hl') |].
-    destruct l as [x ps | x ps | y e | e].
+    destruct l as [x ps | x ps | y e | e | y e].
     - apply Hposh. exact Hl.
     - apply Hneg. exact Hl'.
     - exfalso. rewrite forallb_forall in Hnbr. specialize (Hnbr _ Hl'). simpl in Hnbr. discriminate.
-    - simpl. apply Hguard. exact Hl'. }
+    - simpl. apply Hguard. exact Hl'.
+    - exfalso. rewrite forallb_forall in Hnbr. specialize (Hnbr _ Hl'). simpl in Hnbr. discriminate. }
   (* the head *)
   destruct (eval_exprs_ok _ _ _ _ Hhead HE) as [hv [Hev _]].
   exists hv. split.
@@ -968,7 +978,7 @@ Lemma fire_rest_simple : forall m allps ls Qs cs Qs', (forall y t, m y = Some t 
 Proof.
   intros m allps ls. induction ls as [|l ls IH]; intros Qs cs Qs' Hm H Hs; simpl in H.
   - injection H as _ <-. exact Hs.
-  - destruct l as [x ps | x ps | y e | e].
+  - destruct l as [x ps | x ps | y e | e | y e].
     + destruct (all_some (map (ex_arg m allps) ps)) as [args|] eqn:Ea; try discriminate.
       destruct (qadd Qs (x, args)) as [k Qs1] eqn:Eq.
       destruct (fire_rest m allps ls Qs1) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as _ <-.
@@ -984,6 +994,7 @@ Proof.
     + discriminate.
     + destruct (tr m e) as [t|]; try discriminate.
       destruct (fire_rest m allps ls Qs) as [[cs' Qs2]|] eqn:Er; try discriminate. injection H as _ <-. eauto.
+    + discriminate.
 Qed.
 
 Lemma fire_simple : forall src kr ko ra Qa cs Qb, fire src kr ko ra Qa = Some (cs, Qb) ->
@@ -1116,9 +1127,9 @@ Definition answers_ok (p : prog) (I : props) (A : list (rel * nat * list (rel * 
   forallb (fun a => match a with (src, kr, targets) => answer_ok (decls p) I src kr targets (concat (strata p)) end) A.
 
 (** In a tick that runs, every declared [answers src(k) by ...] holds: each
-    [src] fact of the tick (inputs included) has a target fact of the same
-    tick agreeing on the named columns. Output facts of the tick are
-    exactly the [out] the tick sends. *)
+    [src] fact of the tick's facts [d] (what [run_strata] computes; inputs
+    included) has a target fact of the same tick agreeing on the named
+    columns. Output facts of the tick are exactly the [out] the tick sends. *)
 Theorem tick_answers : forall fuel p I st inp st' out A,
   wf_prog p = true -> props_ok p I = true ->
   db_ok (decls p) st -> db_ok (decls p) inp ->
@@ -1126,7 +1137,8 @@ Theorem tick_answers : forall fuel p I st inp st' out A,
   (forall f, In f inp -> inv_fact I (in_db inp) f) ->
   answers_ok p I A = true ->
   tick fuel p st inp = Some (st', out) ->
-  exists d, (forall f, In f inp -> In f d) /\
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+            (forall f, In f inp -> In f d) /\
             (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
             forall src kr targets qv, In (src, kr, targets) A -> In (src, qv) d ->
               exists t ko hv, In (t, ko) targets /\ In (t, hv) d /\ nth_error hv ko = nth_error qv kr.
@@ -1138,11 +1150,33 @@ Proof.
   destruct (tick_model_inv fuel p I st inp d Hwf Hok Hst Hinp Hist Hiinp Hr) as [Hd Hall].
   assert (Hm : strata_model (strata p) (in_db (add_facts inp st)) (in_db d))
     by (eapply run_strata_model; eauto using wf_strata_ok).
-  exists d. split; [| split].
+  exists d. split; [reflexivity | split; [| split]].
   - intros f Hf. apply (strata_model_sub _ _ _ Hm). apply add_facts_in. exact Hf.
   - intros f. rewrite <- Hout, outputs_eq. apply filter_In.
   - intros src kr targets qv Hin Hq.
     unfold answers_ok in HA. rewrite forallb_forall in HA. specialize (HA _ Hin). simpl in HA.
     eapply answer_sound; [exact HA | apply typed_db, Hd | exact Hall | apply wf_defs, Hwf | | exact Hq].
     intros rq f Hrq Hc. exact (strata_closed _ _ _ Hm (wf_strat p Hwf) rq f Hrq Hc).
+Qed.
+
+(** Every tick of every run ([Platform.reach_ev]: any sequence of events
+    from [init]), with the hypotheses the compiler discharges: the program
+    checks, the initial facts (well typed, meeting the properties), and
+    [answers_ok] (through [Cache.answers_ok_c_sound]). *)
+Theorem reach_answers : forall fuel p S U init A st ev st' out,
+  let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
+  wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
+  db_okb (decls p) init = true -> inv_check I init init = true ->
+  answers_ok p I A = true ->
+  reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
+  exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+            (forall f, In f (inputs_of (decls p) S ev) -> In f d) /\
+            (forall f, In f out <-> In f d /\ has_role (decls p) Output f = true) /\
+            forall src kr targets qv, In (src, kr, targets) A -> In (src, qv) d ->
+              exists t ko hv, In (t, ko) targets /\ In (t, hv) d /\ nth_error hv ko = nth_error qv kr.
+Proof.
+  intros fuel p S U init A st ev st' out I Hwf Hok HU Hdb Hinit HA Hr Ht.
+  destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hr) as [Hst Hinv].
+  exact (tick_answers fuel p I st _ st' out A Hwf Hok Hst (inputs_db_ok _ S ev) Hinv
+           (fun f Hf => inputs_inv _ S U ev f HU Hf) HA Ht).
 Qed.

@@ -44,6 +44,8 @@ let () =
   let db_path = if Array.length Sys.argv > 5 then Some Sys.argv.(5) else None in
   Gcconf.apply ();
   Server.quiet := true;
+  (* FZ_NOPROVE=1: skip the checker's proofs (the program as written, evaluated as usual) *)
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
   let p = Elab.compile ~file (read file) in
   let st = Server.load_state p ~db_path ~import:None in
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
@@ -70,6 +72,8 @@ let () =
   (* the next carried state of an incremental tick, committed with it *)
   let pending = ref None in
   let iticks = ref 0 and ichecked = ref 0 in
+  let dump_n = ref 0 and dumped_prev = ref None in
+  let rounds_started = ref false and traced = ref [] and trace_written = ref false in
   at_exit (fun () ->
       if incr_mode <> None then
         Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
@@ -99,7 +103,7 @@ let () =
         | None -> None)
   in
   (* FZ_STRATA=KIND: on every KIND event, the incremental tick's strata
-     again (an untrusted copy of Incr.run_strata_c, timed per stratum), on a
+     again (an untrusted copy of Plan.run_strata_cp, timed per stratum), on a
      pstate of its own kept up to date with Incr.itick on every event *)
   let strata_kind = Sys.getenv_opt "FZ_STRATA" in
   let ipl = iplan_of p.Elab.prog in
@@ -119,10 +123,10 @@ let () =
       let rec go i sps dirty m =
         match sps with
         | [] -> m
-        | sp :: sps' ->
+        | (sp, prs) :: sps' ->
             if dirty_in dirty sp.sp_reads then begin
               let ta = Unix.gettimeofday () in
-              match stratum_m fuel sp (rm_clear sp.sp_heads m) with
+              match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
               | Some m1 ->
                   let ch = List.filter (fun r -> not (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads in
                   s_time.(i) <- s_time.(i) +. (Unix.gettimeofday () -. ta);
@@ -138,7 +142,7 @@ let () =
             end
             else go (i + 1) sps' dirty m
       in
-      let mf = go 0 ipl.ip_strata dirty (rm_add inputs ps.ps_map) in
+      let mf = go 0 (plans_of ipl.ip_strata) dirty (rm_add inputs ps.ps_map) in
       let t1 = Unix.gettimeofday () in
       let m1 = rm_index ipl.ip_nix mf in
       let t1' = Unix.gettimeofday () in
@@ -215,6 +219,38 @@ let () =
     let inputs = Server.event_inputs st ev in
     let before = Server.db_of st in
     profile_strata kind inputs;
+    (* FZ_DUMP=FILE: the state and inputs of the event before the Nth event
+       of kind K (FZ_DUMP_KIND, default report; FZ_DUMP_N, default 101) and
+       of that event, for bench/ceiling.exe *)
+    (* FZ_TRACE=FILE: every event's state and inputs from the first event of
+       the rounds (FZ_TRACE_FROM events after setup, default 0) for FZ_TRACE_LEN
+       events (default 300), with each event's kind, for bench/ceiling.exe *)
+    (match Sys.getenv_opt "FZ_TRACE" with
+     | Some f when !rounds_started ->
+         let len = Option.value ~default:300 (Option.bind (Sys.getenv_opt "FZ_TRACE_LEN") int_of_string_opt) in
+         if List.length !traced < len then traced := (kind, Server.db_of st, inputs) :: !traced;
+         if List.length !traced = len && not !trace_written then begin
+           trace_written := true;
+           let oc = open_out_bin f in
+           Marshal.to_channel oc (List.rev !traced : (string * db * db) list) [];
+           close_out oc
+         end
+     | _ -> ());
+    (match Sys.getenv_opt "FZ_DUMP" with
+     | Some f ->
+         let dk = Option.value ~default:"report" (Sys.getenv_opt "FZ_DUMP_KIND") in
+         let dn = Option.value ~default:101 (Option.bind (Sys.getenv_opt "FZ_DUMP_N") int_of_string_opt) in
+         let cur = (Server.db_of st, inputs) in
+         if kind = dk then begin
+           incr dump_n;
+           if !dump_n = dn then begin
+             let oc = open_out_bin f in
+             Marshal.to_channel oc ([ Option.get !dumped_prev; cur ] : (db * db) list) [];
+             close_out oc
+           end
+         end;
+         dumped_prev := Some cur
+     | None -> ());
     let t0 = Unix.gettimeofday () in
     let r = run_tick kind inputs in
     let t0' = Unix.gettimeofday () in
@@ -225,7 +261,7 @@ let () =
     | Some (state', out) ->
         let t1 = Unix.gettimeofday () in
         (* the list of the state, only if a check reads it (as Server.run_tick) *)
-        let errs = match !pending with Some sp -> Server.violations_step p inputs sp out | None -> Server.violations p inputs (state' ()) out in
+        let errs = match !pending with Some sp -> Server.violations_step p inputs sp out | None -> Server.violations p ~before inputs (state' ()) out in
         let t2 = Unix.gettimeofday () in
         if errs <> [] then failwith (String.concat "; " errs);
         share_t := 0.;
@@ -246,11 +282,11 @@ let () =
   let opened () =
     let c = rid () in
     Hashtbl.replace Server.conns c { Server.fd = null; buf = ""; frag = Buffer.create 16; frag_op = 1; synced = false };
-    event "open" (EvWsOpen (z c, z c)) c;
+    event "open" (EvWsOpen (z c, z c, z c)) c;
     (Hashtbl.find Server.conns c).Server.synced <- true;
     c
   in
-  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z c, encode name vs)) r in
+  let say kind c name vs = let r = rid () in event kind (EvWsMsg (z r, z r, z c, encode name vs)) r in
   let secret c = Printf.sprintf "secret-of-connection-%d" c in
   let t_start = Unix.gettimeofday () in
   (* hosts, then every player joining, a few lobbies at a time *)
@@ -286,6 +322,7 @@ let () =
     hosts;
   Array.iter (fun h -> say "start" h "start" []) hosts;
   let t_setup = Unix.gettimeofday () in
+  rounds_started := true;
   Printf.printf "setup: %d lobbies x %d players, %d state facts, %.2f s\n%!" lobbies players (List.length (Server.db_of st))
     (t_setup -. t_start);
   for _ = 1 to rounds do
@@ -313,7 +350,7 @@ let () =
     for _ = 1 to 4 do
       clock := !clock + 1000;
       let r = rid () in
-      event "clock" (EvClock (z r)) r
+      event "clock" (EvClock (z r, z r)) r
     done
   done;
   let t_end = Unix.gettimeofday () in

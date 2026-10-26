@@ -139,7 +139,8 @@
     }
     const order = (a, b) => {
       const x = want.get(a), y = want.get(b);
-      return x.pos - y.pos || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : x.key - y.key);
+      // keys may be numbers or BigInts (beyond 2^53): compare, do not subtract
+      return (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0) || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
     };
     const place = (parentEl, pid) => {
       const list = (children.get(pid) || []).sort(order);

@@ -21,6 +21,10 @@ type t = {
   msgs_in : (string * C.ty list) list; (* messages from the server *)
   msgs_out : (string * C.ty list) list; (* messages to the server *)
   report : string list; (* what was proved, as text *)
+  (* the [checked] outcomes the compiler could not prove: ol.js checks them
+     on every tick, as the server does, and refuses a tick that breaks one *)
+  keys : (string * int list) list;
+  answers : (string * int * (string * int) list) list;
 }
 
 (* Names are interned, so the evaluator's name comparisons usually succeed on
@@ -198,12 +202,14 @@ let literal_sx = function
   | C.LNeg (r, ps) -> L (A "neg" :: name r :: List.map pat_sx ps)
   | C.LBind (x, e) -> L [ A "bind"; name x; expr_sx e ]
   | C.LGuard e -> L [ A "guard"; expr_sx e ]
+  | C.LIn (x, e) -> L [ A "in"; name x; expr_sx e ]
 
 let sx_literal = function
   | L (A "pos" :: r :: ps) -> C.LPos (sx_name r, List.map sx_pat ps)
   | L (A "neg" :: r :: ps) -> C.LNeg (sx_name r, List.map sx_pat ps)
   | L [ A "bind"; x; e ] -> C.LBind (sx_name x, sx_expr e)
   | L [ A "guard"; e ] -> C.LGuard (sx_expr e)
+  | L [ A "in"; x; e ] -> C.LIn (sx_name x, sx_expr e)
   | _ -> bad "a literal"
 
 let rule_sx (r : C.rule) =
@@ -234,22 +240,35 @@ let sx_fact = function L (r :: vs) -> (sx_name r, List.map sx_value vs) | _ -> b
 
 let encode (a : t) : string =
   to_string
-    (L [ A "ol-client-1";
+    (L [ A "ol-client-2";
          L (List.map decl_sx a.prog.C.decls);
          L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
          L (List.map rule_sx a.prog.C.next_rules);
          L (List.map fact_sx a.init);
          rels_sx a.inputs; rels_sx a.shared; rels_sx a.msgs_in; rels_sx a.msgs_out;
-         L (List.map (fun s -> S s) a.report) ])
+         L (List.map (fun s -> S s) a.report);
+         L (List.map (fun (r, ks) -> L [ name r; L (List.map (fun k -> A (string_of_int k)) ks) ]) a.keys);
+         L (List.map (fun (src, k, ts) ->
+                L [ name src; A (string_of_int k); L (List.map (fun (t, kt) -> L [ name t; A (string_of_int kt) ]) ts) ])
+              a.answers) ])
 
 let decode (src : string) : t =
   match of_string src with
-  | L [ A "ol-client-1"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report ] ->
+  | L [ A "ol-client-2"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report; L keys; L answers ] ->
+      let num = function A a -> (match int_of_string_opt a with Some k -> k | None -> bad "a column") | _ -> bad "a column" in
       { prog =
           { C.decls = List.map sx_decl decls;
             C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
             C.next_rules = List.map sx_rule next };
         init = List.map sx_fact init;
         inputs = sx_rels inputs; shared = sx_rels shared; msgs_in = sx_rels msgs_in; msgs_out = sx_rels msgs_out;
-        report = List.map (function S s -> s | _ -> bad "a report line") report }
-  | _ -> raise (Bad "not a compiled client program (ol-client-1)")
+        report = List.map (function S s -> s | _ -> bad "a report line") report;
+        keys = List.map (function L [ r; L ks ] -> (sx_name r, List.map num ks) | _ -> bad "a key") keys;
+        answers =
+          List.map
+            (function
+              | L [ src; k; L ts ] ->
+                  (sx_name src, num k, List.map (function L [ t; kt ] -> (sx_name t, num kt) | _ -> bad "a target") ts)
+              | _ -> bad "an answers outcome")
+            answers }
+  | _ -> raise (Bad "not a compiled client program (ol-client-2)")

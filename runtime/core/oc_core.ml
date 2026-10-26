@@ -80,7 +80,25 @@ let rec mul = ( * )
 
 let rec sub = fun n m -> Stdlib.max 0 (n-m)
 
+(** val divmod : int -> int -> int -> int -> int * int **)
 
+let rec divmod x y q u =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> (q, u))
+    (fun x' ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> divmod x' y (Stdlib.Int.succ q) y)
+      (fun u' -> divmod x' y q u')
+      u)
+    x
+
+(** val div : int -> int -> int **)
+
+let div x y =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> y)
+    (fun y' -> fst (divmod x y' 0 y'))
+    y
 
 (** val bool_dec : bool -> bool -> bool **)
 
@@ -192,6 +210,18 @@ module OrderedTypeFacts =
 
 module Nat =
  struct
+  (** val sub : int -> int -> int **)
+
+  let rec sub n0 m =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> n0)
+      (fun k ->
+      (fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> n0)
+        (fun l0 -> sub k l0)
+        m)
+      n0
+
   (** val ltb : int -> int -> bool **)
 
   let ltb n0 m =
@@ -232,6 +262,18 @@ module Nat =
       (fun _ -> y)
       (fun y' -> fst (divmod x y' 0 y'))
       y
+
+  (** val modulo : int -> int -> int **)
+
+  let modulo x y =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> x)
+      (fun y' -> sub y' (snd (divmod x y' 0 y')))
+      y
+
+  (** val div2 : int -> int **)
+
+  let rec div2 = fun n -> n/2
  end
 
 module Pos =
@@ -647,24 +689,6 @@ module Coq_Pos =
 
   let rec mul = Big_int_Z.mult_big_int
 
-  (** val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1 **)
-
-  let rec iter f x n0 =
-    (fun f2p1 f2p f1 p ->
-  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
-      (fun n' -> f (iter f (iter f x n') n'))
-      (fun n' -> iter f (iter f x n') n')
-      (fun _ -> f x)
-      n0
-
-  (** val pow :
-      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-  let pow x =
-    iter (mul x) Big_int_Z.unit_big_int
-
   (** val size : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
   let rec size p =
@@ -811,11 +835,6 @@ module N =
         m)
       n0
 
-  (** val max :
-      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-  let max = Big_int_Z.max_big_int
-
   (** val div2 : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
   let div2 n0 =
@@ -831,19 +850,6 @@ module N =
         (fun _ -> Big_int_Z.zero_big_int)
         p0)
       n0
-
-  (** val pow :
-      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-  let pow n0 p =
-    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
-      (fun _ -> Big_int_Z.unit_big_int)
-      (fun p0 ->
-      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
-        (fun _ -> Big_int_Z.zero_big_int)
-        (fun q -> (Coq_Pos.pow q p0))
-        n0)
-      p
 
   (** val div_eucl :
       Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -927,6 +933,18 @@ let rec skipn n0 l0 =
                | _ :: l1 -> skipn n1 l1)
     n0
 
+(** val hd : 'a1 -> 'a1 list -> 'a1 **)
+
+let hd default = function
+| [] -> default
+| x :: _ -> x
+
+(** val tl : 'a1 list -> 'a1 list **)
+
+let tl = function
+| [] -> []
+| _ :: l' -> l'
+
 (** val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
 
 let rec in_dec h a = function
@@ -944,6 +962,12 @@ let rec nth_error l0 n0 =
                | [] -> None
                | _ :: l' -> nth_error l' n1)
     n0
+
+(** val rev : 'a1 list -> 'a1 list **)
+
+let rec rev = function
+| [] -> []
+| x :: l' -> app (rev l') (x :: [])
 
 (** val rev_append : 'a1 list -> 'a1 list -> 'a1 list **)
 
@@ -1011,28 +1035,23 @@ let rec filter f = function
 
 let rec find f = function
 | [] -> None
-| x :: tl -> if f x then Some x else find f tl
+| x :: tl0 -> if f x then Some x else find f tl0
 
 (** val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list **)
 
 let rec combine l0 l' =
   match l0 with
   | [] -> []
-  | x :: tl ->
+  | x :: tl0 ->
     (match l' with
      | [] -> []
-     | y :: tl' -> (x, y) :: (combine tl tl'))
+     | y :: tl' -> (x, y) :: (combine tl0 tl'))
 
 (** val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let rec nodup decA = function
 | [] -> []
 | x :: xs -> if in_dec decA x xs then nodup decA xs else x :: (nodup decA xs)
-
-(** val list_sum : int list -> int **)
-
-let list_sum l0 =
-  fold_right add 0 l0
 
 module Z =
  struct
@@ -1157,6 +1176,11 @@ module Z =
 
   let max = Big_int_Z.max_big_int
 
+  (** val min :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let min = Big_int_Z.min_big_int
+
   (** val to_nat : Big_int_Z.big_int -> int **)
 
   let to_nat z0 =
@@ -1232,6 +1256,20 @@ module Z =
   | 0 -> x
   | 1 -> mod_big_int x y
   | _ -> add_big_int y (add_int_big_int 1 (mod_big_int (add_int_big_int (-1) x) y)))
+
+  (** val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let geb x y =
+    match compare x y with
+    | Lt -> false
+    | _ -> true
+
+  (** val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let gtb x y =
+    match compare x y with
+    | Gt -> true
+    | _ -> false
 
   (** val abs : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -1460,9 +1498,9 @@ let rec check_value v t0 =
   | VNil -> (match t0 with
              | TList _ -> true
              | _ -> false)
-  | VCons (h, tl) ->
+  | VCons (h, tl0) ->
     (match t0 with
-     | TList te -> (&&) (check_value h te) (check_value tl t0)
+     | TList te -> (&&) (check_value h te) (check_value tl0 t0)
      | _ -> false)
 
 (** val check_values : value list -> ty list -> bool **)
@@ -1815,21 +1853,21 @@ module Make =
     (** val compare_more :
         X.t -> (enumeration -> comparison) -> enumeration -> comparison **)
 
-    let compare_more x1 cont = function
+    let compare_more x1 cont0 = function
     | End -> Gt
     | More (x2, r2, e3) ->
       (match X.compare x1 x2 with
-       | Eq -> cont (cons r2 e3)
+       | Eq -> cont0 (cons r2 e3)
        | x -> x)
 
     (** val compare_cont :
         tree -> (enumeration -> comparison) -> enumeration -> comparison **)
 
-    let rec compare_cont s1 cont e2 =
+    let rec compare_cont s1 cont0 e2 =
       match s1 with
-      | Leaf -> cont e2
+      | Leaf -> cont0 e2
       | Node (_, l1, x1, r1) ->
-        compare_cont l1 (compare_more x1 (compare_cont r1 cont)) e2
+        compare_cont l1 (compare_more x1 (compare_cont r1 cont0)) e2
 
     (** val compare_end : enumeration -> comparison **)
 
@@ -3201,22 +3239,22 @@ module Coq_Raw =
       ('a1 -> 'a1 -> bool) -> X.t -> 'a1 -> ('a1 enumeration -> bool) -> 'a1
       enumeration -> bool **)
 
-  let equal_more cmp x1 d1 cont = function
+  let equal_more cmp x1 d1 cont0 = function
   | End -> false
   | More (x2, d2, r2, e3) ->
     (match X.compare x1 x2 with
-     | EQ -> if cmp d1 d2 then cont (cons r2 e3) else false
+     | EQ -> if cmp d1 d2 then cont0 (cons r2 e3) else false
      | _ -> false)
 
   (** val equal_cont :
       ('a1 -> 'a1 -> bool) -> 'a1 tree -> ('a1 enumeration -> bool) -> 'a1
       enumeration -> bool **)
 
-  let rec equal_cont cmp m1 cont e2 =
+  let rec equal_cont cmp m1 cont0 e2 =
     match m1 with
-    | Leaf -> cont e2
+    | Leaf -> cont0 e2
     | Node (l1, x1, d1, r1, _) ->
-      equal_cont cmp l1 (equal_more cmp x1 d1 (equal_cont cmp r1 cont)) e2
+      equal_cont cmp l1 (equal_more cmp x1 d1 (equal_cont cmp r1 cont0)) e2
 
   (** val equal_end : 'a1 enumeration -> bool **)
 
@@ -3582,6 +3620,2195 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OCharLen
+
+(** val in_range : int -> int -> int -> bool **)
+
+let in_range lo hi n0 =
+  (&&) ((<=) lo n0) ((<=) n0 hi)
+
+(** val cont : char -> bool **)
+
+let cont c =
+  in_range (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ
+    0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    (nat_of_ascii c)
+
+(** val utf8_bytes : char list -> bool **)
+
+let rec utf8_bytes = function
+| [] -> true
+| c :: r ->
+  let b = nat_of_ascii c in
+  if Nat.ltb b (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ
+       0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  then utf8_bytes r
+  else if in_range (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ
+            0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+            b
+       then (match r with
+             | [] -> false
+             | c1 :: r' -> (&&) (cont c1) (utf8_bytes r'))
+       else if in_range (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ
+                 0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                 b
+            then (match r with
+                  | [] -> false
+                  | c1 :: l1 ->
+                    (match l1 with
+                     | [] -> false
+                     | c2 :: r' ->
+                       let n1 = nat_of_ascii c1 in
+                       (&&)
+                         ((&&)
+                           (if (=) b (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ (Stdlib.Int.succ
+                                 0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                            then in_range (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ (Stdlib.Int.succ
+                                   (Stdlib.Int.succ
+                                   0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                   n1
+                            else if (=) b (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ
+                                      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                 then in_range (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ
+                                        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ (Stdlib.Int.succ
+                                        (Stdlib.Int.succ
+                                        0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                        n1
+                                 else cont c1)
+                           (cont c2))
+                         (utf8_bytes r')))
+            else if in_range (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ
+                      0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ
+                      0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                      b
+                 then (match r with
+                       | [] -> false
+                       | c1 :: l1 ->
+                         (match l1 with
+                          | [] -> false
+                          | c2 :: l2 ->
+                            (match l2 with
+                             | [] -> false
+                             | c3 :: r' ->
+                               let n1 = nat_of_ascii c1 in
+                               (&&)
+                                 ((&&)
+                                   ((&&)
+                                     (if (=) b (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ
+                                           0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                      then in_range (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             (Stdlib.Int.succ
+                                             0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                             n1
+                                      else if (=) b (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                (Stdlib.Int.succ
+                                                0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                           then in_range (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                                  n1
+                                           else cont c1)
+                                     (cont c2))
+                                   (cont c3))
+                                 (utf8_bytes r'))))
+                 else false
+
+(** val utf8_valid : string -> bool **)
+
+let utf8_valid = String.is_valid_utf_8
+
+(** val char_count_l : char list -> int **)
+
+let rec char_count_l = function
+| [] -> 0
+| c :: r -> add (if cont c then 0 else Stdlib.Int.succ 0) (char_count_l r)
+
+(** val char_count : string -> int **)
+
+let char_count = (fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)
 
 (** val dbl_add : int list -> int -> int list **)
 
@@ -4092,6 +6319,9 @@ let unop_ty o t0 =
   | OChars -> (match t0 with
                | TStr -> Some (TList TStr)
                | _ -> None)
+  | OCharLen -> (match t0 with
+                 | TStr -> Some TInt
+                 | _ -> None)
   | _ -> (match t0 with
           | TStr -> Some TStr
           | _ -> None)
@@ -4182,9 +6412,9 @@ let rec typeof g = function
   (match typeof g a with
    | Some ta -> Some (TSum (ta, tr0))
    | None -> None)
-| EInr (tl, a) ->
+| EInr (tl0, a) ->
   (match typeof g a with
-   | Some ta -> Some (TSum (tl, ta))
+   | Some ta -> Some (TSum (tl0, ta))
    | None -> None)
 | ECase (a, x, l0, y, r) ->
   (match typeof g a with
@@ -4217,10 +6447,10 @@ let rec typeof g = function
    | Some ta -> typeof ((x, ta) :: g) b
    | None -> None)
 | ENil t0 -> Some (TList t0)
-| ECons (h, tl) ->
+| ECons (h, tl0) ->
   (match typeof g h with
    | Some th ->
-     (match typeof g tl with
+     (match typeof g tl0 with
       | Some t0 ->
         (match t0 with
          | TList te -> if ty_eqb th te then Some (TList te) else None
@@ -4295,6 +6525,10 @@ let eval_unop o v =
   | OUpper -> (match v with
                | VStr s -> Some (VStr (upper s))
                | _ -> None)
+  | OCharLen ->
+    (match v with
+     | VStr s -> Some (VInt (Big_int_Z.big_int_of_int (char_count s)))
+     | _ -> None)
 
 (** val eval_binop : binop -> value -> value -> value option **)
 
@@ -4704,6 +6938,14 @@ let unop_b o v b =
        let c = mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (String.length s) in
        if (<=) c b then ROk ((VStr (upper s)), (sub b c)) else ROver
      | _ -> RStuck b)
+  | OCharLen ->
+    (match v with
+     | VStr s ->
+       let c = String.length s in
+       if (<=) c b
+       then ROk ((VInt (Big_int_Z.big_int_of_int (char_count s))), (sub b c))
+       else ROver
+     | _ -> RStuck b)
 
 (** val binop_b : binop -> value -> value -> int -> value res **)
 
@@ -4919,10 +7161,10 @@ let rec eval_b e e0 b =
            | RStuck b0 -> RStuck b0
            | ROver -> ROver)
         | ENil _ -> ROk (VNil, (sub b c))
-        | ECons (h, tl) ->
+        | ECons (h, tl0) ->
           (match eval_b e h (sub b c) with
            | ROk (a, b0) ->
-             (match eval_b e tl b0 with
+             (match eval_b e tl0 b0 with
               | ROk (a0, b1) -> ROk ((VCons (a, a0)), b1)
               | RStuck b1 -> RStuck b1
               | ROver -> ROver)
@@ -5003,10 +7245,10 @@ let rec eval e = function
    | Some va -> eval ((x, va) :: e) b
    | None -> None)
 | ENil _ -> Some VNil
-| ECons (h, tl) ->
+| ECons (h, tl0) ->
   (match eval e h with
    | Some vh ->
-     (match eval e tl with
+     (match eval e tl0 with
       | Some vt -> Some (VCons (vh, vt))
       | None -> None)
    | None -> None)
@@ -5038,6 +7280,13 @@ type literal =
 | LNeg of rel * pat list
 | LBind of string * expr
 | LGuard of expr
+| LIn of string * expr
+
+(** val elems : value -> value list **)
+
+let rec elems = function
+| VCons (h, t0) -> h :: (elems t0)
+| _ -> []
 
 type when0 =
 | Now
@@ -5165,7 +7414,17 @@ let rec check_body d g = function
       | Some t0 -> (match t0 with
                     | TBool -> check_body d g ls'
                     | _ -> None)
-      | None -> None))
+      | None -> None)
+   | LIn (x, e) ->
+     (match lookup g x with
+      | Some _ -> None
+      | None ->
+        (match typeof g e with
+         | Some t0 ->
+           (match t0 with
+            | TList t1 -> check_body d ((x, t1) :: g) ls'
+            | _ -> None)
+         | None -> None)))
 
 (** val check_exprs : ctx -> expr list -> ty list -> bool **)
 
@@ -5255,6 +7514,7 @@ let copy_arg = function
 
 let is_bind = function
 | LBind (_, _) -> true
+| LIn (_, _) -> true
 | _ -> false
 
 (** val generative : rule -> bool **)
@@ -5355,6 +7615,11 @@ let rec eval_body d ls e =
           (match v with
            | VBool b -> if b then eval_body d ls' e else []
            | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body d ls' ((x, v) :: e)) (elems l1)
         | None -> []))
 
 (** val eval_exprs : env -> expr list -> value list option **)
@@ -5436,7 +7701,7 @@ let rec ixt_mk fuel n0 l0 =
     (fun fO fS n -> if n=0 then fO () else fS (n-1))
       (fun _ -> (IxLeaf, l0))
       (fun _ ->
-      let nl = Nat.div n0 (Stdlib.Int.succ (Stdlib.Int.succ 0)) in
+      let nl = Nat.div2 n0 in
       let (lt, rest) = ixt_mk f nl l0 in
       (match rest with
        | [] -> (lt, [])
@@ -5607,7 +7872,8 @@ let rec ix_rels bound = function
    | LNeg (r, ps) ->
      app (if first_bound bound ps then r :: [] else []) (ix_rels bound ls')
    | LBind (x, _) -> ix_rels (x :: bound) ls'
-   | LGuard _ -> ix_rels bound ls')
+   | LGuard _ -> ix_rels bound ls'
+   | LIn (x, _) -> ix_rels (x :: bound) ls')
 
 (** val body_rels : literal list -> rel list **)
 
@@ -5660,6 +7926,12 @@ let rec eval_body_ix rels srels ix d ls e =
           (match v with
            | VBool b -> if b then eval_body_ix rels srels ix d ls' e else []
            | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body_ix rels srels ix d ls' ((x, v) :: e))
+            (elems l1)
         | None -> []))
 
 (** val sols : db -> rule -> env list **)
@@ -5716,12 +7988,87 @@ module KeyOrder =
   (** val leb : t -> t -> bool **)
 
   let leb a b =
-    match vals_cmp (fst a) (fst b) with
-    | Gt -> false
-    | _ -> true
+    match fst a with
+    | [] -> (match vals_cmp [] (fst b) with
+             | Gt -> false
+             | _ -> true)
+    | v :: l0 ->
+      (match v with
+       | VInt x ->
+         (match l0 with
+          | [] ->
+            let ka = (VInt x) :: [] in
+            (match fst b with
+             | [] -> (match vals_cmp ka [] with
+                      | Gt -> false
+                      | _ -> true)
+             | v0 :: l1 ->
+               (match v0 with
+                | VInt y ->
+                  (match l1 with
+                   | [] -> Z.leb x y
+                   | v1 :: l2 ->
+                     (match vals_cmp ka ((VInt y) :: (v1 :: l2)) with
+                      | Gt -> false
+                      | _ -> true))
+                | x0 ->
+                  (match vals_cmp ka (x0 :: l1) with
+                   | Gt -> false
+                   | _ -> true)))
+          | v0 :: l1 ->
+            (match vals_cmp ((VInt x) :: (v0 :: l1)) (fst b) with
+             | Gt -> false
+             | _ -> true))
+       | x -> (match vals_cmp (x :: l0) (fst b) with
+               | Gt -> false
+               | _ -> true))
  end
 
-module KeySort = Sort(KeyOrder)
+(** val kmerge :
+    (value list * value) list -> (value list * value) list -> (value
+    list * value) list **)
+
+let rec kmerge l1 l2 =
+  let rec kmerge_aux l3 =
+    match l1 with
+    | [] -> l3
+    | a :: l1' ->
+      (match l3 with
+       | [] -> l1
+       | b :: l2' ->
+         if KeyOrder.leb a b
+         then a :: (kmerge l1' l3)
+         else b :: (kmerge_aux l2'))
+  in kmerge_aux l2
+
+(** val kpairs :
+    (value list * value) list list -> (value list * value) list list **)
+
+let rec kpairs ls = match ls with
+| [] -> ls
+| a :: l0 ->
+  (match l0 with
+   | [] -> ls
+   | b :: rest -> (kmerge a b) :: (kpairs rest))
+
+(** val kall :
+    int -> (value list * value) list list -> (value list * value) list **)
+
+let rec kall fuel ls = match ls with
+| [] -> []
+| a :: l0 ->
+  (match l0 with
+   | [] -> a
+   | _ :: _ ->
+     ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> concat ls)
+        (fun f -> kall f (kpairs ls))
+        fuel))
+
+(** val ksort : (value list * value) list -> (value list * value) list **)
+
+let ksort l0 =
+  kall (length l0) (map (fun x -> x :: []) l0)
 
 (** val runs : (value list * value) list -> (value list * value list) list **)
 
@@ -5747,7 +8094,7 @@ let apply_agg_ps h ps = match ps with
   then (h, (app k0 ((list_to_value (canon (map snd ps))) :: []))) :: []
   else map (fun kvs -> (h,
          (app (fst kvs) ((list_to_value (canon (snd kvs))) :: []))))
-         (runs (KeySort.sort ps))
+         (runs (ksort ps))
 
 (** val apply_agg : db -> rule -> expr -> db **)
 
@@ -6340,6 +8687,7 @@ let usize o s =
   | OParseInt -> BAdd (s, (BC (Stdlib.Int.succ 0)))
   | OChars ->
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s)
+  | OCharLen -> BAdd (s, (BC (Stdlib.Int.succ 0)))
   | _ -> s
 
 (** val ucost : unop -> bexp -> bexp **)
@@ -6358,6 +8706,7 @@ let ucost o s =
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))), s)
+  | OCharLen -> s
   | _ -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
 
 (** val bsize : binop -> bexp -> bexp -> bexp **)
@@ -6836,49 +9185,6 @@ let rule_poly r =
   | Some c -> Some (pnorm (bpoly c))
   | None -> None
 
-(** val vals : db -> value list **)
-
-let vals d =
-  flat_map snd d
-
-(** val const_of : expr -> value list **)
-
-let const_of = function
-| EConst (v, _) -> v :: []
-| _ -> []
-
-(** val consts : rule list -> value list **)
-
-let consts rs =
-  flat_map (fun r -> flat_map const_of r.head_args) rs
-
-(** val npos : literal list -> int **)
-
-let rec npos = function
-| [] -> 0
-| l0 :: ls' ->
-  (match l0 with
-   | LPos (_, _) -> Stdlib.Int.succ (npos ls')
-   | _ -> npos ls')
-
-(** val amax : db -> int **)
-
-let amax d =
-  fold_right (fun f m -> Nat.max (length (snd f)) m) 0 d
-
-(** val harity : rule -> int **)
-
-let harity r =
-  add (length r.head_args)
-    (match r.ragg with
-     | Some _ -> Stdlib.Int.succ 0
-     | None -> 0)
-
-(** val hmax : rule list -> int **)
-
-let hmax rs =
-  fold_right (fun r m -> Nat.max (harity r) m) 0 rs
-
 (** val vmax : value list -> int **)
 
 let vmax l0 =
@@ -6887,268 +9193,17 @@ let vmax l0 =
 (** val dsize : db -> int **)
 
 let dsize d =
-  vmax (vals d)
+  vmax (flat_map snd d)
 
-(** val lits_shapes :
-    int -> (string * shape) list -> literal list -> (string * shape) list
-    option **)
+(** val amax : db -> int **)
 
-let rec lits_shapes n0 g = function
-| [] -> Some g
-| l0 :: ls' ->
-  (match l0 with
-   | LPos (_, ps) ->
-     lits_shapes n0 (app (map (fun x -> (x, (SL (BV 0)))) (pat_vars ps)) g)
-       ls'
-   | LBind (x, e) ->
-     (match ebound n0 g e with
-      | Some p -> let (s, _) = p in lits_shapes n0 ((x, s) :: g) ls'
-      | None -> None)
-   | _ -> lits_shapes n0 g ls')
-
-(** val shapes_of :
-    int -> (string * shape) list -> expr list -> shape list option **)
-
-let rec shapes_of n0 g = function
-| [] -> Some []
-| e :: es' ->
-  (match ebound n0 g e with
-   | Some p ->
-     let (s, _) = p in
-     (match shapes_of n0 g es' with
-      | Some ss -> Some (s :: ss)
-      | None -> None)
-   | None -> None)
-
-(** val maxl : bexp list -> bexp **)
-
-let maxl l0 =
-  fold_right (fun x x0 -> BMax (x, x0)) (BC 0) l0
-
-(** val bpow : bexp -> int -> bexp **)
-
-let rec bpow b k =
-  (fun fO fS n -> if n=0 then fO () else fS (n-1))
-    (fun _ -> BC (Stdlib.Int.succ 0))
-    (fun k' -> BMul (b, (bpow b k')))
-    k
-
-(** val rule_hsize : rule -> bexp option **)
-
-let rule_hsize r =
-  match lits_shapes (Stdlib.Int.succ (Stdlib.Int.succ 0)) [] r.body with
-  | Some g ->
-    (match shapes_of (Stdlib.Int.succ (Stdlib.Int.succ 0)) g r.head_args with
-     | Some ss ->
-       let h = maxl (map flat ss) in
-       (match r.ragg with
-        | Some e ->
-          (match ebound (Stdlib.Int.succ (Stdlib.Int.succ 0)) g e with
-           | Some p ->
-             let (se, _) = p in
-             Some (BMax (h, (BAdd ((BC (Stdlib.Int.succ 0)), (BMul
-             ((bpow (BV (Stdlib.Int.succ 0)) (npos r.body)), (BAdd ((BC
-             (Stdlib.Int.succ 0)), (flat se)))))))))
-           | None -> None)
-        | None -> Some h)
-     | None -> None)
-  | None -> None
-
-(** val gsize : rule list -> bexp option **)
-
-let rec gsize = function
-| [] -> Some (BC 0)
-| r :: rs' ->
-  (match gsize rs' with
-   | Some h ->
-     if generative r
-     then (match rule_hsize r with
-           | Some hr -> Some (BMax (hr, h))
-           | None -> None)
-     else Some h
-   | None -> None)
-
-(** val nsize : rule list -> bexp option **)
-
-let rec nsize = function
-| [] -> Some (BC 0)
-| r :: rs' ->
-  (match rule_hsize r with
-   | Some hr ->
-     (match nsize rs' with
-      | Some h -> Some (BMax (hr, h))
-      | None -> None)
-   | None -> None)
-
-(** val plen : pat list -> int **)
-
-let rec plen = function
-| [] -> 0
-| p :: ps' ->
-  (match p with
-   | PVar x -> Nat.max (String.length x) (plen ps')
-   | _ -> plen ps')
-
-(** val mp_cost : int -> pat list -> bexp **)
-
-let mp_cost k ps =
-  BAdd ((BC
-    (add (Stdlib.Int.succ 0)
-      (mul (length ps)
-        (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
-          (mul (add (add (Stdlib.Int.succ 0) k) (length ps))
-            (add (Stdlib.Int.succ 0) (plen ps))))))),
-    (BMul ((BC (length ps)), (BV 0))))
-
-(** val lits_cost :
-    int -> (string * shape) list -> literal list -> bexp option **)
-
-let rec lits_cost n0 g = function
-| [] -> Some (BC (Stdlib.Int.succ 0))
-| l0 :: ls' ->
-  (match l0 with
-   | LPos (r, ps) ->
-     (match lits_cost n0
-              (app (map (fun x -> (x, (SL (BV 0)))) (pat_vars ps)) g) ls' with
-      | Some c ->
-        Some (BMul ((BV (Stdlib.Int.succ 0)), (BAdd ((BC
-          (add (Stdlib.Int.succ 0) (String.length r))), (BAdd
-          ((mp_cost (length g) ps), (BAdd (c,
-          (bpow (BV (Stdlib.Int.succ 0)) (npos ls'))))))))))
-      | None -> None)
-   | LNeg (r, ps) ->
-     (match lits_cost n0 g ls' with
-      | Some c ->
-        Some (BAdd ((BMul ((BV (Stdlib.Int.succ 0)), (BAdd ((BC
-          (add (Stdlib.Int.succ 0) (String.length r))),
-          (mp_cost (length g) ps))))), c))
-      | None -> None)
-   | LBind (x, e) ->
-     (match ebound n0 g e with
-      | Some p ->
-        let (s, ce) = p in
-        (match lits_cost n0 ((x, s) :: g) ls' with
-         | Some c -> Some (BAdd (ce, c))
-         | None -> None)
-      | None -> None)
-   | LGuard e ->
-     (match ebound n0 g e with
-      | Some p ->
-        let (_, ce) = p in
-        (match lits_cost n0 g ls' with
-         | Some c -> Some (BAdd (ce, c))
-         | None -> None)
-      | None -> None))
-
-(** val exprs_cost :
-    int -> (string * shape) list -> expr list -> bexp option **)
-
-let rec exprs_cost n0 g = function
-| [] -> Some (BC 0)
-| e :: es' ->
-  (match ebound n0 g e with
-   | Some p ->
-     let (_, c) = p in
-     (match exprs_cost n0 g es' with
-      | Some t0 -> Some (BAdd (c, t0))
-      | None -> None)
-   | None -> None)
-
-(** val plain_cost : rule -> bexp option **)
-
-let plain_cost r =
-  match lits_cost (Stdlib.Int.succ (Stdlib.Int.succ 0)) [] r.body with
-  | Some cb ->
-    (match lits_shapes (Stdlib.Int.succ (Stdlib.Int.succ 0)) [] r.body with
-     | Some g ->
-       (match exprs_cost (Stdlib.Int.succ (Stdlib.Int.succ 0)) g r.head_args with
-        | Some ch ->
-          Some (BAdd (cb, (BMul
-            ((bpow (BV (Stdlib.Int.succ 0)) (npos r.body)), (BAdd (ch, (BC
-            (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
-        | None -> None)
-     | None -> None)
-  | None -> None
-
-(** val agg_cost : rule -> expr -> bexp option **)
-
-let agg_cost r e =
-  match lits_cost (Stdlib.Int.succ (Stdlib.Int.succ 0)) [] r.body with
-  | Some cb ->
-    (match lits_shapes (Stdlib.Int.succ (Stdlib.Int.succ 0)) [] r.body with
-     | Some g ->
-       (match exprs_cost (Stdlib.Int.succ (Stdlib.Int.succ 0)) g r.head_args with
-        | Some ch ->
-          (match shapes_of (Stdlib.Int.succ (Stdlib.Int.succ 0)) g r.head_args with
-           | Some ss ->
-             (match ebound (Stdlib.Int.succ (Stdlib.Int.succ 0)) g e with
-              | Some p ->
-                let (se, ce) = p in
-                let p0 = bpow (BV (Stdlib.Int.succ 0)) (npos r.body) in
-                let kS = BAdd ((BC
-                  (add (Stdlib.Int.succ 0) (length r.head_args))), (BMul ((BC
-                  (length r.head_args)), (maxl (map flat ss)))))
-                in
-                let vS = flat se in
-                Some (BAdd (cb, (BAdd ((BMul (p0, (BAdd (ch, (BAdd (ce, (BC
-                (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))), (BMul (p0,
-                (BAdd ((BMul (p0, (BAdd (kS, (BC (Stdlib.Int.succ 0)))))),
-                (BAdd ((BMul (p0, (BAdd ((BC (Stdlib.Int.succ 0)), (BMul (p0,
-                (BAdd ((BC (Stdlib.Int.succ 0)), vS)))))))), (BAdd ((BC
-                (length r.head_args)), (BAdd (p0, (BC (Stdlib.Int.succ
-                (Stdlib.Int.succ 0)))))))))))))))))
-              | None -> None)
-           | None -> None)
-        | None -> None)
-     | None -> None)
-  | None -> None
-
-(** val rule_cost : rule -> bexp option **)
-
-let rule_cost r =
-  match r.ragg with
-  | Some e -> agg_cost r e
-  | None -> plain_cost r
-
-(** val rules_cost : rule list -> bexp list option **)
-
-let rec rules_cost = function
-| [] -> Some []
-| r :: rs' ->
-  (match rule_cost r with
-   | Some c ->
-     (match rules_cost rs' with
-      | Some cs -> Some (c :: cs)
-      | None -> None)
-   | None -> None)
+let amax d =
+  fold_right (fun f m -> Nat.max (length (snd f)) m) 0 d
 
 (** val nmax : db -> int **)
 
 let nmax d =
   fold_right (fun f m -> Nat.max (String.length (fst f)) m) 0 d
-
-(** val hname : rule list -> int **)
-
-let hname rs =
-  fold_right (fun r m -> Nat.max (String.length r.head) m) 0 rs
-
-(** val ro_cost : rule list -> int **)
-
-let ro_cost rs =
-  add (Stdlib.Int.succ 0)
-    (mul (list_sum (map (fun r -> length r.body) rs))
-      (add (Stdlib.Int.succ 0)
-        (mul (length rs) (add (Stdlib.Int.succ 0) (hname rs)))))
-
-(** val dname : reldecl list -> int **)
-
-let dname d =
-  fold_right (fun dc m -> Nat.max (String.length dc.rname) m) 0 d
-
-(** val role_cost : reldecl list -> int **)
-
-let role_cost d =
-  add (Stdlib.Int.succ 0) (mul (length d) (add (Stdlib.Int.succ 0) (dname d)))
 
 (** val within : db -> int -> int -> int -> int -> bool **)
 
@@ -7157,176 +9212,10 @@ let within d n0 a s l0 =
     ((&&) ((&&) ((<=) (length d) n0) ((<=) (amax d) a)) ((<=) (dsize d) s))
     ((<=) (nmax d) l0)
 
-(** val fits : db -> int -> int -> int -> bool **)
+(** val db_fits : db -> int -> int -> int -> bool **)
 
-let fits d a s l0 =
+let db_fits d a s l0 =
   (&&) ((&&) ((<=) (amax d) a) ((<=) (dsize d) s)) ((<=) (nmax d) l0)
-
-(** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
-
-let rec bevalN sg = function
-| BC k -> N.of_nat k
-| BV i -> sg i
-| BAdd (p0, q) -> N.add (bevalN sg p0) (bevalN sg q)
-| BMul (p0, q) -> N.mul (bevalN sg p0) (bevalN sg q)
-| BMax (p0, q) -> N.max (bevalN sg p0) (bevalN sg q)
-
-(** val sg2N :
-    Big_int_Z.big_int -> Big_int_Z.big_int -> int -> Big_int_Z.big_int **)
-
-let sg2N s n0 i =
-  if (=) i 0 then s else n0
-
-(** val sumN : Big_int_Z.big_int list -> Big_int_Z.big_int **)
-
-let sumN l0 =
-  fold_right N.add Big_int_Z.zero_big_int l0
-
-(** val gcountN : rule list -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-let gcountN rs nB =
-  sumN
-    (map (fun r -> N.pow nB (N.of_nat (npos r.body))) (filter generative rs))
-
-(** val ucountN :
-    rule list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-let ucountN rs nB aB =
-  N.add (N.add nB (gcountN rs nB))
-    (sumN
-      (map (fun r ->
-        N.pow
-          (N.add
-            (N.add (N.mul aB nB) (N.mul (N.of_nat (hmax rs)) (gcountN rs nB)))
-            (N.of_nat (length (consts rs))))
-          (N.of_nat (length r.head_args)))
-        (filter (fun r -> negb (generative r)) rs)))
-
-(** val usizeN :
-    rule list -> bexp -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int **)
-
-let usizeN rs h s n0 =
-  N.max s (N.max (bevalN (sg2N s n0) h) (N.of_nat (vmax (consts rs))))
-
-(** val ncountN : rule list -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-let ncountN rs n0 =
-  sumN (map (fun r -> N.pow n0 (N.of_nat (npos r.body))) rs)
-
-(** val fboundN :
-    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int **)
-
-let fboundN l0 a sz =
-  N.add l0
-    (N.add Big_int_Z.unit_big_int (N.mul a (N.add Big_int_Z.unit_big_int sz)))
-
-(** val rsumN :
-    (int -> Big_int_Z.big_int) -> bexp list -> Big_int_Z.big_int **)
-
-let rsumN sg cs =
-  sumN (map (bevalN sg) cs)
-
-(** val round_costN :
-    rule list -> bexp list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-let round_costN rs cs l0 a sz nn =
-  N.add
-    (N.add (N.add (rsumN (sg2N sz nn) cs) (ncountN rs nn))
-      (N.mul (ncountN rs nn)
-        (N.add Big_int_Z.unit_big_int
-          (N.mul (N.add (ncountN rs nn) nn)
-            (N.add Big_int_Z.unit_big_int (fboundN l0 a sz))))))
-    (N.add (N.add (ncountN rs nn) nn) nn)
-
-(** val scostN :
-    rule list list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int option **)
-
-let rec scostN ss n0 a sz l0 =
-  match ss with
-  | [] -> Some Big_int_Z.zero_big_int
-  | s :: ss' ->
-    (match rules_cost s with
-     | Some cs ->
-       (match gsize s with
-        | Some h ->
-          let u = ucountN s n0 a in
-          let su = usizeN s h sz n0 in
-          let r =
-            round_costN s cs (N.max l0 (N.of_nat (hname s)))
-              (N.max a (N.of_nat (hmax s))) su u
-          in
-          (match scostN ss' u (N.max a (N.of_nat (hmax s))) su
-                   (N.max l0 (N.of_nat (hname s))) with
-           | Some t0 ->
-             Some
-               (N.add
-                 (N.add (N.of_nat (ro_cost s))
-                   (N.mul (N.add u Big_int_Z.unit_big_int) r))
-                 t0)
-           | None -> None)
-        | None -> None)
-     | None -> None)
-
-(** val sboundN :
-    rule list list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int ->
-    ((Big_int_Z.big_int * Big_int_Z.big_int) * Big_int_Z.big_int) option **)
-
-let rec sboundN ss n0 a s =
-  match ss with
-  | [] -> Some ((n0, a), s)
-  | s0 :: ss' ->
-    (match gsize s0 with
-     | Some h ->
-       sboundN ss' (ucountN s0 n0 a) (N.max a (N.of_nat (hmax s0)))
-         (usizeN s0 h s n0)
-     | None -> None)
-
-(** val tick_costN :
-    prog -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int -> Big_int_Z.big_int option **)
-
-let tick_costN p nn a s l0 =
-  match scostN p.strata nn a s l0 with
-  | Some t0 ->
-    (match sboundN p.strata nn a s with
-     | Some p0 ->
-       let (p1, s0) = p0 in
-       let (n0, _) = p1 in
-       (match rules_cost p.next_rules with
-        | Some cs ->
-          (match nsize p.next_rules with
-           | Some hn ->
-             let x = ncountN p.next_rules n0 in
-             Some
-             (N.add
-               (N.add
-                 (N.add
-                   (N.add
-                     (N.mul nn
-                       (N.add Big_int_Z.unit_big_int
-                         (N.mul nn
-                           (N.add Big_int_Z.unit_big_int (fboundN l0 a s)))))
-                     t0)
-                   (N.mul n0
-                     (N.add (N.of_nat (role_cost p.decls))
-                       Big_int_Z.unit_big_int)))
-                 (N.add (rsumN (sg2N s0 n0) cs) (ncountN p.next_rules n0)))
-               (N.mul x
-                 (N.add Big_int_Z.unit_big_int
-                   (N.mul x
-                     (N.add Big_int_Z.unit_big_int
-                       (fboundN (N.of_nat (hname p.next_rules))
-                         (N.of_nat (hmax p.next_rules))
-                         (bevalN (sg2N s0 n0) hn)))))))
-           | None -> None)
-        | None -> None)
-     | None -> None)
-  | None -> None
 
 (** val project : int list -> value list -> value option list **)
 
@@ -7439,6 +9328,9 @@ let unop_eq_dec a b =
   | OUpper -> (match b with
                | OUpper -> true
                | _ -> false)
+  | OCharLen -> (match b with
+                 | OCharLen -> true
+                 | _ -> false)
 
 (** val binop_eq_dec : binop -> binop -> bool **)
 
@@ -7628,6 +9520,7 @@ let is_int g = function
    | ONeg -> true
    | OStrLen -> true
    | OParseInt -> true
+   | OCharLen -> true
    | _ -> false)
 | TBin (o, _, _) ->
   (match o with
@@ -7739,11 +9632,20 @@ let rec extract t0 = function
   then (c, cls')
   else let (c', rest) = extract t0 cls' in (c', (c :: rest))
 
+(** val tc_first : tm list -> bool **)
+
+let tc_first = function
+| [] -> false
+| t0 :: _ -> (match t0 with
+              | TC _ -> true
+              | _ -> false)
+
 (** val add_eq : (tm * tm) -> tm list list -> tm list list **)
 
 let add_eq p cls =
   let (ca, rest) = extract (fst p) cls in
-  let (cb, rest') = extract (snd p) rest in (app ca cb) :: rest'
+  let (cb, rest') = extract (snd p) rest in
+  (if (&&) (tc_first cb) (negb (tc_first ca)) then app cb ca else app ca cb) :: rest'
 
 (** val eq_pairs : lit list -> (tm * tm) list **)
 
@@ -7764,9 +9666,9 @@ let eq_pairs lits =
 let classes lits =
   fold_right add_eq [] (eq_pairs lits)
 
-(** val consts0 : tm list -> value list **)
+(** val consts : tm list -> value list **)
 
-let consts0 c =
+let consts c =
   flat_map (fun t0 -> match t0 with
                       | TC v -> v :: []
                       | _ -> []) c
@@ -7774,7 +9676,7 @@ let consts0 c =
 (** val cls_clash : tm list -> bool **)
 
 let cls_clash c =
-  match consts0 c with
+  match consts c with
   | [] -> false
   | v :: vs -> existsb (fun w -> negb (value_eqb v w)) vs
 
@@ -7798,6 +9700,98 @@ let diseq_clash cls lits =
                             | _ -> false)
        | _ -> false))
     lits
+
+(** val subterms : tm -> tm list **)
+
+let rec subterms t0 =
+  t0 :: (match t0 with
+         | TUn (_, a) -> subterms a
+         | TBin (_, a, b) -> app (subterms a) (subterms b)
+         | TIf (c, _, _) -> subterms c
+         | _ -> [])
+
+(** val lit_tm : lit -> tm **)
+
+let lit_tm = function
+| LTrue t0 -> t0
+| LFalse t0 -> t0
+
+(** val with_subterms : tm list list -> tm list -> tm list list **)
+
+let with_subterms cls ts =
+  fold_left (fun acc t0 ->
+    if existsb (fun c -> existsb (tm_eqb t0) c) acc
+    then acc
+    else (t0 :: []) :: acc) ts cls
+
+(** val cong : tm list list -> tm -> tm -> bool **)
+
+let cong cls u w =
+  match u with
+  | TUn (o, a) ->
+    (match w with
+     | TUn (o', b) ->
+       (&&) (if unop_eq_dec o o' then true else false) (same_cls cls a b)
+     | _ -> false)
+  | TBin (o, a1, a2) ->
+    (match w with
+     | TBin (o', b1, b2) ->
+       (&&)
+         ((&&) (if binop_eq_dec o o' then true else false)
+           (same_cls cls a1 b1))
+         (same_cls cls a2 b2)
+     | _ -> false)
+  | _ -> false
+
+(** val cls_cong : tm list list -> tm list -> tm list -> bool **)
+
+let cls_cong cls c1 c2 =
+  existsb (fun u -> existsb (cong cls u) c2) c1
+
+(** val pick :
+    (tm list -> bool) -> tm list list -> (tm list * tm list list) option **)
+
+let rec pick p = function
+| [] -> None
+| c :: rest ->
+  if p c
+  then Some (c, rest)
+  else option_map (fun r -> ((fst r), (c :: (snd r)))) (pick p rest)
+
+(** val merge_one : tm list list -> tm list list -> tm list list option **)
+
+let rec merge_one all = function
+| [] -> None
+| c :: rest ->
+  (match pick (cls_cong all c) rest with
+   | Some p -> let (c2, rest') = p in Some ((app c c2) :: rest')
+   | None -> option_map (fun x -> c :: x) (merge_one all rest))
+
+(** val close : int -> tm list list -> tm list list **)
+
+let rec close n0 cls =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> cls)
+    (fun n' ->
+    match merge_one cls cls with
+    | Some cls' -> close n' cls'
+    | None -> cls)
+    n0
+
+(** val cc_classes : lit list -> tm list list **)
+
+let cc_classes lits =
+  let cls =
+    with_subterms (classes lits)
+      (flat_map (fun l0 -> subterms (lit_tm l0)) lits)
+  in
+  close (length cls) cls
+
+(** val theory_cc : lit list -> bool **)
+
+let theory_cc lits =
+  let cls = cc_classes lits in
+  (||) (existsb cls_clash cls) (diseq_clash cls lits)
 
 type poly0 = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
@@ -8468,6 +10462,12 @@ let theory0 g lits =
   (||) ((||) (existsb cls_clash cls) (diseq_clash cls lits))
     (fm_contra g cls lits)
 
+(** val is_tc : tm -> bool **)
+
+let is_tc = function
+| TC _ -> true
+| _ -> false
+
 (** val rep : tm list list -> tm -> tm **)
 
 let rep cls t0 =
@@ -8477,15 +10477,9 @@ let rep cls t0 =
                 | r :: _ -> r)
   | None -> t0
 
-(** val is_tc : tm -> bool **)
+(** val const_of : tm list list -> tm -> tm **)
 
-let is_tc = function
-| TC _ -> true
-| _ -> false
-
-(** val const_of0 : tm list list -> tm -> tm **)
-
-let const_of0 cls t0 = match t0 with
+let const_of cls t0 = match t0 with
 | TC _ -> t0
 | _ ->
   (match find (fun c -> existsb (tm_eqb t0) c) cls with
@@ -8497,7 +10491,7 @@ let const_of0 cls t0 = match t0 with
 (** val fold_un : tm list list -> unop -> tm -> tm **)
 
 let fold_un cls o a =
-  match const_of0 cls a with
+  match const_of cls a with
   | TC v -> (match eval_unop o v with
              | Some w -> TC w
              | None -> TUn (o, a))
@@ -8506,9 +10500,9 @@ let fold_un cls o a =
 (** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
 
 let fold_bin cls o a b =
-  match const_of0 cls a with
+  match const_of cls a with
   | TC v ->
-    (match const_of0 cls b with
+    (match const_of cls b with
      | TC w ->
        (match eval_binop o v w with
         | Some r -> TC r
@@ -8525,16 +10519,62 @@ let rec canon0 cls t0 = match t0 with
   rep cls (TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b)))
 | _ -> rep cls t0
 
+(** val canon_top : tm list list -> tm -> tm **)
+
+let canon_top cls t0 = match t0 with
+| TUn (o, a) -> fold_un cls o (canon0 cls a)
+| TBin (o, a, b) -> fold_bin cls o (canon0 cls a) (canon0 cls b)
+| TIf (c, a, b) -> TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b))
+| _ -> t0
+
 (** val canon_lit : tm list list -> lit -> lit **)
 
 let canon_lit cls = function
-| LTrue t0 -> LTrue (canon0 cls t0)
-| LFalse t0 -> LFalse (canon0 cls t0)
+| LTrue t0 -> LTrue (canon_top cls t0)
+| LFalse t0 -> LFalse (canon_top cls t0)
+
+(** val canon_lits : lit list -> lit list **)
+
+let canon_lits lits =
+  map (canon_lit (classes lits)) lits
 
 (** val theory : aenv -> lit list -> bool **)
 
 let theory g lits =
-  (||) (theory0 g lits) (theory0 g (map (canon_lit (classes lits)) lits))
+  (||) (theory0 g lits) (theory0 g (canon_lits lits))
+
+(** val is_app : tm -> bool **)
+
+let is_app = function
+| TUn (_, _) -> true
+| TBin (_, _, _) -> true
+| _ -> false
+
+(** val cc_worth : lit list -> bool **)
+
+let cc_worth lits =
+  existsb (fun l0 ->
+    match l0 with
+    | LTrue t0 ->
+      (match t0 with
+       | TBin (o, a, b) ->
+         (match o with
+          | OEq -> (||) (is_app a) (is_app b)
+          | _ -> false)
+       | _ -> false)
+    | LFalse t0 ->
+      (match t0 with
+       | TBin (o, a, b) ->
+         (match o with
+          | OEq -> (||) (is_app a) (is_app b)
+          | _ -> false)
+       | _ -> false))
+    lits
+
+(** val theory_full : aenv -> lit list -> bool **)
+
+let theory_full g lits =
+  (||) (theory g lits) ((&&) (cc_worth lits) (theory_cc lits))
 
 (** val is_or : hf -> bool **)
 
@@ -8626,6 +10666,231 @@ let rec pick_small = function
    | y :: r' ->
      if Nat.ltb (width y) (width x) then y :: (x :: r') else x :: (y :: r'))
 
+type bnd = (tm * Big_int_Z.big_int option) * Big_int_Z.big_int option
+
+(** val const_int : tm -> Big_int_Z.big_int option **)
+
+let const_int = function
+| TC v -> (match v with
+           | VInt c -> Some c
+           | _ -> None)
+| _ -> None
+
+(** val right_bound :
+    bool -> binop -> tm -> Big_int_Z.big_int -> bnd option **)
+
+let right_bound pos o a c =
+  if pos
+  then (match o with
+        | OLt -> Some ((a, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
+        | OLe -> Some ((a, None), (Some c))
+        | OEq -> Some ((a, (Some c)), (Some c))
+        | _ -> None)
+  else (match o with
+        | OLt -> Some ((a, (Some c)), None)
+        | OLe -> Some ((a, (Some (Z.add c Big_int_Z.unit_big_int))), None)
+        | _ -> None)
+
+(** val left_bound :
+    bool -> binop -> Big_int_Z.big_int -> tm -> bnd option **)
+
+let left_bound pos o c b =
+  if pos
+  then (match o with
+        | OLt -> Some ((b, (Some (Z.add c Big_int_Z.unit_big_int))), None)
+        | OLe -> Some ((b, (Some c)), None)
+        | OEq -> Some ((b, (Some c)), (Some c))
+        | _ -> None)
+  else (match o with
+        | OLt -> Some ((b, None), (Some c))
+        | OLe -> Some ((b, None), (Some (Z.sub c Big_int_Z.unit_big_int)))
+        | _ -> None)
+
+(** val split_off : tm -> tm * Big_int_Z.big_int **)
+
+let split_off b = match b with
+| TBin (o, x, y) ->
+  (match o with
+   | OAdd ->
+     (match const_int y with
+      | Some c -> (x, c)
+      | None -> (b, Big_int_Z.zero_big_int))
+   | OSub ->
+     (match const_int y with
+      | Some c -> (x, (Z.opp c))
+      | None -> (b, Big_int_Z.zero_big_int))
+   | _ -> (b, Big_int_Z.zero_big_int))
+| _ -> (b, Big_int_Z.zero_big_int)
+
+(** val diff_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let diff_bound g pos o a b =
+  let (b', c) = split_off b in
+  if match o with
+     | OLt -> true
+     | OLe -> true
+     | OEq -> (||) (is_int g a) (is_int g b)
+     | _ -> false
+  then right_bound pos o (TBin (OSub, a, b')) c
+  else None
+
+(** val cmp_bound : aenv -> bool -> binop -> tm -> tm -> bnd option **)
+
+let cmp_bound g pos o a b =
+  match const_int b with
+  | Some c -> right_bound pos o a c
+  | None ->
+    (match const_int a with
+     | Some c -> left_bound pos o c b
+     | None -> diff_bound g pos o a b)
+
+(** val bmin :
+    Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+    option **)
+
+let bmin a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> Some (Z.min x y)
+               | None -> None)
+  | None -> None
+
+(** val bmax :
+    Big_int_Z.big_int option -> Big_int_Z.big_int option -> Big_int_Z.big_int
+    option **)
+
+let bmax a b =
+  match a with
+  | Some x -> (match b with
+               | Some y -> Some (Z.max x y)
+               | None -> None)
+  | None -> None
+
+(** val bfind : tm -> bnd list -> bnd option **)
+
+let rec bfind t0 = function
+| [] -> None
+| b :: r ->
+  let (p, _) = b in
+  let (u, _) = p in if tm_eqb t0 u then Some b else bfind t0 r
+
+(** val bjoin : bnd list -> bnd list -> bnd list **)
+
+let bjoin xs ys =
+  flat_map (fun b ->
+    let (y, h) = b in
+    let (t0, l0) = y in
+    (match bfind t0 ys with
+     | Some b0 ->
+       let (p, h') = b0 in
+       let (_, l') = p in ((t0, (bmin l0 l')), (bmax h h')) :: []
+     | None -> []))
+    xs
+
+(** val tm_bound : aenv -> bool -> tm -> bnd list **)
+
+let rec tm_bound g pos = function
+| TBin (o, a, b) ->
+  (match o with
+   | OAnd ->
+     if pos
+     then app (tm_bound g true a) (tm_bound g true b)
+     else bjoin (tm_bound g false a) (tm_bound g false b)
+   | OOr ->
+     if pos
+     then bjoin (tm_bound g true a) (tm_bound g true b)
+     else app (tm_bound g false a) (tm_bound g false b)
+   | _ -> (match cmp_bound g pos o a b with
+           | Some x -> x :: []
+           | None -> []))
+| _ -> []
+
+(** val lit_bound : aenv -> lit -> bnd list **)
+
+let lit_bound g = function
+| LTrue t0 -> tm_bound g true t0
+| LFalse t0 -> tm_bound g false t0
+
+(** val hull : aenv -> hf -> bnd list **)
+
+let rec hull g = function
+| HL l0 -> lit_bound g l0
+| HA (a, b) -> app (hull g a) (hull g b)
+| HO (a, b) -> bjoin (hull g a) (hull g b)
+| _ -> []
+
+(** val bnd_lits : bnd -> lit list **)
+
+let bnd_lits = function
+| (p, hi) ->
+  let (t0, lo) = p in
+  app
+    (match lo with
+     | Some l0 -> (LTrue (TBin (OLe, (TC (VInt l0)), t0))) :: []
+     | None -> [])
+    (match hi with
+     | Some h -> (LTrue (TBin (OLe, t0, (TC (VInt h))))) :: []
+     | None -> [])
+
+(** val lit_eqb : lit -> lit -> bool **)
+
+let lit_eqb a b =
+  match a with
+  | LTrue x -> (match b with
+                | LTrue y -> tm_eqb x y
+                | LFalse _ -> false)
+  | LFalse x -> (match b with
+                 | LTrue _ -> false
+                 | LFalse y -> tm_eqb x y)
+
+(** val new_bounds : aenv -> lit list -> hf list -> lit list **)
+
+let new_bounds g lits todo =
+  filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
+    (flat_map bnd_lits (flat_map (hull g) todo))
+
+(** val hf_atoms : hf -> atom list **)
+
+let rec hf_atoms = function
+| HL l0 -> lit_atoms l0
+| HA (a, b) -> app (hf_atoms a) (hf_atoms b)
+| HO (a, b) -> app (hf_atoms a) (hf_atoms b)
+| _ -> []
+
+(** val touches_h : atom list -> hf -> bool **)
+
+let touches_h xs h =
+  existsb (fun a -> atom_in a xs) (hf_atoms h)
+
+(** val comp_reach : int -> atom list -> lit list -> hf list -> atom list **)
+
+let rec comp_reach n0 xs lits hs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> xs)
+    (fun n' ->
+    let more =
+      filter (fun a -> negb (atom_in a xs))
+        (app (flat_map lit_atoms (filter (touches xs) lits))
+          (flat_map hf_atoms (filter (touches_h xs) hs)))
+    in
+    (match more with
+     | [] -> xs
+     | _ :: _ -> comp_reach n' (app xs more) lits hs))
+    n0
+
+(** val split_comp :
+    lit list -> hf list -> ((lit list * hf list) * hf list) option **)
+
+let split_comp lits ps = match ps with
+| [] -> None
+| h0 :: tl0 ->
+  let xs = comp_reach (add (length lits) (length ps)) (hf_atoms h0) lits ps in
+  (match filter (fun h -> negb (touches_h xs h)) tl0 with
+   | [] -> None
+   | h :: l0 ->
+     Some (((filter (touches xs) lits), (h0 :: (filter (touches_h xs) tl0))),
+       (h :: l0)))
+
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
 
@@ -8637,7 +10902,7 @@ let rec refute_go fuel budget g lits todo =
       (fun _ -> ((Some (gave_up :: lits)), 0))
       (fun k ->
       match todo with
-      | [] -> ((if theory g lits then None else Some lits), k)
+      | [] -> ((if theory_full g lits then None else Some lits), k)
       | h :: rest ->
         (match h with
          | HT -> refute_go n0 k g lits rest
@@ -8654,26 +10919,49 @@ let rec refute_go fuel budget g lits todo =
                     (app (filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k)
-                else let ps = map (prune g lits) ((HO (a, b)) :: rest) in
-                     if existsb is_hf ps
-                     then (None, k)
-                     else if existsb (fun x -> negb (is_or x)) ps
-                          then refute_go n0 k g lits
-                                 (app (filter (fun x -> negb (is_or x)) ps)
-                                   (filter is_or ps))
-                          else (match pick_small ps with
-                                | [] -> ((Some lits), k)
-                                | h0 :: rest' ->
-                                  (match h0 with
-                                   | HO (a', b') ->
-                                     let (o, k') =
-                                       refute_go n0 k g lits (a' :: rest')
-                                     in
+                else (match new_bounds g lits ((HO (a, b)) :: rest) with
+                      | [] ->
+                        let ps = map (prune g lits) ((HO (a, b)) :: rest) in
+                        if existsb is_hf ps
+                        then (None, k)
+                        else if existsb (fun x -> negb (is_or x)) ps
+                             then refute_go n0 k g lits
+                                    (app
+                                      (filter (fun x -> negb (is_or x)) ps)
+                                      (filter is_or ps))
+                             else (match split_comp lits ps with
+                                   | Some p ->
+                                     let (p0, rt) = p in
+                                     let (cl, ct) = p0 in
+                                     let (o, k') = refute_go n0 k g cl ct in
                                      (match o with
-                                      | Some w -> ((Some w), k')
-                                      | None ->
-                                        refute_go n0 k' g lits (b' :: rest'))
-                                   | _ -> ((Some lits), k)))))
+                                      | Some w ->
+                                        let (o0, k'') =
+                                          refute_go n0 k' g lits rt
+                                        in
+                                        (match o0 with
+                                         | Some w2 -> ((Some (app w w2)), k'')
+                                         | None -> (None, k''))
+                                      | None -> (None, k'))
+                                   | None ->
+                                     (match pick_small ps with
+                                      | [] -> ((Some lits), k)
+                                      | h0 :: rest' ->
+                                        (match h0 with
+                                         | HO (a', b') ->
+                                           let (o, k') =
+                                             refute_go n0 k g lits
+                                               (a' :: rest')
+                                           in
+                                           (match o with
+                                            | Some w -> ((Some w), k')
+                                            | None ->
+                                              refute_go n0 k' g lits
+                                                (b' :: rest'))
+                                         | _ -> ((Some lits), k))))
+                      | l0 :: l1 ->
+                        refute_go n0 k g (app (l0 :: l1) lits) ((HO (a,
+                          b)) :: rest))))
       budget)
     fuel
 
@@ -8745,13 +11033,13 @@ let rec body_hyps i j = function
   (match l0 with
    | LPos (r, ps) ->
      app (inst_hyps i j r ps) (body_hyps i (Stdlib.Int.succ j) ls')
-   | LNeg (_, _) -> body_hyps i j ls'
    | LBind (x, e) ->
      (match tr rule_map e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (AV x)), t0)))) :: (body_hyps i j ls')
       | None -> body_hyps i j ls')
-   | LGuard e -> (guard_hf rule_map e) :: (body_hyps i j ls'))
+   | LGuard e -> (guard_hf rule_map e) :: (body_hyps i j ls')
+   | _ -> body_hyps i j ls')
 
 (** val head_eqs : int -> expr list -> hf list **)
 
@@ -8847,9 +11135,9 @@ let prove_prop d i r g pr =
       ((neg_goal
          (pf_goal (col_map (fun x -> AH x) pr.pvars0) (insts r.body) pr.pbody)) :: []))
 
-(** val rule_props_ok : reldecl list -> props -> rule -> bool **)
+(** val rule_props_ok0 : reldecl list -> props -> rule -> bool **)
 
-let rule_props_ok d i r =
+let rule_props_ok0 d i r =
   match check_body d [] r.body with
   | Some g ->
     forallb (fun pr ->
@@ -8883,6 +11171,423 @@ let prop_wf d rp =
       ((&&) ((=) (length (snd rp).pvars0) (length d0.rcols))
         (pf_wf d (combine (snd rp).pvars0 d0.rcols) (snd rp).pbody))
       ((||) (negb (role_eqb d0.rrole State)) (pf_pure (snd rp).pbody))
+  | None -> false
+
+(** val elem_rel : rel **)
+
+let elem_rel =
+  "%elem"
+
+(** val elem_decl : reldecl **)
+
+let elem_decl =
+  { rname = elem_rel; rcols = (TInt :: []); rrole = Derived }
+
+(** val elem_prop : prop **)
+
+let elem_prop =
+  { pvars0 = ("v" :: []); pbody = (PfGuard (EBin (OLe, (EConst ((VInt
+    Big_int_Z.zero_big_int), TInt)), (EVar "v")))) }
+
+(** val pfst : expr -> expr **)
+
+let pfst e = match e with
+| EPair (a, _) -> a
+| _ -> EFst e
+
+(** val psnd : expr -> expr **)
+
+let psnd e = match e with
+| EPair (_, b) -> b
+| _ -> ESnd e
+
+(** val subst_path : string -> expr -> expr -> expr option **)
+
+let rec subst_path x e = function
+| EVar y ->
+  if (fun (a : string) b -> a == b || String.equal a b) y x
+  then Some e
+  else None
+| EFst a -> option_map pfst (subst_path x e a)
+| ESnd a -> option_map psnd (subst_path x e a)
+| _ -> None
+
+(** val fold_shape :
+    prop ->
+    (((((string * Big_int_Z.big_int) * Big_int_Z.big_int) * string) * string) * expr)
+    option **)
+
+let fold_shape pr =
+  match pr.pbody with
+  | PfGuard e ->
+    (match e with
+     | EBin (o, a0, b) ->
+       (match o with
+        | OLe ->
+          (match a0 with
+           | EConst (v, t0) ->
+             (match v with
+              | VInt z0 ->
+                (match t0 with
+                 | TInt ->
+                   (match b with
+                    | EFold (l0, i, x, a, b0) ->
+                      (match l0 with
+                       | EVar l1 ->
+                         (match i with
+                          | EConst (v0, t1) ->
+                            (match v0 with
+                             | VInt c ->
+                               (match t1 with
+                                | TInt ->
+                                  (match b0 with
+                                   | EBin (o0, a1, t2) ->
+                                     (match o0 with
+                                      | OAdd ->
+                                        (match a1 with
+                                         | EVar a' ->
+                                           if (&&)
+                                                ((&&)
+                                                  ((fun (a : string) b -> a == b || String.equal a b)
+                                                    a a')
+                                                  (negb
+                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                      x a)))
+                                                (Z.leb z0 c)
+                                           then Some (((((l1, z0), c), x),
+                                                  a), t2)
+                                           else None
+                                         | _ -> None)
+                                      | _ -> None)
+                                   | _ -> None)
+                                | _ -> None)
+                             | _ -> None)
+                          | _ -> None)
+                       | _ -> None)
+                    | _ -> None)
+                 | _ -> None)
+              | _ -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
+
+(** val last_is : string -> string list -> bool **)
+
+let last_is l0 vs =
+  match rev vs with
+  | [] -> false
+  | y :: rest ->
+    (&&) ((fun (a : string) b -> a == b || String.equal a b) y l0)
+      (negb
+        (existsb ((fun (a : string) b -> a == b || String.equal a b) l0) rest))
+
+(** val const_nonneg : expr -> bool **)
+
+let const_nonneg = function
+| EConst (v, t1) ->
+  (match v with
+   | VInt k ->
+     (match t1 with
+      | TInt -> Z.leb Big_int_Z.zero_big_int k
+      | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val elem_ok :
+    reldecl list -> props -> rule -> expr -> string -> expr -> bool **)
+
+let elem_ok d i r e x t0 =
+  match subst_path x e t0 with
+  | Some te ->
+    (match find_decl d elem_rel with
+     | Some _ -> false
+     | None ->
+       (match check_body (app d (elem_decl :: [])) [] r.body with
+        | Some g' ->
+          (&&)
+            ((&&)
+              (match typeof g' te with
+               | Some t1 -> (match t1 with
+                             | TInt -> true
+                             | _ -> false)
+               | None -> false)
+              (forallb (prop_wf (app d (elem_decl :: [])))
+                (app i ((elem_rel, elem_prop) :: []))))
+            (rule_props_ok0 (app d (elem_decl :: []))
+              (app i ((elem_rel, elem_prop) :: [])) { head = elem_rel;
+              head_args = (te :: []); rwhen = Now; body = r.body; ragg =
+              None })
+        | None -> false))
+  | None -> false
+
+(** val agg_fold_ok : reldecl list -> props -> rule -> prop -> bool **)
+
+let agg_fold_ok d i r pr =
+  match r.ragg with
+  | Some e ->
+    (match fold_shape pr with
+     | Some p ->
+       let (p0, t0) = p in
+       let (p1, _) = p0 in
+       let (p2, x) = p1 in
+       let (p3, _) = p2 in
+       let (l0, _) = p3 in
+       (&&) (last_is l0 pr.pvars0)
+         ((||) (const_nonneg t0) (elem_ok d i r e x t0))
+     | None -> false)
+  | None -> false
+
+(** val pat_vars0 : pat list -> string list option **)
+
+let rec pat_vars0 = function
+| [] -> Some []
+| p :: ps' ->
+  (match p with
+   | PVar x -> option_map (fun x0 -> x :: x0) (pat_vars0 ps')
+   | _ -> None)
+
+(** val pexpr_eq_dec : expr -> expr -> bool **)
+
+let rec pexpr_eq_dec e x =
+  match e with
+  | EVar x0 -> (match x with
+                | EVar x1 -> String.equal x0 x1
+                | _ -> false)
+  | EConst (v, t0) ->
+    (match x with
+     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | EUn (o, a) ->
+    (match x with
+     | EUn (o0, a0) -> if unop_eq_dec o o0 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EBin (o, a, b) ->
+    (match x with
+     | EBin (o0, a0, b0) ->
+       if binop_eq_dec o o0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | EPair (a, b) ->
+    (match x with
+     | EPair (a0, b0) ->
+       if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+     | _ -> false)
+  | EFst a -> (match x with
+               | EFst a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | ESnd a -> (match x with
+               | ESnd a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | EInl (tr0, a) ->
+    (match x with
+     | EInl (tr1, a0) ->
+       if ty_eq_dec tr0 tr1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EInr (tl0, a) ->
+    (match x with
+     | EInr (tl1, a0) ->
+       if ty_eq_dec tl0 tl1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | ECase (a, x0, l0, y, r) ->
+    (match x with
+     | ECase (a0, x1, l1, y0, r0) ->
+       if pexpr_eq_dec a a0
+       then if String.equal x0 x1
+            then if pexpr_eq_dec l0 l1
+                 then if String.equal y y0 then pexpr_eq_dec r r0 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | EIf (c, a, b) ->
+    (match x with
+     | EIf (c0, a0, b0) ->
+       if pexpr_eq_dec c c0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ELet (x0, a, b) ->
+    (match x with
+     | ELet (x1, a0, b0) ->
+       if String.equal x0 x1
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ENil t0 -> (match x with
+                | ENil t1 -> ty_eq_dec t0 t1
+                | _ -> false)
+  | ECons (h, tl0) ->
+    (match x with
+     | ECons (h0, tl1) ->
+       if pexpr_eq_dec h h0 then pexpr_eq_dec tl0 tl1 else false
+     | _ -> false)
+  | EFold (l0, i, x0, acc, b) ->
+    (match x with
+     | EFold (l1, i0, x1, acc0, b0) ->
+       if pexpr_eq_dec l0 l1
+       then if pexpr_eq_dec i i0
+            then if String.equal x0 x1
+                 then if String.equal acc acc0
+                      then pexpr_eq_dec b b0
+                      else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+
+(** val is_const_int : expr -> bool **)
+
+let is_const_int = function
+| EConst (v, t1) ->
+  (match v with
+   | VInt _ -> (match t1 with
+                | TInt -> true
+                | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val elem_term : string -> expr -> bool **)
+
+let elem_term x t0 =
+  (||) (is_const_int t0)
+    (match subst_path x (EVar x) t0 with
+     | Some _ -> true
+     | None -> false)
+
+(** val fold_rule_shape :
+    rule -> prop -> ((((((((rel * pat
+    list) * string) * Big_int_Z.big_int) * string) * string) * expr) * Big_int_Z.big_int) * string)
+    option **)
+
+let fold_rule_shape r pr =
+  match r.ragg with
+  | Some _ -> None
+  | None ->
+    (match r.body with
+     | [] -> None
+     | l0 :: l1 ->
+       (match l0 with
+        | LPos (a, ps) ->
+          (match l1 with
+           | [] ->
+             (match rev r.head_args with
+              | [] -> None
+              | e :: _ ->
+                (match e with
+                 | EFold (l2, i, x, a0, b) ->
+                   (match l2 with
+                    | EVar xr ->
+                      (match i with
+                       | EConst (v, t0) ->
+                         (match v with
+                          | VInt c ->
+                            (match t0 with
+                             | TInt ->
+                               (match b with
+                                | EBin (o, a1, t1) ->
+                                  (match o with
+                                   | OAdd ->
+                                     (match a1 with
+                                      | EVar a' ->
+                                        (match pr.pbody with
+                                         | PfGuard e0 ->
+                                           (match e0 with
+                                            | EBin (o0, a2, b0) ->
+                                              (match o0 with
+                                               | OLe ->
+                                                 (match a2 with
+                                                  | EConst (v0, t2) ->
+                                                    (match v0 with
+                                                     | VInt z0 ->
+                                                       (match t2 with
+                                                        | TInt ->
+                                                          (match b0 with
+                                                           | EVar sv ->
+                                                             if (fun (a : string) b -> a == b || String.equal a b)
+                                                                  a0 a'
+                                                             then Some
+                                                                    ((((((((a,
+                                                                    ps), xr),
+                                                                    c), x),
+                                                                    a0), t1),
+                                                                    z0), sv)
+                                                             else None
+                                                           | _ -> None)
+                                                        | _ -> None)
+                                                     | _ -> None)
+                                                  | _ -> None)
+                                               | _ -> None)
+                                            | _ -> None)
+                                         | _ -> None)
+                                      | _ -> None)
+                                   | _ -> None)
+                                | _ -> None)
+                             | _ -> None)
+                          | _ -> None)
+                       | _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ :: _ -> None)
+        | _ -> None))
+
+(** val fold_rule_ok : props -> rule -> prop -> bool **)
+
+let fold_rule_ok i r pr =
+  match fold_rule_shape r pr with
+  | Some p ->
+    let (p0, sv) = p in
+    let (p1, z0) = p0 in
+    let (p2, t0) = p1 in
+    let (p3, a) = p2 in
+    let (p4, x) = p3 in
+    let (p5, c) = p4 in
+    let (p6, xr) = p5 in
+    let (a0, ps) = p6 in
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            (negb ((fun (a : string) b -> a == b || String.equal a b) x a))
+            (elem_term x t0))
+          (last_is sv pr.pvars0))
+        (match pat_vars0 ps with
+         | Some ys -> last_is xr ys
+         | None -> false))
+      (existsb (fun pa ->
+        match fold_shape pa with
+        | Some p7 ->
+          let (p8, t') = p7 in
+          let (p9, a2) = p8 in
+          let (p10, x') = p9 in
+          let (p11, c') = p10 in
+          let (l0, z1) = p11 in
+          (&&)
+            ((&&)
+              ((&&)
+                ((&&) ((&&) (last_is l0 pa.pvars0) (Z.eqb c c'))
+                  ((fun (a : string) b -> a == b || String.equal a b) x x'))
+                ((fun (a : string) b -> a == b || String.equal a b) a a2))
+              (if pexpr_eq_dec t0 t' then true else false))
+            (Z.leb z0 z1)
+        | None -> false) (props_of i a0))
+  | None -> false
+
+(** val alt_ok : reldecl list -> props -> rule -> prop -> bool **)
+
+let alt_ok d i r pr =
+  (||) (agg_fold_ok d i r pr) (fold_rule_ok i r pr)
+
+(** val rule_props_ok : reldecl list -> props -> rule -> bool **)
+
+let rule_props_ok d i r =
+  match check_body d [] r.body with
+  | Some g ->
+    forallb (fun pr ->
+      match prove_prop d i r g pr with
+      | Some _ -> alt_ok d i r pr
+      | None -> true) (props_of i r.head)
   | None -> false
 
 (** val props_ok : prog -> props -> bool **)
@@ -8947,6 +11652,635 @@ let db_okb d d0 =
     match cols d (fst f) with
     | Some ts -> check_values (snd f) ts
     | None -> false) d0
+
+(** val user_name : string -> bool **)
+
+let user_name x =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ -> true)
+    (fun c _ -> negb ((=) c '%'))
+    x
+
+(** val ticks : int -> string **)
+
+let rec ticks k =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> "")
+    (fun k0 ->
+    (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('\'', (ticks k0)))
+    k
+
+(** val tmp : int -> string **)
+
+let tmp k =
+  (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('%', (ticks k))
+
+(** val wild : int -> string **)
+
+let wild k =
+  (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('%',
+    ((* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('w', (ticks k))))
+
+type sbin =
+| SAdd
+| SSub
+| SMul
+| SDiv
+| SMod
+| SLt
+| SLe
+| SGt
+| SGe
+| SEq
+| SNe
+| SAnd
+| SOr
+| SConcat
+
+type sexpr =
+| SVar of string
+| SConst of value * ty
+| SUn of unop * sexpr
+| SBin of sbin * sexpr * sexpr
+| SStarts of sexpr * sexpr
+| SPair of sexpr * sexpr
+| SFst of sexpr
+| SSnd of sexpr
+| SIf of sexpr * sexpr * sexpr
+| SLet of string * sexpr * sexpr
+| SNil of ty
+| SCons of sexpr * sexpr
+| SFold of sexpr * sexpr * string * string * sexpr
+| SInl of ty * sexpr
+| SInr of ty * sexpr
+| SCase of sexpr * string * sexpr * string * sexpr
+| SCall of string * sargs
+and sargs =
+| SANil
+| SACons of sexpr * sargs
+
+type sfns = (string * (string list * sexpr)) list
+
+(** val sbin_eval : sbin -> value -> value -> value option **)
+
+let sbin_eval o a b =
+  match o with
+  | SAdd ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.add x y))
+                  | _ -> None)
+     | _ -> None)
+  | SSub ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.sub x y))
+                  | _ -> None)
+     | _ -> None)
+  | SMul ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.mul x y))
+                  | _ -> None)
+     | _ -> None)
+  | SDiv ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VInt (Z.div x y))
+                  | _ -> None)
+     | _ -> None)
+  | SMod ->
+    (match a with
+     | VInt x ->
+       (match b with
+        | VInt y -> Some (VInt (Z.modulo x y))
+        | _ -> None)
+     | _ -> None)
+  | SLt ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.ltb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SLe ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.leb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SGt ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.gtb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SGe ->
+    (match a with
+     | VInt x -> (match b with
+                  | VInt y -> Some (VBool (Z.geb x y))
+                  | _ -> None)
+     | _ -> None)
+  | SEq -> Some (VBool (value_eqb a b))
+  | SNe -> Some (VBool (negb (value_eqb a b)))
+  | SAnd ->
+    (match a with
+     | VBool x ->
+       (match b with
+        | VBool y -> Some (VBool ((&&) x y))
+        | _ -> None)
+     | _ -> None)
+  | SOr ->
+    (match a with
+     | VBool x ->
+       (match b with
+        | VBool y -> Some (VBool ((||) x y))
+        | _ -> None)
+     | _ -> None)
+  | SConcat ->
+    (match a with
+     | VStr x -> (match b with
+                  | VStr y -> Some (VStr ((^) x y))
+                  | _ -> None)
+     | _ -> None)
+
+(** val fold_go :
+    (value -> value -> value option) -> value -> value -> value option **)
+
+let rec fold_go f vi = function
+| VNil -> Some vi
+| VCons (h, t0) ->
+  (match fold_go f vi t0 with
+   | Some va -> f h va
+   | None -> None)
+| _ -> None
+
+(** val seval : sfns -> int -> env -> sexpr -> value option **)
+
+let seval f =
+  let rec seval0 n0 e e0 =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match e0 with
+      | SVar x -> lookup e x
+      | SConst (v, _) -> Some v
+      | SUn (o, a) ->
+        (match seval0 n1 e a with
+         | Some v -> eval_unop o v
+         | None -> None)
+      | SBin (o, a, b) ->
+        (match seval0 n1 e a with
+         | Some x ->
+           (match seval0 n1 e b with
+            | Some y -> sbin_eval o x y
+            | None -> None)
+         | None -> None)
+      | SStarts (s, p) ->
+        (match seval0 n1 e s with
+         | Some v ->
+           (match v with
+            | VStr s0 ->
+              (match seval0 n1 e p with
+               | Some v0 ->
+                 (match v0 with
+                  | VStr p0 ->
+                    Some (VBool
+                      ((fun s1 s2 ->
+     let l1 = String.length s1 and l2 = String.length s2 in
+     l1 <= l2 && String.sub s2 0 l1 = s1)
+                        p0 s0))
+                  | _ -> None)
+               | None -> None)
+            | _ -> None)
+         | None -> None)
+      | SPair (a, b) ->
+        (match seval0 n1 e a with
+         | Some x ->
+           (match seval0 n1 e b with
+            | Some y -> Some (VPair (x, y))
+            | None -> None)
+         | None -> None)
+      | SFst a ->
+        (match seval0 n1 e a with
+         | Some v -> (match v with
+                      | VPair (x, _) -> Some x
+                      | _ -> None)
+         | None -> None)
+      | SSnd a ->
+        (match seval0 n1 e a with
+         | Some v -> (match v with
+                      | VPair (_, y) -> Some y
+                      | _ -> None)
+         | None -> None)
+      | SIf (c, a, b) ->
+        (match seval0 n1 e c with
+         | Some v ->
+           (match v with
+            | VBool b0 -> if b0 then seval0 n1 e a else seval0 n1 e b
+            | _ -> None)
+         | None -> None)
+      | SLet (x, a, b) ->
+        (match seval0 n1 e a with
+         | Some v -> seval0 n1 ((x, v) :: e) b
+         | None -> None)
+      | SNil _ -> Some VNil
+      | SCons (h, tl0) ->
+        (match seval0 n1 e h with
+         | Some x ->
+           (match seval0 n1 e tl0 with
+            | Some y -> Some (VCons (x, y))
+            | None -> None)
+         | None -> None)
+      | SFold (l0, i, x, acc, b) ->
+        (match seval0 n1 e l0 with
+         | Some vl ->
+           (match seval0 n1 e i with
+            | Some vi ->
+              fold_go (fun h va -> seval0 n1 ((x, h) :: ((acc, va) :: e)) b)
+                vi vl
+            | None -> None)
+         | None -> None)
+      | SInl (_, a) ->
+        (match seval0 n1 e a with
+         | Some v -> Some (VInl v)
+         | None -> None)
+      | SInr (_, a) ->
+        (match seval0 n1 e a with
+         | Some v -> Some (VInr v)
+         | None -> None)
+      | SCase (a, x, l0, y, r) ->
+        (match seval0 n1 e a with
+         | Some v0 ->
+           (match v0 with
+            | VInl v -> seval0 n1 ((x, v) :: e) l0
+            | VInr v -> seval0 n1 ((y, v) :: e) r
+            | _ -> None)
+         | None -> None)
+      | SCall (f0, args) ->
+        (match lookup f f0 with
+         | Some p ->
+           let (ps, body0) = p in
+           (match seval_args n1 e args with
+            | Some vs ->
+              if (=) (length ps) (length vs)
+              then seval0 n1 (combine ps vs) body0
+              else None
+            | None -> None)
+         | None -> None))
+      n0
+  and seval_args n0 e a =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match a with
+      | SANil -> Some []
+      | SACons (x, r) ->
+        (match seval0 n1 e x with
+         | Some v ->
+           (match seval_args n1 e r with
+            | Some vs -> Some (v :: vs)
+            | None -> None)
+         | None -> None))
+      n0
+  in seval0
+
+(** val sfv : sexpr -> string list **)
+
+let rec sfv = function
+| SVar x -> x :: []
+| SUn (_, a) -> sfv a
+| SBin (_, a, b) -> app (sfv a) (sfv b)
+| SStarts (a, b) -> app (sfv a) (sfv b)
+| SPair (a, b) -> app (sfv a) (sfv b)
+| SFst a -> sfv a
+| SSnd a -> sfv a
+| SIf (c, a, b) -> app (sfv c) (app (sfv a) (sfv b))
+| SLet (x, a, b) ->
+  app (sfv a)
+    (filter (fun y ->
+      negb ((fun (a : string) b -> a == b || String.equal a b) y x)) 
+      (sfv b))
+| SCons (a, b) -> app (sfv a) (sfv b)
+| SFold (l0, i, x, acc, b) ->
+  app (sfv l0)
+    (app (sfv i)
+      (filter (fun y ->
+        (&&) (negb ((fun (a : string) b -> a == b || String.equal a b) y x))
+          (negb ((fun (a : string) b -> a == b || String.equal a b) y acc)))
+        (sfv b)))
+| SInl (_, a) -> sfv a
+| SInr (_, a) -> sfv a
+| SCase (a, x, l0, y, r) ->
+  app (sfv a)
+    (app
+      (filter (fun z0 ->
+        negb ((fun (a : string) b -> a == b || String.equal a b) z0 x))
+        (sfv l0))
+      (filter (fun z0 ->
+        negb ((fun (a : string) b -> a == b || String.equal a b) z0 y))
+        (sfv r)))
+| SCall (_, args) -> sfv_args args
+| _ -> []
+
+(** val sfv_args : sargs -> string list **)
+
+and sfv_args = function
+| SANil -> []
+| SACons (x, r) -> app (sfv x) (sfv_args r)
+
+(** val tr_bin : sbin -> expr -> expr -> expr **)
+
+let tr_bin o a b =
+  match o with
+  | SAdd -> EBin (OAdd, a, b)
+  | SSub -> EBin (OSub, a, b)
+  | SMul -> EBin (OMul, a, b)
+  | SDiv -> EBin (ODiv, a, b)
+  | SMod -> EBin (OMod, a, b)
+  | SLt -> EBin (OLt, a, b)
+  | SLe -> EBin (OLe, a, b)
+  | SGt -> EBin (OLt, b, a)
+  | SGe -> EBin (OLe, b, a)
+  | SEq -> EBin (OEq, a, b)
+  | SNe -> EUn (ONot, (EBin (OEq, a, b)))
+  | SAnd -> EBin (OAnd, a, b)
+  | SOr -> EBin (OOr, a, b)
+  | SConcat -> EBin (OConcat, a, b)
+
+(** val bind_tmps : int -> expr list -> expr -> expr **)
+
+let rec bind_tmps k args b =
+  match args with
+  | [] -> b
+  | a :: r -> ELet ((tmp k), a, (bind_tmps (Stdlib.Int.succ k) r b))
+
+(** val bind_params : int -> string list -> expr -> expr **)
+
+let rec bind_params k ps b =
+  match ps with
+  | [] -> b
+  | p :: r -> bind_params (Stdlib.Int.succ k) r (ELet (p, (EVar (tmp k)), b))
+
+(** val closed_in : string list -> sexpr -> bool **)
+
+let closed_in ps body0 =
+  forallb (fun x ->
+    existsb ((fun (a : string) b -> a == b || String.equal a b) x) ps)
+    (sfv body0)
+
+(** val sxtr : sfns -> int -> sexpr -> expr option **)
+
+let sxtr f =
+  let rec sxtr0 n0 e =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match e with
+      | SVar x -> if user_name x then Some (EVar x) else None
+      | SConst (v, t0) -> Some (EConst (v, t0))
+      | SUn (o, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EUn (o, a'))
+         | None -> None)
+      | SBin (o, a, b) ->
+        (match sxtr0 n1 a with
+         | Some a' ->
+           (match sxtr0 n1 b with
+            | Some b' -> Some (tr_bin o a' b')
+            | None -> None)
+         | None -> None)
+      | SStarts (s, p) ->
+        (match sxtr0 n1 s with
+         | Some s' ->
+           (match sxtr0 n1 p with
+            | Some p' -> Some (EBin (OPrefix, p', s'))
+            | None -> None)
+         | None -> None)
+      | SPair (a, b) ->
+        (match sxtr0 n1 a with
+         | Some a' ->
+           (match sxtr0 n1 b with
+            | Some b' -> Some (EPair (a', b'))
+            | None -> None)
+         | None -> None)
+      | SFst a ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EFst a')
+         | None -> None)
+      | SSnd a ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (ESnd a')
+         | None -> None)
+      | SIf (c, a, b) ->
+        (match sxtr0 n1 c with
+         | Some c' ->
+           (match sxtr0 n1 a with
+            | Some a' ->
+              (match sxtr0 n1 b with
+               | Some b' -> Some (EIf (c', a', b'))
+               | None -> None)
+            | None -> None)
+         | None -> None)
+      | SLet (x, a, b) ->
+        if user_name x
+        then (match sxtr0 n1 a with
+              | Some a' ->
+                (match sxtr0 n1 b with
+                 | Some b' -> Some (ELet (x, a', b'))
+                 | None -> None)
+              | None -> None)
+        else None
+      | SNil t0 -> Some (ENil t0)
+      | SCons (h, tl0) ->
+        (match sxtr0 n1 h with
+         | Some h' ->
+           (match sxtr0 n1 tl0 with
+            | Some t' -> Some (ECons (h', t'))
+            | None -> None)
+         | None -> None)
+      | SFold (l0, i, x, acc, b) ->
+        if (&&) (user_name x) (user_name acc)
+        then (match sxtr0 n1 l0 with
+              | Some l' ->
+                (match sxtr0 n1 i with
+                 | Some i' ->
+                   (match sxtr0 n1 b with
+                    | Some b' -> Some (EFold (l', i', x, acc, b'))
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+        else None
+      | SInl (t0, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EInl (t0, a'))
+         | None -> None)
+      | SInr (t0, a) ->
+        (match sxtr0 n1 a with
+         | Some a' -> Some (EInr (t0, a'))
+         | None -> None)
+      | SCase (a, x, l0, y, r) ->
+        if (&&) (user_name x) (user_name y)
+        then (match sxtr0 n1 a with
+              | Some a' ->
+                (match sxtr0 n1 l0 with
+                 | Some l' ->
+                   (match sxtr0 n1 r with
+                    | Some r' -> Some (ECase (a', x, l', y, r'))
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+        else None
+      | SCall (f0, args) ->
+        (match lookup f f0 with
+         | Some p ->
+           let (ps, body0) = p in
+           if (&&) (forallb user_name ps) (closed_in ps body0)
+           then (match sxtr0 n1 body0 with
+                 | Some body' ->
+                   (match sxtr_args n1 args with
+                    | Some args' ->
+                      if (=) (length ps) (length args')
+                      then Some (bind_tmps 0 args' (bind_params 0 ps body'))
+                      else None
+                    | None -> None)
+                 | None -> None)
+           else None
+         | None -> None))
+      n0
+  and sxtr_args n0 a =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> None)
+      (fun n1 ->
+      match a with
+      | SANil -> Some []
+      | SACons (x, r) ->
+        (match sxtr0 n1 x with
+         | Some x' ->
+           (match sxtr_args n1 r with
+            | Some r' -> Some (x' :: r')
+            | None -> None)
+         | None -> None))
+      n0
+  in sxtr0
+
+type sarg =
+| SAVar of string
+| SAWild
+| SAConst of value
+
+type spf =
+| SPGuard of sexpr
+| SPAtom of rel * sarg list
+| SPAnd of spf * spf
+| SPOr of spf * spf
+
+type sprop = string option list * spf
+
+(** val tr_sarg : sarg -> pat option **)
+
+let tr_sarg = function
+| SAVar x -> if user_name x then Some (PVar x) else None
+| SAWild -> Some PWild
+| SAConst c -> Some (PConst c)
+
+(** val tr_sargs : sarg list -> pat list option **)
+
+let rec tr_sargs = function
+| [] -> Some []
+| a :: r ->
+  (match tr_sarg a with
+   | Some p ->
+     (match tr_sargs r with
+      | Some ps -> Some (p :: ps)
+      | None -> None)
+   | None -> None)
+
+(** val tr_spf : sfns -> int -> spf -> pf option **)
+
+let rec tr_spf f n0 = function
+| SPGuard e ->
+  (match sxtr f n0 e with
+   | Some e' -> Some (PfGuard e')
+   | None -> None)
+| SPAtom (r, args) ->
+  (match tr_sargs args with
+   | Some ps -> Some (PfAtom (r, ps))
+   | None -> None)
+| SPAnd (a, b) ->
+  (match tr_spf f n0 a with
+   | Some a' ->
+     (match tr_spf f n0 b with
+      | Some b' -> Some (PfAnd (a', b'))
+      | None -> None)
+   | None -> None)
+| SPOr (a, b) ->
+  (match tr_spf f n0 a with
+   | Some a' ->
+     (match tr_spf f n0 b with
+      | Some b' -> Some (PfOr (a', b'))
+      | None -> None)
+   | None -> None)
+
+(** val col_names : int -> string option list -> string list **)
+
+let rec col_names k = function
+| [] -> []
+| o :: cs ->
+  (match o with
+   | Some x -> x :: (col_names (Stdlib.Int.succ k) cs)
+   | None -> (wild k) :: (col_names (Stdlib.Int.succ k) cs))
+
+(** val tr_sprop : sfns -> int -> sprop -> prop option **)
+
+let tr_sprop f n0 p =
+  if forallb (fun c -> match c with
+                       | Some x -> user_name x
+                       | None -> true)
+       (fst p)
+  then (match tr_spf f n0 (snd p) with
+        | Some b -> Some { pvars0 = (col_names 0 (fst p)); pbody = b }
+        | None -> None)
+  else None
+
+(** val col_index : string list -> string -> int option **)
+
+let rec col_index cols0 x =
+  match cols0 with
+  | [] -> None
+  | c :: cs ->
+    if (fun (a : string) b -> a == b || String.equal a b) x c
+    then Some 0
+    else (match col_index cs x with
+          | Some i -> Some (Stdlib.Int.succ i)
+          | None -> None)
+
+(** val tr_cols : string list -> string list -> int list option **)
+
+let rec tr_cols cols0 = function
+| [] -> Some []
+| x :: r ->
+  (match col_index cols0 x with
+   | Some i ->
+     (match tr_cols cols0 r with
+      | Some is -> Some (i :: is)
+      | None -> None)
+   | None -> None)
 
 (** val l : string -> char list **)
 
@@ -9171,10 +12505,1091 @@ let decode schemas s =
       | None -> None)
    | None -> None)
 
+(** val int_chars : Big_int_Z.big_int -> char list **)
+
+let int_chars z0 =
+  (fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+    (fun _ -> '0' :: [])
+    (fun p -> rev (map digit_char (pos_digits p)))
+    (fun p -> '-' :: (rev (map digit_char (pos_digits p))))
+    z0
+
 (** val name_ok : string -> bool **)
 
 let name_ok name =
   negb (existsb (fun c -> Char.equal c ' ') (l name))
+
+type json =
+| JNull
+| JBool of bool
+| JNum of Big_int_Z.big_int option
+| JStr of string
+| JArr of json list
+| JObj of (string * json) list
+
+(** val is_ws : char -> bool **)
+
+let is_ws c =
+  (||)
+    ((||)
+      ((||) (Char.equal c ' ')
+        (Char.equal c
+          (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))
+      (Char.equal c
+        (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))
+    (Char.equal c
+      (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))
+
+(** val ws : char list -> char list **)
+
+let rec ws l0 = match l0 with
+| [] -> []
+| c :: r -> if is_ws c then ws r else l0
+
+(** val code : char -> Big_int_Z.big_int **)
+
+let code c =
+  Big_int_Z.big_int_of_int (nat_of_ascii c)
+
+(** val hexv : char -> Big_int_Z.big_int option **)
+
+let hexv c =
+  let n0 = code c in
+  if (&&)
+       (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))) n0)
+       (Z.leb n0
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))))
+  then Some
+         (Z.sub n0 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2
+           ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+           Big_int_Z.unit_big_int))))))
+  else if (&&)
+            (Z.leb
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              Big_int_Z.unit_big_int)))))) n0)
+            (Z.leb n0 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              Big_int_Z.unit_big_int)))))))
+       then Some
+              (Z.sub n0
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                (Big_int_Z.mult_int_big_int 2
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+       else if (&&)
+                 (Z.leb
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+                   n0)
+                 (Z.leb n0 (Big_int_Z.mult_int_big_int 2
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+            then Some
+                   (Z.sub n0
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int))))))
+            else None
+
+(** val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option **)
+
+let hex4 a b c d =
+  match hexv a with
+  | Some w ->
+    (match hexv b with
+     | Some x ->
+       (match hexv c with
+        | Some y ->
+          (match hexv d with
+           | Some z0 ->
+             Some
+               (Z.add
+                 (Z.add
+                   (Z.add
+                     (Z.mul (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))))))) w)
+                     (Z.mul (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))) x))
+                   (Z.mul (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))
+                     y))
+                 z0)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | None -> None
+
+(** val byte : Big_int_Z.big_int -> char **)
+
+let byte z0 =
+  ascii_of_nat (Z.to_nat z0)
+
+(** val utf8_of : Big_int_Z.big_int -> char list **)
+
+let utf8_of cp =
+  if Z.ltb cp (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+  then (byte cp) :: []
+  else if Z.ltb cp (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+            Big_int_Z.unit_big_int)))))))))))
+       then (byte
+              (Z.add (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                Big_int_Z.unit_big_int)))))))
+                (Z.div cp (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))) :: (
+              (byte
+                (Z.add (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                  Big_int_Z.unit_big_int)))))))
+                  (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    Big_int_Z.unit_big_int))))))))) :: [])
+       else if Z.ltb cp (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 (Big_int_Z.mult_int_big_int 2
+                 Big_int_Z.unit_big_int))))))))))))))))
+            then (byte
+                   (Z.add (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int)))))))
+                     (Z.div cp (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int))))))))))))))) :: ((byte
+                                                                   (Z.add
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                    (Z.modulo
+                                                                    (Z.div cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: []))
+            else (byte
+                   (Z.add (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     Big_int_Z.unit_big_int)))))))
+                     (Z.div cp (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int))))))))))))))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo
+                         (Z.div cp (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           (Big_int_Z.mult_int_big_int 2
+                           Big_int_Z.unit_big_int)))))))))))))
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: ((byte
+                                                               (Z.add
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 Big_int_Z.unit_big_int)))))))
+                                                                 (Z.modulo
+                                                                   (Z.div cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int)))))))
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   (Big_int_Z.mult_int_big_int 2
+                                                                   Big_int_Z.unit_big_int))))))))) :: (
+                   (byte
+                     (Z.add (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       (Big_int_Z.mult_int_big_int 2
+                       Big_int_Z.unit_big_int)))))))
+                       (Z.modulo cp (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int))))))))) :: [])))
+
+(** val simple_esc : char -> char option **)
+
+let simple_esc c =
+  if Char.equal c '"'
+  then Some '"'
+  else if Char.equal c '\\'
+       then Some '\\'
+       else if Char.equal c '/'
+            then Some '/'
+            else if Char.equal c 'b'
+                 then Some
+                        (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ
+                          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                          0)))))))))
+                 else if Char.equal c 'f'
+                      then Some
+                             (ascii_of_nat (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               (Stdlib.Int.succ (Stdlib.Int.succ
+                               0)))))))))))))
+                      else if Char.equal c 'n'
+                           then Some
+                                  (ascii_of_nat (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ 0)))))))))))
+                           else if Char.equal c 'r'
+                                then Some
+                                       (ascii_of_nat (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         0))))))))))))))
+                                else if Char.equal c 't'
+                                     then Some
+                                            (ascii_of_nat (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ
+                                              (Stdlib.Int.succ 0))))))))))
+                                     else None
+
+(** val cons_all :
+    char list -> (char list * char list) option -> (char list * char list)
+    option **)
+
+let cons_all p = function
+| Some p0 -> let (s, r) = p0 in Some ((app p s), r)
+| None -> None
+
+(** val high : Big_int_Z.big_int -> bool **)
+
+let high cp =
+  (&&)
+    (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))) cp)
+    (Z.leb cp
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))))
+
+(** val low : Big_int_Z.big_int -> bool **)
+
+let low cp =
+  (&&)
+    (Z.leb (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))) cp)
+    (Z.leb cp
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))))))))))))
+
+(** val pstr : char list -> (char list * char list) option **)
+
+let rec pstr = function
+| [] -> None
+| c :: r ->
+  if Char.equal c '"'
+  then Some ([], r)
+  else if Char.equal c '\\'
+       then (match r with
+             | [] -> None
+             | e :: r1 ->
+               (match simple_esc e with
+                | Some b -> cons_all (b :: []) (pstr r1)
+                | None ->
+                  if Char.equal e 'u'
+                  then (match r1 with
+                        | [] -> None
+                        | h1 :: l1 ->
+                          (match l1 with
+                           | [] -> None
+                           | h2 :: l2 ->
+                             (match l2 with
+                              | [] -> None
+                              | h3 :: l3 ->
+                                (match l3 with
+                                 | [] -> None
+                                 | h4 :: r2 ->
+                                   (match hex4 h1 h2 h3 h4 with
+                                    | Some cp ->
+                                      if high cp
+                                      then (match r2 with
+                                            | [] -> None
+                                            | b1 :: l4 ->
+                                              (match l4 with
+                                               | [] -> None
+                                               | b2 :: l5 ->
+                                                 (match l5 with
+                                                  | [] -> None
+                                                  | k1 :: l6 ->
+                                                    (match l6 with
+                                                     | [] -> None
+                                                     | k2 :: l7 ->
+                                                       (match l7 with
+                                                        | [] -> None
+                                                        | k3 :: l8 ->
+                                                          (match l8 with
+                                                           | [] -> None
+                                                           | k4 :: r3 ->
+                                                             if (&&)
+                                                                  (Char.equal
+                                                                    b1 '\\')
+                                                                  (Char.equal
+                                                                    b2 'u')
+                                                             then (match 
+                                                                   hex4 k1 k2
+                                                                    k3 k4 with
+                                                                   | Some lo ->
+                                                                    if low lo
+                                                                    then 
+                                                                    cons_all
+                                                                    (utf8_of
+                                                                    (Z.add
+                                                                    (Z.add
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))))))))))
+                                                                    (Z.mul
+                                                                    (Z.sub cp
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    Big_int_Z.unit_big_int))))))))))))))))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))))))))))))
+                                                                    (Z.sub lo
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                    Big_int_Z.unit_big_int))))))))))))))))))
+                                                                    (pstr r3)
+                                                                    else None
+                                                                   | None ->
+                                                                    None)
+                                                             else None))))))
+                                      else if low cp
+                                           then None
+                                           else cons_all (utf8_of cp)
+                                                  (pstr r2)
+                                    | None -> None)))))
+                  else None))
+       else if Nat.ltb (nat_of_ascii c) (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))))))))))))))))))))))))
+            then None
+            else cons_all (c :: []) (pstr r)
+
+(** val int_part : char list -> (Big_int_Z.big_int * char list) option **)
+
+let int_part l0 = match l0 with
+| [] -> None
+| c :: r ->
+  if Char.equal c '-'
+  then (match dec_nat r with
+        | Some p -> let (z0, rest) = p in Some ((Z.opp z0), rest)
+        | None -> None)
+  else dec_nat l0
+
+(** val digits1 : char list -> char list option **)
+
+let digits1 l0 =
+  let (ds, rest) = take_digits l0 in
+  (match ds with
+   | [] -> None
+   | _ :: _ -> Some rest)
+
+(** val frac_exp : char list -> (bool * char list) option **)
+
+let frac_exp l0 =
+  let after_frac =
+    match l0 with
+    | [] -> Some (true, l0)
+    | c :: r ->
+      if Char.equal c '.'
+      then (match digits1 r with
+            | Some r' -> Some (false, r')
+            | None -> None)
+      else Some (true, l0)
+  in
+  (match after_frac with
+   | Some p ->
+     let (isint, l2) = p in
+     (match l2 with
+      | [] -> Some (isint, l2)
+      | c :: r ->
+        if (||) (Char.equal c 'e') (Char.equal c 'E')
+        then let r' =
+               match r with
+               | [] -> r
+               | s :: r2 ->
+                 if (||) (Char.equal s '+') (Char.equal s '-') then r2 else r
+             in
+             (match digits1 r' with
+              | Some r3 -> Some (false, r3)
+              | None -> None)
+        else Some (isint, l2))
+   | None -> None)
+
+(** val pnum : char list -> (json * char list) option **)
+
+let pnum l0 =
+  match int_part l0 with
+  | Some p ->
+    let (z0, r) = p in
+    (match frac_exp r with
+     | Some p0 ->
+       let (b, r') = p0 in
+       if b then Some ((JNum (Some z0)), r') else Some ((JNum None), r')
+     | None -> None)
+  | None -> None
+
+(** val lit0 : char list -> char list -> char list option **)
+
+let rec lit0 w l0 =
+  match w with
+  | [] -> Some l0
+  | a :: w' ->
+    (match l0 with
+     | [] -> None
+     | c :: l' -> if Char.equal a c then lit0 w' l' else None)
+
+(** val opens : char -> bool **)
+
+let opens c =
+  (||)
+    ((||)
+      ((||)
+        ((||) ((||) (Char.equal c '{') (Char.equal c '[')) (Char.equal c '"'))
+        (Char.equal c 't'))
+      (Char.equal c 'f'))
+    (Char.equal c 'n')
+
+(** val pv : int -> char list -> (json * char list) option **)
+
+let rec pv n0 l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match ws l0 with
+    | [] -> None
+    | c :: r ->
+      if opens c
+      then if Char.equal c '{'
+           then (match ws r with
+                 | [] -> None
+                 | d :: r' ->
+                   if Char.equal d '}'
+                   then Some ((JObj []), r')
+                   else pmem n1 (d :: r') [])
+           else if Char.equal c '['
+                then (match ws r with
+                      | [] -> None
+                      | d :: r' ->
+                        if Char.equal d ']'
+                        then Some ((JArr []), r')
+                        else pel n1 (d :: r') [])
+                else if Char.equal c '"'
+                     then (match pstr r with
+                           | Some p ->
+                             let (s, r') = p in
+                             Some ((JStr
+                             ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                               s)),
+                             r')
+                           | None -> None)
+                     else if Char.equal c 't'
+                          then (match lit0 ('r' :: ('u' :: ('e' :: []))) r with
+                                | Some r' -> Some ((JBool true), r')
+                                | None -> None)
+                          else if Char.equal c 'f'
+                               then (match lit0
+                                             ('a' :: ('l' :: ('s' :: ('e' :: []))))
+                                             r with
+                                     | Some r' -> Some ((JBool false), r')
+                                     | None -> None)
+                               else (match lit0 ('u' :: ('l' :: ('l' :: [])))
+                                             r with
+                                     | Some r' -> Some (JNull, r')
+                                     | None -> None)
+      else pnum (c :: r))
+    n0
+
+(** val pel : int -> char list -> json list -> (json * char list) option **)
+
+and pel n0 l0 acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match pv n1 l0 with
+    | Some p ->
+      let (v, r) = p in
+      (match ws r with
+       | [] -> None
+       | c :: r' ->
+         if Char.equal c ','
+         then pel n1 r' (v :: acc)
+         else if Char.equal c ']'
+              then Some ((JArr (rev (v :: acc))), r')
+              else None)
+    | None -> None)
+    n0
+
+(** val pmem :
+    int -> char list -> (string * json) list -> (json * char list) option **)
+
+and pmem n0 l0 acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n1 ->
+    match ws l0 with
+    | [] -> None
+    | c :: r ->
+      if Char.equal c '"'
+      then (match pstr r with
+            | Some p ->
+              let (k, r1) = p in
+              (match ws r1 with
+               | [] -> None
+               | d :: r2 ->
+                 if Char.equal d ':'
+                 then (match pv n1 r2 with
+                       | Some p0 ->
+                         let (v, r3) = p0 in
+                         (match ws r3 with
+                          | [] -> None
+                          | e :: r4 ->
+                            if Char.equal e ','
+                            then pmem n1 r4
+                                   ((((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                                       k),
+                                   v) :: acc)
+                            else if Char.equal e '}'
+                                 then Some ((JObj
+                                        (rev
+                                          ((((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                                              k),
+                                          v) :: acc))),
+                                        r4)
+                                 else None)
+                       | None -> None)
+                 else None)
+            | None -> None)
+      else None)
+    n0
+
+(** val jparse : string -> json option **)
+
+let jparse s =
+  let l0 = l s in
+  (match pv (Stdlib.Int.succ (length l0)) l0 with
+   | Some p ->
+     let (j, r) = p in (match ws r with
+                        | [] -> Some j
+                        | _ :: _ -> None)
+   | None -> None)
+
+(** val jval : ty -> json -> value option **)
+
+let jval t0 j =
+  match t0 with
+  | TBool -> (match j with
+              | JBool b -> Some (VBool b)
+              | _ -> None)
+  | TInt ->
+    (match j with
+     | JNum z0 -> (match z0 with
+                   | Some z1 -> Some (VInt z1)
+                   | None -> None)
+     | _ -> None)
+  | TStr -> (match j with
+             | JStr s -> Some (VStr s)
+             | _ -> None)
+  | _ -> None
+
+(** val named : string -> (string * json) list -> (string * json) list **)
+
+let named f kvs =
+  filter (fun kv ->
+    (fun (a : string) b -> a == b || String.equal a b) (fst kv) f) kvs
+
+(** val json_fields :
+    (string * ty) list -> (string * json) list -> value list option **)
+
+let rec json_fields fs kvs =
+  match fs with
+  | [] -> Some []
+  | p :: fs' ->
+    let (f, t0) = p in
+    (match named f kvs with
+     | [] -> None
+     | p0 :: l0 ->
+       let (_, j) = p0 in
+       (match l0 with
+        | [] ->
+          (match jval t0 j with
+           | Some v ->
+             (match json_fields fs' kvs with
+              | Some vs -> Some (v :: vs)
+              | None -> None)
+           | None -> None)
+        | _ :: _ -> None))
+
+(** val json_get : (string * ty) list -> string -> value list option **)
+
+let json_get fs s =
+  match jparse s with
+  | Some j -> (match j with
+               | JObj kvs -> json_fields fs kvs
+               | _ -> None)
+  | None -> None
+
+(** val hexd : int -> char **)
+
+let hexd d =
+  ascii_of_nat
+    (if Nat.ltb d (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))
+     then add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))))))))))))))))) d
+     else add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+            d)
+
+(** val esc_char0 : char -> char list **)
+
+let esc_char0 c =
+  if Char.equal c '"'
+  then '\\' :: ('"' :: [])
+  else if Char.equal c '\\'
+       then '\\' :: ('\\' :: [])
+       else if Nat.ltb (nat_of_ascii c) (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))))))))))))))))))))))))
+            then '\\' :: ('u' :: ('0' :: ('0' :: ((hexd
+                                                    (Nat.div (nat_of_ascii c)
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      0)))))))))))))))))) :: (
+                   (hexd
+                     (Nat.modulo (nat_of_ascii c) (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       0)))))))))))))))))) :: [])))))
+            else c :: []
+
+(** val str_chars : string -> char list **)
+
+let str_chars s =
+  '"' :: (app (flat_map esc_char0 (l s)) ('"' :: []))
+
+(** val val_chars : value -> char list **)
+
+let val_chars = function
+| VBool b -> if b then l "true" else l "false"
+| VInt z0 -> int_chars z0
+| VStr s -> str_chars s
+| _ -> l "null"
+
+(** val mem_chars : string list -> value list -> char list **)
+
+let rec mem_chars fs vs =
+  match fs with
+  | [] -> []
+  | f :: fs' ->
+    (match fs' with
+     | [] ->
+       (match vs with
+        | [] -> []
+        | v :: vs' ->
+          (match vs' with
+           | [] -> app (str_chars f) (':' :: (val_chars v))
+           | _ :: _ ->
+             app (str_chars f)
+               (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+     | _ :: _ ->
+       (match vs with
+        | [] -> []
+        | v :: vs' ->
+          app (str_chars f)
+            (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+
+(** val json_enc : (string * ty) list -> value list -> string **)
+
+let json_enc fs vs =
+  (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+    ('{' :: (app (mem_chars (map fst fs) vs) ('}' :: [])))
 
 (** val split_chars : char -> char list -> char list list **)
 
@@ -9186,7 +13601,7 @@ let rec split_chars c = function
   then [] :: rest
   else (match rest with
         | [] -> (x :: []) :: []
-        | w :: ws -> (x :: w) :: ws)
+        | w :: ws0 -> (x :: w) :: ws0)
 
 (** val split_ref : char -> string -> string list **)
 
@@ -9215,9 +13630,9 @@ let str_cut c s =
 
         (c, "")) rest))
 
-(** val hexv : char -> int option **)
+(** val hexv0 : char -> int option **)
 
-let hexv c =
+let hexv0 c =
   let n0 = nat_of_ascii c in
   if (&&)
        ((<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -9457,9 +13872,9 @@ let rec dec_chars plus = function
                (match l1 with
                 | [] -> '%' :: (dec_chars plus r)
                 | b :: r2 ->
-                  (match hexv a with
+                  (match hexv0 a with
                    | Some x ->
-                     (match hexv b with
+                     (match hexv0 b with
                       | Some y ->
                         (ascii_of_nat
                           (add
@@ -9506,13 +13921,15 @@ let url_dec = (fun plus s ->
      Buffer.contents b)
 
 type event =
-| EvHttp of Big_int_Z.big_int * string * string * string * string
-| EvBoot of Big_int_Z.big_int
-| EvClock of Big_int_Z.big_int
-| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int
-| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * string
-| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int
-| EvExtern of Big_int_Z.big_int * string
+| EvHttp of Big_int_Z.big_int * Big_int_Z.big_int * string * string * 
+   string * string * (string * string) list * string
+| EvBoot of Big_int_Z.big_int * Big_int_Z.big_int
+| EvClock of Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsOpen of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvWsMsg of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+   * string
+| EvWsClose of Big_int_Z.big_int * Big_int_Z.big_int * Big_int_Z.big_int
+| EvExtern of Big_int_Z.big_int * Big_int_Z.big_int * string
 
 (** val numbered : int -> 'a1 list -> (int * 'a1) list **)
 
@@ -9547,6 +13964,55 @@ let rec first_keys seen = function
   then first_keys seen r
   else (k, v) :: (first_keys (k :: seen) r)
 
+(** val lower_key : (string * string) -> string * string **)
+
+let lower_key kv =
+  ((lower (fst kv)), (snd kv))
+
+(** val ltrim_chars : char list -> char list **)
+
+let rec ltrim_chars l0 = match l0 with
+| [] -> []
+| c :: r -> if (=) c ' ' then ltrim_chars r else l0
+
+(** val ltrim : string -> string **)
+
+let ltrim s =
+  (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+    (ltrim_chars ((fun s -> List.init (String.length s) (fun i -> s.[i])) s))
+
+(** val cookie_piece : string -> (string * string) list **)
+
+let cookie_piece p =
+  let p' = ltrim p in
+  let (k, v) = str_cut '=' p' in
+  if (fun (a : string) b -> a == b || String.equal a b) k ""
+  then []
+  else (k, v) :: []
+
+(** val cookie_pairs : (string * string) list -> (string * string) list **)
+
+let cookie_pairs hs =
+  flat_map (fun kv ->
+    if (fun (a : string) b -> a == b || String.equal a b) (lower (fst kv))
+         "cookie"
+    then flat_map cookie_piece (str_split ';' (snd kv))
+    else []) hs
+
+(** val hdr_facts :
+    Big_int_Z.big_int -> (string * string) list -> string -> db **)
+
+let hdr_facts rid hs rnd =
+  app
+    (map (fun kv -> ("header", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
+      (snd kv)) :: []))))) (first_keys [] (map lower_key hs)))
+    (app
+      (map (fun kv -> ("cookie", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
+        (snd kv)) :: []))))) (first_keys [] (cookie_pairs hs)))
+      (("random", ((VInt rid) :: ((VStr rnd) :: []))) :: []))
+
 (** val max_words : int **)
 
 let max_words =
@@ -9571,7 +14037,7 @@ let max_words =
 (** val platform_names : string list **)
 
 let platform_names =
-  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: []))))))))))))
+  "request" :: ("segment" :: ("form" :: ("response" :: ("redirect" :: ("tick" :: ("boot" :: ("clock" :: ("ws_open" :: ("ws_msg" :: ("ws_arg" :: ("ws_close" :: ("ws_send" :: ("header" :: ("cookie" :: ("response_header" :: ("random" :: ("time" :: [])))))))))))))))))
 
 (** val message_facts :
     (string * ty list) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
@@ -9587,22 +14053,94 @@ let message_facts s rid c text =
   | None -> []
 
 type schema = { msgs : (string * ty list) list;
-                exts : (string * ty list) list; contract : props }
+                exts : (string * ty list) list; contract : props;
+                jsons : (string * (string * (string * ty) list)) list }
+
+(** val last2 : value list -> ((value list * value) * value) option **)
+
+let rec last2 = function
+| [] -> None
+| v :: r ->
+  (match r with
+   | [] ->
+     (match last2 r with
+      | Some p ->
+        let (p0, b) = p in let (pre, a) = p0 in Some (((v :: pre), a), b)
+      | None -> None)
+   | b :: l0 ->
+     (match l0 with
+      | [] -> Some (([], v), b)
+      | _ :: _ ->
+        (match last2 r with
+         | Some p ->
+           let (p0, b0) = p in let (pre, a) = p0 in Some (((v :: pre), a), b0)
+         | None -> None)))
+
+(** val json_facts :
+    (string * (string * (string * ty) list)) list -> string ->
+    Big_int_Z.big_int -> value list -> db **)
+
+let json_facts j name rid vs =
+  match lookup j name with
+  | Some p ->
+    let (data, fs) = p in
+    (match last2 vs with
+     | Some p0 ->
+       let (p1, v) = p0 in
+       let (pre, v0) = p1 in
+       (match v0 with
+        | VInt st ->
+          (match v with
+           | VStr body0 ->
+             if (||)
+                  ((||) (mem0 data platform_names)
+                    ((fun (a : string) b -> a == b || String.equal a b) data
+                      name))
+                  (negb
+                    ((&&)
+                      (Z.leb (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        Big_int_Z.unit_big_int))))))) st)
+                      (Z.ltb st (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        (Big_int_Z.mult_int_big_int 2
+                        Big_int_Z.unit_big_int)))))))))))
+             then []
+             else (match json_get fs body0 with
+                   | Some ws0 -> (data, ((VInt rid) :: (app pre ws0))) :: []
+                   | None -> [])
+           | _ -> [])
+        | _ -> [])
+     | None -> [])
+  | None -> []
 
 (** val ext_facts :
-    (string * ty list) list -> Big_int_Z.big_int -> string -> db **)
+    (string * ty list) list -> (string * (string * (string * ty) list)) list
+    -> Big_int_Z.big_int -> string -> db **)
 
-let ext_facts x rid text =
+let ext_facts x j rid text =
   match decode x text with
   | Some p ->
     let (name, vs) = p in
-    if mem0 name platform_names then [] else (name, ((VInt rid) :: vs)) :: []
+    if mem0 name platform_names
+    then []
+    else (name, ((VInt rid) :: vs)) :: (json_facts j name rid vs)
   | None -> []
 
 (** val expand_event : schema -> event -> db **)
 
 let expand_event s = function
-| EvHttp (rid, meth, target, ctype, body0) ->
+| EvHttp (rid, _, meth, target, ctype, body0, hs, rnd) ->
   let (rawpath, query0) = str_cut '?' target in
   let path = url_dec false rawpath in
   let body_form =
@@ -9619,13 +14157,15 @@ let expand_event s = function
                          (Big_int_Z.big_int_of_int (fst ns))) :: ((VStr
                          (snd ns)) :: [])))))
                          (numbered 0 (nonempty (str_split '/' path))))
-                       (map (fun kv -> ("form", ((VInt rid) :: ((VStr
-                         (fst kv)) :: ((VStr (snd kv)) :: [])))))
-                         (first_keys [] (app (form_pairs query0) body_form))))
-| EvBoot rid -> ("boot", ((VInt rid) :: [])) :: []
-| EvClock rid -> ("clock", ((VInt rid) :: [])) :: []
-| EvWsOpen (rid, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
-| EvWsMsg (rid, c, text) ->
+                       (app
+                         (map (fun kv -> ("form", ((VInt rid) :: ((VStr
+                           (fst kv)) :: ((VStr (snd kv)) :: [])))))
+                           (first_keys [] (app (form_pairs query0) body_form)))
+                         (hdr_facts rid hs rnd)))
+| EvBoot (rid, _) -> ("boot", ((VInt rid) :: [])) :: []
+| EvClock (rid, _) -> ("clock", ((VInt rid) :: [])) :: []
+| EvWsOpen (rid, _, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
+| EvWsMsg (rid, _, c, text) ->
   ("ws_msg", ((VInt rid) :: ((VInt c) :: ((VStr
     text) :: [])))) :: (app
                          (map (fun ns -> ("ws_arg", ((VInt rid) :: ((VInt
@@ -9635,26 +14175,46 @@ let expand_event s = function
                              (firstn max_words
                                (nonempty (str_split ' ' text)))))
                          (message_facts s.msgs rid c text))
-| EvWsClose (rid, c) -> ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
-| EvExtern (rid, text) -> ext_facts s.exts rid text
+| EvWsClose (rid, _, c) ->
+  ("ws_close", ((VInt rid) :: ((VInt c) :: []))) :: []
+| EvExtern (rid, _, text) -> ext_facts s.exts s.jsons rid text
+
+(** val text_ok : value -> bool **)
+
+let text_ok = function
+| VStr s -> utf8_valid s
+| _ -> true
 
 (** val input_ok : reldecl list -> fact -> bool **)
 
 let input_ok d f =
   match find_decl d (fst f) with
-  | Some d0 -> (&&) (role_eqb d0.rrole Input) (check_values (snd f) d0.rcols)
+  | Some d0 ->
+    (&&) ((&&) (role_eqb d0.rrole Input) (check_values (snd f) d0.rcols))
+      (forallb text_ok (snd f))
   | None -> false
 
 (** val ev_rid : event -> Big_int_Z.big_int **)
 
 let ev_rid = function
-| EvHttp (rid, _, _, _, _) -> rid
-| EvBoot rid -> rid
-| EvClock rid -> rid
-| EvWsOpen (rid, _) -> rid
-| EvWsMsg (rid, _, _) -> rid
-| EvWsClose (rid, _) -> rid
-| EvExtern (rid, _) -> rid
+| EvHttp (rid, _, _, _, _, _, _, _) -> rid
+| EvBoot (rid, _) -> rid
+| EvClock (rid, _) -> rid
+| EvWsOpen (rid, _, _) -> rid
+| EvWsMsg (rid, _, _, _) -> rid
+| EvWsClose (rid, _, _) -> rid
+| EvExtern (rid, _, _) -> rid
+
+(** val ev_time : event -> Big_int_Z.big_int **)
+
+let ev_time = function
+| EvHttp (_, tm0, _, _, _, _, _, _) -> tm0
+| EvBoot (_, tm0) -> tm0
+| EvClock (_, tm0) -> tm0
+| EvWsOpen (_, tm0, _) -> tm0
+| EvWsMsg (_, tm0, _, _) -> tm0
+| EvWsClose (_, tm0, _) -> tm0
+| EvExtern (_, tm0, _) -> tm0
 
 (** val contract_ok : props -> fact -> bool **)
 
@@ -9667,7 +14227,8 @@ let contract_ok c f =
 
 let inputs_of d s ev =
   filter (fun f -> (&&) (input_ok d f) (contract_ok s.contract f)) (("tick",
-    ((VInt (ev_rid ev)) :: [])) :: (expand_event s ev))
+    ((VInt (ev_rid ev)) :: [])) :: (("time", ((VInt (ev_rid ev)) :: ((VInt
+    (ev_time ev)) :: []))) :: (expand_event s ev)))
 
 (** val c_int : Big_int_Z.big_int -> expr **)
 
@@ -9949,14 +14510,14 @@ let rec body_hyps_n mkv i j = function
    | LPos (r, ps) ->
      app (inst_hyps_n mkv i j r ps)
        (body_hyps_n mkv i (Stdlib.Int.succ j) ls')
-   | LNeg (_, _) -> body_hyps_n mkv i j ls'
    | LBind (x, e) ->
      (match tr (nmap mkv) e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (mkv x)),
           t0)))) :: (body_hyps_n mkv i j ls')
       | None -> body_hyps_n mkv i j ls')
-   | LGuard e -> (guard_hf (nmap mkv) e) :: (body_hyps_n mkv i j ls'))
+   | LGuard e -> (guard_hf (nmap mkv) e) :: (body_hyps_n mkv i j ls')
+   | _ -> body_hyps_n mkv i j ls')
 
 (** val head_eqs_n :
     (string -> atom) -> (int -> atom) -> int -> expr list -> hf list **)
@@ -10288,6 +14849,9 @@ let unop_eq_dec0 a b =
   | OUpper -> (match b with
                | OUpper -> true
                | _ -> false)
+  | OCharLen -> (match b with
+                 | OCharLen -> true
+                 | _ -> false)
 
 (** val binop_eq_dec0 : binop -> binop -> bool **)
 
@@ -10366,9 +14930,9 @@ let rec expr_eq_dec e x =
     (match x with
      | EInl (tr1, a0) -> if ty_eq_dec tr0 tr1 then expr_eq_dec a a0 else false
      | _ -> false)
-  | EInr (tl, a) ->
+  | EInr (tl0, a) ->
     (match x with
-     | EInr (tl0, a0) -> if ty_eq_dec tl tl0 then expr_eq_dec a a0 else false
+     | EInr (tl1, a0) -> if ty_eq_dec tl0 tl1 then expr_eq_dec a a0 else false
      | _ -> false)
   | ECase (a, x0, l0, y, r) ->
     (match x with
@@ -10398,10 +14962,10 @@ let rec expr_eq_dec e x =
   | ENil t0 -> (match x with
                 | ENil t1 -> ty_eq_dec t0 t1
                 | _ -> false)
-  | ECons (h, tl) ->
+  | ECons (h, tl0) ->
     (match x with
-     | ECons (h0, tl0) ->
-       if expr_eq_dec h h0 then expr_eq_dec tl tl0 else false
+     | ECons (h0, tl1) ->
+       if expr_eq_dec h h0 then expr_eq_dec tl0 tl1 else false
      | _ -> false)
   | EFold (l0, i, x0, acc, b) ->
     (match x with
@@ -10495,11 +15059,11 @@ let same_bind_hyps g1 g2 r1 r2 =
       else []) (binds r2.body))
     (binds r1.body)
 
-(** val key_pair :
+(** val key_pair0 :
     reldecl list -> props -> (rel * int list) list -> rule list -> int list
     -> rule -> rule -> lit list option **)
 
-let key_pair d i k defs ks r1 r2 =
+let key_pair0 d i k defs ks r1 r2 =
   match check_body d [] r1.body with
   | Some g1 ->
     (match check_body d [] r2.body with
@@ -10545,6 +15109,29 @@ let key_pair d i k defs ks r1 r2 =
      | None -> Some [])
   | None -> Some []
 
+(** val neg_rels : literal list -> rel list **)
+
+let neg_rels ls =
+  flat_map (fun l0 -> match l0 with
+                      | LNeg (r, _) -> r :: []
+                      | _ -> []) ls
+
+(** val closure_rules :
+    literal list -> literal list -> rule list -> rule list **)
+
+let closure_rules b1 b2 defs =
+  filter (fun rq ->
+    existsb ((fun (a : string) b -> a == b || String.equal a b) rq.head)
+      (app (neg_rels b1) (neg_rels b2)))
+    defs
+
+(** val key_pair :
+    reldecl list -> props -> (rel * int list) list -> rule list -> int list
+    -> rule -> rule -> lit list option **)
+
+let key_pair d i k defs ks r1 r2 =
+  key_pair0 d i k (closure_rules r1.body r2.body defs) ks r1 r2
+
 (** val head_const : rule -> int -> value option **)
 
 let head_const r i =
@@ -10565,30 +15152,38 @@ let const_clash ks r1 r2 =
        | None -> false)
     | None -> false) ks
 
+(** val tri_ok : (rule -> rule -> bool) -> rule list -> bool **)
+
+let rec tri_ok f = function
+| [] -> true
+| r :: rest -> (&&) ((&&) (f r r) (forallb (f r) rest)) (tri_ok f rest)
+
+(** val key_pair_ok :
+    reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
+    list -> rule -> rule -> bool **)
+
+let key_pair_ok d i k defs r ks r1 r2 =
+  (||)
+    (negb
+      ((&&) ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+        ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+    ((&&)
+      (match r1.ragg with
+       | Some _ -> false
+       | None -> (match r2.ragg with
+                  | Some _ -> false
+                  | None -> true))
+      ((||) (const_clash ks r1 r2)
+        (match key_pair d i k defs ks r1 r2 with
+         | Some _ -> false
+         | None -> true)))
+
 (** val key_rules_pairs_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule list -> bool **)
 
 let key_rules_pairs_ok d i k defs r ks rs =
-  forallb (fun r1 ->
-    forallb (fun r2 ->
-      (||)
-        (negb
-          ((&&)
-            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-        ((&&)
-          (match r1.ragg with
-           | Some _ -> false
-           | None -> (match r2.ragg with
-                      | Some _ -> false
-                      | None -> true))
-          ((||) (const_clash ks r1 r2)
-            (match key_pair d i k defs ks r1 r2 with
-             | Some _ -> false
-             | None -> true))))
-      rs)
-    rs
+  tri_ok (key_pair_ok d i k defs r ks) rs
 
 (** val agg_key_ok : rel -> int list -> rule list -> bool **)
 
@@ -10622,7 +15217,8 @@ let single_rels =
 let pos_keys =
   ("segment", (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("ws_arg",
     (0 :: ((Stdlib.Int.succ 0) :: []))) :: (("form", (0 :: ((Stdlib.Int.succ
-    0) :: []))) :: []))
+    0) :: []))) :: (("header", (0 :: ((Stdlib.Int.succ
+    0) :: []))) :: (("cookie", (0 :: ((Stdlib.Int.succ 0) :: []))) :: []))))
 
 (** val platform_keys : schema -> (rel * int list) list **)
 
@@ -10631,13 +15227,235 @@ let platform_keys s =
     (map (fun r -> (r, []))
       (app single_rels
         (filter (fun n0 -> negb (mem0 n0 platform_names))
-          (app (map fst s.msgs) (map fst s.exts)))))
-    pos_keys
+          (app (map fst s.msgs)
+            (app (map fst s.exts) (map (fun j -> fst (snd j)) s.jsons))))))
+    (app pos_keys (("random", []) :: (("time", []) :: [])))
+
+(** val upre : string **)
+
+let upre =
+  "!u!"
+
+(** val pre_of : string -> string -> bool **)
+
+let rec pre_of pre x =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ -> true)
+    (fun a pre' ->
+    (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+      (fun _ -> false)
+      (fun b x' -> (&&) ((=) a b) (pre_of pre' x'))
+      x)
+    pre
+
+(** val rn_expr : expr -> expr **)
+
+let rec rn_expr = function
+| EVar x -> EVar ((^) upre x)
+| EUn (o, a) -> EUn (o, (rn_expr a))
+| EBin (o, a, b) -> EBin (o, (rn_expr a), (rn_expr b))
+| EPair (a, b) -> EPair ((rn_expr a), (rn_expr b))
+| EFst a -> EFst (rn_expr a)
+| ESnd a -> ESnd (rn_expr a)
+| EInl (t0, a) -> EInl (t0, (rn_expr a))
+| EInr (t0, a) -> EInr (t0, (rn_expr a))
+| ECase (a, x, l0, y, r) ->
+  ECase ((rn_expr a), ((^) upre x), (rn_expr l0), ((^) upre y), (rn_expr r))
+| EIf (c, a, b) -> EIf ((rn_expr c), (rn_expr a), (rn_expr b))
+| ELet (x, a, b) -> ELet (((^) upre x), (rn_expr a), (rn_expr b))
+| ECons (h, t0) -> ECons ((rn_expr h), (rn_expr t0))
+| EFold (l0, i, x, acc, b) ->
+  EFold ((rn_expr l0), (rn_expr i), ((^) upre x), ((^) upre acc), (rn_expr b))
+| x -> x
+
+(** val rn_pat : pat -> pat **)
+
+let rn_pat p = match p with
+| PVar x -> PVar ((^) upre x)
+| _ -> p
+
+(** val rn_lit : literal -> literal **)
+
+let rn_lit = function
+| LPos (r, ps) -> LPos (r, (map rn_pat ps))
+| LNeg (r, ps) -> LNeg (r, (map rn_pat ps))
+| LBind (x, e) -> LBind (((^) upre x), (rn_expr e))
+| LGuard e -> LGuard (rn_expr e)
+| LIn (x, e) -> LIn (((^) upre x), (rn_expr e))
+
+(** val names_ok : (string -> bool) -> expr -> bool **)
+
+let rec names_ok ok = function
+| EVar x -> ok x
+| EUn (_, a) -> names_ok ok a
+| EBin (_, a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EPair (a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EFst a -> names_ok ok a
+| ESnd a -> names_ok ok a
+| EInl (_, a) -> names_ok ok a
+| EInr (_, a) -> names_ok ok a
+| ECase (a, x, l0, y, r) ->
+  (&&) ((&&) ((&&) ((&&) (names_ok ok a) (ok x)) (names_ok ok l0)) (ok y))
+    (names_ok ok r)
+| EIf (c, a, b) -> (&&) ((&&) (names_ok ok c) (names_ok ok a)) (names_ok ok b)
+| ELet (x, a, b) -> (&&) ((&&) (ok x) (names_ok ok a)) (names_ok ok b)
+| ECons (a, b) -> (&&) (names_ok ok a) (names_ok ok b)
+| EFold (l0, i, x, acc, b) ->
+  (&&) ((&&) ((&&) ((&&) (names_ok ok l0) (names_ok ok i)) (ok x)) (ok acc))
+    (names_ok ok b)
+| _ -> true
+
+(** val pat_ok : (string -> bool) -> pat -> bool **)
+
+let pat_ok ok = function
+| PVar x -> ok x
+| _ -> true
+
+(** val lit_ok : (string -> bool) -> literal -> bool **)
+
+let lit_ok ok = function
+| LPos (_, ps) -> forallb (pat_ok ok) ps
+| LNeg (_, ps) -> forallb (pat_ok ok) ps
+| LBind (x, e) -> (&&) (ok x) (names_ok ok e)
+| LGuard e -> names_ok ok e
+| LIn (x, e) -> (&&) (ok x) (names_ok ok e)
+
+(** val plain_name : string -> bool **)
+
+let plain_name x =
+  negb (pre_of upre x)
+
+(** val lit_binds : literal -> string list **)
+
+let lit_binds = function
+| LPos (_, ps) ->
+  flat_map (fun p -> match p with
+                     | PVar x -> x :: []
+                     | _ -> []) ps
+| LBind (x, _) -> x :: []
+| LIn (x, _) -> x :: []
+| _ -> []
+
+(** val head_eqs_lits :
+    string list -> pat list -> expr list -> ty list -> literal list **)
+
+let rec head_eqs_lits bound ps es ts =
+  match ps with
+  | [] -> []
+  | p :: ps' ->
+    (match es with
+     | [] -> []
+     | e :: es' ->
+       let t0 = hd TUnit ts in
+       (match p with
+        | PVar x ->
+          if existsb ((fun (a : string) b -> a == b || String.equal a b) x)
+               bound
+          then (LGuard (EBin (OEq, (EVar x),
+                 (rn_expr e)))) :: (head_eqs_lits bound ps' es' (tl ts))
+          else (LBind (x,
+                 (rn_expr e))) :: (head_eqs_lits (x :: bound) ps' es' (tl ts))
+        | PWild -> head_eqs_lits bound ps' es' (tl ts)
+        | PConst c ->
+          (LGuard (EBin (OEq, (EConst (c, t0)),
+            (rn_expr e)))) :: (head_eqs_lits bound ps' es' (tl ts))))
+
+(** val view_rules : rule list -> rel -> rule list **)
+
+let view_rules defs v =
+  filter (fun r ->
+    (fun (a : string) b -> a == b || String.equal a b) r.head v) defs
+
+(** val derived_rel : reldecl list -> rel -> bool **)
+
+let derived_rel d v =
+  match find_decl d v with
+  | Some d0 ->
+    (match d0.rrole with
+     | Input -> false
+     | State -> false
+     | _ -> true)
+  | None -> false
+
+(** val read_through :
+    reldecl list -> rule list -> rel -> rel -> pat list -> (rule list * ty
+    list) option **)
+
+let read_through d defs self v ps =
+  if (fun (a : string) b -> a == b || String.equal a b) v self
+  then None
+  else (match cols d v with
+        | Some ts ->
+          let rvs = view_rules defs v in
+          if (&&) (derived_rel d v)
+               (forallb (fun rv ->
+                 match rv.ragg with
+                 | Some _ -> false
+                 | None -> (=) (length ps) (length rv.head_args)) rvs)
+          then Some (rvs, ts)
+          else None
+        | None -> None)
+
+(** val unfold_body :
+    reldecl list -> rule list -> rel -> string list -> literal list ->
+    literal list list option **)
+
+let rec unfold_body d defs self bound = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (v, ps) ->
+     (match read_through d defs self v ps with
+      | Some p ->
+        let (rvs, ts) = p in
+        Some
+        (map (fun rv -> (LPos (v,
+          ps)) :: (app (map rn_lit rv.body)
+                    (app
+                      (head_eqs_lits (app (lit_binds (LPos (v, ps))) bound)
+                        ps rv.head_args ts)
+                      rest)))
+          rvs)
+      | None ->
+        option_map (map (fun x -> (LPos (v, ps)) :: x))
+          (unfold_body d defs self (app (lit_binds (LPos (v, ps))) bound)
+            rest))
+   | _ ->
+     option_map (map (fun x -> l0 :: x))
+       (unfold_body d defs self (app (lit_binds l0) bound) rest))
+
+(** val unfold_rules : reldecl list -> rule list -> rule -> rule list **)
+
+let unfold_rules d defs r =
+  match r.ragg with
+  | Some _ -> r :: []
+  | None ->
+    if (&&) (forallb (lit_ok plain_name) r.body)
+         (forallb (names_ok plain_name) r.head_args)
+    then (match unfold_body d defs r.head [] r.body with
+          | Some bs ->
+            map (fun b -> { head = r.head; head_args = r.head_args; rwhen =
+              r.rwhen; body = b; ragg = None }) bs
+          | None -> r :: [])
+    else r :: []
 
 (** val role_of : reldecl list -> rel -> role option **)
 
 let role_of d r =
   option_map (fun r0 -> r0.rrole) (find_decl d r)
+
+(** val unfolded : prog -> rule list **)
+
+let unfolded p =
+  flat_map (unfold_rules p.decls (concat p.strata)) (concat p.strata)
 
 (** val derived_keys_ok :
     prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
@@ -10654,7 +15472,9 @@ let rec derived_keys_ok p i k0 = function
                      | State -> false
                      | _ -> true)
        | None -> false)
-      (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+      ((||)
+        (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata))
+        (key_rules_ok p.decls i k0 (concat p.strata) r ks (unfolded p))))
     (derived_keys_ok p i (app k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok :
@@ -10840,14 +15660,14 @@ let rec fire_rest m allps ls qs =
              Some (((TUn (ONot, (TA (AE k)))) :: cs), qs2)
            | None -> None)
         | None -> None)
-     | LBind (_, _) -> None
      | LGuard e ->
        (match tr m e with
         | Some t0 ->
           (match fire_rest m allps ls' qs with
            | Some p -> let (cs, qs2) = p in Some ((t0 :: cs), qs2)
            | None -> None)
-        | None -> None))
+        | None -> None)
+     | _ -> None)
 
 (** val fire_src :
     rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
@@ -11090,7 +15910,8 @@ let pair_ob d i k defs ks r1 r2 =
   let s = app (reads r1.body) (reads r2.body) in
   OPair
   ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
-  (restrict_I s i), (restrict_K s k), (restrict_defs s defs), ks, r1, r2)
+  (restrict_I s i), (restrict_K s k),
+  (restrict_defs s (closure_rules r1.body r2.body defs)), ks, r1, r2)
 
 (** val ans_ob :
     reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
@@ -11116,7 +15937,8 @@ let props_ok_c c p i =
     (forallb (fun r ->
       match check_body p.decls [] r.body with
       | Some _ ->
-        forallb (fun pr -> cached c (prop_ob p.decls i r pr))
+        forallb (fun pr ->
+          (||) (cached c (prop_ob p.decls i r pr)) (alt_ok p.decls i r pr))
           (props_of i r.head)
       | None -> false) (app (concat p.strata) p.next_rules))
 
@@ -11137,22 +15959,20 @@ let next_ok_c c p i n0 =
 
 let key_rules_ok_c c d i k defs r ks rs =
   (||) (agg_key_ok r ks rs)
-    (forallb (fun r1 ->
-      forallb (fun r2 ->
-        (||)
-          (negb
-            ((&&)
-              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+    (tri_ok (fun r1 r2 ->
+      (||)
+        (negb
           ((&&)
-            (match r1.ragg with
-             | Some _ -> false
-             | None -> (match r2.ragg with
-                        | Some _ -> false
-                        | None -> true))
-            ((||) (const_clash ks r1 r2)
-              (cached c (pair_ob d i k defs ks r1 r2)))))
-        rs)
+            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
+        ((&&)
+          (match r1.ragg with
+           | Some _ -> false
+           | None -> (match r2.ragg with
+                      | Some _ -> false
+                      | None -> true))
+          ((||) (const_clash ks r1 r2)
+            (cached c (pair_ob d i k defs ks r1 r2)))))
       rs)
 
 (** val derived_keys_ok_c :
@@ -11171,7 +15991,10 @@ let rec derived_keys_ok_c c p i k0 = function
                      | State -> false
                      | _ -> true)
        | None -> false)
-      (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (concat p.strata)))
+      ((||)
+        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks
+          (concat p.strata))
+        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (unfolded p))))
     (derived_keys_ok_c c p i (app k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok_c :
@@ -11240,16 +16063,16 @@ let tm_bnd n0 t0 =
                     | _ -> false)
     (tm_atoms t0)
 
-(** val lit_tm : lit -> tm **)
+(** val lit_tm0 : lit -> tm **)
 
-let lit_tm = function
+let lit_tm0 = function
 | LTrue t0 -> t0
 | LFalse t0 -> t0
 
 (** val hf_bnd : int -> hf -> bool **)
 
 let rec hf_bnd n0 = function
-| HL l0 -> tm_bnd n0 (lit_tm l0)
+| HL l0 -> tm_bnd n0 (lit_tm0 l0)
 | HA (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
 | HO (a, b) -> (&&) (hf_bnd n0 a) (hf_bnd n0 b)
 | _ -> true
@@ -11426,7 +16249,8 @@ let rec body_ok g hs kn ab m ls uses =
      | LGuard e ->
        (match trc m e with
         | Some te -> (&&) (entails g hs te) (body_ok g hs kn ab m ls' uses)
-        | None -> false))
+        | None -> false)
+     | LIn (_, _) -> false)
 
 (** val fresh_cols : int -> int -> tm list **)
 
@@ -11555,7 +16379,8 @@ let rec intro d ats kn ab hs m = function
    | LGuard e ->
      (match trc (fun y -> lookup m y) e with
       | Some t0 -> intro d ats kn ab (app hs ((HL (LTrue t0)) :: [])) m ls'
-      | None -> intro d ats kn ab hs m ls'))
+      | None -> intro d ats kn ab hs m ls')
+   | LIn (_, _) -> intro d ats kn ab hs m ls')
 
 (** val head_hyps : (string * tm) list -> expr list -> tm list -> hf list **)
 
@@ -11741,7 +16566,14 @@ let rec trcs_all m = function
 let start_kn lv =
   (lv.lv_src,
     (map (fun i -> TA (AF (0, i))) (seq 0 (length lv.lv_vars)))) :: (("tick",
-    ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: [])
+    ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: (("time", ((TA (AF
+    ((Stdlib.Int.succ 0), 0))) :: ((TA (AF ((Stdlib.Int.succ (Stdlib.Int.succ
+    0)), (Stdlib.Int.succ 0)))) :: []))) :: []))
+
+(** val live_ats : live -> rel list **)
+
+let live_ats lv =
+  lv.lv_src :: ("tick" :: ("time" :: []))
 
 (** val persist_goals : live -> goal list **)
 
@@ -11764,34 +16596,67 @@ let live_ok d i p lv =
            | TInt ->
              (match l1 with
               | [] ->
-                (match trcs_all (src_map lv.lv_vars) lv.lv_conds with
-                 | Some cs ->
-                   (match trc (src_map lv.lv_vars) lv.lv_deadline with
-                    | Some dl ->
-                      (&&)
-                        ((&&)
-                          ((&&)
-                            ((&&)
-                              ((&&) ((=) (length ts) (length lv.lv_vars))
-                                (forallb (fun g ->
-                                  forallb (opt_bnd (Stdlib.Int.succ 0))
-                                    (snd (fst g)))
-                                  lv.lv_goals))
-                              (forallb (tm_bnd (Stdlib.Int.succ 0)) cs))
-                            (tm_bnd (Stdlib.Int.succ 0) dl))
-                          (lcheck d i (concat p.strata) p.next_rules
-                            (persist_goals lv) lv.lv_persist
-                            (lv.lv_src :: ("tick" :: [])) (start_kn lv) [] []
-                            (map (fun c -> HL (LTrue c)) cs)))
-                        (lcheck d i (concat p.strata) p.next_rules
-                          lv.lv_goals lv.lv_due (lv.lv_src :: ("tick" :: []))
-                          (app (start_kn lv) ((lv.lv_trig, ((TA (AF
-                            ((Stdlib.Int.succ 0), 0))) :: [])) :: []))
-                          [] []
-                          (app (map (fun c -> HL (LTrue c)) cs) ((HL (LTrue
-                            (TBin (OLe, dl, (TA (AF ((Stdlib.Int.succ 0),
-                            0))))))) :: [])))
-                    | None -> false)
+                (match cols d "time" with
+                 | Some l2 ->
+                   (match l2 with
+                    | [] -> false
+                    | t1 :: l3 ->
+                      (match t1 with
+                       | TInt ->
+                         (match l3 with
+                          | [] -> false
+                          | t2 :: l4 ->
+                            (match t2 with
+                             | TInt ->
+                               (match l4 with
+                                | [] ->
+                                  (match trcs_all (src_map lv.lv_vars)
+                                           lv.lv_conds with
+                                   | Some cs ->
+                                     (match trc (src_map lv.lv_vars)
+                                              lv.lv_deadline with
+                                      | Some dl ->
+                                        (&&)
+                                          ((&&)
+                                            ((&&)
+                                              ((&&)
+                                                ((&&)
+                                                  ((=) (length ts)
+                                                    (length lv.lv_vars))
+                                                  (forallb (fun g ->
+                                                    forallb
+                                                      (opt_bnd
+                                                        (Stdlib.Int.succ 0))
+                                                      (snd (fst g)))
+                                                    lv.lv_goals))
+                                                (forallb
+                                                  (tm_bnd (Stdlib.Int.succ 0))
+                                                  cs))
+                                              (tm_bnd (Stdlib.Int.succ 0) dl))
+                                            (lcheck d i (concat p.strata)
+                                              p.next_rules (persist_goals lv)
+                                              lv.lv_persist (live_ats lv)
+                                              (start_kn lv) [] []
+                                              (map (fun c -> HL (LTrue c)) cs)))
+                                          (lcheck d i (concat p.strata)
+                                            p.next_rules lv.lv_goals
+                                            lv.lv_due (live_ats lv)
+                                            (app (start_kn lv) ((lv.lv_trig,
+                                              ((TA (AF ((Stdlib.Int.succ 0),
+                                              0))) :: [])) :: []))
+                                            [] []
+                                            (app
+                                              (map (fun c -> HL (LTrue c)) cs)
+                                              ((HL (LTrue (TBin (OLe, dl, (TA
+                                              (AF ((Stdlib.Int.succ
+                                              (Stdlib.Int.succ 0)),
+                                              (Stdlib.Int.succ
+                                              0)))))))) :: [])))
+                                      | None -> false)
+                                   | None -> false)
+                                | _ :: _ -> false)
+                             | _ -> false))
+                       | _ -> false))
                  | None -> false)
               | _ :: _ -> false)
            | _ -> false))
@@ -11804,9 +16669,9 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-(** val high : rlab **)
+(** val high0 : rlab **)
 
-let high =
+let high0 =
   { lrow = false; lcols = [] }
 
 (** val plab_of : labeling -> rel -> plab **)
@@ -11814,7 +16679,7 @@ let high =
 let plab_of l0 r =
   match lookup l0 r with
   | Some p -> p
-  | None -> { pkey = None; pparts = []; pdef = high }
+  | None -> { pkey = None; pparts = []; pdef = high0 }
 
 (** val lab_of : labeling -> rel -> rlab **)
 
@@ -11969,7 +16834,9 @@ let rec body_flow ok l0 lv = function
      then body_flow ok l0 lv ls'
      else None
    | LBind (x, e) -> body_flow ok l0 ((x, (low_e ok lv e)) :: lv) ls'
-   | LGuard e -> if low_e ok lv e then body_flow ok l0 lv ls' else None)
+   | LGuard e -> if low_e ok lv e then body_flow ok l0 lv ls' else None
+   | LIn (x, e) ->
+     if low_e ok lv e then body_flow ok l0 ((x, true) :: lv) ls' else None)
 
 (** val args_flow :
     (string -> bool) -> bool list -> (string * bool) list -> expr list -> bool **)
@@ -12226,8 +17093,8 @@ type scoped_share = (rel * rel) * int
 
 (** val open_texts : rel list -> db -> db -> string list **)
 
-let open_texts opens old new0 =
-  flat_map (fun r -> sync_texts r old new0) opens
+let open_texts opens0 old new0 =
+  flat_map (fun r -> sync_texts r old new0) opens0
 
 (** val scoped_def :
     scoped_share list -> db -> db -> Big_int_Z.big_int -> string list **)
@@ -12337,8 +17204,8 @@ let share_fast scs old new0 texts cs =
     rel list -> scoped_share list -> db -> db -> Big_int_Z.big_int list ->
     (Big_int_Z.big_int * string list) list **)
 
-let share_all opens scs old new0 cs =
-  let texts = open_texts opens old new0 in
+let share_all opens0 scs old new0 cs =
+  let texts = open_texts opens0 old new0 in
   (match scs with
    | [] -> map (fun c -> (c, texts)) cs
    | _ :: _ ->
@@ -13375,25 +18242,1104 @@ let itick pl fuel ps inputs =
   then itick_go pl fuel ps inputs
   else itick_full pl fuel ps inputs
 
-type ist = { ist_plan : iplan; ist_fuel : int; ist_wf : bool; ist_db : 
-             db; ist_ps : pstate option }
+(** val escoped : string list -> expr -> bool **)
+
+let rec escoped b = function
+| EVar x -> mem0 x b
+| EUn (_, a) -> escoped b a
+| EBin (_, a, b0) -> (&&) (escoped b a) (escoped b b0)
+| EPair (a, b0) -> (&&) (escoped b a) (escoped b b0)
+| EFst a -> escoped b a
+| ESnd a -> escoped b a
+| EInl (_, a) -> escoped b a
+| EInr (_, a) -> escoped b a
+| ECase (a, x, l0, y, r) ->
+  (&&) ((&&) (escoped b a) (escoped (x :: b) l0)) (escoped (y :: b) r)
+| EIf (c, a, b0) -> (&&) ((&&) (escoped b c) (escoped b a)) (escoped b b0)
+| ELet (x, a, b0) -> (&&) (escoped b a) (escoped (x :: b) b0)
+| ECons (h, t0) -> (&&) (escoped b h) (escoped b t0)
+| EFold (l0, i, x, acc, b0) ->
+  (&&) ((&&) (escoped b l0) (escoped b i)) (escoped (x :: (acc :: b)) b0)
+| _ -> true
+
+(** val bscoped : string list -> literal list -> string list option **)
+
+let rec bscoped b = function
+| [] -> Some b
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (_, ps) -> bscoped (app (pat_vars ps) b) ls'
+   | LNeg (_, ps) ->
+     if forallb (fun x -> mem0 x b) (pat_vars ps) then bscoped b ls' else None
+   | LBind (x, e) ->
+     if (&&) (negb (mem0 x b)) (escoped b e)
+     then bscoped (x :: b) ls'
+     else None
+   | LGuard e -> if escoped b e then bscoped b ls' else None
+   | LIn (x, e) ->
+     if (&&) (negb (mem0 x b)) (escoped b e)
+     then bscoped (x :: b) ls'
+     else None)
+
+(** val hpat : expr -> pat **)
+
+let hpat = function
+| EVar x -> PVar x
+| EConst (c, _) -> PConst c
+| _ -> PWild
+
+(** val ivm_ok : rule -> bool **)
+
+let ivm_ok r =
+  (&&)
+    ((&&) (match r.ragg with
+           | Some _ -> false
+           | None -> true)
+      (forallb copy_arg r.head_args))
+    (match bscoped [] r.body with
+     | Some b -> forallb (escoped b) r.head_args
+     | None -> false)
+
+(** val evd_c :
+    (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
+    -> env -> env list **)
+
+let rec evd_c cU dl i ls e =
+  let nx =
+    match i with
+    | Some n0 ->
+      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+         (fun _ -> None)
+         (fun k -> Some k)
+         n0)
+    | None -> None
+  in
+  (match ls with
+   | [] -> e :: []
+   | l0 :: ls' ->
+     (match l0 with
+      | LPos (r, ps) ->
+        flat_map (fun f ->
+          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+          then (match match_pats e ps (snd f) with
+                | Some e' -> evd_c cU dl nx ls' e'
+                | None -> [])
+          else [])
+          (match i with
+           | Some n0 ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> dl)
+                (fun _ -> cU e r ps)
+                n0)
+           | None -> cU e r ps)
+      | LNeg (r, ps) ->
+        (match i with
+         | Some n0 ->
+           ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+              (fun _ ->
+              if existsb (matches e r ps) dl
+              then evd_c cU dl None ls' e
+              else [])
+              (fun _ -> evd_c cU dl nx ls' e)
+              n0)
+         | None -> evd_c cU dl nx ls' e)
+      | LBind (x, e0) ->
+        (match eval e e0 with
+         | Some v -> evd_c cU dl nx ls' ((x, v) :: e)
+         | None -> [])
+      | LGuard e0 ->
+        (match eval e e0 with
+         | Some v ->
+           (match v with
+            | VBool b -> if b then evd_c cU dl nx ls' e else []
+            | _ -> [])
+         | None -> [])
+      | LIn (x, e0) ->
+        (match eval e e0 with
+         | Some l1 ->
+           flat_map (fun v -> evd_c cU dl nx ls' ((x, v) :: e)) (elems l1)
+         | None -> [])))
+
+(** val cands_rm : rmap -> env -> rel -> pat list -> fact list **)
+
+let cands_rm m e r = function
+| [] -> rm_get m (VStr r)
+| p0 :: _ ->
+  (match bound_val e p0 with
+   | Some v -> rm_first m (VPair ((VStr r), v))
+   | None -> rm_get m (VStr r))
+
+(** val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list **)
+
+let cU2 p m e r ps =
+  app (cands_rm p e r ps) (cands_rm m e r ps)
+
+(** val dl_of : rmap -> rmap -> rel list -> db **)
+
+let dl_of p m chs =
+  flat_map (fun x ->
+    let o = norm (rm_get p (VStr x)) in
+    let n0 = norm (rm_get m (VStr x)) in app (fresh o n0) (fresh n0 o)) chs
+
+(** val recheck_m : rmap -> rule -> fact -> bool **)
+
+let recheck_m m r h =
+  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst h) r.head)
+    (match match_pats [] (map hpat r.head_args) (snd h) with
+     | Some e0 ->
+       existsb (fun f ->
+         match eval_exprs f r.head_args with
+         | Some vs -> vals_eqb vs (snd h)
+         | None -> false)
+         (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
+           ix_srels = [] } [] r.body e0)
+     | None -> false)
+
+(** val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db **)
+
+let cand_rule_s p m dl chs r =
+  flat_map (fun k ->
+    match nth_error r.body k with
+    | Some l0 ->
+      (match l0 with
+       | LPos (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | LNeg (x, ps) ->
+         if mem0 x chs
+         then flat_map (fun f ->
+                if (fun (a : string) b -> a == b || String.equal a b) 
+                     (fst f) x
+                then (match match_pats [] ps (snd f) with
+                      | Some e0 ->
+                        plain_of (evd_c (cU2 p m) dl (Some k) r.body e0) r
+                      | None -> [])
+                else []) dl
+         else []
+       | _ -> [])
+    | None -> []) (seq 0 (length r.body))
+
+(** val ivm_out_dl :
+    rmap -> rmap -> db -> rel list -> rule list -> db -> db **)
+
+let ivm_out_dl p m dl chs rs o =
+  let c = norm (flat_map (cand_rule_s p m dl chs) rs) in
+  fst
+    (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
+      (fresh (norm o) c))
+
+(** val slot_of : string list -> string -> int option **)
+
+let rec slot_of cx x =
+  match cx with
+  | [] -> None
+  | y :: cx' ->
+    if (fun (a : string) b -> a == b || String.equal a b) x y
+    then Some 0
+    else option_map (fun x0 -> Stdlib.Int.succ x0) (slot_of cx' x)
+
+type cexpr =
+| CVar of int
+| CNone
+| CConst of value
+| CUn of unop * cexpr
+| CBin of binop * cexpr * cexpr
+| CPair of cexpr * cexpr
+| CFst of cexpr
+| CSnd of cexpr
+| CInl of cexpr
+| CInr of cexpr
+| CCase of cexpr * cexpr * cexpr
+| CIf of cexpr * cexpr * cexpr
+| CLet of cexpr * cexpr
+| CNil
+| CCons of cexpr * cexpr
+| CFold of cexpr * cexpr * cexpr
+
+(** val ceval : value list -> cexpr -> value option **)
+
+let rec ceval sv = function
+| CVar i -> nth_error sv i
+| CNone -> None
+| CConst v -> Some v
+| CUn (o, a) ->
+  (match ceval sv a with
+   | Some va -> eval_unop o va
+   | None -> None)
+| CBin (o, a, b) ->
+  (match ceval sv a with
+   | Some va ->
+     (match ceval sv b with
+      | Some vb -> eval_binop o va vb
+      | None -> None)
+   | None -> None)
+| CPair (a, b) ->
+  (match ceval sv a with
+   | Some va ->
+     (match ceval sv b with
+      | Some vb -> Some (VPair (va, vb))
+      | None -> None)
+   | None -> None)
+| CFst a ->
+  (match ceval sv a with
+   | Some v -> (match v with
+                | VPair (va, _) -> Some va
+                | _ -> None)
+   | None -> None)
+| CSnd a ->
+  (match ceval sv a with
+   | Some v -> (match v with
+                | VPair (_, vb) -> Some vb
+                | _ -> None)
+   | None -> None)
+| CInl a -> (match ceval sv a with
+             | Some va -> Some (VInl va)
+             | None -> None)
+| CInr a -> (match ceval sv a with
+             | Some va -> Some (VInr va)
+             | None -> None)
+| CCase (a, l0, r) ->
+  (match ceval sv a with
+   | Some v0 ->
+     (match v0 with
+      | VInl v -> ceval (v :: sv) l0
+      | VInr v -> ceval (v :: sv) r
+      | _ -> None)
+   | None -> None)
+| CIf (c, a, b) ->
+  (match ceval sv c with
+   | Some v ->
+     (match v with
+      | VBool b0 -> if b0 then ceval sv a else ceval sv b
+      | _ -> None)
+   | None -> None)
+| CLet (a, b) ->
+  (match ceval sv a with
+   | Some va -> ceval (va :: sv) b
+   | None -> None)
+| CNil -> Some VNil
+| CCons (h, t0) ->
+  (match ceval sv h with
+   | Some vh ->
+     (match ceval sv t0 with
+      | Some vt -> Some (VCons (vh, vt))
+      | None -> None)
+   | None -> None)
+| CFold (l0, i, b) ->
+  (match ceval sv l0 with
+   | Some vl ->
+     (match ceval sv i with
+      | Some vi ->
+        let rec go = function
+        | VNil -> Some vi
+        | VCons (h, t0) ->
+          (match go t0 with
+           | Some va -> ceval (h :: (va :: sv)) b
+           | None -> None)
+        | _ -> None
+        in go vl
+      | None -> None)
+   | None -> None)
+
+(** val cexp : string list -> expr -> cexpr **)
+
+let rec cexp cx = function
+| EVar x -> (match slot_of cx x with
+             | Some i -> CVar i
+             | None -> CNone)
+| EConst (v, _) -> CConst v
+| EUn (o, a) -> CUn (o, (cexp cx a))
+| EBin (o, a, b) -> CBin (o, (cexp cx a), (cexp cx b))
+| EPair (a, b) -> CPair ((cexp cx a), (cexp cx b))
+| EFst a -> CFst (cexp cx a)
+| ESnd a -> CSnd (cexp cx a)
+| EInl (_, a) -> CInl (cexp cx a)
+| EInr (_, a) -> CInr (cexp cx a)
+| ECase (a, x, l0, y, r) ->
+  CCase ((cexp cx a), (cexp (x :: cx) l0), (cexp (y :: cx) r))
+| EIf (c, a, b) -> CIf ((cexp cx c), (cexp cx a), (cexp cx b))
+| ELet (x, a, b) -> CLet ((cexp cx a), (cexp (x :: cx) b))
+| ENil _ -> CNil
+| ECons (h, t0) -> CCons ((cexp cx h), (cexp cx t0))
+| EFold (l0, i, x, acc, b) ->
+  CFold ((cexp cx l0), (cexp cx i), (cexp (x :: (acc :: cx)) b))
+
+(** val ceval_list : value list -> cexpr list -> value list option **)
+
+let rec ceval_list sv = function
+| [] -> Some []
+| e :: es' ->
+  (match ceval sv e with
+   | Some v ->
+     (match ceval_list sv es' with
+      | Some vs -> Some (v :: vs)
+      | None -> None)
+   | None -> None)
+
+type colop =
+| OSkip
+| OConst of value
+| OSlot of int
+| OBind
+
+(** val exec_cols :
+    colop list -> value list -> value list -> value list option **)
+
+let rec exec_cols os sv vs =
+  match os with
+  | [] -> (match vs with
+           | [] -> Some sv
+           | _ :: _ -> None)
+  | o :: os' ->
+    (match vs with
+     | [] -> None
+     | v :: vs' ->
+       (match o with
+        | OSkip -> exec_cols os' sv vs'
+        | OConst c -> if value_eqb c v then exec_cols os' sv vs' else None
+        | OSlot i ->
+          (match nth_error sv i with
+           | Some v' -> if value_eqb v' v then exec_cols os' sv vs' else None
+           | None -> None)
+        | OBind -> exec_cols os' (v :: sv) vs'))
+
+(** val ccols : string list -> pat list -> colop list * string list **)
+
+let rec ccols cx = function
+| [] -> ([], cx)
+| p :: ps' ->
+  (match p with
+   | PVar x ->
+     (match slot_of cx x with
+      | Some i -> let (os, cx') = ccols cx ps' in (((OSlot i) :: os), cx')
+      | None -> let (os, cx') = ccols (x :: cx) ps' in ((OBind :: os), cx'))
+   | PWild -> let (os, cx') = ccols cx ps' in ((OSkip :: os), cx')
+   | PConst c -> let (os, cx') = ccols cx ps' in (((OConst c) :: os), cx'))
+
+type kref =
+| KNone
+| KConst of value
+| KSlot of int
+
+(** val kval : value list -> kref -> value option **)
+
+let kval sv = function
+| KNone -> None
+| KConst c -> Some c
+| KSlot i -> nth_error sv i
+
+(** val ckey : rel list -> string list -> rel -> pat list -> kref **)
+
+let ckey rels cx r ps =
+  if mem0 r rels
+  then (match ps with
+        | [] -> KNone
+        | p :: _ ->
+          (match p with
+           | PVar x ->
+             (match slot_of cx x with
+              | Some i -> KSlot i
+              | None -> KNone)
+           | PWild -> KNone
+           | PConst c -> KConst c))
+  else KNone
+
+type pstep =
+| PScan of rel * kref * colop list
+| PNot of rel * kref * colop list
+| PLet of cexpr
+| PIf of cexpr
+| PIn of cexpr
+
+type pplan = pstep list
+
+(** val pcands : rmap -> value list -> rel -> kref -> fact list **)
+
+let pcands m sv r k =
+  match kval sv k with
+  | Some v -> rm_first m (VPair ((VStr r), v))
+  | None -> rm_get m (VStr r)
+
+(** val matches_c : rel -> colop list -> value list -> fact -> bool **)
+
+let matches_c r os sv f =
+  (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+    (match exec_cols os sv (snd f) with
+     | Some _ -> true
+     | None -> false)
+
+(** val exec : rmap -> pplan -> value list -> value list list **)
+
+let rec exec m p sv =
+  match p with
+  | [] -> sv :: []
+  | p0 :: p' ->
+    (match p0 with
+     | PScan (r, k, os) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> exec m p' sv'
+               | None -> [])
+         else []) (pcands m sv r k)
+     | PNot (r, k, os) ->
+       if existsb (matches_c r os sv) (pcands m sv r k)
+       then []
+       else exec m p' sv
+     | PLet e ->
+       (match ceval sv e with
+        | Some v -> exec m p' (v :: sv)
+        | None -> [])
+     | PIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then exec m p' sv else []
+           | _ -> [])
+        | None -> [])
+     | PIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> exec m p' (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val cbody :
+    rel list -> string list -> literal list -> pplan * string list **)
+
+let rec cbody rels cx = function
+| [] -> ([], cx)
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     let (os, cx1) = ccols cx ps in
+     let (p, cx2) = cbody rels cx1 ls' in
+     (((PScan (r, (ckey rels cx r ps), os)) :: p), cx2)
+   | LNeg (r, ps) ->
+     let (p, cx2) = cbody rels cx ls' in
+     (((PNot (r, (ckey rels cx r ps), (fst (ccols cx ps)))) :: p), cx2)
+   | LBind (x, e) ->
+     let (p, cx2) = cbody rels (x :: cx) ls' in
+     (((PLet (cexp cx e)) :: p), cx2)
+   | LGuard e ->
+     let (p, cx2) = cbody rels cx ls' in (((PIf (cexp cx e)) :: p), cx2)
+   | LIn (x, e) ->
+     let (p, cx2) = cbody rels (x :: cx) ls' in
+     (((PIn (cexp cx e)) :: p), cx2))
+
+type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
+               pplan; pr_args : cexpr list; pr_agg : cexpr option;
+               pr_ivm : bool; pr_join : bool }
+
+(** val compile_rule : rule -> prule **)
+
+let compile_rule r =
+  let (p, cx) = cbody (ix_rels [] r.body) [] r.body in
+  { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
+  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
+  pr_ivm = (ivm_ok r); pr_join =
+  (match body_rels r.body with
+   | [] -> false
+   | _ :: l0 -> (match l0 with
+                 | [] -> false
+                 | _ :: _ -> true)) }
+
+(** val heads_out : prule -> value list list -> db **)
+
+let heads_out pr sl =
+  match pr.pr_agg with
+  | Some ce ->
+    apply_agg_ps pr.pr_head
+      (flat_map (fun sv ->
+        match ceval_list sv pr.pr_args with
+        | Some k ->
+          (match ceval sv ce with
+           | Some v -> (k, v) :: []
+           | None -> [])
+        | None -> []) sl)
+  | None ->
+    flat_map (fun sv ->
+      match ceval_list sv pr.pr_args with
+      | Some vs -> (pr.pr_head, vs) :: []
+      | None -> []) sl
+
+type rstep =
+| RScan of rel * rentry option * kref * colop list
+| RNot of rel * rentry option * kref * colop list
+| RLet of cexpr
+| RIf of cexpr
+| RIn of cexpr
+
+(** val resolve_plan : rmap -> pplan -> rstep list **)
+
+let resolve_plan m p =
+  map (fun st ->
+    match st with
+    | PScan (r, k, os) -> RScan (r, (VMap.find (VStr r) m), k, os)
+    | PNot (r, k, os) -> RNot (r, (VMap.find (VStr r) m), k, os)
+    | PLet e -> RLet e
+    | PIf e -> RIf e
+    | PIn e -> RIn e) p
+
+(** val ecands : rentry option -> value list -> rel -> kref -> fact list **)
+
+let ecands e sv r k =
+  match kval sv k with
+  | Some v ->
+    (match e with
+     | Some r0 ->
+       let (fs, o) = r0 in
+       (match o with
+        | Some ki -> kix_find (VPair ((VStr r), v)) ki
+        | None ->
+          filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v))) fs)
+     | None -> [])
+  | None -> (match e with
+             | Some r0 -> let (fs, _) = r0 in fs
+             | None -> [])
+
+(** val rexec : rstep list -> value list -> value list list **)
+
+let rec rexec p sv =
+  match p with
+  | [] -> sv :: []
+  | r0 :: p' ->
+    (match r0 with
+     | RScan (r, e, k, os) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> rexec p' sv'
+               | None -> [])
+         else []) (ecands e sv r k)
+     | RNot (r, e, k, os) ->
+       if existsb (matches_c r os sv) (ecands e sv r k)
+       then []
+       else rexec p' sv
+     | RLet e ->
+       (match ceval sv e with
+        | Some v -> rexec p' (v :: sv)
+        | None -> [])
+     | RIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then rexec p' sv else []
+           | _ -> [])
+        | None -> [])
+     | RIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> rexec p' (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val entry_empty : rentry option -> bool **)
+
+let entry_empty = function
+| Some r ->
+  let (l0, o) = r in
+  (match l0 with
+   | [] ->
+     (match o with
+      | Some k ->
+        (match k with
+         | IxTree (t0, rest) ->
+           (match t0 with
+            | IxLeaf -> (match rest with
+                         | [] -> true
+                         | _ :: _ -> false)
+            | IxNode (_, _, _, _) -> false)
+         | IxRuns _ -> false)
+      | None -> true)
+   | _ :: _ -> false)
+| None -> true
+
+(** val rp_empty : rstep list -> bool **)
+
+let rp_empty p =
+  existsb (fun st ->
+    match st with
+    | RScan (_, e, _, _) -> entry_empty e
+    | _ -> false) p
+
+(** val plan_out : rmap -> prule -> db **)
+
+let plan_out m pr =
+  match pr.pr_copy with
+  | Some p ->
+    let (x, n0) = p in
+    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+  | None ->
+    let rp = resolve_plan m pr.pr_plan in
+    if rp_empty rp then [] else heads_out pr (rexec rp [])
+
+type xstep =
+| XScan of rel * kref * bool * colop list
+| XNot of rel * kref * bool * colop list
+| XLet of cexpr
+| XIf of cexpr
+| XIn of cexpr
+
+(** val xcands :
+    index -> db -> value list -> rel -> kref -> bool -> fact list **)
+
+let xcands ix d sv r k sr =
+  match kval sv k with
+  | Some v -> ix_find (VPair ((VStr r), v)) ix
+  | None -> if sr then rel_find r ix else d
+
+(** val xexec : index -> db -> xstep list -> value list -> value list list **)
+
+let rec xexec ix d p sv =
+  match p with
+  | [] -> sv :: []
+  | x :: p' ->
+    (match x with
+     | XScan (r, k, sr, os) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> xexec ix d p' sv'
+               | None -> [])
+         else []) (xcands ix d sv r k sr)
+     | XNot (r, k, sr, os) ->
+       if existsb (matches_c r os sv) (xcands ix d sv r k sr)
+       then []
+       else xexec ix d p' sv
+     | XLet e ->
+       (match ceval sv e with
+        | Some v -> xexec ix d p' (v :: sv)
+        | None -> [])
+     | XIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then xexec ix d p' sv else []
+           | _ -> [])
+        | None -> [])
+     | XIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> xexec ix d p' (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val xbody :
+    rel list -> rel list -> string list -> literal list -> xstep
+    list * string list **)
+
+let rec xbody rels srels cx = function
+| [] -> ([], cx)
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     let (os, cx1) = ccols cx ps in
+     let (p, cx2) = xbody rels srels cx1 ls' in
+     (((XScan (r, (ckey rels cx r ps), (mem0 r srels), os)) :: p), cx2)
+   | LNeg (r, ps) ->
+     let (p, cx2) = xbody rels srels cx ls' in
+     (((XNot (r, (ckey rels cx r ps), (mem0 r srels),
+     (fst (ccols cx ps)))) :: p), cx2)
+   | LBind (x, e) ->
+     let (p, cx2) = xbody rels srels (x :: cx) ls' in
+     (((XLet (cexp cx e)) :: p), cx2)
+   | LGuard e ->
+     let (p, cx2) = xbody rels srels cx ls' in (((XIf (cexp cx e)) :: p), cx2)
+   | LIn (x, e) ->
+     let (p, cx2) = xbody rels srels (x :: cx) ls' in
+     (((XIn (cexp cx e)) :: p), cx2))
+
+type xrule = { xr_rule : rule; xr_plan : xstep list; xr_args : cexpr list;
+               xr_agg : cexpr option }
+
+(** val xcompile : rel list -> rel list -> rule -> xrule **)
+
+let xcompile rels srels r =
+  let rels' = filter (fun x -> mem0 x rels) (ix_rels [] r.body) in
+  let srels' = filter (fun x -> mem0 x srels) (body_rels r.body) in
+  let (p, cx) = xbody rels' srels' [] r.body in
+  { xr_rule = r; xr_plan = p; xr_args = (map (cexp cx) r.head_args); xr_agg =
+  (option_map (cexp cx) r.ragg) }
+
+(** val xheads : xrule -> value list list -> db **)
+
+let xheads xr sl =
+  match xr.xr_agg with
+  | Some ce ->
+    apply_agg_ps xr.xr_rule.head
+      (flat_map (fun sv ->
+        match ceval_list sv xr.xr_args with
+        | Some k ->
+          (match ceval sv ce with
+           | Some v -> (k, v) :: []
+           | None -> [])
+        | None -> []) sl)
+  | None ->
+    flat_map (fun sv ->
+      match ceval_list sv xr.xr_args with
+      | Some vs -> (xr.xr_rule.head, vs) :: []
+      | None -> []) sl
+
+(** val xout : index -> db -> xrule -> db **)
+
+let xout ix src xr =
+  match copy_of xr.xr_rule with
+  | Some p -> let (x, n0) = p in copy_out_ix ix src x n0
+  | None -> xheads xr (xexec ix src xr.xr_plan [])
+
+(** val xfall : xstep list -> rel list **)
+
+let xfall p =
+  flat_map (fun st ->
+    match st with
+    | XScan (r, _, sr, _) -> if sr then [] else r :: []
+    | XNot (r, _, sr, _) -> if sr then [] else r :: []
+    | _ -> []) p
+
+(** val xlean : rule list -> rel list -> xrule -> bool **)
+
+let xlean rs srels xr =
+  match copy_of xr.xr_rule with
+  | Some p -> let (x, _) = p in (||) (mem0 x srels) (negb (frozen_rel rs x))
+  | None -> forallb (fun x -> negb (frozen_rel rs x)) (xfall xr.xr_plan)
+
+type srule = { sr_x : xrule; sr_frozen : bool; sr_linear : bool;
+               sr_lean : bool }
+
+(** val scompile : rule list -> rel list -> rel list -> rule -> srule **)
+
+let scompile rs rels srels r =
+  let xr = xcompile rels srels r in
+  { sr_x = xr; sr_frozen = (body_frozen rs r); sr_linear = (linear rs r);
+  sr_lean = (xlean rs srels xr) }
+
+(** val contrib_x : index -> db -> db option -> db -> srule -> db option **)
+
+let contrib_x ix frz delta own s =
+  let src = if s.sr_lean then own else app own frz in
+  (match delta with
+   | Some dl ->
+     if s.sr_frozen
+     then None
+     else Some
+            (xout ix
+              (if s.sr_linear
+               then if s.sr_lean then dl else app dl frz
+               else src)
+              s.sr_x)
+   | None -> Some (xout ix src s.sr_x))
+
+(** val sn_stepx :
+    (srule -> db option) -> ((db * bool) * db) -> srule -> (db * bool) * db **)
+
+let sn_stepx c st s =
+  match c s with
+  | Some x ->
+    let (p, nd) = st in
+    let (l0, ch) = p in
+    let out = norm x in
+    let (l', ch') = merge0 out l0 in
+    ((l', ((||) ch ch')), (app (fresh out l0) nd))
+  | None -> st
+
+(** val sat_split_x :
+    int -> index -> srule list -> db -> db option -> db -> db option **)
+
+let rec sat_split_x fuel ix srs frz delta own =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n0 ->
+    let (p, nd) =
+      fold_left (sn_stepx (contrib_x ix frz delta own)) srs ((own, false), [])
+    in
+    let (own', ch) = p in
+    if ch
+    then sat_split_x n0 ix srs frz (Some nd) own'
+    else Some (fst (merge0 own frz)))
+    fuel
+
+(** val saturate_x : int -> rule list -> db -> db option **)
+
+let saturate_x fuel rs d =
+  let rels = stratum_ix_rels rs in
+  let ix = build_index rels (stratum_rd_rels rs) d in
+  if reads_own rs
+  then if sorted_b d
+       then sat_split_x fuel ix (map (scompile rs rels ix.ix_srels) rs)
+              (filter_rel (frozen_rel rs) (fun _ -> true) d) None
+              (filter_rel (fun x -> negb (frozen_rel rs x)) (fun _ -> true) d)
+       else saturate_ref fuel rs d
+  else sat_loop fuel rels ix rs [] None d
+
+(** val stratum_mp : int -> splan -> prule list -> rmap -> rmap option **)
+
+let stratum_mp fuel sp prs m =
+  if sp.sp_own
+  then (match saturate_x fuel sp.sp_rules
+                (norm (flat_map (rfacts m) sp.sp_all)) with
+        | Some ds ->
+          Some
+            (rm_add
+              (filter_rel (fun x -> mem0 x sp.sp_heads) (fun _ -> true) ds) m)
+        | None -> None)
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> None)
+          (fun _ ->
+          let m1 = rm_index sp.sp_ix m in
+          Some (rm_add (flat_map (plan_out m1) prs) m1))
+          fuel)
+
+(** val run_strata_cp :
+    int -> (splan * prule list) list -> rset option -> rmap -> rmap option **)
+
+let rec run_strata_cp fuel sps dirty0 m =
+  match sps with
+  | [] -> Some m
+  | p :: sps' ->
+    let (sp, prs) = p in
+    if dirty_in dirty0 sp.sp_reads
+    then (match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
+          | Some m1 ->
+            let ch =
+              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
+                sp.sp_heads
+            in
+            run_strata_cp fuel sps' (option_map (rs_add_all ch) dirty0) m1
+          | None -> None)
+    else run_strata_cp fuel sps' dirty0 m
+
+(** val plans_of : splan list -> (splan * prule list) list **)
+
+let plans_of sps =
+  map (fun sp -> (sp, (map compile_rule sp.sp_rules))) sps
+
+type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
+
+(** val cplan_of : prog -> cplan **)
+
+let cplan_of p =
+  let ip = iplan_of p in { cp_ip = ip; cp_strata = (plans_of ip.ip_strata) }
+
+(** val citick_go :
+    cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
+
+let citick_go cp fuel ps inputs =
+  let pl = cp.cp_ip in
+  let irs = fact_rels inputs in
+  let junk = junk_of pl ps in
+  (match run_strata_cp fuel cp.cp_strata
+           (option_map (fun ch -> rs_of (app irs ch)) ps.ps_dirty)
+           (rm_add inputs ps.ps_map) with
+   | Some mf ->
+     let m1 = rm_index pl.ip_nix mf in
+     let (p, ch) = next_step m1 pl.ip_next m1 in
+     let (p0, rm) = p in
+     let (m2, ad) = p0 in
+     Some ((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
+     (app junk (app ch irs))) }, (norm ad)),
+     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (flat_map (rfacts mf) pl.ip_outs)))
+   | None -> None)
+
+(** val citick :
+    cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option **)
+
+let citick cp fuel ps inputs =
+  if itick_ok cp.cp_ip ps inputs
+  then citick_go cp fuel ps inputs
+  else itick_full cp.cp_ip fuel ps inputs
+
+(** val at_least : int -> 'a1 list -> bool **)
+
+let rec at_least n0 l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> true)
+    (fun n' -> match l0 with
+               | [] -> false
+               | _ :: l' -> at_least n' l')
+    n0
+
+(** val ivm_min : int **)
+
+let ivm_min =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))))))))))))))))))
+
+(** val ivm_ratio : int **)
+
+let ivm_ratio =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+
+(** val ivm_enabled : bool **)
+
+let ivm_enabled = (Sys.getenv_opt "OL_IVM" = Some "1")
+
+(** val sp_ivm_p : splan -> prule list -> bool **)
+
+let sp_ivm_p sp prs =
+  (&&) (negb sp.sp_own) (forallb (fun p -> p.pr_ivm) prs)
+
+(** val stratum_ivm :
+    int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option **)
+
+let stratum_ivm fuel sp prs p d m =
+  if (&&) ((&&) ivm_enabled (sp_ivm_p sp prs))
+       (existsb (fun p0 -> p0.pr_join) prs)
+  then let o = flat_map (rfacts m) (uniq sp.sp_heads) in
+       if at_least ivm_min o
+       then let m0 = rm_clear sp.sp_heads m in
+            let m1 = rm_index sp.sp_ix m0 in
+            let chs = filter (fun x -> rs_mem x d) sp.sp_reads in
+            let dl = dl_of p m1 chs in
+            if negb (at_least (Stdlib.Int.succ (div (length o) ivm_ratio)) dl)
+            then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                    (fun _ -> None)
+                    (fun _ -> Some
+                    (rm_add (ivm_out_dl p m1 dl chs sp.sp_rules o) m1))
+                    fuel)
+            else stratum_mp fuel sp prs m0
+       else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
+  else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
+
+(** val run_strata_ivm :
+    int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option **)
+
+let rec run_strata_ivm fuel sps d p m =
+  match sps with
+  | [] -> Some m
+  | p0 :: sps' ->
+    let (sp, prs) = p0 in
+    if dirty_in (Some d) sp.sp_reads
+    then (match stratum_ivm fuel sp prs p d m with
+          | Some m1 ->
+            let ch =
+              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
+                sp.sp_heads
+            in
+            run_strata_ivm fuel sps' (rs_add_all ch d) p m1
+          | None -> None)
+    else run_strata_ivm fuel sps' d p m
+
+(** val np_reads : nplan -> rel list **)
+
+let np_reads np =
+  np.np_rel :: (app (flat_map (fun r -> body_rels r.body) np.np_gens)
+                 (app (flat_map (fun k -> body_rels (snd k)) np.np_keeps)
+                   (match np.np_mode with
+                    | KAnti cs -> flat_map (fun r -> body_rels r.body) cs
+                    | _ -> [])))
+
+(** val next_step_q :
+    (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
+    list **)
+
+let next_step_q q m nps acc =
+  fold_left (fun st np -> if q np then st else next_one m st np) nps (((acc,
+    []), []), [])
+
+(** val skip_q : rmap -> rel list -> rmap -> nplan -> bool **)
+
+let skip_q p chp mf np =
+  match np.np_mode with
+  | KScan ->
+    (&&) (negb (mem0 np.np_rel chp))
+      (forallb (fun y -> facts_eqb (rm_get mf (VStr y)) (rm_get p (VStr y)))
+        (np_reads np))
+  | _ -> false
+
+(** val nskip : rmap option -> pstate -> rmap -> nplan -> bool **)
+
+let nskip po ps mf =
+  match po with
+  | Some p ->
+    (match ps.ps_dirty with
+     | Some chp -> skip_q p chp mf
+     | None -> (fun _ -> false))
+  | None -> (fun _ -> false)
+
+(** val citick_go_ivm :
+    cplan -> rmap option -> int -> pstate -> db ->
+    ((((pstate * db) * db) * db) * rmap) option **)
+
+let citick_go_ivm cp po fuel ps inputs =
+  let pl = cp.cp_ip in
+  let irs = fact_rels inputs in
+  let junk = junk_of pl ps in
+  let m = rm_add inputs ps.ps_map in
+  let dirty0 = option_map (fun ch -> rs_of (app irs ch)) ps.ps_dirty in
+  (match match po with
+         | Some p ->
+           (match dirty0 with
+            | Some d -> run_strata_ivm fuel cp.cp_strata d p m
+            | None -> run_strata_cp fuel cp.cp_strata dirty0 m)
+         | None -> run_strata_cp fuel cp.cp_strata dirty0 m with
+   | Some mf ->
+     let m1 = rm_index pl.ip_nix mf in
+     let (p, ch) = next_step_q (nskip po ps mf) m1 pl.ip_next m1 in
+     let (p0, rm) = p in
+     let (m2, ad) = p0 in
+     Some (((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
+     (app junk (app ch irs))) }, (norm ad)),
+     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (flat_map (rfacts mf) pl.ip_outs))), mf)
+   | None -> None)
+
+(** val citick_ivm :
+    cplan -> rmap option -> int -> pstate -> db ->
+    ((((pstate * db) * db) * db) * rmap option) option **)
+
+let citick_ivm cp po fuel ps inputs =
+  if itick_ok cp.cp_ip ps inputs
+  then (match citick_go_ivm cp po fuel ps inputs with
+        | Some p ->
+          let (p0, mf) = p in
+          Some (p0,
+          (match po with
+           | Some _ -> Some mf
+           | None -> (match ps.ps_dirty with
+                      | Some _ -> None
+                      | None -> Some mf)))
+        | None -> None)
+  else (match itick_full cp.cp_ip fuel ps inputs with
+        | Some p -> Some (p, None)
+        | None -> None)
+
+type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
+             db; ist_ps : pstate option; ist_prev : rmap option }
+
+(** val ist_plan : ist -> iplan **)
+
+let ist_plan i =
+  i.ist_cplan.cp_ip
 
 (** val ist_prog : ist -> prog **)
 
 let ist_prog i =
-  i.ist_plan.ip_prog
+  (ist_plan i).ip_prog
 
 (** val ist_new : int -> prog -> db -> ist **)
 
 let ist_new fuel p s =
-  { ist_plan = (iplan_of p); ist_fuel = fuel; ist_wf = (wf_prog p); ist_db =
-    s; ist_ps = None }
+  { ist_cplan = (cplan_of p); ist_fuel = fuel; ist_wf = (wf_prog p); ist_db =
+    s; ist_ps = None; ist_prev = None }
 
 (** val ist_with : ist -> db -> ist **)
 
 let ist_with i s =
-  { ist_plan = i.ist_plan; ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_db =
-    s; ist_ps = None }
+  { ist_cplan = i.ist_cplan; ist_fuel = i.ist_fuel; ist_wf = i.ist_wf;
+    ist_db = s; ist_ps = None; ist_prev = None }
 
 (** val ist_start : ist -> pstate option **)
 
@@ -13420,20 +19366,28 @@ let ist_full i inputs =
 let apply_delta s adds dels =
   fst (merge0 adds (fresh s dels))
 
+(** val ist_po : ist -> rmap option **)
+
+let ist_po i =
+  match i.ist_ps with
+  | Some _ -> i.ist_prev
+  | None -> None
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
   if db_okb (ist_prog i).decls inputs
   then (match ist_start i with
         | Some ps ->
-          (match itick i.ist_plan i.ist_fuel ps inputs with
+          (match citick_ivm i.ist_cplan (ist_po i) i.ist_fuel ps inputs with
            | Some p ->
-             let (p0, outs) = p in
-             let (p1, dels) = p0 in
-             let (ps', adds) = p1 in
-             Some ((({ ist_plan = i.ist_plan; ist_fuel = i.ist_fuel; ist_wf =
-             i.ist_wf; ist_db = (apply_delta i.ist_db adds dels); ist_ps =
-             (Some ps') }, adds), dels), outs)
+             let (p0, p') = p in
+             let (p1, outs) = p0 in
+             let (p2, dels) = p1 in
+             let (ps', adds) = p2 in
+             Some ((({ ist_cplan = i.ist_cplan; ist_fuel = i.ist_fuel;
+             ist_wf = i.ist_wf; ist_db = (apply_delta i.ist_db adds dels);
+             ist_ps = (Some ps'); ist_prev = p' }, adds), dels), outs)
            | None -> None)
         | None -> ist_full i inputs)
   else ist_full i inputs
@@ -13538,7 +19492,7 @@ let ist_rows i r =
   | Some ps ->
     (match ps.ps_dirty with
      | Some _ ->
-       if mem0 r i.ist_plan.ip_hs
+       if mem0 r (ist_plan i).ip_hs
        then []
        else norm (rm_get ps.ps_map (VStr r))
      | None -> norm (rm_get ps.ps_map (VStr r)))
@@ -13766,22 +19720,23 @@ let scoped_entries o n0 vo vn dels adds cs s = match s with
     rel list -> scoped_share list -> Big_int_Z.big_int list -> cstep ->
     string list * (Big_int_Z.big_int * string list) list **)
 
-let share_step opens scs cs sp =
+let share_step opens0 scs cs sp =
   match sp.sp_old.cs_vs with
   | Some vo ->
     (match sp.sp_new.cs_vs with
      | Some vn ->
        ((flat_map (fun r ->
-          dtexts r (rows_of r sp.sp_dels) (rows_of r sp.sp_adds)) opens),
+          dtexts r (rows_of r sp.sp_dels) (rows_of r sp.sp_adds)) opens0),
          (flat_map
            (scoped_entries sp.sp_old sp.sp_new vo vn sp.sp_dels sp.sp_adds cs)
            scs))
      | None ->
        ([],
-         (share_all opens scs (cst_db sp.sp_old) (cst_db sp.sp_new) (zset cs))))
+         (share_all opens0 scs (cst_db sp.sp_old) (cst_db sp.sp_new)
+           (zset cs))))
   | None ->
     ([],
-      (share_all opens scs (cst_db sp.sp_old) (cst_db sp.sp_new) (zset cs)))
+      (share_all opens0 scs (cst_db sp.sp_old) (cst_db sp.sp_new) (zset cs)))
 
 (** val msgs_for :
     Big_int_Z.big_int -> (Big_int_Z.big_int * string list) list -> string list **)
@@ -13805,3 +19760,92 @@ let snap_step c r sc conn =
         | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
      | None -> snapshot_texts r (scoped r v i conn (cst_db c)))
   | None -> snapshot_texts r (cst_rows c r)
+
+(** val all_pvars : pat list -> string list option **)
+
+let rec all_pvars = function
+| [] -> Some []
+| p :: ps' ->
+  (match p with
+   | PVar x -> option_map (fun x0 -> x :: x0) (all_pvars ps')
+   | _ -> None)
+
+(** val all_evars : expr list -> string list option **)
+
+let rec all_evars = function
+| [] -> Some []
+| e :: es' ->
+  (match e with
+   | EVar x -> option_map (fun x0 -> x :: x0) (all_evars es')
+   | _ -> None)
+
+(** val nodupb : string list -> bool **)
+
+let rec nodupb = function
+| [] -> true
+| x :: xs' ->
+  (&&)
+    (negb
+      (existsb ((fun (a : string) b -> a == b || String.equal a b) x) xs'))
+    (nodupb xs')
+
+(** val strs_eqb : string list -> string list -> bool **)
+
+let rec strs_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b with
+     | [] -> false
+     | y :: b' ->
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) x y)
+         (strs_eqb a' b'))
+
+(** val is_neg0 : literal -> bool **)
+
+let is_neg0 = function
+| LNeg (_, _) -> true
+| _ -> false
+
+(** val keep_vars : rule -> string list option **)
+
+let keep_vars r =
+  match r.ragg with
+  | Some _ -> None
+  | None ->
+    (match r.body with
+     | [] -> None
+     | l0 :: negs ->
+       (match l0 with
+        | LPos (r0, ps) ->
+          if (fun (a : string) b -> a == b || String.equal a b) r0 r.head
+          then (match all_pvars ps with
+                | Some xs ->
+                  (match all_evars r.head_args with
+                   | Some ys ->
+                     if (&&) ((&&) (strs_eqb xs ys) (nodupb xs))
+                          (forallb is_neg0 negs)
+                     then Some xs
+                     else None
+                   | None -> None)
+                | None -> None)
+          else None
+        | _ -> None))
+
+(** val keep_rule : prog -> rel -> rel list -> bool **)
+
+let keep_rule p r negs =
+  existsb (fun r0 ->
+    (&&) ((fun (a : string) b -> a == b || String.equal a b) r0.head r)
+      (match keep_vars r0 with
+       | Some _ ->
+         strs_eqb
+           (map (fun l0 -> match l0 with
+                           | LNeg (a, _) -> a
+                           | _ -> "")
+             (tl r0.body))
+           negs
+       | None -> false))
+    p.next_rules

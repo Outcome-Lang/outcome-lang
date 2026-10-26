@@ -24,11 +24,7 @@ answers request(rid) by response(rid).
 always line(id, points) => points != "" && len(points) <= 4000.
 
 view count(n: int)
-count(n) :- lines(ls), n = size(ls).
-view lines(ls: list<int>)
-lines(collect(id)) :- line(id, _).
-key lines().
-fn size(xs: list<int>) = fold xs from 0 with (x, n) => n + 1.
+count(count()) :- line(_, _).
 
 view full()
 full() :- count(n), n >= 500.

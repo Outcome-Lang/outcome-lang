@@ -80,7 +80,7 @@ let () =
       let rid = Server.next_rid st in
       let ev =
         match Random.int 12 with
-        | 0 when has "clock" -> Some (EvClock (z rid))
+        | 0 when has "clock" -> Some (EvClock (z rid, z rid))
         | 1 | 2 when has "request" ->
             let seg () = if Random.bool () then any_s () else string_of_int (any_i ()) in
             let path =
@@ -93,20 +93,20 @@ let () =
             in
             let meth = if Random.int 3 = 0 then "POST" else "GET" in
             let body = Printf.sprintf "title=%s&id=%d&text=%s" (any_s ()) (any_i ()) (any_s ()) in
-            Some (EvHttp (z rid, meth, path, "application/x-www-form-urlencoded", body))
+            Some (EvHttp (z rid, z rid, meth, path, "application/x-www-form-urlencoded", body, [], ""))
         | 3 when msgs <> [] || has "ws_close" ->
             let c = rid in
             conns := c :: !conns;
-            Some (EvWsOpen (z rid, z c))
+            Some (EvWsOpen (z rid, z rid, z c))
         | 4 when !conns <> [] && has "ws_close" ->
             let c = List.nth !conns (Random.int (List.length !conns)) in
-            Some (EvWsClose (z rid, z c))
+            Some (EvWsClose (z rid, z rid, z c))
         | _ when msgs <> [] ->
             let name, _ = List.nth msgs (Random.int (List.length msgs)) in
             let c = if !conns = [] || Random.int 8 = 0 then 2 + Random.int 5 else List.nth !conns (Random.int (List.length !conns)) in
-            Some (EvWsMsg (z rid, z c, encode name (List.map value (fields name))))
+            Some (EvWsMsg (z rid, z rid, z c, encode name (List.map value (fields name))))
         | _ when has "request" ->
-            Some (EvHttp (z rid, "GET", "/", "", ""))
+            Some (EvHttp (z rid, z rid, "GET", "/", "", "", [], ""))
         | _ -> None
       in
       match ev with
@@ -130,7 +130,7 @@ let () =
               if not (db_eqb out out') then fail "outputs";
               if not (db_eqb adds (fresh s' s)) then fail "added";
               if not (db_eqb dels (fresh s s')) then fail "removed";
-              if Server.violations p inputs s' out = [] then begin
+              if Server.violations p ~before:(Server.db_of st) inputs s' out = [] then begin
                 ignore (Server.commit st (s', out));
                 ps := ps'
               end

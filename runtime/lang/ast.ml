@@ -49,6 +49,11 @@ type sty =
   | TyUnit
   | TyList of sty
   | TyPair of sty * sty
+  | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
+  | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
+  | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyResult of sty * sty (* result<T, E>: ok(x) or err(e) *)
+  | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -57,6 +62,11 @@ let rec show_sty = function
   | TyUnit -> "unit"
   | TyList t -> "list<" ^ show_sty t ^ ">"
   | TyPair (a, b) -> "(" ^ show_sty a ^ ", " ^ show_sty b ^ ")"
+  | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
+  | TyEnum n -> n
+  | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyResult (a, b) -> "result<" ^ show_sty a ^ ", " ^ show_sty b ^ ">"
+  | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
 
@@ -77,21 +87,53 @@ and expr_desc =
   | EIf of expr * expr * expr
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
+  | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EField of expr * string (* r.title *)
+  | ENone of sty (* none<T> *)
+  | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
+  | EMatchCases of expr * (string * string list * expr * pos) list
+      (* match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases, every
+         case once (Elab.match_plan) *)
+  | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
+  | EErr of sty * expr (* err<T>(e): a result<T, E> *)
 
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
+  | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
+  | LIn of string list * expr * pos
+      (* [x in e], [(k, x) in e]: one solution per element of the list e (a tuple's parts named) *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
 
 type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos }
 
 type role = RInput | RState | RView | ROutput
 
+(* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
+type route_seg = RLit of string | RParam of string * sty
+
 type decl =
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
+  | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DUnion of string * (string * (string * sty) list) list * pos
+      (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
+  | DNominal of string * sty * expr option * pos
+      (* [newtype UserId = int.], [refine Title = str where len(value) > 0.] *)
+  | DRoute of string * route_seg list * (string * sty) list * string * pos
+      (* [route POST "/toggle/{id: TodoId}" form(note: str) => toggle.]: method, path, form
+         fields, the view of the requests it decodes (Elab.expand_routes) *)
+  | DUpdate of string * head * literal list
+      (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
+         relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
+  | DKeep of string * pos (* [keep R.] *)
+  | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
+  | DStored of string * string * pos
+      (* [input old_todo(...) from stored todo]: the input that holds, when the database is
+         migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
   | DAnswers of string * string * (string * string) list * pos
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
@@ -107,6 +149,14 @@ type decl =
   | DPartition of (string * pos) list * string * pos
       (* [partition lobby, stage by l.]: these state relations are partitioned by their column [l] *)
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
+  | DUseAs of string * string * (string * expr * pos) list * pos
+      (* [use "std/ratelimit.ol" as login with attempt = tries, limit = 5.]: an instance of a
+         module, its names qualified ([login.allowed]), its parameters given (Elab.instantiate) *)
+  | DParam of string * (string * sty) list * pos
+      (* in a module, [param attempt(rid: int, key: str).]: a relation its user gives; after
+         instantiation, a check that the given relation has these column types *)
+  | DParamConst of string * sty * expr option * pos (* in a module, [param limit: int = 5.] *)
+  | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
   | DEventually of live_decl
@@ -124,6 +174,9 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  nreply : ((string * sty) list * pos) option;
+      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
+         which come in as NAME_data (theories/Json.v) *)
   npos : pos;
 }
 

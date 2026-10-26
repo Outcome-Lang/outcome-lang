@@ -150,29 +150,29 @@ function crossReason(spec: Spec, rels: Map<string, RelInfo>, r: CoreRule): strin
 export function partitionError(decls: Decl[], rules: RuleDecl[], rels: Map<string, RelInfo>, src: string): PartError | undefined {
   const parts = decls.filter((d): d is Decl & { d: "partition" } => d.d === "partition");
   if (parts.length === 0) return undefined;
-  if (parts.length > 1)
-    return {
-      pos: parts[1].pos, span: { start: parts[1].start, end: parts[1].start + "partition".length },
-      message: "only one partition declaration is allowed: list every partitioned relation in it",
-    };
-  const { rels: names, col } = parts[0];
+  // Several declarations partition independent groups of relations (lobbies by
+  // lobby, players by player); they share one spec.
+  const allNames = parts.flatMap((p) => p.rels);
   const spec: Spec = new Map();
-  let first: { rel: string; ty: RelInfo["cols"][number]["ty"] } | undefined;
-  for (const q of names) {
-    const n = q.name;
-    const err = (message: string): PartError => ({ pos: q.start, span: q, message });
-    if (names.filter((m) => m.name === n).length > 1) return err(`${n} is named twice`);
-    const ri = rels.get(n);
-    if (!ri) return err(`unknown relation ${n}`);
-    if (ri.role !== "state") return err(`only state relations are partitioned; ${n} is not state (views and outputs follow from their rules)`);
-    const i = ri.cols.findIndex((c) => c.name.name === col.name);
-    if (i < 0) return err(`${n} has no column ${col.name} to partition it by`);
-    const t = ri.cols[i].ty;
-    if (!first) first = { rel: n, ty: t };
-    else if (showTy(t) !== showTy(first.ty))
-      return err(`${n}'s column ${col.name} is ${showTy(t)}, but ${first.rel}'s is ${showTy(first.ty)}: a partition column has one type`);
-    spec.set(n, i);
+  for (const { rels: names, col } of parts) {
+    let first: { rel: string; ty: RelInfo["cols"][number]["ty"] } | undefined;
+    for (const q of names) {
+      const n = q.name;
+      const err = (message: string): PartError => ({ pos: q.start, span: q, message });
+      if (allNames.filter((m) => m.name === n).length > 1) return err(`${n} is named twice (in partition declarations)`);
+      const ri = rels.get(n);
+      if (!ri) return err(`unknown relation ${n}`);
+      if (ri.role !== "state") return err(`only state relations are partitioned; ${n} is not state (views and outputs follow from their rules)`);
+      const i = ri.cols.findIndex((c) => c.name.name === col.name);
+      if (i < 0) return err(`${n} has no column ${col.name} to partition it by`);
+      const t = ri.cols[i].ty;
+      if (!first) first = { rel: n, ty: t };
+      else if (showTy(t) !== showTy(first.ty))
+        return err(`${n}'s column ${col.name} is ${showTy(t)}, but ${first.rel}'s is ${showTy(first.ty)}: the relations of one partition declaration have one partition type`);
+      spec.set(n, i);
+    }
   }
+  const col = { name: parts.map((p) => p.col.name).join(" / ") };
   const core = coreRules(rules, rels);
   // views and outputs that follow the partitioned relations
   const derived = [...rels.values()].filter((ri) => ri.role === "view" || ri.role === "output").map((ri) => ri.name.name);
