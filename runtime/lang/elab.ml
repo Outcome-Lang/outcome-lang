@@ -256,8 +256,9 @@ and elab_call c env p f args =
         error p "%s is a relation; relations can only appear as literals in a rule body" f;
       match List.assoc_opt f c.fns with
       | None ->
-          error p "unknown function %s (functions are the builtins and fn declarations; \
-                   a relation is used only as a literal in a rule body, like %s(x, _))" f f
+          error p "unknown function %s: no fn, builtin or declared relation has this name \
+                   (a relation must be declared, e.g. view %s(rid: int, x: str), and is used only as a \
+                   literal in a rule body, never inside an expression)" f f
       | Some (params, body, _) ->
           if List.mem f c.calling then error p "function %s calls itself; functions cannot recurse" f;
           arity (List.length params);
@@ -294,7 +295,11 @@ let constant_value c (e : expr) (t : sty) : C.value =
 let rel_info c name p =
   match List.assoc_opt name c.rels with
   | Some ri -> ri
-  | None -> error p "unknown relation %s" name
+  | None ->
+      if List.mem_assoc name c.fns then
+        error p "%s is a fn, not a relation: use it as a condition, %s(x), or negate it with !%s(x) \
+                 (not is only for relations)" name name name
+      else error p "unknown relation %s: declare it first, e.g. view %s(rid: int, x: str)" name name
 
 let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
   let env = ref [] and out = ref [] in
