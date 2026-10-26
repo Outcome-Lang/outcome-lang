@@ -1,0 +1,307 @@
+(** * CostStratum: what a non-recursive stratum costs, and what it leaves
+
+    A stratum that reads none of its own relations runs once
+    ([Plan.stratum_mp]): it indexes the relations its rules look up by first
+    key, runs each compiled rule and adds their outputs to the map. With
+    the map's relations within their bounds and the stratum's own relations
+    empty, it costs at most [scost], and leaves its relations within the
+    bounds the rules give ([stratum_le]). *)
+
+From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted Permutation.
+From OC Require Import Types Order Expr Rules Safety Cost Bound Incr IncrProof Plan
+  CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule.
+Import ListNotations.
+Set Default Timeout 120.
+
+(** ** What adding facts leaves in a relation *)
+
+Lemma rm_get_merge_eq : forall m k fs, rm_get (rm_merge m (k, fs)) k = fst (merge fs (rm_get m k)).
+Proof. intros m k fs. unfold rm_merge, rm_get at 1. cbn [fst snd]. rewrite VMapF.add_eq_o by reflexivity. reflexivity. Qed.
+
+Lemma find_none_intro : forall {A} (p : A -> bool) l, (forall x, In x l -> p x = false) -> find p l = None.
+Proof.
+  intros A p. induction l as [|x l IH]; intros H; [reflexivity |]. cbn [find].
+  rewrite (H x (or_introl eq_refl)). apply IH. intros y Hy. apply H. right. exact Hy.
+Qed.
+
+Lemma rm_get_fold_merge : forall L m k, NoDup (map fst L) ->
+  rm_get (fold_left rm_merge L m) k =
+  match find (fun kr => if value_eq_dec (fst kr) k then true else false) L with
+  | Some (_, fs) => fst (merge fs (rm_get m k))
+  | None => rm_get m k
+  end.
+Proof.
+  induction L as [|[k0 fs0] L IH]; intros m k Nd; [reflexivity |].
+  inversion Nd as [|x l Hx Nd']; subst. cbn [fold_left find fst].
+  rewrite IH by exact Nd'.
+  destruct (value_eq_dec k0 k) as [<- | Hne].
+  - assert (Hn : find (fun kr => if value_eq_dec (fst kr) k0 then true else false) L = None).
+    { apply find_none_intro. intros [k1 fs1] Hin. cbn [fst]. destruct (value_eq_dec k1 k0) as [-> |]; [| reflexivity].
+      exfalso. apply Hx. apply in_map_iff. exists (k0, fs1). auto. }
+    rewrite Hn. apply rm_get_merge_eq.
+  - destruct (find _ L) as [[k1 fs1]|]; rewrite rm_get_merge_neq by exact Hne; reflexivity.
+Qed.
+
+Lemma key_runs_sorted : forall key d, StronglySorted flt d ->
+  forall k fs, In (k, fs) (key_runs key d) -> StronglySorted flt fs.
+Proof.
+  intros key. induction d as [|f d IH]; intros Sd k fs Hin; [contradiction |].
+  inversion Sd as [|f' d' Sd' Fd]; subst. rewrite Forall_forall in Fd.
+  cbn [key_runs] in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
+  - destruct Hin as [Hin | []]. injection Hin as _ <-. repeat constructor.
+  - destruct (value_cmp (key f) k0).
+    + destruct Hin as [Hin | Hin].
+      * injection Hin as _ <-. constructor; [apply (IH Sd' k0 fs0); left; reflexivity |].
+        apply Forall_forall. intros g Hg. apply Fd. eapply key_runs_sub; [rewrite E; left; reflexivity | exact Hg].
+      * apply (IH Sd' k fs). right. exact Hin.
+    + destruct Hin as [Hin | Hin]; [injection Hin as _ <-; repeat constructor | apply (IH Sd' k fs Hin)].
+    + destruct Hin as [Hin | Hin]; [injection Hin as _ <-; repeat constructor | apply (IH Sd' k fs Hin)].
+Qed.
+
+Lemma find_some_in : forall {A} (p : A -> bool) l x, find p l = Some x -> In x l.
+Proof. intros A p l x H. apply find_some in H. apply H. Qed.
+
+(** Adding [nd] to a relation whose facts are sorted: still sorted, and at
+    most its old facts and [nd]'s of that relation. *)
+Lemma rm_add_count : forall nd m r, StronglySorted flt (rm_get m (VStr r)) ->
+  StronglySorted flt (rm_get (rm_add nd m) (VStr r)) /\
+  length (rm_get (rm_add nd m) (VStr r)) <= length (rm_get m (VStr r)) + length (filter (fun f => String.eqb (fst f) r) nd).
+Proof.
+  intros nd m r So. unfold rm_add.
+  pose proof (klt_nodup _ (key_runs_rel_sorted _ (proj2 (norm_spec nd)))) as Nd.
+  rewrite rm_get_fold_merge by exact Nd.
+  destruct (find _ (key_runs rel_key (norm nd))) as [[k fs]|] eqn:Ef; [| split; [exact So | lia]].
+  pose proof (find_some_in _ _ _ Ef) as Hin. apply find_some in Ef as [_ Ek]. cbn [fst] in Ek.
+  destruct (value_eq_dec k (VStr r)) as [-> |]; [| discriminate].
+  pose proof (key_runs_sorted rel_key _ (proj2 (norm_spec nd)) _ _ Hin) as Sf.
+  pose proof (merge_sorted fs (rm_get m (VStr r)) Sf So) as Sm.
+  split; [exact Sm |].
+  rewrite <- length_app. apply NoDup_incl_length; [apply sorted_nodup, Sm |].
+  intros f Hf. apply (proj1 (merge_spec fs (rm_get m (VStr r)))) in Hf as [Hf | Hf]; apply in_or_app; [right | left; exact Hf].
+  apply filter_In. pose proof (key_runs_sub rel_key (norm nd) _ fs f Hin Hf) as Hn.
+  destruct (proj1 (key_runs_spec rel_key (norm nd) (VStr r) f) (ex_intro _ fs (conj Hin Hf))) as [_ Ek'].
+  unfold rel_key in Ek'. injection Ek' as Ek'. split; [apply norm_spec, Hn | apply String.eqb_eq, Ek'].
+Qed.
+
+Lemma rm_get_add_other : forall nd m r, (forall f, In f nd -> fst f <> r) -> rm_get (rm_add nd m) (VStr r) = rm_get m (VStr r).
+Proof.
+  intros nd m r H. unfold rm_add.
+  rewrite rm_get_fold_merge by exact (klt_nodup _ (key_runs_rel_sorted _ (proj2 (norm_spec nd)))).
+  destruct (find _ (key_runs rel_key (norm nd))) as [[k fs]|] eqn:Ef; [| reflexivity].
+  pose proof (find_some_in _ _ _ Ef) as Hin. apply find_some in Ef as [_ Ek]. cbn [fst] in Ek.
+  destruct (value_eq_dec k (VStr r)) as [-> |]; [| discriminate].
+  destruct (key_runs_keys rel_key (norm nd) (VStr r) fs Hin) as [g [_ [Hg Eg]]].
+  unfold rel_key in Eg. injection Eg as Eg. exfalso. apply (H g); [apply norm_spec, Hg | exact Eg].
+Qed.
+
+Lemma keys_in_add_facts : forall KS nd m, keys_in KS m -> (forall f, In f nd -> In (VStr (fst f)) KS) ->
+  keys_in KS (rm_add nd m).
+Proof.
+  intros KS nd m H Hn. unfold rm_add. apply (fold_left_inv (keys_in KS)); [| exact H].
+  intros m0 [k fs] Hm0 Hin. apply keys_in_merge; [exact Hm0 |]. cbn [fst].
+  destruct (key_runs_keys rel_key (norm nd) k fs Hin) as [g [_ [Hg Eg]]]. rewrite <- Eg. apply Hn, norm_spec, Hg.
+Qed.
+
+Lemma rm_wf_add : forall nd m, rm_wf m -> rm_wf (rm_add nd m).
+Proof. intros nd m W. unfold rm_add. apply (rm_fold_merge _ m W). Qed.
+
+(** ** A stratum's cost *)
+
+Definition stratum_c (sp : splan) (prs : list prule) (m : rmap) : nat :=
+  let m1 := rm_index (sp_ix sp) m in
+  rm_index_c (sp_ix sp) m + 1 + list_sum (map (fun pr => plan_out_c m1 pr + length (plan_out m1 pr)) prs) +
+  rm_add_c (flat_map (plan_out m1) prs) m1.
+
+Definition msorted (m : rmap) : Prop := forall r, StronglySorted flt (rm_get m (VStr r)).
+
+Lemma msorted_index : forall rels m, msorted m -> msorted (rm_index rels m).
+Proof. intros rels m H r. rewrite rm_get_index. apply H. Qed.
+
+Lemma msorted_clear : forall rs m, msorted m -> msorted (rm_clear rs m).
+Proof. intros rs m H r. rewrite rm_get_clear. destruct (mem r rs); [constructor | apply H]. Qed.
+
+Lemma msorted_add : forall nd m, msorted m -> msorted (rm_add nd m).
+Proof. intros nd m H r. apply (proj1 (rm_add_count nd m r (H r))). Qed.
+
+Lemma filter_flat_map_length : forall {X : Type} (g : X -> db) (l : list X) h,
+  length (filter (fun f => String.eqb (fst f) h) (flat_map g l)) =
+  list_sum (map (fun x => length (filter (fun f => String.eqb (fst f) h) (g x))) l).
+Proof.
+  intros X g l h. induction l as [|x l IH]; [reflexivity |]. cbn [flat_map map]. rewrite filter_app, length_app, lsum_cons.
+  f_equal. exact IH.
+Qed.
+
+Lemma filter_none : forall {X : Type} (p : X -> bool) l, (forall x, In x l -> p x = false) -> filter p l = [].
+Proof.
+  intros X p. induction l as [|x l IH]; intros H; [reflexivity |]. cbn [filter].
+  rewrite (H x (or_introl eq_refl)). apply IH. intros y Hy. apply H. right. exact Hy.
+Qed.
+
+Definition lmax {X : Type} (g : X -> nat) (l : list X) : nat := fold_right (fun x m => Nat.max (g x) m) 0 l.
+
+Lemma lmax_in : forall {X : Type} (g : X -> nat) l x, In x l -> g x <= lmax g l.
+Proof. intros X g l x H. induction l as [|y l IH]; [contradiction |]. cbn [lmax fold_right]. destruct H as [<- | H]; [lia | specialize (IH H); unfold lmax in IH; lia]. Qed.
+
+(** The size of a fact of relation [r]. *)
+Definition FS (A L : nat) (z : nat) : nat := 2 + L + A * (1 + z).
+
+Lemma fsize_le : forall f A L z, length (snd f) <= A -> String.length (fst f) <= L ->
+  (forall v, In v (snd f) -> vsize v <= z) -> fsize f <= FS A L z.
+Proof.
+  intros [fr vs] A L z HA HL HZ. cbn [fst snd] in *. unfold fsize, FS, vlsize. cbn [fst snd].
+  assert (list_sum (map (fun v => 1 + vsize v) vs) <= length vs * (1 + z))
+    by (apply list_sum_mul_le; intros v Hv; specialize (HZ v Hv); lia).
+  assert (length vs * (1 + z) <= A * (1 + z)) by (apply Nat.mul_le_mono_r; exact HA).
+  lia.
+Qed.
+
+Lemma FS_mono : forall A L z z', z <= z' -> FS A L z <= FS A L z'.
+Proof. intros. unfold FS. nia. Qed.
+
+Section Stratum.
+  Variable ct sz : rel -> bexp.
+  Variables A L MCc n : nat.
+  Variable sg : nat -> nat.
+  Variable KS : list value.
+  Hypothesis HKL : forall k, In k KS -> vsize k <= L.
+
+  Lemma rm_index_c_le' : forall rels m, mbd ct sz A L MCc sg KS m -> (forall r, In r rels -> In (VStr r) KS) ->
+    rm_index_c rels m <= 1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) rels).
+  Proof.
+    intros rels m Hm Hr. pose proof Hm as [Hk [W [HMC Hrel]]]. unfold rm_index_c.
+    apply (fold_c_le (fun m0 => keys_in KS m0 /\ forall k, rm_get m0 k = rm_get m k)); [| split; auto].
+    intros m0 r [H0 E0] Hin. split; [split; [apply keys_in_index1, H0 | intros k; rewrite rm_get_index1; apply E0] |].
+    destruct (Hrel r) as [Hn Hf].
+    assert (HF : fbd (FS A L (beval sg (sz r))) (rm_get m0 (VStr r))).
+    { rewrite E0. intros [fr fvs] Hfi. destruct (Hf (fr, fvs) Hfi) as [Ef [HA [HL HZ]]]. cbn [fst snd] in *. subst fr.
+      apply fsize_le; cbn [fst snd]; assumption. }
+    pose proof (rm_index1_c_le KS L HKL m0 r (beval sg (ct r)) _ H0 (Hr r Hin) ltac:(rewrite E0; exact Hn) HF).
+    unfold MC in *. nia.
+  Qed.
+
+  Lemma mbd_index : forall rels m, mbd ct sz A L MCc sg KS m -> mbd ct sz A L MCc sg KS (rm_index rels m).
+  Proof.
+    intros rels m [Hk [W [HMC Hrel]]]. split; [apply keys_in_index, Hk |]. split; [apply rm_wf_index, W |].
+    split; [exact HMC |]. intros r. rewrite rm_get_index. apply Hrel.
+  Qed.
+End Stratum.
+
+(** A non-recursive stratum: its rules [sp_rules sp], each with its bound
+    [rb r] given its [logk] symbol [lg r], and [lgs] for [logk] of the
+    number of facts they make. *)
+Theorem stratum_le : forall ct sz ct' sz' A L MCc n sg KS sp m rb lg lgs fuel,
+  (forall k, In k KS -> vsize k <= L) ->
+  mbd ct sz A L MCc sg KS m -> msorted m -> sp_own sp = false ->
+  (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
+  (forall r, In r (sp_rules sp) -> rbound ct sz A L MCc n (lg r) r = Some (rb r)) ->
+  (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz A L MCc n r)) <= beval sg (lg r)) ->
+  (forall r, In r (sp_rules sp) ->
+     (forall x, In x (body_rels (body r)) -> In (VStr x) KS) /\ In (head r) (sp_heads sp) /\
+     In (VStr (head r)) KS /\ length (head_args r) + 1 <= A) ->
+  (forall x, In x (sp_ix sp) -> In (VStr x) KS) ->
+  (forall x, bfresh n (sz x) = true) ->
+  let rcost := fun r => let '(c, _, _) := rb r in beval sg c in
+  let rcnt := fun r => let '(_, k, _) := rb r in beval sg k in
+  let rsz := fun r => let '(_, _, z) := rb r in beval sg z in
+  let NF := list_sum (map rcnt (sp_rules sp)) in
+  let FO := FS A L (lmax rsz (sp_rules sp)) in
+  logk NF <= beval sg lgs ->
+  (forall x, ~ In x (sp_heads sp) -> beval sg (ct x) <= beval sg (ct' x) /\ beval sg (sz x) <= beval sg (sz' x)) ->
+  (forall h, In h (sp_heads sp) ->
+     list_sum (map rcnt (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct' h) /\
+     forall r, In r (sp_rules sp) -> head r = h -> rsz r <= beval sg (sz' h)) ->
+  stratum_c sp (map compile_rule (sp_rules sp)) m <=
+    1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
+    list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp)) +
+    (6 * (FO + 1) * beval sg lgs * (NF + 1) + (NF + 1) * (L + 3) + 1 + NF * (2 * MCc + 1 + 2 * (FO + 1))) /\
+  stratum_mp (S fuel) sp (map compile_rule (sp_rules sp)) m =
+    Some (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
+  mbd ct' sz' A L MCc sg KS
+    (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)) /\
+  msorted (rm_add (flat_map (plan_out (rm_index (sp_ix sp) m)) (map compile_rule (sp_rules sp))) (rm_index (sp_ix sp) m)).
+Proof.
+  intros ct sz ct' sz' A L MCc n sg KS sp m rb lg lgs fuel HKL Hm Hs Hown Hempty Hrb Hlg Hr Hix Hz
+    rcost rcnt rsz NF FO Hlgs Hold Hnew.
+  set (m1 := rm_index (sp_ix sp) m).
+  assert (Hm1 : mbd ct sz A L MCc sg KS m1) by (apply mbd_index, Hm).
+  pose proof Hm1 as [Hk1 [W1 [HMC1 Hrel1]]].
+  set (outs := flat_map (plan_out m1) (map compile_rule (sp_rules sp))).
+  (* each rule *)
+  assert (Hpo : forall r, In r (sp_rules sp) ->
+    plan_out_c m1 (compile_rule r) <= rcost r /\ length (plan_out m1 (compile_rule r)) <= rcnt r /\
+    forall f, In f (plan_out m1 (compile_rule r)) ->
+      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ forall v, In v (snd f) -> vsize v <= rsz r).
+  { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
+    pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
+    destruct (Hr r Hin) as [Hbr _].
+    pose proof (plan_out_le ct sz A L MCc n sg r KS m1 (lg r) c k z Hb Hm1 HKL Hbr Hz (Hlg r Hin)) as H.
+    unfold rcost, rcnt, rsz. rewrite Erb. exact H. }
+  assert (Houts : forall f, In f outs -> exists r, In r (sp_rules sp) /\ In f (plan_out m1 (compile_rule r))).
+  { intros f Hf. unfold outs in Hf. rewrite flat_map_map in Hf. apply in_flat_map in Hf as [r [Hr' Hf]]. exists r. auto. }
+  assert (Lo : length outs <= NF).
+  { unfold outs, NF. rewrite flat_map_map, length_flat_map. apply list_sum_le. intros r Hin. apply (Hpo r Hin). }
+  assert (Fo : fbd FO outs).
+  { intros [fr fvs] Hf. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+    destruct (Ho _ Hf') as [Ef [Lf Vf]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *. subst fr.
+    pose proof (HKL _ Kh) as HL. cbn [vsize] in HL.
+    eapply Nat.le_trans; [apply fsize_le with (A := A) (L := L) (z := rsz r); cbn [fst snd]; [lia | lia | exact Vf] |].
+    apply FS_mono, lmax_in, Hin. }
+  assert (Ko : forall f, In f outs -> In (VStr (fst f)) KS).
+  { intros f Hf. destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+    destruct (Ho f Hf') as [Ef _]. rewrite Ef. apply (Hr r Hin). }
+  assert (Eo : forall f, In f outs -> rm_get m1 (VStr (fst f)) = []).
+  { intros f Hf. destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+    destruct (Ho f Hf') as [Ef _]. rewrite Ef. unfold m1. rewrite rm_get_index. apply Hempty, (Hr r Hin). }
+  split; [| split; [| split]].
+  - (* the cost *)
+    unfold stratum_c. fold m1. fold outs.
+    pose proof (rm_index_c_le' ct sz A L MCc sg KS HKL (sp_ix sp) m Hm Hix) as Ci.
+    assert (Cr : list_sum (map (fun pr => plan_out_c m1 pr + length (plan_out m1 pr)) (map compile_rule (sp_rules sp))) <=
+                 list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp))).
+    { rewrite map_map. apply list_sum_le. intros r Hin. destruct (Hpo r Hin) as [C1 [C2 _]]. lia. }
+    assert (Ho0 : forall f, In f outs -> length (rm_get m1 (VStr (fst f))) <= 0 /\ fbd FO (rm_get m1 (VStr (fst f)))).
+    { intros f Hf. rewrite (Eo f Hf). split; [cbn; lia | intros g []]. }
+    pose proof (rm_add_c_le KS L HKL FO 0 outs m1 Hk1 Ko Fo Ho0) as Ca.
+    assert (logk (length outs) <= beval sg lgs) by (eapply Nat.le_trans; [apply logk_mono, Lo | exact Hlgs]).
+    assert (6 * (FO + 1) * logk (length outs) * (length outs + 1) <= 6 * (FO + 1) * beval sg lgs * (NF + 1))
+      by (apply Nat.mul_le_mono; [apply Nat.mul_le_mono_l; assumption | lia]).
+    assert ((length outs + 1) * (L + 3) <= (NF + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia).
+    assert (length outs * (2 * MC KS L + 1 + (0 + 2) * (FO + 1)) <= NF * (2 * MCc + 1 + 2 * (FO + 1)))
+      by (apply Nat.mul_le_mono; lia).
+    lia.
+  - unfold stratum_mp. rewrite Hown. reflexivity.
+  - (* the new map's bounds *)
+    split; [apply keys_in_add_facts; [exact Hk1 | exact Ko] |]. split; [apply rm_wf_add, W1 |]. split; [exact HMC1 |].
+    intros x. destruct (in_dec string_dec x (sp_heads sp)) as [Hh | Hh].
+    + destruct (rm_add_count outs m1 x (msorted_index _ _ Hs x)) as [_ Lc].
+      unfold m1 in Lc at 2. rewrite rm_get_index, (Hempty x Hh) in Lc. cbn [length] in Lc.
+      destruct (Hnew x Hh) as [Nc Nz]. split.
+      * eapply Nat.le_trans; [exact Lc |]. eapply Nat.le_trans; [| exact Nc].
+        unfold outs. rewrite flat_map_map, filter_flat_map_length.
+        clear -Hpo. induction (sp_rules sp) as [|r rs IH]; [cbn; lia |].
+        cbn [map filter]. rewrite lsum_cons. destruct (String.eqb (head r) x) eqn:Ehx.
+        -- cbn [map]. rewrite lsum_cons.
+           assert (length (filter (fun f => String.eqb (fst f) x) (plan_out m1 (compile_rule r))) <= rcnt r).
+           { eapply Nat.le_trans; [apply filter_length_le |]. apply (Hpo r (or_introl eq_refl)). }
+           specialize (IH (fun r0 H0 => Hpo r0 (or_intror H0))). lia.
+        -- assert (length (filter (fun f => String.eqb (fst f) x) (plan_out m1 (compile_rule r))) = 0).
+           { apply length_zero_iff_nil. apply filter_none. intros [fr fvs] Hf.
+             destruct (Hpo r (or_introl eq_refl)) as [_ [_ Ho]]. destruct (Ho _ Hf) as [Ef _].
+             cbn [fst] in *. subst fr. exact Ehx. }
+           specialize (IH (fun r0 H0 => Hpo r0 (or_intror H0))). lia.
+      * intros [fr fvs] Hf. apply in_rm_add in Hf; [| exact W1].
+        destruct Hf as [Hf | [Hf Ef]]; [unfold m1 in Hf; rewrite rm_get_index, (Hempty x Hh) in Hf; contradiction |].
+        cbn [fst] in Ef. subst x.
+        destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+        destruct (Ho _ Hf') as [Efr [Lf Vf]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *.
+        split; [reflexivity |]. split; [lia |]. split; [rewrite Efr; pose proof (HKL _ Kh); cbn [vsize] in *; lia |].
+        intros v Hv. eapply Nat.le_trans; [apply Vf, Hv | apply Nz; [exact Hin | symmetry; exact Efr]].
+    + rewrite rm_get_add_other.
+      * unfold m1. rewrite rm_get_index. destruct (Hrel1 x) as [Hn Hf]. unfold m1 in Hn, Hf. rewrite rm_get_index in Hn, Hf.
+        destruct (Hold x Hh) as [Oc Oz]. split; [lia |].
+        intros f Hfi. destruct (Hf f Hfi) as [E1 [E2 [E3 E4]]]. split; [exact E1 |]. split; [exact E2 |]. split; [exact E3 |].
+        intros v Hv. specialize (E4 v Hv). lia.
+      * intros [fr fvs] Hf Ef. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+        destruct (Ho _ Hf') as [Efr _]. cbn [fst] in *. apply Hh. rewrite <- Ef, Efr. apply (Hr r Hin).
+  - apply msorted_add, msorted_index, Hs.
+Qed.
