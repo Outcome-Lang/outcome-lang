@@ -87,6 +87,17 @@ let () =
 let ev_data = 0
 let ev_exit = 1
 let ev_notice = 2
+
+(* The keys natives carry back (a folder dialog's, a notification's): an
+   app's keys are any integers (its ids are tick ids, wider than the natives'
+   C ints), so a native carries a small ticket, and the host the key. *)
+let tickets : (int, Z.t) Hashtbl.t = Hashtbl.create 8
+let next_ticket = ref 0
+
+let ticket k =
+  incr next_ticket;
+  Hashtbl.replace tickets !next_ticket k;
+  !next_ticket
 let ev_exec = 4
 let ev_picked = 5
 let ev_closed = 6
@@ -1126,7 +1137,7 @@ let tick ?viewer (given : (string * C.value list) list) =
         (rows "pty_write");
       List.iter
         (function
-          | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (Z.to_int key) !app.Olart.app_name
+          | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (ticket key) !app.Olart.app_name
           | _ -> ())
         (rows "notify");
       List.iter
@@ -1143,7 +1154,7 @@ let tick ?viewer (given : (string * C.value list) list) =
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
        | [ _; C.VInt key; C.VStr t ] :: _ ->
-           wv_pick_folder (match viewer with Some w -> w | None -> -1) (Z.to_int key) t
+           wv_pick_folder (match viewer with Some w -> w | None -> -1) (ticket key) t
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
       List.iter
@@ -1488,8 +1499,14 @@ and drain () =
             else Queue.add ("pty_stopped", [ vint p.id ]) pending
         | None -> ()
       end
-      else if kind = ev_notice then Queue.add ("notice_clicked", [ vint code ]) pending
-      else if kind = ev_picked then Queue.add ("folder_picked", [ vint code; vstr data ]) pending
+      else if kind = ev_notice then
+        (match Hashtbl.find_opt tickets code with Some k -> Queue.add ("notice_clicked", [ C.VInt k ]) pending | None -> ())
+      else if kind = ev_picked then (
+        match Hashtbl.find_opt tickets code with
+        | Some k ->
+            Hashtbl.remove tickets code;
+            Queue.add ("folder_picked", [ C.VInt k; vstr data ]) pending
+        | None -> ())
       else if kind = ev_cli then cli_request h data
       else if kind = ev_closed then begin
         let wid = match int_of_string_opt data with Some w -> w | None -> min_int in
