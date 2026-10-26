@@ -2377,32 +2377,42 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
     : (string * int) list * string list =
   match List.filter_map (function DPartition (rs, col, p) -> Some (rs, col, p) | _ -> None) decls with
   | [] -> ([], [])
-  | _ :: (_, _, p) :: _ -> error p "only one partition declaration is allowed: list every partitioned relation in it"
-  | [ (names, col, _) ] ->
-      let ty = ref None in
+  | parts ->
+      (* Several declarations partition independent groups of relations
+         (lobbies by lobby, players by player). They share one spec: a fact's
+         partition is its partition column's value, whichever group it is in,
+         so a lobby and a player with equal ids count as one partition. That
+         only costs parallelism (their ticks take turns), never correctness:
+         the verified checks decide on the spec as it is. *)
+      let all_names = List.concat_map (fun (names, _, _) -> names) parts in
       let named =
-        List.map
-          (fun (n, q) ->
-            if List.length (List.filter (fun (m, _) -> m = n) names) > 1 then error q "%s is named twice" n;
-            match List.assoc_opt n rels with
-            | None -> error q "unknown relation %s" n
-            | Some ri when ri.role <> RState ->
-                error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
-            | Some ri ->
-                let rec idx i = function
-                  | [] -> error q "%s has no column %s to partition it by" n col
-                  | (cn, t) :: rest -> if cn = col then (i, t) else idx (i + 1) rest
-                in
-                let i, t = idx 0 ri.cols in
-                (match !ty with
-                 | None -> ty := Some (n, t)
-                 | Some (m, t0) when t0 <> t ->
-                     error q "%s's column %s is %s, but %s's is %s: a partition column has one type" n col (show_sty t)
-                       m (show_sty t0)
-                 | Some _ -> ());
-                (n, i))
-          names
+        List.concat_map
+          (fun (names, col, _) ->
+            let ty = ref None in
+            List.map
+              (fun (n, q) ->
+                if List.length (List.filter (fun (m, _) -> m = n) all_names) > 1 then error q "%s is named twice (in partition declarations)" n;
+                match List.assoc_opt n rels with
+                | None -> error q "unknown relation %s" n
+                | Some ri when ri.role <> RState ->
+                    error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
+                | Some ri ->
+                    let rec idx i = function
+                      | [] -> error q "%s has no column %s to partition it by" n col
+                      | (cn, t) :: rest -> if cn = col then (i, t) else idx (i + 1) rest
+                    in
+                    let i, t = idx 0 ri.cols in
+                    (match !ty with
+                     | None -> ty := Some (n, t)
+                     | Some (m, t0) when t0 <> t ->
+                         error q "%s's column %s is %s, but %s's is %s: the relations of one partition declaration have one partition type" n col (show_sty t)
+                           m (show_sty t0)
+                     | Some _ -> ());
+                    (n, i))
+              names)
+          parts
       in
+      let col = String.concat " / " (List.map (fun (_, c, _) -> c) parts) in
       (* views and outputs that follow the partitioned relations *)
       let spec = ref named in
       let derived = List.filter_map (fun (n, ri) -> if ri.role = RView || ri.role = ROutput then Some n else None) rels in
@@ -2486,9 +2496,15 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
           events
       in
       let followers = List.length spec - List.length named in
+      let groups =
+        String.concat " and "
+          (List.map
+             (fun (names, c, _) -> Printf.sprintf "%s by %s" (String.concat ", " (List.map fst names)) c)
+             parts)
+      in
       let report =
-        [ Printf.sprintf "partitioned by %s (theories/Partition.v): %d state relation%s, and %d view%s and outputs that follow them"
-            col (List.length named) (if List.length named = 1 then "" else "s") followers (if followers = 1 then "" else "s") ]
+        [ Printf.sprintf "partitioned (theories/Partition.v): %s; %d view%s and outputs follow them"
+            groups followers (if followers = 1 then "" else "s") ]
         @ (if parallel <> [] then [ "  ticks of different partitions run in parallel: " ^ String.concat ", " parallel ] else [])
         @ (if alone <> [] then [ "  ticks that read across partitions, and run alone: " ^ String.concat ", " alone ] else [])
         @ if parallel = [] then [ "WARNING: no kind of tick can run in parallel with another" ] else []

@@ -373,6 +373,84 @@ let partitioned () =
     "partitions: %d runs of %d ticks (adds in 6 rooms, makes, enters, clocks, closes) agree with serial runs, outputs and final state; %d batches, %d ticks brought up to date on the rooms that changed, %d run again\n%!"
     (List.length cases) !ticks (!Server.batches_n - b0) (!Server.patched_n - pa0) (!Server.rerun_n - r0)
 
+(* ---------- 3b. two groups of partitions, in process ---------- *)
+
+(* examples/arena/arena.ol: players partitioned by connection, lobbies by
+   lobby, independently *)
+let arena_file =
+  let rec up d n = if n = 0 then d else up (Filename.dirname d) (n - 1) in
+  (* the test runs in runtime/_build/default/test *)
+  Filename.concat (up (Sys.getcwd ()) 4) "examples/arena/arena.ol"
+
+let arena = lazy (Elab.compile ~file:arena_file (Elab.read_text arena_file))
+
+type aev = Name of int * string | Open of string | Say of int * string * string | Leave of int
+
+let drain_arena pool evs =
+  let p = Lazy.force arena in
+  let st = Server.load_state p ~db_path:None ~import:None in
+  st.Server.last_rid <- 10_000_000_000_000;
+  Server.pool := pool;
+  let out = ref [] in
+  List.iter
+    (fun e ->
+      let rid = Server.next_rid st in
+      let z = Zint.z_of_int in
+      let msg c name vs = EvWsMsg (z rid, z rid, z c, encode name vs) in
+      let ev =
+        match e with
+        | Name (c, n) -> msg c "name" [ VStr n ]
+        | Open l -> msg 1 "open" [ VStr l ]
+        | Say (c, l, t) -> msg c "say" [ VStr l; VStr t ]
+        | Leave c -> EvWsClose (z rid, z rid, z c)
+      in
+      Server.enqueue st ~what:"" ~rid ev (fun res ->
+          let shown =
+            match res with
+            | Server.Committed o -> List.sort compare (List.map Zint.show_fact (Server.mine rid o))
+            | Server.Failed m -> [ "failed: " ^ m ]
+          in
+          out := (rid, shown) :: !out))
+    evs;
+  Server.drain st;
+  Server.pool := None;
+  (List.rev !out, st.Server.db)
+
+let two_groups () =
+  let pl = Pool.create 4 in
+  Random.init 11;
+  let lobby () = Printf.sprintf "l%d" (Random.int 5) in
+  let conn () = 2 + Random.int 10 in
+  let pick () =
+    match Random.int 12 with
+    | 0 -> Open (lobby ())
+    | 1 -> Leave (conn ())
+    | 2 | 3 | 4 -> Name (conn (), if Random.int 8 = 0 then "" else Printf.sprintf "p%d" (Random.int 100))
+    | n -> Say (conn (), lobby (), Printf.sprintf "t%d" n)
+  in
+  let setup = List.init 5 (fun i -> Open (Printf.sprintf "l%d" i)) in
+  let cases = List.init 200 (fun _ -> setup @ List.init (1 + Random.int 40) (fun _ -> pick ())) in
+  let b0 = !Server.batches_n and pa0 = !Server.patched_n and r0 = !Server.rerun_n in
+  let ticks = ref 0 in
+  List.iteri
+    (fun n evs ->
+      let serial, st1 = drain_arena None evs in
+      let par, st2 = drain_arena (Some pl) evs in
+      ticks := !ticks + List.length serial;
+      if serial <> par || not (db_eqb st1 st2) then begin
+        Printf.printf "two partition groups: case %d differs from the serial run%s\n" n (if db_eqb st1 st2 then "" else " (final state too)");
+        List.iter2
+          (fun (r1, a) (r2, b) ->
+            if (r1, a) <> (r2, b) then
+              Printf.printf "  rid %d: %s\n  vs rid %d: %s\n" r1 (String.concat " " a) r2 (String.concat " " b))
+          serial par;
+        exit 1
+      end)
+    cases;
+  Printf.printf
+    "two partition groups (players by conn, lobbies by lobby): %d runs of %d ticks agree with serial runs, outputs and final state; %d batches, %d ticks brought up to date, %d run again\n%!"
+    (List.length cases) !ticks (!Server.batches_n - b0) (!Server.patched_n - pa0) (!Server.rerun_n - r0)
+
 (* ---------- 4. partitions over WebSockets ---------- *)
 
 type wsc = { fd : Unix.file_descr; mutable wbuf : string }
@@ -592,6 +670,7 @@ let () =
   Server.adaptive := false;
   in_process ();
   partitioned ();
+  two_groups ();
   partitioned_http ();
   if Array.length Sys.argv > 1 then begin
     over_http Sys.argv.(1);

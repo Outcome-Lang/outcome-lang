@@ -1432,6 +1432,25 @@ the compiler: one whose rules read the facts of one partition, and keep its valu
 one of their columns, is in that partition too. Everything else is global: inputs,
 the state not listed, and the other views.
 
+A program can have several partition declarations, for groups of relations that are
+partitioned independently:
+
+```
+partition player by conn.
+partition lobby, line by lobby.
+```
+
+A tick that renames a player touches only that player's partition. A tick that talks in
+a lobby touches only that lobby's. So ticks of different players and lobbies run in
+parallel (`examples/arena/arena.ol`). Each declaration has its own column, and the
+relations in one declaration have one type for it. A relation is in at most one
+declaration. All the declarations make one spec for the verified checks: a fact's
+partition is the value in its partition column, whatever group it is in. So a player
+and a lobby whose partition values are equal (both `5`, say) count as one partition,
+and their ticks take turns. That costs parallelism, never correctness. A rule that reads
+a player and that player's lobby reads two partitions, like a rule that reads two
+lobbies.
+
 A rule is *local* when every partitioned fact it reads (with or without `not`) is in
 one partition, named by one variable in their partition columns, and its head is in
 that partition too; or when it reads no partitioned facts at all. An output that no
@@ -1475,7 +1494,7 @@ functions (`dirty`, `tick_local`).
 The compiler reports what runs in parallel:
 
 ```
-partitioned by r (theories/Partition.v): 3 state relations, and 3 views and outputs that follow them
+partitioned (theories/Partition.v): room, note, member by r; 3 views and outputs follow them
   ticks of different partitions run in parallel: say, make, other messages, clock
 ```
 

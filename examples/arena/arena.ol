@@ -1,0 +1,65 @@
+// Lobbies and players, partitioned independently: a player's ticks
+// (renaming, leaving) touch only that player, a lobby's (opening it,
+// talking in it) only that lobby, so ticks of different players and
+// lobbies run in parallel (theories/Partition.v).
+//
+// Messages: name(name) renames this connection's player; open(lobby)
+// opens a lobby; say(lobby, text) talks in it and answers with how many
+// lines it keeps.
+
+input  request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: str)
+input  tick(rid: int)
+input  ws_msg(rid: int, conn: int, text: str)
+input  ws_arg(rid: int, pos: int, arg: str)
+input  ws_close(rid: int, conn: int)
+
+from client name(name: str).
+from client open(lobby: str).
+from client say(lobby: str, text: str).
+to client named(name: str).
+to client heard(lobby: str, lines: int).
+to client nope(why: str).
+
+state player(conn: int, name: str)
+state lobby(lobby: str, opened: int)
+state line(lobby: str, slot: int, text: str)
+
+partition player by conn.
+partition lobby, line by lobby.
+
+key player(conn).
+key lobby(lobby).
+key line(lobby, slot).
+key response(rid).
+
+response(rid, 200, "text/plain", "arena: connect over a WebSocket\n") :- request(rid, _, _).
+
+// players
+view renaming(conn: int, name: str)
+renaming(c, n) :- name(_, c, n), n != "", len(n) <= 24.
+next player(c, n) :- renaming(c, n).
+next player(c, n) :- player(c, n), not renaming(c, _), not ws_close(_, c).
+named(rid, c, n) :- name(rid, c, n), renaming(c, n).
+nope(rid, c, "a name is 1 to 24 bytes") :- name(rid, c, n), not renaming(c, _).
+
+// lobbies
+next lobby(l, rid) :- open(rid, _, l), l != "", not lobby(l, _).
+next lobby(l, r) :- lobby(l, r).
+
+// a lobby keeps its last 16 lines (a line replaces the one in its slot)
+view talking(rid: int, conn: int, lobby: str, text: str)
+talking(rid, c, l, t) :- say(rid, c, l, t), lobby(l, _), t != "".
+view writes(lobby: str, slot: int, text: str)
+writes(l, rid % 16, t) :- talking(rid, _, l, t).
+next line(l, i, t) :- writes(l, i, t).
+next line(l, i, t) :- line(l, i, t), not writes(l, i, _).
+
+// the lines the lobby keeps after this one
+view kept(lobby: str, slot: int)
+kept(l, i) :- line(l, i, _), talking(_, _, l, _).
+kept(l, i) :- writes(l, i, _).
+view lines(lobby: str, n: int)
+lines(l, count()) :- kept(l, _).
+heard(rid, c, l, n) :- talking(rid, c, l, _), lines(l, n).
+nope(rid, c, "no such lobby") :- say(rid, c, l, _), not lobby(l, _).
