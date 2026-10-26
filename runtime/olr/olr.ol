@@ -613,7 +613,12 @@ fn has_var(v: str) =
 view sv0(b: str, y: int, p: str, v: str)
 sv0(b, y, p, v) :- bdecl(b, y, p, v).
 view vf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf1(b, y, p, first_var(v)) :- sv0(b, y, p, v), has_var(v).
+vf1(b, y, p, f) :- sv0(b, y, p, v), svm1(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view sv0v(v: str)
+sv0v(v) :- sv0(_, _, _, v).
+view svm1(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+svm1(v, first_var(v)) :- sv0v(v), has_var(v).
 view vneed1(k: str, y: int, name: str)
 vneed1(k, y, f.name) :- vf1(b, y, _, f), f.found, box(b, y, k, _).
 view vcand1(k: str, y: int, name: str, d: int, v: str)
@@ -624,13 +629,18 @@ vdeep1(k, y, name, max(d)) :- vcand1(k, y, name, d, _).
 view vval1(k: str, y: int, name: str, v: str)
 vval1(k, y, name, v) :- vcand1(k, y, name, d, v), vdeep1(k, y, name, d).
 view sv1(b: str, y: int, p: str, v: str)
-sv1(b, y, p, v) :- sv0(b, y, p, v), !has_var(v).
-sv1(b, y, p, v) :- sv0(b, y, p, v), has_var(v), vf1(b, y, p, f), !f.found.
+sv1(b, y, p, v) :- sv0(b, y, p, v), not svm1(v, _).
+sv1(b, y, p, v) :- vf1(b, y, p, f), !f.found, sv0(b, y, p, v).
 sv1(b, y, p, f.pre ++ v ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _), vval1(k, y, f.name, v).
 sv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _),
   not vval1(k, y, f.name, _).
 view vf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf2(b, y, p, first_var(v)) :- sv1(b, y, p, v), has_var(v).
+vf2(b, y, p, f) :- sv1(b, y, p, v), svm2(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view sv1v(v: str)
+sv1v(v) :- sv1(_, _, _, v).
+view svm2(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+svm2(v, first_var(v)) :- sv1v(v), has_var(v).
 view vneed2(k: str, y: int, name: str)
 vneed2(k, y, f.name) :- vf2(b, y, _, f), f.found, box(b, y, k, _).
 view vcand2(k: str, y: int, name: str, d: int, v: str)
@@ -641,13 +651,18 @@ vdeep2(k, y, name, max(d)) :- vcand2(k, y, name, d, _).
 view vval2(k: str, y: int, name: str, v: str)
 vval2(k, y, name, v) :- vcand2(k, y, name, d, v), vdeep2(k, y, name, d).
 view sv2(b: str, y: int, p: str, v: str)
-sv2(b, y, p, v) :- sv1(b, y, p, v), !has_var(v).
-sv2(b, y, p, v) :- sv1(b, y, p, v), has_var(v), vf2(b, y, p, f), !f.found.
+sv2(b, y, p, v) :- sv1(b, y, p, v), not svm2(v, _).
+sv2(b, y, p, v) :- vf2(b, y, p, f), !f.found, sv1(b, y, p, v).
 sv2(b, y, p, f.pre ++ v ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _), vval2(k, y, f.name, v).
 sv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _),
   not vval2(k, y, f.name, _).
 view vf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf3(b, y, p, first_var(v)) :- sv2(b, y, p, v), has_var(v).
+vf3(b, y, p, f) :- sv2(b, y, p, v), svm3(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view sv2v(v: str)
+sv2v(v) :- sv2(_, _, _, v).
+view svm3(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+svm3(v, first_var(v)) :- sv2v(v), has_var(v).
 view vneed3(k: str, y: int, name: str)
 vneed3(k, y, f.name) :- vf3(b, y, _, f), f.found, box(b, y, k, _).
 view vcand3(k: str, y: int, name: str, d: int, v: str)
@@ -658,8 +673,8 @@ vdeep3(k, y, name, max(d)) :- vcand3(k, y, name, d, _).
 view vval3(k: str, y: int, name: str, v: str)
 vval3(k, y, name, v) :- vcand3(k, y, name, d, v), vdeep3(k, y, name, d).
 view sv3(b: str, y: int, p: str, v: str)
-sv3(b, y, p, v) :- sv2(b, y, p, v), !has_var(v).
-sv3(b, y, p, v) :- sv2(b, y, p, v), has_var(v), vf3(b, y, p, f), !f.found.
+sv3(b, y, p, v) :- sv2(b, y, p, v), not svm3(v, _).
+sv3(b, y, p, v) :- vf3(b, y, p, f), !f.found, sv2(b, y, p, v).
 sv3(b, y, p, f.pre ++ v ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _), vval3(k, y, f.name, v).
 sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _),
   not vval3(k, y, f.name, _).
@@ -667,7 +682,12 @@ sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, 
 view psv0(b: str, y: int, p: str, v: str)
 psv0(b, y, p, v) :- pdecl0(b, y, p, v).
 view pvf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf1(b, y, p, first_var(v)) :- psv0(b, y, p, v), has_var(v).
+pvf1(b, y, p, f) :- psv0(b, y, p, v), psvm1(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view psv0v(v: str)
+psv0v(v) :- psv0(_, _, _, v).
+view psvm1(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+psvm1(v, first_var(v)) :- psv0v(v), has_var(v).
 view pvneed1(k: str, y: int, name: str)
 pvneed1(k, y, f.name) :- pvf1(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand1(k: str, y: int, name: str, d: int, v: str)
@@ -678,13 +698,18 @@ pvdeep1(k, y, name, max(d)) :- pvcand1(k, y, name, d, _).
 view pvval1(k: str, y: int, name: str, v: str)
 pvval1(k, y, name, v) :- pvcand1(k, y, name, d, v), pvdeep1(k, y, name, d).
 view psv1(b: str, y: int, p: str, v: str)
-psv1(b, y, p, v) :- psv0(b, y, p, v), !has_var(v).
-psv1(b, y, p, v) :- psv0(b, y, p, v), has_var(v), pvf1(b, y, p, f), !f.found.
+psv1(b, y, p, v) :- psv0(b, y, p, v), not psvm1(v, _).
+psv1(b, y, p, v) :- pvf1(b, y, p, f), !f.found, psv0(b, y, p, v).
 psv1(b, y, p, f.pre ++ v ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _), pvval1(k, y, f.name, v).
 psv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _),
   not pvval1(k, y, f.name, _).
 view pvf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf2(b, y, p, first_var(v)) :- psv1(b, y, p, v), has_var(v).
+pvf2(b, y, p, f) :- psv1(b, y, p, v), psvm2(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view psv1v(v: str)
+psv1v(v) :- psv1(_, _, _, v).
+view psvm2(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+psvm2(v, first_var(v)) :- psv1v(v), has_var(v).
 view pvneed2(k: str, y: int, name: str)
 pvneed2(k, y, f.name) :- pvf2(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand2(k: str, y: int, name: str, d: int, v: str)
@@ -695,13 +720,18 @@ pvdeep2(k, y, name, max(d)) :- pvcand2(k, y, name, d, _).
 view pvval2(k: str, y: int, name: str, v: str)
 pvval2(k, y, name, v) :- pvcand2(k, y, name, d, v), pvdeep2(k, y, name, d).
 view psv2(b: str, y: int, p: str, v: str)
-psv2(b, y, p, v) :- psv1(b, y, p, v), !has_var(v).
-psv2(b, y, p, v) :- psv1(b, y, p, v), has_var(v), pvf2(b, y, p, f), !f.found.
+psv2(b, y, p, v) :- psv1(b, y, p, v), not psvm2(v, _).
+psv2(b, y, p, v) :- pvf2(b, y, p, f), !f.found, psv1(b, y, p, v).
 psv2(b, y, p, f.pre ++ v ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _), pvval2(k, y, f.name, v).
 psv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _),
   not pvval2(k, y, f.name, _).
 view pvf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf3(b, y, p, first_var(v)) :- psv2(b, y, p, v), has_var(v).
+pvf3(b, y, p, f) :- psv2(b, y, p, v), psvm3(v, f).
+// the values with a var() (each worked out once, however many boxes have it)
+view psv2v(v: str)
+psv2v(v) :- psv2(_, _, _, v).
+view psvm3(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+psvm3(v, first_var(v)) :- psv2v(v), has_var(v).
 view pvneed3(k: str, y: int, name: str)
 pvneed3(k, y, f.name) :- pvf3(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand3(k: str, y: int, name: str, d: int, v: str)
@@ -712,19 +742,27 @@ pvdeep3(k, y, name, max(d)) :- pvcand3(k, y, name, d, _).
 view pvval3(k: str, y: int, name: str, v: str)
 pvval3(k, y, name, v) :- pvcand3(k, y, name, d, v), pvdeep3(k, y, name, d).
 view psv3(b: str, y: int, p: str, v: str)
-psv3(b, y, p, v) :- psv2(b, y, p, v), !has_var(v).
-psv3(b, y, p, v) :- psv2(b, y, p, v), has_var(v), pvf3(b, y, p, f), !f.found.
+psv3(b, y, p, v) :- psv2(b, y, p, v), not psvm3(v, _).
+psv3(b, y, p, v) :- pvf3(b, y, p, f), !f.found, psv2(b, y, p, v).
 psv3(b, y, p, f.pre ++ v ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _), pvval3(k, y, f.name, v).
 psv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _),
   not pvval3(k, y, f.name, _).
 
 // a box's values, shorthands' parts taken
 view pv(b: str, y: int, p: str, v: str)
-pv(b, y, p, v) :- sv3(b, y, p, v0), v = longhand_value(p, v0), !css_wide(v).
+pv(b, y, p, v) :- sv3(b, y, p, v0), lvm(p, v0, v).
+view sv3pv(p: str, v: str)
+sv3pv(p, v) :- sv3(_, _, p, v).
+view lvm(p: str, v0: str, v: str)
+lvm(p, v0, v) :- sv3pv(p, v0), v = longhand_value(p, v0), !css_wide(v).
 
 // and the paint-only ones
 view ppv(b: str, y: int, p: str, v: str)
-ppv(b, y, p, v) :- psv3(b, y, p, v0), v = longhand_value(p, v0), !css_wide(v).
+ppv(b, y, p, v) :- psv3(b, y, p, v0), plvm(p, v0, v).
+view psv3pv(p: str, v: str)
+psv3pv(p, v) :- psv3(_, _, p, v).
+view plvm(p: str, v0: str, v: str)
+plvm(p, v0, v) :- psv3pv(p, v0), v = longhand_value(p, v0), !css_wide(v).
 
 view plist(b: str, y: int, l: list<(str, str)>)
 plist(b, y, collect((p, v))) :- pv(b, y, p, v).
@@ -739,7 +777,13 @@ btag(b, y, "") :- box(b, y, _, kind), kind > 0.
 view vdep(b: str, y: int)
 vdep(b, y) :- pv(b, y, _, v), contains(v, "vw") || contains(v, "vh").
 view blr0(b: str, y: int, r: lrec_t)
-blr0(b, y, lrec(l, t, kind, 0, 0)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y).
+blr0(b, y, r) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y), lrm(l, t, kind, r).
+// the layout records of the boxes' declarations (each worked out once,
+// however many boxes have them)
+view lrk(l: list<(str, str)>, t: str, kind: int)
+lrk(l, t, kind) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y).
+view lrm(l: list<(str, str)>, t: str, kind: int, r: lrec_t)
+lrm(l, t, kind, lrec(l, t, kind, 0, 0)) :- lrk(l, t, kind).
 blr0(b, y, lrec(nil<(str, str)>, t, kind, 0, 0)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _).
 view blrv(b: str, y: int, r: lrec_t)
 blrv(b, y, lrec(l, t, kind, w, h)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), vdep(b, y), vp(w, h).
