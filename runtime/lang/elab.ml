@@ -115,6 +115,28 @@ let rec core_ty = function
   | TyEnum _ -> C.TStr
   (* none is inl (), some(x) is inr x *)
   | TyOpt t -> C.TSum (C.TUnit, core_ty t)
+  (* html is a string whose making the compiler watched *)
+  | TyHtml -> C.TStr
+
+(* [e], of type [have], can stand where [want] is expected: the same type, or
+   text made only of string literals (joined, or chosen by if) where html is:
+   that is the program's own text, so it
+   is trusted as HTML (what came from elsewhere goes through text(s), which
+   escapes it, or raw(s), which says it is trusted) *)
+let rec literal_text (e : expr) =
+  match e.e with
+  | EStr _ -> true
+  | EIf (_, a, b) -> literal_text a && literal_text b
+  | EBin ("++", a, b) -> literal_text a && literal_text b
+  | _ -> false
+
+let fits (e : expr) have want = have = want || (want = TyHtml && have = TyStr && literal_text e)
+
+(* what to say when a str stands where html is expected *)
+let html_hint want have =
+  if want = TyHtml && have = TyStr then
+    ": write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust"
+  else ""
 
 let core_role = function
   | RInput -> C.Input
@@ -143,7 +165,7 @@ let int_of_str s =
 (* A value of each type, for the branch of some(x) = e that its guard rules out. *)
 let rec default_value c = function
   | TyInt -> C.VInt (Zint.z_of_int 0)
-  | TyStr -> C.VStr ""
+  | TyStr | TyHtml -> C.VStr ""
   | TyBool -> C.VBool false
   | TyUnit -> C.VUnit
   | TyList _ -> C.VNil
@@ -189,8 +211,8 @@ let field_proj fs f ce =
 let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   let p = e.pos in
   let want t (ce, t') (what : expr) =
-    if t' <> t then
-      error what.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
+    if not (fits what t' t) then
+      error what.pos "expected %s here but this has type %s%s" (show_sty t) (show_sty t') (html_hint t t');
     ce
   in
   match e.e with
@@ -250,6 +272,17 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
             | _ -> C.OMod
           in
           (C.EBin (o, ca, cb), TyInt)
+      | "++" when ta = TyHtml || tb = TyHtml ->
+          (* html ++ html is html; a literal joins html as html; anything
+             else must be made html first, with text(s) or raw(s) *)
+          let side (ce, t) (x : expr) =
+            if not (fits x t TyHtml) then
+              error x.pos
+                "this is a %s, joined to html: write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust"
+                (show_sty t);
+            ce
+          in
+          (C.EBin (C.OConcat, side ra a, side rb b), TyHtml)
       | "++" ->
           let ca, cb = both TyStr in
           (C.EBin (C.OConcat, ca, cb), TyStr)
@@ -308,8 +341,12 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | EIf (cnd, a, b) ->
       let cc = want TyBool (elab c env cnd) cnd in
       let ca, ta = elab c env a in
-      let cb = want ta (elab c env b) b in
-      (C.EIf (cc, ca, cb), ta)
+      let cb, tb = elab c env b in
+      (* the branches have one type; a literal branch beside an html one is html *)
+      let t = if fits b tb ta then ta else if fits a ta tb then tb else ta in
+      ignore (want t (cb, tb) b);
+      ignore (want t (ca, ta) a);
+      (C.EIf (cc, ca, cb), t)
   | ELet (x, a, b) ->
       let ca, ta = elab c env a in
       let cb, tb = elab c ((x, ta) :: env) b in
@@ -335,14 +372,21 @@ and elab_call c env p f args =
   let arg i t =
     let a = List.nth args i in
     let ca, ta = elab c env a in
-    if ta <> t then error a.pos "%s expects a %s here but this is a %s" f (show_sty t) (show_sty ta);
+    if not (fits a ta t) then error a.pos "%s expects a %s here but this is a %s%s" f (show_sty t) (show_sty ta) (html_hint t ta);
     ca
   in
   match f with
   | "show" -> arity 1; (C.EUn (C.OShow, arg 0 TyInt), TyStr)
   | "escape" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyStr)
   | "len" -> arity 1; (C.EUn (C.OStrLen, arg 0 TyStr), TyInt)
-  | "join" -> arity 1; (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr)
+  | "join" -> (
+      arity 1;
+      (* a list of html joins into html *)
+      match snd (elab c env (List.hd args)) with
+      | TyList TyHtml -> (C.EUn (C.OJoin, arg 0 (TyList TyHtml)), TyHtml)
+      | _ -> (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr))
+  | "text" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyHtml)
+  | "raw" -> arity 1; (arg 0 TyStr, TyHtml)
   | "int" ->
       (* some(n) only for n's own decimal text (show(n) == s): "12x", "007",
          "-0" and "" are none, not a number made up from part of them *)
@@ -394,7 +438,7 @@ and elab_call c env p f args =
 
 let constant_value c (e : expr) (t : sty) : C.value =
   let ce, t' = elab c [] e in
-  if t' <> t then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
+  if not (fits e t' t) then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
   match C.eval [] ce with Some v -> v | None -> error e.pos "this constant does not evaluate"
 
 (* ---------- the surface tree, for the verified translation ----------
@@ -445,6 +489,8 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
       let n = C.SUn (C.OParseInt, s a) in
       C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), s a), C.SInr (C.TUnit, n), C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)))
   | ECall ("some", [ a ]) -> C.SInr (C.TUnit, s a)
+  | ECall ("text", [ a ]) -> C.SUn (C.OEscape, s a)
+  | ECall ("raw", [ a ]) -> s a
   | EUn ("!", a) -> C.SUn (C.ONot, s a)
   | EUn (_, a) -> C.SUn (C.ONeg, s a)
   | EBin ("::", a, b) -> C.SCons (s a, s b)
@@ -521,9 +567,9 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
         | _ ->
             (* An expression argument: compute it first, then join on it. *)
             let ca, ta = elab c env0 a in
-            if ta <> t then
-              error a.pos "column %s of %s is a %s, but this is a %s" cname name (show_sty t)
-                (show_sty ta);
+            if not (fits a ta t) then
+              error a.pos "column %s of %s is a %s, but this is a %s%s" cname name (show_sty t)
+                (show_sty ta) (html_hint t ta);
             let v = fresh c "arg" in
             emit (C.LBind (v, ca));
             env := (v, t) :: !env;
@@ -590,9 +636,9 @@ let elab_rule c next (h : head) lits : C.rule =
     List.map2
       (fun (cname, t) (a : expr) ->
         let ca, ta = elab c env a in
-        if ta <> t then
-          error a.pos "column %s of %s is a %s, but this is a %s" cname h.hname (show_sty t)
-            (show_sty ta);
+        if not (fits a ta t) then
+          error a.pos "column %s of %s is a %s, but this is a %s%s" cname h.hname (show_sty t)
+            (show_sty ta) (html_hint t ta);
         ca)
       cols hargs
   in
@@ -2375,7 +2421,16 @@ let compile ?(file = "") (src : string) : program =
           in
           if ri.role = RInput && has_enum t then
             error ri.rpos "%s is an input, so its column %s cannot be an enum (%s): inputs come from outside the program" n cn
-              (show_sty t))
+              (show_sty t);
+          let rec has_html = function
+            | TyHtml -> true
+            | TyList t | TyOpt t -> has_html t
+            | TyPair (a, b) -> has_html a || has_html b
+            | TyRec fs -> List.exists (fun (_, t) -> has_html t) fs
+            | _ -> false
+          in
+          if ri.role = RInput && has_html t then
+            error ri.rpos "%s is an input, so its column %s cannot be html: its text comes from outside, unescaped (make html of it with text(...))" n cn)
         ri.cols)
     rels;
   List.iter (fun (_, (params, _, p)) -> List.iter (fun (_, t) -> check_sty c p t) params) fns;

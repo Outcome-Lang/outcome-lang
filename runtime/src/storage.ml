@@ -86,7 +86,7 @@ let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
   (* beyond a machine int: exact, as tagged text (bare digits would become a lossy REAL) *)
   | Ast.TyInt, VInt z -> Sqlite3.Data.TEXT ("z" ^ Big_int_Z.string_of_big_int z)
   | Ast.TyBool, VBool b -> Sqlite3.Data.INT (if b then 1L else 0L)
-  | (Ast.TyStr | Ast.TyEnum _), VStr s -> Sqlite3.Data.TEXT s
+  | (Ast.TyStr | Ast.TyEnum _ | Ast.TyHtml), VStr s -> Sqlite3.Data.TEXT s
   | _ ->
       let b = Buffer.create 32 in
       encode b v;
@@ -98,7 +98,7 @@ let of_data (ty : Ast.sty) (d : Sqlite3.Data.t) : value =
   | Ast.TyInt, Sqlite3.Data.TEXT s when String.length s > 1 && s.[0] = 'z' ->
       VInt (Big_int_Z.big_int_of_string (String.sub s 1 (String.length s - 1)))
   | Ast.TyBool, Sqlite3.Data.INT n -> VBool (n <> 0L)
-  | Ast.TyStr, Sqlite3.Data.TEXT s -> VStr s
+  | (Ast.TyStr | Ast.TyEnum _ | Ast.TyHtml), Sqlite3.Data.TEXT s -> VStr s
   | _, Sqlite3.Data.TEXT s -> decode s
   | _ -> fail "unexpected stored value %s" (Sqlite3.Data.to_string_debug d)
 

@@ -168,7 +168,9 @@ let check_platform (p : Elab.program) =
     (fun (name, (role, tys), sig_) ->
       match List.assoc_opt name p.Elab.rels with
       | Some ri ->
-          if ri.Elab.role <> role || List.map snd ri.Elab.cols <> tys then
+          (* an output's str column may be html: the platform sends it as text *)
+          let as_str t = if role = Ast.ROutput && t = Ast.TyHtml then Ast.TyStr else t in
+          if ri.Elab.role <> role || List.map (fun (_, t) -> as_str t) ri.Elab.cols <> tys then
             Ast.error ri.Elab.rpos "the web platform defines %s %s"
               (match role with Ast.RInput -> "input" | Ast.ROutput -> "output" | _ -> "")
               sig_

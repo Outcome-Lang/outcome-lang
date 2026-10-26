@@ -139,6 +139,15 @@ Pure and total: every expression terminates.
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
 - Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
   may not recurse.
+- **HTML** is a type of its own, `html`, so a page cannot take text from outside without
+  escaping it. An `html` value is made from text the program itself writes (string
+  literals, joined with `++` or chosen by `if`), `text(s)` (`s` escaped), `raw(s)` (`s`
+  as it is: HTML the program says it trusts, in plain sight for a reviewer), and `++`
+  and `join` of `html` values. `"<li>" ++ title`, with `title` a `str`, is a type error
+  that says to write `text(title)`. Declare a reply's body as `html`
+  (`output response(rid: int, status: int, ctype: str, body: html)`, as
+  `examples/todo/todo.ol` does) and every page it sends is built this way. In the core an
+  `html` value is a string; inputs cannot have `html` columns.
 
 ## Properties
 

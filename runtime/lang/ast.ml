@@ -52,6 +52,7 @@ type sty =
   | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
   | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
   | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -63,6 +64,7 @@ let rec show_sty = function
   | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
   | TyEnum n -> n
   | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
 

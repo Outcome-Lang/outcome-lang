@@ -37,6 +37,8 @@ let some v = C.VInr v
 let none = C.VInl C.VUnit
 let fail fmt = Printf.ksprintf (fun m -> print_endline ("types: " ^ m); exit 1) fmt
 
+let compile_or_fail src = try Elab.compile ~file:"stored.ol" src with Ast.Error (pos, m) -> fail "%s: %s" (Ast.show_pos pos) m
+
 let () =
   let p = try Elab.compile ~file:"types.ol" src with Ast.Error (pos, m) -> fail "%s: %s" (Ast.show_pos pos) m in
   let item id t d a = ("item", [ z id; C.VPair (str t, C.VBool d); str a ]) in
@@ -77,4 +79,44 @@ let () =
     "has no field name";
   rejects "using an option as a number" "output bad(rid: int, n: int)\nbad(rid, int(s) + 1) :- ev(rid), word(s).\n"
     "expected int";
-  print_endline "types: mistyped cases, enum inputs, unknown fields and unchecked options are compile errors"
+  print_endline "types: mistyped cases, enum inputs, unknown fields and unchecked options are compile errors";
+  (* html: text that came from outside is in only through text(...) or raw(...) *)
+  let page body =
+    {|input request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: html)
+response(rid, 200, "text/html", |} ^ body ^ {|) :- request(rid, "GET", p).
+|}
+  in
+  let compiles what src = match Elab.compile ~file:"page.ol" src with _ -> () | exception Ast.Error (_, m) -> fail "%s: %s" what m in
+  let refuses what src needle =
+    match Elab.compile ~file:"page.ol" src with
+    | _ -> fail "%s compiles" what
+    | exception Ast.Error (_, m) ->
+        let n = String.length needle in
+        let rec has i = i + n <= String.length m && (String.sub m i n = needle || has (i + 1)) in
+        if not (has 0) then fail "%s: unexpected message %s" what m
+  in
+  compiles "a page with the path escaped" (page {|"<b>" ++ text(p) ++ "</b>"|});
+  compiles "a page with literals chosen by if" (page {|"<b class=\"" ++ (if p == "/" then "home" else "other") ++ "\">hi</b>"|});
+  refuses "the path put in unescaped" (page {|"<b>" ++ p ++ "</b>"|}) "write text(...)";
+  refuses "a computed string as the whole body" (page {|"<b>" ++ p|}) "write text(...)";
+  compiles "a trusted string, said so" (page {|"<b>" ++ raw(p) ++ "</b>"|});
+  refuses "an html input" "input feed(rid: int, page: html)\n" "cannot be html";
+  print_endline "types: a page's text from outside is in only through text(...) (escaped) or raw(...)";
+  (* enum and html columns, stored in SQLite and read back *)
+  let path = Filename.temp_file "ol_types" ".sqlite" in
+  Sys.remove path;
+  let stored =
+    compile_or_fail
+      {|enum action = Toggle | Delete.
+input tick(rid: int)
+state did(id: int, a: action, shown: html)
+init did(1, Toggle, "<b>one</b>"). init did(2, Delete, "<i>two</i>").
+next did(i, a, h) :- did(i, a, h).
+|}
+  in
+  let first = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
+  let again = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
+  Sys.remove path;
+  if List.sort compare first.Olc.Server.db <> List.sort compare again.Olc.Server.db then fail "enum and html columns change when stored";
+  print_endline "types: enum and html columns read back from SQLite as they were stored"

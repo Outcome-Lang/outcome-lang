@@ -56,6 +56,7 @@ let rec parse_type s =
   | IDENT "str" -> advance s; TyStr
   | IDENT "bool" -> advance s; TyBool
   | IDENT "unit" -> advance s; TyUnit
+  | IDENT "html" -> advance s; TyHtml
   | IDENT "list" ->
       advance s;
       expect_sym s "<";
