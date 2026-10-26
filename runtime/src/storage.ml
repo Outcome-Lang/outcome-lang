@@ -192,6 +192,24 @@ let run_stmt db st (args : Sqlite3.Data.t list) what =
 
 let args_of cols (vs : value list) = List.map2 (fun (_, t) v -> to_data t v) cols vs
 
+(* Journal mode, for measurement (OL_SQLITE_MODE): delete (default: rollback
+   journal, full sync), wal (WAL, full sync: durable), walnormal (WAL,
+   synchronous=NORMAL: a power loss can lose the last commits, a process
+   crash cannot), walexcl (WAL + full sync with locking_mode=EXCLUSIVE: the
+   WAL index in heap memory, no -shm file; one connection at a time). *)
+let sqlite_mode = Option.value ~default:"delete" (Sys.getenv_opt "OL_SQLITE_MODE")
+
+let set_mode db =
+  match sqlite_mode with
+  | "delete" -> exec db "PRAGMA journal_mode=DELETE"; exec db "PRAGMA synchronous=FULL"
+  | "wal" -> exec db "PRAGMA journal_mode=WAL"; exec db "PRAGMA synchronous=FULL"
+  | "walnormal" -> exec db "PRAGMA journal_mode=WAL"; exec db "PRAGMA synchronous=NORMAL"
+  | "walexcl" ->
+      exec db "PRAGMA locking_mode=EXCLUSIVE";
+      exec db "PRAGMA journal_mode=WAL";
+      exec db "PRAGMA synchronous=FULL"
+  | m -> fail "OL_SQLITE_MODE=%s: expected delete, wal, walnormal or walexcl" m
+
 (* Opens (or creates) the database. Returns the store, the stored state, the
    last request id, and whether the database was just created. *)
 let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int * bool =
@@ -200,8 +218,7 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
      itself. WAL mode keeps commits in a side file indexed through shared
      memory, which is not reliable on every filesystem (it lost committed
      ticks on a Docker Desktop bind mount); this works anywhere. *)
-  exec db "PRAGMA journal_mode=DELETE";
-  exec db "PRAGMA synchronous=FULL";
+  set_mode db;
   exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
   let rels = state_rels p in
   let schema = schema_of ~enums:(schema_enums p) rels in
@@ -362,8 +379,7 @@ let migration (path : string) (p : Elab.program) : migration option =
           close ();
           let commit (state : db) (last_rid : int) =
             let db = Sqlite3.db_open path in
-            exec db "PRAGMA journal_mode=DELETE";
-            exec db "PRAGMA synchronous=FULL";
+            set_mode db;
             exec db "BEGIN IMMEDIATE";
             (try
                List.iter (fun (n, _) -> exec db (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote n))) changed;
