@@ -34,6 +34,66 @@ fn num_unit(s: str) =
           else if frac == 3 then r.raw / 10 else r.raw / 100 in
   (r.digits > 0 && !r.bad, if r.neg then 0 - v else v, lower(join(r.u))).
 
+fn u_lin() = 8.      // calc(): px plus a percentage, packed in one number (lin)
+
+// px (1/100 px) and a percentage (1/100 %) as one number, and back
+fn lin(pxv: int, pct: int) = (u_lin(), pxv * 1000000000 + pct + 500000000).
+fn lin_px(v: int) = v / 1000000000.
+fn lin_pct(v: int) = v - (v / 1000000000) * 1000000000 - 500000000.
+
+// one term of calc(): (px, percentage), or a plain number as px with ok false
+fn calc_term(w: str, vw: int, vh: int) =
+  let n = num_unit(w) in
+  if n.1.1 == "px" then (true, n.1.0, 0)
+  else if n.1.1 == "%" then (true, 0, n.1.0)
+  else if n.1.1 == "vw" then (true, n.1.0 * vw / 10000, 0)
+  else if n.1.1 == "vh" then (true, n.1.0 * vh / 10000, 0)
+  else if n.1.1 == "em" || n.1.1 == "rem" then (true, n.1.0 * 16, 0)
+  else (false, n.1.0, 0).
+
+// calc(a + b - c * 2): a sum of terms (a product of a term and a number)
+fn calc_lin(expr: str, vw: int, vh: int) =
+  // from the right: the term waiting for the operator before it
+  let r = fold words(expr) from (px: 0, pct: 0, tpx: 0, tpct: 0, mul: false, have: false) with (w, a) =>
+    if w == "+" || w == "-" then
+      (px: a.px + (if w == "-" then 0 - a.tpx else a.tpx), pct: a.pct + (if w == "-" then 0 - a.tpct else a.tpct),
+       tpx: 0, tpct: 0, mul: false, have: false)
+    else if w == "*" then (px: a.px, pct: a.pct, tpx: a.tpx, tpct: a.tpct, mul: true, have: a.have)
+    else
+      let t = calc_term(w, vw, vh) in
+      if a.mul then (px: a.px, pct: a.pct, tpx: a.tpx * t.1.0 / 100, tpct: a.tpct * t.1.0 / 100, mul: false, have: true)
+      else (px: a.px, pct: a.pct, tpx: t.1.0, tpct: t.1.1, mul: false, have: true) in
+  (r.px + r.tpx, r.pct + r.tpct).
+
+// the inside of f(...)
+fn inside(s: str) = let i = index_of(s, "(") in take(rest_after(s, i + 1), len(s) - i - 2).
+
+fn lin_of(s: str, vw: int, vh: int) =
+  let t = lower(trim(s)) in
+  if starts_with(t, "calc(") then calc_lin(inside(t), vw, vh)
+  else let c = calc_term(t, vw, vh) in (c.1.0, c.1.1).
+
+// a length, or a keyword: (unit, value), with vw and vh against a window
+// of vw x vh (1/100 px)
+fn css_len_v(s: str, vw: int, vh: int) =
+  let t = lower(trim(s)) in
+  if starts_with(t, "calc(") || starts_with(t, "min(") || starts_with(t, "max(") || starts_with(t, "clamp(") then
+    let parts = if starts_with(t, "calc(") then [t] else split_top(inside(t), ",") in
+    let ls = fold parts from nil<(int, int)> with (p, l) => lin_of(p, vw, vh) :: l in
+    let pure = fold ls from true with (x, b) => b && x.1 == 0 in
+    let pick = if starts_with(t, "clamp(") then nth_lin(ls, 1)
+               else fold ls from nth_lin(ls, 0) with (x, acc) =>
+                 if !pure then (if x.1 != 0 then x else acc)
+                 else if starts_with(t, "min(") then (if x.0 < acc.0 then x else acc)
+                 else (if x.0 > acc.0 then x else acc) in
+    if pick.1 == 0 then (u_px(), pick.0) else if pick.0 == 0 then (u_pct(), pick.1) else lin(pick.0, pick.1)
+  else if ends_with(t, "vw") || ends_with(t, "vh") then (u_px(), calc_term(t, vw, vh).1.0)
+  else css_len(t).
+
+fn nth_lin(l: list<(int, int)>, k: int) =
+  (fold l from (lins_len(l) - 1, (0, 0)) with (x, acc) => (acc.0 - 1, if acc.0 == k then x else acc.1)).1.
+fn lins_len(l: list<(int, int)>) = fold l from 0 with (x, n) => n + 1.
+
 // a length, or a keyword: (unit, value)
 fn css_len(s: str) =
   let t = lower(trim(s)) in
@@ -59,6 +119,7 @@ fn px(l: (int, int), fs: int, of: int) =
   else if l.0 == u_em() then l.1 * fs / 100
   else if l.0 == u_rem() then l.1 * 16
   else if l.0 == u_pct() then (if of < 0 then 0 else l.1 * of / 10000)
+  else if l.0 == u_lin() then lin_px(l.1) + (if of < 0 then 0 else lin_pct(l.1) * of / 10000)
   else 0.
 
 // a plain number ("1", "0.5"), in hundredths, or d

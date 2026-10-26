@@ -82,7 +82,7 @@ fn agg_kids(st: list<(int, kagg_t)>, d: int) = fold st from no_kids() with (f, a
 fn max2(a: int, b: int) = if a > b then a else b.
 fn min2(a: int, b: int) = if a < b then a else b.
 
-fn is_set(l: len_t) = l.0 == u_px() || l.0 == u_em() || l.0 == u_rem().
+fn is_set(l: len_t) = l.0 == u_px() || l.0 == u_em() || l.0 == u_rem() || (l.0 == u_lin() && lin_pct(l.1) == 0).
 
 // a box's own sizes from its children's: (min width, max width, height at max width)
 fn own_sizes(x: item2_t, k: kagg_t) =
@@ -298,7 +298,7 @@ fn clamp_w(w: int, lo: int, hi: int) = max2(lo, if hi >= 0 then min2(w, hi) else
 
 // a length that is set, or a percentage of a known size: in 1/100 px; or -1
 fn opt_px(l: len_t, fs: int, of: int) =
-  if is_set(l) then px(l, fs, of) else if l.0 == u_pct() && of >= 0 then px(l, fs, of) else -1.
+  if is_set(l) then px(l, fs, of) else if (l.0 == u_pct() || l.0 == u_lin()) && of >= 0 then px(l, fs, of) else -1.
 
 fn inset(l: len_t, fs: int, of: int) = let v = opt_px(l, fs, of) in if v == -1 && !is_set(l) then auto_i() else v.
 

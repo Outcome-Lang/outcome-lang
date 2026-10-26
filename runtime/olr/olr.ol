@@ -457,10 +457,28 @@ oi(x.1.0, x.1.1, i) :- order(l), (i, x) in enumerate(l).
 
 // ---------- values: var() substituted ----------
 
+// Properties that only painting reads are kept apart from those layout
+// reads, from here on: what :hover usually changes (a color, a background)
+// then leaves layout as it was, and the core does not compute it again.
+fn paint_prop(p: str) =
+  p == "color" || p == "background-color" || p == "border-top-color" || p == "border-right-color"
+  || p == "border-bottom-color" || p == "border-left-color" || p == "opacity" || p == "visibility" || p == "cursor"
+  || p == "transform" || p == "box-shadow" || p == "outline" || p == "outline-color" || p == "outline-offset"
+  || p == "outline-width" || p == "outline-style" || p == "text-decoration" || p == "transition" || p == "animation"
+  || p == "pointer-events" || p == "text-overflow" || p == "border-radius" || p == "caret-color"
+  || p == "accent-color" || p == "filter" || p == "backdrop-filter" || p == "user-select" || p == "will-change"
+  || p == "background-clip" || p == "text-shadow" || p == "color-scheme" || starts_with(p, "-webkit-")
+  || starts_with(p, "transition-") || starts_with(p, "animation-").
+
+view decl_any(b: str, y: int, p: str, v: str)
+decl_any(k, y, p, v) :- box(k, y, k, 0), win(k, y, "", p, v).
+decl_any(b, y, p, v) :- box(b, y, k, 1), win(k, y, "before", p, v).
+decl_any(b, y, p, v) :- box(b, y, k, 3), win(k, y, "after", p, v).
+
 view bdecl(b: str, y: int, p: str, v: str)
-bdecl(k, y, p, v) :- box(k, y, k, 0), win(k, y, "", p, v).
-bdecl(b, y, p, v) :- box(b, y, k, 1), win(k, y, "before", p, v).
-bdecl(b, y, p, v) :- box(b, y, k, 3), win(k, y, "after", p, v).
+bdecl(b, y, p, v) :- decl_any(b, y, p, v), !paint_prop(p).
+view pdecl0(b: str, y: int, p: str, v: str)
+pdecl0(b, y, p, v) :- decl_any(b, y, p, v), paint_prop(p).
 
 // custom properties, where an element declares them
 view cvar(k: str, y: int, name: str, v: str)
@@ -488,15 +506,15 @@ fn first_var(s: str) =
   (found: i >= 0, pre: take(s, i), name: trim(if comma < 0 then arg else take(arg, comma)),
    fallback: (if comma < 0 then "" else trim(rest_after(arg, comma + 1))), post: (if j < 0 then "" else rest_after(rest, j + 1))).
 
+// whether a value has a var() (one pass over it)
+fn has_var(v: str) =
+  (fold chars(v) from ("", "", "", false) with (c, acc) =>
+     (c, acc.0, acc.1.0, acc.1.1.1 || (c == "v" && acc.0 == "a" && acc.1.0 == "r" && acc.1.1.0 == "("))).1.1.1.
+
 view sv0(b: str, y: int, p: str, v: str)
 sv0(b, y, p, v) :- bdecl(b, y, p, v).
-
-// Three rounds of substitution, each replacing the first var() left in a
-// value (so a value may use three, and a custom property may use another):
-// the variable's value is the nearest declaration of it above the box's
-// element, or else the fallback.
 view vf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf1(b, y, p, first_var(v)) :- sv0(b, y, p, v), contains(v, "var(").
+vf1(b, y, p, first_var(v)) :- sv0(b, y, p, v), has_var(v).
 view vneed1(k: str, y: int, name: str)
 vneed1(k, y, f.name) :- vf1(b, y, _, f), f.found, box(b, y, k, _).
 view vcand1(k: str, y: int, name: str, d: int, v: str)
@@ -507,12 +525,13 @@ vdeep1(k, y, name, max(d)) :- vcand1(k, y, name, d, _).
 view vval1(k: str, y: int, name: str, v: str)
 vval1(k, y, name, v) :- vcand1(k, y, name, d, v), vdeep1(k, y, name, d).
 view sv1(b: str, y: int, p: str, v: str)
-sv1(b, y, p, v) :- sv0(b, y, p, v), !contains(v, "var(").
-sv1(b, y, p, v) :- sv0(b, y, p, v), contains(v, "var("), vf1(b, y, p, f), !f.found.
+sv1(b, y, p, v) :- sv0(b, y, p, v), !has_var(v).
+sv1(b, y, p, v) :- sv0(b, y, p, v), has_var(v), vf1(b, y, p, f), !f.found.
 sv1(b, y, p, f.pre ++ v ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _), vval1(k, y, f.name, v).
-sv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _), not vval1(k, y, f.name, _).
+sv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _),
+  not vval1(k, y, f.name, _).
 view vf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf2(b, y, p, first_var(v)) :- sv1(b, y, p, v), contains(v, "var(").
+vf2(b, y, p, first_var(v)) :- sv1(b, y, p, v), has_var(v).
 view vneed2(k: str, y: int, name: str)
 vneed2(k, y, f.name) :- vf2(b, y, _, f), f.found, box(b, y, k, _).
 view vcand2(k: str, y: int, name: str, d: int, v: str)
@@ -523,12 +542,13 @@ vdeep2(k, y, name, max(d)) :- vcand2(k, y, name, d, _).
 view vval2(k: str, y: int, name: str, v: str)
 vval2(k, y, name, v) :- vcand2(k, y, name, d, v), vdeep2(k, y, name, d).
 view sv2(b: str, y: int, p: str, v: str)
-sv2(b, y, p, v) :- sv1(b, y, p, v), !contains(v, "var(").
-sv2(b, y, p, v) :- sv1(b, y, p, v), contains(v, "var("), vf2(b, y, p, f), !f.found.
+sv2(b, y, p, v) :- sv1(b, y, p, v), !has_var(v).
+sv2(b, y, p, v) :- sv1(b, y, p, v), has_var(v), vf2(b, y, p, f), !f.found.
 sv2(b, y, p, f.pre ++ v ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _), vval2(k, y, f.name, v).
-sv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _), not vval2(k, y, f.name, _).
+sv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _),
+  not vval2(k, y, f.name, _).
 view vf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf3(b, y, p, first_var(v)) :- sv2(b, y, p, v), contains(v, "var(").
+vf3(b, y, p, first_var(v)) :- sv2(b, y, p, v), has_var(v).
 view vneed3(k: str, y: int, name: str)
 vneed3(k, y, f.name) :- vf3(b, y, _, f), f.found, box(b, y, k, _).
 view vcand3(k: str, y: int, name: str, d: int, v: str)
@@ -539,14 +559,73 @@ vdeep3(k, y, name, max(d)) :- vcand3(k, y, name, d, _).
 view vval3(k: str, y: int, name: str, v: str)
 vval3(k, y, name, v) :- vcand3(k, y, name, d, v), vdeep3(k, y, name, d).
 view sv3(b: str, y: int, p: str, v: str)
-sv3(b, y, p, v) :- sv2(b, y, p, v), !contains(v, "var(").
-sv3(b, y, p, v) :- sv2(b, y, p, v), contains(v, "var("), vf3(b, y, p, f), !f.found.
+sv3(b, y, p, v) :- sv2(b, y, p, v), !has_var(v).
+sv3(b, y, p, v) :- sv2(b, y, p, v), has_var(v), vf3(b, y, p, f), !f.found.
 sv3(b, y, p, f.pre ++ v ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _), vval3(k, y, f.name, v).
-sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _), not vval3(k, y, f.name, _).
+sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _),
+  not vval3(k, y, f.name, _).
+
+view psv0(b: str, y: int, p: str, v: str)
+psv0(b, y, p, v) :- pdecl0(b, y, p, v).
+view pvf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf1(b, y, p, first_var(v)) :- psv0(b, y, p, v), has_var(v).
+view pvneed1(k: str, y: int, name: str)
+pvneed1(k, y, f.name) :- pvf1(b, y, _, f), f.found, box(b, y, k, _).
+view pvcand1(k: str, y: int, name: str, d: int, v: str)
+pvcand1(k, y, name, d, v) :- pvneed1(k, y, name), cvar(k, y, name, v), depth(k, y, d).
+pvcand1(k, y, name, d, v) :- pvneed1(k, y, name), anc(k, y, a, ay), cvar(a, ay, name, v), depth(a, ay, d).
+view pvdeep1(k: str, y: int, name: str, d: int)
+pvdeep1(k, y, name, max(d)) :- pvcand1(k, y, name, d, _).
+view pvval1(k: str, y: int, name: str, v: str)
+pvval1(k, y, name, v) :- pvcand1(k, y, name, d, v), pvdeep1(k, y, name, d).
+view psv1(b: str, y: int, p: str, v: str)
+psv1(b, y, p, v) :- psv0(b, y, p, v), !has_var(v).
+psv1(b, y, p, v) :- psv0(b, y, p, v), has_var(v), pvf1(b, y, p, f), !f.found.
+psv1(b, y, p, f.pre ++ v ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _), pvval1(k, y, f.name, v).
+psv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _),
+  not pvval1(k, y, f.name, _).
+view pvf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf2(b, y, p, first_var(v)) :- psv1(b, y, p, v), has_var(v).
+view pvneed2(k: str, y: int, name: str)
+pvneed2(k, y, f.name) :- pvf2(b, y, _, f), f.found, box(b, y, k, _).
+view pvcand2(k: str, y: int, name: str, d: int, v: str)
+pvcand2(k, y, name, d, v) :- pvneed2(k, y, name), cvar(k, y, name, v), depth(k, y, d).
+pvcand2(k, y, name, d, v) :- pvneed2(k, y, name), anc(k, y, a, ay), cvar(a, ay, name, v), depth(a, ay, d).
+view pvdeep2(k: str, y: int, name: str, d: int)
+pvdeep2(k, y, name, max(d)) :- pvcand2(k, y, name, d, _).
+view pvval2(k: str, y: int, name: str, v: str)
+pvval2(k, y, name, v) :- pvcand2(k, y, name, d, v), pvdeep2(k, y, name, d).
+view psv2(b: str, y: int, p: str, v: str)
+psv2(b, y, p, v) :- psv1(b, y, p, v), !has_var(v).
+psv2(b, y, p, v) :- psv1(b, y, p, v), has_var(v), pvf2(b, y, p, f), !f.found.
+psv2(b, y, p, f.pre ++ v ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _), pvval2(k, y, f.name, v).
+psv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _),
+  not pvval2(k, y, f.name, _).
+view pvf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf3(b, y, p, first_var(v)) :- psv2(b, y, p, v), has_var(v).
+view pvneed3(k: str, y: int, name: str)
+pvneed3(k, y, f.name) :- pvf3(b, y, _, f), f.found, box(b, y, k, _).
+view pvcand3(k: str, y: int, name: str, d: int, v: str)
+pvcand3(k, y, name, d, v) :- pvneed3(k, y, name), cvar(k, y, name, v), depth(k, y, d).
+pvcand3(k, y, name, d, v) :- pvneed3(k, y, name), anc(k, y, a, ay), cvar(a, ay, name, v), depth(a, ay, d).
+view pvdeep3(k: str, y: int, name: str, d: int)
+pvdeep3(k, y, name, max(d)) :- pvcand3(k, y, name, d, _).
+view pvval3(k: str, y: int, name: str, v: str)
+pvval3(k, y, name, v) :- pvcand3(k, y, name, d, v), pvdeep3(k, y, name, d).
+view psv3(b: str, y: int, p: str, v: str)
+psv3(b, y, p, v) :- psv2(b, y, p, v), !has_var(v).
+psv3(b, y, p, v) :- psv2(b, y, p, v), has_var(v), pvf3(b, y, p, f), !f.found.
+psv3(b, y, p, f.pre ++ v ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _), pvval3(k, y, f.name, v).
+psv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _),
+  not pvval3(k, y, f.name, _).
 
 // a box's values, shorthands' parts taken
 view pv(b: str, y: int, p: str, v: str)
 pv(b, y, p, v) :- sv3(b, y, p, v0), v = longhand_value(p, v0), !css_wide(v).
+
+// and the paint-only ones
+view ppv(b: str, y: int, p: str, v: str)
+ppv(b, y, p, v) :- psv3(b, y, p, v0), v = longhand_value(p, v0), !css_wide(v).
 
 view plist(b: str, y: int, l: list<(str, str)>)
 plist(b, y, collect((p, v))) :- pv(b, y, p, v).
@@ -556,8 +635,8 @@ btag(b, y, t) :- box(b, y, k, 0), etag(k, y, t).
 btag(b, y, "") :- box(b, y, _, kind), kind > 0.
 
 view blr(b: str, y: int, r: lrec_t)
-blr(b, y, lrec(l, t, kind)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t).
-blr(b, y, lrec(nil<(str, str)>, t, kind)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _).
+blr(b, y, lrec(l, t, kind, w, h)) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), vp(w, h).
+blr(b, y, lrec(nil<(str, str)>, t, kind, w, h)) :- box(b, y, _, kind), btag(b, y, t), not plist(b, y, _), vp(w, h).
 
 // ---------- layout ----------
 
@@ -656,7 +735,7 @@ scrolls(b, y, sum(o)) :- banc(b, y, a, ay), scrolled(a, ay, o).
 
 // translate() offsets of the box and those above it
 view tr(b: str, y: int, dx: int, dy: int)
-tr(b, y, translate_x(v, w), translate_y(v, h)) :- pv(b, y, "transform", v), rel(b, y, _, _, w, h).
+tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h).
 view tsx(b: str, y: int, dx: int)
 tsx(b, y, sum(dx)) :- bself(b, y, a, ay), tr(a, ay, dx, _).
 view tsy(b: str, y: int, dy: int)
@@ -706,7 +785,7 @@ clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx
 // declaration above (or on) the box
 fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" || p == "pointer-events".
 view ipc(b: str, y: int, p: str, d: int, v: str)
-ipc(b, y, p, d, v) :- bself(b, y, a, ay), pv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d).
+ipc(b, y, p, d, v) :- bself(b, y, a, ay), ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d).
 view ipd(b: str, y: int, p: str, d: int)
 ipd(b, y, p, max(d)) :- ipc(b, y, p, d, _).
 view ipv(b: str, y: int, p: str, v: str)
@@ -718,7 +797,7 @@ fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 
 // opacity: the least of the box's and those above it
 view opv(b: str, y: int, o: int)
-opv(b, y, number(v, 100)) :- pv(b, y, "opacity", v).
+opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v).
 view opacity(b: str, y: int, o: int)
 opacity(b, y, min(o)) :- bself(b, y, a, ay), opv(a, ay, o).
 view alpha_by(b: str, y: int, o: int)
@@ -750,13 +829,13 @@ drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), 
   clip(b, y, x0, y0, x1, y1), x0 < x1, y0 < y1, x < x1, x + w > x0, yy < y1, yy + h > y0.
 
 view rad(b: str, y: int, r: int)
-rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- pv(b, y, "border-radius", v), geo(b, y, _, _, w, h).
+rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- ppv(b, y, "border-radius", v), geo(b, y, _, _, w, h).
 view radius(b: str, y: int, r: int)
 radius(b, y, r) :- rad(b, y, r).
 radius(b, y, 0) :- box(b, y, _, _), not rad(b, y, _).
 
 view bgc(b: str, y: int, c: int)
-bgc(b, y, k.1) :- pv(b, y, "background-color", v), k = color(v), k.0, alpha_of(k.1) > 0.
+bgc(b, y, k.1) :- ppv(b, y, "background-color", v), k = color(v), k.0, alpha_of(k.1) > 0.
 
 fill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),
   radius(b, y, r).
@@ -764,10 +843,10 @@ fill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1) :- bgc(b, y, c), drawn(b, y,
 // borders: one stroke when all four sides are alike, else a fill per side
 fn sides4() = [("top", 0), ("right", 1), ("bottom", 2), ("left", 3)].
 view bcol(b: str, y: int, side: int, c: int)
-bcol(b, y, s.1, k.1) :- s in sides4(), pv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) != "currentcolor",
+bcol(b, y, s.1, k.1) :- s in sides4(), ppv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) != "currentcolor",
   k = color(v), k.0.
-bcol(b, y, s.1, c) :- s in sides4(), box(b, y, _, _), not pv(b, y, "border-" ++ s.0 ++ "-color", _), fg(b, y, c).
-bcol(b, y, s.1, c) :- s in sides4(), pv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) == "currentcolor", fg(b, y, c).
+bcol(b, y, s.1, c) :- s in sides4(), box(b, y, _, _), not ppv(b, y, "border-" ++ s.0 ++ "-color", _), fg(b, y, c).
+bcol(b, y, s.1, c) :- s in sides4(), ppv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) == "currentcolor", fg(b, y, c).
 
 view bw4(b: str, y: int, t: int, r: int, bo: int, l: int)
 bw4(b, y, r.bt, r.br, r.bb, r.bl) :- blr(b, y, r), r.bt + r.br + r.bb + r.bl > 0.
@@ -800,7 +879,7 @@ fn ellipsize(l: list<(int, (str, int))>, fs: int, ls: int, room: int) =
 
 view cut_line(b: str, y: int, s: str)
 cut_line(b, y, ellipsize(l, h.fs, h.ls, x1 - x - lx)) :- tline(b, y, 0, lx, _, _, lw), bpar(b, y, pb, py),
-  pv(pb, py, "text-overflow", "ellipsis"), geo(b, y, x, _, _, _), clip(b, y, _, _, x1, _), lw > x1 - x - lx,
+  ppv(pb, py, "text-overflow", "ellipsis"), geo(b, y, x, _, _, _), clip(b, y, _, _, x1, _), lw > x1 - x - lx,
   tgl(b, y, l), fnt(b, y, h).
 
 view line_text(b: str, y: int, i: int, s: str)
