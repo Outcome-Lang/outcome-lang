@@ -114,6 +114,29 @@
   document.addEventListener("pointerup", endDrag, true);
   document.addEventListener("pointercancel", endDrag, true);
   document.addEventListener("lostpointercapture", e => { if (drag && drag.out) endDrag(); }, true);
+  // A page's own title bar (with <meta name="ol-window" content="frameless">
+  // in its shell, the host draws none): an element with data-window="drag"
+  // moves the window (a double click maximizes it), and buttons with
+  // data-window="min", "max" or "close" do that. While the window is
+  // maximized, the page's root element has the class ol-maximized.
+  host.maximized = false;
+  host._maximized = m => { host.maximized = m; document.documentElement.classList.toggle("ol-maximized", m); };
+  document.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const t = e.target && e.target.closest ? e.target.closest("[data-window]") : null;
+    if (!t || t.getAttribute("data-window") !== "drag" || e.target.closest("button, a, input")) return;
+    e.preventDefault();
+    __ol_window(e.detail === 2 ? "max" : "drag");
+  }, true);
+  document.addEventListener("click", e => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-window]") : null;
+    const a = t && t.getAttribute("data-window");
+    if (!a || a === "drag") return;
+    e.stopPropagation();
+    e.preventDefault();
+    __ol_window(a);
+  }, true);
+
   // a native drag would take the mouse away
   document.addEventListener("dragstart", e => {
     if (e.target && e.target.closest && e.target.closest("[data-drag-out]")) e.preventDefault();

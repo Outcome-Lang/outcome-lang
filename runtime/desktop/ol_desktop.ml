@@ -52,6 +52,8 @@ external wv_notify : string -> string -> int -> string -> unit = "ol_wv_notify"
 external wv_run : unit -> unit = "ol_wv_run"
 external wv_pick_folder : int -> int -> string -> unit = "ol_wv_pick_folder"
 external wv_set_icon : string -> unit = "ol_wv_set_icon"
+external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
+external wv_window : int -> string -> unit = "ol_wv_window"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
 external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"
 external pty_write : int -> string -> unit = "ol_pty_write"
@@ -613,7 +615,7 @@ let page () =
 
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
-  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize" ];
+  List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_window" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
   wv_set_html wid (page ())
 
@@ -862,6 +864,7 @@ let on_call wid name id req =
              if facts = [] && Queue.is_empty pending && now () -. !last_real < 0.9 then render w
              else tick ~viewer:wid facts;
              pump ())
+     | "__ol_window", JArr [ JStr action ] -> wv_window wid action
      | "__ol_pty_input", JArr [ JNum id; JStr text ] -> (
          match Hashtbl.find_opt procs (int_of_float id) with
          | Some p when p.alive ->
@@ -929,6 +932,13 @@ let package out =
 let () =
   (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
+  (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
+  let has sub s =
+    let n = String.length sub in
+    let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+    go 0
+  in
+  wv_set_frameless (has "content=\"frameless\"" !app.Olart.page && has "name=\"ol-window\"" !app.Olart.page);
   (reload :=
      fun () ->
        Printf.printf "%s changed: reloading\n%!" app_file;

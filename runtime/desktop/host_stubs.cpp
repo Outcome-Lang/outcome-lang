@@ -49,6 +49,7 @@ static std::map<intnat, webview_t> wins; // the open windows, by the app's id fo
 static webview_t first_wv = nullptr;   // the first window made (dispatch, off Windows)
 static bool blocking = false;          // the runtime is released: the windows' loop is running
 static std::string app_icon;           // the app's icon, a PNG ("": none)
+static bool frameless = false;         // windows without the OS's title bar (the page draws its own)
 
 static webview_t win_of(intnat wid) {
   auto it = wins.find(wid);
@@ -193,6 +194,18 @@ extern "C" void ol_wake(void) {
 // which ends the loop), and its web view is freed after
 static LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
   intnat wid = (intnat)ref;
+  // frameless: the client area takes the title bar's place; the resize
+  // borders (outside the visible window since Windows 10), the shadow and
+  // the snapping stay
+  if (msg == WM_NCCALCSIZE && wp && frameless) {
+    NCCALCSIZE_PARAMS *pr = (NCCALCSIZE_PARAMS *)lp;
+    LONG top = pr->rgrc[0].top;
+    LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+    pr->rgrc[0].top = top;
+    if (IsZoomed(hwnd)) // maximized, the window reaches past the screen by its border
+      pr->rgrc[0].top += GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+    return r;
+  }
   if (msg == WM_CLOSE && wins.size() > 1) {
     webview_t w = win_of(wid);
     if (w) {
@@ -201,6 +214,10 @@ static LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT
       PostMessageW(msg_hwnd, MSG_FREE, 0, (LPARAM)w);
     }
   }
+  // the page's title bar shows whether it is maximized (olhost.maximized)
+  if (msg == WM_SIZE && frameless)
+    if (webview_t w = win_of(wid))
+      webview_eval(w, wp == SIZE_MAXIMIZED ? "olhost._maximized(true)" : "olhost._maximized(false)");
   if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, win_proc, 2);
   return DefSubclassProc(hwnd, msg, wp, lp);
 }
@@ -434,6 +451,7 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
 #ifdef _WIN32
   HWND hwnd = (HWND)webview_get_window(w);
   SetWindowSubclass(hwnd, win_proc, 2, (DWORD_PTR)wid);
+  if (frameless) SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
   if (HICON big = icon_of(256)) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
   if (HICON small = icon_of(GetSystemMetrics(SM_CXSMICON))) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
   if (mouse) {
@@ -468,6 +486,7 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   }
 #else
   GtkWidget *gw = (GtkWidget *)webview_get_window(w);
+  if (frameless) gtk_window_set_decorated(GTK_WINDOW(gw), FALSE);
   if (!app_icon.empty()) {
     GdkPixbufLoader *ld = gdk_pixbuf_loader_new();
     if (gdk_pixbuf_loader_write(ld, (const guchar *)app_icon.data(), app_icon.size(), nullptr) &&
@@ -484,6 +503,49 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
   }
 #endif
   CAMLreturn(Val_unit);
+}
+
+// windows without the OS's title bar, from now on
+extern "C" value ol_wv_set_frameless(value on) {
+  frameless = Bool_val(on);
+  return Val_unit;
+}
+
+// What the page's own title bar asks of its window: "min", "max" (or back),
+// "close", or "drag" (move it with the mouse, while its button is down).
+extern "C" value ol_wv_window(value vwid, value action) {
+  webview_t w = win_of(Long_val(vwid));
+  if (!w) return Val_unit;
+  std::string a = String_val(action);
+#ifdef _WIN32
+  HWND h = (HWND)webview_get_window(w);
+  if (a == "min") ShowWindow(h, SW_MINIMIZE);
+  else if (a == "max") ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE);
+  else if (a == "close") PostMessageW(h, WM_CLOSE, 0, 0);
+  else if (a == "drag" && (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
+    ReleaseCapture();
+    PostMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0); // the OS moves it (and snaps it)
+  }
+#elif defined(__APPLE__)
+  id win = (id)webview_get_window(w);
+  if (a == "min") msg<void>(win, "miniaturize:", (id) nullptr);
+  else if (a == "max") msg<void>(win, "zoom:", (id) nullptr);
+  else if (a == "close") msg<void>(win, "performClose:", (id) nullptr);
+#else
+  GtkWindow *gw = GTK_WINDOW(webview_get_window(w));
+  if (a == "min") gtk_window_iconify(gw);
+  else if (a == "max") {
+    if (gtk_window_is_maximized(gw)) gtk_window_unmaximize(gw);
+    else gtk_window_maximize(gw);
+  } else if (a == "close") gtk_window_close(gw);
+  else if (a == "drag") {
+    gint x = 0, y = 0;
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    if (seat) gdk_device_get_position(gdk_seat_get_pointer(seat), nullptr, &x, &y);
+    gtk_window_begin_move_drag(gw, 1, x, y, GDK_CURRENT_TIME);
+  }
+#endif
+  return Val_unit;
 }
 
 // the app's icon (a PNG), for the windows made from now on

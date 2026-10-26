@@ -56,6 +56,14 @@
 //                                    window this tick opens follows the mouse
 //                                    until the button is let go
 //
+// A page can draw its windows' title bars itself: with
+//   <meta name="ol-window" content="frameless">
+// in its shell, the host draws none (the window keeps its resize borders,
+// shadow and snapping). An element with data-window="drag" then moves the
+// window (a double click maximizes it), buttons with data-window="min",
+// "max" or "close" do that, and the page's root element has the class
+// ol-maximized while the window is maximized.
+//
 // The OS:
 //   notify(rid, key, title, body)    show an OS notification; clicking it
 //                                    gives notice_clicked (and raises the
