@@ -712,6 +712,12 @@ let value_json = function
 let fact name vs : C.fact = (Olart.intern name, vs)
 let rows_of out name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name then Some vs else None) out
 
+(* how far local time is ahead of UTC, in ms (daylight saving included) *)
+let tz_offset () =
+  let t = Unix.time () in
+  let l = fst (Unix.mktime (Unix.localtime t)) and g = fst (Unix.mktime (Unix.gmtime t)) in
+  int_of_float (l -. g) * 1000
+
 (* a tick on the given facts (without their tick id), the host's facts, and
    the window it is for *)
 let compute ~boot ?viewer (given : (string * C.value list) list) =
@@ -721,6 +727,7 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     (if declared "tick" then [ fact "tick" [ r ] ] else [])
     @ (if declared "now" then [ fact "now" [ r; vint rid ] ] else [])
     @ (if declared "host" then [ fact "host" [ r; vstr os; vstr home; vstr shell ] ] else [])
+    @ (if declared "tz" then [ fact "tz" [ r; vint (tz_offset ()) ] ] else [])
     @ (if boot && declared "boot" then [ fact "boot" [ r ] ] else [])
     @ (match viewer with Some w when declared "viewer" -> [ fact "viewer" [ r; vint w ] ] | _ -> [])
     @ List.filter_map (fun (n, vs) -> if declared n then Some (fact n (r :: vs)) else None) given

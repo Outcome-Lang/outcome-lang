@@ -92,6 +92,9 @@
 //   host(rid, os, home, shell)       every tick: "windows", "macos" or
 //                                    "linux", the home directory, the
 //                                    user's shell
+//   tz(rid, offset)                  every tick: how far local time is ahead
+//                                    of UTC, in ms (now(rid, ms) + offset is
+//                                    the local time)
 //   boot(rid)                        the first tick after the app starts (no
 //                                    process survives a restart)
 
@@ -99,6 +102,7 @@ input  tick(rid: int)
 input  now(rid: int, ms: int)
 input  boot(rid: int)
 input  host(rid: int, os: str, home: str, shell: str)
+input  tz(rid: int, offset: int)
 
 output pty(id: int, cmd: str, cwd: str)
 output pty_write(rid: int, id: int, text: str)
