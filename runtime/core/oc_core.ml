@@ -5584,11 +5584,11 @@ let char_count = (fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.c
 
 (** val dbl_add : int list -> int -> int list **)
 
-let rec dbl_add ds carry =
+let rec dbl_add ds carry0 =
   match ds with
-  | [] -> if (=) carry 0 then [] else carry :: []
+  | [] -> if (=) carry0 0 then [] else carry0 :: []
   | d :: ds' ->
-    let x = add (add d d) carry in
+    let x = add (add d d) carry0 in
     if (<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) x
@@ -18563,8 +18563,539 @@ let citick_ivm cp po fuel ps inputs =
         | Some p -> Some (p, None)
         | None -> None)
 
-type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
-             db; ist_ps : pstate option; ist_prev : rmap option }
+module NatOTF =
+ struct
+  type t = int
+
+  (** val compare : int -> int -> int compare0 **)
+
+  let compare x y =
+    let b = Nat.ltb x y in
+    if b then LT else let b0 = Nat.ltb y x in if b0 then GT else EQ
+
+  (** val eq_dec : int -> int -> bool **)
+
+  let eq_dec =
+    (=)
+ end
+
+module NMap = Coq_Make(NatOTF)
+
+type imap = rentry NMap.t
+
+type itab = { it_ids : int RMap.t; it_next : int }
+
+(** val tid : itab -> rel -> int option **)
+
+let tid t0 r =
+  RMap.find (VStr r) t0.it_ids
+
+(** val ifind : itab -> imap -> rel -> rentry option **)
+
+let ifind t0 m r =
+  match tid t0 r with
+  | Some i -> NMap.find i m
+  | None -> None
+
+(** val ientry_facts : rentry option -> fact list **)
+
+let ientry_facts = function
+| Some e -> fst e
+| None -> []
+
+(** val iget : imap -> int -> fact list **)
+
+let iget m i =
+  ientry_facts (NMap.find i m)
+
+(** val tget : itab -> rel -> itab * int **)
+
+let tget t0 r =
+  match tid t0 r with
+  | Some i -> (t0, i)
+  | None ->
+    ({ it_ids = (RMap.add (VStr r) t0.it_next t0.it_ids); it_next =
+      (Stdlib.Int.succ t0.it_next) }, t0.it_next)
+
+(** val iset : itab -> imap -> rel -> rentry -> itab * imap **)
+
+let iset t0 m r e =
+  let (t', i) = tget t0 r in (t', (NMap.add i e m))
+
+(** val iset_id : imap -> int -> rentry -> imap **)
+
+let iset_id m i e =
+  NMap.add i e m
+
+(** val imerge : (itab * imap) -> (value * fact list) -> itab * imap **)
+
+let imerge st kr =
+  let (t0, m) = st in
+  (match fst kr with
+   | VStr r ->
+     iset t0 m r ((fst (merge0 (snd kr) (ientry_facts (ifind t0 m r)))), None)
+   | _ -> st)
+
+(** val iadd : db -> (itab * imap) -> itab * imap **)
+
+let iadd fs st =
+  fold_left imerge (key_runs rel_key (norm fs)) st
+
+(** val iclear : int list -> imap -> imap **)
+
+let iclear is m =
+  fold_left (fun m0 i -> iset_id m0 i ([], None)) is m
+
+(** val iindex1 : imap -> int -> imap **)
+
+let iindex1 m i =
+  match NMap.find i m with
+  | Some r ->
+    let (fs, o) = r in
+    (match o with
+     | Some _ -> m
+     | None -> NMap.add i (fs, (Some (build_kindex first_key fs))) m)
+  | None -> m
+
+(** val iindex : int list -> imap -> imap **)
+
+let iindex is m =
+  fold_left iindex1 is m
+
+(** val tids : itab -> rel list -> int list option **)
+
+let tids t0 rs =
+  fold_right (fun r acc ->
+    match tid t0 r with
+    | Some i -> (match acc with
+                 | Some l0 -> Some (i :: l0)
+                 | None -> None)
+    | None -> None) (Some []) rs
+
+(** val ilook : itab -> imap -> rel -> int option -> rentry option **)
+
+let ilook t0 m r = function
+| Some i -> NMap.find i m
+| None -> ifind t0 m r
+
+type istep =
+| IScan of rel * int option * kref * colop list
+| INot of rel * int option * kref * colop list
+| ILet of cexpr
+| IIf of cexpr
+| IIn of cexpr
+
+(** val istep_of : itab -> pstep -> istep **)
+
+let istep_of t0 = function
+| PScan (r, k, os) -> IScan (r, (tid t0 r), k, os)
+| PNot (r, k, os) -> INot (r, (tid t0 r), k, os)
+| PLet e -> ILet e
+| PIf e -> IIf e
+| PIn e -> IIn e
+
+type iprule = { ipr_pr : prule; ipr_steps : istep list; ipr_copy : int option }
+
+(** val iprule_of : itab -> prule -> iprule **)
+
+let iprule_of t0 pr =
+  { ipr_pr = pr; ipr_steps = (map (istep_of t0) pr.pr_plan); ipr_copy =
+    (match pr.pr_copy with
+     | Some p -> let (x, _) = p in tid t0 x
+     | None -> None) }
+
+(** val iresolve : itab -> imap -> istep list -> rstep list **)
+
+let iresolve t0 m p =
+  map (fun st ->
+    match st with
+    | IScan (r, oi, k, os) -> RScan (r, (ilook t0 m r oi), k, os)
+    | INot (r, oi, k, os) -> RNot (r, (ilook t0 m r oi), k, os)
+    | ILet e -> RLet e
+    | IIf e -> RIf e
+    | IIn e -> RIn e) p
+
+(** val plan_out_i : itab -> imap -> iprule -> db **)
+
+let plan_out_i t0 m ipr =
+  match ipr.ipr_pr.pr_copy with
+  | Some p ->
+    let (x, n0) = p in
+    filter (fun f -> (=) (length (snd f)) n0)
+      (ientry_facts (ilook t0 m x ipr.ipr_copy))
+  | None ->
+    let rp = iresolve t0 m ipr.ipr_steps in
+    if rp_empty rp then [] else heads_out ipr.ipr_pr (rexec rp [])
+
+type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
+                is_heads : int list; is_ix : int list; is_all : int list;
+                is_hrd : (int * int list) list }
+
+(** val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option **)
+
+let isplan_of t0 rd = function
+| (sp, prs) ->
+  (match tids t0 sp.sp_heads with
+   | Some hs ->
+     (match tids t0 sp.sp_ix with
+      | Some ix ->
+        (match tids t0 sp.sp_all with
+         | Some al ->
+           Some { is_sp = sp; is_prs = prs; is_iprs =
+             (map (iprule_of t0) prs); is_heads = hs; is_ix = ix; is_all =
+             al; is_hrd =
+             (map (fun h -> ((match tid t0 h with
+                              | Some i -> i
+                              | None -> 0),
+               (rd_get rd h))) sp.sp_heads) }
+         | None -> None)
+      | None -> None)
+   | None -> None)
+
+(** val istratum : int -> isplan -> itab -> imap -> (itab * imap) option **)
+
+let istratum fuel isp t0 m =
+  let sp = isp.is_sp in
+  if sp.sp_own
+  then (match saturate_x fuel sp.sp_rules
+                (norm (flat_map (iget m) isp.is_all)) with
+        | Some ds ->
+          Some
+            (iadd
+              (filter_rel (fun x -> mem0 x sp.sp_heads) (fun _ -> true) ds)
+              (t0, m))
+        | None -> None)
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> None)
+          (fun _ ->
+          let m1 = iindex isp.is_ix m in
+          Some (iadd (flat_map (plan_out_i t0 m1) isp.is_iprs) (t0, m1)))
+          fuel)
+
+(** val ds_addl : int list -> NatSet.t -> NatSet.t **)
+
+let ds_addl l0 ds =
+  fold_left (fun ds0 j -> NatSet.add j ds0) l0 ds
+
+(** val irun :
+    int -> int -> isplan list -> NatSet.t -> itab -> imap -> (itab * imap)
+    option **)
+
+let rec irun fuel i isps dS t0 m =
+  match isps with
+  | [] -> Some (t0, m)
+  | isp :: isps' ->
+    if NatSet.mem i dS
+    then (match istratum fuel isp t0 (iclear isp.is_heads m) with
+          | Some p ->
+            let (t1, m1) = p in
+            let chh =
+              filter (fun hr ->
+                negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
+                isp.is_hrd
+            in
+            irun fuel (Stdlib.Int.succ i) isps'
+              (fold_left (fun ds hr -> ds_addl (snd hr) ds) chh dS) t1 m1
+          | None -> None)
+    else irun fuel (Stdlib.Int.succ i) isps' dS t0 m
+
+(** val efirst : rentry option -> value -> fact list **)
+
+let efirst o k =
+  match o with
+  | Some r ->
+    let (fs, o0) = r in
+    (match o0 with
+     | Some ki -> kix_find k ki
+     | None -> filter (fun f -> value_eqb (first_key f) k) fs)
+  | None -> []
+
+(** val cands_f :
+    (rel -> rentry option) -> rel list -> rel list -> db -> env -> rel -> pat
+    list -> fact list **)
+
+let cands_f fnd rels srels d e r ps =
+  match if mem0 r rels
+        then (match ps with
+              | [] -> None
+              | p0 :: _ -> bound_val e p0)
+        else None with
+  | Some v -> efirst (fnd r) (VPair ((VStr r), v))
+  | None -> if mem0 r srels then ientry_facts (fnd r) else d
+
+(** val eval_body_f :
+    (rel -> rentry option) -> rel list -> rel list -> db -> literal list ->
+    env -> env list **)
+
+let rec eval_body_f fnd rels srels d ls e =
+  match ls with
+  | [] -> e :: []
+  | l0 :: ls' ->
+    (match l0 with
+     | LPos (r, ps) ->
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match match_pats e ps (snd f) with
+               | Some e' -> eval_body_f fnd rels srels d ls' e'
+               | None -> [])
+         else []) (cands_f fnd rels srels d e r ps)
+     | LNeg (r, ps) ->
+       if existsb (matches e r ps) (cands_f fnd rels srels d e r ps)
+       then []
+       else eval_body_f fnd rels srels d ls' e
+     | LBind (x, e0) ->
+       (match eval e e0 with
+        | Some v -> eval_body_f fnd rels srels d ls' ((x, v) :: e)
+        | None -> [])
+     | LGuard e0 ->
+       (match eval e e0 with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then eval_body_f fnd rels srels d ls' e else []
+           | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body_f fnd rels srels d ls' ((x, v) :: e))
+            (elems l1)
+        | None -> []))
+
+(** val alook :
+    itab -> imap -> (rel * int option) list -> rel -> rentry option **)
+
+let alook t0 m al r =
+  match lookup al r with
+  | Some oi -> ilook t0 m r oi
+  | None -> ifind t0 m r
+
+(** val ids_of : itab -> rel list -> (rel * int option) list **)
+
+let ids_of t0 rs =
+  map (fun r -> (r, (tid t0 r))) rs
+
+(** val keep_holds_i :
+    itab -> imap -> (rel * int option) list -> rel list -> rel list -> fact
+    -> (string list * literal list) -> bool **)
+
+let keep_holds_i t0 m al ixr br f k =
+  match match_pats [] (map (fun x -> PVar x) (fst k)) (snd f) with
+  | Some e -> nonempty0 (eval_body_f (alook t0 m al) ixr br [] (snd k) e)
+  | None -> false
+
+(** val in_imap : itab -> imap -> rel -> int option -> fact -> bool **)
+
+let in_imap t0 m x oi f =
+  existsb (fact_eqb f)
+    (efirst
+      (ilook t0 m (fst f)
+        (if (fun (a : string) b -> a == b || String.equal a b) (fst f) x
+         then oi
+         else None))
+      (first_key f))
+
+type icnplan = { icn_cn : cnplan; icn_id : int option;
+                 icn_gens : iprule list; icn_cands : iprule list;
+                 icn_keeps : (((rel list * rel list) * (string list * literal
+                             list)) * (rel * int option) list) list;
+                 icn_reads : (rel * int option) list }
+
+(** val icnplan_of : itab -> cnplan -> icnplan **)
+
+let icnplan_of t0 cn =
+  { icn_cn = cn; icn_id = (tid t0 cn.cn_np.np_rel); icn_gens =
+    (map (iprule_of t0) cn.cn_gens); icn_cands =
+    (map (iprule_of t0) cn.cn_cands); icn_keeps =
+    (map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn.cn_keeps); icn_reads =
+    (ids_of t0 (np_reads cn.cn_np)) }
+
+(** val rel_delta_i : itab -> imap -> icnplan -> db * db **)
+
+let rel_delta_i t0 m icn =
+  let np = icn.icn_cn.cn_np in
+  let gen = norm (flat_map (plan_out_i t0 m) icn.icn_gens) in
+  let added0 =
+    filter (fun f -> negb (in_imap t0 m np.np_rel icn.icn_id f)) gen
+  in
+  let lost = fun f ->
+    negb
+      (existsb (fun x ->
+        keep_holds_i t0 m (snd x) (fst (fst (fst x))) (snd (fst (fst x))) f
+          (snd (fst x)))
+        icn.icn_keeps)
+  in
+  let removed0 =
+    match np.np_mode with
+    | KAll -> []
+    | KAnti _ ->
+      fresh (filter lost (norm (flat_map (plan_out_i t0 m) icn.icn_cands)))
+        gen
+    | KScan ->
+      fresh
+        (filter lost (norm (ientry_facts (ilook t0 m np.np_rel icn.icn_id))))
+        gen
+  in
+  (added0, removed0)
+
+(** val next_one_i :
+    imap -> ((((itab * imap) * db) * db) * rel list) -> icnplan ->
+    (((itab * imap) * db) * db) * rel list **)
+
+let next_one_i m st icn =
+  let (p, ch) = st in
+  let (p0, rm) = p in
+  let (p1, ad) = p0 in
+  let (t0, a) = p1 in
+  let (a0, r) = rel_delta_i t0 m icn in
+  if (||) (nonempty0 a0) (nonempty0 r)
+  then let x = icn.icn_cn.cn_np.np_rel in
+       let e =
+         ((fst
+            (merge0 a0
+              (fresh (norm (ientry_facts (ilook t0 m x icn.icn_id))) r))),
+         None)
+       in
+       ((((match icn.icn_id with
+           | Some i -> (t0, (iset_id a i e))
+           | None -> iset t0 a x e),
+       (app a0 ad)), (app r rm)), (x :: ch))
+  else ((((t0, a), ad), rm), ch)
+
+(** val skip_qi : itab -> imap -> rel list -> imap -> icnplan -> bool **)
+
+let skip_qi t0 p chp m icn =
+  match icn.icn_cn.cn_np.np_mode with
+  | KScan ->
+    (&&) (negb (mem0 icn.icn_cn.cn_np.np_rel chp))
+      (forallb (fun y ->
+        facts_eqb (ientry_facts (ilook t0 m (fst y) (snd y)))
+          (ientry_facts (ilook t0 p (fst y) (snd y))))
+        icn.icn_reads)
+  | _ -> false
+
+(** val next_step_qi :
+    (icnplan -> bool) -> itab -> imap -> icnplan list -> imap ->
+    (((itab * imap) * db) * db) * rel list **)
+
+let next_step_qi q t0 m icns a =
+  fold_left (fun st icn -> if q icn then st else next_one_i m st icn) icns
+    ((((t0, a), []), []), [])
+
+(** val iclear_n : itab -> rel list -> imap -> itab * imap **)
+
+let iclear_n t0 rs m =
+  fold_left (fun st r -> iset (fst st) (snd st) r ([], None)) rs (t0, m)
+
+(** val tab_empty : itab **)
+
+let tab_empty =
+  { it_ids = RMap.empty; it_next = 0 }
+
+(** val tab_of : rel list -> itab **)
+
+let tab_of rs =
+  fold_left (fun t0 r -> fst (tget t0 r)) rs tab_empty
+
+(** val osequence : 'a1 option list -> 'a1 list option **)
+
+let rec osequence = function
+| [] -> Some []
+| o :: l' ->
+  (match o with
+   | Some x ->
+     (match osequence l' with
+      | Some xs -> Some (x :: xs)
+      | None -> None)
+   | None -> None)
+
+type icplan = { ic_cp : cplan; ic_T0 : itab; ic_isps : isplan list;
+                ic_icns : icnplan list; ic_nix : int list;
+                ic_outs : int list; ic_ok : bool }
+
+(** val cp_rels : cplan -> rel list **)
+
+let cp_rels cp =
+  app (map (fun r -> r.rname) cp.cp_ip.ip_prog.decls)
+    (app (flat_map (fun spr -> (fst spr).sp_all) cp.cp_strata)
+      (app (flat_map (fun cn -> np_reads cn.cn_np) cp.cp_next)
+        (app cp.cp_ip.ip_nix cp.cp_ip.ip_outs)))
+
+(** val icplan_of : cplan -> icplan **)
+
+let icplan_of cp =
+  let t0 = tab_of (cp_rels cp) in
+  let oisps = osequence (map (isplan_of t0 cp.cp_rd) cp.cp_strata) in
+  let oix = tids t0 cp.cp_ip.ip_nix in
+  let oouts = tids t0 cp.cp_ip.ip_outs in
+  let nok =
+    forallb (fun cn ->
+      match tid t0 cn.cn_np.np_rel with
+      | Some _ -> true
+      | None -> false) cp.cp_next
+  in
+  (match oisps with
+   | Some isps ->
+     (match oix with
+      | Some ix ->
+        (match oouts with
+         | Some outs ->
+           { ic_cp = cp; ic_T0 = t0; ic_isps = isps; ic_icns =
+             (map (icnplan_of t0) cp.cp_next); ic_nix = ix; ic_outs = outs;
+             ic_ok = nok }
+         | None ->
+           { ic_cp = cp; ic_T0 = t0; ic_isps = []; ic_icns = []; ic_nix = [];
+             ic_outs = []; ic_ok = false })
+      | None ->
+        { ic_cp = cp; ic_T0 = t0; ic_isps = []; ic_icns = []; ic_nix = [];
+          ic_outs = []; ic_ok = false })
+   | None ->
+     { ic_cp = cp; ic_T0 = t0; ic_isps = []; ic_icns = []; ic_nix = [];
+       ic_outs = []; ic_ok = false })
+
+(** val citick_go_id :
+    icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+    ((((((itab * imap) * rel list) * db) * db) * db) * imap) option **)
+
+let citick_go_id ic po fuel t0 m chd inputs =
+  let cp = ic.ic_cp in
+  let irs = fact_rels inputs in
+  let (t1, m1) = iadd inputs (t0, m) in
+  (match irun fuel 0 ic.ic_isps (ds_of cp.cp_rd (rs_of (app irs chd))) t1 m1 with
+   | Some p ->
+     let (t2, mf) = p in
+     let mi = iindex ic.ic_nix mf in
+     let q =
+       match po with
+       | Some p0 -> skip_qi t2 p0 chd mf
+       | None -> (fun _ -> false)
+     in
+     let (p0, ch) = next_step_qi q t2 mi ic.ic_icns mi in
+     let (p1, rm) = p0 in
+     let (p2, ad) = p1 in
+     let (t3, m2) = p2 in
+     Some ((((((iclear_n t3 irs m2), (app [] (app ch irs))), (norm ad)),
+     (norm (app [] rm))), (norm (flat_map (iget mf) ic.ic_outs))), mf)
+   | None -> None)
+
+(** val iconv_step : (itab * imap) -> (value * rentry) -> itab * imap **)
+
+let iconv_step st kv =
+  match fst kv with
+  | VStr r -> iset (fst st) (snd st) r (snd kv)
+  | _ -> st
+
+(** val iconv : itab -> imap -> rmap -> itab * imap **)
+
+let iconv t0 m m0 =
+  fold_left iconv_step (RMap.elements m0) (t0, m)
+
+type carry =
+| CNone0
+| COld of pstate * rmap option
+| CId of itab * imap * rel list * imap option
+
+type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
+             ist_wf : bool; ist_db : db; ist_c : carry }
 
 (** val ist_plan : ist -> iplan **)
 
@@ -18579,25 +19110,34 @@ let ist_prog i =
 (** val ist_new : int -> prog -> db -> ist **)
 
 let ist_new fuel p s =
-  { ist_cplan = (cplan_of p); ist_fuel = fuel; ist_wf = (wf_prog p); ist_db =
-    s; ist_ps = None; ist_prev = None }
+  let cp = cplan_of p in
+  { ist_cplan = cp; ist_icp = (icplan_of cp); ist_fuel = fuel; ist_wf =
+  (wf_prog p); ist_db = s; ist_c = CNone0 }
 
 (** val ist_with : ist -> db -> ist **)
 
 let ist_with i s =
-  { ist_cplan = i.ist_cplan; ist_fuel = i.ist_fuel; ist_wf = i.ist_wf;
-    ist_db = s; ist_ps = None; ist_prev = None }
+  { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
+    ist_wf = i.ist_wf; ist_db = s; ist_c = CNone0 }
 
-(** val ist_start : ist -> pstate option **)
+(** val ist_carried : ist -> bool **)
+
+let ist_carried i =
+  match i.ist_c with
+  | CNone0 -> false
+  | _ -> true
+
+(** val ist_start : ist -> (pstate * rmap option) option **)
 
 let ist_start i =
-  match i.ist_ps with
-  | Some ps -> Some ps
-  | None ->
+  match i.ist_c with
+  | CNone0 ->
     if (&&) ((&&) i.ist_wf (sorted_b i.ist_db))
          (db_okb (ist_prog i).decls i.ist_db)
-    then Some (pst_init i.ist_db)
+    then Some ((pst_init i.ist_db), None)
     else None
+  | COld (ps, po) -> Some (ps, po)
+  | CId (_, _, _, _) -> None
 
 (** val ist_full : ist -> db -> (((ist * db) * db) * db) option **)
 
@@ -18613,30 +19153,67 @@ let ist_full i inputs =
 let apply_delta s adds dels =
   fst (merge0 adds (fresh s dels))
 
-(** val ist_po : ist -> rmap option **)
+(** val ist_carry : icplan -> pstate -> rmap option -> carry **)
 
-let ist_po i =
-  match i.ist_ps with
-  | Some _ -> i.ist_prev
-  | None -> None
+let ist_carry ic ps' p' =
+  match ps'.ps_dirty with
+  | Some d ->
+    if (&&) (negb ivm_enabled) ic.ic_ok
+    then let (t1, m1) = iconv ic.ic_T0 NMap.empty ps'.ps_map in
+         (match p' with
+          | Some p ->
+            let (t2, p2) = iconv t1 NMap.empty p in CId (t2, m1, d, (Some p2))
+          | None -> CId (t1, m1, d, None))
+    else COld (ps', p')
+  | None -> COld (ps', p')
+
+(** val itick_ok_ci : cplan -> db -> bool **)
+
+let itick_ok_ci cp inputs =
+  (&&) cp.cp_ip.ip_ok
+    (negb (existsb (fun r -> rs_mem r cp.cp_hset) (fact_rels inputs)))
 
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
   if db_okb (ist_prog i).decls inputs
-  then (match ist_start i with
-        | Some ps ->
-          (match citick_ivm i.ist_cplan (ist_po i) i.ist_fuel ps inputs with
+  then (match i.ist_c with
+        | CId (t0, m, chd, po) ->
+          if (&&) ((&&) (negb ivm_enabled) i.ist_icp.ic_ok)
+               (itick_ok_ci i.ist_cplan inputs)
+          then (match citick_go_id i.ist_icp po i.ist_fuel t0 m chd inputs with
+                | Some p ->
+                  let (p0, mf) = p in
+                  let (p1, outs) = p0 in
+                  let (p2, dels) = p1 in
+                  let (p3, adds) = p2 in
+                  let (p4, d') = p3 in
+                  let (t', m') = p4 in
+                  Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
+                  ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_db =
+                  (apply_delta i.ist_db adds dels); ist_c = (CId (t', m', d',
+                  (match po with
+                   | Some _ -> Some mf
+                   | None -> None))) },
+                  adds), dels), outs)
+                | None -> None)
+          else ist_full i inputs
+        | _ ->
+          (match ist_start i with
            | Some p ->
-             let (p0, p') = p in
-             let (p1, outs) = p0 in
-             let (p2, dels) = p1 in
-             let (ps', adds) = p2 in
-             Some ((({ ist_cplan = i.ist_cplan; ist_fuel = i.ist_fuel;
-             ist_wf = i.ist_wf; ist_db = (apply_delta i.ist_db adds dels);
-             ist_ps = (Some ps'); ist_prev = p' }, adds), dels), outs)
-           | None -> None)
-        | None -> ist_full i inputs)
+             let (ps, po) = p in
+             (match citick_ivm i.ist_cplan po i.ist_fuel ps inputs with
+              | Some p0 ->
+                let (p1, p') = p0 in
+                let (p2, outs) = p1 in
+                let (p3, dels) = p2 in
+                let (ps', adds) = p3 in
+                Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
+                ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_db =
+                (apply_delta i.ist_db adds dels); ist_c =
+                (ist_carry i.ist_icp ps' p') }, adds), dels), outs)
+              | None -> None)
+           | None -> ist_full i inputs))
   else ist_full i inputs
 
 module ZOT =
@@ -18732,18 +19309,24 @@ let view_build v s =
 let vw_update vw adds dels =
   fold_left (vw_fact true) adds (fold_left (vw_fact false) dels vw)
 
+(** val ps_rows : ist -> pstate -> rel -> db **)
+
+let ps_rows i ps r =
+  match ps.ps_dirty with
+  | Some _ ->
+    if mem0 r (ist_plan i).ip_hs then [] else norm (rm_get ps.ps_map (VStr r))
+  | None -> norm (rm_get ps.ps_map (VStr r))
+
 (** val ist_rows : ist -> rel -> db **)
 
 let ist_rows i r =
-  match i.ist_ps with
-  | Some ps ->
-    (match ps.ps_dirty with
-     | Some _ ->
-       if mem0 r (ist_plan i).ip_hs
-       then []
-       else norm (rm_get ps.ps_map (VStr r))
-     | None -> norm (rm_get ps.ps_map (VStr r)))
-  | None -> rows_of r i.ist_db
+  match i.ist_c with
+  | CNone0 -> rows_of r i.ist_db
+  | COld (ps, _) -> ps_rows i ps r
+  | CId (t0, m, _, _) ->
+    if mem0 r (ist_plan i).ip_hs
+    then []
+    else norm (ientry_facts (ifind t0 m r))
 
 type key0 = rel * int list
 
@@ -18794,9 +19377,7 @@ let cst_rows c r =
 (** val cst_carried : cst -> bool **)
 
 let cst_carried c =
-  match c.cs_ist.ist_ps with
-  | Some _ -> true
-  | None -> false
+  ist_carried c.cs_ist
 
 (** val views_of : rel list -> db -> view list option **)
 

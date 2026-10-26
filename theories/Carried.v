@@ -33,6 +33,8 @@
 From Stdlib Require Import ZArith String List Bool Sorting.Sorted.
 From Stdlib Require Import MSets FMapFacts SetoidList OrdersEx.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Props Protocol Incr IncrProof IncrState Replica Parallel Share.
+From OC Require IdMap.
+Import IdMap (ifind, ientry_facts, ifind_ag).
 Import ListNotations.
 Open Scope list_scope.
 
@@ -262,21 +264,23 @@ Qed.
 
 (** ** One relation's facts, from the carried map *)
 
-Definition ist_rows (i : ist) (r : rel) : db :=
-  match ist_ps i with
-  | Some ps =>
-      match ps_dirty ps with
-      | Some _ => if mem r (ip_hs (ist_plan i)) then [] else norm (rm_get (ps_map ps) (VStr r))
-      | None => norm (rm_get (ps_map ps) (VStr r))
-      end
-  | None => rows_of r (ist_db i)
+Definition ps_rows (i : ist) (ps : pstate) (r : rel) : db :=
+  match ps_dirty ps with
+  | Some _ => if mem r (ip_hs (ist_plan i)) then [] else norm (rm_get (ps_map ps) (VStr r))
+  | None => norm (rm_get (ps_map ps) (VStr r))
   end.
 
-Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
+Definition ist_rows (i : ist) (r : rel) : db :=
+  match ist_c i with
+  | COld ps _ => ps_rows i ps r
+  | CId T M _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
+  | CNone => rows_of r (ist_db i)
+  end.
+
+Lemma ps_rows_spec : forall i ps Po r, ist_cplan i = Plan.cplan_of (ist_prog i) -> ghost_ok i ps Po ->
+  ps_rows i ps r = rows_of r (ist_db i).
 Proof.
-  intros i r Hok. destruct Hok as [Hp [Hw [Hc _]]]. unfold ist_rows.
-  destruct (ist_ps i) as [ps|] eqn:E; [| reflexivity].
-  destruct Hc as [Hwf [Hdb Hps]].
+  intros i ps Po r Hp [Hwf [Hdb [Hps _]]]. unfold ps_rows.
   destruct ps as [m dty]. destruct Hps as [Ss [W Hc]]. cbn [ps_map ps_dirty] in *.
   destruct dty as [ch|].
   - destruct Hc as [Hsep [A [Hnh _]]].
@@ -291,6 +295,15 @@ Proof.
       intros C. apply mem_iff in C. congruence.
   - apply fsorted_unique; [apply norm_spec | apply sorted_filter, Ss |].
     intros f. rewrite (proj1 (norm_spec _)), rows_of_iff. apply Hc. exact I.
+Qed.
+
+Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
+Proof.
+  intros i r [Hp [Hi [Hw Hc]]]. unfold ist_rows.
+  destruct (ist_c i) as [| ps Po | T M chd Po]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) |].
+  destruct Hc as [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]].
+  rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
+  rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
 Qed.
 
 (** ** Keys, checked from the delta *)
@@ -368,7 +381,7 @@ Definition cst_db (c : cst) : db := ist_db (cs_ist c).
 Definition cst_prog (c : cst) : prog := ist_prog (cs_ist c).
 Definition cst_fuel (c : cst) : nat := ist_fuel (cs_ist c).
 Definition cst_rows (c : cst) (r : rel) : db := ist_rows (cs_ist c) r.
-Definition cst_carried (c : cst) : bool := match ist_ps (cs_ist c) with Some _ => true | None => false end.
+Definition cst_carried (c : cst) : bool := ist_carried (cs_ist c).
 
 Definition cst_ok (c : cst) : Prop :=
   ist_ok (cs_ist c) /\

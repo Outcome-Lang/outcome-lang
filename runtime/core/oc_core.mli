@@ -5415,8 +5415,461 @@ val citick_ivm :
   cplan -> rmap option -> int -> pstate -> db ->
   ((((pstate * db) * db) * db) * rmap option) option
 
-type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
-             db; ist_ps : pstate option; ist_prev : rmap option }
+module NatOTF :
+ sig
+  type t = int
+
+  val compare : int -> int -> int compare0
+
+  val eq_dec : int -> int -> bool
+ end
+
+module NMap :
+ sig
+  module E :
+   sig
+    type t = int
+
+    val compare : int -> int -> int compare0
+
+    val eq_dec : int -> int -> bool
+   end
+
+  module Raw :
+   sig
+    type key = int
+
+    type 'elt tree =
+    | Leaf
+    | Node of 'elt tree * key * 'elt * 'elt tree * Z_as_Int.t
+
+    val tree_rect :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> Z_as_Int.t
+      -> 'a2) -> 'a1 tree -> 'a2
+
+    val tree_rec :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> Z_as_Int.t
+      -> 'a2) -> 'a1 tree -> 'a2
+
+    val height : 'a1 tree -> Z_as_Int.t
+
+    val cardinal : 'a1 tree -> int
+
+    val empty : 'a1 tree
+
+    val is_empty : 'a1 tree -> bool
+
+    val mem : int -> 'a1 tree -> bool
+
+    val find : int -> 'a1 tree -> 'a1 option
+
+    val create : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree
+
+    val assert_false : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree
+
+    val bal : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree
+
+    val add : key -> 'a1 -> 'a1 tree -> 'a1 tree
+
+    val remove_min :
+      'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree * (key * 'a1)
+
+    val merge : 'a1 tree -> 'a1 tree -> 'a1 tree
+
+    val remove : int -> 'a1 tree -> 'a1 tree
+
+    val join : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree
+
+    type 'elt triple = { t_left : 'elt tree; t_opt : 'elt option;
+                         t_right : 'elt tree }
+
+    val t_left : 'a1 triple -> 'a1 tree
+
+    val t_opt : 'a1 triple -> 'a1 option
+
+    val t_right : 'a1 triple -> 'a1 tree
+
+    val split : int -> 'a1 tree -> 'a1 triple
+
+    val concat : 'a1 tree -> 'a1 tree -> 'a1 tree
+
+    val elements_aux : (key * 'a1) list -> 'a1 tree -> (key * 'a1) list
+
+    val elements : 'a1 tree -> (key * 'a1) list
+
+    val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2
+
+    type 'elt enumeration =
+    | End
+    | More of key * 'elt * 'elt tree * 'elt enumeration
+
+    val enumeration_rect :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2
+
+    val enumeration_rec :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2
+
+    val cons : 'a1 tree -> 'a1 enumeration -> 'a1 enumeration
+
+    val equal_more :
+      ('a1 -> 'a1 -> bool) -> int -> 'a1 -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool
+
+    val equal_cont :
+      ('a1 -> 'a1 -> bool) -> 'a1 tree -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool
+
+    val equal_end : 'a1 enumeration -> bool
+
+    val equal : ('a1 -> 'a1 -> bool) -> 'a1 tree -> 'a1 tree -> bool
+
+    val map : ('a1 -> 'a2) -> 'a1 tree -> 'a2 tree
+
+    val mapi : (key -> 'a1 -> 'a2) -> 'a1 tree -> 'a2 tree
+
+    val map_option : (key -> 'a1 -> 'a2 option) -> 'a1 tree -> 'a2 tree
+
+    val map2_opt :
+      (key -> 'a1 -> 'a2 option -> 'a3 option) -> ('a1 tree -> 'a3 tree) ->
+      ('a2 tree -> 'a3 tree) -> 'a1 tree -> 'a2 tree -> 'a3 tree
+
+    val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 tree -> 'a2 tree -> 'a3
+      tree
+
+    module Proofs :
+     sig
+      module MX :
+       sig
+        module TO :
+         sig
+          type t = int
+         end
+
+        module IsTO :
+         sig
+         end
+
+        module OrderTac :
+         sig
+         end
+
+        val eq_dec : int -> int -> bool
+
+        val lt_dec : int -> int -> bool
+
+        val eqb : int -> int -> bool
+       end
+
+      module PX :
+       sig
+        module MO :
+         sig
+          module TO :
+           sig
+            type t = int
+           end
+
+          module IsTO :
+           sig
+           end
+
+          module OrderTac :
+           sig
+           end
+
+          val eq_dec : int -> int -> bool
+
+          val lt_dec : int -> int -> bool
+
+          val eqb : int -> int -> bool
+         end
+       end
+
+      module L :
+       sig
+        module MX :
+         sig
+          module TO :
+           sig
+            type t = int
+           end
+
+          module IsTO :
+           sig
+           end
+
+          module OrderTac :
+           sig
+           end
+
+          val eq_dec : int -> int -> bool
+
+          val lt_dec : int -> int -> bool
+
+          val eqb : int -> int -> bool
+         end
+
+        module PX :
+         sig
+          module MO :
+           sig
+            module TO :
+             sig
+              type t = int
+             end
+
+            module IsTO :
+             sig
+             end
+
+            module OrderTac :
+             sig
+             end
+
+            val eq_dec : int -> int -> bool
+
+            val lt_dec : int -> int -> bool
+
+            val eqb : int -> int -> bool
+           end
+         end
+
+        type key = int
+
+        type 'elt t = (int * 'elt) list
+
+        val empty : 'a1 t
+
+        val is_empty : 'a1 t -> bool
+
+        val mem : key -> 'a1 t -> bool
+
+        val find : key -> 'a1 t -> 'a1 option
+
+        val add : key -> 'a1 -> 'a1 t -> 'a1 t
+
+        val remove : key -> 'a1 t -> 'a1 t
+
+        val elements : 'a1 t -> 'a1 t
+
+        val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2
+
+        val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool
+
+        val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t
+
+        val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t
+
+        val option_cons :
+          key -> 'a1 option -> (key * 'a1) list -> (key * 'a1) list
+
+        val map2_l :
+          ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a3 t
+
+        val map2_r :
+          ('a1 option -> 'a2 option -> 'a3 option) -> 'a2 t -> 'a3 t
+
+        val map2 :
+          ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t
+
+        val combine : 'a1 t -> 'a2 t -> ('a1 option * 'a2 option) t
+
+        val fold_right_pair :
+          ('a1 -> 'a2 -> 'a3 -> 'a3) -> ('a1 * 'a2) list -> 'a3 -> 'a3
+
+        val map2_alt :
+          ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t ->
+          (key * 'a3) list
+
+        val at_least_one :
+          'a1 option -> 'a2 option -> ('a1 option * 'a2 option) option
+
+        val at_least_one_then_f :
+          ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 option -> 'a2
+          option -> 'a3 option
+       end
+
+      val fold' : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2
+
+      val flatten_e : 'a1 enumeration -> (key * 'a1) list
+     end
+   end
+
+  type 'elt bst =
+    'elt Raw.tree
+    (* singleton inductive, whose constructor was Bst *)
+
+  val this : 'a1 bst -> 'a1 Raw.tree
+
+  type 'elt t = 'elt bst
+
+  type key = int
+
+  val empty : 'a1 t
+
+  val is_empty : 'a1 t -> bool
+
+  val add : key -> 'a1 -> 'a1 t -> 'a1 t
+
+  val remove : key -> 'a1 t -> 'a1 t
+
+  val mem : key -> 'a1 t -> bool
+
+  val find : key -> 'a1 t -> 'a1 option
+
+  val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t
+
+  val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t
+
+  val map2 :
+    ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t
+
+  val elements : 'a1 t -> (key * 'a1) list
+
+  val cardinal : 'a1 t -> int
+
+  val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2
+
+  val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool
+ end
+
+type imap = rentry NMap.t
+
+type itab = { it_ids : int RMap.t; it_next : int }
+
+val tid : itab -> rel -> int option
+
+val ifind : itab -> imap -> rel -> rentry option
+
+val ientry_facts : rentry option -> fact list
+
+val iget : imap -> int -> fact list
+
+val tget : itab -> rel -> itab * int
+
+val iset : itab -> imap -> rel -> rentry -> itab * imap
+
+val iset_id : imap -> int -> rentry -> imap
+
+val imerge : (itab * imap) -> (value * fact list) -> itab * imap
+
+val iadd : db -> (itab * imap) -> itab * imap
+
+val iclear : int list -> imap -> imap
+
+val iindex1 : imap -> int -> imap
+
+val iindex : int list -> imap -> imap
+
+val tids : itab -> rel list -> int list option
+
+val ilook : itab -> imap -> rel -> int option -> rentry option
+
+type istep =
+| IScan of rel * int option * kref * colop list
+| INot of rel * int option * kref * colop list
+| ILet of cexpr
+| IIf of cexpr
+| IIn of cexpr
+
+val istep_of : itab -> pstep -> istep
+
+type iprule = { ipr_pr : prule; ipr_steps : istep list; ipr_copy : int option }
+
+val iprule_of : itab -> prule -> iprule
+
+val iresolve : itab -> imap -> istep list -> rstep list
+
+val plan_out_i : itab -> imap -> iprule -> db
+
+type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
+                is_heads : int list; is_ix : int list; is_all : int list;
+                is_hrd : (int * int list) list }
+
+val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
+
+val istratum : int -> isplan -> itab -> imap -> (itab * imap) option
+
+val ds_addl : int list -> NatSet.t -> NatSet.t
+
+val irun :
+  int -> int -> isplan list -> NatSet.t -> itab -> imap -> (itab * imap)
+  option
+
+val efirst : rentry option -> value -> fact list
+
+val cands_f :
+  (rel -> rentry option) -> rel list -> rel list -> db -> env -> rel -> pat
+  list -> fact list
+
+val eval_body_f :
+  (rel -> rentry option) -> rel list -> rel list -> db -> literal list -> env
+  -> env list
+
+val alook : itab -> imap -> (rel * int option) list -> rel -> rentry option
+
+val ids_of : itab -> rel list -> (rel * int option) list
+
+val keep_holds_i :
+  itab -> imap -> (rel * int option) list -> rel list -> rel list -> fact ->
+  (string list * literal list) -> bool
+
+val in_imap : itab -> imap -> rel -> int option -> fact -> bool
+
+type icnplan = { icn_cn : cnplan; icn_id : int option;
+                 icn_gens : iprule list; icn_cands : iprule list;
+                 icn_keeps : (((rel list * rel list) * (string list * literal
+                             list)) * (rel * int option) list) list;
+                 icn_reads : (rel * int option) list }
+
+val icnplan_of : itab -> cnplan -> icnplan
+
+val rel_delta_i : itab -> imap -> icnplan -> db * db
+
+val next_one_i :
+  imap -> ((((itab * imap) * db) * db) * rel list) -> icnplan ->
+  (((itab * imap) * db) * db) * rel list
+
+val skip_qi : itab -> imap -> rel list -> imap -> icnplan -> bool
+
+val next_step_qi :
+  (icnplan -> bool) -> itab -> imap -> icnplan list -> imap ->
+  (((itab * imap) * db) * db) * rel list
+
+val iclear_n : itab -> rel list -> imap -> itab * imap
+
+val tab_empty : itab
+
+val tab_of : rel list -> itab
+
+val osequence : 'a1 option list -> 'a1 list option
+
+type icplan = { ic_cp : cplan; ic_T0 : itab; ic_isps : isplan list;
+                ic_icns : icnplan list; ic_nix : int list;
+                ic_outs : int list; ic_ok : bool }
+
+val cp_rels : cplan -> rel list
+
+val icplan_of : cplan -> icplan
+
+val citick_go_id :
+  icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+  ((((((itab * imap) * rel list) * db) * db) * db) * imap) option
+
+val iconv_step : (itab * imap) -> (value * rentry) -> itab * imap
+
+val iconv : itab -> imap -> rmap -> itab * imap
+
+type carry =
+| CNone0
+| COld of pstate * rmap option
+| CId of itab * imap * rel list * imap option
+
+type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
+             ist_wf : bool; ist_db : db; ist_c : carry }
 
 val ist_plan : ist -> iplan
 
@@ -5426,13 +5879,17 @@ val ist_new : int -> prog -> db -> ist
 
 val ist_with : ist -> db -> ist
 
-val ist_start : ist -> pstate option
+val ist_carried : ist -> bool
+
+val ist_start : ist -> (pstate * rmap option) option
 
 val ist_full : ist -> db -> (((ist * db) * db) * db) option
 
 val apply_delta : db -> db -> db -> db
 
-val ist_po : ist -> rmap option
+val ist_carry : icplan -> pstate -> rmap option -> carry
+
+val itick_ok_ci : cplan -> db -> bool
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 
@@ -5775,6 +6232,8 @@ val vw_fact : bool -> view -> fact -> view
 val view_build : rel -> db -> view
 
 val vw_update : view -> db -> db -> view
+
+val ps_rows : ist -> pstate -> rel -> db
 
 val ist_rows : ist -> rel -> db
 

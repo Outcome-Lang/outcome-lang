@@ -50,6 +50,27 @@ let () =
   let evs = Array.of_list (List.tl evs) in
   let n = Array.length evs in
   match Sys.getenv_opt "REPR_LOOP" with
+  | _ when Sys.getenv_opt "REPR_IST" <> None ->
+      (* the server's own entry point: IncrState.ist_tick, each event from the ist the previous one left *)
+      let s0 = (match l with (_, s, _) :: _ -> s | [] -> []) in
+      let ist = ref (C.ist_new fuel p.Elab.prog s0) in
+      let ists = List.map (fun (kind, _, inputs) ->
+          let i0 = !ist in
+          (match C.ist_tick i0 inputs with Some (((i', _), _), _) -> ist := i' | None -> failwith "tick failed");
+          (kind, i0, inputs)) l in
+      let ists = Array.of_list (List.tl ists) in
+      let n = Array.length ists in
+      let loops = match Sys.getenv_opt "REPR_IST_LOOP" with Some k -> int_of_string k | None -> 0 in
+      if loops > 0 then
+        for _ = 1 to loops do Array.iter (fun (_, i0, inputs) -> ignore (Sys.opaque_identity (C.ist_tick i0 inputs))) ists done
+      else begin
+        let tots = Array.init reps (fun _ ->
+            let t0 = Unix.gettimeofday () in
+            Array.iter (fun (_, i0, inputs) -> ignore (Sys.opaque_identity (C.ist_tick i0 inputs))) ists;
+            Unix.gettimeofday () -. t0) in
+        Array.sort compare tots;
+        Printf.printf "ist_tick   n=%4d  per event %.1f us\n" n (tots.(reps / 2) *. 1e6 /. float n)
+      end
   | _ when Sys.getenv_opt "REPR_DIRTY" <> None ->
       (* the dirty tests alone, each event's initial dirty set, over all strata: by name vs by position *)
       let sps = cp.C.cp_strata in

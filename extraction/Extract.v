@@ -4,7 +4,8 @@
     property, key, answer, liveness and flow checks, and their cached forms
     from [Cache.v]), one reaction ([tick]) and the ways of running it that are
     proved to compute the same thing (the incremental tick through its carried
-    state, [IncrState.ist_tick]; parallel and partition-local ticks,
+    state, [IncrState.ist_tick], on relation ids once a tick has run ([IdMap]);
+    parallel and partition-local ticks,
     [Parallel.v], [Partition.v], [PLocal.v]), the outcome monitors, the
     platform's input facts and wire format, and replication ([share_all],
     [conn_sync] and the rest of [Replica.v] and [Share.v]). The list at the
