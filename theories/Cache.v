@@ -327,12 +327,27 @@ Proof.
     rewrite IH. cbn [fires]. rewrite Hf. reflexivity.
 Qed.
 
+(** The relations an answers check reads: the request's, and those the
+    target rules name (their facts' columns are the witnesses'). *)
+Definition ans_rels (src : rel) (targets : list (rel * nat)) (defs : list rule) : list rel :=
+  src :: flat_map (fun r => lit_rels (body r)) (filter (targeted targets) defs).
+
 Theorem answer_ok_agree : forall D D' I I' src kr targets defs,
-  cols D src = cols D' src -> props_of I src = props_of I' src ->
+  cols_agree (ans_rels src targets defs) D D' -> props_of I src = props_of I' src ->
   answer_ok D I src kr targets defs = answer_ok D' I' src kr targets (filter (targeted targets) defs).
 Proof.
   intros D D' I I' src kr targets defs HD HI. unfold answer_ok.
-  rewrite HD, HI, fires_restrict. reflexivity.
+  rewrite (HD src (or_introl eq_refl)), HI, fires_restrict.
+  destruct (cols D' src) as [ts|]; [| reflexivity].
+  destruct (fires src kr targets defs []) as [fs Qs] eqn:Hf.
+  rewrite (map_ext_in (fun q : query => cols D (fst q)) (fun q : query => cols D' (fst q)) Qs); [reflexivity |].
+  intros q Hq. apply HD. right.
+  destruct (fires_rels _ _ _ _ _ _ _ Hf q Hq) as [[] | [ra [l [Hra [[t [Ht Htr]] [Hl Hrl]]]]]].
+  apply in_flat_map. exists ra. split.
+  - apply filter_In. split; [exact Hra |]. unfold targeted. apply existsb_exists. exists t.
+    split; [exact Ht | apply String.eqb_eq; exact Htr].
+  - unfold lit_rels. apply in_flat_map. exists l. split; [exact Hl |].
+    destruct l as [x ps | x ps | y e | e | y e]; simpl in Hrl; try discriminate; injection Hrl as ->; left; reflexivity.
 Qed.
 
 (** ** Slices *)
@@ -409,7 +424,7 @@ Definition pair_ob (D : list reldecl) (I : props) (K : list (rel * list nat)) (d
 
 Definition ans_ob (D : list reldecl) (I : props) (src : rel) (kr : nat) (targets : list (rel * nat))
     (defs : list rule) : oblig :=
-  OAns (restrict_D [src] D) (restrict_I [src] I) src kr targets (filter (targeted targets) defs).
+  OAns (restrict_D (ans_rels src targets defs) D) (restrict_I [src] I) src kr targets (filter (targeted targets) defs).
 
 Theorem prop_ob_ok : forall D I r pr,
   ob_ok (prop_ob D I r pr) =
@@ -468,7 +483,7 @@ Theorem ans_ob_ok : forall D I src kr targets defs,
 Proof.
   intros D I src kr targets defs. unfold ans_ob. cbn [ob_ok].
   rewrite <- (answer_ok_agree D _ I _ src kr targets defs); [reflexivity | |].
-  - symmetry. apply cols_restrict. left. reflexivity.
+  - intros r Hr. symmetry. apply cols_restrict. exact Hr.
   - symmetry. apply props_restrict. left. reflexivity.
 Qed.
 

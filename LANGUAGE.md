@@ -89,12 +89,12 @@ What makes it prove:
 - **A `refine`d type** for checked input (`Text`): the property holds of every column of
   that type, proved.
 - **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
-- **Replies that depend on one fact's value go in one rule.** The checker reads each
-  rule's facts on their own, so a 200 rule and a 409 rule that both read `item(name, q)`
-  and split on `q` do not prove every request answered; one rule with `if` in the head
-  does: `response(rid, (if q + n <= 100 then 200 else 409), ...) :- add(rid, name, n),
-  item(name, q).` For "exists but not in this state", read `item(id, _), not item(id,
-  Open)` rather than `item(id, s), s != Open`.
+- **Replies that split on a stored fact read it the same way.** Rules that read
+  `room(name, cap, n)` (with `name` the request's) and split on its columns prove every
+  request answered: `... room(name, cap, n), n < cap.` for 200 and `... room(name, cap,
+  n), n >= cap.` for 409, plus `not room(name, _, _)` for 404. Write the split as
+  conditions on the same pattern (`ticket(id, _, s), s == Open` and `ticket(id, _, s), s
+  != Open`), not as a constant in one rule and a condition in the other.
 - **405 through a view read with and without `not`** (`odd_method`): a rule reading
   `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
   not relate `unrouted(rid)` to the request it stands for.
@@ -815,7 +815,12 @@ writes down when each target rule fires for it:
 
 - the rule's pattern matched against the request, its conditions, and its `not`
   literals as facts that must be absent;
-- the other facts it reads, as facts that must exist (each with its own variables);
+- the other facts it reads, as facts that must exist, and its conditions on their
+  columns: for each fact asked about, the checker takes the first that answers it (its
+  witness), and a rule whose conditions hold of the witnesses fires with them, so
+  `room(name, cap, n), n < cap` is a condition on the room the request names
+  (`room.n < room.cap` in messages). A variable the request does not give may appear in
+  one fact only (two facts joined on it are not checked);
 - for a rule that does not read the request, its head's key variable equal to the
   request's column.
 

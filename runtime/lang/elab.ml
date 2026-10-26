@@ -5355,6 +5355,13 @@ let compile ?(file = "") (src : string) : program =
         let cols = match List.assoc_opt src rels with Some ri -> List.map fst ri.cols | None -> [] in
         let rec name = function
           | C.AF (0, i) -> (match List.nth_opt cols i with Some c -> c | None -> string_of_int i)
+          | C.AF (j, i) -> (
+              (* a column of the fact query j - 1 found (Answers.v: its witness) *)
+              match List.nth_opt qs (j - 1) with
+              | Some (r, _) ->
+                  let rc = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+                  Printf.sprintf "%s.%s" r (match List.nth_opt rc i with Some c -> c | None -> string_of_int i)
+              | None -> "?")
           | C.AE j -> (
               match List.nth_opt qs j with
               | Some (r, args) ->
@@ -5388,11 +5395,17 @@ let compile ?(file = "") (src : string) : program =
   (* what the answer checker cannot see into: target rules it cannot use at
      all, and nonlinear arithmetic in the case *)
   let answer_parts (src, k, targets) =
+    (* a rule that reads another obligation's request (another route's view, its
+       #bad, unrouted) answers that one, not this: not worth naming *)
+    let others = List.filter_map (fun ((s, _, _), _, _) -> if s <> src then Some s else None) answers_c in
+    let reads_other (ra : C.rule) =
+      List.exists (function C.LPos (r, _) -> List.mem r others | _ -> false) ra.C.body
+    in
     let unusable =
       List.filter_map
         (fun ((ra : C.rule), (rp : pos)) ->
           match List.assoc_opt ra.C.head targets with
-          | Some ko when ra.C.rwhen = C.Now && C.fire src k ko ra [] = None ->
+          | Some ko when ra.C.rwhen = C.Now && not (reads_other ra) && C.fire src k ko ra [] = None ->
               let why =
                 if ra.C.ragg <> None then "it aggregates"
                 else if List.exists (function C.LBind _ -> true | _ -> false) ra.C.body then "it binds a variable with ="
