@@ -56,7 +56,12 @@
 (function () {
   "use strict";
   const ROOT = "root";
-  const BLOCKED = new Set(["script", "iframe", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
+  const BLOCKED = new Set(["script", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
+  // An iframe shows a web page (http or https only, never srcdoc), always
+  // sandboxed by this file with FRAME_SANDBOX (the program cannot set it); a
+  // sandboxed server (OL_SANDBOX) draws none. With data-load, its page
+  // having loaded is widget(kind, key, "load", src).
+  const FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads";
   const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
     "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
   const SANDBOX = typeof OL_SANDBOX !== "undefined" && OL_SANDBOX === true;
@@ -73,8 +78,10 @@
     return !/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[\\/][\\/]/.test(u);
   }
 
-  function attrAllowed(name, value) {
+  function attrAllowed(name, value, tag) {
     const n = name.toLowerCase();
+    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^\s*https?:\/\//i.test(value))))
+      return false;
     if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
     if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
     if (SANDBOX && URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !localUrl(value)))
@@ -93,7 +100,7 @@
     const want = new Map();
     for (const [kind, key, parent, pkey, pos, tag] of out.node || []) {
       const t = String(tag).toLowerCase();
-      if (!/^[a-z][a-z0-9-]*$/.test(t) || BLOCKED.has(t)) { console.warn("ol-dom: refused element", tag); continue; }
+      if (!/^[a-z][a-z0-9-]*$/.test(t) || BLOCKED.has(t) || (t === "iframe" && SANDBOX)) { console.warn("ol-dom: refused element", tag); continue; }
       want.set(ident(kind, key),
         { kind, key, parent: parent === ROOT ? ROOT : ident(parent, pkey), pos, tag: t, text: null, attrs: new Map() });
     }
@@ -104,7 +111,7 @@
     for (const [kind, key, name, value] of out.attr || []) {
       const w = want.get(ident(kind, key));
       if (!w) continue;
-      if (attrAllowed(String(name), String(value))) w.attrs.set(String(name), String(value));
+      if (attrAllowed(String(name), String(value), w.tag)) w.attrs.set(String(name), String(value));
       else console.warn("ol-dom: refused attribute", name);
     }
     // only elements whose parents lead to the root: no orphans, no cycles
@@ -131,8 +138,11 @@
     for (const [i, w] of want) {
       if (!reach.get(i)) continue;
       let el = els.get(i);
-      if (!el) { el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el); }
-      for (const a of [...el.attributes]) if (!w.attrs.has(a.name)) el.removeAttribute(a.name);
+      if (!el) {
+        el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
+        if (w.tag === "iframe") el.setAttribute("sandbox", FRAME_SANDBOX); // before it has a src
+      }
+      for (const a of [...el.attributes]) if (!w.attrs.has(a.name) && !(w.tag === "iframe" && a.name === "sandbox")) el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
         else if (n === "checked" && "checked" in el) el.checked = v !== "false";
@@ -384,6 +394,12 @@
     if (!t || !t._ol || !e.detail) return;
     act({ widget: [[t._ol[0], t._ol[1], String(e.detail.name), String(e.detail.value)]] });
   });
+  // a frame drawn with data-load: its page loaded (load does not bubble: caught going down)
+  app.addEventListener("load", e => {
+    const t = e.target;
+    if (!t || t.tagName !== "IFRAME" || !t._ol || !t.hasAttribute("data-load")) return;
+    act({ widget: [[t._ol[0], t._ol[1], "load", String(t.getAttribute("src") || "")]] });
+  }, true);
   app.addEventListener("submit", e => {
     const f = e.target;
     e.preventDefault();
