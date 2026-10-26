@@ -137,7 +137,9 @@ run that starts from the initial facts, through any sequence of events from any 
 - every state satisfies every property;
 - every fact of every tick, the outputs included, satisfies every property.
 
-The required facts are looked up in that tick.
+The required facts are looked up in that tick: the theorems name the facts the tick
+actually computes from the state and the event's inputs, not just some set that contains
+the outputs.
 
 **How it is proved.** The verified checker `props_ok` works one rule at a time. For each
 rule that produces `R` facts, it shows that the facts satisfy `R`'s properties. It uses:

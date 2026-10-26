@@ -701,7 +701,8 @@ Theorem client_tick : forall fuel pc I st inp st' out r,
   (forall vs P, In (r, vs) inp -> inv_fact I P (r, vs)) ->
   tick fuel pc st inp = Some (st', out) ->
   (forall f, In f st' -> inv_fact I (in_db st') f) /\
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata pc) (add_facts inp st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel pc I st inp st' out r Hwf Hok Hst Hinp Hist Hpage Hcopy Ht.
   apply (tick_props fuel pc I st inp st' out Hwf Hok Hst Hinp Hist); [| exact Ht].

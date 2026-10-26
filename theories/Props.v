@@ -4,12 +4,15 @@
 
       always cell(x, y, z, k) => y >= 1 && k <= 8.
       always ws_send(rid, c, m) => player(c, _) || joined(rid, c, _).
-      assume ws_arg(rid, i, a) => i >= 0.
 
     [always R(xs) => phi] says every [R] fact satisfies [phi]: a condition on
     its columns, combined with [&&] and [||] with facts that must exist in the
-    same tick. [assume] states what the platform promises about an input
-    relation; the runtime checks it on every tick's inputs.
+    same tick (the facts that tick actually computed). A program cannot state
+    properties of its inputs (there is no [assume]: the parser rejects it).
+    What is known about inputs is what the platform proves of the facts it
+    makes from events ([Platform.inputs_inv], with [no_input_props]), and the
+    run-level results are [Platform.reach_ev_props] and
+    [Platform.reach_ev_outputs].
 
     [props_ok] is an executable checker. It proves each property one rule at a
     time: from what the rule's body says (its conditions, the patterns it
@@ -22,10 +25,12 @@
     - [rule_props_sound]: a rule the checker accepts keeps its head's
       properties.
     - [tick_props]: if the state and inputs satisfy the properties, so do
-      every fact of the tick (including the outputs) and the next state.
-    - [reach_props]: every state reachable from the initial state through
-      ticks whose inputs meet the assumptions satisfies the properties, and so
-      does every tick taken from it. *)
+      every fact of the tick (including the outputs) and the next state, with
+      the tick's facts pinned to what [run_strata] computes.
+    - [reach_props], [reach_outputs]: the same for runs whose inputs are any
+      well-typed sets that satisfy the properties ([reach]). This is the
+      generic form; the runs the platform drives are
+      [Platform.reach_ev], whose inputs come from events. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
 From OC Require Import Types Expr Rules Safety Semantics.
@@ -1926,8 +1931,11 @@ Proof.
 Qed.
 
 (** One tick: if the state and the inputs satisfy the properties, then so
-    does every fact of the tick (with the facts a property requires looked up
-    in the tick), and so does the next state. *)
+    does every fact of the tick, and so does the next state. The tick's facts
+    [d] are the ones the strata compute from the state and the inputs (the
+    [run_strata] equation pins them), so the facts a property requires are
+    looked up in that tick, not in some other set; the outputs are among
+    them. *)
 Theorem tick_props : forall fuel p I st inp st' out,
   wf_prog p = true -> props_ok p I = true ->
   db_ok (decls p) st -> db_ok (decls p) inp ->
@@ -1935,7 +1943,8 @@ Theorem tick_props : forall fuel p I st inp st' out,
   (forall f, In f inp -> inv_fact I (in_db inp) f) ->
   tick fuel p st inp = Some (st', out) ->
   (forall f, In f st' -> inv_fact I (in_db st') f) /\
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel p I st inp st' out Hwf Hok Hst Hinp Hist Hiinp Ht.
   destruct (props_ok_parts p I Hok) as [Hpw [Hnow Hnext]].
@@ -1978,7 +1987,7 @@ Proof.
       specialize (Hnextw r' Hr'). destruct (rwhen r'); congruence. }
     intros pr Hpr. eapply pf_pure_indep; [| exact (HQ pr Hpr)].
     eapply state_pure; eauto.
-  - exists d. split; [| exact Hall].
+  - exists d. split; [reflexivity |]. split; [| exact Hall].
     intros f Hf. rewrite <- Hout, outputs_eq in Hf. apply filter_In in Hf as [Hf _]. exact Hf.
 Qed.
 
@@ -2049,7 +2058,9 @@ Proof.
 Qed.
 
 (** The states a program can reach from [init], through ticks whose inputs
-    are well typed and meet the [assume]d properties. *)
+    are well typed and satisfy the properties [I] (checked by [inv_check]).
+    Generic: the platform's runs are [Platform.reach_ev], whose inputs are
+    made from events and satisfy [I] by [Platform.inputs_inv]. *)
 Inductive reach (fuel : nat) (p : prog) (I : props) (init : db) : db -> Prop :=
 | reach_init : reach fuel p I init init
 | reach_step : forall st inp st' out,
@@ -2071,14 +2082,16 @@ Proof.
                       (inv_check_sound I inp inp Hci) Ht)).
 Qed.
 
-(** And every tick taken from a reachable state: each fact of the tick, the
-    outputs among them, satisfies the properties. *)
+(** And every tick taken from a reachable state: each fact of the tick (the
+    facts [run_strata] computes from that state and those inputs), the outputs
+    among them, satisfies the properties in that tick's facts. *)
 Theorem reach_outputs : forall fuel p I init st inp st' out,
   wf_prog p = true -> props_ok p I = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach fuel p I init st -> db_ok (decls p) inp -> inv_check I inp inp = true ->
   tick fuel p st inp = Some (st', out) ->
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata p) (add_facts inp st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel p I init st inp st' out Hwf Hok Hdb Hinit Hr Hinp Hci Ht.
   destruct (reach_props fuel p I init st Hwf Hok Hdb Hinit Hr) as [Hst Hinv].
