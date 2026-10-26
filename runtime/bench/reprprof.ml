@@ -31,6 +31,9 @@ let () =
   let ic = open_in_bin trace in
   let l : (string * C.db * C.db) list = Marshal.from_channel ic in
   close_in ic;
+  (* relation names interned, as the server's facts are (unmarshalled ones are fresh copies) *)
+  let it = List.map (fun (r, vs) -> (Lexer.intern r, vs)) in
+  let l = List.map (fun (k, s, i) -> (k, it s, it i)) l in
   (* each event's arguments, from one replay *)
   let ps = ref None and pm = ref None in
   let evs =
