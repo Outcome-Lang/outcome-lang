@@ -644,6 +644,9 @@ let osc_done (p : proc) =
 
 (* what the app reacts to in what a process printed *)
 let scan (p : proc) (bytes : string) =
+  (* with a terminal program, titles, bells, progress and notifications are
+     its outputs (term_tick); here only when output came *)
+  if !app.Olart.terminal = None then
   String.iter
     (fun c ->
       match (p.esc, c) with
@@ -1169,6 +1172,26 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (((i, _), _), out) ->
       t.ist <- i;
+      (* what the program in it asked for: a title (the latest, at most one a
+         second: flush_titles), the bell (at most one a second), progress and
+         notifications, as the app's inputs *)
+      (match Hashtbl.find_opt procs id with
+       | Some p ->
+           List.iter (function [ _; C.VStr title ] -> p.title_pending <- Some title | _ -> ()) (rows_of out "title");
+           if rows_of out "bell" <> [] then begin
+             let t = now () in
+             if t -. p.last_bell >= 1.0 then begin
+               p.last_bell <- t;
+               Queue.add ("pty_bell", [ vint id ]) pending
+             end
+           end;
+           List.iter
+             (function [ _; st; pct ] -> Queue.add ("pty_progress", [ vint id; st; pct ]) pending | _ -> ())
+             (rows_of out "progress");
+           List.iter
+             (function [ _; title; body ] -> Queue.add ("pty_notify", [ vint id; title; body ]) pending | _ -> ())
+             (rows_of out "notify")
+       | None -> ());
       let bytes = List.filter_map (function [ _; C.VStr b ] -> Some b | _ -> None) (rows_of out "send" @ rows_of out "reply") in
       if bytes <> [] then
         match Hashtbl.find_opt procs id with

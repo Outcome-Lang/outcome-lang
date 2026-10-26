@@ -13,6 +13,11 @@
 //                                  device attributes)
 //   output title(rid, text)        a new title (OSC 0 or 2)
 //   output bell(rid)               the bell rang
+//   output progress(rid, phase, pct)  a program's progress (OSC 9;4: phase
+//                                  0 none, 1 running, 2 error, 3 indeterminate,
+//                                  4 paused)
+//   output notify(rid, title, body)   a program asked for a notification
+//                                  (OSC 9, OSC 777;notify)
 //
 // The screen is rows of exactly `cols` characters (`row(y, text, styles)`),
 // with a style per cell: `pw()` bytes of styles per cell, the pen it was
@@ -28,8 +33,8 @@ type pen = (fl: int, fg: int, bg: int).
 type ln = (t: str, s: str).
 type vt = (cols: int, rows: int, x: int, y: int, wrap: bool, pen: str, sx: int, sy: int, spen: str,
            top: int, bot: int, modes: int, title: str, alt: bool, sbn: int, bell: bool, reply: str, pend: str).
-type scr = (v: vt, ls: list<ln>, gone: list<ln>, sv: list<ln>).
 type tok = (k: int, a: str, b: str).
+type scr = (v: vt, ls: list<ln>, gone: list<ln>, sv: list<ln>, ev: list<tok>).
 type sgr = (p: pen, skip: int).
 
 input data(rid: int, bytes: str)
@@ -43,6 +48,8 @@ output span(rid: int, row: int, k: int, col: int, text: str, style: str)
 output reply(rid: int, bytes: str)
 output title(rid: int, text: str)
 output bell(rid: int)
+output progress(rid: int, phase: int, pct: int)
+output notify(rid: int, title: str, body: str)
 
 state term(v: vt)
 state row(y: int, t: str, s: str)
@@ -334,10 +341,19 @@ fn csi(s: scr, params: str, f: str) =
   else if f == "c" && priv == ">" then s with (v: v with (reply: v.reply ++ "\e[>0;10;1c"))
   else s.
 
+// titles (0, 2), progress (9;4), notifications (9, 777;notify)
 fn osc(s: scr, a: str) =
   let i = find(a, ";", 0) in
   let code = if i < 0 then a else slice(a, 0, i) in
-  if (code == "0" || code == "2") && i >= 0 then s with (v: s.v with (title: slice(a, i + 1, len(a)))) else s.
+  let rest = if i < 0 then "" else slice(a, i + 1, len(a)) in
+  if (code == "0" || code == "2") && i >= 0 then s with (v: s.v with (title: rest))
+  else if code == "9" && starts_with(rest, "4;") then
+    let ps = split(rest, ";") in s with (ev: app_t(s.ev, [tk(1, nth_s(ps, 1), nth_s(ps, 2))]))
+  else if code == "9" then s with (ev: app_t(s.ev, [tk(2, "", rest)]))
+  else if code == "777" && starts_with(rest, "notify;") then
+    let r2 = slice(rest, 7, len(rest)) in let j = find(r2, ";", 0) in
+    s with (ev: app_t(s.ev, [tk(2, if j < 0 then r2 else slice(r2, 0, j), if j < 0 then "" else slice(r2, j + 1, len(r2)))]))
+  else s.
 
 fn esc(s: scr, a: str) =
   let v = s.v in
@@ -432,7 +448,7 @@ fn tokens(src: str) =
 
 fn run(v: vt, ls: list<ln>, sv: list<ln>, src: str) =
   let tt = tokens(v.pend ++ src) in
-  let s0 = (v: v with (pend: tt.pend, bell: false, reply: ""), ls: ls, gone: nil<ln>, sv: sv) in
+  let s0 = (v: v with (pend: tt.pend, bell: false, reply: ""), ls: ls, gone: nil<ln>, sv: sv, ev: nil<tok>) in
   let s1 = fold rev(tt.toks) from s0 with (t, s) => step(s, t) in
   s1 with (v: s1.v with (sbn: s1.v.sbn + count_l(s1.gone))).
 
@@ -453,7 +469,7 @@ fn resize(v: vt, ls: list<ln>, sv0: list<ln>, cols: int, rows: int) =
   (v: v with (cols: cols, rows: rows, x: min2(v.x, cols - 1), y: v.y - drop, top: 0, bot: rows - 1, wrap: false,
               sbn: v.sbn + count_l(gone)),
    ls: app_l(kept, screen(rows - n, cols, pc)), gone: gone,
-   sv: if v.alt then app_l(sv, screen(rows - count_l(sv), cols, pc)) else nil<ln>).
+   sv: if v.alt then app_l(sv, screen(rows - count_l(sv), cols, pc)) else nil<ln>, ev: nil<tok>).
 
 // ---------- the tick ----------
 
@@ -503,7 +519,7 @@ fn resumed(v: vt, ls: list<ln>) =
                 penc(pen0() with (fl: 2))) in
   let gone = app_l(used, [sep]) in
   (v: vt0(v.cols, v.rows) with (title: v.title, sbn: v.sbn + count_l(gone)),
-   ls: screen(v.rows, v.cols, penc(pen0())), gone: gone, sv: nil<ln>).
+   ls: screen(v.rows, v.cols, penc(pen0())), gone: gone, sv: nil<ln>, ev: nil<tok>).
 
 view out(o: scr)
 out(run(v, l, a, b)) :- chunk(b), vt_now(v), ls_now(l), sv_now(a), not new_size(_, _), not resume(_).
@@ -530,6 +546,8 @@ line(rid, y, t) :- peek(rid), row(y, t, _).
 reply(rid, o.v.reply) :- data(rid, _), out(o), o.v.reply != "".
 title(rid, o.v.title) :- data(rid, _), out(o), vt_now(v), o.v.title != v.title.
 bell(rid) :- data(rid, _), out(o), o.v.bell.
+progress(rid, num(e.a, 0), num(e.b, 0)) :- data(rid, _), out(o), e in o.ev, e.k == 1.
+notify(rid, e.a, e.b) :- data(rid, _), out(o), e in o.ev, e.k == 2.
 
 // ---------- keys ----------
 
