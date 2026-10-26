@@ -408,6 +408,28 @@ and elab_call c env p f args =
       let s = arg 0 TyStr in
       (C.EBin (C.OPrefix, arg 1 TyStr, s), TyBool)
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
+  | "enumerate" -> (
+      (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
+         as two folds (fold takes a list from its last element) *)
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList te ->
+          let n = fresh c "n" and x = fresh c "x" and a = fresh c "a" in
+          let int k = C.EConst (C.VInt (Z.of_int k), C.TInt) in
+          let count = C.EFold (cl, int 0, x, a, C.EBin (C.OAdd, C.EVar a, int 1)) in
+          let pairs =
+            C.EFold
+              ( cl,
+                C.EPair (C.EBin (C.OSub, C.EVar n, int 1), C.ENil (C.TProd (C.TInt, core_ty te))),
+                x,
+                a,
+                C.EPair
+                  ( C.EBin (C.OSub, C.EFst (C.EVar a), int 1),
+                    C.ECons (C.EPair (C.EFst (C.EVar a), C.EVar x), C.ESnd (C.EVar a)) ) )
+          in
+          (C.ELet (n, count, C.ESnd pairs), TyList (TyPair (TyInt, te)))
+      | _ -> error p "enumerate takes a list, but this is a %s" (show_sty tl))
   | _ -> (
       if List.mem_assoc f c.rels then
         error p "%s is a relation; relations can only appear as literals in a rule body" f;
@@ -615,6 +637,45 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                | _ -> ());
               env := (x, t') :: !env
           | _ -> error p "some(x) = e needs an option, but this is a %s" (show_sty t))
+      | LIn (xs, e, p) -> (
+          (* one solution per element of a list (Rules.LIn): not recursion,
+             so there is nothing to prove about stopping, a list being
+             finite; a rule with it makes values, so it is not recursive *)
+          let ce, t = elab c !env e in
+          let fresh_name x =
+            not_a_case c p x;
+            if List.mem_assoc x !env then error p "%s is already bound; x in e names a new variable" x
+          in
+          match (t, xs) with
+          | TyList te, [ x ] ->
+              fresh_name x;
+              emit (C.LIn (x, ce));
+              env := (x, te) :: !env
+          | TyList te, _ ->
+              List.iter fresh_name xs;
+              (* the parts of a tuple (or record), which nest to the right *)
+              let rec parts t = function
+                | [ _ ] -> [ t ]
+                | _ :: rest -> (
+                    match t with
+                    | TyPair (a, b) -> a :: parts b rest
+                    | TyRec ((_, a) :: (_ :: _ as fs)) -> a :: parts (match fs with [ (_, b) ] -> b | _ -> TyRec fs) rest
+                    | _ -> error p "%s has %d parts, but the elements are %s" (String.concat ", " xs) (List.length xs) (show_sty te))
+                | [] -> []
+              in
+              let ts = parts te xs in
+              let v = fresh c "el" in
+              emit (C.LIn (v, ce));
+              let rec bind path = function
+                | [ x ], [ tx ] -> emit (C.LBind (x, path)); env := (x, tx) :: !env
+                | x :: xs, tx :: txs ->
+                    emit (C.LBind (x, C.EFst path));
+                    env := (x, tx) :: !env;
+                    bind (C.ESnd path) (xs, txs)
+                | _ -> ()
+              in
+              bind (C.EVar v) (xs, ts)
+          | _ -> error p "x in e needs a list, but this is a %s" (show_sty t))
       | LExpr ({ e = ECall (r, args); pos } : expr) when List.mem_assoc r c.rels ->
           let pats = atom_args r args pos ~negated:false in
           emit (C.LPos (r, pats))
@@ -1419,6 +1480,7 @@ let show_literal = function
   | C.LNeg (r, ps) -> "not " ^ r ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
   | C.LGuard e -> pp_expr [] e
   | C.LBind (x, e) -> clean x ^ " = " ^ pp_expr [] e
+  | C.LIn (x, e) -> clean x ^ " in " ^ pp_expr [] e
 
 (* Records a fix for the rule at [rp] and says what it is. *)
 let fix_text (rp : pos) (lits : C.literal list) (why : string) : string =
@@ -1477,7 +1539,7 @@ let key_fix_candidates (defs : C.rule list) (ks : int list) (x : C.rule) (y : C.
     List.concat_map
       (function
         | C.LPos (_, ps) | C.LNeg (_, ps) -> List.filter_map (function C.PVar v -> Some v | _ -> None) ps
-        | C.LBind (v, _) -> [ v ]
+        | C.LBind (v, _) | C.LIn (v, _) -> [ v ]
         | C.LGuard _ -> [])
       y.C.body
   in
@@ -1777,7 +1839,7 @@ let rule_nodes (r : C.rule) =
   List.fold_left (fun n e -> n + expr_nodes e) 0 r.C.head_args
   + (match r.C.ragg with Some e -> expr_nodes e | None -> 0)
   + List.fold_left
-      (fun n l -> n + match l with C.LBind (_, e) | C.LGuard e -> expr_nodes e | C.LPos (_, ps) | C.LNeg (_, ps) -> List.length ps)
+      (fun n l -> n + match l with C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_nodes e | C.LPos (_, ps) | C.LNeg (_, ps) -> List.length ps)
       0 r.C.body
 
 let cap x = Float.min x 1e15
@@ -1987,6 +2049,7 @@ let rename_lit f = function
   | LNot (n, args, p) -> LNot (f n, List.map (rename_expr f) args, p)
   | LBind (x, e, p) -> LBind (x, rename_expr f e, p)
   | LSome (x, e, p) -> LSome (x, rename_expr f e, p)
+  | LIn (xs, e, p) -> LIn (xs, rename_expr f e, p)
   | LExpr e -> LExpr (rename_expr f e)
 
 let rename_head f h =
@@ -2209,7 +2272,7 @@ let rule_mentions s (r : C.rule) =
   || List.exists
        (function
          | C.LPos (_, ps) | C.LNeg (_, ps) -> List.exists (function C.PConst v -> value_mentions s v | _ -> false) ps
-         | C.LBind (_, e) | C.LGuard e -> expr_mentions s e)
+         | C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_mentions s e)
        r.C.body
 
 (* Inputs that bundle many elements: requests to different paths, a form's fields,

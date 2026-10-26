@@ -6398,6 +6398,13 @@ type literal =
 | LNeg of rel * pat list
 | LBind of string * expr
 | LGuard of expr
+| LIn of string * expr
+
+(** val elems : value -> value list **)
+
+let rec elems = function
+| VCons (h, t0) -> h :: (elems t0)
+| _ -> []
 
 type when0 =
 | Now
@@ -6525,7 +6532,17 @@ let rec check_body d g = function
       | Some t0 -> (match t0 with
                     | TBool -> check_body d g ls'
                     | _ -> None)
-      | None -> None))
+      | None -> None)
+   | LIn (x, e) ->
+     (match lookup g x with
+      | Some _ -> None
+      | None ->
+        (match typeof g e with
+         | Some t0 ->
+           (match t0 with
+            | TList t1 -> check_body d ((x, t1) :: g) ls'
+            | _ -> None)
+         | None -> None)))
 
 (** val check_exprs : ctx -> expr list -> ty list -> bool **)
 
@@ -6615,6 +6632,7 @@ let copy_arg = function
 
 let is_bind = function
 | LBind (_, _) -> true
+| LIn (_, _) -> true
 | _ -> false
 
 (** val generative : rule -> bool **)
@@ -6715,6 +6733,11 @@ let rec eval_body d ls e =
           (match v with
            | VBool b -> if b then eval_body d ls' e else []
            | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body d ls' ((x, v) :: e)) (elems l1)
         | None -> []))
 
 (** val eval_exprs : env -> expr list -> value list option **)
@@ -6967,7 +6990,8 @@ let rec ix_rels bound = function
    | LNeg (r, ps) ->
      app (if first_bound bound ps then r :: [] else []) (ix_rels bound ls')
    | LBind (x, _) -> ix_rels (x :: bound) ls'
-   | LGuard _ -> ix_rels bound ls')
+   | LGuard _ -> ix_rels bound ls'
+   | LIn (x, _) -> ix_rels (x :: bound) ls')
 
 (** val body_rels : literal list -> rel list **)
 
@@ -7020,6 +7044,12 @@ let rec eval_body_ix rels srels ix d ls e =
           (match v with
            | VBool b -> if b then eval_body_ix rels srels ix d ls' e else []
            | _ -> [])
+        | None -> [])
+     | LIn (x, e0) ->
+       (match eval e e0 with
+        | Some l1 ->
+          flat_map (fun v -> eval_body_ix rels srels ix d ls' ((x, v) :: e))
+            (elems l1)
         | None -> []))
 
 (** val sols : db -> rule -> env list **)
@@ -9190,13 +9220,13 @@ let rec body_hyps i j = function
   (match l0 with
    | LPos (r, ps) ->
      app (inst_hyps i j r ps) (body_hyps i (Stdlib.Int.succ j) ls')
-   | LNeg (_, _) -> body_hyps i j ls'
    | LBind (x, e) ->
      (match tr rule_map e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (AV x)), t0)))) :: (body_hyps i j ls')
       | None -> body_hyps i j ls')
-   | LGuard e -> (guard_hf rule_map e) :: (body_hyps i j ls'))
+   | LGuard e -> (guard_hf rule_map e) :: (body_hyps i j ls')
+   | _ -> body_hyps i j ls')
 
 (** val head_eqs : int -> expr list -> hf list **)
 
@@ -12250,14 +12280,14 @@ let rec body_hyps_n mkv i j = function
    | LPos (r, ps) ->
      app (inst_hyps_n mkv i j r ps)
        (body_hyps_n mkv i (Stdlib.Int.succ j) ls')
-   | LNeg (_, _) -> body_hyps_n mkv i j ls'
    | LBind (x, e) ->
      (match tr (nmap mkv) e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (mkv x)),
           t0)))) :: (body_hyps_n mkv i j ls')
       | None -> body_hyps_n mkv i j ls')
-   | LGuard e -> (guard_hf (nmap mkv) e) :: (body_hyps_n mkv i j ls'))
+   | LGuard e -> (guard_hf (nmap mkv) e) :: (body_hyps_n mkv i j ls')
+   | _ -> body_hyps_n mkv i j ls')
 
 (** val head_eqs_n :
     (string -> atom) -> (int -> atom) -> int -> expr list -> hf list **)
@@ -13168,14 +13198,14 @@ let rec fire_rest m allps ls qs =
              Some (((TUn (ONot, (TA (AE k)))) :: cs), qs2)
            | None -> None)
         | None -> None)
-     | LBind (_, _) -> None
      | LGuard e ->
        (match tr m e with
         | Some t0 ->
           (match fire_rest m allps ls' qs with
            | Some p -> let (cs, qs2) = p in Some ((t0 :: cs), qs2)
            | None -> None)
-        | None -> None))
+        | None -> None)
+     | _ -> None)
 
 (** val fire_src :
     rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
@@ -13754,7 +13784,8 @@ let rec body_ok g hs kn ab m ls uses =
      | LGuard e ->
        (match trc m e with
         | Some te -> (&&) (entails g hs te) (body_ok g hs kn ab m ls' uses)
-        | None -> false))
+        | None -> false)
+     | LIn (_, _) -> false)
 
 (** val fresh_cols : int -> int -> tm list **)
 
@@ -13883,7 +13914,8 @@ let rec intro d ats kn ab hs m = function
    | LGuard e ->
      (match trc (fun y -> lookup m y) e with
       | Some t0 -> intro d ats kn ab (app hs ((HL (LTrue t0)) :: [])) m ls'
-      | None -> intro d ats kn ab hs m ls'))
+      | None -> intro d ats kn ab hs m ls')
+   | LIn (_, _) -> intro d ats kn ab hs m ls')
 
 (** val head_hyps : (string * tm) list -> expr list -> tm list -> hf list **)
 
@@ -14337,7 +14369,9 @@ let rec body_flow ok l0 lv = function
      then body_flow ok l0 lv ls'
      else None
    | LBind (x, e) -> body_flow ok l0 ((x, (low_e ok lv e)) :: lv) ls'
-   | LGuard e -> if low_e ok lv e then body_flow ok l0 lv ls' else None)
+   | LGuard e -> if low_e ok lv e then body_flow ok l0 lv ls' else None
+   | LIn (x, e) ->
+     if low_e ok lv e then body_flow ok l0 ((x, true) :: lv) ls' else None)
 
 (** val args_flow :
     (string -> bool) -> bool list -> (string * bool) list -> expr list -> bool **)

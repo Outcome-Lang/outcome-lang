@@ -2665,6 +2665,9 @@ type literal =
 | LNeg of rel * pat list
 | LBind of string * expr
 | LGuard of expr
+| LIn of string * expr
+
+val elems : value -> value list
 
 type when0 =
 | Now

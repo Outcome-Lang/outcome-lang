@@ -1523,6 +1523,7 @@ Fixpoint body_hyps (I : props) (j : nat) (ls : list literal) : list hf :=
       | None => body_hyps I j ls'
       end
   | LGuard e :: ls' => guard_hf rule_map e :: body_hyps I j ls'
+  | LIn _ _ :: ls' => body_hyps I j ls' (* an element of a list: nothing more is known of it *)
   end.
 
 (** Column [i] of the head is the value of the [i]-th head expression. *)
@@ -1721,7 +1722,7 @@ Proof.
   induction ls as [|l ls IH]; intros D G G' P s Hc HE HP Hall; simpl in Hc.
   - inversion Hc; subst. exact HE.
   - inversion Hall as [|l' ls' Hl Hls]; subst.
-    destruct l as [r ps | r ps | x e | e].
+    destruct l as [r ps | r ps | x e | e | x e].
     + destruct (cols D r) as [ts|] eqn:Hcols; try discriminate.
       destruct (check_pats G ps ts) as [G1|] eqn:Hps; try discriminate.
       destruct Hl as [vs [Hf Hm]]. destruct (HP _ Hf) as [ts' [Hc' Hv]]. simpl in Hc', Hv.
@@ -1739,6 +1740,16 @@ Proof.
       * apply String.eqb_eq in Hyx. subst y. inversion Hy; subst. eauto.
       * eauto.
     + destruct (typeof G e) as [[]|]; try discriminate. eapply IH; eauto.
+    + destruct (lookup G x); try discriminate.
+      destruct (typeof G e) as [t0|] eqn:Ht; try discriminate.
+      destruct t0 as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct Hl as [lv [v [He [Hvin Hx]]]].
+      destruct (eval_sound e G s (TList t) Ht HE) as [v' [He' Hv']]. rewrite He in He'.
+      inversion He'; subst v'.
+      eapply IH; [exact Hc | | exact HP | exact Hls].
+      intros y ty Hy. simpl in Hy. destruct (String.eqb y x) eqn:Hyx.
+      * apply String.eqb_eq in Hyx. subst y. inversion Hy; subst. eauto using elems_typed.
+      * eauto.
 Qed.
 
 Lemma insts_facts : forall P s ls, Forall (holds P s) ls ->
@@ -1747,7 +1758,7 @@ Lemma insts_facts : forall P s ls, Forall (holds P s) ls ->
 Proof.
   intros P s ls H. induction H as [|l ls Hl Hls IH]; simpl.
   - exists []. intros k r ps Hn. destruct k; discriminate.
-  - destruct IH as [fs IH]. destruct l as [r ps | r ps | x e | e]; try (exists fs; exact IH).
+  - destruct IH as [fs IH]. destruct l as [r ps | r ps | x e | e | x e]; try (exists fs; exact IH).
     destruct Hl as [vs [Hf Hm]]. exists (vs :: fs).
     intros [|k] r' ps' Hn; simpl in Hn.
     + inversion Hn; subst. simpl. auto.
@@ -1844,7 +1855,7 @@ Proof.
   inversion Hall as [|l' ls' Hl Hls]; subst.
   assert (Hinv' : body_inv I P Q s ls).
   { intros x ps vs Hin. apply Hinv. right. exact Hin. }
-  destruct l as [r ps | r ps | x e | e]; simpl in Hf.
+  destruct l as [r ps | r ps | x e | e | x e]; simpl in Hf.
   - apply Forall_app. split.
     + destruct (Hf 0 r ps eq_refl) as [vs [Hp [Hm Hc]]].
       rewrite Nat.add_0_r in Hc. unfold inst_hyps. apply Forall_app. split.
@@ -1863,6 +1874,7 @@ Proof.
     simpl. rewrite (Hs x v Hx), (tr_sound e rule_map s V t v (rule_map_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
   - constructor; auto. exact (guard_hf_sound e rule_map s V (rule_map_agrees s V Hs) Hl).
+  - apply IH; auto.
 Qed.
 
 Lemma head_eqs_hold : forall V s es i k,

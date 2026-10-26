@@ -172,6 +172,35 @@ into strata automatically. It rejects recursion *through* negation, aggregation 
 computed value, since those have no well-defined meaning. The verified checker re-checks
 the strata the compiler picks.
 
+### One solution per element: `x in e`
+
+`x in e` in a rule's body gives one solution per element of the list `e`. `(k, x) in e`
+names the parts of each element when they are tuples or records. With `enumerate(l)`,
+whose elements are `(position, element)` pairs counted from 0, and `lines(s)` from
+`std/text.ol`, a program can turn a block of text into a fact per line:
+
+```
+use "std/text.ol".
+new_repo(rid * 100 + k, p, x) :- scanned(rid, p, out), (k, x) in enumerate(lines(out)).
+```
+
+This is not recursion, so there is nothing to prove about it stopping: a list is finite.
+It is a body literal of the verified core (`Rules.LIn`), and the evaluator, the type
+checker and the checkers all handle it:
+
+- Evaluation is sound and complete against `x in e`'s declarative meaning (some
+  element equals `x`: `Semantics.eval_body_sound`, `eval_body_complete`).
+- A rule with it makes values, like `x = e` does, so recursion through it is rejected.
+  `n(y) :- n(x), y in [x + 1]` would never stop, and is a compile error.
+- For data flow (`to net` contracts), the list must be public, like a guard's condition,
+  because how many solutions there are depends on it (`Flow.body_ni`).
+
+The checker knows nothing about an element beyond its type. So a property or key that
+depends on an element's value is not proved from the rule alone: state a property of
+the facts the elements come from, or of a view built from them.
+`runtime/test/in_agrees.ml` checks lines, `enumerate` and lists of numbers against direct
+computations on random states.
+
 ## Expressions
 
 Pure and total: every expression terminates.
@@ -1185,7 +1214,7 @@ The standard modules are in `std/` (`use "std/..."`):
 |---|---|
 | `std/ws.ol` | `said(rid, conn, what)`: the tick's message by its first word (one per tick, so rules reacting to different messages never fire together); `now(t)`; `conn_closed(conn)` |
 | `std/lists.ol` | `size`, `has`, `append`, `sum`, `max_of`, `min_of`, `seconds` (the values of `collect((key, value))`), `nth`, `index_of` |
-| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code) |
+| `std/text.ol` | `is_space`, `squash` (white space runs to one space, trimmed), `visible`, `plural(n, word)`, `mix(a, b)` (a deterministic scramble), `letter(i)`, `code_of(x)` (a five-character room code), `lines(s)` (split at newlines, for `x in lines(s)`) |
 | `std/money.ol` | money as whole cents (exact ints): `cents(s)` (`"12.34"` as `some(1234)`, `none` for anything that is not an amount), `money(c)` (`1234` as `"12.34"`), `percent(c, bp)` (basis points, rounded to the cent), `times(c, n)`; `examples/shop/shop.ol` uses them |
 | `std/ratelimit.ol` (an instance) | at most `limit` attempts per key in any `window` ms, over a relation of attempts the program gives: `NAME.allowed(rid, key)`, `NAME.refused(rid, key)`, `NAME.used(key, n)` |
 

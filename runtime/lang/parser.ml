@@ -302,6 +302,20 @@ let parse_head s =
   in
   { hname = name; hargs = args; hagg = agg; hpos = p }
 
+(* at "(": a list of names, ")" and "in" follow ([(k, x) in e]) *)
+let names_in s =
+  let tok k = if s.i + k < Array.length s.toks then Some (fst s.toks.(s.i + k)) else None in
+  let rec go k =
+    match tok k with
+    | Some (IDENT _) -> (
+        match tok (k + 1) with
+        | Some (SYM ",") -> go (k + 2)
+        | Some (SYM ")") -> tok (k + 2) = Some (KW "in")
+        | _ -> false)
+    | _ -> false
+  in
+  go 1
+
 let parse_literal s =
   let p = pos s in
   match (peek s, peek2 s) with
@@ -327,6 +341,18 @@ let parse_literal s =
       advance s;
       advance s;
       LSome (x, parse_expr s, p)
+  | IDENT x, KW "in" ->
+      (* x in e: one solution per element of the list e *)
+      advance s;
+      advance s;
+      LIn ([ x ], parse_expr s, p)
+  | SYM "(", IDENT _ when names_in s ->
+      (* (k, x) in e: the parts of each element *)
+      advance s;
+      let xs = sep_by s ident "," in
+      expect_sym s ")";
+      expect s (KW "in");
+      LIn (xs, parse_expr s, p)
   | _ -> LExpr (parse_expr s)
 
 (* Records the text from [p] to the "." that ends the declaration. *)

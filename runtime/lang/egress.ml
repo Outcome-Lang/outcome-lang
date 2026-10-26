@@ -130,7 +130,13 @@ let step d (r : C.rule) =
       | C.LPos (x, ps) -> atom false x ps
       | C.LNeg (x, ps) -> atom true x ps
       | C.LBind (y, e) -> vd := (y, expr_deps !vd e) :: !vd
-      | C.LGuard e -> add (expr_deps !vd e))
+      | C.LGuard e -> add (expr_deps !vd e)
+      (* an element of a list: its value comes from the list, and so does how
+         many solutions there are *)
+      | C.LIn (y, e) ->
+          let ds = expr_deps !vd e in
+          add ds;
+          vd := (y, ds) :: !vd)
     r.C.body;
   let changed = ref (grow d.rows r.C.head !row) in
   let keys = List.map (expr_deps !vd) r.C.head_args in

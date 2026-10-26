@@ -198,12 +198,14 @@ let literal_sx = function
   | C.LNeg (r, ps) -> L (A "neg" :: name r :: List.map pat_sx ps)
   | C.LBind (x, e) -> L [ A "bind"; name x; expr_sx e ]
   | C.LGuard e -> L [ A "guard"; expr_sx e ]
+  | C.LIn (x, e) -> L [ A "in"; name x; expr_sx e ]
 
 let sx_literal = function
   | L (A "pos" :: r :: ps) -> C.LPos (sx_name r, List.map sx_pat ps)
   | L (A "neg" :: r :: ps) -> C.LNeg (sx_name r, List.map sx_pat ps)
   | L [ A "bind"; x; e ] -> C.LBind (sx_name x, sx_expr e)
   | L [ A "guard"; e ] -> C.LGuard (sx_expr e)
+  | L [ A "in"; x; e ] -> C.LIn (sx_name x, sx_expr e)
   | _ -> bad "a literal"
 
 let rule_sx (r : C.rule) =

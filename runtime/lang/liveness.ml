@@ -242,7 +242,9 @@ let rec walk ctx st depth (inst : inst) (ls : C.literal list) (uses : int list) 
                   let eq = C.TBin (C.OEq, tx, t) in
                   if ent ctx st eq then walk ctx st depth inst rest uses pre
                   else if refuted ctx st eq then Dead
-                  else Blocked (Guard eq, List.length rest))))
+                  else Blocked (Guard eq, List.length rest)))
+      (* that a list has an element is not something this proves (Live.body_ok) *)
+      | C.LIn _ -> Dead)
 
 (* A fact like [pat] made by a rule (of the tick, or a next rule), without
    splitting: the certificate prefix, the new state, and the fact's index. *)

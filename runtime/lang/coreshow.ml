@@ -102,6 +102,7 @@ let literal = function
   | C.LNeg (r, ps) -> "not " ^ atom r (List.map pat ps)
   | C.LBind (x, e) -> x ^ " = " ^ expr e
   | C.LGuard e -> expr e
+  | C.LIn (x, e) -> x ^ " in " ^ expr e
 
 let rec pf = function
   | C.PfGuard e -> expr e
