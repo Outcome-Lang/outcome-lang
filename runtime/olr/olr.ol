@@ -391,11 +391,18 @@ textfield(k, y) :- etag(k, y, "input"), eattr(k, y, "type", t), t != "checkbox",
 
 view box(b: str, y: int, k: str, kind: int)
 box(k, y, k, 0) :- el(k, y), not gone(k, y).
-box(k ++ "::before", y, k, 1) :- pcontent(k, y, "before", _), el(k, y), not gone(k, y), not win(k, y, "before", "display", "none").
+box(k ++ "::before", y, k, 1) :- pbox(k, y, "before").
 box(k ++ "::text", y, k, 2) :- etext(k, y, _), not textfield(k, y), not gone(k, y), not etag(k, y, "select").
 box(k ++ "::text", y, k, 2) :- field_text(k, y, _, _), not gone(k, y).
 box(k ++ "::text", y, k, 2) :- select_text(k, y, _), not gone(k, y).
-box(k ++ "::after", y, k, 3) :- pcontent(k, y, "after", _), el(k, y), not gone(k, y), not win(k, y, "after", "display", "none").
+box(k ++ "::after", y, k, 3) :- pbox(k, y, "after").
+// a pseudo-element's content: a run of text inside it (kinds 4 and 5)
+box(k ++ "::before::text", y, k, 4) :- pbox(k, y, "before"), pcontent(k, y, "before", s), s != "".
+box(k ++ "::after::text", y, k, 5) :- pbox(k, y, "after"), pcontent(k, y, "after", s), s != "".
+
+// the pseudo-elements that are drawn
+view pbox(k: str, y: int, pe: str)
+pbox(k, y, pe) :- pcontent(k, y, pe, _), el(k, y), not gone(k, y), not win(k, y, pe, "display", "none").
 
 // a select shows its chosen option
 view select_text(k: str, y: int, s: str)
@@ -405,17 +412,19 @@ view btext(b: str, y: int, s: str, esc: bool)
 btext(b, y, s, false) :- box(b, y, k, 2), etext(k, y, s), not textfield(k, y), not etag(k, y, "select").
 btext(b, y, s, false) :- box(b, y, k, 2), field_text(k, y, s, _).
 btext(b, y, s, false) :- box(b, y, k, 2), select_text(k, y, s).
-btext(b, y, s, true) :- box(b, y, k, 1), pcontent(k, y, "before", s), s != "".
-btext(b, y, s, true) :- box(b, y, k, 3), pcontent(k, y, "after", s), s != "".
+btext(b, y, s, true) :- box(b, y, k, 4), pcontent(k, y, "before", s), s != "".
+btext(b, y, s, true) :- box(b, y, k, 5), pcontent(k, y, "after", s), s != "".
 
 // the box tree: parents, ancestors (with the box itself: bself), depth
 view bpar(b: str, y: int, pb: str, py: int)
 bpar(k, y, pk, py) :- box(k, y, k, 0), par(k, y, pk, py).
-bpar(b, y, k, y) :- box(b, y, k, kind), kind > 0.
+bpar(b, y, k, y) :- box(b, y, k, kind), kind > 0, kind < 4.
+bpar(b, y, k ++ (if kind == 4 then "::before" else "::after"), y) :- box(b, y, k, kind), kind >= 4.
 
 view banc(b: str, y: int, a: str, ay: int)
 banc(k, y, a, ay) :- box(k, y, k, 0), anc(k, y, a, ay).
 banc(b, y, k, y) :- box(b, y, k, kind), kind > 0.
+banc(b, y, k ++ (if kind == 4 then "::before" else "::after"), y) :- box(b, y, k, kind), kind >= 4.
 banc(b, y, a, ay) :- box(b, y, k, kind), kind > 0, anc(k, y, a, ay).
 
 view bself(b: str, y: int, a: str, ay: int)
@@ -424,7 +433,8 @@ bself(b, y, a, ay) :- banc(b, y, a, ay).
 
 view bdepth(b: str, y: int, d: int)
 bdepth(k, y, d) :- box(k, y, k, 0), depth(k, y, d).
-bdepth(b, y, d + 1) :- box(b, y, k, kind), kind > 0, depth(k, y, d).
+bdepth(b, y, d + 1) :- box(b, y, k, kind), kind > 0, kind < 4, depth(k, y, d).
+bdepth(b, y, d + 2) :- box(b, y, k, kind), kind >= 4, depth(k, y, d).
 
 // where a box goes among its siblings: ::before, text, elements (by pos),
 // ::after
@@ -536,7 +546,7 @@ sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, 
 
 // a box's values, shorthands' parts taken
 view pv(b: str, y: int, p: str, v: str)
-pv(b, y, p, longhand_value(p, v)) :- sv3(b, y, p, v).
+pv(b, y, p, v) :- sv3(b, y, p, v0), v = longhand_value(p, v0), !css_wide(v).
 
 view plist(b: str, y: int, l: list<(str, str)>)
 plist(b, y, collect((p, v))) :- pv(b, y, p, v).

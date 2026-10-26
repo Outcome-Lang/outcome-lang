@@ -16,6 +16,7 @@
   (language cxx)
   (names host_stubs)
   (include_dirs vendor)
+  (extra_deps olr_win.cpp)
   (flags (:standard (:include cxx_flags.sexp))))
  (link_flags (:include link_flags.sexp)))
 
@@ -24,10 +25,11 @@
  (targets c_flags.sexp cxx_flags.sexp link_flags.sexp)
  (action (run config/discover.exe)))
 
-; the page's scripts, built in: the host's bridge and the renderer
+; the page's scripts, built in: the host's bridge and the renderer; and
+; olr, the renderer written in ol, for --native
 (rule
  (targets assets.ml)
- (deps oldesk.js ../web/ol-dom.js)
+ (deps oldesk.js ../web/ol-dom.js ../olr/olr.olc)
  (action
   (with-stdout-to
    assets.ml
@@ -36,4 +38,6 @@
     (cat oldesk.js)
     (echo "|ol_js}\nlet ol_dom = {ol_js|")
     (cat ../web/ol-dom.js)
+    (echo "|ol_js}\nlet olr = {ol_js|")
+    (cat ../olr/olr.olc)
     (echo "|ol_js}\n")))))

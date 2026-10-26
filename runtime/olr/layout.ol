@@ -453,7 +453,10 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   // a grid: its column and row tracks
   let cols = if mode != 3 then nil<(int, int)>
              else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(r.gcols, cw, cgap, fs) in
-  let rows = if mode != 3 || r.grows == nil<len_t> || hdef < 0 then nil<(int, int)> else lay_tracks(r.grows, hdef, rgap, fs) in
+  // (one cell in a grid of known height: its implicit row stretches to it)
+  let rows = if mode != 3 || hdef < 0 then nil<(int, int)>
+             else if r.grows == nil<len_t> then (if k.n == 1 then [(0, hdef)] else nil<(int, int)>)
+             else lay_tracks(r.grows, hdef, rgap, fs) in
   let me = (f: (d: x.d, b: x.b, y: x.y, mode: mode, role: pl0.role, x: pl0.x, yy: pl0.yy, w: w, hdef: hdef,
                 cl: r.bl + pl, ct: r.bt + pt, cw: cw, pbv: pb + r.bb, ml: pl0.ml, mr: mr, mt: mt, mb: mb,
                 minh: minh, maxh: maxh, align: pl0.align, autoh: pl0.autoh, ai: r.ai, ji: r.ji, ta: x.inh.ta,

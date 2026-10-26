@@ -365,7 +365,13 @@ fn is_shorthand(p: str) =
   || p == "grid-row".
 
 // a declaration as the longhands it sets
+fn css_wide(v: str) = let t = lower(trim(v)) in t == "inherit" || t == "initial" || t == "unset" || t == "revert".
+
 fn expand(p: str, v: str) =
+  if css_wide(v) && is_shorthand(p) then fold expand0(p, "0") from nil<(str, str)> with (x, l) => (x.0, v) :: l
+  else expand0(p, v).
+
+fn expand0(p: str, v: str) =
   if p == "margin" then sides(v, "margin-", "")
   else if p == "padding" then sides(v, "padding-", "")
   else if p == "border" then
@@ -398,7 +404,7 @@ fn expand(p: str, v: str) =
 // in each longhand it sets (those of its value with no var())
 fn longhands(p: str, v: str) =
   if is_shorthand(p) && contains(v, "var(") then
-    fold expand(p, "0") from nil<(str, str)> with (x, l) => (x.0, "@sh:" ++ p ++ "|" ++ v) :: l
+    fold expand0(p, "0") from nil<(str, str)> with (x, l) => (x.0, "@sh:" ++ p ++ "|" ++ v) :: l
   else expand(p, v).
 
 // a longhand's value once var() is substituted: a shorthand's part

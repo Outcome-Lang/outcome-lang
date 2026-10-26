@@ -5,3 +5,10 @@
  (name olr_tool)
  (modules olr_tool)
  (libraries oc_core olart zarith unix str))
+
+; the renderer, compiled and proved (ol-desktop --native has it built in)
+(rule
+ (targets olr.olc)
+ (deps olr.ol css.ol values.ol style.ol layout.ol)
+ (action
+  (run %{exe:../bin/ol.exe} build olr.ol olr.olc)))

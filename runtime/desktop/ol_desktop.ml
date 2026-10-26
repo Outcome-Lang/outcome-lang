@@ -69,6 +69,32 @@ external pty_poll : unit -> (int * int * int * string) list = "ol_pty_poll"
 external exec_spawn : string -> string -> string list -> string -> int = "ol_exec_spawn"
 external unsetenv : string -> unit = "ol_unsetenv"
 
+(* windows drawn by olr instead of the web view (olr_win.cpp; --native) *)
+external nw_create : int -> string -> bool -> unit = "ol_nw_create"
+external nw_size : int -> int * int = "ol_nw_size"
+external nw_paint : int -> string -> unit = "ol_nw_paint"
+external nw_measure : int -> string -> int = "ol_nw_measure"
+external nw_cursor : int -> string -> unit = "ol_nw_cursor"
+external nw_set_title : int -> string -> unit = "ol_nw_set_title"
+external nw_close : int -> unit = "ol_nw_close"
+external nw_raise : int -> unit = "ol_nw_raise"
+external nw_window : int -> string -> unit = "ol_nw_window"
+external nw_quit : unit -> unit = "ol_nw_quit"
+external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
+
+(* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
+   renderer written in ol (runtime/olr), not by the OS's web view; browser
+   windows stay web views *)
+let native =
+  Array.exists (fun a -> a = "--native" || a = "--screenshot") Sys.argv || Sys.getenv_opt "OL_NATIVE" = Some "1"
+
+let app_window wid = wid < 1_000_000_000_000_000
+let wv_close wid = if native && app_window wid then nw_close wid else wv_close wid
+let wv_raise wid = if native && app_window wid then nw_raise wid else wv_raise wid
+let wv_set_title wid t = if native && app_window wid then nw_set_title wid t else wv_set_title wid t
+let wv_window wid a = if native && app_window wid then nw_window wid a else wv_window wid a
+let wv_quit () = if native then nw_quit () else wv_quit ()
+
 (* Started from inside an agent's session (Claude Code's shell), the app
    would pass that session's markers on to everything its terminals run, and
    an agent started there would take itself for that session's child (Claude
@@ -829,10 +855,16 @@ let page () =
   | None -> shell ^ scripts
 
 let open_window wid title =
+  if native then begin
+    Hashtbl.replace windows wid { wid; wtitle = title; primed = true };
+    nw_create wid title !started
+  end
+  else begin
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid) [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false };
   wv_set_html wid (page ())
+  end
 
 (* ---------- ticks ---------- *)
 
@@ -879,11 +911,160 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
   in
   C.tick fuel (a ()).Olart.prog !state inputs
 
+(* ---------- --native: pages drawn by olr ----------
+
+   Each window has its own copy of the renderer (its own pointer, focus,
+   scroll offsets and typed text), run with incremental ticks. A window's
+   tick gives it the app's page for that window, the page shell's stylesheet
+   (on its first tick), the window's size, every glyph width measured so far
+   and at most one event; it gives back a display list, glyphs to measure
+   (measured, then it runs again), and events for the app. *)
+
+let olr = lazy (Olart.decode Assets.olr)
+
+(* the page shell's stylesheets, in order *)
+let shell_css () =
+  let p = !app.Olart.page in
+  let low = String.lowercase_ascii p in
+  let b = Buffer.create 4096 in
+  let find sub i =
+    let n = String.length sub in
+    let rec go i = if i + n > String.length low then -1 else if String.sub low i n = sub then i else go (i + 1) in
+    go i
+  in
+  let rec go i =
+    match find "<style" i with
+    | -1 -> ()
+    | j -> (
+        match String.index_from_opt low j '>' with
+        | None -> ()
+        | Some e -> (
+            match find "</style" (e + 1) with
+            | -1 -> ()
+            | k ->
+                Buffer.add_string b (String.sub p (e + 1) (k - e - 1));
+                Buffer.add_char b '\n';
+                go k))
+  in
+  go 0;
+  Buffer.contents b
+
+type rwin = { mutable ist : C.ist option; mutable fresh : bool; mutable maxd : bool }
+
+let rwins : (int, rwin) Hashtbl.t = Hashtbl.create 4
+
+let rwin_of wid =
+  match Hashtbl.find_opt rwins wid with
+  | Some r -> r
+  | None ->
+      let r = { ist = None; fresh = true; maxd = false } in
+      Hashtbl.replace rwins wid r;
+      r
+
+(* glyph widths (1/1000 em) by font and glyph, as the host measured them *)
+let glyph_w : (int * string, int) Hashtbl.t = Hashtbl.create 256
+
+let rtrace = Sys.getenv_opt "OL_NATIVE_TRACE" <> None
+
+(* the app's page for a window, as the renderer's inputs *)
+let page_facts out =
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match r with "node" -> Some ("pnode", vs) | "text" -> Some ("ptext", vs) | "attr" -> Some ("pattr", vs) | _ -> None)
+    out
+
+(* One draw of a window: renderer ticks until it has every glyph it needs
+   and its hover and focus have settled (at most five); the last one's
+   outputs, and the app's events from all of them. *)
+let olr_draw wid ~size ~page ~event =
+  let rw = rwin_of wid in
+  let prog = (Lazy.force olr).Olart.prog in
+  let measure_needs out =
+    List.iter
+      (fun ((r, vs) : C.fact) ->
+        match (r, vs) with
+        | "need_glyph", [ C.VInt f; C.VStr g ] ->
+            let f = Z.to_int f in
+            if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
+        | _ -> ())
+      out
+  in
+  let rec go n ev acc =
+    let r = vint (next_rid ()) in
+    let w, h = size in
+    let facts =
+      (if rw.fresh then [ ("sheet", [ vstr (shell_css ()) ]) ] else [])
+      @ [ ("viewport", [ vint w; vint h ]) ]
+      @ (if rw.maxd then [ ("maximized", []) ] else [])
+      @ Hashtbl.fold (fun (f, g) gw l -> ("glyph", [ vint f; vstr g; vint gw ]) :: l) glyph_w []
+      @ page @ ev
+    in
+    let inputs = List.map (fun (nm, vs) -> (Olart.intern nm, r :: vs)) facts in
+    let i =
+      match rw.ist with Some i -> i | None -> C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init [])
+    in
+    let t0 = now () in
+    match C.ist_tick i inputs with
+    | None ->
+        prerr_endline "olr: a tick did not reach a fixpoint";
+        (acc, [])
+    | Some (((i', _), _), out) ->
+        rw.ist <- Some i';
+        rw.fresh <- false;
+        if rtrace then
+          Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((now () -. t0) *. 1000.) (List.length out);
+        let mine ((r, _) : C.fact) = (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" in
+        let acc = acc @ List.filter mine out in
+        let needs = List.exists (fun ((r, _) : C.fact) -> r = "need_glyph") out in
+        let again = List.exists (fun ((r, _) : C.fact) -> r = "again") out in
+        if needs then measure_needs out;
+        if (needs || again) && n < 4 then go (n + 1) [] acc else (acc, out)
+  in
+  go 0 event []
+
+(* a display list, as olr_win.cpp reads it: operations in paint order *)
+let display_list out =
+  let num = function C.VInt z -> Z.to_string z | C.VBool b -> if b then "1" else "0" | _ -> "0" in
+  let ops =
+    List.filter_map
+      (fun ((r, vs) : C.fact) ->
+        match (r, vs) with
+        | "fill", C.VInt z :: rest -> Some ((z, 0), "F " ^ String.concat " " (List.map num rest))
+        | "stroke", C.VInt z :: rest -> Some ((z, 1), "S " ^ String.concat " " (List.map num rest))
+        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3 ] ->
+            Some
+              ( (z, 2),
+                Printf.sprintf "T %s %d:%s"
+                  (String.concat " " (List.map num [ x; y; lh; font; size; color; esc; c0; c1; c2; c3 ]))
+                  (String.length t) t )
+        | _ -> None)
+      out
+  in
+  String.concat "\n" (List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare a b) ops))
+
+let cursor_of out =
+  match List.find_map (fun ((r, vs) : C.fact) -> match (r, vs) with "cursor", [ C.VStr c ] -> Some c | _ -> None) out with
+  | Some c -> c
+  | None -> "default"
+
+(* draw window w, after an event (or none: the app's page changed); the
+   app's events that gives *)
+let native_render ?(event = []) ?(set_text = []) (w : win) =
+  match compute ~boot:false ~viewer:w.wid [] with
+  | None -> []
+  | Some (_, out) ->
+      let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
+      let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(page_facts out) ~event:(st @ event) in
+      nw_paint w.wid (display_list rout);
+      nw_cursor w.wid (cursor_of rout);
+      app_evs
+
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
    the field has it). *)
 let render ?(set_text = []) (w : win) =
-  if w.primed then
+  if native then ignore (native_render ~set_text w)
+  else if w.primed then
     match compute ~boot:false ~viewer:w.wid [] with
     | None -> ()
     | Some (_, out) ->
@@ -1205,6 +1386,95 @@ let on_call wid name id req =
    with Bad_json -> prerr_endline ("ol-desktop: a malformed call from the page: " ^ name));
   wv_return wid id 0 ""
 
+(* ---------- --native: events in a window ----------
+
+   What the pointer and keyboard do in a window goes to its renderer, which
+   says what the app hears of it: a click, a form submitted (with its
+   fields), a field's text, a key the page asked for. *)
+
+let renderer_event kind a b c s =
+  match kind with
+  | 1 -> [ ("mouse", [ vint a; vint b ]) ]
+  | 2 -> [ ("press", [ vint a; vint b ]) ]
+  | 3 -> [ ("release", [ vint a; vint b ]) ]
+  | 4 -> [ ("wheel", [ vint a; vint b; vint c ]) ]
+  | 5 -> [ ("leave", []) ]
+  | 6 -> [ ("typed", [ vstr s ]) ]
+  | 7 -> [ ("keypress", [ vstr s ]) ]
+  | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
+  | _ -> []
+
+(* the app's events among what the renderer reported, each one tick *)
+let app_events evs =
+  let one name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name then Some vs else None) evs in
+  (match one "app_click" with vs :: _ -> [ [ ("click", vs) ] ] | [] -> [])
+  @ (match one "app_submitted" with
+     | vs :: _ -> [ ("submitted", vs) :: List.map (fun f -> ("field", f)) (one "app_field") ]
+     | [] -> [])
+  @ (match one "app_edited" with vs :: _ -> [ [ ("edited", vs) ] ] | [] -> [])
+  @ match one "app_keydown" with vs :: _ -> [ [ ("keydown", vs) ] ] | [] -> []
+
+let native_event wid kind a b c s =
+  match Hashtbl.find_opt windows wid with
+  | None -> ()
+  | Some w ->
+      drain ();
+      flush_titles ();
+      if kind = 8 then (rwin_of wid).maxd <- c = 1;
+      let evs = native_render ~event:(renderer_event kind a b c s) w in
+      List.iter
+        (fun ((r, vs) : C.fact) ->
+          match (r, vs) with
+          | "app_open_url", [ C.VStr u ] -> open_web u
+          | "win_action", [ C.VStr act ] -> nw_window wid act
+          | _ -> ())
+        evs;
+      List.iter (fun given -> tick ~viewer:wid given) (app_events evs);
+      pump ()
+
+(* --screenshot OUT.png [--size WxH] [--events "press 10 20;release 10 20"]:
+   the first window's page drawn by olr into a PNG, after the events (their
+   ticks change the app's state in memory only: nothing is saved, started
+   or sent); no window opens *)
+let screenshot out =
+  let w, h = match opt "--size" args with Some sz -> Scanf.sscanf sz "%dx%d" (fun a b -> (a, b)) | None -> (1280, 800) in
+  let wid =
+    match compute ~boot:false [] with
+    | Some (_, o) -> (match rows_of o "window" with [ C.VInt id; _ ] :: _ -> Z.to_int id | _ -> 0)
+    | None -> 0
+  in
+  let page () = match compute ~boot:false ~viewer:wid [] with Some (_, o) -> page_facts o | None -> [] in
+  let draw ev = olr_draw wid ~size:(w, h) ~page:(page ()) ~event:ev in
+  ignore (draw []);
+  let evs = match opt "--events" args with Some e -> String.split_on_char ';' e | None -> [] in
+  List.iter
+    (fun e ->
+      let ws = List.filter (( <> ) "") (String.split_on_char ' ' (String.trim e)) in
+      let n i = match List.nth_opt ws i with Some x -> int_of_string x | None -> 0 in
+      let str i = match List.nth_opt ws i with Some x -> x | None -> "" in
+      let ev =
+        match str 0 with
+        | "move" -> renderer_event 1 (n 1) (n 2) 0 ""
+        | "press" -> renderer_event 2 (n 1) (n 2) 0 ""
+        | "release" -> renderer_event 3 (n 1) (n 2) 0 ""
+        | "click" -> renderer_event 2 (n 1) (n 2) 0 ""
+        | "wheel" -> renderer_event 4 (n 1) (n 2) (n 3) ""
+        | "type" -> renderer_event 6 0 0 0 (String.concat " " (List.tl ws))
+        | "key" -> renderer_event 7 0 0 0 (str 1)
+        | _ -> []
+      in
+      let evs, _ = draw ev in
+      let evs = if str 0 = "click" then evs @ fst (draw (renderer_event 3 (n 1) (n 2) 0 "")) else evs in
+      List.iter
+        (fun given ->
+          Printf.printf "app: %s\n%!" (String.concat ", " (List.map fst given));
+          match compute ~boot:false ~viewer:wid given with Some (st', _) -> state := st' | None -> ())
+        (app_events evs))
+    evs;
+  let _, o = draw [] in
+  if nw_screenshot (display_list o) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
+  else (prerr_endline "could not write the screenshot"; exit 1)
+
 (* OCaml is entered from the windows' loop, and from loops that run inside
    calls OCaml makes (a new window waits for its web view in one): a call or
    wake that comes while OCaml runs waits until it is done *)
@@ -1254,6 +1524,7 @@ let package out =
 
 let () =
   (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
+  (match opt "--screenshot" args with Some out -> screenshot out; exit 0 | None -> ());
   (match cli_words with Some words -> run_cli words | None -> ());
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
   (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
@@ -1279,6 +1550,7 @@ let () =
           guarded (fun () -> on_call wid name id req)
       | None -> ());
   Callback.register "ol_wv_wake" (fun () -> guarded on_wake);
+  Callback.register "ol_nw_event" (fun wid kind a b c s -> guarded (fun () -> native_event wid kind a b c s));
   Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
   Printf.printf "state in %s\n%!" data_dir;
   load_scrollback ();

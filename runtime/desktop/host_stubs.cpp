@@ -713,3 +713,21 @@ extern "C" value ol_wv_run(value unit) {
   wins.clear();
   CAMLreturn(Val_unit);
 }
+
+// ---------- windows drawn by olr (ol-desktop --native) ----------
+#ifdef _WIN32
+#include "olr_win.cpp"
+#else
+static value native_only() { caml_failwith("--native draws windows on Windows only, so far"); return Val_unit; }
+extern "C" value ol_nw_measure(value, value) { return Val_int(500); }
+extern "C" value ol_nw_create(value, value, value) { return native_only(); }
+extern "C" value ol_nw_size(value) { return native_only(); }
+extern "C" value ol_nw_paint(value, value) { return native_only(); }
+extern "C" value ol_nw_cursor(value, value) { return Val_unit; }
+extern "C" value ol_nw_set_title(value, value) { return Val_unit; }
+extern "C" value ol_nw_close(value) { return Val_unit; }
+extern "C" value ol_nw_raise(value) { return Val_unit; }
+extern "C" value ol_nw_window(value, value) { return Val_unit; }
+extern "C" value ol_nw_quit(value u) { return u; }
+extern "C" value ol_nw_screenshot(value, value, value, value) { return native_only(); }
+#endif

@@ -85,6 +85,7 @@ fn track(w: str) =
   else css_len(w).
 
 fn tracks(s: str) =
+  if trim(s) == "none" || trim(s) == "" then nil<(int, int)> else
   fold words(s) from nil<(int, int)> with (w, l) =>
     if starts_with(w, "repeat(") then
       let a = split_top(take(rest_after(w, 7), len(w) - 8), ",") in
@@ -104,7 +105,7 @@ fn length_or(l: list<(str, str)>, p: str, d: str) = css_len(getp(l, p, d)).
 
 // the layout record of a box (kind: 0 element, 1 ::before, 2 text, 3 ::after)
 fn lrec(l: list<(str, str)>, tag: str, kind: int) =
-  (disp: (if kind == 2 then 10 else disp_code(getp(l, "display", "inline"))),
+  (disp: (if kind == 2 || kind >= 4 then 10 else disp_code(getp(l, "display", "inline"))),
    pos: pos_code(getp(l, "position", "static")),
    dir: (let d = getp(l, "flex-direction", "row") in if starts_with(d, "column") then 1 else 0),
    wrap: getp(l, "flex-wrap", "nowrap") == "wrap",
