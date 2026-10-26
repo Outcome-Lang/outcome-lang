@@ -33,3 +33,11 @@
  (build_if (>= %{ocaml_version} 5.0))
  (libraries unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
+
+; std/term.ol against xterm.js: the screens it ends with, case by case, as
+; the goldens in term_conf/cases say (term_conf/xterm_dump.js made them)
+(test
+ (name term_conform)
+ (modules term_conform)
+ (deps (source_tree term_conf))
+ (libraries oc_core ollang olc str))

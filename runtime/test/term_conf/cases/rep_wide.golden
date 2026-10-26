@@ -1,0 +1,14 @@
+size 20 4
+cursor 8 0
+pendwrap 0
+alt 0
+region 0 3
+modes cursor=1 wrap=1 appcur=0 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "日\z日\z日\z日\z"
+row 1 ""
+row 2 ""
+row 3 ""
+sbcount 0

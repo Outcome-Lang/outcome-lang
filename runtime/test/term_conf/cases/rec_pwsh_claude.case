@@ -1,0 +1,1703 @@
+120 40
+16
+[?9001h[?1004h106
+[?25l[2J[m[HPS C:\Users\dagga>[1C]0;C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe[?25h6
+[?25l12
+[93mc[?25h9
+[m[?25l674
+[93mcd [36m'C:\Users\dagga\AppData\Local\Temp\claude\C--Users-dagga-Documents-code-messin-outcome-lang\704ed3e9-0221-47b5-9996-7ac3fde7622c\scratchpad\terminol_wtrepo\demo'[37m; [93mgit [37mlog [90m--color=always --stat -n [97m40 [37m| [93mOut-String [90m-Stream[37m; [93mpython [36m'C:\Users\dagga\AppData\Local\Temp\claude\C--Users-dagga-Documents-code-messin-outcome-lang\704ed3e9-0221-47b5-9996-7ac3fde7622c\scratchpad\term_inkframes.py'[37m; [93mGet-ChildItem [36m'C:\Users\dagga\AppData\Local\Temp\claude\C--Users-dagga-Documents-code-messin-outcome-lang\704ed3e9-0221-47b5-9996-7ac3fde7622c\scratchpad' [37m| [93mFormat-Table [90m-AutoSize
+[?25h55
+[m[33mcommit 64386ff9d8b8783e766ffc612a154eafcf6e9c74149
+[?25l[m
+Author: t <t@t>
+Date:   Mon Oct 26 00:29:42 2026 -0600[11;1H    init[13;1H a.txt | 1 [32m+[m
+ 1 file changed, 1 insertion(+)
+[?25h1192
+[38;2;215;119;87m✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 0[K[38;5;244m
+│ [32m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 0[K[38;5;244m
+│ [33m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 0[K[38;5;244m
+│ [34m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 0[K[38;5;244m
+│ [35m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 0[K[38;5;244m
+│ [36m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 0[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[?25l[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 1[K[38;5;244m
+│ [33m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 1[K[38;5;244m
+│ [34m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 1[K[38;5;244m
+│ [35m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 1[K[38;5;244m
+│ [36m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 1[K[38;5;244m
+│ [31m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 1[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C3579
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 2[K[38;5;244m
+│ [34m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 2[K[38;5;244m
+│ [35m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 2[K[38;5;244m
+│ [36m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 2[K[38;5;244m
+│ [31m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 2[K[38;5;244m
+│ [32m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 2[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 3[K[38;5;244m
+│ [35m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 3[K[38;5;244m
+│ [36m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 3[K[38;5;244m
+│ [31m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 3[K[38;5;244m
+│ [32m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 3[K[38;5;244m
+│ [33m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 3[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 4[K[38;5;244m
+│ [36m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 4[K[38;5;244m
+│ [31m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 4[K[38;5;244m
+│ [32m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 4[K[38;5;244m
+│ [33m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 4[K[38;5;244m
+│ [34m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 4[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 5[K[38;5;244m
+│ [31m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 5[K[38;5;244m
+│ [32m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 5[K[38;5;244m
+│ [33m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 5[K[38;5;244m
+│ [34m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 5[K[38;5;244m
+│ [35m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 5[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 6[K[38;5;244m
+│ [32m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 6[K[38;5;244m
+│ [33m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 6[K[38;5;244m
+│ [34m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 6[K[38;5;244m
+│ [35m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 6[K[38;5;244m
+│ [36m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 6[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 7[K[38;5;244m
+│ [33m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 7[K[38;5;244m
+│ [34m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 7[K[38;5;244m
+│ [35m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 7[K[38;5;244m
+│ [36m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 7[K[38;5;244m
+│ [31m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 7[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 8[K[38;5;244m
+│ [34m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 8[K[38;5;244m
+│ [35m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 8[K[38;5;244m
+│ [36m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 8[K[38;5;244m
+│ [31m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 8[K[38;5;244m
+│ [32m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 8[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1193
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(0s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 9[K[38;5;244m
+│ [35m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 9[K[38;5;244m
+│ [36m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 9[K[38;5;244m
+│ [31m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 9[K[38;5;244m
+│ [32m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 9[K[38;5;244m
+│ [33m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 9[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 10[K[38;5;244m
+│ [36m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 10[K[38;5;244m
+│ [31m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 10[K[38;5;244m
+│ [32m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 10[K[38;5;244m
+│ [33m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 10[K[38;5;244m
+│ [34m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 10[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 11[K[38;5;244m
+│ [31m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 11[K[38;5;244m
+│ [32m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 11[K[38;5;244m
+│ [33m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 11[K[38;5;244m
+│ [34m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 11[K[38;5;244m
+│ [35m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 11[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 12[K[38;5;244m
+│ [32m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 12[K[38;5;244m
+│ [33m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 12[K[38;5;244m
+│ [34m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 12[K[38;5;244m
+│ [35m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 12[K[38;5;244m
+│ [36m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 12[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 13[K[38;5;244m
+│ [33m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 13[K[38;5;244m
+│ [34m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 13[K[38;5;244m
+│ [35m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 13[K[38;5;244m
+│ [36m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 13[K[38;5;244m
+│ [31m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 13[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 14[K[38;5;244m
+│ [34m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 14[K[38;5;244m
+│ [35m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 14[K[38;5;244m
+│ [36m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 14[K[38;5;244m
+│ [31m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 14[K[38;5;244m
+│ [32m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 14[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 15[K[38;5;244m
+│ [35m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 15[K[38;5;244m
+│ [36m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 15[K[38;5;244m
+│ [31m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 15[K[38;5;244m
+│ [32m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 15[K[38;5;244m
+│ [33m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 15[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 16[K[38;5;244m
+│ [36m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 16[K[38;5;244m
+│ [31m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 16[K[38;5;244m
+│ [32m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 16[K[38;5;244m
+│ [33m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 16[K[38;5;244m
+│ [34m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 16[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 17[K[38;5;244m
+│ [31m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 17[K[38;5;244m
+│ [32m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 17[K[38;5;244m
+│ [33m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 17[K[38;5;244m
+│ [34m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 17[K[38;5;244m
+│ [35m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 17[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 18[K[38;5;244m
+│ [32m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 18[K[38;5;244m
+│ [33m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 18[K[38;5;244m
+│ [34m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 18[K[38;5;244m
+│ [35m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 18[K[38;5;244m
+│ [36m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 18[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(1s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 19[K[38;5;244m
+│ [33m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 19[K[38;5;244m
+│ [34m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 19[K[38;5;244m
+│ [35m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 19[K[38;5;244m
+│ [36m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 19[K[38;5;244m
+│ [31m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 19[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 20[K[38;5;244m
+│ [34m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 20[K[38;5;244m
+│ [35m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 20[K[38;5;244m
+│ [36m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 20[K[38;5;244m
+│ [31m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 20[K[38;5;244m
+│ [32m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 20[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 21[K[38;5;244m
+│ [35m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 21[K[38;5;244m
+│ [36m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 21[K[38;5;244m
+│ [31m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 21[K[38;5;244m
+│ [32m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 21[K[38;5;244m
+│ [33m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 21[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 22[K[38;5;244m
+│ [36m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 22[K[38;5;244m
+│ [31m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 22[K[38;5;244m
+│ [32m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 22[K[38;5;244m
+│ [33m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 22[K[38;5;244m
+│ [34m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 22[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 23[K[38;5;244m
+│ [31m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 23[K[38;5;244m
+│ [32m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 23[K[38;5;244m
+│ [33m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 23[K[38;5;244m
+│ [34m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 23[K[38;5;244m
+│ [35m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 23[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 24[K[38;5;244m
+│ [32m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 24[K[38;5;244m
+│ [33m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 24[K[38;5;244m
+│ [34m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 24[K[38;5;244m
+│ [35m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 24[K[38;5;244m
+│ [36m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 24[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 25[K[38;5;244m
+│ [33m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 25[K[38;5;244m
+│ [34m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 25[K[38;5;244m
+│ [35m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 25[K[38;5;244m
+│ [36m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 25[K[38;5;244m
+│ [31m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 25[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 26[K[38;5;244m
+│ [34m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 26[K[38;5;244m
+│ [35m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 26[K[38;5;244m
+│ [36m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 26[K[38;5;244m
+│ [31m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 26[K[38;5;244m
+│ [32m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 26[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 27[K[38;5;244m
+│ [35m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 27[K[38;5;244m
+│ [36m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 27[K[38;5;244m
+│ [31m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 27[K[38;5;244m
+│ [32m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 27[K[38;5;244m
+│ [33m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 27[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 28[K[38;5;244m
+│ [36m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 28[K[38;5;244m
+│ [31m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 28[K[38;5;244m
+│ [32m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 28[K[38;5;244m
+│ [33m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 28[K[38;5;244m
+│ [34m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 28[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(2s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 29[K[38;5;244m
+│ [31m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 29[K[38;5;244m
+│ [32m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 29[K[38;5;244m
+│ [33m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 29[K[38;5;244m
+│ [34m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 29[K[38;5;244m
+│ [35m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 29[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 30[K[38;5;244m
+│ [32m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 30[K[38;5;244m
+│ [33m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 30[K[38;5;244m
+│ [34m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 30[K[38;5;244m
+│ [35m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 30[K[38;5;244m
+│ [36m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 30[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 31[K[38;5;244m
+│ [33m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 31[K[38;5;244m
+│ [34m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 31[K[38;5;244m
+│ [35m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 31[K[38;5;244m
+│ [36m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 31[K[38;5;244m
+│ [31m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 31[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 32[K[38;5;244m
+│ [34m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 32[K[38;5;244m
+│ [35m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 32[K[38;5;244m
+│ [36m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 32[K[38;5;244m
+│ [31m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 32[K[38;5;244m
+│ [32m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 32[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 33[K[38;5;244m
+│ [35m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 33[K[38;5;244m
+│ [36m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 33[K[38;5;244m
+│ [31m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 33[K[38;5;244m
+│ [32m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 33[K[38;5;244m
+│ [33m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 33[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 34[K[38;5;244m
+│ [36m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 34[K[38;5;244m
+│ [31m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 34[K[38;5;244m
+│ [32m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 34[K[38;5;244m
+│ [33m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 34[K[38;5;244m
+│ [34m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 34[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 35[K[38;5;244m
+│ [31m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 35[K[38;5;244m
+│ [32m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 35[K[38;5;244m
+│ [33m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 35[K[38;5;244m
+│ [34m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 35[K[38;5;244m
+│ [35m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 35[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 36[K[38;5;244m
+│ [32m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 36[K[38;5;244m
+│ [33m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 36[K[38;5;244m
+│ [34m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 36[K[38;5;244m
+│ [35m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 36[K[38;5;244m
+│ [36m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 36[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 37[K[38;5;244m
+│ [33m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 37[K[38;5;244m
+│ [34m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 37[K[38;5;244m
+│ [35m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 37[K[38;5;244m
+│ [36m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 37[K[38;5;244m
+│ [31m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 37[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 38[K[38;5;244m
+│ [34m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 38[K[38;5;244m
+│ [35m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 38[K[38;5;244m
+│ [36m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 38[K[38;5;244m
+│ [31m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 38[K[38;5;244m
+│ [32m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 38[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(3s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 39[K[38;5;244m
+│ [35m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 39[K[38;5;244m
+│ [36m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 39[K[38;5;244m
+│ [31m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 39[K[38;5;244m
+│ [32m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 39[K[38;5;244m
+│ [33m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 39[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 40[K[38;5;244m
+│ [36m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 40[K[38;5;244m
+│ [31m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 40[K[38;5;244m
+│ [32m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 40[K[38;5;244m
+│ [33m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 40[K[38;5;244m
+│ [34m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 40[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 41[K[38;5;244m
+│ [31m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 41[K[38;5;244m
+│ [32m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 41[K[38;5;244m
+│ [33m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 41[K[38;5;244m
+│ [34m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 41[K[38;5;244m
+│ [35m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 41[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 42[K[38;5;244m
+│ [32m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 42[K[38;5;244m
+│ [33m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 42[K[38;5;244m
+│ [34m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 42[K[38;5;244m
+│ [35m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 42[K[38;5;244m
+│ [36m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 42[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 43[K[38;5;244m
+│ [33m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 43[K[38;5;244m
+│ [34m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 43[K[38;5;244m
+│ [35m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 43[K[38;5;244m
+│ [36m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 43[K[38;5;244m
+│ [31m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 43[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 44[K[38;5;244m
+│ [34m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 44[K[38;5;244m
+│ [35m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 44[K[38;5;244m
+│ [36m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 44[K[38;5;244m
+│ [31m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 44[K[38;5;244m
+│ [32m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 44[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 45[K[38;5;244m
+│ [35m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 45[K[38;5;244m
+│ [36m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 45[K[38;5;244m
+│ [31m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 45[K[38;5;244m
+│ [32m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 45[K[38;5;244m
+│ [33m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 45[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 46[K[38;5;244m
+│ [36m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 46[K[38;5;244m
+│ [31m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 46[K[38;5;244m
+│ [32m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 46[K[38;5;244m
+│ [33m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 46[K[38;5;244m
+│ [34m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 46[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 47[K[38;5;244m
+│ [31m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 47[K[38;5;244m
+│ [32m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 47[K[38;5;244m
+│ [33m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 47[K[38;5;244m
+│ [34m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 47[K[38;5;244m
+│ [35m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 47[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 48[K[38;5;244m
+│ [32m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 48[K[38;5;244m
+│ [33m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 48[K[38;5;244m
+│ [34m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 48[K[38;5;244m
+│ [35m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 48[K[38;5;244m
+│ [36m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 48[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(4s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 49[K[38;5;244m
+│ [33m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 49[K[38;5;244m
+│ [34m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 49[K[38;5;244m
+│ [35m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 49[K[38;5;244m
+│ [36m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 49[K[38;5;244m
+│ [31m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 49[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 50[K[38;5;244m
+│ [34m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 50[K[38;5;244m
+│ [35m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 50[K[38;5;244m
+│ [36m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 50[K[38;5;244m
+│ [31m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 50[K[38;5;244m
+│ [32m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 50[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 51[K[38;5;244m
+│ [35m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 51[K[38;5;244m
+│ [36m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 51[K[38;5;244m
+│ [31m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 51[K[38;5;244m
+│ [32m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 51[K[38;5;244m
+│ [33m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 51[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C2398
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 52[K[38;5;244m
+│ [36m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 52[K[38;5;244m
+│ [31m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 52[K[38;5;244m
+│ [32m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 52[K[38;5;244m
+│ [33m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 52[K[38;5;244m
+│ [34m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 52[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 53[K[38;5;244m
+│ [31m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 53[K[38;5;244m
+│ [32m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 53[K[38;5;244m
+│ [33m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 53[K[38;5;244m
+│ [34m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 53[K[38;5;244m
+│ [35m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 53[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 54[K[38;5;244m
+│ [32m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 54[K[38;5;244m
+│ [33m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 54[K[38;5;244m
+│ [34m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 54[K[38;5;244m
+│ [35m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 54[K[38;5;244m
+│ [36m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 54[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C3597
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 55[K[38;5;244m
+│ [33m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 55[K[38;5;244m
+│ [34m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 55[K[38;5;244m
+│ [35m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 55[K[38;5;244m
+│ [36m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 55[K[38;5;244m
+│ [31m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 55[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 56[K[38;5;244m
+│ [34m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 56[K[38;5;244m
+│ [35m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 56[K[38;5;244m
+│ [36m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 56[K[38;5;244m
+│ [31m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 56[K[38;5;244m
+│ [32m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 56[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 57[K[38;5;244m
+│ [35m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 57[K[38;5;244m
+│ [36m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 57[K[38;5;244m
+│ [31m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 57[K[38;5;244m
+│ [32m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 57[K[38;5;244m
+│ [33m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 57[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 58[K[38;5;244m
+│ [36m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 58[K[38;5;244m
+│ [31m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 58[K[38;5;244m
+│ [32m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 58[K[38;5;244m
+│ [33m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 58[K[38;5;244m
+│ [34m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 58[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C3597
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(5s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 59[K[38;5;244m
+│ [31m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 59[K[38;5;244m
+│ [32m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 59[K[38;5;244m
+│ [33m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 59[K[38;5;244m
+│ [34m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 59[K[38;5;244m
+│ [35m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 59[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 60[K[38;5;244m
+│ [32m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 60[K[38;5;244m
+│ [33m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 60[K[38;5;244m
+│ [34m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 60[K[38;5;244m
+│ [35m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 60[K[38;5;244m
+│ [36m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 60[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 61[K[38;5;244m
+│ [33m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 61[K[38;5;244m
+│ [34m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 61[K[38;5;244m
+│ [35m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 61[K[38;5;244m
+│ [36m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 61[K[38;5;244m
+│ [31m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 61[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 62[K[38;5;244m
+│ [34m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 62[K[38;5;244m
+│ [35m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 62[K[38;5;244m
+│ [36m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 62[K[38;5;244m
+│ [31m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 62[K[38;5;244m
+│ [32m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 62[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 63[K[38;5;244m
+│ [35m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 63[K[38;5;244m
+│ [36m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 63[K[38;5;244m
+│ [31m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 63[K[38;5;244m
+│ [32m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 63[K[38;5;244m
+│ [33m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 63[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 64[K[38;5;244m
+│ [36m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 64[K[38;5;244m
+│ [31m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 64[K[38;5;244m
+│ [32m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 64[K[38;5;244m
+│ [33m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 64[K[38;5;244m
+│ [34m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 64[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 65[K[38;5;244m
+│ [31m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 65[K[38;5;244m
+│ [32m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 65[K[38;5;244m
+│ [33m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 65[K[38;5;244m
+│ [34m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 65[K[38;5;244m
+│ [35m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 65[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 66[K[38;5;244m
+│ [32m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 66[K[38;5;244m
+│ [33m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 66[K[38;5;244m
+│ [34m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 66[K[38;5;244m
+│ [35m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 66[K[38;5;244m
+│ [36m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 66[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 67[K[38;5;244m
+│ [33m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 67[K[38;5;244m
+│ [34m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 67[K[38;5;244m
+│ [35m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 67[K[38;5;244m
+│ [36m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 67[K[38;5;244m
+│ [31m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 67[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 68[K[38;5;244m
+│ [34m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 68[K[38;5;244m
+│ [35m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 68[K[38;5;244m
+│ [36m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 68[K[38;5;244m
+│ [31m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 68[K[38;5;244m
+│ [32m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 68[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(6s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 69[K[38;5;244m
+│ [35m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 69[K[38;5;244m
+│ [36m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 69[K[38;5;244m
+│ [31m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 69[K[38;5;244m
+│ [32m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 69[K[38;5;244m
+│ [33m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 69[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 70[K[38;5;244m
+│ [36m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 70[K[38;5;244m
+│ [31m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 70[K[38;5;244m
+│ [32m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 70[K[38;5;244m
+│ [33m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 70[K[38;5;244m
+│ [34m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 70[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 71[K[38;5;244m
+│ [31m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 71[K[38;5;244m
+│ [32m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 71[K[38;5;244m
+│ [33m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 71[K[38;5;244m
+│ [34m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 71[K[38;5;244m
+│ [35m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 71[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 72[K[38;5;244m
+│ [32m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 72[K[38;5;244m
+│ [33m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 72[K[38;5;244m
+│ [34m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 72[K[38;5;244m
+│ [35m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 72[K[38;5;244m
+│ [36m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 72[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 73[K[38;5;244m
+│ [33m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 73[K[38;5;244m
+│ [34m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 73[K[38;5;244m
+│ [35m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 73[K[38;5;244m
+│ [36m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 73[K[38;5;244m
+│ [31m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 73[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 74[K[38;5;244m
+│ [34m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 74[K[38;5;244m
+│ [35m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 74[K[38;5;244m
+│ [36m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 74[K[38;5;244m
+│ [31m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 74[K[38;5;244m
+│ [32m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 74[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 75[K[38;5;244m
+│ [35m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 75[K[38;5;244m
+│ [36m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 75[K[38;5;244m
+│ [31m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 75[K[38;5;244m
+│ [32m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 75[K[38;5;244m
+│ [33m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 75[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 76[K[38;5;244m
+│ [36m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 76[K[38;5;244m
+│ [31m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 76[K[38;5;244m
+│ [32m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 76[K[38;5;244m
+│ [33m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 76[K[38;5;244m
+│ [34m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 76[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 77[K[38;5;244m
+│ [31m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 77[K[38;5;244m
+│ [32m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 77[K[38;5;244m
+│ [33m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 77[K[38;5;244m
+│ [34m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 77[K[38;5;244m
+│ [35m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 77[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 78[K[38;5;244m
+│ [32m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 78[K[38;5;244m
+│ [33m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 78[K[38;5;244m
+│ [34m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 78[K[38;5;244m
+│ [35m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 78[K[38;5;244m
+│ [36m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 78[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(7s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 79[K[38;5;244m
+│ [33m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 79[K[38;5;244m
+│ [34m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 79[K[38;5;244m
+│ [35m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 79[K[38;5;244m
+│ [36m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 79[K[38;5;244m
+│ [31m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 79[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 80[K[38;5;244m
+│ [34m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 80[K[38;5;244m
+│ [35m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 80[K[38;5;244m
+│ [36m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 80[K[38;5;244m
+│ [31m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 80[K[38;5;244m
+│ [32m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 80[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 81[K[38;5;244m
+│ [35m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 81[K[38;5;244m
+│ [36m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 81[K[38;5;244m
+│ [31m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 81[K[38;5;244m
+│ [32m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 81[K[38;5;244m
+│ [33m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 81[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 82[K[38;5;244m
+│ [36m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 82[K[38;5;244m
+│ [31m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 82[K[38;5;244m
+│ [32m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 82[K[38;5;244m
+│ [33m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 82[K[38;5;244m
+│ [34m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 82[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 83[K[38;5;244m
+│ [31m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 83[K[38;5;244m
+│ [32m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 83[K[38;5;244m
+│ [33m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 83[K[38;5;244m
+│ [34m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 83[K[38;5;244m
+│ [35m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 83[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 84[K[38;5;244m
+│ [32m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 84[K[38;5;244m
+│ [33m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 84[K[38;5;244m
+│ [34m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 84[K[38;5;244m
+│ [35m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 84[K[38;5;244m
+│ [36m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 84[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 85[K[38;5;244m
+│ [33m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 85[K[38;5;244m
+│ [34m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 85[K[38;5;244m
+│ [35m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 85[K[38;5;244m
+│ [36m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 85[K[38;5;244m
+│ [31m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 85[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 86[K[38;5;244m
+│ [34m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 86[K[38;5;244m
+│ [35m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 86[K[38;5;244m
+│ [36m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 86[K[38;5;244m
+│ [31m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 86[K[38;5;244m
+│ [32m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 86[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 87[K[38;5;244m
+│ [35m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 87[K[38;5;244m
+│ [36m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 87[K[38;5;244m
+│ [31m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 87[K[38;5;244m
+│ [32m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 87[K[38;5;244m
+│ [33m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 87[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 88[K[38;5;244m
+│ [36m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 88[K[38;5;244m
+│ [31m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 88[K[38;5;244m
+│ [32m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 88[K[38;5;244m
+│ [33m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 88[K[38;5;244m
+│ [34m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 88[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(8s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 89[K[38;5;244m
+│ [31m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 89[K[38;5;244m
+│ [32m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 89[K[38;5;244m
+│ [33m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 89[K[38;5;244m
+│ [34m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 89[K[38;5;244m
+│ [35m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 89[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 90[K[38;5;244m
+│ [32m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 90[K[38;5;244m
+│ [33m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 90[K[38;5;244m
+│ [34m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 90[K[38;5;244m
+│ [35m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 90[K[38;5;244m
+│ [36m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 90[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 91[K[38;5;244m
+│ [33m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 91[K[38;5;244m
+│ [34m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 91[K[38;5;244m
+│ [35m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 91[K[38;5;244m
+│ [36m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 91[K[38;5;244m
+│ [31m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 91[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 92[K[38;5;244m
+│ [34m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 92[K[38;5;244m
+│ [35m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 92[K[38;5;244m
+│ [36m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 92[K[38;5;244m
+│ [31m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 92[K[38;5;244m
+│ [32m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 92[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 93[K[38;5;244m
+│ [35m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 93[K[38;5;244m
+│ [36m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 93[K[38;5;244m
+│ [31m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 93[K[38;5;244m
+│ [32m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 93[K[38;5;244m
+│ [33m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 93[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 94[K[38;5;244m
+│ [36m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 94[K[38;5;244m
+│ [31m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 94[K[38;5;244m
+│ [32m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 94[K[38;5;244m
+│ [33m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 94[K[38;5;244m
+│ [34m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 94[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 95[K[38;5;244m
+│ [31m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 95[K[38;5;244m
+│ [32m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 95[K[38;5;244m
+│ [33m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 95[K[38;5;244m
+│ [34m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 95[K[38;5;244m
+│ [35m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 95[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 96[K[38;5;244m
+│ [32m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 96[K[38;5;244m
+│ [33m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 96[K[38;5;244m
+│ [34m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 96[K[38;5;244m
+│ [35m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 96[K[38;5;244m
+│ [36m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 96[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 97[K[38;5;244m
+│ [33m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 97[K[38;5;244m
+│ [34m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 97[K[38;5;244m
+│ [35m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 97[K[38;5;244m
+│ [36m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 97[K[38;5;244m
+│ [31m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 97[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 98[K[38;5;244m
+│ [34m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 98[K[38;5;244m
+│ [35m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 98[K[38;5;244m
+│ [36m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 98[K[38;5;244m
+│ [31m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 98[K[38;5;244m
+│ [32m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 98[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1199
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(9s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 99[K[38;5;244m
+│ [35m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 99[K[38;5;244m
+│ [36m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 99[K[38;5;244m
+│ [31m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 99[K[38;5;244m
+│ [32m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 99[K[38;5;244m
+│ [33m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 99[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 100[K[38;5;244m
+│ [36m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 100[K[38;5;244m
+│ [31m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 100[K[38;5;244m
+│ [32m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 100[K[38;5;244m
+│ [33m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 100[K[38;5;244m
+│ [34m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 100[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C3618
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 101[K[38;5;244m
+│ [31m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 101[K[38;5;244m
+│ [32m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 101[K[38;5;244m
+│ [33m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 101[K[38;5;244m
+│ [34m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 101[K[38;5;244m
+│ [35m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 101[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 102[K[38;5;244m
+│ [32m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 102[K[38;5;244m
+│ [33m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 102[K[38;5;244m
+│ [34m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 102[K[38;5;244m
+│ [35m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 102[K[38;5;244m
+│ [36m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 102[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 103[K[38;5;244m
+│ [33m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 103[K[38;5;244m
+│ [34m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 103[K[38;5;244m
+│ [35m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 103[K[38;5;244m
+│ [36m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 103[K[38;5;244m
+│ [31m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 103[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 104[K[38;5;244m
+│ [34m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 104[K[38;5;244m
+│ [35m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 104[K[38;5;244m
+│ [36m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 104[K[38;5;244m
+│ [31m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 104[K[38;5;244m
+│ [32m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 104[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 105[K[38;5;244m
+│ [35m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 105[K[38;5;244m
+│ [36m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 105[K[38;5;244m
+│ [31m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 105[K[38;5;244m
+│ [32m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 105[K[38;5;244m
+│ [33m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 105[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 106[K[38;5;244m
+│ [36m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 106[K[38;5;244m
+│ [31m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 106[K[38;5;244m
+│ [32m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 106[K[38;5;244m
+│ [33m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 106[K[38;5;244m
+│ [34m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 106[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 107[K[38;5;244m
+│ [31m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 107[K[38;5;244m
+│ [32m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 107[K[38;5;244m
+│ [33m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 107[K[38;5;244m
+│ [34m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 107[K[38;5;244m
+│ [35m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 107[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 108[K[38;5;244m
+│ [32m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 108[K[38;5;244m
+│ [33m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 108[K[38;5;244m
+│ [34m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 108[K[38;5;244m
+│ [35m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 108[K[38;5;244m
+│ [36m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 108[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(10s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 109[K[38;5;244m
+│ [33m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 109[K[38;5;244m
+│ [34m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 109[K[38;5;244m
+│ [35m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 109[K[38;5;244m
+│ [36m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 109[K[38;5;244m
+│ [31m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 109[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠋ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 110[K[38;5;244m
+│ [34m⠙ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 110[K[38;5;244m
+│ [35m⠹ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 110[K[38;5;244m
+│ [36m⠸ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 110[K[38;5;244m
+│ [31m⠼ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 110[K[38;5;244m
+│ [32m⠴ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 110[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠙ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 111[K[38;5;244m
+│ [35m⠹ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 111[K[38;5;244m
+│ [36m⠸ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 111[K[38;5;244m
+│ [31m⠼ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 111[K[38;5;244m
+│ [32m⠴ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 111[K[38;5;244m
+│ [33m⠦ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 111[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠹ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 112[K[38;5;244m
+│ [36m⠸ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 112[K[38;5;244m
+│ [31m⠼ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 112[K[38;5;244m
+│ [32m⠴ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 112[K[38;5;244m
+│ [33m⠦ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 112[K[38;5;244m
+│ [34m⠧ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 112[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠸ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 113[K[38;5;244m
+│ [31m⠼ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 113[K[38;5;244m
+│ [32m⠴ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 113[K[38;5;244m
+│ [33m⠦ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 113[K[38;5;244m
+│ [34m⠧ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 113[K[38;5;244m
+│ [35m⠇ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 113[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [31m⠼ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 114[K[38;5;244m
+│ [32m⠴ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 114[K[38;5;244m
+│ [33m⠦ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 114[K[38;5;244m
+│ [34m⠧ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 114[K[38;5;244m
+│ [35m⠇ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 114[K[38;5;244m
+│ [36m⠏ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 114[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [32m⠴ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 115[K[38;5;244m
+│ [33m⠦ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 115[K[38;5;244m
+│ [34m⠧ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 115[K[38;5;244m
+│ [35m⠇ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 115[K[38;5;244m
+│ [36m⠏ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 115[K[38;5;244m
+│ [31m⠋ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 115[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [33m⠦ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 116[K[38;5;244m
+│ [34m⠧ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 116[K[38;5;244m
+│ [35m⠇ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 116[K[38;5;244m
+│ [36m⠏ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 116[K[38;5;244m
+│ [31m⠋ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 116[K[38;5;244m
+│ [32m⠙ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 116[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [34m⠧ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 117[K[38;5;244m
+│ [35m⠇ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 117[K[38;5;244m
+│ [36m⠏ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 117[K[38;5;244m
+│ [31m⠋ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 117[K[38;5;244m
+│ [32m⠙ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 117[K[38;5;244m
+│ [33m⠹ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 117[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [35m⠇ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 118[K[38;5;244m
+│ [36m⠏ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 118[K[38;5;244m
+│ [31m⠋ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 118[K[38;5;244m
+│ [32m⠙ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 118[K[38;5;244m
+│ [33m⠹ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 118[K[38;5;244m
+│ [34m⠸ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 118[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C1206
+[38;2;215;119;87m[15;1H✻ [m[1mThinking…[22m [2m(11s · esc to interrupt)[22m[K
+[K[38;5;244m
+╭──────────────────────────────────────────────────────────────────────╮[K
+│ [36m⠏ [mReading file src/module_0.ts — 字符 宽度 🙂 line 0 of frame 119[K[38;5;244m
+│ [31m⠋ [mReading file src/module_1.ts — 字符 宽度 🙂 line 1 of frame 119[K[38;5;244m
+│ [32m⠙ [mReading file src/module_2.ts — 字符 宽度 🙂 line 2 of frame 119[K[38;5;244m
+│ [33m⠹ [mReading file src/module_3.ts — 字符 宽度 🙂 line 3 of frame 119[K[38;5;244m
+│ [34m⠸ [mReading file src/module_4.ts — 字符 宽度 🙂 line 4 of frame 119[K[38;5;244m
+│ [35m⠼ [mReading file src/module_5.ts — 字符 宽度 🙂 line 5 of frame 119[K[38;5;244m
+╰──────────────────────────────────────────────────────────────────────╯[K[m[7m
+ > [27m type a message[K[82C8
+
+[?25h2
+
+2
+
+161
+    Directory: C:\Users\dagga\AppData\Local\Temp\claude\C--Users-dagga-Documents-code-messin-outcom
+    e-lang\704ed3e9-0221-47b5-9996-7ac3fde7622c\scratchpad
+1
+
+41
+
+Mode          LastWriteTime Length Name41
+
+----          ------------- ------ ----54
+
+d----- 2026-10-26   2:11 AM        cachepairs_before52
+
+d----- 2026-10-26   2:16 AM        cachepairs_term55
+
+d----- 2026-10-26   2:16 AM        cachepairs_t_after56
+
+d----- 2026-10-26   2:15 AM        cachepairs_t_before44
+
+d----- 2026-10-26   2:12 AM        enumkey46
+
+d----- 2026-10-26  12:10 AM        orca_docs49
+
+d----- 2026-10-25   9:23 PM        terminol_bis48
+
+d----- 2026-10-24   6:40 PM        terminol_dl47
+
+d----- 2026-10-25  11:38 PM        terminol_t50
+
+d----- 2026-10-26   2:07 AM        terminol_test52
+
+d----- 2026-10-26  12:29 AM        terminol_wtrepo1
+
+52
+d----- 2026-10-26   2:56 AM        term_corpus[18X45
+
+-a---- 2026-10-25  11:13 PM  39005 back.png53
+
+-a---- 2026-10-26   2:00 AM    565 cachepairs_ab.sh56
+
+-a---- 2026-10-26   2:00 AM    626 cachepairs_build.sh58
+
+-a---- 2026-10-26   2:13 AM    972 cachepairs_measure.sh55
+
+-a---- 2026-10-26   2:02 AM   1540 enumkey_build0.log55
+
+-a---- 2026-10-26   2:07 AM    570 enumkey_build1.log55
+
+-a---- 2026-10-26   2:15 AM    601 enumkey_build2.log54
+
+-a---- 2026-10-26   2:11 AM   6061 enumkey_dune1.log54
+
+-a---- 2026-10-26   2:13 AM   6236 enumkey_dune2.log58
+
+-a---- 2026-10-26   2:03 AM  14605 enumkey_static_part.v48
+
+-a---- 2026-10-25  11:08 PM    697 exeicon.png46
+
+-a---- 2026-10-25  11:11 PM 115043 fixed.png50
+
+-a---- 2026-10-25  11:18 PM 114253 frameless.png55
+
+-a---- 2026-10-25  11:28 PM  35151 light-settings.png46
+
+-a---- 2026-10-25  11:28 PM   4895 light.png47
+
+-a---- 2026-10-25  11:29 PM  53498 light2.png48
+
+-a---- 2026-10-25  11:29 PM 103642 light2s.png48
+
+-a---- 2026-10-26  12:10 AM  46052 orca_b2.txt48
+
+-a---- 2026-10-26  12:11 AM  59501 orca_b3.txt48
+
+-a---- 2026-10-26  12:11 AM  40453 orca_b4.txt48
+
+-a---- 2026-10-26  12:11 AM  59692 orca_b5.txt48
+
+-a---- 2026-10-26  12:11 AM  23737 orca_b6.txt52
+
+-a---- 2026-10-26  12:10 AM   1357 orca_extract.py47
+
+-a---- 2026-10-25  11:27 PM  21888 picker.png45
+
+-a---- 2026-10-25  11:52 PM 183671 scan.png47
+
+-a---- 2026-10-25  11:18 PM 127067 screen.png43
+
+-a---- 2026-10-26  12:32 AM 109535 t1.png44
+
+-a---- 2026-10-26   1:18 AM  76651 t10.png44
+
+-a---- 2026-10-26   1:22 AM  86992 t11.png44
+
+-a---- 2026-10-26   1:23 AM  93300 t12.png44
+
+-a---- 2026-10-26   1:24 AM  76079 t13.png44
+
+-a---- 2026-10-26   1:24 AM  78913 t14.png44
+
+-a---- 2026-10-26   1:28 AM 127462 t15.png49
+
+-a---- 2026-10-26   1:30 AM  69254 t16.png[22C44
+
+-a---- 2026-10-26   1:33 AM  88228 t17.png44
+
+-a---- 2026-10-26   1:37 AM  88914 t18.png44
+
+-a---- 2026-10-26   1:45 AM  74735 t19.png43
+
+-a---- 2026-10-26  12:32 AM  52840 t2.png44
+
+-a---- 2026-10-26   1:51 AM 124873 t20.png44
+
+-a---- 2026-10-26   1:59 AM  46491 t21.png44
+
+-a---- 2026-10-26   2:08 AM  49571 t22.png44
+
+-a---- 2026-10-26   2:08 AM  84042 t23.png43
+
+-a---- 2026-10-26  12:40 AM   4893 t3.png43
+
+-a---- 2026-10-26  12:41 AM  48947 t4.png43
+
+-a---- 2026-10-26  12:47 AM  53938 t5.png43
+
+-a---- 2026-10-26  12:47 AM  61346 t6.png43
+
+-a---- 2026-10-26  12:49 AM  72164 t7.png43
+
+-a---- 2026-10-26  12:50 AM  77527 t8.png43
+
+-a---- 2026-10-26   1:04 AM  43854 t9.png57
+
+-a---- 2026-10-26   1:48 AM  14453 terminol_autoerr.txt58
+
+-a---- 2026-10-26   1:47 AM  11178 terminol_auto_edit.py54
+
+-a---- 2026-10-25   9:29 PM  18761 terminol_bisA.txt55
+
+-a---- 2026-10-25   9:23 PM    916 terminol_bisect.py55
+
+-a---- 2026-10-25   9:25 PM    561 terminol_bisect.sh54
+
+-a---- 2026-10-25   9:41 PM   2622 terminol_bisF.txt59
+
+-a---- 2026-10-26   1:06 AM  12120 terminol_board_edit.py61
+
+-a---- 2026-10-26   1:42 AM   5192 terminol_browser_edit.py66
+
+-a---- 2026-10-26   1:41 AM   5302 terminol_browser_host_edit.py54
+
+-a---- 2026-10-25  11:06 PM    443 terminol_build.sh53
+
+-a---- 2026-10-26   2:27 AM   2368 terminol_cdp.mjs56
+
+-a---- 2026-10-26   2:15 AM  16440 terminol_clierr.txt57
+
+-a---- 2026-10-26   2:15 AM   4813 terminol_cli_edit.py62
+
+-a---- 2026-10-26   2:14 AM   8690 terminol_cli_host_edit.py60
+
+-a---- 2026-10-26   1:43 AM   3700 terminol_closed_edit.py57
+
+-a---- 2026-10-25  11:26 PM   6890 terminol_css_edit.py1
+
+57
+-a---- 2026-10-26   2:27 AM  51411 terminol_dd1.png[13X53
+
+-a---- 2026-10-26   2:27 AM  51307 terminol_dd2.png53
+
+-a---- 2026-10-26   2:28 AM  38829 terminol_dd3.png53
+
+-a---- 2026-10-26   2:29 AM  49642 terminol_dd4.png53
+
+-a---- 2026-10-26   2:29 AM  47796 terminol_dd5.png53
+
+-a---- 2026-10-26   2:33 AM  47851 terminol_dd6.png58
+
+-a---- 2026-10-25   9:02 PM  13708 terminol_desk_tail.ml62
+
+-a---- 2026-10-25   9:00 PM   9720 terminol_desk_tail_old.ml57
+
+-a---- 2026-10-26   1:13 AM   1469 terminol_differr.txt58
+
+-a---- 2026-10-26  12:34 AM  11346 terminol_diff_edit.py57
+
+-a---- 2026-10-26   2:29 AM  16786 terminol_droperr.txt58
+
+-a---- 2026-10-26   2:24 AM   7539 terminol_drop_edit.py63
+
+-a---- 2026-10-26   2:23 AM   4033 terminol_drop_host_edit.py53
+
+-a---- 2026-10-24   6:47 PM    478 terminol_edit.py64
+
+-a---- 2026-10-26   2:00 AM   3476 terminol_files_host_edit.py55
+
+-a---- 2026-10-24   6:43 PM    366 terminol_fix_cr.py56
+
+-a---- 2026-10-24   7:12 PM    568 terminol_fix_esc.py59
+
+-a---- 2026-10-26   1:58 AM   5915 terminol_gmenu_edit.py61
+
+-a---- 2026-10-25  11:26 PM   9057 terminol_harness_edit.py58
+
+-a---- 2026-10-26   1:26 AM   3888 terminol_hist_b64.txt58
+
+-a---- 2026-10-26   1:27 AM   5895 terminol_hist_edit.py57
+
+-a---- 2026-10-26   1:26 AM   1484 terminol_hist_ps.ps154
+
+-a---- 2026-10-25  10:11 PM 115039 terminol_home.png58
+
+-a---- 2026-10-25   9:04 PM  14328 terminol_html_v1.html55
+
+-a---- 2026-10-24   7:24 PM    703 terminol_inject.js58
+
+-a---- 2026-10-26  12:53 AM   8554 terminol_jump_edit.py59
+
+-a---- 2026-10-26   1:36 AM   6765 terminol_links_edit.py58
+
+-a---- 2026-10-26   2:53 AM  16878 terminol_mergeerr.txt62
+
+-a---- 2026-10-25  11:58 PM   1517 terminol_merge_resolve.py56
+
+-a---- 2026-10-26   1:22 AM    514 terminol_olbuild.sh1
+
+60
+-a---- 2026-10-24   7:16 PM    640 terminol_olcheck.sh[10X60
+
+-a---- 2026-10-24   6:49 PM  26788 terminol_ol_desktop.bak54
+
+-a---- 2026-10-25   9:04 PM  32633 terminol_ol_v1.ol54
+
+-a---- 2026-10-26  12:03 AM  42630 terminol_ol_v2.ol59
+
+-a---- 2026-10-24   6:29 PM   8521 terminol_opam_init.log59
+
+-a---- 2026-10-24   6:32 PM   5612 terminol_opam_pkgs.log61
+
+-a---- 2026-10-24   6:42 PM   5677 terminol_opam_sqlite.log53
+
+-a---- 2026-10-24   7:25 PM   5022 terminol_out.txt56
+
+-a---- 2026-10-25   9:06 PM   9369 terminol_page_v2.ol55
+
+-a---- 2026-10-26   2:40 AM  74913 terminol_pair1.png57
+
+-a---- 2026-10-26   2:39 AM  17047 terminol_pairerr.txt58
+
+-a---- 2026-10-26   2:39 AM  11248 terminol_pair_edit.py58
+
+-a---- 2026-10-25   9:04 PM   1995 terminol_part_head.ol58
+
+-a---- 2026-10-25   9:04 PM   6918 terminol_part_page.ol59
+
+-a---- 2026-10-25   9:04 PM   3896 terminol_part_procs.ol59
+
+-a---- 2026-10-25   9:04 PM   4060 terminol_part_state.ol60
+
+-a---- 2026-10-25   9:04 PM   2291 terminol_part_status.ol58
+
+-a---- 2026-10-25   9:04 PM   6651 terminol_part_tabs.ol58
+
+-a---- 2026-10-25   9:04 PM   6822 terminol_part_text.ol53
+
+-a---- 2026-10-24   7:26 PM    566 terminol_ping.js58
+
+-a---- 2026-10-26  12:17 AM   5980 terminol_pipe_edit.py54
+
+-a---- 2026-10-25  10:12 PM 161338 terminol_proj.png56
+
+-a---- 2026-10-26   1:38 AM   5078 terminol_pr_edit.py58
+
+-a---- 2026-10-26   2:04 AM  16054 terminol_ptab_edit.py55
+
+-a---- 2026-10-26   2:06 AM  15659 terminol_pterr.txt58
+
+-a---- 2026-10-26   1:23 AM   5372 terminol_qcmd_edit.py57
+
+-a---- 2026-10-24   7:21 PM    386 terminol_regress.txt58
+
+-a---- 2026-10-24   7:23 PM   2018 terminol_regress2.txt57
+
+-a---- 2026-10-26  12:02 AM  25318 terminol_rules_v3.ol53
+
+-a---- 2026-10-24   7:25 PM   3118 terminol_run.log1
+
+60
+-a---- 2026-10-25  11:52 PM   5820 terminol_scanerr.txt[9X57
+
+-a---- 2026-10-25  11:52 PM     88 terminol_scantest.js58
+
+-a---- 2026-10-25  11:39 PM   2568 terminol_scan_edit.py60
+
+-a---- 2026-10-26   1:29 AM   2798 terminol_scroll_edit.py55
+
+-a---- 2026-10-24   6:51 PM  17244 terminol_shot1.png56
+
+-a---- 2026-10-24   7:26 PM  50104 terminol_shot10.png55
+
+-a---- 2026-10-24   6:52 PM  17244 terminol_shot2.png55
+
+-a---- 2026-10-24   6:53 PM  37172 terminol_shot3.png55
+
+-a---- 2026-10-24   6:54 PM  63602 terminol_shot4.png55
+
+-a---- 2026-10-24   7:15 PM  12256 terminol_shot5.png55
+
+-a---- 2026-10-24   7:23 PM 154359 terminol_shot6.png55
+
+-a---- 2026-10-24   7:24 PM 171758 terminol_shot7.png55
+
+-a---- 2026-10-24   7:25 PM 173696 terminol_shot8.png55
+
+-a---- 2026-10-24   7:25 PM  31687 terminol_shot9.png58
+
+-a---- 2026-10-26   1:32 AM   4422 terminol_snap_edit.py58
+
+-a---- 2026-10-26  12:03 AM   3778 terminol_splice_v3.py59
+
+-a---- 2026-10-26  12:48 AM   4388 terminol_split_edit.py59
+
+-a---- 2026-10-26  12:16 AM   5089 terminol_stdin_edit.py51
+
+-a---- 2026-10-26  12:32 AM    211 terminol_t1.js53
+
+-a---- 2026-10-26   2:40 AM    292 terminol_tabs.js58
+
+-a---- 2026-10-25  11:27 PM   2751 terminol_term_edit.py55
+
+-a---- 2026-10-26   2:34 AM  60129 terminol_trace.txt56
+
+-a---- 2026-10-26   2:34 AM  29544 terminol_trace2.txt56
+
+-a---- 2026-10-26   2:35 AM  34879 terminol_trace3.txt56
+
+-a---- 2026-10-26   2:56 AM  17961 terminol_trace4.txt56
+
+-a---- 2026-10-25  10:07 PM   6737 terminol_trace5.txt56
+
+-a---- 2026-10-26   1:16 AM  55348 terminol_trace6.txt1
+
+55
+-a---- 2026-10-24   7:01 PM  17956 terminol_v1.ol[15X55
+
+-a---- 2026-10-26  12:31 AM   9544 terminol_wterr.txt60
+
+-a---- 2026-10-26  12:31 AM   3986 terminol_wtroot_edit.py56
+
+-a---- 2026-10-26  12:19 AM  14466 terminol_wt_edit.py54
+
+-a---- 2026-10-26   2:56 AM   1257 term_inkframes.py43
+
+-a---- 2026-10-26  12:04 AM  54993 v3.png43
+
+-a---- 2026-10-25  10:13 PM  31218 w0.png44
+
+-a---- 2026-10-25  10:14 PM  33119 w0b.png43
+
+-a---- 2026-10-25  10:13 PM 115043 w1.png44
+
+-a---- 2026-10-25  10:13 PM 115039 w1b.png44
+
+-a---- 2026-10-25  10:14 PM 155554 w1c.png2
+
+
+101
+
+PS C:\Users\dagga\AppData\Local\Temp\claude\C--Users-dagga-Documents-code-messin-outcome-lang\704ed379
+
+[29;100H3e9-0221-47b5-9996-7ac3fde7622c\scratchpad\terminol_wtrepo\demo>[1C

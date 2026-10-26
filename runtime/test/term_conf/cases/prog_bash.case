@@ -1,0 +1,45 @@
+60 15
+18
+[?2004hbash-5.2# 37
+ls --color=always -la /usr
+[?2004l10
+total 60
+732
+drwxr-xr-x 1 root root 4096 Oct 20 21:32 [0m[01;34m.[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:10 [01;34m..[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:09 [01;34mbin[0m
+drwxr-xr-x 2 root root 4096 Jul  2 19:05 [01;34mgames[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:08 [01;34minclude[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:08 [01;34mlib[0m
+drwxr-xr-x 2 root root 4096 Oct 20 21:32 [01;34mlib64[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:08 [01;34mlibexec[0m
+drwxr-xr-x 1 root root 4096 Oct 20 21:32 [01;34mlocal[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:08 [01;34msbin[0m
+drwxr-xr-x 1 root root 4096 Oct 26 21:08 [01;34mshare[0m
+drwxr-xr-x 2 root root 4096 Jul  2 19:05 [01;34msrc[0m
+[?2004hbash-5.2# 95
+echo abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij20
+43
+XYZabcdefghijabcdefghij34
+[A[C[C[C[C[C[C[C[C[C[C140
+# echo abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijXYZabcdefghijabcdefghij[A[C[C[C[C[C[C[C[C[C[C[C[C14
+
+
+[?2004l18
+[?2004hbash-5.2# 90
+printf "\t1\t2\t3\n\e[7minverse\e[0m \e[4munder\e[0m \e[38;5;208morange\e[0m\n"
+[?2004l61
+	1	2	3
+[7minverse[0m [4munder[0m [38;5;208morange[0m
+18
+[?2004hbash-5.2# 16
+clear
+[?2004l11
+[H[2J[3J8
+[?2004h10
+bash-5.2# 33
+printf "after clear\n"
+[?2004l13
+after clear
+18
+[?2004hbash-5.2# 
