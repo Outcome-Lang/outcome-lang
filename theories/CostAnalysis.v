@@ -818,15 +818,16 @@ Definition an_mbd (cp : cplan) (sg : nat -> nat) (m : rmap) : Prop :=
     bounds. *)
 Definition IB (cp : cplan) (sg : nat -> nat) (i : ist) : Prop :=
   ist_ok i /\ ist_cplan i = cp /\ (exists f, ist_fuel i = S f) /\
-  length (ist_db i) <= sg 2 /\
+  length (ist_db i) <= sg 2 /\ db_ok (an_D cp) (ist_db i) /\
   (forall f, In f (ist_db i) -> In (fst f) (ip_nh (an_pl cp)) /\ forall v, In v (snd f) -> vsize v <= sg 0) /\
   (forall ps, ist_ps i = Some ps -> an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\
      forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) (an_KS cp)) /\
   (forall P, ist_po i = Some P -> an_mbd cp sg P /\ msorted P).
 
 (** The limits on a tick's inputs, and on what it commits. *)
-Definition inputs_ok (sg : nat -> nat) (inputs : db) : Prop :=
-  length inputs <= sg 1 /\ forall f, In f inputs -> forall v, In v (snd f) -> vsize v <= sg 0.
+Definition inputs_ok (cp : cplan) (sg : nat -> nat) (inputs : db) : Prop :=
+  length inputs <= sg 1 /\
+  forall f, In f inputs -> In (fst f) (an_R cp) /\ length (snd f) <= an_A cp /\ forall v, In v (snd f) -> vsize v <= sg 0.
 
 Definition commit_ok (sg : nat -> nat) (s' adds : db) : Prop :=
   adds = [] \/ (length s' <= sg 2 /\ forall f, In f adds -> forall v, In v (snd f) -> vsize v <= sg 0).
@@ -858,12 +859,48 @@ Section Final.
   Local Notation KS := (an_KS cp).
   Local Notation pl := (an_pl cp).
 
-  Theorem an_tick : forall i inputs, IB cp sg i -> fast_path i inputs = true -> inputs_ok sg inputs ->
+  (** The carried map a tick starts from is within the bounds. *)
+  Lemma an_start : forall i ps, IB cp sg i -> ist_start i = Some ps ->
+    an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\
+    (forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) KS).
+  Proof.
+    intros i ps [Hiok [Hcp [_ [HNS [_ [Hst [Hps _]]]]]]] Hs.
+    pose proof Hiok as [Hcpo _].
+    set (p := ist_prog i) in *.
+    assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
+    assert (Epl : pl = iplan_of p) by (rewrite Ecp; reflexivity).
+    assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
+    destruct (ist_start_ok i ps Hiok Hs) as [_ [Hdbs [Hpst _]]]. fold p in Hdbs, Hpst.
+    pose proof Hpst as [Hsorted _].
+    assert (Hdbs' : forall f, In f (ist_db i) -> In (fst f) R /\ length (snd f) <= an_A cp)
+      by (apply (an_db_ok cp Hok); rewrite ED; exact Hdbs).
+    destruct (ist_ps i) as [ps0|] eqn:Eps.
+      - unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <-. apply Hps. reflexivity.
+      - unfold ist_start in Hs. rewrite Eps in Hs.
+        destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <-.
+        cbn [ps_map ps_dirty]. split; [| split; [| intros chp Hc; discriminate]].
+        + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
+          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
+            intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
+            -- eapply Nat.le_trans; [apply filter_length_le | eapply Nat.le_trans; [exact HNS | apply (an_ct_nh cp sg Hok Hcs), Hr]].
+            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
+               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
+        + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
+          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
+            intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
+            -- eapply Nat.le_trans; [apply filter_length_le | eapply Nat.le_trans; [exact HNS | apply (an_ct_nh cp sg Hok Hcs), Hr]].
+            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
+               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
+  Qed.
+
+  Theorem an_tick : forall i inputs, IB cp sg i -> fast_path i inputs = true -> inputs_ok cp sg inputs ->
     ist_tick_c i inputs <= beval sg (an_W cp) /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       (commit_ok sg (ist_db i') adds -> IB cp sg i').
   Proof.
-    intros i inputs [Hiok [Hcp [[fuel Hfu] [HNS [Hst [Hps HPo]]]]]] Hfp [HNI Hinv].
+    intros i inputs HIB Hfp [HNI Hinv]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hps HPo]]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
@@ -887,29 +924,7 @@ Section Final.
       assert (existsb (fun r => mem r (ip_hs pl) || mem r (ip_nh pl)) (fact_rels inputs) = true).
       { apply existsb_exists. exists r. split; [exact Hx |]. apply in_app_or in Hr as [Hr | Hr]; apply orb_true_iff; [left | right]; apply mem_iff, Hr. }
       congruence. }
-    (* the carried map the tick starts from *)
-    assert (Hstart : an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\
-              (forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) KS)).
-    { destruct (ist_ps i) as [ps0|] eqn:Eps.
-      - unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <-. apply Hps. reflexivity.
-      - unfold ist_start in Hs. rewrite Eps in Hs.
-        destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <-.
-        cbn [ps_map ps_dirty]. split; [| split; [| intros chp Hc; discriminate]].
-        + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
-          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
-            intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
-          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
-            -- eapply Nat.le_trans; [apply filter_length_le | eapply Nat.le_trans; [exact HNS | apply (an_ct_nh cp sg Hok Hcs), Hr]].
-            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
-               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
-        + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
-          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
-            intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
-          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
-            -- eapply Nat.le_trans; [apply filter_length_le | eapply Nat.le_trans; [exact HNS | apply (an_ct_nh cp sg Hok Hcs), Hr]].
-            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
-               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf). }
-    destruct Hstart as [Hpm [Hpso Hdl]].
+    destruct (an_start i ps HIB Hs) as [Hpm [Hpso Hdl]].
     assert (Hic : forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (an_ct cp r)).
     { intros r. destruct (in_dec string_dec r (ip_hs pl ++ ip_nh pl)) as [Hr | Hr].
       - rewrite (Hino r Hr). cbn [length]. pose proof Hpm as [_ [_ [_ Hrel]]]. destruct (Hrel r) as [Hc _]. lia.
@@ -979,6 +994,7 @@ Section Final.
       split; [rewrite Hcpo', Hp'; symmetry; exact Ecp |].
       split; [exists fuel; rewrite Hf'; exact Hfu |].
       split; [exact Hlen |].
+      split; [rewrite ED; exact Hdb' |].
       split; [intros f Hf; split; [rewrite Epl; apply Hnh', Hf | apply Hval, Hf] |].
       split.
       + intros ps0 E. rewrite Eps' in E. injection E as <-.
@@ -1003,5 +1019,36 @@ Section Final.
         * intros chp' E. rewrite Ech in E. injection E as <-. split; [| exact Kch]. unfold an_DL, an_NI. cbn [beval]. exact Lch.
       + intros P E. unfold ist_po in E. rewrite Eps' in E.
         destruct Hprev as [Hp0 | Hp0]; rewrite Hp0 in E; [discriminate | injection E as <-; exact (conj Hmf Hsmf)].
+  Qed.
+
+  (** Checking for the fast path costs no more than the bound either. *)
+  Theorem an_fast : forall i inputs, IB cp sg i -> inputs_ok cp sg inputs -> fast_path_c i inputs <= beval sg (an_W cp).
+  Proof.
+    intros i inputs HIB [HNI Hinv]. pose proof HIB as [Hiok [Hcp [_ [HNS [Hdbi [Hst _]]]]]].
+    pose proof Hiok as [Hcpo _].
+    set (p := ist_prog i) in *.
+    assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
+    assert (Epl : pl = iplan_of p) by (rewrite Ecp; reflexivity).
+    assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
+    destruct (an_checks cp Hok) as [_ [_ [_ [_ [Chs _]]]]].
+    pose proof (fast_path_c_le (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (an_nb cp)
+                  (beval sg (an_FM cp)) (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_DL cp))
+                  (sg 1) (sg 2) i inputs (map (beval sg) (an_scbs cp))) as T.
+    rewrite Hcp in T. cbv zeta in T.
+    unfold an_W. rewrite istB_eq, ED. apply T.
+    - intros ps Hs. apply (an_start i ps HIB Hs).
+    - exact HNS.
+    - intros f Hf. destruct (an_db_ok cp Hok _ Hdbi f Hf) as [HR HA].
+      eapply Nat.le_trans; [| apply (an_HFM cp sg (fst f))].
+      apply fsize_le; [exact HA | apply (name_le KS (an_L cp) (an_HKL cp)), (an_KS_iff cp), HR |].
+      intros v Hv. eapply Nat.le_trans; [apply (Hst f Hf), Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros f Hf. apply (an_KS_iff cp), (an_db_ok cp Hok _ Hdbi f Hf).
+    - intros f Hf. destruct (Hinv f Hf) as [HR [HA HV]].
+      eapply Nat.le_trans; [| apply (an_HFM cp sg (fst f))].
+      apply fsize_le; [exact HA | apply (name_le KS (an_L cp) (an_HKL cp)), (an_KS_iff cp), HR |].
+      intros v Hv. eapply Nat.le_trans; [apply HV, Hv | apply (an_sz_S cp sg Hcs), HR].
+    - intros _ f Hf. apply (an_KS_iff cp), (Hinv f Hf).
+    - exact HNI.
+    - apply (an_sub cp), Chs.
   Qed.
 End Final.

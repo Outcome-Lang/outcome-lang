@@ -1,0 +1,158 @@
+(** * CostCheck: what a sandboxed server computes and checks
+
+    At startup a server computes the analysis's symbols from its limits
+    ([solveN], over binary naturals: the bounds are large) and checks that
+    they meet every constraint ([checkN]); it then knows the bound [W] on
+    what a tick costs ([sandbox_W]). On each tick it checks the inputs
+    ([inputs_okb]) and that the tick takes the fast path ([fast_path]),
+    and after the tick, what it commits ([commit_okb]). [sandbox_tick]: if
+    the checks pass, the tick costs at most [W], and the carried state again
+    satisfies the invariant ([IB]) the next tick needs. *)
+
+From Stdlib Require Import String List Arith Lia Bool NArith.
+From OC Require Import Types Rules Safety Props Incr Plan IncrState Bound TickLimit
+  CostBase CostPlan CostIncr CostAnalysis.
+Import ListNotations.
+Set Default Timeout 120.
+
+Local Open Scope N_scope.
+
+Definition logkN (x : N) : N := N.log2 x + 2.
+
+Lemma log2_of_nat : forall k, N.log2 (N.of_nat k) = N.of_nat (Nat.log2 k).
+Proof.
+  intros k. destruct k as [|k]; [reflexivity |].
+  destruct (Nat.log2_spec (S k) ltac:(lia)) as [Hlo Hhi].
+  apply N.log2_unique; [lia |].
+  assert (E1 : 2 ^ N.of_nat (Nat.log2 (Datatypes.S k)) = N.of_nat (2 ^ Nat.log2 (Datatypes.S k))) by (rewrite Nat2N.inj_pow; reflexivity).
+  assert (E2 : 2 ^ N.succ (N.of_nat (Nat.log2 (Datatypes.S k))) = N.of_nat (2 ^ Datatypes.S (Nat.log2 (Datatypes.S k))))
+    by (rewrite Nat2N.inj_pow, (Nat2N.inj_succ (Nat.log2 _)); reflexivity).
+  rewrite E1, E2. lia.
+Qed.
+
+Lemma logkN_eq : forall k, logkN (N.of_nat k) = N.of_nat (logk k).
+Proof. intros k. unfold logkN, logk. rewrite log2_of_nat. lia. Qed.
+
+(** ** The symbols *)
+
+Definition updN (sg : nat -> N) (c : cons) : nat -> N :=
+  match c with
+  | CGe i b => let v := N.max (sg i) (bevalN sg b) in fun j => if Nat.eqb j i then v else sg j
+  | CLog i b => let v := N.max (sg i) (logkN (bevalN sg b)) in fun j => if Nat.eqb j i then v else sg j
+  end.
+
+Fixpoint solveN (cs : list cons) (sg : nat -> N) : nat -> N :=
+  match cs with [] => sg | c :: cs' => solveN cs' (updN sg c) end.
+
+Definition checkN (cs : list cons) (sg : nat -> N) : bool :=
+  forallb (fun c => match c with
+                    | CGe i b => N.leb (bevalN sg b) (sg i)
+                    | CLog i b => N.leb (logkN (bevalN sg b)) (sg i)
+                    end) cs.
+
+Definition toNat (sg : nat -> N) : nat -> nat := fun i => N.to_nat (sg i).
+
+Lemma bevalN_toNat : forall sg b, bevalN sg b = N.of_nat (beval (toNat sg) b).
+Proof. intros sg b. apply bevalN_eq. intros i. unfold toNat. rewrite N2Nat.id. reflexivity. Qed.
+
+Lemma checkN_ok : forall cs sg, checkN cs sg = true -> forall c, In c cs -> cok (toNat sg) c.
+Proof.
+  intros cs sg H c Hc. unfold checkN in H. rewrite forallb_forall in H. specialize (H c Hc).
+  destruct c as [i b | i b]; cbn [cok]; apply N.leb_le in H; rewrite bevalN_toNat in H; unfold toNat at 2.
+  - lia.
+  - rewrite logkN_eq in H. lia.
+Qed.
+
+(** The limits: the largest value, the facts of a tick's inputs, the
+    state's facts. *)
+Definition limitsN (S Nin Nst : N) : nat -> N :=
+  fun i => match i with 0%nat => S | 1%nat => Nin | 2%nat => Nst | _ => 0 end.
+
+Definition sandbox_symbols (cp : cplan) (S Nin Nst : N) : nat -> N := solveN (an_cons cp) (limitsN S Nin Nst).
+Definition sandbox_ok (cp : cplan) (sg : nat -> N) : bool := an_ok cp && checkN (an_cons cp) sg.
+Definition sandbox_W (cp : cplan) (sg : nat -> N) : N := bevalN sg (an_W cp).
+
+(** ** The checks on each tick *)
+
+Definition vals_okb (sg : nat -> N) (vs : list value) : bool := forallb (fun v => N.leb (N.of_nat (vsize v)) (sg 0%nat)) vs.
+
+Definition inputs_okb (cp : cplan) (sg : nat -> N) (inputs : db) : bool :=
+  N.leb (N.of_nat (length inputs)) (sg 1%nat) &&
+  forallb (fun f => mem (fst f) (an_R cp) && Nat.leb (length (snd f)) (an_A cp) && vals_okb sg (snd f)) inputs.
+
+Definition commit_okb (sg : nat -> N) (s' adds : db) : bool :=
+  match adds with
+  | [] => true
+  | _ => N.leb (N.of_nat (length s')) (sg 2%nat) && forallb (fun f => vals_okb sg (snd f)) adds
+  end.
+
+(** A state a server starts from, or sets. *)
+Definition state_okb (cp : cplan) (sg : nat -> N) (s : db) : bool :=
+  N.leb (N.of_nat (length s)) (sg 2%nat) && db_okb (an_D cp) s &&
+  forallb (fun f => mem (fst f) (ip_nh (an_pl cp)) && vals_okb sg (snd f)) s.
+
+Lemma vals_okb_ok : forall sg vs, vals_okb sg vs = true -> forall v, In v vs -> (vsize v <= toNat sg 0)%nat.
+Proof.
+  intros sg vs H v Hv. unfold vals_okb in H. rewrite forallb_forall in H. specialize (H v Hv). apply N.leb_le in H.
+  unfold toNat. lia.
+Qed.
+
+Lemma len_okb : forall sg i (n : nat), N.leb (N.of_nat n) (sg i) = true -> (n <= toNat sg i)%nat.
+Proof. intros sg i n H. apply N.leb_le in H. unfold toNat. lia. Qed.
+
+Lemma inputs_okb_ok : forall cp sg inputs, inputs_okb cp sg inputs = true -> inputs_ok cp (toNat sg) inputs.
+Proof.
+  intros cp sg inputs H. unfold inputs_okb in H. apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
+  intros f Hf. rewrite forallb_forall in H. specialize (H f Hf). apply andb_true_iff in H as [H Hv]. apply andb_true_iff in H as [Hm Ha].
+  split; [apply mem_iff, Hm |]. split; [apply Nat.leb_le, Ha |]. apply vals_okb_ok, Hv.
+Qed.
+
+Lemma commit_okb_ok : forall sg s' adds, commit_okb sg s' adds = true -> commit_ok (toNat sg) s' adds.
+Proof.
+  intros sg s' adds H. destruct adds as [|a adds]; [left; reflexivity | right].
+  unfold commit_okb in H. apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
+  intros f Hf. rewrite forallb_forall in H. apply vals_okb_ok, H, Hf.
+Qed.
+
+(** ** Every tick within the bound *)
+
+Lemma sandbox_W_eq : forall cp sg, N.to_nat (sandbox_W cp sg) = beval (toNat sg) (an_W cp).
+Proof. intros cp sg. unfold sandbox_W. rewrite bevalN_toNat, Nat2N.id. reflexivity. Qed.
+
+Theorem sandbox_tick : forall cp sg i inputs,
+  sandbox_ok cp sg = true -> IB cp (toNat sg) i -> inputs_okb cp sg inputs = true ->
+  (fast_path_c i inputs <= N.to_nat (sandbox_W cp sg))%nat /\
+  (fast_path i inputs = true ->
+   (ist_tick_c i inputs <= N.to_nat (sandbox_W cp sg))%nat /\
+   exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
+     (commit_okb sg (ist_db i') adds = true -> IB cp (toNat sg) i')).
+Proof.
+  intros cp sg i inputs Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok Hc].
+  pose proof (checkN_ok _ _ Hc) as Hcs. pose proof (inputs_okb_ok _ _ _ Hin) as Hin'. rewrite sandbox_W_eq.
+  split; [apply (an_fast cp (toNat sg) Hok Hcs i inputs HIB Hin') |].
+  intros Hfp. destruct (an_tick cp (toNat sg) Hok Hcs i inputs HIB Hfp Hin') as [C [i' [adds [dels [outs [E H]]]]]].
+  split; [exact C |]. exists i', adds, dels, outs. split; [exact E |]. intros Hk. apply H, commit_okb_ok, Hk.
+Qed.
+
+(** A state the server starts from or sets satisfies the invariant. *)
+Theorem sandbox_new : forall p sg fuel s,
+  state_okb (cplan_of p) sg s = true -> IB (cplan_of p) (toNat sg) (ist_new (Datatypes.S fuel) p s).
+Proof.
+  intros p sg fuel s H. unfold state_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [Hl Hd].
+  rewrite forallb_forall in Hf.
+  split; [apply ist_new_spec |]. split; [reflexivity |]. split; [exists fuel; reflexivity |].
+  split; [apply len_okb, Hl |]. split; [apply db_okb_ok, Hd |].
+  split; [intros f Hfs; specialize (Hf f Hfs); apply andb_true_iff in Hf as [Hm Hv]; split; [apply mem_iff, Hm | apply vals_okb_ok, Hv] |].
+  split; intros; discriminate.
+Qed.
+
+Theorem sandbox_with : forall cp sg i s,
+  IB cp (toNat sg) i -> state_okb cp sg s = true -> IB cp (toNat sg) (ist_with i s).
+Proof.
+  intros cp sg i s [Hiok [Hcp [Hfu _]]] H. unfold state_okb in H. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [Hl Hd].
+  rewrite forallb_forall in Hf.
+  split; [apply ist_with_spec, Hiok |]. split; [exact Hcp |]. split; [exact Hfu |].
+  split; [apply len_okb, Hl |]. split; [apply db_okb_ok, Hd |].
+  split; [intros f Hfs; specialize (Hf f Hfs); apply andb_true_iff in Hf as [Hm Hv]; split; [apply mem_iff, Hm | apply vals_okb_ok, Hv] |].
+  split; intros; discriminate.
+Qed.

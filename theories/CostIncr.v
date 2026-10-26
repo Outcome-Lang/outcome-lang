@@ -129,6 +129,12 @@ Definition fast_path (i : ist) (inputs : db) : bool :=
   db_okb (decls (ist_prog i)) inputs &&
   match ist_start i with Some ps => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end.
 
+Definition fast_path_c (i : ist) (inputs : db) : nat :=
+  db_okb_c (decls (ist_prog i)) inputs + 1 +
+  if db_okb (decls (ist_prog i)) inputs then
+    ist_start_c i + match ist_start i with Some ps => itick_ok_c (cp_ip (ist_cplan i)) ps inputs | None => 0 end + 1
+  else 0.
+
 (** ** Bounds of the small pieces *)
 
 Section Pieces.
@@ -857,5 +863,37 @@ Section IstThm2.
           unfold next_step_q in Ens. rewrite Ens in Hc. cbn [snd] in Hc. destruct (Hc Hx) as [[] | Hm].
           apply in_map_iff in Hm as [np [<- Hnp']]. exact (proj1 (proj1 (proj2 (Hnp np Hnp')))).
         * destruct (fact_rels_in inputs x Hx) as [f [Hf Ef]]. rewrite <- Ef. apply Hin, Hf.
+  Qed.
+  (** Checking that a tick takes the fast path costs no more than the tick
+      would ([&&] stops at the first false). *)
+  Theorem fast_path_c_le : forall i (inputs : db) scs,
+    let pl := cp_ip (ist_cplan i) in
+    (forall ps, ist_start i = Some ps -> mbd ct sz A L MCc sg KS (ps_map ps)) ->
+    length (ist_db i) <= NS -> fbd FM (ist_db i) -> (forall f, In f (ist_db i) -> In (VStr (fst f)) KS) ->
+    fbd FM inputs -> (db_okb (decls (ist_prog i)) inputs = true -> forall f, In f inputs -> In (VStr (fst f)) KS) ->
+    length inputs <= NI ->
+    (forall x, In x (ip_hs pl) -> In (VStr x) KS) ->
+    fast_path_c i inputs <= ist_b ct sz A L MCc sg KS nb FM CTM LG DL NI NS (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs.
+  Proof.
+    intros i inputs scs pl Hps HNS HFs HKs Fin Hin HNI Hhs.
+    pose proof (db_okb_c_le (decls (ist_prog i)) inputs FM Fin) as Cd.
+    assert (length inputs * (2 + length (decls (ist_prog i)) * (2 + FM) + FM) <= NI * (2 + length (decls (ist_prog i)) * (2 + FM) + FM))
+      by (apply Nat.mul_le_mono_r; exact HNI).
+    assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FM + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FM) + FM)) +
+                                  ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))).
+    { unfold ist_start_c. destruct (ist_ps i); [lia |].
+      pose proof (sorted_c_le FM (ist_db i) HFs). pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FM HFs).
+      pose proof (build_rmap_c_le KS L HKL FM (ist_db i) HKs HFs).
+      assert ((length (ist_db i) + 1) * (FM + 1) <= (NS + 1) * (FM + 1)) by (apply Nat.mul_le_mono_r; lia).
+      assert (length (ist_db i) * (2 + length (decls (ist_prog i)) * (2 + FM) + FM) <= NS * (2 + length (decls (ist_prog i)) * (2 + FM) + FM))
+        by (apply Nat.mul_le_mono_r; lia).
+      assert ((length (ist_db i) + 1) * (L + 3) <= (NS + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia).
+      assert (length (ist_db i) * (2 * MC KS L + 3) <= NS * (2 * MC KS L + 3)) by (apply Nat.mul_le_mono_r; lia).
+      lia. }
+    unfold fast_path_c, ist_b. fold pl.
+    destruct (db_okb (decls (ist_prog i)) inputs) eqn:Edb; [| lia].
+    destruct (ist_start i) as [ps|] eqn:Es; [| lia].
+    pose proof (itick_ok_c_le ct sz A L MCc sg KS HKL HMC NI pl ps inputs (Hps ps eq_refl) (fun f Hf => Hin eq_refl f Hf) HNI Hhs) as Ci.
+    lia.
   Qed.
 End IstThm2.

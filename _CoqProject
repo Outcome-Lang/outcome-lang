@@ -52,6 +52,7 @@ theories/CostIx.v
 theories/CostNext.v
 theories/CostIncr.v
 theories/CostAnalysis.v
+theories/CostCheck.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
