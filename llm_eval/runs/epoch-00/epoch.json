@@ -12,10 +12,19 @@
   "tasks": [
     "bookmarks",
     "polls",
-    "inventory"
+    "inventory",
+    "reservations",
+    "tickets"
   ],
-  "trials": 3,
+  "trials": 5,
+  "trials_by_model": {
+    "qwen/qwen3.8-27b": 5,
+    "qwen/qwen3.5-9b": 3,
+    "qwen/qwen3.6-35b-a3b": 3
+  },
   "max_turns": 40,
   "started": "2026-10-26T00:58:02",
-  "finished": "2026-10-26T02:41:35"
+  "extended": [
+    "2026-10-26T02:42:39"
+  ]
 }

@@ -1,0 +1,23 @@
+(executable
+ (name olweb)
+ (modes js)
+ (libraries olart oc_core zarith js_of_ocaml zarith_stubs_js)
+ ; always minified, without debug info or source maps (the dev profile's
+ ; defaults make ol.js 13 times larger); unused core functions are dropped
+ (js_of_ocaml
+  (compilation_mode whole_program)
+  (sourcemap no)
+  (flags (--opt 3))))
+
+; the page renderer for client programs that draw with node facts, built next to ol.js
+(rule
+ (copy ol-dom.js ol_dom.js))
+
+; ol.js compressed once, at build time, for browsers that accept gzip
+(rule
+ (targets olweb.bc.js.gz)
+ (deps olweb.bc.js)
+ (action
+  (with-stdout-to
+   %{targets}
+   (run gzip -9 -n -c %{deps}))))

@@ -1,0 +1,8 @@
+[0] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
+[0] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
+[1] read_file: '// std/lists.ol: functions on lists of ints.\n//\n//   use "std/lists.ol".\n\nfn size(xs: list<int>) = fold xs from 0 with (x, n) => n + 1.\nfn has(xs: list<int>, y: int) = fold xs from false with (x, b) ='
+[1] read_file: '// std/text.ol: strings: white space, names, short codes, plurals, hashing.\n//\n//   use "std/text.ol".\n\nfn is_space(c: str) = c == " " || c == "\\t" || c == "\\n".\n\n// White space runs become one space;'
+[2] list_files: 'tool error: path outside working directory'
+[3] list_files: 'std/lists.ol\nstd/text.ol\nstd/ws.ol'
+[4] ol_check: 'tool error: path outside working directory'
+[5] ol_check: 'exit code 2\nFatal error: exception Sys_error("/work/app.ol: No such file or directory")\n'
