@@ -1040,7 +1040,7 @@ let fz_keep file trace =
               let ch = ref [] and m1 = ref m1 in
               List.iter (fun r ->
                   if C.facts_eqb (C.rfacts m r) (C.rfacts !m1 r) then
-                    (match C.VMap.find (C.VStr r) m with Some e -> m1 := C.VMap.add (C.VStr r) e !m1 | None -> ())
+                    (match C.RMap.find (C.VStr r) m with Some e -> m1 := C.RMap.add (C.VStr r) e !m1 | None -> ())
                   else ch := r :: !ch) sp.C.sp_heads;
               run_keep sps' (Option.map (C.rs_add_all !ch) dirty) !m1
           | None -> failwith "fuel"

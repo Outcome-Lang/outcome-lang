@@ -39,9 +39,9 @@ Proof. intros m d W A. split; [exact W |]. intros r f. apply A. exact I. Qed.
 Lemma rm_get_index1 : forall m r k, rm_get (rm_index1 m r) k = rm_get m k.
 Proof.
   intros m r k. unfold rm_index1.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try reflexivity.
-  unfold rm_get. rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k) as [E|E]; [| reflexivity].
-  unfold VMap.E.eq, ValueOTF.eq in E. subst k. rewrite He. reflexivity.
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try reflexivity.
+  unfold rm_get. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [E|E]; [| reflexivity].
+  unfold RMap.E.eq, RelKeyOTF.eq in E. subst k. rewrite He. reflexivity.
 Qed.
 
 Lemma rm_get_index : forall rels m k, rm_get (rm_index rels m) k = rm_get m k.
@@ -53,8 +53,8 @@ Qed.
 Lemma rm_wf_index1 : forall m r, rm_wf m -> rm_wf (rm_index1 m r).
 Proof.
   intros m r W. unfold rm_index1.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
-  intros k fs' ki'. rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k).
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
+  intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
   - intros E. injection E as <- <-. reflexivity.
   - apply W.
 Qed.
@@ -68,10 +68,10 @@ Qed.
 Lemma rm_get_set : forall m r fs r',
   rm_get (rm_set m r fs) (VStr r') = if String.eqb r r' then fs else rm_get m (VStr r').
 Proof.
-  intros m r fs r'. unfold rm_set, rm_get. rewrite VMapF.add_o.
-  destruct (VMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; destruct (String.eqb r r') eqn:Er.
+  intros m r fs r'. unfold rm_set, rm_get. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; destruct (String.eqb r r') eqn:Er.
   - reflexivity.
-  - unfold VMap.E.eq, ValueOTF.eq in E. injection E as E. subst. rewrite String.eqb_refl in Er. discriminate.
+  - unfold RMap.E.eq, RelKeyOTF.eq in E. injection E as E. subst. rewrite String.eqb_refl in Er. discriminate.
   - apply String.eqb_eq in Er. subst. exfalso. apply E. reflexivity.
   - reflexivity.
 Qed.
@@ -182,16 +182,16 @@ Proof.
   intros y. rewrite G. simpl. tauto.
 Qed.
 
-Lemma rs_add_all_spec : forall l s x, ValueSet.In (VStr x) (rs_add_all l s) <-> ValueSet.In (VStr x) s \/ In x l.
+Lemma rs_add_all_spec : forall l s x, RSet.In (VStr x) (rs_add_all l s) <-> RSet.In (VStr x) s \/ In x l.
 Proof.
   induction l as [|y l IH]; intros s x; simpl; [tauto |].
-  rewrite IH, ValueSet.add_spec. unfold ValueOT.eq. split.
+  rewrite IH, RSet.add_spec. unfold RelKeyOT.eq. split.
   - intros [[H | H] | H]; auto. injection H as ->. auto.
   - intros [H | [H | H]]; auto. subst. auto.
 Qed.
 
-Lemma rs_mem_spec : forall x s, rs_mem x s = true <-> ValueSet.In (VStr x) s.
-Proof. intros x s. unfold rs_mem. apply ValueSet.mem_spec. Qed.
+Lemma rs_mem_spec : forall x s, rs_mem x s = true <-> RSet.In (VStr x) s.
+Proof. intros x s. unfold rs_mem. apply RSet.mem_spec. Qed.
 
 Lemma in_heads : forall r rs, In r rs -> In (head r) (heads rs).
 Proof. intros r rs H. unfold heads. apply in_map. exact H. Qed.
@@ -362,7 +362,7 @@ Definition cache_inv (fuel : nat) (ss : list (list rule)) (D : rset) (m : rmap) 
   exists dq dp, run_strata fuel ss dq = Some dp /\ StronglySorted flt dq /\
     (forall f, In f dq -> ~ In (fst f) (flat_map heads ss)) /\
     agree_on (fun x => In x (flat_map heads ss)) m dp /\
-    same_on (fun x => ~ ValueSet.In (VStr x) D /\ ~ In x (flat_map heads ss)) d dq.
+    same_on (fun x => ~ RSet.In (VStr x) D /\ ~ In x (flat_map heads ss)) d dq.
 
 Lemma heads_cons : forall s ss x, In x (flat_map heads (s :: ss)) <-> In x (heads s) \/ In x (flat_map heads ss).
 Proof. intros s ss x. cbn [flat_map]. apply in_app_iff. Qed.
@@ -444,7 +444,7 @@ Proof.
     + destruct dirty as [D|]; [| discriminate].
       destruct Hc as [dq [dp [Hq [Sq [Hnq [Adp Sdq]]]]]]. cbn [run_strata] in Hq.
       destruct (saturate fuel s dq) as [dq1|] eqn:Hsq; [| discriminate].
-      assert (Hcl : forall x, In x (sp_reads (splan_of s)) -> ~ ValueSet.In (VStr x) D).
+      assert (Hcl : forall x, In x (sp_reads (splan_of s)) -> ~ RSet.In (VStr x) D).
       { intros x Hx HD. cbn [dirty_in] in Hdi. assert (C : existsb (fun x => rs_mem x D) (sp_reads (splan_of s)) = true)
           by (apply existsb_exists; exists x; split; [exact Hx | apply rs_mem_spec, HD]).
         congruence. }
@@ -954,11 +954,11 @@ Qed.
 
 (** ** Map keys, relation sets, and other glue *)
 
-Lemma in_elements : forall (m : rmap) k e, In (k, e) (VMap.elements m) <-> VMap.find k m = Some e.
+Lemma in_elements : forall (m : rmap) k e, In (k, e) (RMap.elements m) <-> RMap.find k m = Some e.
 Proof.
-  intros m k e. rewrite <- VMapF.find_mapsto_iff, VMapF.elements_mapsto_iff, InA_alt. split.
+  intros m k e. rewrite <- RMapF.find_mapsto_iff, RMapF.elements_mapsto_iff, InA_alt. split.
   - intros H. exists (k, e). split; [split; reflexivity | exact H].
-  - intros [[k' e'] [[Hk He] Hin]]. cbn [fst snd] in Hk, He. unfold VMap.E.eq, ValueOTF.eq in Hk. subst. exact Hin.
+  - intros [[k' e'] [[Hk He] Hin]]. cbn [fst snd] in Hk, He. unfold RMap.E.eq, RelKeyOTF.eq in Hk. subst. exact Hin.
 Qed.
 
 Lemma fold_keys_gen : forall (l : list (value * rentry)) acc x,
@@ -974,19 +974,23 @@ Proof.
 Qed.
 
 Lemma fold_keys_in : forall (m : rmap) x, rm_get m (VStr x) <> [] ->
-  In x (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []).
+  In x (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []).
 Proof.
-  intros m x H. rewrite VMap.fold_1, fold_keys_gen. right. unfold rm_get in H.
-  destruct (VMap.find (VStr x) m) as [e|] eqn:E; [| contradiction]. exists e. apply in_elements, E.
+  intros m x H. rewrite RMap.fold_1, fold_keys_gen. right. unfold rm_get in H.
+  destruct (RMap.find (VStr x) m) as [e|] eqn:E; [| contradiction]. exists e. apply in_elements, E.
 Qed.
 
 Lemma rm_facts_in : forall keep m f, In f (rm_facts keep m) <-> exists r, keep r = true /\ In f (rm_get m (VStr r)).
 Proof.
-  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), in_flat_map. split.
+  intros keep m f. unfold rm_facts. rewrite (proj1 (norm_spec _)), in_flat_map.
+  assert (Hp : forall x, In x (EntrySort.sort (RMap.elements m)) <-> In x (RMap.elements m)).
+  { intros x. pose proof (EntrySort.Permuted_sort (RMap.elements m)) as P.
+    split; apply Permutation.Permutation_in; [apply Permutation.Permutation_sym |]; exact P. }
+  setoid_rewrite Hp. split.
   - intros [[k e] [H1 H2]]. cbn [fst snd] in H2. destruct k; try contradiction.
     destruct (keep s) eqn:Ek; [| contradiction]. exists s. split; [exact Ek |].
     unfold rm_get. apply in_elements in H1. rewrite H1. exact H2.
-  - intros [r [H1 H2]]. unfold rm_get in H2. destruct (VMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
+  - intros [r [H1 H2]]. unfold rm_get in H2. destruct (RMap.find (VStr r) m) as [e|] eqn:E; [| contradiction].
     exists (VStr r, e). split; [apply in_elements, E |]. cbn [fst snd]. rewrite H1. exact H2.
 Qed.
 
@@ -1004,10 +1008,10 @@ Proof.
   rewrite uniq_In. intros C. apply mem_iff in C. congruence.
 Qed.
 
-Lemma rs_of_In : forall l x, ValueSet.In (VStr x) (rs_of l) <-> In x l.
+Lemma rs_of_In : forall l x, RSet.In (VStr x) (rs_of l) <-> In x l.
 Proof.
   intros l x. unfold rs_of. rewrite rs_add_all_spec. split; [intros [H | H]; [| exact H] | auto].
-  exfalso. apply (ValueSet.empty_spec H).
+  exfalso. apply (RSet.empty_spec H).
 Qed.
 
 Lemma fact_rels_In : forall fs x, In x (fact_rels fs) <-> exists f, In f fs /\ fst f = x.

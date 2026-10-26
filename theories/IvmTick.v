@@ -287,11 +287,11 @@ Definition srels (ss : list (list rule)) (x : rel) : Prop :=
 Definition inv_r (P : rmap) (D : rset) (m : rmap) (ss : list (list rule)) : Prop :=
   rm_wf P /\ rm_wf m /\ keyed P /\ keyed m /\
   (forall s, In s ss -> sp_ivm (splan_of s) = true -> consistent P (splan_of s)) /\
-  (forall x, In x (flat_map heads ss) -> ~ ValueSet.In (VStr x) D) /\
-  (forall x, srels ss x -> ~ ValueSet.In (VStr x) D ->
+  (forall x, In x (flat_map heads ss) -> ~ RSet.In (VStr x) D) /\
+  (forall x, srels ss x -> ~ RSet.In (VStr x) D ->
      forall f, In f (rm_get m (VStr x)) <-> In f (rm_get P (VStr x))).
 
-Lemma dirty_some : forall D l, dirty_in (Some D) l = false -> forall x, In x l -> ~ ValueSet.In (VStr x) D.
+Lemma dirty_some : forall D l, dirty_in (Some D) l = false -> forall x, In x l -> ~ RSet.In (VStr x) D.
 Proof.
   intros D l H x Hx C. cbn in H. assert (existsb (fun y => rs_mem y D) l = true).
   { apply existsb_exists. exists x. split; [exact Hx | apply rs_mem_spec, C]. }
@@ -317,7 +317,7 @@ Proof.
     + apply (Hh x); [cbn [flat_map]; apply in_app_iff; right; exact Hx' | exact C].
     + apply filter_In in C as [C _]. apply (proj1 (Hsh x C)), Hx'.
   - intros x Hx' HD f. rewrite rs_add_all_spec in HD.
-    assert (HD0 : ~ ValueSet.In (VStr x) D) by tauto.
+    assert (HD0 : ~ RSet.In (VStr x) D) by tauto.
     assert (Hrel : srels (s :: ss) x).
     { unfold srels in *. cbn [flat_map]. rewrite !in_app_iff. tauto. }
     destruct (in_dec string_dec x (heads s)) as [Hxs | Hxs].
@@ -646,7 +646,7 @@ Definition ds_add (rd : rdmap) (l : list rel) (ds : NatSet.t) : NatSet.t :=
   fold_left (fun ds x => ds_add1 rd x ds) l ds.
 
 Definition ds_of (rd : rdmap) (D : rset) : NatSet.t :=
-  ValueSet.fold (fun v ds => match v with VStr x => ds_add1 rd x ds | _ => ds end) D NatSet.empty.
+  RSet.fold (fun v ds => match v with VStr x => ds_add1 rd x ds | _ => ds end) D NatSet.empty.
 
 Fixpoint run_strata_ivm_r (fuel : nat) (rd : rdmap) (i : nat) (sps : list (splan * list prule))
     (DS : NatSet.t) (D : rset) (P m : rmap) : option rmap :=
@@ -680,9 +680,9 @@ Proof.
 Qed.
 
 Lemma ds_of_spec : forall rd D j,
-  NatSet.In j (ds_of rd D) <-> exists x, ValueSet.In (VStr x) D /\ In j (rd_get rd x).
+  NatSet.In j (ds_of rd D) <-> exists x, RSet.In (VStr x) D /\ In j (rd_get rd x).
 Proof.
-  intros rd D j. unfold ds_of. rewrite ValueSet.fold_spec.
+  intros rd D j. unfold ds_of. rewrite RSet.fold_spec.
   assert (G : forall l ds, NatSet.In j (fold_left (fun a e => match e with VStr x => ds_add1 rd x a | _ => a end) l ds) <->
                            NatSet.In j ds \/ exists x, In (VStr x) l /\ In j (rd_get rd x)).
   { induction l as [|v l IH]; intros ds; cbn [fold_left In].
@@ -694,15 +694,15 @@ Proof.
       + intros [H | [x [[C | Hx] Hj]]]; [tauto | injection C as ->; tauto | right; eauto]. }
   rewrite G. split.
   - intros [H | [x [Hx Hj]]]; [apply NatSet.empty_spec in H; contradiction |].
-    exists x. split; [| exact Hj]. apply ValueSet.elements_spec1. apply SetoidList.In_InA; [exact eq_equivalence | exact Hx].
+    exists x. split; [| exact Hj]. apply RSet.elements_spec1. apply SetoidList.In_InA; [exact eq_equivalence | exact Hx].
   - intros [x [Hx Hj]]. right. exists x. split; [| exact Hj].
-    apply ValueSet.elements_spec1 in Hx. apply SetoidList.InA_alt in Hx as [y [-> Hy]]. exact Hy.
+    apply RSet.elements_spec1 in Hx. apply SetoidList.InA_alt in Hx as [y [-> Hy]]. exact Hy.
 Qed.
 
 Lemma run_strata_ivm_r_eq : forall fuel rd sps i DS D P m,
   (forall k e x, nth_error sps k = Some e -> (In (i + k) (rd_get rd x) <-> In x (sp_reads (fst e)))) ->
   (forall k e, nth_error sps k = Some e ->
-     (NatSet.In (i + k) DS <-> exists x, ValueSet.In (VStr x) D /\ In x (sp_reads (fst e)))) ->
+     (NatSet.In (i + k) DS <-> exists x, RSet.In (VStr x) D /\ In x (sp_reads (fst e)))) ->
   run_strata_ivm_r fuel rd i sps DS D P m = run_strata_ivm fuel sps D P m.
 Proof.
   intros fuel rd. induction sps as [|[sp prs] sps IH]; intros i DS D P m Hrd Hds; [reflexivity |].

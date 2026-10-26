@@ -526,8 +526,8 @@ Inductive rstep : Type :=
 
 Definition resolve_plan (m : rmap) (p : pplan) : list rstep :=
   map (fun st => match st with
-                 | PScan r k os => RScan r (VMap.find (VStr r) m) k os
-                 | PNot r k os => RNot r (VMap.find (VStr r) m) k os
+                 | PScan r k os => RScan r (RMap.find (VStr r) m) k os
+                 | PNot r k os => RNot r (RMap.find (VStr r) m) k os
                  | PLet e => RLet e
                  | PIf e => RIf e
                  | PIn e => RIn e
@@ -596,10 +596,10 @@ Definition plan_out (m : rmap) (pr : prule) : db :=
       if rp_empty rp then [] else heads_out pr (rexec rp [])
   end.
 
-Lemma ecands_find : forall m sv r k, ecands (VMap.find (VStr r) m) sv r k = pcands m sv r k.
+Lemma ecands_find : forall m sv r k, ecands (RMap.find (VStr r) m) sv r k = pcands m sv r k.
 Proof.
   intros m sv r k. unfold ecands, pcands, rm_first, rm_get.
-  destruct (kval sv k); destruct (VMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
+  destruct (kval sv k); destruct (RMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
 Qed.
 
 Lemma rexec_resolve : forall m p sv, rexec (resolve_plan m p) sv = exec m p sv.
@@ -1108,12 +1108,12 @@ End NatOT.
 
 Module NatSet := MSetRBT.Make NatOT.
 
-Definition rdmap : Type := VMap.t (list nat).
+Definition rdmap : Type := RMap.t (list nat).
 
 Definition rd_get (rd : rdmap) (x : rel) : list nat :=
-  match VMap.find (VStr x) rd with Some l => l | None => [] end.
+  match RMap.find (VStr x) rd with Some l => l | None => [] end.
 
-Definition rd_add1 (i : nat) (rd : rdmap) (x : rel) : rdmap := VMap.add (VStr x) (i :: rd_get rd x) rd.
+Definition rd_add1 (i : nat) (rd : rdmap) (x : rel) : rdmap := RMap.add (VStr x) (i :: rd_get rd x) rd.
 
 Fixpoint readers_go (i : nat) (sps : list (splan * list prule)) (rd : rdmap) : rdmap :=
   match sps with
@@ -1121,13 +1121,13 @@ Fixpoint readers_go (i : nat) (sps : list (splan * list prule)) (rd : rdmap) : r
   | (sp, _) :: sps' => readers_go (S i) sps' (fold_left (rd_add1 i) (sp_reads sp) rd)
   end.
 
-Definition readers_of (sps : list (splan * list prule)) : rdmap := readers_go 0 sps (VMap.empty (list nat)).
+Definition readers_of (sps : list (splan * list prule)) : rdmap := readers_go 0 sps (RMap.empty (list nat)).
 
 Lemma rd_get_add1 : forall i rd x y j, In j (rd_get (rd_add1 i rd x) y) <-> In j (rd_get rd y) \/ (j = i /\ x = y).
 Proof.
   intros i rd x y j. unfold rd_get, rd_add1. destruct (string_dec x y) as [E | E].
-  - subst y. rewrite VMapF.add_eq_o by reflexivity. cbn [In]. fold (rd_get rd x). intuition.
-  - rewrite VMapF.add_neq_o by (intros C; apply E; injection C; auto). intuition.
+  - subst y. rewrite RMapF.add_eq_o by reflexivity. cbn [In]. fold (rd_get rd x). intuition.
+  - rewrite RMapF.add_neq_o by (intros C; apply E; injection C; auto). intuition.
 Qed.
 
 Lemma rd_get_fold : forall i l rd y j, In j (rd_get (fold_left (rd_add1 i) l rd) y) <-> In j (rd_get rd y) \/ (j = i /\ In y l).
@@ -1155,7 +1155,7 @@ Theorem readers_of_spec : forall sps x j,
   In j (rd_get (readers_of sps) x) <-> exists e, nth_error sps j = Some e /\ In x (sp_reads (fst e)).
 Proof.
   intros sps x j. unfold readers_of. rewrite readers_go_spec. unfold rd_get at 1.
-  rewrite VMapF.empty_o. cbn [In]. split.
+  rewrite RMapF.empty_o. cbn [In]. split.
   - intros [[] | [k [e [-> H]]]]. exists e. exact H.
   - intros [e H]. right. exists j, e. auto.
 Qed.

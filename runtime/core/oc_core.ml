@@ -3251,23 +3251,6 @@ let rec value_cmp a b =
         | x -> x)
      | _ -> Nat.compare (tag a) (tag b))
 
-module ValueOT =
- struct
-  type t = value
-
-  (** val compare : value -> value -> comparison **)
-
-  let compare =
-    value_cmp
-
-  (** val eq_dec : value -> value -> bool **)
-
-  let eq_dec =
-    value_eq_dec
- end
-
-module ValueSet = Make(ValueOT)
-
 (** val vsorted_b : value list -> bool **)
 
 let rec vsorted_b = function
@@ -3340,6 +3323,61 @@ module ValueOTF =
  end
 
 module VMap = Coq_Make(ValueOTF)
+
+(** val rk_cmp : value -> value -> comparison **)
+
+let rk_cmp a b =
+  match a with
+  | VStr x ->
+    (match b with
+     | VStr y ->
+       if Nat.ltb (String.length x) (String.length y)
+       then Lt
+       else if Nat.ltb (String.length y) (String.length x)
+            then Gt
+            else (fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)
+                   x y
+     | _ -> Lt)
+  | _ -> (match b with
+          | VStr _ -> Gt
+          | _ -> value_cmp a b)
+
+module RelKeyOT =
+ struct
+  type t = value
+
+  (** val compare : value -> value -> comparison **)
+
+  let compare =
+    rk_cmp
+
+  (** val eq_dec : value -> value -> bool **)
+
+  let eq_dec =
+    value_eq_dec
+ end
+
+module RSet = Make(RelKeyOT)
+
+module RelKeyOTF =
+ struct
+  type t = value
+
+  (** val compare : value -> value -> value compare0 **)
+
+  let compare x y =
+    let c = rk_cmp x y in (match c with
+                           | Eq -> EQ
+                           | Lt -> LT
+                           | Gt -> GT)
+
+  (** val eq_dec : value -> value -> bool **)
+
+  let eq_dec =
+    value_eq_dec
+ end
+
+module RMap = Coq_Make(RelKeyOTF)
 
 type unop =
 | ONot
@@ -7255,12 +7293,12 @@ let kix_find k = function
 
 type rentry = fact list * kindex option
 
-type rmap = rentry VMap.t
+type rmap = rentry RMap.t
 
 (** val rm_get : rmap -> value -> fact list **)
 
 let rm_get m k =
-  match VMap.find k m with
+  match RMap.find k m with
   | Some e -> fst e
   | None -> []
 
@@ -7268,7 +7306,7 @@ let rm_get m k =
 
 let rm_first m k = match k with
 | VPair (rk, _) ->
-  (match VMap.find rk m with
+  (match RMap.find rk m with
    | Some r ->
      let (fs, o) = r in
      (match o with
@@ -7280,7 +7318,7 @@ let rm_first m k = match k with
 (** val rm_put : rmap -> (value * fact list) -> rmap **)
 
 let rm_put m kr =
-  VMap.add (fst kr)
+  RMap.add (fst kr)
     ((match rm_get m (fst kr) with
       | [] -> snd kr
       | f :: l0 -> app (snd kr) (f :: l0)),
@@ -7289,17 +7327,17 @@ let rm_put m kr =
 (** val build_rmap : db -> rmap **)
 
 let build_rmap d =
-  fold_left rm_put (key_runs rel_key d) VMap.empty
+  fold_left rm_put (key_runs rel_key d) RMap.empty
 
 (** val rm_index1 : rmap -> rel -> rmap **)
 
 let rm_index1 m r =
-  match VMap.find (VStr r) m with
+  match RMap.find (VStr r) m with
   | Some r0 ->
     let (fs, o) = r0 in
     (match o with
      | Some _ -> m
-     | None -> VMap.add (VStr r) (fs, (Some (build_kindex first_key fs))) m)
+     | None -> RMap.add (VStr r) (fs, (Some (build_kindex first_key fs))) m)
   | None -> m
 
 (** val rm_index : rel list -> rmap -> rmap **)
@@ -7984,7 +8022,7 @@ let rec run_strata fuel ss d =
 (** val rm_merge : rmap -> (value * fact list) -> rmap **)
 
 let rm_merge m kr =
-  VMap.add (fst kr) ((fst (merge0 (snd kr) (rm_get m (fst kr)))), None) m
+  RMap.add (fst kr) ((fst (merge0 (snd kr) (rm_get m (fst kr)))), None) m
 
 (** val rm_add : db -> rmap -> rmap **)
 
@@ -16913,7 +16951,7 @@ let rfacts m r =
 (** val rm_set : rmap -> rel -> fact list -> rmap **)
 
 let rm_set m r fs =
-  VMap.add (VStr r) (fs, None) m
+  RMap.add (VStr r) (fs, None) m
 
 (** val rm_clear : rel list -> rmap -> rmap **)
 
@@ -16940,6 +16978,20 @@ let nonempty0 = function
 | [] -> false
 | _ :: _ -> true
 
+module EntryOrder =
+ struct
+  type t = value * rentry
+
+  (** val leb : t -> t -> bool **)
+
+  let leb a b =
+    match value_cmp (fst a) (fst b) with
+    | Gt -> false
+    | _ -> true
+ end
+
+module EntrySort = Sort(EntryOrder)
+
 (** val rm_facts : (rel -> bool) -> rmap -> db **)
 
 let rm_facts keep m =
@@ -16947,7 +16999,7 @@ let rm_facts keep m =
     (flat_map (fun p ->
       match fst p with
       | VStr r -> if keep r then fst (snd p) else []
-      | _ -> []) (VMap.elements m))
+      | _ -> []) (EntrySort.sort (RMap.elements m)))
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
@@ -16994,22 +17046,22 @@ let stratum_m fuel sp m =
           Some (rm_add (flat_map (flat_out m1) sp.sp_rules) m1))
           fuel)
 
-type rset = ValueSet.t
+type rset = RSet.t
 
 (** val rs_mem : rel -> rset -> bool **)
 
 let rs_mem x s =
-  ValueSet.mem (VStr x) s
+  RSet.mem (VStr x) s
 
 (** val rs_add_all : rel list -> rset -> rset **)
 
 let rs_add_all l0 s =
-  fold_left (fun s0 x -> ValueSet.add (VStr x) s0) l0 s
+  fold_left (fun s0 x -> RSet.add (VStr x) s0) l0 s
 
 (** val rs_of : rel list -> rset **)
 
 let rs_of l0 =
-  rs_add_all l0 ValueSet.empty
+  rs_add_all l0 RSet.empty
 
 (** val dirty_in : rset option -> rel list -> bool **)
 
@@ -17262,7 +17314,7 @@ let junk_of pl ps =
   | None ->
     filter (fun r ->
       (&&) (negb (mem0 r pl.ip_nh)) (nonempty0 (rfacts ps.ps_map r)))
-      (VMap.fold (fun k _ acc -> match k with
+      (RMap.fold (fun k _ acc -> match k with
                                  | VStr r -> r :: acc
                                  | _ -> acc)
         ps.ps_map [])
@@ -17834,8 +17886,8 @@ type rstep =
 let resolve_plan m p =
   map (fun st ->
     match st with
-    | PScan (r, k, os) -> RScan (r, (VMap.find (VStr r) m), k, os)
-    | PNot (r, k, os) -> RNot (r, (VMap.find (VStr r) m), k, os)
+    | PScan (r, k, os) -> RScan (r, (RMap.find (VStr r) m), k, os)
+    | PNot (r, k, os) -> RNot (r, (RMap.find (VStr r) m), k, os)
     | PLet e -> RLet e
     | PIf e -> RIf e
     | PIn e -> RIn e) p
@@ -18186,19 +18238,19 @@ module NatOT =
 
 module NatSet = Make(NatOT)
 
-type rdmap = int list VMap.t
+type rdmap = int list RMap.t
 
 (** val rd_get : rdmap -> rel -> int list **)
 
 let rd_get rd x =
-  match VMap.find (VStr x) rd with
+  match RMap.find (VStr x) rd with
   | Some l0 -> l0
   | None -> []
 
 (** val rd_add1 : int -> rdmap -> rel -> rdmap **)
 
 let rd_add1 i rd x =
-  VMap.add (VStr x) (i :: (rd_get rd x)) rd
+  RMap.add (VStr x) (i :: (rd_get rd x)) rd
 
 (** val readers_go : int -> (splan * prule list) list -> rdmap -> rdmap **)
 
@@ -18212,7 +18264,7 @@ let rec readers_go i sps rd =
 (** val readers_of : (splan * prule list) list -> rdmap **)
 
 let readers_of sps =
-  readers_go 0 sps VMap.empty
+  readers_go 0 sps RMap.empty
 
 type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
                cp_rd : rdmap }
@@ -18364,10 +18416,10 @@ let ds_add rd l0 ds =
 (** val ds_of : rdmap -> rset -> NatSet.t **)
 
 let ds_of rd d =
-  ValueSet.fold (fun v ds ->
-    match v with
-    | VStr x -> ds_add1 rd x ds
-    | _ -> ds) d NatSet.empty
+  RSet.fold (fun v ds -> match v with
+                         | VStr x -> ds_add1 rd x ds
+                         | _ -> ds)
+    d NatSet.empty
 
 (** val run_strata_ivm_r :
     int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->

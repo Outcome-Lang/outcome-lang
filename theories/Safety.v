@@ -306,7 +306,7 @@ Qed.
 
 (** Every first-key index in the map is the one of its relation's facts. *)
 Definition rm_wf (m : rmap) : Prop :=
-  forall k fs ki, VMap.find k m = Some (fs, Some ki) -> ki = build_kindex first_key fs.
+  forall k fs ki, RMap.find k m = Some (fs, Some ki) -> ki = build_kindex first_key fs.
 
 Definition rm_ok (m : rmap) (d : db) : Prop :=
   rm_wf m /\ forall r f, In f (rm_get m (VStr r)) <-> In f d /\ fst f = r.
@@ -314,18 +314,18 @@ Definition rm_ok (m : rmap) (d : db) : Prop :=
 Lemma rm_get_put : forall m kr k f,
   In f (rm_get (rm_put m kr) k) <-> (fst kr = k /\ In f (snd kr)) \/ In f (rm_get m k).
 Proof.
-  intros m [k0 fs] k f. unfold rm_put. cbn [fst snd]. unfold rm_get at 1. rewrite VMapF.add_o.
-  destruct (VMap.E.eq_dec k0 k) as [He | Hne].
-  - unfold VMap.E.eq, ValueOTF.eq in He. subst k0. cbn [fst].
+  intros m [k0 fs] k f. unfold rm_put. cbn [fst snd]. unfold rm_get at 1. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec k0 k) as [He | Hne].
+  - unfold RMap.E.eq, RelKeyOTF.eq in He. subst k0. cbn [fst].
     destruct (rm_get m k) as [|g gs]; [simpl; tauto |]. rewrite in_app_iff. tauto.
   - unfold rm_get. split; [auto |]. intros [[He _] | H]; [| exact H].
     exfalso. apply Hne. exact He.
 Qed.
 
-Lemma rm_wf_none : forall m k fs, rm_wf m -> rm_wf (VMap.add k (fs, None) m).
+Lemma rm_wf_none : forall m k fs, rm_wf m -> rm_wf (RMap.add k (fs, None) m).
 Proof.
-  intros m k fs H k' fs' ki. rewrite VMapF.add_o.
-  destruct (VMap.E.eq_dec k k'); [intros E; discriminate E | apply H].
+  intros m k fs H k' fs' ki. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec k k'); [intros E; discriminate E | apply H].
 Qed.
 
 Lemma rm_wf_put : forall m kr, rm_wf m -> rm_wf (rm_put m kr).
@@ -350,16 +350,16 @@ Proof.
       * right. right. exact H.
 Qed.
 
-Lemma rm_wf_empty : rm_wf (VMap.empty rentry).
-Proof. intros k fs ki. rewrite VMapF.empty_o. discriminate. Qed.
+Lemma rm_wf_empty : rm_wf (RMap.empty rentry).
+Proof. intros k fs ki. rewrite RMapF.empty_o. discriminate. Qed.
 
-Lemma rm_get_empty : forall k f, ~ In f (rm_get (VMap.empty rentry) k).
-Proof. intros k f. unfold rm_get. rewrite VMapF.empty_o. simpl. tauto. Qed.
+Lemma rm_get_empty : forall k f, ~ In f (rm_get (RMap.empty rentry) k).
+Proof. intros k f. unfold rm_get. rewrite RMapF.empty_o. simpl. tauto. Qed.
 
 Lemma build_rmap_ok : forall d, rm_ok (build_rmap d) d.
 Proof.
   intros d. unfold build_rmap.
-  destruct (rm_fold (key_runs rel_key d) (VMap.empty rentry) rm_wf_empty) as [W I].
+  destruct (rm_fold (key_runs rel_key d) (RMap.empty rentry) rm_wf_empty) as [W I].
   split; [exact W |]. intros r f. rewrite I, key_runs_spec. unfold rel_key. split.
   - intros [[Hf Hk] | H]; [injection Hk as Hk; auto | apply rm_get_empty in H; contradiction].
   - intros [Hf Hk]. left. rewrite Hk. auto.
@@ -368,14 +368,14 @@ Qed.
 Lemma rm_index1_ok : forall m d r, rm_ok m d -> rm_ok (rm_index1 m r) d.
 Proof.
   intros m d r [W H]. unfold rm_index1.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; [split; auto | | split; auto].
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; [split; auto | | split; auto].
   split.
-  - intros k fs' ki'. rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k).
+  - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
     + intros E. injection E as <- <-. reflexivity.
     + apply W.
-  - intros r' f. rewrite <- H. unfold rm_get. rewrite VMapF.add_o.
-    destruct (VMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; [| reflexivity].
-    unfold VMap.E.eq, ValueOTF.eq in E. rewrite <- E, He. reflexivity.
+  - intros r' f. rewrite <- H. unfold rm_get. rewrite RMapF.add_o.
+    destruct (RMap.E.eq_dec (VStr r) (VStr r')) as [E|E]; [| reflexivity].
+    unfold RMap.E.eq, RelKeyOTF.eq in E. rewrite <- E, He. reflexivity.
 Qed.
 
 Lemma rm_index_ok : forall rels m d, rm_ok m d -> rm_ok (rm_index rels m) d.
@@ -387,7 +387,7 @@ Qed.
 Lemma rm_first_spec : forall m r v f, rm_wf m ->
   (In f (rm_first m (VPair (VStr r) v)) <-> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v).
 Proof.
-  intros m r v f W. unfold rm_first, rm_get. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He.
+  intros m r v f W. unfold rm_first, rm_get. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He.
   - rewrite (W _ _ _ He). apply build_kindex_spec.
   - cbn [fst]. rewrite filter_In. split.
     + intros [Hf Hk]. split; [exact Hf | apply value_eqb_eq; exact Hk].
@@ -2203,9 +2203,9 @@ Qed.
 Lemma rm_get_merge : forall m kr k f,
   In f (rm_get (rm_merge m kr) k) <-> (fst kr = k /\ In f (snd kr)) \/ In f (rm_get m k).
 Proof.
-  intros m [k0 fs] k f. unfold rm_merge. cbn [fst snd]. unfold rm_get at 1. rewrite VMapF.add_o.
-  destruct (VMap.E.eq_dec k0 k) as [He | Hne].
-  - unfold VMap.E.eq, ValueOTF.eq in He. subst k0. cbn [fst].
+  intros m [k0 fs] k f. unfold rm_merge. cbn [fst snd]. unfold rm_get at 1. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec k0 k) as [He | Hne].
+  - unfold RMap.E.eq, RelKeyOTF.eq in He. subst k0. cbn [fst].
     rewrite (proj1 (merge_spec fs (rm_get m k))). tauto.
   - unfold rm_get. split; [auto |]. intros [[He _] | H]; [| exact H].
     exfalso. apply Hne. exact He.
