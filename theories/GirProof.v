@@ -2958,3 +2958,209 @@ Proof.
       cbn [prim_sem] in Gw. injection Gw as <-.
       exists nw, nvs. auto.
 Qed.
+
+(** *** Contexts and databases of the rounds *)
+
+Lemma sorted_b_true : forall d, StronglySorted flt d -> sorted_b d = true.
+Proof.
+  intros d S. induction S as [| x l S IH F]; [reflexivity |]. destruct l as [|y l]; [reflexivity |].
+  cbn. inversion F as [| ? ? Fy _]; subst. unfold flt in Fy. rewrite Fy. exact IH.
+Qed.
+
+Lemma lookup_app : forall {A} (l1 l2 : list (string * A)) x,
+  lookup (l1 ++ l2) x = match lookup l1 x with Some v => Some v | None => lookup l2 x end.
+Proof.
+  intros A l1 l2 x. induction l1 as [|[y v] l1 IH]; [reflexivity |]. cbn. destruct (String.eqb x y); [reflexivity | exact IH].
+Qed.
+
+Lemma lookup_combine_nodup : forall (hs : list rel) (Ts : list nat) x, NoDup hs -> length Ts = length hs ->
+  (forall T, lookup (combine hs Ts) x = Some T <-> exists i, nth_error hs i = Some x /\ nth_error Ts i = Some T) /\
+  (lookup (combine hs Ts) x = None <-> ~ In x hs).
+Proof.
+  intros hs. induction hs as [|h hs IH]; intros [|T Ts] x Nd L; cbn in L; try discriminate.
+  - cbn. split; [intros T; split; [discriminate | intros [i [Hi _]]; destruct i; discriminate] | tauto].
+  - inversion Nd as [| ? ? Hh Nd']; subst. injection L as L. destruct (IH Ts x Nd' L) as [I1 I2]. cbn.
+    destruct (String.eqb x h) eqn:E.
+    + apply String.eqb_eq in E. subst h. split.
+      * intros T'. split; [intros H; injection H as <-; exists 0; auto |].
+        intros [[|i] [Hi HT]]; cbn in Hi, HT; [congruence |]. exfalso. apply Hh. eapply nth_error_In; eauto.
+      * split; [discriminate | intros Hn; exfalso; apply Hn; left; reflexivity].
+    + assert (Hne : x <> h) by (intros ->; rewrite String.eqb_refl in E; discriminate).
+      split.
+      * intros T'. rewrite I1. split; [intros [i [Hi HT]]; exists (S i); auto |].
+        intros [[|i] [Hi HT]]; cbn in Hi, HT; [congruence | exists i; auto].
+      * rewrite I2. split; [intros Hn [H | H]; [congruence | auto] | intros Hn H; apply Hn; right; exact H].
+Qed.
+
+Lemma tabof_own_ctx : forall C hs Ts x, NoDup hs -> length Ts = length hs ->
+  (forall T, In x hs -> (tabof (own_ctx C hs Ts) x = Some T <-> exists i, nth_error hs i = Some x /\ nth_error Ts i = Some T)) /\
+  (~ In x hs -> tabof (own_ctx C hs Ts) x = tabof C x).
+Proof.
+  intros C hs Ts x Nd L. destruct (lookup_combine_nodup hs Ts x Nd L) as [I1 I2].
+  unfold tabof, own_ctx. cbn [cc_tab]. rewrite lookup_app. split.
+  - intros T Hx. destruct (lookup (combine hs Ts) x) as [T'|] eqn:E.
+    + rewrite <- I1. split; [intros H; injection H as <-; reflexivity | intros H; rewrite H; reflexivity].
+    + exfalso. apply (proj1 I2 eq_refl), Hx.
+  - intros Hx. destruct (lookup (combine hs Ts) x) as [T'|] eqn:E; [| reflexivity].
+    exfalso. destruct (proj1 (I1 T') eq_refl) as [i [Hi _]]. apply Hx. eapply nth_error_In; eauto.
+Qed.
+
+(** The tables of a round's context stand for a database whose own
+    relations' slices the given tables have, the rest being [d]'s. *)
+Lemma own_ctx_tabs : forall G C d hs Ts db,
+  tabs_ok G C d -> NoDup hs -> length Ts = length hs -> StronglySorted flt d -> StronglySorted flt db ->
+  (forall i h T, nth_error hs i = Some h -> nth_error Ts i = Some T ->
+     exists gs, nth_error G T = Some (GA gs) /\ all_some (map row_args gs) = Some (map snd (slice db h))) ->
+  (forall x vs, ~ In x hs -> (In (x, vs) db <-> In (x, vs) d)) ->
+  tabs_ok G (own_ctx C hs Ts) db.
+Proof.
+  intros G C d hs Ts db Ht Nd L Sd Sdb HTs Hsame x T ET.
+  destruct (tabof_own_ctx C hs Ts x Nd L) as [O1 O2].
+  destruct (in_dec string_dec x hs) as [Hx | Hx].
+  - apply (O1 T Hx) in ET as [i [Hi HT]]. destruct (HTs i x T Hi HT) as [gs [Hg Hgs]].
+    exists (GA gs). split; [exact Hg |]. exists gs. auto.
+  - rewrite (O2 Hx) in ET. destruct (Ht x T ET) as [g [Hg [gs [-> Hgs]]]].
+    exists (GA gs). split; [exact Hg |]. exists gs. split; [reflexivity |]. rewrite Hgs. f_equal.
+    apply slice_rows_unique; [exact Sdb | apply slice_sorted, Sd |]. intros vs. rewrite in_slice. symmetry. apply Hsame, Hx.
+Qed.
+
+Lemma xglets_eval : forall G rho st x fs b n, length fs = n -> st = GT (x :: fs) ->
+  forall i, i <= n -> geval G (st :: rho) (xglets n i b) = geval (G ++ firstn i (skipn (n - i) fs)) (st :: rho) b.
+Proof.
+  intros G rho st x fs b n Ln -> i. revert G. induction i as [|i IH]; intros G Hi.
+  - cbn. rewrite app_nil_r. reflexivity.
+  - cbn [xglets]. cbn [geval nth_error length]. rewrite Ln, PeanoNat.Nat.eqb_refl.
+    replace (n - i) with (S (n - S i)) by lia. cbn [nth_error].
+    rewrite (nth_error_nth fs (n - S i)) by lia. rewrite IH by lia. rewrite <- app_assoc. f_equal. f_equal.
+    rewrite (skipn_nth fs (n - S i)) by lia. replace (S (n - S i)) with (n - i) by lia. reflexivity.
+Qed.
+
+(** *** A generated round is a [sat_split] round *)
+
+(** The state of the loop: whether the last round grew, each head's table
+    (standing for [O]'s facts), each head's new rows (the facts of [nd]). *)
+Definition rstate (hs : list rel) (tss : list (list ty)) (st : gv) (ch : bool) (O nd : db) : Prop :=
+  exists tl dl, st = GT (GB ch :: tl ++ dl) /\ length tl = length hs /\ length dl = length hs /\
+    forall i h ts, nth_error hs i = Some h -> nth_error tss i = Some ts ->
+      (exists gs, nth_error tl i = Some (GA gs) /\ all_some (map row_args gs) = Some (map snd (slice O h))) /\
+      (exists gs vss, nth_error dl i = Some (GA gs) /\ all_some (map row_args gs) = Some vss /\ StronglySorted rlt vss /\
+         Forall (fun vs => length vs = length ts) vss /\ forall vs, In vs vss <-> In (h, vs) nd).
+
+Definition own_inv (hs : list rel) (tss : list (list ty)) (O : db) : Prop :=
+  StronglySorted flt O /\ (forall f, In f O -> In (fst f) hs) /\
+  (forall i h ts vs, nth_error hs i = Some h -> nth_error tss i = Some ts -> In (h, vs) O -> length vs = length ts).
+
+Lemma heads_hs : forall rs x, In x (dedup_rels (map head rs)) <-> frozen_rel rs x = false.
+Proof.
+  intros rs x. rewrite dedup_rels_in. unfold frozen_rel, heads. rewrite negb_false_iff, mem_iff. reflexivity.
+Qed.
+
+Lemma frz_in : forall rs d f, In f (filter_rel (frozen_rel rs) (fun _ => true) d) <-> In f d /\ frozen_rel rs (fst f) = true.
+Proof. intros rs d f. rewrite filter_rel_eq1, filter_In. reflexivity. Qed.
+
+Lemma own0_in : forall rs d f, In f (filter_rel (fun x => negb (frozen_rel rs x)) (fun _ => true) d) <->
+  In f d /\ frozen_rel rs (fst f) = false.
+Proof. intros rs d f. rewrite filter_rel_eq1, filter_In, negb_true_iff. reflexivity. Qed.
+
+(** A round's contributions, matched with the generated round's new rows. *)
+Lemma round_match : forall rs d O delta (dbof : rule -> db) first,
+  let frz := filter_rel (frozen_rel rs) (fun _ => true) d in
+  let c := contrib (stratum_ix_rels rs) (build_index (stratum_ix_rels rs) (stratum_rd_rels rs) d) rs frz delta (O ++ frz) in
+  first = match delta with None => true | Some _ => false end ->
+  (forall f, In f O -> frozen_rel rs (fst f) = false) ->
+  (forall dl f, delta = Some dl -> In f dl -> frozen_rel rs (fst f) = false) ->
+  (forall r, In r rs -> (first = true \/ body_frozen rs r = false) ->
+     forall f, In f (rule_out (dbof r) r) <->
+               In f (rule_out (match delta with Some dl => if linear rs r then dl ++ frz else O ++ frz | None => O ++ frz end) r)) ->
+  forall h vs, contributed c rs (h, vs) <-> exists r, In r (rrules rs first h) /\ In (h, vs) (rule_out (dbof r) r).
+Proof.
+  intros rs d O delta dbof first frz c Hfirst HO Hdl Hdb h vs.
+  assert (Hown : forall x vs, frozen_rel rs x = true -> (In (x, vs) (O ++ frz) <-> In (x, vs) d)).
+  { intros x vs' Hx. rewrite in_app_iff. unfold frz. rewrite frz_in. split.
+    - intros [H | [H _]]; [specialize (HO _ H); cbn in HO; congruence | exact H].
+    - intros H. right. split; [exact H | exact Hx]. }
+  assert (Hd : forall dl x vs, delta = Some dl -> frozen_rel rs x = true -> (In (x, vs) (dl ++ frz) <-> In (x, vs) d)).
+  { intros dl x vs' E Hx. rewrite in_app_iff. unfold frz. rewrite frz_in. split.
+    - intros [H | [H _]]; [specialize (Hdl dl _ E H); cbn in Hdl; congruence | exact H].
+    - intros H. right. split; [exact H | exact Hx]. }
+  assert (Hcs : forall r, match c r with
+                          | None => exists dl, delta = Some dl /\ body_frozen rs r = true
+                          | Some x => forall f, In f x <-> In f (rule_out (match delta with
+                                                                           | Some dl => if linear rs r then dl ++ frz else O ++ frz
+                                                                           | None => O ++ frz end) r)
+                          end) by (intros r; exact (contrib_spec rs d frz O delta r Hown Hd)).
+  unfold contributed. split.
+  - intros [r [x [Hr [Ec Hf]]]]. pose proof (Hcs r) as Cs. rewrite Ec in Cs.
+    assert (Hcon : first = true \/ body_frozen rs r = false).
+    { destruct delta as [dl|]; [| left; exact Hfirst]. right. unfold c, contrib in Ec.
+      destruct (body_frozen rs r); [discriminate | reflexivity]. }
+    apply Cs in Hf. apply (Hdb r Hr Hcon) in Hf.
+    pose proof (proj1 (rule_out_iff _ _ _) Hf) as Ha. pose proof (apply_rule_head _ _ _ Ha) as Hh. cbn in Hh.
+    exists r. split; [| exact Hf]. unfold rrules, rules_of. apply filter_In. split.
+    + apply filter_In. split; [exact Hr | rewrite Hh; apply String.eqb_refl].
+    + destruct Hcon as [-> | ->]; [reflexivity | destruct first; reflexivity].
+  - intros [r [Hr Hf]]. unfold rrules, rules_of in Hr. apply filter_In in Hr as [Hr Hc]. apply filter_In in Hr as [Hr _].
+    assert (Hcon : first = true \/ body_frozen rs r = false).
+    { destruct first; [left; reflexivity | right; destruct (body_frozen rs r); [discriminate | reflexivity]]. }
+    pose proof (Hcs r) as Cs.
+    destruct (c r) as [x|] eqn:Ec.
+    + exists r, x. split; [exact Hr |]. split; [exact Ec |]. apply Cs, (Hdb r Hr Hcon), Hf.
+    + destruct Cs as [dl [E Hbf]]. subst delta. cbn in Hfirst. subst first. destruct Hcon as [H | H]; congruence.
+Qed.
+
+(** The round transition, both sides. *)
+Lemma round_step : forall rs d hs tss O nd0 delta first dbof st ch1,
+  let frz := filter_rel (frozen_rel rs) (fun _ => true) d in
+  let c := contrib (stratum_ix_rels rs) (build_index (stratum_ix_rels rs) (stratum_rd_rels rs) d) rs frz delta (O ++ frz) in
+  hs = dedup_rels (map head rs) -> first = match delta with None => true | Some _ => false end ->
+  own_inv hs tss O -> (forall dl f, delta = Some dl -> In f dl -> In (fst f) hs) ->
+  (forall r, In r rs -> (first = true \/ body_frozen rs r = false) ->
+     forall f, In f (rule_out (dbof r) r) <->
+               In f (rule_out (match delta with Some dl => if linear rs r then dl ++ frz else O ++ frz | None => O ++ frz end) r)) ->
+  (exists tl dl, st = GT (GB ch1 :: tl ++ dl) /\ length tl = length hs /\ length dl = length hs /\
+    (ch1 = true <-> exists h vs, In h hs /\ rnew rs first dbof O h vs) /\
+    forall i h ts, nth_error hs i = Some h -> nth_error tss i = Some ts ->
+      (exists gs vss, nth_error tl i = Some (GA gs) /\ all_some (map row_args gs) = Some vss /\ StronglySorted rlt vss /\
+         (forall vs, In vs vss <-> In (h, vs) O \/ rnew rs first dbof O h vs)) /\
+      (exists gs vss, nth_error dl i = Some (GA gs) /\ all_some (map row_args gs) = Some vss /\ StronglySorted rlt vss /\
+         Forall (fun vs => length vs = length ts) vss /\ (forall vs, In vs vss <-> rnew rs first dbof O h vs))) ->
+  let res := fold_left (sn_step c) rs (O, false, nd0) in
+  nd0 = [] ->
+  rstate hs tss st (snd (fst res)) (fst (fst res)) (snd res) /\ own_inv hs tss (fst (fst res)) /\
+  (forall f, In f (snd res) -> In (fst f) hs) /\
+  (forall f, In f (fst (fst res)) <-> In f O \/ exists r x, In r rs /\ c r = Some x /\ In f x).
+Proof.
+  intros rs d hs tss O nd0 delta first dbof st ch1 frz c Hhs Hfirst [SO [HOr HOa]] Hdl Hdb Hround res Hnd0. subst nd0.
+  destruct (sn_fold_spec c rs O false [] SO) as [S1 [I1 [C1 D1]]]. fold res in S1, I1, C1, D1.
+  assert (HOfz : forall f, In f O -> frozen_rel rs (fst f) = false) by (intros f Hf; apply heads_hs; rewrite <- Hhs; apply HOr, Hf).
+  assert (Hdlfz : forall dl f, delta = Some dl -> In f dl -> frozen_rel rs (fst f) = false)
+    by (intros dl f E Hf; apply heads_hs; rewrite <- Hhs; exact (Hdl dl f E Hf)).
+  pose proof (round_match rs d O delta dbof first Hfirst HOfz Hdlfz Hdb) as Hm. fold frz c in Hm.
+  assert (Hcf : forall f, contributed c rs f -> In (fst f) hs).
+  { intros [x vs] Hc. apply Hm in Hc as [r [Hr _]]. rewrite Hhs. apply rrules_head in Hr as [Hh Hr].
+    apply dedup_rels_in, in_map_iff. exists r. auto. }
+  assert (Hrn : forall h vs, rnew rs first dbof O h vs <-> contributed c rs (h, vs) /\ ~ In (h, vs) O).
+  { intros h vs. unfold rnew. rewrite Hm. reflexivity. }
+  destruct Hround as [tl [dl [-> [Ltl [Ldl [Hch Hrows]]]]]].
+  assert (Ech : ch1 = snd (fst res)).
+  { apply eq_true_iff_eq. rewrite Hch, C1. split.
+    - intros [h [vs [_ Hr]]]. right. exists (h, vs). apply Hrn. exact Hr.
+    - intros [H | [f [Hf Hn]]]; [discriminate |]. exists (fst f), (snd f). split; [apply Hcf, Hf |].
+      apply Hrn. destruct f. auto. }
+  split; [| split; [| split]].
+  - exists tl, dl. split; [rewrite Ech; reflexivity |]. split; [exact Ltl |]. split; [exact Ldl |].
+    intros i h ts Hi Hts. destruct (Hrows i h ts Hi Hts) as [[gs [vss [Ht [Hgs [Sv Iv]]]]] [gd [vsd [Hd [Hgd [Sd' [Ld Id]]]]]]].
+    split.
+    + exists gs. split; [exact Ht |]. rewrite Hgs. f_equal. apply slice_rows_unique; [exact S1 | exact Sv |].
+      intros vs. rewrite Iv, I1, Hrn. destruct (in_dec fact_eq_dec (h, vs) O); tauto.
+    + exists gd, vsd. split; [exact Hd |]. split; [exact Hgd |]. split; [exact Sd' |]. split; [exact Ld |].
+      intros vs. rewrite Id, D1, Hrn. cbn. tauto.
+  - split; [exact S1 |]. split.
+    + intros f Hf. apply I1 in Hf as [Hf | Hf]; [apply HOr, Hf | apply Hcf, Hf].
+    + intros i h ts vs Hi Hts Hf. apply I1 in Hf as [Hf | Hf]; [exact (HOa i h ts vs Hi Hts Hf) |].
+      destruct (in_dec fact_eq_dec (h, vs) O) as [Ho | Ho]; [exact (HOa i h ts vs Hi Hts Ho) |].
+      destruct (Hrows i h ts Hi Hts) as [_ [gd [vsd [_ [_ [_ [Ld Id]]]]]]].
+      apply (proj1 (Forall_forall _ _) Ld). apply Id, Hrn. auto.
+  - intros f Hf. apply D1 in Hf as [[] | [Hf _]]. apply Hcf, Hf.
+  - intros f. rewrite I1. reflexivity.
+Qed.
