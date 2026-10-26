@@ -440,9 +440,22 @@ Definition tick_views (c : cst) (i' : ist) (adds dels : db) : option (list view)
   | None => views_of (cs_viewers c) (ist_db i')
   end.
 
+(** [key_inc] on the new state's facts of [r], read ([ist_rows]) only when
+    the tick added a fact of [r]: with none, there is nothing to compare
+    ([key_inc_x_eq]). (Extracted OCaml is strict: an argument is computed
+    even when the function would not look at it.) *)
+Definition key_inc_x (adds : db) (i' : ist) (r : rel) (ks : list nat) : bool :=
+  match rows adds r with
+  | [] => true
+  | _ => key_inc adds (ist_rows i' r) r ks
+  end.
+
+Lemma key_inc_x_eq : forall adds i' r ks, key_inc_x adds i' r ks = key_inc adds (ist_rows i' r) r ks.
+Proof. intros adds i' r ks. unfold key_inc_x, key_inc. destruct (rows adds r); reflexivity. Qed.
+
 (** The keys still known to hold after a tick that added [adds]. *)
 Definition tick_kok (c : cst) (i' : ist) (adds : db) : list key :=
-  filter (fun k => key_inc adds (ist_rows i' (fst k)) (fst k) (snd k)) (cs_kok c).
+  filter (fun k => key_inc_x adds i' (fst k) (snd k)) (cs_kok c).
 
 (** One reaction ([IncrState.ist_tick]), as a step, and the outputs. *)
 Definition cst_tick (c : cst) (inputs : db) : option (cstep * db) :=
@@ -502,9 +515,9 @@ Proof.
       destruct Hv as [So Hv]. pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
       split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
       rewrite Ha, Hd. apply vw_update_ok; auto.
-    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. apply Hkey, Hin.
+    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq. apply Hkey, Hin.
   - unfold kinv, cst_db. cbn [sp_new cs_ist cs_kok cs_keys]. intros k Hin.
-    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. split; [apply (Hk k Hin) |].
+    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi. split; [apply (Hk k Hin) |].
     rewrite <- (Hkey k Hin). exact Hi.
 Qed.
 

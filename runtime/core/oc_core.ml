@@ -19413,11 +19413,17 @@ let tick_views c i' adds dels =
   | Some vs -> Some (map (fun vw -> vw_update vw adds dels) vs)
   | None -> views_of c.cs_viewers i'.ist_db
 
+(** val key_inc_x : db -> ist -> rel -> int list -> bool **)
+
+let key_inc_x adds i' r ks =
+  match rows adds r with
+  | [] -> true
+  | _ :: _ -> key_inc adds (ist_rows i' r) r ks
+
 (** val tick_kok : cst -> ist -> db -> key0 list **)
 
 let tick_kok c i' adds =
-  filter (fun k -> key_inc adds (ist_rows i' (fst k)) (fst k) (snd k))
-    c.cs_kok
+  filter (fun k -> key_inc_x adds i' (fst k) (snd k)) c.cs_kok
 
 (** val cst_tick : cst -> db -> (cstep * db) option **)
 

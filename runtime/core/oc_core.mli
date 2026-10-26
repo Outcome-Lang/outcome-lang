@@ -6270,6 +6270,8 @@ val cst_set : cst -> db -> cstep
 
 val tick_views : cst -> ist -> db -> db -> view list option
 
+val key_inc_x : db -> ist -> rel -> int list -> bool
+
 val tick_kok : cst -> ist -> db -> key0 list
 
 val cst_tick : cst -> db -> (cstep * db) option

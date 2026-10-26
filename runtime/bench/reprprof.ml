@@ -50,6 +50,24 @@ let () =
   let evs = Array.of_list (List.tl evs) in
   let n = Array.length evs in
   match Sys.getenv_opt "REPR_LOOP" with
+  | _ when Sys.getenv_opt "REPR_CST" <> None ->
+      (* the server's step (Carried.cst_tick: ist_tick, then the views and keys), with the server's viewers and keys *)
+      let s0 = (match l with (_, s, _) :: _ -> s | [] -> []) in
+      let c = ref (C.cst_new fuel p.Elab.prog (Server.viewers p) (Server.state_keys p) s0) in
+      let cs = List.map (fun (kind, _, inputs) ->
+          let c0 = !c in
+          (match C.cst_tick c0 inputs with Some (sp, _) -> c := sp.C.sp_new | None -> failwith "tick failed");
+          (kind, c0, inputs)) l in
+      let cs = Array.of_list (List.tl cs) in
+      let n = Array.length cs in
+      let tm f = let a = Array.init reps (fun _ ->
+          let t0 = Unix.gettimeofday () in Array.iter f cs; Unix.gettimeofday () -. t0) in
+        Array.sort compare a; a.(reps / 2) *. 1e6 /. float n in
+      let a = tm (fun (_, c0, inputs) -> ignore (Sys.opaque_identity (C.cst_tick c0 inputs))) in
+      let b = tm (fun (_, c0, inputs) -> ignore (Sys.opaque_identity (C.ist_tick c0.C.cs_ist inputs))) in
+      Printf.printf "cst_tick %.1f us/event, of which ist_tick %.1f; %d viewers, %d keys (%d known to hold at the start)\n"
+        a b (List.length (Server.viewers p)) (List.length (Server.state_keys p))
+        (match cs with [||] -> 0 | _ -> let (_, c0, _) = cs.(0) in List.length c0.C.cs_kok)
   | _ when Sys.getenv_opt "REPR_IST" <> None ->
       (* the server's own entry point: IncrState.ist_tick, each event from the ist the previous one left *)
       let s0 = (match l with (_, s, _) :: _ -> s | [] -> []) in
