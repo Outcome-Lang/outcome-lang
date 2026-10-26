@@ -2603,3 +2603,105 @@ Proof.
     destruct (grole_of D x) as [[]|]; split; intros H; intuition congruence.
 Qed.
 
+
+(** ** Recursive strata *)
+
+(** One semi-naive round, as sets: the facts the rules contribute are
+    added; the round grew iff one of them is new; the new ones feed the
+    next round. *)
+Definition contributed (c : rule -> option db) (rs : list rule) (f : fact) : Prop :=
+  exists r x, In r rs /\ c r = Some x /\ In f x.
+
+Theorem sn_fold_spec : forall c rs acc ch0 nd0, StronglySorted flt acc ->
+  let res := fold_left (sn_step c) rs (acc, ch0, nd0) in
+  StronglySorted flt (fst (fst res)) /\
+  (forall f, In f (fst (fst res)) <-> In f acc \/ contributed c rs f) /\
+  (snd (fst res) = true <-> ch0 = true \/ exists f, contributed c rs f /\ ~ In f acc) /\
+  (forall f, In f (snd res) <-> In f nd0 \/ (contributed c rs f /\ ~ In f acc)).
+Proof.
+  intros c rs. induction rs as [|r rs IH]; intros acc ch0 nd0 Sacc; cbn [fold_left].
+  - cbn. split; [exact Sacc |]. split; [intros f; unfold contributed; split; [tauto | intros [H | [r [x [[] _]]]]; exact H] |].
+    split; [split; [tauto | intros [H | [f [[r [x [[] _]]] _]]]; exact H] |].
+    intros f. unfold contributed. split; [tauto | intros [H | [[r [x [[] _]]] _]]; exact H].
+  - destruct (c r) as [x|] eqn:Ecr.
+    + destruct (merge (norm x) acc) as [l' ch1] eqn:Em.
+      assert (Estep : sn_step c (acc, ch0, nd0) r = (l', ch0 || ch1, fresh (norm x) acc ++ nd0))
+        by (unfold sn_step; rewrite Ecr, Em; reflexivity).
+      rewrite Estep.
+      destruct (norm_spec x) as [Nx Sx].
+      pose proof (merge_sorted (norm x) acc Sx Sacc) as Sl. rewrite Em in Sl. cbn in Sl.
+      destruct (merge_spec (norm x) acc) as [Ml _]. rewrite Em in Ml. cbn in Ml.
+      pose proof (merge_flag (norm x) acc Sx Sacc) as Mf. rewrite Em in Mf. cbn in Mf.
+      destruct (IH l' (ch0 || ch1) (fresh (norm x) acc ++ nd0) Sl) as [S1 [I1 [C1 D1]]]. cbv zeta in *.
+      assert (Hc : forall f, contributed c (r :: rs) f <-> In f x \/ contributed c rs f).
+      { intros f. unfold contributed. split.
+        - intros [r' [x' [[<- | Hr'] [Ec Hf]]]]; [rewrite Ecr in Ec; injection Ec as <-; left; exact Hf |].
+          right. exists r', x'. auto.
+        - intros [Hf | [r' [x' [Hr' [Ec Hf]]]]]; [exists r, x; split; [left; reflexivity | auto] | exists r', x'; split; [right; exact Hr' | auto]]. }
+      split; [exact S1 |]. split.
+      * intros f. rewrite I1, Ml, Nx, Hc. tauto.
+      * split.
+        -- rewrite C1, orb_true_iff, Mf. split.
+           ++ intros [[H | [f [Hf Hn]]] | [f [Hf Hn]]]; [left; exact H | right; exists f; split; [apply Hc; left; apply Nx, Hf | exact Hn] |].
+              right. exists f. split; [apply Hc; right; exact Hf |]. intros Ha. apply Hn, Ml. right. exact Ha.
+           ++ intros [H | [f [Hf Hn]]]; [left; left; exact H |]. apply Hc in Hf as [Hf | Hf].
+              ** left. right. exists f. split; [apply Nx, Hf | exact Hn].
+              ** destruct (in_dec fact_eq_dec f x) as [Hx | Hx].
+                 --- left. right. exists f. split; [apply Nx, Hx | exact Hn].
+                 --- right. exists f. split; [exact Hf |]. rewrite Ml, Nx. tauto.
+        -- intros f. rewrite D1, in_app_iff, (fresh_iff _ _ _ Sx Sacc), Ml, Nx, Hc.
+           destruct (in_dec fact_eq_dec f x); destruct (in_dec fact_eq_dec f acc); tauto.
+    + assert (Estep : sn_step c (acc, ch0, nd0) r = (acc, ch0, nd0)) by (unfold sn_step; rewrite Ecr; reflexivity).
+      rewrite Estep. destruct (IH acc ch0 nd0 Sacc) as [S1 [I1 [C1 D1]]]. cbv zeta in *.
+      assert (Hc : forall f, contributed c (r :: rs) f <-> contributed c rs f).
+      { intros f. unfold contributed. split.
+        - intros [r' [x' [[<- | Hr'] [Ec Hf]]]]; [rewrite Ecr in Ec; discriminate |]. exists r', x'. auto.
+        - intros [r' [x' [Hr' [Ec Hf]]]]. exists r', x'. split; [right; exact Hr' | auto]. }
+      split; [exact S1 |]. split; [intros f; rewrite I1, Hc; tauto |].
+      split; [rewrite C1; split; intros [H | [f [Hf Hn]]]; auto; right; exists f; split; auto; apply Hc; exact Hf |].
+      intros f. rewrite D1, Hc. tauto.
+Qed.
+
+(** Rule outputs depend only on the facts of the relations the body reads. *)
+Lemma rule_out_ext : forall d1 d2 r, (forall f, In f d1 <-> In f d2) ->
+  forall f, In f (rule_out d1 r) <-> In f (rule_out d2 r).
+Proof.
+  intros d1 d2 r H f. rewrite !rule_out_iff, !apply_rule_of. apply rule_of_ext.
+  intros E. rewrite !sols_iff. apply eval_body_ext. intros x ps vs _. apply H.
+Qed.
+
+(** The contributions of a [sat_split] round: the rules' outputs over the
+    round's database ([own] and the frozen facts), or for linear rules after
+    the first round over the previous round's new facts and the frozen ones. *)
+Lemma contrib_spec : forall rs d frz own delta r,
+  (forall x vs, frozen_rel rs x = true -> (In (x, vs) (own ++ frz) <-> In (x, vs) d)) ->
+  (forall dl x vs, delta = Some dl -> frozen_rel rs x = true -> (In (x, vs) (dl ++ frz) <-> In (x, vs) d)) ->
+  match contrib (stratum_ix_rels rs) (build_index (stratum_ix_rels rs) (stratum_rd_rels rs) d) rs frz delta (own ++ frz) r with
+  | None => exists dl, delta = Some dl /\ body_frozen rs r = true
+  | Some x => forall f, In f x <-> In f (rule_out (match delta with
+                                                    | Some dl => if linear rs r then dl ++ frz else own ++ frz
+                                                    | None => own ++ frz end) r)
+  end.
+Proof.
+  intros rs d frz own delta r Hown Hdl.
+  set (rels := stratum_ix_rels rs). set (ix := build_index rels (stratum_rd_rels rs) d).
+  assert (Hix : ix_ok2 rels (stratum_rd_rels rs) ix d).
+  { apply build_index_ok. intros x Hx. unfold rels, stratum_ix_rels, stratum_rd_rels in *.
+    apply mem_In in Hx. apply mem_In. apply filter_In in Hx as [Hx Hf]. apply filter_In. split; [| exact Hf].
+    apply in_flat_map in Hx as [r' [Hr' Hx]]. apply in_flat_map. exists r'. split; [exact Hr' |].
+    eapply ix_rels_body. exact Hx. }
+  assert (Hfz : forall x, mem x rels = true \/ mem x (stratum_rd_rels rs) = true -> frozen_rel rs x = true).
+  { intros x [Hx | Hx]; apply mem_In in Hx; unfold rels, stratum_ix_rels, stratum_rd_rels in Hx;
+      apply filter_In in Hx as [_ Hx]; exact Hx. }
+  unfold contrib. destruct delta as [dl|].
+  - destruct (body_frozen rs r) eqn:Hbf; [exists dl; auto |].
+    intros f. apply fast_out_iff. unfold ix_ok. cbn [ix_srels].
+    destruct (linear rs r).
+    + apply (ix_ok2_same rels (stratum_rd_rels rs) ix d); [| exact Hix].
+      intros x vs Hx. symmetry. apply (Hdl dl x vs eq_refl (Hfz x Hx)).
+    + apply (ix_ok2_same rels (stratum_rd_rels rs) ix d); [| exact Hix].
+      intros x vs Hx. symmetry. apply (Hown x vs (Hfz x Hx)).
+  - intros f. apply fast_out_iff. unfold ix_ok. cbn [ix_srels].
+    apply (ix_ok2_same rels (stratum_rd_rels rs) ix d); [| exact Hix].
+    intros x vs Hx. symmetry. apply (Hown x vs (Hfz x Hx)).
+Qed.
