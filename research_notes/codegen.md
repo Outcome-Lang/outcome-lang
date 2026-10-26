@@ -1,7 +1,10 @@
 # A proved code generator: GIR
 
-Status (2026-10-26): work in progress, opt-in only (`OL_GEN`). Nothing on a
-default path uses it.
+Status (2026-10-26): M1 proved. `GirProof.gen_run_spec` (below) has no
+admits and `Print Assumptions gen_run_spec` is "Closed under the global
+context". Generated code is still opt-in only (`OL_GEN`): the printer and
+runtime it runs through are trusted, not proved, so nothing on a default
+path uses it.
 
 ## Design
 
@@ -28,7 +31,10 @@ default path uses it.
   `1` or `check`; else the semantics.
 - **Printer** (`runtime/gen/girprint.ml`) and **runtime**
   (`runtime/gen/rt.ml`): GIR to OCaml text; `olgen FILE.ol OUT.ml` prints a
-  program's module (`bench/gen.sh` for the suite).
+  program's module (dune rules in `runtime/bench/dune` and
+  `runtime/test/dune` print the suite's and the tests' modules).
+- **Coverage**: `gen` is generic and covers every program in the repository
+  (all 19 under `bench/` and `examples/`, the suite included).
 
 ## What is proved
 
@@ -38,8 +44,26 @@ default path uses it.
   decoding (`enc_ty_dec`, `dec_ty_dec`, `row_enc_decs`, `row_dec_decs`), the
   sort model is a strictly sorted, duplicate-free list of the same elements
   (`sort_dedup_ok`, `sort_rows_ok`).
-- To do (M1): plans, rules, strata, the program; `gen_run_spec`
-  (generated program returns ⇒ it returns `tick`'s next state and outputs).
+- `GirProof` (M1), building up to the program theorem:
+  - plans: `cg_cols_ok`, `bsearch_ok`, `cand_ok`, `cg_plan_ok` (a compiled
+    plan computes `Plan.gexec` over the table source, binary search included);
+  - rules: `cg_rule_ok` (plain rules and aggregates: sorted pairs, groups);
+  - head tables: `cg_merge_ok`, `cg_head_ok`, `cg_heads_ok` (each rule's rows
+    sorted, then merged: strictly sorted and exactly the derived facts);
+  - recursive strata: `sn_fold_spec`, `contrib_spec`, `round_ok`,
+    `round_match`, `round_step`, `loop_ok`, `cg_rec_ok` (the generated
+    semi-naive loop runs `Rules.sat_split`'s rounds: same tables, same deltas,
+    same stopping round; it may bail one round earlier, never later);
+  - strata, inputs and results: `cg_strata_ok`, `split_rels_spec`,
+    `facts_of_spec`, `cg_next_ok`, `dec_table_ok`, `main_ok`;
+  - **`gen_run_spec`**: `gen fuel p = Some g -> StronglySorted flt state ->
+    gen_run g state inputs = Some (s', outs) -> tick fuel p state inputs =
+    Some (s', outs)`. With `ir_exec` realized by the hook, this covers the
+    compiled code exactly as far as the trusted base below is right.
+  - Proof method: the generated code is matched with `Plan.gexec` and
+    `Rules.sat_split` as sets, and strict sortedness turns equal sets into
+    equal lists (`fsorted_unique`, `rlt_unique`), so the theorem is an
+    equation on the tick's actual results, not up to permutation.
 
 ## Trusted base (new), every line
 
@@ -75,6 +99,14 @@ existing extraction:
    only for the program it was printed from (structural equality on the
    GIR program, the program embedded in the module by `Marshal`).
 
-Checks: `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
-`ist_tick`. To do: a differential test of every `Rt` function against the
-extracted `prim_sem`, and of printed programs against `ir_exec_ref`.
+Checks of the trusted base:
+- `runtime/test/gen_agrees.ml` (in `dune test`): for 8 programs
+  (`runtime/test/gen_ops.ol`, which calls every `Rt` primitive and every
+  shape the generator emits, and suite/example programs), 300 random states
+  and inputs each, with integers at and past the 63-bit edge and unusual
+  strings: the printed module's result is exactly `ir_exec_ref`'s (the
+  extracted GIR semantics), including where both bail, and every generated
+  tick that does not bail equals `tick`. Clean on 4000 rounds per program
+  (seed 7) on OCaml 5.3 and on the default rounds on 4.14.
+- `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
+  `ist_tick`.
