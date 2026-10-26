@@ -354,6 +354,134 @@ Proof.
   - cbn [fst snd]. split; [apply bfresh_subst; assumption | reflexivity].
 Qed.
 
+(** ** Superadditive growth
+
+    [gok i g]: [g] is built from variable [i] by sums and products (and
+    products with what does not mention [i]), so it is superadditive in
+    [i]: [g(a) + g(b) <= g(a + b)]. [sdec i p]: [p] is at most a part that
+    does not mention [i] plus such a part. A fold's steps whose cost grows
+    so in the element's size add up to at most the part at the list's size,
+    since the elements' sizes add up to at most the list's. *)
+Fixpoint gok (i : nat) (g : bexp) : bool :=
+  match g with
+  | BC c => Nat.eqb c 0
+  | BV j => Nat.eqb j i
+  | BAdd a b => gok i a && gok i b
+  | BMul a b => (gok i a && (gok i b || negb (bment i b))) || (negb (bment i a) && gok i b)
+  | _ => false
+  end.
+
+Lemma gok_add : forall i a b, gok i a = true -> gok i b = true -> gok i (BAdd a b) = true.
+Proof. intros i a b Ha Hb. cbn [gok]. rewrite Ha, Hb. reflexivity. Qed.
+
+Lemma gok_mul : forall i a b, gok i a = true -> gok i b = true -> gok i (BMul a b) = true.
+Proof. intros i a b Ha Hb. cbn [gok]. rewrite Ha, Hb. reflexivity. Qed.
+
+Lemma gok_mul_l : forall i a b, bment i a = false -> gok i b = true -> gok i (BMul a b) = true.
+Proof. intros i a b Ha Hb. cbn [gok]. rewrite Ha, Hb. cbn [negb andb]. apply orb_true_r. Qed.
+
+Lemma gok_mul_r : forall i a b, gok i a = true -> bment i b = false -> gok i (BMul a b) = true.
+Proof. intros i a b Ha Hb. cbn [gok]. rewrite Ha, Hb. cbn [negb andb]. rewrite orb_true_r. reflexivity. Qed.
+
+Lemma gok_sadd : forall g i s a b, gok i g = true ->
+  beval (upd s i a) g + beval (upd s i b) g <= beval (upd s i (a + b)) g.
+Proof.
+  induction g as [c|j|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1]; intros i s a b H; cbn [gok] in H; try discriminate.
+  - apply Nat.eqb_eq in H. subst. cbn. lia.
+  - apply Nat.eqb_eq in H. subst. cbn [beval]. unfold upd. rewrite Nat.eqb_refl. lia.
+  - apply andb_true_iff in H as [H1 H2]. cbn [beval]. pose proof (IH1 i s a b H1). pose proof (IH2 i s a b H2). lia.
+  - cbn [beval]. apply orb_true_iff in H as [H | H]; apply andb_true_iff in H as [H1 H2].
+    + pose proof (IH1 i s a b H1) as A. apply orb_true_iff in H2 as [H2 | H2].
+      * pose proof (IH2 i s a b H2) as B.
+        assert ((beval (upd s i a) g1 + beval (upd s i b) g1) * (beval (upd s i a) g2 + beval (upd s i b) g2) <=
+                beval (upd s i (a + b)) g1 * beval (upd s i (a + b)) g2) by (apply Nat.mul_le_mono; assumption).
+        nia.
+      * apply negb_true_iff in H2.
+        rewrite (beval_upd_noment g2 i a s H2), (beval_upd_noment g2 i b s H2), (beval_upd_noment g2 i (a + b) s H2).
+        assert ((beval (upd s i a) g1 + beval (upd s i b) g1) * beval s g2 <= beval (upd s i (a + b)) g1 * beval s g2)
+          by (apply Nat.mul_le_mono_r; exact A). nia.
+    + apply negb_true_iff in H1.
+      rewrite (beval_upd_noment g1 i a s H1), (beval_upd_noment g1 i b s H1), (beval_upd_noment g1 i (a + b) s H1).
+      pose proof (IH2 i s a b H2) as B.
+      assert (beval s g1 * (beval (upd s i a) g2 + beval (upd s i b) g2) <= beval s g1 * beval (upd s i (a + b)) g2)
+        by (apply Nat.mul_le_mono_l; exact B). nia.
+Qed.
+
+Fixpoint sdec (i : nat) (p : bexp) : bexp * bexp :=
+  if negb (bment i p) then (p, BC 0) else
+  match p with
+  | BC _ => (p, BC 0)
+  | BV _ => (BC 0, p)
+  | BAdd a b => let (a1, g1) := sdec i a in let (a2, g2) := sdec i b in (BAdd a1 a2, BAdd g1 g2)
+  | BMul a b => let (a1, g1) := sdec i a in let (a2, g2) := sdec i b in
+                (BMul a1 a2, BAdd (BAdd (BMul a1 g2) (BMul g1 a2)) (BMul g1 g2))
+  | BMax a b => let (a1, g1) := sdec i a in let (a2, g2) := sdec i b in (BMax a1 a2, BAdd g1 g2)
+  | BW a => let (a1, g1) := sdec i a in (BAdd (BC 1) a1, g1)
+  end.
+
+Lemma sdec_spec : forall p i, bment i (fst (sdec i p)) = false /\ gok i (snd (sdec i p)) = true /\
+  forall s, beval s p <= beval s (fst (sdec i p)) + beval s (snd (sdec i p)).
+Proof.
+  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1]; intros i; cbn [sdec].
+  - cbn [bment negb fst snd gok]. split; [reflexivity | split; [reflexivity | intros s; cbn [beval]; lia]].
+  - cbn [bment]. destruct (Nat.eqb i j) eqn:E; cbn [negb fst snd].
+    + apply Nat.eqb_eq in E. subst j. cbn [bment gok]. rewrite Nat.eqb_refl.
+      split; [reflexivity | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + cbn [bment gok]. rewrite E. split; [reflexivity | split; [reflexivity | intros s; cbn [beval]; lia]].
+  - destruct (negb (bment i (BAdd p1 p2))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). specialize (IH2 i).
+      destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2]. cbn [fst snd] in *.
+      destruct IH1 as [N1 [G1 B1]], IH2 as [N2 [G2 B2]].
+      split; [cbn [bment]; rewrite N1, N2; reflexivity |]. split; [apply gok_add; assumption |].
+      intros s. specialize (B1 s). specialize (B2 s). cbn [beval]. lia.
+  - destruct (negb (bment i (BMul p1 p2))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). specialize (IH2 i).
+      destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2]. cbn [fst snd] in *.
+      destruct IH1 as [N1 [G1 B1]], IH2 as [N2 [G2 B2]].
+      split; [cbn [bment]; rewrite N1, N2; reflexivity |].
+      split; [apply gok_add; [apply gok_add; [apply gok_mul_l | apply gok_mul_r] | apply gok_mul]; assumption |].
+      intros s. specialize (B1 s). specialize (B2 s). cbn [beval].
+      assert (beval s p1 * beval s p2 <= (beval s a1 + beval s g1) * (beval s a2 + beval s g2)) by (apply Nat.mul_le_mono; assumption).
+      nia.
+  - destruct (negb (bment i (BMax p1 p2))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). specialize (IH2 i).
+      destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2]. cbn [fst snd] in *.
+      destruct IH1 as [N1 [G1 B1]], IH2 as [N2 [G2 B2]].
+      split; [cbn [bment]; rewrite N1, N2; reflexivity |]. split; [apply gok_add; assumption |].
+      intros s. specialize (B1 s). specialize (B2 s). cbn [beval]. lia.
+  - destruct (negb (bment i (BW p1))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). destruct (sdec i p1) as [a1 g1]. cbn [fst snd] in *. destruct IH1 as [N1 [G1 B1]].
+      split; [cbn [bment orb]; exact N1 |]. split; [exact G1 |].
+      intros s. specialize (B1 s). cbn [beval]. pose proof (wds_le (beval s p1)). lia.
+Qed.
+
+Lemma sdec_fresh : forall p i n, bfresh n p = true -> bfresh n (fst (sdec i p)) = true /\ bfresh n (snd (sdec i p)) = true.
+Proof.
+  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1]; intros i n F; cbn [sdec].
+  - cbn [bment negb fst snd]. auto.
+  - cbn [bment]. destruct (Nat.eqb i j); cbn [negb fst snd]; auto.
+  - cbn [bfresh] in F. apply andb_true_iff in F as [F1 F2].
+    destruct (negb (bment i (BAdd p1 p2))); [cbn [fst snd bfresh]; rewrite F1, F2; auto |].
+    specialize (IH1 i n F1). specialize (IH2 i n F2). destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2].
+    cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1], IH2 as [A2 B2]. rewrite A1, A2, B1, B2. auto.
+  - cbn [bfresh] in F. apply andb_true_iff in F as [F1 F2].
+    destruct (negb (bment i (BMul p1 p2))); [cbn [fst snd bfresh]; rewrite F1, F2; auto |].
+    specialize (IH1 i n F1). specialize (IH2 i n F2). destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2].
+    cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1], IH2 as [A2 B2]. rewrite A1, A2, B1, B2. auto.
+  - cbn [bfresh] in F. apply andb_true_iff in F as [F1 F2].
+    destruct (negb (bment i (BMax p1 p2))); [cbn [fst snd bfresh]; rewrite F1, F2; auto |].
+    specialize (IH1 i n F1). specialize (IH2 i n F2). destruct (sdec i p1) as [a1 g1], (sdec i p2) as [a2 g2].
+    cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1], IH2 as [A2 B2]. rewrite A1, A2, B1, B2. auto.
+  - cbn [bfresh] in F.
+    destruct (negb (bment i (BW p1))); [cbn [fst snd bfresh]; rewrite F; auto |].
+    specialize (IH1 i n F). destruct (sdec i p1) as [a1 g1]. cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1].
+    rewrite A1, B1. auto.
+Qed.
+
 (** ** The words of an integer, as computed *)
 
 Lemma below_iff : forall x k, (0 < x)%N -> below x k = true <-> (N.log2 x + 1 < 64 * k)%N.
@@ -1423,7 +1551,9 @@ Qed.
     grows, per step, by an amount that does not depend on itself ([lins]),
     and what grows linearly in the element's size adds up to at most the
     list's size ([ldsplit]); the final bounds must not depend on one another
-    in a circle ([fcheck]). [eb] is the body's analysis. *)
+    in a circle ([fcheck]). The steps' costs add up to at most their part
+    that does not depend on the element for each step, and their part that
+    does at the list's size ([sdec]). [eb] is the body's analysis. *)
 Definition fold_try (n : nat) (G : list (string * shape)) (sl : shape) (cl : bexp) (s0 : shape) (ci : bexp)
     (x acc : string) (eb : nat -> list (string * shape) -> option (shape * bexp)) : option (shape * bexp) :=
   let m := nleaves s0 in
@@ -1439,8 +1569,8 @@ Definition fold_try (n : nat) (G : list (string * shape)) (sl : shape) (cl : bex
               let F := iter (S m) (fstep n bl I D) I in
               if fcheck n bl I D F then
                 Some (fill s0 F,
-                      BAdd (BC 2) (BAdd cl (BAdd ci (BMul bl (BAdd (BC 1)
-                        (msubst n F (BAdd (fst (ldsplit (n + m) bl cb)) (snd (ldsplit (n + m) bl cb)))))))))
+                      BAdd (BC 2) (BAdd cl (BAdd ci (BAdd (BMul bl (BAdd (BC 1) (msubst n F (fst (sdec (n + m) cb)))))
+                        (msubst n F (bsubst (n + m) bl (snd (sdec (n + m) cb))))))))
               else None
           | None => None
           end
@@ -1678,7 +1808,10 @@ Proof.
   match type of HF with fcheck _ _ _ _ ?f = true => set (F := f) in * end.
   destruct (fcheck_spec _ _ _ _ _ HF) as [LF [FF EF]].
   destruct (Heb _ _ _ _ Hbd HG') as [Fsb Fcb].
-  destruct (ldsplit_fresh (n + m) (flat sl) cb Fcb Fbl) as [Fa Fx].
+  destruct (sdec_fresh cb (n + m) (S (n + m)) Fcb) as [Fa0 Fg0].
+  destruct (sdec_spec cb (n + m)) as [Na _].
+  assert (Fa : bfresh (n + m) (fst (sdec (n + m) cb)) = true) by (apply bfresh_drop; assumption).
+  assert (Fx : bfresh (n + m) (bsubst (n + m) (flat sl) (snd (sdec (n + m) cb))) = true) by (apply bfresh_subst; assumption).
   split.
   - apply fill_fresh. exact FF.
   - assert (Hm : forall p, bfresh (n + m) p = true -> bfresh n (msubst n F p) = true).
@@ -1777,6 +1910,34 @@ Proof.
       * intros w Hw; discriminate.
 Qed.
 
+(** A fold whose steps cost [CA] plus [G] of the element's size each, with
+    [G] superadditive. *)
+Lemma fold_inv3 : forall ev evo vi (P : nat -> nat -> value -> Prop) SL CA (G : nat -> nat),
+  (forall a b, G a + G b <= G (a + b)) ->
+  P 0 0 vi ->
+  (forall t s h va, vsize h <= SL -> t < SL -> s < SL -> P t s va ->
+     costs_le (ev h va) (evo h va) (CA + G (vsize h)) /\ (forall w, evo h va = Some w -> P (S t) (s + vsize h) w)) ->
+  forall vl, vsize vl <= SL ->
+  costs_le (fold_b ev vi vl) (fold_o evo vi vl) (1 + vsize vl * (1 + CA) + G (esum vl)) /\
+  (forall w, fold_o evo vi vl = Some w -> P (vlen vl) (esum vl) w).
+Proof.
+  intros ev evo vi P SL CA G HG H0 Hev.
+  induction vl as [| | | | | | | | h _ t IHt]; intros Hl; cbn [fold_b fold_o vlen esum];
+    try (split; [eapply le_weaken; [bstep; bstep | cbn [vsize]; lia] | intros w Hw; discriminate]; fail).
+  - split; [eapply le_weaken; [bstep; bstep | cbn [vsize]; lia] | intros w Hw; inversion Hw; subst; exact H0].
+  - cbn [vsize] in Hl. pose proof (vsize_pos h). pose proof (vlen_esum t). pose proof (HG (vsize h) (esum t)) as Gs.
+    destruct (IHt ltac:(lia)) as [Ct St].
+    destruct (fold_o evo vi t) as [va|] eqn:Et; try rewrite Et in Ct.
+    + specialize (St va eq_refl).
+      destruct (Hev (vlen t) (esum t) h va ltac:(lia) ltac:(lia) ltac:(lia) St) as [Cb Sb].
+      split.
+      * eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ct | exact Cb] | cbn [vsize]; nia].
+      * intros w Hw. specialize (Sb w Hw). replace (vsize h + esum t) with (esum t + vsize h) by lia. exact Sb.
+    + split.
+      * eapply le_weaken; [bstep; apply rbind_none_le; exact Ct | cbn [vsize]; nia].
+      * intros w Hw; discriminate.
+Qed.
+
 (** A fold whose body keeps an invariant [P] step by step. *)
 Lemma fold_inv : forall ev evo vi (P : nat -> value -> Prop) SL CB,
   P 0 vi ->
@@ -1845,9 +2006,16 @@ Proof.
   set (Ak := fun k => beval sg (msubst n F (fst (ldsplit (n + m) bl (nth k R (BC 0)))))).
   set (Bk := fun k => beval sg (msubst n F (snd (ldsplit (n + m) bl (nth k R (BC 0)))))).
   set (sgF := aset sg n (map (beval sg) F)).
-  set (CA := beval sg (msubst n F (fst (ldsplit (n + m) bl cb)))).
-  set (CX := beval sg (msubst n F (snd (ldsplit (n + m) bl cb)))).
-  assert (EC : beval sg c = 2 + (beval sg cl + (beval sg ci + Lb * (1 + (CA + CX))))) by (rewrite <- Ec; reflexivity).
+  set (CA := beval sg (msubst n F (fst (sdec (n + m) cb)))).
+  set (Gx := fun y => beval (upd sgF (n + m) y) (snd (sdec (n + m) cb))).
+  assert (LbF : beval sgF bl = Lb).
+  { unfold Lb. apply (beval_agree bl n); [exact Fbl |]. intros q Hq. unfold sgF. apply aset_below, Hq. }
+  assert (EC : beval sg c = 2 + (beval sg cl + (beval sg ci + (Lb * (1 + CA) + Gx Lb)))).
+  { assert (EG : beval sg (msubst n F (bsubst (n + m) bl (snd (sdec (n + m) cb)))) = Gx Lb).
+    { rewrite msubst_eval, beval_subst. unfold Gx. f_equal. f_equal. exact LbF. }
+    rewrite <- EG, <- Ec. reflexivity. }
+  assert (GS : forall a b, Gx a + Gx b <= Gx (a + b)).
+  { intros a b. unfold Gx. apply gok_sadd. apply (sdec_spec cb (n + m)). }
   assert (Fk : forall k, k < m -> beval sg (nth k F (BC 0)) = Ik k + Lb * (Ak k + Bk k)).
   { intros k Hk. rewrite (EF k Hk). cbn [beval].
     assert (ED : nth k D (BC 0) = BAdd (fst (ldsplit (n + m) bl (nth k R (BC 0)))) (snd (ldsplit (n + m) bl (nth k R (BC 0))))).
@@ -1858,7 +2026,7 @@ Proof.
   set (P := fun t s va => exists cs, vcomps s0 va = Some cs /\
               forall k, k < m -> lok (kd k) (nth k cs VUnit) (Ik k + t * Ak k + s * Bk k)).
   assert (Hev : forall t s h va, vsize h <= Lb -> t < Lb -> s < Lb -> P t s va ->
-    costs_le (eval_b ((x, h) :: (acc, va) :: E) body) (eval ((x, h) :: (acc, va) :: E) body) (CA + CX * vsize h) /\
+    costs_le (eval_b ((x, h) :: (acc, va) :: E) body) (eval ((x, h) :: (acc, va) :: E) body) (CA + Gx (vsize h)) /\
     (forall w, eval ((x, h) :: (acc, va) :: E) body = Some w -> P (S t) (s + vsize h) w)).
   { intros t s1 h va Hh Ht Hs [cs [Vcs Bcs]].
     pose proof (vcomps_len _ _ _ Vcs) as Lcs. fold m in Lcs.
@@ -1899,10 +2067,10 @@ Proof.
     destruct (IHbody _ _ _ _ Hbd HG' _ _ HE') as [Cb Sb].
     split.
     - eapply le_weaken; [exact Cb |].
-      destruct (ldsplit_spec (n + m) bl cb sgb NblX ltac:(rewrite AtX, Lbb; exact Hh)) as [Na [Nx Bc]].
-      rewrite AtX in Bc. pose proof (NoX _ Na). pose proof (NoX _ Nx).
-      assert (beval sgb (snd (ldsplit (n + m) bl cb)) * vsize h <= CX * vsize h) by (apply Nat.mul_le_mono_r; exact H0).
-      unfold CA, CX. lia.
+      destruct (sdec_spec cb (n + m)) as [Na [_ Bc]]. specialize (Bc sgb). pose proof (NoX _ Na).
+      assert (beval sgb (snd (sdec (n + m) cb)) <= Gx (vsize h)).
+      { unfold Gx. apply beval_mono. intros q. unfold sgb, upd. destruct (Nat.eqb q (n + m)); [lia | apply Le]. }
+      unfold CA. lia.
     - intros w Hw. specialize (Sb w Hw).
       destruct (comps_fits _ _ _ _ _ Sb HC) as [cs' [Vcs' Bcs']].
       exists cs'. split; [exact Vcs' |].
@@ -1923,9 +2091,11 @@ Proof.
       { destruct (comps_fits _ _ _ _ _ (Si vi eq_refl) (comps_self s0)) as [cs [Vcs Bcs]].
         exists cs. split; [exact Vcs |]. intros k Hk. specialize (Bcs k Hk).
         apply (lok_mono _ _ _ _ Bcs). unfold Ik. lia. }
-      destruct (fold_inv2 (fun h va => eval_b ((x, h) :: (acc, va) :: E) body)
-                 (fun h va => eval ((x, h) :: (acc, va) :: E) body) vi P Lb CA CX P0 Hev vl Svl)
+      destruct (fold_inv3 (fun h va => eval_b ((x, h) :: (acc, va) :: E) body)
+                 (fun h va => eval ((x, h) :: (acc, va) :: E) body) vi P Lb CA Gx GS P0 Hev vl Svl)
         as [Cf Sf].
+      assert (Gx (esum vl) <= Gx Lb).
+      { unfold Gx. apply beval_mono. intros q. unfold upd. destruct (Nat.eqb q (n + m)); [pose proof (vlen_esum vl); lia | lia]. }
       split.
       * eapply le_weaken; [bstep; eapply rbind_some_le; [exact Cl |];
            eapply rbind_some_le; [exact Ci | exact Cf] |].

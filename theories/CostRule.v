@@ -438,6 +438,59 @@ Proof.
   injection H as <-. cbn. f_equal. apply IH. reflexivity.
 Qed.
 
+(** An aggregate's group keys are a key of what it makes: one fact per group. *)
+Lemma nodup_fst_eq : forall {A B : Type} (l : list (A * B)) a b, NoDup (map fst l) -> In a l -> In b l -> fst a = fst b -> a = b.
+Proof.
+  intros A B. induction l as [|c l IH]; intros a b Hn Ha Hb Hab; [destruct Ha |]. cbn [map] in Hn. inversion Hn as [|x y Hc Hl]; subst.
+  destruct Ha as [<- | Ha], Hb as [<- | Hb]; [reflexivity | | | exact (IH a b Hl Ha Hb Hab)].
+  - exfalso. apply Hc. rewrite Hab. apply in_map, Hb.
+  - exfalso. apply Hc. rewrite <- Hab. apply in_map, Ha.
+Qed.
+
+Lemma kproj_seq_app : forall k l, kproj (seq 0 (length k)) (k ++ l) = map Some k.
+Proof.
+  intros k l. unfold kproj. induction k as [|a k IH]; [reflexivity |].
+  cbn [length seq map app nth_error]. f_equal. rewrite <- seq_shift, map_map. cbn [nth_error]. exact IH.
+Qed.
+
+Lemma map_some_inj : forall {A : Type} (a b : list A), map Some a = map Some b -> a = b.
+Proof.
+  intros A. induction a as [|x a IH]; intros [|y b] H; cbn [map] in H; try discriminate; [reflexivity |].
+  injection H as -> H. f_equal. apply IH, H.
+Qed.
+
+Lemma apply_agg_key_fun : forall h ps n, (forall k v, In (k, v) ps -> length k = n) ->
+  forall f g, In f (apply_agg_ps h ps) -> In g (apply_agg_ps h ps) -> kproj (seq 0 n) (snd f) = kproj (seq 0 n) (snd g) -> f = g.
+Proof.
+  intros h ps n Hn f g Hf Hg Hp. unfold apply_agg_ps in Hf, Hg. destruct ps as [|[k0 v0] ps']; [destruct Hf |].
+  destruct (forallb _ _).
+  - destruct Hf as [<- | []], Hg as [<- | []]. reflexivity.
+  - set (ps := (k0, v0) :: ps') in *.
+    assert (Hs : StronglySorted key_le (ksort ps)) by (apply Sorted_StronglySorted; [intros a b c; apply key_le_trans | apply ksort_sorted]).
+    destruct (runs_spec _ Hs) as [_ [_ [Hlt _]]]. destruct (runs_parts (ksort ps)) as [RK _].
+    apply in_map_iff in Hf as [[k1 vs1] [<- Hf]]. apply in_map_iff in Hg as [[k2 vs2] [<- Hg]]. cbn [snd fst] in Hp.
+    assert (L : forall k vs, In (k, vs) (runs (ksort ps)) -> length k = n).
+    { intros k vs H. destruct (RK _ H) as [v Hv]. cbn [fst] in Hv. apply (Hn k v). eapply Permutation_in; [apply ksort_perm | exact Hv]. }
+    rewrite <- (L k1 vs1 Hf), kproj_seq_app in Hp. rewrite (L k1 vs1 Hf), <- (L k2 vs2 Hg), kproj_seq_app in Hp.
+    apply map_some_inj in Hp. subst k2.
+    assert (E : (k1, vs1) = (k1, vs2)) by (apply (nodup_fst_eq _ _ _ (runs_keys_nodup _ Hlt) Hf Hg); reflexivity).
+    injection E as <-. reflexivity.
+Qed.
+
+Lemma agg_key_fun : forall r m e, copy_of r = None -> ragg r = Some e ->
+  forall f g, In f (plan_out m (compile_rule r)) -> In g (plan_out m (compile_rule r)) ->
+  kproj (seq 0 (length (head_args r))) (snd f) = kproj (seq 0 (length (head_args r))) (snd g) -> f = g.
+Proof.
+  intros r m e Hcp Ha f g Hf Hg Hp. rewrite plan_out_eq in Hf, Hg. unfold flat_out in Hf, Hg. rewrite Hcp in Hf, Hg.
+  unfold rule_of in Hf, Hg. rewrite Ha in Hf, Hg.
+  refine (apply_agg_key_fun (head r) (pairs_of (eval_body_ix (ix_rels [] (body r)) (body_rels (body r)) (mk_index m []) [] (body r) []) r e) (length (head_args r)) _ f g Hf Hg Hp).
+  intros k v Hkv. unfold pairs_of in Hkv. apply in_flat_map in Hkv as [E [_ Hkv]].
+  destruct (eval_exprs E (head_args r)) as [k1|] eqn:Ek; [| contradiction].
+  destruct (eval E e) as [v1|]; [| contradiction]. destruct Hkv as [Eq | []]. injection Eq as <- <-.
+  exact (eval_exprs_len _ _ _ Ek).
+Qed.
+
+
 Lemma cbody_rels : forall ls rels cx st, In st (fst (cbody rels cx ls)) ->
   match st with PScan r _ _ | PNot r _ _ => In r (body_rels ls) | _ => True end.
 Proof.

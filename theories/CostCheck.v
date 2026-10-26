@@ -55,13 +55,15 @@ Qed.
 (** The relations an event gives at most one fact of ([Platform.expand_event]);
     a tick's inputs are checked to have no more ([inputs_okb]), so this list
     only makes the bound tighter. *)
-Definition one_per_event : list rel := ["tick"; "time"; "request"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_close"]%string.
+Definition one_per_event : list rel := ["tick"; "time"; "request"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_close"; "random"]%string.
 
 (** Keys of the platform's input relations: an event gives at most one fact
-    of [segment], [form] and [ws_arg] per position or name
-    ([Platform.expand_event]); a tick's inputs are checked to keep them
-    ([inputs_okb]), so this list too only makes the bound tighter. *)
-Definition input_keys : list (rel * list nat) := [("segment", [0; 1]%nat); ("form", [0; 1]%nat); ("ws_arg", [0; 1]%nat)]%string.
+    of [segment], [form], [ws_arg], [header] and [cookie] per position or
+    name ([Static.pos_keys], [Static.platform_keys_hold]); a tick's inputs
+    are checked to keep them ([inputs_okb]), so this list too only makes the
+    bound tighter. *)
+Definition input_keys : list (rel * list nat) :=
+  [("segment", [0; 1]%nat); ("form", [0; 1]%nat); ("ws_arg", [0; 1]%nat); ("header", [0; 1]%nat); ("cookie", [0; 1]%nat)]%string.
 
 (** The limits: the largest value, the facts of a tick's inputs, the
     state's facts, the inputs' facts of each relation (one for those of
@@ -122,10 +124,10 @@ Qed.
 Lemma len_okb : forall sg i (n : nat), N.leb (N.of_nat n) (sg i) = true -> (n <= toNat sg i)%nat.
 Proof. intros sg i n H. apply N.leb_le in H. unfold toNat. lia. Qed.
 
-Lemma keys_okb_ok : forall keys d, keys_okb keys d = true -> skeys (an_kz keys) d.
+Lemma keys_okb_ok : forall keys d, keys_okb keys d = true -> skeys (an_ukz keys) d.
 Proof.
   intros keys d H. apply skeys_check. intros r K HK. unfold keys_okb in H. rewrite forallb_forall in H.
-  apply (H (r, K)), an_kz_in, HK.
+  apply (H (r, K)), an_ukz_in, HK.
 Qed.
 
 Lemma ints_okb_ok : forall cp lims sg d, ints_okb cp lims sg d = true -> ints_ok cp lims (toNat sg) d.
@@ -151,7 +153,7 @@ Qed.
 Lemma commit_okb_ok : forall cp keys lims sg s' adds, commit_okb cp keys lims sg s' adds = true -> commit_ok cp keys lims (toNat sg) s' adds.
 Proof.
   intros cp keys lims sg s' adds H. unfold commit_okb in H. apply andb_true_iff in H as [Hk H]. split.
-  { intros r K HK. rewrite forallb_forall in Hk. apply (Hk (r, K)), an_kz_in, HK. }
+  { intros r K HK. rewrite forallb_forall in Hk. apply (Hk (r, K)), an_ukz_in, HK. }
   destruct adds as [|a adds]; [left; reflexivity | right].
   apply andb_true_iff in H as [H Hi]. apply andb_true_iff in H as [Hl H]. split; [apply len_okb, Hl |].
   split; [| apply ints_okb_ok, Hi].

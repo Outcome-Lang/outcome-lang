@@ -3134,6 +3134,8 @@ val ldec : int -> bexp -> (bexp * bexp) option
 
 val ldsplit : int -> bexp -> bexp -> bexp * bexp
 
+val sdec : int -> bexp -> bexp * bexp
+
 val usize : unop -> bexp -> bexp
 
 val ucost : unop -> bexp -> bexp
@@ -5678,6 +5680,8 @@ val rbound :
   shape) -> int -> int -> int -> int -> bexp -> rule ->
   ((bexp * bexp) * bexp) option
 
+val rcol : (rel -> int -> shape) -> int -> rule -> int -> shape
+
 val rsols :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> rule -> bexp
@@ -5875,6 +5879,10 @@ val stratB :
   (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> (rule ->
   (bexp * bexp) * bexp) -> bexp -> splan -> bexp
 
+val joinl : shape -> shape list -> shape
+
+val strat_okb : splan list -> bool
+
 val rbd : ((bexp * bexp) * bexp) option -> (bexp * bexp) * bexp
 
 val nbd :
@@ -5916,9 +5924,29 @@ val an_iz : cplan -> bexp
 
 val col_lim : cplan -> ((rel * int) * int) list -> rel -> int -> int option
 
+val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape
+
+val rcolz : cplan -> (rel -> int -> shape) -> rule -> int -> shape
+
+val hcol : cplan -> (rel -> int -> shape) -> splan -> rel -> int -> shape
+
+val tcol :
+  cplan -> ((rel * int) * int) list -> (rel * shape list) list -> rel -> int
+  -> shape
+
+val tab_upto :
+  cplan -> ((rel * int) * int) list -> (rel * shape list) list -> splan list
+  -> (rel * shape list) list
+
+val an_tab : cplan -> ((rel * int) * int) list -> (rel * shape list) list
+
 val an_cs : cplan -> ((rel * int) * int) list -> rel -> int -> shape
 
-val an_kz : (rel * int list) list -> rel -> int list list
+val an_ukz : (rel * int list) list -> rel -> int list list
+
+val agg_key : cplan -> rel -> int list list
+
+val an_kz : cplan -> (rel * int list) list -> rel -> int list list
 
 val an_rb :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->

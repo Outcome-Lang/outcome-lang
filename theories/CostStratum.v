@@ -223,7 +223,9 @@ Qed.
 Theorem stratum_le : forall ct sz ct' sz' kz cols A L MCc n sg KS sp m rb lg lgs fuel,
   (forall k, In k KS -> vsize k <= L) ->
   mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m ->
-  (forall h, In h (sp_heads sp) -> kz h = []) -> sp_own sp = false ->
+  (* a head's keys: an aggregate's, when it is the head's only rule *)
+  (forall h K, In h (sp_heads sp) -> In K (kz h) -> exists r e, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\
+     ragg r = Some e /\ K = seq 0 (length (head_args r))) -> sp_own sp = false ->
   (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
   (forall r, In r (sp_rules sp) -> rbound ct sz kz cols A L MCc n (lg r) r = Some (rb r)) ->
   (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg (lg r)) ->
@@ -343,10 +345,22 @@ Proof.
       * intros [fr fvs] Hf Ef. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
         destruct (Ho _ Hf') as [Efr _]. cbn [fst] in *. apply Hh. rewrite <- Ef, Efr. apply (Hr r Hin).
   - apply msorted_add, msorted_index, Hs.
-  - (* keys: the stratum adds facts only to its heads, which have none *)
-    apply kfun_add_other; [apply kfun_index, Hkf |]. intros f K Hf HK.
-    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef _].
-    rewrite Ef, (Hkh _ (proj1 (proj2 (Hr r Hin)))) in HK. exact HK.
+  - (* keys: the stratum adds facts only to its heads, whose keys are an aggregate's *)
+    intros x K f g HK Hf Hg Hp.
+    destruct (in_dec string_dec x (sp_heads sp)) as [Hh | Hh].
+    + destruct (Hkh x K Hh HK) as [r [e [Hfl [Ha EK]]]]. subst K.
+      assert (Hcp : copy_of r = None).
+      { destruct (copy_of r) as [[y j]|] eqn:E; [| reflexivity]. destruct (copy_of_spec r y j E) as [Ha' _]. congruence. }
+      assert (Fr : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> In f0 (plan_out m1 (compile_rule r))).
+      { intros f0 Hf0. apply in_rm_add in Hf0; [| exact W1]. destruct Hf0 as [Hf0 | [Hf0 Ef0]].
+        - unfold m1 in Hf0. rewrite rm_get_index, (Hempty x Hh) in Hf0. destruct Hf0.
+        - destruct (Houts f0 Hf0) as [r0 [Hin0 Hf0']]. destruct (Hpo r0 Hin0) as [_ [_ Ho]]. destruct (Ho f0 Hf0') as [Ef' _].
+          rewrite (Hfl r0 Hin0 ltac:(rewrite <- Ef'; exact Ef0)) in Hf0'. exact Hf0'. }
+      exact (agg_key_fun r m1 e Hcp Ha f g (Fr f Hf) (Fr g Hg) Hp).
+    + assert (Hox : forall f0, In f0 outs -> fst f0 <> x).
+      { intros f0 Hf0 E. destruct (Houts f0 Hf0) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+        destruct (Ho f0 Hf') as [Ef _]. apply Hh. rewrite <- E, Ef. apply (Hr r Hin). }
+      rewrite rm_get_add_other in Hf, Hg by exact Hox. exact (kfun_index kz (sp_ix sp) m Hkf x K f g HK Hf Hg Hp).
   - (* columns: each rule's outputs fit its head's shapes *)
     apply cfits_add; [apply W1 | apply cfits_index, Hcf |]. intros f Hf k v Hk.
     destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf Cf]]].
