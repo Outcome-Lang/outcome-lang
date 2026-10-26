@@ -45,6 +45,7 @@ theories/CostRmap.v
 theories/CostExpr.v
 theories/CostPlan.v
 theories/CostAgg.v
+theories/CostRule.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
