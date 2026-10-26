@@ -280,7 +280,7 @@ Proof.
   destruct ps as [m dty]. destruct Hps as [Ss [W Hc]]. cbn [ps_map ps_dirty] in *.
   destruct dty as [ch|].
   - destruct Hc as [Hsep [A [Hnh _]]].
-    rewrite Hp. cbn [ip_hs iplan_of].
+    unfold ist_plan. rewrite Hp. cbn [Plan.cplan_of Plan.cp_ip ip_hs iplan_of].
     destruct (mem r (flat_map heads (strata (ist_prog i)))) eqn:Hm.
     + apply mem_iff in Hm.
       destruct (rows_of r (ist_db i)) as [|f l] eqn:Er; [reflexivity |].

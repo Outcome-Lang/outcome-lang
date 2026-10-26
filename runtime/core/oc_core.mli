@@ -4334,8 +4334,103 @@ val itick_go :
 
 val itick : iplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
-type ist = { ist_plan : iplan; ist_fuel : int; ist_wf : bool; ist_db : 
+val slot_of : string list -> string -> int option
+
+type cexpr =
+| CVar of int
+| CNone
+| CConst of value
+| CUn of unop * cexpr
+| CBin of binop * cexpr * cexpr
+| CPair of cexpr * cexpr
+| CFst of cexpr
+| CSnd of cexpr
+| CInl of cexpr
+| CInr of cexpr
+| CCase of cexpr * cexpr * cexpr
+| CIf of cexpr * cexpr * cexpr
+| CLet of cexpr * cexpr
+| CNil
+| CCons of cexpr * cexpr
+| CFold of cexpr * cexpr * cexpr
+
+val ceval : value list -> cexpr -> value option
+
+val cexp : string list -> expr -> cexpr
+
+val ceval_list : value list -> cexpr list -> value list option
+
+type colop =
+| OSkip
+| OConst of value
+| OSlot of int
+| OBind
+
+val exec_cols : colop list -> value list -> value list -> value list option
+
+val ccols : string list -> pat list -> colop list * string list
+
+type kref =
+| KNone
+| KConst of value
+| KSlot of int
+
+val kval : value list -> kref -> value option
+
+val ckey : rel list -> string list -> rel -> pat list -> kref
+
+type pstep =
+| PScan of rel * kref * colop list
+| PNot of rel * kref * colop list
+| PLet of cexpr
+| PIf of cexpr
+| PIn of cexpr
+
+type pplan = pstep list
+
+val pcands : rmap -> value list -> rel -> kref -> fact list
+
+val matches_c : rel -> colop list -> value list -> fact -> bool
+
+val exec : rmap -> pplan -> value list -> value list list
+
+val cbody : rel list -> string list -> literal list -> pplan * string list
+
+type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
+               pplan; pr_args : cexpr list; pr_agg : cexpr option;
+               pr_pos : rel list }
+
+val pos_rels0 : literal list -> rel list
+
+val compile_rule : rule -> prule
+
+val rel_empty : rmap -> rel -> bool
+
+val plan_out_go : rmap -> prule -> db
+
+val plan_out : rmap -> prule -> db
+
+val stratum_mp : int -> splan -> prule list -> rmap -> rmap option
+
+val run_strata_cp :
+  int -> (splan * prule list) list -> rset option -> rmap -> rmap option
+
+val plans_of : splan list -> (splan * prule list) list
+
+type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
+
+val cplan_of : prog -> cplan
+
+val citick_go :
+  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+val citick :
+  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
+
+type ist = { ist_cplan : cplan; ist_fuel : int; ist_wf : bool; ist_db : 
              db; ist_ps : pstate option }
+
+val ist_plan : ist -> iplan
 
 val ist_prog : ist -> prog
 
@@ -4769,89 +4864,3 @@ val msgs_for :
 
 val snap_step :
   cst -> rel -> (rel * int) option -> Big_int_Z.big_int -> string list
-
-val slot_of : string list -> string -> int option
-
-type cexpr =
-| CVar of int
-| CNone
-| CConst of value
-| CUn of unop * cexpr
-| CBin of binop * cexpr * cexpr
-| CPair of cexpr * cexpr
-| CFst of cexpr
-| CSnd of cexpr
-| CInl of cexpr
-| CInr of cexpr
-| CCase of cexpr * cexpr * cexpr
-| CIf of cexpr * cexpr * cexpr
-| CLet of cexpr * cexpr
-| CNil
-| CCons of cexpr * cexpr
-| CFold of cexpr * cexpr * cexpr
-
-val ceval : value list -> cexpr -> value option
-
-val cexp : string list -> expr -> cexpr
-
-val ceval_list : value list -> cexpr list -> value list option
-
-type colop =
-| OSkip
-| OConst of value
-| OSlot of int
-| OBind
-
-val exec_cols : colop list -> value list -> value list -> value list option
-
-val ccols : string list -> pat list -> colop list * string list
-
-type kref =
-| KNone
-| KConst of value
-| KSlot of int
-
-val kval : value list -> kref -> value option
-
-val ckey : rel list -> string list -> rel -> pat list -> kref
-
-type pstep =
-| PScan of rel * kref * colop list
-| PNot of rel * kref * colop list
-| PLet of cexpr
-| PIf of cexpr
-| PIn of cexpr
-
-type pplan = pstep list
-
-val pcands : rmap -> value list -> rel -> kref -> fact list
-
-val matches_c : rel -> colop list -> value list -> fact -> bool
-
-val exec : rmap -> pplan -> value list -> value list list
-
-val cbody : rel list -> string list -> literal list -> pplan * string list
-
-type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan : 
-               pplan; pr_args : cexpr list; pr_agg : cexpr option }
-
-val compile_rule : rule -> prule
-
-val plan_out : rmap -> prule -> db
-
-val stratum_mp : int -> splan -> prule list -> rmap -> rmap option
-
-val run_strata_cp :
-  int -> (splan * prule list) list -> rset option -> rmap -> rmap option
-
-val plans_of : splan list -> (splan * prule list) list
-
-type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list }
-
-val cplan_of : prog -> cplan
-
-val citick_go :
-  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
-
-val citick :
-  cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option

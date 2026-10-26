@@ -28,9 +28,9 @@ theories/Partition.v
 theories/PLocal.v
 theories/Incr.v
 theories/IncrProof.v
+theories/Plan.v
 theories/IncrState.v
 theories/Carried.v
-theories/Plan.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

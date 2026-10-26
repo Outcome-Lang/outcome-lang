@@ -25,24 +25,25 @@
     fails a check is a full [tick]. *)
 
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan.
 Import ListNotations.
 
 Record ist : Type := mk_ist {
-  ist_plan : iplan;
+  ist_cplan : cplan;           (* the incremental plan, strata compiled ([Plan.v]) *)
   ist_fuel : nat;
   ist_wf : bool;               (* [wf_prog] of the plan's program *)
   ist_db : db;                 (* the state *)
   ist_ps : option pstate       (* standing for [ist_db], once there is one *)
 }.
 
+Definition ist_plan (i : ist) : iplan := cp_ip (ist_cplan i).
 Definition ist_prog (i : ist) : prog := ip_prog (ist_plan i).
 
 Definition ist_new (fuel : nat) (p : prog) (s : db) : ist :=
-  mk_ist (iplan_of p) fuel (wf_prog p) s None.
+  mk_ist (cplan_of p) fuel (wf_prog p) s None.
 
 Definition ist_with (i : ist) (s : db) : ist :=
-  mk_ist (ist_plan i) (ist_fuel i) (ist_wf i) s None.
+  mk_ist (ist_cplan i) (ist_fuel i) (ist_wf i) s None.
 
 (** The [pstate] an incremental tick starts from, if one applies. *)
 Definition ist_start (i : ist) : option pstate :=
@@ -85,9 +86,9 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
   if db_okb (decls (ist_prog i)) inputs then
     match ist_start i with
     | Some ps =>
-        match itick (ist_plan i) (ist_fuel i) ps inputs with
+        match citick (ist_cplan i) (ist_fuel i) ps inputs with
         | Some (ps', adds, dels, outs) =>
-            Some (mk_ist (ist_plan i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels) (Some ps'), adds, dels, outs)
+            Some (mk_ist (ist_cplan i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels) (Some ps'), adds, dels, outs)
         | None => None
         end
     | None => ist_full i inputs
@@ -97,7 +98,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
 (** ** The invariant *)
 
 Definition ist_ok (i : ist) : Prop :=
-  ist_plan i = iplan_of (ist_prog i) /\ ist_wf i = wf_prog (ist_prog i) /\
+  ist_cplan i = cplan_of (ist_prog i) /\ ist_wf i = wf_prog (ist_prog i) /\
   match ist_ps i with
   | Some ps => wf_prog (ist_prog i) = true /\ db_ok (decls (ist_prog i)) (ist_db i) /\
                pst_ok (ist_fuel i) (ist_prog i) ps (ist_db i)
@@ -153,14 +154,14 @@ Proof.
   destruct (ist_start i) as [ps|] eqn:Hs; [| exact Hfull].
   destruct (ist_start_ok i ps Hok Hs) as [Hwf [Hdb Hps]].
   pose proof (itick_spec (ist_fuel i) (ist_prog i) ps (ist_db i) inputs Hwf Hdb Hps) as Hi.
-  destruct Hok as [Hp [Hw _]]. rewrite <- Hp in Hi.
-  destruct (itick (ist_plan i) (ist_fuel i) ps inputs) as [[[[ps' adds] dels] outs]|]; [| exact Hi].
+  destruct Hok as [Hp [Hw _]]. rewrite <- citick_eq, <- Hp in Hi.
+  destruct (citick (ist_cplan i) (ist_fuel i) ps inputs) as [[[[ps' adds] dels] outs]|]; [| exact Hi].
   destruct Hi as [s' [Ht [Hps' [Ha Hd]]]].
   assert (Hdb' : apply_delta (ist_db i) adds dels = s').
   { rewrite Ha, Hd. apply apply_delta_spec; [exact (proj1 Hps) | eapply tick_sorted'; exact Ht]. }
   cbn [ist_db]. rewrite Hdb'.
   split; [exact Ht |]. refine (conj _ (conj eq_refl (conj eq_refl (conj Ha Hd)))).
-  unfold ist_ok, ist_prog in *. cbn [ist_plan ist_wf ist_ps ist_db ist_fuel].
+  unfold ist_ok, ist_prog, ist_plan in *. cbn [ist_cplan ist_wf ist_ps ist_db ist_fuel].
   split; [exact Hp |]. split; [exact Hw |]. split; [exact Hwf |]. split; [| exact Hps'].
   destruct (tick_sound _ _ _ _ _ _ Hwf Hdb (db_okb_ok _ _ Hin) Ht) as [H _]. exact H.
 Qed.

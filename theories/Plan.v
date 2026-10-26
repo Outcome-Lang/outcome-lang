@@ -373,7 +373,14 @@ Proof.
   cbn. rewrite H by (left; reflexivity). rewrite IH by (intros y Hy; apply H; right; exact Hy). reflexivity.
 Qed.
 
-Lemma map_flat_map : forall {A B C} (g : B -> C) (f : A -> list B) (l : list A),
+Lemma flat_map_nil_in : forall {A B} (f : A -> list B) (l : list A),
+  (forall x, In x l -> f x = []) -> flat_map f l = [].
+Proof.
+  intros A B f l H. induction l as [|x l IH]; [reflexivity |].
+  cbn. rewrite H by (left; reflexivity). apply IH. intros y Hy. apply H. right. exact Hy.
+Qed.
+
+Lemma map_flat_map :forall {A B C} (g : B -> C) (f : A -> list B) (l : list A),
   map g (flat_map f l) = flat_map (fun x => map g (f x)) l.
 Proof.
   intros A B C g f l. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite map_app, IH. reflexivity.
@@ -468,16 +475,36 @@ Record prule : Type := mk_prule {
   pr_copy : option (rel * nat);    (* a copy rule: its relation and arity *)
   pr_plan : pplan;
   pr_args : list cexpr;
-  pr_agg : option cexpr
+  pr_agg : option cexpr;
+  pr_pos : list rel                (* the relations of its positive atoms *)
 }.
+
+Fixpoint pos_rels (ls : list literal) : list rel :=
+  match ls with
+  | [] => []
+  | LPos r _ :: ls' => r :: pos_rels ls'
+  | _ :: ls' => pos_rels ls'
+  end.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
-  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)).
+  mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r))
+    (pos_rels (body r)).
 
-(** A compiled rule's output from a relation map (as [flat_out]: copy rules
-    take their relation's facts). *)
-Definition plan_out (m : rmap) (pr : prule) : db :=
+(** A relation with no facts in a map, decided from its entry alone (an
+    empty slice, with no index or the index of no facts). *)
+Definition rel_empty (m : rmap) (r : rel) : bool :=
+  match VMap.find (VStr r) m with
+  | None => true
+  | Some ([], None) => true
+  | Some ([], Some (IxTree IxLeaf [])) => true
+  | _ => false
+  end.
+
+(** A compiled rule's output from a relation map, when all of its positive
+    atoms' relations have facts (as [flat_out]: copy rules take their
+    relation's facts). *)
+Definition plan_out_go (m : rmap) (pr : prule) : db :=
   match pr_copy pr with
   | Some (x, n) => filter (fun f => PeanoNat.Nat.eqb (length (snd f)) n) (rm_get m (VStr x))
   | None =>
@@ -497,16 +524,84 @@ Definition plan_out (m : rmap) (pr : prule) : db :=
       end
   end.
 
+(** A rule one of whose positive atoms has no facts derives nothing: it is
+    not evaluated at all. *)
+Definition plan_out (m : rmap) (pr : prule) : db :=
+  if existsb (rel_empty m) (pr_pos pr) then [] else plan_out_go m pr.
+
+Lemma rel_empty_get : forall m r, rel_empty m r = true ->
+  rm_get m (VStr r) = [] /\ forall v, rm_first m (VPair (VStr r) v) = [].
+Proof.
+  intros m r H. unfold rel_empty in H. unfold rm_get, rm_first.
+  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|]; [| | split; [reflexivity | intros; reflexivity]].
+  - destruct fs; [| discriminate]. destruct ki as [t rest | l]; [| discriminate].
+    destruct t; [| discriminate]. destruct rest; [| discriminate].
+    split; [reflexivity | intros; reflexivity].
+  - destruct fs; [| discriminate]. split; [reflexivity | intros; reflexivity].
+Qed.
+
+Lemma eval_body_ix_empty : forall m rels srels ls E x ps,
+  In (LPos x ps) ls -> rel_empty m x = true ->
+  eval_body_ix rels srels (mk_index m []) [] ls E = [].
+Proof.
+  intros m rels srels ls. induction ls as [|l ls IH]; intros E x ps Hin He; [contradiction |].
+  destruct Hin as [Hl | Hin].
+  - subst l. cbn [eval_body_ix].
+    assert (C : cands rels srels (mk_index m []) [] E x ps = []).
+    { destruct (rel_empty_get m x He) as [G F]. unfold cands, ix_find, rel_find. cbn [ix_map].
+      destruct (if mem x rels then _ else None); [apply F |]. destruct (mem x srels); [exact G | reflexivity]. }
+    rewrite C. reflexivity.
+  - destruct l as [r ps' | r ps' | y e | e | y e]; cbn [eval_body_ix].
+    + apply flat_map_nil_in. intros f _. destruct (String.eqb (fst f) r); [| reflexivity].
+      destruct (match_pats E ps' (snd f)); [eapply IH; eassumption | reflexivity].
+    + destruct (existsb _ _); [reflexivity | eapply IH; eassumption].
+    + destruct (eval E e); [eapply IH; eassumption | reflexivity].
+    + destruct (eval E e) as [[]|]; try reflexivity. destruct b; [eapply IH; eassumption | reflexivity].
+    + destruct (eval E e); [| reflexivity]. apply flat_map_nil_in. intros w _. eapply IH; eassumption.
+Qed.
+
+Lemma pos_rels_in : forall ls x, In x (pos_rels ls) -> exists ps, In (LPos x ps) ls.
+Proof.
+  induction ls as [|l ls IH]; intros x H; [contradiction |].
+  destruct l as [r ps | r ps | y e | e | y e]; cbn in H.
+  - destruct H as [<- | H]; [exists ps; left; reflexivity |].
+    destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
+  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
+  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
+  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
+  - destruct (IH x H) as [ps' Hp]. exists ps'. right. exact Hp.
+Qed.
+
+(** What [plan_out]'s shortcut assumes: such a rule outputs nothing. *)
+Lemma flat_out_empty : forall m r x, In x (pos_rels (body r)) -> rel_empty m x = true -> flat_out m r = [].
+Proof.
+  intros m r x Hx He. destruct (pos_rels_in _ _ Hx) as [ps Hin]. unfold flat_out.
+  destruct (copy_of r) as [[y n]|] eqn:Hc.
+  - unfold copy_of in Hc. destruct (ragg r); [discriminate |].
+    destruct (body r) as [|[y' ps'| | | |] [|]]; try discriminate.
+    destruct (Rules.pvars ps') as [l|]; [| discriminate]. destruct (Rules.evars (head_args r)); [| discriminate].
+    destruct (String.eqb (head r) y' && Rules.distinct l && _); [| discriminate].
+    injection Hc as <- _. destruct Hin as [Hin | []]. injection Hin as <- _.
+    rewrite (proj1 (rel_empty_get _ _ He)). reflexivity.
+  - rewrite (eval_body_ix_empty m _ _ (body r) [] x ps Hin He). unfold rule_of.
+    destruct (ragg r); reflexivity.
+Qed.
+
 (** The compiled rule computes exactly what the evaluator computes for the
     rule, on any relation map. *)
 Theorem plan_out_eq : forall m r, plan_out m (compile_rule r) = flat_out m r.
 Proof.
-  intros m r. unfold compile_rule, flat_out.
+  intros m r. unfold plan_out.
+  destruct (existsb (rel_empty m) (pr_pos (compile_rule r))) eqn:Hx.
+  { apply existsb_exists in Hx as [x [Hin He]].
+    unfold compile_rule in Hin. destruct (cbody (ix_rels [] (body r)) [] (body r)). cbn [pr_pos] in Hin.
+    symmetry. exact (flat_out_empty m r x Hin He). }
+  clear Hx. unfold compile_rule, flat_out.
   destruct (cbody_correct (body r) (ix_rels [] (body r)) (body_rels (body r)) m [] [] eq_refl
               (fun x Hx => mem_in x _ Hx)) as [E F].
   cbn [combine] in E.
   destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hb. cbn [fst snd] in E, F.
-  unfold plan_out. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
+  unfold plan_out_go. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
   destruct (copy_of r) as [[x n]|]; [reflexivity |].
   rewrite E. rewrite Forall_forall in F. unfold rule_of. destruct (ragg r) as [e|]; cbn [option_map].
   - f_equal. unfold pairs_of. rewrite flat_map_map. apply flat_map_ext_in. intros sv Hin.
@@ -589,12 +684,17 @@ Definition citick_go (cp : cplan) (fuel : nat) (ps : pstate) (inputs : db) : opt
 Definition citick (cp : cplan) (fuel : nat) (ps : pstate) (inputs : db) : option (pstate * db * db * db) :=
   if itick_ok (cp_ip cp) ps inputs then citick_go cp fuel ps inputs else itick_full (cp_ip cp) fuel ps inputs.
 
-Theorem citick_eq : forall p fuel ps inputs,
-  citick (cplan_of p) fuel ps inputs = itick (iplan_of p) fuel ps inputs.
+(** Any plan whose strata are its incremental plan's, compiled. *)
+Theorem citick_eq_gen : forall cp fuel ps inputs, cp_strata cp = plans_of (ip_strata (cp_ip cp)) ->
+  citick cp fuel ps inputs = itick (cp_ip cp) fuel ps inputs.
 Proof.
-  intros p fuel ps inputs. unfold citick, itick, citick_go, itick_go, cplan_of. cbn [cp_ip cp_strata].
+  intros cp fuel ps inputs H. unfold citick, itick, citick_go, itick_go. rewrite H.
   rewrite run_strata_cp_eq. reflexivity.
 Qed.
+
+Theorem citick_eq : forall p fuel ps inputs,
+  citick (cplan_of p) fuel ps inputs = itick (iplan_of p) fuel ps inputs.
+Proof. intros p fuel ps inputs. apply citick_eq_gen. reflexivity. Qed.
 
 (** So an incremental tick through plans computes [tick]. *)
 Corollary citick_spec : forall fuel p ps s inputs,
