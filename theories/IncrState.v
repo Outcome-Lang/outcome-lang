@@ -53,25 +53,29 @@ Definition ist_start (i : ist) : option pstate :=
       then Some (pst_init (ist_db i)) else None
   end.
 
+(** A full [tick], when an incremental one does not apply. (A definition of
+    its own, not a [let] in [ist_tick]: extracted OCaml is strict, and would
+    compute it on every tick.) *)
+Definition ist_full (i : ist) (inputs : db) : option (ist * db * db * db) :=
+  match tick (ist_fuel i) (ist_prog i) (ist_db i) inputs with
+  | Some (s', outs) => Some (ist_with i s', fresh s' (ist_db i), fresh (ist_db i) s', outs)
+  | None => None
+  end.
+
 (** One reaction: the next carried state, the facts the state gained and
     lost, and the outputs. *)
 Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
-  let pl := ist_plan i in
-  let full :=
-    match tick (ist_fuel i) (ist_prog i) (ist_db i) inputs with
-    | Some (s', outs) => Some (ist_with i s', fresh s' (ist_db i), fresh (ist_db i) s', outs)
-    | None => None
-    end in
   if db_okb (decls (ist_prog i)) inputs then
     match ist_start i with
     | Some ps =>
-        match itick pl (ist_fuel i) ps inputs with
-        | Some (ps', adds, dels, outs) => Some (mk_ist pl (ist_fuel i) (ist_wf i) (pst_db pl ps') (Some ps'), adds, dels, outs)
+        match itick (ist_plan i) (ist_fuel i) ps inputs with
+        | Some (ps', adds, dels, outs) =>
+            Some (mk_ist (ist_plan i) (ist_fuel i) (ist_wf i) (pst_db (ist_plan i) ps') (Some ps'), adds, dels, outs)
         | None => None
         end
-    | None => full
+    | None => ist_full i inputs
     end
-  else full.
+  else ist_full i inputs.
 
 (** ** The invariant *)
 
@@ -118,16 +122,14 @@ Theorem ist_tick_spec : forall i inputs, ist_ok i ->
   end.
 Proof.
   intros i inputs Hok.
-  assert (Hfull : match (match tick (ist_fuel i) (ist_prog i) (ist_db i) inputs with
-                         | Some (s', outs) => Some (ist_with i s', fresh s' (ist_db i), fresh (ist_db i) s', outs)
-                         | None => None end) with
+  assert (Hfull : match ist_full i inputs with
                   | Some (i', adds, dels, outs) =>
                       tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = Some (ist_db i', outs) /\
                       ist_ok i' /\ ist_prog i' = ist_prog i /\ ist_fuel i' = ist_fuel i /\
                       adds = fresh (ist_db i') (ist_db i) /\ dels = fresh (ist_db i) (ist_db i')
                   | None => tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = None
                   end).
-  { destruct (tick (ist_fuel i) (ist_prog i) (ist_db i) inputs) as [[s' outs]|] eqn:Ht; [| reflexivity].
+  { unfold ist_full. destruct (tick (ist_fuel i) (ist_prog i) (ist_db i) inputs) as [[s' outs]|] eqn:Ht; [| reflexivity].
     destruct (ist_with_spec i s' Hok) as [W [Wp [Wf Wd]]]. rewrite Wd.
     split; [reflexivity |]. split; [exact W |]. split; [exact Wp |]. split; [exact Wf |]. split; reflexivity. }
   unfold ist_tick. destruct (db_okb (decls (ist_prog i)) inputs) eqn:Hin; [| exact Hfull].

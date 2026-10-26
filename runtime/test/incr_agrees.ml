@@ -143,7 +143,7 @@ let run incr p evs =
       | None -> st.Server.last_rid <- st.Server.last_rid + 61_000
       | Some ev ->
           let rid = Server.next_rid st in
-          let had = st.Server.cur.ist_ps <> None in
+          let had = Server.Cur.carried st.Server.cur in
           if incr && had then carried := !carried + 1;
           Server.enqueue st ~what:"" ~rid (ev rid) (fun res ->
               let shown =
@@ -152,7 +152,7 @@ let run incr p evs =
                 | Server.Failed m ->
                     (* a rolled-back tick leaves the carried state as it was *)
                     if incr && had then begin
-                      if st.Server.cur.ist_ps = None then (Printf.printf "incr_agrees: a rollback dropped the carried state\n"; exit 1);
+                      if not (Server.Cur.carried st.Server.cur) then (Printf.printf "incr_agrees: a rollback dropped the carried state\n"; exit 1);
                       failed_carried := !failed_carried + 1
                     end;
                     [ "failed: " ^ m ]

@@ -4053,4 +4053,6 @@ val ist_with : ist -> db -> ist
 
 val ist_start : ist -> pstate option
 
+val ist_full : ist -> db -> (((ist * db) * db) * db) option
+
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option

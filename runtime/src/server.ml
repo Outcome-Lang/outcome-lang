@@ -181,12 +181,32 @@ let send fd status headers body =
 
 (* ---------- ticks ---------- *)
 
+(* The current state, with what incremental ticks carry from one tick to
+   the next: an [IncrState.ist], abstract outside this module, so that it is
+   only ever built by the three functions [IncrState.ist_built] covers. *)
+module Cur : sig
+  type t
+  val make : int -> prog -> db -> t (* [ist_new] *)
+  val with_db : t -> db -> t (* [ist_with] *)
+  val tick : t -> db -> (t * db) option (* [ist_tick]: the next one, and the outputs *)
+  val db : t -> db
+  val prog : t -> prog
+  val fuel : t -> int
+  val carried : t -> bool (* holds a [pstate] *)
+end = struct
+  type t = ist
+  let make = ist_new
+  let with_db = ist_with
+  let tick i inputs = match ist_tick i inputs with Some (((i', _), _), out) -> Some (i', out) | None -> None
+  let db i = i.ist_db
+  let prog = ist_prog
+  let fuel i = i.ist_fuel
+  let carried i = i.ist_ps <> None
+end
+
 type state = {
   mutable program : Elab.program; (* changes only in dev mode, when the source does *)
-  mutable cur : ist;
-    (* the state ([ist_db]), with what incremental ticks carry from one tick
-       to the next ([IncrState]); built only by [ist_new], [ist_with] and
-       [ist_tick] *)
+  mutable cur : Cur.t;
   mutable last_rid : int;
   mutable ticks : int;
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
@@ -194,10 +214,10 @@ type state = {
 }
 
 (* the current state *)
-let db_of st = st.cur.ist_db
+let db_of st = Cur.db st.cur
 
 (* makes [s] the current state (with nothing carried for incremental ticks) *)
-let set_db st s = st.cur <- ist_with st.cur s
+let set_db st s = st.cur <- Cur.with_db st.cur s
 
 (* `ol run --dev`: the program runs before it is proved, so its properties
    are checked on every tick too (the ones about a fact's own columns). *)
@@ -293,9 +313,9 @@ let to_ports : (db -> unit) ref = ref (fun _ -> ())
    outputs on. With [unchanged] (the new state is known to equal the old one:
    [Parallel.commit_count] compared them), there is nothing to store or to
    send to replicas, and the current state (with what it carries) stays.
-   [next] is the next state; the state made current is [next]'s [ist_db]. *)
-let commit_ist ?(unchanged = false) st (next : ist) out : outcome =
-  let state' = next.ist_db in
+   [next] is the next state, with what it carries. *)
+let commit_ist ?(unchanged = false) st (next : Cur.t) out : outcome =
+  let state' = Cur.db next in
   if unchanged then begin
     st.written <- (0, 0);
     st.ticks <- st.ticks + 1;
@@ -324,7 +344,7 @@ let commit_ist ?(unchanged = false) st (next : ist) out : outcome =
 
 (* commits the next state [state'] (a parallel tick's), with nothing carried
    for incremental ticks *)
-let commit ?unchanged st (state', out) : outcome = commit_ist ?unchanged st (ist_with st.cur state') out
+let commit ?unchanged st (state', out) : outcome = commit_ist ?unchanged st (Cur.with_db st.cur state') out
 
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
@@ -374,15 +394,13 @@ let serial_tick st inputs =
    nothing until its next incremental tick builds it. *)
 let incr_on = ref (Sys.getenv_opt "OL_INCR" = Some "1")
 
-let incr_tick st (inputs : db) : (ist * db) option =
+let incr_tick st (inputs : db) : (Cur.t * db) option =
   let p = st.program.Elab.prog and f = fuel () in
   (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
      only ever made for the current ones, but if the program or the fuel
      were changed without it, start again for them *)
-  if ist_prog st.cur != p || st.cur.ist_fuel <> f then st.cur <- ist_new f p (db_of st);
-  match ist_tick st.cur inputs with
-  | None -> None
-  | Some (((next, _), _), out) -> Some (next, out)
+  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- Cur.make f p (db_of st);
+  Cur.tick st.cur inputs
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
@@ -397,12 +415,12 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   let next =
     if !incr_on then incr_tick st inputs
-    else Option.map (fun (state', out) -> (ist_with st.cur state', out)) (serial_tick st inputs)
+    else Option.map (fun (state', out) -> (Cur.with_db st.cur state', out)) (serial_tick st inputs)
   in
   match next with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (next, out) -> (
-      let state' = next.ist_db in
+      let state' = Cur.db next in
       match violations st.program inputs state' out with
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
@@ -836,7 +854,7 @@ let load_state (p : Elab.program) ~db_path ~import =
           exit 1
         end)
       p.Elab.state_keys;
-    { program = p; cur = ist_new (fuel ()) p.Elab.prog (add_facts db []); last_rid; ticks = 0; written = (0, 0); store }
+    { program = p; cur = Cur.make (fuel ()) p.Elab.prog (add_facts db []); last_rid; ticks = 0; written = (0, 0); store }
   in
   match db_path with
   | None -> mk p.Elab.init 0 None
@@ -1071,7 +1089,7 @@ let swap st ~db_path (p : Elab.program) =
     Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
       (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
   st.program <- p;
-  st.cur <- ist_new (fuel ()) p.Elab.prog db
+  st.cur <- Cur.make (fuel ()) p.Elab.prog db
 
 let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();

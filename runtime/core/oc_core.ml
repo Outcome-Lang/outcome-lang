@@ -11443,29 +11443,29 @@ let ist_start i =
     then Some (pst_init i.ist_db)
     else None
 
+(** val ist_full : ist -> db -> (((ist * db) * db) * db) option **)
+
+let ist_full i inputs =
+  match tick i.ist_fuel (ist_prog i) i.ist_db inputs with
+  | Some p ->
+    let (s', outs) = p in
+    Some ((((ist_with i s'), (fresh s' i.ist_db)), (fresh i.ist_db s')), outs)
+  | None -> None
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
-  let pl = i.ist_plan in
-  let full =
-    match tick i.ist_fuel (ist_prog i) i.ist_db inputs with
-    | Some p ->
-      let (s', outs) = p in
-      Some ((((ist_with i s'), (fresh s' i.ist_db)), (fresh i.ist_db s')),
-      outs)
-    | None -> None
-  in
   if db_okb (ist_prog i).decls inputs
   then (match ist_start i with
         | Some ps ->
-          (match itick pl i.ist_fuel ps inputs with
+          (match itick i.ist_plan i.ist_fuel ps inputs with
            | Some p ->
              let (p0, outs) = p in
              let (p1, dels) = p0 in
              let (ps', adds) = p1 in
-             Some ((({ ist_plan = pl; ist_fuel = i.ist_fuel; ist_wf =
-             i.ist_wf; ist_db = (pst_db pl ps'); ist_ps = (Some ps') },
-             adds), dels), outs)
+             Some ((({ ist_plan = i.ist_plan; ist_fuel = i.ist_fuel; ist_wf =
+             i.ist_wf; ist_db = (pst_db i.ist_plan ps'); ist_ps = (Some
+             ps') }, adds), dels), outs)
            | None -> None)
-        | None -> full)
-  else full
+        | None -> ist_full i inputs)
+  else ist_full i inputs

@@ -128,8 +128,9 @@ facts between ticks, re-runs only the strata that read a relation whose facts ch
 and computes the next state as a delta (keep rules `next R(..) :- R(..), not d(..)` lose
 only the facts matching a `d` fact, found from `d`'s side). Proved: `itick_spec`
 (IncrProof.v) gives exactly `tick`'s next state and outputs, plus the facts added and
-removed. The server uses it with `OL_INCR=1` (off by default; the reuse of a `pstate` per
-state list is trusted glue). Checked against the full tick on every tick of fzprof runs
+removed. The server uses it with `OL_INCR=1` (off by default), carrying the state and its
+`pstate` together as an `IncrState.ist` (`ist_tick_spec`, `ist_built_ok`: no cache to keep
+in sync). Checked against the full tick on every tick of fzprof runs
 (`FZ_INCR=check`, 10/25/50 lobbies, 2,616 ticks), random runs of every program in bench/
 and examples/ (`runtime/bench/incrcheck.ml`, 22,400 ticks), and the server path
 (`runtime/test/incr_agrees.ml`, with rolled-back ticks).

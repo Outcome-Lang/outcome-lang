@@ -71,10 +71,21 @@ entries for its relations), `rel_delta_spec`, `keep_rule_iff`, `cand_sound`,
 `Admitted`). `db_ok` and `wf_prog` are only used for one fact: every state fact of a
 relation has that relation's arity (so keep rules see all of them).
 
-Trusted (server, `OL_INCR=1`, off by default): reusing a `pstate` only for the very state
-list it was made for (physical equality), so rolled-back ticks, parallel batches and
-reloads fall back to `pst_init`. `runtime/test/incr_agrees.ml` runs the serial server path
-both ways.
+The server (`OL_INCR=1`, off by default) carries an `IncrState.ist` as its current state:
+the state together with the plan, the fuel and (once an incremental tick has run) the
+`pstate` standing for it. It is built only by `ist_new` (load, reload), `ist_with` (a
+parallel commit, a restored state: no `pstate`) and `ist_tick`; `ist_built_ok` says every
+`ist` they build satisfies `ist_ok`, and `ist_tick_spec` that `ist_tick` from one gives
+exactly `tick`'s next state (as the result's `ist_db`) and outputs. A missing `pstate` is
+built by `pst_init` when a tick needs one, after checking at run time (`sorted_b`,
+`db_okb`, `wf_prog`) what `itick_spec` assumes; inputs are checked with `db_okb` on every
+incremental tick (`tick_sound` keeps the state well-typed only for well-typed inputs). A
+rolled-back tick does not replace the current `ist`, so nothing has to agree with a cache:
+the state the server stores, shares and commits is the `pstate`'s by construction.
+Trusted: that `Server` builds `cur` only with those functions, and that `incr_tick`
+starts a new `ist` when the program or fuel in `cur` is not physically the current one.
+`runtime/test/incr_agrees.ml` runs the serial server path both ways, with rollbacks,
+restored states and reloads in between.
 
 ## Measured
 

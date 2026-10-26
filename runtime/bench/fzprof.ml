@@ -82,7 +82,7 @@ let () =
         incr iticks;
         match (tick (Server.fuel ()) p.Elab.prog s inputs, Server.incr_tick st inputs) with
         | Some (s', out), Some (next, out') ->
-            if not (db_eqb next.ist_db s' && db_eqb out out') then failwith "incremental tick differs";
+            if not (db_eqb (Server.Cur.db next) s' && db_eqb out out') then failwith "incremental tick differs";
             pending := Some next;
             incr ichecked;
             Some ((fun () -> s'), out)
@@ -91,7 +91,7 @@ let () =
     | None, Some _ -> (
         incr iticks;
         match Server.incr_tick st inputs with
-        | Some (next, out) -> pending := Some next; Some ((fun () -> next.ist_db), out)
+        | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db next), out)
         | None -> None)
   in
   let verify kind inputs r =
