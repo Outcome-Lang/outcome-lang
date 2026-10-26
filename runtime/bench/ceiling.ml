@@ -910,6 +910,7 @@ let fz_trace file trace =
   let times : (string, float list * float list) Hashtbl.t = Hashtbl.create 8 in
   let per : (int, float * float * int) Hashtbl.t = Hashtbl.create 8 in
   let recs : (int, float * float * int) Hashtbl.t = Hashtbl.create 8 in
+  let strata_ix = ref 0. and strata_mp = ref 0. in
   let ps = ref None and pm = ref None in
   List.iter (fun (kind, s, inputs) ->
       let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
@@ -926,6 +927,8 @@ let fz_trace file trace =
                if C.dirty_in (Some !d) sp.C.sp_reads then begin
                  let t_i = time1 (fun () -> C.stratum_ivm fuel sp prs pmap !d !m) in
                  let t_m = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
+                 strata_ix := !strata_ix +. time1 (fun () -> C.rm_index sp.C.sp_ix (C.rm_clear sp.C.sp_heads !m));
+                 strata_mp := !strata_mp +. t_m;
                  if sp.C.sp_own then begin
                    let t_o = time1 (fun () -> C.stratum_m fuel sp (C.rm_clear sp.C.sp_heads !m)) in
                    let (a, b, n) = try Hashtbl.find recs k with Not_found -> (0., 0., 0) in
@@ -951,6 +954,7 @@ let fz_trace file trace =
         k (List.length a) (med a) (tot a) (med b) (tot b)) times;
   Hashtbl.iter (fun k (a, b, n) ->
       Printf.printf "  recursive stratum %3d runs %3d: saturate_x %.0f us, saturate %.0f us\n" k n a b) recs;
+  Printf.printf "dirty strata: stratum_mp %.0f us, of which rm_index of sp_ix about %.0f us\n" !strata_mp !strata_ix;
   let rows = Hashtbl.fold (fun k (a, b, n) acc -> (a -. b, k, a, b, n) :: acc) per [] in
   let rows = List.sort (fun (x, _, _, _, _) (y, _, _, _, _) -> compare (abs_float y) (abs_float x)) rows in
   List.iteri (fun i (_, k, a, b, n) ->
@@ -971,12 +975,13 @@ let fz_next file trace =
   close_in ic;
   let stats : (string, float ref * int ref * int ref * int ref * int ref * int ref) Hashtbl.t = Hashtbl.create 8 in
   let ps = ref None and prev = ref None in
-  let tot_next = ref 0. and tot_q = ref 0. and pmf = ref None in
+  let tot_next = ref 0. and tot_q = ref 0. and pmf = ref None and tot_ix = ref 0. in
   List.iter (fun (_kind, s, inputs) ->
       let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
       let dirty = Option.map (fun ch -> C.rs_of (C.fact_rels inputs @ ch)) ps0.C.ps_dirty in
       let mf = Option.get (C.run_strata_c fuel ip.C.ip_strata dirty (C.rm_add inputs ps0.C.ps_map)) in
       let m1 = C.rm_index ip.C.ip_nix mf in
+      tot_ix := !tot_ix +. time1 (fun () -> C.rm_index ip.C.ip_nix mf);
       tot_next := !tot_next +. time1 (fun () -> C.next_step m1 ip.C.ip_next m1);
       let q = C.nskip !pmf ps0 mf in
       tot_q := !tot_q +. time1 (fun () -> C.next_step_q q m1 ip.C.ip_next m1);
@@ -1000,7 +1005,7 @@ let fz_next file trace =
       | Some (((((ps', _), _), _))) -> ps := Some ps'
       | None -> failwith "tick failed")
     l;
-  Printf.printf "next_step total %.0f us, next_step_q %.0f us, over %d ticks\n" !tot_next !tot_q (List.length l);
+  Printf.printf "next_step total %.0f us, next_step_q %.0f us, next-step index %.0f us, over %d ticks\n" !tot_next !tot_q !tot_ix (List.length l);
   let rows = Hashtbl.fold (fun k v acc -> (k, v) :: acc) stats [] in
   let rows = List.sort (fun (_, (a, _, _, _, _, _)) (_, (b, _, _, _, _, _)) -> compare !b !a) rows in
   List.iteri (fun i (k, (ti, n, sz, rmn, ch, _)) ->
@@ -1010,6 +1015,60 @@ let fz_next file trace =
         Printf.printf "  %-28s %-4s keeps %d gens %d: %.0f us, avg size %d, removed %d, keep rels changed %d/%d\n"
           k mode (List.length np.C.np_keeps) (List.length np.C.np_gens) !ti (!sz / max 1 !n) !rmn !ch !n
       end) rows
+
+(* Experiment (untrusted): strata that keep a head's old map entry, index
+   included, when re-evaluation leaves its facts unchanged; then the next
+   step's indexing. Timed against run_strata_cp on the Friendzi trace. *)
+let fz_keep file trace =
+  if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
+  let p = Elab.compile ~file (read_file file) in
+  let cp = C.cplan_of p.Elab.prog in
+  let ip = cp.C.cp_ip in
+  let ic = open_in_bin trace in
+  let l : (string * C.db * C.db) list = Marshal.from_channel ic in
+  close_in ic;
+  let rec run_keep sps dirty m =
+    match sps with
+    | [] -> m
+    | ((sp : C.splan), prs) :: sps' ->
+        if C.dirty_in dirty sp.C.sp_reads then
+          match C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads m) with
+          | Some m1 ->
+              let ch = ref [] and m1 = ref m1 in
+              List.iter (fun r ->
+                  if C.facts_eqb (C.rfacts m r) (C.rfacts !m1 r) then
+                    (match C.VMap.find (C.VStr r) m with Some e -> m1 := C.VMap.add (C.VStr r) e !m1 | None -> ())
+                  else ch := r :: !ch) sp.C.sp_heads;
+              run_keep sps' (Option.map (C.rs_add_all !ch) dirty) !m1
+          | None -> failwith "fuel"
+        else run_keep sps' dirty m
+  in
+  let ps = ref None in
+  let t_ref = ref 0. and t_keep = ref 0. in
+  (* the carried maps of both variants *)
+  let km = ref None in
+  List.iter (fun (_kind, s, inputs) ->
+      let ps0 = match !ps with Some ps -> ps | None -> C.pst_init s in
+      let dirty = Option.map (fun ch -> C.rs_of (C.fact_rels inputs @ ch)) ps0.C.ps_dirty in
+      let kmap = match !km with Some m -> m | None -> ps0.C.ps_map in
+      let m0 = C.rm_add inputs ps0.C.ps_map and k0 = C.rm_add inputs kmap in
+      t_ref := !t_ref +. time1 (fun () -> C.rm_index ip.C.ip_nix (Option.get (C.run_strata_cp fuel cp.C.cp_strata dirty m0)));
+      t_keep := !t_keep +. time1 (fun () -> C.rm_index ip.C.ip_nix (run_keep cp.C.cp_strata dirty k0));
+      let mf = Option.get (C.run_strata_cp fuel cp.C.cp_strata dirty m0) in
+      let kf = run_keep cp.C.cp_strata dirty k0 in
+      if C.rm_facts (fun _ -> true) mf <> C.rm_facts (fun _ -> true) kf then failwith "keep differs";
+      (match C.citick cp fuel ps0 inputs with
+       | Some ((((ps', _), _), _)) ->
+           ps := Some ps';
+           (* the keep variant's next map: the same next step on its own map *)
+           let k1 = C.rm_index ip.C.ip_nix kf in
+           let (((k2, _), _), _) = C.next_step k1 ip.C.ip_next k1 in
+           let junk = C.junk_of ip ps0 in
+           km := Some (C.rm_clear (junk @ C.fact_rels inputs) k2)
+       | None -> failwith "tick failed"))
+    l;
+  Printf.printf "strata + next-step index over %d ticks: as now %.0f us, keeping unchanged entries %.0f us\n"
+    (List.length l) !t_ref !t_keep
 
 let () =
   Gcconf.apply ();
@@ -1023,5 +1082,6 @@ let () =
   if mode = "ceiling" then ceiling dir;
   if mode = "fztrace" then fz_trace Sys.argv.(3) Sys.argv.(4);
   if mode = "fznext" then fz_next Sys.argv.(3) Sys.argv.(4);
+  if mode = "fzkeep" then fz_keep Sys.argv.(3) Sys.argv.(4);
   if mode = "exprs" then exprs dir;
   if mode = "agg" then agg dir
