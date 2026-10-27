@@ -410,7 +410,22 @@ let var_slot cr x =
 
 let pat_vars ps = List.concat_map (function C.PVar x -> [ x ] | _ -> []) ps
 
-(* the plan of a rule's body, given the variables the seed binds *)
+(* an expression's free variables *)
+let rec fv (bound : string list) (e : C.expr) (acc : string list) =
+  match e with
+  | C.EVar x -> if List.mem x bound || List.mem x acc then acc else x :: acc
+  | C.EConst _ | C.ENil _ -> acc
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> fv bound a acc
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) -> fv bound b (fv bound a acc)
+  | C.ECase (a, x, l, y, r) -> fv (y :: bound) r (fv (x :: bound) l (fv bound a acc))
+  | C.EIf (c, a, b) -> fv bound b (fv bound a (fv bound c acc))
+  | C.ELet (x, a, b) -> fv (x :: bound) b (fv bound a acc)
+  | C.EFold (l, i, x, a, b) -> fv (x :: a :: bound) b (fv bound i (fv bound l acc))
+
+(* the plan of a rule's body, given the variables the seed binds: its literals
+   in an order that binds before it filters and looks up by what is bound
+   (the solutions are the same in any order; each literal keeps the version,
+   as it is now or as it was, its place relative to the seed gives it) *)
 let make_plan stores cr (seed : int option) =
   let bound = Hashtbl.create 16 in
   let sc_of () = Hashtbl.fold (fun x i acc -> (x, i) :: acc) cr.vars [] in
@@ -439,39 +454,64 @@ let make_plan stores cr (seed : int option) =
          ps)
   in
   let keycols cs = List.filter_map (fun (i, c) -> match c with Chk _ | Cst _ -> Some i | _ -> None) (List.mapi (fun i c -> (i, c)) (Array.to_list cs)) in
-  let steps =
-    List.mapi
-      (fun j l ->
-        let ver = match seed with Some k when j > k -> Old | _ -> New in
-        if seed = Some j then begin
-          SSeed
-        end
-        else
-          match l with
-          | C.LPos (r, ps) ->
-              let cs = cols_of ps in
-              let kc = keycols cs in
-              List.iter (fun x -> Hashtbl.replace bound x ()) (pat_vars ps);
-              SPos (store r, ver, kc, cs)
-          | C.LNeg (r, ps) ->
-              let cs = cols_of ps in
-              SNeg (store r, ver, keycols cs, cs)
-          | C.LBind (x, e) ->
-              let f = cexpr cr.fr (sc_of ()) e in
-              let already = Hashtbl.mem bound x in
-              let i = var_slot cr x in
-              Hashtbl.replace bound x ();
-              SBind (i, already, f)
-          | C.LGuard e -> SGuard (cexpr cr.fr (sc_of ()) e)
-          | C.LIn (x, e) ->
-              let f = cexpr cr.fr (sc_of ()) e in
-              let already = Hashtbl.mem bound x in
-              let i = var_slot cr x in
-              Hashtbl.replace bound x ();
-              SIn (i, already, f))
-      cr.rule.C.body
+  let is_var x = Hashtbl.mem cr.vars x in
+  let needs e = List.filter is_var (fv [] e []) in
+  let ready = function
+    | C.LPos _ -> true
+    | C.LNeg (_, ps) -> List.for_all (fun x -> Hashtbl.mem bound x) (pat_vars ps)
+    | C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> List.for_all (fun x -> Hashtbl.mem bound x) (needs e)
   in
-  { steps = Array.of_list steps; nslots = cr.fr.nslots }
+  let step_of j l =
+    let ver = match seed with Some k when j > k -> Old | _ -> New in
+    match l with
+    | C.LPos (r, ps) ->
+        let cs = cols_of ps in
+        let kc = keycols cs in
+        List.iter (fun x -> Hashtbl.replace bound x ()) (pat_vars ps);
+        SPos (store r, ver, kc, cs)
+    | C.LNeg (r, ps) ->
+        let cs = cols_of ps in
+        SNeg (store r, ver, keycols cs, cs)
+    | C.LBind (x, e) ->
+        let f = cexpr cr.fr (sc_of ()) e in
+        let already = Hashtbl.mem bound x in
+        let i = var_slot cr x in
+        Hashtbl.replace bound x ();
+        SBind (i, already, f)
+    | C.LGuard e -> SGuard (cexpr cr.fr (sc_of ()) e)
+    | C.LIn (x, e) ->
+        let f = cexpr cr.fr (sc_of ()) e in
+        let already = Hashtbl.mem bound x in
+        let i = var_slot cr x in
+        Hashtbl.replace bound x ();
+        SIn (i, already, f)
+  in
+  let lits = List.mapi (fun j l -> (j, l)) cr.rule.C.body in
+  let rest = ref (List.filter (fun (j, _) -> seed <> Some j) lits) in
+  let steps = ref (match seed with Some _ -> [ SSeed ] | None -> []) in
+  while !rest <> [] do
+    (* a filter or binding that can run, first; else the atom looked up by
+       the most bound columns (then the smallest) *)
+    let pick =
+      match List.find_opt (fun (_, l) -> (match l with C.LPos _ -> false | _ -> true) && ready l) !rest with
+      | Some x -> x
+      | None -> (
+          let atoms = List.filter (fun (_, l) -> match l with C.LPos _ -> true | _ -> false) !rest in
+          let score (_, l) =
+            match l with
+            | C.LPos (r, ps) ->
+                let nb = List.length (List.filter (function C.PVar x -> Hashtbl.mem bound x | C.PConst _ -> true | C.PWild -> false) ps) in
+                (nb, - (FH.length (store r).facts))
+            | _ -> (-1, 0)
+          in
+          match atoms with
+          | [] -> List.hd !rest (* not range-restricted as ordered: as written *)
+          | a :: more -> List.fold_left (fun best x -> if compare (score x) (score best) > 0 then x else best) a more)
+    in
+    rest := List.filter (fun (j, _) -> j <> fst pick) !rest;
+    steps := step_of (fst pick) (snd pick) :: !steps
+  done;
+  { steps = Array.of_list (List.rev !steps); nslots = cr.fr.nslots }
 
 let plan_for stores cr seed =
   match List.assoc_opt seed cr.plans with
@@ -500,8 +540,10 @@ let key_env env (cs : col array) kc =
   List.map (fun i -> match cs.(i) with Chk s -> env.(s) | Cst c -> c | _ -> assert false) kc
 
 (* every solution of the plan's steps from position j, with multiplicity m *)
-let rec solve (p : plan) env j m (k : int -> unit) =
-  if j = Array.length p.steps then k m
+let nsol = ref 0
+
+let[@inline never] rec solve (p : plan) env j m (k : int -> unit) =
+  if j = Array.length p.steps then (incr nsol; k m)
   else
     match p.steps.(j) with
     | SSeed -> solve p env (j + 1) m k
@@ -632,14 +674,14 @@ let create (p : C.prog) (init : C.fact list) =
 let head_fact cr env = List.map (fun f -> f env) cr.head_fs
 
 (* add, for every solution the callback finds, its head fact's count *)
-let derive_into (acc : int ref FH.t) cr env m =
+let[@inline never] derive_into (acc : int ref FH.t) cr env m =
   match mk (head_fact cr env) with
   | f -> (
       match FH.find_opt acc f with Some c -> c := !c + m | None -> FH.add acc f (ref m))
   | exception Fail -> ()
 
 (* an aggregate rule's solutions change its groups' values *)
-let agg_touch (touched : unit FH.t) cr env m =
+let[@inline never] agg_touch (touched : unit FH.t) cr env m =
   match (mk (head_fact cr env), cr.agg) with
   | g, Some fa -> (
       match fa env with
@@ -661,7 +703,7 @@ let group_fact cr g =
   | _ -> None
 
 (* the solutions of every rule seeded at each changed literal *)
-let seeded t (st : stratum) (on_plain : crule -> C.value array -> int -> unit) (on_agg : crule -> C.value array -> int -> unit) =
+let[@inline never] seeded t (st : stratum) (on_plain : crule -> C.value array -> int -> unit) (on_agg : crule -> C.value array -> int -> unit) =
   let stores r = store_of t r in
   List.iter
     (fun cr ->
@@ -726,7 +768,7 @@ let seeded t (st : stratum) (on_plain : crule -> C.value array -> int -> unit) (
     st.rules
 
 (* every solution of every rule, as things are now *)
-let full t (st : stratum) (on_plain : crule -> C.value array -> int -> unit) (on_agg : crule -> C.value array -> int -> unit) =
+let[@inline never] full t (st : stratum) (on_plain : crule -> C.value array -> int -> unit) (on_agg : crule -> C.value array -> int -> unit) =
   let stores r = store_of t r in
   List.iter
     (fun cr ->
@@ -740,7 +782,7 @@ let total_size l = List.fold_left (fun a s -> a + FH.length s.facts) 0 l
 let delta_size l = List.fold_left (fun a s -> if s.changed then a + List.length s.added_l + List.length s.removed_l else a) 0 l
 
 (* the stratum's heads, set to the counts given (facts not there: gone) *)
-let set_heads (counts : (rstore * int ref FH.t) list) =
+let[@inline never] set_heads (counts : (rstore * int ref FH.t) list) =
   List.iter
     (fun (h, cnt) ->
       let old = FH.fold (fun f c acc -> (f, !c) :: acc) h.facts [] in
@@ -752,7 +794,7 @@ let set_heads (counts : (rstore * int ref FH.t) list) =
       FH.iter (fun f c -> if not (FH.mem h.facts f) then bump h f !c) cnt)
     counts
 
-let saturate_recursive t (st : stratum) =
+let[@inline never] saturate_recursive t (st : stratum) =
   (* set semantics, from nothing to the fixpoint: each head fact counts once *)
   (* naive: evaluate until no new head fact, with the heads emptied first *)
   List.iter (fun h -> FH.iter (fun f c -> bump h f (- !c)) (FH.copy h.facts)) st.heads;
@@ -773,7 +815,7 @@ let saturate_recursive t (st : stratum) =
       found
   done
 
-let run_stratum t (st : stratum) =
+let[@inline never] run_stratum t (st : stratum) =
   let dreads = delta_size st.reads in
   if dreads > 0 || t.first then
     if st.recursive then saturate_recursive t st
@@ -886,15 +928,16 @@ let tick t (inputs : C.fact list) : C.fact list =
   List.iter
     (fun st ->
       let prof = Sys.getenv_opt "OLR_FASTPROF" <> None in
+      nsol := 0;
       let t0 = if prof then Unix.gettimeofday () else 0. in
       let dreads = if prof then delta_size st.reads else 0 in
       run_stratum t st;
       if prof then begin
         let ms = (Unix.gettimeofday () -. t0) *. 1000. in
         if ms > 0.3 then
-          Printf.printf "    f %7.3f ms %s |dreads|=%d |reads|=%d heads=%d
+          Printf.printf "    f %7.3f ms sol=%d %s |dreads|=%d |reads|=%d heads=%d
 " ms
-            (String.concat "," (List.map (fun h -> h.rname) st.heads)) dreads (total_size st.reads)
+            !nsol (String.concat "," (List.map (fun h -> h.rname) st.heads)) dreads (total_size st.reads)
             (List.fold_left (fun a h -> a + FH.length h.facts) 0 st.heads)
       end;
       if dbg && List.exists (fun h -> h.rname = "bpar") st.heads then begin

@@ -1514,6 +1514,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
          close_out oc
      | None -> ());
     let t0 = pclock () in
+    let gc0 = if rtrace then Some (Gc.quick_stat ()) else None in
     let res =
       if use_fast then begin
         (* the fast evaluator (unverified; checked against the proved one on recorded ticks) *)
@@ -1547,7 +1548,13 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
     | Some out ->
         rw.fresh <- false;
         if rtrace then
-          Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((pclock () -. t0) *. 1000.) (List.length out);
+          Printf.printf "olr tick (window %d): %.1f ms, %d outputs%s\n%!" wid ((pclock () -. t0) *. 1000.) (List.length out)
+            (match gc0 with
+             | Some g0 ->
+                 let g1 = Gc.quick_stat () in
+                 Printf.sprintf " (gc: %d major, %d minor, heap %d MB)" (g1.Gc.major_collections - g0.Gc.major_collections)
+                   (g1.Gc.minor_collections - g0.Gc.minor_collections) (g1.Gc.heap_words * 8 / 1048576)
+             | None -> "");
         let mine ((r, _) : C.fact) =
           (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
           || r = "widget_wheel" || r = "widget_pointer"
