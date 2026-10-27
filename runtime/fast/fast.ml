@@ -104,16 +104,55 @@ end)
 
 (* ---------- relations ---------- *)
 
+(* an index's bucket: the facts with one key. Most hold a few, kept as a
+   list (a hash table each would be most of the heap, and of the GC's work);
+   one that grows past [bk_max] becomes a hash table. *)
+let bk_max = 8
+
+type bk = { mutable small : fk list; mutable n : int; mutable big : unit FH.t option }
+
+let fk_eq (a : fk) (b : fk) = a == b || (a.h = b.h && vseq a.vs b.vs)
+
+let bk_one f = { small = [ f ]; n = 1; big = None }
+
+let bk_add b f =
+  match b.big with
+  | Some t -> FH.replace t f ()
+  | None ->
+      if not (List.exists (fk_eq f) b.small) then begin
+        b.small <- f :: b.small;
+        b.n <- b.n + 1;
+        if b.n > bk_max then begin
+          let t = FH.create (2 * b.n) in
+          List.iter (fun x -> FH.replace t x ()) b.small;
+          b.big <- Some t;
+          b.small <- []
+        end
+      end
+
+let bk_remove b f =
+  match b.big with
+  | Some t -> FH.remove t f
+  | None ->
+      let rec go = function [] -> [] | x :: l -> if fk_eq x f then (b.n <- b.n - 1; l) else x :: go l in
+      b.small <- go b.small
+
+let bk_length b = match b.big with Some t -> FH.length t | None -> b.n
+
+let bk_iter f b = match b.big with Some t -> FH.iter (fun x () -> f x) t | None -> List.iter f b.small
+
+let bucket_list b = match b.big with Some t -> FH.fold (fun f () acc -> f :: acc) t [] | None -> b.small
+
 type rstore = {
   rname : string;
   facts : int ref FH.t; (* each fact, with how many ways it holds *)
-  mutable idx : (int list * unit FH.t FH.t) list; (* by columns: key -> facts *)
+  mutable idx : (int list * bk FH.t) list; (* by columns: key -> facts *)
   (* this tick's change *)
   mutable added : unit FH.t;
   mutable removed : unit FH.t;
   mutable added_l : fk list;
   mutable removed_l : fk list;
-  mutable ridx : (int list * unit FH.t FH.t) list; (* the removed facts by columns *)
+  mutable ridx : (int list * bk FH.t) list; (* the removed facts by columns *)
   mutable changed : bool;
   mutable dmemo : (fk list * fk list) option; (* the change, as it ended *)
 }
@@ -134,21 +173,16 @@ let key_of cols (f : fk) =
 let idx_add ix cols f =
   let k = key_of cols f in
   match FH.find_opt ix k with
-  | Some b -> FH.replace b f ()
-  | None ->
-      let b = FH.create 2 in
-      FH.add b f ();
-      FH.add ix k b
+  | Some b -> bk_add b f
+  | None -> FH.add ix k (bk_one f)
 
 let idx_remove ix cols f =
   let k = key_of cols f in
   match FH.find_opt ix k with
   | Some b ->
-      FH.remove b f;
-      if FH.length b = 0 then FH.remove ix k
+      bk_remove b f;
+      if bk_length b = 0 then FH.remove ix k
   | None -> ()
-
-let bucket_list b = FH.fold (fun f () acc -> f :: acc) b []
 
 (* column lists compared without the polymorphic compare (slow on OCaml 4) *)
 let rec cols_eq (a : int list) (b : int list) =
@@ -263,7 +297,7 @@ let lookup_old (s : rstore) cols key =
    (without building lists) *)
 let iter_new (s : rstore) cols key (f : fk -> unit) =
   if (match cols with [] -> true | _ -> false) then FH.iter (fun x _ -> f x) s.facts
-  else match FH.find_opt (index_of s cols) (mk key) with Some b -> FH.iter (fun x () -> f x) b | None -> ()
+  else match FH.find_opt (index_of s cols) (mk key) with Some b -> bk_iter f b | None -> ()
 
 let iter_old (s : rstore) cols key (f : fk -> unit) =
   if not s.changed then iter_new s cols key f
@@ -272,7 +306,7 @@ let iter_old (s : rstore) cols key (f : fk -> unit) =
     if (match cols with [] -> true | _ -> false) then List.iter f (delta_removed s)
     else
       match FH.find_opt (removed_index s cols) (mk key) with
-      | Some b -> FH.iter (fun x () -> if FH.mem s.removed x then f x) b
+      | Some b -> bk_iter (fun x -> if FH.mem s.removed x then f x) b
       | None -> ()
   end
 
@@ -310,12 +344,27 @@ let rec cexpr fr (sc : (string * int) list) (e : C.expr) : C.value array -> C.va
       fun env ->
         let va = fa env in
         C.VPair (va, fb env)
-  | C.EFst a -> (
-      let fa = cexpr fr sc a in
-      fun env -> match fa env with C.VPair (x, _) -> x | _ -> raise Fail)
-  | C.ESnd a -> (
-      let fa = cexpr fr sc a in
-      fun env -> match fa env with C.VPair (_, y) -> y | _ -> raise Fail)
+  | C.EFst _ | C.ESnd _ -> (
+      (* a chain of them (a record's field: records are nested pairs) is
+         walked in one closure; path: true for snd, innermost first *)
+      let rec chain e path =
+        match e with C.EFst a -> chain a (false :: path) | C.ESnd a -> chain a (true :: path) | _ -> (e, path)
+      in
+      let base, path = chain e [] in
+      let path = Array.of_list path in
+      let n = Array.length path in
+      let rec walk v i =
+        if i = n then v
+        else match v with
+          | C.VPair (x, y) -> walk (if Array.unsafe_get path i then y else x) (i + 1)
+          | _ -> raise Fail
+      in
+      match base with
+      | C.EVar x -> (
+          match List.assoc_opt x sc with Some s -> fun env -> walk env.(s) 0 | None -> fun _ -> raise Fail)
+      | _ ->
+          let fb = cexpr fr sc base in
+          fun env -> walk (fb env) 0)
   | C.EInl (_, a) ->
       let fa = cexpr fr sc a in
       fun env -> C.VInl (fa env)
