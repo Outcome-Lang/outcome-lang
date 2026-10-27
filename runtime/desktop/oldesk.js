@@ -148,6 +148,14 @@
     e.stopPropagation();
     host.open(u.dataset.url);
   }, true);
+  // An element with data-wheel-x (a row of tabs) scrolls sideways with the
+  // wheel when it overflows.
+  document.addEventListener("wheel", e => {
+    const el = e.target && e.target.closest ? e.target.closest("[data-wheel-x]") : null;
+    if (!el || el.scrollWidth <= el.clientWidth || !e.deltaY || e.deltaX) return;
+    e.preventDefault();
+    el.scrollLeft += e.deltaY;
+  }, { capture: true, passive: false });
   // the wheel: lines up (positive) or down, at the cell under the mouse. A
   // trackpad sends many small moves: they add up, and a line goes once they
   // make one (a line and a half of pixels; a mouse's notch, about four).
