@@ -22340,18 +22340,34 @@ let normb lg k f =
     0)))))))))
 
 (** val in_rmapb :
-    (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp -> bexp **)
+    (rel -> bexp) -> (rel -> int list list) -> (rel -> int -> shape) -> int
+    -> int -> rel -> bexp -> bexp **)
 
-let in_rmapb ct sz l0 mCc x f =
+let in_rmapb ct kz cols0 l0 mCc x f =
   BAdd ((BC
     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0)))) mCc)),
     (BAdd ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    0)))), (BMul ((BAdd ((ct x), (BC (Stdlib.Int.succ 0)))), (BAdd ((sz x),
-    (BC
+    0)))), (BMul ((BAdd ((ct x), (BC (Stdlib.Int.succ 0)))), (BAdd
+    ((flat (cols0 x 0)), (BC
     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) l0)))))))),
-    (BMul ((ct x), (BAdd ((BC (Stdlib.Int.succ 0)), f)))))))
+    (BMul
+    ((if existsb (fun k ->
+           match k with
+           | [] -> false
+           | y :: l1 ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ ->
+                match l1 with
+                | [] -> true
+                | _ :: _ -> false)
+                (fun _ -> false)
+                y))
+           (kz x)
+      then BC (Stdlib.Int.succ (Stdlib.Int.succ 0))
+      else ct x),
+    (BAdd ((BC (Stdlib.Int.succ 0)), f)))))))
 
 (** val dbound :
     (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int
@@ -22367,7 +22383,7 @@ let dbound ct sz kz cols0 a l0 mCc n0 lg np =
      let gen = BAdd ((BAdd ((BC (Stdlib.Int.succ 0)), (gcost gs))), (BAdd
        ((normb lg nG f), (BAdd ((BC (Stdlib.Int.succ 0)), (BMul (nG, (BAdd
        ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))),
-       (in_rmapb ct sz l0 mCc x f))))))))))
+       (in_rmapb ct kz cols0 l0 mCc x f))))))))))
      in
      (match np.np_mode with
       | KAll ->

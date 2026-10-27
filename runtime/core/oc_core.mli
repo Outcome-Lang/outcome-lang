@@ -5789,7 +5789,8 @@ val fXb : (rel -> bexp) -> int -> int -> rel -> bexp -> bexp
 val normb : bexp -> bexp -> bexp -> bexp
 
 val in_rmapb :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp -> bexp
+  (rel -> bexp) -> (rel -> int list list) -> (rel -> int -> shape) -> int ->
+  int -> rel -> bexp -> bexp
 
 val dbound :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
