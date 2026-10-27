@@ -306,15 +306,8 @@ prevsib(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i - 1, ak, ay).
 view earlier(k: str, y: int, ak: str, ay: int)
 earlier(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i2, ak, ay), i2 < i.
 
-// (k, y) and (ak, ay) are as a combinator c needs
-view rel_by(c: str, k: str, y: int, ak: str, ay: int)
-rel_by(">", k, y, ak, ay) :- par(k, y, ak, ay).
-rel_by(" ", k, y, ak, ay) :- anc(k, y, ak, ay).
-rel_by("+", k, y, ak, ay) :- prevsib(k, y, ak, ay).
-rel_by("~", k, y, ak, ay) :- earlier(k, y, ak, ay).
-// (the same keyed by the related element: a dynamic chain goes down from it)
-view rel_of(c: str, ak: str, ay: int, k: str, y: int)
-rel_of(c, ak, ay, k, y) :- rel_by(c, k, y, ak, ay).
+// (each chain step joins, by its combinator, par: ">", anc: " ",
+// prevsib: "+", earlier: "~")
 
 // the elements a compound matches, by selector (the next compound of a
 // chain is looked up among them, then checked against the combinator)
@@ -323,20 +316,50 @@ goodr(ri, si, ci, k, y) :- good(k, y, ri, si, ci), ci > 0.
 view chain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain0(ri, si, k, y, k, y) :- good(k, y, ri, si, 0).
 view chain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), goodr(ri, si, 1, ak, ay),
-  rel_by(c, k, y, ak, ay).
+chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, ">"),
+  goodr(ri, si, 1, ak, ay), par(k, y, ak, ay).
+chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, " "),
+  goodr(ri, si, 1, ak, ay), anc(k, y, ak, ay).
+chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, "+"),
+  goodr(ri, si, 1, ak, ay), prevsib(k, y, ak, ay).
+chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, "~"),
+  goodr(ri, si, 1, ak, ay), earlier(k, y, ak, ay).
 view chain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), goodr(ri, si, 2, ak, ay),
-  rel_by(c, k, y, ak, ay).
+chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, ">"),
+  goodr(ri, si, 2, ak, ay), par(k, y, ak, ay).
+chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, " "),
+  goodr(ri, si, 2, ak, ay), anc(k, y, ak, ay).
+chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, "+"),
+  goodr(ri, si, 2, ak, ay), prevsib(k, y, ak, ay).
+chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, "~"),
+  goodr(ri, si, 2, ak, ay), earlier(k, y, ak, ay).
 view chain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), goodr(ri, si, 3, ak, ay),
-  rel_by(c, k, y, ak, ay).
+chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, ">"),
+  goodr(ri, si, 3, ak, ay), par(k, y, ak, ay).
+chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, " "),
+  goodr(ri, si, 3, ak, ay), anc(k, y, ak, ay).
+chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, "+"),
+  goodr(ri, si, 3, ak, ay), prevsib(k, y, ak, ay).
+chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, "~"),
+  goodr(ri, si, 3, ak, ay), earlier(k, y, ak, ay).
 view chain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), goodr(ri, si, 4, ak, ay),
-  rel_by(c, k, y, ak, ay).
+chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, ">"),
+  goodr(ri, si, 4, ak, ay), par(k, y, ak, ay).
+chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, " "),
+  goodr(ri, si, 4, ak, ay), anc(k, y, ak, ay).
+chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, "+"),
+  goodr(ri, si, 4, ak, ay), prevsib(k, y, ak, ay).
+chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, "~"),
+  goodr(ri, si, 4, ak, ay), earlier(k, y, ak, ay).
 view chain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), goodr(ri, si, 5, ak, ay),
-  rel_by(c, k, y, ak, ay).
+chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, ">"),
+  goodr(ri, si, 5, ak, ay), par(k, y, ak, ay).
+chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, " "),
+  goodr(ri, si, 5, ak, ay), anc(k, y, ak, ay).
+chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, "+"),
+  goodr(ri, si, 5, ak, ay), prevsib(k, y, ak, ay).
+chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, "~"),
+  goodr(ri, si, 5, ak, ay), earlier(k, y, ak, ay).
 
 view matched(k: str, y: int, ri: int, si: int)
 matched(k, y, ri, si) :- crule(ri, si, _, _, 1), chain0(ri, si, k, y, _, _).
@@ -393,28 +416,58 @@ dgoodr(ri, si, ci, k, y) :- dgood(k, y, ri, si, ci), ci > 0.
 view dchain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain0(ri, si, k, y, k, y) :- dgood(k, y, ri, si, 0).
 view dchain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, c), rel_of(c, ak, ay, k, y),
+dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, ">"), par(k, y, ak, ay),
+  dgood(k, y, ri, si, 0).
+dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, " "), anc(k, y, ak, ay),
+  dgood(k, y, ri, si, 0).
+dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, "+"), prevsib(k, y, ak, ay),
+  dgood(k, y, ri, si, 0).
+dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, "~"), earlier(k, y, ak, ay),
   dgood(k, y, ri, si, 0).
 view dchain1e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
 dchain1e(k, y, ri, si, sk, sy) :- dchain1(ri, si, sk, sy, k, y).
 view dchain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, c), rel_of(c, ak, ay, k, y),
-  dchain1e(k, y, ri, si, sk, sy).
+dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, ">"),
+  par(k, y, ak, ay), dchain1e(k, y, ri, si, sk, sy).
+dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, " "),
+  anc(k, y, ak, ay), dchain1e(k, y, ri, si, sk, sy).
+dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, "+"),
+  prevsib(k, y, ak, ay), dchain1e(k, y, ri, si, sk, sy).
+dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, "~"),
+  earlier(k, y, ak, ay), dchain1e(k, y, ri, si, sk, sy).
 view dchain2e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
 dchain2e(k, y, ri, si, sk, sy) :- dchain2(ri, si, sk, sy, k, y).
 view dchain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, c), rel_of(c, ak, ay, k, y),
-  dchain2e(k, y, ri, si, sk, sy).
+dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, ">"),
+  par(k, y, ak, ay), dchain2e(k, y, ri, si, sk, sy).
+dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, " "),
+  anc(k, y, ak, ay), dchain2e(k, y, ri, si, sk, sy).
+dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, "+"),
+  prevsib(k, y, ak, ay), dchain2e(k, y, ri, si, sk, sy).
+dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, "~"),
+  earlier(k, y, ak, ay), dchain2e(k, y, ri, si, sk, sy).
 view dchain3e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
 dchain3e(k, y, ri, si, sk, sy) :- dchain3(ri, si, sk, sy, k, y).
 view dchain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, c), rel_of(c, ak, ay, k, y),
-  dchain3e(k, y, ri, si, sk, sy).
+dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, ">"),
+  par(k, y, ak, ay), dchain3e(k, y, ri, si, sk, sy).
+dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, " "),
+  anc(k, y, ak, ay), dchain3e(k, y, ri, si, sk, sy).
+dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, "+"),
+  prevsib(k, y, ak, ay), dchain3e(k, y, ri, si, sk, sy).
+dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, "~"),
+  earlier(k, y, ak, ay), dchain3e(k, y, ri, si, sk, sy).
 view dchain4e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
 dchain4e(k, y, ri, si, sk, sy) :- dchain4(ri, si, sk, sy, k, y).
 view dchain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, c), rel_of(c, ak, ay, k, y),
-  dchain4e(k, y, ri, si, sk, sy).
+dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, ">"),
+  par(k, y, ak, ay), dchain4e(k, y, ri, si, sk, sy).
+dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, " "),
+  anc(k, y, ak, ay), dchain4e(k, y, ri, si, sk, sy).
+dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, "+"),
+  prevsib(k, y, ak, ay), dchain4e(k, y, ri, si, sk, sy).
+dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, "~"),
+  earlier(k, y, ak, ay), dchain4e(k, y, ri, si, sk, sy).
 
 view dmatched(k: str, y: int, ri: int, si: int)
 dmatched(k, y, ri, si) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
@@ -3339,9 +3392,16 @@ hovel(k, y) :- hnow(k, y), not hold_hover(1).
 hovel(k, y) :- hovered(k, y), hold_hover(1), el(k, y).
 next hovered(k, y) :- hovel(k, y).
 
+// (of the elements it is read from)
+view sneed(k: str, y: int)
+sneed(k, y) :- hovel(k, y).
+sneed(k, y) :- hovered(k, y).
+sneed(k, y) :- pressed(k, y).
+sneed(k, y) :- focused(k, y).
+sneed(k, y) :- hitel(k, y).
 view selfanc(k: str, y: int, a: str, ay: int)
-selfanc(k, y, k, y) :- el(k, y).
-selfanc(k, y, a, ay) :- anc(k, y, a, ay).
+selfanc(k, y, k, y) :- sneed(k, y), el(k, y).
+selfanc(k, y, a, ay) :- sneed(k, y), anc(k, y, a, ay).
 
 // :hover, :active, :focus and :focus-within, as last drawn
 hov(a, ay) :- hovel(k, y), selfanc(k, y, a, ay).
@@ -3393,7 +3453,8 @@ win_action("max") :- dblpress(_, _, _), on_drag_bar(1), not on_control(1).
 // (the bar, less its controls and whatever is drawn over it), so that the
 // system drags it, snaps it and maximizes it on a double press itself.
 view in_bar(k: str, y: int)
-in_bar(k, y) :- selfanc(k, y, a, ay), eattr(a, ay, "data-window", "drag").
+in_bar(k, y) :- eattr(k, y, "data-window", "drag"), el(k, y).
+in_bar(k, y) :- eattr(a, ay, "data-window", "drag"), anc(k, y, a, ay).
 view dbar(z: int, x: int, yy: int, w: int, h: int)
 dbar(z, x, yy, w, h) :- eattr(k, y, "data-window", "drag"), box(b, y, k, 0), drawn(b, y, z, x, yy, w, h, _, _, _, _, _).
 output drag_area(x: int, y: int, w: int, h: int)
@@ -3597,7 +3658,7 @@ fn zone(zones: str, f: int) =
 
 view drop_cand(k: str, y: int, d: int)
 drop_cand(k, y, d) :- now_dragging(1), not outside(1), not drag_out(1), hitel(hk, hy), selfanc(hk, hy, k, y),
-  eattr(k, y, "data-drop", _), depth(k, y, d), drag(sk, sy, _, _), not selfanc(k, y, sk, sy).
+  eattr(k, y, "data-drop", _), depth(k, y, d), drag(sk, sy, _, _), k != sk || y != sy, not anc(k, y, sk, sy).
 view drop_deep(d: int)
 drop_deep(max(d)) :- drop_cand(_, _, d).
 view drop_at(k: str, y: int, at: str)
