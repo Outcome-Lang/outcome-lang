@@ -4,7 +4,7 @@
 (executable
  (name olr_tool)
  (modules olr_tool)
- (libraries oc_core olart zarith unix str))
+ (libraries oc_core olart olfast zarith unix str))
 
 ; olr, decoded and its equal parts shared, marshaled (for ol-desktop to have
 ; built in: quick to load)

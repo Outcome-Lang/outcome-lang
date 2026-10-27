@@ -1,0 +1,5 @@
+; an unverified, faster evaluator of ol programs (olr's ticks), checked
+; against the proved one on recorded traces
+(library
+ (name olfast)
+ (libraries oc_core zarith unix))

@@ -119,6 +119,7 @@ let () =
       in
       let st = ref a.Olart.init in
       let ist = ref None in
+      let fast = ref None in
       let ticks = match Olart.of_string ("(" ^ read_file ticks ^ ")") with Olart.L l -> l | _ -> [] in
       List.iteri
         (fun i t ->
@@ -144,6 +145,29 @@ let () =
 " ms h)
               (List.sort compare times |> List.rev)
           end;
+          (* OLR_FAST=1: the fast evaluator (Olfast.Fast) instead; OLR_FASTCHK=1:
+             both, and where their outputs differ *)
+          let fast_on = Sys.getenv_opt "OLR_FAST" <> None || Sys.getenv_opt "OLR_FASTCHK" <> None in
+          let fast_out =
+            if not fast_on then None
+            else begin
+              let fe = match !fast with Some fe -> fe | None -> let fe = Olfast.Fast.create a.Olart.prog a.Olart.init in fast := Some fe; fe in
+              let t0 = Unix.gettimeofday () in
+              let out = Olfast.Fast.tick fe inputs in
+              if Sys.getenv_opt "OLR_FASTDBG" <> None && i < 1 then
+                List.iter (fun (k, n) -> Printf.printf "  size %s %d
+" k n) (Olfast.Fast.sizes fe);
+              Some (out, (Unix.gettimeofday () -. t0) *. 1000.)
+            end
+          in
+          match fast_out with
+          | Some (out, ms) when Sys.getenv_opt "OLR_FASTCHK" = None ->
+              Printf.printf "tick %d: %.1f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out) 0;
+              List.iter
+                (fun ((r, vs) : C.fact) ->
+                  if rels = [] || List.mem r rels then Printf.printf "  %s(%s)\n" r (String.concat ", " (List.map show vs)))
+                out
+          | _ ->
           let t0 = Unix.gettimeofday () in
           let result =
             if Sys.getenv_opt "OLR_INCR" = None then C.tick 100_000 a.Olart.prog !st inputs
@@ -169,6 +193,23 @@ let () =
               end;
               Printf.printf "tick %d: %.1f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out)
                 (List.length st');
+              (match fast_out with
+               | Some (fout, fms) ->
+                   let sh ((r, vs) : C.fact) = r ^ "(" ^ String.concat ", " (List.map show vs) ^ ")" in
+                   let a = List.map sh out and b = List.map sh fout in
+                   if a = b then Printf.printf "  fast agrees (%.1f ms)\n" fms
+                   else begin
+                     let hb = Hashtbl.create 64 and ha = Hashtbl.create 64 in
+                     List.iter (fun x -> Hashtbl.replace hb x ()) b;
+                     List.iter (fun x -> Hashtbl.replace ha x ()) a;
+                     let missing = List.filter (fun x -> not (Hashtbl.mem hb x)) a in
+                     let extra = List.filter (fun x -> not (Hashtbl.mem ha x)) b in
+                     Printf.printf "  FAST DIFFERS (%.1f ms): %d missing, %d extra%s\n" fms (List.length missing) (List.length extra)
+                       (if missing = [] && extra = [] then " (order)" else "");
+                     List.iteri (fun i x -> if i < 8 then Printf.printf "    - %s\n" x) missing;
+                     List.iteri (fun i x -> if i < 8 then Printf.printf "    + %s\n" x) extra
+                   end
+               | None -> ());
               List.iter
                 (fun ((r, vs) : C.fact) ->
                   if rels = [] || List.mem r rels then

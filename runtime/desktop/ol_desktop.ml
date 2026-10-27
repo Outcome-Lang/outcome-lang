@@ -1376,6 +1376,7 @@ type rwin = {
   mutable maxd : bool;
   mutable sent_page : (string * C.value list) list option; (* the page it last got *)
   mutable sent_glyphs : int; (* how many glyph widths it last got *)
+  mutable fast : Olfast.Fast.t option; (* OL_FAST=1: the fast evaluator's state instead *)
   mutable again_due : bool; (* its hover is to be settled by another draw *)
 }
 
@@ -1385,7 +1386,7 @@ let rwin_of wid =
   match Hashtbl.find_opt rwins wid with
   | Some r -> r
   | None ->
-      let r = { ist = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false } in
+      let r = { ist = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false; fast = None } in
       Hashtbl.replace rwins wid r;
       r
 
@@ -1460,6 +1461,8 @@ let page_facts out =
 (* One draw of a window: renderer ticks until it has every glyph it needs
    and its hover and focus have settled (at most five); the last one's
    outputs, and the app's events from all of them. *)
+let use_fast = Sys.getenv_opt "OL_FAST" <> None
+
 let olr_draw ?(defer = false) wid ~size ~page ~event =
   let rw = rwin_of wid in
   let t0 = pclock () in
@@ -1510,22 +1513,38 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
 ");
          close_out oc
      | None -> ());
-    let i =
-      match rw.ist with
-      | Some i -> i
-      | None ->
-          let t0 = pclock () in
-          let i = C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init []) in
-          if rtrace then Printf.printf "olr state made: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
-          i
-    in
     let t0 = pclock () in
-    match C.ist_tick i inputs with
+    let res =
+      if use_fast then begin
+        (* the fast evaluator (unverified; checked against the proved one on recorded ticks) *)
+        let fe =
+          match rw.fast with
+          | Some fe -> fe
+          | None ->
+              let fe = Olfast.Fast.create prog (C.add_facts (Lazy.force olr).Olart.init []) in
+              rw.fast <- Some fe;
+              fe
+        in
+        Some (Olfast.Fast.tick fe inputs)
+      end
+      else begin
+        let i =
+          match rw.ist with
+          | Some i -> i
+          | None -> C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init [])
+        in
+        match C.ist_tick i inputs with
+        | Some (((i', _), _), out) ->
+            rw.ist <- Some i';
+            Some out
+        | None -> None
+      end
+    in
+    match res with
     | None ->
         prerr_endline "olr: a tick did not reach a fixpoint";
         (acc, [])
-    | Some (((i', _), _), out) ->
-        rw.ist <- Some i';
+    | Some out ->
         rw.fresh <- false;
         if rtrace then
           Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((pclock () -. t0) *. 1000.) (List.length out);
