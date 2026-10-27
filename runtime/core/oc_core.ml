@@ -23517,7 +23517,7 @@ let an_FI cp =
 (** val an_RZ : cplan -> ((rel * int) * int) list -> bexp **)
 
 let an_RZ cp lims =
-  maxb (map (an_rz0 cp lims) (an_R cp))
+  maxb (map (an_rz0 cp lims) (an_pl cp).ip_nh)
 
 (** val an_FD :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp **)

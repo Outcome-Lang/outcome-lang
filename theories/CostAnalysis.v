@@ -772,7 +772,7 @@ Section An.
   (** An input's fact: at most [an_A] values within the limit (inputs are
       checked for types only by the tick); the state's: a base row. *)
   Definition an_FI : bexp := FSb an_L (BAdd (BC 1) (BMul (BC an_A) (BAdd (BC 1) (BV 0)))).
-  Definition an_RZ : bexp := maxb (map an_rz0 an_R).
+  Definition an_RZ : bexp := maxb (map an_rz0 (ip_nh an_pl)).
   Definition an_FD : bexp := BMax (FSb an_L an_RZ) (maxb (map (nfB an_nb) (ip_next an_pl))).
   Definition an_FO : bexp := maxb (map (FRb an_sz an_L) (ip_outs an_pl)).
   Definition an_DL : bexp := BAdd (BC (length an_KS + length (ip_next an_pl))) an_NI.
@@ -1582,14 +1582,14 @@ Section Final.
   Proof. intros f HR Hb HV HI HT. eapply Nat.le_trans; [exact (an_row_le f HR Hb HV HI HT) | exact (an_sz_S cp keys lims sg Hcs _ HR Hb)]. Qed.
 
   (** A state's fact: within [an_FD]. *)
-  Lemma an_FSd : forall f, In (fst f) R -> ~ In (fst f) (ip_hs pl) -> (forall v, In v (snd f) -> vsize v <= sg 0) ->
+  Lemma an_FSd : forall f, In (fst f) R -> In (fst f) (ip_nh pl) -> ~ In (fst f) (ip_hs pl) -> (forall v, In v (snd f) -> vsize v <= sg 0) ->
     ints_vals cp lims (Z.of_nat (sg (izsym R))) (fst f) 0 (snd f) = true ->
     (exists ts, cols (an_D cp) (fst f) = Some ts /\ check_values (snd f) ts = true) ->
     fsize f <= beval sg (an_FD cp keys lims).
   Proof.
-    intros f HR Hb HV HI HT. pose proof (an_row_le f HR Hb HV HI HT) as H.
+    intros f HR Hn Hb HV HI HT. pose proof (an_row_le f HR Hb HV HI HT) as H.
     assert (Hz : beval sg (rowb cp lims (fst f)) <= beval sg (an_RZ cp lims)).
-    { unfold an_RZ. eapply Nat.le_trans; [| apply maxb_in, in_map, HR]. unfold an_rz0.
+    { unfold an_RZ. eapply Nat.le_trans; [| apply maxb_in, in_map, Hn]. unfold an_rz0.
       destruct (mem (fst f) (ip_hs (an_pl cp))) eqn:E; [apply mem_iff in E; contradiction | apply le_n]. }
     pose proof (fsize_le f (an_L cp) _ (name_le KS (an_L cp) (an_HKL cp) _ (proj2 (an_KS_iff cp _) HR)) H) as Hf.
     unfold an_FD, FSb. cbn [beval]. unfold FS in Hf. lia.
@@ -1817,7 +1817,7 @@ Section Final.
     - exact HPo.
     - exact HNS.
     - intros f Hf. destruct (Hdbs' f Hf) as [HR HA].
-      apply an_FSd; [exact HR | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
+      apply an_FSd; [exact HR | exact (proj1 (Hst f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
                      exact (proj2 (Hst f Hf)) | apply Hint, Hf | rewrite ED; exact (Hdbs f Hf)].
     - intros f Hf. apply (an_KS_iff cp), (Hdbs' f Hf).
     - intros f Hf. destruct (Hin' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
@@ -1959,7 +1959,7 @@ Section Final.
     - intros ps Hs. apply (an_start i ps HIB Hs).
     - exact HNS.
     - intros f Hf. destruct (an_db_ok cp keys lims Hok _ Hdbi f Hf) as [HR HA].
-      apply an_FSd; [exact HR | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
+      apply an_FSd; [exact HR | exact (proj1 (Hst f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
                      exact (proj2 (Hst f Hf)) | apply Hint, Hf | exact (Hdbi f Hf)].
     - intros f Hf. apply (an_KS_iff cp), (an_db_ok cp keys lims Hok _ Hdbi f Hf).
     - intros f Hf. destruct (Hinv f Hf) as [HR [HA HV]]. apply an_FS0; assumption.
