@@ -417,7 +417,10 @@ let load_state () : C.db =
         Printf.printf "saved state unreadable; starting fresh\n%!";
         init ()
 
-let state = ref (load_state ())
+(* the saved state, only when the app runs: packaging, the command line and
+   the self-test do not read (or set aside) the running app's state *)
+let state =
+  ref (if Array.mem "--package" Sys.argv || Array.mem "--selftest" Sys.argv || Array.mem "cli" Sys.argv then C.add_facts [] [] else load_state ())
 
 let save_state () =
   try
