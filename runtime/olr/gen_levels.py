@@ -130,6 +130,79 @@ def levels() -> str:
     w("view axl(b: str, y: int, x: int, yy: int)")
     for l in range(n):
         w(f"axl(b, y, x, yy) :- axl{l}(b, y, x, yy).")
+
+    def down(name: str, cols: str, vars_: str, root: list, step: list) -> None:
+        """a relation going down the levels: its root rules (level 0) and its
+        rules from the parent's (pvars: the parent's columns; {l}, {m} the
+        level and the one above)"""
+        for l in range(n):
+            w(f"view {name}{l}(b: str, y: int, {cols})")
+            for r in (root if l == 0 else step):
+                w(r.format(l=l, m=l - 1))
+        w(f"view {name}(b: str, y: int, {cols})")
+        for l in range(n):
+            w(f"{name}(b, y, {vars_}) :- {name}{l}(b, y, {vars_}).")
+
+    w("")
+    w("// translate() offsets of the box and those above it")
+    down("tsl", "dx: int, dy: int", "dx, dy",
+         ["tsl0(b, y, dx, dy) :- atd0(b, y), tr(b, y, dx, dy).",
+          "tsl0(b, y, 0, 0) :- atd0(b, y), not tr(b, y, _, _)."],
+         ["tsl{l}(b, y, px + dx, py2 + dy) :- par{l}(b, y, p, py), tsl{m}(p, py, px, py2), tr(b, y, dx, dy).",
+          "tsl{l}(b, y, px, py2) :- par{l}(b, y, p, py), tsl{m}(p, py, px, py2), not tr(b, y, _, _)."])
+
+    w("")
+    w("// how many of the box and those above it are positioned (lifted over the rest)")
+    down("lfl", "n: int", "n",
+         ["lfl0(b, y, 1) :- atd0(b, y), posd(b, y).",
+          "lfl0(b, y, 0) :- atd0(b, y), not posd(b, y)."],
+         ["lfl{l}(b, y, k + 1) :- par{l}(b, y, p, py), lfl{m}(p, py, k), posd(b, y).",
+          "lfl{l}(b, y, k) :- par{l}(b, y, p, py), lfl{m}(p, py, k), not posd(b, y)."])
+
+    w("")
+    w("// the least opacity of the box and those above it (nop(): none declared)")
+    down("opl", "o: int", "o",
+         ["opl0(b, y, o) :- atd0(b, y), opv(b, y, o).",
+          "opl0(b, y, nop()) :- atd0(b, y), not opv(b, y, _)."],
+         ["opl{l}(b, y, min2(k, o)) :- par{l}(b, y, p, py), opl{m}(p, py, k), opv(b, y, o).",
+          "opl{l}(b, y, k) :- par{l}(b, y, p, py), opl{m}(p, py, k), not opv(b, y, _)."])
+
+    w("")
+    w("// how far the boxes above it are scrolled")
+    down("sfl", "s: int", "s",
+         ["sfl0(b, y, 0) :- atd0(b, y)."],
+         ["sfl{l}(b, y, k + o) :- par{l}(b, y, p, py), sfl{m}(p, py, k), scv(p, py, o)."])
+
+    w("")
+    w("// the nearest value above (or on) the box of an inherited paint property")
+    down("ivl", "p: str, v: str", "p, v",
+         ["ivl0(b, y, p, v) :- atd0(b, y), ownip(b, y, p, v)."],
+         ["ivl{l}(b, y, p, v) :- atd{l}(b, y), ownip(b, y, p, v).",
+          "ivl{l}(b, y, q, v) :- par{l}(b, y, p, py), ivl{m}(p, py, q, v), not ownipp(b, y, q)."])
+
+    w("")
+    w("// the layer the box is in: its nearest scrolling box above, and that box's depth")
+    down("lyl", "lk: str, ly: int, d: int", "lk, ly, d",
+         ["lyl0(b, y, \"\", 0, -1) :- atd0(b, y)."],
+         ["lyl{l}(b, y, p, py, d) :- par{l}(b, y, p, py), scroller(p, py), bdepth(p, py, d).",
+          "lyl{l}(b, y, lk, ly, d) :- par{l}(b, y, p, py), lyl{m}(p, py, lk, ly, d), not scroller(p, py)."])
+
+    w("")
+    w("// the clips of the boxes above it in its layer (and the window's, in the")
+    w("// window's layer): within a scrolling box, its own clips start again")
+    down("cll", "x0: int, y0: int, x1: int, y1: int", "x0, y0, x1, y1",
+         ["cll0(b, y, 0, 0, w, h) :- atd0(b, y), vp(w, h)."],
+         ["cll{l}(b, y, 0, 0, far(), far()) :- par{l}(b, y, p, py), scroller(p, py).",
+          "cll{l}(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par{l}(b, y, p, py), "
+          "cll{m}(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).",
+          "cll{l}(b, y, a0, a1, a2, a3) :- par{l}(b, y, p, py), cll{m}(p, py, a0, a1, a2, a3), not scroller(p, py), "
+          "not clipper(p, py, _, _, _, _)."])
+
+    w("")
+    w("// document order: each box's path of keys from the root, the deepest first")
+    down("bcl", "l: list<(int, (int, int, str, int))>", "l",
+         ["bcl0(b, y, (d, key) :: nil<(int, (int, int, str, int))>) :- atd0(b, y), bdepth(b, y, d), bkey(b, y, key)."],
+         ["bcl{l}(b, y, (d, key) :: k) :- par{l}(b, y, p, py), bcl{m}(p, py, k), bdepth(b, y, d), bkey(b, y, key)."])
     return "\n".join(lines) + "\n"
 
 

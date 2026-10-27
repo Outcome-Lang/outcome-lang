@@ -577,18 +577,19 @@ bpar(k, y, pk, py) :- box(k, y, k, 0), par(k, y, pk, py).
 bpar(b, y, k, y) :- box(b, y, k, kind), kind > 0, kind < 4.
 bpar(b, y, k ++ (if kind == 4 then "::before" else "::after"), y) :- box(b, y, k, kind), kind >= 4.
 
+// (of the boxes that need them: a scrolling box's clips, the wheel's target)
+view nanc(b: str, y: int)
+nanc(b, y) :- scroller(b, y).
+nanc(b, y) :- wheel(_, _, _, _), hit(b, y).
 view banc(b: str, y: int, a: str, ay: int)
-banc(k, y, a, ay) :- box(k, y, k, 0), anc(k, y, a, ay).
-banc(b, y, k, y) :- box(b, y, k, kind), kind > 0.
-banc(b, y, k ++ (if kind == 4 then "::before" else "::after"), y) :- box(b, y, k, kind), kind >= 4.
-banc(b, y, a, ay) :- box(b, y, k, kind), kind > 0, anc(k, y, a, ay).
+banc(k, y, a, ay) :- nanc(k, y), box(k, y, k, 0), anc(k, y, a, ay).
+banc(b, y, k, y) :- nanc(b, y), box(b, y, k, kind), kind > 0.
+banc(b, y, k ++ (if kind == 4 then "::before" else "::after"), y) :- nanc(b, y), box(b, y, k, kind), kind >= 4.
+banc(b, y, a, ay) :- nanc(b, y), box(b, y, k, kind), kind > 0, anc(k, y, a, ay).
 
 view bself(b: str, y: int, a: str, ay: int)
-bself(b, y, b, y) :- box(b, y, _, _).
+bself(b, y, b, y) :- nanc(b, y), box(b, y, _, _).
 bself(b, y, a, ay) :- banc(b, y, a, ay).
-// the same, by the box above (a change to it finds the boxes below)
-view bdesc(a: str, ay: int, b: str, y: int)
-bdesc(a, ay, b, y) :- bself(b, y, a, ay).
 
 view bdepth(b: str, y: int, d: int)
 bdepth(k, y, d) :- box(k, y, k, 0), depth(k, y, d).
@@ -602,12 +603,9 @@ bkey(k, y, (2, pos, k, y)) :- box(k, y, k, 0), epos(k, y, pos).
 bkey(k, y, (2, 0, k, y)) :- box(k, y, k, 0), not epos(k, y, _).
 bkey(b, y, (if kind == 1 then 0 else if kind == 2 then 1 else 3, 0, "", 0)) :- box(b, y, _, kind), kind > 0.
 
-// document order: each box's path of keys from the root, sorted
-view bpath(b: str, y: int, d: int, key: (int, int, str, int))
-bpath(b, y, d, key) :- box(b, y, _, _), bdepth(b, y, d), bkey(b, y, key).
-bpath(b, y, d, key) :- banc(b, y, a, ay), bdepth(a, ay, d), bkey(a, ay, key).
+// document order: each box's path of keys from the root (bcl: the levels)
 view bchain(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bchain(b, y, collect((d, key))) :- bpath(b, y, d, key).
+bchain(b, y, rev(l)) :- bcl(b, y, l).
 
 view order(l: list<(list<(int, (int, int, str, int))>, (str, int))>)
 order(collect((ch, (b, y)))) :- bchain(b, y, ch).
@@ -1791,6 +1789,771 @@ axl(b, y, x, yy) :- axl20(b, y, x, yy).
 axl(b, y, x, yy) :- axl21(b, y, x, yy).
 axl(b, y, x, yy) :- axl22(b, y, x, yy).
 axl(b, y, x, yy) :- axl23(b, y, x, yy).
+
+// translate() offsets of the box and those above it
+view tsl0(b: str, y: int, dx: int, dy: int)
+tsl0(b, y, dx, dy) :- atd0(b, y), tr(b, y, dx, dy).
+tsl0(b, y, 0, 0) :- atd0(b, y), not tr(b, y, _, _).
+view tsl1(b: str, y: int, dx: int, dy: int)
+tsl1(b, y, px + dx, py2 + dy) :- par1(b, y, p, py), tsl0(p, py, px, py2), tr(b, y, dx, dy).
+tsl1(b, y, px, py2) :- par1(b, y, p, py), tsl0(p, py, px, py2), not tr(b, y, _, _).
+view tsl2(b: str, y: int, dx: int, dy: int)
+tsl2(b, y, px + dx, py2 + dy) :- par2(b, y, p, py), tsl1(p, py, px, py2), tr(b, y, dx, dy).
+tsl2(b, y, px, py2) :- par2(b, y, p, py), tsl1(p, py, px, py2), not tr(b, y, _, _).
+view tsl3(b: str, y: int, dx: int, dy: int)
+tsl3(b, y, px + dx, py2 + dy) :- par3(b, y, p, py), tsl2(p, py, px, py2), tr(b, y, dx, dy).
+tsl3(b, y, px, py2) :- par3(b, y, p, py), tsl2(p, py, px, py2), not tr(b, y, _, _).
+view tsl4(b: str, y: int, dx: int, dy: int)
+tsl4(b, y, px + dx, py2 + dy) :- par4(b, y, p, py), tsl3(p, py, px, py2), tr(b, y, dx, dy).
+tsl4(b, y, px, py2) :- par4(b, y, p, py), tsl3(p, py, px, py2), not tr(b, y, _, _).
+view tsl5(b: str, y: int, dx: int, dy: int)
+tsl5(b, y, px + dx, py2 + dy) :- par5(b, y, p, py), tsl4(p, py, px, py2), tr(b, y, dx, dy).
+tsl5(b, y, px, py2) :- par5(b, y, p, py), tsl4(p, py, px, py2), not tr(b, y, _, _).
+view tsl6(b: str, y: int, dx: int, dy: int)
+tsl6(b, y, px + dx, py2 + dy) :- par6(b, y, p, py), tsl5(p, py, px, py2), tr(b, y, dx, dy).
+tsl6(b, y, px, py2) :- par6(b, y, p, py), tsl5(p, py, px, py2), not tr(b, y, _, _).
+view tsl7(b: str, y: int, dx: int, dy: int)
+tsl7(b, y, px + dx, py2 + dy) :- par7(b, y, p, py), tsl6(p, py, px, py2), tr(b, y, dx, dy).
+tsl7(b, y, px, py2) :- par7(b, y, p, py), tsl6(p, py, px, py2), not tr(b, y, _, _).
+view tsl8(b: str, y: int, dx: int, dy: int)
+tsl8(b, y, px + dx, py2 + dy) :- par8(b, y, p, py), tsl7(p, py, px, py2), tr(b, y, dx, dy).
+tsl8(b, y, px, py2) :- par8(b, y, p, py), tsl7(p, py, px, py2), not tr(b, y, _, _).
+view tsl9(b: str, y: int, dx: int, dy: int)
+tsl9(b, y, px + dx, py2 + dy) :- par9(b, y, p, py), tsl8(p, py, px, py2), tr(b, y, dx, dy).
+tsl9(b, y, px, py2) :- par9(b, y, p, py), tsl8(p, py, px, py2), not tr(b, y, _, _).
+view tsl10(b: str, y: int, dx: int, dy: int)
+tsl10(b, y, px + dx, py2 + dy) :- par10(b, y, p, py), tsl9(p, py, px, py2), tr(b, y, dx, dy).
+tsl10(b, y, px, py2) :- par10(b, y, p, py), tsl9(p, py, px, py2), not tr(b, y, _, _).
+view tsl11(b: str, y: int, dx: int, dy: int)
+tsl11(b, y, px + dx, py2 + dy) :- par11(b, y, p, py), tsl10(p, py, px, py2), tr(b, y, dx, dy).
+tsl11(b, y, px, py2) :- par11(b, y, p, py), tsl10(p, py, px, py2), not tr(b, y, _, _).
+view tsl12(b: str, y: int, dx: int, dy: int)
+tsl12(b, y, px + dx, py2 + dy) :- par12(b, y, p, py), tsl11(p, py, px, py2), tr(b, y, dx, dy).
+tsl12(b, y, px, py2) :- par12(b, y, p, py), tsl11(p, py, px, py2), not tr(b, y, _, _).
+view tsl13(b: str, y: int, dx: int, dy: int)
+tsl13(b, y, px + dx, py2 + dy) :- par13(b, y, p, py), tsl12(p, py, px, py2), tr(b, y, dx, dy).
+tsl13(b, y, px, py2) :- par13(b, y, p, py), tsl12(p, py, px, py2), not tr(b, y, _, _).
+view tsl14(b: str, y: int, dx: int, dy: int)
+tsl14(b, y, px + dx, py2 + dy) :- par14(b, y, p, py), tsl13(p, py, px, py2), tr(b, y, dx, dy).
+tsl14(b, y, px, py2) :- par14(b, y, p, py), tsl13(p, py, px, py2), not tr(b, y, _, _).
+view tsl15(b: str, y: int, dx: int, dy: int)
+tsl15(b, y, px + dx, py2 + dy) :- par15(b, y, p, py), tsl14(p, py, px, py2), tr(b, y, dx, dy).
+tsl15(b, y, px, py2) :- par15(b, y, p, py), tsl14(p, py, px, py2), not tr(b, y, _, _).
+view tsl16(b: str, y: int, dx: int, dy: int)
+tsl16(b, y, px + dx, py2 + dy) :- par16(b, y, p, py), tsl15(p, py, px, py2), tr(b, y, dx, dy).
+tsl16(b, y, px, py2) :- par16(b, y, p, py), tsl15(p, py, px, py2), not tr(b, y, _, _).
+view tsl17(b: str, y: int, dx: int, dy: int)
+tsl17(b, y, px + dx, py2 + dy) :- par17(b, y, p, py), tsl16(p, py, px, py2), tr(b, y, dx, dy).
+tsl17(b, y, px, py2) :- par17(b, y, p, py), tsl16(p, py, px, py2), not tr(b, y, _, _).
+view tsl18(b: str, y: int, dx: int, dy: int)
+tsl18(b, y, px + dx, py2 + dy) :- par18(b, y, p, py), tsl17(p, py, px, py2), tr(b, y, dx, dy).
+tsl18(b, y, px, py2) :- par18(b, y, p, py), tsl17(p, py, px, py2), not tr(b, y, _, _).
+view tsl19(b: str, y: int, dx: int, dy: int)
+tsl19(b, y, px + dx, py2 + dy) :- par19(b, y, p, py), tsl18(p, py, px, py2), tr(b, y, dx, dy).
+tsl19(b, y, px, py2) :- par19(b, y, p, py), tsl18(p, py, px, py2), not tr(b, y, _, _).
+view tsl20(b: str, y: int, dx: int, dy: int)
+tsl20(b, y, px + dx, py2 + dy) :- par20(b, y, p, py), tsl19(p, py, px, py2), tr(b, y, dx, dy).
+tsl20(b, y, px, py2) :- par20(b, y, p, py), tsl19(p, py, px, py2), not tr(b, y, _, _).
+view tsl21(b: str, y: int, dx: int, dy: int)
+tsl21(b, y, px + dx, py2 + dy) :- par21(b, y, p, py), tsl20(p, py, px, py2), tr(b, y, dx, dy).
+tsl21(b, y, px, py2) :- par21(b, y, p, py), tsl20(p, py, px, py2), not tr(b, y, _, _).
+view tsl22(b: str, y: int, dx: int, dy: int)
+tsl22(b, y, px + dx, py2 + dy) :- par22(b, y, p, py), tsl21(p, py, px, py2), tr(b, y, dx, dy).
+tsl22(b, y, px, py2) :- par22(b, y, p, py), tsl21(p, py, px, py2), not tr(b, y, _, _).
+view tsl23(b: str, y: int, dx: int, dy: int)
+tsl23(b, y, px + dx, py2 + dy) :- par23(b, y, p, py), tsl22(p, py, px, py2), tr(b, y, dx, dy).
+tsl23(b, y, px, py2) :- par23(b, y, p, py), tsl22(p, py, px, py2), not tr(b, y, _, _).
+view tsl(b: str, y: int, dx: int, dy: int)
+tsl(b, y, dx, dy) :- tsl0(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl1(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl2(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl3(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl4(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl5(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl6(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl7(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl8(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl9(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl10(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl11(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl12(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl13(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl14(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl15(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl16(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl17(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl18(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl19(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl20(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl21(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl22(b, y, dx, dy).
+tsl(b, y, dx, dy) :- tsl23(b, y, dx, dy).
+
+// how many of the box and those above it are positioned (lifted over the rest)
+view lfl0(b: str, y: int, n: int)
+lfl0(b, y, 1) :- atd0(b, y), posd(b, y).
+lfl0(b, y, 0) :- atd0(b, y), not posd(b, y).
+view lfl1(b: str, y: int, n: int)
+lfl1(b, y, k + 1) :- par1(b, y, p, py), lfl0(p, py, k), posd(b, y).
+lfl1(b, y, k) :- par1(b, y, p, py), lfl0(p, py, k), not posd(b, y).
+view lfl2(b: str, y: int, n: int)
+lfl2(b, y, k + 1) :- par2(b, y, p, py), lfl1(p, py, k), posd(b, y).
+lfl2(b, y, k) :- par2(b, y, p, py), lfl1(p, py, k), not posd(b, y).
+view lfl3(b: str, y: int, n: int)
+lfl3(b, y, k + 1) :- par3(b, y, p, py), lfl2(p, py, k), posd(b, y).
+lfl3(b, y, k) :- par3(b, y, p, py), lfl2(p, py, k), not posd(b, y).
+view lfl4(b: str, y: int, n: int)
+lfl4(b, y, k + 1) :- par4(b, y, p, py), lfl3(p, py, k), posd(b, y).
+lfl4(b, y, k) :- par4(b, y, p, py), lfl3(p, py, k), not posd(b, y).
+view lfl5(b: str, y: int, n: int)
+lfl5(b, y, k + 1) :- par5(b, y, p, py), lfl4(p, py, k), posd(b, y).
+lfl5(b, y, k) :- par5(b, y, p, py), lfl4(p, py, k), not posd(b, y).
+view lfl6(b: str, y: int, n: int)
+lfl6(b, y, k + 1) :- par6(b, y, p, py), lfl5(p, py, k), posd(b, y).
+lfl6(b, y, k) :- par6(b, y, p, py), lfl5(p, py, k), not posd(b, y).
+view lfl7(b: str, y: int, n: int)
+lfl7(b, y, k + 1) :- par7(b, y, p, py), lfl6(p, py, k), posd(b, y).
+lfl7(b, y, k) :- par7(b, y, p, py), lfl6(p, py, k), not posd(b, y).
+view lfl8(b: str, y: int, n: int)
+lfl8(b, y, k + 1) :- par8(b, y, p, py), lfl7(p, py, k), posd(b, y).
+lfl8(b, y, k) :- par8(b, y, p, py), lfl7(p, py, k), not posd(b, y).
+view lfl9(b: str, y: int, n: int)
+lfl9(b, y, k + 1) :- par9(b, y, p, py), lfl8(p, py, k), posd(b, y).
+lfl9(b, y, k) :- par9(b, y, p, py), lfl8(p, py, k), not posd(b, y).
+view lfl10(b: str, y: int, n: int)
+lfl10(b, y, k + 1) :- par10(b, y, p, py), lfl9(p, py, k), posd(b, y).
+lfl10(b, y, k) :- par10(b, y, p, py), lfl9(p, py, k), not posd(b, y).
+view lfl11(b: str, y: int, n: int)
+lfl11(b, y, k + 1) :- par11(b, y, p, py), lfl10(p, py, k), posd(b, y).
+lfl11(b, y, k) :- par11(b, y, p, py), lfl10(p, py, k), not posd(b, y).
+view lfl12(b: str, y: int, n: int)
+lfl12(b, y, k + 1) :- par12(b, y, p, py), lfl11(p, py, k), posd(b, y).
+lfl12(b, y, k) :- par12(b, y, p, py), lfl11(p, py, k), not posd(b, y).
+view lfl13(b: str, y: int, n: int)
+lfl13(b, y, k + 1) :- par13(b, y, p, py), lfl12(p, py, k), posd(b, y).
+lfl13(b, y, k) :- par13(b, y, p, py), lfl12(p, py, k), not posd(b, y).
+view lfl14(b: str, y: int, n: int)
+lfl14(b, y, k + 1) :- par14(b, y, p, py), lfl13(p, py, k), posd(b, y).
+lfl14(b, y, k) :- par14(b, y, p, py), lfl13(p, py, k), not posd(b, y).
+view lfl15(b: str, y: int, n: int)
+lfl15(b, y, k + 1) :- par15(b, y, p, py), lfl14(p, py, k), posd(b, y).
+lfl15(b, y, k) :- par15(b, y, p, py), lfl14(p, py, k), not posd(b, y).
+view lfl16(b: str, y: int, n: int)
+lfl16(b, y, k + 1) :- par16(b, y, p, py), lfl15(p, py, k), posd(b, y).
+lfl16(b, y, k) :- par16(b, y, p, py), lfl15(p, py, k), not posd(b, y).
+view lfl17(b: str, y: int, n: int)
+lfl17(b, y, k + 1) :- par17(b, y, p, py), lfl16(p, py, k), posd(b, y).
+lfl17(b, y, k) :- par17(b, y, p, py), lfl16(p, py, k), not posd(b, y).
+view lfl18(b: str, y: int, n: int)
+lfl18(b, y, k + 1) :- par18(b, y, p, py), lfl17(p, py, k), posd(b, y).
+lfl18(b, y, k) :- par18(b, y, p, py), lfl17(p, py, k), not posd(b, y).
+view lfl19(b: str, y: int, n: int)
+lfl19(b, y, k + 1) :- par19(b, y, p, py), lfl18(p, py, k), posd(b, y).
+lfl19(b, y, k) :- par19(b, y, p, py), lfl18(p, py, k), not posd(b, y).
+view lfl20(b: str, y: int, n: int)
+lfl20(b, y, k + 1) :- par20(b, y, p, py), lfl19(p, py, k), posd(b, y).
+lfl20(b, y, k) :- par20(b, y, p, py), lfl19(p, py, k), not posd(b, y).
+view lfl21(b: str, y: int, n: int)
+lfl21(b, y, k + 1) :- par21(b, y, p, py), lfl20(p, py, k), posd(b, y).
+lfl21(b, y, k) :- par21(b, y, p, py), lfl20(p, py, k), not posd(b, y).
+view lfl22(b: str, y: int, n: int)
+lfl22(b, y, k + 1) :- par22(b, y, p, py), lfl21(p, py, k), posd(b, y).
+lfl22(b, y, k) :- par22(b, y, p, py), lfl21(p, py, k), not posd(b, y).
+view lfl23(b: str, y: int, n: int)
+lfl23(b, y, k + 1) :- par23(b, y, p, py), lfl22(p, py, k), posd(b, y).
+lfl23(b, y, k) :- par23(b, y, p, py), lfl22(p, py, k), not posd(b, y).
+view lfl(b: str, y: int, n: int)
+lfl(b, y, n) :- lfl0(b, y, n).
+lfl(b, y, n) :- lfl1(b, y, n).
+lfl(b, y, n) :- lfl2(b, y, n).
+lfl(b, y, n) :- lfl3(b, y, n).
+lfl(b, y, n) :- lfl4(b, y, n).
+lfl(b, y, n) :- lfl5(b, y, n).
+lfl(b, y, n) :- lfl6(b, y, n).
+lfl(b, y, n) :- lfl7(b, y, n).
+lfl(b, y, n) :- lfl8(b, y, n).
+lfl(b, y, n) :- lfl9(b, y, n).
+lfl(b, y, n) :- lfl10(b, y, n).
+lfl(b, y, n) :- lfl11(b, y, n).
+lfl(b, y, n) :- lfl12(b, y, n).
+lfl(b, y, n) :- lfl13(b, y, n).
+lfl(b, y, n) :- lfl14(b, y, n).
+lfl(b, y, n) :- lfl15(b, y, n).
+lfl(b, y, n) :- lfl16(b, y, n).
+lfl(b, y, n) :- lfl17(b, y, n).
+lfl(b, y, n) :- lfl18(b, y, n).
+lfl(b, y, n) :- lfl19(b, y, n).
+lfl(b, y, n) :- lfl20(b, y, n).
+lfl(b, y, n) :- lfl21(b, y, n).
+lfl(b, y, n) :- lfl22(b, y, n).
+lfl(b, y, n) :- lfl23(b, y, n).
+
+// the least opacity of the box and those above it (nop(): none declared)
+view opl0(b: str, y: int, o: int)
+opl0(b, y, o) :- atd0(b, y), opv(b, y, o).
+opl0(b, y, nop()) :- atd0(b, y), not opv(b, y, _).
+view opl1(b: str, y: int, o: int)
+opl1(b, y, min2(k, o)) :- par1(b, y, p, py), opl0(p, py, k), opv(b, y, o).
+opl1(b, y, k) :- par1(b, y, p, py), opl0(p, py, k), not opv(b, y, _).
+view opl2(b: str, y: int, o: int)
+opl2(b, y, min2(k, o)) :- par2(b, y, p, py), opl1(p, py, k), opv(b, y, o).
+opl2(b, y, k) :- par2(b, y, p, py), opl1(p, py, k), not opv(b, y, _).
+view opl3(b: str, y: int, o: int)
+opl3(b, y, min2(k, o)) :- par3(b, y, p, py), opl2(p, py, k), opv(b, y, o).
+opl3(b, y, k) :- par3(b, y, p, py), opl2(p, py, k), not opv(b, y, _).
+view opl4(b: str, y: int, o: int)
+opl4(b, y, min2(k, o)) :- par4(b, y, p, py), opl3(p, py, k), opv(b, y, o).
+opl4(b, y, k) :- par4(b, y, p, py), opl3(p, py, k), not opv(b, y, _).
+view opl5(b: str, y: int, o: int)
+opl5(b, y, min2(k, o)) :- par5(b, y, p, py), opl4(p, py, k), opv(b, y, o).
+opl5(b, y, k) :- par5(b, y, p, py), opl4(p, py, k), not opv(b, y, _).
+view opl6(b: str, y: int, o: int)
+opl6(b, y, min2(k, o)) :- par6(b, y, p, py), opl5(p, py, k), opv(b, y, o).
+opl6(b, y, k) :- par6(b, y, p, py), opl5(p, py, k), not opv(b, y, _).
+view opl7(b: str, y: int, o: int)
+opl7(b, y, min2(k, o)) :- par7(b, y, p, py), opl6(p, py, k), opv(b, y, o).
+opl7(b, y, k) :- par7(b, y, p, py), opl6(p, py, k), not opv(b, y, _).
+view opl8(b: str, y: int, o: int)
+opl8(b, y, min2(k, o)) :- par8(b, y, p, py), opl7(p, py, k), opv(b, y, o).
+opl8(b, y, k) :- par8(b, y, p, py), opl7(p, py, k), not opv(b, y, _).
+view opl9(b: str, y: int, o: int)
+opl9(b, y, min2(k, o)) :- par9(b, y, p, py), opl8(p, py, k), opv(b, y, o).
+opl9(b, y, k) :- par9(b, y, p, py), opl8(p, py, k), not opv(b, y, _).
+view opl10(b: str, y: int, o: int)
+opl10(b, y, min2(k, o)) :- par10(b, y, p, py), opl9(p, py, k), opv(b, y, o).
+opl10(b, y, k) :- par10(b, y, p, py), opl9(p, py, k), not opv(b, y, _).
+view opl11(b: str, y: int, o: int)
+opl11(b, y, min2(k, o)) :- par11(b, y, p, py), opl10(p, py, k), opv(b, y, o).
+opl11(b, y, k) :- par11(b, y, p, py), opl10(p, py, k), not opv(b, y, _).
+view opl12(b: str, y: int, o: int)
+opl12(b, y, min2(k, o)) :- par12(b, y, p, py), opl11(p, py, k), opv(b, y, o).
+opl12(b, y, k) :- par12(b, y, p, py), opl11(p, py, k), not opv(b, y, _).
+view opl13(b: str, y: int, o: int)
+opl13(b, y, min2(k, o)) :- par13(b, y, p, py), opl12(p, py, k), opv(b, y, o).
+opl13(b, y, k) :- par13(b, y, p, py), opl12(p, py, k), not opv(b, y, _).
+view opl14(b: str, y: int, o: int)
+opl14(b, y, min2(k, o)) :- par14(b, y, p, py), opl13(p, py, k), opv(b, y, o).
+opl14(b, y, k) :- par14(b, y, p, py), opl13(p, py, k), not opv(b, y, _).
+view opl15(b: str, y: int, o: int)
+opl15(b, y, min2(k, o)) :- par15(b, y, p, py), opl14(p, py, k), opv(b, y, o).
+opl15(b, y, k) :- par15(b, y, p, py), opl14(p, py, k), not opv(b, y, _).
+view opl16(b: str, y: int, o: int)
+opl16(b, y, min2(k, o)) :- par16(b, y, p, py), opl15(p, py, k), opv(b, y, o).
+opl16(b, y, k) :- par16(b, y, p, py), opl15(p, py, k), not opv(b, y, _).
+view opl17(b: str, y: int, o: int)
+opl17(b, y, min2(k, o)) :- par17(b, y, p, py), opl16(p, py, k), opv(b, y, o).
+opl17(b, y, k) :- par17(b, y, p, py), opl16(p, py, k), not opv(b, y, _).
+view opl18(b: str, y: int, o: int)
+opl18(b, y, min2(k, o)) :- par18(b, y, p, py), opl17(p, py, k), opv(b, y, o).
+opl18(b, y, k) :- par18(b, y, p, py), opl17(p, py, k), not opv(b, y, _).
+view opl19(b: str, y: int, o: int)
+opl19(b, y, min2(k, o)) :- par19(b, y, p, py), opl18(p, py, k), opv(b, y, o).
+opl19(b, y, k) :- par19(b, y, p, py), opl18(p, py, k), not opv(b, y, _).
+view opl20(b: str, y: int, o: int)
+opl20(b, y, min2(k, o)) :- par20(b, y, p, py), opl19(p, py, k), opv(b, y, o).
+opl20(b, y, k) :- par20(b, y, p, py), opl19(p, py, k), not opv(b, y, _).
+view opl21(b: str, y: int, o: int)
+opl21(b, y, min2(k, o)) :- par21(b, y, p, py), opl20(p, py, k), opv(b, y, o).
+opl21(b, y, k) :- par21(b, y, p, py), opl20(p, py, k), not opv(b, y, _).
+view opl22(b: str, y: int, o: int)
+opl22(b, y, min2(k, o)) :- par22(b, y, p, py), opl21(p, py, k), opv(b, y, o).
+opl22(b, y, k) :- par22(b, y, p, py), opl21(p, py, k), not opv(b, y, _).
+view opl23(b: str, y: int, o: int)
+opl23(b, y, min2(k, o)) :- par23(b, y, p, py), opl22(p, py, k), opv(b, y, o).
+opl23(b, y, k) :- par23(b, y, p, py), opl22(p, py, k), not opv(b, y, _).
+view opl(b: str, y: int, o: int)
+opl(b, y, o) :- opl0(b, y, o).
+opl(b, y, o) :- opl1(b, y, o).
+opl(b, y, o) :- opl2(b, y, o).
+opl(b, y, o) :- opl3(b, y, o).
+opl(b, y, o) :- opl4(b, y, o).
+opl(b, y, o) :- opl5(b, y, o).
+opl(b, y, o) :- opl6(b, y, o).
+opl(b, y, o) :- opl7(b, y, o).
+opl(b, y, o) :- opl8(b, y, o).
+opl(b, y, o) :- opl9(b, y, o).
+opl(b, y, o) :- opl10(b, y, o).
+opl(b, y, o) :- opl11(b, y, o).
+opl(b, y, o) :- opl12(b, y, o).
+opl(b, y, o) :- opl13(b, y, o).
+opl(b, y, o) :- opl14(b, y, o).
+opl(b, y, o) :- opl15(b, y, o).
+opl(b, y, o) :- opl16(b, y, o).
+opl(b, y, o) :- opl17(b, y, o).
+opl(b, y, o) :- opl18(b, y, o).
+opl(b, y, o) :- opl19(b, y, o).
+opl(b, y, o) :- opl20(b, y, o).
+opl(b, y, o) :- opl21(b, y, o).
+opl(b, y, o) :- opl22(b, y, o).
+opl(b, y, o) :- opl23(b, y, o).
+
+// how far the boxes above it are scrolled
+view sfl0(b: str, y: int, s: int)
+sfl0(b, y, 0) :- atd0(b, y).
+view sfl1(b: str, y: int, s: int)
+sfl1(b, y, k + o) :- par1(b, y, p, py), sfl0(p, py, k), scv(p, py, o).
+view sfl2(b: str, y: int, s: int)
+sfl2(b, y, k + o) :- par2(b, y, p, py), sfl1(p, py, k), scv(p, py, o).
+view sfl3(b: str, y: int, s: int)
+sfl3(b, y, k + o) :- par3(b, y, p, py), sfl2(p, py, k), scv(p, py, o).
+view sfl4(b: str, y: int, s: int)
+sfl4(b, y, k + o) :- par4(b, y, p, py), sfl3(p, py, k), scv(p, py, o).
+view sfl5(b: str, y: int, s: int)
+sfl5(b, y, k + o) :- par5(b, y, p, py), sfl4(p, py, k), scv(p, py, o).
+view sfl6(b: str, y: int, s: int)
+sfl6(b, y, k + o) :- par6(b, y, p, py), sfl5(p, py, k), scv(p, py, o).
+view sfl7(b: str, y: int, s: int)
+sfl7(b, y, k + o) :- par7(b, y, p, py), sfl6(p, py, k), scv(p, py, o).
+view sfl8(b: str, y: int, s: int)
+sfl8(b, y, k + o) :- par8(b, y, p, py), sfl7(p, py, k), scv(p, py, o).
+view sfl9(b: str, y: int, s: int)
+sfl9(b, y, k + o) :- par9(b, y, p, py), sfl8(p, py, k), scv(p, py, o).
+view sfl10(b: str, y: int, s: int)
+sfl10(b, y, k + o) :- par10(b, y, p, py), sfl9(p, py, k), scv(p, py, o).
+view sfl11(b: str, y: int, s: int)
+sfl11(b, y, k + o) :- par11(b, y, p, py), sfl10(p, py, k), scv(p, py, o).
+view sfl12(b: str, y: int, s: int)
+sfl12(b, y, k + o) :- par12(b, y, p, py), sfl11(p, py, k), scv(p, py, o).
+view sfl13(b: str, y: int, s: int)
+sfl13(b, y, k + o) :- par13(b, y, p, py), sfl12(p, py, k), scv(p, py, o).
+view sfl14(b: str, y: int, s: int)
+sfl14(b, y, k + o) :- par14(b, y, p, py), sfl13(p, py, k), scv(p, py, o).
+view sfl15(b: str, y: int, s: int)
+sfl15(b, y, k + o) :- par15(b, y, p, py), sfl14(p, py, k), scv(p, py, o).
+view sfl16(b: str, y: int, s: int)
+sfl16(b, y, k + o) :- par16(b, y, p, py), sfl15(p, py, k), scv(p, py, o).
+view sfl17(b: str, y: int, s: int)
+sfl17(b, y, k + o) :- par17(b, y, p, py), sfl16(p, py, k), scv(p, py, o).
+view sfl18(b: str, y: int, s: int)
+sfl18(b, y, k + o) :- par18(b, y, p, py), sfl17(p, py, k), scv(p, py, o).
+view sfl19(b: str, y: int, s: int)
+sfl19(b, y, k + o) :- par19(b, y, p, py), sfl18(p, py, k), scv(p, py, o).
+view sfl20(b: str, y: int, s: int)
+sfl20(b, y, k + o) :- par20(b, y, p, py), sfl19(p, py, k), scv(p, py, o).
+view sfl21(b: str, y: int, s: int)
+sfl21(b, y, k + o) :- par21(b, y, p, py), sfl20(p, py, k), scv(p, py, o).
+view sfl22(b: str, y: int, s: int)
+sfl22(b, y, k + o) :- par22(b, y, p, py), sfl21(p, py, k), scv(p, py, o).
+view sfl23(b: str, y: int, s: int)
+sfl23(b, y, k + o) :- par23(b, y, p, py), sfl22(p, py, k), scv(p, py, o).
+view sfl(b: str, y: int, s: int)
+sfl(b, y, s) :- sfl0(b, y, s).
+sfl(b, y, s) :- sfl1(b, y, s).
+sfl(b, y, s) :- sfl2(b, y, s).
+sfl(b, y, s) :- sfl3(b, y, s).
+sfl(b, y, s) :- sfl4(b, y, s).
+sfl(b, y, s) :- sfl5(b, y, s).
+sfl(b, y, s) :- sfl6(b, y, s).
+sfl(b, y, s) :- sfl7(b, y, s).
+sfl(b, y, s) :- sfl8(b, y, s).
+sfl(b, y, s) :- sfl9(b, y, s).
+sfl(b, y, s) :- sfl10(b, y, s).
+sfl(b, y, s) :- sfl11(b, y, s).
+sfl(b, y, s) :- sfl12(b, y, s).
+sfl(b, y, s) :- sfl13(b, y, s).
+sfl(b, y, s) :- sfl14(b, y, s).
+sfl(b, y, s) :- sfl15(b, y, s).
+sfl(b, y, s) :- sfl16(b, y, s).
+sfl(b, y, s) :- sfl17(b, y, s).
+sfl(b, y, s) :- sfl18(b, y, s).
+sfl(b, y, s) :- sfl19(b, y, s).
+sfl(b, y, s) :- sfl20(b, y, s).
+sfl(b, y, s) :- sfl21(b, y, s).
+sfl(b, y, s) :- sfl22(b, y, s).
+sfl(b, y, s) :- sfl23(b, y, s).
+
+// the nearest value above (or on) the box of an inherited paint property
+view ivl0(b: str, y: int, p: str, v: str)
+ivl0(b, y, p, v) :- atd0(b, y), ownip(b, y, p, v).
+view ivl1(b: str, y: int, p: str, v: str)
+ivl1(b, y, p, v) :- atd1(b, y), ownip(b, y, p, v).
+ivl1(b, y, q, v) :- par1(b, y, p, py), ivl0(p, py, q, v), not ownipp(b, y, q).
+view ivl2(b: str, y: int, p: str, v: str)
+ivl2(b, y, p, v) :- atd2(b, y), ownip(b, y, p, v).
+ivl2(b, y, q, v) :- par2(b, y, p, py), ivl1(p, py, q, v), not ownipp(b, y, q).
+view ivl3(b: str, y: int, p: str, v: str)
+ivl3(b, y, p, v) :- atd3(b, y), ownip(b, y, p, v).
+ivl3(b, y, q, v) :- par3(b, y, p, py), ivl2(p, py, q, v), not ownipp(b, y, q).
+view ivl4(b: str, y: int, p: str, v: str)
+ivl4(b, y, p, v) :- atd4(b, y), ownip(b, y, p, v).
+ivl4(b, y, q, v) :- par4(b, y, p, py), ivl3(p, py, q, v), not ownipp(b, y, q).
+view ivl5(b: str, y: int, p: str, v: str)
+ivl5(b, y, p, v) :- atd5(b, y), ownip(b, y, p, v).
+ivl5(b, y, q, v) :- par5(b, y, p, py), ivl4(p, py, q, v), not ownipp(b, y, q).
+view ivl6(b: str, y: int, p: str, v: str)
+ivl6(b, y, p, v) :- atd6(b, y), ownip(b, y, p, v).
+ivl6(b, y, q, v) :- par6(b, y, p, py), ivl5(p, py, q, v), not ownipp(b, y, q).
+view ivl7(b: str, y: int, p: str, v: str)
+ivl7(b, y, p, v) :- atd7(b, y), ownip(b, y, p, v).
+ivl7(b, y, q, v) :- par7(b, y, p, py), ivl6(p, py, q, v), not ownipp(b, y, q).
+view ivl8(b: str, y: int, p: str, v: str)
+ivl8(b, y, p, v) :- atd8(b, y), ownip(b, y, p, v).
+ivl8(b, y, q, v) :- par8(b, y, p, py), ivl7(p, py, q, v), not ownipp(b, y, q).
+view ivl9(b: str, y: int, p: str, v: str)
+ivl9(b, y, p, v) :- atd9(b, y), ownip(b, y, p, v).
+ivl9(b, y, q, v) :- par9(b, y, p, py), ivl8(p, py, q, v), not ownipp(b, y, q).
+view ivl10(b: str, y: int, p: str, v: str)
+ivl10(b, y, p, v) :- atd10(b, y), ownip(b, y, p, v).
+ivl10(b, y, q, v) :- par10(b, y, p, py), ivl9(p, py, q, v), not ownipp(b, y, q).
+view ivl11(b: str, y: int, p: str, v: str)
+ivl11(b, y, p, v) :- atd11(b, y), ownip(b, y, p, v).
+ivl11(b, y, q, v) :- par11(b, y, p, py), ivl10(p, py, q, v), not ownipp(b, y, q).
+view ivl12(b: str, y: int, p: str, v: str)
+ivl12(b, y, p, v) :- atd12(b, y), ownip(b, y, p, v).
+ivl12(b, y, q, v) :- par12(b, y, p, py), ivl11(p, py, q, v), not ownipp(b, y, q).
+view ivl13(b: str, y: int, p: str, v: str)
+ivl13(b, y, p, v) :- atd13(b, y), ownip(b, y, p, v).
+ivl13(b, y, q, v) :- par13(b, y, p, py), ivl12(p, py, q, v), not ownipp(b, y, q).
+view ivl14(b: str, y: int, p: str, v: str)
+ivl14(b, y, p, v) :- atd14(b, y), ownip(b, y, p, v).
+ivl14(b, y, q, v) :- par14(b, y, p, py), ivl13(p, py, q, v), not ownipp(b, y, q).
+view ivl15(b: str, y: int, p: str, v: str)
+ivl15(b, y, p, v) :- atd15(b, y), ownip(b, y, p, v).
+ivl15(b, y, q, v) :- par15(b, y, p, py), ivl14(p, py, q, v), not ownipp(b, y, q).
+view ivl16(b: str, y: int, p: str, v: str)
+ivl16(b, y, p, v) :- atd16(b, y), ownip(b, y, p, v).
+ivl16(b, y, q, v) :- par16(b, y, p, py), ivl15(p, py, q, v), not ownipp(b, y, q).
+view ivl17(b: str, y: int, p: str, v: str)
+ivl17(b, y, p, v) :- atd17(b, y), ownip(b, y, p, v).
+ivl17(b, y, q, v) :- par17(b, y, p, py), ivl16(p, py, q, v), not ownipp(b, y, q).
+view ivl18(b: str, y: int, p: str, v: str)
+ivl18(b, y, p, v) :- atd18(b, y), ownip(b, y, p, v).
+ivl18(b, y, q, v) :- par18(b, y, p, py), ivl17(p, py, q, v), not ownipp(b, y, q).
+view ivl19(b: str, y: int, p: str, v: str)
+ivl19(b, y, p, v) :- atd19(b, y), ownip(b, y, p, v).
+ivl19(b, y, q, v) :- par19(b, y, p, py), ivl18(p, py, q, v), not ownipp(b, y, q).
+view ivl20(b: str, y: int, p: str, v: str)
+ivl20(b, y, p, v) :- atd20(b, y), ownip(b, y, p, v).
+ivl20(b, y, q, v) :- par20(b, y, p, py), ivl19(p, py, q, v), not ownipp(b, y, q).
+view ivl21(b: str, y: int, p: str, v: str)
+ivl21(b, y, p, v) :- atd21(b, y), ownip(b, y, p, v).
+ivl21(b, y, q, v) :- par21(b, y, p, py), ivl20(p, py, q, v), not ownipp(b, y, q).
+view ivl22(b: str, y: int, p: str, v: str)
+ivl22(b, y, p, v) :- atd22(b, y), ownip(b, y, p, v).
+ivl22(b, y, q, v) :- par22(b, y, p, py), ivl21(p, py, q, v), not ownipp(b, y, q).
+view ivl23(b: str, y: int, p: str, v: str)
+ivl23(b, y, p, v) :- atd23(b, y), ownip(b, y, p, v).
+ivl23(b, y, q, v) :- par23(b, y, p, py), ivl22(p, py, q, v), not ownipp(b, y, q).
+view ivl(b: str, y: int, p: str, v: str)
+ivl(b, y, p, v) :- ivl0(b, y, p, v).
+ivl(b, y, p, v) :- ivl1(b, y, p, v).
+ivl(b, y, p, v) :- ivl2(b, y, p, v).
+ivl(b, y, p, v) :- ivl3(b, y, p, v).
+ivl(b, y, p, v) :- ivl4(b, y, p, v).
+ivl(b, y, p, v) :- ivl5(b, y, p, v).
+ivl(b, y, p, v) :- ivl6(b, y, p, v).
+ivl(b, y, p, v) :- ivl7(b, y, p, v).
+ivl(b, y, p, v) :- ivl8(b, y, p, v).
+ivl(b, y, p, v) :- ivl9(b, y, p, v).
+ivl(b, y, p, v) :- ivl10(b, y, p, v).
+ivl(b, y, p, v) :- ivl11(b, y, p, v).
+ivl(b, y, p, v) :- ivl12(b, y, p, v).
+ivl(b, y, p, v) :- ivl13(b, y, p, v).
+ivl(b, y, p, v) :- ivl14(b, y, p, v).
+ivl(b, y, p, v) :- ivl15(b, y, p, v).
+ivl(b, y, p, v) :- ivl16(b, y, p, v).
+ivl(b, y, p, v) :- ivl17(b, y, p, v).
+ivl(b, y, p, v) :- ivl18(b, y, p, v).
+ivl(b, y, p, v) :- ivl19(b, y, p, v).
+ivl(b, y, p, v) :- ivl20(b, y, p, v).
+ivl(b, y, p, v) :- ivl21(b, y, p, v).
+ivl(b, y, p, v) :- ivl22(b, y, p, v).
+ivl(b, y, p, v) :- ivl23(b, y, p, v).
+
+// the layer the box is in: its nearest scrolling box above, and that box's depth
+view lyl0(b: str, y: int, lk: str, ly: int, d: int)
+lyl0(b, y, "", 0, -1) :- atd0(b, y).
+view lyl1(b: str, y: int, lk: str, ly: int, d: int)
+lyl1(b, y, p, py, d) :- par1(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl1(b, y, lk, ly, d) :- par1(b, y, p, py), lyl0(p, py, lk, ly, d), not scroller(p, py).
+view lyl2(b: str, y: int, lk: str, ly: int, d: int)
+lyl2(b, y, p, py, d) :- par2(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl2(b, y, lk, ly, d) :- par2(b, y, p, py), lyl1(p, py, lk, ly, d), not scroller(p, py).
+view lyl3(b: str, y: int, lk: str, ly: int, d: int)
+lyl3(b, y, p, py, d) :- par3(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl3(b, y, lk, ly, d) :- par3(b, y, p, py), lyl2(p, py, lk, ly, d), not scroller(p, py).
+view lyl4(b: str, y: int, lk: str, ly: int, d: int)
+lyl4(b, y, p, py, d) :- par4(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl4(b, y, lk, ly, d) :- par4(b, y, p, py), lyl3(p, py, lk, ly, d), not scroller(p, py).
+view lyl5(b: str, y: int, lk: str, ly: int, d: int)
+lyl5(b, y, p, py, d) :- par5(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl5(b, y, lk, ly, d) :- par5(b, y, p, py), lyl4(p, py, lk, ly, d), not scroller(p, py).
+view lyl6(b: str, y: int, lk: str, ly: int, d: int)
+lyl6(b, y, p, py, d) :- par6(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl6(b, y, lk, ly, d) :- par6(b, y, p, py), lyl5(p, py, lk, ly, d), not scroller(p, py).
+view lyl7(b: str, y: int, lk: str, ly: int, d: int)
+lyl7(b, y, p, py, d) :- par7(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl7(b, y, lk, ly, d) :- par7(b, y, p, py), lyl6(p, py, lk, ly, d), not scroller(p, py).
+view lyl8(b: str, y: int, lk: str, ly: int, d: int)
+lyl8(b, y, p, py, d) :- par8(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl8(b, y, lk, ly, d) :- par8(b, y, p, py), lyl7(p, py, lk, ly, d), not scroller(p, py).
+view lyl9(b: str, y: int, lk: str, ly: int, d: int)
+lyl9(b, y, p, py, d) :- par9(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl9(b, y, lk, ly, d) :- par9(b, y, p, py), lyl8(p, py, lk, ly, d), not scroller(p, py).
+view lyl10(b: str, y: int, lk: str, ly: int, d: int)
+lyl10(b, y, p, py, d) :- par10(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl10(b, y, lk, ly, d) :- par10(b, y, p, py), lyl9(p, py, lk, ly, d), not scroller(p, py).
+view lyl11(b: str, y: int, lk: str, ly: int, d: int)
+lyl11(b, y, p, py, d) :- par11(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl11(b, y, lk, ly, d) :- par11(b, y, p, py), lyl10(p, py, lk, ly, d), not scroller(p, py).
+view lyl12(b: str, y: int, lk: str, ly: int, d: int)
+lyl12(b, y, p, py, d) :- par12(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl12(b, y, lk, ly, d) :- par12(b, y, p, py), lyl11(p, py, lk, ly, d), not scroller(p, py).
+view lyl13(b: str, y: int, lk: str, ly: int, d: int)
+lyl13(b, y, p, py, d) :- par13(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl13(b, y, lk, ly, d) :- par13(b, y, p, py), lyl12(p, py, lk, ly, d), not scroller(p, py).
+view lyl14(b: str, y: int, lk: str, ly: int, d: int)
+lyl14(b, y, p, py, d) :- par14(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl14(b, y, lk, ly, d) :- par14(b, y, p, py), lyl13(p, py, lk, ly, d), not scroller(p, py).
+view lyl15(b: str, y: int, lk: str, ly: int, d: int)
+lyl15(b, y, p, py, d) :- par15(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl15(b, y, lk, ly, d) :- par15(b, y, p, py), lyl14(p, py, lk, ly, d), not scroller(p, py).
+view lyl16(b: str, y: int, lk: str, ly: int, d: int)
+lyl16(b, y, p, py, d) :- par16(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl16(b, y, lk, ly, d) :- par16(b, y, p, py), lyl15(p, py, lk, ly, d), not scroller(p, py).
+view lyl17(b: str, y: int, lk: str, ly: int, d: int)
+lyl17(b, y, p, py, d) :- par17(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl17(b, y, lk, ly, d) :- par17(b, y, p, py), lyl16(p, py, lk, ly, d), not scroller(p, py).
+view lyl18(b: str, y: int, lk: str, ly: int, d: int)
+lyl18(b, y, p, py, d) :- par18(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl18(b, y, lk, ly, d) :- par18(b, y, p, py), lyl17(p, py, lk, ly, d), not scroller(p, py).
+view lyl19(b: str, y: int, lk: str, ly: int, d: int)
+lyl19(b, y, p, py, d) :- par19(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl19(b, y, lk, ly, d) :- par19(b, y, p, py), lyl18(p, py, lk, ly, d), not scroller(p, py).
+view lyl20(b: str, y: int, lk: str, ly: int, d: int)
+lyl20(b, y, p, py, d) :- par20(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl20(b, y, lk, ly, d) :- par20(b, y, p, py), lyl19(p, py, lk, ly, d), not scroller(p, py).
+view lyl21(b: str, y: int, lk: str, ly: int, d: int)
+lyl21(b, y, p, py, d) :- par21(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl21(b, y, lk, ly, d) :- par21(b, y, p, py), lyl20(p, py, lk, ly, d), not scroller(p, py).
+view lyl22(b: str, y: int, lk: str, ly: int, d: int)
+lyl22(b, y, p, py, d) :- par22(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl22(b, y, lk, ly, d) :- par22(b, y, p, py), lyl21(p, py, lk, ly, d), not scroller(p, py).
+view lyl23(b: str, y: int, lk: str, ly: int, d: int)
+lyl23(b, y, p, py, d) :- par23(b, y, p, py), scroller(p, py), bdepth(p, py, d).
+lyl23(b, y, lk, ly, d) :- par23(b, y, p, py), lyl22(p, py, lk, ly, d), not scroller(p, py).
+view lyl(b: str, y: int, lk: str, ly: int, d: int)
+lyl(b, y, lk, ly, d) :- lyl0(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl1(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl2(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl3(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl4(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl5(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl6(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl7(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl8(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl9(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl10(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl11(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl12(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl13(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl14(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl15(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl16(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl17(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl18(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl19(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl20(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl21(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl22(b, y, lk, ly, d).
+lyl(b, y, lk, ly, d) :- lyl23(b, y, lk, ly, d).
+
+// the clips of the boxes above it in its layer (and the window's, in the
+// window's layer): within a scrolling box, its own clips start again
+view cll0(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll0(b, y, 0, 0, w, h) :- atd0(b, y), vp(w, h).
+view cll1(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll1(b, y, 0, 0, far(), far()) :- par1(b, y, p, py), scroller(p, py).
+cll1(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par1(b, y, p, py), cll0(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll1(b, y, a0, a1, a2, a3) :- par1(b, y, p, py), cll0(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll2(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll2(b, y, 0, 0, far(), far()) :- par2(b, y, p, py), scroller(p, py).
+cll2(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par2(b, y, p, py), cll1(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll2(b, y, a0, a1, a2, a3) :- par2(b, y, p, py), cll1(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll3(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll3(b, y, 0, 0, far(), far()) :- par3(b, y, p, py), scroller(p, py).
+cll3(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par3(b, y, p, py), cll2(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll3(b, y, a0, a1, a2, a3) :- par3(b, y, p, py), cll2(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll4(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll4(b, y, 0, 0, far(), far()) :- par4(b, y, p, py), scroller(p, py).
+cll4(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par4(b, y, p, py), cll3(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll4(b, y, a0, a1, a2, a3) :- par4(b, y, p, py), cll3(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll5(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll5(b, y, 0, 0, far(), far()) :- par5(b, y, p, py), scroller(p, py).
+cll5(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par5(b, y, p, py), cll4(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll5(b, y, a0, a1, a2, a3) :- par5(b, y, p, py), cll4(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll6(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll6(b, y, 0, 0, far(), far()) :- par6(b, y, p, py), scroller(p, py).
+cll6(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par6(b, y, p, py), cll5(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll6(b, y, a0, a1, a2, a3) :- par6(b, y, p, py), cll5(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll7(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll7(b, y, 0, 0, far(), far()) :- par7(b, y, p, py), scroller(p, py).
+cll7(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par7(b, y, p, py), cll6(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll7(b, y, a0, a1, a2, a3) :- par7(b, y, p, py), cll6(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll8(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll8(b, y, 0, 0, far(), far()) :- par8(b, y, p, py), scroller(p, py).
+cll8(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par8(b, y, p, py), cll7(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll8(b, y, a0, a1, a2, a3) :- par8(b, y, p, py), cll7(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll9(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll9(b, y, 0, 0, far(), far()) :- par9(b, y, p, py), scroller(p, py).
+cll9(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par9(b, y, p, py), cll8(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll9(b, y, a0, a1, a2, a3) :- par9(b, y, p, py), cll8(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll10(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll10(b, y, 0, 0, far(), far()) :- par10(b, y, p, py), scroller(p, py).
+cll10(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par10(b, y, p, py), cll9(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll10(b, y, a0, a1, a2, a3) :- par10(b, y, p, py), cll9(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll11(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll11(b, y, 0, 0, far(), far()) :- par11(b, y, p, py), scroller(p, py).
+cll11(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par11(b, y, p, py), cll10(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll11(b, y, a0, a1, a2, a3) :- par11(b, y, p, py), cll10(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll12(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll12(b, y, 0, 0, far(), far()) :- par12(b, y, p, py), scroller(p, py).
+cll12(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par12(b, y, p, py), cll11(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll12(b, y, a0, a1, a2, a3) :- par12(b, y, p, py), cll11(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll13(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll13(b, y, 0, 0, far(), far()) :- par13(b, y, p, py), scroller(p, py).
+cll13(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par13(b, y, p, py), cll12(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll13(b, y, a0, a1, a2, a3) :- par13(b, y, p, py), cll12(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll14(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll14(b, y, 0, 0, far(), far()) :- par14(b, y, p, py), scroller(p, py).
+cll14(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par14(b, y, p, py), cll13(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll14(b, y, a0, a1, a2, a3) :- par14(b, y, p, py), cll13(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll15(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll15(b, y, 0, 0, far(), far()) :- par15(b, y, p, py), scroller(p, py).
+cll15(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par15(b, y, p, py), cll14(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll15(b, y, a0, a1, a2, a3) :- par15(b, y, p, py), cll14(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll16(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll16(b, y, 0, 0, far(), far()) :- par16(b, y, p, py), scroller(p, py).
+cll16(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par16(b, y, p, py), cll15(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll16(b, y, a0, a1, a2, a3) :- par16(b, y, p, py), cll15(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll17(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll17(b, y, 0, 0, far(), far()) :- par17(b, y, p, py), scroller(p, py).
+cll17(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par17(b, y, p, py), cll16(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll17(b, y, a0, a1, a2, a3) :- par17(b, y, p, py), cll16(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll18(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll18(b, y, 0, 0, far(), far()) :- par18(b, y, p, py), scroller(p, py).
+cll18(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par18(b, y, p, py), cll17(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll18(b, y, a0, a1, a2, a3) :- par18(b, y, p, py), cll17(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll19(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll19(b, y, 0, 0, far(), far()) :- par19(b, y, p, py), scroller(p, py).
+cll19(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par19(b, y, p, py), cll18(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll19(b, y, a0, a1, a2, a3) :- par19(b, y, p, py), cll18(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll20(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll20(b, y, 0, 0, far(), far()) :- par20(b, y, p, py), scroller(p, py).
+cll20(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par20(b, y, p, py), cll19(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll20(b, y, a0, a1, a2, a3) :- par20(b, y, p, py), cll19(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll21(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll21(b, y, 0, 0, far(), far()) :- par21(b, y, p, py), scroller(p, py).
+cll21(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par21(b, y, p, py), cll20(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll21(b, y, a0, a1, a2, a3) :- par21(b, y, p, py), cll20(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll22(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll22(b, y, 0, 0, far(), far()) :- par22(b, y, p, py), scroller(p, py).
+cll22(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par22(b, y, p, py), cll21(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll22(b, y, a0, a1, a2, a3) :- par22(b, y, p, py), cll21(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll23(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll23(b, y, 0, 0, far(), far()) :- par23(b, y, p, py), scroller(p, py).
+cll23(b, y, max2(a0, c0), max2(a1, c1), min2(a2, c2), min2(a3, c3)) :- par23(b, y, p, py), cll22(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).
+cll23(b, y, a0, a1, a2, a3) :- par23(b, y, p, py), cll22(p, py, a0, a1, a2, a3), not scroller(p, py), not clipper(p, py, _, _, _, _).
+view cll(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
+cll(b, y, x0, y0, x1, y1) :- cll0(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll1(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll2(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll3(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll4(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll5(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll6(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll7(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll8(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll9(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll10(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll11(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll12(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll13(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll14(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll15(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll16(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll17(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll18(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll19(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll20(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll21(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll22(b, y, x0, y0, x1, y1).
+cll(b, y, x0, y0, x1, y1) :- cll23(b, y, x0, y0, x1, y1).
+
+// document order: each box's path of keys from the root, the deepest first
+view bcl0(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl0(b, y, (d, key) :: nil<(int, (int, int, str, int))>) :- atd0(b, y), bdepth(b, y, d), bkey(b, y, key).
+view bcl1(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl1(b, y, (d, key) :: k) :- par1(b, y, p, py), bcl0(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl2(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl2(b, y, (d, key) :: k) :- par2(b, y, p, py), bcl1(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl3(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl3(b, y, (d, key) :: k) :- par3(b, y, p, py), bcl2(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl4(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl4(b, y, (d, key) :: k) :- par4(b, y, p, py), bcl3(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl5(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl5(b, y, (d, key) :: k) :- par5(b, y, p, py), bcl4(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl6(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl6(b, y, (d, key) :: k) :- par6(b, y, p, py), bcl5(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl7(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl7(b, y, (d, key) :: k) :- par7(b, y, p, py), bcl6(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl8(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl8(b, y, (d, key) :: k) :- par8(b, y, p, py), bcl7(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl9(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl9(b, y, (d, key) :: k) :- par9(b, y, p, py), bcl8(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl10(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl10(b, y, (d, key) :: k) :- par10(b, y, p, py), bcl9(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl11(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl11(b, y, (d, key) :: k) :- par11(b, y, p, py), bcl10(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl12(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl12(b, y, (d, key) :: k) :- par12(b, y, p, py), bcl11(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl13(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl13(b, y, (d, key) :: k) :- par13(b, y, p, py), bcl12(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl14(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl14(b, y, (d, key) :: k) :- par14(b, y, p, py), bcl13(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl15(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl15(b, y, (d, key) :: k) :- par15(b, y, p, py), bcl14(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl16(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl16(b, y, (d, key) :: k) :- par16(b, y, p, py), bcl15(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl17(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl17(b, y, (d, key) :: k) :- par17(b, y, p, py), bcl16(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl18(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl18(b, y, (d, key) :: k) :- par18(b, y, p, py), bcl17(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl19(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl19(b, y, (d, key) :: k) :- par19(b, y, p, py), bcl18(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl20(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl20(b, y, (d, key) :: k) :- par20(b, y, p, py), bcl19(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl21(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl21(b, y, (d, key) :: k) :- par21(b, y, p, py), bcl20(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl22(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl22(b, y, (d, key) :: k) :- par22(b, y, p, py), bcl21(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl23(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl23(b, y, (d, key) :: k) :- par23(b, y, p, py), bcl22(p, py, k), bdepth(b, y, d), bkey(b, y, key).
+view bcl(b: str, y: int, l: list<(int, (int, int, str, int))>)
+bcl(b, y, l) :- bcl0(b, y, l).
+bcl(b, y, l) :- bcl1(b, y, l).
+bcl(b, y, l) :- bcl2(b, y, l).
+bcl(b, y, l) :- bcl3(b, y, l).
+bcl(b, y, l) :- bcl4(b, y, l).
+bcl(b, y, l) :- bcl5(b, y, l).
+bcl(b, y, l) :- bcl6(b, y, l).
+bcl(b, y, l) :- bcl7(b, y, l).
+bcl(b, y, l) :- bcl8(b, y, l).
+bcl(b, y, l) :- bcl9(b, y, l).
+bcl(b, y, l) :- bcl10(b, y, l).
+bcl(b, y, l) :- bcl11(b, y, l).
+bcl(b, y, l) :- bcl12(b, y, l).
+bcl(b, y, l) :- bcl13(b, y, l).
+bcl(b, y, l) :- bcl14(b, y, l).
+bcl(b, y, l) :- bcl15(b, y, l).
+bcl(b, y, l) :- bcl16(b, y, l).
+bcl(b, y, l) :- bcl17(b, y, l).
+bcl(b, y, l) :- bcl18(b, y, l).
+bcl(b, y, l) :- bcl19(b, y, l).
+bcl(b, y, l) :- bcl20(b, y, l).
+bcl(b, y, l) :- bcl21(b, y, l).
+bcl(b, y, l) :- bcl22(b, y, l).
+bcl(b, y, l) :- bcl23(b, y, l).
 // ---- end of levels ----
 
 // what the parents' runs say: where each box goes (its parent's run), how
@@ -1826,17 +2589,14 @@ view rel(b: str, y: int, x: int, yy: int, w: int, h: int)
 rel(b, y, x + dx, yy + dy, w, h) :- lay(b, y, x, yy, w, _), sdx(b, y, dx), sdy(b, y, dy), fixh(b, y, h).
 rel(b, y, x + dx, yy + dy, w, h) :- lay(b, y, x, yy, w, h), sdx(b, y, dx), sdy(b, y, dy), not fixh(b, y, _).
 
-// scroll offsets of the boxes above
-view scrolls(b: str, y: int, s: int)
-scrolls(b, y, sum(o)) :- banc(b, y, a, ay), scrolled(a, ay, o).
+// each box's scroll offset (0 when it is not scrolled); those above a box: sfl
+view scv(b: str, y: int, o: int)
+scv(b, y, o) :- scrolled(b, y, o).
+scv(b, y, 0) :- box(b, y, _, _), not scrolled(b, y, _).
 
 // translate() offsets of the box and those above it
 view tr(b: str, y: int, dx: int, dy: int)
 tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h).
-view tsx(b: str, y: int, dx: int)
-tsx(b, y, sum(dx)) :- bself(b, y, a, ay), tr(a, ay, dx, _).
-view tsy(b: str, y: int, dy: int)
-tsy(b, y, sum(dy)) :- bself(b, y, a, ay), tr(a, ay, _, dy).
 
 fn translate_arg(v: str, i: int) =
   let s = lower(trim(v)) in
@@ -1847,16 +2607,10 @@ fn translate_arg(v: str, i: int) =
 fn translate_x(v: str, w: int) = px(css_len(translate_arg(v, 0)), 1600, w).
 fn translate_y(v: str, h: int) = px(css_len(translate_arg(v, 1)), 1600, h).
 
-// where each box is in the window (axl: the levels, above)
-view ax(b: str, y: int, x: int)
-ax(b, y, x) :- axl(b, y, x, _), rel(b, y, _, _, _, _).
-view ay(b: str, y: int, yy: int)
-ay(b, y, yy) :- axl(b, y, _, yy), rel(b, y, _, _, _, _).
 
 // where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
-geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), tsx(b, y, tx), tsy(b, y, ty).
-geo(b, y, x, yy, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), not tsx(b, y, _).
+geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty).
 // (benchmarks) where each element's box is, by its kind and key
 output elgeo(k: str, y: int, x: int, yy: int, w: int, h: int)
 elgeo(k, y, x, yy, w, h) :- geo(k, y, x, yy, w, h), box(k, y, k, 0).
@@ -1871,15 +2625,13 @@ elgeo(k, y, x, yy, w, h) :- geo(k, y, x, yy, w, h), box(k, y, k, 0).
 view scroller(b: str, y: int)
 scroller(b, y) :- blr(b, y, r), r.ovy == 2 || r.ovx == 2.
 view ldepth(b: str, y: int, d: int)
-ldepth(b, y, max(d)) :- banc(b, y, a, ay), scroller(a, ay), bdepth(a, ay, d).
+ldepth(b, y, d) :- lyl(b, y, _, _, d), d >= 0.
 view blayer(b: str, y: int, lk: str, ly: int)
-blayer(b, y, a, ay) :- ldepth(b, y, d), banc(b, y, a, ay), scroller(a, ay), bdepth(a, ay, d).
-blayer(b, y, "", 0) :- box(b, y, _, _), not ldepth(b, y, _).
+blayer(b, y, lk, ly) :- lyl(b, y, lk, ly, _).
 
 // how far a box's layer is moved: what the boxes above it scrolled
 view soff(b: str, y: int, s: int)
-soff(b, y, s) :- scrolls(b, y, s).
-soff(b, y, 0) :- box(b, y, _, _), not scrolls(b, y, _).
+soff(b, y, s) :- sfl(b, y, s).
 
 // clips: the padding box of each box above that clips, in the box's own
 // layer (a layer's own clips are the host's), and the window for a box
@@ -1887,34 +2639,21 @@ soff(b, y, 0) :- box(b, y, _, _), not scrolls(b, y, _).
 view clipper(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clipper(b, y, x + r.bl, yy + r.bt, x + w - r.br, yy + h - r.bb) :- blr(b, y, r), r.ovx != 0 || r.ovy != 0, geo(b, y, x, yy, w, h).
 fn far() = 1000000000.
-view clipc(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
-clipc(b, y, 0, 0, w, h) :- box(b, y, _, _), not ldepth(b, y, _), vp(w, h).
-clipc(b, y, 0, 0, far(), far()) :- ldepth(b, y, _).
-clipc(b, y, x0, y0, x1, y1) :- banc(b, y, a, ay), clipper(a, ay, x0, y0, x1, y1), blayer(a, ay, lk, ly), blayer(b, y, lk, ly).
-view cx0(b: str, y: int, v: int)
-cx0(b, y, max(v)) :- clipc(b, y, v, _, _, _).
-view cy0(b: str, y: int, v: int)
-cy0(b, y, max(v)) :- clipc(b, y, _, v, _, _).
-view cx1(b: str, y: int, v: int)
-cx1(b, y, min(v)) :- clipc(b, y, _, _, v, _).
-view cy1(b: str, y: int, v: int)
-cy1(b, y, min(v)) :- clipc(b, y, _, _, _, v).
 view clip(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
-clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx1(b, y, x1), cy1(b, y, y1).
+clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cll(b, y, x0, y0, x1, y1).
 
 // ---------- paint ----------
 
 // inherited values that only painting and the pointer read: the nearest
 // declaration above (or on) the box
 fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" || p == "pointer-events".
-view ipa(b: str, y: int, a: str, ay: int, p: str, d: int, v: str)
-ipa(b, y, a, ay, p, d, v) :- ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d), bdesc(a, ay, b, y).
-view ipc(b: str, y: int, p: str, d: int, v: str)
-ipc(b, y, p, d, v) :- ipa(b, y, _, _, p, d, v).
-view ipd(b: str, y: int, p: str, d: int)
-ipd(b, y, p, max(d)) :- ipc(b, y, p, d, _).
+// (a box's own declarations of them; the nearest above or on it: ivl)
+view ownip(b: str, y: int, p: str, v: str)
+ownip(b, y, p, v) :- ppv(b, y, p, v), paint_inherited(p), v != "inherit".
+view ownipp(b: str, y: int, p: str)
+ownipp(b, y, p) :- ownip(b, y, p, _).
 view ipv(b: str, y: int, p: str, v: str)
-ipv(b, y, p, v) :- ipc(b, y, p, d, v), ipd(b, y, p, d).
+ipv(b, y, p, v) :- ivl(b, y, p, v).
 
 view fg(b: str, y: int, c: int)
 fg(b, y, if k.0 then k.1 else rgba(0, 0, 0, 255)) :- ipv(b, y, "color", v), colv(v, k).
@@ -1923,13 +2662,9 @@ fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 // opacity: the least of the box's and those above it
 view opv(b: str, y: int, o: int)
 opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v).
-view opacity(b: str, y: int, o: int)
-opacity(b, y, min(o)) :- opa(b, y, a, ay, o).
-view opa(b: str, y: int, a: str, ay: int, o: int)
-opa(b, y, a, ay, o) :- bdesc(a, ay, b, y), opv(a, ay, o).
+fn nop() = 1000000000.
 view alpha_by(b: str, y: int, o: int)
-alpha_by(b, y, o) :- opacity(b, y, o).
-alpha_by(b, y, 100) :- box(b, y, _, _), not opacity(b, y, _).
+alpha_by(b, y, if o == nop() then 100 else o) :- opl(b, y, o).
 
 view shown(b: str, y: int)
 shown(b, y) :- box(b, y, _, _), not ipv(b, y, "visibility", "hidden"), alpha_by(b, y, o), o > 0.
@@ -1938,11 +2673,11 @@ fn fade(c: int, o: int) = with_alpha(c, alpha_of(c) * o / 100).
 
 // the order boxes are painted in: document order, with absolutely
 // positioned boxes (and what is in them) over the rest
-view lifted(b: str, y: int, n: int)
-lifted(b, y, count()) :- bself(b, y, a, ay), blr(a, ay, r), r.pos >= 2.
+// (lfl: how many of the box and those above it are positioned)
+view posd(b: str, y: int)
+posd(b, y) :- blr(b, y, r), r.pos >= 2.
 view zorder(b: str, y: int, z: int)
-zorder(b, y, (n * 1000000 + i) * 4) :- oi(b, y, i), lifted(b, y, n).
-zorder(b, y, i * 4) :- oi(b, y, i), not lifted(b, y, _).
+zorder(b, y, (n * 1000000 + i) * 4) :- oi(b, y, i), lfl(b, y, n).
 
 // What the host draws, in 1/100 px, each in the clip it gives (the host
 // draws nothing outside it); z orders them.
