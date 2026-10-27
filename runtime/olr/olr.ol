@@ -353,13 +353,13 @@ view chain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), goodr(ri, si, 5, ak, ay),
   rel_by(c, k, y, ak, ay).
 
-view matched(ri: int, si: int, k: str, y: int)
-matched(ri, si, k, y) :- crule(ri, si, _, _, 1), chain0(ri, si, k, y, _, _).
-matched(ri, si, k, y) :- crule(ri, si, _, _, 2), chain1(ri, si, k, y, _, _).
-matched(ri, si, k, y) :- crule(ri, si, _, _, 3), chain2(ri, si, k, y, _, _).
-matched(ri, si, k, y) :- crule(ri, si, _, _, 4), chain3(ri, si, k, y, _, _).
-matched(ri, si, k, y) :- crule(ri, si, _, _, 5), chain4(ri, si, k, y, _, _).
-matched(ri, si, k, y) :- crule(ri, si, _, _, 6), chain5(ri, si, k, y, _, _).
+view matched(k: str, y: int, ri: int, si: int)
+matched(k, y, ri, si) :- crule(ri, si, _, _, 1), chain0(ri, si, k, y, _, _).
+matched(k, y, ri, si) :- crule(ri, si, _, _, 2), chain1(ri, si, k, y, _, _).
+matched(k, y, ri, si) :- crule(ri, si, _, _, 3), chain2(ri, si, k, y, _, _).
+matched(k, y, ri, si) :- crule(ri, si, _, _, 4), chain3(ri, si, k, y, _, _).
+matched(k, y, ri, si) :- crule(ri, si, _, _, 5), chain4(ri, si, k, y, _, _).
+matched(k, y, ri, si) :- crule(ri, si, _, _, 6), chain5(ri, si, k, y, _, _).
 
 // the dynamic selectors, matched the same way (with the pointer and the focus)
 view dcand(k: str, y: int, ri: int, si: int, ci: int)
@@ -431,13 +431,13 @@ view dchain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, c), rel_of(c, ak, ay, k, y),
   dchain4e(k, y, ri, si, sk, sy).
 
-view dmatched(ri: int, si: int, k: str, y: int)
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 2), dchain1(ri, si, k, y, _, _).
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 3), dchain2(ri, si, k, y, _, _).
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 4), dchain3(ri, si, k, y, _, _).
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 5), dchain4(ri, si, k, y, _, _).
-dmatched(ri, si, k, y) :- crule(ri, si, _, _, 6), dchain5(ri, si, k, y, _, _).
+view dmatched(k: str, y: int, ri: int, si: int)
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 2), dchain1(ri, si, k, y, _, _).
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 3), dchain2(ri, si, k, y, _, _).
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 4), dchain3(ri, si, k, y, _, _).
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 5), dchain4(ri, si, k, y, _, _).
+dmatched(k, y, ri, si) :- crule(ri, si, _, _, 6), dchain5(ri, si, k, y, _, _).
 
 // ---------- the cascade ----------
 
@@ -445,7 +445,7 @@ dmatched(ri, si, k, y) :- crule(ri, si, _, _, 6), dchain5(ri, si, k, y, _, _).
 // ranked by importance, specificity (inline styles above any selector) and
 // order
 view applies(k: str, y: int, pe: str, prop: str, rank: int, value: str)
-applies(k, y, pe, prop, r, v) :- matched(ri, si, k, y), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
+applies(k, y, pe, prop, r, v) :- matched(k, y, ri, si), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
   r = (if imp then 1000000000000000 else 0) + spec * 100000000 + ri * 10000 + o.
 applies(k, y, "", x.0, r, x.1) :- eattr(k, y, "style", s), (di, d0) in enumerate(split_top(s, ";")), d = decl(d0),
   d.0 != "", (j, x) in enumerate(longhands(d.0, d.1.0)),
@@ -464,7 +464,7 @@ sbest(k, y, pe, x.0, x.1.0, x.1.1) :- decls(k, y, pe, l), x in winners(l).
 
 // the same of the dynamic selectors
 view dapplies(k: str, y: int, pe: str, prop: str, rank: int, value: str)
-dapplies(k, y, pe, prop, r, v) :- dmatched(ri, si, k, y), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
+dapplies(k, y, pe, prop, r, v) :- dmatched(k, y, ri, si), crule(ri, si, spec, pe, _), cdecl(ri, o, prop, v, imp),
   r = (if imp then 1000000000000000 else 0) + spec * 100000000 + ri * 10000 + o.
 view dbest(prop: str, k: str, y: int, pe: str, rank: int)
 dbest(prop, k, y, pe, max(r)) :- dapplies(k, y, pe, prop, r, _).
