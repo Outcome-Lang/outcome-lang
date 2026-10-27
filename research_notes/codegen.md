@@ -1,9 +1,12 @@
 # A proved code generator: GIR
 
-Status (2026-10-26): M1 and M4 proved. `GirProof.gen_run_spec` (a tick
-through the generated program) and `GirCarried.genc_tick_spec`,
-`genc_load_spec`, `genc_dump_spec` (ticks on state carried as the generated
-code's own tables) have no admits, and `Print Assumptions` of each is
+Status (2026-10-26): M1, M4 and the first part of M5 proved.
+`GirProof.gen_run_spec` (a tick through the generated program),
+`GirCarried.genc_tick_spec`, `genc_load_spec`, `genc_dump_spec` (ticks on
+state carried as the generated code's own tables), `GirInPlace.genh_tick_spec`
+(carried tables updated in place, functionally) and
+`GirFrame.genh_inplace_spec` (the same with the carried tables as heap
+locations: the frame) have no admits, and `Print Assumptions` of each is
 "Closed under the global context". Generated code is still opt-in only
 (`OL_GEN`): the printer and runtime it runs through are trusted, not proved,
 so nothing on a default path uses it.
@@ -49,6 +52,24 @@ so nothing on a default path uses it.
   table is the tick's table itself, merged with the other rules' rows only
   when there are some; nothing is removed, and the added rows are computed
   only when something can have been added.
+- **Carried tables updated in place (M5)** (`GirGen.genh`, `genh_checked`):
+  as `genc`, but the next table of a state relation with a copy rule is its
+  carried table with the rows it gains inserted (`PInsRows`): the rows of the
+  tick's input facts and of its other next rules that the carried table does
+  not have, found by binary search over whole rows (`rbsearch`, `mem_row`,
+  typed `PRowCmp`). Tables are growable vectors in the runtime; `Rt.vec_insert`
+  merges the new rows in from the back, so rows after the last key (new ids,
+  usually) cost no moves. The next state costs the rows gained, not the
+  table. `genh_checked` runs only steps that pass two checks of its own
+  output: no constant holds a carried table (`refree_prog`), and each table
+  result is `PInsRows` on its own slot's carried table or a new table
+  (`frame_ok`).
+- **Heap semantics** (M5, `Gir.v`): a carried table is a value `GRef loc
+  rows`, table `loc` holding `rows`. Every primitive reads it like a `GA`, and
+  `PInsRows` on it gives the same location with the rows inserted. The
+  location is the table's identity, so where a carried table flows (and could
+  be seen changing) is visible in the values: the frame is a statement about
+  where `GRef`s go.
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -89,6 +110,24 @@ so nothing on a default path uses it.
     dl = fresh s s'`; **`genc_load_spec`** (a sorted state of state
     relations loads to tables that stand for it) and **`genc_dump_spec`**
     (tables that stand for a state dump to it).
+  - `GirInPlace` (M5): `rbsearch_ok`, `mem_row_ok` (binary search over whole
+    rows finds exactly the members of a strictly sorted table), `not_in_ok`,
+    `cgh_next_ok`; **`genh_tick_spec`**, `genh_load_spec`, `genh_dump_spec`
+    (as for `genc`).
+  - `GirFrame` (M5): `geval_erase` (evaluation commutes with forgetting
+    locations, `erase`: each `GRef _ l` a `GA l`; through `prim_sem_erase`
+    and the sort, merge and decode lemmas), `run_prog_erase`; `frame_spec`
+    (in a run on carried tables of a program passing `frame_ok`, table result
+    `j` is a new table or carried table `j` itself);
+    **`genh_inplace_spec`**: `genh_checked fuel p = Some g -> crep p (map GA
+    rows) s -> genc_tick g (tagged rows) inputs = Some (tabs', a, dl, outs)
+    -> exists s', tick fuel p s inputs = Some (s', outs) /\ crep p (map erase
+    tabs') s' /\ a = fresh s' s /\ dl = fresh s s' /\ forall j t, nth_error
+    tabs' j = Some t -> (exists l, t = GA l) \/ (exists l, t = GRef j l)`.
+    The outputs and deltas are ol facts (no table in them); each next table
+    is a new one or the slot's own carried table. So inserting rows into
+    carried table `j` in place changes no other result of the tick: the
+    frame.
   - Proof method: the generated code is matched with `Plan.gexec` and
     `Rules.sat_split` as sets, and strict sortedness turns equal sets into
     equal lists (`fsorted_unique`, `rlt_unique`), so the theorem is an
@@ -116,14 +155,27 @@ existing extraction:
      the values the natives stand for; `=` for `OEq` and `PRowEq`, computing
      `value_eqb` (native forms are injective, so structural equality is the
      same).
-2. **The runtime** `runtime/gen/rt.ml` (about 80 lines): checked integer
+   - `x / 2` prints as `x asr 1` (exactly `Z.div x 2` on every OCaml int);
+   - the main tuple's components are bound in order, the table results last,
+     so nothing reads a carried table after `PInsRows` has changed it;
+   - a value `GRef l rows` is carried table `l`'s physical vector, a `GA` a
+     vector no carried table is (the printed code does not tell them apart:
+     both are vectors, and every operation that hands back the same vector
+     keeps the `GRef` in the model).
+   - `olgen --rt` pastes rt.ml into the module (dune's dev profile otherwise
+     hides Rt from the inliner): the same source.
+2. **The runtime** `runtime/gen/rt.ml` (about 130 lines): checked integer
    arithmetic (`add`, `sub`, `mul`, `neg`, floor `div` and `md` with Z's
    conventions at 0), `string_of_int` as `show_int` on 63-bit integers,
    `sort_dedup` (`List.sort_uniq` after a sortedness check) as
    `Gir.sort_dedup` on lists where the comparator is a strict total order
    (the generated comparators are, on well-typed rows), the string built-ins
    through the core's own realizations with `Z` conversions, boxed/native
-   conversions.
+   conversions; tables as vectors (`vec_of_list`, `vlen`, `vget`,
+   `vto_list`); `vec_insert` as `PInsRows`: it checks the precondition
+   (rows strictly sorted, none in the table, by binary search, which is
+   `gmem` on a strictly sorted table) before changing anything, then merges
+   from the back into the vector, growing its capacity by doubling.
 3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
    function is used only for the entry point (`Exec`, `Step`, `Load`,
    `Dump`) and the program it was printed for (structural equality on the
@@ -164,23 +216,28 @@ Checks of the trusted base:
 - Benches that build request inputs by hand need the platform's `tick(rid)`
   beside each request since `Elab.tie_ticks` (d503026): without it no rule
   that reads a request through a view fires, and the bench times an empty
-  tick. `suite.exe` adds it and now refuses a response that differs from
-  bench/rust's (size and fnv); `cgproto` and the `*prof` tools in
-  `runtime/bench` have not been fixed or checked yet.
+  tick. `suite.exe` adds it and refuses a response that differs from
+  bench/rust's (size and fnv); `ceiling`, `cgproto`, `olbench`, `olprof`,
+  `postprof`, `reachprof` and `reportprof` add it too (0f68905).
+- The in-place step changes the carried tables: a caller that needs the old
+  state back (a rolled-back tick in the server) must undo the tick's delta;
+  the server does not run generated code yet.
 
 ## Measurements (benchq headless, 2 cores, medians of 3 alternating runs, µs)
 
-| benchmark | ist_tick | gen (M1) | genc (M4) | Rust |
-|---|---|---|---|---|
-| todo-get-10 | 5.28 | 3.25 | 2.61 | 0.41 |
-| todo-get-100 | 47.9 | 33.3 | 26.1 | 3.35 |
-| todo-get-1000 | 629 | 391 | 277 | 32.6 |
-| todo-post-1000 | 20.3 | 118 | 13.2 | — |
-| reach-200 | 218 | 129 | 111 | 5.5 |
-| report-300x1500 | 574 | 355 | 258 | 21.4 |
+| benchmark | ist_tick | gen (M1) | genc (M4) | genh (M5) | Rust |
+|---|---|---|---|---|---|
+| todo-get-10 | 5.15 | 3.25 | 2.50 | 2.54 | 0.41 |
+| todo-get-100 | 46.6 | 33.3 | 27.2 | 26.1 | 3.35 |
+| todo-get-1000 | 584 | 391 | 273 | 264 | 32.6 |
+| todo-post-1000 | 19.5 | 118 | 13.8 | 0.61 | — |
+| reach-200 | 221 | 129 | 62.0 | 61.1 | 5.5 |
+| report-300x1500 | 580 | 355 | 207 | 208 | 21.4 |
 
-Responses checked against bench/rust's (size, fnv) by `suite.exe`. The
-remaining cost of todo-post is the O(n) merge of a new row into the
-1000-row array and the native difference that finds it; making that O(delta)
-needs in-place mutation (M5). Beating `ist_tick` by more on renders needs
-incremental derived relations (M6).
+(gen column from before the runtime was pasted in; genc and genh with it.)
+Responses checked against bench/rust's (size, fnv) by `suite.exe`. genh's
+todo-post posts a new item per tick (the tables change in place, so the
+identical tick cannot be replayed): the state grows from 1000 rows, each tick
+appends one in O(1). Remaining: reach's semi-naive rounds over sorted lists
+(a visited set would make each round its delta), report's grouping by sort
+and GC, todo-get's string building.
