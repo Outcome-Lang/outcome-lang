@@ -1661,6 +1661,11 @@ let display_ops ?ly out =
                       (String.concat " " (List.map s [ i x; y; i w; i h; i rad; i kind; i a; i gx; i gy; i o; c0; c1; c2; c3 ]))
                       (String.length st) st )
             | None -> None)
+        | "bshadow", [ C.VInt z; x; y; w; h; rad; blur; color; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 0), String.concat " " ("B" :: List.map s [ i x; y; i w; i h; i rad; i blur; i color; c0; c1; c2; c3 ]))
+            | None -> None)
         | "icon", [ C.VInt z; x; y; w; h; color; C.VStr src; c0; c1; c2; c3 ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
             | Some (y, (c0, c1, c2, c3)) ->
@@ -1768,6 +1773,10 @@ let paint wid =
       (* OL_NATIVE_DLIST=FILE (tests): the last display list drawn *)
       (match Sys.getenv_opt "OL_NATIVE_DLIST" with
        | Some f -> Out_channel.with_open_bin f (fun oc -> output_string oc l)
+       | None -> ());
+      (* OL_NATIVE_PNG=FILE (tests): the last frame drawn, as a PNG *)
+      (match Sys.getenv_opt "OL_NATIVE_PNG" with
+       | Some f -> let w, h = nw_size wid in ignore (nw_screenshot l w h f)
        | None -> ());
       nw_paint wid l;
       if rtrace then
@@ -2788,7 +2797,8 @@ let () =
     (* OL_NATIVE_BENCH=FILE (benchmarks): one step of the file per clock tick,
        on the first window, through the same path as the OS's events:
        "click KIND KEY", "move KIND KEY", "wheel KIND KEY DY", "type TEXT",
-       "key K", "wait"; an element's place from its box in the last draw *)
+       "key K", "wait"; an element's place from its box in the last draw;
+       "clickat X Y", "moveat X Y" at a place, px *)
     let bench_steps = ref (match Sys.getenv_opt "OL_NATIVE_BENCH" with
       | Some f -> List.filter (fun l -> String.trim l <> "") (String.split_on_char '\n' (In_channel.with_open_bin f In_channel.input_all))
       | None -> []) in
@@ -2819,6 +2829,8 @@ let () =
            | [ "wheel"; k; key; _ ] -> (match at k (int_of_string key) with
                | Some (x, y) -> native_event wid 4 x y (n 3) ""
                | None -> Printf.printf "bench: no %s %s\n%!" k key)
+           | [ "clickat"; _; _ ] -> native_event wid 2 (n 1) (n 2) 0 ""; native_event wid 3 (n 1) (n 2) 0 ""
+           | [ "moveat"; _; _ ] -> native_event wid 1 (n 1) (n 2) 0 ""
            | "type" :: rest -> native_event wid 6 0 0 0 (String.concat " " rest)
            | [ "key"; k ] -> native_event wid 7 0 0 0 k
            | _ -> ());

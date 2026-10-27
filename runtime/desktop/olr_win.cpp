@@ -204,6 +204,7 @@ extern "C" value ol_nw_measure(value font, value glyph) {
 //   U x y lh font size color esc cx0 cy0 cx1 cy1 ls n:text   the same, letters ls apart
 //   D x y w h width color radius style cx0 cy0 cx1 cy1  outline one, dashed (1) or dotted (2)
 //   I x y w h color cx0 cy0 cx1 cy1 n:src                an icon: an SVG data URL in one color
+//   B x y w h radius blur color cx0 cy0 cx1 cy1          a shadow: the rectangle, its edge blurred
 //   G x y w h radius kind a gx gy opacity cx0 cy0 cx1 cy1 n:stops   fill with a gradient
 //     (kind 0 linear, a its angle in 1/100 degree; 1 radial at (gx, gy), in
 //     1/100 % of the box, a 1 for a circle; stops "pos:color;", pos in 1/100 %
@@ -689,6 +690,34 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
       float rr = rad > sw / 2 ? rad - sw / 2 : 0;
       rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw, ss);
+      rt->PopAxisAlignedClip();
+    } else if (k == 'B') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      float rad = r.num() / 100.f, blur = r.num() / 100.f;
+      long long c = r.num();
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
+      D2D1_COLOR_F col = color_of(c);
+      if (blur <= 0) {
+        br->SetColor(col);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + ww, y + hh), rad, rad), br);
+      } else {
+        // a browser's blur is a Gaussian of sigma blur / 2 across the edge:
+        // rounded rectangles grown to the 16 quantiles of its spread, each as
+        // faint as makes the 16 together the shadow's alpha
+        static const float q[16] = {-1.863f, -1.318f, -1.010f, -0.776f, -0.579f, -0.402f, -0.237f, -0.078f,
+                                    0.078f,  0.237f,  0.402f,  0.579f,  0.776f,  1.010f,  1.318f,  1.863f};
+        float a1 = 1.f - powf(1.f - col.a, 1.f / 16.f);
+        D2D1_COLOR_F one = col;
+        one.a = a1;
+        br->SetColor(one);
+        for (int i = 0; i < 16; i++) {
+          float e = q[i] * blur / 2;
+          if (ww + 2 * e <= 0 || hh + 2 * e <= 0) continue;
+          float rr = rad + e > 0 ? rad + e : 0;
+          rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x - e, y - e, x + ww + e, y + hh + e), rr, rr), br);
+        }
+      }
       rt->PopAxisAlignedClip();
     } else if (k == 'I') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;

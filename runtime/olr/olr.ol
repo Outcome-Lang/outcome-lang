@@ -3284,14 +3284,15 @@ ring(b, y) :- inset_shadow(b, y, 0, 0, sp, _), sp > 0, rad(b, y, r), r > 0.
 pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_shadow(b, y, 0, 0, sp, c), sp > 0,
   rad(b, y, r), r > 0, drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
 
-// outer shadows, softened: three rounded rectangles under the box, each a
-// third of the blur wider and fainter
+// outer shadows: the box's shape (offset, grown by the spread) under it,
+// its edge blurred by the host
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
 outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), !sh.inset,
   sh.color.0, alpha_of(sh.color.1) > 0.
-pfill(z - 1, x + sx - e, yy + sy - e, w + 2 * e, h + 2 * e, fade(with_alpha(c, alpha_of(c) * (4 - k) / 6), o), r + e, x0, y0, x1, y1, b, y) :-
-  outer_shadow(b, y, sx, sy, blur, spread, c), k in [1, 2, 3], e = spread + blur * k / 4,
-  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
+output bshadow(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, color: int, cx0: int, cy0: int, cx1: int,
+               cy1: int)
+bshadow(z - 1, x + sx - sp, yy + sy - sp, w + 2 * sp, h + 2 * sp, max2(r + sp, 0), blur, fade(c, o), x0, y0, x1, y1) :-
+  outer_shadow(b, y, sx, sy, blur, sp, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 // a scroll bar's thumb, where a box's content is taller than it
 pfill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1, b, y) :-
@@ -3551,12 +3552,21 @@ fcand(fk, fy, d) :- press(_, _, _), hitel(k, y), selfanc(k, y, fk, fy), focusabl
 view fdeep(d: int)
 fdeep(max(d)) :- fcand(_, _, d).
 next focused(k, y) :- fcand(k, y, d), fdeep(d).
-next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not esc_blurs(1), not tab_moves(1).
+next focused(k, y) :- focused(k, y), not press(_, _, _), el(k, y), not esc_blurs(1), not tab_moves(1), not new_af(1).
 view esc_blurs(n: int)
 esc_blurs(1) :- keypress(_, "escape"), focused(k, y), not widget(k, y).
 view any_focus(n: int)
 any_focus(1) :- focused(_, _).
 next focused(k, y) :- eattr(k, y, "autofocus", _), not any_focus(1), not press(_, _, _), not tab_moves(1).
+// an element with autofocus that was not there last tick takes the focus,
+// as a browser gives it to one inserted (an app moves the focus so)
+state af_seen(k: str, y: int)
+next af_seen(k, y) :- eattr(k, y, "autofocus", _).
+view af_new(k: str, y: int)
+af_new(k, y) :- eattr(k, y, "autofocus", _), not af_seen(k, y), shown(k, y), any_focus(1).
+view new_af(n: int)
+new_af(1) :- af_new(_, _), not press(_, _, _), not tab_moves(1).
+next focused(k, y) :- af_new(k, y), eattr(k, y, "autofocus", _), new_af(1).
 
 // Tab moves the focus to the next element that can take it, Shift+Tab to
 // the one before (in document order), unless the element with the focus
