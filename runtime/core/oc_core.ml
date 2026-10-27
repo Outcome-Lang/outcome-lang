@@ -7423,7 +7423,7 @@ let rec kix_runs = function
 let cols_pay fs ix =
   Nat.ltb
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      0)))) (kix_runs ix))
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) (kix_runs ix))
     (length fs)
 
 (** val rm_index_cols1 : rmap -> (rel * int list) -> rmap **)

@@ -539,9 +539,9 @@ Fixpoint kix_runs (ix : kindex) : nat :=
   end.
 
 (** An index by more columns pays when the first key's runs are long (more
-    than four facts each, on average); else a lookup takes the first key's
+    than six facts each, on average); else a lookup takes the first key's
     run. Either way the map's facts are the same. *)
-Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (4 * kix_runs ix) (length fs).
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (6 * kix_runs ix) (length fs).
 
 Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
   let (r, cs) := rc in
