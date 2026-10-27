@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
@@ -45,6 +45,8 @@
    --bounds prints each rule's cost bound: what one solution of its body costs
    to evaluate, as a polynomial in the sizes of the values it matched
    (theories/Bound.v). A sandbox refuses a rule with no such bound.
+   --tick-bound prints the bound on a sandboxed tick (below) for the limits
+   given, where it goes, and what the program could declare to lower it.
    A sandboxed server limits each tick: --input-facts N (facts a request
    makes, default 256), --state-facts N (the state's quota, default 10000),
    --value-size N (the largest value, default 65536), --int-max N (the
@@ -135,6 +137,9 @@ let strict file (p : Elab.program) =
 
 (* --bounds: print each rule's cost bound *)
 let show_bounds = ref false
+
+(* --tick-bound: print the sandbox's tick bound and where it goes *)
+let show_tick_bound = ref false
 (* --show-core: what the verified checkers were handed, exactly
    (Elab.core_spec), and the core rules, so a reader can check that the
    compiler translated the program's outcomes as they meant them. Nothing
@@ -286,6 +291,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
                  (Bounds.visible a)
            | None -> ""))
       unbounded;
+  if !show_tick_bound then Option.iter (Server.tick_report p) !Server.sandbox_limits;
   if !show_bounds then
     List.iter
       (fun ((r : Oc_core.rule), (pos : Ast.pos), b) ->
@@ -469,6 +475,7 @@ let () =
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
   if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
+  if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,

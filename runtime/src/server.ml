@@ -620,6 +620,91 @@ let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 
 (* [--tick-limit]: the largest tick bound a sandbox accepts *)
 let tick_limit = ref 1_000_000_000_000
 
+(* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
+   (each stratum's bound, each state relation's next step), and what the
+   program could declare to lower it. The pieces are terms of the proved
+   bound ([CostAnalysis.an_W]); what they do not cover is the work around
+   them (the inputs, the state's checks, the outputs). *)
+let tick_report (p : Elab.program) (l : limits) =
+  let cp = cplan_of p.Elab.prog in
+  let keys = List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys in
+  let lims = column_limits p in
+  if not (an_ok cp keys lims) then
+    print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
+  else begin
+    let n = Big_int_Z.big_int_of_int and f = Big_int_Z.float_of_big_int in
+    let sg = sandbox_symbols cp keys lims (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+    let ev b = bevalN sg b in
+    let w = sandbox_W cp keys lims sg in
+    let fw = f w in
+    let e x = Printf.sprintf "%.2g" (f x) in
+    let pct x = 100. *. f x /. fw in
+    let secs a = let t = fw *. a *. 1e-9 in if t < 1. then Printf.sprintf "%.0f ms" (t *. 1000.) else Printf.sprintf "%.1f s" t in
+    Printf.printf "tick bound (CostCheck.sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n" (e w) (secs 0.3) (secs 0.6);
+    Printf.printf "  for %d input facts, %d state facts, values of size %d (--input-facts, --state-facts, --value-size)\n"
+      l.in_facts l.st_facts l.vsize;
+    let strata =
+      List.mapi
+        (fun j ((sp, _), b) -> (ev b, Printf.sprintf "stratum %d (%s)" j (String.concat ", " sp.sp_heads), Some sp))
+        (List.combine cp.cp_strata (an_scbs cp keys lims))
+    in
+    let nexts =
+      List.map
+        (fun np ->
+          let (((c, na), nr), fz) = an_nb cp keys lims np in
+          (ev c, Printf.sprintf "next step of %s (adds at most %s facts, removes %s, of at most %s bytes)" np.np_rel (e (ev na))
+             (e (ev nr)) (e (ev fz)), None))
+        cp.cp_ip.ip_next
+    in
+    let pieces = List.sort (fun (a, _, _) (b, _, _) -> Big_int_Z.compare_big_int b a) (strata @ nexts) in
+    let covered = List.fold_left (fun acc (b, _, _) -> Big_int_Z.add_big_int acc b) Big_int_Z.zero_big_int pieces in
+    print_string "where it goes:\n";
+    List.iteri
+      (fun i (b, what, sp) ->
+        if i < 8 && pct b >= 0.5 then begin
+          Printf.printf "  %5.1f%%  %s  %s\n" (pct b) (e b) what;
+          match sp with
+          | Some sp when pct b >= 5. ->
+              List.iter
+                (fun (r : rule) ->
+                  let ((c, k), z) = an_rb cp keys lims r in
+                  if pct (ev c) >= 1. then
+                    Printf.printf "            rule %s: costs %s, makes %s facts of at most %s bytes\n" r.head (e (ev c)) (e (ev k)) (e (ev z)))
+                sp.sp_rules
+          | _ -> ()
+        end)
+      pieces;
+    Printf.printf "  %5.1f%%  %s  the rest (the inputs, the state's checks, the outputs)\n"
+      (pct (Big_int_Z.sub_big_int w covered)) (e (Big_int_Z.sub_big_int w covered));
+    (* what the program could declare *)
+    let hints = ref [] in
+    let hint h = hints := h :: !hints in
+    let inputs_wide = ref false in
+    List.iter
+      (fun (r, (ri : Elab.rel_info)) ->
+        let rr = Lexer.intern r in
+        let base = ri.Elab.role = Ast.RState || ri.Elab.role = Ast.RInput in
+        if base && List.mem rr (an_R cp) then begin
+          List.iteri
+            (fun k (c, t) ->
+              if t = Ast.TyStr && an_cs cp keys lims rr k = SL (BV 0) then
+                if ri.Elab.role = Ast.RState then
+                  hint (Printf.sprintf "%s.%s: strings of up to %d bytes; a proved `always %s(...) => len(%s) <= N` limits them"
+                          r c l.vsize r c)
+                else inputs_wide := true)
+            ri.Elab.cols;
+          if ri.Elab.role = Ast.RState then
+            hint (Printf.sprintf "%s: up to %s facts (the state quota)" r (e (ev (an_ct cp rr))))
+        end)
+      p.Elab.rels;
+    if !inputs_wide then
+      hint (Printf.sprintf "the inputs' strings: up to %d bytes; a guard `len(x) <= N` in a rule narrows x for what follows it" l.vsize);
+    if !hints <> [] then begin
+      print_string "what the program could declare to lower it:\n";
+      List.iter (fun h -> Printf.printf "  %s\n" h) (List.rev !hints)
+    end
+  end
+
 let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
