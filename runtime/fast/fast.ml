@@ -174,8 +174,14 @@ let removed_index (s : rstore) cols =
       s.ridx <- (cols, ix) :: s.ridx;
       ix
 
+(* the relations changed this tick (their changes are cleared at the next) *)
+let dirty : rstore list ref = ref []
+
+let mark (s : rstore) = if not s.changed then begin s.changed <- true; dirty := s :: !dirty end
+
 (* a fact appears or goes (its count passed 0): the indexes and the change *)
 let fact_in (s : rstore) f =
+  mark s;
   s.dmemo <- None;
   List.iter (fun (cols, ix) -> idx_add ix cols f) s.idx;
   if FH.mem s.removed f then FH.remove s.removed f
@@ -186,6 +192,7 @@ let fact_in (s : rstore) f =
   s.changed <- true
 
 let fact_out (s : rstore) f =
+  mark s;
   s.dmemo <- None;
   List.iter (fun (cols, ix) -> idx_remove ix cols f) s.idx;
   if FH.mem s.added f then FH.remove s.added f
@@ -551,6 +558,7 @@ type t = {
   mutable last_inputs : C.fact list;
   mutable first : bool;
   mutable out_cache : (string * C.fact list) list;
+  mutable pending : (rstore * fk list * fk list) list; (* each state relation's change, from its next view *)
 }
 
 let store_of t r =
@@ -594,7 +602,7 @@ let make_stratum t (rs : C.rule list) =
 
 let create (p : C.prog) (init : C.fact list) =
   let t =
-    { prog = p; stores = SH.create 512; strata = []; nexts = []; outs = []; last_inputs = []; first = true; out_cache = [] }
+    { prog = p; stores = SH.create 512; strata = []; nexts = []; outs = []; last_inputs = []; first = true; out_cache = []; pending = [] }
   in
   let strata = List.map (make_stratum t) p.C.strata in
   (* the next rules derive into views named "next:" ^ the state relation *)
@@ -833,10 +841,43 @@ let advance t =
       FH.iter (fun f _ -> if not (FH.mem s.facts f) then bump s f 1) v.facts)
     t.nexts
 
+(* every plan a change may run, with the indexes it looks up by (so the first
+   ticks that change little do not build them) *)
+let warm t =
+  let stores r = store_of t r in
+  let all = t.strata @ List.map snd t.nexts in
+  List.iter
+    (fun st ->
+      List.iter
+        (fun cr ->
+          List.iteri
+            (fun pos l ->
+              match l with
+              | C.LPos _ | C.LNeg _ ->
+                  let p = plan_for stores cr (Some pos) in
+                  Array.iter
+                    (function
+                      | SPos (s, _, kc, _) | SNeg (s, _, kc, _) -> if kc <> [] then ignore (index_of s kc)
+                      | _ -> ())
+                    p.steps
+              | _ -> ())
+            cr.rule.C.body)
+        st.rules)
+    all
+
 let tick t (inputs : C.fact list) : C.fact list =
-  List.iter (fun (_, s) -> clear_delta s) (SH.fold (fun k s acc -> (k, s) :: acc) t.stores []);
+  List.iter clear_delta !dirty;
+  dirty := [];
   (* the state: what last tick's next rules derived *)
-  if not t.first then advance t;
+  if not t.first then begin
+    if t.pending = [] then advance t
+    else
+      List.iter
+        (fun (s, adds, rems) ->
+          List.iter (fun f -> bump s f (-1)) rems;
+          List.iter (fun f -> bump s f 1) adds)
+        t.pending
+  end;
   (* the inputs: last tick's go, this tick's come *)
   List.iter (fun ((r, vs) : C.fact) -> bump (store_of t r) (mk vs) (-1)) t.last_inputs;
   List.iter (fun ((r, vs) : C.fact) -> bump (store_of t r) (mk vs) 1) inputs;
@@ -882,6 +923,12 @@ let tick t (inputs : C.fact list) : C.fact list =
           (String.concat " " (List.map (fun h -> string_of_int (FH.length h.facts)) st.heads)))
     t.strata;
   List.iter (fun (_, st) -> run_stratum t st) t.nexts;
+  (* the state's change for the next tick: the next views' (after the first,
+     where the state is compared whole) *)
+  t.pending <-
+    (if t.first then []
+     else List.map (fun (h, _) -> let v = store_of t ("next:" ^ h) in (store_of t h, delta_added v, delta_removed v)) t.nexts);
+  if t.first && Sys.getenv_opt "OLR_NOWARM" = None then warm t;
   (* the outputs, sorted (each relation's own list kept while it is unchanged) *)
   let outs =
     List.concat_map
