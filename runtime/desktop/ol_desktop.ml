@@ -63,6 +63,10 @@ external clipboard_text : unit -> string = "ol_clipboard_text"
 external wv_navigate : int -> string -> unit = "ol_wv_navigate"
 external wv_quit : unit -> unit = "ol_wv_quit"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
+external attach_console : unit -> unit = "ol_attach_console"
+
+(* a GUI program (a packaged app on Windows) run in a console prints there *)
+let () = attach_console ()
 
 open Ol_shim.Shim
 
@@ -1777,6 +1781,21 @@ let package out =
           copy (Filename.concat dir f) (Filename.concat dest f))
       (try Sys.readdir dir with Sys_error _ -> [||]);
   let icon = !app.Olart.icon in
+  (* a Windows app opens no console window: its executable is marked a GUI
+     program (the optional header's Subsystem, 3 -> 2); `APP cli` still
+     prints in the console it is run from (attach_console) *)
+  if Filename.check_suffix exe ".exe" then begin
+    let b = Bytes.of_string (read_file exe) in
+    let u16 i = Bytes.get_uint16_le b i and u32 i = Int32.to_int (Bytes.get_int32_le b i) in
+    if Bytes.length b > 0x40 && u16 0 = 0x5A4D then begin
+      let pe = u32 0x3C in
+      let sub = pe + 4 + 20 + 68 in
+      if pe > 0 && sub + 2 <= Bytes.length b && u32 pe = 0x4550 && u16 sub = 3 then begin
+        Bytes.set_uint16_le b sub 2;
+        write_file exe (Bytes.to_string b)
+      end
+    end
+  end;
   if icon <> "" && os = "windows" && Filename.check_suffix exe ".exe" && not (stamp_icon exe icon) then
     prerr_endline "could not set the program's icon";
   Printf.printf "wrote %s

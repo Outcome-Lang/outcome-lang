@@ -29,6 +29,9 @@ void ol_set_wake(void (*f)(void));
 }
 
 #ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -739,6 +742,33 @@ extern "C" value ol_wv_quit(value unit) {
 // The text on the system's clipboard ("": none), for a paste into a
 // terminal: a page's own clipboard API is not allowed everywhere (WKWebView
 // refuses it to a page loaded from a string).
+// A packaged app is a GUI program on Windows (no console window opens with
+// it), so `APP cli ...` run in a console has no standard output of its own:
+// it takes its parent's console, when there is one and nothing was
+// redirected (output into a pipe or a file is left as it is).
+extern "C" value ol_attach_console(value unit) {
+#ifdef _WIN32
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if ((out == nullptr || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+    FILE *f;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+    freopen_s(&f, "CONIN$", "r", stdin);
+    // OCaml's channels write to descriptors 1 and 2
+    HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (con != INVALID_HANDLE_VALUE) {
+      int fd = _open_osfhandle((intptr_t)con, 0);
+      if (fd >= 0) {
+        _dup2(fd, 1);
+        _dup2(fd, 2);
+      }
+    }
+  }
+#endif
+  return unit;
+}
+
 extern "C" value ol_clipboard_text(value unit) {
   CAMLparam1(unit);
   std::string out;
