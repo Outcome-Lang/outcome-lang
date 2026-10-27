@@ -864,11 +864,15 @@ let[@inline never] saturate_recursive t (st : stratum) =
       found
   done
 
+(* a stratum is worked out again in full when its reads changed by more than
+   1/full_ratio of them (OLR_FASTRATIO, for experiments) *)
+let full_ratio = match Sys.getenv_opt "OLR_FASTRATIO" with Some r -> int_of_string r | None -> 4
+
 let[@inline never] run_stratum t (st : stratum) =
   let dreads = delta_size st.reads in
   if dreads > 0 || t.first then
     if st.recursive then saturate_recursive t st
-    else if t.first || dreads * 4 > total_size st.reads then begin
+    else if t.first || dreads * full_ratio > total_size st.reads then begin
       (* worked out again in full *)
       let counts = List.map (fun h -> (h, FH.create (max 16 (FH.length h.facts)))) st.heads in
       List.iter (fun cr -> FH.reset cr.groups) st.rules;
