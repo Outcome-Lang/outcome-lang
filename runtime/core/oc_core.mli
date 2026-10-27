@@ -5578,6 +5578,10 @@ val pinned :
   (rel -> int list list) -> (string * shape) list -> rel -> pat list ->
   literal list -> bool
 
+val glen : expr -> (string * int) option
+
+val gref : (string * shape) list -> expr -> (string * shape) list
+
 val fZ : (rel -> int -> shape) -> int -> rel -> bexp
 
 val eC :

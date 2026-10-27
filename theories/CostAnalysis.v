@@ -140,7 +140,7 @@ Section Fresh.
     - eapply IH; eauto.
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
       eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG | apply (ebound_fresh e n G s c He HG)].
-    - eapply IH; eauto.
+    - eapply IH; [exact Hg | apply gref_fresh, HG].
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
       eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG |]. cbn [sfresh]. apply flat_fresh, (ebound_fresh e n G s c He HG).
   Qed.

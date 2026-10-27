@@ -11,7 +11,7 @@
     bound is a product over the body's atoms of their relations' counts,
     each multiplied by the cost of what follows ([rexec_c_le]). *)
 
-From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted.
+From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted ZArith.
 From OC Require Import Types Order Expr Rules Safety Cost Bound Incr Plan CostBase CostMap CostRmap CostExpr ShowInj.
 Import ListNotations.
 Set Default Timeout 120.
@@ -793,6 +793,38 @@ Proof.
   apply (Hkf r [0] f g HK' Hfin Hgin). cbn [kproj map]. rewrite Nf, Ng, Evg. reflexivity.
 Qed.
 
+(** ** Guards that narrow a variable
+
+    A guard [len(x) <= c] (a constant [c >= 0]) holds only of a string [x]
+    of at most [c] characters: after it, [x]'s shape is [SL (c + 1)]. *)
+Definition glen (g : expr) : option (string * nat) :=
+  match g with
+  | EBin OLe (EUn OStrLen (EVar x)) (EConst (VInt z) _) => if Z.leb 0 z then Some (x, Z.to_nat z) else None
+  | _ => None
+  end.
+
+Definition gref (G : list (string * shape)) (g : expr) : list (string * shape) :=
+  match glen g with Some (x, c) => (x, SL (BC (S c))) :: G | None => G end.
+
+Lemma gref_envb : forall G E sg g, envb G E sg -> eval E g = Some (VBool true) -> envb (gref G g) E sg.
+Proof.
+  intros G E sg g HE Hg. unfold gref, glen.
+  destruct g as [| | | o a b | | | | | | | | | | | ]; try exact HE.
+  destruct o; try exact HE. destruct a as [| | u a' | | | | | | | | | | | | ]; try exact HE.
+  destruct u; try exact HE. destruct a' as [x | | | | | | | | | | | | | | ]; try exact HE.
+  destruct b as [| c t | | | | | | | | | | | | | ]; try exact HE. destruct c; try exact HE.
+  destruct (Z.leb 0 z) eqn:Ez; [| exact HE].
+  intros y p Hy. cbn [lookup] in Hy. destruct (String.eqb y x) eqn:Eyx; [| exact (HE y p Hy)].
+  injection Hy as <-. apply String.eqb_eq in Eyx. subst y.
+  cbn [eval] in Hg. destruct (lookup E x) as [v|] eqn:Ex; [| discriminate].
+  exists v. split; [reflexivity |].
+  destruct v; cbn in Hg; try discriminate. injection Hg as Hg. apply Z.leb_le in Hg. apply Z.leb_le in Ez.
+  cbn [fits beval vsize]. lia.
+Qed.
+
+Lemma gref_fresh : forall n G g, gfresh n G -> gfresh n (gref G g).
+Proof. intros n G g HG. unfold gref. destruct (glen g) as [[x c]|]; [apply gfresh_cons; [exact HG | reflexivity] | exact HG]. Qed.
+
 Section Bound.
   (** Bounds on the map's relations, as [bexp]s, and the program's widest
       fact [A], longest name [L], longest slot list [K], one map operation
@@ -1206,7 +1238,8 @@ Section Bound.
     match ls with
     | [] => Some G
     | LPos r ps :: ls' => lgamma (pshapes cols r 0 ps ++ G) ls'
-    | LNeg _ _ :: ls' | LGuard _ :: ls' => lgamma G ls'
+    | LNeg _ _ :: ls' => lgamma G ls'
+    | LGuard g :: ls' => lgamma (gref G g) ls'
     | LBind x e :: ls' => match ebound n G e with Some (s, _) => lgamma ((x, s) :: G) ls' | None => None end
     | LIn x e :: ls' => match ebound n G e with Some (s, _) => lgamma ((x, SL (flat s)) :: G) ls' | None => None end
     end.
@@ -1247,8 +1280,10 @@ Section Bound.
         rewrite Hp in HI. apply HI, Hin.
       + destruct (cbody rels cx ls) as [p cx2] eqn:Hp.
         cbn [fst snd resolve_plan map rexec] in *. fold (resolve_plan m p) in Hin.
-        destruct (ceval sv (cexp cx e)) as [[| [|] | | | | | | |]|]; try contradiction.
-        pose proof (IH KS rels cx sv m G Gf sv' Hg HG HE Hl Hm Hcf Hcsf) as HI. rewrite Hp in HI. apply HI, Hin.
+        destruct (ceval sv (cexp cx e)) as [[| [|] | | | | | | |]|] eqn:Ec; try contradiction.
+        rewrite cexp_correct in Ec by exact Hl.
+        pose proof (IH KS rels cx sv m (gref G e) Gf sv' Hg (gref_fresh n G e HG) (gref_envb G _ sg e HE Ec) Hl Hm Hcf Hcsf) as HI.
+        rewrite Hp in HI. apply HI, Hin.
       + destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
         destruct (cbody rels (x :: cx) ls) as [p cx2] eqn:Hp.
         cbn [fst snd resolve_plan map rexec] in *. fold (resolve_plan m p) in Hin.

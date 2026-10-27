@@ -691,8 +691,8 @@ Section IBoundProof.
                     (gfresh_cons n G x s HG (proj1 (ebound_fresh e n G s ce He HG)))
                     (envb_cons G E sg x s v HE (Se v eq_refl)) Hm Hs Hcf Hcsf Hin) as [I1 [I2 I3]].
         cbn [length] in I3. split; [exact I1 | split; [exact I2 | lia]].
-      + destruct (eval E e) as [[| [|] | | | | | | |]|]; try contradiction.
-        destruct (IH KS rels srels m E G Gf E' Hg HG HE Hm Hs Hcf Hcsf Hin) as [I1 [I2 I3]].
+      + destruct (eval E e) as [[| [|] | | | | | | |]|] eqn:Ec; try contradiction.
+        destruct (IH KS rels srels m E (gref G e) Gf E' Hg (gref_fresh n G e HG) (gref_envb G E sg e HE Ec) Hm Hs Hcf Hcsf Hin) as [I1 [I2 I3]].
         split; [exact I1 | split; [exact I2 | lia]].
       + destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
         destruct (ecost_ebound e n G s ce E sg He HG HE) as [_ Se].

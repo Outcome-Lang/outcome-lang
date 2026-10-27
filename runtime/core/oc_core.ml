@@ -21099,6 +21099,40 @@ let pinned kz g r ps ls =
          (existsb (pin_of g ls y) ls)
      | _ -> false)
 
+(** val glen : expr -> (string * int) option **)
+
+let glen = function
+| EBin (o, a, b) ->
+  (match o with
+   | OLe ->
+     (match a with
+      | EUn (o0, a0) ->
+        (match o0 with
+         | OStrLen ->
+           (match a0 with
+            | EVar x ->
+              (match b with
+               | EConst (v, _) ->
+                 (match v with
+                  | VInt z0 ->
+                    if Z.leb Big_int_Z.zero_big_int z0
+                    then Some (x, (Z.to_nat z0))
+                    else None
+                  | _ -> None)
+               | _ -> None)
+            | _ -> None)
+         | _ -> None)
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val gref : (string * shape) list -> expr -> (string * shape) list **)
+
+let gref g g0 =
+  match glen g0 with
+  | Some p -> let (x, c) = p in (x, (SL (BC (Stdlib.Int.succ c)))) :: g
+  | None -> g
+
 (** val fZ : (rel -> int -> shape) -> int -> rel -> bexp **)
 
 let fZ cols0 l0 r =
@@ -21230,16 +21264,17 @@ let rec lgamma cols0 n0 g = function
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) -> lgamma cols0 n0 (app (pshapes cols0 r 0 ps) g) ls'
+   | LNeg (_, _) -> lgamma cols0 n0 g ls'
    | LBind (x, e) ->
      (match ebound n0 g e with
       | Some p -> let (s, _) = p in lgamma cols0 n0 ((x, s) :: g) ls'
       | None -> None)
+   | LGuard g0 -> lgamma cols0 n0 (gref g g0) ls'
    | LIn (x, e) ->
      (match ebound n0 g e with
       | Some p ->
         let (s, _) = p in lgamma cols0 n0 ((x, (SL (flat s))) :: g) ls'
-      | None -> None)
-   | _ -> lgamma cols0 n0 g ls')
+      | None -> None))
 
 (** val kc : (value list * value) -> (value list * value) -> int **)
 
