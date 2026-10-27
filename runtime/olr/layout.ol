@@ -573,7 +573,11 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                   else if pf.free > 0 && pf.sgrow > 0 then pf.free * r.grow / pf.sgrow
                   else if pf.free < 0 && pf.sshrink > 0 then pf.free * (r.shrink * (base + mt + mb) / 100) / pf.sshrink
                   else 0 in
-      let autolo = if is_set(r.minh) then minh + ver else if r.ovy == 0 && r.ovx == 0 then min2(sih, base) else 0 in
+      // The automatic minimum is content-based, capped by a specified
+      // height, not by the flex basis (flex: 1 has a zero basis). Otherwise
+      // a growing list can shrink below its rows and overlap its sibling.
+      let autolo = if is_set(r.minh) then minh + ver
+                   else if r.ovy == 0 && r.ovx == 0 then (if eh >= 0 then min2(sih, eh) else sih) else 0 in
       let hbb = if share != 0 || (is_set(r.basis) && pf.hdef >= 0) then max2(base + share, autolo) else eh in
       let c = p0.c in
       (p: with_cur(p0, (cx: c.cx, cy: c.cy + gap, lineh: c.lineh, line: c.line, n: c.n, gcol: c.gcol, grow: c.grow,
