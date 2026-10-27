@@ -1643,6 +1643,9 @@ let display_ops ?ly out =
   let ly = match ly with Some ly -> ly | None -> layers_of out in
   let i = function C.VInt z -> Z.to_int z | C.VBool b -> if b then 1 else 0 | _ -> 0 in
   let s = string_of_int in
+  (* the text runs drawn in grayscale (olr's gray_text), by paint order *)
+  let gray = Hashtbl.create 16 in
+  List.iter (fun ((r, vs) : C.fact) -> match (r, vs) with "gray_text", [ C.VInt z ] -> Hashtbl.replace gray z () | _ -> ()) out;
   let ops =
     List.filter_map
       (fun ((r, vs) : C.fact) ->
@@ -1660,6 +1663,12 @@ let display_ops ?ly out =
                     Printf.sprintf "G %s %d:%s"
                       (String.concat " " (List.map s [ i x; y; i w; i h; i rad; i kind; i a; i gx; i gy; i o; c0; c1; c2; c3 ]))
                       (String.length st) st )
+            | None -> None)
+        | "backdrop", [ C.VInt z; x; y; w; h; rad; blur; c0; c1; c2; c3 ] -> (
+            (* (before the box's own background: it draws over the blur) *)
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, -1), String.concat " " ("K" :: List.map s [ i x; y; i w; i h; i rad; i blur; c0; c1; c2; c3 ]))
             | None -> None)
         | "bshadow", [ C.VInt z; x; y; w; h; rad; blur; color; c0; c1; c2; c3 ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
@@ -1688,8 +1697,9 @@ let display_ops ?ly out =
         | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3; ls ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
             | Some (y, (c0, c1, c2, c3)) ->
-                (* U: a run with letter spacing *)
-                let sp = if i ls = 0 then "" else " " ^ s (i ls) in
+                (* U: a run with letter spacing, or in grayscale *)
+                let g = Hashtbl.mem gray z in
+                let sp = if i ls = 0 && not g then "" else " " ^ s (i ls) ^ (if g then " 1" else " 0") in
                 Some
                   ( (z, 2),
                     Printf.sprintf "%s %s%s %d:%s" (if sp = "" then "T" else "U")

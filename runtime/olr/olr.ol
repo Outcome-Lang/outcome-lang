@@ -3038,7 +3038,15 @@ fn translate_y(v: str, h: int) = px(css_len(translate_arg(v, 1)), 1600, h).
 
 // where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
-geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty).
+geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty), not inl_adj(b, y, _, _).
+// An inline element in a flow is as tall as its font's content area (and
+// its padding and border), not its line: what is drawn of it, and where it is
+// hit (its children are placed from its line, as they were)
+view inl_adj(b: str, y: int, dy: int, dh: int)
+inl_adj(b, y, (lh - ca) / 2 / 100 * 100, lh - ca) :- box(b, y, b, 0), blr(b, y, r), r.disp == 2, bpar(b, y, p, py), blr(p, py, pr),
+  pr.disp == 1 || pr.disp == 2 || pr.disp == 3, fnt(b, y, f), lh = line_px(f.lhk, f.fs, f.mono), ca = line_px((0, 0), f.fs, f.mono),
+  lh > ca, rel(b, y, _, _, _, h), h >= lh.
+geo(b, y, x + tx, yy + ty + dy, w, h - dh) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty), inl_adj(b, y, dy, dh).
 // (benchmarks) where each element's box is, by its kind and key
 output elgeo(k: str, y: int, x: int, yy: int, w: int, h: int)
 elgeo(k, y, x, yy, w, h) :- geo(k, y, x, yy, w, h), box(k, y, k, 0).
@@ -3066,6 +3074,9 @@ soff(b, y, s) :- sfl(b, y, s).
 // of the window's layer
 view clipper(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clipper(b, y, x + r.bl, yy + r.bt, x + w - r.br, yy + h - r.bb) :- blr(b, y, r), r.ovx != 0 || r.ovy != 0, geo(b, y, x, yy, w, h).
+// (a field's text, across: to its content box, as a browser's editor in it)
+clipper(k, y, x + r.bl + px(r.pl, f.fs, w), yy + r.bt, x + w - r.br - px(r.pr, f.fs, w), yy + h - r.bb) :- textfield(k, y),
+  box(k, y, k, 0), blr(k, y, r), r.ovx == 0 && r.ovy == 0, geo(k, y, x, yy, w, h), fnt(k, y, f).
 fn far() = 1000000000.
 view clip(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cll(b, y, x0, y0, x1, y1).
@@ -3078,6 +3089,10 @@ fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" 
 // (a box's own declarations of them; the nearest above or on it: ivl)
 view ownip(b: str, y: int, p: str, v: str)
 ownip(b, y, p, v) :- ppv(b, y, p, v), paint_inherited(p), v != "inherit".
+// (and, inherited as they are, whether the box is on a layer a browser
+// composites apart: a backdrop filter, will-change; its text has no ClearType)
+ownip(b, y, "-olr-gray", "1") :- ppv(b, y, "backdrop-filter", v), v != "none".
+ownip(b, y, "-olr-gray", "1") :- ppv(b, y, "will-change", v), v != "auto".
 view ownipp(b: str, y: int, p: str)
 ownipp(b, y, p) :- ownip(b, y, p, _).
 view ipv(b: str, y: int, p: str, v: str)
@@ -3123,6 +3138,11 @@ stroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1) :- pstroke(z, x, yy, w, h, bw, 
 view ptrun(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool, cx0: int, cy0: int,
   cx1: int, cy1: int, ls: int, bk: str, bky: int)
 text_run(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls) :- ptrun(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls, _, _).
+// the text runs drawn in grayscale, by paint order: on a layer composited
+// apart, or under opacity (a browser's ClearType needs an opaque layer)
+output gray_text(z: int)
+gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, ipv(b, y, "-olr-gray", _), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
+gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, drawn(b, y, z, _, _, _, _, o, _, _, _, _), o < 100.
 
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
 drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
@@ -3172,6 +3192,15 @@ mask_color(b, y, k.1) :- mask_src(b, y, _), ppv(b, y, "background-color", v), lo
 output icon(z: int, x: int, y: int, w: int, h: int, color: int, src: str, cx0: int, cy0: int, cx1: int, cy1: int)
 icon(z, x, yy, w, h, fade(c, o), s, x0, y0, x1, y1) :- mask_src(b, y, s), mask_color(b, y, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
+
+// backdrop-filter: blur(N): what is drawn under the box blurred (before its
+// background), by the host
+fn blur_px(v: str) =
+  let s = lower(trim(v)) in
+  if starts_with(s, "blur(") then px(css_len(trim(take(rest_after(s, 5), len(s) - 6))), 1600, 0) else 0.
+output backdrop(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, cx0: int, cy0: int, cx1: int, cy1: int)
+backdrop(z, x, yy, w, h, r, bl, x0, y0, x1, y1) :- ppv(b, y, "backdrop-filter", v), bl = blur_px(v), bl > 0,
+  drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1), radius(b, y, r).
 
 // a background that is a gradient (values.ol: grad_spec), drawn by the host
 view bgrad(b: str, y: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, stops: str))
@@ -3263,9 +3292,9 @@ ptrun(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0
 
 // inset box shadows without blur: strips along the sides (an x or y
 // offset) and a ring (a spread); outer and blurred shadows are not drawn
+// (one layer of the list: shadow_layers)
 fn shadow_of(v: str) =
-  let first = trim(nth_str(split_top(v, ","), 0, "")) in
-  let ws = words(first) in
+  let ws = words(trim(v)) in
   let r = fold ws from (inset: false, nums: nil<int>, col: "") with (w, a) =>
     if lower(w) == "inset" then (inset: true, nums: a.nums, col: a.col)
     else if is_digit(nth_str(chars(w), 0, "")) || starts_with(w, "-") || starts_with(w, ".") then
@@ -3275,7 +3304,7 @@ fn shadow_of(v: str) =
    spread: nth_int(r.nums, 3, 0), color: color(r.col)).
 
 view inset_shadow(b: str, y: int, sx: int, sy: int, spread: int, c: int)
-inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), sh.inset,
+inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), sh.inset,
   sh.blur == 0, sh.color.0, alpha_of(sh.color.1) > 0.
 
 view shadow_rect(b: str, y: int, x: int, yy: int, w: int, h: int, c: int)
@@ -3299,7 +3328,7 @@ pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_sh
 // outer shadows: the box's shape (offset, grown by the spread) under it,
 // its edge blurred by the host
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
-outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), !sh.inset,
+outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), !sh.inset,
   sh.color.0, alpha_of(sh.color.1) > 0.
 output bshadow(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, color: int, cx0: int, cy0: int, cx1: int,
                cy1: int)

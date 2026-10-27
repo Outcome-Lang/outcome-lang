@@ -17,11 +17,14 @@
 // DPI, and mouse positions are scaled back to DIPs.
 
 #include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1effects.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <windowsx.h>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <thread>
@@ -97,6 +100,18 @@ static void ensure_d2d() {
   if (has_family(L"Segoe Fluent Icons")) icons = L"Segoe Fluent Icons";
 }
 
+// The weight a browser draws for a weight asked for, of the faces the
+// system lists (Segoe UI Variable's and Cascadia Mono's named instances: 200
+// (mono), 300, 350, 400, 600, 700): the nearest, the heavier of two as near
+// (DirectWrite's matching, as Chromium's on Windows: 620 is 600, 650 is 700)
+static int css_weight(int w, bool mono) {
+  static const int sans_w[] = {300, 350, 400, 600, 700}, mono_w[] = {200, 300, 350, 400, 600, 700};
+  const int *ws = mono ? mono_w : sans_w;
+  int n = mono ? 6 : 5, best = ws[0];
+  for (int i = 0; i < n; i++) if (abs(ws[i] - w) <= abs(best - w)) best = ws[i];
+  return best;
+}
+
 // font 0 sans, 1 sans bold, 2 mono, 3 mono bold; 4 the icon font; from
 // 1000: 1000 + weight * 4 + 2 if italic + 1 if monospace (olr's font_id)
 static IDWriteTextFormat *format(int font, int size100) {
@@ -116,6 +131,7 @@ static IDWriteTextFormat *format(int font, int size100) {
     wt = (font == 1 || font == 3) ? 600 : 400;
   }
   const wchar_t *fam = icon ? icons.c_str() : mon ? mono.c_str() : sans.c_str();
+  if (!icon) wt = css_weight(wt, mon);
   // the weight exactly (a variable font's weight axis: Segoe UI Variable,
   // Cascadia Mono), as a browser draws it; italic as the font's own style
   if (!icon && !ital) {
@@ -201,10 +217,11 @@ extern "C" value ol_nw_measure(value font, value glyph) {
 //   F x y w h color radius cx0 cy0 cx1 cy1          fill a rectangle
 //   S x y w h width color radius cx0 cy0 cx1 cy1    outline one
 //   T x y lh font size color esc cx0 cy0 cx1 cy1 n:text   a run of text, n bytes
-//   U x y lh font size color esc cx0 cy0 cx1 cy1 ls n:text   the same, letters ls apart
+//   U x y lh font size color esc cx0 cy0 cx1 cy1 ls gray n:text   the same, letters ls apart, grayscale
 //   D x y w h width color radius style cx0 cy0 cx1 cy1  outline one, dashed (1) or dotted (2)
 //   I x y w h color cx0 cy0 cx1 cy1 n:src                an icon: an SVG data URL in one color
 //   B x y w h radius blur color cx0 cy0 cx1 cy1          a shadow: the rectangle, its edge blurred
+//   K x y w h radius blur cx0 cy0 cx1 cy1                what is drawn there so far, blurred
 //   G x y w h radius kind a gx gy opacity cx0 cy0 cx1 cy1 n:stops   fill with a gradient
 //     (kind 0 linear, a its angle in 1/100 degree; 1 radial at (gx, gy), in
 //     1/100 % of the box, a 1 for a circle; stops "pos:color;", pos in 1/100 %
@@ -640,8 +657,24 @@ static void draw_icon(ID2D1RenderTarget *rt, ID2D1SolidColorBrush *br, const std
   rt->SetTransform(old);
 }
 
+// text's gamma, contrast and ClearType level (OLR_TEXT=g,c,l to try others)
+static IDWriteRenderingParams *text_params() {
+  static IDWriteRenderingParams *tp = nullptr;
+  static bool made = false;
+  if (!made) {
+    made = true;
+    const char *e = getenv("OLR_TEXT");
+    float g = 1.8f, c = 0.5f, l = 1.0f;
+    int m = (int)DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+    if (e) sscanf(e, "%f,%f,%f,%d", &g, &c, &l, &m);
+    if (e) dwf->CreateCustomRenderingParams(g, c, l, DWRITE_PIXEL_GEOMETRY_RGB, (DWRITE_RENDERING_MODE)m, &tp);
+  }
+  return tp;
+}
+
 static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
   rt->BeginDraw();
+  if (IDWriteRenderingParams *tp = text_params()) rt->SetTextRenderingParams(tp);
   rt->SetTransform(D2D1::Matrix3x2F::Identity());
   rt->Clear(D2D1::ColorF(1, 1, 1, 1));
   ID2D1SolidColorBrush *br = nullptr;
@@ -691,6 +724,44 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       float rr = rad > sw / 2 ? rad - sw / 2 : 0;
       rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw, ss);
       rt->PopAxisAlignedClip();
+    } else if (k == 'K') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      float rad = r.num() / 100.f, blur = r.num() / 100.f;
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      (void)rad;
+      // (a device context's Gaussian blur on a copy of the target's pixels there)
+      ID2D1DeviceContext *dc = nullptr;
+      if (blur > 0 && SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), (void **)&dc)) && dc) {
+        float dpx, dpy;
+        rt->GetDpi(&dpx, &dpy);
+        float sx = dpx / 96.f, sy = dpy / 96.f;
+        D2D1_SIZE_U ps = rt->GetPixelSize();
+        float lx = fmaxf(x, c0), ly = fmaxf(y, c1), rx2 = fminf(x + ww, c2), ry2 = fminf(y + hh, c3);
+        UINT32 px0 = (UINT32)fmaxf(0, lx * sx), py0 = (UINT32)fmaxf(0, ly * sy);
+        UINT32 px1 = (UINT32)fminf((float)ps.width, rx2 * sx), py1 = (UINT32)fminf((float)ps.height, ry2 * sy);
+        if (px1 > px0 && py1 > py0) {
+          ID2D1Bitmap *bm = nullptr;
+          D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(rt->GetPixelFormat(), dpx, dpy);
+          if (SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(px1 - px0, py1 - py0), bp, &bm)) && bm) {
+            D2D1_POINT_2U at = D2D1::Point2U(0, 0);
+            D2D1_RECT_U src = D2D1::RectU(px0, py0, px1, py1);
+            if (SUCCEEDED(bm->CopyFromRenderTarget(&at, rt, &src))) {
+              ID2D1Effect *fx = nullptr;
+              if (SUCCEEDED(dc->CreateEffect(CLSID_D2D1GaussianBlur, &fx)) && fx) {
+                fx->SetInput(0, bm);
+                fx->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur);
+                fx->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+                rt->PushAxisAlignedClip(D2D1::RectF(lx, ly, rx2, ry2), D2D1_ANTIALIAS_MODE_ALIASED);
+                dc->DrawImage(fx, D2D1::Point2F(px0 / sx, py0 / sy));
+                rt->PopAxisAlignedClip();
+                fx->Release();
+              }
+            }
+            bm->Release();
+          }
+        }
+        dc->Release();
+      }
     } else if (k == 'B') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
       float rad = r.num() / 100.f, blur = r.num() / 100.f;
@@ -750,6 +821,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       bool esc = r.num() != 0;
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       int ls = k == 'U' ? (int)r.num() : 0;
+      bool gray = k == 'U' && r.num() != 0;
       std::string t = r.text();
       std::wstring wt = esc ? decode_escapes(t) : wide_of(t);
       IDWriteTextFormat *fmt = format(private_use(wt) ? 4 : font, size);
@@ -757,7 +829,24 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       br->SetColor(color_of(c));
       IDWriteTextLayout *lay = text_layout(fmt, lh, wt, ls);
-      if (lay) rt->DrawTextLayout(D2D1::Point2F(x, y), lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+      if (lay) {
+        // the baseline where a browser puts it: the font's ascent and descent
+        // rounded to pixels, half the line height they leave above (rounded
+        // down), then the ascent (DirectWrite centers the unrounded line)
+        DWRITE_LINE_METRICS lm;
+        UINT32 nl = 0;
+        float dy = 0;
+        if (SUCCEEDED(lay->GetLineMetrics(&lm, 1, &nl)) && nl >= 1) {
+          float asc = roundf(lm.baseline), desc = roundf(lm.height - lm.baseline);
+          float css = floorf((lh - (asc + desc)) / 2) + asc;
+          float dw = (lh - lm.height) / 2 + lm.baseline;
+          dy = css - dw;
+        }
+        // (color glyphs, as emoji, in their colors)
+        if (gray) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        rt->DrawTextLayout(D2D1::Point2F(x, y + dy), lay, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        if (gray) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+      }
       rt->PopAxisAlignedClip();
     } else
       break;
@@ -786,6 +875,8 @@ static void ensure_target(nwin *w) {
   d2d->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(w->hwnd, D2D1::SizeU(rc.right, rc.bottom),
                                                                   D2D1_PRESENT_OPTIONS_IMMEDIATELY),
                               &w->rt);
+  // text as a browser draws it on Windows: ClearType
+  if (w->rt) w->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
 }
 
 // ---------- events, to OCaml ----------
@@ -1225,12 +1316,14 @@ extern "C" value ol_nw_screenshot(value ops, value vw, value vh, value path) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
   IWICBitmap *bmp = nullptr;
-  if (wic) wic->CreateBitmap(ww, hh, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp);
+  // (opaque, as a window is: ClearType text needs a target without alpha)
+  if (wic) wic->CreateBitmap(ww, hh, GUID_WICPixelFormat32bppBGR, WICBitmapCacheOnLoad, &bmp);
   ID2D1RenderTarget *rt = nullptr;
   if (bmp)
     d2d->CreateWicBitmapRenderTarget(bmp, D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)),
                                      &rt);
+  if (rt) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
   bool ok = false;
   if (rt) {
     draw_ops(rt, std::string(String_val(ops), caml_string_length(ops)));
@@ -1243,7 +1336,7 @@ extern "C" value ol_nw_screenshot(value ops, value vw, value vh, value path) {
         SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) &&
         SUCCEEDED(fr->Initialize(nullptr))) {
       fr->SetSize(ww, hh);
-      WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppPBGRA;
+      WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGR;
       fr->SetPixelFormat(&fmt);
       fr->WriteSource(bmp, nullptr);
       fr->Commit();

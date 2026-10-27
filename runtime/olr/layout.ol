@@ -17,11 +17,15 @@ fn inh_top(st: list<(int, inh_t)>, dflt: inh_t) = fold st from dflt with (f, acc
 fn root_inh() = (fs: 1600, lhk: (0, 0), mono: false, wt: 400, ital: false, ws: 0, ta: 0, tt: 0, ls: 0).
 
 // a line height: normal, a number of font sizes, or a length (already px);
-// normal is the font's own (its ascent, descent and gap, as a browser takes
-// them: the host's sans-serif, Segoe UI, 1.333; its monospace, Cascadia
-// Mono or Consolas, 1.167)
+// normal is the font's own, as a browser takes it: its ascent and descent
+// each rounded to pixels (the host's sans-serif, Segoe UI Variable: 2210 and
+// 514 of 2048; its monospace, Cascadia Mono: 1900 and 480; no line gap)
+fn round_px(v: int) = (v + 50) / 100 * 100.
 fn line_px(lhk: (int, int), fs: int, mono: bool) =
-  if lhk.0 == 0 then fs * (if mono then 1167 else 1333) / 1000 else if lhk.0 == 1 then fs * lhk.1 / 100 else lhk.1.
+  if lhk.0 == 0 then
+    (if mono then round_px(fs * 1900 / 2048) + round_px(fs * 480 / 2048)
+     else round_px(fs * 2210 / 2048) + round_px(fs * 514 / 2048))
+  else if lhk.0 == 1 then fs * lhk.1 / 100 else lhk.1.
 
 fn inherit(r: lrec_t, p: inh_t) =
   let fs = if r.fs.0 then px(r.fs.1, p.fs, p.fs) else p.fs in
