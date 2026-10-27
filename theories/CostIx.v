@@ -472,7 +472,7 @@ Section IBoundProof.
               then beval sg sb' else 0)).
         { intros [fr fvs] Hin. destruct (Hf _ (Hcs _ Hin)) as [Ef [HA [HL HZ]]]. cbn [fst snd] in *.
           assert (Sc : scmp_c fr r <= 1 + L) by (unfold scmp_c; pose proof (Nat.le_min_r (String.length fr) (String.length r)); lia).
-          pose proof (mp_c_le ps fvs E NL _ ltac:(lia) HZ) as Mc.
+          pose proof (mp_c_le ps fvs E NL _ ltac:(lia) (vl_le _ _ HZ)) as Mc.
           assert (Mc' : mp_c E ps fvs <= (A + 1) * (2 + (K + A) * (2 + NL) + beval sg (sz r))).
           { eapply Nat.le_trans; [exact Mc |]. apply Nat.mul_le_mono; [lia |].
             assert ((length E + length fvs) * (2 + NL) <= (K + A) * (2 + NL)) by (apply Nat.mul_le_mono_r; lia). lia. }
@@ -595,7 +595,7 @@ Section IBoundProof.
         assert (Hs : list_sum (map (fun f => 2 + scmp_c (fst f) r + mp_c E ps (snd f)) cs) <= length cs * beval sg (ROWI sz A L K NL r)).
         { apply list_sum_mul_le. intros [fr fvs] Hin. destruct (Hf _ (Hcs _ Hin)) as [Ef [HA [HL HZ]]]. cbn [fst snd] in *.
           assert (Sc : scmp_c fr r <= 1 + L) by (unfold scmp_c; pose proof (Nat.le_min_r (String.length fr) (String.length r)); lia).
-          pose proof (mp_c_le ps fvs E NL _ ltac:(lia) HZ) as Mc.
+          pose proof (mp_c_le ps fvs E NL _ ltac:(lia) (vl_le _ _ HZ)) as Mc.
           assert (mp_c E ps fvs <= (A + 1) * (2 + (K + A) * (2 + NL) + beval sg (sz r))).
           { eapply Nat.le_trans; [exact Mc |]. apply Nat.mul_le_mono; [lia |].
             assert ((length E + length fvs) * (2 + NL) <= (K + A) * (2 + NL)) by (apply Nat.mul_le_mono_r; lia). lia. }

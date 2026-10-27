@@ -101,7 +101,7 @@ Section Strata.
   Qed.
 
   (** Facts of relation [r] are at most [FR r]. *)
-  Definition FR (r : rel) : nat := FS A L (beval sg (sz r)).
+  Definition FR (r : rel) : nat := FS L (beval sg (sz r)).
 
   Lemma mbd_fbd : forall m r, mbd ct sz A L MCc sg KS m -> fbd (FR r) (rm_get m (VStr r)).
   Proof.

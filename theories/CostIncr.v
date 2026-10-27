@@ -219,7 +219,7 @@ Section MapAdd2.
   (** Adding [nd]: a relation then has its old facts and [nd]'s, within its
       bounds when they are. *)
   Lemma mbd_add : forall (nd : db) m, mbd ct sz A L MCc sg KS m -> msorted m ->
-    (forall f, In f nd -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (sz (fst f))) ->
+    (forall f, In f nd -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ vlsize (snd f) <= beval sg (sz (fst f))) ->
     (forall r, length (rm_get m (VStr r)) + length (filter (fun f => String.eqb (fst f) r) nd) <= beval sg (ct r)) ->
     mbd ct sz A L MCc sg KS (rm_add nd m) /\ msorted (rm_add nd m).
   Proof.
@@ -292,19 +292,19 @@ Section After.
   Lemma skip_c_le : forall P chp mf np DL, mbd ct sz A L MCc sg KS mf -> mbd ct sz A L MCc sg KS P ->
     length chp <= DL -> In (VStr (np_rel np)) KS -> (forall y, In y (np_reads np) -> In (VStr y) KS) ->
     skip_c P chp mf np <= 3 + DL * (2 + L) +
-      list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz A L sg y + 1)) (np_reads np)).
+      list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz L sg y + 1)) (np_reads np)).
   Proof.
     intros P chp mf np DL Hm HP Hd Kx Hr. unfold skip_c.
     destruct (np_mode np); [lia | lia |].
     pose proof (mem_c_le (np_rel np) chp). pose proof (name_le KS L HKL _ Kx).
     assert (length chp * (2 + String.length (np_rel np)) <= DL * (2 + L)) by (apply Nat.mul_le_mono; lia).
     assert (list_sum (map (fun y => 2 + rm_get_c mf (VStr y) + rm_get_c P (VStr y) + facts_eqb_c (rm_get mf (VStr y)) (rm_get P (VStr y))) (np_reads np))
-            <= list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz A L sg y + 1)) (np_reads np))).
+            <= list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz L sg y + 1)) (np_reads np))).
     { apply list_sum_le. intros y Hy. pose proof Hm as [Hk _]. pose proof HP as [HkP _].
       pose proof (rm_get_c_le KS L mf (VStr y) Hk (HKL _ (Hr y Hy))). pose proof (rm_get_c_le KS L P (VStr y) HkP (HKL _ (Hr y Hy))).
       pose proof (facts_eqb_c_le _ _ (rm_get P (VStr y)) (mbd_fbd ct sz A L MCc sg KS mf y Hm)) as He.
       pose proof Hm as [_ [_ [_ Hrel]]]. destruct (Hrel y) as [Hn _].
-      assert ((length (rm_get mf (VStr y)) + 1) * (FR sz A L sg y + 1) <= (beval sg (ct y) + 1) * (FR sz A L sg y + 1))
+      assert ((length (rm_get mf (VStr y)) + 1) * (FR sz L sg y + 1) <= (beval sg (ct y) + 1) * (FR sz L sg y + 1))
         by (apply Nat.mul_le_mono_r; lia).
       unfold MC in *. lia. }
     lia.
@@ -328,18 +328,18 @@ Section AfterThm.
   Variables FM CTM LG TB DL NI : nat.
   (** The next step's facts, and the outputs' facts, within [FD] and [FO]. *)
   Variables FD FO : nat.
-  Hypothesis HFM : forall r, FR sz A L sg r <= FM.
+  Hypothesis HFM : forall r, FR sz L sg r <= FM.
   Hypothesis HCTM : forall r, beval sg (ct r) <= CTM.
   Hypothesis Hlg : forall k, k <= TB -> logk k <= LG.
 
   Definition SKB (np : nplan) : nat :=
-    3 + DL * (2 + L) + list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz A L sg y + 1)) (np_reads np)).
+    3 + DL * (2 + L) + list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz L sg y + 1)) (np_reads np)).
 
   Definition after_b (pl : iplan) : nat :=
     let nps := ip_next pl in
     let NA := list_sum (map (nb_a sg nb) nps) in
     let NR := list_sum (map (nb_r sg nb) nps) in
-    (1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FR sz A L sg r + 6)) (ip_nix pl))) +
+    (1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FR sz L sg r + 6)) (ip_nix pl))) +
     (1 + list_sum (map (fun np => SKB np + nb_c ct MCc sg nb np) nps)) +
     length KS + (1 + (length KS + NI) * (MCc + 1)) + length KS + length nps + 2 +
     6 * (FD + 1) * LG * (NA + 1) +
@@ -382,7 +382,7 @@ Section AfterThm.
     (forall P, Po = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
     (forall chp, ps_dirty ps = Some chp -> length chp <= DL) -> junk_of (cp_ip cp) ps = [] ->
     (forall x, In x (ip_nix (cp_ip cp)) -> In (VStr x) KS) -> (forall x, In x (ip_outs (cp_ip cp)) -> In (VStr x) KS) ->
-    (forall r, In r (ip_outs (cp_ip cp)) -> FR sz A L sg r <= FO) ->
+    (forall r, In r (ip_outs (cp_ip cp)) -> FR sz L sg r <= FO) ->
     (forall f, In f inputs -> In (VStr (fst f)) KS) -> length inputs <= NI ->
     (forall np, In np (ip_next (cp_ip cp)) -> dbound ct sz kz cols dm A L MCc n lg np = Some (nb np) /\ np_ok ct sz kz cols dm A L MCc n lg sg KS np /\
        nb_f sg nb np <= FD /\ (forall y, In y (np_reads np) -> In (VStr y) KS)) ->
@@ -512,7 +512,7 @@ Section GoThm.
   Variables FM CTM LG TB DL NI : nat.
   (** The inputs' facts, the next step's and the outputs', within [FI], [FD], [FO]. *)
   Variables FI FD FO : nat.
-  Hypothesis HFM : forall r, FR sz A L sg r <= FM.
+  Hypothesis HFM : forall r, FR sz L sg r <= FM.
   Hypothesis HCTM : forall r, beval sg (ct r) <= CTM.
   Hypothesis Hlg : forall k, k <= TB -> logk k <= LG.
 
@@ -521,8 +521,8 @@ Section GoThm.
     (1 + (2 * length KS + 1) + length KS * (4 + length (ip_nh pl) * (2 + L) + MCc)) +
     (6 * (FI + 1) * LG * (NI + 1) + (NI + 1) * (L + 3) + 1 + NI * (2 * MCc + 1 + 2 * (FI + 1))) +
     (NI + 1 + (NI + DL) * (1 + SM L KS)) +
-    (1 + list_sum (map (fun p => step_c ct sz A L MCc sg KS (fst (fst p)) (snd p)) (combine sps scs))) +
-    after_b ct sz A L MCc sg KS nb LG DL NI FD FO pl.
+    (1 + list_sum (map (fun p => step_c ct sz L MCc sg KS (fst (fst p)) (snd p)) (combine sps scs))) +
+    after_b ct sz L MCc sg KS nb LG DL NI FD FO pl.
 
   Theorem citick_go_ivm_le : forall cp Po fuel ps (inputs : db) scs,
     let pl := cp_ip cp in
@@ -533,7 +533,7 @@ Section GoThm.
     dfits dm sg (rm_add inputs (ps_map ps)) ->
     (forall P, Po = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
     (forall chp, ps_dirty ps = Some chp -> length chp <= DL /\ forall x, In x chp -> In (VStr x) KS) -> junk_of pl ps = [] ->
-    (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (sz (fst f))) ->
+    (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ vlsize (snd f) <= beval sg (sz (fst f))) ->
     fbd FI inputs -> (forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []) ->
     (forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ct r)) ->
     length inputs <= NI -> NI <= TB ->
@@ -542,7 +542,7 @@ Section GoThm.
        stratum_ok ct sz kz cols dm A L MCc sg KS fuel sp prs sc /\ (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\
        (forall x, In x (sp_heads sp) -> In (VStr x) KS)) ->
     (forall x, In x (ip_nix pl) -> In (VStr x) KS) -> (forall x, In x (ip_outs pl) -> In (VStr x) KS) ->
-    (forall r, In r (ip_outs pl) -> FR sz A L sg r <= FO) ->
+    (forall r, In r (ip_outs pl) -> FR sz L sg r <= FO) ->
     (forall np, In np (ip_next pl) -> dbound ct sz kz cols dm A L MCc n lg np = Some (nb np) /\ np_ok ct sz kz cols dm A L MCc n lg sg KS np /\
        nb_f sg nb np <= FD /\ (forall y, In y (np_reads np) -> In (VStr y) KS)) ->
     list_sum (map (nb_a sg nb) (ip_next pl)) <= TB ->
@@ -566,7 +566,7 @@ Section GoThm.
     assert (Lirs : length (fact_rels inputs) <= NI) by (eapply Nat.le_trans; [apply fact_rels_length | exact HNI]).
     (* the strata *)
     assert (Hstr : run_strata_cp_c fuel (cp_strata cp) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))
-                   <= 1 + list_sum (map (fun p => step_c ct sz A L MCc sg KS (fst (fst p)) (snd p)) (combine (cp_strata cp) scs)) /\
+                   <= 1 + list_sum (map (fun p => step_c ct sz L MCc sg KS (fst (fst p)) (snd p)) (combine (cp_strata cp) scs)) /\
                    exists mf, run_strata_cp fuel (cp_strata cp) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps)) = Some mf /\
                      mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf).
     { apply run_strata_cp_le; auto.
@@ -574,7 +574,7 @@ Section GoThm.
       apply rs_of_keys with (L := L); [exact HKL |]. intros x Hx. apply in_app_or in Hx as [Hx | Hx]; [apply Irs, Hx | apply (Hdl chp eq_refl), Hx]. }
     assert (Hstri : forall P D, Po = Some P -> option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) = Some D ->
                    run_strata_ivm_c fuel (cp_strata cp) D P (rm_add inputs (ps_map ps))
-                   <= 1 + list_sum (map (fun p => step_c ct sz A L MCc sg KS (fst (fst p)) (snd p)) (combine (cp_strata cp) scs)) /\
+                   <= 1 + list_sum (map (fun p => step_c ct sz L MCc sg KS (fst (fst p)) (snd p)) (combine (cp_strata cp) scs)) /\
                    exists mf, run_strata_ivm fuel (cp_strata cp) D P (rm_add inputs (ps_map ps)) = Some mf /\
                      mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf).
     { intros P D HPo HD. apply run_strata_ivm_le; auto.
@@ -606,7 +606,7 @@ Section GoThm.
       lia. }
     (* the strata, either way, then what follows *)
     assert (Hfin : forall mf, mbd ct sz A L MCc sg KS mf -> msorted mf -> kfun kz mf -> cfits cols sg mf -> dfits dm sg mf ->
-              after_c cp Po ps inputs mf <= after_b ct sz A L MCc sg KS nb LG DL NI FD FO pl).
+              after_c cp Po ps inputs mf <= after_b ct sz L MCc sg KS nb LG DL NI FD FO pl).
     { intros mf Hmf Hsf Hkf Hcf Hdf.
       apply (after_c_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FD FO Hlg cp Po ps inputs mf Hmf Hsf Hkf Hcf Hdf Hps HP
                (fun chp H => proj1 (Hdl chp H)) Hjk Hnix Houts HFO (fun f Hf => proj1 (Hin f Hf)) HNI Hnp HTA HTR HTO). }
@@ -682,7 +682,7 @@ Section Start.
 
   (** The map of a state within the bounds. *)
   Lemma mbd_build : forall (s : db), StronglySorted flt s ->
-    (forall f, In f s -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (sz (fst f))) ->
+    (forall f, In f s -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ vlsize (snd f) <= beval sg (sz (fst f))) ->
     (forall r, length (filter (fun f => String.eqb (fst f) r) s) <= beval sg (ct r)) ->
     mbd ct sz A L MCc sg KS (build_rmap s) /\ msorted (build_rmap s).
   Proof.
@@ -744,7 +744,7 @@ Section IstThm.
   Variable nb : nplan -> bexp * bexp * bexp * bexp.
   Variables FM CTM LG TB DL NI NS : nat.
   Variables FI FD FO : nat.
-  Hypothesis HFM : forall r, FR sz A L sg r <= FM.
+  Hypothesis HFM : forall r, FR sz L sg r <= FM.
   Hypothesis HCTM : forall r, beval sg (ct r) <= CTM.
   Hypothesis Hlg : forall k, k <= TB -> logk k <= LG.
 
@@ -782,7 +782,7 @@ Section IstThm.
     (3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length D * (2 + FD) + FD)) + ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))) +
     (2 + (NI + 1) * (3 + NI * (2 + L)) + NI * (4 + length (ip_hs pl) * (2 + L) + length (ip_nh pl) * (2 + L)) +
        (1 + length (ip_hs pl) * (3 + MCc))) +
-    go_b ct sz A L MCc sg KS nb LG DL NI FI FD FO pl sps scs + 2 +
+    go_b ct sz L MCc sg KS nb LG DL NI FI FD FO pl sps scs + 2 +
     ((NS + NR + 1) * (FD + 1) + (NA + NS + 1) * (FD + 1)) + 1.
 End IstThm.
 
@@ -803,7 +803,7 @@ Section IstThm2.
   Variables FM CTM LG TB DL NI NS : nat.
   (** The inputs' facts, the state's and the next step's, the outputs'. *)
   Variables FI FD FO : nat.
-  Hypothesis HFM : forall r, FR sz A L sg r <= FM.
+  Hypothesis HFM : forall r, FR sz L sg r <= FM.
   Hypothesis HCTM : forall r, beval sg (ct r) <= CTM.
   Hypothesis Hlg : forall k, k <= TB -> logk k <= LG.
 
@@ -821,20 +821,20 @@ Section IstThm2.
        dfits dm sg (rm_add inputs (ps_map ps))) ->
     (forall P, ist_po i = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
     length (ist_db i) <= NS -> fbd FD (ist_db i) -> (forall f, In f (ist_db i) -> In (VStr (fst f)) KS) ->
-    (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (sz (fst f))) ->
+    (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ vlsize (snd f) <= beval sg (sz (fst f))) ->
     fbd FI inputs -> length inputs <= NI -> NI <= TB ->
     length scs = length (cp_strata (ist_cplan i)) ->
     (forall j sp prs sc, nth_error (cp_strata (ist_cplan i)) j = Some (sp, prs) -> nth_error scs j = Some sc ->
        stratum_ok ct sz kz cols dm A L MCc sg KS (ist_fuel i) sp prs sc /\ (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\
        (forall x, In x (sp_heads sp) -> In (VStr x) KS)) ->
     (forall x, In x (ip_nix pl) -> In (VStr x) KS) -> (forall x, In x (ip_outs pl) -> In (VStr x) KS) ->
-    (forall r, In r (ip_outs pl) -> FR sz A L sg r <= FO) ->
+    (forall r, In r (ip_outs pl) -> FR sz L sg r <= FO) ->
     (forall x, In x (ip_hs pl) -> In (VStr x) KS) ->
     (forall np, In np (ip_next pl) -> dbound ct sz kz cols dm A L MCc n lg np = Some (nb np) /\ np_ok ct sz kz cols dm A L MCc n lg sg KS np /\
        nb_f sg nb np <= FD /\ (forall y, In y (np_reads np) -> In (VStr y) KS)) ->
     list_sum (map (nb_a sg nb) (ip_next pl)) <= TB ->
     list_sum (map (nb_r sg nb) (ip_next pl)) <= TB -> list_sum (map (fun r => beval sg (ct r)) (ip_outs pl)) <= TB ->
-    ist_tick_c i inputs <= ist_b ct sz A L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
+    ist_tick_c i inputs <= ist_b ct sz L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\ (ist_prev i' = None \/ ist_prev i' = Some mf) /\
       exists ps', ist_ps i' = Some ps' /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
@@ -911,7 +911,7 @@ Section IstThm2.
     fbd FI inputs -> (db_okb (decls (ist_prog i)) inputs = true -> forall f, In f inputs -> In (VStr (fst f)) KS) ->
     length inputs <= NI ->
     (forall x, In x (ip_hs pl) -> In (VStr x) KS) ->
-    fast_path_c i inputs <= ist_b ct sz A L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs.
+    fast_path_c i inputs <= ist_b ct sz L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs.
   Proof.
     intros i inputs scs pl Hps HNS HFs HKs Fin Hin HNI Hhs.
     pose proof (db_okb_c_le (decls (ist_prog i)) inputs FI Fin) as Cd.

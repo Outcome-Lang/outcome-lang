@@ -5790,7 +5790,7 @@ val gcnt : ((bexp * bexp) * bexp) list -> bexp
 
 val gsz : ((bexp * bexp) * bexp) list -> bexp
 
-val fXb : (rel -> bexp) -> int -> int -> rel -> bexp -> bexp
+val fXb : (rel -> bexp) -> int -> rel -> bexp -> bexp
 
 val normb : bexp -> bexp -> bexp -> bexp
 
@@ -5871,16 +5871,16 @@ type bcon =
 | CGe of int * bexp
 | CLog of int * bexp
 
-val fSb : int -> int -> bexp -> bexp
+val fSb : int -> bexp -> bexp
 
-val fRb : (rel -> bexp) -> int -> int -> rel -> bexp
+val fRb : (rel -> bexp) -> int -> rel -> bexp
 
-val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
 
-val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
 
 val sKBb :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> bexp -> nplan -> bexp
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> bexp -> nplan -> bexp
 
 val nbcB :
   (rel -> bexp) -> int -> (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan
@@ -5893,24 +5893,24 @@ val nrB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
 val nfB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
 
 val afterB :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
-  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
-  -> iplan -> bexp
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  iplan -> bexp
 
 val stepB :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> splan
-  -> bexp -> bexp
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> splan -> bexp
+  -> bexp
 
 val goB :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
-  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
-  -> bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp
 
 val istB :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
-  -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
-  -> bexp -> bexp -> reldecl list -> iplan -> (splan * prule list) list ->
-  bexp list -> bexp
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  bexp -> bexp -> reldecl list -> iplan -> (splan * prule list) list -> bexp
+  list -> bexp
 
 val rcB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
 
@@ -5921,7 +5921,7 @@ val rzB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
 val nfS : (rule -> (bexp * bexp) * bexp) -> splan -> bexp
 
 val stratB :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> (rule ->
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> (rule ->
   (bexp * bexp) * bexp) -> bexp -> splan -> bexp
 
 val joinl : shape -> shape list -> shape
@@ -5980,6 +5980,12 @@ val an_kz : cplan -> (rel * int list) list -> rel -> int list list
 val unit_col : cplan -> rel -> int -> bool
 
 val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape
+
+val arity : cplan -> rel -> int
+
+val rowb : cplan -> ((rel * int) * int) list -> rel -> bexp
+
+val an_rz0 : cplan -> ((rel * int) * int) list -> rel -> bexp
 
 val rcolz :
   cplan -> (rel * int list) list -> (rel -> int -> shape) -> rule -> int ->
@@ -6046,6 +6052,8 @@ val an_NS : bexp
 
 val an_FI : cplan -> bexp
 
+val an_RZ : cplan -> ((rel * int) * int) list -> bexp
+
 val an_FD : cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp
 
 val an_FO : cplan -> bexp
@@ -6064,7 +6072,7 @@ val ctc : cplan -> rel -> bexp -> bcon list
 
 val szc : cplan -> rel -> bexp -> bcon list
 
-val an_base : cplan -> bcon list
+val an_base : cplan -> ((rel * int) * int) list -> bcon list
 
 val nocol : splan -> rel -> bool
 

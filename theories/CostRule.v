@@ -108,7 +108,7 @@ Section Rule.
   Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
 
-  (** A rule's cost, number of facts and largest value; [lg] bounds
+  (** A rule's cost, number of facts and largest row ([vlsize]); [lg] bounds
       [logk] of its number of solutions (for an aggregate's sort). *)
   Definition rbound (lg : bexp) (r : rule) : option (bexp * bexp * bexp) :=
     let K := rule_K r in
@@ -121,7 +121,7 @@ Section Rule.
             match ebounds n Gf (head_args r) with
             | Some hs =>
                 let argc := sumb (map (fun p => BAdd (BC 1) (BMul (BC K) (snd p))) hs) in
-                let argz := maxb (map (fun p => flat (fst p)) hs) in
+                let argz := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs)) in
                 let res := BC (2 + 2 * length (body r) * (MCc + 2)) in
                 match ragg r with
                 | None =>
@@ -141,7 +141,7 @@ Section Rule.
                                        end
                               | _ => match key_src r with Some x => ct x | None => sb end
                               end,
-                              BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
+                              BAdd argz (BAdd (BC 1) (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz)))))
                     | None => None
                     end
                 end
@@ -614,7 +614,7 @@ Section RuleThm.
     plan_out_c m (compile_rule r) <= beval sg c /\
     length (plan_out m (compile_rule r)) <= beval sg cnt /\
     forall f, In f (plan_out m (compile_rule r)) ->
-      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= beval sg z) /\
+      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ vlsize (snd f) <= beval sg z /\
       (forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)) /\
       (ragg r = None -> length (snd f) = length (head_args r)) /\
       forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r).
@@ -698,7 +698,6 @@ Section RuleThm.
         destruct (ebounds_fits _ _ _ _ _ _ Hh HGf HE vs Hv k v Hkk) as [s0 [c0 [Hs0 Fs0]]].
         unfold rcol. rewrite Hcp, Hg1, Hh, Hs0. exact Fs0. }
       set (argc := sumb (map (fun p => BAdd (BC 1) (BMul (BC K) (snd p))) hs)) in *.
-      set (argz := maxb (map (fun p => flat (fst p)) hs)) in *.
       set (kzb := BAdd (BC 1) (sumb (map (fun p => BAdd (BC 1) (flat (fst p))) hs))) in *.
       destruct (ragg r) as [e|] eqn:Ha.
       + destruct (ebound n Gf e) as [[se ce]|] eqn:He; [| discriminate]. injection Hb as <- <- <-.
@@ -777,14 +776,13 @@ Section RuleThm.
                destruct (ceval_list sv' (map (cexp cx) (head_args r))); [| contradiction].
                destruct (ceval sv' (cexp cx e)) as [v3|] eqn:E3; [| contradiction].
                destruct Hw as [Eq | []]. injection Eq as _ <-. exact (He3 sv' Hsv' v3 E3). }
-          intros v Hv. apply in_app_or in Hv as [Hv | [<- | []]].
-          -- cbn [beval]. specialize (Vk v Hv). lia.
-          -- assert (Vl : vbd (beval sg (flat se)) l0).
-             { intros w Hw. apply Hl0 in Hw. apply in_map_iff in Hw as [[kk vv] [<- Hw]]. apply (Bp _ Hw). }
-             pose proof (list_to_value_size _ l0 Vl).
-             assert (length l0 * (beval sg (flat se) + 1) <= beval sg sb * (1 + beval sg (flat se)))
-               by (rewrite Nat.add_comm; apply Nat.mul_le_mono_r; lia).
-             cbn [beval]. lia.
+          rewrite vlsize_app1. destruct (proj2 (Hd sv Hsv) k1 E1) as [_ [_ Rk]].
+          assert (Vl : vbd (beval sg (flat se)) l0).
+          { intros w Hw. apply Hl0 in Hw. apply in_map_iff in Hw as [[kk vv] [<- Hw]]. apply (Bp _ Hw). }
+          pose proof (list_to_value_size _ l0 Vl).
+          assert (length l0 * (beval sg (flat se) + 1) <= beval sg sb * (1 + beval sg (flat se)))
+            by (rewrite Nat.add_comm; apply Nat.mul_le_mono_r; lia).
+          cbn [beval] in *. lia.
       + injection Hb as <- <- <-. cbn [option_map].
         assert (Hsum : list_sum (map (fun sv => 2 + ceval_list_c sv (map (cexp cx) (head_args r))) sl) <=
                        length sl * (3 + beval sg argc)).
@@ -800,7 +798,7 @@ Section RuleThm.
           apply in_flat_map in Hin as [sv [Hsv Hin]].
           destruct (ceval_list sv (map (cexp cx) (head_args r))) as [vs|] eqn:E1; [| contradiction].
           destruct Hin as [<- | []]. cbn [fst snd].
-          destruct (proj2 (Hd sv Hsv) vs E1) as [Lv [Vv _]]. split; [reflexivity |]. split; [lia |].
+          destruct (proj2 (Hd sv Hsv) vs E1) as [Lv [_ Vv]]. split; [reflexivity |]. split; [lia |].
           split; [exact Vv | split; [intros k v Hkk _; exact (Hcol sv Hsv vs E1 k v Hkk) | split; [intros _; exact Lv |]]].
           intros v Hv. rewrite <- Lv, (proj2 (nth_error_None _ _) (le_n _)) in Hv. discriminate.
   Qed.

@@ -887,7 +887,7 @@ Section Bound.
     forall r, length (rm_get m (VStr r)) <= beval sg (ct r) /\
       forall f, In f (rm_get m (VStr r)) ->
         fst f = r /\ length (snd f) <= A /\ String.length r <= L /\
-        forall v, In v (snd f) -> vsize v <= beval sg (sz r).
+        vlsize (snd f) <= beval sg (sz r).
 
   Lemma ecands_c_le : forall KS m sv r k, mbd KS m -> cfits cols sg m -> In (VStr r) KS -> length sv <= K ->
     ecands_c (VMap.find (VStr r) m) sv r k <= beval sg (EC r).
@@ -971,7 +971,7 @@ Section Bound.
               then beval sg sb' else 0)).
         { intros f Hin. destruct (Hf f (Hcs f Hin)) as [Ef [HA [HL HZ]]].
           assert (Sc : scmp_c (fst f) r <= 1 + L) by (unfold scmp_c; pose proof (Nat.le_min_r (String.length (fst f)) (String.length r)); lia).
-          pose proof (exec_cols_c_le os (snd f) sv _ HZ) as Ec.
+          pose proof (exec_cols_c_le os (snd f) sv _ (vl_le _ _ HZ)) as Ec.
           assert (Ec' : exec_cols_c os sv (snd f) <= (A + 1) * (K + A + 2 + beval sg (sz r))) by
             (eapply Nat.le_trans; [exact Ec | apply Nat.mul_le_mono; lia]).
           unfold ROW. cbn [beval].
@@ -1126,7 +1126,7 @@ Section Bound.
         { apply list_sum_mul_le. intros [fr fvs] Hin. destruct (Hf (fr, fvs) (Hcs _ Hin)) as [Ef [HA [HL HZ]]].
           cbn [fst snd] in *.
           assert (Sc : scmp_c fr r <= 1 + L) by (unfold scmp_c; pose proof (Nat.le_min_r (String.length fr) (String.length r)); lia).
-          pose proof (exec_cols_c_le (fst (ccols cx ps)) fvs sv _ HZ) as Ec.
+          pose proof (exec_cols_c_le (fst (ccols cx ps)) fvs sv _ (vl_le _ _ HZ)) as Ec.
           assert (exec_cols_c (fst (ccols cx ps)) sv fvs <= (A + 1) * (K + A + 2 + beval sg (sz r))) by
             (eapply Nat.le_trans; [exact Ec | apply Nat.mul_le_mono; lia]).
           unfold ROW. cbn [beval]. lia. }

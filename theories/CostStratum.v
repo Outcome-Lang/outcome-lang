@@ -143,20 +143,16 @@ Lemma lmax_in : forall {X : Type} (g : X -> nat) l x, In x l -> g x <= lmax g l.
 Proof. intros X g l x H. induction l as [|y l IH]; [contradiction |]. cbn [lmax fold_right]. destruct H as [<- | H]; [lia | specialize (IH H); unfold lmax in IH; lia]. Qed.
 
 (** The size of a fact of relation [r]. *)
-Definition FS (A L : nat) (z : nat) : nat := 2 + L + A * (1 + z).
+(** A fact's size from its name's and its row's ([vlsize]); [A] is kept for
+    the callers. *)
+Definition FS (L : nat) (z : nat) : nat := 2 + L + z.
 
-Lemma fsize_le : forall f A L z, length (snd f) <= A -> String.length (fst f) <= L ->
-  (forall v, In v (snd f) -> vsize v <= z) -> fsize f <= FS A L z.
-Proof.
-  intros [fr vs] A L z HA HL HZ. cbn [fst snd] in *. unfold fsize, FS, vlsize. cbn [fst snd].
-  assert (list_sum (map (fun v => 1 + vsize v) vs) <= length vs * (1 + z))
-    by (apply list_sum_mul_le; intros v Hv; specialize (HZ v Hv); lia).
-  assert (length vs * (1 + z) <= A * (1 + z)) by (apply Nat.mul_le_mono_r; exact HA).
-  lia.
-Qed.
+Lemma fsize_le : forall f L z, String.length (fst f) <= L ->
+  vlsize (snd f) <= z -> fsize f <= FS L z.
+Proof. intros [fr vs] L z HL HZ. cbn [fst snd] in *. unfold fsize, FS. cbn [fst snd]. lia. Qed.
 
-Lemma FS_mono : forall A L z z', z <= z' -> FS A L z <= FS A L z'.
-Proof. intros. unfold FS. nia. Qed.
+Lemma FS_mono : forall L z z', z <= z' -> FS L z <= FS L z'.
+Proof. intros. unfold FS. lia. Qed.
 
 Section Stratum.
   Variable ct sz : rel -> bexp.
@@ -166,13 +162,13 @@ Section Stratum.
   Hypothesis HKL : forall k, In k KS -> vsize k <= L.
 
   Lemma rm_index_c_le' : forall (rels : list rel) m, mbd ct sz A L MCc sg KS m -> (forall r, In r rels -> In (VStr r) KS) ->
-    rm_index_c rels m <= 1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) rels).
+    rm_index_c rels m <= 1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS L (beval sg (sz r)) + 6)) rels).
   Proof.
     intros rels m Hm Hr. pose proof Hm as [Hk [W [HMC Hrel]]]. unfold rm_index_c.
     apply (fold_c_le (fun m0 => keys_in KS m0 /\ forall k, rm_get m0 k = rm_get m k)); [| split; auto].
     intros m0 r [H0 E0] Hin. split; [split; [apply keys_in_index1, H0 | intros k; rewrite rm_get_index1; apply E0] |].
     destruct (Hrel r) as [Hn Hf].
-    assert (HF : fbd (FS A L (beval sg (sz r))) (rm_get m0 (VStr r))).
+    assert (HF : fbd (FS L (beval sg (sz r))) (rm_get m0 (VStr r))).
     { rewrite E0. intros [fr fvs] Hfi. destruct (Hf (fr, fvs) Hfi) as [Ef [HA [HL HZ]]]. cbn [fst snd] in *. subst fr.
       apply fsize_le; cbn [fst snd]; assumption. }
     pose proof (rm_index1_c_le KS L HKL m0 r (beval sg (ct r)) _ H0 (Hr r Hin) ltac:(rewrite E0; exact Hn) HF).
@@ -257,7 +253,7 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb
   let rcnt := fun r => let '(_, k, _) := rb r in beval sg k in
   let rsz := fun r => let '(_, _, z) := rb r in beval sg z in
   let NF := list_sum (map rcnt (sp_rules sp)) in
-  let FO := FS A L (lmax rsz (sp_rules sp)) in
+  let FO := FS L (lmax rsz (sp_rules sp)) in
   let rdom := fun r k => match csrc r k with Some (x, j) => beval sg (dm x j) | None => rcnt r end in
   logk NF <= beval sg lgs ->
   (forall x, ~ In x (sp_heads sp) -> beval sg (ct x) <= beval sg (ct' x) /\ beval sg (sz x) <= beval sg (sz' x)) ->
@@ -274,7 +270,7 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb
   (forall x k, ~ In x (sp_heads sp) -> beval sg (dm x k) <= beval sg (dm' x k)) ->
   (forall h k, In h (sp_heads sp) -> k < A -> list_sum (map (fun r => rdom r k) (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (dm' h k)) ->
   stratum_c sp (map compile_rule (sp_rules sp)) m <=
-    1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS A L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
+    1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
     list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp)) +
     (6 * (FO + 1) * beval sg lgs * (NF + 1) + (NF + 1) * (L + 3) + 1 + NF * (2 * MCc + 1 + 2 * (FO + 1))) /\
   stratum_mp (S fuel) sp (map compile_rule (sp_rules sp)) m =
@@ -296,7 +292,7 @@ Proof.
   assert (Hpo : forall r, In r (sp_rules sp) ->
     plan_out_c m1 (compile_rule r) <= rcost r /\ length (plan_out m1 (compile_rule r)) <= rcnt r /\
     forall f, In f (plan_out m1 (compile_rule r)) ->
-      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= rsz r) /\
+      fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ vlsize (snd f) <= rsz r /\
       (forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)) /\
       (ragg r = None -> length (snd f) = length (head_args r)) /\
       forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r)).
@@ -314,7 +310,7 @@ Proof.
   { intros [fr fvs] Hf. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
     destruct (Ho _ Hf') as [Ef [Lf [Vf _]]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *. subst fr.
     pose proof (HKL _ Kh) as HL. cbn [vsize] in HL.
-    eapply Nat.le_trans; [apply fsize_le with (A := A) (L := L) (z := rsz r); cbn [fst snd]; [lia | lia | exact Vf] |].
+    eapply Nat.le_trans; [apply fsize_le with (L := L) (z := rsz r); cbn [fst snd]; [lia | exact Vf] |].
     apply FS_mono, lmax_in, Hin. }
   assert (Ko : forall f, In f outs -> In (VStr (fst f)) KS).
   { intros f Hf. destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
@@ -375,12 +371,12 @@ Proof.
         destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
         destruct (Ho _ Hf') as [Efr [Lf [Vf _]]]. destruct (Hr r Hin) as [_ [_ [Kh Ah]]]. cbn [fst snd] in *.
         split; [reflexivity |]. split; [lia |]. split; [rewrite Efr; pose proof (HKL _ Kh); cbn [vsize] in *; lia |].
-        intros v Hv. eapply Nat.le_trans; [apply Vf, Hv | apply Nz; [exact Hin | symmetry; exact Efr]].
+        eapply Nat.le_trans; [exact Vf | apply Nz; [exact Hin | symmetry; exact Efr]].
     + rewrite rm_get_add_other.
       * unfold m1. rewrite rm_get_index. destruct (Hrel1 x) as [Hn Hf]. unfold m1 in Hn, Hf. rewrite rm_get_index in Hn, Hf.
         destruct (Hold x Hh) as [Oc Oz]. split; [lia |].
         intros f Hfi. destruct (Hf f Hfi) as [E1 [E2 [E3 E4]]]. split; [exact E1 |]. split; [exact E2 |]. split; [exact E3 |].
-        intros v Hv. specialize (E4 v Hv). lia.
+        lia.
       * intros [fr fvs] Hf Ef. destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
         destruct (Ho _ Hf') as [Efr _]. cbn [fst] in *. apply Hh. rewrite <- Ef, Efr. apply (Hr r Hin).
   - apply msorted_add, msorted_index, Hs.
@@ -415,7 +411,7 @@ Proof.
   - (* columns: each rule's outputs fit its head's shapes *)
     apply cfits_add; [apply W1 | apply cfits_index, Hcf |]. intros f Hf k v Hk.
     destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf [Cf [_ Af]]]]].
-    rewrite Ef. apply (Hch r Hin k v); [apply Vf, (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt) | intros ->; apply (Af v Hk)].
+    rewrite Ef. apply (Hch r Hin k v); [apply (vl_le _ _ Vf), (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt) | intros ->; apply (Af v Hk)].
   - (* domains: a head's values are its rules', each from its source column or one per fact *)
     intros x k. destruct (in_dec string_dec x (sp_heads sp)) as [Hh | Hh].
     + destruct (Nat.lt_ge_cases k A) as [HkA | HkA].

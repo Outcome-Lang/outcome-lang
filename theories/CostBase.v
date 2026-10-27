@@ -37,6 +37,19 @@ Definition fsize (f : fact) : nat := 1 + String.length (fst f) + vlsize (snd f).
 Lemma lsum_cons : forall x l, list_sum (x :: l) = x + list_sum l.
 Proof. reflexivity. Qed.
 
+Lemma vl_in : forall v vs, In v vs -> vsize v <= vlsize vs.
+Proof.
+  intros v vs H. unfold vlsize. induction vs as [|w vs IH]; [destruct H |]. cbn [map]. rewrite lsum_cons.
+  destruct H as [<- | H]; [lia | specialize (IH H); lia].
+Qed.
+
+Lemma vl_le : forall vs z, vlsize vs <= z -> forall v, In v vs -> vsize v <= z.
+Proof. intros vs z H v Hv. pose proof (vl_in v vs Hv). lia. Qed.
+
+Lemma vlsize_app1 : forall vs v, vlsize (vs ++ [v]) = vlsize vs + 1 + vsize v.
+Proof. intros vs v. unfold vlsize. rewrite map_app, list_sum_app. simpl. lia. Qed.
+
+
 Lemma vals_c_le : forall a b, vals_c a b <= vlsize a /\ vals_c a b <= vlsize b.
 Proof.
   unfold vlsize. induction a as [|x a IH]; intros [|y b]; cbn [vals_c map];
