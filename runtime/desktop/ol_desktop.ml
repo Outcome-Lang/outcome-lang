@@ -1366,6 +1366,7 @@ type rwin = {
   mutable maxd : bool;
   mutable sent_page : (string * C.value list) list option; (* the page it last got *)
   mutable sent_glyphs : int; (* how many glyph widths it last got *)
+  mutable again_due : bool; (* its hover is to be settled by another draw *)
 }
 
 let rwins : (int, rwin) Hashtbl.t = Hashtbl.create 4
@@ -1374,7 +1375,7 @@ let rwin_of wid =
   match Hashtbl.find_opt rwins wid with
   | Some r -> r
   | None ->
-      let r = { ist = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1 } in
+      let r = { ist = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false } in
       Hashtbl.replace rwins wid r;
       r
 
@@ -1443,7 +1444,7 @@ let page_facts out =
 (* One draw of a window: renderer ticks until it has every glyph it needs
    and its hover and focus have settled (at most five); the last one's
    outputs, and the app's events from all of them. *)
-let olr_draw wid ~size ~page ~event =
+let olr_draw ?(defer = false) wid ~size ~page ~event =
   let rw = rwin_of wid in
   let t0 = now () in
   let prog = (Lazy.force olr).Olart.prog in
@@ -1530,7 +1531,12 @@ let olr_draw wid ~size ~page ~event =
                     | "again", _ -> Some " again"
                     | _ -> None)
                   out));
-        if (needs || again) && n < 4 then go (n + 1) [] acc else (acc, out)
+        (* ~defer: drawn as it is, hover settled by the next draw *)
+        if (needs || (again && not defer)) && n < 4 then go (n + 1) [] acc
+        else begin
+          rw.again_due <- defer && again && not needs;
+          (acc, out)
+        end
   in
   go 0 event []
 
@@ -1737,7 +1743,7 @@ let window_page wid =
 
 let last_rout : (int, C.fact list) Hashtbl.t = Hashtbl.create 4
 
-let native_render ?(event = []) ?(set_text = []) (w : win) =
+let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
   let t0 = now () in
   match window_page w.wid with
   | None -> []
@@ -1745,7 +1751,7 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       if rtrace then Printf.printf "page: %.1f ms\n%!" ((now () -. t0) *. 1000.);
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page = page_facts out in
-      let app_evs, rout = olr_draw w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
+      let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
       Hashtbl.replace last_rout w.wid rout;
       Hashtbl.replace shown w.wid (display_ops rout @ widget_notes page rout, placed_terms page rout);
@@ -1754,7 +1760,12 @@ let native_render ?(event = []) ?(set_text = []) (w : win) =
       paint w.wid;
       if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((now () -. t1) *. 1000.) ((now () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
-      app_evs
+      let rw = rwin_of w.wid in
+      if rw.again_due && depth < 4 then begin
+        rw.again_due <- false;
+        app_evs @ native_render ~depth:(depth + 1) w
+      end
+      else app_evs
 
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
