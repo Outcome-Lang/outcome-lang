@@ -138,16 +138,26 @@ measurements, where the time goes, and in detail what could close the rest.
 ## Not done (yet)
 
 Text selection outside terminals, `title` tooltips, transitions and
-animations, outer and blurred shadows, images, gradients (drawn as their
-first color), `transform` other than `translate`, `z-index` (absolutely
-positioned boxes are painted over the rest), `direction: rtl`, floats,
-tables (drawn as blocks), `@media`, wide (CJK, emoji) characters in
-terminals, and widgets other than terminals. Only Windows has a native window
-so far.
+animations, images other than SVG masks (`mask: url("data:image/svg+xml,...")`,
+drawn as icons in the background's color), backdrop filters, `transform`
+other than `translate`, `z-index` (absolutely positioned boxes are painted
+over the rest), `direction: rtl`, floats, tables (drawn as blocks), `@media`,
+dithered gradients, wide (CJK, emoji) characters in terminals, and widgets
+other than terminals. Only Windows has a native window so far.
 
-Known approximations (from a review): an absolutely positioned box is placed
-against its parent, not its nearest positioned ancestor (`position: fixed`
-and `relative` offsets are not applied); white space between inline boxes is
-dropped ("Click <a>here</a>" loses its spaces); `white-space: pre` text keeps
-its line breaks in one layout line; intrinsic flex bases ignore percentage
-widths.
+Drawn as a browser draws them (checked box by box against Chromium on
+terminol's screens: `vis_geo.sh` in the session notes): linear and radial
+gradients, blurred box shadows, inset rings, dashed and dotted borders, font
+weights (a variable font's exact weight) and italic, letter spacing, margins
+that collapse (between siblings, through a box's bottom, through empty
+blocks), a font's own normal line height, a space between a run of text and
+the element after it, `repeat(auto-fill, ...)` grid columns, flex columns
+that a min-height makes taller, a scroll bar's room, percentage insets,
+`autofocus` on an element as it appears.
+
+Known approximations: an absolutely positioned box is placed against its
+parent, not its nearest positioned ancestor (`position: fixed` and
+`relative` offsets are not applied); a first child's top margin does not
+collapse through its parent's top; `white-space: pre` text keeps its line
+breaks in one layout line; intrinsic flex bases ignore percentage widths;
+flex items grow by their unwrapped heights in a column.
