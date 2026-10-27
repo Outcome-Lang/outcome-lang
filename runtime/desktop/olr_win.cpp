@@ -9,8 +9,8 @@
 //   - drawing a display list: rectangles filled or outlined (with rounded
 //     corners) and runs of text, each inside an axis-aligned clip, with
 //     Direct2D;
-//   - the width of a glyph in one of four fonts (sans-serif and monospace,
-//     regular and bold), with DirectWrite, which falls back to another font
+//   - the width of a glyph in a font (sans-serif or monospace, at any weight,
+//     upright or italic), with DirectWrite, which falls back to another font
 //     for a character the font lacks.
 //
 // Coordinates are DIPs (CSS pixels): the render target takes the window's
@@ -18,7 +18,11 @@
 
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_3.h>
 #include <windowsx.h>
+#include <cctype>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <thread>
 #include <tuple>
@@ -93,16 +97,39 @@ static void ensure_d2d() {
   if (has_family(L"Segoe Fluent Icons")) icons = L"Segoe Fluent Icons";
 }
 
-// font 0 sans, 1 sans bold, 2 mono, 3 mono bold; 4 the icon font
+// font 0 sans, 1 sans bold, 2 mono, 3 mono bold; 4 the icon font; from
+// 1000: 1000 + weight * 4 + 2 if italic + 1 if monospace (olr's font_id)
 static IDWriteTextFormat *format(int font, int size100) {
   auto key = std::make_pair(font, size100);
   auto it = formats.find(key);
   if (it != formats.end()) return it->second;
   IDWriteTextFormat *f = nullptr;
-  const wchar_t *fam = font == 4 ? icons.c_str() : font >= 2 ? mono.c_str() : sans.c_str();
-  DWRITE_FONT_WEIGHT wt = (font == 1 || font == 3) ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
-  dwf->CreateTextFormat(fam, nullptr, wt, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                        size100 / 100.0f, L"en-us", &f);
+  bool icon = font == 4, ital = false, mon;
+  int wt;
+  if (font >= 1000) {
+    int v = font - 1000;
+    mon = (v & 1) != 0;
+    ital = (v & 2) != 0;
+    wt = v >> 2;
+  } else {
+    mon = font == 2 || font == 3;
+    wt = (font == 1 || font == 3) ? 600 : 400;
+  }
+  const wchar_t *fam = icon ? icons.c_str() : mon ? mono.c_str() : sans.c_str();
+  // the weight exactly (a variable font's weight axis: Segoe UI Variable,
+  // Cascadia Mono), as a browser draws it; italic as the font's own style
+  if (!icon && !ital) {
+    IDWriteFactory6 *f6 = nullptr;
+    if (SUCCEEDED(dwf->QueryInterface(__uuidof(IDWriteFactory6), (void **)&f6)) && f6) {
+      DWRITE_FONT_AXIS_VALUE ax[1] = {{DWRITE_FONT_AXIS_TAG_WEIGHT, (FLOAT)wt}};
+      IDWriteTextFormat3 *f3 = nullptr;
+      if (SUCCEEDED(f6->CreateTextFormat(fam, nullptr, ax, 1, size100 / 100.0f, L"en-us", &f3)) && f3) f = f3;
+      f6->Release();
+    }
+  }
+  if (!f)
+    dwf->CreateTextFormat(fam, nullptr, (DWRITE_FONT_WEIGHT)wt, ital ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+                          DWRITE_FONT_STRETCH_NORMAL, size100 / 100.0f, L"en-us", &f);
   if (f) {
     f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -174,6 +201,13 @@ extern "C" value ol_nw_measure(value font, value glyph) {
 //   F x y w h color radius cx0 cy0 cx1 cy1          fill a rectangle
 //   S x y w h width color radius cx0 cy0 cx1 cy1    outline one
 //   T x y lh font size color esc cx0 cy0 cx1 cy1 n:text   a run of text, n bytes
+//   U x y lh font size color esc cx0 cy0 cx1 cy1 ls n:text   the same, letters ls apart
+//   D x y w h width color radius style cx0 cy0 cx1 cy1  outline one, dashed (1) or dotted (2)
+//   I x y w h color cx0 cy0 cx1 cy1 n:src                an icon: an SVG data URL in one color
+//   G x y w h radius kind a gx gy opacity cx0 cy0 cx1 cy1 n:stops   fill with a gradient
+//     (kind 0 linear, a its angle in 1/100 degree; 1 radial at (gx, gy), in
+//     1/100 % of the box, a 1 for a circle; stops "pos:color;", pos in 1/100 %
+//     or -1, opacity in %)
 
 struct rd {
   const std::string &s;
@@ -203,8 +237,8 @@ static D2D1_COLOR_F color_of(long long c) {
 }
 
 // a run's layout in a box as wide as it needs and lh high (as DrawText lays it)
-static IDWriteTextLayout *text_layout(IDWriteTextFormat *fmt, float lh, const std::wstring &wt) {
-  auto key = std::make_tuple(fmt, (int)(lh * 100.f + 0.5f), wt);
+static IDWriteTextLayout *text_layout(IDWriteTextFormat *fmt, float lh, const std::wstring &wt, int ls100 = 0) {
+  auto key = std::make_tuple(fmt, (int)(lh * 100.f + 0.5f) * 4096 + ls100, wt);
   auto it = layouts.find(key);
   if (it != layouts.end()) return it->second;
   if (layouts.size() >= layouts_max) {
@@ -214,8 +248,395 @@ static IDWriteTextLayout *text_layout(IDWriteTextFormat *fmt, float lh, const st
   }
   IDWriteTextLayout *lay = nullptr;
   if (FAILED(dwf->CreateTextLayout(wt.c_str(), (UINT32)wt.size(), fmt, 100000.f, lh, &lay))) lay = nullptr;
+  // letter spacing: after each character, as olr laid the run out
+  IDWriteTextLayout1 *l1 = nullptr;
+  if (lay && ls100 != 0 && SUCCEEDED(lay->QueryInterface(__uuidof(IDWriteTextLayout1), (void **)&l1)) && l1) {
+    DWRITE_TEXT_RANGE all = {0, (UINT32)wt.size()};
+    l1->SetCharacterSpacing(0.f, ls100 / 100.f, 0.f, all);
+    l1->Release();
+  }
   layouts[key] = lay;
   return lay;
+}
+
+// a gradient's brush for the box (x, y, w, h): its stops ("pos:color;", pos
+// in 1/100 % or -1: spread evenly between the stops around it, as CSS does)
+static ID2D1Brush *gradient_brush(ID2D1RenderTarget *rt, const std::string &st, int kind, long long a, long long gx,
+                                  long long gy, long long op, float x, float y, float w, float h) {
+  std::vector<std::pair<float, long long>> stops;
+  rd sr(st);
+  while (sr.more()) {
+    long long pos = sr.num();
+    if (sr.i < st.size() && st[sr.i] == ':') sr.i++;
+    long long c = sr.num();
+    if (sr.i < st.size() && st[sr.i] == ';') sr.i++;
+    stops.push_back(std::make_pair(pos < 0 ? -1.f : pos / 10000.f, c));
+  }
+  size_t n = stops.size();
+  if (n < 2) return nullptr;
+  if (stops[0].first < 0) stops[0].first = 0;
+  if (stops[n - 1].first < 0) stops[n - 1].first = 1;
+  for (size_t i = 1; i + 1 < n; i++)
+    if (stops[i].first < 0) {
+      size_t j = i;
+      while (stops[j].first < 0) j++;
+      float p0 = stops[i - 1].first, p1 = stops[j].first;
+      for (size_t k = i; k < j; k++) stops[k].first = p0 + (p1 - p0) * (float)(k - i + 1) / (float)(j - i + 1);
+    }
+  std::vector<D2D1_GRADIENT_STOP> gs;
+  float last = 0;
+  for (auto &s : stops) {
+    D2D1_COLOR_F c = color_of(s.second);
+    c.a *= op / 100.f;
+    // (transparent is transparent black: premultiplied, as a browser blends it,
+    // it takes the color of its neighbour)
+    last = s.first < last ? last : s.first;
+    gs.push_back(D2D1::GradientStop(last, c));
+  }
+  for (size_t i = 0; i < gs.size(); i++)
+    if (gs[i].color.a == 0) {
+      const D2D1_GRADIENT_STOP *nb = i > 0 ? &gs[i - 1] : (i + 1 < gs.size() ? &gs[i + 1] : nullptr);
+      if (nb) { gs[i].color.r = nb->color.r; gs[i].color.g = nb->color.g; gs[i].color.b = nb->color.b; }
+    }
+  ID2D1GradientStopCollection *col = nullptr;
+  if (FAILED(rt->CreateGradientStopCollection(gs.data(), (UINT32)gs.size(), &col)) || !col) return nullptr;
+  ID2D1Brush *b = nullptr;
+  if (kind == 0) {
+    // CSS: the gradient line through the center at the angle, as long as the
+    // box's extent along it
+    float t = a / 100.f * 3.14159265f / 180.f;
+    float dx = sinf(t), dy = -cosf(t);
+    float len = fabsf(w * dx) + fabsf(h * dy);
+    float cx = x + w / 2, cy = y + h / 2;
+    ID2D1LinearGradientBrush *lb = nullptr;
+    rt->CreateLinearGradientBrush(
+        D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx * len / 2, cy - dy * len / 2), D2D1::Point2F(cx + dx * len / 2, cy + dy * len / 2)),
+        col, &lb);
+    b = lb;
+  } else {
+    // to the farthest corner: a circle's radius is its distance; an
+    // ellipse keeps the box's sides' ratio (sqrt 2 times the farthest sides)
+    float cx = x + w * gx / 10000.f, cy = y + h * gy / 10000.f;
+    float fx = fmaxf(fabsf(cx - x), fabsf(x + w - cx)), fy = fmaxf(fabsf(cy - y), fabsf(y + h - cy));
+    float rx, ry;
+    if (a == 1) rx = ry = sqrtf(fx * fx + fy * fy);
+    else rx = fx * 1.41421356f, ry = fy * 1.41421356f;
+    ID2D1RadialGradientBrush *rb = nullptr;
+    rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), rx, ry), col, &rb);
+    b = rb;
+  }
+  col->Release();
+  return b;
+}
+
+// ---------- icons: SVG images, as masks ----------
+//
+// The images pages use as masks (CSS mask: url("data:image/svg+xml,...")):
+// line drawings in one color. What is drawn of one: its shapes (path, rect,
+// circle, ellipse, line, polyline, polygon, in g groups), filled and stroked
+// as their attributes or their parents' say (fill, stroke, stroke-width,
+// stroke-linecap, stroke-linejoin), in the mask's color, scaled to fit the
+// box (its viewBox, "contain", centered). Each image is parsed once.
+
+struct svg_shape {
+  ID2D1Geometry *g;
+  bool fill, stroke;
+  float width;
+  ID2D1StrokeStyle *style;
+};
+
+struct svg_image {
+  float vx = 0, vy = 0, vw = 24, vh = 24;
+  std::vector<svg_shape> shapes;
+};
+
+static std::map<std::string, svg_image *> svg_images;
+
+// %XX escapes undone (a data URL's text)
+static std::string url_decode(const std::string &s) {
+  std::string o;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size() && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+      o += (char)strtol(s.substr(i + 1, 2).c_str(), nullptr, 16);
+      i += 2;
+    } else
+      o += s[i];
+  }
+  return o;
+}
+
+// numbers in SVG syntax: "1.4-1.4", ".5.5", "1e-3"
+struct svg_nums {
+  const std::string &s;
+  size_t i;
+  svg_nums(const std::string &s, size_t i = 0) : s(s), i(i) {}
+  void skip() { while (i < s.size() && (isspace((unsigned char)s[i]) || s[i] == ',')) i++; }
+  bool more() { skip(); return i < s.size() && (isdigit((unsigned char)s[i]) || s[i] == '-' || s[i] == '+' || s[i] == '.'); }
+  float num() {
+    skip();
+    size_t j = i;
+    if (j < s.size() && (s[j] == '-' || s[j] == '+')) j++;
+    bool dot = false;
+    while (j < s.size() && (isdigit((unsigned char)s[j]) || (s[j] == '.' && !dot))) { if (s[j] == '.') dot = true; j++; }
+    if (j < s.size() && (s[j] == 'e' || s[j] == 'E')) {
+      size_t k = j + 1;
+      if (k < s.size() && (s[k] == '-' || s[k] == '+')) k++;
+      if (k < s.size() && isdigit((unsigned char)s[k])) { j = k; while (j < s.size() && isdigit((unsigned char)s[j])) j++; }
+    }
+    float v = j > i ? strtof(s.substr(i, j - i).c_str(), nullptr) : 0.f;
+    i = j;
+    return v;
+  }
+  // an arc's flag: one digit, which may run into what follows ("011")
+  bool flag() { skip(); bool f = i < s.size() && s[i] == '1'; if (i < s.size()) i++; return f; }
+};
+
+// a path's d as a geometry
+static ID2D1Geometry *svg_path(const std::string &d) {
+  ID2D1PathGeometry *pg = nullptr;
+  if (FAILED(d2d->CreatePathGeometry(&pg)) || !pg) return nullptr;
+  ID2D1GeometrySink *sk = nullptr;
+  if (FAILED(pg->Open(&sk)) || !sk) { pg->Release(); return nullptr; }
+  svg_nums n(d);
+  float cx = 0, cy = 0, sx = 0, sy = 0, lcx = 0, lcy = 0; // current, subpath start, last control
+  bool open = false;
+  char cmd = 0, prev = 0;
+  auto start = [&](float x, float y) {
+    if (open) sk->EndFigure(D2D1_FIGURE_END_OPEN);
+    sk->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED);
+    open = true;
+    cx = sx = x, cy = sy = y;
+  };
+  auto ensure = [&]() { if (!open) start(cx, cy); };
+  while (true) {
+    n.skip();
+    if (n.i >= d.size()) break;
+    char c = d[n.i];
+    if (isalpha((unsigned char)c)) { cmd = c; n.i++; }
+    else if (!n.more()) { n.i++; continue; }
+    else if (cmd == 'M') cmd = 'L';
+    else if (cmd == 'm') cmd = 'l';
+    bool rel = islower((unsigned char)cmd) != 0;
+    float ox = rel ? cx : 0, oy = rel ? cy : 0;
+    switch (toupper((unsigned char)cmd)) {
+    case 'M': { float x = n.num() + ox, y = n.num() + oy; start(x, y); break; }
+    case 'L': { float x = n.num() + ox, y = n.num() + oy; ensure(); sk->AddLine(D2D1::Point2F(x, y)); cx = x, cy = y; break; }
+    case 'H': { float x = n.num() + ox; ensure(); sk->AddLine(D2D1::Point2F(x, cy)); cx = x; break; }
+    case 'V': { float y = n.num() + oy; ensure(); sk->AddLine(D2D1::Point2F(cx, y)); cy = y; break; }
+    case 'C': {
+      float x1 = n.num() + ox, y1 = n.num() + oy, x2 = n.num() + ox, y2 = n.num() + oy, x = n.num() + ox, y = n.num() + oy;
+      ensure();
+      sk->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), D2D1::Point2F(x, y)));
+      lcx = x2, lcy = y2, cx = x, cy = y;
+      break;
+    }
+    case 'S': {
+      bool after = strchr("CcSs", prev) != nullptr;
+      float x1 = after ? 2 * cx - lcx : cx, y1 = after ? 2 * cy - lcy : cy;
+      float x2 = n.num() + ox, y2 = n.num() + oy, x = n.num() + ox, y = n.num() + oy;
+      ensure();
+      sk->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), D2D1::Point2F(x, y)));
+      lcx = x2, lcy = y2, cx = x, cy = y;
+      break;
+    }
+    case 'Q': {
+      float x1 = n.num() + ox, y1 = n.num() + oy, x = n.num() + ox, y = n.num() + oy;
+      ensure();
+      sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(D2D1::Point2F(x1, y1), D2D1::Point2F(x, y)));
+      lcx = x1, lcy = y1, cx = x, cy = y;
+      break;
+    }
+    case 'T': {
+      bool after = strchr("QqTt", prev) != nullptr;
+      float x1 = after ? 2 * cx - lcx : cx, y1 = after ? 2 * cy - lcy : cy;
+      float x = n.num() + ox, y = n.num() + oy;
+      ensure();
+      sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(D2D1::Point2F(x1, y1), D2D1::Point2F(x, y)));
+      lcx = x1, lcy = y1, cx = x, cy = y;
+      break;
+    }
+    case 'A': {
+      float rx = fabsf(n.num()), ry = fabsf(n.num()), rot = n.num();
+      bool large = n.flag(), sweep = n.flag();
+      float x = n.num() + ox, y = n.num() + oy;
+      ensure();
+      if (rx == 0 || ry == 0) sk->AddLine(D2D1::Point2F(x, y));
+      else
+        sk->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), D2D1::SizeF(rx, ry), rot,
+                                    sweep ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                    large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+      cx = x, cy = y;
+      break;
+    }
+    case 'Z':
+      if (open) sk->EndFigure(D2D1_FIGURE_END_CLOSED);
+      open = false;
+      cx = sx, cy = sy;
+      break;
+    default: n.i++; break;
+    }
+    prev = cmd;
+    if (toupper((unsigned char)cmd) == 'Z') cmd = 0;
+  }
+  if (open) sk->EndFigure(D2D1_FIGURE_END_OPEN);
+  sk->Close();
+  sk->Release();
+  return pg;
+}
+
+// an element's attribute (name='v' or name="v"), or d
+static std::string svg_attr(const std::string &tag, const char *name, const std::string &d) {
+  std::string key = std::string(" ") + name + "=";
+  size_t p = 0;
+  while ((p = tag.find(key, p)) != std::string::npos) {
+    size_t q = p + key.size();
+    if (q < tag.size() && (tag[q] == '"' || tag[q] == '\'')) {
+      size_t e = tag.find(tag[q], q + 1);
+      if (e != std::string::npos) return tag.substr(q + 1, e - q - 1);
+    }
+    p = q;
+  }
+  return d;
+}
+
+static float svg_f(const std::string &tag, const char *name, float d) {
+  std::string v = svg_attr(tag, name, "");
+  return v.empty() ? d : strtof(v.c_str(), nullptr);
+}
+
+struct svg_paint {
+  std::string fill = "black", stroke = "none", cap = "butt", join = "miter";
+  float width = 1;
+};
+
+static svg_paint svg_inherit(const svg_paint &p, const std::string &tag) {
+  svg_paint q = p;
+  q.fill = svg_attr(tag, "fill", q.fill);
+  q.stroke = svg_attr(tag, "stroke", q.stroke);
+  q.cap = svg_attr(tag, "stroke-linecap", q.cap);
+  q.join = svg_attr(tag, "stroke-linejoin", q.join);
+  q.width = svg_f(tag, "stroke-width", q.width);
+  return q;
+}
+
+static ID2D1StrokeStyle *svg_style(const std::string &cap, const std::string &join) {
+  static std::map<std::string, ID2D1StrokeStyle *> styles;
+  std::string key = cap + "/" + join;
+  auto it = styles.find(key);
+  if (it != styles.end()) return it->second;
+  D2D1_CAP_STYLE c = cap == "round" ? D2D1_CAP_STYLE_ROUND : cap == "square" ? D2D1_CAP_STYLE_SQUARE : D2D1_CAP_STYLE_FLAT;
+  D2D1_LINE_JOIN j = join == "round" ? D2D1_LINE_JOIN_ROUND : join == "bevel" ? D2D1_LINE_JOIN_BEVEL : D2D1_LINE_JOIN_MITER_OR_BEVEL;
+  ID2D1StrokeStyle *s = nullptr;
+  d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(c, c, c, j, 4.f, D2D1_DASH_STYLE_SOLID, 0.f), nullptr, 0, &s);
+  styles[key] = s;
+  return s;
+}
+
+static ID2D1Geometry *svg_points(const std::string &pts, bool close) {
+  svg_nums n(pts);
+  std::string d;
+  bool first = true;
+  while (n.more()) {
+    float x = n.num(), y = n.num();
+    d += (first ? "M" : "L") + std::to_string(x) + " " + std::to_string(y) + " ";
+    first = false;
+  }
+  if (close) d += "Z";
+  return d.empty() ? nullptr : svg_path(d);
+}
+
+static svg_image *svg_parse(const std::string &src) {
+  auto it = svg_images.find(src);
+  if (it != svg_images.end()) return it->second;
+  svg_image *im = new svg_image();
+  svg_images[src] = im;
+  size_t comma = src.find(',');
+  if (comma == std::string::npos || src.find(";base64") < comma) return im;
+  std::string x = url_decode(src.substr(comma + 1));
+  std::vector<svg_paint> stack;
+  svg_paint cur;
+  size_t p = 0;
+  while ((p = x.find('<', p)) != std::string::npos) {
+    size_t e = x.find('>', p);
+    if (e == std::string::npos) break;
+    std::string tag = x.substr(p + 1, e - p - 1);
+    p = e + 1;
+    if (tag.empty() || tag[0] == '?' || tag[0] == '!') continue;
+    if (tag[0] == '/') {
+      if (!stack.empty()) { cur = stack.back(); stack.pop_back(); }
+      continue;
+    }
+    bool self_closing = tag.back() == '/';
+    if (self_closing) tag.pop_back();
+    for (auto &ch : tag) if (ch == '\n' || ch == '\t' || ch == '\r') ch = ' ';
+    std::string name = tag.substr(0, tag.find(' '));
+    tag = " " + tag.substr(name.size()) + " ";
+    svg_paint here = svg_inherit(cur, tag);
+    if (name == "svg") {
+      std::string vb = svg_attr(tag, "viewBox", "");
+      if (!vb.empty()) {
+        svg_nums n(vb);
+        im->vx = n.num(), im->vy = n.num(), im->vw = n.num(), im->vh = n.num();
+      } else {
+        im->vw = svg_f(tag, "width", 24), im->vh = svg_f(tag, "height", 24);
+      }
+    }
+    ID2D1Geometry *g = nullptr;
+    if (name == "path") g = svg_path(svg_attr(tag, "d", ""));
+    else if (name == "rect") {
+      float rx = svg_f(tag, "rx", -1), ry = svg_f(tag, "ry", -1);
+      if (rx < 0) rx = ry < 0 ? 0 : ry;
+      if (ry < 0) ry = rx;
+      D2D1_RECT_F r = D2D1::RectF(svg_f(tag, "x", 0), svg_f(tag, "y", 0), svg_f(tag, "x", 0) + svg_f(tag, "width", 0),
+                                  svg_f(tag, "y", 0) + svg_f(tag, "height", 0));
+      ID2D1RoundedRectangleGeometry *rg = nullptr;
+      d2d->CreateRoundedRectangleGeometry(D2D1::RoundedRect(r, rx, ry), &rg);
+      g = rg;
+    } else if (name == "circle" || name == "ellipse") {
+      float r = svg_f(tag, "r", 0);
+      ID2D1EllipseGeometry *eg = nullptr;
+      d2d->CreateEllipseGeometry(D2D1::Ellipse(D2D1::Point2F(svg_f(tag, "cx", 0), svg_f(tag, "cy", 0)),
+                                               name == "circle" ? r : svg_f(tag, "rx", 0), name == "circle" ? r : svg_f(tag, "ry", 0)),
+                                 &eg);
+      g = eg;
+    } else if (name == "line") {
+      g = svg_path("M" + std::to_string(svg_f(tag, "x1", 0)) + " " + std::to_string(svg_f(tag, "y1", 0)) + "L" +
+                   std::to_string(svg_f(tag, "x2", 0)) + " " + std::to_string(svg_f(tag, "y2", 0)));
+    } else if (name == "polyline" || name == "polygon")
+      g = svg_points(svg_attr(tag, "points", ""), name == "polygon");
+    if (g) {
+      // a line has nothing to fill
+      bool fill = here.fill != "none" && name != "line" && name != "polyline";
+      bool stroke = here.stroke != "none" && here.width > 0;
+      im->shapes.push_back({g, fill, stroke, here.width, svg_style(here.cap, here.join)});
+    }
+    if (!self_closing && name != "path" && name != "rect" && name != "circle" && name != "ellipse" && name != "line" &&
+        name != "polyline" && name != "polygon") {
+      stack.push_back(cur);
+      cur = here;
+    } else if (!self_closing) {
+      stack.push_back(cur);
+    }
+  }
+  return im;
+}
+
+// an icon: the image in color c, fit in (x, y, w, h)
+static void draw_icon(ID2D1RenderTarget *rt, ID2D1SolidColorBrush *br, const std::string &src, float x, float y, float w,
+                      float h, long long c) {
+  svg_image *im = svg_parse(src);
+  if (im->shapes.empty() || im->vw <= 0 || im->vh <= 0) return;
+  float s = fminf(w / im->vw, h / im->vh);
+  float ox = x + (w - im->vw * s) / 2 - im->vx * s, oy = y + (h - im->vh * s) / 2 - im->vy * s;
+  D2D1_MATRIX_3X2_F old;
+  rt->GetTransform(&old);
+  rt->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(ox, oy) * old);
+  br->SetColor(color_of(c));
+  for (auto &sh : im->shapes) {
+    if (sh.fill) rt->FillGeometry(sh.g, br);
+    if (sh.stroke) rt->DrawGeometry(sh.g, br, sh.width, sh.style);
+  }
+  rt->SetTransform(old);
 }
 
 static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
@@ -245,19 +666,68 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw);
       }
       rt->PopAxisAlignedClip();
-    } else if (k == 'T') {
+    } else if (k == 'D') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      float sw = r.num() / 100.f;
+      long long c = r.num();
+      float rad = r.num() / 100.f;
+      int style = (int)r.num();
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      // dashes three widths long with gaps as long, as a browser draws them; dots round
+      static ID2D1StrokeStyle *dashed = nullptr, *dotted = nullptr;
+      ID2D1StrokeStyle *&ss = style == 2 ? dotted : dashed;
+      if (!ss) {
+        float dsh[2] = {3.f, 3.f}, dot[2] = {0.f, 2.f};
+        d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
+                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
+                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
+                                                           D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f),
+                               style == 2 ? dot : dsh, 2, &ss);
+      }
+      rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
+      br->SetColor(color_of(c));
+      D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
+      float rr = rad > sw / 2 ? rad - sw / 2 : 0;
+      rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw, ss);
+      rt->PopAxisAlignedClip();
+    } else if (k == 'I') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      long long c = r.num();
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      std::string src = r.text();
+      rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
+      draw_icon(rt, br, src, x, y, ww, hh, c);
+      rt->PopAxisAlignedClip();
+    } else if (k == 'G') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      float rad = r.num() / 100.f;
+      int kind = (int)r.num();
+      long long a = r.num(), gx = r.num(), gy = r.num(), op = r.num();
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      std::string st = r.text();
+      ID2D1Brush *gb = gradient_brush(rt, st, kind, a, gx, gy, op, x, y, ww, hh);
+      if (gb) {
+        rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
+        D2D1_RECT_F rc = D2D1::RectF(x, y, x + ww, y + hh);
+        if (rad > 0) rt->FillRoundedRectangle(D2D1::RoundedRect(rc, rad, rad), gb);
+        else rt->FillRectangle(rc, gb);
+        rt->PopAxisAlignedClip();
+        gb->Release();
+      }
+    } else if (k == 'T' || k == 'U') {
       float x = r.num() / 100.f, y = r.num() / 100.f, lh = r.num() / 100.f;
       int font = (int)r.num(), size = (int)r.num();
       long long c = r.num();
       bool esc = r.num() != 0;
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      int ls = k == 'U' ? (int)r.num() : 0;
       std::string t = r.text();
       std::wstring wt = esc ? decode_escapes(t) : wide_of(t);
       IDWriteTextFormat *fmt = format(private_use(wt) ? 4 : font, size);
       if (!fmt) continue;
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       br->SetColor(color_of(c));
-      IDWriteTextLayout *lay = text_layout(fmt, lh, wt);
+      IDWriteTextLayout *lay = text_layout(fmt, lh, wt, ls);
       if (lay) rt->DrawTextLayout(D2D1::Point2F(x, y), lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
       rt->PopAxisAlignedClip();
     } else

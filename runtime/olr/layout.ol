@@ -14,7 +14,7 @@ fn inh_top(st: list<(int, inh_t)>, dflt: inh_t) = fold st from dflt with (f, acc
 
 // ---------- pass 1, top down: inherited text properties ----------
 
-fn root_inh() = (fs: 1600, lhk: (0, 0), mono: false, bold: false, ws: 0, ta: 0, tt: 0, ls: 0).
+fn root_inh() = (fs: 1600, lhk: (0, 0), mono: false, wt: 400, ital: false, ws: 0, ta: 0, tt: 0, ls: 0).
 
 // a line height: normal, a number of font sizes, or a length (already px)
 fn line_px(lhk: (int, int), fs: int) =
@@ -28,7 +28,8 @@ fn inherit(r: lrec_t, p: inh_t) =
          else if r.lh.1.0.0 == 1 then (1, r.lh.1.0.1)
          else (2, px(r.lh.1.1, fs, fs))),
    mono: if r.mono.0 then r.mono.1 else p.mono,
-   bold: if r.bold.0 then r.bold.1 else p.bold,
+   wt: if r.wt.0 then r.wt.1 else p.wt,
+   ital: if r.ital.0 then r.ital.1 else p.ital,
    ws: if r.ws.0 then r.ws.1 else p.ws,
    ta: if r.ta.0 then r.ta.1 else p.ta,
    tt: if r.tt.0 then r.tt.1 else p.tt,
@@ -196,6 +197,19 @@ fn track_at(l: list<(int, int)>, i: int, d: (int, int)) =
 fn ints_len_p(l: list<(int, int)>) = fold l from 0 with (x, n) => n + 1.
 
 // tracks as (offset, size) in space room with gaps: px, fr (and auto, as 1fr)
+// the tracks with a repeat(auto-fill, ...) marker (style.ol: fill_track) made
+// into as many tracks as fit in room
+fn expand_fill(ts: list<len_t>, room: int, gap: int, fs: int) =
+  fold ts from nil<len_t> with (t, l) =>
+    if t.0 >= 30 then
+      let grows = t.0 < 50 in
+      let unit = t.0 - (if grows then 30 else 50) in
+      let m = max2(1, px((unit, t.1), fs, room)) in
+      let n = if room < 0 then 1 else min2(24, max2(1, (room + gap) / (m + gap))) in
+      fold [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] from l with (i, acc) =>
+        if i <= n then (if grows then (u_fr(), 100) else (unit, t.1)) :: acc else acc
+    else t :: l.
+
 fn lay_tracks(ts: list<len_t>, room: int, gap: int, fs: int) =
   let n = ints_len_l(ts) in
   let fixed = fold ts from 0 with (t, a) => if t.0 == u_fr() || t.0 == u_auto() then a else a + px(t, fs, room) in
@@ -440,8 +454,11 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   let cw = max2(w - hor, 0) in
   // (a flex row of no set height is as tall as its tallest item: known now,
   // so the items it stretches lay out at that height)
+  // (and a flex column of no set height that its min-height makes taller
+  // than its items: its items grow into that height, or are placed in it)
   let hdef0 = if pl0.hbb >= 0 then max2(pl0.hbb - ver, 0)
               else if mode == 1 && x.k.n > 0 && !r.wrap then x.k.mih
+              else if mode == 2 && minh > x.k.cb + px(r.rgap, fs, 0) * max2(x.k.n - 1, 0) then minh
               else -1 in
   // a run of text: its lines
   let nowrap = x.inh.ws == 1 || x.inh.ws == 2 in
@@ -468,7 +485,7 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                     else if r.jc == 5 then fr / (n + 1) else 0) in
   // a grid: its column and row tracks
   let cols = if mode != 3 then nil<(int, int)>
-             else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(r.gcols, cw, cgap, fs) in
+             else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(expand_fill(r.gcols, cw, cgap, fs), cw, cgap, fs) in
   // (a grid of known height without row tracks: its implicit rows share it,
   // as auto tracks stretch)
   let nrows = (k.n + ints_len_p(cols) - 1) / max2(ints_len_p(cols), 1) in
@@ -483,7 +500,7 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                 minh: minh, maxh: maxh, align: pl0.align, autoh: pl0.autoh, ai: r.ai, ji: r.ji, ta: x.inh.ta,
                 rgap: rgap, cgap: cgap, free: free, sgrow: k.g, sshrink: (if mode == 1 then k.srb else k.scb),
                 jgap: jgap, ins: ins, bl: r.bl, br: r.br, bt: r.bt, bb: r.bb, scroll: r.ovy == 2 || r.ovx == 2,
-                vcenter: x.tag == "button" || x.tag == "select", soft: (pl0.hbb < 0 && hdef >= 0 && mode == 1) || pl0.soft),
+                vcenter: x.tag == "button" || x.tag == "select", soft: (pl0.hbb < 0 && hdef >= 0 && (mode == 1 || mode == 2)) || pl0.soft),
             c: cur0(if mode == 1 then jstart else 0, if mode == 2 then jstart else 0),
             cols: cols, rows: rows) in
   (pl0.p, me, o1).

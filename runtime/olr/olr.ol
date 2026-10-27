@@ -20,9 +20,9 @@ type lrec_t = (disp: int, pos: int, dir: int, wrap: bool, grow: int, shrink: int
   maxh: len_t, mt: len_t, mr: len_t, mb: len_t, ml: len_t, pt: len_t, pr: len_t, pb: len_t, pl: len_t, bt: int,
   br: int, bb: int, bl: int, bbox: bool, ovx: int, ovy: int, it: len_t, ir: len_t, ib: len_t, il: len_t,
   gcols: list<len_t>, grows: list<len_t>, gcs: int, gce: int, grs: int, gre: int, fs: (bool, len_t),
-  lh: (bool, (len_t, len_t)), mono: (bool, bool), bold: (bool, bool), ws: (bool, int), ta: (bool, int),
+  lh: (bool, (len_t, len_t)), mono: (bool, bool), wt: (bool, int), ital: (bool, bool), ws: (bool, int), ta: (bool, int),
   tt: (bool, int), ls: (bool, len_t)).
-type inh_t = (fs: int, lhk: (int, int), mono: bool, bold: bool, ws: int, ta: int, tt: int, ls: int).
+type inh_t = (fs: int, lhk: (int, int), mono: bool, wt: int, ital: bool, ws: int, ta: int, tt: int, ls: int).
 type item1_t = (b: str, y: int, d: int, r: lrec_t).
 type kagg_t = (n: int, smax: int, mmax: int, mmin: int, smin: int, sih: int, mih: int, inl: int, blk: int, rb: int,
   cb: int, g: int, srb: int, scb: int, ninl: int).
@@ -696,7 +696,7 @@ fn paint_prop(p: str) =
   || p == "outline-width" || p == "outline-style" || p == "text-decoration" || p == "transition" || p == "animation"
   || p == "pointer-events" || p == "text-overflow" || p == "border-radius" || p == "caret-color"
   || p == "accent-color" || p == "filter" || p == "backdrop-filter" || p == "user-select" || p == "will-change"
-  || p == "background-clip" || p == "text-shadow" || p == "color-scheme" || starts_with(p, "-webkit-")
+  || p == "background-clip" || p == "text-shadow" || p == "color-scheme" || starts_with(p, "-webkit-") || p == "mask"
   || starts_with(p, "transition-") || starts_with(p, "animation-").
 
 
@@ -738,9 +738,12 @@ view needsc(k: str, y: int)
 needsc(k, y) :- bg(b, y, g, pe), gvar(g, pe), box(b, y, k, _).
 needsc(k, y) :- pbg(b, y, g, pe), pgvar(g, pe), box(b, y, k, _).
 needsc(k, y) :- dpb(b, y, _), box(b, y, k, _).
+// (the depths of the element and those above it that declare one; the deepest)
+view vscc(k: str, y: int, d: int)
+vscc(k, y, d) :- needsc(k, y), cvarel(k, y), depth(k, y, d).
+vscc(k, y, d) :- needsc(k, y), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
 view vscd(k: str, y: int, d: int)
-vscd(k, y, max(d)) :- needsc(k, y), cvarel(k, y), depth(k, y, d).
-vscd(k, y, max(d)) :- needsc(k, y), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
+vscd(k, y, max(d)) :- vscc(k, y, d).
 view escope(k: str, y: int, sk: str, sy: int)
 escope(k, y, k, y) :- vscd(k, y, d), cvarel(k, y), depth(k, y, d).
 escope(k, y, a, ay) :- vscd(k, y, d), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
@@ -1023,7 +1026,8 @@ dkey(b, y, (0 - key.0, (0 - key.1.0, 0 - key.1.1.1))) :- bkey(b, y, key).
 
 // text: glyphs and their widths (asked of the host)
 fn transform(s: str, tt: int) = if tt == 1 then upper(s) else if tt == 2 then lower(s) else s.
-fn font_id(h: inh_t) = (if h.mono then 2 else 0) + (if h.bold then 1 else 0).
+// (the host's font: 1000 + weight * 4 + 2 if italic + 1 if monospace)
+fn font_id(h: inh_t) = 1000 + h.wt * 4 + (if h.ital then 2 else 0) + (if h.mono then 1 else 0).
 
 // a box's glyphs, and each of them numbered (apart: a glyph fact checked
 // again looks up the box's list rather than splitting its text again)
@@ -3096,7 +3100,7 @@ zorder(b, y, (n * 1000000 + i) * 4) :- oi(b, y, i), lfl(b, y, n).
 output fill(z: int, x: int, y: int, w: int, h: int, color: int, radius: int, cx0: int, cy0: int, cx1: int, cy1: int)
 output stroke(z: int, x: int, y: int, w: int, h: int, width: int, color: int, radius: int, cx0: int, cy0: int, cx1: int, cy1: int)
 output text_run(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool,
-                cx0: int, cy0: int, cx1: int, cy1: int)
+                cx0: int, cy0: int, cx1: int, cy1: int, ls: int)  // ls: letter spacing, 1/100 px
 // (each box's, with the box last: the outputs are these without it)
 view pfill(z: int, x: int, y: int, w: int, h: int, color: int, radius: int, cx0: int, cy0: int, cx1: int, cy1: int,
   bk: str, bky: int)
@@ -3105,8 +3109,8 @@ view pstroke(z: int, x: int, y: int, w: int, h: int, width: int, color: int, rad
   cy1: int, bk: str, bky: int)
 stroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1) :- pstroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1, _, _).
 view ptrun(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool, cx0: int, cy0: int,
-  cx1: int, cy1: int, bk: str, bky: int)
-text_run(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1) :- ptrun(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, _, _).
+  cx1: int, cy1: int, ls: int, bk: str, bky: int)
+text_run(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls) :- ptrun(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls, _, _).
 
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
 drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
@@ -3135,7 +3139,36 @@ radius(b, y, r) :- rad(b, y, r).
 radius(b, y, 0) :- box(b, y, _, _), not rad(b, y, _).
 
 view bgc(b: str, y: int, c: int)
-bgc(b, y, k.1) :- ppv(b, y, "background-color", v), k = color(v), k.0, alpha_of(k.1) > 0.
+bgc(b, y, k.1) :- ppv(b, y, "background-color", v), !grad_spec(v).ok, k = color(v), k.0, alpha_of(k.1) > 0,
+  not mask_src(b, y, _).
+// a box masked by an image (mask: url(...)): its background color drawn
+// through the image, an SVG the host draws (at "contain" size, centered)
+fn mask_url(v: str) =
+  let i = find_sub(v, "url(") in
+  let r = rest_after(v, i + 4) in
+  let q = nth_str(chars(r), 0, "") in
+  let quoted = q == "\"" || q == "'" in
+  let r2 = if quoted then rest_after(r, 1) else r in
+  let j = index_of(r2, if quoted then q else ")") in
+  if i < 0 || j < 0 then "" else take(r2, j).
+view mask_src(b: str, y: int, s: str)
+mask_src(b, y, s) :- ppv(b, y, "mask", v), s = mask_url(v), starts_with(s, "data:image/svg+xml").
+// (its color: the background's, currentColor the text's)
+view mask_color(b: str, y: int, c: int)
+mask_color(b, y, c) :- mask_src(b, y, _), ppv(b, y, "background-color", v), lower(trim(v)) == "currentcolor", fg(b, y, c).
+mask_color(b, y, k.1) :- mask_src(b, y, _), ppv(b, y, "background-color", v), lower(trim(v)) != "currentcolor", k = color(v), k.0.
+output icon(z: int, x: int, y: int, w: int, h: int, color: int, src: str, cx0: int, cy0: int, cx1: int, cy1: int)
+icon(z, x, yy, w, h, fade(c, o), s, x0, y0, x1, y1) :- mask_src(b, y, s), mask_color(b, y, c), alpha_of(c) > 0,
+  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
+
+// a background that is a gradient (values.ol: grad_spec), drawn by the host
+view bgrad(b: str, y: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, stops: str))
+bgrad(b, y, g) :- ppv(b, y, "background-color", v), contains(v, "gradient("), g = grad_spec(v), g.ok.
+// (o: the box's opacity, in %)
+output gfill(z: int, x: int, y: int, w: int, h: int, radius: int, kind: int, a: int, gx: int, gy: int, stops: str, o: int,
+             cx0: int, cy0: int, cx1: int, cy1: int)
+gfill(z, x, yy, w, h, r, g.kind, g.a, g.cx, g.cy, g.stops, o, x0, y0, x1, y1) :- bgrad(b, y, g),
+  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 pfill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1, b, y) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),
   radius(b, y, r).
@@ -3166,6 +3199,14 @@ even(b, y, t, c) :- bw4(b, y, t, t2, t3, t4), t == t2, t == t3, t == t4, bcol(b,
   bcol(b, y, 2, c), bcol(b, y, 3, c).
 
 pstroke(z + 1, x, yy, w, h, bw, fade(c, o), r, x0, y0, x1, y1, b, y) :- even(b, y, bw, c), alpha_of(c) > 0,
+  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r), not bdash(b, y, _).
+// a dashed or dotted border, alike on every side (style 1 dashed, 2 dotted)
+view bdash(b: str, y: int, st: int)
+bdash(b, y, if v == "dotted" then 2 else 1) :- even(b, y, _, _), bq(b, y, q), pv(q, "border-top-style", v),
+  v == "dashed" || v == "dotted".
+output dstroke(z: int, x: int, y: int, w: int, h: int, width: int, color: int, radius: int, style: int, cx0: int, cy0: int,
+               cx1: int, cy1: int)
+dstroke(z + 1, x, yy, w, h, bw, fade(c, o), r, st, x0, y0, x1, y1) :- bdash(b, y, st), even(b, y, bw, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 view side_rect(b: str, y: int, side: int, x: int, yy: int, w: int, h: int)
@@ -3204,7 +3245,7 @@ text_color(b, y, c) :- fg(b, y, c), not placeholder_box(b, y).
 view placeholder_box(b: str, y: int)
 placeholder_box(b, y) :- box(b, y, k, 2), field_text(k, y, _, true).
 
-ptrun(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0, x1, y1, b, y) :-
+ptrun(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0, x1, y1, h.ls, b, y) :-
   tline(b, y, i, lx, ly, _, _), line_text(b, y, i, s), drawn(b, y, z, x, yy, _, _, o, x0, y0, x1, y1), btxt(b, y, t),
   fnt(b, y, h), text_color(b, y, c), btext(b, y, _, esc).
 
@@ -3230,13 +3271,18 @@ shadow_rect(b, y, x, yy, sx, h, c) :- inset_shadow(b, y, sx, _, _, c), sx > 0, g
 shadow_rect(b, y, x + w + sx, yy, 0 - sx, h, c) :- inset_shadow(b, y, sx, _, _, c), sx < 0, geo(b, y, x, yy, w, h).
 shadow_rect(b, y, x, yy, w, sy, c) :- inset_shadow(b, y, _, sy, _, c), sy > 0, geo(b, y, x, yy, w, _).
 shadow_rect(b, y, x, yy + h + sy, w, 0 - sy, c) :- inset_shadow(b, y, _, sy, _, c), sy < 0, geo(b, y, x, yy, w, h).
-shadow_rect(b, y, x, yy, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, _).
-shadow_rect(b, y, x, yy + h - sp, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h).
-shadow_rect(b, y, x, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, _, h).
-shadow_rect(b, y, x + w - sp, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h).
+shadow_rect(b, y, x, yy, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, _), not ring(b, y).
+shadow_rect(b, y, x, yy + h - sp, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h), not ring(b, y).
+shadow_rect(b, y, x, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, _, h), not ring(b, y).
+shadow_rect(b, y, x + w - sp, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h), not ring(b, y).
 
 pfill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1, b, y) :- shadow_rect(b, y, sx, sy, sw, sh, c),
   drawn(b, y, z, _, _, _, _, o, x0, y0, x1, y1).
+// a ring (a spread, no offset) inside a rounded box: a rounded outline
+view ring(b: str, y: int)
+ring(b, y) :- inset_shadow(b, y, 0, 0, sp, _), sp > 0, rad(b, y, r), r > 0.
+pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_shadow(b, y, 0, 0, sp, c), sp > 0,
+  rad(b, y, r), r > 0, drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
 
 // outer shadows, softened: three rounded rectangles under the box, each a
 // third of the blur wider and fainter
@@ -3689,9 +3735,9 @@ fill(ghost_z(), px + 1400, py + 1200, 28000, 5600, rgba(23, 28, 40, 245), 1000, 
   vp(w, h), w > 0, h > 0.
 stroke(ghost_z() + 1, px + 1400, py + 1200, 28000, 5600, 100, rgba(245, 192, 111, 140), 1000, 0, 0, w, h) :- ghost(_, _),
   at(px, py), vp(w, h), w > 0, h > 0.
-text_run(ghost_z() + 2, px + 2700, py + 2000, 1800, l, 1, 1300, rgba(223, 228, 236, 255), false, px + 1400, 0, px + 29400, h) :-
+text_run(ghost_z() + 2, px + 2700, py + 2000, 1800, l, 1, 1300, rgba(223, 228, 236, 255), false, px + 1400, 0, px + 29400, h, 0) :-
   ghost(l, _), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
-text_run(ghost_z() + 2, px + 2700, py + 3800, 1600, hint, 0, 1100, rgba(154, 163, 178, 255), false, px + 1400, 0, px + 29400, h) :-
+text_run(ghost_z() + 2, px + 2700, py + 3800, 1600, hint, 0, 1100, rgba(154, 163, 178, 255), false, px + 1400, 0, px + 29400, h, 0) :-
   ghost(_, hint), at(px, py), vp(w, h), h > 0, px + 1400 >= 0, w > 0.
 
 // ---------- tooltips ----------
@@ -3719,7 +3765,7 @@ fn tip_z() = 4100000000000.
 fill(tip_z(), x, y, w, 2600, rgba(23, 28, 40, 245), 600, 0, 0, vw, vh) :- tip_box(x, y, w, _), vp(vw, vh), vw > 0, vh > 0.
 stroke(tip_z() + 1, x, y, w, 2600, 100, rgba(74, 90, 120, 255), 600, 0, 0, vw, vh) :- tip_box(x, y, w, _), vp(vw, vh),
   vw > 0, vh > 0.
-text_run(tip_z() + 2, x + 900, y + 400, 1800, s, 0, 1200, rgba(223, 228, 236, 255), false, 0, 0, vw, vh) :-
+text_run(tip_z() + 2, x + 900, y + 400, 1800, s, 0, 1200, rgba(223, 228, 236, 255), false, 0, 0, vw, vh, 0) :-
   tip_box(x, y, _, s), vp(vw, vh), vw > 0, vh > 0.
 
 // ---------- what is proved of the renderer ----------
@@ -3785,5 +3831,5 @@ always clip(b, y, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0.
 always drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always fill(z, x, y, w, h, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always stroke(z, x, y, w, h, bw, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
-always text_run(z, x, y, lh, s, f, sz, c, esc, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always text_run(z, x, y, lh, s, f, sz, c, esc, x0, y0, x1, y1, _) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always widget_geo(k, y, z, x, yy, w, h, x0, y0, x1, y1) => widget(k, y) && x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.

@@ -62,7 +62,7 @@ let runs out =
   List.filter_map
     (fun ((r, vs) : C.fact) ->
       match (r, vs) with
-      | "text_run", [ _; C.VInt x; C.VInt y; _; C.VStr t; _; _; _; _; _; _; _; _ ] -> Some (Z.to_int x, Z.to_int y, t)
+      | "text_run", [ _; C.VInt x; C.VInt y; _; C.VStr t; _; _; _; _; _; _; _; _; _ ] -> Some (Z.to_int x, Z.to_int y, t)
       | _ -> None)
     out
 

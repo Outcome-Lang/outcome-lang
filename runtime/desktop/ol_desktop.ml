@@ -1652,19 +1652,44 @@ let display_ops ?ly out =
             | Some (y, (c0, c1, c2, c3)) ->
                 Some ((z, 0), String.concat " " ("F" :: List.map s [ i x; y; i w; i h; i color; i rad; c0; c1; c2; c3 ]))
             | None -> None)
+        | "gfill", [ C.VInt z; x; y; w; h; rad; kind; a; gx; gy; C.VStr st; o; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some
+                  ( (z, 0),
+                    Printf.sprintf "G %s %d:%s"
+                      (String.concat " " (List.map s [ i x; y; i w; i h; i rad; i kind; i a; i gx; i gy; i o; c0; c1; c2; c3 ]))
+                      (String.length st) st )
+            | None -> None)
+        | "icon", [ C.VInt z; x; y; w; h; color; C.VStr src; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some
+                  ( (z, 0),
+                    Printf.sprintf "I %s %d:%s"
+                      (String.concat " " (List.map s [ i x; y; i w; i h; i color; c0; c1; c2; c3 ]))
+                      (String.length src) src )
+            | None -> None)
+        | "dstroke", [ C.VInt z; x; y; w; h; width; color; rad; st; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 1), String.concat " " ("D" :: List.map s [ i x; y; i w; i h; i width; i color; i rad; i st; c0; c1; c2; c3 ]))
+            | None -> None)
         | "stroke", [ C.VInt z; x; y; w; h; width; color; rad; c0; c1; c2; c3 ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
             | Some (y, (c0, c1, c2, c3)) ->
                 Some ((z, 1), String.concat " " ("S" :: List.map s [ i x; y; i w; i h; i width; i color; i rad; c0; c1; c2; c3 ]))
             | None -> None)
-        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3 ] -> (
+        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3; ls ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
             | Some (y, (c0, c1, c2, c3)) ->
+                (* U: a run with letter spacing *)
+                let sp = if i ls = 0 then "" else " " ^ s (i ls) in
                 Some
                   ( (z, 2),
-                    Printf.sprintf "T %s %d:%s"
+                    Printf.sprintf "%s %s%s %d:%s" (if sp = "" then "T" else "U")
                       (String.concat " " (List.map s [ i x; y; i lh; i font; i size; i color; i esc; c0; c1; c2; c3 ]))
-                      (String.length t) t )
+                      sp (String.length t) t )
             | None -> None)
         | _ -> None)
       out

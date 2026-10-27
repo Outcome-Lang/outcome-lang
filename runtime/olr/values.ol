@@ -240,3 +240,68 @@ fn color(s0: str) =
     fold split_top(inner, ",") from (false, 0) with (part, acc) =>
       let c = plain_color(nth_str(words(trim(part)), 0, "")) in if c.0 then c else acc
   else plain_color(s).
+
+// ---------- gradients ----------
+//
+// A background that is one linear-gradient(...) or radial-gradient(...):
+// kind 0 linear (a: its angle, in 1/100 degree, 0 up, clockwise), kind 1
+// radial (cx, cy: its center, in 1/100 % of the box; a: 1 a circle, 0 an
+// ellipse; to the farthest corner); its stops as "pos:color;" (pos in 1/100 %,
+// -1 where the stop gave none). Not ok for anything else (a size, a position,
+// several layers, a color the stops cannot have, as currentColor).
+fn grad_side(w: str) =
+  if w == "top" then 0 else if w == "right" then 9000 else if w == "bottom" then 18000 else if w == "left" then 27000 else -1.
+
+fn grad_to(s: str) =
+  let ws = words(trim(rest_after(s, 2))) in
+  let a = grad_side(nth_str(ws, 0, "")) in
+  let b = grad_side(nth_str(ws, 1, "")) in
+  if b < 0 then a
+  else if (a == 0 && b == 27000) || (a == 27000 && b == 0) then 31500
+  else (a + b) / 2.
+
+fn grad_pos(w: str, d: int) =
+  if w == "center" then 5000 else if w == "left" || w == "top" then 0 else if w == "right" || w == "bottom" then 10000
+  else let n = num_unit(w) in if n.0 && n.1.1 == "%" then n.1.0 else d.
+
+fn grad_stops(parts: list<str>) =
+  fold parts from (ok: true, s: "") with (p, acc) =>
+    let ws = words(trim(p)) in
+    let c = plain_color(nth_str(ws, 0, "")) in
+    let pw = nth_str(ws, 1, "") in
+    let n = num_unit(pw) in
+    let pos = if pw != "" && n.0 && n.1.1 == "%" then n.1.0 else -1 in
+    (ok: acc.ok && c.0, s: show(pos) ++ ":" ++ show(c.1) ++ ";" ++ acc.s).
+
+// the words after "at" (a fold goes from the last word: until it meets "at")
+fn after_at(ws: list<str>) =
+  let r = fold ws from (false, nil<str>) with (w, acc) => if acc.0 then acc else if w == "at" then (true, acc.1) else (false, w :: acc.1) in
+  if r.0 then r.1 else nil<str>.
+
+fn grad_spec(s0: str) =
+  let s = lower(trim(s0)) in
+  let lin = starts_with(s, "linear-gradient(") in
+  let rad = starts_with(s, "radial-gradient(") in
+  let i = index_of(s, "(") in
+  let inner = take(rest_after(s, i + 1), len(s) - i - 2) in
+  let parts = split_top(inner, ",") in
+  let first = trim(nth_str(parts, 0, "")) in
+  let fc = nth_str(chars(first), 0, "") in
+  // a linear gradient's direction, a radial one's shape and center: or a stop
+  let lspec = starts_with(first, "to ") || ((is_digit(fc) || fc == "-" || fc == ".") && (ends_with(first, "deg") || ends_with(first, "turn"))) in
+  let rspec = starts_with(first, "circle") || starts_with(first, "ellipse") || starts_with(first, "at ")
+              || starts_with(first, "closest") || starts_with(first, "farthest") in
+  let spec = (lin && lspec) || (rad && rspec) in
+  let ang = if !lin then 0
+            else if !lspec then 18000
+            else if starts_with(first, "to ") then grad_to(first)
+            else let n = num_unit(first) in if n.1.1 == "turn" then n.1.0 * 360 else n.1.0 in
+  let aw = if rad && rspec then after_at(words(first)) else nil<str> in
+  let cx = grad_pos(nth_str(aw, 0, "center"), 5000) in
+  let cy = grad_pos(nth_str(aw, 1, "center"), 5000) in
+  // (a fold goes from the last part: k counts down to the first, 0, which a spec drops)
+  let rest = (fold parts from (nwords(parts) - 1, nil<str>) with (p, acc) => (acc.0 - 1, if acc.0 == 0 then acc.1 else p :: acc.1)).1 in
+  let st = grad_stops(if spec then rest else parts) in
+  (ok: (lin || rad) && nwords(words(s)) == 1 && ends_with(s, ")") && st.ok && nwords(parts) >= (if spec then 3 else 2),
+   kind: (if rad then 1 else 0), a: (if rad then (if starts_with(first, "circle") then 1 else 0) else ang),
+   cx: cx, cy: cy, stops: st.s).

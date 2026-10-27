@@ -84,10 +84,23 @@ fn track(w: str) =
   else if w == "min-content" || w == "max-content" || w == "auto" then (u_auto(), 0)
   else css_len(w).
 
+// repeat(auto-fill, T) and repeat(auto-fit, T): as many of T as fit, worked
+// out in layout. One marker track stands for them: unit 30 + the unit of T's
+// minimum when T grows (its maximum is in fr), 50 + it when T is fixed.
+fn fill_count(c: str) = c == "auto-fill" || c == "auto-fit".
+fn fill_track(t: str) =
+  let mm = starts_with(t, "minmax(") in
+  let a = split_top(take(rest_after(t, 7), len(t) - 8), ",") in
+  let mn = if mm then css_len(trim(nth_str(a, 0, "0"))) else css_len(t) in
+  let mx = if mm then trim(nth_str(a, 1, "auto")) else t in
+  ((if ends_with(mx, "fr") then 30 else 50) + mn.0, mn.1).
+
 fn tracks(s: str) =
   if trim(s) == "none" || trim(s) == "" then nil<(int, int)> else
   fold words(s) from nil<(int, int)> with (w, l) =>
-    if starts_with(w, "repeat(") then
+    if starts_with(w, "repeat(") && fill_count(trim(nth_str(split_top(take(rest_after(w, 7), len(w) - 8), ","), 0, ""))) then
+      fill_track(trim(nth_str(split_top(take(rest_after(w, 7), len(w) - 8), ","), 1, "auto"))) :: l
+    else if starts_with(w, "repeat(") then
       let a = split_top(take(rest_after(w, 7), len(w) - 8), ",") in
       let n = number(trim(nth_str(a, 0, "1")), 100) / 100 in
       let t = track(trim(nth_str(a, 1, "auto"))) in
@@ -161,7 +174,8 @@ fn lrec(l: list<(str, str)>, tag: str, kind: int, vw: int, vh: int) =
                                   else let n = num_unit(s) in if n.0 && n.1.1 == "" then (1, n.1.0) else (2, 0)),
         css_len(getp(l, "line-height", "normal"))),
    mono: (hasp(l, "font-family"), is_mono(getp(l, "font-family", ""))),
-   bold: (hasp(l, "font-weight"), weight_code(getp(l, "font-weight", "400")) >= 600),
+   wt: (hasp(l, "font-weight"), max2(1, min2(1000, weight_code(getp(l, "font-weight", "400"))))),
+   ital: (hasp(l, "font-style"), (let st = getp(l, "font-style", "normal") in st == "italic" || starts_with(st, "oblique"))),
    ws: (hasp(l, "white-space"), ws_code(getp(l, "white-space", "normal"))),
    ta: (hasp(l, "text-align"), ta_code(getp(l, "text-align", "start"))),
    tt: (hasp(l, "text-transform"), tt_code(getp(l, "text-transform", "none"))),
