@@ -21,7 +21,7 @@ type lrec_t = (disp: int, pos: int, dir: int, wrap: bool, grow: int, shrink: int
   br: int, bb: int, bl: int, bbox: bool, ovx: int, ovy: int, it: len_t, ir: len_t, ib: len_t, il: len_t,
   gcols: list<len_t>, grows: list<len_t>, gcs: int, gce: int, grs: int, gre: int, fs: (bool, len_t),
   lh: (bool, (len_t, len_t)), mono: (bool, bool), wt: (bool, int), ital: (bool, bool), ws: (bool, int), ta: (bool, int),
-  tt: (bool, int), ls: (bool, len_t)).
+  tt: (bool, int), ls: (bool, len_t), sbw: int, sball: bool).
 type inh_t = (fs: int, lhk: (int, int), mono: bool, wt: int, ital: bool, ws: int, ta: int, tt: int, ls: int).
 type item1_t = (b: str, y: int, d: int, r: lrec_t).
 type kagg_t = (n: int, smax: int, mmax: int, mmin: int, smin: int, sih: int, mih: int, inl: int, blk: int, rb: int,
@@ -35,9 +35,9 @@ type absent_t = (b: str, y: int, w: int, h: int, ins: (int, int, int, int), ml: 
 type fixed_t = (d: int, b: str, y: int, mode: int, role: int, x: int, yy: int, w: int, hdef: int, cl: int, ct: int,
   cw: int, pbv: int, ml: int, mr: int, mt: int, mb: int, minh: int, maxh: int, align: int, autoh: bool, ai: int,
   ji: int, ta: int, rgap: int, cgap: int, free: int, sgrow: int, sshrink: int, jgap: int, ins: (int, int, int, int),
-  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool, soft: bool).
+  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool, soft: bool, jc: int).
 type cur_t = (cx: int, cy: int, lineh: int, line: list<entry_t>, n: int, gcol: int, grow: int, rowy: int, rowh: int,
-  abs: list<absent_t>).
+  abs: list<absent_t>, pm: int).
 type frame_t = (f: fixed_t, c: cur_t, cols: list<(int, int)>, rows: list<(int, int)>).
 type closed_t = (b: str, y: int, role: int, w: int, h: int, ml: int, mr: int, mt: int, mb: int, align: int,
   autoh: bool, ins: (int, int, int, int)).
@@ -965,6 +965,11 @@ psv3pv(p, v) :- psv3(_, p, v).
 view plvm(p: str, v0: str, v: str)
 plvm(p, v0, v) :- psv3pv(p, v0), v = longhand_value(p, v0), !css_wide(v).
 
+// the scroll bar's width (a rule for ::-webkit-scrollbar alone), as a
+// declaration of every box: a scrolling box's content leaves it room
+view sbw_val(v: str)
+sbw_val(v) :- psel(ri, _, s), s == "::-webkit-scrollbar", pdecl(ri, _, "width", v, _).
+pv(q, "-olr-sbw", v) :- qs(q, _, _, _, _), sbw_val(v).
 view plist(q: str, l: list<(str, str)>)
 plist(q, collect((p, v))) :- pv(q, p, v).
 
@@ -1033,7 +1038,14 @@ fn font_id(h: inh_t) = 1000 + h.wt * 4 + (if h.ital then 2 else 0) + (if h.mono 
 // again looks up the box's list rather than splitting its text again)
 view tgs(b: str, y: int, l: list<str>, font: int)
 tgs(b, y, if esc then css_glyphs(transform(s, h.tt)) else glyphs(transform(squash_ws(s, h.ws), h.tt)), font_id(h)) :-
-  btext(b, y, s, esc), fnt(b, y, h).
+  btext(b, y, s, esc), fnt(b, y, h), not tail_space(b, y).
+// (a run that ends in white space, its element's children after it: one
+// space stays between them, as a no-break space: it is the run's own width)
+tgs(b, y, glyphs(transform(squash_ws(s, h.ws), h.tt) ++ " "), font_id(h)) :-
+  btext(b, y, s, false), fnt(b, y, h), tail_space(b, y).
+view tail_space(b: str, y: int)
+tail_space(b, y) :- box(b, y, k, 2), etext(k, y, s), s != "", is_ws(rest_after(s, len(s) - 1)), kids(k, y, _),
+  trim(s) != "".
 view tg(b: str, y: int, i: int, g: str, font: int)
 tg(b, y, i, g, f) :- tgs(b, y, l, f), (i, g) in enumerate(l).
 
@@ -1067,7 +1079,7 @@ fn seconds_w(l: list<(int, (str, int))>) = fold l from nil<(str, int)> with (x, 
 fn no_txt() = (rwords: nil<(str, int)>, total: 0, min: 0, space: 0, lh: 0).
 
 view btxt(b: str, y: int, t: txt_t)
-btxt(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs))) :-
+btxt(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
   trw(b, y, l), tws(b, y, ws, sp), fnt(b, y, h).
 btxt(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
 
@@ -1695,128 +1707,128 @@ view fr23(b: str, y: int, f: frame_t)
 fr23(b, y, z.1.1) :- par23(b, y, p, py), frg23(p, py, g), z in g, z.0 == b, z.1.0 == y.
 
 // pass 3, going up: each box closed (its height, its children's places)
-view hb23(b: str, y: int, r: (h: int, out: out_t))
-hb23(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr23(b, y, f).
-view kidsb23(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb23(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp23(p, py, b, y), hb23(b, y, r), it3_23(b, y, it), dkey(b, y, k).
-view hb22(b: str, y: int, r: (h: int, out: out_t))
+view hb23(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb23(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr23(b, y, f).
+view kidsb23(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb23(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp23(p, py, b, y), hb23(b, y, r), it3_23(b, y, it), dkey(b, y, k).
+view hb22(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb22(b, y, brun(f, l)) :- fr22(b, y, f), kidsb23(b, y, l).
-hb22(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr22(b, y, f), not haskid(b, y).
-view kidsb22(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb22(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp22(p, py, b, y), hb22(b, y, r), it3_22(b, y, it), dkey(b, y, k).
-view hb21(b: str, y: int, r: (h: int, out: out_t))
+hb22(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr22(b, y, f), not haskid(b, y).
+view kidsb22(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb22(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp22(p, py, b, y), hb22(b, y, r), it3_22(b, y, it), dkey(b, y, k).
+view hb21(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb21(b, y, brun(f, l)) :- fr21(b, y, f), kidsb22(b, y, l).
-hb21(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr21(b, y, f), not haskid(b, y).
-view kidsb21(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb21(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp21(p, py, b, y), hb21(b, y, r), it3_21(b, y, it), dkey(b, y, k).
-view hb20(b: str, y: int, r: (h: int, out: out_t))
+hb21(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr21(b, y, f), not haskid(b, y).
+view kidsb21(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb21(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp21(p, py, b, y), hb21(b, y, r), it3_21(b, y, it), dkey(b, y, k).
+view hb20(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb20(b, y, brun(f, l)) :- fr20(b, y, f), kidsb21(b, y, l).
-hb20(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr20(b, y, f), not haskid(b, y).
-view kidsb20(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb20(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp20(p, py, b, y), hb20(b, y, r), it3_20(b, y, it), dkey(b, y, k).
-view hb19(b: str, y: int, r: (h: int, out: out_t))
+hb20(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr20(b, y, f), not haskid(b, y).
+view kidsb20(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb20(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp20(p, py, b, y), hb20(b, y, r), it3_20(b, y, it), dkey(b, y, k).
+view hb19(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb19(b, y, brun(f, l)) :- fr19(b, y, f), kidsb20(b, y, l).
-hb19(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr19(b, y, f), not haskid(b, y).
-view kidsb19(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb19(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp19(p, py, b, y), hb19(b, y, r), it3_19(b, y, it), dkey(b, y, k).
-view hb18(b: str, y: int, r: (h: int, out: out_t))
+hb19(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr19(b, y, f), not haskid(b, y).
+view kidsb19(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb19(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp19(p, py, b, y), hb19(b, y, r), it3_19(b, y, it), dkey(b, y, k).
+view hb18(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb18(b, y, brun(f, l)) :- fr18(b, y, f), kidsb19(b, y, l).
-hb18(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr18(b, y, f), not haskid(b, y).
-view kidsb18(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb18(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp18(p, py, b, y), hb18(b, y, r), it3_18(b, y, it), dkey(b, y, k).
-view hb17(b: str, y: int, r: (h: int, out: out_t))
+hb18(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr18(b, y, f), not haskid(b, y).
+view kidsb18(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb18(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp18(p, py, b, y), hb18(b, y, r), it3_18(b, y, it), dkey(b, y, k).
+view hb17(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb17(b, y, brun(f, l)) :- fr17(b, y, f), kidsb18(b, y, l).
-hb17(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr17(b, y, f), not haskid(b, y).
-view kidsb17(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb17(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp17(p, py, b, y), hb17(b, y, r), it3_17(b, y, it), dkey(b, y, k).
-view hb16(b: str, y: int, r: (h: int, out: out_t))
+hb17(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr17(b, y, f), not haskid(b, y).
+view kidsb17(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb17(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp17(p, py, b, y), hb17(b, y, r), it3_17(b, y, it), dkey(b, y, k).
+view hb16(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb16(b, y, brun(f, l)) :- fr16(b, y, f), kidsb17(b, y, l).
-hb16(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr16(b, y, f), not haskid(b, y).
-view kidsb16(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb16(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp16(p, py, b, y), hb16(b, y, r), it3_16(b, y, it), dkey(b, y, k).
-view hb15(b: str, y: int, r: (h: int, out: out_t))
+hb16(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr16(b, y, f), not haskid(b, y).
+view kidsb16(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb16(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp16(p, py, b, y), hb16(b, y, r), it3_16(b, y, it), dkey(b, y, k).
+view hb15(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb15(b, y, brun(f, l)) :- fr15(b, y, f), kidsb16(b, y, l).
-hb15(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr15(b, y, f), not haskid(b, y).
-view kidsb15(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb15(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp15(p, py, b, y), hb15(b, y, r), it3_15(b, y, it), dkey(b, y, k).
-view hb14(b: str, y: int, r: (h: int, out: out_t))
+hb15(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr15(b, y, f), not haskid(b, y).
+view kidsb15(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb15(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp15(p, py, b, y), hb15(b, y, r), it3_15(b, y, it), dkey(b, y, k).
+view hb14(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb14(b, y, brun(f, l)) :- fr14(b, y, f), kidsb15(b, y, l).
-hb14(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr14(b, y, f), not haskid(b, y).
-view kidsb14(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb14(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp14(p, py, b, y), hb14(b, y, r), it3_14(b, y, it), dkey(b, y, k).
-view hb13(b: str, y: int, r: (h: int, out: out_t))
+hb14(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr14(b, y, f), not haskid(b, y).
+view kidsb14(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb14(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp14(p, py, b, y), hb14(b, y, r), it3_14(b, y, it), dkey(b, y, k).
+view hb13(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb13(b, y, brun(f, l)) :- fr13(b, y, f), kidsb14(b, y, l).
-hb13(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr13(b, y, f), not haskid(b, y).
-view kidsb13(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb13(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp13(p, py, b, y), hb13(b, y, r), it3_13(b, y, it), dkey(b, y, k).
-view hb12(b: str, y: int, r: (h: int, out: out_t))
+hb13(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr13(b, y, f), not haskid(b, y).
+view kidsb13(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb13(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp13(p, py, b, y), hb13(b, y, r), it3_13(b, y, it), dkey(b, y, k).
+view hb12(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb12(b, y, brun(f, l)) :- fr12(b, y, f), kidsb13(b, y, l).
-hb12(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr12(b, y, f), not haskid(b, y).
-view kidsb12(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb12(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp12(p, py, b, y), hb12(b, y, r), it3_12(b, y, it), dkey(b, y, k).
-view hb11(b: str, y: int, r: (h: int, out: out_t))
+hb12(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr12(b, y, f), not haskid(b, y).
+view kidsb12(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb12(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp12(p, py, b, y), hb12(b, y, r), it3_12(b, y, it), dkey(b, y, k).
+view hb11(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb11(b, y, brun(f, l)) :- fr11(b, y, f), kidsb12(b, y, l).
-hb11(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr11(b, y, f), not haskid(b, y).
-view kidsb11(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb11(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp11(p, py, b, y), hb11(b, y, r), it3_11(b, y, it), dkey(b, y, k).
-view hb10(b: str, y: int, r: (h: int, out: out_t))
+hb11(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr11(b, y, f), not haskid(b, y).
+view kidsb11(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb11(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp11(p, py, b, y), hb11(b, y, r), it3_11(b, y, it), dkey(b, y, k).
+view hb10(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb10(b, y, brun(f, l)) :- fr10(b, y, f), kidsb11(b, y, l).
-hb10(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr10(b, y, f), not haskid(b, y).
-view kidsb10(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb10(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp10(p, py, b, y), hb10(b, y, r), it3_10(b, y, it), dkey(b, y, k).
-view hb9(b: str, y: int, r: (h: int, out: out_t))
+hb10(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr10(b, y, f), not haskid(b, y).
+view kidsb10(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb10(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp10(p, py, b, y), hb10(b, y, r), it3_10(b, y, it), dkey(b, y, k).
+view hb9(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb9(b, y, brun(f, l)) :- fr9(b, y, f), kidsb10(b, y, l).
-hb9(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr9(b, y, f), not haskid(b, y).
-view kidsb9(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb9(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp9(p, py, b, y), hb9(b, y, r), it3_9(b, y, it), dkey(b, y, k).
-view hb8(b: str, y: int, r: (h: int, out: out_t))
+hb9(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr9(b, y, f), not haskid(b, y).
+view kidsb9(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb9(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp9(p, py, b, y), hb9(b, y, r), it3_9(b, y, it), dkey(b, y, k).
+view hb8(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb8(b, y, brun(f, l)) :- fr8(b, y, f), kidsb9(b, y, l).
-hb8(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr8(b, y, f), not haskid(b, y).
-view kidsb8(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb8(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp8(p, py, b, y), hb8(b, y, r), it3_8(b, y, it), dkey(b, y, k).
-view hb7(b: str, y: int, r: (h: int, out: out_t))
+hb8(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr8(b, y, f), not haskid(b, y).
+view kidsb8(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb8(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp8(p, py, b, y), hb8(b, y, r), it3_8(b, y, it), dkey(b, y, k).
+view hb7(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb7(b, y, brun(f, l)) :- fr7(b, y, f), kidsb8(b, y, l).
-hb7(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr7(b, y, f), not haskid(b, y).
-view kidsb7(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb7(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp7(p, py, b, y), hb7(b, y, r), it3_7(b, y, it), dkey(b, y, k).
-view hb6(b: str, y: int, r: (h: int, out: out_t))
+hb7(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr7(b, y, f), not haskid(b, y).
+view kidsb7(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb7(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp7(p, py, b, y), hb7(b, y, r), it3_7(b, y, it), dkey(b, y, k).
+view hb6(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb6(b, y, brun(f, l)) :- fr6(b, y, f), kidsb7(b, y, l).
-hb6(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr6(b, y, f), not haskid(b, y).
-view kidsb6(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb6(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp6(p, py, b, y), hb6(b, y, r), it3_6(b, y, it), dkey(b, y, k).
-view hb5(b: str, y: int, r: (h: int, out: out_t))
+hb6(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr6(b, y, f), not haskid(b, y).
+view kidsb6(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb6(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp6(p, py, b, y), hb6(b, y, r), it3_6(b, y, it), dkey(b, y, k).
+view hb5(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb5(b, y, brun(f, l)) :- fr5(b, y, f), kidsb6(b, y, l).
-hb5(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr5(b, y, f), not haskid(b, y).
-view kidsb5(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb5(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp5(p, py, b, y), hb5(b, y, r), it3_5(b, y, it), dkey(b, y, k).
-view hb4(b: str, y: int, r: (h: int, out: out_t))
+hb5(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr5(b, y, f), not haskid(b, y).
+view kidsb5(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb5(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp5(p, py, b, y), hb5(b, y, r), it3_5(b, y, it), dkey(b, y, k).
+view hb4(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb4(b, y, brun(f, l)) :- fr4(b, y, f), kidsb5(b, y, l).
-hb4(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr4(b, y, f), not haskid(b, y).
-view kidsb4(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb4(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp4(p, py, b, y), hb4(b, y, r), it3_4(b, y, it), dkey(b, y, k).
-view hb3(b: str, y: int, r: (h: int, out: out_t))
+hb4(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr4(b, y, f), not haskid(b, y).
+view kidsb4(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb4(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp4(p, py, b, y), hb4(b, y, r), it3_4(b, y, it), dkey(b, y, k).
+view hb3(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb3(b, y, brun(f, l)) :- fr3(b, y, f), kidsb4(b, y, l).
-hb3(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr3(b, y, f), not haskid(b, y).
-view kidsb3(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb3(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp3(p, py, b, y), hb3(b, y, r), it3_3(b, y, it), dkey(b, y, k).
-view hb2(b: str, y: int, r: (h: int, out: out_t))
+hb3(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr3(b, y, f), not haskid(b, y).
+view kidsb3(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb3(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp3(p, py, b, y), hb3(b, y, r), it3_3(b, y, it), dkey(b, y, k).
+view hb2(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb2(b, y, brun(f, l)) :- fr2(b, y, f), kidsb3(b, y, l).
-hb2(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr2(b, y, f), not haskid(b, y).
-view kidsb2(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb2(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp2(p, py, b, y), hb2(b, y, r), it3_2(b, y, it), dkey(b, y, k).
-view hb1(b: str, y: int, r: (h: int, out: out_t))
+hb2(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr2(b, y, f), not haskid(b, y).
+view kidsb2(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb2(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp2(p, py, b, y), hb2(b, y, r), it3_2(b, y, it), dkey(b, y, k).
+view hb1(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb1(b, y, brun(f, l)) :- fr1(b, y, f), kidsb2(b, y, l).
-hb1(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr1(b, y, f), not haskid(b, y).
-view kidsb1(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb1(p, py, collect((k, (b, (y, (it, r.h)))))) :- kidp1(p, py, b, y), hb1(b, y, r), it3_1(b, y, it), dkey(b, y, k).
-view hb0(b: str, y: int, r: (h: int, out: out_t))
+hb1(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr1(b, y, f), not haskid(b, y).
+view kidsb1(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb1(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp1(p, py, b, y), hb1(b, y, r), it3_1(b, y, it), dkey(b, y, k).
+view hb0(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hb0(b, y, brun(f, l)) :- fr0(b, y, f), kidsb1(b, y, l).
-hb0(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, int))))>)) :- fr0(b, y, f), not haskid(b, y).
-view kidsb0(l: list<((int, (int, int)), (str, (int, (item3_t, int))))>)
-kidsb0(collect((k, (b, (y, (it, r.h)))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).
-view hbroot(r: (h: int, out: out_t))
+hb0(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr0(b, y, f), not haskid(b, y).
+view kidsb0(l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
+kidsb0(collect((k, (b, (y, (it, (r.h, r.mb))))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).
+view hbroot(r: (h: int, out: out_t, mb: int))
 hbroot(brun(root_frame(w, h), l)) :- kidsb0(l), vp(w, h).
-view hbr(b: str, y: int, r: (h: int, out: out_t))
+view hbr(b: str, y: int, r: (h: int, out: out_t, mb: int))
 hbr(b, y, r) :- hb0(b, y, r).
 hbr(b, y, r) :- hb1(b, y, r).
 hbr(b, y, r) :- hb2(b, y, r).

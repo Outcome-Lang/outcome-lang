@@ -180,4 +180,9 @@ fn lrec(l: list<(str, str)>, tag: str, kind: int, vw: int, vh: int) =
    ta: (hasp(l, "text-align"), ta_code(getp(l, "text-align", "start"))),
    tt: (hasp(l, "text-transform"), tt_code(getp(l, "text-transform", "none"))),
    ls: (hasp(l, "letter-spacing"), (let s = getp(l, "letter-spacing", "normal") in
-                                    if s == "normal" then (u_px(), 0) else css_len(s)))).
+                                    if s == "normal" then (u_px(), 0) else css_len(s))),
+   // a vertical scroll bar's room: overflow-y auto (when the content is
+   // taller) or scroll (always)
+   sbw: (let o = getp(l, "overflow-y", "visible") in
+         if o == "auto" || o == "scroll" then px(css_len(getp(l, "-olr-sbw", "0")), 1600, 0) else 0),
+   sball: getp(l, "overflow-y", "visible") == "scroll").
