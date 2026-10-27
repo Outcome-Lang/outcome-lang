@@ -302,7 +302,7 @@ Lemma while_inv : forall G rho c b (Inv : gv -> Prop) k s0 sf,
   Inv sf /\ geval G (sf :: rho) c = Some (GB false).
 Proof.
   intros G rho c b Inv k. induction k as [|k IH]; intros s0 sf H0 Hstep Hw; cbn in Hw; [discriminate |].
-  destruct (geval G (s0 :: rho) c) as [[| [|] | | | | | | | |]|] eqn:Ec; try discriminate.
+  destruct (geval G (s0 :: rho) c) as [[| [|] | | | | | | | | |]|] eqn:Ec; try discriminate.
   - destruct (geval G (s0 :: rho) b) as [s1|] eqn:Eb; [| discriminate].
     exact (IH s1 sf (Hstep s0 s1 H0 Ec Eb) Hstep Hw).
   - injection Hw as <-. auto.
@@ -418,7 +418,7 @@ Proof.
   set (m := ((lo + hi) / 2)%Z) in *.
   destruct (nth_error gs (Z.to_nat m)) as [x|] eqn:Ex; [| discriminate].
   destruct (all_some_nth_error _ _ _ _ _ Hv Ex) as [vsm [Rx Nm]].
-  destruct x as [| | | | l | | | | |]; try discriminate. cbn [row_args] in Rx.
+  destruct x as [| | | | l | | | | | |]; try discriminate. cbn [row_args] in Rx.
   destruct (Nat.eqb (length l) n); [| discriminate]. destruct l as [| g0 l']; [discriminate |].
   apply decs_cons in Rx as [w [ws [-> [Dw Dws]]]].
   cbn in Hb. rewrite Dw, Dk in Hb. cbn in Hb.
@@ -838,7 +838,7 @@ Proof.
   intros G C d r T ts gs l h ET Ets Ha Hgt Hv i x Hin.
   assert (Hx : In x gs) by (eapply in_irows; eauto).
   destruct (all_some_in row_args gs _ x Hv Hx) as [vs [Rx Inv]].
-  destruct x as [| | | | row | | | | |]; try discriminate. cbn [row_args] in Rx.
+  destruct x as [| | | | row | | | | | |]; try discriminate. cbn [row_args] in Rx.
   assert (Hvl : length vs = length ts).
   { apply in_map_iff in Inv as [f [<- Hf]]. exact (Ha r ts f Ets Hf). }
   exists row, vs. split; [reflexivity |]. split; [exact Rx |]. split; [rewrite (decs_length _ _ Rx); exact Hvl | exact Hvl].
@@ -871,9 +871,9 @@ Proof.
       injection Hc as <-.
       destruct (Ht r T ET) as [g [Hgt [gs [-> Hv]]]].
       rewrite geval_range in Hg.
-      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | |]|] eqn:Glo;
+      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | | |]|] eqn:Glo;
         try discriminate.
-      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | |]|] eqn:Ghi;
+      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | | |]|] eqn:Ghi;
         try discriminate.
       cbn [geval nth_error] in Hg.
       destruct (cand_ok G T gs d r ns ks kx (length ts) svn sv acc l h Hgt Hv Sd Ek Hl F Glo Ghi) as [L0 [Llh [Lh Hc']]].
@@ -925,9 +925,9 @@ Proof.
       rewrite geval_if in Hg.
       destruct (geval G (GL acc :: svn) (XRange _ _ _ _)) as [gb|] eqn:Gr; [| discriminate].
       rewrite geval_range in Gr.
-      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | |]|] eqn:Glo;
+      destruct (geval G (GL acc :: svn) (fst (cand_range T (length ts) kx))) as [[| | l | | | | | | | |]|] eqn:Glo;
         try discriminate.
-      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | |]|] eqn:Ghi;
+      destruct (geval G (GL acc :: svn) (snd (cand_range T (length ts) kx))) as [[| | h | | | | | | | |]|] eqn:Ghi;
         try discriminate.
       cbn [geval] in Gr.
       destruct (cand_ok G T gs d r ns ks kx (length ts) svn sv acc l h Hgt Hv Sd Ek Hl F Glo Ghi) as [L0 [Llh [Lh Hc']]].
@@ -990,7 +990,7 @@ Proof.
         rewrite Ev. exact Dv. }
       destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
       cbn [gexec]. rewrite Cv.
-      destruct ge' as [| [|] | | | | | | | |]; try discriminate; cbn in Dv; injection Dv as <-.
+      destruct ge' as [| [|] | | | | | | | | |]; try discriminate; cbn in Dv; injection Dv as <-.
       * exact (IH C ns hd rest Er G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg).
       * cbn in Hg. injection Hg as <-. exists []. split; [reflexivity | constructor].
     + (* x in e *)
@@ -998,7 +998,7 @@ Proof.
       destruct (cg_plan C (S ns) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
       injection Hc as <-.
       rewrite geval_foldr in Hg.
-      destruct (geval G (GL acc :: svn) e') as [[| | | | | | | xs | |]|] eqn:Ge; try discriminate.
+      destruct (geval G (GL acc :: svn) e') as [[| | | | | | | xs | | |]|] eqn:Ge; try discriminate.
       cbn [geval nth_error] in Hg.
       assert (Hr : envr ns S (GL acc :: svn) sv).
       { split; [exact Hsl |]. intros i Hi. cbn [nth_error].
@@ -1164,16 +1164,16 @@ Proof. reflexivity. Qed.
 Lemma gfold_good : forall nk L, Forall (fun p => pdec nk p <> None) L -> Forall (fun g => gdec nk g <> None) (gfold L).
 Proof.
   intros nk L F. induction F as [| p L Hp F IH]; [constructor |]. cbn [gfold fold_right]. fold (gfold L).
-  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | |]; cbn in Hp; try congruence; destruct gk0 as [| | | | gk | | | | |]; cbn in Hp; try congruence.
+  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | | |]; cbn in Hp; try congruence; destruct gk0 as [| | | | gk | | | | | |]; cbn in Hp; try congruence.
   destruct (Nat.eqb (length gk) nk) eqn:Ek; [| congruence].
   destruct (decs gk) as [k|] eqn:Dk; [| congruence]. destruct (dec g) as [v|] eqn:Dv; [| congruence].
   assert (Gnew : gdec nk (GT [GT gk; GL [g]]) <> None).
   { cbn. rewrite Ek, Dk. unfold decs. cbn. rewrite Dv. discriminate. }
   cbn [gstep]. destruct (gfold L) as [| g1 rest] eqn:Eg; [constructor; [exact Gnew | constructor] |].
   inversion IH as [| ? ? Hg1 Hrest]; subst.
-  destruct g1 as [| | | | [| k' [| gl [| ? ?]]] | | | | |]; cbn in Hg1; try congruence;
-    destruct k' as [| | | | gk' | | | | |]; cbn in Hg1; try congruence;
-    destruct gl as [| | | | | | | vs' | |]; cbn in Hg1; try congruence.
+  destruct g1 as [| | | | [| k' [| gl [| ? ?]]] | | | | | |]; cbn in Hg1; try congruence;
+    destruct k' as [| | | | gk' | | | | | |]; cbn in Hg1; try congruence;
+    destruct gl as [| | | | | | | vs' | | |]; cbn in Hg1; try congruence.
   destruct (Nat.eqb (length gk') nk) eqn:Ek1; [| congruence].
   destruct (decs gk') as [k1|] eqn:Dk1; [| congruence]. destruct (decs vs') as [vs1|] eqn:Dvs; [| congruence].
   cbn [gstep row_eqb]. rewrite Dk1, Dk.
@@ -1190,16 +1190,16 @@ Proof.
   induction F as [| p L Hp F IH]; [reflexivity |].
   cbn [foldr_go]. rewrite IH. cbn [gfold fold_right]. fold (gfold L).
   pose proof (gfold_good nk L F) as FG.
-  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | |]; cbn in Hp; try congruence; destruct gk0 as [| | | | gk | | | | |]; cbn in Hp; try congruence.
+  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | | |]; cbn in Hp; try congruence; destruct gk0 as [| | | | gk | | | | | |]; cbn in Hp; try congruence.
   destruct (Nat.eqb (length gk) nk) eqn:Ek; [| congruence].
   destruct (decs gk) as [k|] eqn:Dk; [| congruence]. destruct (dec g) as [v|] eqn:Dv; [| congruence].
   rewrite geval_matchl. simpl (geval _ _ (XVar 1)).
   destruct (gfold L) as [| g1 rest] eqn:Eg.
   - cbn. reflexivity.
   - inversion FG as [| ? ? Hg1 Hrest]; subst.
-    destruct g1 as [| | | | [| k' [| gl [| ? ?]]] | | | | |]; cbn in Hg1; try congruence;
-      destruct k' as [| | | | gk' | | | | |]; cbn in Hg1; try congruence;
-      destruct gl as [| | | | | | | vs' | |]; cbn in Hg1; try congruence.
+    destruct g1 as [| | | | [| k' [| gl [| ? ?]]] | | | | | |]; cbn in Hg1; try congruence;
+      destruct k' as [| | | | gk' | | | | | |]; cbn in Hg1; try congruence;
+      destruct gl as [| | | | | | | vs' | | |]; cbn in Hg1; try congruence.
     destruct (Nat.eqb (length gk') nk) eqn:Ek1; [| congruence].
     destruct (decs gk') as [k1|] eqn:Dk1; [| congruence].
     rewrite geval_if, geval_prim. simpl (gevals _ _ _). cbn [prim_sem]. rewrite Dk1, Dk.
@@ -1258,7 +1258,7 @@ Proof.
     destruct (all_some (map (pdec nk) L)) as [Ld'|] eqn:EL; [| discriminate]. injection H as <-.
     inversion S as [| ? ? S' Fk]; subst.
     destruct (IH Ld' eq_refl S') as [Gd' [Hg' [SG' [Sp' Hd']]]].
-    destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | |]; cbn in Ep; try discriminate; destruct gk0 as [| | | | gk | | | | |]; cbn in Ep; try discriminate.
+    destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | | |]; cbn in Ep; try discriminate; destruct gk0 as [| | | | gk | | | | | |]; cbn in Ep; try discriminate.
     destruct (Nat.eqb (length gk) nk) eqn:Ek; [| discriminate].
     destruct (decs gk) as [k'|] eqn:Dk; [| discriminate]. destruct (dec g) as [v'|] eqn:Dv; [| discriminate].
     injection Ep as -> ->.
@@ -1277,9 +1277,9 @@ Proof.
       destruct (gfold L) as [| g1 grest] eqn:Eg; [cbn in Hg'; discriminate |].
       cbn [map all_some] in Hg'. destruct (gdec nk g1) as [[k1' vs1']|] eqn:Eg1; [| discriminate].
       destruct (all_some (map (gdec nk) grest)) as [rest0|] eqn:Egr; [| discriminate]. injection Hg' as -> -> ->.
-      destruct g1 as [| | | | [| gk1 [| gl [| ? ?]]] | | | | |]; cbn in Eg1; try discriminate;
-        destruct gk1 as [| | | | gk1 | | | | |]; cbn in Eg1; try discriminate;
-        destruct gl as [| | | | | | | gvs1 | |]; cbn in Eg1; try discriminate.
+      destruct g1 as [| | | | [| gk1 [| gl [| ? ?]]] | | | | | |]; cbn in Eg1; try discriminate;
+        destruct gk1 as [| | | | gk1 | | | | | |]; cbn in Eg1; try discriminate;
+        destruct gl as [| | | | | | | gvs1 | | |]; cbn in Eg1; try discriminate.
       destruct (Nat.eqb (length gk1) nk) eqn:Ek1; [| discriminate].
       destruct (decs gk1) as [kk|] eqn:Dk1; [| discriminate]. destruct (decs gvs1) as [vv|] eqn:Dvs1; [| discriminate].
       injection Eg1 as -> ->.
@@ -1351,8 +1351,8 @@ Lemma pdec_inv : forall nk p kv, pdec nk p = Some kv ->
   exists gk g, p = GT [GT gk; g] /\ length gk = nk /\ decs gk = Some (fst kv) /\ dec g = Some (snd kv).
 Proof.
   intros nk p [k v] H.
-  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | |]; cbn in H; try discriminate;
-    destruct gk0 as [| | | | gk | | | | |]; cbn in H; try discriminate.
+  destruct p as [| | | | [| gk0 [| g [| ? ?]]] | | | | | |]; cbn in H; try discriminate;
+    destruct gk0 as [| | | | gk | | | | | |]; cbn in H; try discriminate.
   destruct (Nat.eqb (length gk) nk) eqn:E; [| discriminate]. apply PeanoNat.Nat.eqb_eq in E.
   destruct (decs gk) as [k'|] eqn:Dk; [| discriminate]. destruct (dec g) as [v'|] eqn:Dv; [| discriminate].
   injection H as <- <-. exists gk, g. auto.
@@ -1453,9 +1453,9 @@ Proof.
     destruct (all_some (map (gdec nk) gs)) as [Gd'|] eqn:Egs; [| discriminate]. injection Hd as <-.
     destruct (IH Gd' eq_refl) as [rows [Hr Hrd]].
     cbn [foldr_go]. rewrite Hr.
-    destruct g as [| | | | [| gk0 [| gl [| ? ?]]] | | | | |]; cbn in Eg; try discriminate;
-      destruct gk0 as [| | | | gk | | | | |]; cbn in Eg; try discriminate;
-      destruct gl as [| | | | | | | gvs | |]; cbn in Eg; try discriminate.
+    destruct g as [| | | | [| gk0 [| gl [| ? ?]]] | | | | | |]; cbn in Eg; try discriminate;
+      destruct gk0 as [| | | | gk | | | | | |]; cbn in Eg; try discriminate;
+      destruct gl as [| | | | | | | gvs | | |]; cbn in Eg; try discriminate.
     destruct (Nat.eqb (length gk) nk) eqn:En; [| discriminate]. apply PeanoNat.Nat.eqb_eq in En.
     destruct (decs gk) as [k'|] eqn:Dk; [| discriminate]. destruct (decs gvs) as [vs'|] eqn:Dvs; [| discriminate].
     injection Eg as <- <-.
@@ -1557,15 +1557,15 @@ Proof.
     rewrite (proj2 (PeanoNat.Nat.eqb_eq _ _) Lk), Dk, Dv. reflexivity. }
   (* take the evaluation apart *)
   rewrite geval_foldr in Hg.
-  destruct (geval G [GL acc] (rows_of_groups nk (group_code E3))) as [[| | | | | | | rows | |]|] eqn:Hrg; try discriminate.
+  destruct (geval G [GL acc] (rows_of_groups nk (group_code E3))) as [[| | | | | | | rows | | |]|] eqn:Hrg; try discriminate.
   cbn [geval nth_error] in Hg. rewrite foldr_cons_app in Hg. injection Hg as <-.
   pose proof Hrg as Hrg0. unfold rows_of_groups in Hrg. rewrite geval_foldr in Hrg.
-  destruct (geval G [GL acc] (group_code E3)) as [[| | | | | | | gs | |]|] eqn:Hgc; try discriminate.
+  destruct (geval G [GL acc] (group_code E3)) as [[| | | | | | | gs | | |]|] eqn:Hgc; try discriminate.
   pose proof Hgc as Hgc0. unfold group_code in Hgc. rewrite geval_foldr in Hgc.
-  destruct (geval G [GL acc] E3) as [[| | | | | | | S' | |]|] eqn:HE3; try discriminate.
+  destruct (geval G [GL acc] E3) as [[| | | | | | | S' | | |]|] eqn:HE3; try discriminate.
   pose proof HE3 as HE30. unfold E3 in HE3. rewrite geval_prim in HE3. cbn [gevals] in HE3. rewrite geval_with in HE3.
   cbn [gevals geval nth_error] in HE3.
-  destruct (geval G [GL []] pc) as [[| | | | | | | P | |]|] eqn:Hp; try discriminate.
+  destruct (geval G [GL []] pc) as [[| | | | | | | P | | |]|] eqn:Hp; try discriminate.
   cbn [prim_sem] in HE3. injection HE3 as HS'. symmetry in HS'.
   destruct (cg_plan_ok p C 0 _ pc Hpc G d _ Ht Ha Sd HHD [] [] [] _ eq_refl (Forall2_nil _) Hp) as [outs [HP Fo]].
   rewrite app_nil_r in HP. injection HP as HP.
@@ -1668,7 +1668,7 @@ Proof.
   destruct (row_args g) as [vs|] eqn:Eg; [| discriminate].
   destruct (all_some (map row_args gs)) as [vss'|] eqn:E; [| discriminate].
   constructor; [| apply (IH vss' eq_refl)].
-  destruct g as [| | | | l | | | | |]; try discriminate. exists l, vs. auto.
+  destruct g as [| | | | l | | | | | |]; try discriminate. exists l, vs. auto.
 Qed.
 
 Lemma rows_native_sorted : forall gs vss, all_some (map row_args gs) = Some vss ->
@@ -1679,7 +1679,7 @@ Proof.
   destruct (all_some (map row_args gs)) as [vss'|] eqn:E; [| discriminate]. injection H as <-.
   inversion S as [| ? ? S' F]; subst. constructor; [apply (IH vss' eq_refl S') |].
   rewrite Forall_forall in *. intros h Hh. destruct (all_some_in row_args gs vss' h E Hh) as [w [Ew Iw]].
-  destruct g as [| | | | l1 | | | | |]; try discriminate. destruct h as [| | | | l2 | | | | |]; try discriminate.
+  destruct g as [| | | | l1 | | | | | |]; try discriminate. destruct h as [| | | | l2 | | | | | |]; try discriminate.
   unfold nlt. rewrite (row_cmp_dec _ _ _ _ Eg Ew). apply F, Iw.
 Qed.
 
@@ -1687,7 +1687,7 @@ Lemma rows_decoded_sorted : forall gs vss, all_some (map row_args gs) = Some vss
   StronglySorted nlt gs -> StronglySorted rlt vss.
 Proof.
   intros gs vss H S. apply (ss_map nlt rlt row_args gs vss S H). intros a b x y _ _ Hab Ha Hb.
-  destruct a as [| | | | l1 | | | | |]; try discriminate. destruct b as [| | | | l2 | | | | |]; try discriminate.
+  destruct a as [| | | | l1 | | | | | |]; try discriminate. destruct b as [| | | | l2 | | | | | |]; try discriminate.
   unfold nlt in Hab. rewrite (row_cmp_dec _ _ _ _ Ha Hb) in Hab. exact Hab.
 Qed.
 
@@ -2282,7 +2282,7 @@ Proof.
       replace (Z.of_nat n - Z.of_nat (S k))%Z with (Z.of_nat (n - S k)) in Hgo by lia.
       rewrite (proj2 (Z.leb_le 0 (Z.of_nat (n - S k)))) in Hgo by lia. rewrite Nat2Z.id in Hgo.
       rewrite (nth_error_nth gs (n - S k)) in Hgo by lia.
-      destruct (nth (n - S k) gs GU) as [| | | | gr | | | | |] eqn:Er; try (cbn in Hgo; discriminate).
+      destruct (nth (n - S k) gs GU) as [| | | | gr | | | | | |] eqn:Er; try (cbn in Hgo; discriminate).
       cbn [prim_sem] in Hgo. destruct (row_dec ts gr) as [vs|] eqn:Ed; [| discriminate].
       cbn in Hgo. injection Hgo as <-.
       exists (vs :: vss). split; [reflexivity |].
@@ -2560,7 +2560,7 @@ Definition rnew (rs : list rule) (first : bool) (dbof : rule -> db) (O : db) (h 
 
 Lemma row_args_inj : forall a b vs, row_args a = Some vs -> row_args b = Some vs -> a = b.
 Proof.
-  intros [| | | | l1 | | | | |] [| | | | l2 | | | | |] vs Ha Hb; try discriminate. cbn in *.
+  intros [| | | | l1 | | | | | |] [| | | | l2 | | | | | |] vs Ha Hb; try discriminate. cbn in *.
   rewrite (decs_inj _ _ _ Ha Hb). reflexivity.
 Qed.
 

@@ -80,7 +80,7 @@ let run name file state inputs =
       fun () -> Option.map snd (C.ist_tick i inputs)
     end
     else if incr_genh then begin
-      let k = match C.genh fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
+      let k = match C.genh_checked fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
       let cold = C.ist_new fuel p.Elab.prog state in
       let tabs = match C.genc_load k state with Some t -> t | None -> failwith "genc_load bailed" in
       (match (C.genc_tick k tabs inputs, C.ist_tick cold inputs) with

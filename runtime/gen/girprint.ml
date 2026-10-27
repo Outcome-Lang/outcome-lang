@@ -94,6 +94,7 @@ let rec const (g : C.gv) : string =
   | C.GL0 l -> "[" ^ String.concat "; " (List.map const l) ^ "]"
   | C.GA0 l -> "[|" ^ String.concat "; " (List.map const l) ^ "|]"
   | C.GRaw _ -> raise (Unprintable "boxed constant")
+  | C.GRef _ -> raise (Unprintable "carried table constant")
 
 (* ---- primitives: arguments already bound to the names [a] ---- *)
 

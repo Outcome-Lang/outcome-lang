@@ -125,14 +125,14 @@ Proof.
     destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInr va). cbn. rewrite Da. auto.
   - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
-    destruct ga as [| | | | | ga | ga | | |]; try discriminate.
+    destruct ga as [| | | | | ga | ga | | | |]; try discriminate.
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
       exact (IHl _ _ _ _ _ _ _ E0 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
       exact (IHr _ _ _ _ _ _ _ E1 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
   - cbn [geval] in Hg. destruct (geval G rho x0) as [gc|] eqn:Gc; [| discriminate].
     destruct (IHc _ _ _ _ _ _ _ E Hr Gc) as [vc [Dc Cc]]. rewrite Cc.
-    destruct gc as [| [|] | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
+    destruct gc as [| [|] | | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
     + exact (IHa _ _ _ _ _ _ _ E0 Hr Hg).
     + exact (IHb _ _ _ _ _ _ _ E1 Hr Hg).
   - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
@@ -146,7 +146,7 @@ Proof.
     change (match dec gh, dec (GL l) with Some x, Some y => Some (VCons x y) | _, _ => None end = Some (VCons vh vt)).
     rewrite Dh, Dt. reflexivity.
   - rewrite geval_foldr in Hg.
-    destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ?]|] eqn:Gl; try discriminate.
+    destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ? |]|] eqn:Gl; try discriminate.
     destruct (geval G rho x1) as [gi|] eqn:Gi; [| discriminate].
     destruct (IHl _ _ _ _ _ _ _ E Hr Gl) as [vl [Dl Cl]]. destruct (IHi _ _ _ _ _ _ _ E0 Hr Gi) as [vi [Di Ci]].
     rewrite Cl, Ci. clear Cl Gl. revert g vl Dl Hg.
@@ -804,3 +804,56 @@ Definition genh (fuel : nat) (p : prog) : option gcodec :=
                        (XTup (map XGlob (seq k k))) in
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
   Some (mk_gcodec step load dump R outs states).
+
+(** No carried table ([GRef]) in a value, or in a program's constants. The
+    in-place step runs only programs whose constants have none
+    ([genh_checked]), so a carried table enters a run only as an input. *)
+Fixpoint refree (g : gv) : bool :=
+  let fix es (l : list gv) : bool := match l with [] => true | x :: r => refree x && es r end in
+  match g with
+  | GT l | GL l | GA l => es l
+  | GInl a | GInr a => refree a
+  | GRef _ _ => false
+  | _ => true
+  end.
+
+Fixpoint refree_ge (e : ge) : bool :=
+  let fix es (l : list ge) : bool := match l with [] => true | x :: r => refree_ge x && es r end in
+  match e with
+  | XVar _ | XGlob _ | XNil | XBail => true
+  | XConst c => refree c
+  | XLet a b | XCons a b | XGLet a b => refree_ge a && refree_ge b
+  | XWith l b => es l && refree_ge b
+  | XIf a b c | XCase a b c | XMatchL a b c => refree_ge a && refree_ge b && refree_ge c
+  | XTup l | XPrim _ l => es l
+  | XProj _ _ a | XInl a | XInr a => refree_ge a
+  | XFoldR a b c => refree_ge a && refree_ge b && refree_ge c
+  | XRange a b c d | XWhile a b c d => refree_ge a && refree_ge b && refree_ge c && refree_ge d
+  end.
+
+Definition refree_prog (p : gprog) : bool := forallb refree_ge (gp_defs p) && refree_ge (gp_main p).
+
+(** The step's table results, checked: result [j] of the last [k] is either
+    [PInsRows] on the carried table of slot [j] (global [nr + j], after the
+    [nr] row inputs), or a definition that builds a new table ([PArr]). *)
+Definition tab_ok (nr nin j : nat) (ds : list ge) (e : ge) : bool :=
+  match e with
+  | XPrim (PInsRows _) [XGlob c; XGlob _] => Nat.eqb c (nr + j)
+  | XGlob g => Nat.leb nin g && match nth_error ds (g - nin) with Some (XPrim PArr [_]) => true | _ => false end
+  | _ => false
+  end.
+
+Definition frame_ok (p : gprog) (nr k : nat) : bool :=
+  match gp_main p with
+  | XTup es =>
+      Nat.leb k (length es) &&
+      forallb (fun je => tab_ok nr (nr + k) (fst je) (gp_defs p) (snd je)) (combine (seq 0 k) (skipn (length es - k) es))
+  | _ => false
+  end.
+
+Definition genh_checked (fuel : nat) (p : prog) : option gcodec :=
+  match genh fuel p with
+  | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
+              then Some g else None
+  | None => None
+  end.

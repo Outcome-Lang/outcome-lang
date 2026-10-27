@@ -19889,6 +19889,7 @@ type gv =
 | GL0 of gv list
 | GA0 of gv list
 | GRaw of value
+| GRef of int * gv list
 
 (** val dec : gv -> value option **)
 
@@ -20421,6 +20422,9 @@ let prim_sem p vs =
         | GA0 l1 -> (match l0 with
                      | [] -> Some (GL0 l1)
                      | _ :: _ -> None)
+        | GRef (_, l1) -> (match l0 with
+                           | [] -> Some (GL0 l1)
+                           | _ :: _ -> None)
         | _ -> None))
   | PLen ->
     (match vs with
@@ -20434,6 +20438,13 @@ let prim_sem p vs =
              then Some (GI (Big_int_Z.big_int_of_int (length l1)))
              else None
            | _ :: _ -> None)
+        | GRef (_, l1) ->
+          (match l0 with
+           | [] ->
+             if in_range0 (Big_int_Z.big_int_of_int (length l1))
+             then Some (GI (Big_int_Z.big_int_of_int (length l1)))
+             else None
+           | _ :: _ -> None)
         | _ -> None))
   | PGet ->
     (match vs with
@@ -20441,6 +20452,19 @@ let prim_sem p vs =
      | g :: l0 ->
        (match g with
         | GA0 l1 ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l2 ->
+             (match g0 with
+              | GI i ->
+                (match l2 with
+                 | [] ->
+                   if Z.leb Big_int_Z.zero_big_int i
+                   then nth_error l1 (Z.to_nat i)
+                   else None
+                 | _ :: _ -> None)
+              | _ -> None))
+        | GRef (_, l1) ->
           (match l0 with
            | [] -> None
            | g0 :: l2 ->
@@ -20499,6 +20523,20 @@ let prim_sem p vs =
                    if (&&) (gsorted row_cmp ins2)
                         (forallb (fun x -> negb (gmem row_cmp x t0)) ins2)
                    then Some (GA0 (gmerge row_cmp t0 ins2))
+                   else None
+                 | _ :: _ -> None)
+              | _ -> None))
+        | GRef (c, t0) ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | GL0 ins2 ->
+                (match l1 with
+                 | [] ->
+                   if (&&) (gsorted row_cmp ins2)
+                        (forallb (fun x -> negb (gmem row_cmp x t0)) ins2)
+                   then Some (GRef (c, (gmerge row_cmp t0 ins2)))
                    else None
                  | _ :: _ -> None)
               | _ -> None))
@@ -21808,3 +21846,120 @@ let genh fuel p =
                    in
                    Some { gk_step = step0; gk_load = load; gk_dump = dump;
                    gk_rels = r; gk_outs = outs; gk_states = states }))))))
+
+(** val refree : gv -> bool **)
+
+let rec refree g =
+  let es =
+    let rec es = function
+    | [] -> true
+    | x :: r -> (&&) (refree x) (es r)
+    in es
+  in
+  (match g with
+   | GT1 l0 -> es l0
+   | GInl a -> refree a
+   | GInr a -> refree a
+   | GL0 l0 -> es l0
+   | GA0 l0 -> es l0
+   | GRef (_, _) -> false
+   | _ -> true)
+
+(** val refree_ge : ge -> bool **)
+
+let rec refree_ge e =
+  let es =
+    let rec es = function
+    | [] -> true
+    | x :: r -> (&&) (refree_ge x) (es r)
+    in es
+  in
+  (match e with
+   | XConst c -> refree c
+   | XLet0 (a, b) -> (&&) (refree_ge a) (refree_ge b)
+   | XWith (l0, b) -> (&&) (es l0) (refree_ge b)
+   | XIf0 (a, b, c) -> (&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c)
+   | XTup l0 -> es l0
+   | XProj (_, _, a) -> refree_ge a
+   | XInl a -> refree_ge a
+   | XInr a -> refree_ge a
+   | XCase (a, b, c) -> (&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c)
+   | XCons (a, b) -> (&&) (refree_ge a) (refree_ge b)
+   | XFoldR (a, b, c) -> (&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c)
+   | XRange (a, b, c, d) ->
+     (&&) ((&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c))
+       (refree_ge d)
+   | XWhile (a, b, c, d) ->
+     (&&) ((&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c))
+       (refree_ge d)
+   | XGLet (a, b) -> (&&) (refree_ge a) (refree_ge b)
+   | XMatchL (a, b, c) ->
+     (&&) ((&&) (refree_ge a) (refree_ge b)) (refree_ge c)
+   | XPrim (_, l0) -> es l0
+   | _ -> true)
+
+(** val refree_prog : gprog -> bool **)
+
+let refree_prog p =
+  (&&) (forallb refree_ge p.gp_defs) (refree_ge p.gp_main)
+
+(** val tab_ok : int -> int -> int -> ge list -> ge -> bool **)
+
+let tab_ok nr nin j ds = function
+| XGlob g ->
+  (&&) ((<=) nin g)
+    (match nth_error ds (sub g nin) with
+     | Some g0 ->
+       (match g0 with
+        | XPrim (p, es) ->
+          (match p with
+           | PArr ->
+             (match es with
+              | [] -> false
+              | _ :: l0 -> (match l0 with
+                            | [] -> true
+                            | _ :: _ -> false))
+           | _ -> false)
+        | _ -> false)
+     | None -> false)
+| XPrim (p, es) ->
+  (match p with
+   | PInsRows _ ->
+     (match es with
+      | [] -> false
+      | g :: l0 ->
+        (match g with
+         | XGlob c ->
+           (match l0 with
+            | [] -> false
+            | g0 :: l1 ->
+              (match g0 with
+               | XGlob _ ->
+                 (match l1 with
+                  | [] -> (=) c (add nr j)
+                  | _ :: _ -> false)
+               | _ -> false))
+         | _ -> false))
+   | _ -> false)
+| _ -> false
+
+(** val frame_ok : gprog -> int -> int -> bool **)
+
+let frame_ok p nr k =
+  match p.gp_main with
+  | XTup es ->
+    (&&) ((<=) k (length es))
+      (forallb (fun je -> tab_ok nr (add nr k) (fst je) p.gp_defs (snd je))
+        (combine (seq 0 k) (skipn (sub (length es) k) es)))
+  | _ -> false
+
+(** val genh_checked : int -> prog -> gcodec option **)
+
+let genh_checked fuel p =
+  match genh fuel p with
+  | Some g ->
+    if (&&) (refree_prog g.gk_step)
+         (frame_ok g.gk_step (length g.gk_rels) (length g.gk_states))
+    then Some g
+    else None
+  | None -> None

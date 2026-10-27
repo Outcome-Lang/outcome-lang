@@ -38,7 +38,11 @@ Inductive gv : Type :=
 | GInr (a : gv)
 | GL (l : list gv)        (* an OCaml list *)
 | GA (l : list gv)        (* an OCaml array, never mutated *)
-| GRaw (v : value).       (* an ol value as the evaluator represents it *)
+| GRaw (v : value)        (* an ol value as the evaluator represents it *)
+| GRef (loc : nat) (l : list gv).
+                          (* carried table [loc], holding [l]: a table that lives between ticks
+                             and that [PInsRows] updates in place. Read like [GA]; the location
+                             is the table's identity, so where it flows can be seen *)
 
 (** The ol value a native value stands for. Pairs are two-field tuples,
     lists are OCaml lists. *)
@@ -265,8 +269,11 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match decs x, decs y with Some u, Some w => Some (GB (vals_eqb u w)) | _, _ => None end
   | PArr, [GL l] => Some (GA l)
   | PToList, [GA l] => Some (GL l)
+  | PToList, [GRef _ l] => Some (GL l)
   | PLen, [GA l] => if in_range (Z.of_nat (length l)) then Some (GI (Z.of_nat (length l))) else None
+  | PLen, [GRef _ l] => if in_range (Z.of_nat (length l)) then Some (GI (Z.of_nat (length l))) else None
   | PGet, [GA l; GI i] => if Z.leb 0 i then nth_error l (Z.to_nat i) else None
+  | PGet, [GRef _ l; GI i] => if Z.leb 0 i then nth_error l (Z.to_nat i) else None
   | PRowEnc ts, [GL l] =>
       match raws l with
       | Some vs => match row_enc ts vs with Some gs => Some (GT gs) | None => None end
@@ -274,6 +281,9 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       end
   | PInsRows _, [GA t; GL ins] =>
       if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GA (gmerge row_cmp t ins))
+      else None
+  | PInsRows _, [GRef c t; GL ins] =>
+      if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GRef c (gmerge row_cmp t ins))
       else None
   | PRowCmp _, [GT x; GT y] =>
       match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end

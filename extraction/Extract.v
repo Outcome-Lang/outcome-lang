@@ -255,4 +255,4 @@ Extraction "runtime/core/oc_core.ml"
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody
   gen gen_run gen_tick ir_exec_ref run_prog geval
-  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh.
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked.

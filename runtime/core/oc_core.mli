@@ -6387,6 +6387,7 @@ type gv =
 | GL0 of gv list
 | GA0 of gv list
 | GRaw of value
+| GRef of int * gv list
 
 val dec : gv -> value option
 
@@ -6634,3 +6635,15 @@ val cgh_next :
   list -> (gstate * (ge * (ge * ge)) list) option
 
 val genh : int -> prog -> gcodec option
+
+val refree : gv -> bool
+
+val refree_ge : ge -> bool
+
+val refree_prog : gprog -> bool
+
+val tab_ok : int -> int -> int -> ge list -> ge -> bool
+
+val frame_ok : gprog -> int -> int -> bool
+
+val genh_checked : int -> prog -> gcodec option

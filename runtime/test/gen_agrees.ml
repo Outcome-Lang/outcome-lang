@@ -116,7 +116,7 @@ let check file =
           | None -> failwith (file ^ ": no printed " ^ name ^ " module (regenerate it)")
         in
         (k, reg Gir_hook.Step k.gk_step, reg Gir_hook.Load k.gk_load, reg Gir_hook.Dump k.gk_dump))
-      [ ("genc", genc fuel p); ("genh", genh fuel p) ]
+      [ ("genc", genc fuel p); ("genh", genh_checked fuel p) ]
   in
   let ran = ref 0 and bailed = ref 0 and ticked = ref 0 and cran = ref 0 and cticked = ref 0 and cadd = ref 0 in
   let carried (k, fstep, fload, fdump) state inputs =

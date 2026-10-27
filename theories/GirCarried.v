@@ -207,7 +207,7 @@ Proof.
   - injection Hf as <-. exists []. auto.
   - destruct (foldr_go G rho _ (GL []) gs) as [a|] eqn:Ea; [| discriminate].
     destruct (IH a eq_refl) as [vss [-> Hv]].
-    destruct g as [| | | | l | | | | |]; cbn in Hf; try discriminate.
+    destruct g as [| | | | l | | | | | |]; cbn in Hf; try discriminate.
     destruct (row_dec ts l) as [vs|] eqn:Ed; [| discriminate]. cbn in Hf. injection Hf as <-.
     exists (vs :: vss). split; [reflexivity |]. cbn. rewrite (row_dec_decs _ _ _ Ed), Hv. reflexivity.
 Qed.

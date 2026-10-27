@@ -74,8 +74,8 @@ Proof.
   set (m := ((lo + hi) / 2)%Z) in *.
   destruct (nth_error gs (Z.to_nat m)) as [x|] eqn:Ex; [| discriminate].
   destruct (all_some_nth_error _ _ _ _ _ Hv Ex) as [vsm [Rx Nm]].
-  destruct x as [| | | | l | | | | |]; try discriminate. cbn [row_args] in Rx.
-  destruct kg as [| | | | lk | | | | |]; try discriminate. cbn [row_args] in Dk.
+  destruct x as [| | | | l | | | | | |]; try discriminate. cbn [row_args] in Rx.
+  destruct kg as [| | | | lk | | | | | |]; try discriminate. cbn [row_args] in Dk.
   cbn in Hb. rewrite Rx, Dk in Hb. cbn in Hb.
   assert (Hbel : forall b, Z.ltb (cmp_int (vals_cmp vsm kv)) 0 = b -> rbelow kv vsm = b).
   { intros b <-. unfold rbelow. rewrite cmp_int_lt. destruct (vals_cmp vsm kv); reflexivity. }
@@ -148,8 +148,8 @@ Proof.
     rewrite (proj2 (Z.leb_le 0 lo)) in Hg by lia.
     destruct (nth_error gs (Z.to_nat lo)) as [x|] eqn:Ex; [| discriminate].
     destruct (all_some_nth_error _ _ _ _ _ Hv Ex) as [vsx [Rx Nx]].
-    destruct x as [| | | | l | | | | |]; try discriminate. cbn [row_args] in Rx.
-    destruct kg as [| | | | lk | | | | |]; try discriminate. cbn [row_args] in Dk.
+    destruct x as [| | | | l | | | | | |]; try discriminate. cbn [row_args] in Rx.
+    destruct kg as [| | | | lk | | | | | |]; try discriminate. cbn [row_args] in Dk.
     cbn in Hg. rewrite Rx, Dk in Hg. cbn in Hg. injection Hg as <-.
     f_equal.
     destruct (in_dec (list_eq_dec value_eq_dec) kv vss) as [Hin | Hnin].
@@ -278,7 +278,7 @@ Proof.
         unfold dI in GvI.
         assert (Hl : exists ml, geval G [] (XPrim (PMergeRows ts) [enc_rows i ts; da]) = Some (GL ml)).
         { unfold not_in in GvI. rewrite geval_foldr in GvI.
-          destruct (geval G [] (XPrim (PMergeRows ts) [enc_rows i ts; da])) as [[| | | | | | | ml | |]|];
+          destruct (geval G [] (XPrim (PMergeRows ts) [enc_rows i ts; da])) as [[| | | | | | | ml | | |]|];
             try discriminate; eauto. }
         destruct Hl as [ml Hl].
         rewrite geval_prim in Hl. cbn [gevals] in Hl.

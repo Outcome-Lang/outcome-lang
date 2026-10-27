@@ -41,6 +41,7 @@ theories/GirGen.v
 theories/GirProof.v
 theories/GirCarried.v
 theories/GirInPlace.v
+theories/GirFrame.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
