@@ -29,6 +29,7 @@ void ol_set_wake(void (*f)(void));
 }
 
 #ifdef _WIN32
+#include <shlobj.h>
 #include <cstdio>
 #include <fcntl.h>
 #include <io.h>
@@ -807,6 +808,40 @@ extern "C" value ol_open_url(value url) {
   const char *argv[] = {"open", String_val(url), nullptr};
 #else
   const char *argv[] = {"xdg-open", String_val(url), nullptr};
+#endif
+  pid_t pid;
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);
+#endif
+  return Val_unit;
+}
+
+// A file or folder in the system's file manager: a folder opens, a file's
+// folder opens with it selected. The caller checks the path exists.
+extern "C" value ol_reveal(value vpath, value vdir) {
+  std::string path = String_val(vpath);
+  bool dir = Bool_val(vdir);
+#ifdef _WIN32
+  for (char &c : path)
+    if (c == '/') c = '\\';
+  std::wstring w = wide(path.c_str());
+  if (dir) ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  else {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(w.c_str())) {
+      SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+      ILFree(item);
+    }
+  }
+#else
+#ifdef __APPLE__
+  const char *argv[] = {"open", dir ? path.c_str() : "-R", dir ? nullptr : path.c_str(), nullptr};
+#else
+  std::string folder = path;
+  if (!dir) {
+    size_t i = folder.find_last_of('/');
+    folder = i == std::string::npos ? "." : (i == 0 ? "/" : folder.substr(0, i));
+  }
+  const char *argv[] = {"xdg-open", folder.c_str(), nullptr};
 #endif
   pid_t pid;
   if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);

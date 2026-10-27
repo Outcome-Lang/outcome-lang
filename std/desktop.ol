@@ -109,6 +109,10 @@
 // ol-maximized while the window is maximized.
 //
 // The OS:
+//   reveal(rid, path)                show a file or folder in the system's file
+//                                    manager (Explorer, Finder, the Linux one):
+//                                    a folder opens, a file's folder opens with
+//                                    it selected; an absolute path that exists
 //   open_url(rid, url)               open a web page (http or https only) in the
 //                                    system's browser
 //   browser(id, url)                 a browser window of the app's own (the
@@ -156,6 +160,7 @@ input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)
+output reveal(rid: int, path: str)
 input  cli(rid: int, conn: int, words: str)
 output cli_reply(rid: int, conn: int, text: str)
 output read_text(rid: int, id: int, path: str)

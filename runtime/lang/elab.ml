@@ -2208,6 +2208,7 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
     ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
     ("open_url", (ROutput, [ TyInt; TyStr ]), "output open_url(rid: int, url: str)");
+    ("reveal", (ROutput, [ TyInt; TyStr ]), "output reveal(rid: int, path: str)");
     ("browser", (ROutput, [ TyInt; TyStr ]), "output browser(id: int, url: str)");
     ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
     ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");

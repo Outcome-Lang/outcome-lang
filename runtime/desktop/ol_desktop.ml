@@ -60,6 +60,7 @@ external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
 external wv_window : int -> string -> unit = "ol_wv_window"
 external open_url : string -> unit = "ol_open_url"
 external clipboard_text : unit -> string = "ol_clipboard_text"
+external reveal_native : string -> bool -> unit = "ol_reveal"
 external wv_navigate : int -> string -> unit = "ol_wv_navigate"
 external wv_quit : unit -> unit = "ol_wv_quit"
 external stamp_icon : string -> string -> bool = "ol_stamp_icon"
@@ -768,6 +769,14 @@ let flush_titles () =
     procs
 
 (* a web page in the system's browser: only http and https *)
+(* reveal(rid, path): an absolute path that exists, without control characters *)
+let reveal path =
+  let absolute = (String.length path > 0 && path.[0] = '/') || (String.length path > 2 && path.[1] = ':') in
+  if absolute && (not (String.exists (fun c -> Char.code c < 32) path)) && Sys.file_exists path then
+    (* a background run (tests) opens no window of the file manager's: it says so *)
+    if Sys.getenv_opt "OL_DESKTOP_BACKGROUND" <> None then Printf.printf "reveal %s\n%!" path
+    else reveal_native path (Sys.is_directory path)
+
 let open_web url =
   let low = String.lowercase_ascii url in
   let starts p = String.length low >= String.length p && String.sub low 0 (String.length p) = p in
@@ -1172,6 +1181,7 @@ let tick ?viewer (given : (string * C.value list) list) =
            wv_pick_folder (match viewer with Some w -> w | None -> -1) (ticket key) t
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
+      List.iter (function [ _; C.VStr p ] -> reveal p | _ -> ()) (rows "reveal");
       List.iter
         (function
           | [ _; C.VInt conn; C.VStr t ] -> cli_answered := true; Option.iter (fun conn -> cli_reply conn t) (small conn)
