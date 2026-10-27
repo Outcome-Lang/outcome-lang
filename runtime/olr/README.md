@@ -137,27 +137,39 @@ measurements, where the time goes, and in detail what could close the rest.
 
 ## Not done (yet)
 
-Text selection outside terminals, `title` tooltips, transitions and
-animations, images other than SVG masks (`mask: url("data:image/svg+xml,...")`,
-drawn as icons in the background's color), backdrop filters, `transform`
-other than `translate`, `z-index` (absolutely positioned boxes are painted
-over the rest), `direction: rtl`, floats, tables (drawn as blocks), `@media`,
-dithered gradients, wide (CJK, emoji) characters in terminals, and widgets
-other than terminals. Only Windows has a native window so far.
+Text selection outside terminals, `title` tooltips, transitions, images
+other than SVG masks (`mask: url("data:image/svg+xml,...")`, drawn as icons
+in the background's color), `transform` other than `translate`, `z-index`
+(absolutely positioned boxes are painted over the rest), `direction: rtl`,
+floats, `@media`, table border spacing and borders between cells, dithered
+gradients, wide (CJK, emoji) characters in terminals, and widgets other than
+terminals, text fields and selects. Only Windows has a native window so far.
 
 Drawn as a browser draws them (checked box by box against Chromium on
 terminol's screens: `vis_geo.sh` in the session notes): linear and radial
-gradients, blurred box shadows, inset rings, dashed and dotted borders, font
-weights (a variable font's exact weight) and italic, letter spacing, margins
-that collapse (between siblings, through a box's bottom, through empty
-blocks), a font's own normal line height, a space between a run of text and
-the element after it, `repeat(auto-fill, ...)` grid columns, flex columns
-that a min-height makes taller, a scroll bar's room, percentage insets,
-`autofocus` on an element as it appears.
+gradients, blurred box shadows, inset rings, backdrop blur, dashed and dotted
+borders, font weights (a variable font's exact weight) and italic, letter
+spacing, margins that collapse (between siblings, through a box's bottom,
+through empty blocks), a font's own normal line height, a space between a run
+of text and the element after it, `repeat(auto-fill, ...)` grid columns, a
+grid's implicit rows stretching as auto tracks do, flex columns that a
+min-height makes taller, `align-items: baseline` (first baselines), a scroll
+bar's room, percentage insets, `autofocus` on an element as it appears,
+`:nth-child(An+B)`, tables (automatic layout: rows as grid rows on the
+table's columns, `colspan`), `white-space: pre` and `pre-wrap` (newlines
+break the line in the flow around the text, runs of spaces kept), a line
+break after a hyphen, `<textarea rows>`, `<select>` (its chosen option, and a
+native menu to pick one), and CSS animations of opacity, an outer box-shadow
+and `translate()` from `@keyframes` (repeating ones from the clock, one-off
+ones from when their box appears; the host draws a frame when olr asks:
+`anim_wake`, and the window draws again only where its display list changed).
 
 Known approximations: an absolutely positioned box is placed against its
 parent, not its nearest positioned ancestor (`position: fixed` and
 `relative` offsets are not applied); a first child's top margin does not
-collapse through its parent's top; `white-space: pre` text keeps its line
-breaks in one layout line; intrinsic flex bases ignore percentage widths;
-flex items grow by their unwrapped heights in a column.
+collapse through its parent's top; an inline element is one box in its line
+(its text wraps inside it), except one holding only text with a forced
+break; intrinsic flex bases ignore percentage widths; flex items grow by
+their unwrapped heights in a column (a header whose text wraps leaves the
+growing item below it a line too tall); a table without a width fills its
+container; dashes are evened out round the whole box, not side by side.
