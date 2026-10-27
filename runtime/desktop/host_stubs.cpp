@@ -27,6 +27,13 @@ extern "C" {
 void ol_push_event(int kind, int h, const char *data, size_t len, int code);
 }
 
+#include <chrono>
+
+// a steady clock in seconds, for timings (the traces)
+extern "C" value ol_clock(value) {
+  return caml_copy_double(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 #ifdef _WIN32
 #include <commctrl.h>
 #include <shellapi.h>

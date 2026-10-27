@@ -528,6 +528,7 @@ let utf8_fix s =
 
 let vstr s = C.VStr (utf8_fix s)
 let now () = Unix.gettimeofday ()
+external pclock : unit -> float = "ol_clock"
 let t_started = now ()
 let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
 
@@ -1230,20 +1231,29 @@ let terms_in page =
 
 (* the terminals' boxes, each drawn by the host, with what the element shows
    behind it *)
-let with_terms page =
-  let ts = terms_in page in
+let mark_light page ts =
   List.iter
     (fun ((k, y), id) ->
       if List.mem ("pattr", [ C.VStr k; C.VInt y; C.VStr "theme"; C.VStr "light" ]) page then Hashtbl.replace light_terms id ()
       else Hashtbl.remove light_terms id)
-    ts;
-  page
-  @ List.map
-      (fun ((k, y), id) ->
-        ( "pattr",
-          [ C.VStr k; C.VInt y; vstr "style";
-            vstr (Printf.sprintf "background-color: %s; color: %s" (rgb ~id (-1) ~fg:false) (rgb ~id (-1) ~fg:true)) ] ))
-      ts
+    ts
+
+let term_styles ts =
+  List.map
+    (fun ((k, y), id) ->
+      ( "pattr",
+        [ C.VStr k; C.VInt y; vstr "style";
+          vstr (Printf.sprintf "background-color: %s; color: %s" (rgb ~id (-1) ~fg:false) (rgb ~id (-1) ~fg:true)) ] ))
+    ts
+
+let with_terms page =
+  let ts = terms_in page in
+  mark_light page ts;
+  page @ term_styles ts
+
+(* each window's renderer page, by the app's page it came from: the same
+   list while neither it nor its terminals' colours change *)
+let page_memo = Hashtbl.create 4
 
 (* what the renderer said of the terminals: their sizes, and what was typed into them *)
 (* a window is being resized (between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE),
@@ -1395,7 +1405,12 @@ let measure_all g =
 let ascii_measured = ref false
 let css_scanned = ref ""
 
+let premeasured = ref []
+
 let premeasure ~css page =
+  (* a page already scanned has nothing new *)
+  if page != !premeasured then begin
+  premeasured := page;
   if not !ascii_measured then begin
     ascii_measured := true;
     for c = 32 to 126 do measure_all (String.make 1 (Char.chr c)) done
@@ -1431,6 +1446,7 @@ let premeasure ~css page =
         end)
       css
   end
+  end
 
 let rtrace = Sys.getenv_opt "OL_NATIVE_TRACE" <> None
 
@@ -1446,9 +1462,9 @@ let page_facts out =
    outputs, and the app's events from all of them. *)
 let olr_draw ?(defer = false) wid ~size ~page ~event =
   let rw = rwin_of wid in
-  let t0 = now () in
+  let t0 = pclock () in
   let prog = (Lazy.force olr).Olart.prog in
-  if rtrace && rw.fresh then Printf.printf "olr decoded: %.1f ms\n%!" ((now () -. t0) *. 1000.);
+  if rtrace && rw.fresh then Printf.printf "olr decoded: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
   let measure_needs out =
     List.iter
       (fun ((r, vs) : C.fact) ->
@@ -1459,10 +1475,10 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
         | _ -> ())
       out
   in
-  let t0 = now () in
+  let t0 = pclock () in
   let css = if rw.fresh then shell_css () else !css_scanned in
   premeasure ~css page;
-  if rtrace then Printf.printf "olr glyphs measured: %.1f ms (%d)\n%!" ((now () -. t0) *. 1000.) (Hashtbl.length glyph_w);
+  if rtrace then Printf.printf "olr glyphs measured: %.1f ms (%d)\n%!" ((pclock () -. t0) *. 1000.) (Hashtbl.length glyph_w);
   let rec go n ev acc =
     let r = vint (next_rid ()) in
     let w, h = size in
@@ -1476,7 +1492,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
            rw.sent_glyphs <- Hashtbl.length glyph_w;
            ("glyphs_sent", []) :: Hashtbl.fold (fun (f, g) gw l -> ("glyph", [ vint f; vstr g; vint gw ]) :: l) glyph_w []
          end)
-      @ (if rw.sent_page = Some page then []
+      @ (if (match rw.sent_page with Some p -> p == page || p = page | None -> false) then []
          else begin
            rw.sent_page <- Some page;
            ("page_sent", []) :: page
@@ -1498,12 +1514,12 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
       match rw.ist with
       | Some i -> i
       | None ->
-          let t0 = now () in
+          let t0 = pclock () in
           let i = C.ist_new fuel prog (C.add_facts (Lazy.force olr).Olart.init []) in
-          if rtrace then Printf.printf "olr state made: %.1f ms\n%!" ((now () -. t0) *. 1000.);
+          if rtrace then Printf.printf "olr state made: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
           i
     in
-    let t0 = now () in
+    let t0 = pclock () in
     match C.ist_tick i inputs with
     | None ->
         prerr_endline "olr: a tick did not reach a fixpoint";
@@ -1512,7 +1528,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
         rw.ist <- Some i';
         rw.fresh <- false;
         if rtrace then
-          Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((now () -. t0) *. 1000.) (List.length out);
+          Printf.printf "olr tick (window %d): %.1f ms, %d outputs\n%!" wid ((pclock () -. t0) *. 1000.) (List.length out);
         let mine ((r, _) : C.fact) =
           (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
           || r = "widget_wheel" || r = "widget_pointer"
@@ -1597,8 +1613,8 @@ let in_layer ly z ~y ~clip:(c0, c1, c2, c3) =
       let c0, c1, c2, c3 = c in
       if c0 >= c2 || c1 >= c3 then None else Some (y - d, c)
 
-let display_ops out =
-  let ly = layers_of out in
+let display_ops ?ly out =
+  let ly = match ly with Some ly -> ly | None -> layers_of out in
   let i = function C.VInt z -> Z.to_int z | C.VBool b -> if b then 1 else 0 | _ -> 0 in
   let s = string_of_int in
   let ops =
@@ -1640,9 +1656,9 @@ let shown : (int, ((Z.t * int) * string) list * (int * Z.t * int * int * (int * 
   Hashtbl.create 4
 
 (* the terminals the renderer placed on a page *)
-let placed_terms page rout =
-  let ts = terms_in page in
-  let ly = layers_of rout in
+let placed_terms ?ts ?ly page rout =
+  let ts = match ts with Some ts -> ts | None -> terms_in page in
+  let ly = match ly with Some ly -> ly | None -> layers_of rout in
   List.filter_map
     (fun ((r, vs) : C.fact) ->
       match (r, vs) with
@@ -1661,7 +1677,7 @@ let placed_terms page rout =
 
 (* Widgets other than terminals draw with JavaScript, which runs only in the
    web view: their boxes say so *)
-let widget_notes page rout =
+let widget_notes ?(ts = []) page rout =
   let tag_of k y =
     List.find_map
       (function "pnode", [ C.VStr k'; C.VInt y'; _; _; _; C.VStr t ] when k' = k && Z.equal y' y -> Some t | _ -> None)
@@ -1671,7 +1687,7 @@ let widget_notes page rout =
     (fun ((r, vs) : C.fact) ->
       match (r, vs) with
       | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; C.VInt w; C.VInt h; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
-        when Z.to_int w > 4000 && Z.to_int h > 3000 -> (
+        when Z.to_int w > 4000 && Z.to_int h > 3000 && not (List.mem_assoc (k, y) ts) -> (
           match tag_of k y with
           | Some t when t <> "ol-term" ->
               let msg = Printf.sprintf "<%s> is drawn by a script, which runs in the web view: open the app without --native to see it" t in
@@ -1695,9 +1711,9 @@ let compose (ops, terms) =
 let paint wid =
   match Hashtbl.find_opt shown wid with
   | Some sh ->
-      let t0 = now () in
+      let t0 = pclock () in
       let l = compose sh in
-      let t1 = now () in
+      let t1 = pclock () in
       (* OL_NATIVE_DLIST=FILE (tests): the last display list drawn *)
       (match Sys.getenv_opt "OL_NATIVE_DLIST" with
        | Some f -> Out_channel.with_open_bin f (fun oc -> output_string oc l)
@@ -1705,7 +1721,7 @@ let paint wid =
       nw_paint wid l;
       if rtrace then
         Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms\n%!" ((t1 -. t0) *. 1000.) (String.length l)
-          ((now () -. t1) *. 1000.)
+          ((pclock () -. t1) *. 1000.)
   | None -> ()
 
 (* the terminals printed: each window shows them again, as they are now *)
@@ -1720,10 +1736,10 @@ let regions_of out =
 "
     (List.filter_map
        (fun ((r, vs) : C.fact) ->
-         let nums = List.map (function C.VInt z -> Z.to_string z | _ -> "0") vs in
+         let nums () = List.map (function C.VInt z -> Z.to_string z | _ -> "0") vs in
          match r with
-         | "drag_area" -> Some (String.concat " " ("D" :: nums))
-         | "no_drag" -> Some (String.concat " " ("N" :: nums))
+         | "drag_area" -> Some (String.concat " " ("D" :: nums ()))
+         | "no_drag" -> Some (String.concat " " ("N" :: nums ()))
          | _ -> None)
        out)
 
@@ -1744,21 +1760,56 @@ let window_page wid =
 let last_rout : (int, C.fact list) Hashtbl.t = Hashtbl.create 4
 
 let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
-  let t0 = now () in
+  let t0 = pclock () in
   match window_page w.wid with
   | None -> []
   | Some out ->
-      if rtrace then Printf.printf "page: %.1f ms\n%!" ((now () -. t0) *. 1000.);
+      if rtrace then Printf.printf "page: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
-      let page = page_facts out in
-      let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:(with_terms page) ~event:(st @ event) in
+      let page, ts, tpage =
+        match Hashtbl.find_opt page_memo w.wid with
+        | Some (o, page, ts, sty, tpage) when o == out ->
+            let sty' = term_styles ts in
+            if sty' = sty then (page, ts, tpage)
+            else begin
+              let tpage = page @ sty' in
+              Hashtbl.replace page_memo w.wid (out, page, ts, sty', tpage);
+              (page, ts, tpage)
+            end
+        | _ ->
+            let page = page_facts out in
+            let ts = terms_in page in
+            mark_light page ts;
+            let sty = term_styles ts in
+            let tpage = page @ sty in
+            Hashtbl.replace page_memo w.wid (out, page, ts, sty, tpage);
+            (page, ts, tpage)
+      in
+      let tq = pclock () in
+      let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:tpage ~event:(st @ event) in
+      let ta = pclock () in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
       Hashtbl.replace last_rout w.wid rout;
-      Hashtbl.replace shown w.wid (display_ops rout @ widget_notes page rout, placed_terms page rout);
-      nw_regions w.wid (regions_of rout);
-      let t1 = now () in
+      let tb = pclock () in
+      let ly = layers_of rout in
+      let dops = display_ops ~ly rout in
+      let tc = pclock () in
+      let wn = widget_notes ~ts page rout in
+      let td = pclock () in
+      let pt = placed_terms ~ts ~ly page rout in
+      let te = pclock () in
+      Hashtbl.replace shown w.wid (dops @ wn, pt);
+      let rg = regions_of rout in
+      let tf = pclock () in
+      nw_regions w.wid rg;
+      let t1 = pclock () in
+      if rtrace then
+        Printf.printf "  host: before %.2f, draw %.2f, terms %.2f, ops %.2f, notes %.2f, placed %.2f, regions %.2f + %.2f ms
+%!" ((tq -. t0) *. 1000.)
+          ((ta -. tq) *. 1000.) ((tb -. ta) *. 1000.) ((tc -. tb) *. 1000.) ((td -. tc) *. 1000.) ((te -. td) *. 1000.)
+          ((tf -. te) *. 1000.) ((t1 -. tf) *. 1000.);
       paint w.wid;
-      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((now () -. t1) *. 1000.) ((now () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
+      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((pclock () -. t1) *. 1000.) ((pclock () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
       let rw = rwin_of w.wid in
       if rw.again_due && depth < 4 then begin
