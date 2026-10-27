@@ -67,7 +67,6 @@ Definition rule_K (r : rule) : nat :=
     function of the fact of [x] the literal matched, so the rule makes at
     most as many facts as [x] has ([agg_count_le]). *)
 Definition pis (y : string) (p : pat) : bool := match p with PVar z => String.eqb z y | _ => false end.
-Definition lbinds (l : literal) : list string := match l with LBind x _ | LIn x _ => [x] | _ => [] end.
 
 Fixpoint key_lit (ys : list string) (ls : list literal) : option (rel * list pat) :=
   match ls with
@@ -190,58 +189,9 @@ Proof.
   - cbn [orb] in H. apply IH, H.
 Qed.
 
-Lemma lookup_cons_other : forall (E : env) x v y, x <> y -> lookup ((x, v) :: E) y = lookup E y.
-Proof. intros E x v y H. cbn [lookup]. destruct (String.eqb y x) eqn:Ey; [apply String.eqb_eq in Ey; congruence | reflexivity]. Qed.
 
-Lemma match_pats_keep : forall ps vs E E', match_pats E ps vs = Some E' -> forall y v, lookup E y = Some v -> lookup E' y = Some v.
-Proof.
-  induction ps as [|p ps IH]; intros vs E E' H y v Hy; destruct vs as [|w vs]; cbn [match_pats] in H; try discriminate.
-  - injection H as <-. exact Hy.
-  - destruct p as [x | | c].
-    + destruct (lookup E x) as [v'|] eqn:Ex.
-      * destruct (value_eqb v' w); [| discriminate]. exact (IH vs E E' H y v Hy).
-      * apply (IH vs ((x, w) :: E) E' H y v). rewrite lookup_cons_other; [exact Hy | intros <-; congruence].
-    + exact (IH vs E E' H y v Hy).
-    + destruct (value_eqb c w); [| discriminate]. exact (IH vs E E' H y v Hy).
-Qed.
 
-Lemma match_pats_at : forall ps vs E E', match_pats E ps vs = Some E' -> forall j y, nth_error ps j = Some (PVar y) ->
-  exists v, nth_error vs j = Some v /\ lookup E' y = Some v.
-Proof.
-  induction ps as [|p ps IH]; intros vs E E' H j y Hj; [destruct j; discriminate |].
-  destruct vs as [|w vs]; cbn [match_pats] in H; [discriminate |].
-  destruct j as [|j]; cbn [nth_error] in Hj |- *.
-  - injection Hj as ->. exists w. split; [reflexivity |].
-    destruct (lookup E y) as [v'|] eqn:Ey.
-    + destruct (value_eqb v' w) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst v'.
-      exact (match_pats_keep ps vs E E' H y w Ey).
-    + apply (match_pats_keep ps vs ((y, w) :: E) E' H y w). cbn [lookup]. rewrite String.eqb_refl. reflexivity.
-  - destruct p as [x | | c].
-    + destruct (lookup E x) as [v'|]; [destruct (value_eqb v' w); [| discriminate] |]; eapply IH; eauto.
-    + eapply IH; eauto.
-    + destruct (value_eqb c w); [| discriminate]. eapply IH; eauto.
-Qed.
 
-(** A variable no later literal binds keeps its value. *)
-Lemma ebix_keep : forall rels srels ix d ls E E', In E' (eval_body_ix rels srels ix d ls E) ->
-  forall y v, (forall l, In l ls -> ~ In y (lbinds l)) -> lookup E y = Some v -> lookup E' y = Some v.
-Proof.
-  induction ls as [|l ls IH]; intros E E' Hin y v Hb Hy; cbn [eval_body_ix] in Hin.
-  - destruct Hin as [<- | []]. exact Hy.
-  - assert (Hb' : forall l', In l' ls -> ~ In y (lbinds l')) by (intros l' H'; apply Hb; right; exact H').
-    destruct l as [r ps | r ps | x e | e | x e].
-    + apply in_flat_map in Hin as [f [_ Hf]]. destruct (String.eqb (fst f) r); [| contradiction].
-      destruct (match_pats E ps (snd f)) as [E1|] eqn:Em; [| contradiction].
-      exact (IH E1 E' Hf y v Hb' (match_pats_keep ps (snd f) E E1 Em y v Hy)).
-    + destruct (existsb _ _); [contradiction | exact (IH E E' Hin y v Hb' Hy)].
-    + destruct (eval E e) as [w|]; [| contradiction]. apply (IH _ E' Hin y v Hb').
-      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
-    + destruct (eval E e) as [w|]; [| contradiction]. destruct w; try contradiction.
-      destruct b; [exact (IH E E' Hin y v Hb' Hy) | contradiction].
-    + destruct (eval E e) as [w|]; [| contradiction]. apply in_flat_map in Hin as [u [_ Hin]].
-      apply (IH _ E' Hin y v Hb').
-      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
-Qed.
 
 (** A solution's values of a positive literal's variables are those of a fact it matched. *)
 Lemma ebix_src : forall rels srels ix d ls E E' x ps, In E' (eval_body_ix rels srels ix d ls E) -> In (LPos x ps) ls ->

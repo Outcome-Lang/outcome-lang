@@ -12,7 +12,7 @@
     each multiplied by the cost of what follows ([rexec_c_le]). *)
 
 From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Cost Bound Incr Plan CostBase CostMap CostRmap CostExpr.
+From OC Require Import Types Order Expr Rules Safety Cost Bound Incr Plan CostBase CostMap CostRmap CostExpr ShowInj.
 Import ListNotations.
 Set Default Timeout 120.
 
@@ -583,6 +583,203 @@ Proof.
   destruct (String.eqb x y) eqn:Ex; [apply String.eqb_eq in Ex; left; congruence | right; apply IH, E].
 Qed.
 
+(** ** Environments through a body *)
+
+Definition lbinds (l : literal) : list string := match l with LBind x _ | LIn x _ => [x] | _ => [] end.
+
+Lemma lookup_cons_other : forall (E : env) x v y, x <> y -> lookup ((x, v) :: E) y = lookup E y.
+Proof. intros E x v y H. cbn [lookup]. destruct (String.eqb y x) eqn:Ey; [apply String.eqb_eq in Ey; congruence | reflexivity]. Qed.
+
+Lemma match_pats_keep : forall ps vs E E', match_pats E ps vs = Some E' -> forall y v, lookup E y = Some v -> lookup E' y = Some v.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' H y v Hy; destruct vs as [|w vs]; cbn [match_pats] in H; try discriminate.
+  - injection H as <-. exact Hy.
+  - destruct p as [x | | c].
+    + destruct (lookup E x) as [v'|] eqn:Ex.
+      * destruct (value_eqb v' w); [| discriminate]. exact (IH vs E E' H y v Hy).
+      * apply (IH vs ((x, w) :: E) E' H y v). rewrite lookup_cons_other; [exact Hy | intros <-; congruence].
+    + exact (IH vs E E' H y v Hy).
+    + destruct (value_eqb c w); [| discriminate]. exact (IH vs E E' H y v Hy).
+Qed.
+
+Lemma match_pats_at : forall ps vs E E', match_pats E ps vs = Some E' -> forall j y, nth_error ps j = Some (PVar y) ->
+  exists v, nth_error vs j = Some v /\ lookup E' y = Some v.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' H j y Hj; [destruct j; discriminate |].
+  destruct vs as [|w vs]; cbn [match_pats] in H; [discriminate |].
+  destruct j as [|j]; cbn [nth_error] in Hj |- *.
+  - injection Hj as ->. exists w. split; [reflexivity |].
+    destruct (lookup E y) as [v'|] eqn:Ey.
+    + destruct (value_eqb v' w) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst v'.
+      exact (match_pats_keep ps vs E E' H y w Ey).
+    + apply (match_pats_keep ps vs ((y, w) :: E) E' H y w). cbn [lookup]. rewrite String.eqb_refl. reflexivity.
+  - destruct p as [x | | c].
+    + destruct (lookup E x) as [v'|]; [destruct (value_eqb v' w); [| discriminate] |]; eapply IH; eauto.
+    + eapply IH; eauto.
+    + destruct (value_eqb c w); [| discriminate]. eapply IH; eauto.
+Qed.
+
+(** A variable no later literal binds keeps its value. *)
+Lemma ebix_keep : forall rels srels ix d ls E E', In E' (eval_body_ix rels srels ix d ls E) ->
+  forall y v, (forall l, In l ls -> ~ In y (lbinds l)) -> lookup E y = Some v -> lookup E' y = Some v.
+Proof.
+  induction ls as [|l ls IH]; intros E E' Hin y v Hb Hy; cbn [eval_body_ix] in Hin.
+  - destruct Hin as [<- | []]. exact Hy.
+  - assert (Hb' : forall l', In l' ls -> ~ In y (lbinds l')) by (intros l' H'; apply Hb; right; exact H').
+    destruct l as [r ps | r ps | x e | e | x e].
+    + apply in_flat_map in Hin as [f [_ Hf]]. destruct (String.eqb (fst f) r); [| contradiction].
+      destruct (match_pats E ps (snd f)) as [E1|] eqn:Em; [| contradiction].
+      exact (IH E1 E' Hf y v Hb' (match_pats_keep ps (snd f) E E1 Em y v Hy)).
+    + destruct (existsb _ _); [contradiction | exact (IH E E' Hin y v Hb' Hy)].
+    + destruct (eval E e) as [w|]; [| contradiction]. apply (IH _ E' Hin y v Hb').
+      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+    + destruct (eval E e) as [w|]; [| contradiction]. destruct w; try contradiction.
+      destruct b; [exact (IH E E' Hin y v Hb' Hy) | contradiction].
+    + destruct (eval E e) as [w|]; [| contradiction]. apply in_flat_map in Hin as [u [_ Hin]].
+      apply (IH _ E' Hin y v Hb').
+      rewrite lookup_cons_other; [exact Hy | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+Qed.
+
+(** A guard holds where it is evaluated; what is bound there and not bound
+    again since keeps its value. *)
+Lemma ebix_guard : forall rels srels ix d ls E E' e, In E' (eval_body_ix rels srels ix d ls E) -> In (LGuard e) ls ->
+  exists Eg, eval Eg e = Some (VBool true) /\
+    forall z v, lookup E z = Some v -> (forall l, In l ls -> ~ In z (lbinds l)) -> lookup Eg z = Some v.
+Proof.
+  induction ls as [|l ls IH]; intros E E' e Hin Hl; [destruct Hl |]. cbn [eval_body_ix] in Hin.
+  assert (Tail : forall E1, In E' (eval_body_ix rels srels ix d ls E1) -> In (LGuard e) ls ->
+            (forall z v, lookup E z = Some v -> (forall l', In l' (l :: ls) -> ~ In z (lbinds l')) -> lookup E1 z = Some v) ->
+            exists Eg, eval Eg e = Some (VBool true) /\
+              forall z v, lookup E z = Some v -> (forall l', In l' (l :: ls) -> ~ In z (lbinds l')) -> lookup Eg z = Some v).
+  { intros E1 H1 H2 K. destruct (IH E1 E' e H1 H2) as [Eg [Ge Gk]]. exists Eg. split; [exact Ge |].
+    intros z v Hz Hb. apply Gk; [apply K; assumption | intros l' H'; apply Hb; right; exact H']. }
+  destruct l as [r ps | r ps | x a | a | x a].
+  - destruct Hl as [El | Hl]; [discriminate |].
+    apply in_flat_map in Hin as [f [_ Hin]]. destruct (String.eqb (fst f) r); [| contradiction].
+    destruct (match_pats E ps (snd f)) as [E1|] eqn:Em; [| contradiction].
+    apply (Tail E1 Hin Hl). intros z v Hz _. exact (match_pats_keep ps (snd f) E E1 Em z v Hz).
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (existsb _ _); [contradiction |]. apply (Tail E Hin Hl). auto.
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (eval E a) as [w|]; [| contradiction]. apply (Tail _ Hin Hl). intros z v Hz Hb.
+    rewrite lookup_cons_other; [exact Hz | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+  - destruct (eval E a) as [w|] eqn:Ea; [| contradiction]. destruct w; try contradiction. destruct b; [| contradiction].
+    destruct Hl as [El | Hl].
+    + injection El as ->. exists E. split; [exact Ea | auto].
+    + apply (Tail E Hin Hl). auto.
+  - destruct Hl as [El | Hl]; [discriminate |].
+    destruct (eval E a) as [w|]; [| contradiction]. apply in_flat_map in Hin as [u [_ Hin]].
+    apply (Tail _ Hin Hl). intros z v Hz Hb.
+    rewrite lookup_cons_other; [exact Hz | intros ->; exact (Hb _ (or_introl eq_refl) (or_introl eq_refl))].
+Qed.
+
+(** ** Pinned literals
+
+    A literal [r(y, ...)] whose first column is a key of [r], with a later
+    guard [s == y] or [s == show(y)] ([s] bound before it, neither bound again
+    after): of the facts it matches, at most one has solutions, since [s]
+    fixes [y]. *)
+Definition bvar (G : list (string * shape)) (z : string) : bool := match lookup G z with Some _ => true | None => false end.
+Definition nob (ls : list literal) (z : string) : bool := forallb (fun l => negb (existsb (String.eqb z) (lbinds l))) ls.
+Definition pexp (y : string) (e : expr) : bool :=
+  match e with EVar z => String.eqb z y | EUn OShow (EVar z) => String.eqb z y | _ => false end.
+Definition pin_of (G : list (string * shape)) (ls : list literal) (y : string) (l : literal) : bool :=
+  match l with
+  | LGuard (EBin OEq (EVar s) b) => bvar G s && nob ls s && pexp y b
+  | LGuard (EBin OEq a (EVar s)) => bvar G s && nob ls s && pexp y a
+  | _ => false
+  end.
+Definition pinned (kz : rel -> list (list nat)) (G : list (string * shape)) (r : rel) (ps : list pat) (ls : list literal) : bool :=
+  match ps with
+  | PVar y :: _ => existsb (fun K => match K with [0] => true | _ => false end) (kz r) && nob ls y && existsb (pin_of G ls y) ls
+  | _ => false
+  end.
+
+Lemma nob_spec : forall ls z, nob ls z = true -> forall l, In l ls -> ~ In z (lbinds l).
+Proof.
+  intros ls z H l Hl Hz. unfold nob in H. rewrite forallb_forall in H. specialize (H l Hl). apply negb_true_iff in H.
+  assert (existsb (String.eqb z) (lbinds l) = true) by (apply existsb_exists; exists z; split; [exact Hz | apply String.eqb_refl]).
+  congruence.
+Qed.
+
+Definition pshow (v : value) : option value := match v with VInt z => Some (VStr (show_int z)) | _ => None end.
+
+Lemma pexp_eval : forall y e E v, pexp y e = true -> lookup E y = Some v ->
+  (e = EVar y /\ eval E e = Some v) \/ (e = EUn OShow (EVar y) /\ eval E e = pshow v).
+Proof.
+  intros y e E v H Hv. destruct e as [z | cv ct0 | o a | o a d | a d | a | a | tr a | tl a | a x0 l y0 r0 | c a d | x0 a d | t | h tl | l i x0 acc body]; cbn [pexp] in H; try discriminate.
+  - apply String.eqb_eq in H. subst. left. split; [reflexivity | exact Hv].
+  - destruct o; try discriminate. destruct a as [z | cv ct0 | o a | o a d | a d | a | a | tr a | tl a | a x0 l y0 r0 | c a d | x0 a d | t | h tl | l i x0 acc body]; try discriminate. apply String.eqb_eq in H. subst. right.
+    split; [reflexivity |]. cbn [eval]. rewrite Hv. destruct v; reflexivity.
+Qed.
+
+Lemma pin_of_spec : forall G ls y l, pin_of G ls y l = true ->
+  exists s ge b, l = LGuard ge /\ bvar G s = true /\ nob ls s = true /\
+    (b = true -> forall E v vs, lookup E y = Some v -> lookup E s = Some vs -> eval E ge = Some (VBool true) -> vs = v) /\
+    (b = false -> forall E v vs, lookup E y = Some v -> lookup E s = Some vs -> eval E ge = Some (VBool true) -> pshow v = Some vs).
+Proof.
+  intros G ls y l H.
+  assert (Eq : forall E va vb, eval E (EBin OEq va vb) = Some (VBool true) ->
+             exists x1 x2, eval E va = Some x1 /\ eval E vb = Some x2 /\ x1 = x2).
+  { intros E va vb He. cbn [eval] in He. destruct (eval E va) as [x1|]; [| discriminate]. destruct (eval E vb) as [x2|]; [| discriminate].
+    cbn in He. injection He as He. exists x1, x2. split; [reflexivity | split; [reflexivity |]]. apply value_eqb_eq, He. }
+  destruct l as [| | | ge |]; try discriminate. cbn [pin_of] in H.
+  destruct ge as [| | | o a b | | | | | | | | | | | ]; try discriminate. destruct o; try discriminate.
+  destruct a as [s | cv ct0 | o1 a1 | o1 a1 d1 | a1 d1 | a1 | a1 | tr a1 | tl a1 | a1 x0 l1 y0 r0 | c1 a1 d1 | x0 a1 d1 | t1 | h1 tl1 | l1 i1 x0 acc1 body1].
+  2-15: destruct b as [s | cv' ct1 | o2 a2 | o2 a2 d2 | a2 d2 | a2 | a2 | tr' a2 | tl' a2 | a2 x1 l2 y1 r1 | c2 a2 d2 | x1 a2 d2 | t2 | h2 tl2 | l2 i2 x1 acc2 body2]; try discriminate;
+      apply andb_true_iff in H as [H Ha]; apply andb_true_iff in H as [Hs Hn];
+      eexists s, _, false; split; [reflexivity |]; split; [exact Hs |]; split; [exact Hn |];
+      split; intros Hk E0 w0 ws0 Hv Hvs He; destruct (Eq E0 _ _ He) as [x1 [x2 [E1 [E2 ->]]]]; cbn [eval] in E2; rewrite Hvs in E2;
+      injection E2 as <-; destruct (pexp_eval y _ E0 w0 Ha Hv) as [[Ee Eb] | [Ee Eb]]; try discriminate; congruence.
+  apply andb_true_iff in H as [H Hb]. apply andb_true_iff in H as [Hs Hn].
+    exists s, (EBin OEq (EVar s) b), (match b with EVar _ => true | _ => false end).
+    split; [reflexivity |]. split; [exact Hs |]. split; [exact Hn |].
+    split; intros Hk E0 w0 ws0 Hv Hvs He; destruct (Eq E0 _ _ He) as [x1 [x2 [E1 [E2 ->]]]]; cbn [eval] in E1; rewrite Hvs in E1;
+      injection E1 as <-; destruct (pexp_eval y b E0 w0 Hb Hv) as [[-> Eb] | [-> Eb]]; try discriminate; congruence.
+Qed.
+
+Lemma pshow_inj : forall a b c, pshow a = Some c -> pshow b = Some c -> a = b.
+Proof.
+  intros a b c H1 H2. destruct a; try discriminate. destruct b; try discriminate. cbn [pshow] in *.
+  rewrite <- H2 in H1. injection H1 as H1. f_equal. apply show_int_inj, H1.
+Qed.
+
+(** Of the facts a pinned literal matches, at most one has solutions. *)
+Lemma pin_unique : forall kz G r ps ls rels cx sv sg m os cx1 p cx2 f g,
+  pinned kz G r ps ls = true -> envb G (combine cx sv) sg -> length sv = length cx -> kfun kz m ->
+  ccols cx ps = (os, cx1) -> cbody rels cx1 ls = (p, cx2) ->
+  In f (rm_get m (VStr r)) -> In g (rm_get m (VStr r)) ->
+  (exists s1 x1 l1, exec_cols os sv (snd f) = Some s1 /\ rexec (resolve_plan m p) s1 = x1 :: l1) ->
+  (exists s2 x2 l2, exec_cols os sv (snd g) = Some s2 /\ rexec (resolve_plan m p) s2 = x2 :: l2) -> f = g.
+Proof.
+  intros kz G r ps ls rels cx sv sg m os cx1 p cx2 f g Hpin HE Hl Hkf Hcc Hcb Hfin Hgin Hf Hg.
+  unfold pinned in Hpin. destruct ps as [|[y | | c] ps']; try discriminate.
+  apply andb_true_iff in Hpin as [Hpin Hex]. apply andb_true_iff in Hpin as [HK Hny].
+  assert (HK' : In [0] (kz r)).
+  { apply existsb_exists in HK as [K [HK E]]. destruct K as [|[|j] [|k K]]; try discriminate. exact HK. }
+  apply existsb_exists in Hex as [l0 [Hl0 Hp0]].
+  destruct (pin_of_spec G ls y l0 Hp0) as [s [ge [bk [-> [Hs [Hns [Ht Hf']]]]]]].
+  unfold bvar in Hs. destruct (lookup G s) as [t|] eqn:Gs; [| discriminate].
+  destruct (HE s t Gs) as [vs [Hvs _]].
+  assert (Key : forall h : fact, (exists s1 x1 l1, exec_cols os sv (snd h) = Some s1 /\ rexec (resolve_plan m p) s1 = x1 :: l1) ->
+                exists v, nth_error (snd h) 0 = Some v /\ (bk = true -> vs = v) /\ (bk = false -> pshow v = Some vs)).
+  { intros h [s1 [x1 [l1 [Ex Er]]]].
+    destruct (ccols_correct (PVar y :: ps') cx sv (snd h) Hl) as [Cm Cl]. rewrite Hcc in Cm, Cl. cbn [fst snd] in Cm, Cl.
+    rewrite Ex in Cm. cbn [option_map] in Cm.
+    destruct (match_pats_at _ _ _ _ Cm 0 y eq_refl) as [v [Hv Hy]].
+    pose proof (match_pats_keep _ _ _ _ Cm s vs Hvs) as Hs1.
+    destruct (cbody_correct ls rels (body_rels ls) m cx1 s1 (Cl s1 Ex) (fun x Hx => proj2 (mem_iff x _) Hx)) as [Ce _].
+    rewrite Hcb in Ce. cbn [fst snd] in Ce. rewrite <- rexec_resolve, Er in Ce. cbn [map] in Ce.
+    assert (Hin : In (combine cx2 x1) (eval_body_ix rels (body_rels ls) (mk_index m []) [] ls (combine cx1 s1)))
+      by (rewrite Ce; left; reflexivity).
+    destruct (ebix_guard _ _ _ _ _ _ _ _ Hin Hl0) as [Eg [Ge Gk]].
+    pose proof (Gk y v Hy (nob_spec ls y Hny)) as Ey. pose proof (Gk s vs Hs1 (nob_spec ls s Hns)) as Es.
+    exists v. split; [exact Hv |]. split; intros Hb; [exact (Ht Hb Eg v vs Ey Es Ge) | exact (Hf' Hb Eg v vs Ey Es Ge)]. }
+  destruct (Key f Hf) as [vf [Nf [Tf Ff]]]. destruct (Key g Hg) as [vg [Ng [Tg Fg]]].
+  assert (Evg : vf = vg) by (destruct bk; [rewrite <- (Tf eq_refl), <- (Tg eq_refl); reflexivity | exact (pshow_inj _ _ _ (Ff eq_refl) (Fg eq_refl))]).
+  apply (Hkf r [0] f g HK' Hfin Hgin). cbn [kproj map]. rewrite Nf, Ng, Evg. reflexivity.
+Qed.
+
 Section Bound.
   (** Bounds on the map's relations, as [bexp]s, and the program's widest
       fact [A], longest name [L], longest slot list [K], one map operation
@@ -613,6 +810,9 @@ Section Bound.
                 (* and the first column a key: at most two candidates *)
                 Some (BAdd (BC 1) (BAdd (EC r) (BAdd (BMul (BC 2) (ROW r)) (BAdd cb sb))), sb)
               else Some (BAdd (BC 1) (BAdd (EC r) (BAdd (BMul (ct r) (ROW r)) (BAdd cb sb))), sb)
+            else if pinned kz G r ps ls' then
+              (* pinned by a later guard: at most one matched fact has solutions *)
+              Some (BAdd (BC 1) (BAdd (EC r) (BMul (ct r) (BAdd (ROW r) (BAdd cb sb)))), sb)
             else
               Some (BAdd (BC 1) (BAdd (EC r) (BMul (ct r) (BAdd (ROW r) (BAdd cb sb)))), BMul (ct r) sb)
         | None => None
@@ -780,7 +980,7 @@ Section Bound.
             destruct (lookup G y) as [t|] eqn:Ey; [| discriminate]. destruct (HE y t Ey) as [v [Lv _]]. eauto. }
           destruct Hv as [v Hv].
           exact (cands_le2 kz m sv r _ v W (Hnd r) Hkf (fkey_in _ _ _ _ Hfk) (fun f H0 => proj1 (Hf f H0)) Hv). }
-        destruct (keyed kz G r ps) eqn:Hfb; [destruct (fkey kz G r ps) eqn:Hfk |]; injection Hb as <- <-.
+        destruct (keyed kz G r ps) eqn:Hfb; [destruct (fkey kz G r ps) eqn:Hfk | destruct (pinned kz G r ps ls) eqn:Hpn]; injection Hb as <- <-.
         * (* the first column a key: at most two candidates, the matches one fact *)
           set (q := fun f : fact => String.eqb (fst f) r && match exec_cols os sv (snd f) with Some _ => true | None => false end).
           assert (Q1 : length (filter q cs) <= 1).
@@ -836,6 +1036,38 @@ Section Bound.
                     else [])) cs) <= length cs * 0 + beval sg sb')
                by (apply (sum_le1 q); [exact Q1 | intros f Hin; apply (Hf1 f Hin)]).
              lia.
+        * split.
+          -- assert (Hs : list_sum (map (fun f => 2 + scmp_c (fst f) r +
+                      if String.eqb (fst f) r then
+                        exec_cols_c os sv (snd f) +
+                        match exec_cols os sv (snd f) with Some sv' => rexec_c (resolve_plan m p) sv' + length (rexec (resolve_plan m p) sv') | None => 0 end
+                      else 0) cs) <= length cs * (beval sg (ROW r) + beval sg cb' + beval sg sb')).
+             { apply list_sum_mul_le. intros f Hin. destruct (Hf1 f Hin) as [H1 _]. eapply Nat.le_trans; [exact H1 |].
+               match goal with |- context [if ?b then _ else _] => destruct b end; lia. }
+             assert (length cs * (beval sg (ROW r) + beval sg cb' + beval sg sb') <=
+                     beval sg (ct r) * (beval sg (ROW r) + beval sg cb' + beval sg sb')) by (apply Nat.mul_le_mono_r; exact Lcs).
+             cbn [beval]. lia.
+          -- (* a pinned literal: only one candidate has solutions *)
+             set (c := fun f : fact => length (if String.eqb (fst f) r then
+                      match exec_cols os sv (snd f) with Some sv' => rexec (resolve_plan m p) sv' | None => [] end
+                    else [])).
+             set (q := fun f : fact => negb (Nat.eqb (c f) 0)).
+             assert (Hq : forall f, q f = true -> exists s1 x1 l1, exec_cols os sv (snd f) = Some s1 /\ rexec (resolve_plan m p) s1 = x1 :: l1).
+             { intros f Qf. unfold q, c in Qf. apply negb_true_iff, Nat.eqb_neq in Qf.
+               cbv beta in Qf. match type of Qf with context [String.eqb ?a ?b] => destruct (String.eqb a b) end; [| cbn in Qf; lia].
+               match type of Qf with context [exec_cols ?o ?w ?v] => destruct (exec_cols o w v) as [s1|] eqn:Ex end; [| cbn in Qf; lia].
+               destruct (rexec (resolve_plan m p) s1) as [|x1 l1] eqn:Er; [cbn in Qf; lia |]. exists s1, x1, l1. split; [first [exact Ex | reflexivity] | first [exact Er | reflexivity]]. }
+             assert (Q1 : length (filter q cs) <= 1).
+             { apply filter_le1; [apply ecands_nodup; [exact W | apply Hnd] |].
+               intros f g Hfi Hgi Qf Qg.
+               exact (pin_unique kz G r ps ls rels cx sv sg m os cx1 p cx2 f g Hpn HE Hl Hkf Hc Hp (Hcs _ Hfi) (Hcs _ Hgi) (Hq f Qf) (Hq g Qg)). }
+             rewrite flat_map_concat_map, length_concat, map_map. fold c.
+             assert (Hs : list_sum (map c cs) <= length cs * 0 + beval sg sb').
+             { apply (sum_le1 q); [exact Q1 |]. intros f Hin. destruct (Hf1 f Hin) as [_ H2].
+               destruct (q f) eqn:Qf.
+               - eapply Nat.le_trans; [exact H2 |]. match goal with |- context [if ?b then _ else _] => destruct b end; lia.
+               - unfold q in Qf. apply negb_false_iff, Nat.eqb_eq in Qf. lia. }
+             eapply Nat.le_trans; [exact Hs |]. cbn [beval]. lia.
         * split.
           -- assert (Hs : list_sum (map (fun f => 2 + scmp_c (fst f) r +
                       if String.eqb (fst f) r then

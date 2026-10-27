@@ -21016,6 +21016,89 @@ let fkey kz g r ps =
            y))
       (kz r))
 
+(** val lbinds : literal -> string list **)
+
+let lbinds = function
+| LBind (x, _) -> x :: []
+| LIn (x, _) -> x :: []
+| _ -> []
+
+(** val bvar : (string * shape) list -> string -> bool **)
+
+let bvar g z0 =
+  match lookup g z0 with
+  | Some _ -> true
+  | None -> false
+
+(** val nob : literal list -> string -> bool **)
+
+let nob ls z0 =
+  forallb (fun l0 ->
+    negb
+      (existsb ((fun (a : string) b -> a == b || String.equal a b) z0)
+        (lbinds l0)))
+    ls
+
+(** val pexp : string -> expr -> bool **)
+
+let pexp y = function
+| EVar z0 -> (fun (a : string) b -> a == b || String.equal a b) z0 y
+| EUn (o, a) ->
+  (match o with
+   | OShow ->
+     (match a with
+      | EVar z0 -> (fun (a : string) b -> a == b || String.equal a b) z0 y
+      | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val pin_of :
+    (string * shape) list -> literal list -> string -> literal -> bool **)
+
+let pin_of g ls y = function
+| LGuard e ->
+  (match e with
+   | EBin (o, a, b) ->
+     (match o with
+      | OEq ->
+        (match a with
+         | EVar s -> (&&) ((&&) (bvar g s) (nob ls s)) (pexp y b)
+         | _ ->
+           (match b with
+            | EVar s -> (&&) ((&&) (bvar g s) (nob ls s)) (pexp y a)
+            | _ -> false))
+      | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val pinned :
+    (rel -> int list list) -> (string * shape) list -> rel -> pat list ->
+    literal list -> bool **)
+
+let pinned kz g r ps ls =
+  match ps with
+  | [] -> false
+  | p :: _ ->
+    (match p with
+     | PVar y ->
+       (&&)
+         ((&&)
+           (existsb (fun k ->
+             match k with
+             | [] -> false
+             | y0 :: l0 ->
+               ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                  (fun _ ->
+                  match l0 with
+                  | [] -> true
+                  | _ :: _ -> false)
+                  (fun _ -> false)
+                  y0))
+             (kz r))
+           (nob ls y))
+         (existsb (pin_of g ls y) ls)
+     | _ -> false)
+
 (** val fZ : (rel -> int -> shape) -> int -> rel -> bexp **)
 
 let fZ cols0 l0 r =
@@ -21068,10 +21151,14 @@ let rec lbound ct sz kz cols0 a l0 k mCc n0 g = function
              else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
                     ((eC ct cols0 l0 k mCc r), (BAdd ((BMul ((ct r),
                     (rOW sz a l0 k r))), (BAdd (cb, sb)))))))), sb)
-        else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-               ((eC ct cols0 l0 k mCc r), (BMul ((ct r), (BAdd
-               ((rOW sz a l0 k r), (BAdd (cb, sb)))))))))), (BMul ((ct r),
-               sb)))
+        else if pinned kz g r ps ls'
+             then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eC ct cols0 l0 k mCc r), (BMul ((ct r), (BAdd
+                    ((rOW sz a l0 k r), (BAdd (cb, sb)))))))))), sb)
+             else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eC ct cols0 l0 k mCc r), (BMul ((ct r), (BAdd
+                    ((rOW sz a l0 k r), (BAdd (cb, sb)))))))))), (BMul
+                    ((ct r), sb)))
       | None -> None)
    | LNeg (r, ps) ->
      (match lbound ct sz kz cols0 a l0 k mCc n0 g ls' with
@@ -21747,13 +21834,6 @@ let rule_K r =
 let pis y = function
 | PVar z0 -> (fun (a : string) b -> a == b || String.equal a b) z0 y
 | _ -> false
-
-(** val lbinds : literal -> string list **)
-
-let lbinds = function
-| LBind (x, _) -> x :: []
-| LIn (x, _) -> x :: []
-| _ -> []
 
 (** val key_lit : string list -> literal list -> (rel * pat list) option **)
 

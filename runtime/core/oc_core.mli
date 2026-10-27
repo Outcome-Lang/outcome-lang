@@ -5563,6 +5563,21 @@ val rexec_c : rstep list -> value list -> int
 val fkey :
   (rel -> int list list) -> (string * shape) list -> rel -> pat list -> bool
 
+val lbinds : literal -> string list
+
+val bvar : (string * shape) list -> string -> bool
+
+val nob : literal list -> string -> bool
+
+val pexp : string -> expr -> bool
+
+val pin_of :
+  (string * shape) list -> literal list -> string -> literal -> bool
+
+val pinned :
+  (rel -> int list list) -> (string * shape) list -> rel -> pat list ->
+  literal list -> bool
+
 val fZ : (rel -> int -> shape) -> int -> rel -> bexp
 
 val eC :
@@ -5687,8 +5702,6 @@ val ebounds :
 val rule_K : rule -> int
 
 val pis : string -> pat -> bool
-
-val lbinds : literal -> string list
 
 val key_lit : string list -> literal list -> (rel * pat list) option
 

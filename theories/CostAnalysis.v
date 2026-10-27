@@ -135,8 +135,9 @@ Section Fresh.
     intros K. induction ls as [|l ls IH]; intros G cb sb Hb HG; cbn [lbound] in Hb; [injection Hb as <- <-; reflexivity |].
     destruct l as [r ps | r ps | x e | e | x e].
     - destruct (lbound ct sz kz cols A L K MCc n _ ls) as [[cb' sb']|] eqn:H'; [| discriminate].
-      destruct (keyed kz G r ps); [destruct (fkey kz G r ps) |]; injection Hb as <- <-;
-        [exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) | exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) |].
+      destruct (keyed kz G r ps); [destruct (fkey kz G r ps) | destruct (pinned kz G r ps ls)]; injection Hb as <- <-;
+        [exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) | exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) |
+         exact (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))) |].
       cbn [bfresh]. rewrite Hc, (IH _ cb' sb' H' (gfresh_pshapes cols n r ps 0 G HG (Hcf r))). reflexivity.
     - destruct (lbound ct sz kz cols A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate].
       destruct (fkey kz G r ps); injection Hb as <- <-; eapply IH; eauto.

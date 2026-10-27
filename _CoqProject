@@ -17,6 +17,7 @@ theories/Outcomes.v
 theories/Props.v
 theories/Surface.v
 theories/Protocol.v
+theories/ShowInj.v
 theories/Json.v
 theories/Platform.v
 theories/Replica.v
