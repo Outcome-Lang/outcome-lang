@@ -46,7 +46,7 @@
    to evaluate, as a polynomial in the sizes of the values it matched
    (theories/Bound.v). A sandbox refuses a rule with no such bound.
    --tick-bound prints the bound on a sandboxed tick (below) for the limits
-   given, where it goes, and what the program could declare to lower it.
+   given, where it goes, and what would lower it.
    A sandboxed server limits each tick: --input-facts N (facts a request
    makes, default 256), --state-facts N (the state's quota, default 10000),
    --value-size N (the largest value, default 65536), --int-max N (the

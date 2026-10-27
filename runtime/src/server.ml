@@ -602,7 +602,7 @@ let state_quota (p : Elab.program) n =
   else n
 
 (* The column limits the bound may use: column [k] of a state relation whose
-   proved property says [len(x) <= n] of its [k]-th variable, at the top of
+   proved property says [len(x) <= n] (or [== n], [< n]) of its [k]-th variable, at the top of
    its conjunctions, as a limit on the value's size. Like the keys, they are
    checked on what each tick commits (CostCheck.commit_okb), so the bound
    does not rest on how they were found. *)
@@ -617,9 +617,16 @@ let column_limits (p : Elab.program) : ((rel * int) * int) list =
          else
            List.filter_map
              (function
-               | EBin (OLe, EUn (OStrLen, EVar x), EConst (VInt z, _)) when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0 -> (
+               | EBin ((OLe | OEq), EUn (OStrLen, EVar x), EConst (VInt z, _))
+               | EBin (OEq, EConst (VInt z, _), EUn (OStrLen, EVar x))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0 -> (
                    match List.find_index (( = ) x) pr.pvars0 with
                    | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z))
+                   | None -> None)
+               | EBin (OLt, EUn (OStrLen, EVar x), EConst (VInt z, _))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z > 0 -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z - 1))
                    | None -> None)
                | _ -> None)
              (guards pr.pbody))
@@ -634,7 +641,7 @@ let tick_limit = ref 1_000_000_000_000
 
 (* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
    (each stratum's bound, each state relation's next step), and what the
-   program could declare to lower it. The pieces are terms of the proved
+   program could change to lower it. The pieces are terms of the proved
    bound ([CostAnalysis.an_W]); what they do not cover is the work around
    them (the inputs, the state's checks, the outputs). *)
 let tick_report (p : Elab.program) (l : limits) =
@@ -672,6 +679,9 @@ let tick_report (p : Elab.program) (l : limits) =
     in
     let pieces = List.sort (fun (a, _, _) (b, _, _) -> Big_int_Z.compare_big_int b a) (strata @ nexts) in
     let covered = List.fold_left (fun acc (b, _, _) -> Big_int_Z.add_big_int acc b) Big_int_Z.zero_big_int pieces in
+    let hints = ref [] in
+    let hint h = if not (List.mem h !hints) then hints := h :: !hints in
+    let inputs_wide = ref false in
     print_string "where it goes:\n";
     List.iteri
       (fun i (b, what, sp) ->
@@ -683,17 +693,33 @@ let tick_report (p : Elab.program) (l : limits) =
                 (fun (r : rule) ->
                   let ((c, k), z) = an_rb cp keys lims r in
                   if pct (ev c) >= 1. then
-                    Printf.printf "            rule %s: costs %s, makes %s facts of at most %s bytes\n" r.head (e (ev c)) (e (ev k)) (e (ev z)))
+                    begin
+                      Printf.printf "            rule %s: costs %s, makes %s facts of at most %s bytes\n" r.head (e (ev c)) (e (ev k)) (e (ev z));
+                      (* a big relation read before a small one sharing a variable with it:
+                         reading the small one first would make the big one a lookup *)
+                      let pos = List.filter_map (function LPos (x, ps) -> Some (x, ps) | _ -> None) r.body in
+                      let vars ps = List.filter_map (function PVar v -> Some v | _ -> None) ps in
+                      match pos with
+                      | (x, ps) :: rest ->
+                          let cx = ev (an_ct cp x) in
+                          List.iter
+                            (fun (y, qs) ->
+                              let cy = ev (an_ct cp y) in
+                              if y <> x && Big_int_Z.lt_big_int (Big_int_Z.mult_int_big_int 10 cy) cx
+                                 && List.exists (fun v -> List.mem v (vars ps)) (vars qs) then
+                                hint (Printf.sprintf "rule %s reads %s (up to %s facts) before %s (up to %s): reading %s first makes %s a lookup"
+                                        r.head x (e cx) y (e cy) y x))
+                            rest
+                      | [] -> ()
+                    end)
                 sp.sp_rules
           | _ -> ()
         end)
       pieces;
     Printf.printf "  %5.1f%%  %s  the rest (the inputs, the state's checks, the outputs)\n"
       (pct (Big_int_Z.sub_big_int w covered)) (e (Big_int_Z.sub_big_int w covered));
-    (* what the program could declare *)
-    let hints = ref [] in
-    let hint h = hints := h :: !hints in
-    let inputs_wide = ref false in
+    (* what the program could change *)
+
     List.iter
       (fun (r, (ri : Elab.rel_info)) ->
         let rr = Lexer.intern r in
@@ -714,7 +740,7 @@ let tick_report (p : Elab.program) (l : limits) =
     if !inputs_wide then
       hint (Printf.sprintf "the inputs' strings: up to %d bytes; a guard `len(x) <= N` in a rule narrows x for what follows it" l.vsize);
     if !hints <> [] then begin
-      print_string "what the program could declare to lower it:\n";
+      print_string "what would lower it:\n";
       List.iter (fun h -> Printf.printf "  %s\n" h) (List.rev !hints)
     end
   end

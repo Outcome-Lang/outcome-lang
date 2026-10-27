@@ -1699,14 +1699,14 @@ instead of being rolled back, since whether it did could depend on a secret.
 W is a worst case over every state within the limits, so it also counts what the limits
 allow: 10000 todos of 65536-byte titles make a 655 MB page. `ol check --tick-bound`
 prints W for the limits given, where it goes (each stratum's bound and its costly rules,
-each state relation's next step), and what the program could declare to lower it:
+each state relation's next step), and what would lower it:
 
 ```
 tick bound (CostCheck.sandbox_tick): 1.7e+11 steps, about 49.5 s to 99.0 s a tick ...
 where it goes:
    45.5%  7.5e+10  next step of todo (adds at most 1e+04 facts, removes 2e+04, of at most 2.2e+02 bytes)
    ...
-what the program could declare to lower it:
+what would lower it:
   todo: up to 1e+04 facts (the state quota); `limit todo N.` caps it
 ```
 
