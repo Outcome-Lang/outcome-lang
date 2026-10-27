@@ -41,6 +41,14 @@ let incr_ist = Sys.getenv_opt "OL_INCR" = Some "ist"
    semantics). Its result is checked against ist_tick before timing; with
    OL_GEN=check, on every timed tick too. *)
 let incr_gen = Sys.getenv_opt "OL_INCR" = Some "gen"
+(* OL_INCR=genc: the same with the state carried as the generated code's own
+   tables between ticks (GirGen.genc_tick), checked against ist_tick (the
+   delta, the outputs, and the next state through genc_dump). *)
+let incr_genc = Sys.getenv_opt "OL_INCR" = Some "genc"
+(* OL_INCR=genh: carried tables updated in place (GirGen.genh): the first
+   tick is checked against ist_tick; the timed ticks then run on the state as
+   it is, each with a new request id. *)
+let incr_genh = Sys.getenv_opt "OL_INCR" = Some "genh"
 let gen_check = Sys.getenv_opt "OL_GEN" = Some "check"
 let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
 
@@ -70,6 +78,50 @@ let run name file state inputs =
        | Some (s', out), Some (((i', _), _), out') when C.db_eqb s' i'.C.ist_db && C.db_eqb out out' -> ()
        | _ -> failwith "incremental tick differs");
       fun () -> Option.map snd (C.ist_tick i inputs)
+    end
+    else if incr_genh then begin
+      let k = match C.genh_checked fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
+      let cold = C.ist_new fuel p.Elab.prog state in
+      let tabs = match C.genc_load k state with Some t -> t | None -> failwith "genc_load bailed" in
+      (match (C.genc_tick k tabs inputs, C.ist_tick cold inputs) with
+       | Some (((t', a), d), o), Some (((i', a'), d'), o')
+         when C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
+              && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) ->
+           Printf.printf "suite %s generated, carried state updated in place (OL_GEN=%s)\n" name
+             (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _, _ -> failwith "generated tick (in place) differs from ist_tick"
+       | None, _ -> failwith "generated tick (in place) bailed");
+      (* That tick may have inserted rows into the carried tables in place:
+         each later tick runs on the state as it is, with a new request id
+         (so todo-post adds a new item every tick, as a server would). *)
+      let n = ref 0 in
+      fun () ->
+        n := !n + 1;
+        let r = vint (2_000_000_000 + !n) in
+        let ins = List.map (fun (rl, vs) -> (rl, List.map (fun v -> if v = rid then r else v) vs)) inputs in
+        Option.map snd (C.genc_tick k tabs ins)
+    end
+    else if incr_genc then begin
+      let k = match C.genc fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
+      let cold = C.ist_new fuel p.Elab.prog state in
+      let reference () =
+        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
+      let tabs = match C.genc_load k state with Some t -> t | None -> failwith "genc_load bailed" in
+      let gt () = C.genc_tick k tabs inputs in
+      let same r =
+        match (r, reference ()) with
+        | Some (((t', a), d), o), Some (s', a', d', o') ->
+            C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
+            && (match C.genc_dump k t' with Some s -> C.db_eqb s s' | None -> false)
+        | None, None -> true
+        | _ -> false
+      in
+      (match gt () with
+       | Some _ as r when same r -> Printf.printf "suite %s generated, carried state (OL_GEN=%s)\n" name (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _ -> failwith "generated tick (carried state) differs from ist_tick"
+       | None -> failwith "generated tick (carried state) bailed");
+      if gen_check then fun () -> (let r = gt () in if not (same r) then failwith "generated tick differs"; Option.map snd r)
+      else fun () -> Option.map snd (gt ())
     end
     else if incr_gen then begin
       let g = match C.gen fuel p.Elab.prog with Some g -> g | None -> failwith "the generator does not cover this program" in

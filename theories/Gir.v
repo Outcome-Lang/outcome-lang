@@ -38,7 +38,11 @@ Inductive gv : Type :=
 | GInr (a : gv)
 | GL (l : list gv)        (* an OCaml list *)
 | GA (l : list gv)        (* an OCaml array, never mutated *)
-| GRaw (v : value).       (* an ol value as the evaluator represents it *)
+| GRaw (v : value)        (* an ol value as the evaluator represents it *)
+| GRef (loc : nat) (l : list gv).
+                          (* carried table [loc], holding [l]: a table that lives between ticks
+                             and that [PInsRows] updates in place. Read like [GA]; the location
+                             is the table's identity, so where it flows can be seen *)
 
 (** The ol value a native value stands for. Pairs are two-field tuples,
     lists are OCaml lists. *)
@@ -214,6 +218,10 @@ Fixpoint gminus (cmp : gv -> gv -> comparison) (a : list gv) : list gv -> list g
         end
   end.
 
+(** Membership, by the comparison. *)
+Definition gmem (cmp : gv -> gv -> comparison) (x : gv) (l : list gv) : bool :=
+  existsb (fun y => match cmp x y with Eq => true | _ => false end) l.
+
 (** ** Primitives *)
 
 Inductive prim : Type :=
@@ -231,7 +239,10 @@ Inductive prim : Type :=
 | PLen                      (* array length *)
 | PGet                      (* array element *)
 | PRowEnc (ts : list ty)    (* a fact's arguments (a list of boxed values) -> a native row *)
-| PRowDec (ts : list ty).   (* a native row -> a fact's arguments *)
+| PRowDec (ts : list ty)    (* a native row -> a fact's arguments *)
+| PInsRows (ts : list ty)   (* a table with rows it does not have, strictly sorted: their [gmerge];
+                               the printed code inserts them in place (carried tables only) *)
+| PRowCmp (ts : list ty).   (* [row_cmp] of two rows as -1, 0, 1 *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -258,13 +269,24 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match decs x, decs y with Some u, Some w => Some (GB (vals_eqb u w)) | _, _ => None end
   | PArr, [GL l] => Some (GA l)
   | PToList, [GA l] => Some (GL l)
+  | PToList, [GRef _ l] => Some (GL l)
   | PLen, [GA l] => if in_range (Z.of_nat (length l)) then Some (GI (Z.of_nat (length l))) else None
+  | PLen, [GRef _ l] => if in_range (Z.of_nat (length l)) then Some (GI (Z.of_nat (length l))) else None
   | PGet, [GA l; GI i] => if Z.leb 0 i then nth_error l (Z.to_nat i) else None
+  | PGet, [GRef _ l; GI i] => if Z.leb 0 i then nth_error l (Z.to_nat i) else None
   | PRowEnc ts, [GL l] =>
       match raws l with
       | Some vs => match row_enc ts vs with Some gs => Some (GT gs) | None => None end
       | None => None
       end
+  | PInsRows _, [GA t; GL ins] =>
+      if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GA (gmerge row_cmp t ins))
+      else None
+  | PInsRows _, [GRef c t; GL ins] =>
+      if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GRef c (gmerge row_cmp t ins))
+      else None
+  | PRowCmp _, [GT x; GT y] =>
+      match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end
   | PRowDec ts, [GT gs] =>
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
   | _, _ => None

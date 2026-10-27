@@ -69,7 +69,7 @@ let vstr s = C.VStr s
 let rid = vint 2_000_000_000
 let rel = Lexer.intern
 let fuel = 1_000_000
-let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]) ]
+let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]); (rel "tick", [ rid ]) ]
 
 let todos n =
   List.init n (fun k ->
@@ -101,7 +101,7 @@ let workloads dir =
    left, when that keeps the state; otherwise cold. *)
 let warm_pst pl state =
   let cold = C.pst_init state in
-  let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+  let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
   match C.itick pl fuel cold warm_in with
   | Some (((ps, _), _), _) when C.db_eqb (C.pst_db pl ps) state -> ps
   | _ -> cold

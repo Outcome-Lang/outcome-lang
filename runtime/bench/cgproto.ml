@@ -39,7 +39,7 @@ let vstr s = C.VStr s
 let rid = vint 2_000_000_000
 let rel = Lexer.intern
 let fuel = 1_000_000
-let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]) ]
+let get path = [ (rel "request", [ rid; vstr "GET"; vstr path ]); (rel "tick", [ rid ]) ]
 
 (* ---------------- the runtime a printer would link (tiny) ---------------- *)
 
@@ -391,7 +391,7 @@ let () =
     let p = Elab.compile (read_file file) in
     let state = C.add_facts state0 [] in
     let cold = C.ist_new fuel p.Elab.prog state in
-    let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]) ] in
+    let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
     let i = match C.ist_tick cold warm_in with Some (((i, _), _), _) when C.db_eqb i.C.ist_db state -> i | _ -> cold in
     let ref_s, ref_a, ref_d, ref_o =
       match C.ist_tick i inputs with Some (((i', a), d), o) -> (i'.C.ist_db, a, d, o) | None -> failwith "fuel" in
@@ -420,7 +420,7 @@ let () =
   if want "todo-post-1000" then begin
     let state = C.add_facts (todos 1000) [] in
     let st = Todo.load state in
-    let inp = [ (rel "request", [ rid; vstr "POST"; vstr "/add" ]); (rel "form", [ rid; vstr "title"; vstr "New item" ]) ] in
+    let inp = [ (rel "request", [ rid; vstr "POST"; vstr "/add" ]); (rel "form", [ rid; vstr "title"; vstr "New item" ]); (rel "tick", [ rid ]) ] in
     run "todo-post-1000" (dir ^ "/app.ol") (todos 1000) inp
       [ ("G0", fun () -> Todo.g0 state inp);
         ("G1", fun () -> let (st', a, d, o) = Todo.g1 st inp in (st'.Todo.db, a, d, o)) ]

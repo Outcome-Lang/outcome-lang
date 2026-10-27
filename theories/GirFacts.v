@@ -9,7 +9,8 @@ Section GvInd.
   Variable P : gv -> Prop.
   Hypotheses (HU : P GU) (HB : forall b, P (GB b)) (HI : forall n, P (GI n)) (HS : forall s, P (GS s))
     (HT : forall l, Forall P l -> P (GT l)) (HInl : forall a, P a -> P (GInl a)) (HInr : forall a, P a -> P (GInr a))
-    (HL : forall l, Forall P l -> P (GL l)) (HA : forall l, Forall P l -> P (GA l)) (HRaw : forall v, P (GRaw v)).
+    (HL : forall l, Forall P l -> P (GL l)) (HA : forall l, Forall P l -> P (GA l)) (HRaw : forall v, P (GRaw v))
+    (HRef : forall n l, Forall P l -> P (GRef n l)).
 
   Fixpoint gv_ind' (g : gv) : P g :=
     let fix go (l : list gv) : Forall P l :=
@@ -17,7 +18,7 @@ Section GvInd.
     match g with
     | GU => HU | GB b => HB b | GI n => HI n | GS s => HS s
     | GT l => HT l (go l) | GInl a => HInl a (gv_ind' a) | GInr a => HInr a (gv_ind' a)
-    | GL l => HL l (go l) | GA l => HA l (go l) | GRaw v => HRaw v
+    | GL l => HL l (go l) | GA l => HA l (go l) | GRaw v => HRaw v | GRef n l => HRef n l (go l)
     end.
 End GvInd.
 
@@ -33,7 +34,7 @@ Fixpoint nat_of (v : value) : gv :=
 
 Lemma dec_nat : forall g v, dec g = Some v -> g = nat_of v.
 Proof.
-  induction g as [| b | n | s | l IH | a IH | a IH | l IH | l IH | w] using gv_ind'; intros v H; cbn [dec] in H;
+  induction g as [| b | n | s | l IH | a IH | a IH | l IH | l IH | w | rn rl IHr] using gv_ind'; intros v H; cbn [dec] in H;
     try discriminate; try (injection H as <-; reflexivity).
   - destruct l as [| a [| b [| ? ?]]]; try discriminate.
     inversion IH as [| ? ? Ha Hr]; subst. inversion Hr as [| ? ? Hb _]; subst.
@@ -77,7 +78,7 @@ Qed.
 Lemma dec_ty_dec : forall t g v, dec_ty t g = Some v -> dec g = Some v.
 Proof.
   induction t as [| | | | ta IHa tb IHb | ta IHa tb IHb | te IHe]; intros g v H;
-    destruct g as [| b | n | s | l | a | a | l | l | w]; cbn [dec_ty] in H; try discriminate;
+    destruct g as [| b | n | s | l | a | a | l | l | w |]; cbn [dec_ty] in H; try discriminate;
     try (injection H as <-; reflexivity).
   - destruct l as [| a [| b [| ? ?]]]; try discriminate.
     destruct (dec_ty ta a) as [x|] eqn:Ea; [| discriminate]. destruct (dec_ty tb b) as [y|] eqn:Eb; [| discriminate].

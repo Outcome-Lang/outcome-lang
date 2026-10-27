@@ -125,14 +125,14 @@ Proof.
     destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInr va). cbn. rewrite Da. auto.
   - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (IHa _ _ _ _ _ _ _ E Hr Ga) as [va [Da Ca]]. rewrite Ca.
-    destruct ga as [| | | | | ga | ga | | |]; try discriminate.
+    destruct ga as [| | | | | ga | ga | | | |]; try discriminate.
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
       exact (IHl _ _ _ _ _ _ _ E0 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
       exact (IHr _ _ _ _ _ _ _ E1 (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
   - cbn [geval] in Hg. destruct (geval G rho x0) as [gc|] eqn:Gc; [| discriminate].
     destruct (IHc _ _ _ _ _ _ _ E Hr Gc) as [vc [Dc Cc]]. rewrite Cc.
-    destruct gc as [| [|] | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
+    destruct gc as [| [|] | | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
     + exact (IHa _ _ _ _ _ _ _ E0 Hr Hg).
     + exact (IHb _ _ _ _ _ _ _ E1 Hr Hg).
   - cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
@@ -146,7 +146,7 @@ Proof.
     change (match dec gh, dec (GL l) with Some x, Some y => Some (VCons x y) | _, _ => None end = Some (VCons vh vt)).
     rewrite Dh, Dt. reflexivity.
   - rewrite geval_foldr in Hg.
-    destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ?]|] eqn:Gl; try discriminate.
+    destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ? |]|] eqn:Gl; try discriminate.
     destruct (geval G rho x1) as [gi|] eqn:Gi; [| discriminate].
     destruct (IHl _ _ _ _ _ _ _ E Hr Gl) as [vl [Dl Cl]]. destruct (IHi _ _ _ _ _ _ _ E0 Hr Gi) as [vi [Di Ci]].
     rewrite Cl, Ci. clear Cl Gl. revert g vl Dl Hg.
@@ -554,5 +554,306 @@ Definition gen_run (g : gcode) (state inputs : db) : option (db * db) :=
 Definition gen_tick (g : gcode) (state inputs : db) : option (db * db * db * db) :=
   match gen_run g state inputs with
   | Some (s', outs) => Some (s', fresh s' state, fresh state s', outs)
+  | None => None
+  end.
+
+(** ** Carried native state (M4)
+
+    The state between ticks kept as the generated code's own tables (one
+    sorted array of native rows per state relation), so a tick neither
+    encodes the whole state nor decodes the whole next state: three GIR
+    programs per ol program.
+    - [gk_step]: inputs, the input facts' arguments of each relation, then
+      the carried table of each state relation; each state relation's table
+      for the tick is the carried one merged with that relation's input rows
+      (just the carried one when there are none). Results: the output
+      relations' rows, then each state relation's added rows, then its
+      removed rows (next table minus carried one, and back, natively; only
+      these are decoded), then the next tables.
+    - [gk_load]: a state's facts to tables; [gk_dump]: tables to facts. *)
+
+Definition enc_rows (i : nat) (ts : list ty) : ge :=
+  XFoldR (XGlob i) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1)).
+
+Definition dec_rows (e : ge) (ts : list ty) : ge :=
+  XFoldR e XNil (XCons (XPrim (PRowDec ts) [XVar 0]) (XVar 1)).
+
+Record gcodec : Type := mk_gcodec {
+  gk_step : gprog;
+  gk_load : gprog;
+  gk_dump : gprog;
+  gk_rels : list rel;     (* the step's row inputs, one per declared relation *)
+  gk_outs : list rel;
+  gk_states : list rel    (* the carried tables, one per state relation *)
+}.
+
+(** A copy rule [next R(x1, ..., xn) :- R(x1, ..., xn).] ([Rules.copy_of],
+    which [rule_out] evaluates by filtering) of [R]'s arity [m]: its rows
+    are exactly [R]'s. *)
+Definition copy_n (m : nat) (r : rule) : bool :=
+  match copy_of r with Some (_, n) => Nat.eqb n m | None => false end.
+
+(** Each state relation's next table and its added and removed rows (as
+    expressions decoding them). [hs]: each state relation with its carried
+    table's global and its row input's global. When a pure copy rule is
+    among the relation's next rules (a delta next state), the next table is
+    the tick's table itself, merged with the other rules' rows only when
+    there are some; nothing is removed (the carried table is part of the
+    tick's table, which the next one contains); and the added rows are
+    computed only when something can have been added (rows from the other
+    rules, or input facts of the relation). Otherwise the next table is
+    built from the rules, and both deltas computed. *)
+Fixpoint cgc_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+    (acc : list (nat * (ge * ge))) : option (gstate * list (nat * (ge * ge))) :=
+  match hs with
+  | [] => Some (s, acc)
+  | (h, (c, i)) :: hs' =>
+      do ts <- tyof C h;
+      do T <- tabof C h;
+      let rh := rules_of rs h in
+      if existsb (copy_n (length ts)) rh then
+        do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
+        let gA := gs_ng s in
+        let s1 := add_def s da in
+        let gN := gs_ng s1 in
+        let s2 := add_def s1 (XMatchL (XGlob gA) (XGlob T)
+                                (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob T]; XGlob gA]])) in
+        let addg := dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts in
+        cgc_next C rs hs' s2 (acc ++ [(gN, (XMatchL (XGlob gA) (XMatchL (XGlob i) XNil addg) addg, XNil))])
+      else
+        do d <- cg_head C rs h XNil;
+        let gN := gs_ng s in
+        cgc_next C rs hs' (add_def s d)
+          (acc ++ [(gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
+                         dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
+  end.
+
+Definition genc (fuel : nat) (p : prog) : option gcodec :=
+  let D := decls p in
+  let R := rsort (map rname D) in
+  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
+  let n := length R in
+  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
+  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
+  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
+  let k := length states in
+  do stys <- all_some (map (lookup tys) states);
+  let cidx := combine states (seq n k) in
+  let ridx := combine R (seq 0 n) in
+  do sins <- all_some (map (lookup ridx) states);
+  let C0 := mk_cctx (combine R (seq (n + k) n)) tys in
+  let encs := map (fun ir => match lookup tys (fst ir) with
+                             | Some ts =>
+                                 match lookup cidx (fst ir) with
+                                 | Some c => XMatchL (XGlob (snd ir)) (XGlob c)
+                                               (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob c]; enc_rows (snd ir) ts]])
+                                 | None => XPrim PArr [enc_rows (snd ir) ts]
+                                 end
+                             | None => XBail
+                             end) (combine R (seq 0 n)) in
+  let s0 := mk_gstate encs (n + k + n) C0 in
+  do s1 <- cg_strata fuel s0 (strata p);
+  do s2n <- cgc_next (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
+  let (s2, nexts) := s2n in
+  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
+                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
+  let step := mk_gprog (gs_defs s2)
+                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt
+                       ++ map (fun x => fst (snd x)) nexts ++ map (fun x => snd (snd x)) nexts
+                       ++ map (fun x => XGlob (fst x)) nexts)) in
+  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys))
+                       (XTup (map XGlob (seq k k))) in
+  let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
+  Some (mk_gcodec step load dump R outs states).
+
+Definition raw_rows (rows : list (list value)) : gv := GL (map (fun vs => GL (map GRaw vs)) rows).
+
+(** The carried tables, as the GIR semantics sees them. Extraction runs the
+    compiled forms of the three programs when they are linked (all three or
+    none: one printed module registers them together), and then these
+    values are that module's own arrays, which only it reads. *)
+Definition ctabs := list gv.
+
+Definition ir_step_ref (p : gprog) (ins : list (list (list value))) (tabs : ctabs)
+    : option (list (list (list value)) * ctabs) :=
+  match run_prog p (map raw_rows ins ++ tabs) with
+  | Some (GT res) =>
+      let nr := length res - length tabs in
+      match all_some (map unrows (firstn nr res)) with
+      | Some rows => Some (rows, skipn nr res)
+      | None => None
+      end
+  | _ => None
+  end.
+
+Definition ir_load_ref (p : gprog) (ins : list (list (list value))) : option ctabs :=
+  match run_prog p (map raw_rows ins) with Some (GT tabs) => Some tabs | _ => None end.
+
+Definition ir_dump_ref (p : gprog) (tabs : ctabs) : option (list (list (list value))) :=
+  match run_prog p tabs with Some (GT res) => all_some (map unrows res) | _ => None end.
+
+Definition ir_step (p : gprog) (ins : list (list (list value))) (tabs : ctabs) := ir_step_ref p ins tabs.
+Definition ir_load (p : gprog) (ins : list (list (list value))) := ir_load_ref p ins.
+Definition ir_dump (p : gprog) (tabs : ctabs) := ir_dump_ref p tabs.
+
+(** A state's carried tables, and back. *)
+Definition genc_load (g : gcodec) (s : db) : option ctabs := ir_load (gk_load g) (split_rels (gk_states g) s).
+
+Definition genc_dump (g : gcodec) (tabs : ctabs) : option db :=
+  option_map (facts_of (gk_states g)) (ir_dump (gk_dump g) tabs).
+
+(** One tick on carried tables: the next tables, the facts the state gained
+    and lost, and the outputs. *)
+Definition genc_tick (g : gcodec) (tabs : ctabs) (inputs : db) : option (ctabs * db * db * db) :=
+  match ir_step (gk_step g) (split_rels (gk_rels g) (norm inputs)) tabs with
+  | Some (rows, tabs') =>
+      let no := length (gk_outs g) in
+      let k := length (gk_states g) in
+      Some (tabs', facts_of (gk_states g) (firstn k (skipn no rows)),
+            facts_of (gk_states g) (skipn (no + k) rows), facts_of (gk_outs g) (firstn no rows))
+  | None => None
+  end.
+
+(** ** Carried state updated in place (M5)
+
+    As [genc], but a state relation with a copy rule gets, as its next
+    table, its carried table with the rows it gains inserted
+    ([PInsRows], in place in the printed code): the rows of its input facts
+    and of its other next rules that the carried table does not have, found
+    by binary search. The next state then costs the rows gained, not the
+    table. *)
+
+(** The first index whose row is not below the row at local 0 (lower bound). *)
+Definition rbsearch (T : nat) (ts : list ty) : ge :=
+  XProj 2 0 (XWhile (XConst (GI 64)) (XTup [XConst (GI 0); XPrim PLen [XGlob T]])
+    (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)])
+    (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
+      (XIf (XPrim (PBin OLt) [XPrim (PRowCmp ts) [XPrim PGet [XGlob T; XVar 0]; XVar 2]; XConst (GI 0)])
+           (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
+           (XTup [XProj 2 0 (XVar 1); XVar 0])))).
+
+(** Whether table [T] has the row at local 0. *)
+Definition mem_row (T : nat) (ts : list ty) : ge :=
+  XLet (rbsearch T ts)
+    (XIf (XPrim (PBin OLt) [XVar 0; XPrim PLen [XGlob T]])
+         (XPrim (PBin OEq) [XPrim (PRowCmp ts) [XPrim PGet [XGlob T; XVar 0]; XVar 1]; XConst (GI 0)])
+         (XConst (GB false))).
+
+(** The rows of list [l] that table [T] does not have, in order. *)
+Definition not_in (T : nat) (ts : list ty) (l : ge) : ge :=
+  XFoldR l XNil (XIf (mem_row T ts) (XVar 1) (XCons (XVar 0) (XVar 1))).
+
+(** Each state relation's next table and its added and removed rows; [hs]:
+    each state relation with its carried table's global and its row input's
+    global. *)
+Fixpoint cgh_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+    (acc : list (ge * (ge * ge))) : option (gstate * list (ge * (ge * ge))) :=
+  match hs with
+  | [] => Some (s, acc)
+  | (h, (c, i)) :: hs' =>
+      do ts <- tyof C h;
+      let rh := rules_of rs h in
+      if existsb (copy_n (length ts)) rh then
+        do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
+        let gI := gs_ng s in
+        let s1 := add_def s (not_in c ts (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
+        cgh_next C rs hs' s1
+          (acc ++ [(XPrim (PInsRows ts) [XGlob c; XGlob gI], (dec_rows (XGlob gI) ts, XNil))])
+      else
+        do d <- cg_head C rs h XNil;
+        let gN := gs_ng s in
+        cgh_next C rs hs' (add_def s d)
+          (acc ++ [(XGlob gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
+                               dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
+  end.
+
+Definition genh (fuel : nat) (p : prog) : option gcodec :=
+  let D := decls p in
+  let R := rsort (map rname D) in
+  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
+  let n := length R in
+  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
+  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
+  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
+  let k := length states in
+  do stys <- all_some (map (lookup tys) states);
+  let cidx := combine states (seq n k) in
+  let ridx := combine R (seq 0 n) in
+  do sins <- all_some (map (lookup ridx) states);
+  let C0 := mk_cctx (combine R (seq (n + k) n)) tys in
+  let encs := map (fun ir => match lookup tys (fst ir) with
+                             | Some ts =>
+                                 match lookup cidx (fst ir) with
+                                 | Some c => XMatchL (XGlob (snd ir)) (XGlob c)
+                                               (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob c]; enc_rows (snd ir) ts]])
+                                 | None => XPrim PArr [enc_rows (snd ir) ts]
+                                 end
+                             | None => XBail
+                             end) ridx in
+  let s0 := mk_gstate encs (n + k + n) C0 in
+  do s1 <- cg_strata fuel s0 (strata p);
+  do s2n <- cgh_next (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
+  let (s2, nexts) := s2n in
+  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
+                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
+  let step := mk_gprog (gs_defs s2)
+                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt
+                       ++ map (fun x => fst (snd x)) nexts ++ map (fun x => snd (snd x)) nexts
+                       ++ map fst nexts)) in
+  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys))
+                       (XTup (map XGlob (seq k k))) in
+  let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
+  Some (mk_gcodec step load dump R outs states).
+
+(** No carried table ([GRef]) in a value, or in a program's constants. The
+    in-place step runs only programs whose constants have none
+    ([genh_checked]), so a carried table enters a run only as an input. *)
+Fixpoint refree (g : gv) : bool :=
+  let fix es (l : list gv) : bool := match l with [] => true | x :: r => refree x && es r end in
+  match g with
+  | GT l | GL l | GA l => es l
+  | GInl a | GInr a => refree a
+  | GRef _ _ => false
+  | _ => true
+  end.
+
+Fixpoint refree_ge (e : ge) : bool :=
+  let fix es (l : list ge) : bool := match l with [] => true | x :: r => refree_ge x && es r end in
+  match e with
+  | XVar _ | XGlob _ | XNil | XBail => true
+  | XConst c => refree c
+  | XLet a b | XCons a b | XGLet a b => refree_ge a && refree_ge b
+  | XWith l b => es l && refree_ge b
+  | XIf a b c | XCase a b c | XMatchL a b c => refree_ge a && refree_ge b && refree_ge c
+  | XTup l | XPrim _ l => es l
+  | XProj _ _ a | XInl a | XInr a => refree_ge a
+  | XFoldR a b c => refree_ge a && refree_ge b && refree_ge c
+  | XRange a b c d | XWhile a b c d => refree_ge a && refree_ge b && refree_ge c && refree_ge d
+  end.
+
+Definition refree_prog (p : gprog) : bool := forallb refree_ge (gp_defs p) && refree_ge (gp_main p).
+
+(** The step's table results, checked: result [j] of the last [k] is either
+    [PInsRows] on the carried table of slot [j] (global [nr + j], after the
+    [nr] row inputs), or a definition that builds a new table ([PArr]). *)
+Definition tab_ok (nr nin j : nat) (ds : list ge) (e : ge) : bool :=
+  match e with
+  | XPrim (PInsRows _) [XGlob c; XGlob _] => Nat.eqb c (nr + j)
+  | XGlob g => Nat.leb nin g && match nth_error ds (g - nin) with Some (XPrim PArr [_]) => true | _ => false end
+  | _ => false
+  end.
+
+Definition frame_ok (p : gprog) (nr k : nat) : bool :=
+  match gp_main p with
+  | XTup es =>
+      Nat.leb k (length es) &&
+      forallb (fun je => tab_ok nr (nr + k) (fst je) (gp_defs p) (snd je)) (combine (seq 0 k) (skipn (length es - k) es))
+  | _ => false
+  end.
+
+Definition genh_checked (fuel : nat) (p : prog) : option gcodec :=
+  match genh fuel p with
+  | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
+              then Some g else None
   | None => None
   end.

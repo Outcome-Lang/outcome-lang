@@ -10,7 +10,7 @@ let () =
   let n = 1000 in
   let st = C.add_facts (List.init n (fun k -> let i = k + 1 in ("todo", [ vint i; C.VStr (title i); C.VBool (i mod 3 = 0) ]))) [] in
   let rid = vint 2_000_000_000 in
-  let inp = [ ("request", [ rid; C.VStr "POST"; C.VStr "/add" ]); ("form", [ rid; C.VStr "title"; C.VStr "New item" ]) ] in
+  let inp = [ ("request", [ rid; C.VStr "POST"; C.VStr "/add" ]); ("form", [ rid; C.VStr "title"; C.VStr "New item" ]); ("tick", [ rid ]) ] in
   measure "post" "tick" n (fun () -> ignore (Sys.opaque_identity (C.tick 100000 prog st inp)));
   measure "post" "add inputs to state" n (fun () -> ignore (Sys.opaque_identity (C.add_facts inp st)));
   let d0 = C.add_facts inp st in

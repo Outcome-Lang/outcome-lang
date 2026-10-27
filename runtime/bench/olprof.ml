@@ -22,7 +22,7 @@ let () =
   in
   let state = C.add_facts state [] in
   let rid = vint 2_000_000_000 in
-  let get = [ ("request", [ rid; C.VStr "GET"; C.VStr "/" ]) ] in
+  let get = [ ("request", [ rid; C.VStr "GET"; C.VStr "/" ]); ("tick", [ rid ]) ] in
   let d0 = C.add_facts (get @ state) [] in
   let lang = "prof" in
   measure lang "tick(GET)" n (fun () -> ignore (Sys.opaque_identity (C.tick 100_000 prog state get)));
