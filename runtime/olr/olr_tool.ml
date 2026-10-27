@@ -120,6 +120,23 @@ let () =
       let st = ref a.Olart.init in
       let ist = ref None in
       let fast = ref None in
+      (* OLR_GEN=1 (with OL_GEN=1): the generated code (GirGen.genc: olr
+         printed as OCaml, gen_olr.ml), its state carried in its own tables;
+         OLR_GEN=h: those tables updated in place (genh) *)
+      let gen = Sys.getenv_opt "OLR_GEN" in
+      let gtabs = ref None in
+      let gk =
+        match gen with
+        | None -> None
+        | Some m -> (
+            let t0 = Unix.gettimeofday () in
+            let k = if m = "h" then C.genh_checked 100_000 a.Olart.prog else C.genc 100_000 a.Olart.prog in
+            Printf.printf "gen: %s (%.0f ms)
+%!" (if k = None then "not covered" else "ok") ((Unix.gettimeofday () -. t0) *. 1000.);
+            match k with
+            | Some k -> (match C.genc_load k a.Olart.init with Some t -> gtabs := Some t; Some k | None -> print_endline "gen: load bailed"; None)
+            | None -> None)
+      in
       let ticks = match Olart.of_string ("(" ^ read_file ticks ^ ")") with Olart.L l -> l | _ -> [] in
       List.iteri
         (fun i t ->
@@ -160,6 +177,19 @@ let () =
               Some (out, (Unix.gettimeofday () -. t0) *. 1000.)
             end
           in
+          let gen_out =
+            match (gk, !gtabs) with
+            | Some k, Some tabs ->
+                let t0 = Unix.gettimeofday () in
+                let r = C.genc_tick k tabs inputs in
+                let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+                (match r with
+                 | Some (((tabs', _), _), out) -> gtabs := Some tabs'; Some (out, ms)
+                 | None -> Printf.printf "  gen bailed
+"; None)
+            | _ -> None
+          in
+          let fast_out = match gen_out with Some _ -> gen_out | None -> fast_out in
           match fast_out with
           | Some (out, ms) when Sys.getenv_opt "OLR_FASTCHK" = None ->
               Printf.printf "tick %d: %.1f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out) 0;

@@ -1,0 +1,179 @@
+{
+  "passed": 33,
+  "total": 34,
+  "proved": false,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": false,
+      "detail": "y:\n    always opt_poll(rid, pid) => segment(rid, 0, \"poll\") && segment(rid, 2, \"options\").\n  The rule at line 123 produces opt_poll facts:\n    opt_poll(rid, pid) :- opt_shape(rid, s), pid = int(s), poll(pid, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    opt_shape(1, \"1\")\n    poll(1, \"a\")\n  the rule at line 123 makes opt_poll(1, 1), which breaks it\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": ":\n    always opt_poll(rid, pid) => segment(rid, 0, \"poll\") && segment(rid, 2, \"options\").\n  The rule at line 123 produces opt_poll facts:\n    opt_poll(rid, pid) :- opt_shape(rid, s), pid = int(s), poll(pid, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    opt_shape(1, \"1\")\n    poll(1, \"a\")\n  the rule at line 123 makes opt_poll(1, 1), which breaks it\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n\n"
+    },
+    {
+      "test": "states_keys",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_votes_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "home_200",
+      "ok": true,
+      "detail": "200 <!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>polls</title></head>\n<body>\n<h1>polls</h1>\n<ul>\n</ul>\n<form method=\"post\" action=\"/polls\">\n<input name=\"question\" maxlength=\"200\">\n<button>new"
+    },
+    {
+      "test": "home_form",
+      "ok": true,
+      "detail": "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>polls</title></head>\n<body>\n<h1>polls</h1>\n<ul>\n</ul>\n<form method=\"post\" action=\"/polls\">\n<input name=\"question\" maxlength=\"200\">\n<button>new poll</button>\n</form>\n</body>\n</html>"
+    },
+    {
+      "test": "create_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032184276 "
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "303 /poll/1793032184310"
+    },
+    {
+      "test": "poll_empty",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_long",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_missing",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "home_lists",
+      "ok": true,
+      "detail": "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>polls</title></head>\n<body>\n<h1>polls</h1>\n<ul>\n<li><a href=\"/poll/1793032184276\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032184310\">Tabs or spaces</a></li></ul>\n<form method=\"post\" action=\"/polls\">\n<input name=\"question\" maxlength=\"200\">\n<button>new poll</button>\n</form>\n</body>\n</html>"
+    },
+    {
+      "test": "home_escapes",
+      "ok": true,
+      "detail": "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>polls</title></head>\n<body>\n<h1>polls</h1>\n<ul>\n<li><a href=\"/poll/1793032184276\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032184310\">Tabs or spaces</a></li></ul>\n<form method=\"post\" action=\"/polls\">\n<input name=\"question\" maxlength=\"200\">\n<button>new poll</button>\n</form>\n</body>\n</html>"
+    },
+    {
+      "test": "home_sorted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "poll_page",
+      "ok": true,
+      "detail": "200 <!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>poll</title></head>\n<body>\n<h1>Best &lt;prover&gt; &amp; why?</h1>\n<ul>\n</ul>\n<form method=\"post\" action=\"/poll/1793032184276/options\">\n<input name=\"label\" maxlength=\"50\">\n<button>add option</button>\n</form>\n</body>\n</html>"
+    },
+    {
+      "test": "poll_option_form",
+      "ok": true,
+      "detail": "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>poll</title></head>\n<body>\n<h1>Best &lt;prover&gt; &amp; why?</h1>\n<ul>\n</ul>\n<form method=\"post\" action=\"/poll/1793032184276/options\">\n<input name=\"label\" maxlength=\"50\">\n<button>add option</button>\n</form>\n</body>\n</html>"
+    },
+    {
+      "test": "poll_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "add_option_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032184276 "
+    },
+    {
+      "test": "option_empty",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_long",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_missing",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_no_poll_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "options_listed",
+      "ok": true,
+      "detail": "[(1793032184359, 'Rocq', 0), (1793032184407, '&lt;Lean&gt;', 0)] <!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>poll</title></head>\n<body>\n<h1>Best &lt;prover&gt; &amp; why?</h1>\n<ul>\n<li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032184276/vote/1793032184359\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032184276/vote/1793032184407\"><button>vote</button></form></li></ul>\n<form method=\"post\" action=\"/poll/1793032184276/optio"
+    },
+    {
+      "test": "options_sorted",
+      "ok": true,
+      "detail": "[(1793032184359, 'Rocq', 0), (1793032184407, '&lt;Lean&gt;', 0)]"
+    },
+    {
+      "test": "option_escaped",
+      "ok": true,
+      "detail": "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>poll</title></head>\n<body>\n<h1>Best &lt;prover&gt; &amp; why?</h1>\n<ul>\n<li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032184276/vote/1793032184359\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032184276/vote/1793032184407\"><button>vote</button></form></li></ul>\n<form method=\"post\" action=\"/poll/1793032184276/options\">\n<input name=\"label\" maxlength=\"50\">\n<button>add option</butt"
+    },
+    {
+      "test": "options_per_poll",
+      "ok": true,
+      "detail": "[(1793032184451, 'Tabs', 0)]"
+    },
+    {
+      "test": "vote_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032184276"
+    },
+    {
+      "test": "votes_counted",
+      "ok": true,
+      "detail": "{1793032184359: 2, 1793032184407: 1}"
+    },
+    {
+      "test": "vote_wrong_poll_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "vote_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "patch_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "/work/app.ol:36:1: cannot prove this property:\n    always opt_poll(rid, pid) => segment(rid, 0, \"poll\") && segment(rid, 2, \"options\").\n  The rule at line 123 produces opt_poll facts:\n    opt_poll(rid, pid) :- opt_shape(rid, s), pid = int(s), poll(pid, _).\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    opt_shape(1, \"1\")\n    poll(1, \"a\")\n  the rule at line 123 makes opt_poll(1, 1), which breaks it\n  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).\n"
+}

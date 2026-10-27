@@ -1,0 +1,19 @@
+{
+  "passed": 0,
+  "total": 34,
+  "proved": false,
+  "compiled": false,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": false,
+      "detail": "/work/app.ol:5:3: unknown function request\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": false,
+      "detail": "/work/app.ol:5:3: unknown function request\n"
+    }
+  ],
+  "check_output": "/work/app.ol:5:3: unknown function request\n"
+}

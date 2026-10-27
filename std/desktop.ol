@@ -32,8 +32,9 @@
 //   exec(rid, id, cmd, cwd)          run cmd (as a pty's command is run) in cwd;
 //                                    it gets no input, and GIT_OPTIONAL_LOCKS=0
 //   exec_done(rid, id, code, out)    it ended with this code, having printed out
-//                                    (standard output and error, at most 64 kB,
-//                                    carriage returns dropped); code -1: it
+//                                    (standard output and error, at most 4 MB,
+//                                    cut where a character ends, carriage
+//                                    returns dropped); code -1: it
 //                                    could not be started, and out says why
 //
 //   exec_input(rid, id, cmd, cwd, stdin)  the same, with stdin as its standard
@@ -46,7 +47,11 @@
 //
 // The app's command line, `APP cli WORDS...` (the app must be running; the
 // host checks a secret token in the app's data directory):
-//   cli(rid, conn, words)            a request: its words, tab-separated
+//   cli(rid, conn, words)            a request: its words, tab-separated; run
+//                                    in one of the app's terminals, the first
+//                                    word is @ID (that terminal's pty id). Each
+//                                    terminal's environment has OL_PTY (its id)
+//                                    and OL_APP (the app's program)
 //   cli_reply(rid, conn, text)       the answer (printed; text starting with
 //                                    "error:" makes the command fail); one the
 //                                    app leaves unanswered fails as unknown.
@@ -108,6 +113,11 @@
 // ol-maximized while the window is maximized.
 //
 // The OS:
+//   write_text makes the folders the file goes in.
+//   reveal(rid, path)                show a file or folder in the system's file
+//                                    manager (Explorer, Finder, the Linux one):
+//                                    a folder opens, a file's folder opens with
+//                                    it selected; an absolute path that exists
 //   open_url(rid, url)               open a web page (http or https only) in the
 //                                    system's browser
 //   browser(id, url)                 a browser window of the app's own (the
@@ -155,6 +165,7 @@ input  exec_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)
+output reveal(rid: int, path: str)
 input  cli(rid: int, conn: int, words: str)
 output cli_reply(rid: int, conn: int, text: str)
 output read_text(rid: int, id: int, path: str)

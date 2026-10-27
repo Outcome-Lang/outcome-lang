@@ -1,0 +1,194 @@
+{
+  "passed": 37,
+  "total": 37,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "ne del_req fact per tick\n       proved: at most one get_req fact per tick\n       proved: at most one list_req fact per tick\n       proved: at most one take_seg fact per tick\n       proved: at most one create_bad fact per tick\n       proved: at most one item#deleted fact per tick\n       proved: key listing(rid)\n       proved: at most one item#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 338 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "ed: at most one take_seg fact per tick\n       proved: at most one create_bad fact per tick\n       proved: at most one item#deleted fact per tick\n       proved: key listing(rid)\n       proved: at most one item#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 303 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_qty_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_max",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_exists",
+      "ok": true,
+      "detail": "409 'exists'"
+    },
+    {
+      "test": "bad_empty_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_long_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_neg",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_plus",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_lead_zero",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_junk",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_empty_qty",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_big",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "list",
+      "ok": true,
+      "detail": "200 'banana 0\\ncherry 1000000\\nred apple 10\\n'"
+    },
+    {
+      "test": "get",
+      "ok": true,
+      "detail": "200 'red apple 10'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'no such item'"
+    },
+    {
+      "test": "add",
+      "ok": true,
+      "detail": "200 '15'"
+    },
+    {
+      "test": "add_too_many",
+      "ok": true,
+      "detail": "409 'too many'"
+    },
+    {
+      "test": "add_zero",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_junk",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_missing",
+      "ok": true,
+      "detail": "404 'no such item'"
+    },
+    {
+      "test": "take",
+      "ok": true,
+      "detail": "200 '0'"
+    },
+    {
+      "test": "take_not_enough",
+      "ok": true,
+      "detail": "409 'not enough'"
+    },
+    {
+      "test": "take_missing",
+      "ok": true,
+      "detail": "404 'no such item'"
+    },
+    {
+      "test": "unchanged_after_409",
+      "ok": true,
+      "detail": "200 'cherry 1000000'"
+    },
+    {
+      "test": "delete",
+      "ok": true,
+      "detail": "200 'deleted'"
+    },
+    {
+      "test": "delete_missing",
+      "ok": true,
+      "detail": "404 'no such item'"
+    },
+    {
+      "test": "list_after",
+      "ok": true,
+      "detail": "200 'cherry 1000000\\nred apple 0\\n'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "put_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 21 relations, 39 rules in 16 strata (+4 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       add_seg(rid, n, s) => n != \"\" && s != \"\"\n       create_req(rid, n, q) => 0 < length(n) && q <= 1000000 && 0 <= q && length(n) <= 40\n       del_req(rid, n) => n != \"\"\n       get_req(rid, n) => n != \"\"\n       take_seg(rid, n, s) => n != \"\" && s != \"\"\n       add_req(rid, n, k) => n != \"\" && k <= 1000000 && 1 <= k\n       item#deleted(name) => name != \"\"\n       take_req(rid, n, k) => n != \"\" && k <= 1000000 && 1 <= k\n       added(rid, n, q2) => n != \"\" && 0 < length(n) && q2 <= 1000000 && length(n) <= 40\n       taken(rid, n, q2) => n != \"\" && 0 < length(n) && length(n) <= 40\n       item#updated(name) => name != \"\" && 0 < length(name) && length(name) <= 40\n       answer_response(rid, status, ctype, body) => ((((((((status == 200 && ctype == \"text/plain; charset=utf-8\") || (status == 201 && ctype == \"text/plain; charset=utf-8\" && body == \"created\")) || (status == 400 && ctype == \"text/plain; charset=utf-8\" && body == \"invalid amount\")) || (status == 400 && ctype == \"text/plain; charset=utf-8\" && body == \"invalid item\")) || (status == 404 && ctype == \"text/plain; charset=utf-8\" && body == \"no such item\")) || (status == 405 && ctype == \"text/plain; charset=utf-8\" && body == \"method not allowed\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"exists\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"not enough\")) || (status == 409 && ctype == \"text/plain; charset=utf-8\" && body == \"too many\")\nproved for every run:\n  12   always item(n, q) => q >= 0 && q <= 1000000.   (4 rules)\n  13   always item(n, q) => length(n) > 0 && length(n) <= 40.   (4 rules)\nkeys and answers:\n       proved: keep item: every item fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key item(name)\n       proved: key add_req(rid)\n       proved: key take_req(rid)\n       proved: key added(rid)\n       proved: key taken(rid)\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: at most one add_seg fact per tick\n       proved: at most one create_req fact per tick\n       proved: at most one del_req fact per tick\n       proved: at most one get_req fact per tick\n       proved: at most one list_req fact per tick\n       proved: at most one take_seg fact per tick\n       proved: at most one create_bad fact per tick\n       proved: at most one item#deleted fact per tick\n       proved: key listing(rid)\n       proved: at most one item#updated fact per tick\n       proved: answers request(rid) by response(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 338 checked now\n"
+}

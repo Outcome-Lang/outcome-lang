@@ -1,0 +1,25 @@
+{
+  "n": 6,
+  "label": "routes fit lookups: #bad carries str path values, a route is one a tick, = written into replies, answers else with routes; recipe: one rule per fact-dependent reply",
+  "commit": "7aae6f0",
+  "dirty": false,
+  "harness": 1,
+  "models": [
+    "claude-haiku",
+    "claude-sonnet"
+  ],
+  "tasks": [
+    "bookmarks",
+    "polls",
+    "inventory",
+    "reservations",
+    "tickets"
+  ],
+  "trials": 1,
+  "trials_by_model": {
+    "claude-haiku": 1,
+    "claude-sonnet": 1
+  },
+  "max_turns": 40,
+  "started": "2026-10-26T11:11:51"
+}

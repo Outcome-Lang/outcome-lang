@@ -1,0 +1,11 @@
+{
+  "model": "claude-code/claude-haiku",
+  "task": "reservations",
+  "turns": 32,
+  "finished": true,
+  "summary": "",
+  "usage": {},
+  "seconds": 417,
+  "infra_error": null,
+  "harness": "claude-code subagent; one olbox call = one turn"
+}

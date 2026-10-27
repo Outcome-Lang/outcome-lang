@@ -1,0 +1,20 @@
+{
+  "model": "qwen/qwen3.6-35b-a3b",
+  "task": "polls",
+  "turns": 40,
+  "finished": false,
+  "summary": null,
+  "tool_counts": {
+    "write_file": 32,
+    "ol_check": 2,
+    "read_file": 2,
+    "list_files": 2
+  },
+  "usage": {
+    "prompt_tokens": 2352980,
+    "completion_tokens": 128744,
+    "cost": 0.2824158
+  },
+  "seconds": 861,
+  "infra_error": null
+}

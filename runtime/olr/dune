@@ -6,6 +6,10 @@
  (modules olr_tool)
  (libraries oc_core olart olfast zarith unix str))
 
+; (olr printed as OCaml by the proved generator, gen_olr.ml from olgen, is
+; 276 MB of source: too large to compile here; OLR_GEN=1 runs the GIR
+; semantics instead)
+
 ; olr, decoded and its equal parts shared, marshaled (for ol-desktop to have
 ; built in: quick to load)
 (executable

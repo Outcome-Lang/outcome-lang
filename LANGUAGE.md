@@ -8,6 +8,101 @@ A program declares relations and states rules about them. Each HTTP request is o
 *tick*: the platform adds facts about the request, the rules say what is true of the
 response and of the next state, and the verified core computes it.
 
+## Writing a server: start here
+
+Most programs are HTTP servers, and this shape proves as written: every request
+answered, one reply each, keys and properties of the state. Start from it.
+
+```
+input  request(rid: int, method: str, path: str)
+input  segment(rid: int, pos: int, seg: str)
+input  form(rid: int, key: str, value: str)
+output response(rid: int, status: int, ctype: str, body: str)
+output redirect(rid: int, location: str)
+key response(rid).
+
+// A note's text: checked where a note is made, and then proved of every note.
+refine Text = str where length(value) > 0 && length(value) <= 280.
+state note(id: int, text: Text, pinned: bool)
+key note(id).
+keep note.
+
+// Each route is a view of the requests it decodes: home(rid), create(rid, text),
+// pin(rid, id), remove(rid, id). A request of a route's shape whose values do not
+// decode is create#bad(rid) (and so on); a request of no route's shape is unrouted(rid).
+// The compiler proves each of them gets a reply.
+route GET "/" => home.
+route POST "/notes" form(text: Text) => create.
+route POST "/notes/{id: int}/pin" => pin.
+route POST "/notes/{id: int}/delete" => remove.
+
+fn page(rows: list<(int, str)>) =
+  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
+  ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
+
+// GET /: a collect has no fact when there is nothing to collect, so the empty page is
+// its own rule.
+view rows(rid: int, rows: list<(int, str)>)
+rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
+  home(rid), note(id, t, p).
+response(rid, 200, "text/html; charset=utf-8", page(rs)) :- home(rid), rows(rid, rs).
+response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- home(rid), not rows(rid, _).
+
+// POST /notes: the new note's id is the request's id, which no note has yet.
+add note(rid, t, false) :- create(rid, t).
+redirect(rid, "/") :- create(rid, _).
+response(rid, 400, "text/plain; charset=utf-8", "invalid note") :- create#bad(rid).
+
+// POST /notes/ID/pin and /notes/ID/delete
+update note(id, t, !p) :- pin(_, id), note(id, t, p).
+redirect(rid, "/") :- pin(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin#bad(rid).
+
+delete note(id, _, _) :- remove(_, id).
+redirect(rid, "/") :- remove(rid, id), note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove(rid, id), not note(id, _, _).
+response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove#bad(rid).
+
+// Anything else: 404, or 405 for a method no route uses. The method test is a view, read
+// once with not and once without, so the checker sees the two rules never meet.
+view odd_method(rid: int)
+odd_method(rid) :- request(rid, m, _), m != "GET", m != "POST".
+response(rid, 404, "text/plain; charset=utf-8", "not found") :- unrouted(rid), not odd_method(rid).
+response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- unrouted(rid), odd_method(rid).
+```
+
+What makes it prove:
+
+- **Declare the platform's relations** you use (`input request(...)`, `output
+  response(...)`, ...; the table is in "The HTTP platform"). They exist only when declared.
+- **One `route` per endpoint.** A route decodes a request into a view of its values
+  (`pin(rid, id)`), a `#bad` view for one whose values do not decode (with the route's
+  `str` path values: `add#bad(rid, name)` for `/items/{name: str}/add/{n: int}`, so a
+  reply can still look the item up), and `unrouted` for the rest, and the compiler proves
+  each gets a reply. Do not also write `answers request(...)`: the routes' answers say it. Reply rules that read different
+  routes' views are proved never to answer one request twice. Matching `segment(rid, 0,
+  "notes")` by hand instead leaves that proof to you: each reply rule must then restate
+  its whole route, since a rule that reads a view sees only the view's columns.
+- **`add`, `update`, `delete` and `keep`** for keyed state: no `next` rules to write,
+  and the key proves from their shape. A new entity's id is the request's `rid`.
+- **A `refine`d type** for checked input (`Text`): the property holds of every column of
+  that type, proved.
+- **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
+- **Replies that split on a stored fact read it the same way.** Rules that read
+  `room(name, cap, n)` (with `name` the request's) and split on its columns prove every
+  request answered: `... room(name, cap, n), n < cap.` for 200 and `... room(name, cap,
+  n), n >= cap.` for 409, plus `not room(name, _, _)` for 404. Write the split as
+  conditions on the same pattern (`ticket(id, _, s), s == Open` and `ticket(id, _, s), s
+  != Open`), not as a constant in one rule and a condition in the other.
+- **405 through a view read with and without `not`** (`odd_method`): a rule reading
+  `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
+  not relate `unrouted(rid)` to the request it stands for.
+- **`some(n) = int(s)`** to read a number from text yourself (routes do it for
+  `{id: int}`): `int(s)` is `none` unless `s` is a number written plainly.
+
+## Running a program, and where its state lives
+
 ```
 bash ol.sh check examples/todo/todo.ol
 OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
@@ -53,6 +148,8 @@ state  todo(id: int, title: str, done: bool)       // carried between ticks
 view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
+
+A declaration may end with `.` like a rule does (`state todo(id: int, title: str, done: bool).`).
 
 Types: `int`, `str`, `bool`, `unit`, `list<T>`, tuples `(T, U)`, records, enums and
 `option<T>`. Longer tuples nest to the right: `(a, b, c)` is `(a, (b, c))`, so its parts
@@ -212,6 +309,80 @@ with no fact) and `todo#exists(id)` (an add of a key that has one). For example
 todo#missing(id).` The last two views are made only when the program reads them.
 `runtime/test/mutation_checks.ml` runs random ticks against all of this.
 
+#### Ownership: `own R(cols) by O(key)`
+
+Facts that belong to another fact (an editor tab's text, a session's title) should go
+when it goes. Rather than a delete rule for each, say who owns them:
+
+```
+state tab(id: int, name: str)
+key tab(id).
+add tab(rid, n) :- open(rid, n).
+delete tab(i, _) :- close(_, i).
+keep tab.
+
+state buf(id: int, text: str)
+key buf(id).
+own buf(id) by tab(id).
+add buf(i, "") :- open(i, _), tab#next(i).
+upsert buf(i, t) :- edited(_, i, t), tab#next(i).
+keep buf.
+```
+
+`own R(c1, ...) by O(k1, ...).` says that each fact of `R` belongs to the fact of `O` whose
+key `k1, ...` is the `R` fact's columns `c1, ...`, column by column. The named columns of
+`O` must be its declared key (in any order), the types must match, and `R` must be written
+with `add`, `update`, `upsert` and `delete` (`keep R.` or `rebuild R.`). The columns of `R`
+need not be its key: `own showing(id) by ptab(id).` makes the page tab a project shows go
+with that page tab. A relation can have several owners (each one must stay), and an owner
+can itself be owned.
+
+What it means: **an `R` fact is in the next state only while its owner is.** When the owner's
+fact goes (deleted, or no longer carried over), the facts it owns go in the same tick,
+with no delete rule. What is proved, by the verified checker like any `always next`
+property: every new `R` fact has its owner in the new state,
+
+```
+always next buf(id, text) => tab#next(id).
+```
+
+where `O#next(k)` is a view of the tick: `O` has a fact with key `k` in the next state (it
+stays, or this tick makes it). So no state reached from the initial one has an `R` fact
+without its owner. The initial facts are checked too: an `init` of `R` needs an `init` of
+its owner.
+
+It expands to ordinary rules, proved like any:
+
+- `O#next(k)` has one rule for each of `O`'s next rules (after `keep`, `update` and the
+  others are expanded): that rule's body, with the key of its head. So it holds exactly
+  when one of `O`'s next rules makes a fact with key `k`.
+- The carry-over rule of `keep R.` and every `update R` rule also read `O#next` of the
+  fact's key: a fact whose owner goes is not carried over, and an update does not bring
+  it back. (So `ol check` reports `R`'s retention as "keep while its owner stays", not
+  `Keep.tick_keeps`, which is about a carry-over rule with only `not` literals.)
+- `add` and `upsert` rules are not changed: each must show that the owner is there after
+  the tick, and the simplest way is to read `O#next` of the key. One that does not is a
+  compile error at the rule, the bug this is meant to catch: a fact made for an owner that
+  is not there, or that goes in this very tick. Reading `tab(i, _)` is not enough, since
+  the tab may be closing in the same tick:
+
+```
+own.ol:10:1: cannot prove this property:
+    own buf(id) by tab(id).  [every new buf fact has its tab after the tick: always next buf(id, text) => tab#next(id)]
+  The rule at line 11 produces buf facts:
+    add buf(id, "") :- ev(_, "edit", id), tab(id, _).
+  ...
+  Suggested fix (tab#next(...) holds when the tab has this key after the tick: it stays, or this tick makes it; `ol check --fix` applies it):
+    line 11: add `tab#next(id)`
+```
+
+Also compile errors: an owner that is not a state relation or does not exist, an owner
+without a key or columns that are not its key, a column `R` does not have, columns of
+different types, an owned relation not written with `keep` or `rebuild`, and an initial
+fact without its owner's. `runtime/test/own_checks.ml` runs random ticks (opens, closes,
+updates, chains of owners) and checks on every state that each owned fact has its owner,
+that owned facts go with their owner, and that facts nothing touches stay.
+
 ### Aggregation
 
 `collect(e)` as the last head argument groups the body's solutions by the other head
@@ -321,12 +492,14 @@ Pure and total: every expression terminates.
   division it cannot prove is a `WARNING` naming its line, and `--strict` rejects it.
   `safe_div(x, d)` and `safe_mod(x, d)` are `option<int>`: `none` when `d` is 0, so the
   program says what that means.
-- `if c then a else b`, `let x = e in body`.
+- `if c then a else b`, `let x = e in body`. Inside a larger expression, `if`, `let` and
+  `fold` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
-- Strings `"..."` take the escapes `\n`, `\t`, `\r`, `\e` (escape, for terminal sequences), `\"` and `\\`; `"""..."""` is raw (no
-  escapes, any lines),
-  handy for embedding a page or script.
+- Strings `"..."` or `'...'` (the same string either way) take the escapes `\n`, `\t`, `\r`,
+  `\e` (escape, for terminal sequences), `\"`, `\'` and `\\`. Single quotes suit HTML, whose
+  attributes use double quotes: `'<a href="/n/' ++ show(id) ++ '">'`.
+  `"""..."""` is raw (no escapes, any lines), handy for embedding a page or script.
 - Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
@@ -613,6 +786,16 @@ What keeps proofs cheap, in practice:
   says why: the message it handles (`said(rid, c, "join")` from `ws_msg` and
   `ws_arg(rid, 0, name)`, one per tick), or the absence of what it creates
   (`not lobby(l, _, _)` beside a new lobby).
+
+  The compiler does this for the common case itself: a view made of one rule (no
+  `collect`, its head's arguments distinct names), read by a reply or a `next` rule, is
+  unfolded there, so `adding(rid)` in a reply rule reads as the `request(rid, "POST",
+  "/notes")` it stands for. A view read under `not`, named by a property, or read by
+  another view keeps its name, since the checker relates those uses by it. Likewise
+  next to `request(x, ...)`, `segment(x, ...)` and `form(x, ...)` the compiler adds
+  `tick(x)` (the platform makes one `tick` per tick, with the request's id), so two rules
+  that read requests are known to read the same one. `OL_NO_UNFOLD=1` and `OL_NO_TIE=1`
+  turn these off. Neither is trusted: the checker proves the program they produce.
 - **Bind computed values** (`nm = squash(n)`) and put conditions on the name: the checker
   knows two bindings of the same expression to equal variables are equal, even when it
   cannot see into the expression.
@@ -649,6 +832,20 @@ answers request(rid) by response(rid), redirect(rid).   // every request is answ
 `key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d), ...` says
 every `S` fact of a tick has a fact of one of the targets in the same tick with the same
 value in that column.
+
+**A default answer.** `answers ... else` names the fact for a request no rule answers:
+
+```
+answers request(rid) by response(rid), redirect(rid)
+  else response(rid, 404, "text/plain; charset=utf-8", "not found").
+```
+
+Then every request is answered by construction, there is no catch-all rule to keep in
+step with the routes, and routes can be written however reads best. The compiler routes
+the program's own `response` and `redirect` rules through views (`answer_response`,
+`answer_redirect`: their keys are `key response(rid)`'s, and messages name them), and the
+default answers a request that has none. What is left to prove is that no two of the
+program's rules answer one request differently.
 
 Like properties, they are proved at compile time, and one that cannot be proved is a
 compile error that shows two facts that could share the key, or a request no rule
@@ -746,7 +943,8 @@ carry the old one over only if there is no new one:
 
 ```
 view new_score(n: int, geo: int)
-new_score(int(n), int(g)) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, n), segment(rid, 2, g).
+new_score(n, g) :- request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
+  some(n) = int(sn), some(g) = int(sg).
 next score(n, g) :- new_score(n, g).
 next score(n, g) :- score(n, g), not new_score(n, _).
 ```
@@ -756,7 +954,12 @@ writes down when each target rule fires for it:
 
 - the rule's pattern matched against the request, its conditions, and its `not`
   literals as facts that must be absent;
-- the other facts it reads, as facts that must exist (each with its own variables);
+- the other facts it reads, as facts that must exist, and its conditions on their
+  columns: for each fact asked about, the checker takes the first that answers it (its
+  witness), and a rule whose conditions hold of the witnesses fires with them, so
+  `room(name, cap, n), n < cap` is a condition on the room the request names
+  (`room.n < room.cap` in messages). A variable the request does not give may appear in
+  one fact only (two facts joined on it are not checked);
 - for a rule that does not read the request, its head's key variable equal to the
   request's column.
 
@@ -867,6 +1070,48 @@ Examples:
 - Friendzi: every lobby's results screen moves on by its deadline
   (`eventually stage(l, "results", r, e), e > 0 => go(l, _) || closing(l) by e on clock.`).
 
+### Stuck states, tested: `ol fuzz` and `stuck_` views
+
+What no `eventually` states yet (a desktop app's host has no `time`; a stuck state may be
+a fact that should go, rather than one that should come) can be tested instead. A view
+whose name starts with `stuck_` is a monitor: it must be empty once the app has been left
+alone for a while.
+
+```
+// a tab shown working while its output has been quiet for two minutes
+view stuck_working(id: int)
+stuck_working(i) :- working(i, _), last_out(i, t), clock(ms), ms - t > 120000.
+// a ping for a tab that is gone
+view stuck_ping(id: int)
+stuck_ping(i) :- unseen(i, _, _), not tab(i, _, _, _, _, _).
+```
+
+`ol fuzz FILE` compiles the program and runs seeded random sequences of events through it,
+one event per tick as the host gives them, on the verified incremental tick. A few times
+per sequence it forks a quiet period: no one acts and no process prints; the host only
+finishes what the program asked of it (every command it ran ends, every process it stopped
+reports so) and its clock ticks (`--quiet 40` ticks `--quiet-ms 5000` apart: 200 s). Then
+every `stuck_` view must be empty. A monitor that is not, or a tick that runs out of fuel,
+is reported with its events, shrunk (delta debugging) to a short sequence that still does
+it, and the seed that reproduces it (`--seed N --runs 1`; `--watch rel1,rel2` shows how
+those relations change along the shrunk sequence).
+
+The events follow the program: the page is drawn and what it shows is acted on (buttons and
+`data-click` elements, forms with their named fields, `data-keys`, `data-edit`,
+`data-drag-out` and `data-drop`), now and then on the page as drawn a tick earlier; the
+processes (`pty` facts) print, report, exit and stop; commands, files and folder pickers
+are answered later, in any order, sometimes failing; windows open and close; and the app
+quits and starts again now and then (`boot`: nothing it was waiting for survives, see
+`--no-restart`). Strings come from the program's own constants and a few paths and words,
+numbers from the state. `-v` says how often each event came and which state relations no
+run reached (the parts of the program the runs did not explore). Because monitors are
+checked only after a quiet period, they can be plain: `stuck_wt(w) :- wt_state(w,
+Creating, _).` says that a worktree is never still being created once git has long
+finished.
+
+A fuzzed sequence is no proof: a monitor that stays empty says only that these runs did
+not get stuck. One that can be stated with `eventually` is better proved.
+
 ## The HTTP platform
 
 The runtime hands the verified core one raw event per tick: the request's method, target,
@@ -940,8 +1185,19 @@ is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any seg
 a newtype or refinement its base, with the refinement's condition. The view
 `toggle#bad(rid)` holds a request of its method and shape whose values do not (a missing
 form field, a value that is not an int, a title too long), and `unrouted(rid)` a request
-of no route's shape (another path, or another method). Each route's view has the key
-`rid`, proved. When the program declares its replies (`output response(...)`, and
+of no route's shape (another path, or another method). A `#bad` fact also carries the
+route's `str` path values, which decode from any segment, so a reply can look up what the
+request names before saying what was wrong with it:
+
+```
+route POST "/items/{name: str}/add/{n: int}" => add.
+response(rid, 404, "text/plain", "no such item") :- add#bad(rid, name), not item(name, _).
+response(rid, 400, "text/plain", "invalid amount") :- add#bad(rid, name), item(name, _).
+```
+
+Each route's view has the keys `rid` and `()` (at most one fact a tick, since a tick has
+one request), proved; so `update item(name, q + n) :- add(_, name, n), item(name, q).`
+proves its key. When the program declares its replies (`output response(...)`, and
 `redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid),
 redirect(rid).` for each route's view, its `#bad` view (when it has a value to decode)
 and `unrouted`, proved like any:
@@ -1942,6 +2198,7 @@ l is str, but S's is int: a partition column has one type`.
 | property checker (`props_ok`, `inv_check`) | proved sound in Rocq (`theories/Props.v`), extracted to OCaml |
 | `always next`, keys, answers (`next_ok`, `derived_keys_ok`, `state_keys_ok`, `answers_ok`) | proved sound in Rocq (`Temporal.v`, `Static.v`, `Answers.v`), extracted to OCaml |
 | guessing view lemmas and choosing which keys to try | untrusted; every guess must pass the verified checker |
+| ownership (`own R by O`, `Elab.desugar_updates`): `O#next` as copies of `O`'s next rules' bodies, the guards it adds | trusted for meaning, small: what is proved is `always next R(...) => O#next(key)` (`Temporal.v`); that `O#next(k)` holds exactly when the next state has `O`'s key `k` follows from its rules being those bodies. `runtime/test/own_checks.ml` checks that every owned fact has its owner on the states of 4000 random ticks |
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
 | compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. For meaning, the proofs are about its translation of the program's outcomes, which `ol check --show-core` prints |
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
@@ -1982,8 +2239,85 @@ l is str, but S's is int: a partition column has one type`.
 | interning the shared relations' names and pairing `share_all`'s results with the connection numbers (`Server.share_texts`) | trusted, small; `runtime/test/share_agrees.ml` also checks the whole against the definition on 20k random ticks |
 | incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
+| the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
 means exactly what was proved. Everything else on the evaluation path (indexes, sorting,
 semi-naive rounds, decimal printing, grouping) is proved equal to a plain reference
 definition: see `bench/README.md` for the list.
+
+### The desktop host (`runtime/desktop`)
+
+A desktop app's ticks run on the proved core, but what it asks of the OS goes through a
+native shim that is trusted, not proved: `ol_desktop.ml` and the C/C++ natives it calls
+(`pty_stubs.c`: terminals, commands, the event queue; `cli_stubs.c`: the command line;
+`host_stubs.cpp`: windows, web views, dialogs, notifications, the clipboard). Each native
+has the contract below. `ol-desktop --selftest` (and `runtime/desktop/shim_check.ml` in
+`dune test`) checks the ones marked *tested* round trip with edge values, opening no window;
+the macOS workflow runs it after its build.
+
+Rules for all of them:
+
+- **OCaml only runs on the main thread.** Natives are called there. Threads of the shim
+  (a reader per terminal, plus a waiter on Windows; a reader and an input feeder per
+  command; the command line's acceptor; a folder dialog's thread off Windows) never call
+  OCaml: they push events (kind, handle, code, bytes) on one queue and wake the main thread.
+  `pty_poll` takes them all, oldest first, in the order pushed (so in order for each handle);
+  consecutive output of one terminal comes as one event. An event is lost only if `malloc`
+  fails.
+- **Integers.** OCaml `int` arguments are read as `intnat` and range-checked before any
+  narrowing: a handle or connection number out of range does nothing (it is never taken
+  modulo 2^32 for another). Event codes are C `int`s. An app's ids and keys are exact
+  integers: the host keeps ids of terminals, commands, files and connections as OCaml ints
+  and leaves out a fact whose id is beyond ±2^62, and window and browser ids only within
+  ±5·10^17 (`browser_base + id` names a browser). Pages carry terminal ids as JavaScript
+  numbers, so a terminal addressed from a page needs an id below 2^53. Keys that come back
+  from a native (a dialog's, a notification's) go through the ticket table
+  (`Shim.ticket`/`redeem`): the native carries a ticket (1, 2, ...), the host the key, so
+  any key comes back unchanged (*tested*: 2^31, 2^53+1, -2^63, 2^100).
+- **Strings to the OS** (commands, folders, variables, titles, URLs) are C strings. A
+  command, its folder or one of its variables with a NUL byte is refused (`Failure`);
+  elsewhere a NUL cuts the string. On Windows they are converted from UTF-8 to UTF-16
+  (invalid bytes become U+FFFD); elsewhere they go as bytes. **Strings from the OS**
+  (output, paths, the clipboard) are bytes, or on Windows UTF-16 converted to UTF-8; the host
+  hands the program only valid UTF-8 (`utf8_fix`, the core's `utf8_valid`).
+- **Children** get the host's environment without the variables the call sets, then those
+  (names compared case-insensitively on Windows); the environment is built before `fork`,
+  so a child execs without allocating. They inherit no descriptor or handle of the host's
+  but their standard ones (close-on-exec pipes, terminals and sockets; on Windows a
+  command's handle list), so no child holds another job's input or a command line
+  connection open. Started from inside an agent's session (`CLAUDECODE` set), the host
+  removes that session's variables (`Shim.agent_vars`, among them `NO_COLOR` and
+  `GIT_TERMINAL_PROMPT`) from its own environment first (*tested*).
+- **Exit codes**: on Windows the process's exit code as a signed 32-bit int (an NTSTATUS is
+  negative: -1073741510 when its console closed); elsewhere the exit status, 128 + the
+  signal that ended it, 127 when `/bin/sh` could not run the command, or -1.
+
+| native (`ol_desktop.ml` / `Shim`) | OCaml type → C | contract | Windows / macOS / Linux |
+|---|---|---|---|
+| `pty_spawn cmd cwd env cols rows` | `string -> string -> string list -> int -> int -> int`; C strings, `intnat` sizes | starts `cmd` in a new terminal of `cols`×`rows` (clamped to 1..9999: Windows' console host ends at 32767 columns) in `cwd` ("" = the host's), with `env` (`NAME=value`) over the host's environment; returns a handle 1..4095, never reused (a host can start 4095 terminals); its output comes as events 0, then exactly one event 1 with its exit code. `Failure`: a NUL byte, too many terminals, no ConPTY, the OS refusing (Windows: the error number) (*tested*: UTF-8, 4 MB burst, exits 0 and 3) | ConPTY, `CreateProcessW` of the command line (no shell), no inherited handles / `forkpty`, `/bin/sh -c`, own session |
+| `pty_write h bytes` | `int -> string -> unit`; length-delimited | writes all of `bytes` (any bytes) to the terminal's input; nothing on an ended or unknown handle. Blocks the main thread until the terminal takes them (a process that reads no input can hold it once the terminal's buffer is full) | `WriteFile` / `write` |
+| `pty_resize h cols rows` | `int -> int -> int -> unit` | the new size, clamped to 1..9999; nothing on an ended or unknown handle (*tested*: 0, -7, 100000, 9999) | `ResizePseudoConsole` / `TIOCSWINSZ` |
+| `pty_kill h` | `int -> unit` | ends the process: its exit event still comes (the host then gives the app `pty_stopped`); nothing on an unknown handle (*tested*) | closes the pseudo console, on a thread of its own (every process attached ends) / `SIGHUP` to its process group, never after its pid is reaped (a process ignoring `SIGHUP` lives on) |
+| `pty_free h` | `int -> unit` | after its exit event: the host's handles to it go | |
+| `pty_poll ()` | `unit -> (int * int * int * string) list` | every event since the last poll, oldest first: (kind, handle, code, bytes); kinds 0 output, 1 exit, 2 notification click, 4 command done, 5 folder picked, 6 window closed (its id as text), 7 command line request (*tested*: 8 threads × 40000 events, nothing lost or reordered) | a mutex (critical section) queue; the wake is `PostMessage` to the host's message window / `webview_dispatch` |
+| `exec_spawn cmd cwd env input` | `string -> string -> string list -> string -> int` | runs `cmd` to completion, its standard input `input` (any bytes, fed on a thread; none: empty), standard output and error together; returns a job handle (numbered apart from terminals) and later one event 4 with what it printed (at most 4 MB kept, the rest read and dropped; `Shim.exec_text` cuts where a character ends and drops carriage returns) and its exit code. A command that exits without reading its input is fine (no `SIGPIPE`). `Failure`: a NUL byte, the OS refusing (Windows) (*tested*: exact bytes, 1 MB in and out, 8 MB unread, the 4 MB cut, UTF-8 folder, exits 3 and 255) | `CreateProcessW`, no window, a handle list of its standard handles / `fork`, `/bin/sh -c`, `/dev/null` as input when there is none |
+| `unsetenv name` | `string -> unit` | removes the variable from the host's environment, which children inherit | both the OS's and the C runtime's copies / `unsetenv` |
+| `cli_start ()` | `unit -> int` | listens on 127.0.0.1 (a port the OS picks, returned); each connection's first line (at most 1 MB, without its line end) is an event 7 numbered 0..63; one that sends no line in 10 s is dropped, a 65th waiting is closed. `Failure`: already listening, or no socket (*tested*) | Winsock / BSD sockets, an acceptor thread |
+| `cli_reply conn text` | `int -> string -> unit` | sends all of `text`, then closes; nothing for a number out of 0..63 or answered already; a client that has gone does not end the host (*tested*: 8 MB to a closed client) | `send` with `MSG_NOSIGNAL` (Linux), `SO_NOSIGPIPE` (macOS) |
+| `wv_create wid debug title at_mouse` | `int -> bool -> string -> bool -> unit`; `wid` an `intnat`, kept exactly | opens a window with the app's page's web view; at the mouse when the app runs already. `Failure`: no web view (Windows: no WebView2 runtime) | WebView2 / WKWebView / WebKitGTK (`vendor/webview.h`) |
+| `wv_close wid`, `wv_raise wid`, `wv_set_title wid t`, `wv_navigate wid url`, `wv_window wid action` | `int -> ...`; strings as C strings | on the window with that id, nothing when there is none; `wv_close` never closes the last window; `action` is "min", "max", "close" or "drag" (while the mouse button is down) | |
+| `wv_set_html wid html`, `wv_eval wid js`, `wv_bind wid name`, `wv_return wid id status result` | strings as C strings | the page, a script run in it, a function `name` of the page that calls the host (as "WID/NAME", on the main thread, from the windows' loop), and its answer | |
+| `wv_run ()` | `unit -> unit` | runs the windows' loop on the main thread, the runtime released, until the last window closes; first wakes the host for events pushed before any window could be woken | the thread's message loop / `webview_run` |
+| `wv_quit ()` | `unit -> unit` | ends the loop | |
+| `wv_set_icon png`, `wv_set_frameless on` | `string -> unit` (bytes), `bool -> unit` | for the windows opened from then on | |
+| `wv_notify title body ticket app` | `string -> string -> int -> string -> unit`; `ticket` a C `int` | an OS notification; a click is an event 2 with the ticket | a balloon of the notification area (title cut to 63 UTF-16 units, body to 255; a click names the latest one) / `osascript display notification`, `notify-send` (no clicks), the command reaped on a thread |
+| `wv_pick_folder wid ticket title` | `int -> int -> string -> unit` | the OS's folder dialog over that window (or any); an event 5 with the ticket and the folder (UTF-8; "" when cancelled), after the tick | `IFileOpenDialog`, from the loop / `osascript choose folder`, `zenity` or `kdialog`, on a thread (quotes and backslashes taken out of the title) |
+| `clipboard_text ()` | `unit -> string` | the clipboard's text ("" when none; cut at a NUL), on the main thread | `CF_UNICODETEXT` / `NSPasteboard` / `gtk_clipboard_wait_for_text` |
+| `open_url url` | `string -> unit` | opens it in the system's browser; the host passes only `http`/`https` URLs without control characters | `ShellExecuteW` / `open`, `xdg-open`, reaped on a thread |
+| `stamp_icon exe png` | `string -> string -> bool` | sets the PNG as the executable's icon; whether it worked (false off Windows) (*tested* on a copy) | `UpdateResourceW` |
+
+Not tested by the self-test, since they would open windows or dialogs, notify, or read the
+clipboard: the `wv_*` natives, `clipboard_text` and `open_url` (the tickets that carry a
+dialog's or notification's key are tested through the event queue, as a native pushes
+them).

@@ -1,0 +1,18 @@
+{
+  "model": "qwen/qwen3.5-9b",
+  "task": "polls",
+  "turns": 40,
+  "finished": false,
+  "summary": null,
+  "tool_counts": {
+    "write_file": 22,
+    "ol_check": 3
+  },
+  "usage": {
+    "prompt_tokens": 2462212,
+    "completion_tokens": 286184,
+    "cost": 0.3132974999999999
+  },
+  "seconds": 3911,
+  "infra_error": null
+}

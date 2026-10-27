@@ -89,8 +89,11 @@ let () =
     [ ("next note(id, u, t) :- written(id, u, t), not note(id, _, _).",
        "next note(id, u, t) :- written(id, _, t), note(_, u, _), not note(id, _, _).") ]
     "cannot prove this property";
+  (* a sign-in's token is fresh (not session(t, _)), so dropping only
+     [not signin(_, t, _)] still proves once the view is unfolded; drop both *)
   rejected "notes keeping a session a sign-in replaces" "notes/notes.ol"
-    [ ("session(t, u), not ended(t), not signin(_, t, _).", "session(t, u), not ended(t).") ] "key session(token)";
+    [ ("session(t, u), not ended(t), not signin(_, t, _).", "session(t, u), not ended(t).");
+      ("len(t) == 32, not session(t, _).", "len(t) == 32.") ] "key session(token)";
   print_endline "requirements: notes that show, delete or write another user's notes rejected";
   (* ---------- shop ---------- *)
   rejected "shop without a retention policy" "shop/shop.ol" [ ("keep line.\n", "") ] "say what happens to the line facts";
@@ -104,7 +107,7 @@ let () =
   let z n = C.VInt (Zint.z_of_int n) in
   let req rid m path form =
     C.add_facts
-      ((Lexer.intern "request", [ z rid; C.VStr m; C.VStr path ])
+      ((Lexer.intern "tick", [ z rid ]) :: (Lexer.intern "request", [ z rid; C.VStr m; C.VStr path ])
       :: List.map (fun (k, v) -> (Lexer.intern "form", [ z rid; C.VStr k; C.VStr v ])) form)
       []
   in

@@ -176,6 +176,8 @@ module Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
+
   val compare_cont :
     comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
@@ -234,6 +236,8 @@ val in_dec : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
 
 val nth_error : 'a1 list -> int -> 'a1 option
 
+val last : 'a1 list -> 'a1 -> 'a1
+
 val rev : 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
@@ -277,6 +281,10 @@ module Z :
   val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pow_pos : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pow : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
@@ -4624,7 +4632,17 @@ val qfind : query list -> query -> int -> int option
 
 val qadd : query list -> query -> int * query list
 
+val base_ty : ty -> bool
+
+val pos_of : string -> pat list -> int -> int option
+
+val wext : pat list -> int -> tmap -> tmap
+
+val mw : tmap -> tmap -> tmap
+
 val src_split : rel -> literal list -> (pat list * literal list) option
+
+val is_pos : literal -> bool
 
 val pvar_count : string -> pat list -> int
 
@@ -4634,9 +4652,11 @@ val neg_arg : tmap -> pat -> tm option option
 
 val pos_pats : literal list -> pat list
 
+val pos_first : literal list -> literal list
+
 val fire_rest :
-  tmap -> pat list -> literal list -> query list -> (tm list * query list)
-  option
+  tmap -> tmap -> pat list -> literal list -> query list -> (tm list * query
+  list) option
 
 val fire_src :
   rel -> int -> expr -> literal list -> (((string * int) list * (tm * tm)
@@ -4649,7 +4669,9 @@ val fires :
   rel -> int -> (rel * int) list -> rule list -> query list ->
   ((rule * int) * tm list) list * query list
 
-val ans_aenv : ty list -> int -> aenv
+val wit_ty : ty list option list -> int -> int -> ty option
+
+val ans_aenv : ty list -> ty list option list -> int -> aenv
 
 val gconds : aenv -> tm list -> gf
 
@@ -4674,6 +4696,8 @@ val memr : rel list -> rel -> bool
 val restrict_defs : rel list -> rule list -> rule list
 
 val targeted : (rel * int) list -> rule -> bool
+
+val ans_rels : rel -> (rel * int) list -> rule list -> rel list
 
 val restrict_D : rel list -> reldecl list -> reldecl list
 
@@ -5763,6 +5787,22 @@ val citick_go :
 val citick :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
+type keys = (int * kref) list
+
+type gstep =
+| GScan of rel * keys * colop list
+| GNot of rel * keys * colop list
+| GLet of cexpr
+| GIf of cexpr
+| GIn of cexpr
+
+type gplan = gstep list
+
+val avail : string list -> int -> pat list -> keys
+
+val gbody :
+  (rel -> keys -> keys) -> string list -> literal list -> gplan * string list
+
 val rm_add_s : db -> rmap -> rmap
 
 val rm_out : rel list -> db -> rmap -> rmap
@@ -6741,3 +6781,301 @@ val is_neg0 : literal -> bool
 val keep_vars : rule -> string list option
 
 val keep_rule : prog -> rel -> rel list -> bool
+
+val int_min : Big_int_Z.big_int
+
+val int_max : Big_int_Z.big_int
+
+val in_range0 : Big_int_Z.big_int -> bool
+
+type gv =
+| GU
+| GB of bool
+| GI of Big_int_Z.big_int
+| GS of string
+| GT1 of gv list
+| GInl of gv
+| GInr of gv
+| GL0 of gv list
+| GA0 of gv list
+| GRaw of value
+| GRef of int * gv list
+
+val dec : gv -> value option
+
+val enc : value -> gv option
+
+val enc_ty : ty -> value -> gv option
+
+val dec_ty : ty -> gv -> value option
+
+val all_some0 : 'a1 option list -> 'a1 list option
+
+val decs : gv list -> value list option
+
+val row_enc : ty list -> value list -> gv list option
+
+val row_dec : ty list -> gv list -> value list option
+
+val gcmp : gv -> gv -> comparison
+
+val row_cmp : gv -> gv -> comparison
+
+val pair_cmp : gv -> gv -> comparison
+
+val cmp_int : comparison -> Big_int_Z.big_int
+
+val gins : (gv -> gv -> comparison) -> gv -> gv list -> gv list
+
+val gsorted : (gv -> gv -> comparison) -> gv list -> bool
+
+val sort_dedup : (gv -> gv -> comparison) -> gv list -> gv list
+
+val gmerge : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
+
+val gminus : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
+
+val gbs : int -> (gv -> bool) -> gv list -> int -> int -> int option
+
+val bs_fuel : int
+
+val first_below : bool -> gv -> gv -> bool
+
+val row_below : gv -> gv -> bool
+
+val tab_rows : gv -> gv list option
+
+val bs_result : int option -> gv option
+
+val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
+
+type prim =
+| PUn of unop
+| PBin of binop
+| PCmp
+| PSortRows of ty list
+| PSortPairs of ty list * ty
+| PMergeRows of ty list
+| PMinusRows of ty list
+| PRowEq
+| PArr
+| PToList
+| PLen
+| PGet
+| PRowEnc of ty list
+| PRowDec of ty list
+| PInsRows of ty list
+| PRowCmp of ty list
+| PBsearch of int * bool
+| PRBsearch of ty list
+
+val raws : gv list -> value list option
+
+val prim_sem : prim -> gv list -> gv option
+
+type ge =
+| XVar of int
+| XGlob of int
+| XConst of gv
+| XLet0 of ge * ge
+| XWith of ge list * ge
+| XIf0 of ge * ge * ge
+| XTup of ge list
+| XProj of int * int * ge
+| XInl of ge
+| XInr of ge
+| XCase of ge * ge * ge
+| XNil
+| XCons of ge * ge
+| XFoldR of ge * ge * ge
+| XRange of ge * ge * ge * ge
+| XWhile of ge * ge * ge * ge
+| XGLet of ge * ge
+| XMatchL of ge * ge * ge
+| XPrim of prim * ge list
+| XBail
+
+val geval : gv list -> gv list -> ge -> gv option
+
+type gprog = { gp_defs : ge list; gp_main : ge }
+
+val run_defs : gv list -> ge list -> gv list option
+
+val run_prog : gprog -> gv list -> gv option
+
+val obind : 'a1 option -> ('a1 -> 'a2 option) -> 'a2 option
+
+val lift : (int -> int) -> int -> int
+
+val cg_expr : int -> (int -> int) -> cexpr -> ge option
+
+type cctx = { cc_tab : (rel * int) list; cc_ty : (rel * ty list) list }
+
+val tabof : cctx -> rel -> int option
+
+val tyof : cctx -> rel -> ty list option
+
+val sel0 : rel -> keys -> keys
+
+val kstrip : kref -> kref
+
+val kstrips : keys -> keys
+
+val key_code0 : int -> keys -> ge option option
+
+val key_code : int -> keys -> ge option option
+
+val bsearch : int -> int -> bool -> ge
+
+val cand_range : int -> int -> ge option -> ge * ge
+
+val cg_cols :
+  int -> int -> int -> int -> int -> colop list -> (int -> ge) -> (int -> ge)
+  -> ge option
+
+val nbinds : colop list -> int
+
+val cg_plan : cctx -> int -> gplan -> (int -> ge option) -> ge option
+
+val group_code : ge -> ge
+
+val rows_of_groups : int -> ge -> ge
+
+val elem_ty : ty -> ty
+
+val cg_rule : cctx -> rule -> ge option
+
+val cg_merge : (rule -> cctx) -> ty list -> rule list -> ge -> ge option
+
+val rules_of : rule list -> rel -> rule list
+
+val cg_head : cctx -> rule list -> rel -> ge -> ge option
+
+val dedup_rels : rel list -> rel list
+
+type gstate = { gs_defs : ge list; gs_ng : int; gs_ctx : cctx }
+
+val add_def : gstate -> ge -> gstate
+
+val set_tab : cctx -> rel -> int -> cctx
+
+val cg_heads : cctx -> rule list -> rel list -> gstate -> gstate option
+
+val own_ctx : cctx -> rel list -> int list -> cctx
+
+val sn_news :
+  cctx -> cctx -> rule list -> rel list -> int list -> bool -> ge list option
+
+val lets : ge list -> ge -> ge
+
+val any_new : int -> int -> ge
+
+val round_tup : int -> ty list list -> int list -> ge
+
+val xglets : int -> int -> ge -> ge
+
+val cg_rec : int -> rule list -> rel list -> gstate -> gstate option
+
+val cg_stratum : int -> gstate -> rule list -> gstate option
+
+val cg_strata : int -> gstate -> rule list list -> gstate option
+
+val rins : rel -> rel list -> rel list
+
+val rsort : rel list -> rel list
+
+val rstrict : rel list -> bool
+
+val grole_of : reldecl list -> rel -> role option
+
+val dec_table : int -> ty list -> ge
+
+type gcode = { gc_prog : gprog; gc_rels : rel list; gc_outs : rel list;
+               gc_states : rel list }
+
+val cg_next :
+  cctx -> rule list -> rel list -> gstate -> (int * ty list) list ->
+  (gstate * (int * ty list) list) option
+
+val gen : int -> prog -> gcode option
+
+val take_rel : rel -> db -> value list list * db
+
+val split_rels : rel list -> db -> value list list list
+
+val unrows : gv -> value list list option
+
+val ir_exec_ref : gprog -> value list list list -> value list list list option
+
+val ir_exec : gprog -> value list list list -> value list list list option
+
+val facts_of : rel list -> value list list list -> db
+
+val gen_run : gcode -> db -> db -> (db * db) option
+
+val gen_tick : gcode -> db -> db -> (((db * db) * db) * db) option
+
+val enc_rows : int -> ty list -> ge
+
+val dec_rows : ge -> ty list -> ge
+
+type gcodec = { gk_step : gprog; gk_load : gprog; gk_dump : gprog;
+                gk_rels : rel list; gk_outs : rel list; gk_states : rel list }
+
+val copy_n : int -> rule -> bool
+
+val cgc_next :
+  cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+  (int * (ge * ge)) list -> (gstate * (int * (ge * ge)) list) option
+
+val genc : int -> prog -> gcodec option
+
+val raw_rows : value list list -> gv
+
+type ctabs = gv list
+
+val ir_step_ref :
+  gprog -> value list list list -> ctabs -> (value list list list * ctabs)
+  option
+
+val ir_load_ref : gprog -> value list list list -> ctabs option
+
+val ir_dump_ref : gprog -> ctabs -> value list list list option
+
+val ir_step :
+  gprog -> value list list list -> ctabs -> (value list list list * ctabs)
+  option
+
+val ir_load : gprog -> value list list list -> ctabs option
+
+val ir_dump : gprog -> ctabs -> value list list list option
+
+val genc_load : gcodec -> db -> ctabs option
+
+val genc_dump : gcodec -> ctabs -> db option
+
+val genc_tick : gcodec -> ctabs -> db -> (((ctabs * db) * db) * db) option
+
+val rbsearch : int -> ty list -> ge
+
+val mem_row : int -> ty list -> ge
+
+val not_in : int -> ty list -> ge -> ge
+
+val cgh_next :
+  cctx -> rule list -> (rel * (int * int)) list -> gstate -> (ge * (ge * ge))
+  list -> (gstate * (ge * (ge * ge)) list) option
+
+val genh : int -> prog -> gcodec option
+
+val refree : gv -> bool
+
+val refree_ge : ge -> bool
+
+val refree_prog : gprog -> bool
+
+val tab_ok : int -> int -> int -> ge list -> ge -> bool
+
+val frame_ok : gprog -> int -> int -> bool
+
+val genh_checked : int -> prog -> gcodec option

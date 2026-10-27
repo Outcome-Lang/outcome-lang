@@ -1,0 +1,7 @@
+API error 429: {"data":{"limit":10,"notify":true},"detail":"Reached concurrent requests limit of 10","type":"concurrent_requests_limit"}
+[0] write_file: 'wrote 12697 chars to app.ol'
+[1] ol_check: 'exit code 1\n/work/app.ol:28:11: <li> is repeated by {for ...}: give it a key, like <li #item[i]>\n'
+[2] write_file: 'wrote 6168 chars to app.ol'
+[3] ol_check: 'exit code 1\n/work/app.ol:16:15: expected : but found ,\n'
+[4] write_file: 'wrote 5253 chars to app.ol'
+[5] ol_check: 'exit code 1\n/work/app.ol:16:15: expected : but found ,\n'

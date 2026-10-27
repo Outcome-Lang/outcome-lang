@@ -1,0 +1,12 @@
+{
+  "passed": 0,
+  "total": 37,
+  "proved": false,
+  "results": [
+    {
+      "test": "exists",
+      "ok": false,
+      "detail": ""
+    }
+  ]
+}

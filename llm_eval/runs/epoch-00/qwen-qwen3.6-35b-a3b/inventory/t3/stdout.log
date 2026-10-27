@@ -1,0 +1,33 @@
+[18] write_file: 'tool error: Unterminated string starting at: line 1 column 37 (char 36)'
+[19] write_file: 'wrote 6738 chars to /work/app.ol'
+[20] ol_check: 'exit code 1\n/work/app.ol:21:17: unexpected let in an expression\n'
+[21] write_file: 'wrote 6470 chars to /work/app.ol'
+[22] write_file: 'wrote 6384 chars to /work/app.ol'
+[23] write_file: 'wrote 6765 chars to /work/app.ol'
+[24] ol_check: 'exit code 1\n/work/app.ol:1:1: no module std/lists.ol (looked for /std/lists.ol)\n'
+[25] list_files: 'tool error: path outside working directory'
+[26] list_files: 'app.ol\nstd/lists.ol\nstd/text.ol\nstd/ws.ol'
+[27] read_file: 'use "std/lists.ol".\n\n// State: items with name and quantity\nstate item(name: str, qty: int)\n\n// Properties of state\nalways item(name, qty) =>\n  name != "" && len(name) <= 40 && qty >= 0 && qty <= 1000'
+[28] write_file: 'wrote 6744 chars to /work/app.ol'
+[29] ol_check: 'exit code 1\n/work/app.ol:20:3: unknown function request\n'
+[30] write_file: 'wrote 258 chars to /work/test_minimal.ol'
+[31] ol_check: 'exit code 1\n/work/test_minimal.ol:6:46: unknown function request\n'
+[32] read_file: "tool error: [Errno 2] No such file or directory: '/work/examples/todo/todo.ol'"
+[33] list_files: 'app.ol\nstd/lists.ol\nstd/text.ol\nstd/ws.ol\ntest_minimal.ol'
+[34] write_file: 'wrote 394 chars to /work/test_minimal.ol'
+[35] ol_check: 'exit code 1\n/work/test_minimal.ol:8:1: cannot prove answers request(rid) by response(rid)\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    request(0'
+[36] write_file: 'wrote 10273 chars to /work/app.ol'
+[37] ol_check: 'exit code 1\n/work/app.ol:202:6: item has 2 columns but the head gives 3\n'
+[38] read_file: 'input request(rid: int, method: str, path: str)\ninput segment(rid: int, pos: int, seg: str)\ninput form(rid: int, key: str, value: str)\n\n// State: items with name and quantity\nstate item(name: str, qty'
+[39] write_file: 'wrote 9862 chars to /work/app.ol'
+hidden test: 27/37
+  FAIL check_strict (name, _).   Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):     post_items_valid(1, "aaaaaaaaaaaaaaaaaaaaaaaaaaa
+  FAIL bad_missing 500 'Outcome violated, so this tick was rolled back:\n\nrequest(1793004094697, "POST", "/items") is not answered\n'
+  FAIL list 200 'red apple 10\ncherry 1000000\nbanana 0\n'
+  FAIL add 500 'the program produced several responses for this request:\nresponse(1793004094701, 200, "text/plain; charset=utf-8", "15")\nresponse(1793004094701, 404, "te
+  FAIL add_too_many 500 'Outcome violated, so this tick was rolled back:\n\nitem("cherry", 1000001) breaks a property\n'
+  FAIL add_zero 500 'the program produced several responses for this request:\nresponse(1793004094709, 400, "text/plain; charset=utf-8", "invalid amount")\nresponse(17930040947
+  FAIL add_junk 500 'the program produced several responses for this request:\nresponse(1793004094710, 400, "text/plain; charset=utf-8", "invalid amount")\nresponse(17930040947
+  FAIL take 500 'the program produced several responses for this request:\nresponse(1793004094712, 200, "text/plain; charset=utf-8", "0")\nresponse(1793004094712, 404, "tex
+  FAIL take_not_enough 500 'Outcome violated, so this tick was rolled back:\n\nitem("red apple", -1) breaks a property\n'
+  FAIL list_after 200 'red apple 0\ncherry 1000000\n'

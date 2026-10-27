@@ -1,0 +1,30 @@
+{
+  "n": 0,
+  "label": "baseline: main 5a6d96d, LANGUAGE.md as is",
+  "commit": "d89d46d",
+  "dirty": false,
+  "harness": 1,
+  "models": [
+    "qwen/qwen3.8-27b",
+    "qwen/qwen3.5-9b",
+    "qwen/qwen3.6-35b-a3b"
+  ],
+  "tasks": [
+    "bookmarks",
+    "polls",
+    "inventory",
+    "reservations",
+    "tickets"
+  ],
+  "trials": 5,
+  "trials_by_model": {
+    "qwen/qwen3.8-27b": 5,
+    "qwen/qwen3.5-9b": 3,
+    "qwen/qwen3.6-35b-a3b": 3
+  },
+  "max_turns": 40,
+  "started": "2026-10-26T00:58:02",
+  "extended": [
+    "2026-10-26T02:42:39"
+  ]
+}

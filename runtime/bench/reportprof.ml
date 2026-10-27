@@ -9,7 +9,7 @@ let () =
   let c = 300 and m = 1500 and rid = vint 2_000_000_000 in
   let customers = List.init c (fun k -> ("customer", [ vint (k + 1); vstr ("cust" ^ string_of_int (k + 1)) ])) in
   let orders = List.init m (fun k -> let o = k + 1 in ("order", [ vint o; vint ((o * 13 mod c) + 1); vint ((o * 37 mod 100) + 1) ])) in
-  let d = ref (C.add_facts [ ("request", [ rid; vstr "GET"; vstr "/report" ]) ] (C.add_facts (customers @ orders) [])) in
+  let d = ref (C.add_facts [ ("request", [ rid; vstr "GET"; vstr "/report" ]); ("tick", [ rid ]) ] (C.add_facts (customers @ orders) [])) in
   List.iteri (fun i s ->
       measure "report" (Printf.sprintf "stratum %d (%d rules)" i (List.length s)) 0
         (fun () -> ignore (Sys.opaque_identity (C.saturate 100000 s !d)));

@@ -1,0 +1,184 @@
+{
+  "passed": 35,
+  "total": 35,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "irect(rid)\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers flip(rid) by response(rid), redirect(rid)\n       proved: answers flip#bad(rid) by response(rid), redirect(rid)\n       proved: answers drop(rid) by response(rid), redirect(rid)\n       proved: answers drop#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 254 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "direct(rid)\n       proved: answers flip#bad(rid) by response(rid), redirect(rid)\n       proved: answers drop(rid) by response(rid), redirect(rid)\n       proved: answers drop#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 190 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_title_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_url_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "get_root_empty",
+      "ok": true,
+      "detail": "200 <!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>0 bookmarks</p><ul></ul><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form> <a href=\"/starre"
+    },
+    {
+      "test": "count_zero",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>0 bookmarks</p><ul></ul><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form> <a href=\"/starred\">starred</a>"
+    },
+    {
+      "test": "add_form",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>0 bookmarks</p><ul></ul><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form> <a href=\"/starred\">starred</a>"
+    },
+    {
+      "test": "add_valid_redirects",
+      "ok": true,
+      "detail": "303 / "
+    },
+    {
+      "test": "add_valid2",
+      "ok": true,
+      "detail": "303 "
+    },
+    {
+      "test": "add_empty_title",
+      "ok": true,
+      "detail": "400 invalid bookmark"
+    },
+    {
+      "test": "add_long_title",
+      "ok": true,
+      "detail": "400 invalid bookmark"
+    },
+    {
+      "test": "add_bad_url",
+      "ok": true,
+      "detail": "400 invalid bookmark"
+    },
+    {
+      "test": "add_missing_url",
+      "ok": true,
+      "detail": "400 invalid bookmark"
+    },
+    {
+      "test": "add_long_url",
+      "ok": true,
+      "detail": "400 invalid bookmark"
+    },
+    {
+      "test": "add_boundary_ok",
+      "ok": true,
+      "detail": "303 "
+    },
+    {
+      "test": "lists_three",
+      "ok": true,
+      "detail": "stars=[1793035793086, 1793035793087, 1793035793093] dels=[1793035793086, 1793035793087, 1793035793093] <!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li><li><a hre"
+    },
+    {
+      "test": "sorted_by_id",
+      "ok": true,
+      "detail": "[1793035793086, 1793035793087, 1793035793093]"
+    },
+    {
+      "test": "shows_link",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li><li><a hre"
+    },
+    {
+      "test": "escapes_title",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793035793087\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793087"
+    },
+    {
+      "test": "escapes_url",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>3 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793035793087\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793087"
+    },
+    {
+      "test": "no_invalid_added",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "star_redirects",
+      "ok": true,
+      "detail": "303 "
+    },
+    {
+      "test": "starred_lists_one",
+      "ok": true,
+      "detail": "200 [1793035793086] <!doctype html><title>bookmarks</title><h1>starred</h1><p>1 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li></ul><form"
+    },
+    {
+      "test": "unstar_label",
+      "ok": true,
+      "detail": "<!doctype html><title>bookmarks</title><h1>starred</h1><p>1 bookmarks</p><ul><li><a href=\"https://rocq-prover.org\">Rocq</a> <form method=\"post\" action=\"/star/1793035793086\"><button>unstar</button></form> <form method=\"post\" action=\"/delete/1793035793086\"><button>delete</button></form></li></ul><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form> <a href=\"/starred\">starred</a>"
+    },
+    {
+      "test": "unstar_toggles",
+      "ok": true,
+      "detail": "200 <!doctype html><title>bookmarks</title><h1>starred</h1><p>0 bookmarks</p><ul></ul><form method=\"post\" action=\"/add\"><input name=\"title\"><input name=\"url\"><button>add</button></form> <a href=\"/starred\">starred</a>"
+    },
+    {
+      "test": "delete_redirects",
+      "ok": true,
+      "detail": "303 "
+    },
+    {
+      "test": "delete_removes",
+      "ok": true,
+      "detail": "[1793035793087, 1793035793093] <!doctype html><title>bookmarks</title><h1>bookmarks</h1><p>2 bookmarks</p><ul><li><a href=\"http://example.com/?a=1&amp;b=2\">&lt;b&gt;Bold&lt;/b&gt; &amp; co</a> <form method=\"post\" action=\"/star/1793035793087\"><button>star</button></form> <form method=\"post\" action=\"/delete/1793035793087\"><button>d"
+    },
+    {
+      "test": "star_missing_404",
+      "ok": true,
+      "detail": "404 no such bookmark"
+    },
+    {
+      "test": "delete_missing_404",
+      "ok": true,
+      "detail": "404 no such bookmark"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "put_405",
+      "ok": true,
+      "detail": "405"
+    },
+    {
+      "test": "delete_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 25 relations, 41 rules in 18 strata (+3 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       bookmark#op(id, op) => (op == 1) || (op == 2)\nproved for every run:\n  15   every home fact is a GET / request (route home)   (1 rule)\n  15   every home#bad fact is a GET / request (route home)   (0 rules)\n  16   every starred_list fact is a GET /starred request (route starred_list)   (1 rule)\n  16   every starred_list#bad fact is a GET /starred request (route starred_list)   (0 rules)\n  17   every create fact is a POST /add request (route create)   (1 rule)\n  17   every create#bad fact is a POST /add request (route create)   (4 rules)\n  18   every flip fact is a POST /star/{id} request (route flip)   (1 rule)\n  18   every flip#bad fact is a POST /star/{id} request (route flip)   (1 rule)\n  19   every drop fact is a POST /delete/{id} request (route drop)   (1 rule)\n  19   every drop#bad fact is a POST /delete/{id} request (route drop)   (1 rule)\n  11   every bookmark's title is a Title (refine Title)   (3 rules)\n  11   every bookmark's url is a Url (refine Url)   (3 rules)\n  17   every create's title is a Title (refine Title)   (1 rule)\n  17   every create's url is a Url (refine Url)   (1 rule)\nkeys and answers:\n       proved: keep bookmark: every bookmark fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key bookmark(id)\n       proved: key home(rid)\n       proved: key home()\n       proved: key starred_list(rid)\n       proved: key starred_list()\n       proved: key create(rid)\n       proved: key create()\n       proved: key flip(rid)\n       proved: key flip()\n       proved: key drop(rid)\n       proved: key drop()\n       proved: no update and delete of bookmark apply to one key in one tick\n       proved: key response(rid)\n       proved: at most one odd_method fact per tick\n       proved: at most one route#any fact per tick\n       proved: at most one create#bad fact per tick\n       proved: at most one flip#bad fact per tick\n       proved: at most one drop#bad fact per tick\n       proved: at most one unrouted fact per tick\n       proved: key home_rows(rid)\n       proved: key starred_rows(rid)\n       proved: at most one home#bad fact per tick\n       proved: at most one starred_list#bad fact per tick\n       proved: at most one bookmark#updated fact per tick\n       proved: at most one bookmark#deleted fact per tick\n       proved: answers home(rid) by response(rid), redirect(rid)\n       proved: answers starred_list(rid) by response(rid), redirect(rid)\n       proved: answers create(rid) by response(rid), redirect(rid)\n       proved: answers create#bad(rid) by response(rid), redirect(rid)\n       proved: answers flip(rid) by response(rid), redirect(rid)\n       proved: answers flip#bad(rid) by response(rid), redirect(rid)\n       proved: answers drop(rid) by response(rid), redirect(rid)\n       proved: answers drop#bad(rid) by response(rid), redirect(rid)\n       proved: answers unrouted(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 254 checked now\n"
+}

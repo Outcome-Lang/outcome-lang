@@ -1,0 +1,3 @@
+# the cases are bytes as a program printed them (lengths count them): never converted
+cases/*.case binary
+cases/*.golden -text

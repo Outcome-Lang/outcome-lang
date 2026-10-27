@@ -1,0 +1,184 @@
+{
+  "passed": 4,
+  "total": 35,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "ok: 2 relations, 1 rules in 1 strata (+0 next rules); verified checker accepted\nproofs took 0.0 s of CPU\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "ok: 2 relations, 1 rules in 1 strata (+0 next rules); verified checker accepted\nproofs took 0.0 s of CPU\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "test": "states_title_prop",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "test": "states_url_prop",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "test": "get_root_empty",
+      "ok": true,
+      "detail": "200 hello"
+    },
+    {
+      "test": "count_zero",
+      "ok": false,
+      "detail": "hello"
+    },
+    {
+      "test": "add_form",
+      "ok": false,
+      "detail": "hello"
+    },
+    {
+      "test": "add_valid_redirects",
+      "ok": false,
+      "detail": "500 None the program produced no response for this request\n"
+    },
+    {
+      "test": "add_valid2",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_empty_title",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_long_title",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_bad_url",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_missing_url",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_long_url",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "add_boundary_ok",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "lists_three",
+      "ok": false,
+      "detail": "stars=[] dels=[] hello"
+    },
+    {
+      "test": "sorted_by_id",
+      "ok": false,
+      "detail": "[]"
+    },
+    {
+      "test": "shows_link",
+      "ok": false,
+      "detail": "hello"
+    },
+    {
+      "test": "escapes_title",
+      "ok": false,
+      "detail": "hello"
+    },
+    {
+      "test": "escapes_url",
+      "ok": false,
+      "detail": "hello"
+    },
+    {
+      "test": "no_invalid_added",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "star_redirects",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "starred_lists_one",
+      "ok": false,
+      "detail": "500 [] the program produced no response for this request\n"
+    },
+    {
+      "test": "unstar_label",
+      "ok": false,
+      "detail": "the program produced no response for this request\n"
+    },
+    {
+      "test": "unstar_toggles",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "delete_redirects",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "delete_removes",
+      "ok": false,
+      "detail": "[] hello"
+    },
+    {
+      "test": "star_missing_404",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "delete_missing_404",
+      "ok": false,
+      "detail": "500 the program produced no response for this request\n"
+    },
+    {
+      "test": "get_404",
+      "ok": false,
+      "detail": "500"
+    },
+    {
+      "test": "post_404",
+      "ok": false,
+      "detail": "500"
+    },
+    {
+      "test": "put_405",
+      "ok": false,
+      "detail": "500"
+    },
+    {
+      "test": "delete_405",
+      "ok": false,
+      "detail": "500"
+    }
+  ],
+  "check_output": "ok: 2 relations, 1 rules in 1 strata (+0 next rules); verified checker accepted\nproofs took 0.0 s of CPU\n"
+}

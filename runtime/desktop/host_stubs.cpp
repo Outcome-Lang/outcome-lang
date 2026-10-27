@@ -25,6 +25,7 @@ extern "C" {
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 void ol_push_event(int kind, int h, const char *data, size_t len, int code);
+void ol_set_wake(void (*f)(void));
 }
 
 #include <chrono>
@@ -35,11 +36,17 @@ extern "C" value ol_clock(value) {
 }
 
 #ifdef _WIN32
+#include <shlobj.h>
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #else
+#include <errno.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -203,7 +210,7 @@ static void ensure_msg_window() {
 }
 
 // from any thread (pty_stubs.c): run the host's event handler on the main thread
-extern "C" void ol_wake(void) {
+static void ol_wake(void) {
   if (msg_hwnd) PostMessageW(msg_hwnd, MSG_WAKE, 0, 0);
 }
 
@@ -318,9 +325,23 @@ static void os_notify(const char *title, const char *body, int key, const char *
 #else
 // ---------- macOS and Linux ----------
 
-extern "C" void ol_wake(void) {
+static void ol_wake(void) {
   webview_t w = first_wv; // never freed off Windows
   if (w) webview_dispatch(w, [](webview_t, void *) { wake_now(); }, nullptr);
+}
+
+// A command the host starts and does not wait for (a notification, a web
+// page) is waited for on a thread of its own: otherwise each would stay a
+// zombie until the host ends.
+static void *reaper(void *p) {
+  int st;
+  pid_t pid = (pid_t)(intptr_t)p;
+  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+  return nullptr;
+}
+static void reap_later(pid_t pid) {
+  pthread_t th;
+  if (pthread_create(&th, nullptr, reaper, (void *)(intptr_t)pid) == 0) pthread_detach(th);
 }
 
 // the system's notification command
@@ -333,11 +354,7 @@ static void os_notify(const char *title, const char *body, int, const char *) {
   const char *argv[] = {"notify-send", "--", title, body, nullptr};
 #endif
   pid_t pid;
-  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) {
-    // reaped without waiting: a notification command returns at once
-    int st;
-    waitpid(pid, &st, WNOHANG);
-  }
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);
 }
 
 // a window the user closes: the app hears of it, unless it is the last
@@ -736,6 +753,33 @@ extern "C" value ol_wv_quit(value unit) {
 // The text on the system's clipboard ("": none), for a paste into a
 // terminal: a page's own clipboard API is not allowed everywhere (WKWebView
 // refuses it to a page loaded from a string).
+// A packaged app is a GUI program on Windows (no console window opens with
+// it), so `APP cli ...` run in a console has no standard output of its own:
+// it takes its parent's console, when there is one and nothing was
+// redirected (output into a pipe or a file is left as it is).
+extern "C" value ol_attach_console(value unit) {
+#ifdef _WIN32
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if ((out == nullptr || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+    FILE *f;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+    freopen_s(&f, "CONIN$", "r", stdin);
+    // OCaml's channels write to descriptors 1 and 2
+    HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (con != INVALID_HANDLE_VALUE) {
+      int fd = _open_osfhandle((intptr_t)con, 0);
+      if (fd >= 0) {
+        _dup2(fd, 1);
+        _dup2(fd, 2);
+      }
+    }
+  }
+#endif
+  return unit;
+}
+
 extern "C" value ol_clipboard_text(value unit) {
   CAMLparam1(unit);
   std::string out;
@@ -776,10 +820,41 @@ extern "C" value ol_open_url(value url) {
   const char *argv[] = {"xdg-open", String_val(url), nullptr};
 #endif
   pid_t pid;
-  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) {
-    int st;
-    waitpid(pid, &st, WNOHANG);
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);
+#endif
+  return Val_unit;
+}
+
+// A file or folder in the system's file manager: a folder opens, a file's
+// folder opens with it selected. The caller checks the path exists.
+extern "C" value ol_reveal(value vpath, value vdir) {
+  std::string path = String_val(vpath);
+  bool dir = Bool_val(vdir);
+#ifdef _WIN32
+  for (char &c : path)
+    if (c == '/') c = '\\';
+  std::wstring w = wide(path.c_str());
+  if (dir) ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  else {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(w.c_str())) {
+      SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+      ILFree(item);
+    }
   }
+#else
+#ifdef __APPLE__
+  const char *argv[] = {"open", dir ? path.c_str() : "-R", dir ? nullptr : path.c_str(), nullptr};
+#else
+  std::string folder = path;
+  if (!dir) {
+    size_t i = folder.find_last_of('/');
+    folder = i == std::string::npos ? "." : (i == 0 ? "/" : folder.substr(0, i));
+  }
+  const char *argv[] = {"xdg-open", folder.c_str(), nullptr};
+#endif
+  pid_t pid;
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);
 #endif
   return Val_unit;
 }
@@ -853,6 +928,9 @@ extern "C" value ol_wv_notify(value title, value body, value key, value app) {
 // until the last window closes
 extern "C" value ol_wv_run(value unit) {
   CAMLparam1(unit);
+  // what processes printed before there was a window to wake: a wake that
+  // found none was dropped, and the queue sends no other until it is polled
+  ol_wake();
   blocking = true;
   caml_enter_blocking_section();
 #ifdef _WIN32
@@ -872,6 +950,9 @@ extern "C" value ol_wv_run(value unit) {
   wins.clear();
   CAMLreturn(Val_unit);
 }
+
+// the event queue wakes the windows' loop (pty_stubs.c)
+static int wake_registered = (ol_set_wake(ol_wake), 0);
 
 // ---------- windows drawn by olr (ol-desktop --native) ----------
 #ifdef _WIN32

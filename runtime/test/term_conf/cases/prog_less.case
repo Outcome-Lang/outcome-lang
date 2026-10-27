@@ -1,0 +1,115 @@
+80 24
+25
+[?1049h[22;0;0t[?1h=1561
+line   0: the quick brown fox jumps over the lazy dog 
+line   1: the quick brown fox jumps over the lazy dog x
+line   2: the quick brown fox jumps over the lazy dog xx
+line   3: the quick brown fox jumps over the lazy dog xxx
+line   4: the quick brown fox jumps over the lazy dog xxxx
+line   5: the quick brown fox jumps over the lazy dog xxxxx
+line   6: the quick brown fox jumps over the lazy dog xxxxxx
+line   7: the quick brown fox jumps over the lazy dog xxxxxxx
+line   8: the quick brown fox jumps over the lazy dog xxxxxxxx
+line   9: the quick brown fox jumps over the lazy dog xxxxxxxxx
+line  10: the quick brown fox jumps over the lazy dog xxxxxxxxxx
+line  11: the quick brown fox jumps over the lazy dog xxxxxxxxxxx
+line  12: the quick brown fox jumps over the lazy dog xxxxxxxxxxxx
+line  13: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxx
+line  14: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxx
+line  15: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxx
+line  16: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxx
+line  17: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxx
+line  18: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxx
+line  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx
+line  20: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxx
+line  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx
+line  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx
+[7mlong.txt[27m[K4
+[K1209
+line  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx
+line  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxx
+line  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxx
+line  26: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx
+line  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx x
+line  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xx
+line  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxx
+line  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxx
+line  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxx
+line  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxx
+line  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxx
+line  34: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxx
+line  35: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxx
+line  36: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx :[K4
+[K1110
+xxxxxxxxxx
+line  37: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxx
+line  38: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxx
+line  39: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxx
+line  40: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxx
+line  41: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxx
+line  42: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx
+line  43: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxx
+line  44: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxx
+line  45: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxx
+line  46: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxxx
+line  47: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxxxx6
+
+:[K4
+[K1315
+[HMline  36: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxxxxxxx
+[HMline  35: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxxxxxx
+[HMline  34: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxxxxx
+[HMline  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxxxx
+[HMline  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxxx
+[HMline  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxxx
+[HMline  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxxx
+[HMline  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMxx
+[HMline  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMx
+[HMline  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[HMline  26: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx
+[HMline  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxx
+[HMline  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxx
+[HMline  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx
+[24;1H[K:[K11
+[K/[Kff16
+[Koo[Kxx[K1033
+[1;1Hline  23: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx
+[2;1Hline  24: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxx
+[3;1Hline  25: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxx
+[4;1Hline  26: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx
+[5;1Hline  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [6;1Hx
+[7;1Hline  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [8;1Hxx
+[9;1Hline  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [10;1Hxxx
+[11;1Hline  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [12;1Hxxxx
+[13;1Hline  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [14;1Hxxxxx
+[15;1Hline  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [16;1Hxxxxxx
+[17;1Hline  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx1032
+xxxx [18;1Hxxxxxxx
+[19;1Hline  34: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [20;1Hxxxxxxxx
+[21;1Hline  35: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [22;1Hxxxxxxxxx
+[23;1Hline  36: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [24;1H[1;1Hline  23: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxx
+[2;1Hline  24: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxx
+[3;1Hline  25: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxx
+[4;1Hline  26: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx
+[5;1Hline  27: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [6;1Hx
+[7;1Hline  28: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [8;1Hxx
+[9;1Hline  29: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [10;1Hxx797
+x
+[11;1Hline  30: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [12;1Hxxxx
+[13;1Hline  31: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [14;1Hxxxxx
+[15;1Hline  32: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [16;1Hxxxxxx
+[17;1Hline  33: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [18;1Hxxxxxxx
+[19;1Hline  34: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [20;1Hxxxxxxxx
+[21;1Hline  35: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [22;1Hxxxxxxxxx
+[23;1Hline  36: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx [24;1H[K:[K9
+[K/[K16
+xxxxxxxxxx
+:[K103
+[Kline  37: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx :[K[K21
+xxxxxxxxxxx
+:[K[K99
+line  38: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx :[K[K117
+xxxxxxxxxxxx
+:[K[Kline  39: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx :[K4
+[K136
+[HMx
+[24;1H[K:[K[K[HMline  27: the quick brown [7mfox[27m jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx[24;1H[K:[K

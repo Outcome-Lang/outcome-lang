@@ -1,0 +1,67 @@
+[1] write_file: 'wrote 5412 chars to /work/app.ol'
+[2] ol_check: 'exit code 1\n/work/app.ol:23:1: expected . but found view\n'
+[3] list_files: '(no files)'
+[4] write_file: 'wrote 5202 chars to /work/app.ol'
+[5] ol_check: 'exit code 1\n/work/app.ol:19:44: pairs only have .0 and .1 (tuples nest: (a, b, c) is (a, (b, c)))\n'
+[6] write_file: 'wrote 5249 chars to /work/app.ol'
+[7] ol_check: 'exit code 1\n/work/app.ol:45:3: unknown function request\n'
+[8] read_file: 'state bookmark(id: int, title: str, url: str, starred: bool)\n\nkey bookmark(id).\n\nalways bookmark(id, title, url, starred) =>\n  title != "" && len(title) <= 100 &&\n  (starts_with(url, "http://") || sta'
+[9] write_file: 'wrote 4101 chars to /work/app.ol'
+[10] ol_check: 'exit code 1\n/work/app.ol:41:3: unknown function request\n'
+[11] write_file: 'wrote 371 chars to /work/app.ol'
+[12] ol_check: 'exit code 1\n/work/app.ol:11:1: unknown relation response\n'
+[13] write_file: 'wrote 475 chars to /work/app.ol'
+[14] ol_check: 'exit code 1\n/work/app.ol:15:3: unknown function request\n'
+[15] write_file: 'wrote 523 chars to /work/app.ol'
+[16] write_file: 'wrote 610 chars to /work/app.ol'
+[17] write_file: 'wrote 371 chars to /work/app.ol'
+[18] write_file: 'wrote 475 chars to /work/app.ol'
+[19] write_file: 'wrote 475 chars to /work/app.ol'
+[20] write_file: 'wrote 611 chars to /work/app.ol'
+[21] ol_check: 'exit code 1\n/work/app.ol:16:1: cannot prove answers request(rid) by response(rid), redirect(rid)\n  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):\n    re'
+[22] write_file: 'wrote 729 chars to /work/app.ol'
+[24] write_file: 'wrote 5827 chars to /work/app.ol'
+[25] ol_check: 'exit code 1\n/work/app.ol:27:3: unknown function request\n'
+[26] write_file: 'wrote 5827 chars to /work/app.ol'
+[27] write_file: 'wrote 5963 chars to /work/app.ol'
+[28] write_file: 'wrote 5800 chars to /work/app.ol'
+[30] ol_check: 'exit code 1\n/work/app.ol:27:11: expected . but found rid\n'
+[31] write_file: 'wrote 5827 chars to /work/app.ol'
+[32] write_file: 'wrote 419 chars to /work/app.ol'
+[33] ol_check: 'exit code 1\n/work/app.ol:14:3: unknown function request\n'
+[34] write_file: 'wrote 467 chars to /work/app.ol'
+[35] write_file: 'wrote 150 chars to /work/app.ol'
+[36] ol_check: 'exit code 1\n/work/app.ol:4:3: unknown function request\n'
+[38] write_file: 'wrote 198 chars to /work/app.ol'
+hidden test: 4/35
+  FAIL states_key 
+  FAIL states_answers 
+  FAIL states_title_prop 
+  FAIL states_url_prop 
+  FAIL count_zero hello
+  FAIL add_form hello
+  FAIL add_valid_redirects 500 None the program produced no response for this request 
+  FAIL add_valid2 500 the program produced no response for this request 
+  FAIL add_empty_title 500 the program produced no response for this request 
+  FAIL add_long_title 500 the program produced no response for this request 
+  FAIL add_bad_url 500 the program produced no response for this request 
+  FAIL add_missing_url 500 the program produced no response for this request 
+  FAIL add_long_url 500 the program produced no response for this request 
+  FAIL add_boundary_ok 500 the program produced no response for this request 
+  FAIL lists_three stars=[] dels=[] hello
+  FAIL sorted_by_id []
+  FAIL shows_link hello
+  FAIL escapes_title hello
+  FAIL escapes_url hello
+  FAIL star_redirects 500 the program produced no response for this request 
+  FAIL starred_lists_one 500 [] the program produced no response for this request 
+  FAIL unstar_label the program produced no response for this request 
+  FAIL unstar_toggles 500 the program produced no response for this request 
+  FAIL delete_redirects 500 the program produced no response for this request 
+  FAIL delete_removes [] hello
+  FAIL star_missing_404 500 the program produced no response for this request 
+  FAIL delete_missing_404 500 the program produced no response for this request 
+  FAIL get_404 500
+  FAIL post_404 500
+  FAIL put_405 500
+  FAIL delete_405 500
