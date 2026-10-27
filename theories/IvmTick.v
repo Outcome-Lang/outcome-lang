@@ -126,6 +126,39 @@ Definition rm_add_s (fs : db) (m : rmap) : rmap := fold_left rm_merge (key_runs 
 Lemma rm_add_s_eq : forall fs m, StronglySorted flt fs -> rm_add_s fs m = rm_add fs m.
 Proof. intros fs m H. unfold rm_add_s, rm_add. rewrite (norm_sorted_id fs H). reflexivity. Qed.
 
+(** Facts of one relation are one run. *)
+Lemma key_runs_one : forall h f l, (forall g, In g (f :: l) -> fst g = h) ->
+  key_runs rel_key (f :: l) = [(VStr h, f :: l)].
+Proof.
+  intros h f l. revert f. induction l as [|g l IH]; intros f H.
+  - cbn. unfold rel_key. rewrite (H f (or_introl eq_refl)). reflexivity.
+  - change (key_runs rel_key (f :: g :: l)) with
+      (match key_runs rel_key (g :: l) with
+       | (k, fs) :: rs => match value_cmp (rel_key f) k with
+                          | Eq => (k, f :: fs) :: rs
+                          | _ => (rel_key f, [f]) :: (k, fs) :: rs
+                          end
+       | [] => [(rel_key f, [f])]
+       end).
+    rewrite (IH g (fun x Hx => H x (or_intror Hx))).
+    unfold rel_key. rewrite (H f (or_introl eq_refl)), value_cmp_refl. reflexivity.
+Qed.
+
+(** A single-head stratum's new output, put in as its one run. *)
+Definition rm_out (hs : list rel) (fs : db) (m : rmap) : rmap :=
+  match uniq hs, fs with
+  | [h], _ :: _ => rm_merge m (VStr h, fs)
+  | _, _ => rm_add_s fs m
+  end.
+
+Lemma rm_out_eq : forall hs fs m, (forall f, In f fs -> In (fst f) (uniq hs)) -> rm_out hs fs m = rm_add_s fs m.
+Proof.
+  intros hs fs m H. unfold rm_out. destruct (uniq hs) as [|h [|h2 l]] eqn:E; try reflexivity.
+  destruct fs as [|f fs]; [reflexivity |].
+  unfold rm_add_s. rewrite (key_runs_one h f fs). { reflexivity. }
+  intros g Hg. specialize (H g Hg). destruct H as [H | []]. symmetry. exact H.
+Qed.
+
 (** A stratum's previous output, sorted: a single head's list as it is. *)
 Definition old_out (m : rmap) (hs : list rel) : db :=
   match uniq hs with [h] => rfacts m h | l => norm (flat_map (rfacts m) l) end.
@@ -218,7 +251,7 @@ Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (
           else
             match fuel with
             | O => None
-            | S _ => Some (rm_add_s (ivm_out_cs2 m1 (sp_rules sp) (old_out m (sp_heads sp)) C) m1)
+            | S _ => Some (rm_out (sp_heads sp) (ivm_out_cs2 m1 (sp_rules sp) (old_out m (sp_heads sp)) C) m1)
             end
         else
           match sp_rules sp with
@@ -323,6 +356,19 @@ Proof.
     unfold stratum_mp. cbn [sp_own splan_of]. rewrite Hown.
     destruct fuel as [|fuel']; [reflexivity |]. f_equal.
     destruct (old_out_eq m (heads s) HSo) as [Eo So].
+    rewrite Eo.
+    assert (Hout : forall f, In f (ivm_out_cs2 m1 s (norm (flat_map (rfacts m) (uniq (heads s))))
+                                  (norm (flat_map (cand_rule_s (cUd m1 (dl_map (dl_of P m1 chs) chs)) (dl_of P m1 chs) chs) s)))
+                             <-> In f (flat_map (plan_out m1) (map compile_rule s))).
+    { intros f.
+      change (In f (ivm_out_m P m1 chs s (flat_map (rfacts m) (uniq (heads s)))) <->
+              In f (flat_map (plan_out m1) (map compile_rule s))).
+      rewrite (ivm_m_spec s P m1 dold dnew reads chs _ Hall WP W1 Ao An Hq Hch Hsm HOall).
+      symmetry. apply Hfin. }
+    rewrite rm_out_eq.
+    2: { intros f Hf. apply Hout, Hfin in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
+         apply rule_out_iff, apply_rule_head in Hf. rewrite Hf. apply uniq_In, in_heads, Hr. }
+    rewrite <- Eo.
     rewrite rm_add_s_eq by (apply ivm_out_cs2_sorted; [exact So | apply norm_spec]).
     rewrite Eo. apply rm_add_norm. intros f.
     change (In f (ivm_out_m P m1 chs s (flat_map (rfacts m) (uniq (heads s)))) <->

@@ -18762,6 +18762,19 @@ let citick cp fuel ps inputs =
 let rm_add_s fs m =
   fold_left rm_merge (key_runs rel_key fs) m
 
+(** val rm_out : rel list -> db -> rmap -> rmap **)
+
+let rm_out hs fs m =
+  match uniq hs with
+  | [] -> rm_add_s fs m
+  | h :: l0 ->
+    (match l0 with
+     | [] ->
+       (match fs with
+        | [] -> rm_add_s fs m
+        | _ :: _ -> rm_merge m ((VStr h), fs))
+     | _ :: _ -> rm_add_s fs m)
+
 (** val old_out : rmap -> rel list -> db **)
 
 let old_out m hs =
@@ -18854,7 +18867,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
                  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
                          (fun _ -> None)
                          (fun _ -> Some
-                         (rm_add_s
+                         (rm_out sp.sp_heads
                            (ivm_out_cs2 m1 sp.sp_rules
                              (old_out m sp.sp_heads) c)
                            m1))

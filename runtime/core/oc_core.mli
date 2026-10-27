@@ -5759,6 +5759,8 @@ val citick :
 
 val rm_add_s : db -> rmap -> rmap
 
+val rm_out : rel list -> db -> rmap -> rmap
+
 val old_out : rmap -> rel list -> db
 
 val ivm_out_cs2 : rmap -> rule list -> db -> db -> db
