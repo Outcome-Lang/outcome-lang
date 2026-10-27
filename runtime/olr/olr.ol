@@ -1809,7 +1809,7 @@ view ipv(b: str, y: int, p: str, v: str)
 ipv(b, y, p, v) :- ipc(b, y, p, d, v), ipd(b, y, p, d).
 
 view fg(b: str, y: int, c: int)
-fg(b, y, if k.0 then k.1 else rgba(0, 0, 0, 255)) :- ipv(b, y, "color", v), k = color(v).
+fg(b, y, if k.0 then k.1 else rgba(0, 0, 0, 255)) :- ipv(b, y, "color", v), colv(v, k).
 fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 
 // opacity: the least of the box's and those above it
@@ -1887,11 +1887,19 @@ pfill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1, b, y) :- bgc(b, y, c), draw
 
 // borders: one stroke when all four sides are alike, else a fill per side
 fn sides4() = [("top", 0), ("right", 1), ("bottom", 2), ("left", 3)].
+// the border colour properties, by side
+view bside(p: str, side: int)
+bside("border-" ++ s.0 ++ "-color", s.1) :- s in sides4().
+// each colour value the boxes' colours and border colours have, parsed once
+view cval(v: str)
+cval(v) :- ipv(_, _, "color", v).
+cval(v) :- ppv(_, _, p, v), bside(p, _).
+view colv(v: str, k: (bool, int))
+colv(v, color(v)) :- cval(v).
 view bcol(b: str, y: int, side: int, c: int)
-bcol(b, y, s.1, k.1) :- s in sides4(), ppv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) != "currentcolor",
-  k = color(v), k.0.
-bcol(b, y, s.1, c) :- s in sides4(), box(b, y, _, _), not ppv(b, y, "border-" ++ s.0 ++ "-color", _), fg(b, y, c).
-bcol(b, y, s.1, c) :- s in sides4(), ppv(b, y, "border-" ++ s.0 ++ "-color", v), lower(trim(v)) == "currentcolor", fg(b, y, c).
+bcol(b, y, s, k.1) :- ppv(b, y, p, v), bside(p, s), lower(trim(v)) != "currentcolor", colv(v, k), k.0.
+bcol(b, y, s, c) :- box(b, y, _, _), bside(p, s), not ppv(b, y, p, _), fg(b, y, c).
+bcol(b, y, s, c) :- ppv(b, y, p, v), bside(p, s), lower(trim(v)) == "currentcolor", fg(b, y, c).
 
 view bw4(b: str, y: int, t: int, r: int, bo: int, l: int)
 bw4(b, y, r.bt, r.br, r.bb, r.bl) :- blr(b, y, r), r.bt + r.br + r.bb + r.bl > 0.
