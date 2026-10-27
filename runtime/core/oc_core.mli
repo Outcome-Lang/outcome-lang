@@ -6064,6 +6064,12 @@ val szc : cplan -> rel -> bexp -> bcon list
 
 val an_base : cplan -> bcon list
 
+val nocol : splan -> rel -> bool
+
+val hcnt :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> splan -> rel
+  -> bexp
+
 val an_derived :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
 

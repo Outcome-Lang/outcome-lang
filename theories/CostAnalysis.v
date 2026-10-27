@@ -407,7 +407,8 @@ Section StratB.
     (forall x, In x (sp_ix sp) -> In (VStr x) KS) ->
     logk (beval sg (nfS sp)) <= beval sg lg ->
     (forall h, In h (sp_heads sp) ->
-       beval sg (sumb (map rkB (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (ct h) /\
+       (beval sg (sumb (map rkB (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (ct h) \/
+        ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct h))) /\
        forall r, In r (sp_rules sp) -> head r = h -> beval sg (rzB r) <= beval sg (sz h)) ->
     (forall r, In r (sp_rules sp) -> forall k v, vsize v <= beval sg (rzB r) ->
        (k < length (head_args r) -> fits sg v (rcol cols n r k)) ->
@@ -422,10 +423,12 @@ Section StratB.
     { unfold nfS in Hnf. rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in Hnf
         by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact Hnf. }
     assert (Hnew' : forall h, In h (sp_heads sp) ->
-       list_sum (map (fun r => let '(_, k, _) := rb r in beval sg k) (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct h) /\
+       (list_sum (map (fun r => let '(_, k, _) := rb r in beval sg k) (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct h) \/
+        ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct h))) /\
        forall r, In r (sp_rules sp) -> head r = h -> (let '(_, _, z) := rb r in beval sg z) <= beval sg (sz h)).
     { intros h Hh. destruct (Hnew h Hh) as [H1 H2]. split.
-      - rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in H1
+      - destruct H1 as [H1 | H1]; [left | right; exact H1].
+        rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in H1
           by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact H1.
       - intros r Hin Eh. specialize (H2 r Hin Eh). unfold rzB in H2. destruct (rb r) as [[c k] z]. exact H2. }
     assert (Hch' : forall r, In r (sp_rules sp) -> forall k v, vsize v <= (let '(_, _, z) := rb r in beval sg z) ->
@@ -773,9 +776,15 @@ Section An.
                        ctc x (if mem x (ip_nh an_pl) then BV 2 else if mem x (ip_hs an_pl) then BC 0 else ilb an_R x)) an_R.
 
   (** A stratum's relations by its rules' bounds. *)
+  (** A head's facts: its rules', or one, when they all make facts of no columns. *)
+  Definition nocol (sp : splan) (h : rel) : bool :=
+    forallb (fun r => negb (String.eqb (head r) h) || (negb (is_some (ragg r)) && Nat.eqb (length (head_args r)) 0)) (sp_rules sp).
+  Definition hcnt (sp : splan) (h : rel) : bexp :=
+    if nocol sp h then BC 1 else sumb (map (rkB an_rb) (filter (fun r => String.eqb (head r) h) (sp_rules sp))).
+
   Definition an_derived : list bcon :=
     flat_map (fun p => let sp := fst p in
-                flat_map (fun h => ctc h (sumb (map (rkB an_rb) (filter (fun r => String.eqb (head r) h) (sp_rules sp))))) (sp_heads sp) ++
+                flat_map (fun h => ctc h (hcnt sp h)) (sp_heads sp) ++
                 flat_map (fun r => szc (head r) (rzB an_rb r)) (sp_rules sp)) (cp_strata cp).
 
   (** Each stratum's [logk] symbol: of its facts and its rules' solutions. *)
@@ -1114,13 +1123,13 @@ Section AnProof.
 
   Lemma an_derived_ok : forall sp prs, In (sp, prs) (cp_strata cp) ->
     (forall h, In h (sp_heads sp) ->
-       beval sg (sumb (map (rkB (an_rb cp keys lims)) (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (an_ct cp h) /\
+       beval sg (hcnt cp keys lims sp h) <= beval sg (an_ct cp h) /\
        forall r, In r (sp_rules sp) -> head r = h -> beval sg (rzB (an_rb cp keys lims) r) <= beval sg (an_sz cp h)).
   Proof.
     intros sp prs Hin h Hh.
     destruct an_checks as [Hsp _]. rewrite forallb_forall in Hsp. specialize (Hsp _ Hin). cbn [fst] in Hsp.
     unfold sp_okb in Hsp. repeat (apply andb_true_iff in Hsp as [Hsp ?]).
-    assert (Hd : forall c, In c (flat_map (fun h => ctc cp h (sumb (map (rkB (an_rb cp keys lims)) (filter (fun r => String.eqb (head r) h) (sp_rules sp))))) (sp_heads sp) ++
+    assert (Hd : forall c, In c (flat_map (fun h => ctc cp h (hcnt cp keys lims sp h)) (sp_heads sp) ++
                                  flat_map (fun r => szc cp (head r) (rzB (an_rb cp keys lims) r)) (sp_rules sp)) -> cok sg c).
     { intros c Hc. apply Hcs. unfold an_cons. apply in_or_app. right. apply in_or_app. left. unfold an_derived.
       apply in_flat_map. exists (sp, prs). split; [exact Hin | exact Hc]. }
@@ -1282,7 +1291,11 @@ Section AnProof2.
     - apply (an_sub cp). assumption.
     - unfold nfS. rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). apply Hlog. fold (nfS (an_rb cp keys lims) sp). lia.
     - intros h Hh. destruct (an_derived_ok cp keys lims sg Hok Hcs sp prs Hin h Hh) as [D1 D2]. split.
-      + rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). exact D1.
+      + unfold hcnt in D1. destruct (nocol sp h) eqn:En.
+        * right. split; [| exact D1]. intros r Hr Eh. unfold nocol in En. rewrite forallb_forall in En. specialize (En r Hr).
+          rewrite Eh, String.eqb_refl in En. cbn [negb orb] in En. apply andb_true_iff in En as [E1 E2].
+          destruct (ragg r); [discriminate |]. split; [reflexivity |]. apply Nat.eqb_eq, length_zero_iff_nil in E2. exact E2.
+        * left. rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). exact D1.
       + intros r Hr Eh. rewrite (proj2 (Ekz r)). exact (D2 r Hr Eh).
     - (* a head's columns: the join of its rules' *)
       intros r Hr k v Hv Hk' Ha'. rewrite (proj2 (Ekz r)) in Hv. specialize (Hrules r Hr). apply andb_true_iff in Hrules as [Hrules _].

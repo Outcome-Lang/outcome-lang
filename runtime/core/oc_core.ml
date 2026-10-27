@@ -23587,21 +23587,34 @@ let an_base cp =
          else if mem0 x (an_pl cp).ip_hs then BC 0 else ilb (an_R cp) x)))
     (an_R cp)
 
+(** val nocol : splan -> rel -> bool **)
+
+let nocol sp h =
+  forallb (fun r ->
+    (||) (negb ((fun (a : string) b -> a == b || String.equal a b) r.head h))
+      ((&&) (negb (is_some r.ragg)) ((=) (length r.head_args) 0)))
+    sp.sp_rules
+
+(** val hcnt :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> splan ->
+    rel -> bexp **)
+
+let hcnt cp keys lims sp h =
+  if nocol sp h
+  then BC (Stdlib.Int.succ 0)
+  else sumb
+         (map (rkB (an_rb cp keys lims))
+           (filter (fun r ->
+             (fun (a : string) b -> a == b || String.equal a b) r.head h)
+             sp.sp_rules))
+
 (** val an_derived :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
 let an_derived cp keys lims =
   flat_map (fun p ->
     let sp = fst p in
-    app
-      (flat_map (fun h ->
-        ctc cp h
-          (sumb
-            (map (rkB (an_rb cp keys lims))
-              (filter (fun r ->
-                (fun (a : string) b -> a == b || String.equal a b) r.head h)
-                sp.sp_rules))))
-        sp.sp_heads)
+    app (flat_map (fun h -> ctc cp h (hcnt cp keys lims sp h)) sp.sp_heads)
       (flat_map (fun r -> szc cp r.head (rzB (an_rb cp keys lims) r))
         sp.sp_rules))
     cp.cp_strata

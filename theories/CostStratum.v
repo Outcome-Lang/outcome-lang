@@ -230,6 +230,13 @@ Proof.
   intros f v Hf. rewrite rm_get_clear in Hf. destruct (mem r rs); [destruct Hf | apply L2, Hf].
 Qed.
 
+Lemma nodup_const_le1 : forall {X : Type} (l : list X) (c : X), NoDup l -> (forall a, In a l -> a = c) -> length l <= 1.
+Proof.
+  intros X [|a [|b l]] c Nd H; cbn; try lia. exfalso.
+  assert (a = b) by (rewrite (H a (or_introl eq_refl)), (H b (or_intror (or_introl eq_refl))); reflexivity). subst b.
+  inversion Nd as [|a' l' Hn _]; subst. apply Hn. left. reflexivity.
+Qed.
+
 Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb lg lgs fuel,
   (forall k, In k KS -> vsize k <= L) ->
   mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
@@ -255,7 +262,9 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb
   logk NF <= beval sg lgs ->
   (forall x, ~ In x (sp_heads sp) -> beval sg (ct x) <= beval sg (ct' x) /\ beval sg (sz x) <= beval sg (sz' x)) ->
   (forall h, In h (sp_heads sp) ->
-     list_sum (map rcnt (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct' h) /\
+     (list_sum (map rcnt (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct' h) \/
+      (* or a head of no columns: one fact at most *)
+      ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct' h))) /\
      forall r, In r (sp_rules sp) -> head r = h -> rsz r <= beval sg (sz' h)) ->
   (* a head's column shapes cover what its rules put there *)
   (forall r, In r (sp_rules sp) -> forall k v, vsize v <= rsz r ->
@@ -337,7 +346,17 @@ Proof.
     + destruct (rm_add_count outs m1 x (msorted_index _ _ Hs x)) as [_ Lc].
       unfold m1 in Lc at 2. rewrite rm_get_index, (Hempty x Hh) in Lc. cbn [length] in Lc.
       destruct (Hnew x Hh) as [Nc Nz]. split.
-      * eapply Nat.le_trans; [exact Lc |]. eapply Nat.le_trans; [| exact Nc].
+      * destruct Nc as [Nc | [Har0 N1]].
+        2: { assert (Hall : forall f, In f (rm_get (rm_add outs m1) (VStr x)) -> f = (x, [])).
+             { intros [fr fvs] Hf. apply in_rm_add in Hf; [| exact W1]. destruct Hf as [Hf | [Hf Ef]].
+               - unfold m1 in Hf. rewrite rm_get_index, (Hempty x Hh) in Hf. destruct Hf.
+               - destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
+                 destruct (Ho _ Hf') as [Efr [_ [_ [_ [Xf _]]]]]. cbn [fst snd] in *.
+                 destruct (Har0 r Hin ltac:(rewrite <- Efr; exact Ef)) as [Ha0 Eh0].
+                 specialize (Xf Ha0). rewrite Eh0 in Xf. destruct fvs; [| discriminate]. subst. reflexivity. }
+             pose proof (sorted_nodup _ (proj1 (rm_add_count outs m1 x (msorted_index _ _ Hs x)))) as Nd.
+             exact (Nat.le_trans _ _ _ (nodup_const_le1 _ (x, []) Nd Hall) N1). }
+        eapply Nat.le_trans; [exact Lc |]. eapply Nat.le_trans; [| exact Nc].
         unfold outs. rewrite flat_map_map, filter_flat_map_length.
         clear -Hpo. induction (sp_rules sp) as [|r rs IH]; [cbn; lia |].
         cbn [map filter]. rewrite lsum_cons. destruct (String.eqb (head r) x) eqn:Ehx.
