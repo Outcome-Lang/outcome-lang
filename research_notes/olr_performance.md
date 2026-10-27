@@ -1,0 +1,437 @@
+# olr's speed against Chromium: where it stands, and how to go further
+
+Status (2026-10-27). olr (`runtime/olr/`) draws ol-desktop apps natively
+(`ol-desktop APP.olapp --native`). This note records how fast it is against
+the WebView2 path (Chromium) on terminol, what was done to get there, where
+the time goes now, and, in detail, what could close the rest of the gap.
+
+Branches (all local, nothing pushed):
+
+- `renderer-levels` (worktree `messin/outcome-lang-renderer`): olr itself,
+  its host (`runtime/desktop/`), the generator of its level relations
+  (`runtime/olr/gen_levels.py`).
+- `renderer-ivm` (worktree `messin/outcome-lang-rivm`): `main` with the IVM
+  evaluator work, `renderer-levels` merged in, and the unverified fast
+  evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
+
+## Conclusion first
+
+- **Every input-to-frame interaction measured is faster than Chromium**:
+  hover, clicks, wheel, keys and typing, on both evaluators (the proved one,
+  and more so the fast one).
+- **Updates that change much of the page are not**: opening the History
+  dialog (about 750 new elements) takes 130-160 ms of olr work where
+  Chromium needs 13-21 ms; the Jump step that swaps History out for the Jump
+  dialog takes about 45 ms where Chromium needs 2.5 ms.
+- The reason is volume, not any one hotspot: olr derives about 120 facts per
+  element (after this round's redesign; it was 210), each at about 1.1 us in
+  the fast evaluator (GC about 40% of that). Removing a subtree costs about
+  what building it did, because a counting evaluator un-derives what a
+  browser simply detaches.
+- **Closing the gap needs both fewer derivations per element and a cheaper
+  derivation.** The largest remaining families are the cascade (about 30%
+  of the History open's derivations), the element tree and selector
+  matching (about 30% together) and text (about 10%); layout is few
+  derivations but expensive ones. Sections 4-7 describe the changes, with
+  what each is expected to save.
+
+## 1. How it is measured
+
+The benchmark drives the same 52 steps (`scratchpad olr/bench_steps.txt`:
+open History, hover rows, turn the wheel, Escape, open Jump, type, ...) in
+both paths:
+
+- **Chromium**: terminol in ol-desktop's WebView2, driven over the DevTools
+  protocol (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`).
+  Input latency is measured in the page: an input's `timeStamp` to the next
+  `requestAnimationFrame` plus a `setTimeout`. An update's latency is a DOM
+  change (MutationObserver) to the next frame.
+- **olr**: `OL_NATIVE_BENCH=steps.txt OL_NATIVE_TRACE=1 ol-desktop terminol.olapp --native`
+  runs the same steps through the host's event path; the trace's
+  `paint: ..., total X ms` lines time each frame from the event (or the page
+  change) to after the paint. `OL_FAST=1` selects the fast evaluator.
+- `lat_report2.py LAT.json OLR.log` puts them side by side. Chromium's
+  update timer starts at the DOM change, after the app has computed its page;
+  olr's frame includes the app's page computation (`page: X ms`, up to 90 ms
+  for History), so the report also gives olr's updates without it ("render
+  only"). The numbers below are render only.
+- Engine-only timings: `olr_tool PROG.olc TICKS` replays a recorded trace
+  (`OL_NATIVE_DUMP=FILE` records one from the real app). `OLR_FAST=1` uses
+  the fast evaluator, `OLR_FASTCHK=1` runs both and compares every tick's
+  outputs, `OLR_FASTPROF=1` times each stratum and counts its solutions.
+- Everything timed goes through `benchq`; the machine is shared, so A/B runs
+  alternate within one process run and compare medians. Expect 10-30% noise
+  between separate runs.
+
+## 2. Where it stands
+
+terminol, Windows, input to frame, medians in ms (render only for updates).
+"Proved" is the default evaluator (IVM over the proved core); "fast" is
+`OL_FAST=1`.
+
+| interaction | Chromium | olr, proved | olr, fast |
+|---|---|---|---|
+| hover a row | 6.5 | 5.8 | 2.6-2.8 |
+| click (first frame) | 3.8 | 3.2-3.5 | 2.1-3.5 |
+| wheel | 11.1 | 1.8 | 1.9 |
+| key | 3.4 | 1.0 | 1.2-1.8 |
+| typing | 3.2 | 0.9 | 1.3 |
+| Jump dialog (biggest update) | 2.5 | about 50 | about 45 |
+| History list (biggest update) | 13-21 | about 220 | 130-160 |
+
+Engine only (`olr_tool`, Linux, pinned, the recorded trace `real5`), ms:
+
+| tick | proved | fast |
+|---|---|---|
+| first tick (page, stylesheet) | 260-300 | 160 |
+| History open (750 elements in) | 230 | 133-140 |
+| Jump open (8 elements in) | 45 | 12 |
+| History closed (Jump in) | 50-60 | 44-50 |
+| hover (average) | 4.2-5.0 | 0.8-0.9 |
+
+## 3. What was done (this round)
+
+Measured effects are on the tick they target; all changes keep the outputs
+identical on the recorded traces (`outcmp`, and `OLR_FASTCHK` for the fast
+evaluator).
+
+The proved core (`theories/`, extracted to `runtime/core/oc_core.ml`):
+
+- **Head relations kept sorted** (`IvmTick.v`: `hsorted`, carried in
+  `cinv`): a maintained stratum takes its previous output as it is, adds its
+  new one without re-checking its order (`rm_add_s`), and a changed head's
+  per-tick difference is one merge (`dl1s`) instead of two sorts and two
+  merges. Hover -11%.
+- **A single-head stratum's output goes in as one run** (`rm_out`, proved
+  equal to grouping by relation). Hover -6%.
+- **Indexes by two columns only where they pay** (`Rules.v`: `cols_pay`,
+  first-key runs averaging more than six facts). Hover -7%, Jump -6%.
+
+The host (`desktop/`):
+
+- DirectWrite text layouts cached by (format, line height, text); the hover
+  settle after a click (olr's `again`) drawn after the paint, not before; the
+  renderer's page worked out again only when the app's page changed; region
+  numbers formatted only for regions; layers worked out once per frame.
+
+olr (`olr.ol`, `gen_levels.py`):
+
+- Dynamic selector chains walk down from the matched ancestor (`rel_of`),
+  `matched` keyed by element, selector candidates found from the element's
+  side (`kca`, `kcat`, `kcu`), border colours by side (`bside`) and colours
+  parsed once per value (`colv`), border colours only for bordered boxes,
+  `vdep` from each distinct value's test, a cheap "the geometry under the
+  pointer changed" test (`hmoved`), paint outputs keyed by box (`pfill`,
+  `ptrun`, `pstroke`) so rechecks are lookups.
+- **Level-wise passes instead of per-ancestor relations**: position against
+  the window (`axl`), translate sums (`tsl`), positioned count (`lfl`),
+  opacity (`opl`), scroll offsets (`sfl`), inherited paint values (`ivl`),
+  layer (`lyl`), clips (`cll`), document order (`bcl`), and the element
+  tree's reach, ancestors and depth (`erl`, `ancl`) instead of joining
+  ancestor steps 1, 2, 4, ... 32 apart. The History open went from 160k to
+  91k solutions (fast evaluator: 186 to about 135 ms).
+
+The fast evaluator (`runtime/fast/fast.ml`, unverified):
+
+- Relations as hash tables of facts with derivation counts; indexes on any
+  column set, built on first use (and right after the first tick) and kept
+  as facts come and go; facts carry their hash (`fk`); counting maintenance
+  per changed literal (literals before it as they are now, after it as they
+  were); negation by existence flips; aggregates by per-group multisets;
+  large changes recomputed and diffed (indexes then rebuilt lazily); a
+  greedy join planner; expressions compiled to closures over a slot array.
+  It agrees with the proved evaluator on every tick of the recorded traces.
+
+Tried and dropped (no gain or a loss): changing IVM's fallback ratio (2, 4,
+16, 32; 8 is best), counting changed inputs in the fallback limit, bigger
+minor heaps, compiled rechecks in the proved core (+3% hover, -15% Jump),
+dropping two-column indexes entirely (hover -15%, Jump +10%), memoizing
+background colours.
+
+## 4. Where the time goes now
+
+### The History open (fast evaluator, 133-160 ms)
+
+Strata over 0.3 ms account for about 136 ms and 91k solutions:
+
+| family | solutions | ms |
+|---|---|---|
+| cascade: `applies`, `decls`, `sbest`, `win`/`pwin`, `bdecl`/`pdecl0`, the `var()` chains, `pv`/`ppv`, `plist` | 34.5k | 33 |
+| element tree and ancestors: `anc`, `selfanc`, `rel_by`/`rel_of`, `erl`/`ancl`, `earlier`, `sib` | 16.6k | 15 |
+| selectors: `cand`, `meets`/`holds`/`fails`, `good`, chains, `matched` | 10.1k | 18 |
+| text and glyphs: `gw`, `tg`, `tgl`, lines | 9.4k | 8 |
+| geometry and paint: `axl`, `geo`, `cll`, `drawn`, `pfill`, `ptrun`, `zorder`, `order` | 6.9k | 21 |
+| layout levels: `fr`, `frg`, `hb`, `isz`, `it2`, `it3`, kids lists | 5.8k | 29 |
+| other | 7.4k | 14 |
+
+Two kinds of cost are visible:
+
+- **Volume**: about 1 us per solution (allocation of the head fact, its
+  hash, the count table, the indexes; GC is about 40% of the profile). The
+  cascade and the ancestor families are volume.
+- **Expensive expressions**: the layout levels are few solutions but each
+  runs a fold over a parent's children (`arun`, `brun`: open a box, apply a
+  child, close the box), interpreted by closures; `order` sorts every box's
+  path in one aggregate (6 ms, and every insertion renumbers every box).
+
+### The Jump step (History out, Jump in; 44-50 ms)
+
+About 750 elements leave. The fast evaluator recomputes each stratum whose
+reads changed by more than a quarter (here, nearly all of them) and diffs it
+with what it had: the cost is the remaining page's derivations (about 16k,
+12k of them the cascade) plus removing about 60k facts. Chromium detaches a
+subtree and styles 8 new elements.
+
+### Hover and clicks
+
+Already faster than Chromium. In the proved evaluator a hover tick is about
+90 strata at a floor of 30-50 us each (index rebuilds of changed relations,
+linear passes over sorted lists); in the fast one it is under 1 ms.
+
+## 5. Fewer derivations: changes to olr
+
+Each of these keeps olr's outputs identical (checked on recorded traces),
+and keeps it a plain ol program that `ol build` proves and both evaluators
+run.
+
+### 5.1 Style sharing (the cascade, about 30% of a big tick)
+
+Today every element derives its declarations property by property:
+`matched` (element, rule) -> `applies` (element, property, rank, value) ->
+`decls` (one sorted list per element) -> `sbest` (the winners) -> `win`
+(without dynamic overrides) -> `bdecl` (per box) -> three rounds of `var()`
+substitution (`vf1..3`, `vval1..3`, `sv1x..3x`) -> `sv3` -> `pv`
+(longhands) -> `plist` (one list per box) -> `lrm` (a layout record per
+distinct list, already shared). The paint properties have the same chain
+(`pwin` ... `ppv`). For the History list, the 750 rows are a handful of
+kinds of element styled the same way, so almost all of that work is
+repeated.
+
+The design: compute a **style signature** per element, and everything up to
+`plist`/`ppv` once per signature.
+
+- `msig(k, y, s)`: `s = (collect((ri, si)) of matched rules, the style
+  attribute or "", the var scope)`. The **var scope** is the nearest
+  ancestor-or-self element that declares any custom property (`cvar`), which
+  determines every `var()` value: no element between the element and it
+  declares one. Elements with the same signature have the same declarations
+  and the same substituted values.
+- Per signature: `sapplies(s, pe, prop, rank, value)` from the rule list in
+  `s` (and the style attribute's declarations), `sdecls`, `ssbest`, the
+  `var()` substitution with the scope's custom properties, `spv`, `splist`.
+  Facts: distinct signatures (a few dozen) times properties, instead of
+  elements times properties.
+- Per element, only what differs: dynamic overrides (`dover`/`dwin`, a few
+  facts), pseudo-elements (keyed by signature too), and the elements whose
+  style attribute makes them unique.
+- The consumers of `pv`/`ppv`/`plist` (`blr`, `lrm`, `bgc`, `fg` through
+  `ownip`, `bcol`, `opv`, `tr`, ...) read through `bsig(b, y, s)` plus the
+  per-signature relation, or a per-box view that is materialized only for
+  the properties paint needs per box. Getting this boundary right is the
+  bulk of the work: every consumer of a per-box property must either move to
+  the signature or keep a cheap per-box copy.
+- Dynamic selectors (`:hover`, `:focus`, ...) stay per element: they change
+  few elements, and `dover`/`dwin` already isolate them.
+
+Expected: the History open's cascade from 34.5k to about 3k derivations
+(minus about 30% of the tick); the Jump step's recomputed cascade likewise
+(most of its remaining 16k). Risks: `cvar` itself comes from `win`, so the
+scope's custom properties must be computed per element that declares them
+(few) before the signatures; `!important` and inline styles must stay in
+the ranks exactly; pseudo-elements' declarations depend on `pe`.
+
+### 5.2 Selector matching without the ancestor relation (about 15%)
+
+`anc` (each element and each ancestor), `rel_by`/`rel_of` (the same by
+combinator, both ways), `selfanc`, `earlier` exist so that a compound's
+match can join with its ancestors' or earlier siblings' matches. Browsers
+do this by walking up from the candidate, with a Bloom filter of the
+ancestors' ids, classes and tags to reject most selectors without walking.
+
+In olr, the walk-up can become a level-wise pass (as `gen_levels.py` now
+does for boxes): for each element, the set of (rule, selector, compound)
+whose chain to the right is already satisfied by an ancestor, passed down
+from the parent. Only compounds that some descendant candidate needs have to
+be carried: the selectors whose subject compound has candidates below. A
+first cut that is simpler: carry, per element, the set of class/tag/id names
+of its ancestors (the Bloom filter as an exact set, `collect` per element
+from the parent's set plus the parent's own names), and reject a descendant
+selector at `cand` when its ancestor compounds' key names are not all in
+the set. That leaves `rel_by " "` only for the candidates that survive.
+
+Expected: most of the 16.6k element-tree derivations and a part of the
+selector family. Risk: `:hover` on ancestors (`hov`) and `app_field`
+(fields in a form) also read `anc`/`selfanc`; they can read the level
+relations (`ancl`) directly, since they need few elements.
+
+### 5.3 Text: glyph widths per run, not per glyph (about 10%)
+
+`gw`/`tg`/`tgl` are per glyph of every text: a 30-character label is 30
+facts in each. A run's width (and its line breaks) depends only on (font,
+size, text, available width). Keying the measurement by distinct text (as
+`lrm` keys layout records by distinct declaration lists) would leave one
+fact per distinct text instead of one per glyph per box; the History list
+repeats most of its labels.
+
+### 5.4 Paint order without renumbering every box
+
+`order` collects every box's path into one sorted list and `oi` numbers the
+boxes by position in it; `zorder` multiplies that out. Inserting one box
+renumbers every box after it, so every `drawn`, `pfill`, `ptrun` after it
+changes: the History open changes every output fact even where nothing
+moved. Two options:
+
+- Emit the path itself (`bcl`, already a list) as the sort key and let the
+  host sort the display list lexicographically (the host already sorts by z;
+  `fill`/`text_run` would carry a key instead of an int).
+- Number boxes within their parent only (`bkey` is that already) and have
+  the host compose keys; again the host sorts.
+
+Expected: the 6 ms `order` aggregate goes, and ticks that insert or remove
+boxes stop rewriting every output after the change (this matters most for
+the Jump step and for list updates).
+
+### 5.5 Layout: fewer, cheaper passes
+
+The layout levels are 5.8k solutions but 29 ms: each parent's children are
+folded through `open_box`/`apply_child`/`close_core`, functions with dozens
+of `let`s over records built of pairs, interpreted. Options, cheapest first:
+
+- Keep the fold but give it fewer, flatter records (records as nested pairs
+  make every field access a chain of `fst`/`snd`; a field read costs more
+  than the arithmetic it feeds).
+- Lay out a list's rows once per distinct (item kind, text, width): a list
+  of 750 rows of a few kinds lays out a few kinds of row. This is style
+  sharing for layout, keyed by `lrm`'s record and the text.
+- Move the hot layout functions into the evaluator as built-ins (as `px` or
+  `canon` are), proved equal to their ol definitions where they are used,
+  or trusted like the string built-ins.
+
+### 5.6 Removing a subtree
+
+The Jump step is mostly History leaving. The counting evaluator removes a
+fact by finding every derivation it had; the full-recompute fallback instead
+recomputes what stays. Both are proportional to the page, not to what
+changed. Two olr-side changes reduce it (5.1 and 5.4 reduce how much is
+recomputed); the engine-side one is in 6.3.
+
+## 6. A cheaper derivation: the fast evaluator
+
+### 6.1 Allocation and hashing (about 40% of a big tick)
+
+Every solution allocates its head fact (a list), its `fk` record, a count
+cell, index buckets, and a slot environment per plan run; the GC then
+promotes most of it, because the tables that hold it are old. What would
+cut it:
+
+- **Look up before allocating.** Hash the head's values as they are
+  computed and probe the count table with (hash, values) without building
+  the fact; allocate only for a fact that is new. Most facts in a
+  recompute already exist. This needs an open-addressing table of our own
+  (OCaml's `Hashtbl` cannot look up by a different key type).
+- **Facts as arrays**, not lists: one block per fact, constant-time column
+  access for keys and matching.
+- **Interned strings**: relation names, property names, element keys and
+  class names as small ints (one table per evaluator), so hashing and
+  equality on them are integer operations. Strings are most of the values.
+- **Index buckets as arrays or intrusive lists** instead of one hash set
+  per key (each small set is a hash table record and an array).
+- Measure the GC settings again once allocation is down; with fewer
+  promotions, a larger minor heap may start to pay.
+
+### 6.2 Code generation for rules
+
+The plans are interpreted (closures, a slot array, `match_cols` per
+column). Generating OCaml source per rule and plan (one function per seed
+position, with the joins as nested loops over typed buckets and the
+expressions inlined) removes the closure calls and makes the matching
+specific to each atom. olr's layout and string functions (5.5) would also
+compile to direct OCaml. Expected 1.5-2x on the solving part, more on
+expression-heavy strata. The generated code is checked the same way as the
+evaluator (`OLR_FASTCHK` on recorded traces).
+
+### 6.3 Large deletions
+
+When a stratum loses most of its facts, the evaluator recomputes what stays
+and diffs. If relations knew their **owner key** (the element or box a fact
+is about: the first columns of most olr relations), removing elements could
+drop their facts by key directly, and only facts that depend on more than
+their owner (aggregates over children, parents' heights, siblings) would be
+recomputed. The owner of each relation can be inferred from the rules (a
+relation whose every rule's head key comes from a body atom keyed the same
+way) or declared.
+
+### 6.4 Incremental recursion
+
+The level-wise passes exist because recursion through the tree is costly in
+both evaluators (a recursive stratum is saturated from scratch). Counting
+works for recursion whose derivations are acyclic (a tree is), if a change
+is propagated through the stratum in rounds; with that, `ancl`, `axl` and
+the other passes could be one recursive rule each, with no depth limit
+(the levels stop at 24 boxes and 33 elements deep).
+
+### 6.5 Snapshots of repeated pages
+
+Opening a dialog and closing it returns to a page the evaluator has already
+derived. Keeping the evaluator's state from before a big change and, when a
+later tick's inputs and state are close to it, restoring it and maintaining
+only the difference, makes closes and re-opens cost about what the
+difference does. Snapshotting needs persistent (or copy-on-write) tables,
+or a copy taken in idle time.
+
+### 6.6 Parallel strata
+
+The strata form a DAG; independent ones could run on OCaml 5 domains.
+Lazily built indexes and memoized deltas would have to be built before a
+level runs (they are written while reading). The machine has 20 cores; big
+ticks are wide in the cascade and the selectors. Expected 2-4x on big ticks
+if the DAG is wide enough; nothing on small ones.
+
+### 6.7 Making the fast evaluator proved
+
+It is unverified today; its agreement is checked tick by tick on recorded
+traces. Two routes to a guarantee: prove counting maintenance in Rocq (the
+proved IVM already proves delete-and-rederive against recomputation; the
+counting version needs derivation counts in the semantics), or run it with
+the proved evaluator as a checker in tests and in a debug mode of the app
+(translation validation per tick).
+
+## 7. The proved evaluator
+
+The proved evaluator is the default and the reference. Its per-stratum floor
+(about 30-50 us, about 90 strata per hover) comes from:
+
+- **Indexes rebuilt from scratch when a relation changes** (about 40% of a
+  hover tick): the IVM proofs state that the maintained map equals the
+  recomputed one exactly (Leibniz equality), indexes included, so an index
+  cannot be patched or kept across a change. Stating the theorems up to
+  "same facts in every relation, indexes correct" instead would let an
+  index be updated by the change; this changes most statements in
+  `IvmTick.v` and `IdMap.v` (see `storage_redesign.md`).
+- **Linear passes over sorted lists** per changed relation (merging,
+  comparing, grouping by relation): relations stored as balanced trees or
+  partitioned by first key make these logarithmic; `storage_redesign.md`
+  has the design and its proof cost.
+- **Candidates and rechecks** interpreted (environments as association
+  lists); compiling them (as the full recompute already is) was measured
+  at +3% hover and -15% Jump, so it is not the next step.
+
+## 8. What to expect
+
+| change | History open | Jump step | hover |
+|---|---|---|---|
+| now (fast) | 133-160 | 44-50 | 0.8 |
+| 5.1 style sharing | -30% | -30% | ~ |
+| 5.2 selectors without `anc` | -10-15% | -5% | ~ |
+| 5.3 text per run | -5-10% | ~ | ~ |
+| 5.4 paint order keys | -5% | -10-20% | ~ |
+| 6.1 allocation, interning | -30-40% | -30% | -20% |
+| 6.2 code generation | -20-30% | -20% | -20% |
+| 6.3 owner-keyed deletion | ~ | -40% | ~ |
+
+Together these plausibly bring the History open to 30-50 ms and the Jump
+step to 5-10 ms: within a few times Chromium (13-21 and 2.5), not equal to
+it. Equal would take the browser's own shortcuts: styles shared by
+construction rather than by signature, layout skipped for content that did
+not move, paint by retained layers. olr's facts can express each of those
+(sections 5.1, 5.5 and 5.4 are first steps toward them).

@@ -125,11 +125,15 @@ keys it infers (one best rank per element and property, one depth per box,
 
 ## How fast
 
-terminol's page (about 90 elements, a 37 KB stylesheet), on this machine:
-parsing the stylesheet once ~120 ms; the first layout ~130 ms; a frame with
-nothing new ~1-4 ms (incremental ticks); a hover that restyles ~35-45 ms (one
-that only ends ~16 ms); a key typed into a terminal ~1-2 ms (its output only
-repaints). `dune build @olr/runtest` checks the renderer on small pages.
+On terminol, against the same app in WebView2 (Chromium), input to frame:
+hover, clicks, wheel, keys and typing are faster than Chromium (hover 5.8 ms
+against 6.5, a key 1.0 against 3.4; with `OL_FAST=1`, the unverified fast
+evaluator, hover is 2.6). Updates that change much of the page are not:
+opening the History dialog (about 750 elements) takes 130-220 ms where
+Chromium needs 13-21, and the Jump dialog about 45 ms where it needs 2.5.
+`research_notes/olr_performance.md` (branch `renderer-ivm`) has the
+measurements, where the time goes, and in detail what could close the rest.
+`dune build @olr/runtest` checks the renderer on small pages.
 
 ## Not done (yet)
 
