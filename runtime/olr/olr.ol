@@ -671,11 +671,15 @@ bkey(k, y, (2, pos, k, y)) :- box(k, y, k, 0), epos(k, y, pos).
 bkey(k, y, (2, 0, k, y)) :- box(k, y, k, 0), not epos(k, y, _).
 bkey(b, y, (if kind == 1 then 0 else if kind == 2 then 1 else 3, 0, "", 0)) :- box(b, y, _, kind), kind > 0.
 
-// document order: each box's path of keys from the root (bcl: the levels)
-view bchain(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bchain(b, y, rev(l)) :- bcl(b, y, l).
+// document order: each box's path of keys from the root, as a string that
+// sorts as the path does (bcl: the levels): numbers fixed width, an element's
+// key ended by a newline (below any character keys have)
+fn pad10(n: int) = take("0000000000", 10 - len(show(n))) ++ show(n).
+fn okey(key: (int, int, str, int)) = show(key.0) ++ pad10(key.1.0) ++ key.1.1.0 ++ "\n" ++ pad10(key.1.1.1).
+view bchain(b: str, y: int, l: str)
+bchain(b, y, l) :- bcl(b, y, l).
 
-view order(l: list<(list<(int, (int, int, str, int))>, (str, int))>)
+view order(l: list<(str, (str, int))>)
 order(collect((ch, (b, y)))) :- bchain(b, y, ch).
 view oi(b: str, y: int, i: int)
 oi(x.1.0, x.1.1, i) :- order(l), (i, x) in enumerate(l).
@@ -2889,55 +2893,55 @@ depth(k, y, 34) :- erl31(k, y).
 depth(k, y, 35) :- erl32(k, y).
 
 // document order: each box's path of keys from the root, the deepest first
-view bcl0(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl0(b, y, (d, key) :: nil<(int, (int, int, str, int))>) :- atd0(b, y), bdepth(b, y, d), bkey(b, y, key).
-view bcl1(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl1(b, y, (d, key) :: k) :- par1(b, y, p, py), bcl0(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl2(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl2(b, y, (d, key) :: k) :- par2(b, y, p, py), bcl1(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl3(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl3(b, y, (d, key) :: k) :- par3(b, y, p, py), bcl2(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl4(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl4(b, y, (d, key) :: k) :- par4(b, y, p, py), bcl3(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl5(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl5(b, y, (d, key) :: k) :- par5(b, y, p, py), bcl4(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl6(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl6(b, y, (d, key) :: k) :- par6(b, y, p, py), bcl5(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl7(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl7(b, y, (d, key) :: k) :- par7(b, y, p, py), bcl6(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl8(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl8(b, y, (d, key) :: k) :- par8(b, y, p, py), bcl7(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl9(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl9(b, y, (d, key) :: k) :- par9(b, y, p, py), bcl8(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl10(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl10(b, y, (d, key) :: k) :- par10(b, y, p, py), bcl9(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl11(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl11(b, y, (d, key) :: k) :- par11(b, y, p, py), bcl10(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl12(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl12(b, y, (d, key) :: k) :- par12(b, y, p, py), bcl11(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl13(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl13(b, y, (d, key) :: k) :- par13(b, y, p, py), bcl12(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl14(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl14(b, y, (d, key) :: k) :- par14(b, y, p, py), bcl13(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl15(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl15(b, y, (d, key) :: k) :- par15(b, y, p, py), bcl14(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl16(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl16(b, y, (d, key) :: k) :- par16(b, y, p, py), bcl15(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl17(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl17(b, y, (d, key) :: k) :- par17(b, y, p, py), bcl16(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl18(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl18(b, y, (d, key) :: k) :- par18(b, y, p, py), bcl17(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl19(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl19(b, y, (d, key) :: k) :- par19(b, y, p, py), bcl18(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl20(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl20(b, y, (d, key) :: k) :- par20(b, y, p, py), bcl19(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl21(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl21(b, y, (d, key) :: k) :- par21(b, y, p, py), bcl20(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl22(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl22(b, y, (d, key) :: k) :- par22(b, y, p, py), bcl21(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl23(b: str, y: int, l: list<(int, (int, int, str, int))>)
-bcl23(b, y, (d, key) :: k) :- par23(b, y, p, py), bcl22(p, py, k), bdepth(b, y, d), bkey(b, y, key).
-view bcl(b: str, y: int, l: list<(int, (int, int, str, int))>)
+view bcl0(b: str, y: int, l: str)
+bcl0(b, y, okey(key)) :- atd0(b, y), bkey(b, y, key).
+view bcl1(b: str, y: int, l: str)
+bcl1(b, y, k ++ okey(key)) :- par1(b, y, p, py), bcl0(p, py, k), bkey(b, y, key).
+view bcl2(b: str, y: int, l: str)
+bcl2(b, y, k ++ okey(key)) :- par2(b, y, p, py), bcl1(p, py, k), bkey(b, y, key).
+view bcl3(b: str, y: int, l: str)
+bcl3(b, y, k ++ okey(key)) :- par3(b, y, p, py), bcl2(p, py, k), bkey(b, y, key).
+view bcl4(b: str, y: int, l: str)
+bcl4(b, y, k ++ okey(key)) :- par4(b, y, p, py), bcl3(p, py, k), bkey(b, y, key).
+view bcl5(b: str, y: int, l: str)
+bcl5(b, y, k ++ okey(key)) :- par5(b, y, p, py), bcl4(p, py, k), bkey(b, y, key).
+view bcl6(b: str, y: int, l: str)
+bcl6(b, y, k ++ okey(key)) :- par6(b, y, p, py), bcl5(p, py, k), bkey(b, y, key).
+view bcl7(b: str, y: int, l: str)
+bcl7(b, y, k ++ okey(key)) :- par7(b, y, p, py), bcl6(p, py, k), bkey(b, y, key).
+view bcl8(b: str, y: int, l: str)
+bcl8(b, y, k ++ okey(key)) :- par8(b, y, p, py), bcl7(p, py, k), bkey(b, y, key).
+view bcl9(b: str, y: int, l: str)
+bcl9(b, y, k ++ okey(key)) :- par9(b, y, p, py), bcl8(p, py, k), bkey(b, y, key).
+view bcl10(b: str, y: int, l: str)
+bcl10(b, y, k ++ okey(key)) :- par10(b, y, p, py), bcl9(p, py, k), bkey(b, y, key).
+view bcl11(b: str, y: int, l: str)
+bcl11(b, y, k ++ okey(key)) :- par11(b, y, p, py), bcl10(p, py, k), bkey(b, y, key).
+view bcl12(b: str, y: int, l: str)
+bcl12(b, y, k ++ okey(key)) :- par12(b, y, p, py), bcl11(p, py, k), bkey(b, y, key).
+view bcl13(b: str, y: int, l: str)
+bcl13(b, y, k ++ okey(key)) :- par13(b, y, p, py), bcl12(p, py, k), bkey(b, y, key).
+view bcl14(b: str, y: int, l: str)
+bcl14(b, y, k ++ okey(key)) :- par14(b, y, p, py), bcl13(p, py, k), bkey(b, y, key).
+view bcl15(b: str, y: int, l: str)
+bcl15(b, y, k ++ okey(key)) :- par15(b, y, p, py), bcl14(p, py, k), bkey(b, y, key).
+view bcl16(b: str, y: int, l: str)
+bcl16(b, y, k ++ okey(key)) :- par16(b, y, p, py), bcl15(p, py, k), bkey(b, y, key).
+view bcl17(b: str, y: int, l: str)
+bcl17(b, y, k ++ okey(key)) :- par17(b, y, p, py), bcl16(p, py, k), bkey(b, y, key).
+view bcl18(b: str, y: int, l: str)
+bcl18(b, y, k ++ okey(key)) :- par18(b, y, p, py), bcl17(p, py, k), bkey(b, y, key).
+view bcl19(b: str, y: int, l: str)
+bcl19(b, y, k ++ okey(key)) :- par19(b, y, p, py), bcl18(p, py, k), bkey(b, y, key).
+view bcl20(b: str, y: int, l: str)
+bcl20(b, y, k ++ okey(key)) :- par20(b, y, p, py), bcl19(p, py, k), bkey(b, y, key).
+view bcl21(b: str, y: int, l: str)
+bcl21(b, y, k ++ okey(key)) :- par21(b, y, p, py), bcl20(p, py, k), bkey(b, y, key).
+view bcl22(b: str, y: int, l: str)
+bcl22(b, y, k ++ okey(key)) :- par22(b, y, p, py), bcl21(p, py, k), bkey(b, y, key).
+view bcl23(b: str, y: int, l: str)
+bcl23(b, y, k ++ okey(key)) :- par23(b, y, p, py), bcl22(p, py, k), bkey(b, y, key).
+view bcl(b: str, y: int, l: str)
 bcl(b, y, l) :- bcl0(b, y, l).
 bcl(b, y, l) :- bcl1(b, y, l).
 bcl(b, y, l) :- bcl2(b, y, l).
