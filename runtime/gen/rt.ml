@@ -34,6 +34,36 @@ let[@inline] sign (c : int) = if c < 0 then -1 else if c > 0 then 1 else 0
 
 (* strings, through the core's own realizations where it has one *)
 let parse_int s = ofz (Oc_core.parse_int s)
+
+(* [Oc_core.escape] ([esc_char] on every character) in two passes: the
+   result's length, then the characters written once; a string with nothing
+   to escape is its own result *)
+let escape (s : string) : string =
+  let n = String.length s in
+  let extra = ref 0 in
+  for i = 0 to n - 1 do
+    match String.unsafe_get s i with
+    | '<' | '>' -> extra := !extra + 3
+    | '&' | '\'' -> extra := !extra + 4
+    | '"' -> extra := !extra + 5
+    | _ -> ()
+  done;
+  if !extra = 0 then s
+  else begin
+    let b = Bytes.create (n + !extra) in
+    let j = ref 0 in
+    let put t = Bytes.blit_string t 0 b !j (String.length t); j := !j + String.length t in
+    for i = 0 to n - 1 do
+      match String.unsafe_get s i with
+      | '<' -> put "&lt;"
+      | '>' -> put "&gt;"
+      | '&' -> put "&amp;"
+      | '"' -> put "&quot;"
+      | '\'' -> put "&#39;"
+      | c -> Bytes.unsafe_set b !j c; incr j
+    done;
+    Bytes.unsafe_to_string b
+  end
 let chars s = List.init (String.length s) (fun i -> String.make 1 s.[i])
 let from_byte n = Oc_core.str_of_byte (z n)
 let prefix s1 s2 = let l1 = String.length s1 and l2 = String.length s2 in l1 <= l2 && String.sub s2 0 l1 = s1
@@ -55,6 +85,19 @@ type 'a vec = { mutable data : 'a array; mutable len : int }
 let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; len = Array.length a }
 let[@inline] vlen (v : 'a vec) = v.len
 let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
+
+(* [Gir.gbs] from 0 to the length (at most 64 halvings, then [Bail]), for
+   [Gir.PBsearch] and [Gir.PRBsearch]: the printer gives [below] *)
+let[@inline] bsearch (below : 'a -> bool) (v : 'a vec) : int =
+  let rec go fuel lo hi =
+    if fuel = 0 then raise Bail
+    else if lo < hi then begin
+      let m = (lo + hi) lsr 1 in
+      if below (Array.unsafe_get v.data m) then go (fuel - 1) (m + 1) hi else go (fuel - 1) lo m
+    end
+    else lo
+  in
+  go 64 0 v.len
 
 let vto_list (v : 'a vec) : 'a list =
   let rec go i acc = if i < 0 then acc else go (i - 1) (Array.unsafe_get v.data i :: acc) in

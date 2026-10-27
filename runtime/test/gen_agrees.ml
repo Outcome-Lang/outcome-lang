@@ -50,7 +50,7 @@ let rnd_int () =
 
 let strs =
   [ ""; "a"; "b"; "ab"; "ba"; "/"; "a/b"; "//"; "<&>\"'"; "12"; "-3"; "007"; "\xc3\xa9t\xc3\xa9"; "\xff"; "Ab"; "GET";
-    "POST"; "/add"; "title"; "x,y"; ","; "aaa" ]
+    "POST"; "/add"; "title"; "x,y"; ","; "aaa"; "&amp;"; "'"; "\"\""; "<<>>"; "a'b&c\"d<e>f"; "\x00<\x00"; "&#39;&lt;" ]
 
 let rec rnd_val = function
   | TUnit -> VUnit
@@ -182,6 +182,19 @@ let check file =
   flush stdout;
   if !ran = 0 || !cran = 0 then failwith (file ^ ": no random tick ran to the end")
 
+(* the printed code's escape (Rt.escape, two passes) is the core's, on random
+   strings of escaped, plain and high bytes *)
+let check_escape () =
+  let alphabet = "<>&\"'a \x00\xc3\xa9\xff;#" in
+  let n = 200_000 in
+  for _ = 1 to n do
+    let len = Random.int 12 in
+    let s = String.init len (fun _ -> alphabet.[Random.int (String.length alphabet)]) in
+    if Rt.escape s <> Oc_core.escape s then failwith (Printf.sprintf "Rt.escape %S differs from Oc_core.escape" s)
+  done;
+  Printf.printf "gen: Rt.escape = Oc_core.escape on %d random strings\n%!" n
+
 let () =
   Random.init (match Sys.getenv_opt "GEN_AGREES_SEED" with Some s -> int_of_string s | None -> 20261026);
+  check_escape ();
   List.iter check progs

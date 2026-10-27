@@ -36,6 +36,7 @@ r("find2", find(x, y)) :- s(x, y).
 l("split", split(x, y)) :- s(x, y).
 t("repeat", repeat(x, a % 7)) :- s(x, _), n(a, _).
 t("cat", x ++ y) :- s(x, y).
+t("chain", "<" ++ x ++ "&" ++ escape(y) ++ x ++ show(a)) :- s(x, y), n(a, _).
 q("pre", starts_with(x, y)) :- s(x, y).
 q("seq", x == y) :- s(x, y).
 r("len", len(x)) :- s(x, _).
