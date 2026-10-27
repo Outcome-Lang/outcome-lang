@@ -606,6 +606,19 @@ id)`, a view made from `request(rid, "POST", _), segment(rid, 0, "toggle"), ...`
 to need that request. So two replies made by rules that read different routes' views
 are seen never to meet.
 
+A state relation can have a limit on how many facts the state holds of it:
+
+```
+limit todo 1000.                                 // at most 1000 todos
+```
+
+A limit is checked on what every tick commits. Outside a sandbox, a tick that would go
+past it is rolled back, like one that breaks a `checked` outcome. In a sandbox it is part
+of the state's quota (below). A sandboxed server's tick bound counts the relation's facts
+as at most the limit, not the whole quota, so a limit lowers the bound. A program can
+stay under its limit in its own rules, as `examples/pad/pad.ol` does: `count(count()) :-
+line(_, _).` and `full() :- count(n), n >= 500.`, and a new line only when `not full()`.
+
 Two outcomes are about the next state, and are checked on every tick (the static
 checker reads the tick's facts, not the state the tick makes):
 
@@ -1667,26 +1680,47 @@ tick can cost before it runs any tick, and refuses to start when the bound is to
 Nothing is counted while ticks run.
 
 The limits: each request's input facts (`--input-facts N`, default 256), the state's
-facts (`--state-facts N`, default 10000) and the size of any value (`--value-size N`,
-default 65536). With them, `TickLimit.tick_costN` computes a number W from the program.
-`CostTick.tick_b_le` proves that a tick on inputs and a state within the limits costs at
-most W units on `tick_b`, an evaluator whose cost is part of its definition: every join
-step, comparison, insertion and expression step pays before it is taken (for arithmetic
-and string operations, a cost computed from the operands' words or bytes: `eval_b` in
-`theories/Expr.v`). The server refuses to start when W is more than `--tick-limit N`
-(default 10^12), or when the stored state is already over its quota.
+facts (`--state-facts N`, default 10000), the size of any value (`--value-size N`,
+default 65536) and the magnitude of an integer in a column of an input or of the state
+(`--int-max N`). From them and the program, the server computes a number W
+(`CostCheck.sandbox_W`): `CostCheck.sandbox_tick` proves that a tick on inputs and a
+state within the limits costs at most W units on the incremental evaluator the server
+runs, and leaves a state the next tick's bound holds for. A unit is one step of a
+recursion, or one byte or machine word of a comparison; about 0.3 to 0.6 ns. The costs
+are functions that exist only in the proofs, so ticks run as fast as without a bound.
+The server refuses to start when W is more than `--tick-limit N` (default 10^12), or
+when the stored state is already over its quota.
 
-Ticks then run on the ordinary evaluator, which computes the same result (`tick`).
-Per tick, the server checks only the inputs against the limits, and the state's growth
-from the facts the tick added (`TickLimit.within_next`, with the count kept by
-`TickLimit.step_length`). A tick that would grow the state past its quota stops the
-server instead of being rolled back, since whether it did could depend on a secret.
+Per tick, the server checks only the inputs against the limits, and what the tick
+commits (`CostCheck.commit_okb`: the quota, the limits of the state's relations, keys
+and column sizes). A tick that would grow the state past its quota stops the server
+instead of being rolled back, since whether it did could depend on a secret.
 
-Two gaps remain. W bounds `tick_b`'s work, not the ordinary evaluator's: that one is
-built to do less (indexes, incremental strata), but its cost is not proved. And W is
-very loose for now: it counts all facts together rather than per relation, and bounds
-every stratum as if it were recursive. A three-fact quota on a two-rule program gives
-about 2·10^7, and the todo example is out of reach at any quota.
+W is a worst case over every state within the limits, so it also counts what the limits
+allow: 10000 todos of 65536-byte titles make a 655 MB page. `ol check --tick-bound`
+prints W for the limits given, where it goes (each stratum's bound and its costly rules,
+each state relation's next step), and what the program could declare to lower it:
+
+```
+tick bound (CostCheck.sandbox_tick): 1.7e+11 steps, about 49.5 s to 99.0 s a tick ...
+where it goes:
+   45.5%  7.5e+10  next step of todo (adds at most 1e+04 facts, removes 2e+04, of at most 2.2e+02 bytes)
+   ...
+what the program could declare to lower it:
+  todo: up to 1e+04 facts (the state quota); `limit todo N.` caps it
+```
+
+What lowers it:
+
+- `limit R N.` (above): R's facts count as N, not the quota. When every state relation
+  has a limit, the state's quota is at most their sum.
+- A proved length of a state relation's string column: `always todo(id, title, done) =>
+  len(title) <= 200.` makes the title count as 200 bytes, not the value size.
+- A guard `len(x) <= N` in a rule body: after it, `x` counts as N bytes (a title from a
+  form, say).
+- Keys: a lookup by a key finds at most one fact.
+- Bool columns count as one byte; aggregating (`count`, `sum`) instead of collecting a
+  whole relation keeps a page from holding all of it.
 
 #### Static bounds: `ol check --bounds`
 

@@ -23654,14 +23654,24 @@ let szc cp x b =
       b)) :: []
   | None -> []
 
-(** val an_base : cplan -> ((rel * int) * int) list -> bcon list **)
+(** val capb : (rel * int) list -> rel -> int option **)
 
-let an_base cp lims =
+let capb caps x =
+  option_map snd
+    (find (fun c ->
+      (fun (a : string) b -> a == b || String.equal a b) (fst c) x) caps)
+
+(** val an_base :
+    cplan -> ((rel * int) * int) list -> (rel * int) list -> bcon list **)
+
+let an_base cp lims caps =
   flat_map (fun x ->
     app (szc cp x (an_rz0 cp lims x))
       (ctc cp x
         (if mem0 x (an_pl cp).ip_nh
-         then BV (Stdlib.Int.succ (Stdlib.Int.succ 0))
+         then (match capb caps x with
+               | Some c -> BC c
+               | None -> BV (Stdlib.Int.succ (Stdlib.Int.succ 0)))
          else if mem0 x (an_pl cp).ip_hs then BC 0 else ilb (an_R cp) x)))
     (an_R cp)
 
@@ -23719,10 +23729,11 @@ let an_slog cp keys lims =
     (seq 0 (length cp.cp_strata))
 
 (** val an_cons :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> bcon list **)
 
-let an_cons cp keys lims =
-  app (an_base cp lims)
+let an_cons cp keys lims caps =
+  app (an_base cp lims caps)
     (app (an_derived cp keys lims)
       (app (an_slog cp keys lims) ((CLog ((lgsym (an_R cp)),
         (an_TB cp keys lims))) :: [])))
@@ -23914,19 +23925,19 @@ let limitsN cp s nin nst zl one0 j =
           j)
 
 (** val sandbox_symbols :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list ->
-    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
     Big_int_Z.big_int -> int -> Big_int_Z.big_int **)
 
-let sandbox_symbols cp keys lims s nin nst zl =
-  solveN (an_cons cp keys lims) (limitsN cp s nin nst zl one_per_event)
+let sandbox_symbols cp keys lims caps s nin nst zl =
+  solveN (an_cons cp keys lims caps) (limitsN cp s nin nst zl one_per_event)
 
 (** val sandbox_ok :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-    Big_int_Z.big_int) -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> bool **)
 
-let sandbox_ok cp keys lims sg =
-  (&&) (an_ok cp keys lims) (checkN (an_cons cp keys lims) sg)
+let sandbox_ok cp keys lims caps sg =
+  (&&) (an_ok cp keys lims) (checkN (an_cons cp keys lims caps) sg)
 
 (** val sandbox_W :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
@@ -23979,35 +23990,51 @@ let inputs_okb cp keys lims sg inputs =
         (vals_okb sg (snd f)))
       inputs)
 
-(** val commit_okb :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-    Big_int_Z.big_int) -> db -> db -> bool **)
+(** val capsb : (rel * int) list -> db -> bool **)
 
-let commit_okb cp keys lims sg s' adds =
+let capsb caps d =
+  forallb (fun c ->
+    (<=)
+      (length
+        (filter (fun f ->
+          (fun (a : string) b -> a == b || String.equal a b) (fst f) (fst c))
+          d))
+      (snd c))
+    caps
+
+(** val commit_okb :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> db -> db -> bool **)
+
+let commit_okb cp keys lims caps sg s' adds =
   (&&) (forallb (fun k -> key_inc adds s' (fst k) (snd k)) keys)
     (match adds with
      | [] -> true
      | _ :: _ ->
        (&&)
          ((&&)
-           (N.leb (N.of_nat (length s'))
-             (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+           ((&&)
+             (N.leb (N.of_nat (length s'))
+               (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+             (capsb caps s'))
            (forallb (fun f -> vals_okb sg (snd f)) adds))
          (ints_okb cp lims sg adds))
 
 (** val state_okb :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-    Big_int_Z.big_int) -> db -> bool **)
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> db -> bool **)
 
-let state_okb cp keys lims sg s =
+let state_okb cp keys lims caps sg s =
   (&&)
     ((&&)
       ((&&)
         ((&&)
-          (N.leb (N.of_nat (length s))
-            (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
-          (db_okb (an_D cp) s))
-        (keys_okb keys s))
-      (ints_okb cp lims sg s))
-    (forallb (fun f ->
-      (&&) (mem0 (fst f) (an_pl cp).ip_nh) (vals_okb sg (snd f))) s)
+          ((&&)
+            (N.leb (N.of_nat (length s))
+              (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+            (db_okb (an_D cp) s))
+          (keys_okb keys s))
+        (ints_okb cp lims sg s))
+      (forallb (fun f ->
+        (&&) (mem0 (fst f) (an_pl cp).ip_nh) (vals_okb sg (snd f))) s))
+    (capsb caps s)

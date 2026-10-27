@@ -6076,7 +6076,10 @@ val ctc : cplan -> rel -> bexp -> bcon list
 
 val szc : cplan -> rel -> bexp -> bcon list
 
-val an_base : cplan -> ((rel * int) * int) list -> bcon list
+val capb : (rel * int) list -> rel -> int option
+
+val an_base :
+  cplan -> ((rel * int) * int) list -> (rel * int) list -> bcon list
 
 val nocol : splan -> rel -> bool
 
@@ -6094,7 +6097,8 @@ val an_slog :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
 
 val an_cons :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> bcon list
 
 val subR : cplan -> rel list -> bool
 
@@ -6132,13 +6136,13 @@ val limitsN :
   Big_int_Z.big_int -> rel list -> int -> Big_int_Z.big_int
 
 val sandbox_symbols :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list ->
-  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
   Big_int_Z.big_int -> int -> Big_int_Z.big_int
 
 val sandbox_ok :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-  Big_int_Z.big_int) -> bool
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> bool
 
 val sandbox_W :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
@@ -6156,10 +6160,12 @@ val inputs_okb :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
   Big_int_Z.big_int) -> db -> bool
 
+val capsb : (rel * int) list -> db -> bool
+
 val commit_okb :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-  Big_int_Z.big_int) -> db -> db -> bool
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> db -> db -> bool
 
 val state_okb :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
-  Big_int_Z.big_int) -> db -> bool
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> db -> bool

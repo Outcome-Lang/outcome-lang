@@ -583,11 +583,23 @@ type sbox = {
   sb_cp : cplan;
   sb_keys : (rel * int list) list;
   sb_lims : ((rel * int) * int) list;
+  sb_caps : (rel * int) list;
   sb_sg : int -> Big_int_Z.big_int;
   sb_w : Big_int_Z.big_int;
 }
 
 let sbox : sbox option ref = ref None
+
+(* the program's caps ([limit r n.]), as the bound takes them *)
+let caps_of (p : Elab.program) = List.map (fun (r, n) -> (Lexer.intern r, n)) p.Elab.caps
+
+(* the state's quota: [n], or less when every state relation has a cap (the
+   caps' sum: the state can hold no more) *)
+let state_quota (p : Elab.program) n =
+  let states = List.filter_map (fun (r, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some r else None) p.Elab.rels in
+  if states <> [] && List.for_all (fun r -> List.mem_assoc r p.Elab.caps) states then
+    min n (List.fold_left (fun a r -> a + List.assoc r p.Elab.caps) 0 states)
+  else n
 
 (* The column limits the bound may use: column [k] of a state relation whose
    proved property says [len(x) <= n] of its [k]-th variable, at the top of
@@ -633,7 +645,9 @@ let tick_report (p : Elab.program) (l : limits) =
     print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
   else begin
     let n = Big_int_Z.big_int_of_int and f = Big_int_Z.float_of_big_int in
-    let sg = sandbox_symbols cp keys lims (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+    let caps = caps_of p in
+    let l = { l with st_facts = state_quota p l.st_facts } in
+    let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
     let ev b = bevalN sg b in
     let w = sandbox_W cp keys lims sg in
     let fw = f w in
@@ -693,8 +707,8 @@ let tick_report (p : Elab.program) (l : limits) =
                           r c l.vsize r c)
                 else inputs_wide := true)
             ri.Elab.cols;
-          if ri.Elab.role = Ast.RState then
-            hint (Printf.sprintf "%s: up to %s facts (the state quota)" r (e (ev (an_ct cp rr))))
+          if ri.Elab.role = Ast.RState && not (List.mem_assoc r p.Elab.caps) then
+            hint (Printf.sprintf "%s: up to %s facts (the state quota); `limit %s N.` caps it" r (e (ev (an_ct cp rr))) r)
         end)
       p.Elab.rels;
     if !inputs_wide then
@@ -781,7 +795,14 @@ let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~
         (fun f -> if inv_check pure [] [ f ] then None else Some (Printf.sprintf "%s breaks a property" (Zint.show_fact f)))
         (state' @ out)
   in
-  key_errs @ answer_errs @ prop_errs
+  let cap_errs =
+    List.filter_map
+      (fun (r, n) ->
+        let k = List.length (state_rows r) in
+        if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+      p.Elab.caps
+  in
+  key_errs @ answer_errs @ cap_errs @ prop_errs
 
 (* on the next state as a list, of a tick from [before] *)
 let violations p ~before inputs (state' : db) out =
@@ -800,6 +821,17 @@ let violations_step p inputs (sp : Cur.step) out =
     ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
     ~state_rows:(fun r -> Cur.rows (Cur.next sp) r)
     (lazy (Cur.db (Cur.next sp))) out
+
+(* a step's caps broken ([limit r n.]): outside a sandbox a tick past one is
+   rolled back like one that breaks a [checked] key; in a sandbox, where
+   whether a tick fails must not depend on data, it is past the quota
+   ([commit_okb] checks the caps), which stops the server *)
+let cap_violations (p : Elab.program) (sp : Cur.step) =
+  List.filter_map
+    (fun (r, n) ->
+      let k = List.length (Cur.rows (Cur.next sp) r) in
+      if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+    p.Elab.caps
 
 type outcome = Committed of db | Failed of string
 
@@ -947,7 +979,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     if !incr_on then incr_tick st inputs
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_caps b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
   match !sbox with
   | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
@@ -956,13 +988,17 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   | _ ->
   match next () with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
+  | Some (sp, _) when !sbox = None && cap_violations st.program sp <> [] ->
+      let errs = cap_violations st.program sp in
+      if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
+      failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
   | Some (sp, _) when (match !sbox with Some b -> over_quota b sp | None -> false) ->
       (* whether the state would grow past its quota can depend on what the
          program may not reveal: a sandboxed server stops rather than roll
          the tick back *)
       let l = Option.get !limits in
-      Printf.printf "  the state would grow past its quota (%d facts, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
-        l.st_facts l.vsize l.int_max;
+      Printf.printf "  the state would grow past its quota (%d facts%s, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
+        l.st_facts (if st.program.Elab.caps = [] then "" else ", and its limits") l.vsize l.int_max;
       exit 1
   | Some (sp, out) -> (
       match violations_step st.program inputs sp out with
@@ -1901,19 +1937,21 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
          List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
        in
        let lims = column_limits p in
+       let caps = caps_of p in
+       let l = { l with st_facts = state_quota p l.st_facts } in
        if not (an_ok cp keys lims) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
        let n = Big_int_Z.big_int_of_int in
-       let sg = sandbox_symbols cp keys lims (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
-       if not (sandbox_ok cp keys lims sg) then refuse "the bound's symbols do not meet its constraints";
+       let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+       if not (sandbox_ok cp keys lims caps sg) then refuse "the bound's symbols do not meet its constraints";
        let w = sandbox_W cp keys lims sg in
        Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
          (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
        if Big_int_Z.gt_big_int w (n !tick_limit) then
          refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
-       if not (state_okb cp keys lims sg (db_of st)) then
+       if not (state_okb cp keys lims caps sg (db_of st)) then
          refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d, integers of at most %d)" l.st_facts l.vsize l.int_max);
        limits := Some l;
-       sbox := Some { sb_cp = cp; sb_keys = keys; sb_lims = lims; sb_sg = sg; sb_w = w }
+       sbox := Some { sb_cp = cp; sb_keys = keys; sb_lims = lims; sb_caps = caps; sb_sg = sg; sb_w = w }
    | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. A sandbox runs

@@ -59,6 +59,7 @@ type program = {
   init : C.db;
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
+  caps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
@@ -2347,6 +2348,7 @@ let rec rename_decl f (d : decl) : decl =
   | DRebuild (n, p) -> DRebuild (f n, p)
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
+  | DLimit (n, k, p) -> DLimit (f n, k, p)
   | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
   | DChecked (d, p) -> DChecked (rename_decl f d, p)
   | DProp pd -> DProp { pd with prel = f pd.prel; pargs = List.map r pd.pargs; prhs = r pd.prhs }
@@ -2365,7 +2367,7 @@ let rec rename_decl f (d : decl) : decl =
 
 let decl_pos = function
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
-  | DKey (_, _, p) | DAnswers (_, _, _, p)
+  | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
@@ -5290,7 +5292,18 @@ let compile ?(file = "") (src : string) : program =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
       cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
   in
-  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  let caps =
+    List.filter_map
+      (function
+        | DLimit (r, n, p) -> (
+            match List.assoc_opt r rels with
+            | Some { role = RState; _ } -> Some (r, n)
+            | Some _ -> error p "limit %s: only a state relation has a limit" r
+            | None -> error p "limit %s: there is no relation %s" r r)
+        | _ -> None)
+      decls
+  in
+  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;

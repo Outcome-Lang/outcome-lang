@@ -135,6 +135,7 @@ type decl =
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
+  | DLimit of string * int * pos (* [limit todo 1000.]: the state holds at most 1000 todo facts *)
   | DAnswers of string * string * (string * string) list * pos
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl
