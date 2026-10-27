@@ -47,7 +47,11 @@
 //
 // The app's command line, `APP cli WORDS...` (the app must be running; the
 // host checks a secret token in the app's data directory):
-//   cli(rid, conn, words)            a request: its words, tab-separated
+//   cli(rid, conn, words)            a request: its words, tab-separated; run
+//                                    in one of the app's terminals, the first
+//                                    word is @ID (that terminal's pty id). Each
+//                                    terminal's environment has OL_PTY (its id)
+//                                    and OL_APP (the app's program)
 //   cli_reply(rid, conn, text)       the answer (printed; text starting with
 //                                    "error:" makes the command fail); one the
 //                                    app leaves unanswered fails as unknown.
@@ -109,6 +113,7 @@
 // ol-maximized while the window is maximized.
 //
 // The OS:
+//   write_text makes the folders the file goes in.
 //   reveal(rid, path)                show a file or folder in the system's file
 //                                    manager (Explorer, Finder, the Linux one):
 //                                    a folder opens, a file's folder opens with

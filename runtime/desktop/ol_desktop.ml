@@ -639,7 +639,8 @@ let spawn id cmd asked =
   (* the proc keeps the folder asked for, which reconcile compares *)
   let cwd = if asked = "" || not (Sys.file_exists asked) then home else asked in
   let env =
-    [ "OL_PTY=" ^ string_of_int id; "TERM=xterm-256color"; "COLORTERM=truecolor"; "TERM_PROGRAM=" ^ !app.Olart.app_name ]
+    [ "OL_PTY=" ^ string_of_int id; "OL_APP=" ^ Sys.executable_name; "OL_DATA=" ^ data_dir; "TERM=xterm-256color"; "COLORTERM=truecolor";
+      "TERM_PROGRAM=" ^ !app.Olart.app_name ]
   in
   let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
   match pty_spawn cmd cwd env cols rows with
@@ -789,7 +790,11 @@ let open_web url =
    words, tab-separated, on one line. "read ID" is answered by the host
    (what a terminal shows); everything else is the app's input
    cli(rid, conn, words), answered by its cli_reply(rid, conn, text). *)
-let cli_file () = Filename.concat data_dir "cli.json"
+(* the client, run in one of the app's terminals, talks to that app (its data
+   directory is OL_DATA there), unless --data says otherwise *)
+let cli_file () =
+  let dir = match (opt "--data" args, cli_words, getenv "OL_DATA") with None, Some _, Some d -> d | _ -> data_dir in
+  Filename.concat dir "cli.json"
 let cli_token = ref ""
 let cli_answered = ref false
 
@@ -855,7 +860,8 @@ let term_text : (int -> string option) ref = ref (fun _ -> None)
 let cli_request conn line =
   match String.split_on_char '\t' line with
   | tok :: words when tok = !cli_token && !cli_token <> "" -> (
-      match words with
+      let own = match words with w :: r when String.length w > 1 && w.[0] = '@' -> r | _ -> words in
+      match own with
       | [ "read"; id ] -> (
           match int_of_string_opt id with
           | Some id -> (
@@ -882,6 +888,8 @@ let run_cli words =
           try
             let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
             Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+            (* run in one of the app's own terminals: the request says which (@ID) *)
+            let words = match getenv "OL_PTY" with Some id when int_of_string_opt id <> None -> ("@" ^ id) :: words | _ -> words in
             let req = String.concat "\t" (token :: words) ^ "\n" in
             ignore (Unix.write_substring s req 0 (String.length req));
             let b = Buffer.create 4096 and chunk = Bytes.create 65536 in
@@ -1217,7 +1225,7 @@ let tick ?viewer (given : (string * C.value list) list) =
       List.iter
         (function
           | [ _; C.VInt id; C.VStr path; C.VStr text ] -> (
-              match write_file path text with
+              match mkdir_p (Filename.dirname path); write_file path text with
               | () -> Queue.add ("text_written", [ C.VInt id; vint 0; vstr "" ]) pending
               | exception Sys_error m -> Queue.add ("text_written", [ C.VInt id; vint 1; vstr m ]) pending)
           | _ -> ())
