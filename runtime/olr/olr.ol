@@ -246,12 +246,20 @@ cprio(ri, si, ci, max(p)) :- ccond(ri, si, ci, _, ty, _, _), p = prio(ty).
 view kc(ri: int, si: int, ci: int, ty: str, a: str)
 kc(ri, si, ci, ty, a) :- ccond(ri, si, ci, _, ty, a, _), cprio(ri, si, ci, p), prio(ty) == p.
 
+// (the static ones by their key condition's kind and value, so an element
+// finds the compounds its id, classes, tag and attributes key)
+view kca(ty: str, a: str, ri: int, si: int, ci: int)
+kca(ty, a, ri, si, ci) :- kc(ri, si, ci, ty, a), not cdyn(ri, si).
+view kcat(a: str, ri: int, si: int, ci: int)
+kcat(a, ri, si, ci) :- kc(ri, si, ci, ty, a), starts_with(ty, "attr"), not cdyn(ri, si).
+view kcu(ri: int, si: int, ci: int)
+kcu(ri, si, ci) :- kc(ri, si, ci, ty, _), prio(ty) == 0, not cdyn(ri, si).
 view cand(k: str, y: int, ri: int, si: int, ci: int)
-cand(k, y, ri, si, ci) :- kc(ri, si, ci, "id", a), eattr(k, y, "id", a), not cdyn(ri, si).
-cand(k, y, ri, si, ci) :- kc(ri, si, ci, "class", a), ecls(k, y, a), not cdyn(ri, si).
-cand(k, y, ri, si, ci) :- kc(ri, si, ci, "tag", a), etag(k, y, a), not cdyn(ri, si).
-cand(k, y, ri, si, ci) :- kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _), not cdyn(ri, si).
-cand(k, y, ri, si, ci) :- kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y), not cdyn(ri, si).
+cand(k, y, ri, si, ci) :- eattr(k, y, "id", a), kca("id", a, ri, si, ci).
+cand(k, y, ri, si, ci) :- ecls(k, y, a), kca("class", a, ri, si, ci).
+cand(k, y, ri, si, ci) :- etag(k, y, a), kca("tag", a, ri, si, ci).
+cand(k, y, ri, si, ci) :- eattr(k, y, a, _), kcat(a, ri, si, ci).
+cand(k, y, ri, si, ci) :- el(k, y), kcu(ri, si, ci).
 
 // a compound of one condition that its candidates already meet (an id, a
 // class, a tag, an attribute that is there): its candidates match
