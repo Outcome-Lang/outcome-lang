@@ -101,6 +101,7 @@ external nw_quit : unit -> unit = "ol_nw_quit"
 external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
 external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
 external nw_regions : int -> string -> unit = "ol_nw_regions"
+external nw_anim : int -> int -> unit = "ol_nw_anim"
 
 (* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
    renderer written in ol (runtime/olr), not by the OS's web view; browser
@@ -1607,6 +1608,18 @@ let page_facts out =
    outputs, and the app's events from all of them. *)
 let use_fast = Sys.getenv_opt "OL_FAST" <> None
 
+(* the clock olr's animations run by (ms since the start). OL_ANIM_MS (for
+   screenshots): a fixed time, a whole number of the page's cycles (17.6 s:
+   1.1 s and 1.6 s) further each draw, so one-off animations are over and
+   repeating ones are where that time puts them *)
+let anim_epoch = pclock ()
+let anim_fixed = Option.bind (Sys.getenv_opt "OL_ANIM_MS") int_of_string_opt
+let anim_draws = ref 0
+let anim_now () =
+  match anim_fixed with
+  | Some t -> t + (!anim_draws * 176000)
+  | None -> int_of_float ((pclock () -. anim_epoch) *. 1000.)
+
 let olr_draw ?(defer = false) wid ~size ~page ~event =
   let rw = rwin_of wid in
   let t0 = pclock () in
@@ -1631,7 +1644,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
     let w, h = size in
     let facts =
       (if rw.fresh then [ ("sheet", [ vstr css ]) ] else [])
-      @ [ ("viewport", [ vint w; vint h ]) ]
+      @ [ ("viewport", [ vint w; vint h ]); ("anow", [ vint (incr anim_draws; anim_now ()) ]) ]
       @ (if rw.maxd then [ ("maximized", []) ] else [])
       (* the glyph widths and the page when they changed (olr keeps the last ones) *)
       @ (if Hashtbl.length glyph_w = rw.sent_glyphs then []
@@ -2004,7 +2017,8 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
       let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:tpage ~event:(st @ event) in
       let ta = pclock () in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
-      dterm_outputs page (rout @ app_evs);
+      (* (its size and focus from the last tick; what was typed, from all of them) *)
+      dterm_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_cell" || r = "widget_focused") rout @ app_evs);
       Hashtbl.replace last_rout w.wid rout;
       let tb = pclock () in
       let ly = layers_of rout in
@@ -2027,6 +2041,12 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
       paint w.wid;
       if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((pclock () -. t1) *. 1000.) ((pclock () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
+      (* an animation's next frame: the window draws again then *)
+      nw_anim w.wid
+        (List.fold_left
+           (fun acc ((r, vs) : C.fact) ->
+             match (r, vs) with "anim_wake", [ C.VInt t ] -> max 1 (Z.to_int t - anim_now ()) | _ -> acc)
+           (-1) rout);
       let rw = rwin_of w.wid in
       if rw.again_due && depth < 4 then begin
         rw.again_due <- false;
@@ -2724,6 +2744,7 @@ let renderer_event kind a b c s =
   | 7 -> [ ("keypress", [ vstr s ]) ]
   | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
   | 10 -> [ ("dwell", []) ]
+  (* 13: an animation's next frame (a draw, nothing more) *)
   | _ -> []
 
 (* the app's events among what the renderer reported, each one tick *)

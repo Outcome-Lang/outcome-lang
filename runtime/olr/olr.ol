@@ -3035,10 +3035,15 @@ scv(b, y, 0) :- box(b, y, _, _), not scrolled(b, y, _).
 
 // translate() offsets of the box and those above it
 view tr(b: str, y: int, dx: int, dy: int)
-tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h).
+tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h),
+  not aprop(b, y, _, "transform").
+tr(b, y, dx, dy) :- anim_tr(b, y, dx, dy).
 
+// (of the first function: scale() and others after it are not drawn)
 fn translate_arg(v: str, i: int) =
-  let s = lower(trim(v)) in
+  let s0 = lower(trim(v)) in
+  let j = index_of(s0, ")") in
+  let s = if j < 0 then s0 else take(s0, j + 1) in
   if starts_with(s, "translatex(") then (if i == 0 then nth_str(args(s), 0, "0") else "0")
   else if starts_with(s, "translatey(") then (if i == 1 then nth_str(args(s), 0, "0") else "0")
   else if starts_with(s, "translate(") then nth_str(args(s), i, "0")
@@ -3113,9 +3118,128 @@ view fg(b: str, y: int, c: int)
 fg(b, y, if k.0 then k.1 else rgba(0, 0, 0, 255)) :- ipv(b, y, "color", v), colv(v, k).
 fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 
+// ---------- animations ----------
+//
+// An animation (animation: NAME DURATION TIMING [infinite]) of opacity, an
+// outer box-shadow or a translate(), from the sheet's @keyframes NAME: its
+// value now, by the host's clock (anow, in ms, each tick), and when it changes
+// next (anim_wake: the end of a stepped or still segment, else the next
+// frame). One that repeats runs from the clock's start; one that does not,
+// from when its box first had it, until it ends.
+input anow(rid: int, ms: int)
+view kfrule(name: str, body: str)
+kfrule(trim(rest_after(x.0, 10)), x.1) :- sheet_blocks(l), x in l, starts_with(x.0, "@keyframes").
+// a keyframe: where (in 1/10 %), a property and its value
+fn kf_at(s: str) = if s == "from" then 0 else if s == "to" then 1000 else number(take(s, max_i(index_of(s, "%"), 0)), 0) / 10.
+view kf(name: str, at: int, p: str, v: str)
+kf(n, kf_at(trim(s)), d.0, d.1.0) :- kfrule(n, body), x in blocks(uncomment(body)), s in split_top(x.0, ","),
+  ds in split_top(x.1, ";"), d = decl(ds), d.0 != "".
+
+// the shorthand: its duration (ms), stepped (steps(1): the value of the
+// segment's start), repeating, and its timing as a cubic Bezier (x1, y1, x2, y2
+// in 1/100)
+type anim_t = (dur: int, steps: bool, inf: bool, x1: int, y1: int, x2: int, y2: int).
+fn anim_spec(v: str) =
+  fold words(v) from (dur: 0, steps: false, inf: false, x1: 25, y1: 10, x2: 25, y2: 100) with (w0, a) =>
+    let w = lower(w0) in
+    let n = num_unit(w) in
+    if n.0 && (n.1.1 == "s" || n.1.1 == "ms") && a.dur == 0 then
+      (dur: if n.1.1 == "s" then n.1.0 * 10 else n.1.0 / 100, steps: a.steps, inf: a.inf, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if w == "infinite" then (dur: a.dur, steps: a.steps, inf: true, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if starts_with(w, "steps(") || w == "step-start" || w == "step-end" then
+      (dur: a.dur, steps: true, inf: a.inf, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if w == "linear" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 0, y1: 0, x2: 100, y2: 100)
+    else if w == "ease-out" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 0, y1: 0, x2: 58, y2: 100)
+    else if w == "ease-in" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 42, y1: 0, x2: 100, y2: 100)
+    else if w == "ease-in-out" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 42, y1: 0, x2: 58, y2: 100)
+    else if starts_with(w, "cubic-bezier(") then
+      let ps = split_top(inside(w), ",") in
+      (dur: a.dur, steps: a.steps, inf: a.inf, x1: number(trim(nth_str(ps, 0, "")), 0), y1: number(trim(nth_str(ps, 1, "")), 0),
+       x2: number(trim(nth_str(ps, 2, "")), 100), y2: number(trim(nth_str(ps, 3, "")), 100))
+    else a.
+// a Bezier coordinate (control points p1, p2 in 1/100) at s (1/1000), in 1/1000
+fn bez(p1: int, p2: int, s: int) =
+  (3 * (1000 - s) * (1000 - s) * s * p1 / 100 + 3 * (1000 - s) * s * s * p2 / 100 + s * s * s) / 1000000.
+// the timing at t (1/1000): the curve's y where its x is t
+fn eased(a: anim_t, t: int) =
+  let r = fold [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] from (0, 1000) with (i, lr) =>
+    let m = (lr.0 + lr.1) / 2 in if bez(a.x1, a.x2, m) < t then (m, lr.1) else (lr.0, m) in
+  bez(a.y1, a.y2, (r.0 + r.1) / 2).
+
+view kfname(n: str)
+kfname(n) :- kfrule(n, _).
+view anim(b: str, y: int, name: str, a: anim_t)
+anim(b, y, w, a) :- ppv(b, y, "animation", v), w in words(v), kfname(w), a = anim_spec(v), a.dur > 0.
+state st_astart(b: str, y: int, name: str, t: int)
+view astart(b: str, y: int, name: str, t: int)
+astart(b, y, n, t) :- anim(b, y, n, a), !a.inf, st_astart(b, y, n, t).
+astart(b, y, n, t) :- anim(b, y, n, a), !a.inf, not st_astart(b, y, n, _), anow(_, t).
+next st_astart(b, y, n, t) :- astart(b, y, n, t).
+// where in its cycle it is (1/1000), and when the cycle began (while it runs)
+view aph(b: str, y: int, name: str, ph: int, base: int)
+aph(b, y, n, (t % a.dur) * 1000 / a.dur, t - t % a.dur) :- anim(b, y, n, a), a.inf, anow(_, t).
+aph(b, y, n, (t - t0) * 1000 / a.dur, t0) :- anim(b, y, n, a), astart(b, y, n, t0), anow(_, t), t - t0 < a.dur.
+// the properties it changes, their keyframes (the box's own value where the
+// first or last is not given), the two around now, and how far between them
+view aprop(b: str, y: int, name: str, p: str)
+aprop(b, y, n, p) :- aph(b, y, n, _, _), kf(n, _, p, _), p == "opacity" || p == "box-shadow" || p == "transform".
+view aown(b: str, y: int, p: str, v: str)
+aown(b, y, p, v) :- aprop(b, y, _, p), ppv(b, y, p, v).
+aown(b, y, "opacity", "1") :- aprop(b, y, _, "opacity"), not ppv(b, y, "opacity", _).
+aown(b, y, "box-shadow", "none") :- aprop(b, y, _, "box-shadow"), not ppv(b, y, "box-shadow", _).
+aown(b, y, "transform", "none") :- aprop(b, y, _, "transform"), not ppv(b, y, "transform", _).
+view akf(b: str, y: int, p: str, at: int, v: str)
+akf(b, y, p, at, v) :- aprop(b, y, n, p), kf(n, at, p, v).
+akf(b, y, p, 0, v) :- aprop(b, y, n, p), not kf(n, 0, p, _), aown(b, y, p, v).
+akf(b, y, p, 1000, v) :- aprop(b, y, n, p), not kf(n, 1000, p, _), aown(b, y, p, v).
+view alo(b: str, y: int, p: str, at: int)
+alo(b, y, p, max(at)) :- aprop(b, y, n, p), aph(b, y, n, ph, _), akf(b, y, p, at, _), at <= ph.
+view ahi(b: str, y: int, p: str, at: int)
+ahi(b, y, p, min(at)) :- aprop(b, y, n, p), aph(b, y, n, ph, _), akf(b, y, p, at, _), at > ph.
+view aseg(b: str, y: int, p: str, v0: str, v1: str, e: int, still: bool, ends: int)
+aseg(b, y, p, v0, v1, if a.steps then 0 else eased(a, (ph - lo) * 1000 / max_i(hi - lo, 1)), a.steps || v0 == v1,
+  base + (hi * a.dur + 999) / 1000) :- alo(b, y, p, lo), ahi(b, y, p, hi), aprop(b, y, n, p), anim(b, y, n, a),
+  aph(b, y, n, ph, base), akf(b, y, p, lo, v0), akf(b, y, p, hi, v1).
+
+view anim_op(b: str, y: int, o: int)
+anim_op(b, y, o0 + (number(v1, 100) - o0) * e / 1000) :- aseg(b, y, "opacity", v0, v1, e, _, _), o0 = number(v0, 100).
+
+view anim_tr(b: str, y: int, dx: int, dy: int)
+anim_tr(b, y, mix(translate_x(v0, w), translate_x(v1, w), e), mix(translate_y(v0, h), translate_y(v1, h), e)) :-
+  aseg(b, y, "transform", v0, v1, e, _, _), rel(b, y, _, _, w, h).
+
+// a shadow's color: currentColor the box's, none transparent
+fn sh_col(v: str, cur: int) =
+  let w = fold words(trim(v)) from "" with (x, acc) =>
+    if lower(x) == "inset" || is_digit(nth_str(chars(x), 0, "")) || starts_with(x, "-") || starts_with(x, ".") then acc else x in
+  if lower(w) == "currentcolor" then cur
+  else let k = color(w) in if k.0 then k.1 else 0.
+// colors between two, as a browser mixes them (premultiplied by alpha)
+fn mix(a: int, b: int, e: int) = a + (b - a) * e / 1000.
+fn mix_ch(c0: int, c1: int, sh: int, a: int, e: int) =
+  if a == 0 then 0 else mix(c0 / sh % 256 * alpha_of(c0), c1 / sh % 256 * alpha_of(c1), e) / a.
+fn mix_color(c0: int, c1: int, e: int) =
+  let a = mix(alpha_of(c0), alpha_of(c1), e) in
+  rgba(mix_ch(c0, c1, 65536, a, e), mix_ch(c0, c1, 256, a, e), mix_ch(c0, c1, 1, a, e), a).
+view anim_sh(b: str, y: int, sx: int, sy: int, blur: int, sp: int, c: int)
+anim_sh(b, y, mix(s0.x, s1.x, e), mix(s0.y, s1.y, e), mix(s0.blur, s1.blur, e), mix(s0.spread, s1.spread, e),
+  mix_color(sh_col(p0, cur), sh_col(p1, cur), e)) :- aseg(b, y, "box-shadow", v0, v1, e, _, _), fg(b, y, cur),
+  p0 = nth_str(split_top(v0, ","), 0, ""), p1 = nth_str(split_top(v1, ","), 0, ""), s0 = shadow_of(p0), s1 = shadow_of(p1).
+
+// when to draw again: the soonest a value changes (still or stepped: when the
+// segment ends; else the next frame, about 30 a second)
+view awake(t: int)
+awake(t) :- aseg(_, _, _, _, _, _, true, t).
+awake(t + 33) :- aseg(_, _, _, _, _, _, false, _), anow(_, t).
+view awake_min(t: int)
+awake_min(min(t)) :- awake(t).
+output anim_wake(t: int)
+anim_wake(t) :- awake_min(t).
+
 // opacity: the least of the box's and those above it
 view opv(b: str, y: int, o: int)
-opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v).
+opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v), not aprop(b, y, _, "opacity").
+opv(b, y, o) :- anim_op(b, y, o).
 fn nop() = 1000000000.
 view alpha_by(b: str, y: int, o: int)
 alpha_by(b, y, if o == nop() then 100 else o) :- opl(b, y, o).
@@ -3342,7 +3466,8 @@ pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_sh
 // its edge blurred by the host
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
 outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), !sh.inset,
-  sh.color.0, alpha_of(sh.color.1) > 0.
+  sh.color.0, alpha_of(sh.color.1) > 0, not aprop(b, y, _, "box-shadow").
+outer_shadow(b, y, sx, sy, blur, sp, c) :- anim_sh(b, y, sx, sy, blur, sp, c), alpha_of(c) > 0.
 output bshadow(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, color: int, cx0: int, cy0: int, cx1: int,
                cy1: int)
 bshadow(z - 1, x + sx - sp, yy + sy - sp, w + 2 * sp, h + 2 * sp, max2(r + sp, 0), blur, fade(c, o), x0, y0, x1, y1) :-

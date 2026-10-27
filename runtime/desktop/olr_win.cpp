@@ -38,6 +38,7 @@ struct nwin {
   HWND hwnd = nullptr;
   ID2D1HwndRenderTarget *rt = nullptr;
   std::string ops;         // the display list it shows
+  std::string shown;       // the one its target holds (drawn again only where they differ); "": none
   LPCWSTR cursor = MAKEINTRESOURCEW(32512);
   bool tracking = false;    // asked to hear when the mouse leaves
   bool maximized = false;
@@ -683,15 +684,149 @@ static void snap(ID2D1RenderTarget *rt, float &x, float &y, float &w, float &h) 
   x = x0, y = y0, w = x1 - x0, h = y1 - y0;
 }
 
-static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
+// ---------- damage: where a display list differs from the last ----------
+
+// an op of a display list: where its text is, and what of the window it can
+// paint (its shape, a little grown for snapping, blur and glyphs past their
+// line, within its clip)
+struct opspan {
+  size_t a, b;
+  D2D1_RECT_F r;
+};
+
+static D2D1_RECT_F meet(D2D1_RECT_F a, D2D1_RECT_F b) {
+  return D2D1::RectF(fmaxf(a.left, b.left), fmaxf(a.top, b.top), fminf(a.right, b.right), fminf(a.bottom, b.bottom));
+}
+static bool empty_rect(D2D1_RECT_F a) { return a.right <= a.left || a.bottom <= a.top; }
+static D2D1_RECT_F join_rect(D2D1_RECT_F a, D2D1_RECT_F b) {
+  if (empty_rect(a)) return b;
+  if (empty_rect(b)) return a;
+  return D2D1::RectF(fminf(a.left, b.left), fminf(a.top, b.top), fmaxf(a.right, b.right), fmaxf(a.bottom, b.bottom));
+}
+
+// the ops of a display list (false: one it does not know)
+static bool scan_ops(const std::string &ops, std::vector<opspan> &out) {
+  rd r(ops);
+  while (r.more()) {
+    size_t a = r.i;
+    char k = r.op();
+    float x = 0, y = 0, w = 0, h = 0, grow = 2;
+    auto clip = [&]() {
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      return D2D1::RectF(c0, c1, c2, c3);
+    };
+    auto box = [&]() { x = r.num() / 100.f, y = r.num() / 100.f, w = r.num() / 100.f, h = r.num() / 100.f; };
+    D2D1_RECT_F c;
+    if (k == 'F' || k == 'S') {
+      box();
+      if (k == 'S') r.num();
+      r.num(), r.num();
+      c = clip();
+    } else if (k == 'D') {
+      box();
+      r.num(), r.num(), r.num(), r.num();
+      c = clip();
+    } else if (k == 'K') {
+      box();
+      r.num(), r.num();
+      c = clip();
+    } else if (k == 'B') {
+      box();
+      r.num();
+      grow += r.num() / 100.f;
+      r.num();
+      c = clip();
+    } else if (k == 'I') {
+      box();
+      r.num();
+      c = clip();
+      r.text();
+    } else if (k == 'G') {
+      box();
+      r.num(), r.num(), r.num(), r.num(), r.num(), r.num();
+      c = clip();
+      r.text();
+    } else if (k == 'T' || k == 'U') {
+      x = r.num() / 100.f, y = r.num() / 100.f;
+      float lh = r.num() / 100.f;
+      r.num(), r.num(), r.num(), r.num();
+      c = clip();
+      if (k == 'U') r.num(), r.num();
+      r.text();
+      // (as wide as its clip lets it be; glyphs may pass their line)
+      w = c.right - x, h = lh;
+      grow = lh / 2 + 2;
+    } else
+      return false;
+    out.push_back({a, r.i, meet(D2D1::RectF(x - grow, y - grow, x + w + grow, y + h + grow), c)});
+  }
+  return true;
+}
+
+// where the new list paints otherwise than the old: the ops of each that the
+// other does not have in the same order (passed over by matching them in
+// order, looking a little ahead in each where they part), and a backdrop blur
+// any of them touches (an empty rect: nowhere)
+static void damage_of(const std::string &olds, const std::vector<opspan> &o, const std::string &news,
+                      const std::vector<opspan> &n, D2D1_RECT_F &d) {
+  auto same = [&](const opspan &a, const opspan &b) {
+    return a.b - a.a == b.b - b.a && olds.compare(a.a, a.b - a.a, news, b.a, b.b - b.a) == 0;
+  };
+  d = D2D1::RectF(0, 0, 0, 0);
+  auto lost = [&](const opspan &s) { d = join_rect(d, s.r); };
+  const size_t ahead = 64;
+  size_t i = 0, j = 0;
+  while (i < o.size() && j < n.size()) {
+    if (same(o[i], n[j])) {
+      i++, j++;
+      continue;
+    }
+    size_t k = 1;
+    for (; k <= ahead; k++) {
+      if (j + k < n.size() && same(o[i], n[j + k])) {
+        for (size_t m = j; m < j + k; m++) lost(n[m]);
+        j += k;
+        break;
+      }
+      if (i + k < o.size() && same(o[i + k], n[j])) {
+        for (size_t m = i; m < i + k; m++) lost(o[m]);
+        i += k;
+        break;
+      }
+    }
+    if (k > ahead) {
+      lost(o[i++]);
+      lost(n[j++]);
+    }
+  }
+  for (; i < o.size(); i++) lost(o[i]);
+  for (; j < n.size(); j++) lost(n[j]);
+  // a backdrop blur reads what is under it: drawn again whole, if at all
+  for (const opspan &s : n)
+    if (news[s.a] == 'K' && !empty_rect(meet(s.r, d))) d = join_rect(d, s.r);
+}
+
+static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops, const D2D1_RECT_F *dmg = nullptr,
+                        const std::vector<opspan> *spans = nullptr) {
   rt->BeginDraw();
   if (IDWriteRenderingParams *tp = text_params()) rt->SetTextRenderingParams(tp);
   rt->SetTransform(D2D1::Matrix3x2F::Identity());
+  // (only the damage: the target keeps the rest)
+  if (dmg) rt->PushAxisAlignedClip(*dmg, D2D1_ANTIALIAS_MODE_ALIASED);
   rt->Clear(D2D1::ColorF(1, 1, 1, 1));
   ID2D1SolidColorBrush *br = nullptr;
   rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &br);
   rd r(ops);
+  size_t at = 0;
   while (br && r.more()) {
+    if (dmg && spans) {
+      // an op outside the damage is passed over
+      while (at < spans->size() && (*spans)[at].a < r.i) at++;
+      if (at < spans->size() && (*spans)[at].a == r.i && empty_rect(meet((*spans)[at].r, *dmg))) {
+        r.i = (*spans)[at].b;
+        continue;
+      }
+    }
     char k = r.op();
     if (k == 'F' || k == 'S') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
@@ -868,14 +1003,39 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       break;
   }
   if (br) br->Release();
+  if (dmg) rt->PopAxisAlignedClip();
+  static const bool trace = getenv("OL_NATIVE_TRACE") != nullptr;
+  if (trace && dmg)
+    fprintf(stdout, "  damage %.0f,%.0f %.0fx%.0f\n", dmg->left, dmg->top, dmg->right - dmg->left, dmg->bottom - dmg->top), fflush(stdout);
   return rt->EndDraw();
 }
 
-static void draw(nwin *w) {
+// whole: the window's target is to be drawn whole (it was uncovered or resized)
+static void draw(nwin *w, bool whole = true) {
   if (!w->rt) return;
-  if (draw_ops(w->rt, w->ops) == (HRESULT)D2DERR_RECREATE_TARGET) {
+  static const bool no_damage = getenv("OLR_NO_DAMAGE") != nullptr;
+  HRESULT hr;
+  std::vector<opspan> o, n;
+  D2D1_RECT_F d;
+  if (!whole && !no_damage && !w->shown.empty() && scan_ops(w->shown, o) && scan_ops(w->ops, n)) {
+    damage_of(w->shown, o, w->ops, n, d);
+    if (empty_rect(d)) {
+      w->shown = w->ops;
+      return;
+    }
+    // the damage at whole device pixels
+    float dx, dy;
+    w->rt->GetDpi(&dx, &dy);
+    float sx = dx / 96.f, sy = dy / 96.f;
+    d = D2D1::RectF(floorf(d.left * sx) / sx, floorf(d.top * sy) / sy, ceilf(d.right * sx) / sx, ceilf(d.bottom * sy) / sy);
+    hr = draw_ops(w->rt, w->ops, &d, &n);
+  } else
+    hr = draw_ops(w->rt, w->ops);
+  w->shown = w->ops;
+  if (hr == (HRESULT)D2DERR_RECREATE_TARGET) {
     w->rt->Release();
     w->rt = nullptr;
+    w->shown.clear();
   }
 }
 
@@ -889,7 +1049,8 @@ static void ensure_target(nwin *w) {
   // presented at once: the compositor takes the frame (waiting for vsync here
   // would hold up the next event behind every frame)
   d2d->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(w->hwnd, D2D1::SizeU(rc.right, rc.bottom),
-                                                                  D2D1_PRESENT_OPTIONS_IMMEDIATELY),
+                                                                  D2D1_PRESENT_OPTIONS_IMMEDIATELY |
+                                                                      D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS),
                               &w->rt);
   // text as a browser draws it on Windows: ClearType
   if (w->rt) w->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
@@ -898,8 +1059,9 @@ static void ensure_target(nwin *w) {
 // ---------- events, to OCaml ----------
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
-                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12;
+                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12, NW_ANIM = 13;
 static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
+static const UINT_PTR ANIM_TIMER = 12;  // an animation's next frame (ol_nw_anim)
 
 static void nw_event(intnat wid, int kind, int a, int b, int c, const std::string &s) {
   with_runtime([&] {
@@ -997,6 +1159,7 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return 1;
   case WM_SIZE: {
     if (w->rt) w->rt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+    w->shown.clear();
     bool maxd = wp == SIZE_MAXIMIZED;
     if (wp != SIZE_MINIMIZED) nw_event(w->wid, NW_SIZE, dip(h, LOWORD(lp)), dip(h, HIWORD(lp)), maxd ? 1 : 0, "");
     return 0;
@@ -1026,6 +1189,11 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (wp == DWELL_TIMER) {
       KillTimer(h, DWELL_TIMER);
       nw_event(w->wid, NW_DWELL, 0, 0, 0, "");
+      return 0;
+    }
+    if (wp == ANIM_TIMER) {
+      KillTimer(h, ANIM_TIMER);
+      nw_event(w->wid, NW_ANIM, 0, 0, 0, "");
       return 0;
     }
     break;
@@ -1212,12 +1380,22 @@ extern "C" value ol_nw_paint(value vwid, value ops) {
     QueryPerformanceCounter(&t0);
     ensure_target(w);
     QueryPerformanceCounter(&t1);
-    draw(w);
+    draw(w, false);
     QueryPerformanceCounter(&t2);
     if (trace && (t2.QuadPart - t0.QuadPart) * 1000 / f.QuadPart >= 20)
       fprintf(stdout, "  (target %.1f ms, draw %.1f ms)\n", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart,
               (t2.QuadPart - t1.QuadPart) * 1000.0 / f.QuadPart), fflush(stdout);
     ValidateRect(w->hwnd, nullptr);
+  }
+  return Val_unit;
+}
+
+// draw a window again in ms (an animation's next frame); negative: not
+extern "C" value ol_nw_anim(value vwid, value ms) {
+  if (nwin *w = nwin_of(Long_val(vwid))) {
+    long d = Long_val(ms);
+    if (d < 0) KillTimer(w->hwnd, ANIM_TIMER);
+    else SetTimer(w->hwnd, ANIM_TIMER, (UINT)(d < 10 ? 10 : d), nullptr);
   }
   return Val_unit;
 }
