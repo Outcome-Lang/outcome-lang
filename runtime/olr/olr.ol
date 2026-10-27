@@ -2098,14 +2098,12 @@ view hitel(k: str, y: int)
 hitel(k, y) :- under(_, y, k, z, _, _, _, _, _, _), topz(z).
 view hnow(k: str, y: int)
 hnow(k, y) :- hitel(k, y).
-// where the boxes are now (drawn this tick): the box on top under the
-// pointer, to draw again at once when what is drawn moved under it
-view nunder(b: str, y: int, z: int)
-nunder(b, y, z) :- at(px, py), hrect(b, y, z, x0, y0, x1, y1), px >= x0, px < x1, py >= y0, py < y1.
-view ntop(z: int)
-ntop(max(z)) :- nunder(_, _, z).
-view nhit(b: str, y: int)
-nhit(b, y) :- nunder(b, y, z), ntop(z).
+// the rectangles drawn this tick that were not last time, and those gone:
+// one under the pointer may change what it hovers, so it is drawn again
+view hmoved(b: str, y: int, z: int, x0: int, y0: int, x1: int, y1: int)
+hmoved(b, y, z, x0, y0, x1, y1) :- hrect(b, y, z, x0, y0, x1, y1), x0 < x1, y0 < y1,
+  not lasthit(b, y, _, z, x0, y0, x1, y1).
+hmoved(b, y, z, x0, y0, x1, y1) :- lasthit(b, y, _, z, x0, y0, x1, y1), not hrect(b, y, z, x0, y0, x1, y1).
 
 // While the wheel turns, what is hovered stays as it was until the pointer
 // moves (as a browser does): restyling every row the list scrolls under the
@@ -2323,8 +2321,7 @@ cursor("text") :- hit(b, y), box(b, y, k, _), textfield(k, y), not ipv(b, y, "cu
 
 // draw again at once: what is hovered, pressed or focused changed, so styles may have
 output again(n: int)
-again(1) :- nhit(b, y), not hit(b, y), not hold_hover(1).
-again(1) :- hit(b, y), not nhit(b, y), not hold_hover(1).
+again(1) :- at(px, py), hmoved(_, _, _, x0, y0, x1, y1), px >= x0, px < x1, py >= y0, py < y1, not hold_hover(1).
 again(1) :- press(_, _, _).
 again(1) :- release(_, _, _).
 again(1) :- leave(_).
