@@ -648,8 +648,14 @@ Section An.
     else match cols an_D r with Some [_] => [[0]] | _ => [] end.
   Definition an_kz (r : rel) : list (list nat) := an_ukz r ++ agg_key r ++ ar1_key r.
 
+  (** A bool or unit column of such a relation: values of size 1. *)
+  Definition unit_col (r : rel) (k : nat) : bool :=
+    negb (mem r (ip_hs an_pl)) &&
+    match cols an_D r with Some ts => match nth_error ts k with Some TBool | Some TUnit => true | _ => false end | None => false end.
   Definition an_cs0 (r : rel) (k : nat) : shape :=
-    if int_col r k then SN an_iz else match col_lim r k with Some b => SL (BC b) | None => SL (an_sz r) end.
+    if int_col r k then SN an_iz
+    else if unit_col r k then SL (BC 1)
+    else match col_lim r k with Some b => SL (BC b) | None => SL (an_sz r) end.
 
   (** A rule's shape for its head's column [k]: its argument's, or (an
       aggregate's) the head's size. *)
@@ -825,10 +831,18 @@ Section An.
     strat_okb (map fst (cp_strata cp)) && forallb (fun x => negb (mem x (ip_hs an_pl))) (ip_nh an_pl).
 End An.
 
+Lemma cv_nth : forall vs ts k v t, check_values vs ts = true -> nth_error vs k = Some v -> nth_error ts k = Some t -> check_value v t = true.
+Proof.
+  induction vs as [|a vs IH]; intros ts k v t H Hv Ht; [destruct k; discriminate |].
+  destruct ts as [|b ts]; [discriminate |]. cbn [check_values] in H. apply andb_true_iff in H as [H1 H2].
+  destruct k as [|k]; cbn [nth_error] in Hv, Ht; [injection Hv as <-; injection Ht as <-; exact H1 | exact (IH ts k v t H2 Hv Ht)].
+Qed.
+
 Lemma an_cs0_fresh : forall cp lims x k, sfresh (an_n cp) (an_cs0 cp lims x k) = true.
 Proof.
   intros cp lims x k. unfold an_cs0, an_n, an_iz, an_sz.
   destruct (int_col cp x k); [cbn [sfresh]; apply izb_fresh |].
+  destruct (unit_col cp x k); [reflexivity |].
   destruct (col_lim cp lims x k); cbn [sfresh]; [reflexivity | apply szb_fresh].
 Qed.
 
@@ -1321,7 +1335,7 @@ Section AnProof2.
           -- destruct (Nat.eqb k (length (head_args r)) && is_some (ragg r)) eqn:Ea; [| exact Hz'].
              apply andb_true_iff in Ea as [Ea _]. apply Nat.eqb_eq in Ea. specialize (Ha' Ea).
              rewrite (racol_ext _ _ _ _ _ _ _ _ _ r Ex). exact Ha'.
-      + unfold an_cs0, int_col, col_lim. rewrite Hh. cbn [negb andb]. cbn [fits]. exact Hz'.
+      + unfold an_cs0, int_col, unit_col, col_lim. rewrite Hh. cbn [negb andb]. cbn [fits]. exact Hz'.
     - (* a head's domains: the sum of its rules' *)
       intros h k Hh Hk.
       destruct (in_split sp (map fst (cp_strata cp)) (in_map fst _ _ Hin)) as [pre [post Hsplit]].
@@ -1503,11 +1517,16 @@ Section Final.
   (** A fact of an input or of the state fits the columns' shapes. *)
   Lemma an_cs_fits : forall f, In (fst f) R -> ~ In (fst f) (ip_hs pl) -> (forall v, In v (snd f) -> vsize v <= sg 0) ->
     ints_vals cp lims (Z.of_nat (sg (izsym R))) (fst f) 0 (snd f) = true ->
+    (exists ts, cols (an_D cp) (fst f) = Some ts /\ check_values (snd f) ts = true) ->
     forall k v, nth_error (snd f) k = Some v -> fits sg v (an_cs cp keys lims (fst f) k).
   Proof.
-    intros f HR Hb HV HI k v Hk. rewrite (an_cs_base cp keys lims Hok (fst f) k Hb). unfold an_cs0. destruct (int_col cp (fst f) k) eqn:Ei.
+    intros f HR Hb HV HI HT k v Hk. rewrite (an_cs_base cp keys lims Hok (fst f) k Hb). unfold an_cs0. destruct (int_col cp (fst f) k) eqn:Ei.
     - destruct (ints_vals_ok cp lims _ (fst f) (snd f) 0 k v HI Hk Ei) as [z [-> Hz]]. cbn [fits]. unfold an_iz. cbn [beval]. exact Hz.
-    - destruct (col_lim cp lims (fst f) k) as [b|] eqn:El.
+    - destruct (unit_col cp (fst f) k) eqn:Eu.
+      { unfold unit_col in Eu. apply andb_true_iff in Eu as [_ Eu]. destruct HT as [ts [Hts Hcv]]. rewrite Hts in Eu.
+        destruct (nth_error ts k) as [t|] eqn:Et; [| discriminate]. pose proof (cv_nth _ _ _ _ _ Hcv Hk Et) as Hc.
+        cbn [fits beval]. destruct t; try discriminate; destruct v; cbn in Hc; try discriminate; cbn; lia. }
+      destruct (col_lim cp lims (fst f) k) as [b|] eqn:El.
       + cbn [fits beval]. exact (ints_vals_lim cp lims _ (fst f) (snd f) 0 k v b HI Hk El).
       + cbn [fits]. eapply Nat.le_trans; [apply HV, (nth_error_In _ _ Hk) | apply (an_sz_S cp keys lims sg Hcs), HR].
   Qed.
@@ -1551,7 +1570,7 @@ Section Final.
                apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
         + intros r f Hf k v Hk. apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef]. subst r.
           apply an_cs_fits; [exact (proj1 (Hdbs' f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
-                             exact (proj2 (Hst f Hf)) | apply Hint, Hf | exact Hk].
+                             exact (proj2 (Hst f Hf)) | apply Hint, Hf | rewrite ED; exact (Hdbs f Hf) | exact Hk].
         + intros r K f g HK Hf Hg Hp. apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef].
           apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) g) in Hg as [Hg Eg].
           unfold an_kz in HK. apply in_app_or in HK as [HK | HK]; [exact (Hsk r K f g HK Hf Hg Ef Eg Hp) |].
@@ -1602,7 +1621,8 @@ Section Final.
       congruence. }
     destruct (an_start i ps HIB Hs) as [Hpm [Hpso [Hcfp [Hkfp [Hdl Hdfp]]]]].
     assert (Hcin : forall f, In f inputs -> forall k v, nth_error (snd f) k = Some v -> fits sg v (an_cs cp keys lims (fst f) k)).
-    { intros f Hf. apply an_cs_fits; [exact (proj1 (Hin' f Hf)) | | exact (proj2 (proj2 (Hinv f Hf))) | apply Hii, Hf].
+    { intros f Hf. apply an_cs_fits; [exact (proj1 (Hin' f Hf)) | | exact (proj2 (proj2 (Hinv f Hf))) | apply Hii, Hf |
+                                      rewrite ED; exact (db_okb_ok _ _ Hdb f Hf)].
       intros Hh. assert (Hff : In f (filter (fun f0 => String.eqb (fst f0) (fst f)) inputs))
         by (apply filter_In; split; [exact Hf | apply String.eqb_refl]).
       rewrite (Hino (fst f) (in_or_app _ _ _ (or_introl Hh))) in Hff. exact Hff. }
@@ -1810,7 +1830,7 @@ Section Final.
              assert (Hnh2 : In r (ip_nh (iplan_of p))) by (rewrite <- Epl; exact Hnh).
              assert (Hnot : ~ In r (flat_map heads (strata p))) by (intros H; exact (strata_sep_nh _ _ _ Hsep H Hnh2)).
              apply (Hag r f Hnot) in Hf as [Hf Ef]. subst r.
-             apply an_cs_fits; [exact (proj1 (Hdbs2 f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ Hnh) | apply (Hval f Hf) | apply Hint', Hf | exact Hk].
+             apply an_cs_fits; [exact (proj1 (Hdbs2 f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ Hnh) | apply (Hval f Hf) | apply Hint', Hf | rewrite ED; exact (Hdb' f Hf) | exact Hk].
           -- destruct (Hent r Hr) as [E | E]; rewrite E in Hf; [destruct Hf | exact (Hcfm r f Hf k v Hk)].
         * (* keys: the state's, checked, or what the strata made *)
           intros r K f g HK Hf Hg Hp.

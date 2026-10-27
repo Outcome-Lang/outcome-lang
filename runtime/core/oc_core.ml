@@ -23291,14 +23291,30 @@ let ar1_key cp r =
 let an_kz cp keys r =
   app (an_ukz keys r) (app (agg_key cp r) (ar1_key cp r))
 
+(** val unit_col : cplan -> rel -> int -> bool **)
+
+let unit_col cp r k =
+  (&&) (negb (mem0 r (an_pl cp).ip_hs))
+    (match cols (an_D cp) r with
+     | Some ts ->
+       (match nth_error ts k with
+        | Some t0 -> (match t0 with
+                      | TUnit -> true
+                      | TBool -> true
+                      | _ -> false)
+        | None -> false)
+     | None -> false)
+
 (** val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
 
 let an_cs0 cp lims r k =
   if int_col cp r k
   then SN (an_iz cp)
-  else (match col_lim cp lims r k with
-        | Some b -> SL (BC b)
-        | None -> SL (an_sz cp r))
+  else if unit_col cp r k
+       then SL (BC (Stdlib.Int.succ 0))
+       else (match col_lim cp lims r k with
+             | Some b -> SL (BC b)
+             | None -> SL (an_sz cp r))
 
 (** val rcolz :
     cplan -> (rel * int list) list -> (rel -> int -> shape) -> rule -> int ->

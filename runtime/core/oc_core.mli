@@ -5977,6 +5977,8 @@ val ar1_key : cplan -> rel -> int list list
 
 val an_kz : cplan -> (rel * int list) list -> rel -> int list list
 
+val unit_col : cplan -> rel -> int -> bool
+
 val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape
 
 val rcolz :
