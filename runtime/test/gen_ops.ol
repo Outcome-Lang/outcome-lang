@@ -18,6 +18,7 @@ r("sub", a - b) :- n(a, b).
 r("mul", a * b) :- n(a, b).
 r("div", a / b) :- n(a, b).
 r("mod", a % b) :- n(a, b).
+r("half", a / 2) :- n(a, _).
 r("neg", -a) :- n(a, _).
 q("lt", a < b) :- n(a, b).
 q("le", a <= b) :- n(a, b).

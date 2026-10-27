@@ -14,16 +14,17 @@
  (libraries ollang olc unix girrt gir_hook))
 
 ; The suite programs' generated modules (research_notes/codegen.md), printed
+; with the runtime pasted in (olgen --rt: inlinable under dune's dev profile),
 ; by olgen from the proved generator's output. The .ol files are outside the
 ; dune project, so they are read by path (relative to _build/default/bench).
 (rule
  (targets gen_app.ml)
- (action (run %{exe:../gen/olgen.exe} ../../../../bench/app.ol %{targets})))
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/app.ol %{targets})))
 
 (rule
  (targets gen_reach.ml)
- (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/reach.ol %{targets})))
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/reach.ol %{targets})))
 
 (rule
  (targets gen_report.ml)
- (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/report.ol %{targets})))
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/report.ol %{targets})))
