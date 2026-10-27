@@ -52,33 +52,82 @@ fn pass1(l: list<(int, item1_t)>) =
 // ---------- text ----------
 
 // the words of a run of glyphs (glyph, width in 1/1000 em), widths in 1/100 px
-// at font size fs with letter spacing ls; nowrap: one word
-fn words_of(gl: list<(int, (str, int))>, fs: int, ls: int, nowrap: bool) =
-  let r = fold gl from (cur: nil<str>, cw: 0, out: nil<(str, int)>) with (x, a) =>
-    let g = x.1.0 in
+// at font size fs with letter spacing ls; nowrap: one word (between breaks)
+fn words_of(gl: list<(int, (str, int))>, fs: int, ls: int, nowrap: bool, pre: bool, brk: bool) =
+  // (pre: white-space pre-wrap, a run of spaces kept: the spaces past the
+  // first go at the start of the word after them, and those before the first
+  // word too, those after the last are a word; the last word found is held as
+  // lw, as the spaces before it come after it, the glyphs being seen last first.
+  // brk: white-space pre, pre-wrap or pre-line, a newline is a word of its
+  // own, brk_word(), where a line ends; else it is a space, as a tab is)
+  let r = fold gl from (cur: nil<str>, cw: 0, out: nil<(str, int)>, lw: "", lwid: 0, has: false, sep: false, sw: 0)
+    with (x, a) =>
+    let g0 = x.1.0 in
+    let g = if !brk && (g0 == "\n" || g0 == "\t") then " " else g0 in
     let w = x.1.1 * fs / 1000 + ls in
-    if g == " " && !nowrap then
-      (cur: nil<str>, cw: 0, out: (if a.cur == nil<str> then a.out else (join(a.cur), a.cw) :: a.out))
-    else (cur: g :: a.cur, cw: a.cw + w, out: a.out) in
-  if r.cur == nil<str> then r.out else (join(r.cur), r.cw) :: r.out.
+    // (spaces just after the newline, before the word that followed: the first too)
+    let lw1 = if pre && a.sep && a.cur == nil<str> then " " ++ a.lw else a.lw in
+    let lwid1 = if pre && a.sep && a.cur == nil<str> then a.lwid + a.sw else a.lwid in
+    if g == "\n" then
+      (cur: nil<str>, cw: 0,
+       out: (if a.cur != nil<str> then (join(a.cur), a.cw) :: (if a.has then (a.lw, a.lwid) :: a.out else a.out)
+             else if a.has then (lw1, lwid1) :: a.out else a.out),
+       lw: brk_word(), lwid: 0, has: true, sep: false, sw: a.sw)
+    else
+    // (a hyphen with more of the word after it: the word may break after it;
+    // the part up to it ends with glued(), and goes on the line before the next
+    // part with no space)
+    if g == "-" && !nowrap && a.cur != nil<str> then
+      (cur: [g, glued()], cw: w, out: (if a.has then (a.lw, a.lwid) :: a.out else a.out), lw: join(a.cur), lwid: a.cw,
+       has: true, sep: false, sw: a.sw)
+    else if g == " " && !nowrap then
+      (if a.cur != nil<str> then
+         (cur: nil<str>, cw: 0, out: (if a.has then (a.lw, a.lwid) :: a.out else a.out), lw: join(a.cur), lwid: a.cw,
+          has: true, sep: true, sw: w)
+       else if pre && a.sep then
+         (cur: a.cur, cw: 0, out: a.out, lw: " " ++ a.lw, lwid: a.lwid + w, has: a.has, sep: true, sw: a.sw)
+       // (spaces at the end: a word of their own)
+       else if pre then (cur: g :: a.cur, cw: a.cw + w, out: a.out, lw: a.lw, lwid: a.lwid, has: a.has, sep: false, sw: a.sw)
+       else a)
+    else (cur: g :: a.cur, cw: a.cw + w, out: a.out, lw: a.lw, lwid: a.lwid, has: a.has, sep: false, sw: a.sw) in
+  let out = if !r.has then r.out
+            else if pre && r.sep && r.cur == nil<str> then (" " ++ r.lw, r.lwid + r.sw) :: r.out
+            else (r.lw, r.lwid) :: r.out in
+  if r.cur == nil<str> then out else (join(r.cur), r.cw) :: out.
 
 fn space_w(gl: list<(int, (str, int))>, fs: int, ls: int) =
   fold gl from fs * 28 / 100 + ls with (x, acc) => if x.1.0 == " " then x.1.1 * fs / 1000 + ls else acc.
 
 fn sum_w(ws: list<(str, int)>, space: int) =
-  let r = fold ws from (0, 0) with (x, acc) => (acc.0 + x.1, acc.1 + 1) in
-  r.0 + (if r.1 > 0 then (r.1 - 1) * space else 0).
+  let r = fold ws from (0, 0, 0) with (x, acc) =>
+    if x.0 == brk_word() then (0, 0, max2(acc.1.1, seg_w(acc.0, acc.1.0, space)))
+    else (acc.0 + x.1 - (if ends_with(x.0, glued()) then space else 0), acc.1.0 + 1, acc.1.1) in
+  max2(r.1.1, seg_w(r.0, r.1.0, space)).
+fn seg_w(w: int, n: int, space: int) = w + (if n > 0 then (n - 1) * space else 0).
+// a forced line break (a newline in pre text), as a word
+fn brk_word() = "\n".
+fn has_brk(ws: list<(str, int)>) = fold ws from false with (x, b) => b || x.0 == brk_word().
+
+// the end of the part of a word before a break after a hyphen (an escape
+// character, which text never has: dropped from the lines)
+fn glued() = "\e".
+fn unglued(s: str) = if ends_with(s, glued()) then take(s, len(s) - len(glued())) else s.
 
 fn max_w(ws: list<(str, int)>) = fold ws from 0 with (x, acc) => if x.1 > acc then x.1 else acc.
 
 // lines of words (given last to first) in avail: (lines as (index, text,
 // width), how many)
 fn wrap(rwords: list<(str, int)>, space: int, avail: int, nowrap: bool) =
-  let r = fold rwords from (n: 0, cur: "", cw: -1, out: nil<(int, str, int)>) with (x, a) =>
-    if a.cw < 0 then (n: a.n, cur: x.0, cw: x.1, out: a.out)
-    else if nowrap || a.cw + space + x.1 <= avail then (n: a.n, cur: a.cur ++ " " ++ x.0, cw: a.cw + space + x.1, out: a.out)
-    else (n: a.n + 1, cur: x.0, cw: x.1, out: (a.n, a.cur, a.cw) :: a.out) in
-  if r.cw < 0 then (nil<(int, str, int)>, 0) else ((r.n, r.cur, r.cw) :: r.out, r.n + 1).
+  let r = fold rwords from (n: 0, cur: "", cw: -1, out: nil<(int, str, int)>, hb: false) with (x, a) =>
+    let g = ends_with(a.cur, glued()) in
+    let sp = if g then 0 else space in
+    if x.0 == brk_word() then (n: a.n + 1, cur: "", cw: -1, out: (a.n, unglued(a.cur), max2(a.cw, 0)) :: a.out, hb: true)
+    else if a.cw < 0 then (n: a.n, cur: x.0, cw: x.1, out: a.out, hb: a.hb)
+    else if nowrap || a.cw + sp + x.1 <= avail then
+      (n: a.n, cur: unglued(a.cur) ++ (if g then "" else " ") ++ x.0, cw: a.cw + sp + x.1, out: a.out, hb: a.hb)
+    else (n: a.n + 1, cur: x.0, cw: x.1, out: (a.n, unglued(a.cur), a.cw) :: a.out, hb: a.hb) in
+  if r.cw < 0 && !r.hb then (nil<(int, str, int)>, 0)
+  else ((r.n, unglued(r.cur), max2(r.cw, 0)) :: r.out, r.n + 1).
 
 // ---------- pass 2, bottom up: intrinsic sizes ----------
 
@@ -224,12 +273,19 @@ fn flush_flow(p: frame_t, o: out_t, extra: int) =
     (with_cur(p, (cx: 0, cy: c.cy + lh, lineh: 0, line: nil<entry_t>, n: c.n, gcol: c.gcol, grow: c.grow,
                   rowy: c.rowy, rowh: c.rowh, abs: c.abs, pm: c.pm, fb: (if c.fb >= 0 then c.fb else c.cy + base))), o2).
 
-// items across a line of height h: stretched, centered or at the end
+// items across a line of height h: stretched, centered, at the end, or on
+// the baseline of those aligned by theirs (baseline: the first baseline,
+// else the bottom margin edge)
+fn base_ext(l: list<entry_t>) =
+  fold l from (0, 0, false) with (e, a) =>
+    if e.align == 4 then (max2(a.0, ebl(e)), max2(a.1.0, e.h + e.mt + e.mb - ebl(e)), true) else a.
 fn align_items(l: list<entry_t>, h: int, o: out_t) =
+  let maxb = base_ext(l).0 in
   fold l from o with (e, acc) =>
     let room = h - e.h - e.mt - e.mb in
     if e.align == 0 && e.autoh then add_fix(acc, e.b, e.y, h - e.mt - e.mb)
-    else if e.align == 2 || e.align == 4 then add_shift(acc, e.b, e.y, 0, room / 2)
+    else if e.align == 4 then add_shift(acc, e.b, e.y, 0, maxb - ebl(e))
+    else if e.align == 2 then add_shift(acc, e.b, e.y, 0, room / 2)
     else if e.align == 3 then add_shift(acc, e.b, e.y, 0, room)
     else acc.
 
@@ -291,9 +347,10 @@ fn close_core(p: frame_t, o0: out_t) =
   let o1 = fl.1 in
   // (a block in a flow, of no set height, nothing at its bottom, not laid out apart)
   let through = f.mode == 0 && f.role == 0 && f.pbv == 0 && !f.scroll && f.hdef < 0 && f.minh == 0 in
+  let bx = base_ext(c1.line) in
   let measured =
     if f.mode == 0 then c1.cy + (if through then 0 else c1.pm)
-    else if f.mode == 1 then c1.lineh
+    else if f.mode == 1 then max2(c1.lineh, if bx.1.1 then bx.0 + bx.1.0 else 0)
     else if f.mode == 2 then c1.cy
     else if f.mode == 3 then c1.rowy + c1.rowh
     else 0 in
@@ -336,7 +393,8 @@ fn close_core(p: frame_t, o0: out_t) =
   let k = closed_of(f, h) in
   ((b: k.b, y: k.y, role: k.role, w: k.w, h: k.h, ml: k.ml, mr: k.mr, mt: k.mt,
     mb: (if through then collapse(k.mb, c1.pm) else k.mb), align: k.align, autoh: k.autoh, ins: k.ins,
-    bl: (if (f.mode == 0 || f.mode == 4) && c1.fb >= 0 then f.ct + c1.fb else -1)), o4).
+    bl: (if (f.mode == 0 || f.mode == 4) && c1.fb >= 0 then f.ct + c1.fb
+         else if f.mode == 1 && bx.1.1 then f.ct + bx.0 else -1)), o4).
 
 fn close_one(p: frame_t, o0: out_t) =
   let c = close_core(p, o0) in
@@ -349,7 +407,22 @@ fn apply_child(p: frame_t, k: closed_t, o: out_t) =
   let f = p.f in
   let c = p.c in
   let e = (b: k.b, y: k.y, x: 0, w: k.w, h: k.h, align: k.align, autoh: k.autoh, mt: k.mt, mb: k.mb, bl: k.bl) in
-  if k.role == 2 then
+  if k.role == 5 && f.mode == 0 then
+    // text with a forced break: its first line ends the line it is on, the
+    // lines between follow, and the line its last one is on goes on (k.mt:
+    // its lines * 100000 + its line height, k.mr: its last line's width)
+    let n = max2(k.mt / 100000, 1) in
+    let lh = k.mt % 100000 in
+    let e1 = (b: k.b, y: k.y, x: 0, w: 0, h: lh, align: 1, autoh: false, mt: 0, mb: 0, bl: k.bl) in
+    let fl = flush_flow(with_cur(p, (cx: c.cx, cy: c.cy, lineh: max2(c.lineh, lh), line: e1 :: c.line, n: c.n + 1,
+                                      gcol: c.gcol, grow: c.grow, rowy: c.rowy, rowh: c.rowh, abs: c.abs, pm: c.pm, fb: c.fb)),
+                        o, 0) in
+    let c2 = fl.0.c in
+    let last = (b: "", y: -1, x: 0, w: k.mr, h: lh, align: 1, autoh: false, mt: 0, mb: 0, bl: k.bl) in
+    (with_cur(fl.0, (cx: k.mr, cy: c2.cy + max2(n - 2, 0) * lh, lineh: (if k.mr > 0 then lh else 0),
+                     line: (if k.mr > 0 then [last] else nil<entry_t>), n: c2.n, gcol: c2.gcol, grow: c2.grow, rowy: c2.rowy,
+                     rowh: c2.rowh, abs: c2.abs, pm: c2.pm, fb: c2.fb)), fl.1)
+  else if k.role == 2 then
     (with_cur(p, (cx: c.cx, cy: c.cy, lineh: c.lineh, line: c.line, n: c.n, gcol: c.gcol, grow: c.grow, rowy: c.rowy,
                   rowh: c.rowh, abs: (b: k.b, y: k.y, w: k.w, h: k.h, ins: k.ins, ml: k.ml, mt: k.mt, autoh: k.autoh) :: c.abs, pm: c.pm, fb: c.fb)), o)
   else if f.mode == 0 && k.role == 0 && k.h == 0 then
@@ -455,6 +528,12 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                 else if ins.0 != auto_i() && ins.1.1.0 != auto_i() && pf.hdef >= 0 then ph - res_ins(ins.0, ph) - res_ins(ins.1.1.0, ph) - mt - mb
                 else -1 in
       (p: p0, o: o0, role: 2, x: 0, yy: 0, w: clamp_w(w, lo, hi), hbb: hbb, align: 1, autoh: eh < 0, soft: false, ml: ml)
+    else if pf.mode == 0 && (r.disp == 10 || r.disp == 2) && has_brk(x.txt.rwords) then
+      // (text with a forced break: as wide as the flow, from where its line
+      // starts; its first line goes on at the cursor (ml: there), and the
+      // line its last one is on goes on after it: apply_child, role 5)
+      (p: settle(p0), o: o0, role: 5, x: pf.cl, yy: pf.ct + p0.c.cy, w: cbw, hbb: -1, align: 1, autoh: false, soft: false,
+       ml: p0.c.cx)
     else if pf.mode == 0 && is_inline(r.disp) then
       let w = clamp_w(if ew >= 0 then ew else stf, lo, hi) in
       let brk = p0.c.cx > 0 && (p0.c.cx + ml + w + mr > cbw || (r.disp == 10 && smax > cbw - p0.c.cx)) in
@@ -516,7 +595,9 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
       let s1 = if full && start0 < 0 then 0 else s0 in
       let fl = if full then flush_row(p0, o0) else (p0, o0) in
       let c = fl.0.c in
-      let rt = track_at(p0.rows, c.grow, (-1, -1)) in
+      // (a row of a grid's one column that stretches: the item's height and its share)
+      let rt0 = track_at(p0.rows, c.grow, (-1, -1)) in
+      let rt = if rt0.0 < 0 && pf.free > 0 then (c.rowy, sih + mt + mb + pf.free) else rt0 in
       let rowy = if rt.0 >= 0 && rt.1 >= 0 then rt.0 else c.rowy in
       let cell = track_at(p0.cols, s1, (0, cbw)) in
       let cend = track_at(p0.cols, min2(s1 + span - 1, ncols - 1), cell) in
@@ -554,10 +635,16 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   let tl = if mode == 4 then wrap(x.txt.rwords, x.txt.space, cw, nowrap) else (nil<(int, str, int)>, 0) in
   let lh = x.txt.lh in
   let o1 = fold tl.0 from pl0.o with (ln, acc) =>
-    let xo = if x.inh.ta == 1 then (w - ln.1.1) / 2 else if x.inh.ta == 2 then w - ln.1.1 else 0 in
+    let xo = if pl0.role == 5 then (if ln.0 == 0 then pl0.ml else 0)
+             else if x.inh.ta == 1 then (w - ln.1.1) / 2 else if x.inh.ta == 2 then w - ln.1.1 else 0 in
     (lays: acc.lays, shifts: acc.shifts, fixes: acc.fixes,
      lines: (x.b, x.y, ln.0, max2(xo, 0), ln.0 * lh, ln.1.0, ln.1.1) :: acc.lines, ext: acc.ext) in
   let hdef = if mode == 4 then tl.1 * lh else hdef0 in
+  // (text with a forced break, for apply_child: its last line's width, and its
+  // lines and line height, as lines * 100000 + line height)
+  let tl5 = if pl0.role == 5 then wrap(x.txt.rwords, x.txt.space, cw, nowrap) else (nil<(int, str, int)>, 0) in
+  let mr = if pl0.role == 5 then (fold tl5.0 from 0 with (ln, a) => if ln.0 == tl5.1 - 1 then ln.1.1 else a) else mr in
+  let mt = if pl0.role == 5 then tl5.1 * 100000 + x.txt.lh else mt in
   // flex: the free space, and justify-content
   let k = x.k in
   let n = k.n in
@@ -565,6 +652,9 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   let rgap = px(r.rgap, fs, if hdef >= 0 then hdef else 0) in
   let free = if mode == 1 then cw - k.rb - cgap * max2(n - 1, 0)
              else if mode == 2 && hdef >= 0 then hdef - k.cb - rgap * max2(n - 1, 0)
+             else if mode == 3 && hdef >= 0 && r.grows == nil<len_t> && n > 0
+                 && (fold r.gcols from 0 with (t, a) => a + (if t.0 >= 30 then 99 else 1)) <= 1 then
+               max2(0, hdef - k.sih - rgap * max2(n - 1, 0)) / n
              else 0 in
   let gap = if mode == 1 then cgap else rgap in
   let fr = if k.g > 0 || (mode == 1 && k.nam > 0) then 0 else max2(free, 0) in
@@ -576,11 +666,13 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
   let cols = if mode != 3 then nil<(int, int)>
              else if r.gcols == nil<len_t> then [(0, cw)] else lay_tracks(expand_fill(r.gcols, cw, cgap, fs), cw, cgap, fs) in
   // (a grid of known height without row tracks: its implicit rows share it,
-  // as auto tracks stretch)
+  // as auto tracks stretch; of one column, each row its item's height and an
+  // equal share of what is left: free, given to the items as they open)
   let nrows = (k.n + ints_len_p(cols) - 1) / max2(ints_len_p(cols), 1) in
+  let one_col = ints_len_p(cols) <= 1 in
   let rows = if mode != 3 || hdef < 0 then nil<(int, int)>
              else if r.grows == nil<len_t> then
-               (if nrows < 1 || nrows > 12 then nil<(int, int)>
+               (if nrows < 1 || nrows > 12 || one_col then nil<(int, int)>
                 else lay_tracks(fold [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] from nil<len_t> with (n, l) =>
                                   if n <= nrows then (u_fr(), 100) :: l else l, hdef, rgap, fs))
              else lay_tracks(r.grows, hdef, rgap, fs) in
@@ -591,7 +683,7 @@ fn open_box(p0: frame_t, x: item3_t, o0: out_t) =
                 jgap: jgap, ins: ins, bl: r.bl, br: r.br, bt: r.bt, bb: r.bb, scroll: r.ovy == 2 || r.ovx == 2,
                 vcenter: x.tag == "button" || x.tag == "select", soft: (pl0.hbb < 0 && hdef >= 0 && (mode == 1 || mode == 2)) || pl0.soft,
                 jc: r.jc, nam: k.nam, nmb: k.nmb),
-            c: with_fb(cur0(if mode == 1 then jstart else 0, if mode == 2 && !late_jc(mode, r.jc, k.g, hdef) then jstart else 0),
+            c: with_fb(cur0(if mode == 1 then jstart else if pl0.role == 5 then pl0.ml else 0, if mode == 2 && !late_jc(mode, r.jc, k.g, hdef) then jstart else 0),
                        if mode == 4 then text_baseline(x.txt.lh, x.inh.fs, x.inh.mono) else -1),
             cols: cols, rows: rows) in
   (pl0.p, me, o1).

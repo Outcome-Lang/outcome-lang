@@ -2200,8 +2200,11 @@ let tick ?viewer (given : (string * C.value list) list) =
         (rows "pipe");
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
-       | [ _; C.VInt key; C.VStr t ] :: _ ->
-           wv_pick_folder (match viewer with Some w -> w | None -> -1) (ticket key) t
+       | [ _; C.VInt key; C.VStr t ] :: _ -> (
+           (* OL_PICK_FOLDER=DIR (tests, benchmarks): that folder, picked at once *)
+           match Sys.getenv_opt "OL_PICK_FOLDER" with
+           | Some d -> Queue.add ("folder_picked", [ C.VInt key; vstr d ]) pending
+           | None -> wv_pick_folder (match viewer with Some w -> w | None -> -1) (ticket key) t)
        | _ -> ());
       List.iter (function [ _; C.VStr u ] -> open_web u | _ -> ()) (rows "open_url");
       List.iter

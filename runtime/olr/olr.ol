@@ -56,8 +56,16 @@ input pattr(rid: int, kind: str, key: int, name: str, value: str)
 // the user agent's stylesheet, before the page's
 fn ua() = """
 html, body, div, main, header, footer, section, nav, aside, article, form, ul, ol, li, p, h1, h2, h3, h4, h5, h6,
-pre, blockquote, dl, dt, dd, fieldset, figure, figcaption, hr, address, details, summary, table, menu, legend,
+pre, blockquote, dl, dt, dd, fieldset, figure, figcaption, hr, address, details, summary, menu, legend,
 dialog, center { display: block }
+table { display: table }
+thead { display: table-header-group } tbody { display: table-row-group } tfoot { display: table-footer-group }
+tr { display: table-row }
+td, th { display: table-cell; padding: 1px }
+th { font-weight: bold; text-align: center }
+td[colspan="2"], th[colspan="2"] { grid-column: span 2 } td[colspan="3"], th[colspan="3"] { grid-column: span 3 }
+td[colspan="4"], th[colspan="4"] { grid-column: span 4 } td[colspan="5"], th[colspan="5"] { grid-column: span 5 }
+td[colspan="6"], th[colspan="6"] { grid-column: span 6 }
 head, script, style, template, title, meta, link, datalist, noscript { display: none }
 [hidden] { display: none }
 body { margin: 8px }
@@ -82,7 +90,7 @@ button, input, select, textarea { display: inline-block; font-size: 13.33px; fon
   line-height: normal; color: #000; letter-spacing: normal; text-transform: none }
 button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default }
 input, select { padding: 1px 2px; border: 2px solid #767676; background-color: #fff; width: 150px; white-space: pre }
-textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px; height: 36px }
+textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px }
 input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; margin: 3px 3px 3px 4px }
 option { display: none }
 img { display: inline-block }
@@ -266,6 +274,23 @@ view cc(ri: int, si: int, ci: int, j: int, neg: bool, ty: str, a: str, b: str)
 cc(ri, si, ci, j, false, ty, a, b) :- ccond(ri, si, ci, j, ty, a, b), ty != "not".
 cc(ri, si, ci, j, true, ity, line1(ab), line2(ab)) :- ccond(ri, si, ci, j, "not", ity, ab).
 
+// :nth-child(An+B): A and B (odd, even, B alone, -n+B, ...); whether the
+// p-th child is one of them
+fn nth_ab(s0: str) =
+  // (folds see the last character first)
+  let s = fold chars(lower(s0)) from "" with (c, acc) => if is_ws(c) then acc else c ++ acc in
+  if s == "odd" then (2, 1) else if s == "even" then (2, 0)
+  else
+    let i = index_of(s, "n") in
+    if i < 0 then (0, number(s, 0) / 100)
+    else
+      let a = take(s, i) in
+      let b = rest_after(s, i + 1) in
+      (if a == "" || a == "+" then 1 else if a == "-" then -1 else number(a, 0) / 100, if b == "" then 0 else number(b, 0) / 100).
+fn nth_ok(s: str, p: int) =
+  let ab = nth_ab(s) in
+  if ab.0 == 0 then p == ab.1 else (p - ab.1) % ab.0 == 0 && (p - ab.1) / ab.0 >= 0.
+
 // an element a compound is tried on meets its condition j (before a :not)
 view meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
@@ -280,6 +305,10 @@ meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pse
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
+  sib(k, y, i, _, _, _), nth_ok(inside(nm), i + 1).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
+  sib(k, y, i, n, _, _), nth_ok(inside(nm), n - i).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
@@ -404,6 +433,10 @@ dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "ps
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
+  sib(k, y, i, _, _, _), nth_ok(inside(nm), i + 1).
+dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
+  sib(k, y, i, n, _, _), nth_ok(inside(nm), n - i).
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
@@ -1082,27 +1115,99 @@ view tgl(b: str, y: int, l: list<(int, (str, int))>)
 tgl(b, y, collect((i, (g, w)))) :- gw(b, y, i, g, w).
 
 view tws(b: str, y: int, ws: list<(str, int)>, space: int)
-tws(b, y, words_of(l, h.fs, h.ls, h.ws == 1 || h.ws == 2), space_w(l, h.fs, h.ls)) :- tgl(b, y, l), fnt(b, y, h).
+tws(b, y, words_of(l, h.fs, h.ls, h.ws == 1 || h.ws == 2, h.ws == 3, h.ws >= 2), space_w(l, h.fs, h.ls)) :- tgl(b, y, l), fnt(b, y, h).
 view trw(b: str, y: int, l: list<(int, (str, int))>)
 trw(b, y, collect((0 - j, w))) :- tws(b, y, ws, _), (j, w) in enumerate(ws).
 
 fn seconds_w(l: list<(int, (str, int))>) = fold l from nil<(str, int)> with (x, acc) => x.1 :: acc.
 fn no_txt() = (rwords: nil<(str, int)>, total: 0, min: 0, space: 0, lh: 0).
 
-view btxt(b: str, y: int, t: txt_t)
-btxt(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
+view btxt0(b: str, y: int, t: txt_t)
+btxt0(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
   trw(b, y, l), tws(b, y, ws, sp), fnt(b, y, h).
-btxt(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
+btxt0(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
+// (an inline element whose one child is text with a forced break: that
+// text's, so the element goes on in its line as the text does: layout.ol, role 5)
+view nbkid(b: str, y: int, n: int)
+nbkid(b, y, count()) :- bpar(_, _, b, y).
+view sbrk(b: str, y: int, t: txt_t)
+sbrk(b, y, t) :- nbkid(b, y, 1), bpar(c, cy, b, y), box(c, cy, _, 2), btxt0(c, cy, t), has_brk(t.rwords), blr(b, y, r),
+  r.disp == 2.
+view btxt(b: str, y: int, t: txt_t)
+btxt(b, y, t) :- btxt0(b, y, t), not sbrk(b, y, _).
+btxt(b, y, t) :- sbrk(b, y, t).
 
 // pass 2, bottom up: intrinsic sizes (isz, by level below)
 view it2(b: str, y: int, x: item2_t)
 it2(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)) :- bdepth(b, y, d), blr(b, y, r), fnt(b, y, h), btxt(b, y, t).
 fn sum_kids(l: list<(str, (int, kagg_t))>) = fold l from no_kids() with (e, acc) => merge_kids(acc, e.1.1).
 
+// ---------- tables ----------
+//
+// A table's rows are laid out as grid rows on the table's columns (its own
+// rows, and those of its row groups): a column whose cells give a percentage
+// width as wide as its widest cell, the others sharing what is left as their
+// widest cells' widths are to each other (a browser's automatic table layout,
+// in a table of a given width). A cell spanning columns (colspan: the UA
+// sheet's grid-column) is not measured. Measuring sizes, a row is a flex row.
+fn is_tgroup(v: str) = v == "table-row-group" || v == "table-header-group" || v == "table-footer-group".
+view tdisp(b: str, y: int, v: str)
+tdisp(b, y, v) :- bq(b, y, q), plist(q, l), v = getp(l, "display", ""), v == "table" || v == "table-row" || is_tgroup(v).
+view trow(b: str, y: int, t: str, ty: int)
+trow(b, y, t, ty) :- tdisp(b, y, "table-row"), bpar(b, y, t, ty), tdisp(t, ty, "table").
+trow(b, y, t, ty) :- tdisp(b, y, "table-row"), bpar(b, y, g, gy), tdisp(g, gy, v), is_tgroup(v), bpar(g, gy, t, ty),
+  tdisp(t, ty, "table").
+// each column's widest cell, and whether its cells give a percentage width
+view tcolw(t: str, ty: int, i: int, w: int)
+tcolw(t, ty, i, max(w)) :- trow(b, y, t, ty), sib(c, cy, i, _, b, y), isz(c, cy, s, _), not eattr(c, cy, "colspan", _),
+  w = s.1.0.
+view tcolpct(t: str, ty: int, i: int)
+tcolpct(t, ty, i) :- trow(b, y, t, ty), sib(c, cy, i, _, b, y), bq(c, cy, q), plist(q, l),
+  ends_with(trim(getp(l, "width", "")), "%").
+view tcolt(t: str, ty: int, i: int, tr: len_t)
+tcolt(t, ty, i, (u_px(), w)) :- tcolw(t, ty, i, w), tcolpct(t, ty, i).
+tcolt(t, ty, i, (u_fr(), max2(w, 1))) :- tcolw(t, ty, i, w), not tcolpct(t, ty, i).
+view tcolc(t: str, ty: int, l: list<(int, len_t)>)
+tcolc(t, ty, collect((i, tr))) :- tcolt(t, ty, i, tr).
+// (collect's list, last first: folded back into order)
+fn seconds_len(l: list<(int, len_t)>) = fold l from nil<len_t> with (x, acc) => x.1 :: acc.
+// a row's frame: a grid's, on its table's columns
+fn as_grid_row(r: lrec_t, cols: list<len_t>) =
+  (disp: 6, pos: r.pos, dir: r.dir, wrap: r.wrap, grow: r.grow, shrink: r.shrink, basis: r.basis, ai: r.ai, aself: r.aself,
+   jc: r.jc, ji: r.ji, jself: r.jself, rgap: r.rgap, cgap: r.cgap, w: r.w, h: r.h, minw: r.minw, minh: r.minh,
+   maxw: r.maxw, maxh: r.maxh, mt: r.mt, mr: r.mr, mb: r.mb, ml: r.ml, pt: r.pt, pr: r.pr, pb: r.pb, pl: r.pl,
+   bt: r.bt, br: r.br, bb: r.bb, bl: r.bl, bbox: r.bbox, ovx: r.ovx, ovy: r.ovy, it: r.it, ir: r.ir, ib: r.ib,
+   il: r.il, gcols: cols, grows: r.grows, gcs: r.gcs, gce: r.gce, grs: r.grs, gre: r.gre, fs: r.fs, lh: r.lh,
+   mono: r.mono, wt: r.wt, ital: r.ital, ws: r.ws, ta: r.ta, tt: r.tt, ls: r.ls, sbw: r.sbw, sball: r.sball).
+view trowc(b: str, y: int, l: list<len_t>)
+trowc(b, y, seconds_len(l)) :- trow(b, y, t, ty), tcolc(t, ty, l).
+view blr3(b: str, y: int, r: lrec_t)
+blr3(b, y, as_grid_row(r, l)) :- blr(b, y, r), trowc(b, y, l).
+blr3(b, y, r) :- blr(b, y, r), not trowc(b, y, _).
+
+// a textarea of no set height: as tall as its rows of lines (rows, else 2)
+// and its padding and border
+view ta_rows(b: str, y: int, n: int)
+ta_rows(b, y, number(v, 0) / 100) :- btag(b, y, "textarea"), box(b, y, b, 0), eattr(b, y, "rows", v), number(v, 0) >= 100.
+ta_rows(b, y, 2) :- btag(b, y, "textarea"), box(b, y, b, 0), not eattr(b, y, "rows", _).
+fn with_h(r: lrec_t, h: len_t) =
+  (disp: r.disp, pos: r.pos, dir: r.dir, wrap: r.wrap, grow: r.grow, shrink: r.shrink, basis: r.basis, ai: r.ai, aself: r.aself,
+   jc: r.jc, ji: r.ji, jself: r.jself, rgap: r.rgap, cgap: r.cgap, w: r.w, h: h, minw: r.minw, minh: r.minh,
+   maxw: r.maxw, maxh: r.maxh, mt: r.mt, mr: r.mr, mb: r.mb, ml: r.ml, pt: r.pt, pr: r.pr, pb: r.pb, pl: r.pl,
+   bt: r.bt, br: r.br, bb: r.bb, bl: r.bl, bbox: r.bbox, ovx: r.ovx, ovy: r.ovy, it: r.it, ir: r.ir, ib: r.ib,
+   il: r.il, gcols: r.gcols, grows: r.grows, gcs: r.gcs, gce: r.gce, grs: r.grs, gre: r.gre, fs: r.fs, lh: r.lh,
+   mono: r.mono, wt: r.wt, ital: r.ital, ws: r.ws, ta: r.ta, tt: r.tt, ls: r.ls, sbw: r.sbw, sball: r.sball).
+view tah(b: str, y: int, h: int)
+tah(b, y, n * line_px(f.lhk, f.fs, f.mono) + (if r.bbox then px(r.pt, f.fs, -1) + px(r.pb, f.fs, -1) + r.bt + r.bb else 0)) :-
+  ta_rows(b, y, n), blr3(b, y, r), !is_set(r.h), fnt(b, y, f).
+view blr5(b: str, y: int, r: lrec_t)
+blr5(b, y, with_h(r, (u_px(), h))) :- blr3(b, y, r), tah(b, y, h).
+blr5(b, y, r) :- blr3(b, y, r), not tah(b, y, _).
+
 // pass 3: each box's frame going down (fr), then its height and its
 // children's places going up (hb), by level below
 view it3(b: str, y: int, x: item3_t)
-it3(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)) :- bdepth(b, y, d), blr(b, y, r),
+it3(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)) :- bdepth(b, y, d), blr5(b, y, r),
   fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t), btag(b, y, g).
 
 input viewport(rid: int, w: int, h: int)   // the window's size, px
@@ -3342,10 +3447,12 @@ view bgrad(b: str, y: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, st
 bgrad(b, y, g) :- ppv(b, y, "background-color", v), contains(v, "gradient("), fg(b, y, c), g = grad_spec(v, c), g.ok.
 view bgbox(b: str, y: int, v: str)
 bgbox(b, y, v) :- ppv(b, y, "background-color", v), contains(v, "gradient(").
-// (o: the box's opacity, in %)
+// (o: the box's opacity, in %; kind + 10: a tile smaller than the box, not
+// snapped to whole pixels)
 output gfill(z: int, x: int, y: int, w: int, h: int, radius: int, kind: int, a: int, gx: int, gy: int, stops: str, o: int,
              cx0: int, cy0: int, cx1: int, cy1: int)
-gfill(z, x + bx.dx, yy + bx.dy, bx.w, bx.h, if bx.w == w && bx.h == h then r else 0, g.kind, g.a, g.cx, g.cy, g.stops, o, x0, y0,
+gfill(z, x + bx.dx, yy + bx.dy, bx.w, bx.h, if bx.w == w && bx.h == h then r else 0,
+  g.kind + (if bx.w == w && bx.h == h then 0 else 10), g.a, g.cx, g.cy, g.stops, o, x0, y0,
   x1, y1) :- bgrad(b, y, g), bgbox(b, y, v), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r), bx = bg_box(v, w, h).
 
 pfill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1, b, y) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),

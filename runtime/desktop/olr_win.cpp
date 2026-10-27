@@ -855,21 +855,28 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops, const D2D
       float rad = r.num() / 100.f;
       int style = (int)r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
-      // dashes three widths long with gaps as long, as a browser draws them; dots round
-      static ID2D1StrokeStyle *dashed = nullptr, *dotted = nullptr;
-      ID2D1StrokeStyle *&ss = style == 2 ? dotted : dashed;
+      // dashes as a browser draws them: three widths long with gaps of two
+      // (from three px wide: two and one), the gaps evened out so whole
+      // dashes go round the box; dots round
+      D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
+      float rr = rad > sw / 2 ? rad - sw / 2 : 0;
+      float dash = style == 2 ? 0.f : sw >= 3 ? 2.f : 3.f, gap = style == 2 ? 2.f : sw >= 3 ? 1.f : 2.f;
+      if (style != 2 && sw > 0) {
+        float around = 2 * (rc.right - rc.left + rc.bottom - rc.top) - (8 - 2 * 3.14159265f) * rr;
+        float n = fmaxf(1.f, roundf(around / ((dash + gap) * sw)));
+        gap = fmaxf(0.5f, around / n / sw - dash);
+      }
+      static std::map<int, ID2D1StrokeStyle *> styles;
+      int key = style * 1000000 + (int)(dash * 1000) * 1000 + (int)(gap * 100);
+      ID2D1StrokeStyle *&ss = styles[key];
       if (!ss) {
-        float dsh[2] = {3.f, 3.f}, dot[2] = {0.f, 2.f};
-        d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f),
-                               style == 2 ? dot : dsh, 2, &ss);
+        float pat[2] = {dash, gap};
+        D2D1_CAP_STYLE cap = style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+        d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(cap, cap, cap, D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f),
+                               pat, 2, &ss);
       }
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       br->SetColor(color_of(c));
-      D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
-      float rr = rad > sw / 2 ? rad - sw / 2 : 0;
       rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw, ss);
       rt->PopAxisAlignedClip();
     } else if (k == 'K') {
@@ -950,9 +957,17 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops, const D2D
       rt->PopAxisAlignedClip();
     } else if (k == 'G') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
-      snap(rt, x, y, ww, hh);
       float rad = r.num() / 100.f;
       int kind = (int)r.num();
+      // (a tile smaller than its box, kind + 10, as a browser draws an image:
+      // from a whole pixel, as large as it is; a box's edges at whole pixels)
+      if (kind >= 10) {
+        kind -= 10;
+        float dx, dy;
+        rt->GetDpi(&dx, &dy);
+        x = roundf(x * dx / 96.f) * 96.f / dx, y = roundf(y * dy / 96.f) * 96.f / dy;
+      } else
+        snap(rt, x, y, ww, hh);
       long long a = r.num(), gx = r.num(), gy = r.num(), op = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       std::string st = r.text();

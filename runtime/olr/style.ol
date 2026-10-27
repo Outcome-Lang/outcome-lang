@@ -12,8 +12,10 @@ fn hasp(l: list<(str, str)>, p: str) = fold l from false with (x, acc) => acc ||
 // 6 grid, 7 inline-grid, 10 text (a run of text)
 fn disp_code(s: str) =
   if s == "none" then 0
-  else if s == "block" || s == "list-item" || s == "flow-root" || s == "table" || s == "contents" || s == "table-row"
-       || s == "table-cell" || s == "table-row-group" || s == "table-header-group" then 1
+  else if s == "block" || s == "list-item" || s == "flow-root" || s == "table" || s == "contents"
+       || s == "table-cell" || s == "table-row-group" || s == "table-header-group" || s == "table-footer-group" then 1
+  // (a table's row: measured as a flex row, laid out as a grid row: olr.ol, tables)
+  else if s == "table-row" then 4
   else if s == "inline-block" || s == "inline-table" then 3
   else if s == "flex" then 4
   else if s == "inline-flex" then 5
