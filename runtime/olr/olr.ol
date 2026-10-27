@@ -1691,6 +1691,106 @@ hbr(b, y, r) :- hb20(b, y, r).
 hbr(b, y, r) :- hb21(b, y, r).
 hbr(b, y, r) :- hb22(b, y, r).
 hbr(b, y, r) :- hb23(b, y, r).
+
+// pass 4, going down: where each box is against the window, from where its
+// parent is (the offsets of the box and every box above it that has one)
+view axl0(b: str, y: int, x: int, yy: int)
+axl0(b, y, x, yy) :- atd0(b, y), rel(b, y, x, yy, _, _).
+axl0(b, y, 0, 0) :- atd0(b, y), not rel(b, y, _, _, _, _).
+view axl1(b: str, y: int, x: int, yy: int)
+axl1(b, y, px + x, pyy + yy) :- par1(b, y, p, py), axl0(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl1(b, y, px, pyy) :- par1(b, y, p, py), axl0(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl2(b: str, y: int, x: int, yy: int)
+axl2(b, y, px + x, pyy + yy) :- par2(b, y, p, py), axl1(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl2(b, y, px, pyy) :- par2(b, y, p, py), axl1(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl3(b: str, y: int, x: int, yy: int)
+axl3(b, y, px + x, pyy + yy) :- par3(b, y, p, py), axl2(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl3(b, y, px, pyy) :- par3(b, y, p, py), axl2(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl4(b: str, y: int, x: int, yy: int)
+axl4(b, y, px + x, pyy + yy) :- par4(b, y, p, py), axl3(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl4(b, y, px, pyy) :- par4(b, y, p, py), axl3(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl5(b: str, y: int, x: int, yy: int)
+axl5(b, y, px + x, pyy + yy) :- par5(b, y, p, py), axl4(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl5(b, y, px, pyy) :- par5(b, y, p, py), axl4(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl6(b: str, y: int, x: int, yy: int)
+axl6(b, y, px + x, pyy + yy) :- par6(b, y, p, py), axl5(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl6(b, y, px, pyy) :- par6(b, y, p, py), axl5(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl7(b: str, y: int, x: int, yy: int)
+axl7(b, y, px + x, pyy + yy) :- par7(b, y, p, py), axl6(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl7(b, y, px, pyy) :- par7(b, y, p, py), axl6(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl8(b: str, y: int, x: int, yy: int)
+axl8(b, y, px + x, pyy + yy) :- par8(b, y, p, py), axl7(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl8(b, y, px, pyy) :- par8(b, y, p, py), axl7(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl9(b: str, y: int, x: int, yy: int)
+axl9(b, y, px + x, pyy + yy) :- par9(b, y, p, py), axl8(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl9(b, y, px, pyy) :- par9(b, y, p, py), axl8(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl10(b: str, y: int, x: int, yy: int)
+axl10(b, y, px + x, pyy + yy) :- par10(b, y, p, py), axl9(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl10(b, y, px, pyy) :- par10(b, y, p, py), axl9(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl11(b: str, y: int, x: int, yy: int)
+axl11(b, y, px + x, pyy + yy) :- par11(b, y, p, py), axl10(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl11(b, y, px, pyy) :- par11(b, y, p, py), axl10(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl12(b: str, y: int, x: int, yy: int)
+axl12(b, y, px + x, pyy + yy) :- par12(b, y, p, py), axl11(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl12(b, y, px, pyy) :- par12(b, y, p, py), axl11(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl13(b: str, y: int, x: int, yy: int)
+axl13(b, y, px + x, pyy + yy) :- par13(b, y, p, py), axl12(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl13(b, y, px, pyy) :- par13(b, y, p, py), axl12(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl14(b: str, y: int, x: int, yy: int)
+axl14(b, y, px + x, pyy + yy) :- par14(b, y, p, py), axl13(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl14(b, y, px, pyy) :- par14(b, y, p, py), axl13(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl15(b: str, y: int, x: int, yy: int)
+axl15(b, y, px + x, pyy + yy) :- par15(b, y, p, py), axl14(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl15(b, y, px, pyy) :- par15(b, y, p, py), axl14(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl16(b: str, y: int, x: int, yy: int)
+axl16(b, y, px + x, pyy + yy) :- par16(b, y, p, py), axl15(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl16(b, y, px, pyy) :- par16(b, y, p, py), axl15(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl17(b: str, y: int, x: int, yy: int)
+axl17(b, y, px + x, pyy + yy) :- par17(b, y, p, py), axl16(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl17(b, y, px, pyy) :- par17(b, y, p, py), axl16(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl18(b: str, y: int, x: int, yy: int)
+axl18(b, y, px + x, pyy + yy) :- par18(b, y, p, py), axl17(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl18(b, y, px, pyy) :- par18(b, y, p, py), axl17(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl19(b: str, y: int, x: int, yy: int)
+axl19(b, y, px + x, pyy + yy) :- par19(b, y, p, py), axl18(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl19(b, y, px, pyy) :- par19(b, y, p, py), axl18(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl20(b: str, y: int, x: int, yy: int)
+axl20(b, y, px + x, pyy + yy) :- par20(b, y, p, py), axl19(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl20(b, y, px, pyy) :- par20(b, y, p, py), axl19(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl21(b: str, y: int, x: int, yy: int)
+axl21(b, y, px + x, pyy + yy) :- par21(b, y, p, py), axl20(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl21(b, y, px, pyy) :- par21(b, y, p, py), axl20(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl22(b: str, y: int, x: int, yy: int)
+axl22(b, y, px + x, pyy + yy) :- par22(b, y, p, py), axl21(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl22(b, y, px, pyy) :- par22(b, y, p, py), axl21(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl23(b: str, y: int, x: int, yy: int)
+axl23(b, y, px + x, pyy + yy) :- par23(b, y, p, py), axl22(p, py, px, pyy), rel(b, y, x, yy, _, _).
+axl23(b, y, px, pyy) :- par23(b, y, p, py), axl22(p, py, px, pyy), not rel(b, y, _, _, _, _).
+view axl(b: str, y: int, x: int, yy: int)
+axl(b, y, x, yy) :- axl0(b, y, x, yy).
+axl(b, y, x, yy) :- axl1(b, y, x, yy).
+axl(b, y, x, yy) :- axl2(b, y, x, yy).
+axl(b, y, x, yy) :- axl3(b, y, x, yy).
+axl(b, y, x, yy) :- axl4(b, y, x, yy).
+axl(b, y, x, yy) :- axl5(b, y, x, yy).
+axl(b, y, x, yy) :- axl6(b, y, x, yy).
+axl(b, y, x, yy) :- axl7(b, y, x, yy).
+axl(b, y, x, yy) :- axl8(b, y, x, yy).
+axl(b, y, x, yy) :- axl9(b, y, x, yy).
+axl(b, y, x, yy) :- axl10(b, y, x, yy).
+axl(b, y, x, yy) :- axl11(b, y, x, yy).
+axl(b, y, x, yy) :- axl12(b, y, x, yy).
+axl(b, y, x, yy) :- axl13(b, y, x, yy).
+axl(b, y, x, yy) :- axl14(b, y, x, yy).
+axl(b, y, x, yy) :- axl15(b, y, x, yy).
+axl(b, y, x, yy) :- axl16(b, y, x, yy).
+axl(b, y, x, yy) :- axl17(b, y, x, yy).
+axl(b, y, x, yy) :- axl18(b, y, x, yy).
+axl(b, y, x, yy) :- axl19(b, y, x, yy).
+axl(b, y, x, yy) :- axl20(b, y, x, yy).
+axl(b, y, x, yy) :- axl21(b, y, x, yy).
+axl(b, y, x, yy) :- axl22(b, y, x, yy).
+axl(b, y, x, yy) :- axl23(b, y, x, yy).
 // ---- end of levels ----
 
 // what the parents' runs say: where each box goes (its parent's run), how
@@ -1747,14 +1847,11 @@ fn translate_arg(v: str, i: int) =
 fn translate_x(v: str, w: int) = px(css_len(translate_arg(v, 0)), 1600, w).
 fn translate_y(v: str, h: int) = px(css_len(translate_arg(v, 1)), 1600, h).
 
-// where each box is in the window
-// each box's offsets from itself and each box above it
-view axy(b: str, y: int, a: str, ay: int, x: int, yy: int)
-axy(b, y, a, ay, x, yy) :- bdesc(a, ay, b, y), rel(a, ay, x, yy, _, _).
+// where each box is in the window (axl: the levels, above)
 view ax(b: str, y: int, x: int)
-ax(b, y, sum(x)) :- axy(b, y, a, ay, x, _).
+ax(b, y, x) :- axl(b, y, x, _), rel(b, y, _, _, _, _).
 view ay(b: str, y: int, yy: int)
-ay(b, y, sum(yy)) :- axy(b, y, a, ay, _, yy).
+ay(b, y, yy) :- axl(b, y, _, yy), rel(b, y, _, _, _, _).
 
 // where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)

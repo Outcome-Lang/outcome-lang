@@ -115,6 +115,21 @@ def levels() -> str:
     w(f"view hbr(b: str, y: int, r: {RES})")
     for l in range(n):
         w(f"hbr(b, y, r) :- hb{l}(b, y, r).")
+
+    w("")
+    w("// pass 4, going down: where each box is against the window, from where its")
+    w("// parent is (the offsets of the box and every box above it that has one)")
+    for l in range(n):
+        w(f"view axl{l}(b: str, y: int, x: int, yy: int)")
+        if l == 0:
+            w("axl0(b, y, x, yy) :- atd0(b, y), rel(b, y, x, yy, _, _).")
+            w("axl0(b, y, 0, 0) :- atd0(b, y), not rel(b, y, _, _, _, _).")
+        else:
+            w(f"axl{l}(b, y, px + x, pyy + yy) :- par{l}(b, y, p, py), axl{l-1}(p, py, px, pyy), rel(b, y, x, yy, _, _).")
+            w(f"axl{l}(b, y, px, pyy) :- par{l}(b, y, p, py), axl{l-1}(p, py, px, pyy), not rel(b, y, _, _, _, _).")
+    w("view axl(b: str, y: int, x: int, yy: int)")
+    for l in range(n):
+        w(f"axl(b, y, x, yy) :- axl{l}(b, y, x, yy).")
     return "\n".join(lines) + "\n"
 
 
