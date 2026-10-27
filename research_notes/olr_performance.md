@@ -35,7 +35,7 @@ recorded traces; the fast evaluator agrees on every tick):
 - The fast evaluator reads a record field (a chain of fst/snd) in one
   closure, and keeps index buckets of up to 8 facts as lists.
 
-The History open now derives 41k facts (91k before). Real benchmark
+The History open now derives 35k facts in strata over 0.3 ms (91k before). Real benchmark
 (render-only biggest update, median ms; machine under some load):
 
 | | Chromium | olr fast | olr proved |
