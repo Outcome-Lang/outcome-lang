@@ -18,6 +18,7 @@ incremental tick (IvmTick) rechecks a candidate by lookups.
 import pathlib
 
 LEVELS = 24
+ELEVELS = 33  # the elements reach the root within 32 steps of its children
 
 HERE = pathlib.Path(__file__).parent
 BEGIN = "// ---- levels (written by gen_levels.py: edit it, not this) ----\n"
@@ -197,6 +198,28 @@ def levels() -> str:
           "cll{m}(p, py, a0, a1, a2, a3), not scroller(p, py), clipper(p, py, c0, c1, c2, c3).",
           "cll{l}(b, y, a0, a1, a2, a3) :- par{l}(b, y, p, py), cll{m}(p, py, a0, a1, a2, a3), not scroller(p, py), "
           "not clipper(p, py, _, _, _, _)."])
+
+    w("")
+    w("// the elements by their depth in the app's tree (0: the app div's children),")
+    w("// to 32 steps below them, and each one's ancestors there (the parent's, and")
+    w("// the parent): the elements whose parents lead to the root, their")
+    w("// ancestors, their depth (below the shell's three)")
+    for l in range(ELEVELS):
+        w(f"view erl{l}(k: str, y: int)")
+        if l == 0:
+            w('erl0(k, y) :- pn(k, y, "root", _, _, _).')
+        else:
+            w(f'erl{l}(k, y) :- pn(k, y, p, py, _, _), p != "root", erl{l-1}(p, py).')
+            w(f"view ancl{l}(k: str, y: int, a: str, ay: int)")
+            w(f'ancl{l}(k, y, p, py) :- erl{l}(k, y), pn(k, y, p, py, _, _).')
+            if l > 1:
+                w(f'ancl{l}(k, y, a, ay) :- erl{l}(k, y), pn(k, y, p, py, _, _), ancl{l-1}(p, py, a, ay).')
+    for l in range(ELEVELS):
+        w(f"reach(k, y) :- erl{l}(k, y).")
+    for l in range(1, ELEVELS):
+        w(f"anc(k, y, a, ay) :- ancl{l}(k, y, a, ay).")
+    for l in range(ELEVELS):
+        w(f"depth(k, y, {l + 3}) :- erl{l}(k, y).")
 
     w("")
     w("// document order: each box's path of keys from the root, the deepest first")

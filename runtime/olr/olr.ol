@@ -149,33 +149,10 @@ cnext(ri, si, x.0, x.0 + 1) :- pselp(ri, si, p), x in p.combs.
 // parents lead to the root are drawn.
 fn shell() = [("#html", "html", "", 0), ("#body", "body", "#html", 0), ("#app", "div", "#body", 0)].
 
-// An element's ancestors in the app's tree, within 1, 2, 4, ... 32 steps:
-// each level joins the one below with itself. (Recursion would do it in one
-// rule, but a recursive stratum costs the core a pass over every fact it
-// holds, the whole stylesheet included, for each step down the tree; these
-// are plain joins. Elements deeper than 32 are not drawn.)
-view up1(k: str, y: int, pk: str, py: int)
-up1(k, y, pk, py) :- pn(k, y, pk, py, _, _), pk != "root".
-view up2(k: str, y: int, pk: str, py: int)
-up2(k, y, a, b) :- up1(k, y, a, b).
-up2(k, y, a, b) :- up1(k, y, m, n), up1(m, n, a, b).
-view up4(k: str, y: int, pk: str, py: int)
-up4(k, y, a, b) :- up2(k, y, a, b).
-up4(k, y, a, b) :- up2(k, y, m, n), up2(m, n, a, b).
-view up8(k: str, y: int, pk: str, py: int)
-up8(k, y, a, b) :- up4(k, y, a, b).
-up8(k, y, a, b) :- up4(k, y, m, n), up4(m, n, a, b).
-view up16(k: str, y: int, pk: str, py: int)
-up16(k, y, a, b) :- up8(k, y, a, b).
-up16(k, y, a, b) :- up8(k, y, m, n), up8(m, n, a, b).
-view up32(k: str, y: int, pk: str, py: int)
-up32(k, y, a, b) :- up16(k, y, a, b).
-up32(k, y, a, b) :- up16(k, y, m, n), up16(m, n, a, b).
-
-// elements whose parents lead to the root
+// The elements whose parents lead to the root (within 32 steps of its
+// children), their ancestors in the app's tree and their depth: by levels
+// of the tree (erl, ancl: the levels, below).
 view reach(k: str, y: int)
-reach(k, y) :- pn(k, y, "root", _, _, _).
-reach(k, y) :- up32(k, y, a, b), pn(a, b, "root", _, _, _).
 
 view el(k: str, y: int)
 el(x.0, 0) :- x in shell().
@@ -197,12 +174,12 @@ epos(k, y, pos) :- pn(k, y, _, _, pos, _), reach(k, y).
 fn shell_up() = [("#body", "#html"), ("#app", "#body"), ("#app", "#html")].
 view anc(k: str, y: int, ak: str, ay: int)
 anc(x.0, 0, x.1, 0) :- x in shell_up().
-anc(k, y, a, b) :- reach(k, y), up32(k, y, a, b).
 anc(k, y, x, 0) :- reach(k, y), x in ["#app", "#body", "#html"].
 
 view depth(k: str, y: int, d: int)
-depth(k, y, count()) :- anc(k, y, _, _).
 depth("#html", 0, 0) :- el("#html", 0).
+depth("#body", 0, 1) :- el("#body", 0).
+depth("#app", 0, 2) :- el("#app", 0).
 
 view eattr(k: str, y: int, name: str, value: str)
 eattr(x.0, 0, "id", "app") :- x in shell(), x.0 == "#app".
@@ -2479,6 +2456,270 @@ cll(b, y, x0, y0, x1, y1) :- cll20(b, y, x0, y0, x1, y1).
 cll(b, y, x0, y0, x1, y1) :- cll21(b, y, x0, y0, x1, y1).
 cll(b, y, x0, y0, x1, y1) :- cll22(b, y, x0, y0, x1, y1).
 cll(b, y, x0, y0, x1, y1) :- cll23(b, y, x0, y0, x1, y1).
+
+// the elements by their depth in the app's tree (0: the app div's children),
+// to 32 steps below them, and each one's ancestors there (the parent's, and
+// the parent): the elements whose parents lead to the root, their
+// ancestors, their depth (below the shell's three)
+view erl0(k: str, y: int)
+erl0(k, y) :- pn(k, y, "root", _, _, _).
+view erl1(k: str, y: int)
+erl1(k, y) :- pn(k, y, p, py, _, _), p != "root", erl0(p, py).
+view ancl1(k: str, y: int, a: str, ay: int)
+ancl1(k, y, p, py) :- erl1(k, y), pn(k, y, p, py, _, _).
+view erl2(k: str, y: int)
+erl2(k, y) :- pn(k, y, p, py, _, _), p != "root", erl1(p, py).
+view ancl2(k: str, y: int, a: str, ay: int)
+ancl2(k, y, p, py) :- erl2(k, y), pn(k, y, p, py, _, _).
+ancl2(k, y, a, ay) :- erl2(k, y), pn(k, y, p, py, _, _), ancl1(p, py, a, ay).
+view erl3(k: str, y: int)
+erl3(k, y) :- pn(k, y, p, py, _, _), p != "root", erl2(p, py).
+view ancl3(k: str, y: int, a: str, ay: int)
+ancl3(k, y, p, py) :- erl3(k, y), pn(k, y, p, py, _, _).
+ancl3(k, y, a, ay) :- erl3(k, y), pn(k, y, p, py, _, _), ancl2(p, py, a, ay).
+view erl4(k: str, y: int)
+erl4(k, y) :- pn(k, y, p, py, _, _), p != "root", erl3(p, py).
+view ancl4(k: str, y: int, a: str, ay: int)
+ancl4(k, y, p, py) :- erl4(k, y), pn(k, y, p, py, _, _).
+ancl4(k, y, a, ay) :- erl4(k, y), pn(k, y, p, py, _, _), ancl3(p, py, a, ay).
+view erl5(k: str, y: int)
+erl5(k, y) :- pn(k, y, p, py, _, _), p != "root", erl4(p, py).
+view ancl5(k: str, y: int, a: str, ay: int)
+ancl5(k, y, p, py) :- erl5(k, y), pn(k, y, p, py, _, _).
+ancl5(k, y, a, ay) :- erl5(k, y), pn(k, y, p, py, _, _), ancl4(p, py, a, ay).
+view erl6(k: str, y: int)
+erl6(k, y) :- pn(k, y, p, py, _, _), p != "root", erl5(p, py).
+view ancl6(k: str, y: int, a: str, ay: int)
+ancl6(k, y, p, py) :- erl6(k, y), pn(k, y, p, py, _, _).
+ancl6(k, y, a, ay) :- erl6(k, y), pn(k, y, p, py, _, _), ancl5(p, py, a, ay).
+view erl7(k: str, y: int)
+erl7(k, y) :- pn(k, y, p, py, _, _), p != "root", erl6(p, py).
+view ancl7(k: str, y: int, a: str, ay: int)
+ancl7(k, y, p, py) :- erl7(k, y), pn(k, y, p, py, _, _).
+ancl7(k, y, a, ay) :- erl7(k, y), pn(k, y, p, py, _, _), ancl6(p, py, a, ay).
+view erl8(k: str, y: int)
+erl8(k, y) :- pn(k, y, p, py, _, _), p != "root", erl7(p, py).
+view ancl8(k: str, y: int, a: str, ay: int)
+ancl8(k, y, p, py) :- erl8(k, y), pn(k, y, p, py, _, _).
+ancl8(k, y, a, ay) :- erl8(k, y), pn(k, y, p, py, _, _), ancl7(p, py, a, ay).
+view erl9(k: str, y: int)
+erl9(k, y) :- pn(k, y, p, py, _, _), p != "root", erl8(p, py).
+view ancl9(k: str, y: int, a: str, ay: int)
+ancl9(k, y, p, py) :- erl9(k, y), pn(k, y, p, py, _, _).
+ancl9(k, y, a, ay) :- erl9(k, y), pn(k, y, p, py, _, _), ancl8(p, py, a, ay).
+view erl10(k: str, y: int)
+erl10(k, y) :- pn(k, y, p, py, _, _), p != "root", erl9(p, py).
+view ancl10(k: str, y: int, a: str, ay: int)
+ancl10(k, y, p, py) :- erl10(k, y), pn(k, y, p, py, _, _).
+ancl10(k, y, a, ay) :- erl10(k, y), pn(k, y, p, py, _, _), ancl9(p, py, a, ay).
+view erl11(k: str, y: int)
+erl11(k, y) :- pn(k, y, p, py, _, _), p != "root", erl10(p, py).
+view ancl11(k: str, y: int, a: str, ay: int)
+ancl11(k, y, p, py) :- erl11(k, y), pn(k, y, p, py, _, _).
+ancl11(k, y, a, ay) :- erl11(k, y), pn(k, y, p, py, _, _), ancl10(p, py, a, ay).
+view erl12(k: str, y: int)
+erl12(k, y) :- pn(k, y, p, py, _, _), p != "root", erl11(p, py).
+view ancl12(k: str, y: int, a: str, ay: int)
+ancl12(k, y, p, py) :- erl12(k, y), pn(k, y, p, py, _, _).
+ancl12(k, y, a, ay) :- erl12(k, y), pn(k, y, p, py, _, _), ancl11(p, py, a, ay).
+view erl13(k: str, y: int)
+erl13(k, y) :- pn(k, y, p, py, _, _), p != "root", erl12(p, py).
+view ancl13(k: str, y: int, a: str, ay: int)
+ancl13(k, y, p, py) :- erl13(k, y), pn(k, y, p, py, _, _).
+ancl13(k, y, a, ay) :- erl13(k, y), pn(k, y, p, py, _, _), ancl12(p, py, a, ay).
+view erl14(k: str, y: int)
+erl14(k, y) :- pn(k, y, p, py, _, _), p != "root", erl13(p, py).
+view ancl14(k: str, y: int, a: str, ay: int)
+ancl14(k, y, p, py) :- erl14(k, y), pn(k, y, p, py, _, _).
+ancl14(k, y, a, ay) :- erl14(k, y), pn(k, y, p, py, _, _), ancl13(p, py, a, ay).
+view erl15(k: str, y: int)
+erl15(k, y) :- pn(k, y, p, py, _, _), p != "root", erl14(p, py).
+view ancl15(k: str, y: int, a: str, ay: int)
+ancl15(k, y, p, py) :- erl15(k, y), pn(k, y, p, py, _, _).
+ancl15(k, y, a, ay) :- erl15(k, y), pn(k, y, p, py, _, _), ancl14(p, py, a, ay).
+view erl16(k: str, y: int)
+erl16(k, y) :- pn(k, y, p, py, _, _), p != "root", erl15(p, py).
+view ancl16(k: str, y: int, a: str, ay: int)
+ancl16(k, y, p, py) :- erl16(k, y), pn(k, y, p, py, _, _).
+ancl16(k, y, a, ay) :- erl16(k, y), pn(k, y, p, py, _, _), ancl15(p, py, a, ay).
+view erl17(k: str, y: int)
+erl17(k, y) :- pn(k, y, p, py, _, _), p != "root", erl16(p, py).
+view ancl17(k: str, y: int, a: str, ay: int)
+ancl17(k, y, p, py) :- erl17(k, y), pn(k, y, p, py, _, _).
+ancl17(k, y, a, ay) :- erl17(k, y), pn(k, y, p, py, _, _), ancl16(p, py, a, ay).
+view erl18(k: str, y: int)
+erl18(k, y) :- pn(k, y, p, py, _, _), p != "root", erl17(p, py).
+view ancl18(k: str, y: int, a: str, ay: int)
+ancl18(k, y, p, py) :- erl18(k, y), pn(k, y, p, py, _, _).
+ancl18(k, y, a, ay) :- erl18(k, y), pn(k, y, p, py, _, _), ancl17(p, py, a, ay).
+view erl19(k: str, y: int)
+erl19(k, y) :- pn(k, y, p, py, _, _), p != "root", erl18(p, py).
+view ancl19(k: str, y: int, a: str, ay: int)
+ancl19(k, y, p, py) :- erl19(k, y), pn(k, y, p, py, _, _).
+ancl19(k, y, a, ay) :- erl19(k, y), pn(k, y, p, py, _, _), ancl18(p, py, a, ay).
+view erl20(k: str, y: int)
+erl20(k, y) :- pn(k, y, p, py, _, _), p != "root", erl19(p, py).
+view ancl20(k: str, y: int, a: str, ay: int)
+ancl20(k, y, p, py) :- erl20(k, y), pn(k, y, p, py, _, _).
+ancl20(k, y, a, ay) :- erl20(k, y), pn(k, y, p, py, _, _), ancl19(p, py, a, ay).
+view erl21(k: str, y: int)
+erl21(k, y) :- pn(k, y, p, py, _, _), p != "root", erl20(p, py).
+view ancl21(k: str, y: int, a: str, ay: int)
+ancl21(k, y, p, py) :- erl21(k, y), pn(k, y, p, py, _, _).
+ancl21(k, y, a, ay) :- erl21(k, y), pn(k, y, p, py, _, _), ancl20(p, py, a, ay).
+view erl22(k: str, y: int)
+erl22(k, y) :- pn(k, y, p, py, _, _), p != "root", erl21(p, py).
+view ancl22(k: str, y: int, a: str, ay: int)
+ancl22(k, y, p, py) :- erl22(k, y), pn(k, y, p, py, _, _).
+ancl22(k, y, a, ay) :- erl22(k, y), pn(k, y, p, py, _, _), ancl21(p, py, a, ay).
+view erl23(k: str, y: int)
+erl23(k, y) :- pn(k, y, p, py, _, _), p != "root", erl22(p, py).
+view ancl23(k: str, y: int, a: str, ay: int)
+ancl23(k, y, p, py) :- erl23(k, y), pn(k, y, p, py, _, _).
+ancl23(k, y, a, ay) :- erl23(k, y), pn(k, y, p, py, _, _), ancl22(p, py, a, ay).
+view erl24(k: str, y: int)
+erl24(k, y) :- pn(k, y, p, py, _, _), p != "root", erl23(p, py).
+view ancl24(k: str, y: int, a: str, ay: int)
+ancl24(k, y, p, py) :- erl24(k, y), pn(k, y, p, py, _, _).
+ancl24(k, y, a, ay) :- erl24(k, y), pn(k, y, p, py, _, _), ancl23(p, py, a, ay).
+view erl25(k: str, y: int)
+erl25(k, y) :- pn(k, y, p, py, _, _), p != "root", erl24(p, py).
+view ancl25(k: str, y: int, a: str, ay: int)
+ancl25(k, y, p, py) :- erl25(k, y), pn(k, y, p, py, _, _).
+ancl25(k, y, a, ay) :- erl25(k, y), pn(k, y, p, py, _, _), ancl24(p, py, a, ay).
+view erl26(k: str, y: int)
+erl26(k, y) :- pn(k, y, p, py, _, _), p != "root", erl25(p, py).
+view ancl26(k: str, y: int, a: str, ay: int)
+ancl26(k, y, p, py) :- erl26(k, y), pn(k, y, p, py, _, _).
+ancl26(k, y, a, ay) :- erl26(k, y), pn(k, y, p, py, _, _), ancl25(p, py, a, ay).
+view erl27(k: str, y: int)
+erl27(k, y) :- pn(k, y, p, py, _, _), p != "root", erl26(p, py).
+view ancl27(k: str, y: int, a: str, ay: int)
+ancl27(k, y, p, py) :- erl27(k, y), pn(k, y, p, py, _, _).
+ancl27(k, y, a, ay) :- erl27(k, y), pn(k, y, p, py, _, _), ancl26(p, py, a, ay).
+view erl28(k: str, y: int)
+erl28(k, y) :- pn(k, y, p, py, _, _), p != "root", erl27(p, py).
+view ancl28(k: str, y: int, a: str, ay: int)
+ancl28(k, y, p, py) :- erl28(k, y), pn(k, y, p, py, _, _).
+ancl28(k, y, a, ay) :- erl28(k, y), pn(k, y, p, py, _, _), ancl27(p, py, a, ay).
+view erl29(k: str, y: int)
+erl29(k, y) :- pn(k, y, p, py, _, _), p != "root", erl28(p, py).
+view ancl29(k: str, y: int, a: str, ay: int)
+ancl29(k, y, p, py) :- erl29(k, y), pn(k, y, p, py, _, _).
+ancl29(k, y, a, ay) :- erl29(k, y), pn(k, y, p, py, _, _), ancl28(p, py, a, ay).
+view erl30(k: str, y: int)
+erl30(k, y) :- pn(k, y, p, py, _, _), p != "root", erl29(p, py).
+view ancl30(k: str, y: int, a: str, ay: int)
+ancl30(k, y, p, py) :- erl30(k, y), pn(k, y, p, py, _, _).
+ancl30(k, y, a, ay) :- erl30(k, y), pn(k, y, p, py, _, _), ancl29(p, py, a, ay).
+view erl31(k: str, y: int)
+erl31(k, y) :- pn(k, y, p, py, _, _), p != "root", erl30(p, py).
+view ancl31(k: str, y: int, a: str, ay: int)
+ancl31(k, y, p, py) :- erl31(k, y), pn(k, y, p, py, _, _).
+ancl31(k, y, a, ay) :- erl31(k, y), pn(k, y, p, py, _, _), ancl30(p, py, a, ay).
+view erl32(k: str, y: int)
+erl32(k, y) :- pn(k, y, p, py, _, _), p != "root", erl31(p, py).
+view ancl32(k: str, y: int, a: str, ay: int)
+ancl32(k, y, p, py) :- erl32(k, y), pn(k, y, p, py, _, _).
+ancl32(k, y, a, ay) :- erl32(k, y), pn(k, y, p, py, _, _), ancl31(p, py, a, ay).
+reach(k, y) :- erl0(k, y).
+reach(k, y) :- erl1(k, y).
+reach(k, y) :- erl2(k, y).
+reach(k, y) :- erl3(k, y).
+reach(k, y) :- erl4(k, y).
+reach(k, y) :- erl5(k, y).
+reach(k, y) :- erl6(k, y).
+reach(k, y) :- erl7(k, y).
+reach(k, y) :- erl8(k, y).
+reach(k, y) :- erl9(k, y).
+reach(k, y) :- erl10(k, y).
+reach(k, y) :- erl11(k, y).
+reach(k, y) :- erl12(k, y).
+reach(k, y) :- erl13(k, y).
+reach(k, y) :- erl14(k, y).
+reach(k, y) :- erl15(k, y).
+reach(k, y) :- erl16(k, y).
+reach(k, y) :- erl17(k, y).
+reach(k, y) :- erl18(k, y).
+reach(k, y) :- erl19(k, y).
+reach(k, y) :- erl20(k, y).
+reach(k, y) :- erl21(k, y).
+reach(k, y) :- erl22(k, y).
+reach(k, y) :- erl23(k, y).
+reach(k, y) :- erl24(k, y).
+reach(k, y) :- erl25(k, y).
+reach(k, y) :- erl26(k, y).
+reach(k, y) :- erl27(k, y).
+reach(k, y) :- erl28(k, y).
+reach(k, y) :- erl29(k, y).
+reach(k, y) :- erl30(k, y).
+reach(k, y) :- erl31(k, y).
+reach(k, y) :- erl32(k, y).
+anc(k, y, a, ay) :- ancl1(k, y, a, ay).
+anc(k, y, a, ay) :- ancl2(k, y, a, ay).
+anc(k, y, a, ay) :- ancl3(k, y, a, ay).
+anc(k, y, a, ay) :- ancl4(k, y, a, ay).
+anc(k, y, a, ay) :- ancl5(k, y, a, ay).
+anc(k, y, a, ay) :- ancl6(k, y, a, ay).
+anc(k, y, a, ay) :- ancl7(k, y, a, ay).
+anc(k, y, a, ay) :- ancl8(k, y, a, ay).
+anc(k, y, a, ay) :- ancl9(k, y, a, ay).
+anc(k, y, a, ay) :- ancl10(k, y, a, ay).
+anc(k, y, a, ay) :- ancl11(k, y, a, ay).
+anc(k, y, a, ay) :- ancl12(k, y, a, ay).
+anc(k, y, a, ay) :- ancl13(k, y, a, ay).
+anc(k, y, a, ay) :- ancl14(k, y, a, ay).
+anc(k, y, a, ay) :- ancl15(k, y, a, ay).
+anc(k, y, a, ay) :- ancl16(k, y, a, ay).
+anc(k, y, a, ay) :- ancl17(k, y, a, ay).
+anc(k, y, a, ay) :- ancl18(k, y, a, ay).
+anc(k, y, a, ay) :- ancl19(k, y, a, ay).
+anc(k, y, a, ay) :- ancl20(k, y, a, ay).
+anc(k, y, a, ay) :- ancl21(k, y, a, ay).
+anc(k, y, a, ay) :- ancl22(k, y, a, ay).
+anc(k, y, a, ay) :- ancl23(k, y, a, ay).
+anc(k, y, a, ay) :- ancl24(k, y, a, ay).
+anc(k, y, a, ay) :- ancl25(k, y, a, ay).
+anc(k, y, a, ay) :- ancl26(k, y, a, ay).
+anc(k, y, a, ay) :- ancl27(k, y, a, ay).
+anc(k, y, a, ay) :- ancl28(k, y, a, ay).
+anc(k, y, a, ay) :- ancl29(k, y, a, ay).
+anc(k, y, a, ay) :- ancl30(k, y, a, ay).
+anc(k, y, a, ay) :- ancl31(k, y, a, ay).
+anc(k, y, a, ay) :- ancl32(k, y, a, ay).
+depth(k, y, 3) :- erl0(k, y).
+depth(k, y, 4) :- erl1(k, y).
+depth(k, y, 5) :- erl2(k, y).
+depth(k, y, 6) :- erl3(k, y).
+depth(k, y, 7) :- erl4(k, y).
+depth(k, y, 8) :- erl5(k, y).
+depth(k, y, 9) :- erl6(k, y).
+depth(k, y, 10) :- erl7(k, y).
+depth(k, y, 11) :- erl8(k, y).
+depth(k, y, 12) :- erl9(k, y).
+depth(k, y, 13) :- erl10(k, y).
+depth(k, y, 14) :- erl11(k, y).
+depth(k, y, 15) :- erl12(k, y).
+depth(k, y, 16) :- erl13(k, y).
+depth(k, y, 17) :- erl14(k, y).
+depth(k, y, 18) :- erl15(k, y).
+depth(k, y, 19) :- erl16(k, y).
+depth(k, y, 20) :- erl17(k, y).
+depth(k, y, 21) :- erl18(k, y).
+depth(k, y, 22) :- erl19(k, y).
+depth(k, y, 23) :- erl20(k, y).
+depth(k, y, 24) :- erl21(k, y).
+depth(k, y, 25) :- erl22(k, y).
+depth(k, y, 26) :- erl23(k, y).
+depth(k, y, 27) :- erl24(k, y).
+depth(k, y, 28) :- erl25(k, y).
+depth(k, y, 29) :- erl26(k, y).
+depth(k, y, 30) :- erl27(k, y).
+depth(k, y, 31) :- erl28(k, y).
+depth(k, y, 32) :- erl29(k, y).
+depth(k, y, 33) :- erl30(k, y).
+depth(k, y, 34) :- erl31(k, y).
+depth(k, y, 35) :- erl32(k, y).
 
 // document order: each box's path of keys from the root, the deepest first
 view bcl0(b: str, y: int, l: list<(int, (int, int, str, int))>)
