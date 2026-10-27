@@ -20269,6 +20269,7 @@ type prim =
 | PRowEnc of ty list
 | PRowDec of ty list
 | PInsRows of ty list
+| PRowCmp of ty list
 
 (** val raws : gv list -> value list option **)
 
@@ -20499,6 +20500,28 @@ let prim_sem p vs =
                         (forallb (fun x -> negb (gmem row_cmp x t0)) ins2)
                    then Some (GA0 (gmerge row_cmp t0 ins2))
                    else None
+                 | _ :: _ -> None)
+              | _ -> None))
+        | _ -> None))
+  | PRowCmp _ ->
+    (match vs with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | GT1 x ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | GT1 y ->
+                (match l1 with
+                 | [] ->
+                   (match decs x with
+                    | Some u ->
+                      (match decs y with
+                       | Some w -> Some (GI (cmp_int (vals_cmp u w)))
+                       | None -> None)
+                    | None -> None)
                  | _ :: _ -> None)
               | _ -> None))
         | _ -> None))
@@ -21623,9 +21646,9 @@ let genc_tick g tabs inputs =
     (facts_of g.gk_outs (firstn no rows0)))
   | None -> None
 
-(** val rbsearch : int -> ge **)
+(** val rbsearch : int -> ty list -> ge **)
 
-let rbsearch t0 =
+let rbsearch t0 ts =
   XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XWhile ((XConst (GI
     (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
     (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
@@ -21639,8 +21662,8 @@ let rbsearch t0 =
     (XVar 0))) :: ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)),
     (Stdlib.Int.succ 0), (XVar 0))) :: [])))) :: ((XConst (GI
     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) :: [])))), (XIf0
-    ((XPrim ((PBin OLt), ((XPrim (PCmp, ((XPrim (PGet, ((XGlob t0) :: ((XVar
-    0) :: [])))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    ((XPrim ((PBin OLt), ((XPrim ((PRowCmp ts), ((XPrim (PGet, ((XGlob
+    t0) :: ((XVar 0) :: [])))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
     0))) :: [])))) :: ((XConst (GI Big_int_Z.zero_big_int)) :: [])))), (XTup
     ((XPrim ((PBin OAdd), ((XVar 0) :: ((XConst (GI
     Big_int_Z.unit_big_int)) :: [])))) :: ((XProj ((Stdlib.Int.succ
@@ -21648,20 +21671,20 @@ let rbsearch t0 =
     0)))) :: []))), (XTup ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0,
     (XVar (Stdlib.Int.succ 0)))) :: ((XVar 0) :: []))))))))))
 
-(** val mem_row : int -> ge **)
+(** val mem_row : int -> ty list -> ge **)
 
-let mem_row t0 =
-  XLet0 ((rbsearch t0), (XIf0 ((XPrim ((PBin OLt), ((XVar 0) :: ((XPrim
-    (PLen, ((XGlob t0) :: []))) :: [])))), (XPrim ((PBin OEq), ((XPrim (PCmp,
-    ((XPrim (PGet, ((XGlob t0) :: ((XVar 0) :: [])))) :: ((XVar
-    (Stdlib.Int.succ 0)) :: [])))) :: ((XConst (GI
+let mem_row t0 ts =
+  XLet0 ((rbsearch t0 ts), (XIf0 ((XPrim ((PBin OLt), ((XVar 0) :: ((XPrim
+    (PLen, ((XGlob t0) :: []))) :: [])))), (XPrim ((PBin OEq), ((XPrim
+    ((PRowCmp ts), ((XPrim (PGet, ((XGlob t0) :: ((XVar
+    0) :: [])))) :: ((XVar (Stdlib.Int.succ 0)) :: [])))) :: ((XConst (GI
     Big_int_Z.zero_big_int)) :: [])))), (XConst (GB false)))))
 
-(** val not_in : int -> ge -> ge **)
+(** val not_in : int -> ty list -> ge -> ge **)
 
-let not_in t0 l0 =
-  XFoldR (l0, XNil, (XIf0 ((mem_row t0), (XVar (Stdlib.Int.succ 0)), (XCons
-    ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
+let not_in t0 ts l0 =
+  XFoldR (l0, XNil, (XIf0 ((mem_row t0 ts), (XVar (Stdlib.Int.succ 0)),
+    (XCons ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
 
 (** val cgh_next :
     cctx -> rule list -> (rel * (int * int)) list -> gstate ->
@@ -21683,7 +21706,7 @@ let rec cgh_next c rs hs s acc =
              let gI = s.gs_ng in
              let s1 =
                add_def s
-                 (not_in c0 (XPrim ((PMergeRows ts),
+                 (not_in c0 ts (XPrim ((PMergeRows ts),
                    ((enc_rows i ts) :: (da :: [])))))
              in
              cgh_next c rs hs' s1

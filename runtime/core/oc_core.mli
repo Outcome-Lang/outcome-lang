@@ -6440,6 +6440,7 @@ type prim =
 | PRowEnc of ty list
 | PRowDec of ty list
 | PInsRows of ty list
+| PRowCmp of ty list
 
 val raws : gv list -> value list option
 
@@ -6622,11 +6623,11 @@ val genc_dump : gcodec -> ctabs -> db option
 
 val genc_tick : gcodec -> ctabs -> db -> (((ctabs * db) * db) * db) option
 
-val rbsearch : int -> ge
+val rbsearch : int -> ty list -> ge
 
-val mem_row : int -> ge
+val mem_row : int -> ty list -> ge
 
-val not_in : int -> ge -> ge
+val not_in : int -> ty list -> ge -> ge
 
 val cgh_next :
   cctx -> rule list -> (rel * (int * int)) list -> gstate -> (ge * (ge * ge))

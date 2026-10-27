@@ -139,6 +139,7 @@ let prim (p : C.prim) (args : string list) : string =
     | C.PMinusRows ts, [ a; b ] -> Printf.sprintf "Rt.minus %s %s %s" (cmp_row ts) a b
     | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
     | C.PInsRows ts, [ t; l ] -> Printf.sprintf "Rt.vec_insert %s %s %s" (cmp_row ts) t l
+    | C.PRowCmp ts, [ a; b ] -> Printf.sprintf "Rt.sign (%s %s %s)" (cmp_row ts) a b
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
     | C.PLen, [ a ] -> "Rt.vlen " ^ a

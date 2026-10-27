@@ -724,24 +724,24 @@ Definition genc_tick (g : gcodec) (tabs : ctabs) (inputs : db) : option (ctabs *
     table. *)
 
 (** The first index whose row is not below the row at local 0 (lower bound). *)
-Definition rbsearch (T : nat) : ge :=
+Definition rbsearch (T : nat) (ts : list ty) : ge :=
   XProj 2 0 (XWhile (XConst (GI 64)) (XTup [XConst (GI 0); XPrim PLen [XGlob T]])
     (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)])
     (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
-      (XIf (XPrim (PBin OLt) [XPrim PCmp [XPrim PGet [XGlob T; XVar 0]; XVar 2]; XConst (GI 0)])
+      (XIf (XPrim (PBin OLt) [XPrim (PRowCmp ts) [XPrim PGet [XGlob T; XVar 0]; XVar 2]; XConst (GI 0)])
            (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
            (XTup [XProj 2 0 (XVar 1); XVar 0])))).
 
 (** Whether table [T] has the row at local 0. *)
-Definition mem_row (T : nat) : ge :=
-  XLet (rbsearch T)
+Definition mem_row (T : nat) (ts : list ty) : ge :=
+  XLet (rbsearch T ts)
     (XIf (XPrim (PBin OLt) [XVar 0; XPrim PLen [XGlob T]])
-         (XPrim (PBin OEq) [XPrim PCmp [XPrim PGet [XGlob T; XVar 0]; XVar 1]; XConst (GI 0)])
+         (XPrim (PBin OEq) [XPrim (PRowCmp ts) [XPrim PGet [XGlob T; XVar 0]; XVar 1]; XConst (GI 0)])
          (XConst (GB false))).
 
 (** The rows of list [l] that table [T] does not have, in order. *)
-Definition not_in (T : nat) (l : ge) : ge :=
-  XFoldR l XNil (XIf (mem_row T) (XVar 1) (XCons (XVar 0) (XVar 1))).
+Definition not_in (T : nat) (ts : list ty) (l : ge) : ge :=
+  XFoldR l XNil (XIf (mem_row T ts) (XVar 1) (XCons (XVar 0) (XVar 1))).
 
 (** Each state relation's next table and its added and removed rows; [hs]:
     each state relation with its carried table's global and its row input's
@@ -756,7 +756,7 @@ Fixpoint cgh_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s
       if existsb (copy_n (length ts)) rh then
         do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
         let gI := gs_ng s in
-        let s1 := add_def s (not_in c (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
+        let s1 := add_def s (not_in c ts (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
         cgh_next C rs hs' s1
           (acc ++ [(XPrim (PInsRows ts) [XGlob c; XGlob gI], (dec_rows (XGlob gI) ts, XNil))])
       else

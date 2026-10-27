@@ -236,8 +236,9 @@ Inductive prim : Type :=
 | PGet                      (* array element *)
 | PRowEnc (ts : list ty)    (* a fact's arguments (a list of boxed values) -> a native row *)
 | PRowDec (ts : list ty)    (* a native row -> a fact's arguments *)
-| PInsRows (ts : list ty).  (* a table with rows it does not have, strictly sorted: their [gmerge];
+| PInsRows (ts : list ty)   (* a table with rows it does not have, strictly sorted: their [gmerge];
                                the printed code inserts them in place (carried tables only) *)
+| PRowCmp (ts : list ty).   (* [row_cmp] of two rows as -1, 0, 1 *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -274,6 +275,8 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
   | PInsRows _, [GA t; GL ins] =>
       if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GA (gmerge row_cmp t ins))
       else None
+  | PRowCmp _, [GT x; GT y] =>
+      match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end
   | PRowDec ts, [GT gs] =>
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
   | _, _ => None

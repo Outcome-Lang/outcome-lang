@@ -118,7 +118,7 @@ let check file =
         (k, reg Gir_hook.Step k.gk_step, reg Gir_hook.Load k.gk_load, reg Gir_hook.Dump k.gk_dump))
       [ ("genc", genc fuel p); ("genh", genh fuel p) ]
   in
-  let ran = ref 0 and bailed = ref 0 and ticked = ref 0 and cran = ref 0 and cticked = ref 0 in
+  let ran = ref 0 and bailed = ref 0 and ticked = ref 0 and cran = ref 0 and cticked = ref 0 and cadd = ref 0 in
   let carried (k, fstep, fload, fdump) state inputs =
     let sins = split_rels k.gk_states state and iins = split_rels k.gk_rels (norm inputs) in
     let load_c () : Obj.t list option = Obj.obj (fload (Obj.repr sins)) in
@@ -156,7 +156,8 @@ let check file =
              match (tick fuel p state inputs, genc_dump k tr') with
              | Some (s, o'), Some s2
                when same_db s s2 && same_db o o' && same_db a (fresh s state) && same_db d (fresh state s) ->
-                 incr cticked
+                 incr cticked;
+                 if a <> [] then incr cadd
              | _ -> failwith (file ^ ": a generated tick (carried state) differs from tick")))
     | _ -> failwith (file ^ ": compiled load and GIR semantics differ (one bailed)")
   in
@@ -176,8 +177,8 @@ let check file =
         | Some (s, o) when same_db s s' && same_db o outs -> incr ticked
         | _ -> failwith (file ^ ": a generated tick differs from tick"))
   done;
-  Printf.printf "gen: %s: %d random ticks, printed code = GIR semantics on all (%d ran, %d bailed), %d = tick; carried state: %d ran, %d = tick\n"
-    (Filename.basename file) rounds !ran !bailed !ticked !cran !cticked;
+  Printf.printf "gen: %s: %d random ticks, printed code = GIR semantics on all (%d ran, %d bailed), %d = tick; carried state: %d ran, %d = tick, %d adding facts\n"
+    (Filename.basename file) rounds !ran !bailed !ticked !cran !cticked !cadd;
   flush stdout;
   if !ran = 0 || !cran = 0 then failwith (file ^ ": no random tick ran to the end")
 

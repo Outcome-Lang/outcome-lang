@@ -4,7 +4,7 @@
 input  n(a: int, b: int)
 input  s(x: str, y: str)
 state  e(a: int, b: int)
-state  kept(a: int, b: str)
+state  kept(a: int, b: str, c: int)
 output r(op: str, v: int)
 output t(op: str, v: str)
 output l(op: str, v: list<str>)
@@ -70,6 +70,6 @@ next e(a, b) :- e(a, b), not n(a, b).
 next e(b, a) :- n(a, b), a < 4.
 
 // a copy rule: the in-place next table (GirGen.genh), with rows it already has
-next kept(a, b) :- kept(a, b).
-next kept(a, x) :- n(a, _), s(x, _).
-r("kept", a) :- kept(a, _).
+next kept(a, b, c) :- kept(a, b, c).
+next kept(a, x, c) :- n(a, c), s(x, _).
+r("kept", a + c) :- kept(a, _, c).
