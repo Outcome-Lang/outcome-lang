@@ -248,6 +248,28 @@ Qed.
 
 Ltac ers := cbn [map option_map erase]; rewrite ?erase_es.
 
+Lemma gbs_erase : forall f bel bel' t lo hi, (forall x, bel' (erase x) = bel x) ->
+  gbs f bel' (map erase t) lo hi = gbs f bel t lo hi.
+Proof.
+  induction f as [|f IH]; intros bel bel' t lo hi H; cbn [gbs]; [reflexivity |].
+  destruct (Nat.ltb lo hi); [| reflexivity]. rewrite nth_error_map.
+  destruct (nth_error t (Nat.div2 (lo + hi))) as [x|]; cbn [option_map]; [| reflexivity].
+  rewrite H. destruct (bel x); apply IH; exact H.
+Qed.
+
+Lemma first_below_erase : forall u k x, first_below u (erase k) (erase x) = first_below u k x.
+Proof.
+  intros u k x. destruct x as [| | | | l | | | | | |]; try reflexivity. rewrite erase_GT.
+  destruct l as [|x0 l]; [reflexivity |]. cbn [map first_below]. rewrite !dec_erase. reflexivity.
+Qed.
+
+Lemma row_below_erase : forall k x, row_below (erase k) (erase x) = row_below k x.
+Proof. intros. unfold row_below. rewrite row_cmp_erase. reflexivity. Qed.
+
+Lemma tab_rows_erase : forall g, tab_rows (erase g) = option_map (map erase) (tab_rows g).
+Proof. intros g. destruct g; try (rewrite erase_GA || rewrite erase_GRef); reflexivity. Qed.
+
+
 Lemma prim_sem_erase : forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
 Proof.
   intros p vs. destruct p.
@@ -289,6 +311,14 @@ Proof.
       cbn [option_map]; rewrite (gmerge_erase row_cmp row_cmp_erase); ers; reflexivity.
   - (* PRowCmp *) destruct vs as [|a [|b [|c vs]]]; try reflexivity; destruct a; try reflexivity; destruct b; try reflexivity.
     ers. cbn [map prim_sem]. rewrite !decs_erase. destruct (decs l); [| reflexivity]. destruct (decs l0); reflexivity.
+  - (* PBsearch *) destruct vs as [|a [|b [|c vs]]]; [reflexivity | reflexivity | | reflexivity].
+    cbn [map]. rewrite !prim_bsearch, tab_rows_erase.
+    destruct (tab_rows a) as [t|]; [| reflexivity]. cbn [option_map].
+    rewrite length_map, (gbs_erase _ _ _ _ _ _ (first_below_erase _ b)). unfold bs_result. destruct (gbs _ _ _ _ _); [destruct (in_range _) |]; reflexivity.
+  - (* PRBsearch *) destruct vs as [|a [|b [|c vs]]]; [reflexivity | reflexivity | | reflexivity].
+    cbn [map]. rewrite !prim_rbsearch, tab_rows_erase.
+    destruct (tab_rows a) as [t|]; [| reflexivity]. cbn [option_map].
+    rewrite length_map, (gbs_erase _ _ _ _ _ _ (row_below_erase b)). unfold bs_result. destruct (gbs _ _ _ _ _); [destruct (in_range _) |]; reflexivity.
 Qed.
 
 (** ** Evaluation does not see locations *)

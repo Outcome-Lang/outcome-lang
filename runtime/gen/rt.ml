@@ -86,6 +86,19 @@ let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; 
 let[@inline] vlen (v : 'a vec) = v.len
 let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
 
+(* [Gir.gbs] from 0 to the length (at most 64 halvings, then [Bail]), for
+   [Gir.PBsearch] and [Gir.PRBsearch]: the printer gives [below] *)
+let[@inline] bsearch (below : 'a -> bool) (v : 'a vec) : int =
+  let rec go fuel lo hi =
+    if fuel = 0 then raise Bail
+    else if lo < hi then begin
+      let m = (lo + hi) lsr 1 in
+      if below (Array.unsafe_get v.data m) then go (fuel - 1) (m + 1) hi else go (fuel - 1) lo m
+    end
+    else lo
+  in
+  go 64 0 v.len
+
 let vto_list (v : 'a vec) : 'a list =
   let rec go i acc = if i < 0 then acc else go (i - 1) (Array.unsafe_get v.data i :: acc) in
   go (v.len - 1) []

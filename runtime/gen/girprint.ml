@@ -141,6 +141,16 @@ let prim (p : C.prim) (args : string list) : string =
     | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
     | C.PInsRows ts, [ t; l ] -> Printf.sprintf "Rt.vec_insert %s %s %s" (cmp_row ts) t l
     | C.PRowCmp ts, [ a; b ] -> Printf.sprintf "Rt.sign (%s %s %s)" (cmp_row ts) a b
+    | C.PBsearch (n, upper), [ t; k ] ->
+        let op = if upper then "<=" else "<" in
+        let below =
+          if n = 0 then "(fun _ -> true)"
+          else
+            let x = fresh "f" in
+            Printf.sprintf "(fun %s -> compare %s %s %s 0)" (row_pat (List.init n (fun j -> if j = 0 then x else "_"))) x k op
+        in
+        Printf.sprintf "Rt.bsearch %s %s" below t
+    | C.PRBsearch ts, [ t; k ] -> Printf.sprintf "Rt.bsearch (fun r -> %s r %s < 0) %s" (cmp_row ts) k t
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
     | C.PLen, [ a ] -> "Rt.vlen " ^ a

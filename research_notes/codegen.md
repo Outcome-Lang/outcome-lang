@@ -84,6 +84,9 @@ so nothing on a default path uses it.
 - `GirProof` (M1), building up to the program theorem:
   - plans: `cg_cols_ok`, `bsearch_ok`, `cand_ok`, `cg_plan_ok` (a compiled
     plan computes `Plan.gexec` over the table source, binary search included);
+    binary search is the primitive `PBsearch` (`Gir.gbs`), and `gbs_spec`
+    (where the predicate holds on a prefix, the search returns its length)
+    with `gbs_rows` (the same on the rows' values) gives `bsearch_ok`;
   - rules: `cg_rule_ok` (plain rules and aggregates: sorted pairs, groups);
   - head tables: `cg_merge_ok`, `cg_head_ok`, `cg_heads_ok` (each rule's rows
     sorted, then merged: strictly sorted and exactly the derived facts);
@@ -111,7 +114,8 @@ so nothing on a default path uses it.
     relations loads to tables that stand for it) and **`genc_dump_spec`**
     (tables that stand for a state dump to it).
   - `GirInPlace` (M5): `rbsearch_ok`, `mem_row_ok` (binary search over whole
-    rows finds exactly the members of a strictly sorted table), `not_in_ok`,
+    rows, `PRBsearch`, through `gbs_rows`, finds exactly the members of a
+    strictly sorted table), `not_in_ok`,
     `cgh_next_ok`; **`genh_tick_spec`**, `genh_load_spec`, `genh_dump_spec`
     (as for `genc`).
   - `GirFrame` (M5): `geval_erase` (evaluation commutes with forgetting
@@ -156,6 +160,15 @@ existing extraction:
      `value_eqb` (native forms are injective, so structural equality is the
      same).
    - `x / 2` prints as `x asr 1` (exactly `Z.div x 2` on every OCaml int);
+   - a chain of `OConcat`s prints as one `String.concat ""` over its operands,
+     all bound first, left to right (string concatenation is associative, and
+     each operand is evaluated, and can bail, exactly as in the chain);
+   - `OEscape` prints as `Rt.escape`;
+   - `PBsearch n upper` prints as `Rt.bsearch` with `below` the row's first
+     column `compare`d with the key (`< 0`, or `<= 0` for the upper bound;
+     `fun _ -> true` for rows with no columns), `PRBsearch ts` with the
+     row's typed comparator `< 0`: `Gir.first_below` and `Gir.row_below` on
+     the values the natives stand for;
    - the main tuple's components are bound in order, the table results last,
      so nothing reads a carried table after `PInsRows` has changed it;
    - a value `GRef l rows` is carried table `l`'s physical vector, a `GA` a
@@ -175,7 +188,13 @@ existing extraction:
    `vto_list`); `vec_insert` as `PInsRows`: it checks the precondition
    (rows strictly sorted, none in the table, by binary search, which is
    `gmem` on a strictly sorted table) before changing anything, then merges
-   from the back into the vector, growing its capacity by doubling.
+   from the back into the vector, growing its capacity by doubling;
+   `escape` as the core's `escape` (two passes: the result's length, then
+   the bytes; checked against `Oc_core.escape` on 200000 random strings in
+   gen_agrees); `bsearch` as `Gir.gbs` from 0 to the length with 64 halvings
+   (an integer loop; the search itself and its correctness, `gbs_spec`, are
+   in Rocq: the binary searches that were GIR loops are now this one
+   primitive, so the printer prints no search of its own).
 3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
    function is used only for the entry point (`Exec`, `Step`, `Load`,
    `Dump`) and the program it was printed for (structural equality on the

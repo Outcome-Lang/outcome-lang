@@ -218,6 +218,51 @@ Fixpoint gminus (cmp : gv -> gv -> comparison) (a : list gv) : list gv -> list g
         end
   end.
 
+(** Binary search over [t] between [lo] and [hi]: the first index where
+    [below] fails, when it holds on a prefix; at most [fuel] halvings. The
+    printed code's [Rt.bsearch] is this function. *)
+Fixpoint gbs (fuel : nat) (below : gv -> bool) (t : list gv) (lo hi : nat) : option nat :=
+  match fuel with
+  | O => None
+  | S f =>
+      if Nat.ltb lo hi then
+        let m := Nat.div2 (lo + hi) in
+        match nth_error t m with
+        | Some x => if below x then gbs f below t (S m) hi else gbs f below t lo m
+        | None => None
+        end
+      else Some lo
+  end.
+
+(** The halvings a search may take: 64, more than any table's length has
+    bits. Opaque, so that no proof ever unfolds a search over a table it
+    does not know (both branches of every halving recur, and fully unfolded
+    the search is exponential in this number); extraction still sees 64. *)
+Definition bs_fuel : nat.
+Proof. exact 64. Qed.
+
+(** A row below a key by its first column (or not above it, for the upper
+    bound); a row with no columns counts as below. *)
+Definition first_below (upper : bool) (k x : gv) : bool :=
+  match x with
+  | GT [] => true
+  | GT (x0 :: _) =>
+      match dec x0, dec k with
+      | Some a, Some b => match value_cmp a b with Lt => true | Eq => upper | Gt => false end
+      | _, _ => false
+      end
+  | _ => false
+  end.
+
+(** A row below a key row. *)
+Definition row_below (k x : gv) : bool := match row_cmp x k with Lt => true | _ => false end.
+
+(** The rows of a table, carried or not. *)
+Definition tab_rows (g : gv) : option (list gv) := match g with GA t | GRef _ t => Some t | _ => None end.
+
+Definition bs_result (r : option nat) : option gv :=
+  match r with Some lo => if in_range (Z.of_nat lo) then Some (GI (Z.of_nat lo)) else None | None => None end.
+
 (** Membership, by the comparison. *)
 Definition gmem (cmp : gv -> gv -> comparison) (x : gv) (l : list gv) : bool :=
   existsb (fun y => match cmp x y with Eq => true | _ => false end) l.
@@ -242,7 +287,11 @@ Inductive prim : Type :=
 | PRowDec (ts : list ty)    (* a native row -> a fact's arguments *)
 | PInsRows (ts : list ty)   (* a table with rows it does not have, strictly sorted: their [gmerge];
                                the printed code inserts them in place (carried tables only) *)
-| PRowCmp (ts : list ty).   (* [row_cmp] of two rows as -1, 0, 1 *)
+| PRowCmp (ts : list ty)    (* [row_cmp] of two rows as -1, 0, 1 *)
+| PBsearch (n : nat) (upper : bool)
+                            (* in a table of [n]-column rows sorted by first column, the number of rows
+                               below a key ([gbs], [first_below]) *)
+| PRBsearch (ts : list ty). (* in a sorted table of rows, the number below a row ([gbs], [row_below]) *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -287,6 +336,10 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       else None
   | PRowCmp _, [GT x; GT y] =>
       match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end
+  | PBsearch _ upper, [tg; k] =>
+      match tab_rows tg with Some t => bs_result (gbs bs_fuel (first_below upper k) t 0 (length t)) | None => None end
+  | PRBsearch _, [tg; k] =>
+      match tab_rows tg with Some t => bs_result (gbs bs_fuel (row_below k) t 0 (length t)) | None => None end
   | PRowDec ts, [GT gs] =>
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
   | _, _ => None
@@ -450,6 +503,22 @@ Proof. intros. cbn [geval]. evals_gevals. reflexivity. Qed.
 Lemma geval_prim : forall G rho p es,
   geval G rho (XPrim p es) = match gevals G rho es with Some vs => prim_sem p vs | None => None end.
 Proof. intros. cbn [geval]. evals_gevals. reflexivity. Qed.
+
+(** The searches on a table and a key (stated, so proofs need not reduce
+    [prim_sem]). *)
+Lemma prim_bsearch : forall n u tg k, prim_sem (PBsearch n u) [tg; k] =
+  match tab_rows tg with Some t => bs_result (gbs bs_fuel (first_below u k) t 0 (length t)) | None => None end.
+Proof. reflexivity. Qed.
+
+Lemma prim_rbsearch : forall ts tg k, prim_sem (PRBsearch ts) [tg; k] =
+  match tab_rows tg with Some t => bs_result (gbs bs_fuel (row_below k) t 0 (length t)) | None => None end.
+Proof. reflexivity. Qed.
+
+Lemma prim_bsearch_GA : forall n u t k, prim_sem (PBsearch n u) [GA t; k] = bs_result (gbs bs_fuel (first_below u k) t 0 (length t)).
+Proof. reflexivity. Qed.
+
+Lemma prim_rbsearch_GA : forall ts t k, prim_sem (PRBsearch ts) [GA t; k] = bs_result (gbs bs_fuel (row_below k) t 0 (length t)).
+Proof. reflexivity. Qed.
 
 (** [XRange] as a right fold over a list of indices. *)
 Definition range_go (G rho : list gv) (b : ge) (h : Z) (vi : gv) : nat -> option gv :=
