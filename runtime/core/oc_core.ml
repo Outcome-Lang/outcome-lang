@@ -17860,13 +17860,6 @@ let cand_rule_s cU dl chs r =
        | _ -> [])
     | None -> []) (seq 0 (length r.body))
 
-(** val ivm_out_cs : rmap -> rule list -> db -> db -> db **)
-
-let ivm_out_cs m rs o c =
-  fst
-    (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
-      (fresh (norm o) c))
-
 (** val ivm_agg_ok : rule -> bool **)
 
 let ivm_agg_ok r =
@@ -18764,6 +18757,28 @@ let citick cp fuel ps inputs =
   then citick_go cp fuel ps inputs
   else itick_full cp.cp_ip fuel ps inputs
 
+(** val rm_add_s : db -> rmap -> rmap **)
+
+let rm_add_s fs m =
+  fold_left rm_merge (key_runs rel_key fs) m
+
+(** val old_out : rmap -> rel list -> db **)
+
+let old_out m hs =
+  match uniq hs with
+  | [] -> norm (flat_map (rfacts m) [])
+  | h :: l0 ->
+    (match l0 with
+     | [] -> rfacts m h
+     | r :: l1 -> norm (flat_map (rfacts m) (h :: (r :: l1))))
+
+(** val ivm_out_cs2 : rmap -> rule list -> db -> db -> db **)
+
+let ivm_out_cs2 m rs on c =
+  fst
+    (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
+      (fresh on c))
+
 (** val agg_one : rule list -> bool **)
 
 let agg_one = function
@@ -18839,7 +18854,10 @@ let stratum_ivm fuel sp prs _ d m dlf =
                  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
                          (fun _ -> None)
                          (fun _ -> Some
-                         (rm_add (ivm_out_cs m1 sp.sp_rules o c) m1))
+                         (rm_add_s
+                           (ivm_out_cs2 m1 sp.sp_rules
+                             (old_out m sp.sp_heads) c)
+                           m1))
                          fuel)
             else (match sp.sp_rules with
                   | [] -> stratum_mp fuel sp prs m0
@@ -18880,6 +18898,12 @@ let cdl p m c x =
   match cfind x c with
   | Some d -> d
   | None -> dl1 p m x
+
+(** val dl1s : rmap -> rmap -> rel -> db **)
+
+let dl1s p m x =
+  let o = rm_get p (VStr x) in
+  let n0 = rm_get m (VStr x) in app (fresh o n0) (fresh n0 o)
 
 (** val np_reads : nplan -> rel list **)
 
@@ -18946,7 +18970,7 @@ let rec run_strata_ivm_r fuel rd i sps dS d p m c =
             in
             run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps'
               (ds_add rd ch dS) (rs_add_all ch d) p m1
-              (app (map (fun h -> (h, (dl1 p m1 h))) (uniq ch)) c)
+              (app (map (fun h -> (h, (dl1s p m1 h))) (uniq ch)) c)
           | None -> None)
     else run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps' dS d p m c
 

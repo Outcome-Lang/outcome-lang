@@ -586,7 +586,7 @@ Proof.
       pose proof (IH (S i) (ds_add rd (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) DS)
                     (rs_add_all (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) D)
                     P T1 M1 m1
-                    (map (fun h => (h, Ivm.dl1 P m1 h)) (uniq (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp))) ++ c)
+                    (map (fun h => (h, dl1s P m1 h)) (uniq (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp))) ++ c)
                     Ht1 (tab_ext_trans _ _ _ Hx Hx1) HA1) as R.
       destruct (irun _ _ _ _ _ _) as [[T' M']|]; destruct (run_strata_ivm_r _ _ _ _ _ _ _ _ _) as [m'|]; try exact R.
       destruct R as [Ht' [Hx' HA']]. split; [exact Ht' |]. split; [exact (tab_ext_trans _ _ _ Hx1 Hx') | exact HA'].

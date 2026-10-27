@@ -5254,8 +5254,6 @@ val recheck_m : rmap -> rule -> fact -> bool
 val cand_rule_s :
   (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db
 
-val ivm_out_cs : rmap -> rule list -> db -> db -> db
-
 val ivm_agg_ok : rule -> bool
 
 val grp_vals : env list -> rule -> expr -> value list -> value list
@@ -5759,6 +5757,12 @@ val citick_go :
 val citick :
   cplan -> int -> pstate -> db -> (((pstate * db) * db) * db) option
 
+val rm_add_s : db -> rmap -> rmap
+
+val old_out : rmap -> rel list -> db
+
+val ivm_out_cs2 : rmap -> rule list -> db -> db -> db
+
 val agg_one : rule list -> bool
 
 val at_least : int -> 'a1 list -> bool
@@ -5778,6 +5782,8 @@ val stratum_ivm :
 val cfind : rel -> (rel * db) list -> db option
 
 val cdl : rmap -> rmap -> (rel * db) list -> rel -> db
+
+val dl1s : rmap -> rmap -> rel -> db
 
 val np_reads : nplan -> rel list
 
