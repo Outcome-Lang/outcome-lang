@@ -30,13 +30,16 @@ let () =
   | None -> prerr_endline ("olgen: the generator does not cover " ^ file); exit 1
   | Some g ->
       let carried =
-        match Oc_core.genc fuel p.Elab.prog with
-        | Some k ->
-            Some (k.Oc_core.gk_step, k.Oc_core.gk_load, k.Oc_core.gk_dump, List.length k.Oc_core.gk_rels,
-                  List.length k.Oc_core.gk_states)
-        | None -> None
+        List.filter_map
+          (fun k ->
+            Option.map
+              (fun k ->
+                (k.Oc_core.gk_step, k.Oc_core.gk_load, k.Oc_core.gk_dump, List.length k.Oc_core.gk_rels,
+                 List.length k.Oc_core.gk_states))
+              k)
+          [ Oc_core.genc fuel p.Elab.prog; Oc_core.genh fuel p.Elab.prog ]
       in
-      let text = Girprint.program ~source:(Filename.basename file) ?carried ?rt g.Oc_core.gc_prog (List.length g.Oc_core.gc_rels) in
+      let text = Girprint.program ~source:(Filename.basename file) ~carried ?rt g.Oc_core.gc_prog (List.length g.Oc_core.gc_rels) in
       let oc = open_out_bin out in
       output_string oc text;
       close_out oc

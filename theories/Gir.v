@@ -214,6 +214,10 @@ Fixpoint gminus (cmp : gv -> gv -> comparison) (a : list gv) : list gv -> list g
         end
   end.
 
+(** Membership, by the comparison. *)
+Definition gmem (cmp : gv -> gv -> comparison) (x : gv) (l : list gv) : bool :=
+  existsb (fun y => match cmp x y with Eq => true | _ => false end) l.
+
 (** ** Primitives *)
 
 Inductive prim : Type :=
@@ -231,7 +235,9 @@ Inductive prim : Type :=
 | PLen                      (* array length *)
 | PGet                      (* array element *)
 | PRowEnc (ts : list ty)    (* a fact's arguments (a list of boxed values) -> a native row *)
-| PRowDec (ts : list ty).   (* a native row -> a fact's arguments *)
+| PRowDec (ts : list ty)    (* a native row -> a fact's arguments *)
+| PInsRows (ts : list ty).  (* a table with rows it does not have, strictly sorted: their [gmerge];
+                               the printed code inserts them in place (carried tables only) *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -265,6 +271,9 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       | Some vs => match row_enc ts vs with Some gs => Some (GT gs) | None => None end
       | None => None
       end
+  | PInsRows _, [GA t; GL ins] =>
+      if gsorted row_cmp ins && forallb (fun x => negb (gmem row_cmp x t)) ins then Some (GA (gmerge row_cmp t ins))
+      else None
   | PRowDec ts, [GT gs] =>
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
   | _, _ => None

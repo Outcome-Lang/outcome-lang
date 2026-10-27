@@ -6422,6 +6422,8 @@ val gmerge : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
 
 val gminus : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
 
+val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
+
 type prim =
 | PUn of unop
 | PBin of binop
@@ -6437,6 +6439,7 @@ type prim =
 | PGet
 | PRowEnc of ty list
 | PRowDec of ty list
+| PInsRows of ty list
 
 val raws : gv list -> value list option
 
@@ -6618,3 +6621,15 @@ val genc_load : gcodec -> db -> ctabs option
 val genc_dump : gcodec -> ctabs -> db option
 
 val genc_tick : gcodec -> ctabs -> db -> (((ctabs * db) * db) * db) option
+
+val rbsearch : int -> ge
+
+val mem_row : int -> ge
+
+val not_in : int -> ge -> ge
+
+val cgh_next :
+  cctx -> rule list -> (rel * (int * int)) list -> gstate -> (ge * (ge * ge))
+  list -> (gstate * (ge * (ge * ge)) list) option
+
+val genh : int -> prog -> gcodec option

@@ -20246,6 +20246,13 @@ let rec gminus cmp a = match a with
      | Gt -> mb b')
   in mb
 
+(** val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool **)
+
+let gmem cmp x l0 =
+  existsb (fun y -> match cmp x y with
+                    | Eq -> true
+                    | _ -> false) l0
+
 type prim =
 | PUn of unop
 | PBin of binop
@@ -20261,6 +20268,7 @@ type prim =
 | PGet
 | PRowEnc of ty list
 | PRowDec of ty list
+| PInsRows of ty list
 
 (** val raws : gv list -> value list option **)
 
@@ -20473,6 +20481,26 @@ let prim_sem p vs =
               | Some vs0 -> Some (GL0 (map (fun x -> GRaw x) vs0))
               | None -> None)
            | _ :: _ -> None)
+        | _ -> None))
+  | PInsRows _ ->
+    (match vs with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | GA0 t0 ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | GL0 ins2 ->
+                (match l1 with
+                 | [] ->
+                   if (&&) (gsorted row_cmp ins2)
+                        (forallb (fun x -> negb (gmem row_cmp x t0)) ins2)
+                   then Some (GA0 (gmerge row_cmp t0 ins2))
+                   else None
+                 | _ :: _ -> None)
+              | _ -> None))
         | _ -> None))
 
 type ge =
@@ -21594,3 +21622,166 @@ let genc_tick g tabs inputs =
     (facts_of g.gk_states (skipn (add no k) rows0))),
     (facts_of g.gk_outs (firstn no rows0)))
   | None -> None
+
+(** val rbsearch : int -> ge **)
+
+let rbsearch t0 =
+  XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XWhile ((XConst (GI
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))))))), (XTup ((XConst (GI
+    Big_int_Z.zero_big_int)) :: ((XPrim (PLen, ((XGlob t0) :: []))) :: []))),
+    (XPrim ((PBin OLt), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0,
+    (XVar 0))) :: ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)),
+    (Stdlib.Int.succ 0), (XVar 0))) :: [])))), (XLet0 ((XPrim ((PBin ODiv),
+    ((XPrim ((PBin OAdd), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0,
+    (XVar 0))) :: ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)),
+    (Stdlib.Int.succ 0), (XVar 0))) :: [])))) :: ((XConst (GI
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) :: [])))), (XIf0
+    ((XPrim ((PBin OLt), ((XPrim (PCmp, ((XPrim (PGet, ((XGlob t0) :: ((XVar
+    0) :: [])))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: [])))) :: ((XConst (GI Big_int_Z.zero_big_int)) :: [])))), (XTup
+    ((XPrim ((PBin OAdd), ((XVar 0) :: ((XConst (GI
+    Big_int_Z.unit_big_int)) :: [])))) :: ((XProj ((Stdlib.Int.succ
+    (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0), (XVar (Stdlib.Int.succ
+    0)))) :: []))), (XTup ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0,
+    (XVar (Stdlib.Int.succ 0)))) :: ((XVar 0) :: []))))))))))
+
+(** val mem_row : int -> ge **)
+
+let mem_row t0 =
+  XLet0 ((rbsearch t0), (XIf0 ((XPrim ((PBin OLt), ((XVar 0) :: ((XPrim
+    (PLen, ((XGlob t0) :: []))) :: [])))), (XPrim ((PBin OEq), ((XPrim (PCmp,
+    ((XPrim (PGet, ((XGlob t0) :: ((XVar 0) :: [])))) :: ((XVar
+    (Stdlib.Int.succ 0)) :: [])))) :: ((XConst (GI
+    Big_int_Z.zero_big_int)) :: [])))), (XConst (GB false)))))
+
+(** val not_in : int -> ge -> ge **)
+
+let not_in t0 l0 =
+  XFoldR (l0, XNil, (XIf0 ((mem_row t0), (XVar (Stdlib.Int.succ 0)), (XCons
+    ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
+
+(** val cgh_next :
+    cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+    (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option **)
+
+let rec cgh_next c rs hs s acc =
+  match hs with
+  | [] -> Some (s, acc)
+  | p :: hs' ->
+    let (h, p0) = p in
+    let (c0, i) = p0 in
+    obind (tyof c h) (fun ts ->
+      let rh = rules_of rs h in
+      if existsb (copy_n (length ts)) rh
+      then obind
+             (cg_merge (fun _ -> c) ts
+               (filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
+             (fun da ->
+             let gI = s.gs_ng in
+             let s1 =
+               add_def s
+                 (not_in c0 (XPrim ((PMergeRows ts),
+                   ((enc_rows i ts) :: (da :: [])))))
+             in
+             cgh_next c rs hs' s1
+               (app acc (((XPrim ((PInsRows ts), ((XGlob c0) :: ((XGlob
+                 gI) :: [])))), ((dec_rows (XGlob gI) ts), XNil)) :: [])))
+      else obind (cg_head c rs h XNil) (fun d ->
+             let gN = s.gs_ng in
+             cgh_next c rs hs' (add_def s d)
+               (app acc (((XGlob gN),
+                 ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
+                    ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
+                    c0) :: []))) :: [])))) ts),
+                 (dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList, ((XGlob
+                   c0) :: []))) :: ((XPrim (PToList, ((XGlob
+                   gN) :: []))) :: [])))) ts))) :: []))))
+
+(** val genh : int -> prog -> gcodec option **)
+
+let genh fuel p =
+  let d = p.decls in
+  let r = rsort (map (fun r -> r.rname) d) in
+  if negb ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
+  then None
+  else let n0 = length r in
+       obind
+         (all_some0
+           (map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0)) r))
+         (fun tys ->
+         let outs =
+           filter (fun r0 ->
+             match grole_of d r0 with
+             | Some r1 -> (match r1 with
+                           | Output -> true
+                           | _ -> false)
+             | None -> false) r
+         in
+         let states =
+           filter (fun r0 ->
+             match grole_of d r0 with
+             | Some r1 -> (match r1 with
+                           | State -> true
+                           | _ -> false)
+             | None -> false) r
+         in
+         let k = length states in
+         obind (all_some0 (map (lookup tys) states)) (fun stys ->
+           let cidx = combine states (seq n0 k) in
+           let ridx = combine r (seq 0 n0) in
+           obind (all_some0 (map (lookup ridx) states)) (fun sins ->
+             let c0 = { cc_tab = (combine r (seq (add n0 k) n0)); cc_ty =
+               tys }
+             in
+             let encs =
+               map (fun ir ->
+                 match lookup tys (fst ir) with
+                 | Some ts ->
+                   (match lookup cidx (fst ir) with
+                    | Some c ->
+                      XMatchL ((XGlob (snd ir)), (XGlob c), (XPrim (PArr,
+                        ((XPrim ((PMergeRows ts), ((XPrim (PToList, ((XGlob
+                        c) :: []))) :: ((enc_rows (snd ir) ts) :: [])))) :: []))))
+                    | None -> XPrim (PArr, ((enc_rows (snd ir) ts) :: [])))
+                 | None -> XBail) ridx
+             in
+             let s0 = { gs_defs = encs; gs_ng = (add (add n0 k) n0); gs_ctx =
+               c0 }
+             in
+             obind (cg_strata fuel s0 p.strata) (fun s1 ->
+               obind
+                 (cgh_next s1.gs_ctx p.next_rules
+                   (combine states (combine (seq n0 k) sins)) s1 [])
+                 (fun s2n ->
+                 let (s2, nexts) = s2n in
+                 obind
+                   (all_some0
+                     (map (fun r0 ->
+                       match tabof s2.gs_ctx r0 with
+                       | Some t0 ->
+                         (match lookup tys r0 with
+                          | Some ts -> Some (t0, ts)
+                          | None -> None)
+                       | None -> None) outs))
+                   (fun outt ->
+                   let step0 = { gp_defs = s2.gs_defs; gp_main = (XTup
+                     (app (map (fun tt -> dec_table (fst tt) (snd tt)) outt)
+                       (app (map (fun x -> fst (snd x)) nexts)
+                         (app (map (fun x -> snd (snd x)) nexts)
+                           (map fst nexts))))) }
+                   in
+                   let load = { gp_defs =
+                     (map (fun jt -> XPrim (PArr,
+                       ((enc_rows (fst jt) (snd jt)) :: [])))
+                       (combine (seq 0 k) stys));
+                     gp_main = (XTup (map (fun x -> XGlob x) (seq k k))) }
+                   in
+                   let dump = { gp_defs = []; gp_main = (XTup
+                     (map (fun jt -> dec_table (fst jt) (snd jt))
+                       (combine (seq 0 k) stys))) }
+                   in
+                   Some { gk_step = step0; gk_load = load; gk_dump = dump;
+                   gk_rels = r; gk_outs = outs; gk_states = states }))))))

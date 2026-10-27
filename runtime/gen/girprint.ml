@@ -138,10 +138,11 @@ let prim (p : C.prim) (args : string list) : string =
     | C.PMergeRows ts, [ a; b ] -> Printf.sprintf "Rt.merge %s %s %s" (cmp_row ts) a b
     | C.PMinusRows ts, [ a; b ] -> Printf.sprintf "Rt.minus %s %s %s" (cmp_row ts) a b
     | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
-    | C.PArr, [ l ] -> "Array.of_list " ^ l
-    | C.PToList, [ a ] -> "Array.to_list " ^ a
-    | C.PLen, [ a ] -> "Array.length " ^ a
-    | C.PGet, [ a; i ] -> Printf.sprintf "Rt.get %s %s" a i
+    | C.PInsRows ts, [ t; l ] -> Printf.sprintf "Rt.vec_insert %s %s %s" (cmp_row ts) t l
+    | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
+    | C.PToList, [ a ] -> "Rt.vto_list " ^ a
+    | C.PLen, [ a ] -> "Rt.vlen " ^ a
+    | C.PGet, [ a; i ] -> Printf.sprintf "Rt.vget %s %s" a i
     | C.PRowEnc ts, [ l ] -> Printf.sprintf "%s %s" (row_enc ts) l
     | C.PRowDec ts, [ r ] -> Printf.sprintf "%s %s" (row_dec ts) r
     | _ -> bail
@@ -227,19 +228,25 @@ let run_fn b name (p : C.gprog) nr nt nto =
    | C.XTup es ->
        let nrow = List.length es - nto in
        if nrow < 0 then raise (Unprintable "fewer results than tables");
-       let rs = List.filteri (fun i _ -> i < nrow) es and ts = List.filteri (fun i _ -> i >= nrow) es in
-       pr "      Some ([%s],\n        [%s])\n" (String.concat ";\n        " (List.map (expr !ng []) rs))
-         (String.concat "; " (List.map (fun e -> "Gir_hook.wrap (Obj.repr " ^ expr !ng [] e ^ ")") ts))
+       (* every component in order, each bound before the next is computed:
+          the table results come last, and one of them may insert rows into
+          a carried table in place ([PInsRows]), which nothing computed
+          after it reads *)
+       let names = List.map (fun _ -> fresh "m") es in
+       List.iter2 (fun x e -> pr "      let %s = %s in\n" x (expr !ng [] e)) names es;
+       let rs = List.filteri (fun i _ -> i < nrow) names and ts = List.filteri (fun i _ -> i >= nrow) names in
+       pr "      Some ([%s],\n        [%s])\n" (String.concat "; " rs)
+         (String.concat "; " (List.map (fun x -> "Gir_hook.wrap (Obj.repr " ^ x ^ ")") ts))
    | _ -> raise (Unprintable "main is not a tuple"));
   pr "    with Rt.Bail | Gir_hook.Not_native -> None)\n";
   pr "  | _ -> None\n\n"
 
-(* The module of a program's tick ([GirGen.gen], [ninputs] relations) and,
-   when given, its carried-state programs ([GirGen.genc]: step, load, dump,
-   for [nrels] relations of which [nstates] are state relations). Each
+(* The module of a program's tick ([GirGen.gen], [ninputs] relations) and
+   its carried-state programs ([GirGen.genc], [GirGen.genh]: each step,
+   load, dump, for [nrels] relations of which [nstates] are state relations). Each
    program is registered with Gir_hook, by the program it was printed from,
    with the function type its [GirGen.ir_*] hook expects. *)
-let program ~(source : string) ?carried ?rt (p : C.gprog) (ninputs : int) : string =
+let program ~(source : string) ?(carried = []) ?rt (p : C.gprog) (ninputs : int) : string =
   counter := 0;
   let b = Buffer.create 65536 in
   let pr fmt = Printf.bprintf b fmt in
@@ -251,17 +258,17 @@ let program ~(source : string) ?carried ?rt (p : C.gprog) (ninputs : int) : stri
   pr "let ir : Oc_core.gprog = Marshal.from_string %S 0\n\n" (Marshal.to_string p []);
   run_fn b "main" p ninputs 0 0;
   pr "let () = Gir_hook.register Gir_hook.Exec (Obj.repr ir) (fun x -> Obj.repr (Option.map fst (run_main (Obj.obj x) [])))\n\n";
-  (match carried with
-   | None -> ()
-   | Some ((step : C.gprog), (load : C.gprog), (dump : C.gprog), nrels, nstates) ->
-       pr "let ir_step : Oc_core.gprog = Marshal.from_string %S 0\n" (Marshal.to_string step []);
-       pr "let ir_load : Oc_core.gprog = Marshal.from_string %S 0\n" (Marshal.to_string load []);
-       pr "let ir_dump : Oc_core.gprog = Marshal.from_string %S 0\n\n" (Marshal.to_string dump []);
-       run_fn b "step" step nrels nstates nstates;
-       run_fn b "load" load nstates 0 nstates;
-       run_fn b "dump" dump 0 nstates 0;
-       pr "let () = Gir_hook.register Gir_hook.Step (Obj.repr ir_step) (fun x -> let (rows, tabs) = Obj.obj x in Obj.repr (run_step rows tabs))\n";
-       pr "let () = Gir_hook.register Gir_hook.Load (Obj.repr ir_load) (fun x -> Obj.repr (Option.map snd (run_load (Obj.obj x) [])))\n";
-       pr "let () = Gir_hook.register Gir_hook.Dump (Obj.repr ir_dump) (fun x -> Obj.repr (Option.map fst (run_dump [] (Obj.obj x))))\n\n");
+  List.iteri
+    (fun j ((step : C.gprog), (load : C.gprog), (dump : C.gprog), nrels, nstates) ->
+       pr "let ir_step%d : Oc_core.gprog = Marshal.from_string %S 0\n" j (Marshal.to_string step []);
+       pr "let ir_load%d : Oc_core.gprog = Marshal.from_string %S 0\n" j (Marshal.to_string load []);
+       pr "let ir_dump%d : Oc_core.gprog = Marshal.from_string %S 0\n\n" j (Marshal.to_string dump []);
+       run_fn b (Printf.sprintf "step%d" j) step nrels nstates nstates;
+       run_fn b (Printf.sprintf "load%d" j) load nstates 0 nstates;
+       run_fn b (Printf.sprintf "dump%d" j) dump 0 nstates 0;
+       pr "let () = Gir_hook.register Gir_hook.Step (Obj.repr ir_step%d) (fun x -> let (rows, tabs) = Obj.obj x in Obj.repr (run_step%d rows tabs))\n" j j;
+       pr "let () = Gir_hook.register Gir_hook.Load (Obj.repr ir_load%d) (fun x -> Obj.repr (Option.map snd (run_load%d (Obj.obj x) [])))\n" j j;
+       pr "let () = Gir_hook.register Gir_hook.Dump (Obj.repr ir_dump%d) (fun x -> Obj.repr (Option.map fst (run_dump%d [] (Obj.obj x))))\n\n" j j)
+    carried;
   pr "let registered = ()\n";
   Buffer.contents b

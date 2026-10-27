@@ -47,6 +47,62 @@ let repeat s n = Oc_core.str_repeat s (z n)
 (* arrays, never mutated *)
 let[@inline] get (a : 'a array) i = if i < 0 || i >= Array.length a then raise Bail else Array.unsafe_get a i
 
+(* tables ([Gir.GA]): vectors whose first [len] slots of [data] are the
+   table's rows. Only carried tables grow (vec_insert, at a commit); every
+   other table is built once (vec_of_list) and never changed. *)
+type 'a vec = { mutable data : 'a array; mutable len : int }
+
+let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; len = Array.length a }
+let[@inline] vlen (v : 'a vec) = v.len
+let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
+
+let vto_list (v : 'a vec) : 'a list =
+  let rec go i acc = if i < 0 then acc else go (i - 1) (Array.unsafe_get v.data i :: acc) in
+  go (v.len - 1) []
+
+(* [Gir.PInsRows]: rows [ins], strictly sorted and none of them in [v], merged
+   into [v] in place ([Gir.gmerge]); anything else bails before [v] changes.
+   Membership is by binary search, which is [Gir.gmem] on a strictly sorted
+   table (carried tables are). The merge runs from the back, so rows that go
+   after the last one (new keys, usually) cost no moves. *)
+let vec_insert (cmp : 'a -> 'a -> int) (v : 'a vec) (ins : 'a list) : 'a vec =
+  let rec sorted_ok = function x :: (y :: _ as t) -> cmp x y < 0 && sorted_ok t | _ -> true in
+  let mem x =
+    let rec go lo hi =
+      if lo >= hi then false
+      else
+        let mid = (lo + hi) lsr 1 in
+        let c = cmp (Array.unsafe_get v.data mid) x in
+        if c = 0 then true else if c < 0 then go (mid + 1) hi else go lo mid
+    in
+    go 0 v.len
+  in
+  if not (sorted_ok ins) || List.exists mem ins then raise Bail;
+  match ins with
+  | [] -> v
+  | x0 :: _ ->
+      let k = List.length ins and n = v.len in
+      if n + k > Array.length v.data then begin
+        let d = Array.make (max (n + k) (2 * Array.length v.data)) x0 in
+        Array.blit v.data 0 d 0 n;
+        v.data <- d
+      end;
+      let rec go i j = function
+        | [] -> ()
+        | x :: rest as l ->
+            if i >= 0 && cmp (Array.unsafe_get v.data i) x > 0 then begin
+              Array.unsafe_set v.data j (Array.unsafe_get v.data i);
+              go (i - 1) (j - 1) l
+            end
+            else begin
+              Array.unsafe_set v.data j x;
+              go i (j - 1) rest
+            end
+      in
+      go (n - 1) (n + k - 1) (List.rev ins);
+      v.len <- n + k;
+      v
+
 (* the strictly sorted, duplicate-free list of the elements ([Gir.sort_dedup]):
    as is when already strictly sorted *)
 let rec sorted cmp = function x :: (y :: _ as t) -> cmp x y < 0 && sorted cmp t | _ -> true
