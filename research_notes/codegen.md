@@ -254,6 +254,20 @@ Checks of the trusted base:
 | report-300x1500 | 580 | 355 | 207 | 208 | 21.4 |
 
 (gen column from before the runtime was pasted in; genc and genh with it.)
+
+Then two-pass escape and concatenation chains (b4a0077, "before" below) and
+binary search as the primitive (5b0ca95, "after"); same harness, the two
+builds alternated in one benchq sequence, medians of 3 (other projects'
+benchmarks were running on other cores):
+
+| benchmark | ist | genc before | genc after | genh before | genh after |
+|---|---|---|---|---|---|
+| todo-get-10 | 5.3 | 1.99 | 1.94 | 2.06 | 2.06 |
+| todo-get-100 | 48 | 21.8 | 20.6 | 21.7 | 21.2 |
+| todo-get-1000 | 640 | 224 | 210 | 216 | 219 |
+| todo-post-1000 | 21 | 14.5 | 14.4 | 0.54 | 0.51 |
+| reach-200 | 231 | 65.8 | 53.3 | 63.6 | 52.6 |
+| report-300x1500 | 640 | 222 | 193 | 228 | 194 |
 Responses checked against bench/rust's (size, fnv) by `suite.exe`. genh's
 todo-post posts a new item per tick (the tables change in place, so the
 identical tick cannot be replayed): the state grows from 1000 rows, each tick
