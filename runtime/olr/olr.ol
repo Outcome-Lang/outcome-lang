@@ -824,8 +824,11 @@ btag(b, y, "") :- box(b, y, _, kind), kind > 0.
 // Only a box with a vw or vh length reads the window's size: the others'
 // records stay as they are when it is resized, and so does what is worked
 // out from them alone.
+// (each distinct value tested once)
+view lvmvw(p: str, v0: str)
+lvmvw(p, v0) :- lvm(p, v0, v), contains(v, "vw") || contains(v, "vh").
 view vdep(b: str, y: int)
-vdep(b, y) :- pv(b, y, _, v), contains(v, "vw") || contains(v, "vh").
+vdep(b, y) :- sv3(b, y, p, v0), lvmvw(p, v0).
 view blr0(b: str, y: int, r: lrec_t)
 blr0(b, y, r) :- plist(b, y, l), box(b, y, _, kind), btag(b, y, t), not vdep(b, y), lrm(l, t, kind, r).
 // the layout records of the boxes' declarations (each worked out once,
