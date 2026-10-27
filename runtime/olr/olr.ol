@@ -1899,10 +1899,12 @@ cval(v) :- ipv(_, _, "color", v).
 cval(v) :- ppv(_, _, p, v), bside(p, _).
 view colv(v: str, k: (bool, int))
 colv(v, color(v)) :- cval(v).
+// (of the boxes with a border: only they draw one)
 view bcol(b: str, y: int, side: int, c: int)
-bcol(b, y, s, k.1) :- ppv(b, y, p, v), bside(p, s), lower(trim(v)) != "currentcolor", colv(v, k), k.0.
-bcol(b, y, s, c) :- box(b, y, _, _), bside(p, s), not ppv(b, y, p, _), fg(b, y, c).
-bcol(b, y, s, c) :- ppv(b, y, p, v), bside(p, s), lower(trim(v)) == "currentcolor", fg(b, y, c).
+bcol(b, y, s, k.1) :- ppv(b, y, p, v), bside(p, s), bw4(b, y, _, _, _, _), lower(trim(v)) != "currentcolor", colv(v, k),
+  k.0.
+bcol(b, y, s, c) :- bw4(b, y, _, _, _, _), bside(p, s), not ppv(b, y, p, _), fg(b, y, c).
+bcol(b, y, s, c) :- ppv(b, y, p, v), bside(p, s), bw4(b, y, _, _, _, _), lower(trim(v)) == "currentcolor", fg(b, y, c).
 
 view bw4(b: str, y: int, t: int, r: int, bo: int, l: int)
 bw4(b, y, r.bt, r.br, r.bb, r.bl) :- blr(b, y, r), r.bt + r.br + r.bb + r.bl > 0.
