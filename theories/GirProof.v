@@ -374,11 +374,6 @@ Proof. intros []; reflexivity. Qed.
 Lemma cmp_int_le : forall c, Z.leb (cmp_int c) 0 = match c with Gt => false | _ => true end.
 Proof. intros []; reflexivity. Qed.
 
-Definition bs_inv (gs : list gv) (vss : list (list value)) (upper : bool) (kv : value) (st : gv) : Prop :=
-  exists lo hi, st = GT [GI lo; GI hi] /\ (0 <= lo <= hi)%Z /\ (hi <= Z.of_nat (length gs))%Z /\
-    (forall i vs, nth_error vss i = Some vs -> (Z.of_nat i < lo)%Z -> below upper kv vs = true) /\
-    (forall i vs, nth_error vss i = Some vs -> (hi <= Z.of_nat i)%Z -> below upper kv vs = false).
-
 Lemma all_some_nth_error : forall {A B} (f : A -> option B) l ys i x,
   all_some (map f l) = Some ys -> nth_error l i = Some x -> exists y, f x = Some y /\ nth_error ys i = Some y.
 Proof.
@@ -394,65 +389,81 @@ Proof. intros. rewrite (all_some_length _ _ H), length_map. reflexivity. Qed.
 Lemma nth_error_Some_length' : forall {A} (l : list A) i x, nth_error l i = Some x -> i < length l.
 Proof. intros A l i x H. apply nth_error_Some. congruence. Qed.
 
-Lemma bs_step : forall G E T gs vss n upper kg kv st st',
-  nth_error G T = Some (GA gs) -> all_some (map row_args gs) = Some vss -> StronglySorted rlt vss ->
-  dec kg = Some kv -> bs_inv gs vss upper kv st ->
-  geval G (st :: kg :: E) (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]) = Some (GB true) ->
-  geval G (st :: kg :: E)
-    (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
-       (XIf (XPrim (PBin (if upper then OLe else OLt))
-               [XPrim PCmp [XProj n 0 (XPrim PGet [XGlob T; XVar 0]); XVar 2]; XConst (GI 0)])
-            (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
-            (XTup [XProj 2 0 (XVar 1); XVar 0]))) = Some st' ->
-  bs_inv gs vss upper kv st'.
+(** [gbs]: when [below] holds on a prefix of [t] and the search starts
+    with everything before [lo] below and nothing from [hi] on, its result
+    is the length of that prefix. *)
+Lemma gbs_spec : forall fuel (bel : gv -> bool) t lo hi r,
+  (forall i j xi xj, i < j -> nth_error t i = Some xi -> nth_error t j = Some xj -> bel xj = true -> bel xi = true) ->
+  lo <= hi <= length t ->
+  (forall i x, nth_error t i = Some x -> i < lo -> bel x = true) ->
+  (forall i x, nth_error t i = Some x -> hi <= i -> bel x = false) ->
+  gbs fuel bel t lo hi = Some r ->
+  r <= length t /\ forall i x, nth_error t i = Some x -> (i < r <-> bel x = true).
 Proof.
-  intros G E T gs vss n upper kg kv st st' HT Hv S Dk [lo [hi [-> [Hlo [Hhi [Hl Hr]]]]]] Hc Hb.
-  cbn in Hc. injection Hc as Hc. apply Z.ltb_lt in Hc.
-  cbn in Hb.
-  destruct (in_range (lo + hi)); [| discriminate]. cbn in Hb.
-  destruct (in_range ((lo + hi) / 2)) eqn:Rm; [| discriminate]. cbn in Hb.
-  rewrite HT in Hb. cbn in Hb.
-  assert (Hm : (lo <= (lo + hi) / 2 < hi)%Z)
-    by (split; [apply Z.div_le_lower_bound | apply Z.div_lt_upper_bound]; lia).
-  rewrite (proj2 (Z.leb_le 0 ((lo + hi) / 2))) in Hb by lia.
-  set (m := ((lo + hi) / 2)%Z) in *.
-  destruct (nth_error gs (Z.to_nat m)) as [x|] eqn:Ex; [| discriminate].
-  destruct (all_some_nth_error _ _ _ _ _ Hv Ex) as [vsm [Rx Nm]].
-  destruct x as [| | | | l | | | | | |]; try discriminate. cbn [row_args] in Rx.
-  destruct (Nat.eqb (length l) n); [| discriminate]. destruct l as [| g0 l']; [discriminate |].
-  apply decs_cons in Rx as [w [ws [-> [Dw Dws]]]].
-  cbn in Hb. rewrite Dw, Dk in Hb. cbn in Hb.
-  assert (Hbel : forall b, (if upper then Z.leb (cmp_int (value_cmp w kv)) 0 else Z.ltb (cmp_int (value_cmp w kv)) 0) = b ->
-                           below upper kv (w :: ws) = b).
-  { intros b <-. unfold below. destruct upper; [rewrite cmp_int_le | rewrite cmp_int_lt];
-      destruct (value_cmp w kv); reflexivity. }
-  destruct upper; cbn in Hb.
-  - destruct (Z.leb (cmp_int (value_cmp w kv)) 0) eqn:Et; cbn in Hb.
-    + destruct (in_range (m + 1)); [| discriminate]. cbn in Hb. injection Hb as <-.
-      pose proof (Hbel true eq_refl) as B.
-      exists (m + 1)%Z, hi. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [| exact Hr].
-      intros i vs Hi Hlt. destruct (PeanoNat.Nat.eq_dec i (Z.to_nat m)) as [-> | Hne].
-      * rewrite Nm in Hi. injection Hi as <-. exact B.
-      * exact (below_prefix _ _ vss i (Z.to_nat m) vs _ S ltac:(lia) Hi Nm B).
-    + injection Hb as <-. pose proof (Hbel false eq_refl) as B.
-      exists lo, m. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [exact Hl |].
-      intros i vs Hi Hge. destruct (PeanoNat.Nat.eq_dec i (Z.to_nat m)) as [-> | Hne].
-      * rewrite Nm in Hi. injection Hi as <-. exact B.
-      * destruct (below true kv vs) eqn:Bv; [| reflexivity].
-        rewrite (below_prefix _ _ vss (Z.to_nat m) i _ vs S ltac:(lia) Nm Hi Bv) in B. discriminate.
-  - destruct (Z.ltb (cmp_int (value_cmp w kv)) 0) eqn:Et; cbn in Hb.
-    + destruct (in_range (m + 1)); [| discriminate]. cbn in Hb. injection Hb as <-.
-      pose proof (Hbel true eq_refl) as B.
-      exists (m + 1)%Z, hi. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [| exact Hr].
-      intros i vs Hi Hlt. destruct (PeanoNat.Nat.eq_dec i (Z.to_nat m)) as [-> | Hne].
-      * rewrite Nm in Hi. injection Hi as <-. exact B.
-      * exact (below_prefix _ _ vss i (Z.to_nat m) vs _ S ltac:(lia) Hi Nm B).
-    + injection Hb as <-. pose proof (Hbel false eq_refl) as B.
-      exists lo, m. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [exact Hl |].
-      intros i vs Hi Hge. destruct (PeanoNat.Nat.eq_dec i (Z.to_nat m)) as [-> | Hne].
-      * rewrite Nm in Hi. injection Hi as <-. exact B.
-      * destruct (below false kv vs) eqn:Bv; [| reflexivity].
-        rewrite (below_prefix _ _ vss (Z.to_nat m) i _ vs S ltac:(lia) Nm Hi Bv) in B. discriminate.
+  intros fuel bel t. induction fuel as [|f IH]; intros lo hi r P Hb Hl Hr G; cbn [gbs] in G; [discriminate |].
+  destruct (Nat.ltb lo hi) eqn:Lh.
+  - apply PeanoNat.Nat.ltb_lt in Lh.
+    assert (Hm : lo <= Nat.div2 (lo + hi) < hi).
+    { pose proof (Nat.div2_odd (lo + hi)) as D. destruct (Nat.odd (lo + hi)); cbn [Nat.b2n] in D; lia. }
+    set (m := Nat.div2 (lo + hi)) in *.
+    destruct (nth_error t m) as [x|] eqn:Ex; [| discriminate].
+    destruct (bel x) eqn:Bx.
+    + apply (IH (S m) hi r P); [lia | | exact Hr | exact G].
+      intros i y Hi Hlt. destruct (PeanoNat.Nat.eq_dec i m) as [-> | Hne].
+      * rewrite Ex in Hi. injection Hi as <-. exact Bx.
+      * exact (P i m y x ltac:(lia) Hi Ex Bx).
+    + apply (IH lo m r P); [lia | exact Hl | | exact G].
+      intros i y Hi Hge. destruct (PeanoNat.Nat.eq_dec i m) as [-> | Hne].
+      * rewrite Ex in Hi. injection Hi as <-. exact Bx.
+      * destruct (bel y) eqn:By; [| reflexivity].
+        rewrite (P m i x y ltac:(lia) Ex Hi By) in Bx. discriminate.
+  - apply PeanoNat.Nat.ltb_ge in Lh. injection G as <-. split; [lia |].
+    intros i x Hi. split; [apply Hl, Hi |]. intros B.
+    destruct (Compare_dec.lt_dec i lo) as [L | L]; [exact L |].
+    rewrite (Hr i x Hi ltac:(lia)) in B. discriminate.
+Qed.
+
+(** The search prims ([PBsearch], [PRBsearch]) over a table, as [gbs]. *)
+Lemma bs_prim : forall (r : option nat) lo, bs_result r = Some (GI lo) -> exists n, r = Some n /\ lo = Z.of_nat n.
+Proof.
+  intros r lo H. unfold bs_result in H. destruct r as [n|]; [| discriminate].
+  destruct (in_range (Z.of_nat n)); [| discriminate]. injection H as <-. eauto.
+Qed.
+
+(** A search over the rows of a table, transported to their values. *)
+Lemma gbs_rows : forall (bel : gv -> bool) (vbel : list value -> bool) gs vss lo,
+  all_some (map row_args gs) = Some vss ->
+  (forall x vs, row_args x = Some vs -> bel x = vbel vs) ->
+  (forall i j vi vj, i < j -> nth_error vss i = Some vi -> nth_error vss j = Some vj -> vbel vj = true -> vbel vi = true) ->
+  bs_result (gbs bs_fuel bel gs 0 (length gs)) = Some (GI lo) ->
+  (0 <= lo <= Z.of_nat (length gs))%Z /\
+  forall i vs, nth_error vss i = Some vs -> ((Z.of_nat i < lo)%Z <-> vbel vs = true).
+Proof.
+  intros bel vbel gs vss lo Hv Hb P H. destruct (bs_prim _ _ H) as [r [G ->]].
+  assert (Lg : length vss = length gs) by exact (all_some_length' _ _ _ Hv).
+  assert (Tr : forall i x, nth_error gs i = Some x -> exists vs, nth_error vss i = Some vs /\ bel x = vbel vs).
+  { intros i x Hi. destruct (all_some_nth_error _ _ _ _ _ Hv Hi) as [vs [Rx Nv]]. exists vs. split; [exact Nv |]. apply Hb, Rx. }
+  apply gbs_spec in G as [Hr Hi].
+  - split; [lia |]. intros i vs Nv.
+    assert (Hl : i < length gs) by (rewrite <- Lg; eapply nth_error_Some_length'; eauto).
+    destruct (nth_error gs i) as [x|] eqn:Ex; [| apply nth_error_None in Ex; lia].
+    destruct (Tr i x Ex) as [vs' [Nv' B]]. rewrite Nv in Nv'. injection Nv' as <-.
+    rewrite <- B, <- (Hi i x Ex). lia.
+  - intros i j xi xj Hij Hi Hj B.
+    destruct (Tr i xi Hi) as [vi [Ni Bi]]. destruct (Tr j xj Hj) as [vj [Nj Bj]].
+    rewrite Bi. rewrite Bj in B. exact (P i j vi vj Hij Ni Nj B).
+  - lia.
+  - intros i x _ H'. lia.
+  - intros i x Hi H'. apply nth_error_Some_length' in Hi. lia.
+Qed.
+
+Lemma first_below_row : forall upper kg kv x vs, dec kg = Some kv -> row_args x = Some vs ->
+  first_below upper kg x = below upper kv vs.
+Proof.
+  intros upper kg kv x vs Dk Rx. destruct x as [| | | | l | | | | | |]; try discriminate. cbn [row_args] in Rx.
+  destruct l as [| g0 l']; cbn in Rx.
+  - injection Rx as <-. reflexivity.
+  - apply decs_cons in Rx as [w [ws [-> [Dw Dws]]]]. cbn. rewrite Dw, Dk. reflexivity.
 Qed.
 
 Theorem bsearch_ok : forall G E T gs vss n upper kg kv lo,
@@ -462,21 +473,9 @@ Theorem bsearch_ok : forall G E T gs vss n upper kg kv lo,
   (0 <= lo <= Z.of_nat (length gs))%Z /\
   forall i vs, nth_error vss i = Some vs -> ((Z.of_nat i < lo)%Z <-> below upper kv vs = true).
 Proof.
-  intros G E T gs vss n upper kg kv lo HT Hv S Dk Hg. unfold bsearch in Hg.
-  rewrite geval_proj in Hg. match type of Hg with context [geval ?a ?b ?w] => destruct (geval a b w) as [sf|] eqn:W; [| discriminate] end.
-  rewrite geval_while in W. cbn [geval] in W.
-  rewrite HT in W. cbn [prim_sem] in W.
-  destruct (in_range (Z.of_nat (length gs))) eqn:Rl; [| discriminate].
-  apply (while_inv G (kg :: E) _ _ (bs_inv gs vss upper kv)) in W.
-  - destruct W as [[lo' [hi' [-> [Hlo [Hhi [Hl Hr]]]]]] Hc].
-    cbn in Hg. injection Hg as <-. cbn in Hc. injection Hc as Hc. apply Z.ltb_ge in Hc.
-    split; [lia |]. intros i vs Hi. split; [apply Hl, Hi |].
-    intros Hb. destruct (Z_lt_le_dec (Z.of_nat i) lo') as [L | L]; [exact L |].
-    rewrite (Hr i vs Hi ltac:(lia)) in Hb. discriminate.
-  - exists 0%Z, (Z.of_nat (length gs)). split; [reflexivity |]. split; [lia |]. split; [lia |].
-    split; [intros i vs _ H; lia |].
-    intros i vs Hi H. exfalso. apply nth_error_Some_length' in Hi. rewrite (all_some_length' _ _ _ Hv) in Hi. lia.
-  - intros st st' Hinv Hc Hb. apply (bs_step G E T gs vss n upper kg kv st st' HT Hv S Dk Hinv Hc Hb).
+  intros G E T gs vss n upper kg kv lo HT Hv S Dk Hg. unfold bsearch in Hg. rewrite geval_prim in Hg.
+  cbn [gevals geval nth_error] in Hg. rewrite HT, prim_bsearch_GA in Hg.
+  apply (gbs_rows _ _ gs vss lo Hv (fun x vs => first_below_row upper kg kv x vs Dk) (fun i j vi vj => below_prefix upper kv vss i j vi vj S) Hg).
 Qed.
 
 (** ** The candidates of an atom *)

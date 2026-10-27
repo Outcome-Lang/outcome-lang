@@ -6423,6 +6423,18 @@ val gmerge : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
 
 val gminus : (gv -> gv -> comparison) -> gv list -> gv list -> gv list
 
+val gbs : int -> (gv -> bool) -> gv list -> int -> int -> int option
+
+val bs_fuel : int
+
+val first_below : bool -> gv -> gv -> bool
+
+val row_below : gv -> gv -> bool
+
+val tab_rows : gv -> gv list option
+
+val bs_result : int option -> gv option
+
 val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
 
 type prim =
@@ -6442,6 +6454,8 @@ type prim =
 | PRowDec of ty list
 | PInsRows of ty list
 | PRowCmp of ty list
+| PBsearch of int * bool
+| PRBsearch of ty list
 
 val raws : gv list -> value list option
 

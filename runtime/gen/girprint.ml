@@ -104,7 +104,7 @@ let unop (o : C.unop) a =
   | C.ONeg -> "Rt.neg " ^ a
   | C.OStrLen -> "String.length " ^ a
   | C.OShow -> "string_of_int " ^ a
-  | C.OEscape -> "Oc_core.escape " ^ a
+  | C.OEscape -> "Rt.escape " ^ a
   | C.OJoin -> "String.concat \"\" " ^ a
   | C.OParseInt -> "Rt.parse_int " ^ a
   | C.OChars -> "Rt.chars " ^ a
@@ -141,6 +141,16 @@ let prim (p : C.prim) (args : string list) : string =
     | C.PRowEq, [ a; b ] -> Printf.sprintf "%s = %s" a b
     | C.PInsRows ts, [ t; l ] -> Printf.sprintf "Rt.vec_insert %s %s %s" (cmp_row ts) t l
     | C.PRowCmp ts, [ a; b ] -> Printf.sprintf "Rt.sign (%s %s %s)" (cmp_row ts) a b
+    | C.PBsearch (n, upper), [ t; k ] ->
+        let op = if upper then "<=" else "<" in
+        let below =
+          if n = 0 then "(fun _ -> true)"
+          else
+            let x = fresh "f" in
+            Printf.sprintf "(fun %s -> compare %s %s %s 0)" (row_pat (List.init n (fun j -> if j = 0 then x else "_"))) x k op
+        in
+        Printf.sprintf "Rt.bsearch %s %s" below t
+    | C.PRBsearch ts, [ t; k ] -> Printf.sprintf "Rt.bsearch (fun r -> %s r %s < 0) %s" (cmp_row ts) k t
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
     | C.PLen, [ a ] -> "Rt.vlen " ^ a
@@ -152,6 +162,12 @@ let prim (p : C.prim) (args : string list) : string =
   "(" ^ String.concat "" (List.map2 (fun x a -> Printf.sprintf "let %s = %s in " x a) xs args) ^ body ^ ")"
 
 (* ---- expressions: [ng] globals, locals named by [env] ---- *)
+
+(* the operands of a chain of concatenations, in order *)
+let rec concat_args (e : C.ge) : C.ge list =
+  match e with
+  | C.XPrim (C.PBin C.OConcat, [ a; b ]) -> concat_args a @ concat_args b
+  | e -> [ e ]
 
 let rec expr (ng : int) (env : string list) (e : C.ge) : string =
   let ex = expr ng env in
@@ -203,6 +219,13 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
   | C.XPrim (C.PBin C.ODiv, [ a; C.XConst (C.GI two) ]) when Big_int_Z.eq_big_int two (Big_int_Z.big_int_of_int 2) ->
       let x = fresh "a" in
       Printf.sprintf "(let %s = %s in %s asr 1)" x (ex a) x
+  (* a chain of concatenations, one String.concat: every operand bound in
+     GIR's order first (so any bail bails), then the result built once *)
+  | C.XPrim (C.PBin C.OConcat, [ _; _ ]) when List.length (concat_args e) > 2 ->
+      let args = concat_args e in
+      let xs = List.map (fun _ -> fresh "c") args in
+      let binds = String.concat "" (List.map2 (fun x a -> Printf.sprintf "let %s = %s in " x (ex a)) xs args) in
+      Printf.sprintf "(%sString.concat \"\" [%s])" binds (String.concat "; " xs)
   | C.XPrim (p, es) -> prim p (List.map ex es)
   | C.XBail -> bail
 

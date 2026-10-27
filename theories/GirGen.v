@@ -187,14 +187,7 @@ Definition key_code (ns : nat) (ks : keys) : option (option ge) :=
 (** Binary search in table [T] (rows of [n] columns, sorted), with the key
     as local 0: the first row whose first column is at least the key
     ([upper = false]) or greater than it ([upper = true]). *)
-Definition bsearch (T n : nat) (upper : bool) : ge :=
-  XProj 2 0 (XWhile (XConst (GI 64)) (XTup [XConst (GI 0); XPrim PLen [XGlob T]])
-    (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)])
-    (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
-      (XIf (XPrim (PBin (if upper then OLe else OLt))
-              [XPrim PCmp [XProj n 0 (XPrim PGet [XGlob T; XVar 0]); XVar 2]; XConst (GI 0)])
-           (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
-           (XTup [XProj 2 0 (XVar 1); XVar 0])))).
+Definition bsearch (T n : nat) (upper : bool) : ge := XPrim (PBsearch n upper) [XGlob T; XVar 0].
 
 (** The index range of an atom's candidates. *)
 Definition cand_range (T n : nat) (kx : option ge) : ge * ge :=
@@ -724,13 +717,7 @@ Definition genc_tick (g : gcodec) (tabs : ctabs) (inputs : db) : option (ctabs *
     table. *)
 
 (** The first index whose row is not below the row at local 0 (lower bound). *)
-Definition rbsearch (T : nat) (ts : list ty) : ge :=
-  XProj 2 0 (XWhile (XConst (GI 64)) (XTup [XConst (GI 0); XPrim PLen [XGlob T]])
-    (XPrim (PBin OLt) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)])
-    (XLet (XPrim (PBin ODiv) [XPrim (PBin OAdd) [XProj 2 0 (XVar 0); XProj 2 1 (XVar 0)]; XConst (GI 2)])
-      (XIf (XPrim (PBin OLt) [XPrim (PRowCmp ts) [XPrim PGet [XGlob T; XVar 0]; XVar 2]; XConst (GI 0)])
-           (XTup [XPrim (PBin OAdd) [XVar 0; XConst (GI 1)]; XProj 2 1 (XVar 1)])
-           (XTup [XProj 2 0 (XVar 1); XVar 0])))).
+Definition rbsearch (T : nat) (ts : list ty) : ge := XPrim (PRBsearch ts) [XGlob T; XVar 0].
 
 (** Whether table [T] has the row at local 0. *)
 Definition mem_row (T : nat) (ts : list ty) : ge :=
