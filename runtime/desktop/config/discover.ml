@@ -28,10 +28,12 @@ let () =
     write "cxx_flags.sexp" (cxx @ [ "-DWEBVIEW_EDGE" ]);
     write "link_flags.sexp"
       (List.concat_map (fun l -> [ "-cclib"; l ])
-         [ "-lole32"; "-lshell32"; "-lshlwapi"; "-luser32"; "-lversion"; "-ladvapi32"; "-lcomctl32"; "-lws2_32" ]
+         [ "-lole32"; "-lshell32"; "-lshlwapi"; "-luser32"; "-lversion"; "-ladvapi32"; "-lcomctl32"; "-lws2_32";
+           "-ld2d1"; "-ldwrite"; "-lwindowscodecs"; "-luuid" ]
       (* the C++ runtime in the executable, not beside it (flexlink resolves
          symbols itself, so it gets the archive) *)
-      @ List.concat_map (fun l -> [ "-cclib"; l ]) (List.map windows_path [ cxx_lib "libstdc++.a" ]))
+      @ List.concat_map (fun l -> [ "-cclib"; l ]) (List.map windows_path [ cxx_lib "libstdc++.a" ])
+      @ [ "-cclib"; "-lpthread" ])
   end
   else if Sys.file_exists "/System/Library/CoreServices" then begin
     write "c_flags.sexp" [];

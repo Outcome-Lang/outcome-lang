@@ -107,7 +107,9 @@ psel(ri, si, s1) :- pblock(ri, pre, _), (si, s) in enumerate(split_top(pre, ",")
 
 view pselp(ri: int, si: int,
            p: (conds: list<(int, str, str, str)>, combs: list<(int, str)>, n: int, spec: int, pe: str))
-pselp(ri, si, selector(s)) :- psel(ri, si, s).
+// (selectors of pseudo-elements olr does not draw, as ::-webkit-scrollbar-thumb
+// or ::placeholder, are left out: they would only be matched and ranked)
+pselp(ri, si, p) :- psel(ri, si, s), p = selector(s), p.pe == "" || p.pe == "before" || p.pe == "after".
 
 view pdecl(ri: int, di: int, prop: str, value: str, imp: bool)
 pdecl(ri, di, d.0, d.1.0, d.1.1) :- pblock(ri, _, body), (di, s) in enumerate(split_top(body, ";")), d = decl(s), d.0 != "".
@@ -251,6 +253,16 @@ cand(k, y, ri, si, ci) :- kc(ri, si, ci, "tag", a), etag(k, y, a), not cdyn(ri, 
 cand(k, y, ri, si, ci) :- kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _), not cdyn(ri, si).
 cand(k, y, ri, si, ci) :- kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y), not cdyn(ri, si).
 
+// a compound of one condition that its candidates already meet (an id, a
+// class, a tag, an attribute that is there): its candidates match
+view ncond(ri: int, si: int, ci: int, n: int)
+ncond(ri, si, ci, count()) :- ccond(ri, si, ci, _, _, _, _).
+view onecond(ri: int, si: int, ci: int)
+onecond(ri, si, ci) :- ncond(ri, si, ci, 1), kc(ri, si, ci, ty, _), ty == "id" || ty == "class" || ty == "tag" || ty == "attr".
+// the others are tried condition by condition
+view tcand(k: str, y: int, ri: int, si: int, ci: int)
+tcand(k, y, ri, si, ci) :- cand(k, y, ri, si, ci), not onecond(ri, si, ci).
+
 fn attr_match(op: str, have: str, want: str) =
   if op == "attr=" then have == want
   else if op == "attr~=" then fold words(have) from false with (w, b) => b || w == want
@@ -271,34 +283,35 @@ cc(ri, si, ci, j, true, ity, line1(ab), line2(ab)) :- ccond(ri, si, ci, j, "not"
 
 // an element a compound is tried on meets its condition j (before a :not)
 view meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "any", _, _).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "any", _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
-meets(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
   not etext(k, y, _).
 
 view holds(k: str, y: int, ri: int, si: int, ci: int, j: int)
-holds(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, false, _, _, _), meets(k, y, ri, si, ci, j).
-holds(k, y, ri, si, ci, j) :- cand(k, y, ri, si, ci), cc(ri, si, ci, j, true, _, _, _), not meets(k, y, ri, si, ci, j).
+holds(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, false, _, _, _), meets(k, y, ri, si, ci, j).
+holds(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, true, _, _, _), not meets(k, y, ri, si, ci, j).
 
 view fails(k: str, y: int, ri: int, si: int, ci: int)
-fails(k, y, ri, si, ci) :- cand(k, y, ri, si, ci), ccond(ri, si, ci, j, _, _, _), not holds(k, y, ri, si, ci, j).
+fails(k, y, ri, si, ci) :- tcand(k, y, ri, si, ci), ccond(ri, si, ci, j, _, _, _), not holds(k, y, ri, si, ci, j).
 
 // (by element first: a selector's compounds are checked against an element's ancestors)
 view good(k: str, y: int, ri: int, si: int, ci: int)
-good(k, y, ri, si, ci) :- cand(k, y, ri, si, ci), not fails(k, y, ri, si, ci).
+good(k, y, ri, si, ci) :- cand(k, y, ri, si, ci), onecond(ri, si, ci).
+good(k, y, ri, si, ci) :- tcand(k, y, ri, si, ci), not fails(k, y, ri, si, ci).
 
 // compounds 0..i of selector (ri, si) match with (sk, sy) as the subject,
 // compound i at (k, y): one relation per compound (selectors of more than
@@ -314,24 +327,31 @@ rel_by(">", k, y, ak, ay) :- par(k, y, ak, ay).
 rel_by(" ", k, y, ak, ay) :- anc(k, y, ak, ay).
 rel_by("+", k, y, ak, ay) :- prevsib(k, y, ak, ay).
 rel_by("~", k, y, ak, ay) :- earlier(k, y, ak, ay).
+// (the same keyed by the related element: a dynamic chain goes down from it)
+view rel_of(c: str, ak: str, ay: int, k: str, y: int)
+rel_of(c, ak, ay, k, y) :- rel_by(c, k, y, ak, ay).
 
+// the elements a compound matches, by selector (the next compound of a
+// chain is looked up among them, then checked against the combinator)
+view goodr(ri: int, si: int, ci: int, k: str, y: int)
+goodr(ri, si, ci, k, y) :- good(k, y, ri, si, ci), ci > 0.
 view chain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 chain0(ri, si, k, y, k, y) :- good(k, y, ri, si, 0).
 view chain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), rel_by(c, k, y, ak, ay),
-  good(ak, ay, ri, si, 1).
+chain1(ri, si, sk, sy, ak, ay) :- chain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), goodr(ri, si, 1, ak, ay),
+  rel_by(c, k, y, ak, ay).
 view chain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), rel_by(c, k, y, ak, ay),
-  good(ak, ay, ri, si, 2).
+chain2(ri, si, sk, sy, ak, ay) :- chain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), goodr(ri, si, 2, ak, ay),
+  rel_by(c, k, y, ak, ay).
 view chain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), rel_by(c, k, y, ak, ay),
-  good(ak, ay, ri, si, 3).
+chain3(ri, si, sk, sy, ak, ay) :- chain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), goodr(ri, si, 3, ak, ay),
+  rel_by(c, k, y, ak, ay).
 view chain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), rel_by(c, k, y, ak, ay),
-  good(ak, ay, ri, si, 4).
+chain4(ri, si, sk, sy, ak, ay) :- chain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), goodr(ri, si, 4, ak, ay),
+  rel_by(c, k, y, ak, ay).
 view chain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), rel_by(c, k, y, ak, ay),
-  good(ak, ay, ri, si, 5).
+chain5(ri, si, sk, sy, ak, ay) :- chain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), goodr(ri, si, 5, ak, ay),
+  rel_by(c, k, y, ak, ay).
 
 view matched(ri: int, si: int, k: str, y: int)
 matched(ri, si, k, y) :- crule(ri, si, _, _, 1), chain0(ri, si, k, y, _, _).
@@ -383,23 +403,33 @@ dfails(k, y, ri, si, ci) :- dcand(k, y, ri, si, ci), ccond(ri, si, ci, j, _, _, 
 view dgood(k: str, y: int, ri: int, si: int, ci: int)
 dgood(k, y, ri, si, ci) :- dcand(k, y, ri, si, ci), not dfails(k, y, ri, si, ci).
 
+view dgoodr(ri: int, si: int, ci: int, k: str, y: int)
+dgoodr(ri, si, ci, k, y) :- dgood(k, y, ri, si, ci), ci > 0.
 view dchain0(ri: int, si: int, sk: str, sy: int, k: str, y: int)
 dchain0(ri, si, k, y, k, y) :- dgood(k, y, ri, si, 0).
 view dchain1(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain1(ri, si, sk, sy, ak, ay) :- dchain0(ri, si, sk, sy, k, y), ccomb(ri, si, 0, c), rel_by(c, k, y, ak, ay),
-  dgood(ak, ay, ri, si, 1).
+dchain1(ri, si, k, y, ak, ay) :- dgoodr(ri, si, 1, ak, ay), ccomb(ri, si, 0, c), rel_of(c, ak, ay, k, y),
+  dgood(k, y, ri, si, 0).
+view dchain1e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
+dchain1e(k, y, ri, si, sk, sy) :- dchain1(ri, si, sk, sy, k, y).
 view dchain2(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain2(ri, si, sk, sy, ak, ay) :- dchain1(ri, si, sk, sy, k, y), ccomb(ri, si, 1, c), rel_by(c, k, y, ak, ay),
-  dgood(ak, ay, ri, si, 2).
+dchain2(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 2, ak, ay), ccomb(ri, si, 1, c), rel_of(c, ak, ay, k, y),
+  dchain1e(k, y, ri, si, sk, sy).
+view dchain2e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
+dchain2e(k, y, ri, si, sk, sy) :- dchain2(ri, si, sk, sy, k, y).
 view dchain3(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain3(ri, si, sk, sy, ak, ay) :- dchain2(ri, si, sk, sy, k, y), ccomb(ri, si, 2, c), rel_by(c, k, y, ak, ay),
-  dgood(ak, ay, ri, si, 3).
+dchain3(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 3, ak, ay), ccomb(ri, si, 2, c), rel_of(c, ak, ay, k, y),
+  dchain2e(k, y, ri, si, sk, sy).
+view dchain3e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
+dchain3e(k, y, ri, si, sk, sy) :- dchain3(ri, si, sk, sy, k, y).
 view dchain4(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain4(ri, si, sk, sy, ak, ay) :- dchain3(ri, si, sk, sy, k, y), ccomb(ri, si, 3, c), rel_by(c, k, y, ak, ay),
-  dgood(ak, ay, ri, si, 4).
+dchain4(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 4, ak, ay), ccomb(ri, si, 3, c), rel_of(c, ak, ay, k, y),
+  dchain3e(k, y, ri, si, sk, sy).
+view dchain4e(k: str, y: int, ri: int, si: int, sk: str, sy: int)
+dchain4e(k, y, ri, si, sk, sy) :- dchain4(ri, si, sk, sy, k, y).
 view dchain5(ri: int, si: int, sk: str, sy: int, k: str, y: int)
-dchain5(ri, si, sk, sy, ak, ay) :- dchain4(ri, si, sk, sy, k, y), ccomb(ri, si, 4, c), rel_by(c, k, y, ak, ay),
-  dgood(ak, ay, ri, si, 5).
+dchain5(ri, si, sk, sy, ak, ay) :- dgoodr(ri, si, 5, ak, ay), ccomb(ri, si, 4, c), rel_of(c, ak, ay, k, y),
+  dchain4e(k, y, ri, si, sk, sy).
 
 view dmatched(ri: int, si: int, k: str, y: int)
 dmatched(ri, si, k, y) :- crule(ri, si, _, _, 1), dchain0(ri, si, k, y, _, _).
@@ -421,8 +451,16 @@ applies(k, y, "", x.0, r, x.1) :- eattr(k, y, "style", s), (di, d0) in enumerate
   d.0 != "", (j, x) in enumerate(longhands(d.0, d.1.0)),
   r = (if d.1.1 then 1000000000000000 else 0) + 10000000000000 + di * 100 + j.
 
-view best(prop: str, k: str, y: int, pe: str, rank: int)
-best(prop, k, y, pe, max(r)) :- applies(k, y, pe, prop, r, _).
+// what wins without :hover, :active and :focus, worked out apart from them
+// (the pointer moving changes only which of these a dynamic rule overrides):
+// an element's declarations as one list, sorted by property and rank, and
+// the last of each property (ranks are unique: rule and order are in them)
+view decls(k: str, y: int, pe: str, l: list<(str, (int, str))>)
+decls(k, y, pe, collect((prop, (r, v)))) :- applies(k, y, pe, prop, r, v).
+fn winners(l: list<(str, (int, str))>) =
+  (fold l from ("", nil<(str, (int, str))>) with (x, acc) => if x.0 == acc.0 then acc else (x.0, x :: acc.1)).1.
+view sbest(k: str, y: int, pe: str, prop: str, rank: int, value: str)
+sbest(k, y, pe, x.0, x.1.0, x.1.1) :- decls(k, y, pe, l), x in winners(l).
 
 // the same of the dynamic selectors
 view dapplies(k: str, y: int, pe: str, prop: str, rank: int, value: str)
@@ -433,16 +471,25 @@ dbest(prop, k, y, pe, max(r)) :- dapplies(k, y, pe, prop, r, _).
 
 // where a dynamic declaration wins
 view dover(k: str, y: int, pe: str, prop: str)
-dover(k, y, pe, prop) :- dbest(prop, k, y, pe, r), best(prop, k, y, pe, r0), r > r0.
-dover(k, y, pe, prop) :- dbest(prop, k, y, pe, _), not best(prop, k, y, pe, _).
+dover(k, y, pe, prop) :- dbest(prop, k, y, pe, r), sbest(k, y, pe, prop, r0, _), r > r0.
+dover(k, y, pe, prop) :- dbest(prop, k, y, pe, _), not sbest(k, y, pe, prop, _, _).
 
-// what wins without :hover, :active and :focus, worked out apart from them
-// (the pointer moving changes only which of these a dynamic rule overrides)
-view swin(k: str, y: int, pe: str, prop: str, value: str)
-swin(k, y, pe, prop, v) :- applies(k, y, pe, prop, r, v), best(prop, k, y, pe, r).
+// what a dynamic declaration overrides with
+view dwin(k: str, y: int, pe: str, prop: str, value: str)
+dwin(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(prop, k, y, pe, r), dover(k, y, pe, prop).
+// The winners apart for paint properties (pwin) and the others (win): a
+// :hover that changes only paint (as most do) leaves win, and all that is
+// worked out from it, as they were.
+view doverl(k: str, y: int, pe: str, prop: str)
+doverl(k, y, pe, prop) :- dover(k, y, pe, prop), !paint_prop(prop).
+view dwinl(k: str, y: int, pe: str, prop: str, value: str)
+dwinl(k, y, pe, prop, v) :- dwin(k, y, pe, prop, v), !paint_prop(prop).
 view win(k: str, y: int, pe: str, prop: str, value: str)
-win(k, y, pe, prop, v) :- swin(k, y, pe, prop, v), not dover(k, y, pe, prop).
-win(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(prop, k, y, pe, r), dover(k, y, pe, prop).
+win(k, y, pe, prop, v) :- sbest(k, y, pe, prop, _, v), !paint_prop(prop), not doverl(k, y, pe, prop).
+win(k, y, pe, prop, v) :- dwinl(k, y, pe, prop, v).
+view pwin(k: str, y: int, pe: str, prop: str, value: str)
+pwin(k, y, pe, prop, v) :- sbest(k, y, pe, prop, _, v), paint_prop(prop), not dover(k, y, pe, prop).
+pwin(k, y, pe, prop, v) :- dwin(k, y, pe, prop, v), paint_prop(prop).
 
 // ---------- the pointer and the focus, as :hover, :active, :focus read them ----------
 
@@ -574,15 +621,15 @@ fn paint_prop(p: str) =
   || p == "background-clip" || p == "text-shadow" || p == "color-scheme" || starts_with(p, "-webkit-")
   || starts_with(p, "transition-") || starts_with(p, "animation-").
 
-view decl_any(b: str, y: int, p: str, v: str)
-decl_any(k, y, p, v) :- box(k, y, k, 0), win(k, y, "", p, v).
-decl_any(b, y, p, v) :- box(b, y, k, 1), win(k, y, "before", p, v).
-decl_any(b, y, p, v) :- box(b, y, k, 3), win(k, y, "after", p, v).
 
 view bdecl(b: str, y: int, p: str, v: str)
-bdecl(b, y, p, v) :- decl_any(b, y, p, v), !paint_prop(p).
+bdecl(k, y, p, v) :- box(k, y, k, 0), win(k, y, "", p, v).
+bdecl(b, y, p, v) :- box(b, y, k, 1), win(k, y, "before", p, v).
+bdecl(b, y, p, v) :- box(b, y, k, 3), win(k, y, "after", p, v).
 view pdecl0(b: str, y: int, p: str, v: str)
-pdecl0(b, y, p, v) :- decl_any(b, y, p, v), paint_prop(p).
+pdecl0(k, y, p, v) :- box(k, y, k, 0), pwin(k, y, "", p, v).
+pdecl0(b, y, p, v) :- box(b, y, k, 1), pwin(k, y, "before", p, v).
+pdecl0(b, y, p, v) :- box(b, y, k, 3), pwin(k, y, "after", p, v).
 
 // custom properties, where an element declares them
 view cvar(k: str, y: int, name: str, v: str)
@@ -615,15 +662,14 @@ fn has_var(v: str) =
   (fold chars(v) from ("", "", "", false) with (c, acc) =>
      (c, acc.0, acc.1.0, acc.1.1.1 || (c == "v" && acc.0 == "a" && acc.1.0 == "r" && acc.1.1.0 == "("))).1.1.1.
 
-view sv0(b: str, y: int, p: str, v: str)
-sv0(b, y, p, v) :- bdecl(b, y, p, v).
-view vf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf1(b, y, p, f) :- sv0(b, y, p, v), svm1(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
+// layout values: a value with a var() goes through up to three substitutions
+// (each distinct value worked out once); one without is final as declared
 view sv0v(v: str)
-sv0v(v) :- sv0(_, _, _, v).
+sv0v(v) :- bdecl(_, _, _, v).
 view svm1(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 svm1(v, first_var(v)) :- sv0v(v), has_var(v).
+view vf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+vf1(b, y, p, f) :- bdecl(b, y, p, v), svm1(v, f).
 view vneed1(k: str, y: int, name: str)
 vneed1(k, y, f.name) :- vf1(b, y, _, f), f.found, box(b, y, k, _).
 view vcand1(k: str, y: int, name: str, d: int, v: str)
@@ -633,19 +679,17 @@ view vdeep1(k: str, y: int, name: str, d: int)
 vdeep1(k, y, name, max(d)) :- vcand1(k, y, name, d, _).
 view vval1(k: str, y: int, name: str, v: str)
 vval1(k, y, name, v) :- vcand1(k, y, name, d, v), vdeep1(k, y, name, d).
-view sv1(b: str, y: int, p: str, v: str)
-sv1(b, y, p, v) :- sv0(b, y, p, v), not svm1(v, _).
-sv1(b, y, p, v) :- vf1(b, y, p, f), !f.found, sv0(b, y, p, v).
-sv1(b, y, p, f.pre ++ v ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _), vval1(k, y, f.name, v).
-sv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _),
+view sv1x(b: str, y: int, p: str, v: str)
+sv1x(b, y, p, v) :- vf1(b, y, p, f), !f.found, bdecl(b, y, p, v).
+sv1x(b, y, p, f.pre ++ v ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _), vval1(k, y, f.name, v).
+sv1x(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf1(b, y, p, f), f.found, box(b, y, k, _),
   not vval1(k, y, f.name, _).
-view vf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf2(b, y, p, f) :- sv1(b, y, p, v), svm2(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
 view sv1v(v: str)
-sv1v(v) :- sv1(_, _, _, v).
+sv1v(v) :- sv1x(_, _, _, v).
 view svm2(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 svm2(v, first_var(v)) :- sv1v(v), has_var(v).
+view vf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+vf2(b, y, p, f) :- sv1x(b, y, p, v), svm2(v, f).
 view vneed2(k: str, y: int, name: str)
 vneed2(k, y, f.name) :- vf2(b, y, _, f), f.found, box(b, y, k, _).
 view vcand2(k: str, y: int, name: str, d: int, v: str)
@@ -655,19 +699,17 @@ view vdeep2(k: str, y: int, name: str, d: int)
 vdeep2(k, y, name, max(d)) :- vcand2(k, y, name, d, _).
 view vval2(k: str, y: int, name: str, v: str)
 vval2(k, y, name, v) :- vcand2(k, y, name, d, v), vdeep2(k, y, name, d).
-view sv2(b: str, y: int, p: str, v: str)
-sv2(b, y, p, v) :- sv1(b, y, p, v), not svm2(v, _).
-sv2(b, y, p, v) :- vf2(b, y, p, f), !f.found, sv1(b, y, p, v).
-sv2(b, y, p, f.pre ++ v ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _), vval2(k, y, f.name, v).
-sv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _),
+view sv2x(b: str, y: int, p: str, v: str)
+sv2x(b, y, p, v) :- vf2(b, y, p, f), !f.found, sv1x(b, y, p, v).
+sv2x(b, y, p, f.pre ++ v ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _), vval2(k, y, f.name, v).
+sv2x(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf2(b, y, p, f), f.found, box(b, y, k, _),
   not vval2(k, y, f.name, _).
-view vf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-vf3(b, y, p, f) :- sv2(b, y, p, v), svm3(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
 view sv2v(v: str)
-sv2v(v) :- sv2(_, _, _, v).
+sv2v(v) :- sv2x(_, _, _, v).
 view svm3(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 svm3(v, first_var(v)) :- sv2v(v), has_var(v).
+view vf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+vf3(b, y, p, f) :- sv2x(b, y, p, v), svm3(v, f).
 view vneed3(k: str, y: int, name: str)
 vneed3(k, y, f.name) :- vf3(b, y, _, f), f.found, box(b, y, k, _).
 view vcand3(k: str, y: int, name: str, d: int, v: str)
@@ -677,22 +719,25 @@ view vdeep3(k: str, y: int, name: str, d: int)
 vdeep3(k, y, name, max(d)) :- vcand3(k, y, name, d, _).
 view vval3(k: str, y: int, name: str, v: str)
 vval3(k, y, name, v) :- vcand3(k, y, name, d, v), vdeep3(k, y, name, d).
-view sv3(b: str, y: int, p: str, v: str)
-sv3(b, y, p, v) :- sv2(b, y, p, v), not svm3(v, _).
-sv3(b, y, p, v) :- vf3(b, y, p, f), !f.found, sv2(b, y, p, v).
-sv3(b, y, p, f.pre ++ v ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _), vval3(k, y, f.name, v).
-sv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _),
+view sv3x(b: str, y: int, p: str, v: str)
+sv3x(b, y, p, v) :- vf3(b, y, p, f), !f.found, sv2x(b, y, p, v).
+sv3x(b, y, p, f.pre ++ v ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _), vval3(k, y, f.name, v).
+sv3x(b, y, p, f.pre ++ f.fallback ++ f.post) :- vf3(b, y, p, f), f.found, box(b, y, k, _),
   not vval3(k, y, f.name, _).
+view sv3(b: str, y: int, p: str, v: str)
+sv3(b, y, p, v) :- bdecl(b, y, p, v), not svm1(v, _).
+sv3(b, y, p, v) :- sv1x(b, y, p, v), not svm2(v, _).
+sv3(b, y, p, v) :- sv2x(b, y, p, v), not svm3(v, _).
+sv3(b, y, p, v) :- sv3x(b, y, p, v).
 
-view psv0(b: str, y: int, p: str, v: str)
-psv0(b, y, p, v) :- pdecl0(b, y, p, v).
-view pvf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf1(b, y, p, f) :- psv0(b, y, p, v), psvm1(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
+// paint values: a value with a var() goes through up to three substitutions
+// (each distinct value worked out once); one without is final as declared
 view psv0v(v: str)
-psv0v(v) :- psv0(_, _, _, v).
+psv0v(v) :- pdecl0(_, _, _, v).
 view psvm1(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 psvm1(v, first_var(v)) :- psv0v(v), has_var(v).
+view pvf1(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf1(b, y, p, f) :- pdecl0(b, y, p, v), psvm1(v, f).
 view pvneed1(k: str, y: int, name: str)
 pvneed1(k, y, f.name) :- pvf1(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand1(k: str, y: int, name: str, d: int, v: str)
@@ -702,19 +747,17 @@ view pvdeep1(k: str, y: int, name: str, d: int)
 pvdeep1(k, y, name, max(d)) :- pvcand1(k, y, name, d, _).
 view pvval1(k: str, y: int, name: str, v: str)
 pvval1(k, y, name, v) :- pvcand1(k, y, name, d, v), pvdeep1(k, y, name, d).
-view psv1(b: str, y: int, p: str, v: str)
-psv1(b, y, p, v) :- psv0(b, y, p, v), not psvm1(v, _).
-psv1(b, y, p, v) :- pvf1(b, y, p, f), !f.found, psv0(b, y, p, v).
-psv1(b, y, p, f.pre ++ v ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _), pvval1(k, y, f.name, v).
-psv1(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _),
+view psv1x(b: str, y: int, p: str, v: str)
+psv1x(b, y, p, v) :- pvf1(b, y, p, f), !f.found, pdecl0(b, y, p, v).
+psv1x(b, y, p, f.pre ++ v ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _), pvval1(k, y, f.name, v).
+psv1x(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf1(b, y, p, f), f.found, box(b, y, k, _),
   not pvval1(k, y, f.name, _).
-view pvf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf2(b, y, p, f) :- psv1(b, y, p, v), psvm2(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
 view psv1v(v: str)
-psv1v(v) :- psv1(_, _, _, v).
+psv1v(v) :- psv1x(_, _, _, v).
 view psvm2(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 psvm2(v, first_var(v)) :- psv1v(v), has_var(v).
+view pvf2(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf2(b, y, p, f) :- psv1x(b, y, p, v), psvm2(v, f).
 view pvneed2(k: str, y: int, name: str)
 pvneed2(k, y, f.name) :- pvf2(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand2(k: str, y: int, name: str, d: int, v: str)
@@ -724,19 +767,17 @@ view pvdeep2(k: str, y: int, name: str, d: int)
 pvdeep2(k, y, name, max(d)) :- pvcand2(k, y, name, d, _).
 view pvval2(k: str, y: int, name: str, v: str)
 pvval2(k, y, name, v) :- pvcand2(k, y, name, d, v), pvdeep2(k, y, name, d).
-view psv2(b: str, y: int, p: str, v: str)
-psv2(b, y, p, v) :- psv1(b, y, p, v), not psvm2(v, _).
-psv2(b, y, p, v) :- pvf2(b, y, p, f), !f.found, psv1(b, y, p, v).
-psv2(b, y, p, f.pre ++ v ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _), pvval2(k, y, f.name, v).
-psv2(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _),
+view psv2x(b: str, y: int, p: str, v: str)
+psv2x(b, y, p, v) :- pvf2(b, y, p, f), !f.found, psv1x(b, y, p, v).
+psv2x(b, y, p, f.pre ++ v ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _), pvval2(k, y, f.name, v).
+psv2x(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf2(b, y, p, f), f.found, box(b, y, k, _),
   not pvval2(k, y, f.name, _).
-view pvf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
-pvf3(b, y, p, f) :- psv2(b, y, p, v), psvm3(v, f).
-// the values with a var() (each worked out once, however many boxes have it)
 view psv2v(v: str)
-psv2v(v) :- psv2(_, _, _, v).
+psv2v(v) :- psv2x(_, _, _, v).
 view psvm3(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 psvm3(v, first_var(v)) :- psv2v(v), has_var(v).
+view pvf3(b: str, y: int, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
+pvf3(b, y, p, f) :- psv2x(b, y, p, v), psvm3(v, f).
 view pvneed3(k: str, y: int, name: str)
 pvneed3(k, y, f.name) :- pvf3(b, y, _, f), f.found, box(b, y, k, _).
 view pvcand3(k: str, y: int, name: str, d: int, v: str)
@@ -746,12 +787,16 @@ view pvdeep3(k: str, y: int, name: str, d: int)
 pvdeep3(k, y, name, max(d)) :- pvcand3(k, y, name, d, _).
 view pvval3(k: str, y: int, name: str, v: str)
 pvval3(k, y, name, v) :- pvcand3(k, y, name, d, v), pvdeep3(k, y, name, d).
-view psv3(b: str, y: int, p: str, v: str)
-psv3(b, y, p, v) :- psv2(b, y, p, v), not psvm3(v, _).
-psv3(b, y, p, v) :- pvf3(b, y, p, f), !f.found, psv2(b, y, p, v).
-psv3(b, y, p, f.pre ++ v ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _), pvval3(k, y, f.name, v).
-psv3(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _),
+view psv3x(b: str, y: int, p: str, v: str)
+psv3x(b, y, p, v) :- pvf3(b, y, p, f), !f.found, psv2x(b, y, p, v).
+psv3x(b, y, p, f.pre ++ v ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _), pvval3(k, y, f.name, v).
+psv3x(b, y, p, f.pre ++ f.fallback ++ f.post) :- pvf3(b, y, p, f), f.found, box(b, y, k, _),
   not pvval3(k, y, f.name, _).
+view psv3(b: str, y: int, p: str, v: str)
+psv3(b, y, p, v) :- pdecl0(b, y, p, v), not psvm1(v, _).
+psv3(b, y, p, v) :- psv1x(b, y, p, v), not psvm2(v, _).
+psv3(b, y, p, v) :- psv2x(b, y, p, v), not psvm3(v, _).
+psv3(b, y, p, v) :- psv3x(b, y, p, v).
 
 // a box's values, shorthands' parts taken
 view pv(b: str, y: int, p: str, v: str)
@@ -1704,6 +1749,9 @@ ay(b, y, sum(yy)) :- axy(b, y, a, ay, _, yy).
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
 geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), tsx(b, y, tx), tsy(b, y, ty).
 geo(b, y, x, yy, w, h) :- rel(b, y, _, _, w, h), ax(b, y, x), ay(b, y, yy), not tsx(b, y, _).
+// (benchmarks) where each element's box is, by its kind and key
+output elgeo(k: str, y: int, x: int, yy: int, w: int, h: int)
+elgeo(k, y, x, yy, w, h) :- geo(k, y, x, yy, w, h), box(k, y, k, 0).
 
 // ---------- layers ----------
 //
@@ -1752,7 +1800,7 @@ clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cx0(b, y, x0), cy0(b, y, y0), cx
 // declaration above (or on) the box
 fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" || p == "pointer-events".
 view ipa(b: str, y: int, a: str, ay: int, p: str, d: int, v: str)
-ipa(b, y, a, ay, p, d, v) :- bdesc(a, ay, b, y), ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d).
+ipa(b, y, a, ay, p, d, v) :- ppv(a, ay, p, v), paint_inherited(p), v != "inherit", bdepth(a, ay, d), bdesc(a, ay, b, y).
 view ipc(b: str, y: int, p: str, d: int, v: str)
 ipc(b, y, p, d, v) :- ipa(b, y, _, _, p, d, v).
 view ipd(b: str, y: int, p: str, d: int)
@@ -1941,16 +1989,37 @@ last_line(b, y, max(i)) :- tline(b, y, i, _, _, _, _).
 // ---------- the pointer, the keyboard and the app ----------
 
 input glyph(rid: int, font: int, g: str, w: int)   // a glyph's width, 1/1000 em, in one of the host's fonts
-// the inputs without their tick id: each tick's copy equals the last one's
-// when the page has not changed, so nothing worked out from them is again
+// the inputs without their tick id. The host sends the page (and the glyph
+// widths) when they change, with page_sent (glyphs_sent) even if empty; a
+// tick without them has the last ones, kept.
+input page_sent(rid: int)
+input glyphs_sent(rid: int)
+view page_in(n: int)
+page_in(1) :- page_sent(_).
+page_in(1) :- pnode(_, _, _, _, _, _, _).
+view glyphs_in(n: int)
+glyphs_in(1) :- glyphs_sent(_).
+glyphs_in(1) :- glyph(_, _, _, _).
 view pn(k: str, y: int, pk: str, py: int, pos: int, tag: str)
 pn(k, y, pk, py, pos, t) :- pnode(_, k, y, pk, py, pos, t).
+pn(k, y, pk, py, pos, t) :- st_pn(k, y, pk, py, pos, t), not page_in(1).
 view pa(k: str, y: int, n: str, v: str)
 pa(k, y, n, v) :- pattr(_, k, y, n, v).
+pa(k, y, n, v) :- st_pa(k, y, n, v), not page_in(1).
 view pt(k: str, y: int, s: str)
 pt(k, y, s) :- ptext(_, k, y, s).
+pt(k, y, s) :- st_pt(k, y, s), not page_in(1).
 view gl(f: int, g: str, w: int)
 gl(f, g, w) :- glyph(_, f, g, w).
+gl(f, g, w) :- st_gl(f, g, w), not glyphs_in(1).
+state st_pn(k: str, y: int, pk: str, py: int, pos: int, tag: str)
+next st_pn(k, y, pk, py, pos, t) :- pn(k, y, pk, py, pos, t).
+state st_pa(k: str, y: int, n: str, v: str)
+next st_pa(k, y, n, v) :- pa(k, y, n, v).
+state st_pt(k: str, y: int, s: str)
+next st_pt(k, y, s) :- pt(k, y, s).
+state st_gl(f: int, g: str, w: int)
+next st_gl(f, g, w) :- gl(f, g, w).
 input mouse(rid: int, x: int, y: int)              // the pointer moved to (x, y), px
 input press(rid: int, x: int, y: int)              // the main button went down there
 input release(rid: int, x: int, y: int)            // and came up
@@ -2005,22 +2074,38 @@ lvy1(a, ay, min(v)) :- lvc(a, ay, _, _, _, v).
 view lvis(a: str, ay: int, x0: int, y0: int, x1: int, y1: int)
 lvis(a, ay, x0, y0, x1, y1) :- lvx0(a, ay, x0), lvy0(a, ay, y0), lvx1(a, ay, x1), lvy1(a, ay, y1).
 
-view under(b: str, y: int, z: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
-under(b, y, z, px0, py0, x, yy, w, h, x0, y0, x1, y1) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1),
-  not ldepth(b, y, _), not ipv(b, y, "pointer-events", "none"),
-  px0 >= x, px0 < x + w, py0 >= yy, py0 < yy + h, px0 >= x0, px0 < x1, py0 >= y0, py0 < y1.
-under(b, y, z, px0, py0 + s, x, yy, w, h, x0, y0, x1, y1) :- at(px0, py0), drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1),
-  blayer(b, y, lk, ly), lvis(lk, ly, vx0, vy0, vx1, vy1), soff(b, y, s), not ipv(b, y, "pointer-events", "none"),
-  px0 >= vx0, px0 < vx1, py0 >= vy0, py0 < vy1,
-  px0 >= x, px0 < x + w, py0 + s >= yy, py0 + s < yy + h, px0 >= x0, px0 < x1, py0 + s >= y0, py0 + s < y1.
+// The box under the pointer, against the boxes as last drawn (as a browser
+// hit-tests its last layout): each box's rectangle where the pointer hits it
+// on the screen (inside its clips, and in a layer inside what the layers
+// let through, the layer's scroll taken off), kept for the next tick.
+view hrect(b: str, y: int, z: int, x0: int, y0: int, x1: int, y1: int)
+hrect(b, y, z, max2(x, cx0), max2(yy, cy0), min2(x + w, cx1), min2(yy + h, cy1)) :-
+  drawn(b, y, z, x, yy, w, h, _, cx0, cy0, cx1, cy1), not ldepth(b, y, _), not ipv(b, y, "pointer-events", "none").
+hrect(b, y, z, max2(max2(x, cx0), vx0), max2(max2(yy - s, cy0 - s), vy0), min2(min2(x + w, cx1), vx1),
+      min2(min2(yy + h - s, cy1 - s), vy1)) :-
+  drawn(b, y, z, x, yy, w, h, _, cx0, cy0, cx1, cy1), blayer(b, y, lk, ly), lvis(lk, ly, vx0, vy0, vx1, vy1), soff(b, y, s),
+  not ipv(b, y, "pointer-events", "none").
+state lasthit(b: str, y: int, k: str, z: int, x0: int, y0: int, x1: int, y1: int)
+next lasthit(b, y, k, z, x0, y0, x1, y1) :- hrect(b, y, z, x0, y0, x1, y1), x0 < x1, y0 < y1, box(b, y, k, _).
+view under(b: str, y: int, k: str, z: int, px: int, py: int, x0: int, y0: int, x1: int, y1: int)
+under(b, y, k, z, px, py, x0, y0, x1, y1) :- at(px, py), lasthit(b, y, k, z, x0, y0, x1, y1),
+  px >= x0, px < x1, py >= y0, py < y1.
 view topz(z: int)
-topz(max(z)) :- under(_, _, z, _, _, _, _, _, _, _, _, _, _).
-view hit_at(b: str, y: int, px: int, py: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
-hit_at(b, y, px, py, x, yy, w, h, x0, y0, x1, y1) :- under(b, y, z, px, py, x, yy, w, h, x0, y0, x1, y1), topz(z).
+topz(max(z)) :- under(_, _, _, z, _, _, _, _, _, _).
 view hit(b: str, y: int)
-hit(b, y) :- hit_at(b, y, _, _, _, _, _, _, _, _, _, _).
+hit(b, y) :- under(b, y, _, z, _, _, _, _, _, _), topz(z).
 view hitel(k: str, y: int)
-hitel(k, y) :- hit(b, y), box(b, y, k, _).
+hitel(k, y) :- under(_, y, k, z, _, _, _, _, _, _), topz(z).
+view hnow(k: str, y: int)
+hnow(k, y) :- hitel(k, y).
+// where the boxes are now (drawn this tick): the box on top under the
+// pointer, to draw again at once when what is drawn moved under it
+view nunder(b: str, y: int, z: int)
+nunder(b, y, z) :- at(px, py), hrect(b, y, z, x0, y0, x1, y1), px >= x0, px < x1, py >= y0, py < y1.
+view ntop(z: int)
+ntop(max(z)) :- nunder(_, _, z).
+view nhit(b: str, y: int)
+nhit(b, y) :- nunder(b, y, z), ntop(z).
 
 // While the wheel turns, what is hovered stays as it was until the pointer
 // moves (as a browser does): restyling every row the list scrolls under the
@@ -2032,15 +2117,18 @@ hold_hover(1) :- wheeling(1), not mouse(_, _, _), not press(_, _, _), not releas
   not dblpress(_, _, _).
 next wheeling(1) :- hold_hover(1).
 
-next hovered(k, y) :- hitel(k, y), not hold_hover(1).
-next hovered(k, y) :- hovered(k, y), hold_hover(1), el(k, y).
+// the element hovered this tick (held while the wheel turns)
+view hovel(k: str, y: int)
+hovel(k, y) :- hnow(k, y), not hold_hover(1).
+hovel(k, y) :- hovered(k, y), hold_hover(1), el(k, y).
+next hovered(k, y) :- hovel(k, y).
 
 view selfanc(k: str, y: int, a: str, ay: int)
 selfanc(k, y, k, y) :- el(k, y).
 selfanc(k, y, a, ay) :- anc(k, y, a, ay).
 
 // :hover, :active, :focus and :focus-within, as last drawn
-hov(a, ay) :- hovered(k, y), selfanc(k, y, a, ay).
+hov(a, ay) :- hovel(k, y), selfanc(k, y, a, ay).
 act(a, ay) :- pressed(k, y), selfanc(k, y, a, ay).
 foc(k, y) :- focused(k, y).
 focw(a, ay) :- focused(k, y), selfanc(k, y, a, ay).
@@ -2235,8 +2323,8 @@ cursor("text") :- hit(b, y), box(b, y, k, _), textfield(k, y), not ipv(b, y, "cu
 
 // draw again at once: what is hovered, pressed or focused changed, so styles may have
 output again(n: int)
-again(1) :- hitel(k, y), not hovered(k, y), not hold_hover(1).
-again(1) :- hovered(k, y), not hitel(k, y), not hold_hover(1).
+again(1) :- nhit(b, y), not hit(b, y), not hold_hover(1).
+again(1) :- hit(b, y), not nhit(b, y), not hold_hover(1).
 again(1) :- press(_, _, _).
 again(1) :- release(_, _, _).
 again(1) :- leave(_).
@@ -2400,11 +2488,8 @@ always next focused(k, y) => fcand(k, y, _) || focused(k, y) || eattr(k, y, "aut
 
 // The box the pointer is on contains it, inside every clip above the box
 // (and only a box that is drawn, the last drawn there, is under it).
-always under(b, y, z, px, py, x, yy, w, h, x0, y0, x1, y1) =>
-  px >= x && px < x + w && py >= yy && py < yy + h && px >= x0 && px < x1 && py >= y0 && py < y1
-  && drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1).
-always hit_at(b, y, px, py, x, yy, w, h, x0, y0, x1, y1) =>
-  px >= x && px < x + w && py >= yy && py < yy + h && px >= x0 && px < x1 && py >= y0 && py < y1.
+always under(b, y, k, z, px, py, x0, y0, x1, y1) =>
+  px >= x0 && px < x1 && py >= y0 && py < y1 && lasthit(b, y, k, z, x0, y0, x1, y1).
 
 // A scroll offset is never negative.
 always next scrolled(b, y, off) => off >= 0.

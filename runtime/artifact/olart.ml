@@ -276,6 +276,15 @@ let sx_client = function
 let encode (a : t) : string = to_string (client_sx a)
 let decode (src : string) : t = sx_client (of_string src)
 
+(* A program as olr/olc_pack marshals it (decoded, its equal parts shared),
+   for a host that has it built in; its relation names interned as decode
+   interns them (unless a name is already, by another program). *)
+let unpack (bin : string) : t =
+  let a : t = Marshal.from_string bin 0 in
+  List.iter (fun (d : C.reldecl) -> if not (Hashtbl.mem names d.C.rname) then Hashtbl.add names d.C.rname d.C.rname)
+    a.prog.C.decls;
+  a
+
 (* ---------- desktop apps ----------
 
    A desktop app ([desktop "name" page "shell.html".]) is compiled and proved

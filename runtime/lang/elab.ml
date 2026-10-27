@@ -2230,7 +2230,8 @@ let proof_secs =
 let in_limit = ref false
 
 let within (f : unit -> 'a) : 'a option =
-  if !in_limit || !proof_secs <= 0. then Some (f ())
+  (* Windows has no SIGALRM: proofs there are bounded by their step budgets alone *)
+  if !in_limit || !proof_secs <= 0. || Sys.win32 then Some (f ())
   else begin
     in_limit := true;
     let old = Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Out_of_time)) in
