@@ -1262,11 +1262,20 @@ let save_terms () =
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
 
+(* A saved state loads when each of its state relations is one the program
+   still has, of the same shape; relations the program has gained since start
+   from their initial facts (as the app's own state does). *)
 let load_term (tp : Olart.t) id =
   match Olart.of_string (read_file (term_file id)) with
   | Olart.L [ Olart.A "ol-term-1"; Olart.L decls; Olart.L facts ] ->
-      let had = List.map Olart.sx_decl decls in
-      if List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State) had = term_state_decls tp then Some (C.add_facts (List.map Olart.sx_fact facts) []) else None
+      let had = List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State) (List.map Olart.sx_decl decls) in
+      let now_ = term_state_decls tp in
+      if had <> [] && List.for_all (fun d -> List.mem d now_) had then begin
+        let gained = List.filter (fun (d : C.reldecl) -> not (List.mem d had)) now_ in
+        let seeded = List.filter (fun ((r, _) : C.fact) -> List.exists (fun (d : C.reldecl) -> d.C.rname = r) gained) tp.Olart.init in
+        Some (C.add_facts (List.map Olart.sx_fact facts @ seeded) [])
+      end
+      else None
   | _ -> None
   | exception (Sys_error _ | Olart.Bad _) -> None
 
@@ -1367,9 +1376,27 @@ let vterm id =
            else
              match Hashtbl.find_opt hist id with
              | Some (q, _) when not (Queue.is_empty q) ->
+                 (* the last 256 kB of it, 16 kB a tick: one tick of a whole
+                    scrollback took seconds, and the windows waited *)
                  let s = String.concat "" (List.of_seq (Queue.to_seq q)) in
-                 let cut = utf8_cut s in
-                 term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
+                 let keep = 256 * 1024 in
+                 let s =
+                   if String.length s <= keep then s
+                   else
+                     let i = String.length s - keep in
+                     let rec start j = if j < String.length s && Char.code s.[j] land 0xC0 = 0x80 then start (j + 1) else j in
+                     let j = start i in
+                     String.sub s j (String.length s - j)
+                 in
+                 let rec feed s =
+                   if s <> "" then begin
+                     let piece = if String.length s <= 16384 then s else String.sub s 0 (utf8_cut (String.sub s 0 16384)) in
+                     let piece = if piece = "" then s else piece in
+                     term_tick id t [ ("data", [ vstr piece ]) ];
+                     feed (String.sub s (String.length piece) (String.length s - String.length piece))
+                   end
+                 in
+                 feed (String.sub s 0 (utf8_cut s))
              | _ -> ());
           Some t)
 
