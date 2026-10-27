@@ -527,14 +527,32 @@ Definition rm_index1 (m : rmap) (r : rel) : rmap :=
 Definition rm_index (rels : list rel) (m : rmap) : rmap := fold_left rm_index1 rels m.
 
 (** An index of relation [r] by columns [cs] (with its first-key index). *)
+Fixpoint ixt_size (t : ixt) : nat :=
+  match t with IxLeaf => 0 | IxNode l _ _ r => S (ixt_size l + ixt_size r) end.
+
+(** How many runs a first-key index has. *)
+Fixpoint kix_runs (ix : kindex) : nat :=
+  match ix with
+  | IxTree t rest => ixt_size t + length rest
+  | IxRuns l => length l
+  | IxCols b _ => kix_runs b
+  end.
+
+(** An index by more columns pays when the first key's runs are long (more
+    than four facts each, on average); else a lookup takes the first key's
+    run. Either way the map's facts are the same. *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (4 * kix_runs ix) (length fs).
+
 Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
   let (r, cs) := rc in
   match RMap.find (VStr r) m with
-  | Some (fs, None) => RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) (build_kindex first_key fs))) m
+  | Some (fs, None) =>
+      let ix := build_kindex first_key fs in
+      RMap.add (VStr r) (fs, Some (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)) m
   | Some (fs, Some ix) =>
       match kix_cols cs ix with
       | Some _ => m
-      | None => RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) ix)) m
+      | None => if cols_pay fs ix then RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) ix)) m else m
       end
   | None => m
   end.

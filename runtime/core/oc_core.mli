@@ -3491,6 +3491,12 @@ val rm_index1 : rmap -> rel -> rmap
 
 val rm_index : rel list -> rmap -> rmap
 
+val ixt_size : ixt -> int
+
+val kix_runs : kindex -> int
+
+val cols_pay : fact list -> kindex -> bool
+
 val rm_index_cols1 : rmap -> (rel * int list) -> rmap
 
 val rm_index_cols : (rel * int list) list -> rmap -> rmap

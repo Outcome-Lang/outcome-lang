@@ -7405,6 +7405,27 @@ let rm_index1 m r =
 let rm_index rels m =
   fold_left rm_index1 rels m
 
+(** val ixt_size : ixt -> int **)
+
+let rec ixt_size = function
+| IxLeaf -> 0
+| IxNode (l0, _, _, r) -> Stdlib.Int.succ (add (ixt_size l0) (ixt_size r))
+
+(** val kix_runs : kindex -> int **)
+
+let rec kix_runs = function
+| IxTree (t0, rest) -> add (ixt_size t0) (length rest)
+| IxRuns l0 -> length l0
+| IxCols (b, _) -> kix_runs b
+
+(** val cols_pay : fact list -> kindex -> bool **)
+
+let cols_pay fs ix =
+  Nat.ltb
+    (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))) (kix_runs ix))
+    (length fs)
+
 (** val rm_index_cols1 : rmap -> (rel * int list) -> rmap **)
 
 let rm_index_cols1 m = function
@@ -7417,11 +7438,15 @@ let rm_index_cols1 m = function
         (match kix_cols cs ix with
          | Some _ -> m
          | None ->
-           RMap.add (VStr r) (fs, (Some (add_cols cs (build_cols cs fs) ix)))
-             m)
+           if cols_pay fs ix
+           then RMap.add (VStr r) (fs, (Some
+                  (add_cols cs (build_cols cs fs) ix))) m
+           else m)
       | None ->
+        let ix = build_kindex first_key fs in
         RMap.add (VStr r) (fs, (Some
-          (add_cols cs (build_cols cs fs) (build_kindex first_key fs)))) m)
+          (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)))
+          m)
    | None -> m)
 
 (** val rm_index_cols : (rel * int list) list -> rmap -> rmap **)
@@ -19155,10 +19180,14 @@ let iindex_cols1 m = function
         (match kix_cols cs ix with
          | Some _ -> m
          | None ->
-           NMap.add i (fs, (Some (add_cols cs (build_cols cs fs) ix))) m)
+           if cols_pay fs ix
+           then NMap.add i (fs, (Some (add_cols cs (build_cols cs fs) ix))) m
+           else m)
       | None ->
+        let ix = build_kindex first_key fs in
         NMap.add i (fs, (Some
-          (add_cols cs (build_cols cs fs) (build_kindex first_key fs)))) m)
+          (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)))
+          m)
    | None -> m)
 
 (** val iindex_cols : (int * int list) list -> imap -> imap **)

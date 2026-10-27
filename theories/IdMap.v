@@ -275,11 +275,13 @@ Qed.
 Definition iindex_cols1 (M : imap) (ic : nat * list nat) : imap :=
   let (i, cs) := ic in
   match NMap.find i M with
-  | Some (fs, None) => NMap.add i (fs, Some (add_cols cs (build_cols cs fs) (build_kindex first_key fs))) M
+  | Some (fs, None) =>
+      let ix := build_kindex first_key fs in
+      NMap.add i (fs, Some (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)) M
   | Some (fs, Some ix) =>
       match kix_cols cs ix with
       | Some _ => M
-      | None => NMap.add i (fs, Some (add_cols cs (build_cols cs fs) ix)) M
+      | None => if cols_pay fs ix then NMap.add i (fs, Some (add_cols cs (build_cols cs fs) ix)) M else M
       end
   | None => M
   end.
@@ -292,7 +294,8 @@ Proof.
   intros T M m r i cs Ht HA Hi. unfold iindex_cols1, rm_index_cols1.
   pose proof HA as [H1 _]. rewrite (H1 r i Hi).
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|]; [| | exact HA].
-  - destruct (kix_cols cs ix); [exact HA |]. apply (iset_id_ag T M m r i); assumption.
+  - destruct (kix_cols cs ix); [exact HA |]. destruct (cols_pay fs ix); [| exact HA].
+    apply (iset_id_ag T M m r i); assumption.
   - apply (iset_id_ag T M m r i); assumption.
 Qed.
 
@@ -312,7 +315,7 @@ Proof.
   intros T M ics Ht. revert M. induction ics as [|[i cs] ics IH]; intros M Hb; [exact Hb |].
   cbn [iindex_cols fold_left]. apply IH. unfold iindex_cols1.
   destruct (NMap.find i M) as [[fs [ix|]]|] eqn:E; try exact Hb.
-  - destruct (kix_cols cs ix); [exact Hb |].
+  - destruct (kix_cols cs ix); [exact Hb |]. destruct (cols_pay fs ix); [| exact Hb].
     intros j e' Hj. rewrite NMapF.add_o in Hj. destruct (NMap.E.eq_dec i j) as [Q|Q].
     + unfold NMap.E.eq, NatOTF.eq in Q. subst. exact (Hb j _ E).
     + exact (Hb j e' Hj).
