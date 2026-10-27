@@ -224,8 +224,10 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols A L MCc n sg KS sp m rb lg lgs
   (forall k, In k KS -> vsize k <= L) ->
   mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m ->
   (* a head's keys: an aggregate's, when it is the head's only rule *)
-  (forall h K, In h (sp_heads sp) -> In K (kz h) -> exists r e, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\
-     ragg r = Some e /\ K = seq 0 (length (head_args r))) -> sp_own sp = false ->
+  (forall h K, In h (sp_heads sp) -> In K (kz h) ->
+     (exists r e, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\ ragg r = Some e /\ K = seq 0 (length (head_args r))) \/
+     (* or a head of one column *)
+     (K = [0] /\ forall r', In r' (sp_rules sp) -> head r' = h -> ragg r' = None /\ length (head_args r') = 1)) -> sp_own sp = false ->
   (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
   (forall r, In r (sp_rules sp) -> rbound ct sz kz cols A L MCc n (lg r) r = Some (rb r)) ->
   (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg (lg r)) ->
@@ -272,6 +274,7 @@ Proof.
     forall f, In f (plan_out m1 (compile_rule r)) ->
       fst f = head r /\ length (snd f) <= length (head_args r) + 1 /\ (forall v, In v (snd f) -> vsize v <= rsz r) /\
       (forall k v, nth_error (snd f) k = Some v -> k < length (head_args r) -> fits sg v (rcol cols n r k)) /\
+      (ragg r = None -> length (snd f) = length (head_args r)) /\
       forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r)).
   { intros r Hin. destruct (rb r) as [[c k] z] eqn:Erb.
     pose proof (Hrb r Hin) as Hb. rewrite Erb in Hb.
@@ -350,7 +353,19 @@ Proof.
   - (* keys: the stratum adds facts only to its heads, whose keys are an aggregate's *)
     intros x K f g HK Hf Hg Hp.
     destruct (in_dec string_dec x (sp_heads sp)) as [Hh | Hh].
-    + destruct (Hkh x K Hh HK) as [r [e [Hfl [Ha EK]]]]. subst K.
+    + destruct (Hkh x K Hh HK) as [[r [e [Hfl [Ha EK]]]] | [EK Har]].
+      2: { subst K.
+           assert (One : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> fst f0 = x /\ length (snd f0) = 1).
+           { intros f0 Hf0. apply in_rm_add in Hf0; [| exact W1]. destruct Hf0 as [Hf0 | [Hf0 Ef0]].
+             - unfold m1 in Hf0. rewrite rm_get_index, (Hempty x Hh) in Hf0. destruct Hf0.
+             - destruct (Houts f0 Hf0) as [r0 [Hin0 Hf0']]. destruct (Hpo r0 Hin0) as [_ [_ Ho]].
+               destruct (Ho f0 Hf0') as [Ef' [_ [_ [_ [Xf _]]]]].
+               destruct (Har r0 Hin0 ltac:(rewrite <- Ef'; exact Ef0)) as [Hn1 Hl1].
+               split; [exact Ef0 | rewrite (Xf Hn1); exact Hl1]. }
+           destruct (One f Hf) as [Ef Lf]. destruct (One g Hg) as [Eg Lg].
+           destruct f as [fr [|a [|]]], g as [gr [|b [|]]]; cbn [fst snd length] in *; try lia.
+           cbn [kproj map nth_error] in Hp. injection Hp as ->. subst. reflexivity. }
+      subst K.
       assert (Hcp : copy_of r = None).
       { destruct (copy_of r) as [[y j]|] eqn:E; [| reflexivity]. destruct (copy_of_spec r y j E) as [Ha' _]. congruence. }
       assert (Fr : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> In f0 (plan_out m1 (compile_rule r))).
@@ -365,6 +380,6 @@ Proof.
       rewrite rm_get_add_other in Hf, Hg by exact Hox. exact (kfun_index kz (sp_ix sp) m Hkf x K f g HK Hf Hg Hp).
   - (* columns: each rule's outputs fit its head's shapes *)
     apply cfits_add; [apply W1 | apply cfits_index, Hcf |]. intros f Hf k v Hk.
-    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf [Cf Af]]]].
+    destruct (Houts f Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]]. destruct (Ho f Hf') as [Ef [_ [Vf [Cf [_ Af]]]]].
     rewrite Ef. apply (Hch r Hin k v); [apply Vf, (nth_error_In _ _ Hk) | intros Hlt; apply (Cf k v Hk Hlt) | intros ->; apply (Af v Hk)].
 Qed.

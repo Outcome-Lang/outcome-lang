@@ -20997,24 +20997,43 @@ let rec rexec_c p sv =
                   (elems l0)))
           | None -> 0))
 
-(** val fZ : (rel -> bexp) -> int -> rel -> bexp **)
+(** val fkey :
+    (rel -> int list list) -> (string * shape) list -> rel -> pat list -> bool **)
 
-let fZ sz l0 r =
+let fkey kz g r ps =
+  (&&) (match ps with
+        | [] -> false
+        | p0 :: _ -> bpat g p0)
+    (existsb (fun k ->
+      match k with
+      | [] -> false
+      | y :: l0 ->
+        ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+           (fun _ -> match l0 with
+                     | [] -> true
+                     | _ :: _ -> false)
+           (fun _ -> false)
+           y))
+      (kz r))
+
+(** val fZ : (rel -> int -> shape) -> int -> rel -> bexp **)
+
+let fZ cols0 l0 r =
   BAdd ((BC
-    (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) l0)), 
-    (sz r))
+    (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) l0)),
+    (flat (cols0 r 0)))
 
 (** val eC :
-    (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp **)
+    (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> rel -> bexp **)
 
-let eC ct sz l0 k mCc r =
+let eC ct cols0 l0 k mCc r =
   BAdd ((BC
     (add
       (add k (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ 0)))))
       mCc)),
     (BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))),
-    (BMul ((BAdd ((ct r), (BC (Stdlib.Int.succ 0)))), (BAdd ((fZ sz l0 r),
+    (BMul ((BAdd ((ct r), (BC (Stdlib.Int.succ 0)))), (BAdd ((fZ cols0 l0 r),
     (BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))
 
@@ -21041,20 +21060,30 @@ let rec lbound ct sz kz cols0 a l0 k mCc n0 g = function
       | Some p ->
         let (cb, sb) = p in
         if keyed kz g r ps
-        then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-               ((eC ct sz l0 k mCc r), (BAdd ((BMul ((ct r),
-               (rOW sz a l0 k r))), (BAdd (cb, sb)))))))), sb)
+        then if fkey kz g r ps
+             then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eC ct cols0 l0 k mCc r), (BAdd ((BMul ((BC
+                    (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+                    (rOW sz a l0 k r))), (BAdd (cb, sb)))))))), sb)
+             else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eC ct cols0 l0 k mCc r), (BAdd ((BMul ((ct r),
+                    (rOW sz a l0 k r))), (BAdd (cb, sb)))))))), sb)
         else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-               ((eC ct sz l0 k mCc r), (BMul ((ct r), (BAdd
+               ((eC ct cols0 l0 k mCc r), (BMul ((ct r), (BAdd
                ((rOW sz a l0 k r), (BAdd (cb, sb)))))))))), (BMul ((ct r),
                sb)))
       | None -> None)
-   | LNeg (r, _) ->
+   | LNeg (r, ps) ->
      (match lbound ct sz kz cols0 a l0 k mCc n0 g ls' with
       | Some p ->
         let (cb, sb) = p in
-        Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((eC ct sz l0 k mCc r),
-        (BAdd ((BMul ((ct r), (rOW sz a l0 k r))), cb)))))), sb)
+        if fkey kz g r ps
+        then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+               ((eC ct cols0 l0 k mCc r), (BAdd ((BMul ((BC (Stdlib.Int.succ
+               (Stdlib.Int.succ 0))), (rOW sz a l0 k r))), cb)))))), sb)
+        else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+               ((eC ct cols0 l0 k mCc r), (BAdd ((BMul ((ct r),
+               (rOW sz a l0 k r))), cb)))))), sb)
       | None -> None)
    | LBind (x, e) ->
      (match ebound n0 g e with
@@ -21497,10 +21526,10 @@ let rec lmaxn = function
    | LIn (x, e) -> Nat.max (String.length x) (Nat.max (emaxn e) (lmaxn ls')))
 
 (** val eCI :
-    (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> int -> rel
-    -> bexp **)
+    (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> int -> int
+    -> rel -> bexp **)
 
-let eCI ct sz l0 k mCc nL r r0 =
+let eCI ct cols0 l0 k mCc nL r r0 =
   BAdd ((BC
     (add
       (add
@@ -21515,7 +21544,7 @@ let eCI ct sz l0 k mCc nL r r0 =
     (BMul ((BAdd ((ct r0), (BC (Stdlib.Int.succ 0)))), (BAdd ((BC
     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) l0)),
-    (sz r0))))))))
+    (flat (cols0 r0 0)))))))))
 
 (** val rOWI : (rel -> bexp) -> int -> int -> int -> int -> rel -> bexp **)
 
@@ -21548,21 +21577,31 @@ let rec ibound ct sz kz cols0 a l0 k mCc n0 nL r g = function
       | Some p ->
         let (cb, sb) = p in
         if keyed kz g r0 ps
-        then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-               ((eCI ct sz l0 k mCc nL r r0), (BAdd ((BMul ((ct r0),
-               (rOWI sz a l0 k nL r0))), (BAdd (cb, sb)))))))), sb)
+        then if fkey kz g r0 ps
+             then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eCI ct cols0 l0 k mCc nL r r0), (BAdd ((BMul ((BC
+                    (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+                    (rOWI sz a l0 k nL r0))), (BAdd (cb, sb)))))))), sb)
+             else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+                    ((eCI ct cols0 l0 k mCc nL r r0), (BAdd ((BMul ((ct r0),
+                    (rOWI sz a l0 k nL r0))), (BAdd (cb, sb)))))))), sb)
         else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-               ((eCI ct sz l0 k mCc nL r r0), (BMul ((ct r0), (BAdd
+               ((eCI ct cols0 l0 k mCc nL r r0), (BMul ((ct r0), (BAdd
                ((rOWI sz a l0 k nL r0), (BAdd (cb, sb)))))))))), (BMul
                ((ct r0), sb)))
       | None -> None)
-   | LNeg (r0, _) ->
+   | LNeg (r0, ps) ->
      (match ibound ct sz kz cols0 a l0 k mCc n0 nL r g ls' with
       | Some p ->
         let (cb, sb) = p in
-        Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
-        ((eCI ct sz l0 k mCc nL r r0), (BAdd ((BMul ((ct r0),
-        (rOWI sz a l0 k nL r0))), cb)))))), sb)
+        if fkey kz g r0 ps
+        then Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+               ((eCI ct cols0 l0 k mCc nL r r0), (BAdd ((BMul ((BC
+               (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+               (rOWI sz a l0 k nL r0))), cb)))))), sb)
+        else Some ((BAdd ((BC (Stdlib.Int.succ 0)), (BAdd
+               ((eCI ct cols0 l0 k mCc nL r r0), (BAdd ((BMul ((ct r0),
+               (rOWI sz a l0 k nL r0))), cb)))))), sb)
       | None -> None)
    | LBind (x, e) ->
      (match ebound n0 g e with
@@ -23091,10 +23130,32 @@ let agg_key cp h =
         | None -> [])
      | _ :: _ -> [])
 
+(** val ar1_key : cplan -> rel -> int list list **)
+
+let ar1_key cp r =
+  if mem0 r (an_pl cp).ip_hs
+  then if forallb (fun ru ->
+            (||)
+              (negb
+                ((fun (a : string) b -> a == b || String.equal a b) ru.head r))
+              ((&&) (negb (is_some ru.ragg))
+                ((=) (length ru.head_args) (Stdlib.Int.succ 0))))
+            (an_srules cp)
+       then (0 :: []) :: []
+       else []
+  else (match cols (an_D cp) r with
+        | Some l0 ->
+          (match l0 with
+           | [] -> []
+           | _ :: l1 -> (match l1 with
+                         | [] -> (0 :: []) :: []
+                         | _ :: _ -> []))
+        | None -> [])
+
 (** val an_kz : cplan -> (rel * int list) list -> rel -> int list list **)
 
 let an_kz cp keys r =
-  app (an_ukz keys r) (agg_key cp r)
+  app (an_ukz keys r) (app (agg_key cp r) (ar1_key cp r))
 
 (** val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape **)
 

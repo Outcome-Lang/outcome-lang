@@ -178,7 +178,7 @@ Section IRuleProof.
       assert (HK0 : length (@nil (string * value)) + lvars (body r) <= K) by (unfold K, rule_KI; cbn; lia).
       assert (HN0 : lmaxn (body r) <= NL) by (unfold NL, rule_NL; lia).
       destruct (ebix_c_le ct sz kz cols A L K MCc n NL (length (body r)) sg (body r) KS rels srels m [] [] cb sb
-                  Hl1 G0 E0 Hm Hnd Hkf Hcf HKL HKS2 Hz Hcsf Lr Ls HK0 HN0) as [Rc Rl].
+                  Hl1 G0 E0 Hm Hnd Hkf Hcf HKL HKS2 Hz Hcsf Lr Ls HK0 HN0 (fun x Hx => proj2 (mem_iff x _) Hx)) as [Rc Rl].
       set (sl := eval_body_ix rels srels (mk_index m []) [] (body r) []) in *.
       assert (Env : forall E, In E sl -> envb Gf E sg /\ gfresh n Gf /\ length E <= lvars (body r)).
       { intros E Hin. pose proof (ebix_env ct sz cols A L MCc n sg (body r) KS rels srels m [] [] Gf E Hg1 G0 E0 Hm
@@ -475,7 +475,8 @@ Section NextProof.
     { pose proof (match_pats_length (map PVar xs) (snd f) [] E Hmp). rewrite pat_vars_pvar in H. cbn in H. lia. }
     destruct (ebix_c_le ct sz kz cols A L (length xs + lvars b) MCc n NL (length b) sg b KS (ix_rels xs b) (body_rels b) m E _ cb sb
                 Hi HG HE Hm Hnd Hkf Hcf HKL (fun y Hy => conj (HKS y Hy) (proj2 (mem_iff y (body_rels b)) Hy)) Hz Hcsf
-                (ix_rels_length b xs) (body_rels_length b) ltac:(lia) ltac:(unfold NL; lia)) as [C1 _].
+                (ix_rels_length b xs) (body_rels_length b) ltac:(lia) ltac:(unfold NL; lia)
+                (fun x Hx => proj2 (mem_iff x _) ltac:(rewrite map_map, map_id in Hx; exact Hx))) as [C1 _].
     cbn [beval]. lia.
   Qed.
 

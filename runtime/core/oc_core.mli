@@ -5560,9 +5560,13 @@ val exec_cols_c : colop list -> value list -> value list -> int
 
 val rexec_c : rstep list -> value list -> int
 
-val fZ : (rel -> bexp) -> int -> rel -> bexp
+val fkey :
+  (rel -> int list list) -> (string * shape) list -> rel -> pat list -> bool
 
-val eC : (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> rel -> bexp
+val fZ : (rel -> int -> shape) -> int -> rel -> bexp
+
+val eC :
+  (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> rel -> bexp
 
 val rOW : (rel -> bexp) -> int -> int -> int -> rel -> bexp
 
@@ -5653,8 +5657,8 @@ val ebix_c : rel list -> rel list -> index -> db -> literal list -> env -> int
 val lmaxn : literal list -> int
 
 val eCI :
-  (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> int -> int -> rel ->
-  bexp
+  (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> int -> int
+  -> rel -> bexp
 
 val rOWI : (rel -> bexp) -> int -> int -> int -> int -> rel -> bexp
 
@@ -5948,6 +5952,8 @@ val col_lim : cplan -> ((rel * int) * int) list -> rel -> int -> int option
 val an_ukz : (rel * int list) list -> rel -> int list list
 
 val agg_key : cplan -> rel -> int list list
+
+val ar1_key : cplan -> rel -> int list list
 
 val an_kz : cplan -> (rel * int list) list -> rel -> int list list
 
