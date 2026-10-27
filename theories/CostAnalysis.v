@@ -312,13 +312,13 @@ Section Mirror.
     sumb [BMul NI1 (BAdd (BC 3) (BMul NIb (BC (2 + L))));
           BAdd (BAdd (BC 1) (BC (2 * length KS + 1))) (BMul k (BC (4 + length (ip_nh pl) * (2 + L) + MCc)));
           sumb [BMul (BMul (BMul (BC 6) (BAdd FIb (BC 1))) LGb) NI1; BMul NI1 (BC (L + 3)); BC 1;
-                BMul NIb (BAdd (BC (2 * MCc + 1)) (BMul (BAdd CTMb (BC 2)) (BAdd FIb (BC 1))))];
+                BMul NIb (BAdd (BC (2 * MCc + 1)) (BMul (BC 2) (BAdd FIb (BC 1))))];
           BAdd NI1 (BMul (BAdd NIb DLb) (BC (1 + SM L KS)));
           BAdd (BC 1) (sumb (map (fun p => stepB (fst (fst p)) (snd p)) (combine sps scbs)));
           afterB pl].
 
   Lemma goB_eq : forall pl sps scbs, beval sg (goB pl sps scbs) =
-    go_b ct sz A L MCc sg KS nb (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg FIb) (beval sg FDb) (beval sg FOb)
+    go_b ct sz A L MCc sg KS nb (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg FIb) (beval sg FDb) (beval sg FOb)
       pl sps (map (beval sg) scbs).
   Proof. intros pl sps scbs. unfold goB, go_b. cbn [sumb beval]. rewrite steps_sum, afterB_eq. ring. Qed.
 
@@ -340,7 +340,7 @@ Section Mirror.
           BMul (BAdd (BAdd NA NSb) (BC 1)) FD1; BC 1].
 
   Lemma istB_eq : forall D pl sps scbs, beval sg (istB D pl sps scbs) =
-    ist_b ct sz A L MCc sg KS nb (beval sg CTMb) (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg NSb)
+    ist_b ct sz A L MCc sg KS nb (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg NSb)
       (beval sg FIb) (beval sg FDb) (beval sg FOb) D pl sps (map (beval sg) scbs).
   Proof. intros D pl sps scbs. unfold istB, ist_b. cbv zeta. cbn [sumb beval]. rewrite goB_eq, na_sum, nr_sum. ring. Qed.
 End Mirror.
@@ -746,7 +746,7 @@ Section An.
 
   (** The bound on a tick's cost. *)
   Definition an_W : bexp :=
-    istB an_ct an_sz an_A an_L an_MC an_KS an_nb an_CTM an_lg an_DL an_NI an_NS an_FI an_FD an_FO an_D an_pl (cp_strata cp) an_scbs.
+    istB an_ct an_sz an_A an_L an_MC an_KS an_nb an_lg an_DL an_NI an_NS an_FI an_FD an_FO an_D an_pl (cp_strata cp) an_scbs.
 
   Definition gcntb (rs : list rule) : bexp :=
     match gbounds an_ct an_sz an_kz an_cs an_dm an_A an_L an_MC an_n an_lg rs with Some gs => gcnt gs | None => BC 0 end.
@@ -1639,8 +1639,9 @@ Section Final.
       - apply (Hempty r) with (g := g).
         + intros H. apply in_app_or in H as [H | H]; [exact (Hh H) | apply mem_iff in H; congruence].
         + unfold rfacts in Er. rewrite Er. left. reflexivity. }
-    assert (HFE : forall f, In f inputs -> fbd (beval sg (an_FI cp)) (rm_get (ps_map ps) (VStr (fst f)))).
-    { intros f Hf g Hg. exfalso. apply (Hempty (fst f)) with (g := g); [| exact Hg]. intros H. pose proof (Hino (fst f) H) as E.
+    assert (HFE : forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []).
+    { intros f Hf. destruct (rm_get (ps_map ps) (VStr (fst f))) as [|g gs] eqn:Eg; [reflexivity | exfalso].
+      apply (Hempty (fst f)) with (g := g); [| rewrite Eg; left; reflexivity]. intros H. pose proof (Hino (fst f) H) as E.
       assert (Hff : In f (filter (fun f0 => String.eqb (fst f0) (fst f)) inputs))
         by (apply filter_In; split; [exact Hf | apply String.eqb_refl]).
       rewrite E in Hff. exact Hff. }
@@ -1705,9 +1706,9 @@ Section Final.
         exact (Hik r K f g HK Hf Hg Ef Eg Hp). }
     pose proof (ist_tick_le (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims) (an_dm cp keys lims) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) sg KS
                   (an_HKL cp) (szb_fresh R (length (cp_strata cp))) (an_cs_fresh cp keys lims) (le_n _) (an_nb cp keys lims)
-                  (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_TB cp keys lims)) (beval sg (an_DL cp))
+                  (beval sg (an_lg cp)) (beval sg (an_TB cp keys lims)) (beval sg (an_DL cp))
                   (sg 1) (sg 2) (beval sg (an_FI cp)) (beval sg (an_FD cp keys lims)) (beval sg (an_FO cp))
-                  (an_HCTM cp sg) (an_lg_ok cp keys lims sg Hcs) i inputs scs) as T.
+                  (an_lg_ok cp keys lims sg Hcs) i inputs scs) as T.
     rewrite Hcp, Hfu in T. cbv zeta in T.
     destruct (an_TB_facts cp keys lims sg) as [TB1 [TB2 [TB3 TB4]]].
     destruct T as [C [i' [adds [dels [outs [Et Hpost]]]]]].
@@ -1846,7 +1847,7 @@ Section Final.
     assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
     destruct (an_checks cp keys lims Hok) as [_ [_ [_ [_ [Chs _]]]]].
     pose proof (fast_path_c_le (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (an_nb cp keys lims)
-                  (beval sg (an_CTM cp)) (beval sg (an_lg cp)) (beval sg (an_DL cp))
+                  (beval sg (an_lg cp)) (beval sg (an_DL cp))
                   (sg 1) (sg 2) (beval sg (an_FI cp)) (beval sg (an_FD cp keys lims)) (beval sg (an_FO cp))
                   i inputs (map (beval sg) (an_scbs cp keys lims))) as T.
     rewrite Hcp in T. cbv zeta in T.

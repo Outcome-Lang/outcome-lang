@@ -519,7 +519,7 @@ Section GoThm.
   Definition go_b (pl : iplan) (sps : list (splan * list prule)) (scs : list nat) : nat :=
     (NI + 1) * (3 + NI * (2 + L)) +
     (1 + (2 * length KS + 1) + length KS * (4 + length (ip_nh pl) * (2 + L) + MCc)) +
-    (6 * (FI + 1) * LG * (NI + 1) + (NI + 1) * (L + 3) + 1 + NI * (2 * MCc + 1 + (CTM + 2) * (FI + 1))) +
+    (6 * (FI + 1) * LG * (NI + 1) + (NI + 1) * (L + 3) + 1 + NI * (2 * MCc + 1 + 2 * (FI + 1))) +
     (NI + 1 + (NI + DL) * (1 + SM L KS)) +
     (1 + list_sum (map (fun p => step_c ct sz A L MCc sg KS (fst (fst p)) (snd p)) (combine sps scs))) +
     after_b ct sz A L MCc sg KS nb LG DL NI FD FO pl.
@@ -534,7 +534,7 @@ Section GoThm.
     (forall P, Po = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
     (forall chp, ps_dirty ps = Some chp -> length chp <= DL /\ forall x, In x chp -> In (VStr x) KS) -> junk_of pl ps = [] ->
     (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (sz (fst f))) ->
-    fbd FI inputs -> (forall f, In f inputs -> fbd FI (rm_get (ps_map ps) (VStr (fst f)))) ->
+    fbd FI inputs -> (forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []) ->
     (forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ct r)) ->
     length inputs <= NI -> NI <= TB ->
     length scs = length (cp_strata cp) ->
@@ -584,16 +584,16 @@ Section GoThm.
     pose proof (fact_rels_c_le KS L HKL inputs (fun f Hf => proj1 (Hin f Hf))) as Cf.
     assert (Cf' : fact_rels_c inputs <= (NI + 1) * (3 + NI * (2 + L))) by (eapply Nat.le_trans; [exact Cf | apply Nat.mul_le_mono; nia]).
     pose proof (junk_c_le ct sz A L MCc sg KS HKL HMC pl ps Hps) as Cj.
-    assert (Ho : forall f, In f inputs -> length (rm_get (ps_map ps) (VStr (fst f))) <= CTM /\ fbd FI (rm_get (ps_map ps) (VStr (fst f)))).
-    { intros f Hf. pose proof Hps as [_ [_ [_ Hrel]]]. destruct (Hrel (fst f)) as [Hn _]. split; [pose proof (HCTM (fst f)); lia |].
-      apply HFE, Hf. }
-    pose proof (rm_add_c_le KS L HKL FI CTM inputs (ps_map ps) Hkp (fun f Hf => proj1 (Hin f Hf)) Fin Ho) as Ca.
-    assert (Ca' : rm_add_c inputs (ps_map ps) <= 6 * (FI + 1) * LG * (NI + 1) + (NI + 1) * (L + 3) + 1 + NI * (2 * MCc + 1 + (CTM + 2) * (FI + 1))).
+    (* an input's relation has no carried facts *)
+    assert (Ho : forall f, In f inputs -> length (rm_get (ps_map ps) (VStr (fst f))) <= 0 /\ fbd FI (rm_get (ps_map ps) (VStr (fst f)))).
+    { intros f Hf. rewrite (HFE f Hf). split; [cbn; lia | intros g []]. }
+    pose proof (rm_add_c_le KS L HKL FI 0 inputs (ps_map ps) Hkp (fun f Hf => proj1 (Hin f Hf)) Fin Ho) as Ca.
+    assert (Ca' : rm_add_c inputs (ps_map ps) <= 6 * (FI + 1) * LG * (NI + 1) + (NI + 1) * (L + 3) + 1 + NI * (2 * MCc + 1 + 2 * (FI + 1))).
     { eapply Nat.le_trans; [exact Ca |].
       assert (6 * (FI + 1) * logk (length inputs) * (length inputs + 1) <= 6 * (FI + 1) * LG * (NI + 1))
         by (apply Nat.mul_le_mono; [apply Nat.mul_le_mono_l; apply Hlg; lia | lia]).
       assert ((length inputs + 1) * (L + 3) <= (NI + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia).
-      assert (length inputs * (2 * MC KS L + 1 + (CTM + 2) * (FI + 1)) <= NI * (2 * MCc + 1 + (CTM + 2) * (FI + 1)))
+      assert (length inputs * (2 * MC KS L + 1 + (0 + 2) * (FI + 1)) <= NI * (2 * MCc + 1 + 2 * (FI + 1)))
         by (apply Nat.mul_le_mono; lia).
       lia. }
     assert (Cd : match ps_dirty ps with Some ch => length (fact_rels inputs) + rs_of_c (fact_rels inputs ++ ch) | None => 1 end <=
@@ -782,7 +782,7 @@ Section IstThm.
     (3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length D * (2 + FD) + FD)) + ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))) +
     (2 + (NI + 1) * (3 + NI * (2 + L)) + NI * (4 + length (ip_hs pl) * (2 + L) + length (ip_nh pl) * (2 + L)) +
        (1 + length (ip_hs pl) * (3 + MCc))) +
-    go_b ct sz A L MCc sg KS nb CTM LG DL NI FI FD FO pl sps scs + 2 +
+    go_b ct sz A L MCc sg KS nb LG DL NI FI FD FO pl sps scs + 2 +
     ((NS + NR + 1) * (FD + 1) + (NA + NS + 1) * (FD + 1)) + 1.
 End IstThm.
 
@@ -814,7 +814,7 @@ Section IstThm2.
        mbd ct sz A L MCc sg KS (ps_map ps) /\ msorted (ps_map ps) /\
        (forall chp, ps_dirty ps = Some chp -> length chp <= DL /\ forall x, In x chp -> In (VStr x) KS) /\
        (forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ct r))) ->
-    (forall ps, ist_start i = Some ps -> junk_of pl ps = [] /\ (forall f, In f inputs -> fbd FI (rm_get (ps_map ps) (VStr (fst f)))) /\
+    (forall ps, ist_start i = Some ps -> junk_of pl ps = [] /\ (forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []) /\
        (forall r K f g, In K (kz r) -> (In f (rm_get (ps_map ps) (VStr r)) \/ (In f inputs /\ fst f = r)) ->
        (In g (rm_get (ps_map ps) (VStr r)) \/ (In g inputs /\ fst g = r)) -> kproj K (snd f) = kproj K (snd g) -> f = g) /\
        cfits cols sg (ps_map ps) /\ (forall f, In f inputs -> forall k v, nth_error (snd f) k = Some v -> fits sg v (cols (fst f) k)) /\
@@ -834,7 +834,7 @@ Section IstThm2.
        nb_f sg nb np <= FD /\ (forall y, In y (np_reads np) -> In (VStr y) KS)) ->
     list_sum (map (nb_a sg nb) (ip_next pl)) <= TB ->
     list_sum (map (nb_r sg nb) (ip_next pl)) <= TB -> list_sum (map (fun r => beval sg (ct r)) (ip_outs pl)) <= TB ->
-    ist_tick_c i inputs <= ist_b ct sz A L MCc sg KS nb CTM LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
+    ist_tick_c i inputs <= ist_b ct sz A L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\ (ist_prev i' = None \/ ist_prev i' = Some mf) /\
       exists ps', ist_ps i' = Some ps' /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
@@ -847,7 +847,7 @@ Section IstThm2.
     destruct (Hps ps eq_refl) as [Hpm [Hpso [Hdl Hic]]].
     destruct (Hjk ps eq_refl) as [Hjunk [HFE [Hkin [Hcfp [Hcin Hdm]]]]].
     assert (HPo' : forall P, ist_po i = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) by exact HPo.
-    destruct (citick_go_ivm_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb CTM LG TB DL NI FI FD FO HCTM Hlg
+    destruct (citick_go_ivm_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FI FD FO Hlg
                 (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs scs Hpm Hpso Hkin Hcfp Hcin Hdm HPo' Hdl Hjunk Hin Fin HFE Hic HNI HNT Hl Hst Hnix Houts HFO Hnp HTA HTR HTO)
       as [Cg [mf [Hmf [Hsf [Hkfm [Hcfm [Hdfm Hr]]]]]]].
     pose proof (after_c_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FD FO Hlg (ist_cplan i) (ist_po i) ps inputs mf
@@ -911,7 +911,7 @@ Section IstThm2.
     fbd FI inputs -> (db_okb (decls (ist_prog i)) inputs = true -> forall f, In f inputs -> In (VStr (fst f)) KS) ->
     length inputs <= NI ->
     (forall x, In x (ip_hs pl) -> In (VStr x) KS) ->
-    fast_path_c i inputs <= ist_b ct sz A L MCc sg KS nb CTM LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs.
+    fast_path_c i inputs <= ist_b ct sz A L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs.
   Proof.
     intros i inputs scs pl Hps HNS HFs HKs Fin Hin HNI Hhs.
     pose proof (db_okb_c_le (decls (ist_prog i)) inputs FI Fin) as Cd.

@@ -5904,13 +5904,13 @@ val stepB :
 val goB :
   (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
   -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
-  -> bexp -> bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp
+  -> bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp
 
 val istB :
   (rel -> bexp) -> (rel -> bexp) -> int -> int -> int -> value list -> (nplan
   -> ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp
-  -> bexp -> bexp -> bexp -> reldecl list -> iplan -> (splan * prule list)
-  list -> bexp list -> bexp
+  -> bexp -> bexp -> reldecl list -> iplan -> (splan * prule list) list ->
+  bexp list -> bexp
 
 val rcB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
 
@@ -6041,8 +6041,6 @@ val an_scbs :
 val an_NI : bexp
 
 val an_NS : bexp
-
-val an_CTM : cplan -> bexp
 
 val an_FI : cplan -> bexp
 
