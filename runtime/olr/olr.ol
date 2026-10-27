@@ -1842,6 +1842,16 @@ output fill(z: int, x: int, y: int, w: int, h: int, color: int, radius: int, cx0
 output stroke(z: int, x: int, y: int, w: int, h: int, width: int, color: int, radius: int, cx0: int, cy0: int, cx1: int, cy1: int)
 output text_run(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool,
                 cx0: int, cy0: int, cx1: int, cy1: int)
+// (each box's, with the box last: the outputs are these without it)
+view pfill(z: int, x: int, y: int, w: int, h: int, color: int, radius: int, cx0: int, cy0: int, cx1: int, cy1: int,
+  bk: str, bky: int)
+fill(z, x, yy, w, h, c, r, x0, y0, x1, y1) :- pfill(z, x, yy, w, h, c, r, x0, y0, x1, y1, _, _).
+view pstroke(z: int, x: int, y: int, w: int, h: int, width: int, color: int, radius: int, cx0: int, cy0: int, cx1: int,
+  cy1: int, bk: str, bky: int)
+stroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1) :- pstroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1, _, _).
+view ptrun(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool, cx0: int, cy0: int,
+  cx1: int, cy1: int, bk: str, bky: int)
+text_run(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1) :- ptrun(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, _, _).
 
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
 drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
@@ -1872,7 +1882,7 @@ radius(b, y, 0) :- box(b, y, _, _), not rad(b, y, _).
 view bgc(b: str, y: int, c: int)
 bgc(b, y, k.1) :- ppv(b, y, "background-color", v), k = color(v), k.0, alpha_of(k.1) > 0.
 
-fill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),
+pfill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1, b, y) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),
   radius(b, y, r).
 
 // borders: one stroke when all four sides are alike, else a fill per side
@@ -1890,7 +1900,7 @@ view even(b: str, y: int, w: int, c: int)
 even(b, y, t, c) :- bw4(b, y, t, t2, t3, t4), t == t2, t == t3, t == t4, bcol(b, y, 0, c), bcol(b, y, 1, c),
   bcol(b, y, 2, c), bcol(b, y, 3, c).
 
-stroke(z + 1, x, yy, w, h, bw, fade(c, o), r, x0, y0, x1, y1) :- even(b, y, bw, c), alpha_of(c) > 0,
+pstroke(z + 1, x, yy, w, h, bw, fade(c, o), r, x0, y0, x1, y1, b, y) :- even(b, y, bw, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 view side_rect(b: str, y: int, side: int, x: int, yy: int, w: int, h: int)
@@ -1900,7 +1910,7 @@ side_rect(b, y, 3, x, yy + t, l, h - t - bo) :- bw4(b, y, t, _, bo, l), l > 0, n
 side_rect(b, y, 1, x + w - r, yy + t, r, h - t - bo) :- bw4(b, y, t, r, bo, _), r > 0, not even(b, y, _, _),
   geo(b, y, x, yy, w, h).
 
-fill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1) :- side_rect(b, y, side, sx, sy, sw, sh), bcol(b, y, side, c),
+pfill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1, b, y) :- side_rect(b, y, side, sx, sy, sw, sh), bcol(b, y, side, c),
   alpha_of(c) > 0, drawn(b, y, z, _, _, _, _, o, x0, y0, x1, y1).
 
 // text: each line of a run, in its box; a line that does not fit where its
@@ -1929,7 +1939,7 @@ text_color(b, y, c) :- fg(b, y, c), not placeholder_box(b, y).
 view placeholder_box(b: str, y: int)
 placeholder_box(b, y) :- box(b, y, k, 2), field_text(k, y, _, true).
 
-text_run(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0, x1, y1) :-
+ptrun(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0, x1, y1, b, y) :-
   tline(b, y, i, lx, ly, _, _), line_text(b, y, i, s), drawn(b, y, z, x, yy, _, _, o, x0, y0, x1, y1), btxt(b, y, t),
   fnt(b, y, h), text_color(b, y, c), btext(b, y, _, esc).
 
@@ -1960,7 +1970,7 @@ shadow_rect(b, y, x, yy + h - sp, w, sp, c) :- inset_shadow(b, y, _, _, sp, c), 
 shadow_rect(b, y, x, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, _, h).
 shadow_rect(b, y, x + w - sp, yy + sp, sp, h - 2 * sp, c) :- inset_shadow(b, y, _, _, sp, c), sp > 0, geo(b, y, x, yy, w, h).
 
-fill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1) :- shadow_rect(b, y, sx, sy, sw, sh, c),
+pfill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1, b, y) :- shadow_rect(b, y, sx, sy, sw, sh, c),
   drawn(b, y, z, _, _, _, _, o, x0, y0, x1, y1).
 
 // outer shadows, softened: three rounded rectangles under the box, each a
@@ -1968,20 +1978,20 @@ fill(z + 1, sx, sy, sw, sh, fade(c, o), 0, x0, y0, x1, y1) :- shadow_rect(b, y, 
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
 outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), !sh.inset,
   sh.color.0, alpha_of(sh.color.1) > 0.
-fill(z - 1, x + sx - e, yy + sy - e, w + 2 * e, h + 2 * e, fade(with_alpha(c, alpha_of(c) * (4 - k) / 6), o), r + e, x0, y0, x1, y1) :-
+pfill(z - 1, x + sx - e, yy + sy - e, w + 2 * e, h + 2 * e, fade(with_alpha(c, alpha_of(c) * (4 - k) / 6), o), r + e, x0, y0, x1, y1, b, y) :-
   outer_shadow(b, y, sx, sy, blur, spread, c), k in [1, 2, 3], e = spread + blur * k / 4,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 // a scroll bar's thumb, where a box's content is taller than it
-fill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1) :-
+pfill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1, b, y) :-
   extent(b, y, c, room), c > room, room > 0, cur_scroll(b, y, off), drawn(b, y, z, x, yy, w, _, _, x0, y0, x1, y1).
 
 // the caret of the field that has the focus
-fill(z + 3, x + lx + lw + 50, yy + ly, 120, t.lh, c, 0, x0, y0, x1, y1) :- focused(k, y), textfield(k, y),
+pfill(z + 3, x + lx + lw + 50, yy + ly, 120, t.lh, c, 0, x0, y0, x1, y1, b, y) :- focused(k, y), textfield(k, y),
   box(b, y, k, 2), not placeholder_box(b, y), tline(b, y, i, lx, ly, _, lw), last_line(b, y, i),
   drawn(b, y, z, x, yy, _, _, _, x0, y0, x1, y1), btxt(b, y, t), fg(b, y, c).
-fill(z + 3, x + r.bl + px(r.pl, 1600, w), yy + r.bt + px(r.pt, 1600, w), 120, h - r.bt - r.bb - px(r.pt, 1600, w) - px(r.pb, 1600, w),
-     c, 0, x0, y0, x1, y1) :- focused(k, y), textfield(k, y), not shown_value(k, y), blr(k, y, r), fg(k, y, c),
+pfill(z + 3, x + r.bl + px(r.pl, 1600, w), yy + r.bt + px(r.pt, 1600, w), 120, h - r.bt - r.bb - px(r.pt, 1600, w) - px(r.pb, 1600, w),
+     c, 0, x0, y0, x1, y1, k, y) :- focused(k, y), textfield(k, y), not shown_value(k, y), blr(k, y, r), fg(k, y, c),
   drawn(k, y, z, x, yy, w, h, _, x0, y0, x1, y1).
 view last_line(b: str, y: int, i: int)
 last_line(b, y, max(i)) :- tline(b, y, i, _, _, _, _).
