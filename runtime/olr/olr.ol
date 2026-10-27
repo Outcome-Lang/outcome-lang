@@ -485,38 +485,32 @@ dover(k, y, pe, prop) :- dbest(prop, k, y, pe, _), esig(k, y, s), not sbest(s, p
 view dwin(k: str, y: int, pe: str, prop: str, value: str)
 dwin(k, y, pe, prop, v) :- dapplies(k, y, pe, prop, r, v), dbest(prop, k, y, pe, r), dover(k, y, pe, prop).
 
-// An element's style with its dynamic overrides, apart for paint properties
-// (epsig) and the others (elsig): a :hover that changes only paint (as most
-// do) leaves elsig, and all that is worked out from it, as they were.
+// An element's style with its dynamic overrides of layout properties
+// (elsig); the paint style (epsig) is the static style alone, and dynamic
+// paint overrides go on per box (dpb, below): a :hover that changes only
+// paint (as most do) leaves both, and all that is worked out from them, as
+// they were.
 fn dyn_id(l: list<(str, (str, str))>) = fold l from "" with (x, a) => a ++ enc(x.0) ++ enc(x.1.0) ++ enc(x.1.1).
 view dyl(k: str, y: int, l: list<(str, (str, str))>)
 dyl(k, y, collect((pe, (prop, v)))) :- dwin(k, y, pe, prop, v), !paint_prop(prop).
-view dyp(k: str, y: int, l: list<(str, (str, str))>)
-dyp(k, y, collect((pe, (prop, v)))) :- dwin(k, y, pe, prop, v), paint_prop(prop).
 view elsig2(k: str, y: int, s: str, d: list<(str, (str, str))>)
 elsig2(k, y, s, l) :- esig(k, y, s), dyl(k, y, l).
 elsig2(k, y, s, nil<(str, (str, str))>) :- esig(k, y, s), not dyl(k, y, _).
-view epsig2(k: str, y: int, s: str, d: list<(str, (str, str))>)
-epsig2(k, y, s, l) :- esig(k, y, s), dyp(k, y, l).
-epsig2(k, y, s, nil<(str, (str, str))>) :- esig(k, y, s), not dyp(k, y, _).
 view elsig(k: str, y: int, g: str)
 elsig(k, y, enc(s) ++ dyn_id(d)) :- elsig2(k, y, s, d).
 view epsig(k: str, y: int, g: str)
-epsig(k, y, enc(s) ++ dyn_id(d)) :- epsig2(k, y, s, d).
+epsig(k, y, s) :- esig(k, y, s).
 view lsigs(g: str, s: str, d: list<(str, (str, str))>)
 lsigs(enc(s) ++ dyn_id(d), s, d) :- elsig2(_, _, s, d).
-view psigs(g: str, s: str, d: list<(str, (str, str))>)
-psigs(enc(s) ++ dyn_id(d), s, d) :- epsig2(_, _, s, d).
+view psigs(g: str)
+psigs(s) :- esig(_, _, s).
 view gdov(g: str, pe: str, prop: str)
 gdov(g, x.0, x.1.0) :- lsigs(g, _, d), x in d.
-view pgdov(g: str, pe: str, prop: str)
-pgdov(g, x.0, x.1.0) :- psigs(g, _, d), x in d.
 view win(g: str, pe: str, prop: str, value: str)
 win(g, pe, prop, v) :- lsigs(g, s, _), sbest(s, pe, prop, _, v), !paint_prop(prop), not gdov(g, pe, prop).
 win(g, x.0, x.1.0, x.1.1) :- lsigs(g, _, d), x in d.
 view pwin(g: str, pe: str, prop: str, value: str)
-pwin(g, pe, prop, v) :- psigs(g, s, _), sbest(s, pe, prop, _, v), paint_prop(prop), not pgdov(g, pe, prop).
-pwin(g, x.0, x.1.0, x.1.1) :- psigs(g, _, d), x in d.
+pwin(g, pe, prop, v) :- psigs(g), sbest(g, pe, prop, _, v), paint_prop(prop).
 
 // ---------- the pointer and the focus, as :hover, :active, :focus read them ----------
 
@@ -682,10 +676,11 @@ cvarel(k, y) :- cvar(k, y, _, _).
 view gvar(g: str, pe: str)
 gvar(g, pe) :- gdecl(g, pe, _, v), svm1(v, _).
 view pgvar(g: str, pe: str)
-pgvar(g, pe) :- pgdecl(g, pe, _, v), psvm1(v, _).
+pgvar(g, pe) :- pgdecl(g, pe, _, v), has_var(v).
 view needsc(k: str, y: int)
 needsc(k, y) :- bg(b, y, g, pe), gvar(g, pe), box(b, y, k, _).
 needsc(k, y) :- pbg(b, y, g, pe), pgvar(g, pe), box(b, y, k, _).
+needsc(k, y) :- dpb(b, y, _), box(b, y, k, _).
 view vscd(k: str, y: int, d: int)
 vscd(k, y, max(d)) :- needsc(k, y), cvarel(k, y), depth(k, y, d).
 vscd(k, y, max(d)) :- needsc(k, y), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
@@ -712,8 +707,20 @@ view pqs(q: str, g: str, pe: str, sk: str, sy: int)
 pqs(q_id(g, pe, sk, sy), g, pe, sk, sy) :- pbq0(_, _, g, pe, sk, sy).
 view qdecl(q: str, p: str, v: str)
 qdecl(q, p, v) :- qs(q, g, pe, _, _), gdecl(g, pe, p, v).
+// a box's dynamic paint overrides (:hover, :focus, ...), keyed apart
+view dpb(b: str, y: int, l: list<(str, str)>)
+dpb(k, y, collect((p, v))) :- box(k, y, k, 0), dwin(k, y, "", p, v), paint_prop(p).
+dpb(b, y, collect((p, v))) :- box(b, y, k, 1), dwin(k, y, "before", p, v), paint_prop(p).
+dpb(b, y, collect((p, v))) :- box(b, y, k, 3), dwin(k, y, "after", p, v), paint_prop(p).
+view dpp(b: str, y: int, p: str)
+dpp(b, y, x.0) :- dpb(b, y, l), x in l.
+fn dpb_id(l: list<(str, str)>) = fold l from "~" with (x, a) => a ++ enc(x.0) ++ enc(x.1).
+view dq(b: str, y: int, q: str, l: list<(str, str)>)
+dq(b, y, q_id(dpb_id(l), "", sk, sy), l) :- dpb(b, y, l), box(b, y, k, _), escope(k, y, sk, sy).
+pqs(q, "", "", sk, sy) :- dq(b, y, q, _), box(b, y, k, _), escope(k, y, sk, sy).
 view pqdecl(q: str, p: str, v: str)
 pqdecl(q, p, v) :- pqs(q, g, pe, _, _), pgdecl(g, pe, p, v).
+pqdecl(q, x.0, x.1) :- dq(_, _, q, l), x in l.
 
 // the position of the first sub in s, or -1
 fn find_sub(s: str, sub: str) =
@@ -814,6 +821,7 @@ sv3(q, p, v) :- sv3x(q, p, v).
 // (each distinct value worked out once); one without is final as declared
 view psv0v(v: str)
 psv0v(v) :- pgdecl(_, _, _, v).
+psv0v(v) :- dq(_, _, _, l), x in l, v = x.1.
 view psvm1(v: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
 psvm1(v, first_var(v)) :- psv0v(v), has_var(v).
 view pvf1(q: str, p: str, f: (found: bool, pre: str, name: str, fallback: str, post: str))
@@ -888,7 +896,8 @@ lvm(p, v0, v) :- sv3pv(p, v0), v = longhand_value(p, v0), !css_wide(v).
 
 // and the paint-only ones (by box: painting reads them per box)
 view ppv(b: str, y: int, p: str, v: str)
-ppv(b, y, p, v) :- pbq(b, y, q), qppv(q, p, v).
+ppv(b, y, p, v) :- pbq(b, y, q), qppv(q, p, v), not dpp(b, y, p).
+ppv(b, y, p, v) :- dq(b, y, q, _), qppv(q, p, v).
 view qppv(q: str, p: str, v: str)
 qppv(q, p, v) :- psv3(q, p, v0), plvm(p, v0, v).
 view psv3pv(p: str, v: str)
