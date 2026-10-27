@@ -73,6 +73,7 @@ Section Strata.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc : nat.
   Variable sg : nat -> nat.
   Variable KS : list value.
@@ -137,9 +138,9 @@ Section Strata.
       relations are empty, it costs at most [sc sp] and leaves a map within
       the bounds. *)
   Definition stratum_ok (fuel : nat) (sp : splan) (prs : list prule) (sc : nat) : Prop :=
-    forall m, mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
+    forall m, mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
     stratum_c sp prs m <= sc /\
-    exists m', stratum_mp fuel sp prs m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m'.
+    exists m', stratum_mp fuel sp prs m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m' /\ dfits dm sg m'.
 
   Definition step_c (sp : splan) (sc : nat) : nat :=
     1 + length (sp_reads sp) * (1 + SM) + 1 + (1 + length (sp_heads sp) * (MCc + 1)) + sc +
@@ -154,12 +155,12 @@ Section Strata.
     (forall i sp prs sc, nth_error sps i = Some (sp, prs) -> nth_error scs i = Some sc ->
        stratum_ok fuel sp prs sc /\ (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\
        (forall x, In x (sp_heads sp) -> In (VStr x) KS)) ->
-    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> (match dirty with Some D => skeys_in KS D | None => True end) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> (match dirty with Some D => skeys_in KS D | None => True end) ->
     run_strata_cp_c fuel sps dirty m <= 1 + list_sum (map (fun p => step_c (fst (fst p)) (snd p)) (combine sps scs)) /\
-    exists m', run_strata_cp fuel sps dirty m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m'.
+    exists m', run_strata_cp fuel sps dirty m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m' /\ dfits dm sg m'.
   Proof.
-    induction sps as [|[sp prs] sps IH]; intros scs dirty m Hl Hs Hm Hso Hkf Hcf HD.
-    - cbn. split; [lia | exists m; auto].
+    induction sps as [|[sp prs] sps IH]; intros scs dirty m Hl Hs Hm Hso Hkf Hcf Hdf HD.
+    - cbn. split; [lia | exists m; split; [reflexivity | tauto]].
     - destruct scs as [|sc scs]; [discriminate |]. injection Hl as Hl.
       destruct (Hs 0 sp prs sc eq_refl eq_refl) as [Hok [Hrd Hhd]].
       assert (Hs' : forall i sp0 prs0 sc0, nth_error sps i = Some (sp0, prs0) -> nth_error scs i = Some sc0 ->
@@ -178,7 +179,8 @@ Section Strata.
           symmetry. apply mem_iff. exact Hh. }
         assert (Hkf0 : kfun kz m0) by (rewrite Em0; apply kfun_clear, Hkf).
         assert (Hcf0 : cfits cols sg m0) by (rewrite Em0; apply cfits_clear, Hcf).
-        destruct (Hok m0 Hm0 Hs0 Hkf0 Hcf0 He0) as [Sc [m1 [Hst [Hm1 [Hso1 [Hkf1 Hcf1]]]]]].
+        assert (Hdf0 : dfits dm sg m0) by (rewrite Em0; apply dfits_clear, Hdf).
+        destruct (Hok m0 Hm0 Hs0 Hkf0 Hcf0 Hdf0 He0) as [Sc [m1 [Hst [Hm1 [Hso1 [Hkf1 [Hcf1 Hdf1]]]]]]].
         rewrite Hst. cbv iota. pose proof Hm1 as [Hk1 _].
         pose proof (rm_clear_c_le' (sp_heads sp) m Hk Hhd) as Cc.
         pose proof (ch_c_le m m1 (sp_heads sp) Hm Hk1 Hhd) as Ch.
@@ -187,11 +189,11 @@ Section Strata.
         destruct dirty as [D|].
         * destruct (rs_add_all_c_le (chs m m1 sp) D HD Hchs) as [R1 R2].
           assert (length (chs m m1 sp) * (1 + SM) <= length (sp_heads sp) * (1 + SM)) by (apply Nat.mul_le_mono_r; exact Lch).
-          destruct (IH scs (Some (rs_add_all (chs m m1 sp) D)) m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 R2) as [Ic Ir].
+          destruct (IH scs (Some (rs_add_all (chs m m1 sp) D)) m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 Hdf1 R2) as [Ic Ir].
           cbn [option_map]; cbv iota. split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
-        * destruct (IH scs None m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 I) as [Ic Ir].
+        * destruct (IH scs None m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 Hdf1 I) as [Ic Ir].
           cbn [option_map]; cbv iota. split; [cbn [fst snd]; unfold step_c at 1; eapply Nat.le_trans; [apply Nat.add_le_mono; [apply Nat.add_le_mono; [exact Dc | apply le_n] |]; apply Nat.add_le_mono; [apply Nat.add_le_mono; [exact Cc | exact Sc] |]; apply Nat.add_le_mono; [apply Nat.add_le_mono; [exact Ch | apply le_n] | exact Ic] |]; lia | exact Ir].
-      + destruct (IH scs dirty m Hl Hs' Hm Hso Hkf Hcf HD) as [Ic Ir].
+      + destruct (IH scs dirty m Hl Hs' Hm Hso Hkf Hcf Hdf HD) as [Ic Ir].
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
   Qed.
 
@@ -200,12 +202,12 @@ Section Strata.
     (forall i sp prs sc, nth_error sps i = Some (sp, prs) -> nth_error scs i = Some sc ->
        stratum_ok fuel sp prs sc /\ (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\
        (forall x, In x (sp_heads sp) -> In (VStr x) KS)) ->
-    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> skeys_in KS D ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> skeys_in KS D ->
     run_strata_ivm_c fuel sps D P m <= 1 + list_sum (map (fun p => step_c (fst (fst p)) (snd p)) (combine sps scs)) /\
-    exists m', run_strata_ivm fuel sps D P m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m'.
+    exists m', run_strata_ivm fuel sps D P m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m' /\ dfits dm sg m'.
   Proof.
-    induction sps as [|[sp prs] sps IH]; intros scs D P m Hl Hs Hm Hso Hkf Hcf HD.
-    - cbn. split; [lia | exists m; auto].
+    induction sps as [|[sp prs] sps IH]; intros scs D P m Hl Hs Hm Hso Hkf Hcf Hdf HD.
+    - cbn. split; [lia | exists m; split; [reflexivity | tauto]].
     - destruct scs as [|sc scs]; [discriminate |]. injection Hl as Hl.
       destruct (Hs 0 sp prs sc eq_refl eq_refl) as [Hok [Hrd Hhd]].
       assert (Hs' : forall i sp0 prs0 sc0, nth_error sps i = Some (sp0, prs0) -> nth_error scs i = Some sc0 ->
@@ -224,7 +226,8 @@ Section Strata.
           symmetry. apply mem_iff. exact Hh. }
         assert (Hkf0 : kfun kz m0) by (rewrite Em0; apply kfun_clear, Hkf).
         assert (Hcf0 : cfits cols sg m0) by (rewrite Em0; apply cfits_clear, Hcf).
-        destruct (Hok m0 Hm0 Hs0 Hkf0 Hcf0 He0) as [Sc [m1 [Hst [Hm1 [Hso1 [Hkf1 Hcf1]]]]]].
+        assert (Hdf0 : dfits dm sg m0) by (rewrite Em0; apply dfits_clear, Hdf).
+        destruct (Hok m0 Hm0 Hs0 Hkf0 Hcf0 Hdf0 He0) as [Sc [m1 [Hst [Hm1 [Hso1 [Hkf1 [Hcf1 Hdf1]]]]]]].
         rewrite Hst. cbv iota. pose proof Hm1 as [Hk1 _].
         pose proof (rm_clear_c_le' (sp_heads sp) m Hk Hhd) as Cc.
         pose proof (ch_c_le m m1 (sp_heads sp) Hm Hk1 Hhd) as Ch.
@@ -232,9 +235,9 @@ Section Strata.
         assert (Lch : length (chs m m1 sp) <= length (sp_heads sp)) by (unfold chs; apply filter_length_le).
         destruct (rs_add_all_c_le (chs m m1 sp) D HD Hchs) as [Ra HD'].
         assert (length (chs m m1 sp) * (1 + SM) <= length (sp_heads sp) * (1 + SM)) by (apply Nat.mul_le_mono_r; exact Lch).
-        destruct (IH scs _ P m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 HD') as [Ic Ir].
+        destruct (IH scs _ P m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 Hdf1 HD') as [Ic Ir].
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
-      + destruct (IH scs D P m Hl Hs' Hm Hso Hkf Hcf HD) as [Ic Ir].
+      + destruct (IH scs D P m Hl Hs' Hm Hso Hkf Hcf Hdf HD) as [Ic Ir].
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
   Qed.
 End Strata.

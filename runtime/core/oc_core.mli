@@ -5707,10 +5707,16 @@ val key_lit : string list -> literal list -> (rel * pat list) option
 
 val key_src : rule -> rel option
 
+val pidx : string -> pat list -> int
+
+val vsrc : rule -> string -> (rel * int) option
+
+val csrc : rule -> int -> (rel * int) option
+
 val rbound :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
-  shape) -> int -> int -> int -> int -> bexp -> rule ->
-  ((bexp * bexp) * bexp) option
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  -> ((bexp * bexp) * bexp) option
 
 val rcol : (rel -> int -> shape) -> int -> rule -> int -> shape
 
@@ -5775,8 +5781,8 @@ val kbounds :
 
 val gbounds :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
-  shape) -> int -> int -> int -> int -> bexp -> rule list ->
-  ((bexp * bexp) * bexp) list option
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  list -> ((bexp * bexp) * bexp) list option
 
 val gcost : ((bexp * bexp) * bexp) list -> bexp
 
@@ -5794,8 +5800,8 @@ val in_rmapb :
 
 val dbound :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
-  shape) -> int -> int -> int -> int -> bexp -> nplan ->
-  (((bexp * bexp) * bexp) * bexp) option
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> nplan
+  -> (((bexp * bexp) * bexp) * bexp) option
 
 val dirty_c : rset -> rel list -> int
 
@@ -5996,6 +6002,24 @@ val an_tab :
 val an_cs :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
   shape
+
+val rdomb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
+  -> bexp) -> rule -> int -> bexp
+
+val hdom :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
+  -> bexp) -> splan -> rel -> int -> bexp
+
+val tdom : cplan -> (rel * bexp list) list -> rel -> int -> bexp
+
+val dtab_upto :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * bexp
+  list) list -> splan list -> (rel * bexp list) list
+
+val an_dm :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
+  bexp
 
 val an_rbl :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp -> rule

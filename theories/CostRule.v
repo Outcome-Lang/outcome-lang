@@ -83,10 +83,29 @@ Definition key_src (r : rule) : option rel :=
   | None => None
   end.
 
+Fixpoint pidx (y : string) (ps : list pat) : nat :=
+  match ps with [] => 0 | p :: ps' => if pis y p then 0 else S (pidx y ps') end.
+
+(** The body literal and column a variable comes from (when no [x = e] or
+    [x in e] binds it), and a head column's source: its argument's, or a
+    copy's column. *)
+Definition vsrc (r : rule) (y : string) : option (rel * nat) :=
+  if forallb (fun l => negb (existsb (String.eqb y) (lbinds l))) (body r) then
+    match key_lit [y] (body r) with Some (x, ps) => Some (x, pidx y ps) | None => None end
+  else None.
+
+Definition csrc (r : rule) (k : nat) : option (rel * nat) :=
+  match copy_of r with
+  | Some (x, _) => Some (x, k)
+  | None => match nth_error (head_args r) k with Some (EVar y) => vsrc r y | _ => None end
+  end.
+
 Section Rule.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  (** Bounds on the distinct values of each column. *)
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
 
   (** A rule's cost, number of facts and largest value; [lg] bounds
@@ -114,7 +133,14 @@ Section Rule.
                         let vz := flat se in
                         Some (BAdd res (BAdd cb (BAdd (BC 1) (BAdd (BMul sb (BAdd (BC 4) (BAdd argc (BMul (BC K) ce))))
                                 (BMul (BC 20) (BMul (BAdd kzb (BAdd vz (BC 2))) (BMul lg (BAdd sb (BC 1)))))))),
-                              match head_args r with [] => BC 1 | _ => match key_src r with Some x => ct x | None => sb end end,
+                              match head_args r with
+                              | [] => BC 1
+                              | [_] => match csrc r 0 with
+                                       | Some (x, j) => dm x j
+                                       | None => match key_src r with Some x => ct x | None => sb end
+                                       end
+                              | _ => match key_src r with Some x => ct x | None => sb end
+                              end,
                               BMax argz (BAdd (BC 1) (BMul sb (BAdd (BC 1) vz))))
                     | None => None
                     end
@@ -178,8 +204,6 @@ Proof.
   destruct (runs_parts (ksort ((k0, v0) :: ps'))) as [_ [_ RL]]. rewrite (Permutation_length (ksort_perm _)) in RL. exact RL.
 Qed.
 
-Fixpoint pidx (y : string) (ps : list pat) : nat :=
-  match ps with [] => 0 | p :: ps' => if pis y p then 0 else S (pidx y ps') end.
 
 Lemma pidx_spec : forall y ps, existsb (pis y) ps = true -> nth_error ps (pidx y ps) = Some (PVar y).
 Proof.
@@ -293,6 +317,104 @@ Proof.
   destruct (eval E e); [| contradiction]. destruct Hkv as [Eq | []]. injection Eq as <- _. reflexivity.
 Qed.
 
+Lemma eval_exprs_len : forall E es vs, eval_exprs E es = Some vs -> length vs = length es.
+Proof.
+  intros E. induction es as [|a es IH]; intros vs H; cbn [eval_exprs] in H; [injection H as <-; reflexivity |].
+  destruct (eval E a); [| discriminate]. destruct (eval_exprs E es) as [vs'|] eqn:E'; [| discriminate].
+  injection H as <-. cbn. f_equal. apply IH. reflexivity.
+Qed.
+
+Lemma eval_exprs_nth : forall E es vs k e w, eval_exprs E es = Some vs -> nth_error es k = Some e -> nth_error vs k = Some w ->
+  eval E e = Some w.
+Proof.
+  intros E. induction es as [|a es IH]; intros vs k e w H He Hw; cbn [eval_exprs] in H; [destruct k; discriminate |].
+  destruct (eval E a) as [x|] eqn:Ea; [| discriminate]. destruct (eval_exprs E es) as [vs'|] eqn:Es; [| discriminate].
+  injection H as <-. destruct k as [|k]; cbn [nth_error] in He, Hw.
+  - injection He as <-. injection Hw as <-. exact Ea.
+  - exact (IH vs' k e w eq_refl He Hw).
+Qed.
+
+(** A column's source is a body relation. *)
+Lemma csrc_in : forall r k x j, csrc r k = Some (x, j) -> In x (body_rels (body r)).
+Proof.
+  intros r k x j H. unfold csrc in H. destruct (copy_of r) as [[y n]|] eqn:Hc.
+  - injection H as <- _. destruct (copy_of_spec r y n Hc) as [_ [_ [_ [ps Eb]]]]. rewrite Eb. eapply body_rels_pos. left. reflexivity.
+  - destruct (nth_error (head_args r) k) as [e|]; [| discriminate]. destruct e as [y | | | | | | | | | | | | | | ]; try discriminate.
+    unfold vsrc in H. destruct (forallb _ (body r)); [| discriminate].
+    destruct (key_lit [y] (body r)) as [[x' ps]|] eqn:Hkl; [| discriminate]. injection H as <- _.
+    destruct (key_lit_spec [y] (body r) x' ps Hkl) as [Hl _]. eapply body_rels_pos. exact Hl.
+Qed.
+
+(** The domains a rule's bound reads: its source's. *)
+Lemma rbound_dm_ext : forall ct sz kz cols dm1 dm2 A L MCc n lg r,
+  (forall x j, In x (body_rels (body r)) -> dm1 x j = dm2 x j) ->
+  rbound ct sz kz cols dm1 A L MCc n lg r = rbound ct sz kz cols dm2 A L MCc n lg r.
+Proof.
+  intros ct sz kz cols dm1 dm2 A L MCc n lg r H. unfold rbound.
+  destruct (csrc r 0) as [[x j]|] eqn:E; [| reflexivity].
+  cbv iota. rewrite (H x j (csrc_in r 0 x j E)). reflexivity.
+Qed.
+
+(** A solution's value of a source variable is a value of the source column. *)
+Lemma vsrc_val : forall r m y x j E', rm_wf m -> vsrc r y = Some (x, j) ->
+  In E' (eval_body_ix (ix_rels [] (body r)) (body_rels (body r)) (mk_index m []) [] (body r) []) ->
+  forall w, lookup E' y = Some w -> exists g, In g (rm_get m (VStr x)) /\ nth_error (snd g) j = Some w.
+Proof.
+  intros r m y x j E' W Hv HE w Hw. unfold vsrc in Hv.
+  destruct (forallb _ (body r)) eqn:Hnb; [| discriminate].
+  destruct (key_lit [y] (body r)) as [[x' ps]|] eqn:Hkl; [| discriminate]. injection Hv as <- <-.
+  destruct (key_lit_spec [y] (body r) x' ps Hkl) as [Hl Hps].
+  assert (Hb : forall l, In l (body r) -> ~ In y (lbinds l)).
+  { intros l Hl' Hin. rewrite forallb_forall in Hnb. specialize (Hnb l Hl'). apply negb_true_iff in Hnb.
+    assert (existsb (String.eqb y) (lbinds l) = true) by (apply existsb_exists; exists y; split; [exact Hin | apply String.eqb_refl]).
+    congruence. }
+  destruct (ebix_src _ _ _ _ _ _ _ x' ps HE Hl) as [Ef [f [Hf Hvf]]].
+  destruct (Hvf (pidx y ps) y (pidx_spec y ps (Hps y (or_introl eq_refl))) Hb) as [v [Hv1 Hv2]].
+  rewrite Hw in Hv2. injection Hv2 as <-. exists f. split; [| exact Hv1].
+  eapply cands_sub; [exact W | apply mem_iff; eapply body_rels_pos; exact Hl | exact Hf].
+Qed.
+
+(** A rule's output in a column with a source: a value of the source column. *)
+Lemma csrc_ok : forall r m k x j f v, rm_wf m -> csrc r k = Some (x, j) -> In f (plan_out m (compile_rule r)) ->
+  nth_error (snd f) k = Some v -> exists g, In g (rm_get m (VStr x)) /\ nth_error (snd g) j = Some v.
+Proof.
+  intros r m k x j f v W Hc Hf Hv. rewrite plan_out_eq in Hf. unfold flat_out in Hf. unfold csrc in Hc.
+  destruct (copy_of r) as [[x' n']|] eqn:Hcp.
+  - injection Hc as <- <-. apply filter_In in Hf as [Hf _]. exists f. auto.
+  - destruct (nth_error (head_args r) k) as [e|] eqn:Hk; [| discriminate]. destruct e as [y | | | | | | | | | | | | | | ]; try discriminate.
+    unfold rule_of in Hf. destruct (ragg r) as [ea|] eqn:Ha.
+    + destruct (apply_agg_out (head r) _ f Hf) as [_ [k0 [l0 [Es [[v0 Hk0] _]]]]].
+      unfold pairs_of in Hk0. apply in_flat_map in Hk0 as [E' [HE Hk0]].
+      destruct (eval_exprs E' (head_args r)) as [k1|] eqn:Ek; [| contradiction].
+      destruct (eval E' ea) as [v1|]; [| contradiction]. destruct Hk0 as [Eq | []]. injection Eq as <- _.
+      assert (Lk : k < length k1) by (rewrite (eval_exprs_len _ _ _ Ek); apply nth_error_Some; rewrite Hk; discriminate).
+      rewrite Es, nth_error_app1 in Hv by exact Lk.
+      pose proof (eval_exprs_nth _ _ _ _ _ _ Ek Hk Hv) as Ev. cbn [eval] in Ev.
+      exact (vsrc_val r m y x j E' W Hc HE v Ev).
+    + apply in_flat_map in Hf as [E' [HE Hf]].
+      destruct (eval_exprs E' (head_args r)) as [vs|] eqn:Ek; [| contradiction]. destruct Hf as [<- | []].
+      cbn [snd] in Hv. pose proof (eval_exprs_nth _ _ _ _ _ _ Ek Hk Hv) as Ev. cbn [eval] in Ev.
+      exact (vsrc_val r m y x j E' W Hc HE v Ev).
+Qed.
+
+(** An aggregate with one group key from a source column: no more facts than
+    that column has values. *)
+Lemma agg_count_src : forall r m e x j (Lv : list value), rm_wf m -> copy_of r = None -> ragg r = Some e ->
+  length (head_args r) = 1 -> csrc r 0 = Some (x, j) ->
+  (forall g v, In g (rm_get m (VStr x)) -> nth_error (snd g) j = Some v -> In v Lv) ->
+  length (plan_out m (compile_rule r)) <= length Lv.
+Proof.
+  intros r m e x j Lv W Hcp Ha Hn Hc HL. rewrite plan_out_eq. unfold flat_out. rewrite Hcp. unfold rule_of. rewrite Ha.
+  unfold csrc in Hc. rewrite Hcp in Hc.
+  destruct (head_args r) as [|e0 [|e1 l]] eqn:Hh; cbn [length] in Hn; try lia. cbn [nth_error] in Hc.
+  destruct e0 as [y | | | | | | | | | | | | | | ]; try discriminate.
+  apply (apply_agg_src_le (head r) _ Lv (fun v => [v])).
+  intros k v Hkv. unfold pairs_of in Hkv. apply in_flat_map in Hkv as [E' [HE Hkv]]. rewrite Hh in Hkv.
+  cbn [eval_exprs eval] in Hkv. destruct (lookup E' y) as [w|] eqn:Hw; [| contradiction].
+  destruct (eval E' e) as [v1|]; [| contradiction]. destruct Hkv as [Eq | []]. injection Eq as <- _.
+  destruct (vsrc_val r m y x j E' W Hc HE w Hw) as [g [Hg Hgj]]. exists w. split; [exact (HL g w Hg Hgj) | reflexivity].
+Qed.
+
 Lemma agg_count_le : forall r m x e, rm_wf m -> copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
   length (plan_out m (compile_rule r)) <= length (rm_get m (VStr x)).
 Proof.
@@ -402,13 +524,6 @@ End RuleProof.
 Lemma vlist_ltv : forall l, vlist (list_to_value l) = Some l.
 Proof. induction l as [|v l IH]; [reflexivity |]. cbn [list_to_value vlist]. rewrite IH. reflexivity. Qed.
 
-Lemma eval_exprs_len : forall E es vs, eval_exprs E es = Some vs -> length vs = length es.
-Proof.
-  intros E. induction es as [|a es IH]; intros vs H; cbn [eval_exprs] in H; [injection H as <-; reflexivity |].
-  destruct (eval E a); [| discriminate]. destruct (eval_exprs E es) as [vs'|] eqn:E'; [| discriminate].
-  injection H as <-. cbn. f_equal. apply IH. reflexivity.
-Qed.
-
 (** An aggregate's group keys are a key of what it makes: one fact per group. *)
 Lemma nodup_fst_eq : forall {A B : Type} (l : list (A * B)) a b, NoDup (map fst l) -> In a l -> In b l -> fst a = fst b -> a = b.
 Proof.
@@ -485,12 +600,13 @@ Section RuleThm.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable sg : nat -> nat.
 
   Theorem plan_out_le : forall r KS m lg c cnt z,
-    rbound ct sz kz cols A L MCc n lg r = Some (c, cnt, z) ->
-    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m ->
+    rbound ct sz kz cols dm A L MCc n lg r = Some (c, cnt, z) ->
+    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
     (forall k, In k KS -> vsize k <= L) ->
     (forall x, In x (body_rels (body r)) -> In (VStr x) KS) ->
     (forall x, bfresh n (sz x) = true) -> (forall x k, sfresh n (cols x k) = true) ->
@@ -503,13 +619,17 @@ Section RuleThm.
       (ragg r = None -> length (snd f) = length (head_args r)) /\
       forall v, nth_error (snd f) (length (head_args r)) = Some v -> fits sg v (racol ct sz kz cols A L MCc n r).
   Proof.
-    intros r KS m lg c cnt z Hb Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hlg.
+    intros r KS m lg c cnt z Hb Hm Hnd Hkf Hcf Hdf HKL HKS Hz Hcsf Hlg.
     pose proof Hm as Hm0. destruct Hm0 as [Hk [W [HMC Hrel]]].
     assert (Hgc : forall x e, copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
               length (plan_out m (compile_rule r)) <= beval sg (ct x)).
     { intros x e H1 H2 H3. eapply Nat.le_trans; [exact (agg_count_le r m x e W H1 H2 H3) | exact (proj1 (Hrel x))]. }
     assert (Hg0 : forall e, copy_of r = None -> ragg r = Some e -> head_args r = [] -> length (plan_out m (compile_rule r)) <= 1)
       by (intros e H1 H2 H3; exact (agg_count_one r m e H1 H2 H3)).
+    assert (Hgd : forall e x j, copy_of r = None -> ragg r = Some e -> length (head_args r) = 1 -> csrc r 0 = Some (x, j) ->
+              length (plan_out m (compile_rule r)) <= beval sg (dm x j)).
+    { intros e x j H1 H2 H3 H4. destruct (Hdf x j) as [Lv [Ll Hv]].
+      eapply Nat.le_trans; [exact (agg_count_src r m e x j Lv W H1 H2 H3 H4 Hv) | exact Ll]. }
     unfold rbound in Hb. unfold compile_rule.
     destruct (cbody (ix_rels [] (body r)) [] (body r)) as [p cx] eqn:Hcb.
     unfold plan_out, plan_out_c. cbn [pr_copy pr_plan pr_args pr_agg pr_head].
@@ -624,9 +744,18 @@ Section RuleThm.
         * destruct (head_args r) as [|a0 l0] eqn:Hha.
           { unfold compile_rule in Hg0. rewrite Hcb in Hg0. unfold plan_out in Hg0. rewrite Hcp, Ha in Hg0.
             try rewrite Hha in Hg0. cbn [beval]. exact (Hg0 e eq_refl eq_refl eq_refl). }
-          destruct (key_src r) as [x|] eqn:Hks.
-          { unfold compile_rule in Hgc. rewrite Hcb in Hgc. unfold plan_out in Hgc. rewrite Hcp, Ha in Hgc.
-            try rewrite Hha in Hgc. exact (Hgc x e eq_refl eq_refl eq_refl). }
+          match goal with |- length ?X <= _ =>
+            assert (Hks2 : forall x, key_src r = Some x -> length X <= beval sg (ct x)) end.
+          { intros x Hks. unfold compile_rule in Hgc. rewrite Hcb in Hgc. unfold plan_out in Hgc. rewrite Hcp, Ha in Hgc.
+            try rewrite Hha in Hgc. first [exact (Hgc x e eq_refl eq_refl Hks) | exact (Hgc x e eq_refl Hks eq_refl) | exact (Hgc x e Hks eq_refl eq_refl)]. }
+          destruct l0 as [|a1 l1].
+          { destruct (csrc r 0) as [[x j]|] eqn:Hcs.
+            { unfold compile_rule in Hgd. rewrite Hcb in Hgd. unfold plan_out in Hgd. rewrite Hcp, Ha in Hgd.
+              try rewrite Hha in Hgd. first [exact (Hgd e x j eq_refl eq_refl eq_refl Hcs) | exact (Hgd e x j eq_refl eq_refl eq_refl eq_refl)]. }
+            destruct (key_src r) as [x|] eqn:Hks; [first [exact (Hks2 x Hks) | exact (Hks2 x eq_refl)] |].
+            destruct (rp_empty (resolve_plan m p)); [cbn; lia |]. unfold heads_out. cbn [pr_agg pr_args pr_head].
+            fold pairs. pose proof (apply_agg_length (head r) pairs). lia. }
+          destruct (key_src r) as [x|] eqn:Hks; [first [exact (Hks2 x Hks) | exact (Hks2 x eq_refl)] |].
           destruct (rp_empty (resolve_plan m p)); [cbn; lia |]. unfold heads_out. cbn [pr_agg pr_args pr_head].
           fold pairs. pose proof (apply_agg_length (head r) pairs). lia.
         * intros f Hin. destruct (rp_empty (resolve_plan m p)); [contradiction |].

@@ -316,6 +316,19 @@ Fixpoint pshapes (cs : rel -> nat -> shape) (r : rel) (k : nat) (ps : list pat) 
 Definition cfits (cs : rel -> nat -> shape) (sg : nat -> nat) (m : rmap) : Prop :=
   forall r f, In f (rm_get m (VStr r)) -> forall k v, nth_error (snd f) k = Some v -> fits sg v (cs r k).
 
+(** Column [k] of [r] has at most [D r k] distinct values. *)
+Definition dfits (D : rel -> nat -> bexp) (sg : nat -> nat) (m : rmap) : Prop :=
+  forall r k, exists Lv : list value, length Lv <= beval sg (D r k) /\
+    forall f v, In f (rm_get m (VStr r)) -> nth_error (snd f) k = Some v -> In v Lv.
+
+(** At most as many as the relation has facts. *)
+Lemma dfits_count : forall m r k, exists Lv : list value, length Lv <= length (rm_get m (VStr r)) /\
+  forall f v, In f (rm_get m (VStr r)) -> nth_error (snd f) k = Some v -> In v Lv.
+Proof.
+  intros m r k. exists (map (fun f => nth k (snd f) VUnit) (rm_get m (VStr r))). split; [rewrite length_map; apply le_n |].
+  intros f v Hf Hv. apply in_map_iff. exists f. split; [apply nth_error_nth; exact Hv | exact Hf].
+Qed.
+
 Lemma pshapes_lookup : forall cs r ps k y p, lookup (pshapes cs r k ps) y = Some p ->
   exists j, nth_error ps j = Some (PVar y) /\ p = cs r (k + j).
 Proof.

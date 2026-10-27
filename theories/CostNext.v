@@ -339,6 +339,7 @@ Section NextBound.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable lg : bexp.
 
@@ -362,7 +363,7 @@ Section NextBound.
     match rs with
     | [] => Some []
     | r :: rs' =>
-        match ircost ct sz kz cols A L MCc n lg r, rbound ct sz kz cols A L MCc n lg r, gbounds rs' with
+        match ircost ct sz kz cols A L MCc n lg r, rbound ct sz kz cols dm A L MCc n lg r, gbounds rs' with
         | Some c, Some (_, k, z), Some bs => Some ((c, k, z) :: bs)
         | _, _, _ => None
         end
@@ -440,6 +441,7 @@ Section NextProof.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable lg : bexp.
   Variable sg : nat -> nat.
@@ -500,8 +502,8 @@ Section NextProof.
   Qed.
 
   (** Rules' outputs: interpreted cost, number and size of facts. *)
-  Lemma gbounds_le : forall rs m gs, gbounds ct sz kz cols A L MCc n lg rs = Some gs ->
-    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> 
+  Lemma gbounds_le : forall rs m gs, gbounds ct sz kz cols dm A L MCc n lg rs = Some gs ->
+    mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
     (forall r, In r rs -> (forall y, In y (body_rels (body r)) -> In (VStr y) KS) /\
        logk (beval sg (isols ct sz kz cols A L MCc n r)) <= beval sg lg /\ logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg lg) ->
     outs_c m rs <= 1 + beval sg (gcost gs) /\
@@ -510,16 +512,16 @@ Section NextProof.
       (exists r, In r rs /\ fst f = head r /\ length (snd f) <= length (head_args r) + 1) /\
       forall v, In v (snd f) -> vsize v <= beval sg (gsz gs).
   Proof.
-    induction rs as [|r rs IH]; intros m gs Hb Hm Hnd Hkf Hcf Hr; cbn [gbounds] in Hb.
+    induction rs as [|r rs IH]; intros m gs Hb Hm Hnd Hkf Hcf Hdf Hr; cbn [gbounds] in Hb.
     - injection Hb as <-. unfold outs_c. cbn. split; [lia | split; [lia | intros f []]].
     - destruct (ircost ct sz kz cols A L MCc n lg r) as [c|] eqn:Hc; [| discriminate].
-      destruct (rbound ct sz kz cols A L MCc n lg r) as [[[c' k] z]|] eqn:Hrb; [| discriminate].
-      destruct (gbounds ct sz kz cols A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection Hb as <-.
+      destruct (rbound ct sz kz cols dm A L MCc n lg r) as [[[c' k] z]|] eqn:Hrb; [| discriminate].
+      destruct (gbounds ct sz kz cols dm A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection Hb as <-.
       destruct (Hr r (or_introl eq_refl)) as [HKS [Hl1 Hl2]].
       pose proof (flat_out_le ct sz kz cols A L MCc n sg r KS m lg c Hc Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hl1) as Cf.
-      destruct (plan_out_le ct sz kz cols A L MCc n sg r KS m lg c' k z Hrb Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hl2) as [_ [Cn Co]].
+      destruct (plan_out_le ct sz kz cols dm A L MCc n sg r KS m lg c' k z Hrb Hm Hnd Hkf Hcf Hdf HKL HKS Hz Hcsf Hl2) as [_ [Cn Co]].
       rewrite plan_out_eq in Cn, Co.
-      destruct (IH m bs eq_refl Hm Hnd Hkf Hcf (fun r0 H0 => Hr r0 (or_intror H0))) as [I1 [I2 I3]].
+      destruct (IH m bs eq_refl Hm Hnd Hkf Hcf Hdf (fun r0 H0 => Hr r0 (or_intror H0))) as [I1 [I2 I3]].
       unfold outs_c in *. cbn [map flat_map]. rewrite lsum_cons. unfold gcost, gcnt, gsz in *. cbn [map sumb maxb beval].
       split; [lia |]. split; [rewrite length_app; lia |].
       intros f Hf. apply in_app_or in Hf as [Hf | Hf].
@@ -596,6 +598,7 @@ Section DeltaThm.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable lg : bexp.
   Variable sg : nat -> nat.
@@ -609,14 +612,14 @@ Section DeltaThm.
       logk (beval sg (isols ct sz kz cols A L MCc n r)) <= beval sg lg /\ logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg lg /\
       head r = x /\ length (head_args r) + 1 <= A.
 
-  Lemma outs_fbd : forall m rs gs x z, gbounds ct sz kz cols A L MCc n lg rs = Some gs -> mbd ct sz A L MCc sg KS m ->
-    (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> 
+  Lemma outs_fbd : forall m rs gs x z, gbounds ct sz kz cols dm A L MCc n lg rs = Some gs -> mbd ct sz A L MCc sg KS m ->
+    (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
     rules_ok x rs -> In (VStr x) KS -> beval sg (gsz gs) <= beval sg z ->
     fbd (beval sg (FXb sz A L x z)) (flat_map (flat_out m) rs) /\
     (forall f, In f (flat_map (flat_out m) rs) -> fst f = x /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (gsz gs)).
   Proof.
-    intros m rs gs x z Hg Hm Hnd Hkf Hcf Hr Kx Hle.
-    destruct (gbounds_le ct sz kz cols A L MCc n lg sg KS HKL Hz Hcsf rs m gs Hg Hm Hnd Hkf Hcf
+    intros m rs gs x z Hg Hm Hnd Hkf Hcf Hdf Hr Kx Hle.
+    destruct (gbounds_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf rs m gs Hg Hm Hnd Hkf Hcf Hdf
                 (fun r Hin => let '(conj a (conj b (conj c _))) := Hr r Hin in conj a (conj b c))) as [_ [_ Ho]].
     assert (H : forall f, In f (flat_map (flat_out m) rs) -> fst f = x /\ length (snd f) <= A /\ forall v, In v (snd f) -> vsize v <= beval sg (gsz gs)).
     { intros [fr fvs] Hf. destruct (Ho _ Hf) as [[r [Hin [Ef Lf]]] Vf]. destruct (Hr r Hin) as [_ [_ [_ [Eh Ah]]]].
@@ -627,26 +630,26 @@ Section DeltaThm.
   Qed.
 
   Theorem rel_delta_le : forall m np c na nr F,
-    dbound ct sz kz cols A L MCc n lg np = Some (c, na, nr, F) ->
-    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> In (VStr (np_rel np)) KS ->
+    dbound ct sz kz cols dm A L MCc n lg np = Some (c, na, nr, F) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> In (VStr (np_rel np)) KS ->
     rules_ok (np_rel np) (np_gens np) ->
-    (forall gs, gbounds ct sz kz cols A L MCc n lg (np_gens np) = Some gs -> logk (beval sg (gcnt gs)) <= beval sg lg) ->
+    (forall gs, gbounds ct sz kz cols dm A L MCc n lg (np_gens np) = Some gs -> logk (beval sg (gcnt gs)) <= beval sg lg) ->
     (forall cs, np_mode np = KAnti cs -> rules_ok (np_rel np) cs /\
-       forall gc, gbounds ct sz kz cols A L MCc n lg cs = Some gc -> logk (beval sg (gcnt gc)) <= beval sg lg /\ bfresh n (gsz gc) = true) ->
+       forall gc, gbounds ct sz kz cols dm A L MCc n lg cs = Some gc -> logk (beval sg (gcnt gc)) <= beval sg lg /\ bfresh n (gsz gc) = true) ->
     (forall k y, In k (np_keeps np) -> In y (body_rels (snd k)) -> In (VStr y) KS) ->
     rel_delta_c m np <= beval sg c /\
     length (fst (rel_delta m np)) <= beval sg na /\ length (snd (rel_delta m np)) <= beval sg nr /\
     fbd (beval sg F) (fst (rel_delta m np)) /\ fbd (beval sg F) (snd (rel_delta m np)) /\
     fbd (beval sg F) (rm_get m (VStr (np_rel np))).
   Proof.
-    intros m np c na nr F Hb Hm Hso Hkf Hcf Kx Hgen Hlgg Hcand Hkeep.
+    intros m np c na nr F Hb Hm Hso Hkf Hcf Hdf Kx Hgen Hlgg Hcand Hkeep.
     pose proof Hm as [Hk [W [HMC Hrel]]].
     set (x := np_rel np) in *.
     unfold dbound in Hb. fold x in Hb.
-    destruct (gbounds ct sz kz cols A L MCc n lg (np_gens np)) as [gs|] eqn:Hgs; [| discriminate].
+    destruct (gbounds ct sz kz cols dm A L MCc n lg (np_gens np)) as [gs|] eqn:Hgs; [| discriminate].
     specialize (Hlgg gs eq_refl).
     assert (Hnd : forall x, NoDup (rm_get m (VStr x))) by (intros x0; apply sorted_nodup, Hso).
-    destruct (gbounds_le ct sz kz cols A L MCc n lg sg KS HKL Hz Hcsf (np_gens np) m gs Hgs Hm Hnd Hkf Hcf
+    destruct (gbounds_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf (np_gens np) m gs Hgs Hm Hnd Hkf Hcf Hdf
                 (fun r Hin => let '(conj a (conj b (conj c _))) := Hgen r Hin in conj a (conj b c))) as [Co [Lo _]].
     set (outs := flat_map (flat_out m) (np_gens np)) in *.
     set (gen := norm outs).
@@ -656,7 +659,7 @@ Section DeltaThm.
     assert (Hlog : logk (length outs) <= beval sg lg) by (eapply Nat.le_trans; [apply logk_mono, Lo | exact Hlgg]).
     assert (Ngen : forall z, beval sg (gsz gs) <= beval sg z ->
               norm_c outs <= beval sg (normb lg NG (FXb sz A L x z))).
-    { intros z Hle. destruct (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hgen Kx Hle) as [Fo _].
+    { intros z Hle. destruct (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hdf Hgen Kx Hle) as [Fo _].
       pose proof (norm_c_le _ outs Fo) as Nc. unfold normb. cbn [beval].
       assert (6 * (beval sg (FXb sz A L x z) + 1) * logk (length outs) * (length outs + 1) <=
               6 * (beval sg (FXb sz A L x z) + 1) * beval sg lg * (beval sg NG + 1))
@@ -664,7 +667,7 @@ Section DeltaThm.
       nia. }
     assert (Igen : forall z, beval sg (gsz gs) <= beval sg z ->
               list_sum (map (fun f => 2 + in_rmap_c m f) gen) <= beval sg NG * (2 + beval sg (in_rmapb ct kz cols L MCc x (FXb sz A L x z)))).
-    { intros z Hle. destruct (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hgen Kx Hle) as [_ Ho].
+    { intros z Hle. destruct (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hdf Hgen Kx Hle) as [_ Ho].
       eapply Nat.le_trans; [apply list_sum_mul_le with (k := 2 + beval sg (in_rmapb ct kz cols L MCc x (FXb sz A L x z))) |].
       - intros [fr fvs] Hf. destruct (Ho _ (Sgen _ Hf)) as [Ef _]. cbn [fst] in Ef. subst fr.
         pose proof (in_rmap_le ct sz kz cols A L MCc sg KS HKL m (x, fvs) (FXb sz A L x z) Hm Kx
@@ -674,7 +677,7 @@ Section DeltaThm.
     assert (Agen : forall z, beval sg (gsz gs) <= beval sg z ->
       fbd (beval sg (FXb sz A L x z)) (filter (fun f => negb (in_rmap m f)) gen)).
     { intros z Hle f Hf. apply filter_In in Hf as [Hf _].
-      exact (proj1 (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hgen Kx Hle) f (Sgen f Hf)). }
+      exact (proj1 (outs_fbd m (np_gens np) gs x z Hgs Hm Hnd Hkf Hcf Hdf Hgen Kx Hle) f (Sgen f Hf)). }
     assert (La : length (filter (fun f => negb (in_rmap m f)) gen) <= beval sg NG)
       by (eapply Nat.le_trans; [apply filter_length_le | exact Lgen]).
     rewrite rel_delta_eq. unfold rel_delta_c. fold outs gen x. cbn [fst snd].
@@ -686,17 +689,17 @@ Section DeltaThm.
       split; [apply Agen; lia |]. split; [intros f [] | exact (entry_fbd ct sz A L MCc sg KS m x Hm _)].
     - (* KAnti *)
       destruct (Hcand cs eq_refl) as [Hcr Hcl].
-      destruct (gbounds ct sz kz cols A L MCc n lg cs) as [gc|] eqn:Hgc; [| discriminate].
+      destruct (gbounds ct sz kz cols dm A L MCc n lg cs) as [gc|] eqn:Hgc; [| discriminate].
       destruct (Hcl gc eq_refl) as [Hlgc Hfgc].
       set (NC := gcnt gc) in *.
       set (z' := BMax (gsz gs) (gsz gc)).
       set (F' := FXb sz A L x z') in *.
       destruct (kbounds ct sz kz cols A L MCc n (BMax (sz x) (gsz gc)) (np_keeps np)) as [kc|] eqn:Hkc; [| discriminate].
       injection Hb as <- <- <- <-.
-      destruct (gbounds_le ct sz kz cols A L MCc n lg sg KS HKL Hz Hcsf cs m gc Hgc Hm Hnd Hkf Hcf
+      destruct (gbounds_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf cs m gc Hgc Hm Hnd Hkf Hcf Hdf
                   (fun r Hin => let '(conj a (conj b (conj c _))) := Hcr r Hin in conj a (conj b c))) as [Co' [Lo' _]].
       set (outs' := flat_map (flat_out m) cs) in *. fold NC in Lo'.
-      destruct (outs_fbd m cs gc x z' Hgc Hm Hnd Hkf Hcf Hcr Kx ltac:(unfold z'; cbn [beval]; lia)) as [Fo' Ho'].
+      destruct (outs_fbd m cs gc x z' Hgc Hm Hnd Hkf Hcf Hdf Hcr Kx ltac:(unfold z'; cbn [beval]; lia)) as [Fo' Ho'].
       assert (Hlog' : logk (length outs') <= beval sg lg) by (eapply Nat.le_trans; [apply logk_mono, Lo' | exact Hlgc]).
       pose proof (norm_c_le _ outs' Fo') as Nc'.
       assert (N' : norm_c outs' <= beval sg (normb lg NC F')).
@@ -711,7 +714,7 @@ Section DeltaThm.
         apply (lost_c_le ct sz kz cols A L MCc n sg KS HKL Hz Hcsf m (BMax (sz x) (gsz gc)) (np_keeps np) kc f Hkc Hm Hnd Hkf Hcf Af
                  ltac:(intros v Hv; specialize (Vf v Hv); cbn [beval]; lia)
                  ltac:(cbn [bfresh]; rewrite Hz, Hfgc; reflexivity) Hkeep). }
-      assert (Fgen' : fbd (beval sg F') gen) by (intros f Hf; apply (proj1 (outs_fbd m (np_gens np) gs x z' Hgs Hm Hnd Hkf Hcf Hgen Kx ltac:(unfold z'; cbn [beval]; lia)) f (Sgen f Hf))).
+      assert (Fgen' : fbd (beval sg F') gen) by (intros f Hf; apply (proj1 (outs_fbd m (np_gens np) gs x z' Hgs Hm Hnd Hkf Hcf Hdf Hgen Kx ltac:(unfold z'; cbn [beval]; lia)) f (Sgen f Hf))).
       assert (Ff : fbd (beval sg F') (filter (lost m np) (norm outs'))) by (intros f Hf; apply filter_In in Hf as [Hf _]; apply Fo', norm_spec, Hf).
       pose proof (fresh_c_le _ _ _ Ff Fgen') as Fr.
       assert (Lf : length (filter (lost m np) (norm outs')) <= beval sg NC) by (eapply Nat.le_trans; [apply filter_length_le | exact Ln']).
@@ -738,7 +741,7 @@ Section DeltaThm.
       { eapply Nat.le_trans; [apply list_sum_mul_le with (k := beval sg kc) | apply Nat.mul_le_mono_r; exact Hn].
         intros f Hfi. destruct (Hf f Hfi) as [_ [Af [_ Vf]]].
         apply (lost_c_le ct sz kz cols A L MCc n sg KS HKL Hz Hcsf m (sz x) (np_keeps np) kc f Hkc Hm Hnd Hkf Hcf Af Vf (Hz x) Hkeep). }
-      assert (Fgen : fbd (beval sg Fx) gen) by (intros f Hf'; apply (proj1 (outs_fbd m (np_gens np) gs x (gsz gs) Hgs Hm Hnd Hkf Hcf Hgen Kx (le_n _)) f (Sgen f Hf'))).
+      assert (Fgen : fbd (beval sg Fx) gen) by (intros f Hf'; apply (proj1 (outs_fbd m (np_gens np) gs x (gsz gs) Hgs Hm Hnd Hkf Hcf Hdf Hgen Kx (le_n _)) f (Sgen f Hf'))).
       assert (Ff : fbd (beval sg Fx) (filter (lost m np) (rm_get m (VStr x)))) by (intros f Hf'; apply filter_In in Hf' as [Hf' _]; apply Fe, Hf').
       pose proof (fresh_c_le _ _ _ Ff Fgen) as Fr.
       assert (Lf : length (filter (lost m np) (rm_get m (VStr x))) <= beval sg (ct x)) by (eapply Nat.le_trans; [apply filter_length_le | exact Hn]).
@@ -757,6 +760,7 @@ Section StepThm.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable lg : bexp.
   Variable sg : nat -> nat.
@@ -769,14 +773,14 @@ Section StepThm.
   Definition np_ok (np : nplan) : Prop :=
     In (VStr (np_rel np)) KS /\
     rules_ok ct sz kz cols A L MCc n lg sg KS (np_rel np) (np_gens np) /\
-    (forall gs, gbounds ct sz kz cols A L MCc n lg (np_gens np) = Some gs -> logk (beval sg (gcnt gs)) <= beval sg lg) /\
+    (forall gs, gbounds ct sz kz cols dm A L MCc n lg (np_gens np) = Some gs -> logk (beval sg (gcnt gs)) <= beval sg lg) /\
     (forall cs, np_mode np = KAnti cs -> rules_ok ct sz kz cols A L MCc n lg sg KS (np_rel np) cs /\
-       forall gc, gbounds ct sz kz cols A L MCc n lg cs = Some gc -> logk (beval sg (gcnt gc)) <= beval sg lg /\ bfresh n (gsz gc) = true) /\
+       forall gc, gbounds ct sz kz cols dm A L MCc n lg cs = Some gc -> logk (beval sg (gcnt gc)) <= beval sg lg /\ bfresh n (gsz gc) = true) /\
     (forall k y, In k (np_keeps np) -> In y (body_rels (snd k)) -> In (VStr y) KS).
 
   Theorem next_one_le : forall m np c na nr F acc ad rm ch,
-    dbound ct sz kz cols A L MCc n lg np = Some (c, na, nr, F) ->
-    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> np_ok np -> keys_in KS acc ->
+    dbound ct sz kz cols dm A L MCc n lg np = Some (c, na, nr, F) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> np_ok np -> keys_in KS acc ->
     next_one_c m (acc, ad, rm, ch) np <=
       beval sg c + (2 * MCc + 6) + (beval sg (ct (np_rel np)) + 1) * (beval sg F + 1) +
       (beval sg (ct (np_rel np)) + beval sg nr + 1) * (beval sg F + 1) +
@@ -787,8 +791,8 @@ Section StepThm.
     (forall f, In f rm' -> In f rm \/ (In f (snd (rel_delta m np)) /\ fsize f <= beval sg F)) /\
     length ch' <= 1 + length ch.
   Proof.
-    intros m np c na nr F acc ad rm ch Hb Hm Hso Hkf Hcf [Kx [Hg [Hlg [Hc Hk]]]] Hka.
-    destruct (rel_delta_le ct sz kz cols A L MCc n lg sg KS HKL Hz Hcsf m np c na nr F Hb Hm Hso Hkf Hcf Kx Hg Hlg Hc Hk)
+    intros m np c na nr F acc ad rm ch Hb Hm Hso Hkf Hcf Hdf [Kx [Hg [Hlg [Hc Hk]]]] Hka.
+    destruct (rel_delta_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf m np c na nr F Hb Hm Hso Hkf Hcf Hdf Kx Hg Hlg Hc Hk)
       as [Cd [La [Lr [Fa [Fr Fe]]]]].
     pose proof Hm as [Hk0 [W [HMC Hrel]]].
     set (x := np_rel np) in *.
@@ -825,6 +829,7 @@ Section StepsThm.
   Variable ct sz : rel -> bexp.
   Variable kz : rel -> list (list nat).
   Variable cols : rel -> nat -> shape.
+  Variable dm : rel -> nat -> bexp.
   Variables A L MCc n : nat.
   Variable lg : bexp.
   Variable sg : nat -> nat.
@@ -844,8 +849,8 @@ Section StepsThm.
   Definition nb_f (np : nplan) : nat := let '(_, _, _, F) := nb np in beval sg F.
 
   Theorem next_steps_le : forall (q : nplan -> bool) (qc : nplan -> nat) (m : rmap) (nps : list nplan) (acc : rmap) (ad rm : db) (ch : list rel) (FM : nat),
-    (forall np, In np nps -> dbound ct sz kz cols A L MCc n lg np = Some (nb np) /\ np_ok ct sz kz cols A L MCc n lg sg KS np /\ nb_f np <= FM) ->
-    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> keys_in KS acc ->
+    (forall np, In np nps -> dbound ct sz kz cols dm A L MCc n lg np = Some (nb np) /\ np_ok ct sz kz cols dm A L MCc n lg sg KS np /\ nb_f np <= FM) ->
+    mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> keys_in KS acc ->
     fold_c (fun st np => qc np + if q np then 0 else next_one_c m st np)
            (fun st np => if q np then st else next_one m st np) nps (acc, ad, rm, ch) <=
       1 + list_sum (map (fun np => qc np + nb_c np) nps) /\
@@ -854,22 +859,22 @@ Section StepsThm.
     (forall f, In f ad' -> In f ad \/ fsize f <= FM) /\ (forall f, In f rm' -> In f rm \/ fsize f <= FM) /\
     length ch' <= length nps + length ch.
   Proof.
-    intros q qc m nps. induction nps as [|np nps IH]; intros acc ad rm ch FM Hn Hm Hso Hkf Hcf Hk.
+    intros q qc m nps. induction nps as [|np nps IH]; intros acc ad rm ch FM Hn Hm Hso Hkf Hcf Hdf Hk.
     - cbn. split; [lia |]. intros acc' ad' rm' ch' Eq. injection Eq as <- <- <- <-.
       split; [exact Hk |]. split; [lia |]. split; [lia |]. split; [auto |]. split; [auto | lia].
     - destruct (Hn np (or_introl eq_refl)) as [Hd [Hok HF]].
       cbn [fold_c fold_left map]. rewrite !lsum_cons.
       destruct (nb np) as [[[c na] nr] F] eqn:Enb.
-      destruct (next_one_le ct sz kz cols A L MCc n lg sg KS HKL Hz Hcsf m np c na nr F acc ad rm ch Hd Hm Hso Hkf Hcf Hok Hk) as [C1 C2].
+      destruct (next_one_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf m np c na nr F acc ad rm ch Hd Hm Hso Hkf Hcf Hdf Hok Hk) as [C1 C2].
       destruct (q np).
-      + destruct (IH acc ad rm ch FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hkf Hcf Hk) as [I1 I2].
+      + destruct (IH acc ad rm ch FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hkf Hcf Hdf Hk) as [I1 I2].
         split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; lia |].
         intros acc' ad' rm' ch' Ef. cbv iota in Ef.
         destruct (I2 acc' ad' rm' ch' Ef) as [K1 [K2 [K3 [K4 [K5 K6]]]]]. unfold nb_a at 1, nb_r at 1. rewrite Enb.
         split; [exact K1 |]. split; [lia |]. split; [lia |]. split; [exact K4 |]. split; [exact K5 | cbn [length]; lia].
       + destruct (next_one m (acc, ad, rm, ch) np) as [[[acc1 ad1] rm1] ch1] eqn:Eno.
         destruct (C2 acc1 ad1 rm1 ch1 Eno) as [N1 [N2 [N3 [N4 [N5 N6]]]]].
-        destruct (IH acc1 ad1 rm1 ch1 FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hkf Hcf N1) as [I1 I2].
+        destruct (IH acc1 ad1 rm1 ch1 FM (fun np0 H0 => Hn np0 (or_intror H0)) Hm Hso Hkf Hcf Hdf N1) as [I1 I2].
         unfold nb_f in HF. rewrite Enb in HF.
         split; [unfold nb_c at 1; rewrite Enb; cbv beta iota; eapply Nat.le_trans; [apply Nat.add_le_mono; [apply Nat.add_le_mono_l; exact C1 | exact I1] |]; lia |].
         intros acc' ad' rm' ch' Ef. cbv iota in Ef.
