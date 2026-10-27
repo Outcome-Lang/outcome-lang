@@ -891,5 +891,6 @@ extern "C" value ol_nw_quit(value u) { return u; }
 extern "C" value ol_nw_set_clipboard(value) { return Val_unit; }
 extern "C" value ol_nw_regions(value, value) { return Val_unit; }
 extern "C" value ol_nw_anim(value, value) { return Val_unit; }
+extern "C" value ol_nw_popup(value, value, value, value) { return Val_unit; }
 extern "C" value ol_nw_screenshot(value, value, value, value) { return native_only(); }
 #endif

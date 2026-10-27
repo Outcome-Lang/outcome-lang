@@ -102,6 +102,7 @@ external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
 external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
 external nw_regions : int -> string -> unit = "ol_nw_regions"
 external nw_anim : int -> int -> unit = "ol_nw_anim"
+external nw_popup : int -> int -> int -> string -> unit = "ol_nw_popup"
 
 (* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
    renderer written in ol (runtime/olr), not by the OS's web view; browser
@@ -2041,6 +2042,15 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
       paint w.wid;
       if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((pclock () -. t1) *. 1000.) ((pclock () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
+      (* a select's menu, where the pointer came up (not for background runs: a
+         menu waits for a pick) *)
+      if Sys.getenv_opt "OL_DESKTOP_BACKGROUND" = None then
+        List.iter
+          (fun ((r, vs) : C.fact) ->
+            match (r, vs) with
+            | "select_menu", [ C.VInt x; C.VInt y; C.VStr items ] -> nw_popup w.wid (Z.to_int x) (Z.to_int y) items
+            | _ -> ())
+          rout;
       (* an animation's next frame: the window draws again then *)
       nw_anim w.wid
         (List.fold_left
@@ -2748,6 +2758,14 @@ let renderer_event kind a b c s =
   | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
   | 10 -> [ ("dwell", []) ]
   (* 13: an animation's next frame (a draw, nothing more) *)
+  | 14 -> (
+      (* an option picked from a select's menu: "KIND\tKEY\tVALUE" *)
+      match String.split_on_char '\t' s with
+      | k :: key :: v -> (
+          match int_of_string_opt key with
+          | Some y -> [ ("select_pick", [ vstr k; vint y; vstr (String.concat "\t" v) ]) ]
+          | None -> [])
+      | _ -> [])
   | _ -> []
 
 (* the app's events among what the renderer reported, each one tick *)

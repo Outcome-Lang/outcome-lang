@@ -672,9 +672,47 @@ box(k ++ "::after::text", y, k, 5) :- pbox(k, y, "after"), el(k, y), pcontent(k,
 view pbox(k: str, y: int, pe: str)
 pbox(k, y, pe) :- pcontent(k, y, pe, _), el(k, y), not gone(k, y), elsig(k, y, g), not win(g, pe, "display", "none").
 
-// a select shows its chosen option
+// a select shows its chosen option: the one picked from its menu (the
+// host's, below: select_menu), else the one its value attribute names, else
+// the one marked selected, else the first
+view sopt(k: str, y: int, i: int, ok: str, oy: int, v: str, s: str)
+sopt(k, y, i, ok, oy, v, s) :- etag(k, y, "select"), sib(ok, oy, i, _, k, y), etag(ok, oy, "option"), etext(ok, oy, s),
+  eattr(ok, oy, "value", v).
+sopt(k, y, i, ok, oy, s, s) :- etag(k, y, "select"), sib(ok, oy, i, _, k, y), etag(ok, oy, "option"), etext(ok, oy, s),
+  not eattr(ok, oy, "value", _).
+input select_pick(rid: int, k: str, y: int, v: str)  // an option picked from a select's menu
+state st_sel(k: str, y: int, v: str)
+view upick(k: str, y: int, v: str)
+upick(k, y, v) :- select_pick(_, k, y, v), sopt(k, y, _, _, _, v, _).
+upick(k, y, v) :- st_sel(k, y, v), not select_pick(_, k, y, _), sopt(k, y, _, _, _, v, _).
+next st_sel(k, y, v) :- upick(k, y, v).
+view sfirst(k: str, y: int, i: int)
+sfirst(k, y, min(i)) :- sopt(k, y, i, _, _, _, _).
+view smarked(k: str, y: int, v: str)
+smarked(k, y, v) :- sopt(k, y, _, ok, oy, v, _), eattr(ok, oy, "selected", _).
+view chosen(k: str, y: int, v: str)
+chosen(k, y, v) :- upick(k, y, v).
+chosen(k, y, v) :- etag(k, y, "select"), eattr(k, y, "value", v), not upick(k, y, _).
+chosen(k, y, v) :- smarked(k, y, v), not eattr(k, y, "value", _), not upick(k, y, _).
+chosen(k, y, v) :- sfirst(k, y, i), sopt(k, y, i, _, _, v, _), not smarked(k, y, _), not eattr(k, y, "value", _),
+  not upick(k, y, _).
 view select_text(k: str, y: int, s: str)
-select_text(k, y, s) :- etag(k, y, "select"), eattr(k, y, "value", v), par(ok, oy, k, y), eattr(ok, oy, "value", v), etext(ok, oy, s).
+select_text(k, y, s) :- chosen(k, y, v), sfirst_of(k, y, v, s).
+// (the first option of the value)
+view sfv(k: str, y: int, v: str, i: int)
+sfv(k, y, v, min(i)) :- sopt(k, y, i, _, _, v, _).
+view sfirst_of(k: str, y: int, v: str, s: str)
+sfirst_of(k, y, v, s) :- sfv(k, y, v, i), sopt(k, y, i, _, _, v, s).
+
+// a select clicked: its options, for the host to show as a menu where the
+// pointer came up ("K\tY" then a line "* V\tLABEL" for the chosen one, "  V\tLABEL" for the rest)
+view sopts(k: str, y: int, l: list<(int, (str, str))>)
+sopts(k, y, collect((i, (v, s)))) :- sopt(k, y, i, _, _, v, s).
+fn menu_items(l: list<(int, (str, str))>, cv: str) =
+  fold l from "" with (x, acc) => (if x.1.0 == cv then "* " else "  ") ++ x.1.0 ++ "\t" ++ x.1.1 ++ "\n" ++ acc.
+output select_menu(px: int, py: int, items: str)
+select_menu(px, py, k ++ "\t" ++ show(y) ++ "\n" ++ menu_items(l, cv)) :- released_on(k, y), etag(k, y, "select"),
+  release(_, px, py), sopts(k, y, l), chosen(k, y, cv).
 
 view btext(b: str, y: int, s: str, esc: bool)
 btext(b, y, s, false) :- box(b, y, k, 2), etext(k, y, s), not textfield(k, y), not etag(k, y, "select").
@@ -1124,7 +1162,12 @@ fn no_txt() = (rwords: nil<(str, int)>, total: 0, min: 0, space: 0, lh: 0).
 
 view btxt0(b: str, y: int, t: txt_t)
 btxt0(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
-  trw(b, y, l), tws(b, y, ws, sp), fnt(b, y, h).
+  trw(b, y, l), not seltext(b, y), tws(b, y, ws, sp), fnt(b, y, h).
+// (a select's line: a px of the browser's own padding above and below)
+btxt0(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono) + 200)) :-
+  trw(b, y, l), seltext(b, y), tws(b, y, ws, sp), fnt(b, y, h).
+view seltext(b: str, y: int)
+seltext(b, y) :- box(b, y, k, 2), etag(k, y, "select").
 btxt0(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
 // (an inline element whose one child is text with a forced break: that
 // text's, so the element goes on in its line as the text does: layout.ol, role 5)
@@ -3433,6 +3476,12 @@ output icon(z: int, x: int, y: int, w: int, h: int, color: int, src: str, cx0: i
 icon(z, x, yy, w, h, fade(c, o), s, x0, y0, x1, y1) :- mask_src(b, y, s), mask_color(b, y, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
 
+// a select's arrow, at its right, in its color (as a browser draws a menu list)
+fn select_arrow() =
+  "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 6L8 11L13 6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>".
+icon(z + 2, x + w - 1950, yy + (h - 1400) / 2, 1400, 1400, fade(c, o), select_arrow(), x0, y0, x1, y1) :- etag(b, y, "select"),
+  box(b, y, b, 0), fg(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), w > 3000, h > 1200.
+
 // backdrop-filter: blur(N): what is drawn under the box blurred (before its
 // background), by the host
 fn blur_px(v: str) =
@@ -3839,7 +3888,7 @@ app_submitted(fk, fy) :- submit_form(fk, fy), etag(fk, fy, "form").
 view fieldval(k: str, y: int, v: str)
 fieldval(k, y, v) :- textfield(k, y), typed_value(k, y, v).
 fieldval(k, y, "") :- textfield(k, y), not typed_value(k, y, _).
-fieldval(k, y, v) :- etag(k, y, "select"), eattr(k, y, "value", v).
+fieldval(k, y, v) :- chosen(k, y, v).
 fieldval(k, y, v) :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr(k, y, "checked", c), c != "false",
   eattr(k, y, "value", v).
 fieldval(k, y, "on") :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr(k, y, "checked", c), c != "false",

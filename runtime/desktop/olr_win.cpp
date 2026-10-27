@@ -32,6 +32,7 @@
 #include <vector>
 
 static const UINT OLR_PAINT = WM_APP + 21;
+static const UINT OLR_POPUP = WM_APP + 22; // a select's menu (ol_nw_popup), shown once the event that asked is done
 
 struct nwin {
   intnat wid;
@@ -43,6 +44,8 @@ struct nwin {
   bool tracking = false;    // asked to hear when the mouse leaves
   bool maximized = false;
   std::vector<RECT> drag, nodrag; // the page's title bar, 1/100 DIP: where a press moves the window
+  std::string popup;               // a menu to show (OLR_POPUP): "KIND\tKEY" then lines "* VALUE\tLABEL"
+  int popup_x = 0, popup_y = 0;    // where, DIP
 };
 
 static std::map<intnat, nwin *> nwins;
@@ -1074,7 +1077,8 @@ static void ensure_target(nwin *w) {
 // ---------- events, to OCaml ----------
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
-                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12, NW_ANIM = 13;
+                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12, NW_ANIM = 13,
+                 NW_PICK = 14;
 static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
 static const UINT_PTR ANIM_TIMER = 12;  // an animation's next frame (ol_nw_anim)
 
@@ -1200,6 +1204,40 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     nw_event(w->wid, NW_MOVE, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
     SetTimer(h, DWELL_TIMER, 600, nullptr);
     return 0;
+  case OLR_POPUP: {
+    // a select's options as a menu; the one picked goes back as "KIND\tKEY\tVALUE"
+    std::string all = w->popup, head;
+    w->popup.clear();
+    std::vector<std::string> values;
+    HMENU m = CreatePopupMenu();
+    size_t i = 0;
+    bool first = true;
+    while (i < all.size()) {
+      size_t e = all.find('\n', i);
+      if (e == std::string::npos) e = all.size();
+      std::string line = all.substr(i, e - i);
+      i = e + 1;
+      if (first) {
+        head = line;
+        first = false;
+        continue;
+      }
+      if (line.size() < 2) continue;
+      size_t t = line.find('\t', 2);
+      std::string v = line.substr(2, t == std::string::npos ? std::string::npos : t - 2);
+      std::string label = t == std::string::npos ? v : line.substr(t + 1);
+      values.push_back(v);
+      AppendMenuW(m, MF_STRING | (line[0] == '*' ? MF_CHECKED : 0), values.size(), wide_of(label).c_str());
+    }
+    UINT dpi = GetDpiForWindow(h);
+    POINT p = {MulDiv(w->popup_x, dpi, 96), MulDiv(w->popup_y, dpi, 96)};
+    ClientToScreen(h, &p);
+    SetForegroundWindow(h);
+    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, h, nullptr);
+    DestroyMenu(m);
+    if (id > 0 && (size_t)id <= values.size()) nw_event(w->wid, NW_PICK, 0, 0, 0, head + "\t" + values[id - 1]);
+    return 0;
+  }
   case WM_TIMER:
     if (wp == DWELL_TIMER) {
       KillTimer(h, DWELL_TIMER);
@@ -1401,6 +1439,16 @@ extern "C" value ol_nw_paint(value vwid, value ops) {
       fprintf(stdout, "  (target %.1f ms, draw %.1f ms)\n", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart,
               (t2.QuadPart - t1.QuadPart) * 1000.0 / f.QuadPart), fflush(stdout);
     ValidateRect(w->hwnd, nullptr);
+  }
+  return Val_unit;
+}
+
+// show a select's menu at (x, y), DIP, once the event being handled is done
+extern "C" value ol_nw_popup(value vwid, value x, value y, value items) {
+  if (nwin *w = nwin_of(Long_val(vwid))) {
+    w->popup.assign(String_val(items), caml_string_length(items));
+    w->popup_x = Long_val(x), w->popup_y = Long_val(y);
+    PostMessageW(w->hwnd, OLR_POPUP, 0, 0);
   }
   return Val_unit;
 }
