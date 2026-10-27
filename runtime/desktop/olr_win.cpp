@@ -672,6 +672,17 @@ static IDWriteRenderingParams *text_params() {
   return tp;
 }
 
+// A box's edges at whole device pixels, as a browser paints boxes (its
+// layout's fractions would blur them): each edge rounded on its own
+static void snap(ID2D1RenderTarget *rt, float &x, float &y, float &w, float &h) {
+  float dx, dy;
+  rt->GetDpi(&dx, &dy);
+  float sx = dx / 96.f, sy = dy / 96.f;
+  float x0 = roundf(x * sx) / sx, y0 = roundf(y * sy) / sy;
+  float x1 = roundf((x + w) * sx) / sx, y1 = roundf((y + h) * sy) / sy;
+  x = x0, y = y0, w = x1 - x0, h = y1 - y0;
+}
+
 static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
   rt->BeginDraw();
   if (IDWriteRenderingParams *tp = text_params()) rt->SetTextRenderingParams(tp);
@@ -684,6 +695,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
     char k = r.op();
     if (k == 'F' || k == 'S') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float sw = k == 'S' ? r.num() / 100.f : 0;
       long long c = r.num();
       float rad = r.num() / 100.f;
@@ -702,6 +714,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       rt->PopAxisAlignedClip();
     } else if (k == 'D') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float sw = r.num() / 100.f;
       long long c = r.num();
       float rad = r.num() / 100.f;
@@ -764,6 +777,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       }
     } else if (k == 'B') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float rad = r.num() / 100.f, blur = r.num() / 100.f;
       long long c = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
@@ -795,11 +809,13 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       long long c = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       std::string src = r.text();
+      snap(rt, x, y, ww, hh);
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       draw_icon(rt, br, src, x, y, ww, hh, c);
       rt->PopAxisAlignedClip();
     } else if (k == 'G') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float rad = r.num() / 100.f;
       int kind = (int)r.num();
       long long a = r.num(), gx = r.num(), gy = r.num(), op = r.num();

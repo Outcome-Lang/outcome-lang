@@ -264,10 +264,10 @@ fn grad_pos(w: str, d: int) =
   if w == "center" then 5000 else if w == "left" || w == "top" then 0 else if w == "right" || w == "bottom" then 10000
   else let n = num_unit(w) in if n.0 && n.1.1 == "%" then n.1.0 else d.
 
-fn grad_stops(parts: list<str>) =
+fn grad_stops(parts: list<str>, cur: int) =
   fold parts from (ok: true, s: "") with (p, acc) =>
     let ws = words(trim(p)) in
-    let c = plain_color(nth_str(ws, 0, "")) in
+    let c = if lower(nth_str(ws, 0, "")) == "currentcolor" then (true, cur) else plain_color(nth_str(ws, 0, "")) in
     let pw = nth_str(ws, 1, "") in
     let n = num_unit(pw) in
     let pos = if pw != "" && n.0 && n.1.1 == "%" then n.1.0 else -1 in
@@ -278,8 +278,10 @@ fn after_at(ws: list<str>) =
   let r = fold ws from (false, nil<str>) with (w, acc) => if acc.0 then acc else if w == "at" then (true, acc.1) else (false, w :: acc.1) in
   if r.0 then r.1 else nil<str>.
 
-fn grad_spec(s0: str) =
-  let s = lower(trim(s0)) in
+// (cur: currentColor; the gradient is the layer's first part: a position
+// and a size after it are bg_box's)
+fn grad_spec(s0: str, cur: int) =
+  let s = lower(nth_str(words(trim(s0)), 0, "")) in
   let lin = starts_with(s, "linear-gradient(") in
   let rad = starts_with(s, "radial-gradient(") in
   let i = index_of(s, "(") in
@@ -301,7 +303,37 @@ fn grad_spec(s0: str) =
   let cy = grad_pos(nth_str(aw, 1, "center"), 5000) in
   // (a fold goes from the last part: k counts down to the first, 0, which a spec drops)
   let rest = (fold parts from (nwords(parts) - 1, nil<str>) with (p, acc) => (acc.0 - 1, if acc.0 == 0 then acc.1 else p :: acc.1)).1 in
-  let st = grad_stops(if spec then rest else parts) in
-  (ok: (lin || rad) && nwords(words(s)) == 1 && ends_with(s, ")") && st.ok && nwords(parts) >= (if spec then 3 else 2),
+  let st = grad_stops(if spec then rest else parts, cur) in
+  (ok: (lin || rad) && ends_with(s, ")") && st.ok && nwords(parts) >= (if spec then 3 else 2),
    kind: (if rad then 1 else 0), a: (if rad then (if starts_with(first, "circle") then 1 else 0) else ang),
    cx: cx, cy: cy, stops: st.s).
+
+// a background layer's box in a box of w x h: after the gradient, a position
+// (keywords or percentages or lengths, across then down) and "/" a size
+// (lengths or percentages, auto the box's); (dx, dy, w, h)
+fn bg_len(t: str, of: int) = if t == "" || t == "auto" then of else px(css_len(t), 1600, of).
+fn bg_pos(t: str, room: int) =
+  if t == "" || t == "center" then room / 2 else if t == "left" || t == "top" then 0
+  else if t == "right" || t == "bottom" then room
+  else let n = num_unit(t) in if n.0 && n.1.1 == "%" then room * n.1.0 / 10000 else px(css_len(t), 1600, room).
+fn bg_box(v: str, w: int, h: int) =
+  let ws = words(trim(v)) in
+  // (the words after the first, those before "/" and those after it; a fold
+  // goes from the last word)
+  let r = (fold ws from (nwords(ws) - 1, false, nil<str>, nil<str>) with (x, a) =>
+             if a.0 == 0 then a
+             else if x == "/" then (a.0 - 1, true, a.1.1.0, a.1.1.1)
+             else if x == "no-repeat" || x == "repeat" || starts_with(x, "repeat-") || x == "border-box" || x == "padding-box"
+                     || x == "content-box" then (a.0 - 1, a.1.0, a.1.1.0, a.1.1.1)
+             else if a.1.0 then (a.0 - 1, true, a.1.1.0, x :: a.1.1.1)
+             else (a.0 - 1, false, x :: a.1.1.0, a.1.1.1)) in
+  // (before the "/": seen last, after the size's words were collected)
+  let sz = if r.1.0 then r.1.1.0 else nil<str> in
+  let pos = if r.1.0 then r.1.1.1 else r.1.1.0 in
+  let bw = bg_len(nth_str(sz, 0, ""), w) in
+  let bh = bg_len(nth_str(sz, 1, nth_str(sz, 0, "") ), h) in
+  let bh2 = if nwords(sz) == 1 then h else bh in
+  let px0 = nth_str(pos, 0, "center") in
+  let py0 = nth_str(pos, 1, if px0 == "top" || px0 == "bottom" then px0 else "center") in
+  let pxx = if px0 == "top" || px0 == "bottom" then "center" else px0 in
+  (dx: bg_pos(pxx, w - bw), dy: bg_pos(py0, h - bh2), w: bw, h: bh2).

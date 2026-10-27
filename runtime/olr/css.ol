@@ -185,6 +185,10 @@ fn pseudo_cond(name: str) =
   if starts_with(name, "not(") then
     let inner = simple(trim(take(rest_after(name, 4), len(name) - 5))) in
     ("not", inner.0, inner.1.0 ++ "\n" ++ inner.1.1)
+  else if starts_with(name, "has(") then
+    // (:has of one simple selector: an element with a descendant it matches)
+    let inner = simple(trim(take(rest_after(name, 4), len(name) - 5))) in
+    ("has", inner.0, inner.1.0 ++ "\n" ++ inner.1.1)
   else if name == "focus-visible" then ("pseudo", "focus", "")
   else ("pseudo", name, "").
 

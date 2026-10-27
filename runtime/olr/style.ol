@@ -46,6 +46,9 @@ fn justify_code(s: str) =
   else 0.
 
 // overflow: 0 visible, 1 hidden (and clip), 2 auto or scroll
+// an axis's overflow as computed: visible (or clip) beside a scrolling axis is auto
+fn ov_axis(a: str, other: str) =
+  if (a == "visible" || a == "") && other != "visible" && other != "clip" && other != "" then "auto" else a.
 fn overflow_code(s: str) = if s == "hidden" || s == "clip" then 1 else if s == "auto" || s == "scroll" || s == "overlay" then 2 else 0.
 
 // white-space: 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line
@@ -72,10 +75,12 @@ fn is_mono(s: str) =
   || contains(l, "cascadia") || contains(l, "monaco").
 
 // border widths: 0 when the style draws none
+// (in whole pixels, as a browser draws borders: any width at least 1 px,
+// rounded down)
 fn border_w(w: str, style: str, fs: int) =
   if style == "none" || style == "hidden" || style == "" then 0
   else if w == "thin" then 100 else if w == "medium" || w == "" then 300 else if w == "thick" then 500
-  else px(css_len(w), fs, -1).
+  else let v = px(css_len(w), fs, -1) in if v <= 0 then 0 else if v < 100 then 100 else v / 100 * 100.
 
 // grid tracks: "300px 1fr", "repeat(3, 1fr)", "minmax(0, 1fr)", "auto 1fr"
 fn track(w: str) =
@@ -151,8 +156,8 @@ fn lrec(l: list<(str, str)>, tag: str, kind: int, vw: int, vh: int) =
    bb: border_w(getp(l, "border-bottom-width", "medium"), getp(l, "border-bottom-style", "none"), 1600),
    bl: border_w(getp(l, "border-left-width", "medium"), getp(l, "border-left-style", "none"), 1600),
    bbox: getp(l, "box-sizing", "content-box") == "border-box",
-   ovx: overflow_code(getp(l, "overflow-x", "visible")),
-   ovy: overflow_code(getp(l, "overflow-y", "visible")),
+   ovx: overflow_code(ov_axis(getp(l, "overflow-x", "visible"), getp(l, "overflow-y", "visible"))),
+   ovy: overflow_code(ov_axis(getp(l, "overflow-y", "visible"), getp(l, "overflow-x", "visible"))),
    it: length_or(l, "top", "auto", vw, vh),
    ir: length_or(l, "right", "auto", vw, vh),
    ib: length_or(l, "bottom", "auto", vw, vh),
@@ -183,6 +188,6 @@ fn lrec(l: list<(str, str)>, tag: str, kind: int, vw: int, vh: int) =
                                     if s == "normal" then (u_px(), 0) else css_len(s))),
    // a vertical scroll bar's room: overflow-y auto (when the content is
    // taller) or scroll (always)
-   sbw: (let o = getp(l, "overflow-y", "visible") in
+   sbw: (let o = ov_axis(getp(l, "overflow-y", "visible"), getp(l, "overflow-x", "visible")) in
          if o == "auto" || o == "scroll" then px(css_len(getp(l, "-olr-sbw", "0")), 1600, 0) else 0),
-   sball: getp(l, "overflow-y", "visible") == "scroll").
+   sball: ov_axis(getp(l, "overflow-y", "visible"), getp(l, "overflow-x", "visible")) == "scroll").

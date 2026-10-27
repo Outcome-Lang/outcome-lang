@@ -1332,6 +1332,150 @@ let term_outputs page out =
       | _ -> ())
     out
 
+(* ---------- --native: terminals drawn by the terminal program ----------
+
+   An element with data-term="ID" shows terminal ID: the page its terminal
+   program draws (node, text, attr: dterm_pages, kept by term_page below) goes
+   into olr's page under that element, its keys prefixed (t<ID>/), as the web
+   view's renderer puts it into the element; what olr says of the element (a
+   widget: its size, keys, typed text, the wheel, focus) goes to the program,
+   as the web view's __ol_term does. *)
+let dterm_pages : (int, (string * C.value list) list) Hashtbl.t = Hashtbl.create 8
+let dterm_version = ref 0
+(* (events for the terminal programs, queued: one draws the windows again,
+   so they go once the draw that gave them is done: drain_dterms) *)
+let dterm_q : (int * (string * C.value list) list) Queue.t = Queue.create ()
+let dterm_event = ref (fun id evs -> Queue.push (id, evs) dterm_q)
+
+let dterms_in page =
+  List.filter_map
+    (function
+      | "pattr", [ C.VStr k; C.VInt y; C.VStr "data-term"; C.VStr v ] -> (
+          match int_of_string_opt v with Some id -> Some ((k, y), id) | None -> None)
+      | _ -> None)
+    page
+
+let dterm_page dts =
+  List.concat_map
+    (fun ((k, y), id) ->
+      match Hashtbl.find_opt dterm_pages id with
+      | None -> []
+      | Some facts ->
+          let pre = Printf.sprintf "t%d/" id in
+          List.filter_map
+            (fun ((r, vs) : C.fact) ->
+              match (r, vs) with
+              | "node", [ C.VStr kk; ky; C.VStr pk; pky; pos; tag ] ->
+                  let pk, pky = if pk = "root" then (C.VStr k, C.VInt y) else (C.VStr (pre ^ pk), pky) in
+                  Some ("pnode", [ C.VStr (pre ^ kk); ky; pk; pky; pos; tag ])
+              | "text", C.VStr kk :: rest -> Some ("ptext", C.VStr (pre ^ kk) :: rest)
+              | "attr", C.VStr kk :: rest -> Some ("pattr", C.VStr (pre ^ kk) :: rest)
+              | _ -> None)
+            facts)
+    dts
+
+(* each window's page with its terminals' pages in it, by (page, version) *)
+let dpage_memo : (int, (string * C.value list) list * int * (string * C.value list) list) Hashtbl.t = Hashtbl.create 4
+
+let with_dterms wid tpage page =
+  match Hashtbl.find_opt dpage_memo wid with
+  | Some (tp, v, full) when tp == tpage && v = !dterm_version -> full
+  | _ ->
+      let dts = dterms_in page in
+      let full = if dts = [] then tpage else tpage @ dterm_page dts in
+      Hashtbl.replace dpage_memo wid (tpage, !dterm_version, full);
+      full
+
+(* a native key combo ("mod+shift+arrowup") as the web's key event: its key,
+   its modifiers (shift 1, alt 2, ctrl 4) and its text *)
+let web_key combo =
+  let parts = String.split_on_char '+' combo in
+  let rec go mods = function
+    | "mod" :: r -> go (mods lor 4) r
+    | "alt" :: r -> go (mods lor 2) r
+    | "shift" :: r -> go (mods lor 1) r
+    | [ k ] -> (k, mods)
+    | [] -> ("+", mods)
+    | k :: _ -> (k, mods)
+  in
+  let k, mods = go 0 parts in
+  let named =
+    match k with
+    | "enter" -> "Enter" | "backspace" -> "Backspace" | "escape" -> "Escape" | "tab" -> "Tab" | "delete" -> "Delete"
+    | "arrowleft" -> "ArrowLeft" | "arrowright" -> "ArrowRight" | "arrowup" -> "ArrowUp" | "arrowdown" -> "ArrowDown"
+    | "home" -> "Home" | "end" -> "End" | "pageup" -> "PageUp" | "pagedown" -> "PageDown"
+    | k when String.length k >= 2 && k.[0] = 'f' && int_of_string_opt (String.sub k 1 (String.length k - 1)) <> None ->
+        "F" ^ String.sub k 1 (String.length k - 1)
+    | k -> k
+  in
+  (named, mods, if String.length named = 1 then named else "")
+
+(* the cells a terminal has room for, the focus it has, by id *)
+let dterm_cells : (int, int * int) Hashtbl.t = Hashtbl.create 8
+let dterm_focus : (int, bool) Hashtbl.t = Hashtbl.create 8
+
+let dterm_outputs page rout =
+  let dts = dterms_in page in
+  if dts <> [] then begin
+    let id_of k y = List.assoc_opt (k, y) dts in
+    let ev id e = !dterm_event id [ e ] in
+    let focused = List.filter_map (function ("widget_focused", [ C.VStr k; C.VInt y ]) -> id_of k y | _ -> None) rout in
+    List.iter
+      (fun (_, id) ->
+        (* (a change of focus, as the web view's focusin and focusout: a
+           terminal first seen without it gets no event, as there) *)
+        let on = List.mem id focused in
+        match Hashtbl.find_opt dterm_focus id with
+        | Some was when was = on -> ()
+        | None when not on -> Hashtbl.replace dterm_focus id on
+        | _ ->
+            Hashtbl.replace dterm_focus id on;
+            ev id ("focus", [ C.VBool on ]))
+      dts;
+    List.iter
+      (fun ((r, vs) : C.fact) ->
+        match (r, vs) with
+        | "widget_cell", [ C.VStr k; C.VInt y; C.VInt font; C.VInt size; C.VInt lh; C.VInt cw; C.VInt ch ] -> (
+            match id_of k y with
+            | Some id ->
+                (* a cell: an "M" of the screen's font, and its line (the
+                   height less 4 px, as the web view measures it) *)
+                let mw = nw_measure (Z.to_int font) "M" * Z.to_int size / 1000 in
+                let lh = Z.to_int lh in
+                if mw > 0 && lh > 0 then begin
+                  let cols = max 2 (Z.to_int cw / mw) and rows = max 1 ((Z.to_int ch - 400) / lh) in
+                  if Hashtbl.find_opt dterm_cells id <> Some (cols, rows) then begin
+                    Hashtbl.replace dterm_cells id (cols, rows);
+                    Hashtbl.replace sizes id (cols, rows);
+                    ev id ("size", [ vint cols; vint rows ]);
+                    match Hashtbl.find_opt procs id with Some p when p.alive -> pty_resize p.h cols rows | _ -> ()
+                  end
+                end
+            | None -> ())
+        | "widget_typed", [ C.VStr k; C.VInt y; C.VStr s ] -> (
+            match id_of k y with
+            | Some id ->
+                (* a character typed is a key with its text; more at once (a paste) a paste *)
+                if Vt.glyph_count s <= 1 then ev id ("key", [ vstr s; vint 0; vstr s ]) else ev id ("paste", [ vstr s ])
+            | None -> ())
+        | "widget_key", [ C.VStr k; C.VInt y; C.VStr combo ] -> (
+            match id_of k y with
+            | Some id ->
+                let key, mods, text = web_key combo in
+                ev id ("key", [ vstr key; vint mods; vstr text ])
+            | None -> ())
+        | "widget_wheel", [ C.VStr k; C.VInt y; C.VInt dy ] -> (
+            match id_of k y with
+            | Some id ->
+                (* a notch (120) is four lines, as the web view takes it *)
+                let d = Z.to_int dy in
+                let lines = if d = 0 then 0 else if d > 0 then - max 1 (d / 30) else max 1 (- d / 30) in
+                if lines <> 0 then ev id ("wheel", [ vint lines; vint 0; vint 0 ])
+            | None -> ())
+        | _ -> ())
+      rout
+  end
+
 (* ---------- --native: pages drawn by olr ----------
 
    Each window has its own copy of the renderer (its own pointer, focus,
@@ -1856,15 +2000,17 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
             (page, ts, tpage)
       in
       let tq = pclock () in
+      let tpage = with_dterms w.wid tpage page in
       let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:tpage ~event:(st @ event) in
       let ta = pclock () in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
+      dterm_outputs page (rout @ app_evs);
       Hashtbl.replace last_rout w.wid rout;
       let tb = pclock () in
       let ly = layers_of rout in
       let dops = display_ops ~ly rout in
       let tc = pclock () in
-      let wn = widget_notes ~ts page rout in
+      let wn = widget_notes ~ts:(ts @ dterms_in page) page rout in
       let td = pclock () in
       let pt = placed_terms ~ts ~ly page rout in
       let te = pclock () in
@@ -2095,6 +2241,7 @@ let tick ?viewer (given : (string * C.value list) list) =
    again: a draw is a tick of the program, and every wake would otherwise
    draw every terminal) *)
 type vterm = {
+  tid : int;
   mutable ist : C.ist;
   mutable trid : int;
   tbuf : Buffer.t;
@@ -2242,7 +2389,7 @@ let vterm id =
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t =
-            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
+            { tid = id; ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
           in
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
@@ -2273,6 +2420,14 @@ let term_page (t : vterm) =
       match C.ist_tick t.ist (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
       | None -> ""
       | Some (_, out) ->
+          (* (for olr: the page's facts, by terminal) *)
+          if native then begin
+            let facts = List.filter (fun ((r, _) : C.fact) -> List.mem r page_rels) out in
+            if Hashtbl.find_opt dterm_pages t.tid <> Some facts then begin
+              Hashtbl.replace dterm_pages t.tid facts;
+              incr dterm_version
+            end
+          end;
           let b = Buffer.create 8192 in
           Buffer.add_char b '{';
           List.iteri
@@ -2298,6 +2453,7 @@ let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
    page that changed, to every window *)
 let flush_terms () =
   let t0 = now () and drew = ref 0 in
+  let v0 = !dterm_version in
   Hashtbl.iter
     (fun id (t : vterm) ->
       if Buffer.length t.tbuf > 0 then begin
@@ -2318,7 +2474,8 @@ let flush_terms () =
       end)
     vterms;
   if trace && !drew > 0 then
-    Printf.printf "drew %d of %d terminals: %.1f ms\n%!" !drew (Hashtbl.length vterms) ((now () -. t0) *. 1000.)
+    Printf.printf "drew %d of %d terminals: %.1f ms\n%!" !drew (Hashtbl.length vterms) ((now () -. t0) *. 1000.);
+  if native && !dterm_version <> v0 then render_all ()
 
 let () = prime_terms := fun w -> Hashtbl.iter (fun id (t : vterm) -> if t.drawn <> "" then wv_eval w.wid (term_js id t.drawn)) vterms
 
@@ -2330,6 +2487,12 @@ let term_event id given =
       flush_terms ()
   | None -> ()
 
+let drain_dterms () =
+  while not (Queue.is_empty dterm_q) do
+    let id, given = Queue.pop dterm_q in
+    term_event id given
+  done
+
 let pumping = ref false
 
 (* every event waiting, one tick each; a command line's request the app did
@@ -2340,6 +2503,7 @@ let pump () =
     Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
         if Unix.gettimeofday () -. !last_scroll_save > 60. then (save_scrollback (); save_terms ());
         flush_titles ();
+        drain_dterms ();
         flush_terms ();
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
