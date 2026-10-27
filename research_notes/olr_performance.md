@@ -14,6 +14,42 @@ Branches (all local, nothing pushed):
   evaluator work, `renderer-levels` merged in, and the unverified fast
   evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
 
+## Update (2026-10-27, later): style sharing and after
+
+Done since the sections below were written (outputs identical on the
+recorded traces; the fast evaluator agrees on every tick):
+
+- **Style sharing (5.1)**: elements with the same matched rules, style
+  attribute and dynamic layout overrides share their cascade, `var()`
+  substitution and longhands, keyed by a style name (a string: keys made of
+  the rule lists themselves hashed alike in the fast evaluator, which hashes
+  at most 24 nodes of a value, and cost more than they saved). `var()` is
+  looked up from the nearest element declaring any custom property.
+  Dynamic paint overrides (`:hover` colours) stay out of the style and go on
+  per box under a key of their own; with them in the style, a hover re-keyed
+  every paint value of the box and the proved hover went from 4.7 to 5.4 ms.
+- **Selector chains (5.2, first part)**: each chain step joins `par`,
+  `anc`, `prevsib` or `earlier` by its combinator; the `rel_by`/`rel_of`
+  copies (7.7k facts in the History open) are gone; `selfanc` only of the
+  elements it is read from.
+- The fast evaluator reads a record field (a chain of fst/snd) in one
+  closure, and keeps index buckets of up to 8 facts as lists.
+
+The History open now derives 41k facts (91k before). Real benchmark
+(render-only biggest update, median ms; machine under some load):
+
+| | Chromium | olr fast | olr proved |
+|---|---|---|---|
+| History open | 13.2 | 100-140 | 200-215 |
+| Jump step | 2.5 | 35-49 | 56-90 |
+| hover / key / wheel | 6.5 / 3.4 / 11.1 | 2.7 / 1.3 / 2 | 6.1 / 1.1 / 2.3 |
+
+Engine only (`olr_tool`, Windows, quiet): History open 97-104 ms fast, 145-155
+proved; the Jump step about 35 fast. What the History open's time is now
+(fast, ms): layout 26, paint and geometry 19, selectors 16, text 8.5, the
+ancestor relations 2, other 24. Tried and dropped: GC settings (`o=200`,
+`o=400`, a 1M minor heap: no gain).
+
 ## Conclusion first
 
 - **Every input-to-frame interaction measured is faster than Chromium**:
