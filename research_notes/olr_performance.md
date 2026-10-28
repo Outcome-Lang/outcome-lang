@@ -18,26 +18,40 @@ Worktrees used for this work (`renderer-ivm` is now published on origin):
 
 The separate [native-generation experiment](https://github.com/the-rooster/outcome-lang/blob/codex/renderer-nativegen/research_notes/native_renderer_experiment.md)
 now builds and passes output comparisons on all 655 recorded ticks. It is
-published on `codex/renderer-nativegen` at `d473b31`, based on `renderer-gen`
+published on `codex/renderer-nativegen` at `192afd0`, based on `renderer-gen`
 with the current renderer sources copied across. It is not enabled here or
 in the Terminol preview. Its printer/runtime remain trusted; it does not
 replace the verified evaluator improvements below.
 
-Generated source shrank from about 330 MiB to 8 MiB through sharing and
-factoring. Native execution, immutable result caching, and secondary indexes
-make the fresh trace's cold render 541.2 -> 113.7 ms, History opens
-286.4/284.4 -> 123.7/131.2 ms, and Jump transitions 338.9/389.3 ->
-84.5/84.2 ms in a three-round replay comparison. However, the whole fresh
-trace regresses 4369.8 -> 4545.9 ms and the older hover trace regresses
-1149.3 -> 1822.7 ms. The older mixed-input trace improves 921.9 -> 497.6 ms;
-text changes improve 960.5 -> 900.6 ms. These are engine timings, with
-different compiler configurations documented in the experiment, not a
-Chromium comparison or a claim of overall improvement.
+Generated source shrank from about 330 MiB to roughly 9 MiB through sharing
+and factoring. The latest changes cache indexes by table identity and reuse
+unchanged pure rule results. Five alternating replay rounds after warmup
+give fresh-trace totals of 8007.7 -> 4591.8 ms, mixed inputs
+1405.9 -> 578.5 ms, hover 1853.6 -> 1798.3 ms, and text changes
+1335.4 -> 645.8 ms. Absolute times varied from the earlier session, including
+the unchanged reference; compare within each run. The compiler/runtime
+configurations differ, as documented in the experiment.
+
+Cold-render gains mask a steady-hover regression: after the first 20 ticks,
+the hover trace's median of per-tick medians is 8.9 ms here versus 12.8 ms
+in the experiment. That remains an integration blocker.
+
+The experiment now has an opt-in desktop backend using this branch's font
+cache, Windows painter and display-list/animation protocol. Editor, cards,
+History and Jump screenshots match pixel for pixel. All 52 steps of a live
+pilot completed without missing targets. History's largest render-only
+update median was 623.0 ms here, 87.1 ms generated, and 6.1 ms in WebView2
+156.0.4314.50; Jump was 359.2 / 36.5 / 6.1 ms. This pilot starts at the
+project home page, unlike the earlier editor-start pilot below. The same
+offscreen boundary caveats apply: these are not presented-pixel timings or
+a statistically repeated browser comparison. Chromium parity remains open.
 
 The full Linux Dune suite and targeted Windows generator/cache/index tests
-pass. Further work must eliminate small-update regressions, integrate the
-current expression-tree/function split with GIR proofs, and repeat desktop
-visual, latency, memory, and Chromium measurements before rollout.
+pass, as do desktop builds with and without generation enabled and another
+655-tick comparison after sharing the native library. Further work must
+eliminate small-update regressions, integrate the current expression-tree/
+function split with GIR proofs, preserve the other native host features,
+and repeat latency, memory, startup and Chromium measurements before rollout.
 
 ## Update (2026-10-27): compiled expressions and unused sibling pairs
 
