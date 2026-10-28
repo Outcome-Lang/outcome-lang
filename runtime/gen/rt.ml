@@ -12,12 +12,14 @@ exception Bail
    immutable carried-state path; inputs and outputs must never be mutated.
    Equality is exact (no hashes), and a raised Bail never populates a cell. *)
 type memo_cell = { inputs : Obj.t array; result : Obj.t }
-let memo_profile = Sys.getenv_opt "GIR_MEMO_PROFILE" = Some "1"
+let memo_alloc_profile = Sys.getenv_opt "GIR_MEMO_PROFILE_ALLOC" = Some "1"
+let memo_profile = Sys.getenv_opt "GIR_MEMO_PROFILE" = Some "1" || memo_alloc_profile
 let memo_profile_after = match Sys.getenv_opt "GIR_MEMO_PROFILE_AFTER" with
   | Some n -> int_of_string n | None -> 0
 let memo_tick = ref 0
 type memo_stat = { mutable hits : int; mutable misses : int; mutable reused : int;
-  mutable compare_s : float; mutable compute_s : float; mutable reuse_s : float }
+  mutable compare_s : float; mutable compute_s : float; mutable reuse_s : float;
+  mutable allocated_bytes : float }
 let memo_stats : (int, memo_stat) Hashtbl.t = Hashtbl.create 32
 let memo_plain cells index inputs compute =
   let same a b = a == b || a = b in
@@ -32,6 +34,7 @@ let memo_profiled cells index inputs compute =
   let same a b = a == b || a = b in
   if memo_profile && index = 0 then incr memo_tick;
   let profiling = memo_profile && !memo_tick > memo_profile_after in
+  let allocated = if profiling && memo_alloc_profile then Gc.allocated_bytes () else 0. in
   let started = if profiling then Unix.gettimeofday () else 0. in
   let previous = cells.(index) in
   let hit = match previous with
@@ -50,15 +53,17 @@ let memo_profiled cells index inputs compute =
         boxed in
   if profiling then begin
     let finished = Unix.gettimeofday () in
+    let allocated = if memo_alloc_profile then Gc.allocated_bytes () -. allocated else 0. in
     let stat = match Hashtbl.find_opt memo_stats index with
       | Some stat -> stat
-      | None -> let stat = { hits=0; misses=0; reused=0; compare_s=0.; compute_s=0.; reuse_s=0. } in
+      | None -> let stat = { hits=0; misses=0; reused=0; compare_s=0.; compute_s=0.; reuse_s=0.; allocated_bytes=0. } in
           Hashtbl.add memo_stats index stat; stat in
     if hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
     if !reused then stat.reused <- stat.reused + 1;
     stat.compare_s <- stat.compare_s +. compared -. started;
     stat.compute_s <- stat.compute_s +. !computed -. compared;
-    stat.reuse_s <- stat.reuse_s +. finished -. !computed
+    stat.reuse_s <- stat.reuse_s +. finished -. !computed;
+    stat.allocated_bytes <- stat.allocated_bytes +. allocated
   end;
   Obj.obj result
 let memo = if memo_profile then memo_profiled else memo_plain
@@ -69,7 +74,16 @@ let () = if memo_profile then at_exit (fun () ->
   |> List.sort (fun (a,_,_) (b,_,_) -> Float.compare b a)
   |> List.iteri (fun rank (total, i, s) -> if rank < 40 then
       Printf.eprintf "memo definition %d: %.1f ms total, %.1f inputs, %.1f compute, %.1f reuse; %d hits/%d misses/%d equal results\n"
-        i (total *. 1000.) (s.compare_s *. 1000.) (s.compute_s *. 1000.) (s.reuse_s *. 1000.) s.hits s.misses s.reused))
+        i (total *. 1000.) (s.compare_s *. 1000.) (s.compute_s *. 1000.) (s.reuse_s *. 1000.) s.hits s.misses s.reused);
+  if memo_alloc_profile then begin
+    let total = Hashtbl.fold (fun _ s sum -> sum +. s.allocated_bytes) memo_stats 0. in
+    Printf.eprintf "memo allocation profile: %.3f MiB after call %d\n" (total /. 1048576.) memo_profile_after;
+    Hashtbl.fold (fun i s xs -> (s.allocated_bytes, i, s) :: xs) memo_stats []
+    |> List.sort (fun (a,_,_) (b,_,_) -> Float.compare b a)
+    |> List.iteri (fun rank (bytes, i, s) -> if rank < 40 then
+      Printf.eprintf "memo allocation definition %d: %.3f MiB; %d hits/%d misses/%d equal results\n"
+        i (bytes /. 1048576.) s.hits s.misses s.reused)
+  end)
 
 let z = Big_int_Z.big_int_of_int
 let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail

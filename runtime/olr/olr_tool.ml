@@ -8,6 +8,21 @@ module C = Oc_core
 
 let read_file f = In_channel.with_open_bin f In_channel.input_all
 
+(* Diagnostics only: allocated bytes and heap capacity are not live memory
+   or process RSS. Keep collection outside the timed tick when enabled. *)
+let gc_profile = Sys.getenv_opt "OLR_GC_PROFILE" = Some "1"
+let report_gc tick = function
+  | None -> ()
+  | Some before ->
+      let after = Gc.quick_stat () in
+      let allocated s = s.Gc.minor_words +. s.Gc.major_words -. s.Gc.promoted_words in
+      Printf.eprintf "tick gc %d: %.3f MiB allocated, %.3f MiB promoted, %d minor, %d major, %.3f MiB heap capacity\n%!"
+        tick ((allocated after -. allocated before) *. float_of_int (Sys.word_size / 8) /. 1048576.)
+        ((after.Gc.promoted_words -. before.Gc.promoted_words) *. float_of_int (Sys.word_size / 8) /. 1048576.)
+        (after.Gc.minor_collections - before.Gc.minor_collections)
+        (after.Gc.major_collections - before.Gc.major_collections)
+        (float_of_int after.Gc.heap_words *. float_of_int (Sys.word_size / 8) /. 1048576.)
+
 let rec show (v : C.value) =
   match v with
   | C.VUnit -> "()"
@@ -190,9 +205,11 @@ let () =
           let gen_out =
             match (gk, !gtabs) with
             | Some k, Some tabs ->
+                let gc0 = if gc_profile then Some (Gc.quick_stat ()) else None in
                 let t0 = Unix.gettimeofday () in
                 let r = C.genc_tick k tabs inputs in
                 let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+                report_gc (i + 1) gc0;
                 (match r with
                  | Some (((tabs', _), _), out) -> gtabs := Some tabs'; Some (out, ms)
                  | None -> if require_native then failwith "native renderer tick bailed"; prerr_endline "gen bailed"; None)
@@ -207,6 +224,7 @@ let () =
                   if rels = [] || List.mem r rels then Printf.printf "  %s(%s)\n" r (String.concat ", " (List.map show vs)))
                 out
           | _ ->
+          let gc0 = if gc_profile then Some (Gc.quick_stat ()) else None in
           let t0 = Unix.gettimeofday () in
           let result =
             if Sys.getenv_opt "OLR_INCR" = None then C.tick 100_000 a.Olart.prog !st inputs
@@ -222,6 +240,7 @@ let () =
           | None -> Printf.printf "tick %d: out of fuel\n" (i + 1)
           | Some (st', out) ->
               let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+              report_gc (i + 1) gc0;
               st := st';
               if sizes then begin
                 let h = Hashtbl.create 64 in

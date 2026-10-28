@@ -36,6 +36,7 @@ theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
 theories/Gir.v
+theories/GirDeps.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
@@ -45,3 +46,4 @@ theories/GirFrame.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
+extraction/ExtractGirDeps.v

@@ -249,6 +249,7 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
     let name = match Hashtbl.find_opt expression_helpers key with
       | Some name -> name
       | None ->
+          Girshare.validate_dependencies node;
           let name = fresh "expression_" in
           let len = match List.rev locals with [] -> 0 | i :: _ -> i + 1 in
           let inner_env = List.init len (fun i -> if Girshare.Ints.mem i node.locals then "v" ^ string_of_int i else bail) in
@@ -353,6 +354,7 @@ let run_fn ~slots ~memo b name (p : C.gprog) nr nt nto =
   let get i = if slots then Printf.sprintf "(Obj.obj globals.(%d))" i else Printf.sprintf "g%d" i in
   let function_for ng suffix e =
     let info = Girshare.find !shared e in
+    Girshare.validate_dependencies info;
     if not (Girshare.Ints.is_empty info.locals) then raise (Unprintable "global definition reads locals");
     let globals = Girshare.Ints.elements info.globals |> List.filter (fun i -> i < ng) in
     let fn = "definition_" ^ name ^ "_" ^ suffix in

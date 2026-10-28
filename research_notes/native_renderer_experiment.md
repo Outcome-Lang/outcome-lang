@@ -463,6 +463,106 @@ Artifact SHA-256 values:
 - Renderer artifact: `516bcaf5bccd3722c0ca76ff906db9fd4405f486e3952281de8a6fcbf9de0b9b`
 - Desktop executable: `1d9b7099d0ba7823d1e37d1896dee82c00ad41cf766ccbb425bc1bdf05f0dcd5`
 
+## Next phase: rendering cost and proof coverage
+
+The next target is to approach the necessary work for each update and then
+prove the optimized execution path preserves OL semantics. Dense arrays,
+fused transforms and reuse of unchanged rows are candidates, not an assumed
+optimal representation. A theoretical lower-bound claim requires a stated
+workload and cost model: output construction alone requires work
+proportional to the output that must be produced. Cold pages, transitions,
+hover and text updates must remain separate measurements, including
+allocation, retained memory and startup rather than timing alone.
+
+`GIR_MEMO_PROFILE_ALLOC=1` enables the definition profiler and adds allocated
+bytes by definition. `OLR_GC_PROFILE=1` reports allocations, promotion,
+collection counts and heap capacity per replay tick. These are diagnostic
+runs; neither option belongs in a latency benchmark. Heap capacity is not
+live memory or process RSS. The ordinary memoization path remains separate
+from the profiling implementation.
+
+The proof work must cover the transformations actually used by the final
+executable. Existing GIR theorems and passing regressions do not discharge
+the following obligations:
+
+| Optimization or boundary | Required correctness argument | Current status |
+|---|---|---|
+| Shared expressions and extracted helpers | Preserve evaluation, free-variable binding, strictness and failure | Dependency covers proved and checked during generation; native emission remains unproved |
+| Immutable definition and rule memoization | Exact dependency keys; immutable inputs/results; hits equal reevaluation; failures never cached | Captured GIR inputs determine results: proved; native representation, cache and immutability obligations remain |
+| Secondary-column indexed iteration | Same selected positions, descending order, bounds and failure behavior as the original loop | Tested; not proved |
+| Slot arrays and split OCaml modules | Typed representation relation and preservation of each binding/load/store across modules | Type-checked and tested; not proved |
+| Native primitives and OCaml emission | Simulate GIR operations, including integer overflow, conversions and bails | Tested; trusted implementation |
+| Renderer source refactors | Preserve applicable declared invariants; prove intended equivalences to the reference renderer, not only sampled agreement | Invariants checked; equivalences tested |
+| Fused array transforms | Preserve element order, deduplication, aliasing discipline, bounds and observable results | Prototypes rejected and removed after regressions |
+
+Proofs or verified translation validation must connect these stages to
+`Gir.geval` and the OL tick semantics; a theorem about an unused model is
+insufficient. The normal proof checker, extraction toolchain, OCaml
+compiler/runtime and platform remain trusted. Equivalence to OL semantics
+does not by itself establish complete browser CSS/HTML conformance.
+
+### Array experiments rejected, 2026-10-28
+
+Allocation diagnostics for 520c625 show 125.290 MiB allocated on the first
+History tick and 6.642 MiB per steady hover tick. The first History tick
+promotes 20.976 MiB; heap capacity is 668.808 MiB, not a live-memory measure.
+Allocation is distributed among many relations and is not just sorting.
+
+Three trials all matched the 655 replay outputs but were slower. Each used
+five alternating rounds after one warm-up, under benchq on two cores, with
+profiling disabled. Entries below are median trace totals in milliseconds;
+each trial has its own matched baseline, so compare within a row pair.
+
+| Trial | Fresh, 332 ticks | Mixed, 140 | Hover, 136 | Text, 47 |
+|---|---:|---:|---:|---:|
+| Array-sort baseline | 2265.3 | 299.8 | 658.8 | 370.7 |
+| Array sort at 64+ rows | 2349.3 | 315.6 | 697.9 | 392.6 |
+| Fused-builder baseline | 2272.4 | 295.9 | 650.8 | 372.7 |
+| Fused rule arrays and merges | 2463.6 | 325.0 | 702.2 | 414.2 |
+| Revised-builder baseline | 2223.8 | 291.5 | 635.5 | 372.0 |
+| Smaller buffers, shared empty merges | 2357.9 | 314.5 | 681.1 | 406.1 |
+
+Array sorting reduced first-History allocation to 119.361 MiB but lost
+latency. The first fused builder allocated 125.814 MiB on that tick, almost
+unchanged, and triggered 579 minor collections versus 192 in the baseline
+diagnostic. These observations reject the implementations tested; they do
+not rule out more selective array transforms. None is enabled or retained
+in the compiler. There is no new renderer speedup from this batch.
+
+### Dependency proof connected to generation
+
+`theories/GirDeps.v` proves `covers_sound` and `captured_inputs_sound` against
+`Gir.geval`, including failure, local binding, environment reset, bounded
+loops and global extension. Captured values determine the result when the
+two global environments have the same length. The covers may contain
+extra indices. Both theorems are closed under the global context, and
+`rocqchk` independently accepts the compiled module and its dependencies.
+
+`extraction/ExtractGirDeps.v` extracts `covers` to `runtime/gen/girdeps.ml`
+and `.mli`, consuming `Oc_core.ge` directly. It does not regenerate the
+protected core files. `Girshare.validate_dependencies` checks metadata
+before the printer uses it for helper arguments or definition/rule memo
+keys; rejected covers stop generation. Validation runs during generation,
+not during renderer ticks. The standard extraction mapping of natural
+indices to OCaml ints and the explicit constructor mapping remain trusted.
+
+The native test suite exercises 40,000 changed-environment cases and
+rejects deliberately incomplete covers. Generated and memoized program
+tests pass on Windows O3; the full Linux suite and the GIR proof chain
+through `GirFrame.v` pass. This proves the GIR dependency obligation, not
+the whole cache implementation, mutable alias discipline, slot lowering,
+OCaml printer, or equivalence of the earlier renderer source refactors.
+The renderer generated with the validator also matches all 655 replay
+outputs. Its single timing round is only a smoke check, not a speedup claim.
+
+The proof can be rebuilt without extracting the protected core:
+
+```sh
+rocq makefile -f _CoqProject -o Makefile.rocq
+make -f Makefile.rocq theories/GirDeps.vo extraction/ExtractGirDeps.vo
+rocqchk -Q theories OC OC.GirDeps
+```
+
 ## Integration still required
 
 Before this can become a production renderer, preserve the existing IVM

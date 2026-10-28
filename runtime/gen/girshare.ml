@@ -15,6 +15,7 @@ type info = {
   glet : bool;
   mutates : bool;
   mutable uses : int;
+  mutable dependencies_checked : bool;
 }
 module Physical = Hashtbl.Make (struct
   type t = C.ge
@@ -27,6 +28,15 @@ type t = {
 }
 let create () = { nodes = Hashtbl.create 32768; by_expression = Physical.create 32768 }
 let find t e = Physical.find t.by_expression e
+(* Extracted from GirDeps.covers_sound. Never trust a dependency set when
+   choosing helper parameters or memo keys without checking its cover. *)
+let validate_dependencies node =
+  if not node.dependencies_checked then begin
+    if not (Girdeps.covers (fun i -> Ints.mem i node.globals)
+        (fun i -> Ints.mem i node.locals) node.expression) then
+      failwith "GIR dependency cover rejected by verified validator";
+    node.dependencies_checked <- true
+  end
 let union field children = List.fold_left (fun a c -> Ints.union a (field c)) Ints.empty children
 let unbind n set = Ints.fold (fun i a -> if i < n then a else Ints.add (i - n) a) set Ints.empty
 
@@ -87,7 +97,7 @@ let rec intern t e =
         size = 1 + List.fold_left (fun n c -> n + c.size) 0 children;
         locals; globals; glet = tag = 16 || List.exists (fun c -> c.glet) children;
         mutates = (match detail with Primitive (C.PInsRows _) -> true | _ -> false)
-          || List.exists (fun c -> c.mutates) children; uses = 1 } in
+          || List.exists (fun c -> c.mutates) children; uses = 1; dependencies_checked = false } in
       Hashtbl.add t.nodes key node;
       Physical.add t.by_expression node.expression node;
       node
