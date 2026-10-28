@@ -1689,6 +1689,10 @@ obligations; after an edit, a handful. `ol check` reports it (`628 proofs reused
 earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
 neither reads nor writes the cache.
 
+`--sandbox` also neither reads nor writes proof cache files. It starts each compile
+with no remembered proofs and rechecks every obligation, including the client's:
+a proof file supplied alongside an untrusted program cannot vouch for that program.
+
 ### Dev mode
 
 `ol run FILE --dev` starts serving at once, before anything is proved: every declared key
@@ -1956,6 +1960,8 @@ What the proof does not cover:
 generated ones. In a sandbox, a program's only way to the network is its `to net`
 requests:
 
+- Every proof is checked again. Supplied `.ol-cache/*.proofs` files are ignored, and
+  sandboxed compiles do not write proof cache files.
 - No ports (`extern`, `output ... to`) and no widgets: a sandboxed program has no code
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response
@@ -2221,7 +2227,7 @@ l is str, but S's is int: a partition column has one type`.
 | the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
-| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
+| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
 | a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick whose time is at or after the deadline and that commits" into about a second after it; without `on clock`, nothing makes a tick come |

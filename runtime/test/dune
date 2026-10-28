@@ -4,6 +4,13 @@
 
  (libraries oc_core ollang olc))
 
+; supplied proof files cannot vouch for sandboxed programs
+(test
+ (name sandbox_cache)
+ (modules sandbox_cache)
+ (libraries oc_core ollang unix)
+ (action (run %{test} %{dep:../bin/ol.exe})))
+
 ; parallel ticks against serial ones, in process and over HTTP (needs OCaml 5)
 (test
  (name par_agrees)

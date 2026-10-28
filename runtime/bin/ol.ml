@@ -44,7 +44,8 @@
    proof's result depends only on what it is kept under); --fresh proves
    everything again.
    --sandbox is for untrusted programs: the network only through their to net
-   contracts (no ports or widgets), and pages that only talk to this server. *)
+   contracts (no ports or widgets), and pages that only talk to this server.
+   It proves everything again without reading or writing proof cache files. *)
 
 open Olc
 
@@ -87,7 +88,7 @@ let fresh = Array.exists (( = ) "--fresh") Sys.argv
 let cache_note = ref ""
 
 let rec compile ?(round = 1) file =
-  Proofcache.start ~fresh file;
+  Proofcache.start ~sandbox:!Elab.sandbox ~fresh file;
   try
     let p = Elab.compile ~file (read_file file) in
     Proofcache.finish ();
