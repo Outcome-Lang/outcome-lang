@@ -105,6 +105,40 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* Shared paint values must survive changing one consumer, removing the
+     last consumer, and later reintroducing that value. *)
+  let paint_els = [el "div" "a" ~attrs:[("class", "a")];
+                   el "div" "b" ~attrs:[("class", "b")]] in
+  let paint_css = reset ^ ".a, .b { width: 40px; height: 20px; background: #f00; " ^
+    "border: 1px solid #00f; box-shadow: 2px 3px 4px #010203, inset 0 0 0 2px #0f0 } " ^
+    ".a:hover { background: #00f } " in
+  let paint_steps = [paint_css, paint_els, []; paint_css, paint_els, ["mouse", [i 5; i 5]];
+    paint_css, [], ["mouse", [i 399; i 299]]; paint_css, paint_els, []] in
+  let painted = render_changes paint_steps in
+  List.iter2 (fun (name, expected) out ->
+    check ("shared background: " ^ name) (List.length (fills out red) = expected)
+      "a shared color was lost or retained after its last use";
+    let shadows = List.filter (fun (r, vs) -> r = "bshadow" && List.nth_opt vs 7 = Some (i 0xFF010203)) out in
+    check ("shared shadows: " ^ name) (List.length shadows = (if name = "removed" then 0 else 2))
+      "shadow layers changed when background consumers changed")
+    ["initial", 2; "hover one", 1; "removed", 0; "restored", 2] painted;
+  (* currentColor belongs to the gradient's parse key, even when the CSS
+     text is shared. Replacing a foreground must invalidate that key. *)
+  let gradient_css = reset ^ ".a, .b { width: 40px; height: 20px; " ^
+    "background: linear-gradient(currentColor 0%, #000 100%) } .a { color: #f00 } .b { color: #00f } " in
+  let gradients = render_changes [gradient_css, paint_els, [];
+    gradient_css ^ ".a { color: #0f0 }", paint_els, []] in
+  let stops out = List.filter_map (function
+    | "gfill", _ :: _ :: C.VInt y :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: C.VStr stops :: _ ->
+        Some (Z.to_int y, stops)
+    | _ -> None) out in
+  List.iter2 (fun (name, color) out ->
+    let gs = stops out in
+    let starts color = "0:" ^ string_of_int color ^ ";" in
+    let has y color = List.exists (fun (yy, value) -> yy = y && String.starts_with ~prefix:(starts color) value) gs in
+    check ("gradient currentColor: " ^ name) (has 0 color && has 2000 blue)
+      "shared gradient used another element's foreground color")
+    ["distinct consumers", red; "foreground changed", green] gradients;
   let sibling_base = reset ^ "div { height: 10px; background: #f00 } " in
   let lead = el "div" "lead" ~attrs:[("class", "lead")] in
   let b = el "div" "b" ~attrs:[("class", "target")] in

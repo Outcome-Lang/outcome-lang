@@ -3447,15 +3447,32 @@ zlayer(z, lk, ly) :- zbox(z, b, y), ldepth(b, y, _), blayer(b, y, lk, ly), drawn
 view zbox(z: int, b: str, y: int)
 zbox(z, b, y) :- zorder(b, y, z).
 
+// Keep independent paint properties separate: a background change must not
+// make every border, mask, radius and shadow parse its unchanged value again.
+view bgprop(b: str, y: int, v: str)
+bgprop(b, y, v) :- ppv(b, y, "background-color", v).
+view radiusprop(b: str, y: int, v: str)
+radiusprop(b, y, v) :- ppv(b, y, "border-radius", v).
+view maskprop(b: str, y: int, v: str)
+maskprop(b, y, v) :- ppv(b, y, "mask", v).
+view shadowprop(b: str, y: int, v: str)
+shadowprop(b, y, v) :- ppv(b, y, "box-shadow", v).
+view backdropprop(b: str, y: int, v: str)
+backdropprop(b, y, v) :- ppv(b, y, "backdrop-filter", v).
+
 view rad(b: str, y: int, r: int)
-rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- ppv(b, y, "border-radius", v), geo(b, y, _, _, w, h).
+rad(b, y, px(css_len(nth_str(words(v), 0, "0")), 1600, min2(w, h))) :- radiusprop(b, y, v), geo(b, y, _, _, w, h).
 view radius(b: str, y: int, r: int)
 radius(b, y, r) :- rad(b, y, r).
 radius(b, y, 0) :- box(b, y, _, _), not rad(b, y, _).
 
+// Parse a shared background once per distinct CSS value, not per box.
+view bgvalue(v: str)
+bgvalue(v) :- bgprop(_, _, v).
+view bgsolid(v: str, c: int)
+bgsolid(v, k.1) :- bgvalue(v), !grad_spec(v, 0).ok, k = color(v), k.0, alpha_of(k.1) > 0.
 view bgc(b: str, y: int, c: int)
-bgc(b, y, k.1) :- ppv(b, y, "background-color", v), !grad_spec(v, 0).ok, k = color(v), k.0, alpha_of(k.1) > 0,
-  not mask_src(b, y, _).
+bgc(b, y, c) :- bgprop(b, y, v), bgsolid(v, c), not mask_src(b, y, _).
 // a box masked by an image (mask: url(...)): its background color drawn
 // through the image, an SVG the host draws (at "contain" size, centered)
 fn mask_url(v: str) =
@@ -3467,11 +3484,11 @@ fn mask_url(v: str) =
   let j = index_of(r2, if quoted then q else ")") in
   if i < 0 || j < 0 then "" else take(r2, j).
 view mask_src(b: str, y: int, s: str)
-mask_src(b, y, s) :- ppv(b, y, "mask", v), s = mask_url(v), starts_with(s, "data:image/svg+xml").
+mask_src(b, y, s) :- maskprop(b, y, v), s = mask_url(v), starts_with(s, "data:image/svg+xml").
 // (its color: the background's, currentColor the text's)
 view mask_color(b: str, y: int, c: int)
-mask_color(b, y, c) :- mask_src(b, y, _), ppv(b, y, "background-color", v), lower(trim(v)) == "currentcolor", fg(b, y, c).
-mask_color(b, y, k.1) :- mask_src(b, y, _), ppv(b, y, "background-color", v), lower(trim(v)) != "currentcolor", k = color(v), k.0.
+mask_color(b, y, c) :- mask_src(b, y, _), bgprop(b, y, v), lower(trim(v)) == "currentcolor", fg(b, y, c).
+mask_color(b, y, k.1) :- mask_src(b, y, _), bgprop(b, y, v), lower(trim(v)) != "currentcolor", k = color(v), k.0.
 output icon(z: int, x: int, y: int, w: int, h: int, color: int, src: str, cx0: int, cy0: int, cx1: int, cy1: int)
 icon(z, x, yy, w, h, fade(c, o), s, x0, y0, x1, y1) :- mask_src(b, y, s), mask_color(b, y, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
@@ -3488,14 +3505,22 @@ fn blur_px(v: str) =
   let s = lower(trim(v)) in
   if starts_with(s, "blur(") then px(css_len(trim(take(rest_after(s, 5), len(s) - 6))), 1600, 0) else 0.
 output backdrop(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, cx0: int, cy0: int, cx1: int, cy1: int)
-backdrop(z, x, yy, w, h, r, bl, x0, y0, x1, y1) :- ppv(b, y, "backdrop-filter", v), bl = blur_px(v), bl > 0,
+backdrop(z, x, yy, w, h, r, bl, x0, y0, x1, y1) :- backdropprop(b, y, v), bl = blur_px(v), bl > 0,
   drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1), radius(b, y, r).
 
 // a background that is a gradient (values.ol: grad_spec), drawn by the host
+view bggradbase(b: str, y: int, v: str, c: int)
+bggradbase(b, y, v, c) :- bgprop(b, y, v), contains(v, "gradient("), fg(b, y, c).
+view bggradinput(v: str, c: int)
+bggradinput(v, c) :- bggradbase(_, _, v, c).
+// currentColor is part of a gradient's key: equal CSS with different
+// inherited foreground colors must still produce different stops.
+view bggradvalue(v: str, c: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, stops: str))
+bggradvalue(v, c, g) :- bggradinput(v, c), g = grad_spec(v, c), g.ok.
 view bgrad(b: str, y: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, stops: str))
-bgrad(b, y, g) :- ppv(b, y, "background-color", v), contains(v, "gradient("), fg(b, y, c), g = grad_spec(v, c), g.ok.
+bgrad(b, y, g) :- bggradbase(b, y, v, c), bggradvalue(v, c, g).
 view bgbox(b: str, y: int, v: str)
-bgbox(b, y, v) :- ppv(b, y, "background-color", v), contains(v, "gradient(").
+bgbox(b, y, v) :- bgprop(b, y, v), contains(v, "gradient(").
 // (o: the box's opacity, in %; kind + 10: a tile smaller than the box, not
 // snapped to whole pixels)
 output gfill(z: int, x: int, y: int, w: int, h: int, radius: int, kind: int, a: int, gx: int, gy: int, stops: str, o: int,
@@ -3512,18 +3537,20 @@ fn sides4() = [("top", 0), ("right", 1), ("bottom", 2), ("left", 3)].
 // the border colour properties, by side
 view bside(p: str, side: int)
 bside("border-" ++ s.0 ++ "-color", s.1) :- s in sides4().
+view borderprop(b: str, y: int, side: int, v: str)
+borderprop(b, y, side, v) :- ppv(b, y, p, v), bside(p, side).
 // each colour value the boxes' colours and border colours have, parsed once
 view cval(v: str)
 cval(v) :- ipv(_, _, "color", v).
-cval(v) :- ppv(_, _, p, v), bside(p, _).
+cval(v) :- borderprop(_, _, _, v).
 view colv(v: str, k: (bool, int))
 colv(v, color(v)) :- cval(v).
 // (of the boxes with a border: only they draw one)
 view bcol(b: str, y: int, side: int, c: int)
-bcol(b, y, s, k.1) :- ppv(b, y, p, v), bside(p, s), bw4(b, y, _, _, _, _), lower(trim(v)) != "currentcolor", colv(v, k),
+bcol(b, y, s, k.1) :- borderprop(b, y, s, v), bw4(b, y, _, _, _, _), lower(trim(v)) != "currentcolor", colv(v, k),
   k.0.
-bcol(b, y, s, c) :- bw4(b, y, _, _, _, _), bside(p, s), not ppv(b, y, p, _), fg(b, y, c).
-bcol(b, y, s, c) :- ppv(b, y, p, v), bside(p, s), bw4(b, y, _, _, _, _), lower(trim(v)) == "currentcolor", fg(b, y, c).
+bcol(b, y, s, c) :- bw4(b, y, _, _, _, _), bside(_, s), not borderprop(b, y, s, _), fg(b, y, c).
+bcol(b, y, s, c) :- borderprop(b, y, s, v), bw4(b, y, _, _, _, _), lower(trim(v)) == "currentcolor", fg(b, y, c).
 
 view bw4(b: str, y: int, t: int, r: int, bo: int, l: int)
 bw4(b, y, r.bt, r.br, r.bb, r.bl) :- blr(b, y, r), r.bt + r.br + r.bb + r.bl > 0.
@@ -3596,8 +3623,13 @@ fn shadow_of(v: str) =
   (inset: r.inset, x: nth_int(r.nums, 0, 0), y: nth_int(r.nums, 1, 0), blur: nth_int(r.nums, 2, 0),
    spread: nth_int(r.nums, 3, 0), color: color(r.col)).
 
+view shadowvalue(v: str)
+shadowvalue(v) :- shadowprop(_, _, v).
+view shadowparsed(v: str, sh: (inset: bool, x: int, y: int, blur: int, spread: int, color: (bool, int)))
+shadowparsed(v, shadow_of(part)) :- shadowvalue(v), part in split_top(v, ",").
+
 view inset_shadow(b: str, y: int, sx: int, sy: int, spread: int, c: int)
-inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), sh.inset,
+inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- shadowprop(b, y, v), shadowparsed(v, sh), sh.inset,
   sh.blur == 0, sh.color.0, alpha_of(sh.color.1) > 0.
 
 view shadow_rect(b: str, y: int, x: int, yy: int, w: int, h: int, c: int)
@@ -3621,7 +3653,7 @@ pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_sh
 // outer shadows: the box's shape (offset, grown by the spread) under it,
 // its edge blurred by the host
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
-outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), !sh.inset,
+outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- shadowprop(b, y, v), shadowparsed(v, sh), !sh.inset,
   sh.color.0, alpha_of(sh.color.1) > 0, not aprop(b, y, _, "box-shadow").
 outer_shadow(b, y, sx, sy, blur, sp, c) :- anim_sh(b, y, sx, sy, blur, sp, c), alpha_of(c) > 0.
 output bshadow(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, color: int, cx0: int, cy0: int, cx1: int,

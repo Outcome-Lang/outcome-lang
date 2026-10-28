@@ -194,6 +194,84 @@ starts before DOM patching and ends at the next animation-frame/task. These
 are different boundary proxies, not presented-pixel latency. The pilot
 supports continued investigation, not a general speedup or parity claim.
 
+## Shared paint values and O3 checkpoint
+
+Paint properties now feed separate relations, so a background change does
+not invalidate the parsers for every other paint property. Solid colors,
+gradients and shadow layers are parsed once per distinct value. Gradient
+keys include the foreground color used by `currentColor`. These are OL
+source changes, with no new trusted runtime hook.
+
+In a five-round, matched default-optimization comparison against `192afd0`,
+whole-trace totals changed from 2923.7 to 2848.1 ms (fresh), 411.4 to
+391.8 (mixed), 1230.1 to 1056.6 (hover), and 480.6 to 493.1 (text).
+Steady hover improved from 8.8 to 7.5 ms. The text trace regressed 2.6%,
+so this source-only change is not a universal improvement. Applying the
+same source to the shipped IVM engine was mostly neutral: steady hover
+remained 5.5 ms and whole-trace changes ranged from -2.1% to +0.6%.
+The source has therefore not been ported to `renderer-ivm`.
+
+A separate clean comparison uses the same native source/compiler with and
+without `OCAMLPARAM=_,O3=1`. Both native builds use OCaml 5.3 Flambda; the
+shipped reference uses OCaml 4.14 Flambda/O3. Five alternating rounds after
+one warmup, CPUs 0/1, all 655 output multisets checked before timing:
+
+| Recorded trace | Ticks | Shipped IVM, ms | Native default, ms | Native O3, ms |
+|---|---:|---:|---:|---:|
+| Fresh editor, History and Jump | 332 | 4737.7 | 3098.2 | 2791.9 |
+| Older History, Jump and inputs | 140 | 987.7 | 420.8 | 344.8 |
+| Older History with repeated hover | 136 | 1269.9 | 1056.9 | 953.3 |
+| Older History with text changes | 47 | 981.5 | 497.7 | 405.5 |
+
+O3 reduces native whole-trace time by 9.8-18.5% in this run. The setting
+affects the whole build, not just generated modules. Relative to shipped
+IVM, native O3 reduces totals by 24.9-65.1%, but steady hover still regresses:
+after 20 ticks, the median of per-tick medians is 5.8 / 7.5 / 6.6 ms for
+IVM / default native / O3 native. Cold-start gains must not hide that gap.
+One earlier run overlapped trace preparation and was excluded from timing;
+only the subsequent isolated run is reported here.
+
+O3 build reproduction (environment assignment syntax depends on shell):
+
+```text
+OCAMLPARAM=_,O3=1 OLR_GEN_BUILD=1 dune build --profile release --build-dir _build_gen_o3 olr/olr_generated.exe olr/olr.olc
+OCAMLPARAM=_,O3=1 OL_DESKTOP=1 OLR_GEN_BUILD=1 dune build --profile release --build-dir _build_gen_o3 desktop/ol_desktop.exe
+```
+
+The native replay O3 executable SHA-256 is
+`8d30f809cf5486159bab3c318c22cd082700730ba709f6c2d0ea8fb21a74e599`;
+both native builds' renderer artifact is
+`71f96abd86ec04af4e99f5a696fd04666fd320ce1bedde4bbbda43a653d2f67e`.
+The default optimization setting has not changed in Dune.
+
+All 71 renderer checks pass on both the previous and new renderer sources,
+including removing/reintroducing shared values and changing gradient
+`currentColor`. The full Linux suite and O3 Windows generator, memoization
+and index checks pass. O3 desktop screenshots match shipped IVM pixel for
+pixel for editor, cards, History and Jump at the same viewport and state.
+
+A new 52-step live pilot completed on each host without missing targets,
+using WebView2 156.0.4314.50. Opening windows include the click and all
+following wait steps up to the next interaction; this captures delayed
+browser updates that a click-step-only report can miss. Largest render-only
+update medians across the two openings were:
+
+| Opening and following wait steps, ms | Shipped IVM | Native O3 | Chromium |
+|---|---:|---:|---:|
+| History | 640.4 | 149.7 | 14.2 |
+| Jump | 388.9 | 34.4 | 6.3 |
+
+Native History openings varied from 219.7 to 79.6 ms in this pilot; this
+does not establish an O3 desktop improvement over the earlier pilot.
+Input medians (IVM / native O3 / browser) were hover 10.9 / 11.9 / 4.8 ms,
+wheel 2.8 / 1.8 / 10.7, key 2.4 / 1.4 / 4.4, and typing 2.3 / 1.2 / 2.3.
+The offscreen native paint-call and browser animation-frame/task boundaries
+remain different proxies, not presented pixels or a parity claim.
+
+A separate first-History profile now puts selector candidate matching and
+layout among the largest costs. Broader indexes for bound selector columns
+are a next experiment; no such optimization is included in this checkpoint.
+
 ## Integration still required
 
 Before this can become a production renderer, preserve the existing IVM
