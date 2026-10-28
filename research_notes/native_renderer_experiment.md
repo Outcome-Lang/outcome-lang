@@ -876,3 +876,121 @@ Local reports: `nativegen-clockrefresh.json`, `nativegen-clockrefresh-memory.jso
 88117ccbdd9f4dad5a6202b97ad2f2fac793a0733547dbe7701683bb578a4d03  nativegen-clockrefresh-o3.exe
 98a9dd7e2e1c58dde6df8dbf1ccd4807cb59b4d916dec719cfdc83ac89e5e402  generated_clockrefresh_o3_desktop.exe
 ```
+
+### Paint reuse and demand screens, 2026-10-28 (rejected)
+
+A bounded per-fact paint-command cache captured the complete layer/offset,
+z-layer and grayscale-text context. The cache used extracted `memo_update`.
+Unit checks passed on Windows and Linux, and a separate desktop diagnostic
+compared cached commands with fresh conversion on every frame throughout all
+52 interactions. Two timing pilots, in opposite run orders, completed 52
+interactions per executable per pilot. Command conversion on the first hover
+frame increased from 0.26 to 0.485 ms, then 0.26 to 0.48 ms. Jump opening rose
+from 24.1 to 25.9 ms, then 24.95 to 26.75 ms. History results were mixed. Context
+changes and cache administration outweighed reuse. The prototype was removed;
+its host dependency projection was not formally proved.
+
+The painter already culls operations outside the damage region, and host
+layer clipping already removes fully clipped commands. A second prototype
+restricted shared background, gradient and shadow parsing to CSS values used
+by boxes in `paintgeom`. It preserved all 655 recorded outputs. Two alternating
+rounds with one warm-up measured fresh 2008.47/1957.99 ms, mixed 257.79/253.42 ms,
+hover 145.00/140.04 ms and text 232.51/238.00 ms (before/candidate).
+
+A synthetic page with 96 boxes, distinct gradients/shadows, and alternating
+small/large viewports also preserved all 48 evaluator outputs. Three rounds
+measured cold rendering at 18.337/15.868 ms, but total replay time regressed
+from 35.57 to 47.43 ms: revealing content required parsing the newly demanded
+values. The before range was 35.39-36.57 ms, candidate 46.64-49.00 ms. This
+prototype was removed too. No source-transformation equivalence proof is
+claimed for the rejected prototype. Earlier demand alone is insufficient;
+retaining parsed values as demand changes and accounting for layout,
+scrolling and navigation dependencies remain architectural work.
+
+Private reports and patches: `paintrows-pilot{1,2}-{before,after}.out.log`,
+`nativegen-paintrows-rejected.patch`, `nativegen-paintdemand.json`,
+`nativegen-paintdemand-offscreen.json`, `nativegen-paintdemand-rejected.patch`.
+
+### Binary-search boundary reuse, 2026-10-28 (rejected runtime)
+
+Four native prototypes cached first-column binary-search boundaries for global
+slots, with separate lower/upper maps capped at 1,024 keys each. They retained
+boundaries when the ordered first-column keys were unchanged. Misses used the
+original `Rt.bsearch`; entries used extracted `memo_update`. All versions
+preserved all 655 recorded outputs. These caches have been removed from the
+printer and runtime. The standalone proof below is retained for future work.
+
+`GirSearchReuse.gbs_observations` proves that equal predicate observations
+preserve the actual GIR search, including failure and fuel exhaustion.
+`gbs_first_columns` specializes this to equal ordered first columns of nonempty
+rows. Neither theorem assumes sorted input; both are closed under the global
+context. Independent kernel checking passes for GirDeps, GirMemo,
+GirIndexReuse and GirSearchReuse. This proves the reuse condition, not a
+cache implementation or an end-to-end native renderer. Native projection,
+representation, storage and stamp validity were adapter obligations in the
+prototypes. Reserved Plan and core extraction files remain untouched.
+
+The first prototype copied key columns. The second retained guarded accessors
+to whole table snapshots instead. Five alternating rounds with one warm-up on
+CPUs 0/1, without concurrent builds or profiling, compared the latter against
+`8eff5c5`:
+
+| Trace | Before median, ms | Snapshot cache, ms | Change | Before range | Candidate range |
+|---|---:|---:|---:|---:|---:|
+| Fresh live capture | 2022.87 | 1811.12 | -10.5% | 2003.64-2053.03 | 1806.04-1819.15 |
+| Mixed | 256.29 | 251.15 | -2.0% | 251.14-261.12 | 242.18-258.97 |
+| Animation-free hover | 146.08 | 148.06 | +1.4% | 139.61-150.81 | 141.54-148.81 |
+| Text changes | 235.28 | 222.07 | -5.6% | 230.72-245.11 | 220.31-229.61 |
+
+Two desktop pilots ran all 52 interactions in opposite executable orders.
+Jump opening regressed 27.0/29.8 ms, then 26.4/30.85 ms (before/candidate).
+History was mixed at 46.75/56.15 and 46.25/45.25 ms. Four reference scenes
+(editor, cards, History and Jump) remained pixel-identical. A separate,
+single-process memory observation showed peak working set 833.55/878.79 MiB
+and private commit 834.06/883.12 MiB. These include startup and are not live-heap
+measurements.
+
+A third version retained only key columns and unique vector stamps, and used
+direct search for tables of at most 64 rows. Windows and Linux weak-reference
+checks confirmed that old non-key payloads could be collected while cached
+results remained available. This did not reduce the measured process peak:
+working set was 880.82 MiB and private commit 885.23 MiB. Thus whole-row retention
+alone did not explain the higher process-memory observation.
+
+Five alternating replay rounds measured fresh 2020.78/1797.43 ms, mixed
+268.38/247.66 ms, hover 143.99/151.18 ms and text 243.32/233.36 ms. Two more
+52-interaction desktop pilots still regressed Jump from 25.6 to 30.45 ms and
+25.0 to 27.85 ms. History was 48.2/49.4 and 45.8/48.15 ms. All four scene
+comparisons remained pixel-identical.
+
+A final version delayed cache construction until the same table had received
+16 searches. Its two-round rejection screen measured fresh 1989.38/1796.63 ms,
+mixed 248.40/237.93 ms, hover 141.21/149.46 ms and text 226.65/228.95 ms. A paired
+52-interaction desktop pilot measured Jump at 25.65/27.50 ms; both openings
+were slower. History was 51.0/44.95 ms, with a slower baseline first opening.
+The final version passed 71,594 targeted boundary checks, including unsorted
+rows, payload edits, insertion, mutation of an old owner and eviction, plus
+Windows generated-program checks and the full Linux Flambda release suite.
+It was rejected because the replay saving still came with an interactive
+regression. No runtime boundary cache from this experiment is shipped.
+
+Private artifacts: `nativegen-bounds{,ref,keys,warm}.json`,
+`bounds{ref,keys}-pilot{1,2}-{before,after}.out.log`,
+`boundswarm-pilot1-{before,after}.out.log`,
+`nativegen-bounds{ref,keys}-memory.json`, and
+`nativegen-boundary-admission-rejected.patch`.
+
+### Outcome of this round
+
+The retained runtime gains are the allocation-free projected memo hits and
+two recurring query variants with refreshed representatives, through `8eff5c5`.
+The large warm-hover gain is specific to animation-free recurring states;
+live desktop hover remains around 6.8 ms. Chromium parity and a general 10x
+renderer speedup have not been established. Row-transform caches, paint-command
+caches, demand-filtered CSS parsing and cached search boundaries did not earn
+a place in the runtime on the measured mix of workloads.
+
+Producer-maintained additions/deletions with counted joins, full CSS/template
+specialization, a compositor-only animation path and broader offscreen layout
+skipping remain unimplemented. The experiments identify costs and useful proof
+conditions for that architectural work; they do not substitute for it.

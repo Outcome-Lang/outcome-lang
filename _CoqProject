@@ -39,6 +39,7 @@ theories/Gir.v
 theories/GirDeps.v
 theories/GirMemo.v
 theories/GirIndexReuse.v
+theories/GirSearchReuse.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
