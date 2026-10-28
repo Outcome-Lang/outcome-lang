@@ -815,25 +815,25 @@ cvarel(k, y) :- cvar(k, y, _, _).
 // A var() is looked up from the nearest element (the box's own or one above
 // it) that declares any custom property: no element between declares one, so
 // elements with the same style and that element have the same values. A
-// style without var() needs none.
+// style without var() needs no substitution. Cache each box owner's scope
+// independently of which dynamic overrides are active, so a hover does not
+// repeat ancestor searches or invalidate unchanged static style keys.
 view gvar(g: str, pe: str)
 gvar(g, pe) :- gdecl(g, pe, _, v), svm1(v, _).
 view pgvar(g: str, pe: str)
 pgvar(g, pe) :- pgdecl(g, pe, _, v), has_var(v).
-view needsc(k: str, y: int)
-needsc(k, y) :- bg(b, y, g, pe), gvar(g, pe), box(b, y, k, _).
-needsc(k, y) :- pbg(b, y, g, pe), pgvar(g, pe), box(b, y, k, _).
-needsc(k, y) :- dpb(b, y, _), box(b, y, k, _).
+view scopeowner(k: str, y: int)
+scopeowner(k, y) :- box(_, y, k, _).
 // (the depths of the element and those above it that declare one; the deepest)
 view vscc(k: str, y: int, d: int)
-vscc(k, y, d) :- needsc(k, y), cvarel(k, y), depth(k, y, d).
-vscc(k, y, d) :- needsc(k, y), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
+vscc(k, y, d) :- scopeowner(k, y), cvarel(k, y), depth(k, y, d).
+vscc(k, y, d) :- scopeowner(k, y), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
 view vscd(k: str, y: int, d: int)
 vscd(k, y, max(d)) :- vscc(k, y, d).
 view escope(k: str, y: int, sk: str, sy: int)
 escope(k, y, k, y) :- vscd(k, y, d), cvarel(k, y), depth(k, y, d).
 escope(k, y, a, ay) :- vscd(k, y, d), anc(k, y, a, ay), cvarel(a, ay), depth(a, ay, d).
-escope(k, y, "", 0) :- needsc(k, y), not vscd(k, y, _).
+escope(k, y, "", 0) :- scopeowner(k, y), not vscd(k, y, _).
 
 // a box's values' key: its style, pseudo-element and that element
 view bq0(b: str, y: int, g: str, pe: str, sk: str, sy: int)

@@ -105,6 +105,38 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* Scope caching must distinguish identical styles under different
+     ancestors, search past an unrelated declaration, and refresh on page
+     and stylesheet changes. Hover uses the same inherited scope. *)
+  let scope_els parent = [
+    el "div" "left" ~attrs:["class", "left"];
+    el "div" "nested" ~parent:"left" ~attrs:["class", "nested"];
+    el "div" "a" ~parent ~attrs:["class", "target"];
+    el "div" "right" ~attrs:["class", "right"];
+    el "div" "b" ~parent:"right" ~attrs:["class", "target"]] in
+  let scope_base = reset ^ ".target { height: 10px; width: var(--size, 50px); " ^
+    "background: var(--tone, #00f) } .target:hover { background: var(--hot, #0f0) } " ^
+    ".nested { --unrelated: 1 } .right { --tone: #0f0; --size: 90px; --hot: #f00 } " in
+  let scope_css = scope_base ^ ".left { --tone: #f00; --size: 70px; --hot: #00f } " in
+  let outside = ["mouse", [i 399; i 299]] in
+  let scoped = render_changes [
+    scope_css, scope_els "nested", outside;
+    scope_css, scope_els "nested", ["mouse", [i 5; i 5]];
+    scope_css, scope_els "nested", outside;
+    scope_base ^ ".left { --tone: #00f; --size: 60px }", scope_els "nested", [];
+    scope_base, scope_els "nested", [];
+    scope_base, scope_els "nested", ["mouse", [i 5; i 5]];
+    scope_css, scope_els "nested", outside;
+    scope_css, scope_els "right", [];
+    scope_css, scope_els "nested", []] in
+  List.iter2 (fun out (name, color, width) ->
+    expect ("variable scope: " ^ name) out color (0, 0, width, 1000);
+    expect ("variable scope peer: " ^ name) out green (0, 1000, 9000, 1000)) scoped
+    ["distinct parents", red, 7000; "hover inherits", blue, 7000;
+     "hover ends", red, 7000; "declaration changes", blue, 6000;
+     "declaration removed", blue, 5000; "hover fallback", green, 5000;
+     "declaration restored", red, 7000; "reparented", green, 9000;
+     "parent restored", red, 7000];
   (* Reusing geometry must still gate paint/layers and hit testing by the
      current visibility and opacity, and retain scrolling-layer clips. *)
   let clipped_els = [el "div" "scroll" ~attrs:["class", "scroll"];

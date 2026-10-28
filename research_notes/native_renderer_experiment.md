@@ -393,6 +393,76 @@ Artifact SHA-256 values for this checkpoint:
 - Renderer artifact: `bf12ed9f4772cfe6dbafb530a1c0931804e8c9033b6929a877ed652caa4fe3d8`
 - Desktop executable: `63f844d07bf45e22f646618e56a090dab416dbbf83b4b671aade3736475e7d65`
 
+## Keeping custom-property scopes stable during hover
+
+Scope lookup used to be requested by the currently active styles and
+dynamic paint overrides. Moving the pointer therefore changed the scope
+request relation and repeated ancestor searches, even when custom-property
+declarations and the document tree were unchanged. Scopes are now computed
+for all box owners. Actual substitutions remain limited to the styles and
+overrides that consume them. This trades a larger scope domain on document
+changes for reusable ancestor lookups during hover, without changing the
+compiler or runtime.
+
+Five alternating rounds after one warmup compare `b256ffd` against this
+change, with the same native OCaml 5.3 Flambda/O3 settings and CPUs 0/1.
+The shipped IVM reference remains OCaml 4.14 Flambda/O3. All 655 output
+multisets agree before timing:
+
+| Recorded trace | Ticks | Shipped IVM, ms | Native before, ms | Stable scopes, ms |
+|---|---:|---:|---:|---:|
+| Fresh editor, History and Jump | 332 | 4614.9 | 2494.0 | 2491.0 |
+| Older History, Jump and inputs | 140 | 963.1 | 336.5 | 334.3 |
+| Older History with repeated hover | 136 | 1217.4 | 834.1 | 731.5 |
+| Older History with text changes | 47 | 911.0 | 382.0 | 387.3 |
+
+Steady hover after 20 ticks is 5.5 / 5.7 / 5.0 ms for shipped IVM / native
+before / stable scopes (median of per-tick medians). The previous native
+hover regression is absent in this matched run. Fresh and mixed traces are
+nearly unchanged; native History ticks move from 90.4 / 92.3 to
+94.3 / 91.4 ms, so this is not a History-transition improvement.
+
+A ten-round alternating follow-up confirms the hover gain: total time
+falls from 876.5 to 773.9 ms, with non-overlapping round ranges
+(859.3-912.7 before, 739.8-800.9 after); steady hover is 6.2 versus 5.25 ms.
+The initial 1.4% whole-text-trace slowdown does not repeat: follow-up totals
+are 462.1 versus 462.8 ms with overlapping ranges (399.4-542.5 before,
+407.0-519.5 after). Text's median of per-tick medians does increase from
+17.1 to 18.5 ms in that follow-up, while the median total for its post-20
+segment is 411.9 versus 411.1 ms. These noisy, mixed text measurements do
+not establish a general improvement or precise regression bound. Profiling
+and builds were separate from timing runs.
+
+All 105 renderer checks pass on both artifacts. The 18 new assertions
+exercise identical styles under different scopes, lookup past an unrelated
+custom-property declaration, hover inheritance and fallback, removal and
+replacement of declarations, and reparenting. The checked renderer build,
+full Linux suite and Windows O3 desktop build pass.
+
+Editor, cards, History and Jump screenshots match shipped IVM pixel for
+pixel. A fresh 52-interaction pilot completes on both native builds and
+Chromium without missing native targets. Opening windows include the click
+and all following waits; medians of their largest render-only update are:
+
+| Opening and following wait steps, ms | Native before | Stable scopes | Chromium |
+|---|---:|---:|---:|
+| History | 85.9 | 85.2 | 11.1 |
+| Jump | 34.5 | 25.9 | 6.1 |
+
+History remains effectively unchanged and far behind Chromium. Individual
+native openings are 102.4 / 69.4 ms before and 109.3 / 61.0 ms after. Input
+medians (before / after / browser) are hover 8.9 / 7.1 / 3.8 ms, wheel
+1.6 / 1.6 / 11.6, key 1.2 / 1.4 / 3.2 and typing 1.3 / 1.4 / 5.0. This
+single offscreen pilot uses the differing native paint-call and browser
+animation-frame/task boundaries described above. It is not a
+presented-pixel comparison or evidence of Chromium parity.
+
+Artifact SHA-256 values:
+
+- Replay executable: `c8772183ca46577aee096491aaea2667b7a45501615f0c10592503855ce2a4be`
+- Renderer artifact: `516bcaf5bccd3722c0ca76ff906db9fd4405f486e3952281de8a6fcbf9de0b9b`
+- Desktop executable: `1d9b7099d0ba7823d1e37d1896dee82c00ad41cf766ccbb425bc1bdf05f0dcd5`
+
 ## Integration still required
 
 Before this can become a production renderer, preserve the existing IVM
