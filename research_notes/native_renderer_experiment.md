@@ -737,3 +737,38 @@ including terminal-program page embedding, remain on `renderer-ivm`; this
 experiment is not a wholesale host replacement. Memory use and startup also
 need separate measurement. The user's preview has not been switched to this
 experiment.
+
+### Projected memo keys, 2026-10-28
+
+Native definition memo calls now compare selected environment slots directly.
+They allocate the dependency snapshot only on a miss. The actual runtime uses
+extracted `memo_projected` and `same_selected`; their soundness and hit lemmas
+are closed under the global context. Independent `rocqchk` succeeds for
+GirDeps, GirMemo and GirIndexReuse, and extraction reproduces all four changed
+ML/interface files byte for byte. The native printer, Obj representation and
+immutable-heap discipline remain trusted, as before.
+
+Five alternating Windows O3 replay rounds against `52391d4`, one warm-up,
+CPUs 0/1, no profiler or concurrent builds: all 655 outputs agree.
+
+| Trace | Before median, ms | Candidate median, ms | Before range | Candidate range |
+|---|---:|---:|---:|---:|
+| Fresh | 2181.4 | 2142.7 | 2154.0-2223.7 | 2138.1-2157.6 |
+| Mixed | 288.4 | 282.2 | 285.9-327.3 | 266.1-293.1 |
+| Hover | 609.7 | 597.0 | 597.4-627.8 | 584.0-607.0 |
+| Text | 379.6 | 355.8 | 364.2-383.3 | 350.1-369.8 |
+
+These are modest improvements with overlapping ranges, not evidence of a
+large incremental-rendering gain. Steady hover remains 4.0 ms. A separate
+GC-only diagnostic (without memo profiling overhead) measures 5.375 to
+5.319 MiB per steady hover tick. Do not compare these figures directly with
+the memo-instrumented allocation numbers above. A production-path test of
+100,000 three-key hits measures 3,200,096 to 96 allocated bytes on Windows O3
+and Linux Flambda release. The 96 bytes are measurement overhead.
+
+The full Linux test suite and Windows memo/generated-program checks pass,
+including repeated and interleaved states, bails, duplicate slots, unused-slot
+edits and immutable snapshots. A desktop artifact is built; desktop timings
+have not yet been repeated for this checkpoint. Local report:
+`nativegen-projected.json`; executable SHA-256:
+`d27a3997bceac97aca30968b126360e3728d9fd546a04e4f6e03d14d9f6043d8`.

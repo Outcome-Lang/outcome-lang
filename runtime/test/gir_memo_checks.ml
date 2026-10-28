@@ -51,3 +51,50 @@ let () =
   let before = Gc.allocated_bytes () in
   for _ = 1 to 100000 do ignore (Rt.memo_plain cells 0 equal_inputs compute : int) done;
   Printf.printf "Memo hit allocation diagnostic: %.0f bytes for 100000 hits\n%!" (Gc.allocated_bytes () -. before)
+
+let () =
+  let check memo =
+    let cells : Rt.memo_cell option array = Array.make 1 None in
+    let columns = [|3; 0; 3|] in
+    let globals = Array.init 4 Obj.repr in
+    let calls = ref 0 in
+    let compute () = incr calls; [Obj.obj globals.(3) + 10; Obj.obj globals.(0)] in
+    let first = memo cells 0 columns globals compute in
+    let old = Option.get cells.(0) in
+    assert (first = [13; 0] && !calls = 1);
+    globals.(1) <- Obj.repr 99;
+    assert (memo cells 0 columns globals compute == first && !calls = 1);
+    globals.(3) <- Obj.repr 4;
+    let second = memo cells 0 columns globals compute in
+    assert (second = [14; 0] && !calls = 2);
+    assert ((Obj.obj old.Girmemo.inputs.(0) : int) = 3);
+    let previous = cells.(0) in
+    globals.(0) <- Obj.repr 8;
+    (match memo cells 0 columns globals (fun () -> raise Rt.Bail) with
+     | _ -> failwith "projected memo swallowed a bail"
+     | exception Rt.Bail -> ());
+    assert (cells.(0) == previous);
+    globals.(0) <- Obj.repr 0;
+    assert (memo cells 0 columns (Array.copy globals) (fun () -> failwith "projected hit computed") == second);
+    let cells : Rt.memo_cell option array = Array.make 1 None in
+    assert (memo cells 0 [||] globals (fun () -> [17]) = [17]);
+    assert (memo cells 0 [||] [||] (fun () -> failwith "empty dependency key missed") = [17])
+  in
+  check Rt.memo_slots_plain;
+  check Rt.memo_slots_profiled;
+  print_endline "Projected memo: selected edits, ignored edits, duplicate slots, snapshots, bails and empty keys passed";
+  let columns = [|3; 0; 3|] and globals = Array.init 4 Obj.repr in
+  let direct : Rt.memo_cell option array = Array.make 1 None in
+  let projected : Rt.memo_cell option array = Array.make 1 None in
+  let compute () = 7 in
+  ignore (Rt.memo_plain direct 0 [|globals.(3); globals.(0); globals.(3)|] compute : int);
+  ignore (Rt.memo_slots_plain projected 0 columns globals compute : int);
+  let before = Gc.allocated_bytes () in
+  for _ = 1 to 100000 do
+    ignore (Rt.memo_plain direct 0 [|globals.(3); globals.(0); globals.(3)|] compute : int)
+  done;
+  let direct_bytes = Gc.allocated_bytes () -. before in
+  let before = Gc.allocated_bytes () in
+  for _ = 1 to 100000 do ignore (Rt.memo_slots_plain projected 0 columns globals compute : int) done;
+  Printf.printf "Caller key allocation: direct %.0f, projected %.0f bytes for 100000 hits\n%!"
+    direct_bytes (Gc.allocated_bytes () -. before)

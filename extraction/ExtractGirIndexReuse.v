@@ -6,4 +6,4 @@ Extraction Language OCaml.
 Extract Inductive nat => "int" [ "0" "(fun x -> x + 1)" ]
   "(fun[@inline always] fO fS n -> if n=0 then (fO[@inlined always]) () else (fS[@inlined always]) (n-1))".
 Set Extraction Output Directory "runtime/gen".
-Extraction "girindexreuse.ml" same_keys same_array.
+Extraction "girindexreuse.ml" same_keys same_array same_selected.

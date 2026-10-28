@@ -28,6 +28,24 @@ Proof.
   cbn [same_array same_keys]. destruct (eqkey (get old n) (get current n)); auto.
 Qed.
 
+(** Compare the saved key array directly with selected environment slots.
+    Neither the caller nor this loop constructs a query-key array. *)
+Fixpoint same_selected {A I K} (get : A -> nat -> K) (slot : I -> nat -> nat)
+    (eqkey : K -> K -> bool) (n : nat) (old current : A) (columns : I) : bool :=
+  match n with
+  | O => true
+  | S k => if eqkey (get old k) (get current (slot columns k))
+      then same_selected get slot eqkey k old current columns else false
+  end.
+
+Theorem same_selected_keys : forall A I K get slot eqkey n (old current : A) (columns : I),
+  @same_selected A I K get slot eqkey n old current columns =
+    same_keys eqkey n (get old) (fun i => get current (slot columns i)).
+Proof.
+  intros A I K get slot eqkey n. induction n; intros old current columns; [reflexivity|].
+  cbn [same_selected same_keys]. destruct (eqkey (get old n) (get current (slot columns n))); auto.
+Qed.
+
 Theorem same_keys_sound : forall K eqkey n (old current : nat -> K),
   (forall a b, eqkey a b = true -> a = b) ->
   same_keys eqkey n old current = true ->
@@ -47,6 +65,15 @@ Proof.
   intros K eqkey n. induction n as [|n IH]; intros old current Heq Hsame; [reflexivity|].
   cbn [same_keys]. rewrite (Hsame n ltac:(lia)), Heq.
   apply IH; [exact Heq|]. intros i Hi. apply Hsame. lia.
+Qed.
+
+Theorem same_selected_sound : forall A I K get slot eqkey n (old current : A) (columns : I),
+  (forall a b, eqkey a b = true -> a = b) ->
+  @same_selected A I K get slot eqkey n old current columns = true ->
+  forall i, i < n -> get old i = get current (slot columns i).
+Proof.
+  intros A I K get slot eqkey n old current columns Heq Hsame.
+  rewrite same_selected_keys in Hsame. eapply same_keys_sound; eauto.
 Qed.
 
 (** Cost model: one unit per indexed-key comparison. It excludes the
@@ -155,6 +182,8 @@ Qed.
 
 Print Assumptions same_keys_sound.
 Print Assumptions same_array_keys.
+Print Assumptions same_selected_keys.
+Print Assumptions same_selected_sound.
 Print Assumptions selected_positions_unchanged.
 Print Assumptions same_keys_complete.
 Print Assumptions key_comparisons_bound.

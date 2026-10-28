@@ -366,9 +366,10 @@ let run_fn ~slots ~memo b name (p : C.gprog) nr nt nto =
     if not memo then call else
     let inputs = Girshare.Ints.elements (Girshare.find !shared d).globals
       |> List.filter (fun i -> i < ng)
-      |> List.map (fun i -> Printf.sprintf "globals.(%d)" i) in
-    Printf.sprintf "Rt.memo cache_%s %d [|%s|] (fun () -> %s)"
-      name index (String.concat "; " inputs) call in
+      |> List.map string_of_int in
+    pr "let keys_%s_%d = [|%s|]\n" name index (String.concat "; " inputs);
+    Printf.sprintf "Rt.memo_slots cache_%s %d keys_%s_%d globals (fun () -> %s)"
+      name index name index call in
   let definitions = List.mapi (fun index d ->
     let ng = nr + nt + index in
     memoize ng index d (function_for ng (string_of_int index) d)) p.C.gp_defs in

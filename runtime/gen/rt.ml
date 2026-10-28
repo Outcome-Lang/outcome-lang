@@ -26,6 +26,15 @@ let memo_same a b = a == b || a = b
 let memo_same_inputs a b =
   let n = Array.length a in
   n = Array.length b && Girindexreuse.same_array Array.unsafe_get memo_same n a b
+let memo_same_slots columns globals inputs =
+  let n = Array.length columns in
+  n = Array.length inputs &&
+  Girindexreuse.same_selected Array.unsafe_get Array.unsafe_get memo_same n inputs globals columns
+let memo_capture_slots columns globals =
+  let n = Array.length columns in
+  let inputs = Array.make n (Obj.repr ()) in
+  for i = 0 to n - 1 do inputs.(i) <- globals.(columns.(i)) done;
+  inputs
 let memo_plain cells index inputs compute =
   let previous = cells.(index) in
   let next = Girmemo.memo_update memo_same_inputs memo_same inputs previous
@@ -34,7 +43,13 @@ let memo_plain cells index inputs compute =
      A raised computation leaves the previous entry intact. *)
   if next != previous then cells.(index) <- next;
   match next with Some cell -> Obj.obj cell.result | None -> assert false
-let memo_profiled cells index inputs compute =
+let memo_slots_plain cells index columns globals compute =
+  let previous = cells.(index) in
+  let next = Girmemo.memo_projected memo_same_slots memo_same columns globals previous
+    memo_capture_slots Obj.repr compute in
+  if next != previous then cells.(index) <- next;
+  match next with Some cell -> Obj.obj cell.result | None -> assert false
+let memo_profiled_with same_key capture context cells index query compute =
   if memo_profile && index = 0 then incr memo_tick;
   let profiling = memo_profile && !memo_tick > memo_profile_after in
   let allocated = if profiling && memo_alloc_profile then Gc.allocated_bytes () else 0. in
@@ -42,8 +57,8 @@ let memo_profiled cells index inputs compute =
   let previous = cells.(index) in
   let hit = ref false and reused = ref false in
   let compared = ref started and computed = ref started in
-  let same_inputs a b =
-    hit := memo_same_inputs a b;
+  let same_inputs context query inputs =
+    hit := same_key context query inputs;
     if profiling then begin compared := Unix.gettimeofday (); computed := !compared end;
     !hit in
   let same_result a b = reused := memo_same a b; !reused in
@@ -51,7 +66,7 @@ let memo_profiled cells index inputs compute =
     let boxed = Obj.repr (compute ()) in
     if profiling then computed := Unix.gettimeofday ();
     boxed in
-  let next = Girmemo.memo_update same_inputs same_result inputs previous Fun.id compute in
+  let next = Girmemo.memo_projected same_inputs same_result context query previous capture Fun.id compute in
   if next != previous then cells.(index) <- next;
   let result = match next with Some cell -> cell.result | None -> assert false in
   if profiling then begin
@@ -69,7 +84,14 @@ let memo_profiled cells index inputs compute =
     stat.allocated_bytes <- stat.allocated_bytes +. allocated
   end;
   Obj.obj result
+let memo_direct_key () query inputs = memo_same_inputs query inputs
+let memo_direct_capture () query = query
+let memo_profiled cells index inputs compute =
+  memo_profiled_with memo_direct_key memo_direct_capture () cells index inputs compute
+let memo_slots_profiled cells index columns globals compute =
+  memo_profiled_with memo_same_slots memo_capture_slots columns cells index globals compute
 let memo = if memo_profile then memo_profiled else memo_plain
+let memo_slots = if memo_profile then memo_slots_profiled else memo_slots_plain
 let () = if memo_profile then at_exit (fun () ->
   let total = Hashtbl.fold (fun _ s sum -> sum +. s.compare_s +. s.compute_s +. s.reuse_s) memo_stats 0. in
   Printf.eprintf "memo profile: %.1f ms after call %d\n" (total *. 1000.) memo_profile_after;
