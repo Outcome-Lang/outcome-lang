@@ -53,23 +53,15 @@ fn trim(s: str) =
 fn ends_with(s: str, suffix: str) = len(s) >= len(suffix) && rest_after(s, len(s) - len(suffix)) == suffix.
 
 // the bytes of s from position i on
-fn rest_after(s: str, i: int) =
-  join((fold chars(s) from (len(s), nil<str>) with (c, acc) =>
-          (acc.0 - 1, if acc.0 - 1 >= i then c :: acc.1 else acc.1)).1).
+fn rest_after(s: str, i: int) = slice(s, i, len(s) - i).
 
 // the bytes of s before position i
-fn take(s: str, i: int) =
-  join((fold chars(s) from (len(s), nil<str>) with (c, acc) =>
-          (acc.0 - 1, if acc.0 - 1 < i then c :: acc.1 else acc.1)).1).
+fn take(s: str, i: int) = slice(s, 0, i).
 
 // the position of the first d in s, or -1
-fn index_of(s: str, d: str) =
-  (fold chars(s) from (len(s), -1) with (c, acc) => (acc.0 - 1, if c == d then acc.0 - 1 else acc.1)).1.
+fn index_of(s: str, d: str) = if len(d) == 1 then find(s, d) else -1.
 
-fn contains(s: str, sub: str) =
-  (fold chars(s) from ("", false) with (c, acc) =>
-     let t = c ++ acc.0 in (t, acc.1 || starts_with(t, sub))).1
-  || sub == "".
+fn contains(s: str, sub: str) = find(s, sub) >= 0.
 
 // s split at each d that is not inside parentheses, brackets or quotes
 fn split_top(s: str, d: str) =
@@ -185,6 +177,10 @@ fn pseudo_cond(name: str) =
   if starts_with(name, "not(") then
     let inner = simple(trim(take(rest_after(name, 4), len(name) - 5))) in
     ("not", inner.0, inner.1.0 ++ "\n" ++ inner.1.1)
+  else if starts_with(name, "has(") then
+    // (:has of one simple selector: an element with a descendant it matches)
+    let inner = simple(trim(take(rest_after(name, 4), len(name) - 5))) in
+    ("has", inner.0, inner.1.0 ++ "\n" ++ inner.1.1)
   else if name == "focus-visible" then ("pseudo", "focus", "")
   else ("pseudo", name, "").
 

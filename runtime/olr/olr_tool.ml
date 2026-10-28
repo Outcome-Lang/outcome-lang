@@ -124,6 +124,8 @@ let () =
          printed as OCaml, gen_olr.ml), its state carried in its own tables;
          OLR_GEN=h: those tables updated in place (genh) *)
       let gen = Sys.getenv_opt "OLR_GEN" in
+      let require_native = Sys.getenv_opt "OLR_GEN_REQUIRE_NATIVE" = Some "1" in
+      if require_native && gen = None then failwith "OLR_GEN_REQUIRE_NATIVE needs OLR_GEN";
       let gtabs = ref None in
       let gk =
         match gen with
@@ -131,11 +133,19 @@ let () =
         | Some m -> (
             let t0 = Unix.gettimeofday () in
             let k = if m = "h" then C.genh_checked 100_000 a.Olart.prog else C.genc 100_000 a.Olart.prog in
-            Printf.printf "gen: %s (%.0f ms)
+            Printf.eprintf "gen: %s (%.0f ms)
 %!" (if k = None then "not covered" else "ok") ((Unix.gettimeofday () -. t0) *. 1000.);
             match k with
-            | Some k -> (match C.genc_load k a.Olart.init with Some t -> gtabs := Some t; Some k | None -> print_endline "gen: load bailed"; None)
-            | None -> None)
+            | Some k ->
+                if require_native then
+                  List.iter (fun (kind, program) ->
+                    if Gir_hook.find kind (Obj.repr program) = None then
+                      failwith "generated renderer has no matching native registration")
+                    [Gir_hook.Load, k.C.gk_load; Gir_hook.Step, k.C.gk_step; Gir_hook.Dump, k.C.gk_dump];
+                (match C.genc_load k a.Olart.init with Some t -> gtabs := Some t; Some k
+                 | None -> if require_native then failwith "native renderer load bailed";
+                           prerr_endline "gen: load bailed"; None)
+            | None -> if require_native then failwith "native generator does not cover this renderer"; None)
       in
       let ticks = match Olart.of_string ("(" ^ read_file ticks ^ ")") with Olart.L l -> l | _ -> [] in
       List.iteri
@@ -185,8 +195,7 @@ let () =
                 let ms = (Unix.gettimeofday () -. t0) *. 1000. in
                 (match r with
                  | Some (((tabs', _), _), out) -> gtabs := Some tabs'; Some (out, ms)
-                 | None -> Printf.printf "  gen bailed
-"; None)
+                 | None -> if require_native then failwith "native renderer tick bailed"; prerr_endline "gen bailed"; None)
             | _ -> None
           in
           let fast_out = match gen_out with Some _ -> gen_out | None -> fast_out in

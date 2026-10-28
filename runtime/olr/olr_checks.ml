@@ -47,6 +47,25 @@ let render ?(w = 400) ?(h = 300) ?(events = []) css els =
   List.iter (fun ev -> ignore (tick (ev :: base)); out := tick base) events;
   (!out, !apps)
 
+(* Changes to a stylesheet and page on the same carried renderer, including
+   removing the last use of a selector combinator. *)
+let render_changes steps =
+  let p = Lazy.force prog in
+  let state = ref (C.ist_new 100_000 p.Olart.prog (C.add_facts p.Olart.init [])) in
+  let rid = ref 0 in
+  let tick facts =
+    incr rid;
+    let inputs = List.map (fun (n, vs) -> (Olart.intern n, i !rid :: vs))
+      (("viewport", [i 400; i 300]) :: facts) in
+    match C.ist_tick !state inputs with
+    | None -> failwith "incremental renderer out of fuel"
+    | Some (((next, _), _), out) -> state := next; out
+  in
+  List.map (fun (css, els, events) ->
+    ignore (tick (("sheet", [s css]) :: ("page_sent", []) :: page_facts els @ events));
+    ignore (tick []);
+    tick []) steps
+
 let ints vs = List.map (function C.VInt z -> Z.to_int z | _ -> 0) vs
 
 (* fills of a color: (x, y, w, h) *)
@@ -86,6 +105,33 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  let sibling_base = reset ^ "div { height: 10px; background: #f00 } " in
+  let lead = el "div" "lead" ~attrs:[("class", "lead")] in
+  let b = el "div" "b" ~attrs:[("class", "target")] in
+  let c = el "div" "c" ~attrs:[("class", "target")] in
+  let general = sibling_base ^ ".lead ~ .target { background: #0f0 }" in
+  let adjacent = sibling_base ^ ".lead + .target { background: #0f0 }" in
+  let dynamic = sibling_base ^ ".lead:hover ~ .target { background: #0f0 }" in
+  let changes = render_changes [
+    sibling_base, [lead; b; c], [];
+    general, [lead; b; c], [];
+    adjacent, [lead; b; c], [];
+    adjacent, [b; c], [];
+    general, [b; c; lead], [];
+    dynamic, [lead; b; c], [("mouse", [i 5; i 5])];
+    dynamic, [lead; b; c], [("mouse", [i 5; i 50])];
+    sibling_base, [lead; b; c], [];
+    adjacent, [lead; b; c], []
+  ] in
+  List.iter2 (fun out (name, rows) ->
+    let want = List.map (fun row -> (0, row * 1000, 40000, 1000)) rows in
+    let got = fills out green in
+    check ("sibling selector: " ^ name) (List.sort compare got = List.sort compare want)
+      (Printf.sprintf "want %s, got %s" (show_rects want) (show_rects got))) changes
+    ["initially unused", []; "general added", [1; 2]; "replaced by adjacent", [1];
+     "leading sibling removed", []; "leading sibling moved after targets", [];
+     "hover on leading sibling", [1; 2]; "hover ends", [];
+     "last combinator removed", []; "adjacent restored", [1]];
   (* blocks stack *)
   let out, _ =
     render (reset ^ ".a { height: 20px; background: #f00 } .b { height: 30px; background: #0f0 }")
@@ -215,4 +261,41 @@ let () =
   in
   expect "flex row: as tall as wrapped text" out blue (0, 0, 40000, 2000);
   expect "flex row: what follows it" out red (0, 2000, 40000, 1000);
+  (* A project card: a flexing list must keep room for its rows before the
+     footer. Its zero flex basis does not make its automatic minimum zero.
+     Checked against Chromium, including short cards and explicit opt-outs. *)
+  let card_css = reset ^
+    ".grid { display: grid; grid-template-columns: 200px 200px } " ^
+    ".card { display: flex; flex-direction: column; min-height: 100px; gap: 5px; padding: 10px; background: #00f } " ^
+    ".head { height: 20px; flex-shrink: 0 } " ^
+    ".list { display: flex; flex-direction: column; flex: 1; gap: 5px; background: #0f0 } " ^
+    ".row { height: 20px; flex-shrink: 0 } " ^
+    ".foot { height: 10px; flex-shrink: 0; background: #f00 } " in
+  let card_els n =
+    [ el "div" "grid" ~attrs:[ ("class", "grid") ];
+      el "div" "card" ~parent:"grid" ~attrs:[ ("class", "card") ];
+      el "div" "head" ~parent:"card" ~attrs:[ ("class", "head") ];
+      el "div" "list" ~parent:"card" ~attrs:[ ("class", "list") ] ]
+    @ List.init n (fun k -> el "div" "row" ~parent:"list" ~key:k ~attrs:[ ("class", "row") ])
+    @ [ el "div" "foot" ~parent:"card" ~attrs:[ ("class", "foot") ];
+        el "div" "peer" ~parent:"grid" ~attrs:[ ("class", "card") ] ] in
+  List.iter (fun n ->
+    let out, _ = render card_css (card_els n) in
+    let content = max 0 (n * 25 - 5) in
+    let list_h = max 40 content in
+    let card_h = 60 + list_h in
+    let name s = Printf.sprintf "flex column: %d rows, %s" n s in
+    expect (name "list holds its content") out green (1000, 3500, 18000, list_h * 100);
+    expect (name "footer below the list") out red (1000, (40 + list_h) * 100, 18000, 1000);
+    expect (name "card grows past its minimum") out blue (0, 0, 20000, card_h * 100);
+    expect (name "grid peer stretches") out blue (20000, 0, 20000, card_h * 100)) [ 0; 1; 3; 6 ];
+  List.iter (fun (name, extra, list_h) ->
+    let out, _ = render (card_css ^ ".card { height: 100px } " ^ extra) (card_els 3) in
+    expect ("flex column: " ^ name) out green (1000, 3500, 18000, list_h * 100);
+    expect ("flex column: footer after " ^ name) out red (1000, (40 + list_h) * 100, 18000, 1000))
+    [ ("automatic minimum in a fixed height", "", 70);
+      ("explicit zero minimum", ".list { min-height: 0 }", 40);
+      ("scrollable list may shrink", ".list { overflow: auto; scrollbar-width: none }", 40);
+      ("specified height caps the minimum", ".list { height: 30px }", 40);
+      ("maximum height caps the minimum", ".list { max-height: 40px }", 40) ];
   if !failures > 0 then (Printf.printf "%d failed\n" !failures; exit 1) else print_endline "all passed"

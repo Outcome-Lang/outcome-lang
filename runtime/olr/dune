@@ -6,9 +6,32 @@
  (modules olr_tool)
  (libraries oc_core olart olfast zarith unix str))
 
-; (olr printed as OCaml by the proved generator, gen_olr.ml from olgen, is
-; 276 MB of source: too large to compile here; OLR_GEN=1 runs the GIR
-; semantics instead)
+; Opt-in native GIR experiment. Keep generated code out of ordinary builds.
+(executable
+ (name olr_generated)
+ (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
+ (modules olr_generated gen_olr gen_olr_part00 gen_olr_part01 gen_olr_part02 gen_olr_part03 gen_olr_part04 gen_olr_part05 gen_olr_part06 gen_olr_part07 gen_olr_part08 gen_olr_part09 gen_olr_part10 gen_olr_part11 gen_olr_part12 gen_olr_part13 gen_olr_part14 gen_olr_part15 gen_olr_part16 gen_olr_part17 gen_olr_part18 gen_olr_part19 gen_olr_part20 gen_olr_part21 gen_olr_part22 gen_olr_part23 gen_olr_part24 gen_olr_part25 gen_olr_part26 gen_olr_part27 gen_olr_part28 gen_olr_part29 gen_olr_part30 gen_olr_part31)
+ (ocamlopt_flags (:standard -opaque -linscan -dtimings))
+ (libraries oc_core olart olfast girrt gir_hook zarith unix str))
+
+(rule
+ (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
+ (targets olr_generated.ml)
+ (deps olr_tool.ml)
+ (action (with-stdout-to %{targets}
+   (progn (echo "let () = ignore Gen_olr.registered\n") (cat olr_tool.ml)))))
+
+(rule
+ (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
+ (targets gen_olr_raw.ml gen_olr_raw.mli)
+ (deps olr.ol css.ol values.ol style.ol layout.ol)
+ (action (run %{exe:../gen/olgen.exe} --carried-only --slots --memo-immutable --indexed-ranges olr.ol gen_olr_raw.ml 100000)))
+
+(rule
+ (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
+ (targets gen_olr.ml gen_olr.mli gen_olr_part00.ml gen_olr_part01.ml gen_olr_part02.ml gen_olr_part03.ml gen_olr_part04.ml gen_olr_part05.ml gen_olr_part06.ml gen_olr_part07.ml gen_olr_part08.ml gen_olr_part09.ml gen_olr_part10.ml gen_olr_part11.ml gen_olr_part12.ml gen_olr_part13.ml gen_olr_part14.ml gen_olr_part15.ml gen_olr_part16.ml gen_olr_part17.ml gen_olr_part18.ml gen_olr_part19.ml gen_olr_part20.ml gen_olr_part21.ml gen_olr_part22.ml gen_olr_part23.ml gen_olr_part24.ml gen_olr_part25.ml gen_olr_part26.ml gen_olr_part27.ml gen_olr_part28.ml gen_olr_part29.ml gen_olr_part30.ml gen_olr_part31.ml)
+ (deps gen_olr_raw.ml gen_olr_raw.mli ../gen/split_ocaml.py)
+ (action (run python ../gen/split_ocaml.py gen_olr_raw.ml gen_olr 32)))
 
 ; olr, decoded and its equal parts shared, marshaled (for ol-desktop to have
 ; built in: quick to load)

@@ -8,6 +8,46 @@
 
 exception Bail
 
+(* One result per pure definition. The printer enables this only for the
+   immutable carried-state path; inputs and outputs must never be mutated.
+   Equality is exact (no hashes), and a raised Bail never populates a cell. *)
+type memo_cell = { inputs : Obj.t array; result : Obj.t }
+let memo_profile = Sys.getenv_opt "GIR_MEMO_PROFILE" = Some "1"
+type memo_stat = { mutable hits : int; mutable misses : int; mutable compare_s : float; mutable compute_s : float }
+let memo_stats : (int, memo_stat) Hashtbl.t = Hashtbl.create 32
+let memo cells index inputs compute =
+  let same a b = a == b || a = b in
+  let started = if memo_profile then Sys.time () else 0. in
+  let previous = cells.(index) in
+  let hit = match previous with
+    | Some old -> Array.for_all2 same inputs old.inputs
+    | None -> false in
+  let compared = if memo_profile then Sys.time () else 0. in
+  let result = match previous with
+    | Some old when hit -> old.result
+    | _ ->
+        let boxed = Obj.repr (compute ()) in
+        let boxed = match previous with Some old when same boxed old.result -> old.result | _ -> boxed in
+        cells.(index) <- Some { inputs; result = boxed };
+        boxed in
+  if memo_profile then begin
+    let finished = Sys.time () in
+    let stat = match Hashtbl.find_opt memo_stats index with
+      | Some stat -> stat
+      | None -> let stat = { hits=0; misses=0; compare_s=0.; compute_s=0. } in
+          Hashtbl.add memo_stats index stat; stat in
+    if hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
+    stat.compare_s <- stat.compare_s +. compared -. started;
+    stat.compute_s <- stat.compute_s +. finished -. compared
+  end;
+  Obj.obj result
+let () = if memo_profile then at_exit (fun () ->
+  Hashtbl.fold (fun i s xs -> (s.compare_s +. s.compute_s, i, s) :: xs) memo_stats []
+  |> List.sort (fun (a,_,_) (b,_,_) -> Float.compare b a)
+  |> List.iteri (fun rank (total, i, s) -> if rank < 30 then
+      Printf.eprintf "memo definition %d: %.1f ms total, %.1f compare, %.1f compute, %d hits/%d misses\n"
+        i (total *. 1000.) (s.compare_s *. 1000.) (s.compute_s *. 1000.) s.hits s.misses))
+
 let z = Big_int_Z.big_int_of_int
 let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail
 
@@ -86,6 +126,56 @@ let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; 
 let[@inline] vlen (v : 'a vec) = v.len
 let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
 
+(* Secondary indexes hold positions, preserving a range fold's original
+   descending order even for unsorted vectors. Ephemerons do not retain dead
+   vectors. vec_insert invalidates before changing a vector (and its hash). *)
+module Vec_indexes = Ephemeron.K1.Make (struct
+  type t = Obj.t
+  let equal a b = a == b
+  let hash = Hashtbl.hash
+end)
+let vec_indexes : ((int, (Obj.t, int array) Hashtbl.t) Hashtbl.t) Vec_indexes.t = Vec_indexes.create 256
+let fold_index v column project key lo hi initial body =
+  if hi <= lo then initial else begin
+    if lo < 0 || hi > v.len then raise Bail;
+    if hi - lo <= 16 then begin
+      let result = ref initial in
+      for i = hi - 1 downto lo do
+        if project (Array.unsafe_get v.data i) = key then result := body i !result
+      done;
+      !result
+    end else begin
+    let columns = match Vec_indexes.find_opt vec_indexes (Obj.repr v) with
+      | Some columns -> columns
+      | None -> let columns = Hashtbl.create 2 in
+          Vec_indexes.add vec_indexes (Obj.repr v) columns; columns in
+    let index = match Hashtbl.find_opt columns column with
+      | Some index -> index
+      | None ->
+          let positions = Hashtbl.create (min v.len 1024) in
+          for i = v.len - 1 downto 0 do
+            let k = Obj.repr (project (Array.unsafe_get v.data i)) in
+            let old = match Hashtbl.find_opt positions k with Some xs -> xs | None -> [] in
+            Hashtbl.replace positions k (i :: old)
+          done;
+          let index = Hashtbl.create (Hashtbl.length positions) in
+          Hashtbl.iter (fun k xs -> Hashtbl.add index k (Array.of_list xs)) positions;
+          Hashtbl.add columns column index; index in
+    match Hashtbl.find_opt index (Obj.repr key) with
+    | None -> initial
+    | Some positions ->
+        let lower x =
+          let rec go a b = if a >= b then a else
+            let mid = (a + b) lsr 1 in
+            if positions.(mid) < x then go (mid + 1) b else go a mid in
+          go 0 (Array.length positions) in
+        let first = lower lo and last = lower hi in
+        let result = ref initial in
+        for i = last - 1 downto first do result := body positions.(i) !result done;
+        !result
+    end
+  end
+
 (* [Gir.gbs] from 0 to the length (at most 64 halvings, then [Bail]), for
    [Gir.PBsearch] and [Gir.PRBsearch]: the printer gives [below] *)
 let[@inline] bsearch (below : 'a -> bool) (v : 'a vec) : int =
@@ -124,6 +214,7 @@ let vec_insert (cmp : 'a -> 'a -> int) (v : 'a vec) (ins : 'a list) : 'a vec =
   match ins with
   | [] -> v
   | x0 :: _ ->
+      Vec_indexes.remove vec_indexes (Obj.repr v);
       let k = List.length ins and n = v.len in
       if n + k > Array.length v.data then begin
         let d = Array.make (max (n + k) (2 * Array.length v.data)) x0 in

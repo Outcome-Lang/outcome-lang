@@ -8,7 +8,7 @@
 
 (library
  (name girprint)
- (modules girprint)
+ (modules girprint girshare)
  (wrapped false)
  (libraries oc_core zarith))
 

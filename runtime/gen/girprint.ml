@@ -17,10 +17,40 @@ let counter = ref 0
 let fresh p = incr counter; Printf.sprintf "%s%d" p !counter
 
 let bail = "(raise Rt.Bail)"
+let indexed_ranges = ref false
+
+(* Only skip iterations whose leading, total equality tests return the
+   unchanged accumulator. Keep the original body for every matching index.
+   Locals after loading the row are row, index, accumulator, outer locals. *)
+let range_index env = function
+  | C.XLet0 (C.XPrim (C.PGet, [C.XGlob table; C.XVar 0]),
+      C.XIf0 (C.XPrim (C.PBin C.OEq, [C.XProj (n, 0, C.XVar 0); C.XVar k0]),
+        C.XIf0 (C.XPrim (C.PBin C.OEq, [C.XProj (m, 1, C.XVar 0); C.XVar k1]),
+          _, C.XVar 2), C.XVar 2))
+    when n = m && n >= 2 && k0 >= 3 && k1 >= 3 &&
+         k0 - 3 < List.length env && k1 - 3 < List.length env ->
+      Some (table, n, List.nth env (k1 - 3))
+  | _ -> None
 
 (* ---- types: converters and comparisons ---- *)
 
+(* Emit each typed converter/comparator once. Renderer records have dozens
+   of fields, and expanding their implementations at every call makes the
+   generated module much larger than the program it implements. *)
+let helpers : ((string * C.ty list), string) Hashtbl.t = Hashtbl.create 128
+let helper_defs = ref []
+let helper kind types body =
+  match Hashtbl.find_opt helpers (kind, types) with
+  | Some name -> name
+  | None ->
+      let name = fresh ("typed_" ^ kind ^ "_") in
+      let code = body () in
+      Hashtbl.add helpers (kind, types) name;
+      helper_defs := ("let " ^ name ^ " = " ^ code ^ "\n") :: !helper_defs;
+      name
+
 let rec cmp_ty (t : C.ty) : string =
+  helper "cmp_ty" [ t ] (fun () ->
   match t with
   | C.TUnit -> "(fun () () -> 0)"
   | C.TBool -> "Bool.compare"
@@ -29,12 +59,13 @@ let rec cmp_ty (t : C.ty) : string =
   | C.TProd (a, b) ->
       Printf.sprintf "(fun (a1, b1) (a2, b2) -> let c = %s a1 a2 in if c <> 0 then c else %s b1 b2)" (cmp_ty a) (cmp_ty b)
   | C.TSum (a, b) -> Printf.sprintf "(Rt.either_cmp %s %s)" (cmp_ty a) (cmp_ty b)
-  | C.TList a -> Printf.sprintf "(Rt.list_cmp %s)" (cmp_ty a)
+  | C.TList a -> Printf.sprintf "(Rt.list_cmp %s)" (cmp_ty a))
 
 (* a row of column types [ts]: () for none, the value for one, a tuple otherwise *)
 let row_pat (xs : string list) = match xs with [] -> "()" | [ x ] -> x | _ -> "(" ^ String.concat ", " xs ^ ")"
 
 let cmp_row (ts : C.ty list) : string =
+  helper "cmp_row" ts (fun () ->
   match ts with
   | [] -> "(fun () () -> 0)"
   | [ t ] -> cmp_ty t
@@ -45,9 +76,10 @@ let cmp_row (ts : C.ty list) : string =
         | [ (t, x, y) ] -> Printf.sprintf "%s %s %s" (cmp_ty t) x y
         | (t, x, y) :: r -> Printf.sprintf "(let c = %s %s %s in if c <> 0 then c else %s)" (cmp_ty t) x y (chain r)
       in
-      Printf.sprintf "(fun %s %s -> %s)" (row_pat xs) (row_pat ys) (chain (List.map2 (fun (t, x) y -> (t, x, y)) (List.combine ts xs) ys))
+      Printf.sprintf "(fun %s %s -> %s)" (row_pat xs) (row_pat ys) (chain (List.map2 (fun (t, x) y -> (t, x, y)) (List.combine ts xs) ys)))
 
 let rec enc_ty (t : C.ty) : string =
+  helper "enc_ty" [ t ] (fun () ->
   match t with
   | C.TUnit -> "(function Oc_core.VUnit -> () | _ -> raise Rt.Bail)"
   | C.TBool -> "(function Oc_core.VBool b -> b | _ -> raise Rt.Bail)"
@@ -56,9 +88,10 @@ let rec enc_ty (t : C.ty) : string =
   | C.TProd (a, b) -> Printf.sprintf "(function Oc_core.VPair (x, y) -> let x = %s x in let y = %s y in (x, y) | _ -> raise Rt.Bail)" (enc_ty a) (enc_ty b)
   | C.TSum (a, b) ->
       Printf.sprintf "(function Oc_core.VInl x -> Either.Left (%s x) | Oc_core.VInr y -> Either.Right (%s y) | _ -> raise Rt.Bail)" (enc_ty a) (enc_ty b)
-  | C.TList a -> Printf.sprintf "(Rt.list_of %s)" (enc_ty a)
+  | C.TList a -> Printf.sprintf "(Rt.list_of %s)" (enc_ty a))
 
 let rec dec_ty (t : C.ty) : string =
+  helper "dec_ty" [ t ] (fun () ->
   match t with
   | C.TUnit -> "(fun () -> Oc_core.VUnit)"
   | C.TBool -> "(fun b -> Oc_core.VBool b)"
@@ -66,17 +99,19 @@ let rec dec_ty (t : C.ty) : string =
   | C.TStr -> "(fun s -> Oc_core.VStr s)"
   | C.TProd (a, b) -> Printf.sprintf "(fun (x, y) -> Oc_core.VPair (%s x, %s y))" (dec_ty a) (dec_ty b)
   | C.TSum (a, b) -> Printf.sprintf "(function Either.Left x -> Oc_core.VInl (%s x) | Either.Right y -> Oc_core.VInr (%s y))" (dec_ty a) (dec_ty b)
-  | C.TList a -> Printf.sprintf "(Rt.list_to %s)" (dec_ty a)
+  | C.TList a -> Printf.sprintf "(Rt.list_to %s)" (dec_ty a))
 
 let row_enc (ts : C.ty list) : string =
+  helper "row_enc" ts (fun () ->
   let xs = List.mapi (fun i _ -> Printf.sprintf "v%d" i) ts in
   Printf.sprintf "(function [%s] -> %s%s | _ -> raise Rt.Bail)" (String.concat "; " xs)
     (String.concat "" (List.map2 (fun t x -> Printf.sprintf "let %s = %s %s in " x (enc_ty t) x) ts xs))
-    (row_pat xs)
+    (row_pat xs))
 
 let row_dec (ts : C.ty list) : string =
+  helper "row_dec" ts (fun () ->
   let xs = List.mapi (fun i _ -> Printf.sprintf "v%d" i) ts in
-  Printf.sprintf "(fun %s -> [%s])" (row_pat xs) (String.concat "; " (List.map2 (fun t x -> Printf.sprintf "%s %s" (dec_ty t) x) ts xs))
+  Printf.sprintf "(fun %s -> [%s])" (row_pat xs) (String.concat "; " (List.map2 (fun t x -> Printf.sprintf "%s %s" (dec_ty t) x) ts xs)))
 
 (* ---- constants ---- *)
 
@@ -169,7 +204,34 @@ let rec concat_args (e : C.ge) : C.ge list =
   | C.XPrim (C.PBin C.OConcat, [ a; b ]) -> concat_args a @ concat_args b
   | e -> [ e ]
 
+let shared = ref (Girshare.create ())
+let expression_helpers : (int, string) Hashtbl.t = Hashtbl.create 1024
+let expression_defs = ref []
+
 let rec expr (ng : int) (env : string list) (e : C.ge) : string =
+  let node = Girshare.find !shared e in
+  let locals = Girshare.Ints.elements node.locals in
+  let globals = Girshare.Ints.elements node.globals in
+  if node.size < 80 || node.uses < 2 || node.glet ||
+     List.length locals + List.length globals > 16 ||
+     List.exists (fun i -> i >= List.length env) locals ||
+     List.exists (fun i -> i >= ng) globals then expr_raw ng env e
+  else
+    let name = match Hashtbl.find_opt expression_helpers node.id with
+      | Some name -> name
+      | None ->
+          let name = fresh "expression_" in
+          let len = match List.rev locals with [] -> 0 | i :: _ -> i + 1 in
+          let inner_env = List.init len (fun i -> if Girshare.Ints.mem i node.locals then "v" ^ string_of_int i else bail) in
+          let parameters = List.map (fun i -> "g" ^ string_of_int i) globals @ List.map (fun i -> "v" ^ string_of_int i) locals in
+          let body = expr_raw ng inner_env e in
+          Hashtbl.add expression_helpers node.id name;
+          expression_defs := ("let[@inline never] " ^ name ^ " " ^ String.concat " " (if parameters = [] then ["()"] else parameters) ^ " = " ^ body ^ "\n") :: !expression_defs;
+          name
+    in
+    let args = List.map (fun i -> "g" ^ string_of_int i) globals @ List.map (List.nth env) locals in
+    "(" ^ name ^ " " ^ String.concat " " (if args = [] then ["()"] else args) ^ ")"
+and expr_raw (ng : int) (env : string list) (e : C.ge) : string =
   let ex = expr ng env in
   match e with
   | C.XVar i -> (match List.nth_opt env i with Some x -> x | None -> bail)
@@ -203,9 +265,17 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
         (expr ng (x :: acc :: env) b) xl xi
   | C.XRange (lo, hi, i, b) ->
       let xlo = fresh "lo" and xhi = fresh "hi" and xi = fresh "ri" and go = fresh "go" and k = fresh "k" and acc = fresh "acc" in
+      (match (if !indexed_ranges && not (Girshare.find !shared b).mutates then range_index env b else None) with
+       | Some (table, n, key) when table < ng ->
+           let field = fresh "field" in
+           Printf.sprintf "(let %s = %s in let %s = %s in let %s = %s in Rt.fold_index g%d 1 (fun %s -> %s) %s %s %s %s (fun %s %s -> %s))"
+             xlo (ex lo) xhi (ex hi) xi (ex i) table
+             (row_pat (List.init n (fun j -> if j = 1 then field else "_"))) field key
+             xlo xhi xi k acc (expr ng (k :: acc :: env) b)
+       | _ ->
       Printf.sprintf
         "(let %s = %s in let %s = %s in let %s = %s in let rec %s %s %s = let %s = %s in if %s = %s then %s else %s (%s - 1) %s in if %s <= %s then %s else %s (%s - 1) %s)"
-        xlo (ex lo) xhi (ex hi) xi (ex i) go k acc acc (expr ng (k :: acc :: env) b) k xlo acc go k acc xhi xlo xi go xhi xi
+        xlo (ex lo) xhi (ex hi) xi (ex i) go k acc acc (expr ng (k :: acc :: env) b) k xlo acc go k acc xhi xlo xi go xhi xi)
   | C.XWhile (n, s, c, b) ->
       let xn = fresh "n" and xs = fresh "s" and go = fresh "loop" and k = fresh "k" and st = fresh "st" in
       Printf.sprintf "(let %s = %s in let %s = %s in let rec %s %s %s = if %s <= 0 then raise Rt.Bail else if %s then %s (%s - 1) %s else %s in %s %s %s)"
@@ -237,42 +307,74 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
    of its main tuple, all but the last [nto] components are row results,
    those last are table results (wrapped). [None] for a bail, or for a table
    input that is not wrapped. *)
-let run_fn b name (p : C.gprog) nr nt nto =
+let run_fn ~slots ~memo b name (p : C.gprog) nr nt nto =
   let pr fmt = Printf.bprintf b fmt in
-  let names pre k = String.concat "; " (List.init k (fun i -> Printf.sprintf "%s%d" pre i)) in
+  let ng_end = nr + nt + List.length p.C.gp_defs in
+  if memo && List.exists (fun e -> (Girshare.find !shared e).mutates) (p.C.gp_main :: p.C.gp_defs)
+    then raise (Unprintable "memoization requires immutable GIR");
+  let get i = if slots then Printf.sprintf "(Obj.obj globals.(%d))" i else Printf.sprintf "g%d" i in
+  let function_for ng suffix e =
+    let info = Girshare.find !shared e in
+    if not (Girshare.Ints.is_empty info.locals) then raise (Unprintable "global definition reads locals");
+    let globals = Girshare.Ints.elements info.globals |> List.filter (fun i -> i < ng) in
+    let fn = "definition_" ^ name ^ "_" ^ suffix in
+    let parameters = List.map (fun i -> Printf.sprintf "g%d" i) globals in
+    pr "let[@inline never] %s %s = %s\n" fn
+      (String.concat " " (if parameters = [] then ["()"] else parameters)) (expr ng [] e);
+    fn ^ " " ^ String.concat " " (if globals = [] then ["()"] else List.map get globals) in
+  let memoize ng index d call =
+    if not memo then call else
+    let inputs = Girshare.Ints.elements (Girshare.find !shared d).globals
+      |> List.filter (fun i -> i < ng)
+      |> List.map (fun i -> Printf.sprintf "globals.(%d)" i) in
+    Printf.sprintf "Rt.memo cache_%s %d [|%s|] (fun () -> %s)"
+      name index (String.concat "; " inputs) call in
+  let definitions = List.mapi (fun index d ->
+    let ng = nr + nt + index in
+    memoize ng index d (function_for ng (string_of_int index) d)) p.C.gp_defs in
+  let results = match p.C.gp_main with
+    | C.XTup es -> List.mapi (fun index e ->
+        memoize ng_end (List.length definitions + index) e
+          (function_for ng_end ("result_" ^ string_of_int index) e)) es
+    | _ -> raise (Unprintable "main is not a tuple") in
+  let nrow = List.length results - nto in
+  if nrow < 0 then raise (Unprintable "fewer results than tables");
+  if memo then pr "let cache_%s : Rt.memo_cell option array = Array.make %d None\n" name (List.length definitions + List.length results);
   pr "let run_%s (rows : Oc_core.value list list list) (tabs : Obj.t list) : (Oc_core.value list list list * Obj.t list) option =\n" name;
-  pr "  match rows, tabs with\n";
-  pr "  | [%s], [%s] ->\n" (names "g" nr) (names "t" nt);
-  pr "    (try\n";
-  for i = 0 to nt - 1 do pr "      let g%d = Obj.obj (Gir_hook.unwrap t%d) in\n" (nr + i) i done;
-  let ng = ref (nr + nt) in
-  List.iter (fun d ->
-      pr "      let g%d = %s in\n" !ng (expr !ng [] d);
-      incr ng) p.C.gp_defs;
-  (match p.C.gp_main with
-   | C.XTup es ->
-       let nrow = List.length es - nto in
-       if nrow < 0 then raise (Unprintable "fewer results than tables");
-       (* every component in order, each bound before the next is computed:
-          the table results come last, and one of them may insert rows into
-          a carried table in place ([PInsRows]), which nothing computed
-          after it reads *)
-       let names = List.map (fun _ -> fresh "m") es in
-       List.iter2 (fun x e -> pr "      let %s = %s in\n" x (expr !ng [] e)) names es;
-       let rs = List.filteri (fun i _ -> i < nrow) names and ts = List.filteri (fun i _ -> i >= nrow) names in
-       pr "      Some ([%s],\n        [%s])\n" (String.concat "; " rs)
-         (String.concat "; " (List.map (fun x -> "Gir_hook.wrap (Obj.repr " ^ x ^ ")") ts))
-   | _ -> raise (Unprintable "main is not a tuple"));
-  pr "    with Rt.Bail | Gir_hook.Not_native -> None)\n";
-  pr "  | _ -> None\n\n"
+  if slots then begin
+    pr "  if List.length rows <> %d || List.length tabs <> %d then None else\n" nr nt;
+    pr "  try\n    let globals = Array.make %d (Obj.repr ()) in\n" ng_end;
+    pr "    List.iteri (fun i row -> globals.(i) <- Obj.repr row) rows;\n";
+    pr "    List.iteri (fun i tab -> globals.(%d+i) <- Gir_hook.unwrap tab) tabs;\n" nr;
+    List.iteri (fun index call -> pr "    globals.(%d) <- Obj.repr (%s);\n" (nr+nt+index) call) definitions
+  end else begin
+    (* This version retains all native types across definitions. With --slots
+       it is type-checked inside the .mli, but never compiled or executed. *)
+    let names pre n = String.concat "; " (List.init n (fun i -> pre ^ string_of_int i)) in
+    pr "  match rows, tabs with\n  | [%s], [%s] -> (try\n" (names "g" nr) (names "t" nt);
+    for i = 0 to nt - 1 do pr "    let g%d = Obj.obj (Gir_hook.unwrap t%d) in\n" (nr+i) i done;
+    List.iteri (fun index call -> pr "    let g%d = %s in\n" (nr+nt+index) call) definitions
+  end;
+  let names = List.map (fun _ -> fresh "m") results in
+  List.iter2 (fun n call -> pr "    let %s = %s in\n" n call) names results;
+  let rs = List.filteri (fun i _ -> i < nrow) names and ts = List.filteri (fun i _ -> i >= nrow) names in
+  pr "    Some ([%s], [%s])\n" (String.concat "; " rs)
+    (String.concat "; " (List.map (fun x -> "Gir_hook.wrap (Obj.repr " ^ x ^ ")") ts));
+  pr "  with Rt.Bail | Gir_hook.Not_native -> None%s\n\n" (if slots then "" else ")\n  | _ -> None")
 
 (* The module of a program's tick ([GirGen.gen], [ninputs] relations) and
    its carried-state programs ([GirGen.genc], [GirGen.genh]: each step,
    load, dump, for [nrels] relations of which [nstates] are state relations). Each
    program is registered with Gir_hook, by the program it was printed from,
    with the function type its [GirGen.ir_*] hook expects. *)
-let program ~(source : string) ?(carried = []) ?rt (p : C.gprog) (ninputs : int) : string =
+let program ~(source : string) ?(carried = []) ?(main = true) ?(slots = false) ?(memo = false) ?rt (p : C.gprog) (ninputs : int) : string =
   counter := 0;
+  Hashtbl.clear helpers; helper_defs := [];
+  Hashtbl.clear expression_helpers; expression_defs := [];
+  shared := Girshare.create ();
+  let p = Girshare.program !shared p in
+  let carried = List.map (fun (step, load, dump, nr, ns) ->
+    Girshare.program !shared step, Girshare.program !shared load, Girshare.program !shared dump, nr, ns) carried in
   let b = Buffer.create 65536 in
   let pr fmt = Printf.bprintf b fmt in
   pr "(* Generated by olgen from %s: do not edit. The GIR programs it was printed\n   from are [ir] (and [ir_step], [ir_load], [ir_dump]); Gir_hook runs each\n   [run_*] for its program only. *)\n\n" source;
@@ -280,20 +382,24 @@ let program ~(source : string) ?(carried = []) ?rt (p : C.gprog) (ninputs : int)
   (match rt with
    | Some text -> pr "(* runtime/gen/rt.ml, pasted (olgen --rt) *)\nmodule Rt = struct\n%s\nend\n\n" text
    | None -> ());
+  let prefix = Buffer.contents b in
+  Buffer.clear b;
+  if main then begin
   pr "let ir : Oc_core.gprog = Marshal.from_string %S 0\n\n" (Marshal.to_string p []);
-  run_fn b "main" p ninputs 0 0;
+  run_fn ~slots ~memo b "main" p ninputs 0 0;
   pr "let () = Gir_hook.register Gir_hook.Exec (Obj.repr ir) (fun x -> Obj.repr (Option.map fst (run_main (Obj.obj x) [])))\n\n";
+  end;
   List.iteri
     (fun j ((step : C.gprog), (load : C.gprog), (dump : C.gprog), nrels, nstates) ->
        pr "let ir_step%d : Oc_core.gprog = Marshal.from_string %S 0\n" j (Marshal.to_string step []);
        pr "let ir_load%d : Oc_core.gprog = Marshal.from_string %S 0\n" j (Marshal.to_string load []);
        pr "let ir_dump%d : Oc_core.gprog = Marshal.from_string %S 0\n\n" j (Marshal.to_string dump []);
-       run_fn b (Printf.sprintf "step%d" j) step nrels nstates nstates;
-       run_fn b (Printf.sprintf "load%d" j) load nstates 0 nstates;
-       run_fn b (Printf.sprintf "dump%d" j) dump 0 nstates 0;
+       run_fn ~slots ~memo b (Printf.sprintf "step%d" j) step nrels nstates nstates;
+       run_fn ~slots ~memo:false b (Printf.sprintf "load%d" j) load nstates 0 nstates;
+       run_fn ~slots ~memo:false b (Printf.sprintf "dump%d" j) dump 0 nstates 0;
        pr "let () = Gir_hook.register Gir_hook.Step (Obj.repr ir_step%d) (fun x -> let (rows, tabs) = Obj.obj x in Obj.repr (run_step%d rows tabs))\n" j j;
        pr "let () = Gir_hook.register Gir_hook.Load (Obj.repr ir_load%d) (fun x -> Obj.repr (Option.map snd (run_load%d (Obj.obj x) [])))\n" j j;
        pr "let () = Gir_hook.register Gir_hook.Dump (Obj.repr ir_dump%d) (fun x -> Obj.repr (Option.map fst (run_dump%d [] (Obj.obj x))))\n\n" j j)
     carried;
   pr "let registered = ()\n";
-  Buffer.contents b
+  prefix ^ String.concat "" (List.rev !helper_defs) ^ "\n" ^ String.concat "" (List.rev !expression_defs) ^ "\n" ^ Buffer.contents b

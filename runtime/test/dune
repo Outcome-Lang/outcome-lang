@@ -42,6 +42,16 @@
  (deps (source_tree term_conf))
  (libraries oc_core ollang olc str))
 
+(test
+ (name girshare_checks)
+ (modules girshare_checks)
+ (libraries oc_core girprint))
+
+(test
+ (name gir_index_checks)
+ (modules gir_index_checks)
+ (libraries girrt))
+
 ; printed GIR programs (runtime/gen) against the GIR semantics they are
 ; printed from, and generated ticks against tick, on random states
 (test
@@ -50,11 +60,26 @@
  (deps gen_ops.ol)
  (libraries oc_core ollang olc girrt gir_hook zarith))
 
-(rule (targets gen_t_ops.ml) (action (run %{exe:../gen/olgen.exe} %{dep:gen_ops.ol} %{targets})))
-(rule (targets gen_t_app.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/app.ol %{targets})))
-(rule (targets gen_t_reach.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/reach.ol %{targets})))
-(rule (targets gen_t_report.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/report.ol %{targets})))
-(rule (targets gen_t_rooms.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/rooms.ol %{targets})))
-(rule (targets gen_t_timers.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/timers.ol %{targets})))
-(rule (targets gen_t_shop.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/shop/shop.ol %{targets})))
-(rule (targets gen_t_csi.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/textproc/csi.ol %{targets})))
+(rule (targets gen_t_ops.ml gen_t_ops.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges %{dep:gen_ops.ol} gen_t_ops.ml)))
+(rule (targets gen_t_app.ml gen_t_app.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../bench/app.ol gen_t_app.ml)))
+(rule (targets gen_t_reach.ml gen_t_reach.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../bench/suite/reach.ol gen_t_reach.ml)))
+(rule (targets gen_t_report.ml gen_t_report.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../bench/suite/report.ol gen_t_report.ml)))
+(rule (targets gen_t_rooms.ml gen_t_rooms.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../bench/rooms.ol gen_t_rooms.ml)))
+(rule (targets gen_t_timers.ml gen_t_timers.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../bench/timers.ol gen_t_timers.ml)))
+(rule (targets gen_t_shop.ml gen_t_shop.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../examples/shop/shop.ol gen_t_shop.ml)))
+(rule (targets gen_t_csi.ml gen_t_csi.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges ../../../../examples/textproc/csi.ol gen_t_csi.ml)))
+
+(test
+ (name gen_memo_agrees)
+ (modules gen_memo_agrees gen_m_ops gen_m_app gen_m_reach gen_m_report gen_m_rooms gen_m_timers gen_m_shop gen_m_csi)
+ (deps gen_ops.ol)
+ (libraries oc_core ollang olc girrt gir_hook zarith))
+
+(rule (targets gen_m_ops.ml gen_m_ops.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable %{dep:gen_ops.ol} gen_m_ops.ml)))
+(rule (targets gen_m_app.ml gen_m_app.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../bench/app.ol gen_m_app.ml)))
+(rule (targets gen_m_reach.ml gen_m_reach.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../bench/suite/reach.ol gen_m_reach.ml)))
+(rule (targets gen_m_report.ml gen_m_report.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../bench/suite/report.ol gen_m_report.ml)))
+(rule (targets gen_m_rooms.ml gen_m_rooms.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../bench/rooms.ol gen_m_rooms.ml)))
+(rule (targets gen_m_timers.ml gen_m_timers.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../bench/timers.ol gen_m_timers.ml)))
+(rule (targets gen_m_shop.ml gen_m_shop.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../examples/shop/shop.ol gen_m_shop.ml)))
+(rule (targets gen_m_csi.ml gen_m_csi.mli) (action (run %{exe:../gen/olgen.exe} --slots --indexed-ranges --carried-only --memo-immutable ../../../../examples/textproc/csi.ol gen_m_csi.ml)))

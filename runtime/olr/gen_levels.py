@@ -25,9 +25,9 @@ BEGIN = "// ---- levels (written by gen_levels.py: edit it, not this) ----\n"
 END = "// ---- end of levels ----\n"
 
 KIDS3 = "list<((int, (int, int)), (str, (int, item3_t)))>"
-KIDSB = "list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>"
-NOKIDS = "nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>"
-RES = "(h: int, out: out_t, mb: int)"
+KIDSB = "list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>"
+NOKIDS = "nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>"
+RES = "(h: int, out: out_t, mb: int, bl: int)"
 
 
 def levels() -> str:
@@ -107,10 +107,10 @@ def levels() -> str:
             w(f"hb{l}(b, y, brun(f, {NOKIDS})) :- fr{l}(b, y, f).")
         if l > 0:
             w(f"view kidsb{l}(p: str, py: int, l: {KIDSB})")
-            w(f"kidsb{l}(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp{l}(p, py, b, y), hb{l}(b, y, r), "
+            w(f"kidsb{l}(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp{l}(p, py, b, y), hb{l}(b, y, r), "
               f"it3_{l}(b, y, it), dkey(b, y, k).")
     w(f"view kidsb0(l: {KIDSB})")
-    w("kidsb0(collect((k, (b, (y, (it, (r.h, r.mb))))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).")
+    w("kidsb0(collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).")
     w(f"view hbroot(r: {RES})")
     w("hbroot(brun(root_frame(w, h), l)) :- kidsb0(l), vp(w, h).")
     w(f"view hbr(b: str, y: int, r: {RES})")

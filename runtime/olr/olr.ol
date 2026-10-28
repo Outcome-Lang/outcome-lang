@@ -25,22 +25,22 @@ type lrec_t = (disp: int, pos: int, dir: int, wrap: bool, grow: int, shrink: int
 type inh_t = (fs: int, lhk: (int, int), mono: bool, wt: int, ital: bool, ws: int, ta: int, tt: int, ls: int).
 type item1_t = (b: str, y: int, d: int, r: lrec_t).
 type kagg_t = (n: int, smax: int, mmax: int, mmin: int, smin: int, sih: int, mih: int, inl: int, blk: int, rb: int,
-  cb: int, g: int, srb: int, scb: int, ninl: int).
+  cb: int, g: int, srb: int, scb: int, ninl: int, nmb: int, nam: int).
 type txt_t = (rwords: list<(str, int)>, total: int, min: int, space: int, lh: int).
 type item2_t = (b: str, y: int, d: int, r: lrec_t, fs: int, txt: txt_t).
 type item3_t = (b: str, y: int, d: int, r: lrec_t, fs: int, inh: inh_t, sz: (int, int, int), k: kagg_t, txt: txt_t,
   tag: str).
-type entry_t = (b: str, y: int, x: int, w: int, h: int, align: int, autoh: bool, mt: int, mb: int).
-type absent_t = (b: str, y: int, w: int, h: int, ins: (int, int, int, int), ml: int, mt: int).
+type entry_t = (b: str, y: int, x: int, w: int, h: int, align: int, autoh: bool, mt: int, mb: int, bl: int).
+type absent_t = (b: str, y: int, w: int, h: int, ins: (int, int, int, int), ml: int, mt: int, autoh: bool).
 type fixed_t = (d: int, b: str, y: int, mode: int, role: int, x: int, yy: int, w: int, hdef: int, cl: int, ct: int,
   cw: int, pbv: int, ml: int, mr: int, mt: int, mb: int, minh: int, maxh: int, align: int, autoh: bool, ai: int,
   ji: int, ta: int, rgap: int, cgap: int, free: int, sgrow: int, sshrink: int, jgap: int, ins: (int, int, int, int),
-  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool, soft: bool, jc: int).
+  bl: int, br: int, bt: int, bb: int, scroll: bool, vcenter: bool, soft: bool, jc: int, nam: int, nmb: int).
 type cur_t = (cx: int, cy: int, lineh: int, line: list<entry_t>, n: int, gcol: int, grow: int, rowy: int, rowh: int,
-  abs: list<absent_t>, pm: int).
+  abs: list<absent_t>, pm: int, fb: int).
 type frame_t = (f: fixed_t, c: cur_t, cols: list<(int, int)>, rows: list<(int, int)>).
 type closed_t = (b: str, y: int, role: int, w: int, h: int, ml: int, mr: int, mt: int, mb: int, align: int,
-  autoh: bool, ins: (int, int, int, int)).
+  autoh: bool, ins: (int, int, int, int), bl: int).
 type out_t = (lays: list<(str, int, int, int, int, int)>, shifts: list<(str, int, int, int)>, fixes: list<(str, int, int)>,
   lines: list<(str, int, int, int, int, str, int)>, ext: list<(str, int, int, int)>).
 
@@ -56,8 +56,16 @@ input pattr(rid: int, kind: str, key: int, name: str, value: str)
 // the user agent's stylesheet, before the page's
 fn ua() = """
 html, body, div, main, header, footer, section, nav, aside, article, form, ul, ol, li, p, h1, h2, h3, h4, h5, h6,
-pre, blockquote, dl, dt, dd, fieldset, figure, figcaption, hr, address, details, summary, table, menu, legend,
+pre, blockquote, dl, dt, dd, fieldset, figure, figcaption, hr, address, details, summary, menu, legend,
 dialog, center { display: block }
+table { display: table }
+thead { display: table-header-group } tbody { display: table-row-group } tfoot { display: table-footer-group }
+tr { display: table-row }
+td, th { display: table-cell; padding: 1px }
+th { font-weight: bold; text-align: center }
+td[colspan="2"], th[colspan="2"] { grid-column: span 2 } td[colspan="3"], th[colspan="3"] { grid-column: span 3 }
+td[colspan="4"], th[colspan="4"] { grid-column: span 4 } td[colspan="5"], th[colspan="5"] { grid-column: span 5 }
+td[colspan="6"], th[colspan="6"] { grid-column: span 6 }
 head, script, style, template, title, meta, link, datalist, noscript { display: none }
 [hidden] { display: none }
 body { margin: 8px }
@@ -82,7 +90,7 @@ button, input, select, textarea { display: inline-block; font-size: 13.33px; fon
   line-height: normal; color: #000; letter-spacing: normal; text-transform: none }
 button { padding: 1px 6px; border: 2px solid #767676; background-color: #efefef; text-align: center; cursor: default }
 input, select { padding: 1px 2px; border: 2px solid #767676; background-color: #fff; width: 150px; white-space: pre }
-textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px; height: 36px }
+textarea { padding: 2px; border: 1px solid #767676; background-color: #fff; width: 180px }
 input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; margin: 3px 3px 3px 4px }
 option { display: none }
 img { display: inline-block }
@@ -266,6 +274,23 @@ view cc(ri: int, si: int, ci: int, j: int, neg: bool, ty: str, a: str, b: str)
 cc(ri, si, ci, j, false, ty, a, b) :- ccond(ri, si, ci, j, ty, a, b), ty != "not".
 cc(ri, si, ci, j, true, ity, line1(ab), line2(ab)) :- ccond(ri, si, ci, j, "not", ity, ab).
 
+// :nth-child(An+B): A and B (odd, even, B alone, -n+B, ...); whether the
+// p-th child is one of them
+fn nth_ab(s0: str) =
+  // (folds see the last character first)
+  let s = fold chars(lower(s0)) from "" with (c, acc) => if is_ws(c) then acc else c ++ acc in
+  if s == "odd" then (2, 1) else if s == "even" then (2, 0)
+  else
+    let i = index_of(s, "n") in
+    if i < 0 then (0, number(s, 0) / 100)
+    else
+      let a = take(s, i) in
+      let b = rest_after(s, i + 1) in
+      (if a == "" || a == "+" then 1 else if a == "-" then -1 else number(a, 0) / 100, if b == "" then 0 else number(b, 0) / 100).
+fn nth_ok(s: str, p: int) =
+  let ab = nth_ab(s) in
+  if ab.0 == 0 then p == ab.1 else (p - ab.1) % ab.0 == 0 && (p - ab.1) / ab.0 >= 0.
+
 // an element a compound is tried on meets its condition j (before a :not)
 view meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
@@ -275,16 +300,31 @@ meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "att
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "any", _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "has", ty, ab), hasd(k, y, ty, line1(ab), line2(ab)).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
+  sib(k, y, i, _, _, _), nth_ok(inside(nm), i + 1).
+meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
+  sib(k, y, i, n, _, _), nth_ok(inside(nm), n - i).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
   not etext(k, y, _).
+
+// :has(one simple selector): the elements with a descendant it matches (of
+// the selectors the sheet has)
+view hneed(ty: str, a: str, b: str)
+hneed(ty, line1(ab), line2(ab)) :- cc(_, _, _, _, _, "has", ty, ab).
+view hasd(k: str, y: int, ty: str, a: str, b: str)
+hasd(k, y, "class", a, b) :- hneed("class", a, b), ecls(d, dy, a), anc(d, dy, k, y).
+hasd(k, y, "tag", a, b) :- hneed("tag", a, b), etag(d, dy, a), anc(d, dy, k, y).
+hasd(k, y, "id", a, b) :- hneed("id", a, b), eattr(d, dy, "id", a), anc(d, dy, k, y).
+hasd(k, y, "attr", a, b) :- hneed("attr", a, b), eattr(d, dy, a, _), anc(d, dy, k, y).
 
 view holds(k: str, y: int, ri: int, si: int, ci: int, j: int)
 holds(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, false, _, _, _), meets(k, y, ri, si, ci, j).
@@ -301,10 +341,14 @@ good(k, y, ri, si, ci) :- tcand(k, y, ri, si, ci), not fails(k, y, ri, si, ci).
 // compounds 0..i of selector (ri, si) match with (sk, sy) as the subject,
 // compound i at (k, y): one relation per compound (selectors of more than
 // six compounds never match)
+// Sibling pairs are only used by these selector combinators. In particular,
+// do not build the quadratic earlier-sibling relation for sheets without ~.
+view sibling_comb(c: str)
+sibling_comb(c) :- ccomb(_, _, _, c), c == "+" || c == "~".
 view prevsib(k: str, y: int, ak: str, ay: int)
-prevsib(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i - 1, ak, ay).
+prevsib(k, y, ak, ay) :- sibling_comb("+"), sib(k, y, i, _, pk, py), sibat(pk, py, i - 1, ak, ay).
 view earlier(k: str, y: int, ak: str, ay: int)
-earlier(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i2, ak, ay), i2 < i.
+earlier(k, y, ak, ay) :- sibling_comb("~"), sib(k, y, i, _, pk, py), sibat(pk, py, i2, ak, ay), i2 < i.
 
 // (each chain step joins, by its combinator, par: ">", anc: " ",
 // prevsib: "+", earlier: "~")
@@ -393,6 +437,10 @@ dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "ps
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
+  sib(k, y, i, _, _, _), nth_ok(inside(nm), i + 1).
+dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
+  sib(k, y, i, n, _, _), nth_ok(inside(nm), n - i).
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
 dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
@@ -628,9 +676,47 @@ box(k ++ "::after::text", y, k, 5) :- pbox(k, y, "after"), el(k, y), pcontent(k,
 view pbox(k: str, y: int, pe: str)
 pbox(k, y, pe) :- pcontent(k, y, pe, _), el(k, y), not gone(k, y), elsig(k, y, g), not win(g, pe, "display", "none").
 
-// a select shows its chosen option
+// a select shows its chosen option: the one picked from its menu (the
+// host's, below: select_menu), else the one its value attribute names, else
+// the one marked selected, else the first
+view sopt(k: str, y: int, i: int, ok: str, oy: int, v: str, s: str)
+sopt(k, y, i, ok, oy, v, s) :- etag(k, y, "select"), sib(ok, oy, i, _, k, y), etag(ok, oy, "option"), etext(ok, oy, s),
+  eattr(ok, oy, "value", v).
+sopt(k, y, i, ok, oy, s, s) :- etag(k, y, "select"), sib(ok, oy, i, _, k, y), etag(ok, oy, "option"), etext(ok, oy, s),
+  not eattr(ok, oy, "value", _).
+input select_pick(rid: int, k: str, y: int, v: str)  // an option picked from a select's menu
+state st_sel(k: str, y: int, v: str)
+view upick(k: str, y: int, v: str)
+upick(k, y, v) :- select_pick(_, k, y, v), sopt(k, y, _, _, _, v, _).
+upick(k, y, v) :- st_sel(k, y, v), not select_pick(_, k, y, _), sopt(k, y, _, _, _, v, _).
+next st_sel(k, y, v) :- upick(k, y, v).
+view sfirst(k: str, y: int, i: int)
+sfirst(k, y, min(i)) :- sopt(k, y, i, _, _, _, _).
+view smarked(k: str, y: int, v: str)
+smarked(k, y, v) :- sopt(k, y, _, ok, oy, v, _), eattr(ok, oy, "selected", _).
+view chosen(k: str, y: int, v: str)
+chosen(k, y, v) :- upick(k, y, v).
+chosen(k, y, v) :- etag(k, y, "select"), eattr(k, y, "value", v), not upick(k, y, _).
+chosen(k, y, v) :- smarked(k, y, v), not eattr(k, y, "value", _), not upick(k, y, _).
+chosen(k, y, v) :- sfirst(k, y, i), sopt(k, y, i, _, _, v, _), not smarked(k, y, _), not eattr(k, y, "value", _),
+  not upick(k, y, _).
 view select_text(k: str, y: int, s: str)
-select_text(k, y, s) :- etag(k, y, "select"), eattr(k, y, "value", v), par(ok, oy, k, y), eattr(ok, oy, "value", v), etext(ok, oy, s).
+select_text(k, y, s) :- chosen(k, y, v), sfirst_of(k, y, v, s).
+// (the first option of the value)
+view sfv(k: str, y: int, v: str, i: int)
+sfv(k, y, v, min(i)) :- sopt(k, y, i, _, _, v, _).
+view sfirst_of(k: str, y: int, v: str, s: str)
+sfirst_of(k, y, v, s) :- sfv(k, y, v, i), sopt(k, y, i, _, _, v, s).
+
+// a select clicked: its options, for the host to show as a menu where the
+// pointer came up ("K\tY" then a line "* V\tLABEL" for the chosen one, "  V\tLABEL" for the rest)
+view sopts(k: str, y: int, l: list<(int, (str, str))>)
+sopts(k, y, collect((i, (v, s)))) :- sopt(k, y, i, _, _, v, s).
+fn menu_items(l: list<(int, (str, str))>, cv: str) =
+  fold l from "" with (x, acc) => (if x.1.0 == cv then "* " else "  ") ++ x.1.0 ++ "\t" ++ x.1.1 ++ "\n" ++ acc.
+output select_menu(px: int, py: int, items: str)
+select_menu(px, py, k ++ "\t" ++ show(y) ++ "\n" ++ menu_items(l, cv)) :- released_on(k, y), etag(k, y, "select"),
+  release(_, px, py), sopts(k, y, l), chosen(k, y, cv).
 
 view btext(b: str, y: int, s: str, esc: bool)
 btext(b, y, s, false) :- box(b, y, k, 2), etext(k, y, s), not textfield(k, y), not etag(k, y, "select").
@@ -783,9 +869,7 @@ pqdecl(q, p, v) :- pqs(q, g, pe, _, _), pgdecl(g, pe, p, v).
 pqdecl(q, x.0, x.1) :- dq(_, _, q, l), x in l.
 
 // the position of the first sub in s, or -1
-fn find_sub(s: str, sub: str) =
-  (fold chars(s) from (len(s), "", -1) with (c, acc) =>
-     let t = c ++ acc.1.0 in (acc.0 - 1, t, if starts_with(t, sub) then acc.0 - 1 else acc.1.1)).1.1.
+fn find_sub(s: str, sub: str) = if s == "" then -1 else find(s, sub).
 
 // the position of the ) that closes s (which starts just after a "(")
 fn close_paren(s: str) =
@@ -805,9 +889,7 @@ fn first_var(s: str) =
    fallback: (if comma < 0 then "" else trim(rest_after(arg, comma + 1))), post: (if j < 0 then "" else rest_after(rest, j + 1))).
 
 // whether a value has a var() (one pass over it)
-fn has_var(v: str) =
-  (fold chars(v) from ("", "", "", false) with (c, acc) =>
-     (c, acc.0, acc.1.0, acc.1.1.1 || (c == "v" && acc.0 == "a" && acc.1.0 == "r" && acc.1.1.0 == "("))).1.1.1.
+fn has_var(v: str) = find(v, "var(") >= 0.
 
 // layout values: a value with a var() goes through up to three substitutions
 // (each distinct value worked out once); one without is final as declared
@@ -1071,27 +1153,104 @@ view tgl(b: str, y: int, l: list<(int, (str, int))>)
 tgl(b, y, collect((i, (g, w)))) :- gw(b, y, i, g, w).
 
 view tws(b: str, y: int, ws: list<(str, int)>, space: int)
-tws(b, y, words_of(l, h.fs, h.ls, h.ws == 1 || h.ws == 2), space_w(l, h.fs, h.ls)) :- tgl(b, y, l), fnt(b, y, h).
+tws(b, y, words_of(l, h.fs, h.ls, h.ws == 1 || h.ws == 2, h.ws == 3, h.ws >= 2), space_w(l, h.fs, h.ls)) :- tgl(b, y, l), fnt(b, y, h).
 view trw(b: str, y: int, l: list<(int, (str, int))>)
 trw(b, y, collect((0 - j, w))) :- tws(b, y, ws, _), (j, w) in enumerate(ws).
 
 fn seconds_w(l: list<(int, (str, int))>) = fold l from nil<(str, int)> with (x, acc) => x.1 :: acc.
 fn no_txt() = (rwords: nil<(str, int)>, total: 0, min: 0, space: 0, lh: 0).
 
+view btxt0(b: str, y: int, t: txt_t)
+btxt0(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
+  trw(b, y, l), not seltext(b, y), tws(b, y, ws, sp), fnt(b, y, h).
+// (a select's line: a px of the browser's own padding above and below)
+btxt0(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono) + 200)) :-
+  trw(b, y, l), seltext(b, y), tws(b, y, ws, sp), fnt(b, y, h).
+view seltext(b: str, y: int)
+seltext(b, y) :- box(b, y, k, 2), etag(k, y, "select").
+btxt0(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
+// (an inline element whose one child is text with a forced break: that
+// text's, so the element goes on in its line as the text does: layout.ol, role 5)
+view nbkid(b: str, y: int, n: int)
+nbkid(b, y, count()) :- bpar(_, _, b, y).
+view sbrk(b: str, y: int, t: txt_t)
+sbrk(b, y, t) :- nbkid(b, y, 1), bpar(c, cy, b, y), box(c, cy, _, 2), btxt0(c, cy, t), has_brk(t.rwords), blr(b, y, r),
+  r.disp == 2.
 view btxt(b: str, y: int, t: txt_t)
-btxt(b, y, (rwords: seconds_w(l), total: sum_w(ws, sp), min: max_w(ws), space: sp, lh: line_px(h.lhk, h.fs, h.mono))) :-
-  trw(b, y, l), tws(b, y, ws, sp), fnt(b, y, h).
-btxt(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
+btxt(b, y, t) :- btxt0(b, y, t), not sbrk(b, y, _).
+btxt(b, y, t) :- sbrk(b, y, t).
 
 // pass 2, bottom up: intrinsic sizes (isz, by level below)
 view it2(b: str, y: int, x: item2_t)
 it2(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)) :- bdepth(b, y, d), blr(b, y, r), fnt(b, y, h), btxt(b, y, t).
 fn sum_kids(l: list<(str, (int, kagg_t))>) = fold l from no_kids() with (e, acc) => merge_kids(acc, e.1.1).
 
+// ---------- tables ----------
+//
+// A table's rows are laid out as grid rows on the table's columns (its own
+// rows, and those of its row groups): a column whose cells give a percentage
+// width as wide as its widest cell, the others sharing what is left as their
+// widest cells' widths are to each other (a browser's automatic table layout,
+// in a table of a given width). A cell spanning columns (colspan: the UA
+// sheet's grid-column) is not measured. Measuring sizes, a row is a flex row.
+fn is_tgroup(v: str) = v == "table-row-group" || v == "table-header-group" || v == "table-footer-group".
+view tdisp(b: str, y: int, v: str)
+tdisp(b, y, v) :- bq(b, y, q), plist(q, l), v = getp(l, "display", ""), v == "table" || v == "table-row" || is_tgroup(v).
+view trow(b: str, y: int, t: str, ty: int)
+trow(b, y, t, ty) :- tdisp(b, y, "table-row"), bpar(b, y, t, ty), tdisp(t, ty, "table").
+trow(b, y, t, ty) :- tdisp(b, y, "table-row"), bpar(b, y, g, gy), tdisp(g, gy, v), is_tgroup(v), bpar(g, gy, t, ty),
+  tdisp(t, ty, "table").
+// each column's widest cell, and whether its cells give a percentage width
+view tcolw(t: str, ty: int, i: int, w: int)
+tcolw(t, ty, i, max(w)) :- trow(b, y, t, ty), sib(c, cy, i, _, b, y), isz(c, cy, s, _), not eattr(c, cy, "colspan", _),
+  w = s.1.0.
+view tcolpct(t: str, ty: int, i: int)
+tcolpct(t, ty, i) :- trow(b, y, t, ty), sib(c, cy, i, _, b, y), bq(c, cy, q), plist(q, l),
+  ends_with(trim(getp(l, "width", "")), "%").
+view tcolt(t: str, ty: int, i: int, tr: len_t)
+tcolt(t, ty, i, (u_px(), w)) :- tcolw(t, ty, i, w), tcolpct(t, ty, i).
+tcolt(t, ty, i, (u_fr(), max2(w, 1))) :- tcolw(t, ty, i, w), not tcolpct(t, ty, i).
+view tcolc(t: str, ty: int, l: list<(int, len_t)>)
+tcolc(t, ty, collect((i, tr))) :- tcolt(t, ty, i, tr).
+// (collect's list, last first: folded back into order)
+fn seconds_len(l: list<(int, len_t)>) = fold l from nil<len_t> with (x, acc) => x.1 :: acc.
+// a row's frame: a grid's, on its table's columns
+fn as_grid_row(r: lrec_t, cols: list<len_t>) =
+  (disp: 6, pos: r.pos, dir: r.dir, wrap: r.wrap, grow: r.grow, shrink: r.shrink, basis: r.basis, ai: r.ai, aself: r.aself,
+   jc: r.jc, ji: r.ji, jself: r.jself, rgap: r.rgap, cgap: r.cgap, w: r.w, h: r.h, minw: r.minw, minh: r.minh,
+   maxw: r.maxw, maxh: r.maxh, mt: r.mt, mr: r.mr, mb: r.mb, ml: r.ml, pt: r.pt, pr: r.pr, pb: r.pb, pl: r.pl,
+   bt: r.bt, br: r.br, bb: r.bb, bl: r.bl, bbox: r.bbox, ovx: r.ovx, ovy: r.ovy, it: r.it, ir: r.ir, ib: r.ib,
+   il: r.il, gcols: cols, grows: r.grows, gcs: r.gcs, gce: r.gce, grs: r.grs, gre: r.gre, fs: r.fs, lh: r.lh,
+   mono: r.mono, wt: r.wt, ital: r.ital, ws: r.ws, ta: r.ta, tt: r.tt, ls: r.ls, sbw: r.sbw, sball: r.sball).
+view trowc(b: str, y: int, l: list<len_t>)
+trowc(b, y, seconds_len(l)) :- trow(b, y, t, ty), tcolc(t, ty, l).
+view blr3(b: str, y: int, r: lrec_t)
+blr3(b, y, as_grid_row(r, l)) :- blr(b, y, r), trowc(b, y, l).
+blr3(b, y, r) :- blr(b, y, r), not trowc(b, y, _).
+
+// a textarea of no set height: as tall as its rows of lines (rows, else 2)
+// and its padding and border
+view ta_rows(b: str, y: int, n: int)
+ta_rows(b, y, number(v, 0) / 100) :- btag(b, y, "textarea"), box(b, y, b, 0), eattr(b, y, "rows", v), number(v, 0) >= 100.
+ta_rows(b, y, 2) :- btag(b, y, "textarea"), box(b, y, b, 0), not eattr(b, y, "rows", _).
+fn with_h(r: lrec_t, h: len_t) =
+  (disp: r.disp, pos: r.pos, dir: r.dir, wrap: r.wrap, grow: r.grow, shrink: r.shrink, basis: r.basis, ai: r.ai, aself: r.aself,
+   jc: r.jc, ji: r.ji, jself: r.jself, rgap: r.rgap, cgap: r.cgap, w: r.w, h: h, minw: r.minw, minh: r.minh,
+   maxw: r.maxw, maxh: r.maxh, mt: r.mt, mr: r.mr, mb: r.mb, ml: r.ml, pt: r.pt, pr: r.pr, pb: r.pb, pl: r.pl,
+   bt: r.bt, br: r.br, bb: r.bb, bl: r.bl, bbox: r.bbox, ovx: r.ovx, ovy: r.ovy, it: r.it, ir: r.ir, ib: r.ib,
+   il: r.il, gcols: r.gcols, grows: r.grows, gcs: r.gcs, gce: r.gce, grs: r.grs, gre: r.gre, fs: r.fs, lh: r.lh,
+   mono: r.mono, wt: r.wt, ital: r.ital, ws: r.ws, ta: r.ta, tt: r.tt, ls: r.ls, sbw: r.sbw, sball: r.sball).
+view tah(b: str, y: int, h: int)
+tah(b, y, n * line_px(f.lhk, f.fs, f.mono) + (if r.bbox then px(r.pt, f.fs, -1) + px(r.pb, f.fs, -1) + r.bt + r.bb else 0)) :-
+  ta_rows(b, y, n), blr3(b, y, r), !is_set(r.h), fnt(b, y, f).
+view blr5(b: str, y: int, r: lrec_t)
+blr5(b, y, with_h(r, (u_px(), h))) :- blr3(b, y, r), tah(b, y, h).
+blr5(b, y, r) :- blr3(b, y, r), not tah(b, y, _).
+
 // pass 3: each box's frame going down (fr), then its height and its
 // children's places going up (hb), by level below
 view it3(b: str, y: int, x: item3_t)
-it3(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)) :- bdepth(b, y, d), blr(b, y, r),
+it3(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, inh: h, sz: s, k: k, txt: t, tag: g)) :- bdepth(b, y, d), blr5(b, y, r),
   fnt(b, y, h), isz(b, y, s, k), btxt(b, y, t), btag(b, y, g).
 
 input viewport(rid: int, w: int, h: int)   // the window's size, px
@@ -1707,128 +1866,128 @@ view fr23(b: str, y: int, f: frame_t)
 fr23(b, y, z.1.1) :- par23(b, y, p, py), frg23(p, py, g), z in g, z.0 == b, z.1.0 == y.
 
 // pass 3, going up: each box closed (its height, its children's places)
-view hb23(b: str, y: int, r: (h: int, out: out_t, mb: int))
-hb23(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr23(b, y, f).
-view kidsb23(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb23(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp23(p, py, b, y), hb23(b, y, r), it3_23(b, y, it), dkey(b, y, k).
-view hb22(b: str, y: int, r: (h: int, out: out_t, mb: int))
+view hb23(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
+hb23(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr23(b, y, f).
+view kidsb23(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb23(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp23(p, py, b, y), hb23(b, y, r), it3_23(b, y, it), dkey(b, y, k).
+view hb22(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb22(b, y, brun(f, l)) :- fr22(b, y, f), kidsb23(b, y, l).
-hb22(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr22(b, y, f), not haskid(b, y).
-view kidsb22(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb22(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp22(p, py, b, y), hb22(b, y, r), it3_22(b, y, it), dkey(b, y, k).
-view hb21(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb22(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr22(b, y, f), not haskid(b, y).
+view kidsb22(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb22(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp22(p, py, b, y), hb22(b, y, r), it3_22(b, y, it), dkey(b, y, k).
+view hb21(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb21(b, y, brun(f, l)) :- fr21(b, y, f), kidsb22(b, y, l).
-hb21(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr21(b, y, f), not haskid(b, y).
-view kidsb21(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb21(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp21(p, py, b, y), hb21(b, y, r), it3_21(b, y, it), dkey(b, y, k).
-view hb20(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb21(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr21(b, y, f), not haskid(b, y).
+view kidsb21(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb21(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp21(p, py, b, y), hb21(b, y, r), it3_21(b, y, it), dkey(b, y, k).
+view hb20(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb20(b, y, brun(f, l)) :- fr20(b, y, f), kidsb21(b, y, l).
-hb20(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr20(b, y, f), not haskid(b, y).
-view kidsb20(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb20(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp20(p, py, b, y), hb20(b, y, r), it3_20(b, y, it), dkey(b, y, k).
-view hb19(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb20(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr20(b, y, f), not haskid(b, y).
+view kidsb20(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb20(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp20(p, py, b, y), hb20(b, y, r), it3_20(b, y, it), dkey(b, y, k).
+view hb19(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb19(b, y, brun(f, l)) :- fr19(b, y, f), kidsb20(b, y, l).
-hb19(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr19(b, y, f), not haskid(b, y).
-view kidsb19(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb19(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp19(p, py, b, y), hb19(b, y, r), it3_19(b, y, it), dkey(b, y, k).
-view hb18(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb19(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr19(b, y, f), not haskid(b, y).
+view kidsb19(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb19(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp19(p, py, b, y), hb19(b, y, r), it3_19(b, y, it), dkey(b, y, k).
+view hb18(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb18(b, y, brun(f, l)) :- fr18(b, y, f), kidsb19(b, y, l).
-hb18(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr18(b, y, f), not haskid(b, y).
-view kidsb18(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb18(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp18(p, py, b, y), hb18(b, y, r), it3_18(b, y, it), dkey(b, y, k).
-view hb17(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb18(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr18(b, y, f), not haskid(b, y).
+view kidsb18(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb18(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp18(p, py, b, y), hb18(b, y, r), it3_18(b, y, it), dkey(b, y, k).
+view hb17(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb17(b, y, brun(f, l)) :- fr17(b, y, f), kidsb18(b, y, l).
-hb17(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr17(b, y, f), not haskid(b, y).
-view kidsb17(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb17(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp17(p, py, b, y), hb17(b, y, r), it3_17(b, y, it), dkey(b, y, k).
-view hb16(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb17(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr17(b, y, f), not haskid(b, y).
+view kidsb17(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb17(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp17(p, py, b, y), hb17(b, y, r), it3_17(b, y, it), dkey(b, y, k).
+view hb16(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb16(b, y, brun(f, l)) :- fr16(b, y, f), kidsb17(b, y, l).
-hb16(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr16(b, y, f), not haskid(b, y).
-view kidsb16(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb16(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp16(p, py, b, y), hb16(b, y, r), it3_16(b, y, it), dkey(b, y, k).
-view hb15(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb16(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr16(b, y, f), not haskid(b, y).
+view kidsb16(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb16(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp16(p, py, b, y), hb16(b, y, r), it3_16(b, y, it), dkey(b, y, k).
+view hb15(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb15(b, y, brun(f, l)) :- fr15(b, y, f), kidsb16(b, y, l).
-hb15(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr15(b, y, f), not haskid(b, y).
-view kidsb15(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb15(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp15(p, py, b, y), hb15(b, y, r), it3_15(b, y, it), dkey(b, y, k).
-view hb14(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb15(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr15(b, y, f), not haskid(b, y).
+view kidsb15(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb15(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp15(p, py, b, y), hb15(b, y, r), it3_15(b, y, it), dkey(b, y, k).
+view hb14(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb14(b, y, brun(f, l)) :- fr14(b, y, f), kidsb15(b, y, l).
-hb14(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr14(b, y, f), not haskid(b, y).
-view kidsb14(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb14(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp14(p, py, b, y), hb14(b, y, r), it3_14(b, y, it), dkey(b, y, k).
-view hb13(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb14(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr14(b, y, f), not haskid(b, y).
+view kidsb14(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb14(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp14(p, py, b, y), hb14(b, y, r), it3_14(b, y, it), dkey(b, y, k).
+view hb13(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb13(b, y, brun(f, l)) :- fr13(b, y, f), kidsb14(b, y, l).
-hb13(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr13(b, y, f), not haskid(b, y).
-view kidsb13(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb13(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp13(p, py, b, y), hb13(b, y, r), it3_13(b, y, it), dkey(b, y, k).
-view hb12(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb13(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr13(b, y, f), not haskid(b, y).
+view kidsb13(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb13(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp13(p, py, b, y), hb13(b, y, r), it3_13(b, y, it), dkey(b, y, k).
+view hb12(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb12(b, y, brun(f, l)) :- fr12(b, y, f), kidsb13(b, y, l).
-hb12(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr12(b, y, f), not haskid(b, y).
-view kidsb12(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb12(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp12(p, py, b, y), hb12(b, y, r), it3_12(b, y, it), dkey(b, y, k).
-view hb11(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb12(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr12(b, y, f), not haskid(b, y).
+view kidsb12(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb12(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp12(p, py, b, y), hb12(b, y, r), it3_12(b, y, it), dkey(b, y, k).
+view hb11(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb11(b, y, brun(f, l)) :- fr11(b, y, f), kidsb12(b, y, l).
-hb11(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr11(b, y, f), not haskid(b, y).
-view kidsb11(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb11(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp11(p, py, b, y), hb11(b, y, r), it3_11(b, y, it), dkey(b, y, k).
-view hb10(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb11(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr11(b, y, f), not haskid(b, y).
+view kidsb11(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb11(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp11(p, py, b, y), hb11(b, y, r), it3_11(b, y, it), dkey(b, y, k).
+view hb10(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb10(b, y, brun(f, l)) :- fr10(b, y, f), kidsb11(b, y, l).
-hb10(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr10(b, y, f), not haskid(b, y).
-view kidsb10(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb10(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp10(p, py, b, y), hb10(b, y, r), it3_10(b, y, it), dkey(b, y, k).
-view hb9(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb10(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr10(b, y, f), not haskid(b, y).
+view kidsb10(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb10(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp10(p, py, b, y), hb10(b, y, r), it3_10(b, y, it), dkey(b, y, k).
+view hb9(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb9(b, y, brun(f, l)) :- fr9(b, y, f), kidsb10(b, y, l).
-hb9(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr9(b, y, f), not haskid(b, y).
-view kidsb9(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb9(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp9(p, py, b, y), hb9(b, y, r), it3_9(b, y, it), dkey(b, y, k).
-view hb8(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb9(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr9(b, y, f), not haskid(b, y).
+view kidsb9(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb9(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp9(p, py, b, y), hb9(b, y, r), it3_9(b, y, it), dkey(b, y, k).
+view hb8(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb8(b, y, brun(f, l)) :- fr8(b, y, f), kidsb9(b, y, l).
-hb8(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr8(b, y, f), not haskid(b, y).
-view kidsb8(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb8(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp8(p, py, b, y), hb8(b, y, r), it3_8(b, y, it), dkey(b, y, k).
-view hb7(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb8(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr8(b, y, f), not haskid(b, y).
+view kidsb8(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb8(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp8(p, py, b, y), hb8(b, y, r), it3_8(b, y, it), dkey(b, y, k).
+view hb7(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb7(b, y, brun(f, l)) :- fr7(b, y, f), kidsb8(b, y, l).
-hb7(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr7(b, y, f), not haskid(b, y).
-view kidsb7(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb7(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp7(p, py, b, y), hb7(b, y, r), it3_7(b, y, it), dkey(b, y, k).
-view hb6(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb7(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr7(b, y, f), not haskid(b, y).
+view kidsb7(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb7(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp7(p, py, b, y), hb7(b, y, r), it3_7(b, y, it), dkey(b, y, k).
+view hb6(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb6(b, y, brun(f, l)) :- fr6(b, y, f), kidsb7(b, y, l).
-hb6(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr6(b, y, f), not haskid(b, y).
-view kidsb6(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb6(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp6(p, py, b, y), hb6(b, y, r), it3_6(b, y, it), dkey(b, y, k).
-view hb5(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb6(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr6(b, y, f), not haskid(b, y).
+view kidsb6(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb6(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp6(p, py, b, y), hb6(b, y, r), it3_6(b, y, it), dkey(b, y, k).
+view hb5(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb5(b, y, brun(f, l)) :- fr5(b, y, f), kidsb6(b, y, l).
-hb5(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr5(b, y, f), not haskid(b, y).
-view kidsb5(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb5(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp5(p, py, b, y), hb5(b, y, r), it3_5(b, y, it), dkey(b, y, k).
-view hb4(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb5(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr5(b, y, f), not haskid(b, y).
+view kidsb5(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb5(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp5(p, py, b, y), hb5(b, y, r), it3_5(b, y, it), dkey(b, y, k).
+view hb4(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb4(b, y, brun(f, l)) :- fr4(b, y, f), kidsb5(b, y, l).
-hb4(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr4(b, y, f), not haskid(b, y).
-view kidsb4(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb4(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp4(p, py, b, y), hb4(b, y, r), it3_4(b, y, it), dkey(b, y, k).
-view hb3(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb4(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr4(b, y, f), not haskid(b, y).
+view kidsb4(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb4(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp4(p, py, b, y), hb4(b, y, r), it3_4(b, y, it), dkey(b, y, k).
+view hb3(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb3(b, y, brun(f, l)) :- fr3(b, y, f), kidsb4(b, y, l).
-hb3(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr3(b, y, f), not haskid(b, y).
-view kidsb3(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb3(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp3(p, py, b, y), hb3(b, y, r), it3_3(b, y, it), dkey(b, y, k).
-view hb2(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb3(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr3(b, y, f), not haskid(b, y).
+view kidsb3(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb3(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp3(p, py, b, y), hb3(b, y, r), it3_3(b, y, it), dkey(b, y, k).
+view hb2(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb2(b, y, brun(f, l)) :- fr2(b, y, f), kidsb3(b, y, l).
-hb2(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr2(b, y, f), not haskid(b, y).
-view kidsb2(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb2(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp2(p, py, b, y), hb2(b, y, r), it3_2(b, y, it), dkey(b, y, k).
-view hb1(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb2(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr2(b, y, f), not haskid(b, y).
+view kidsb2(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb2(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp2(p, py, b, y), hb2(b, y, r), it3_2(b, y, it), dkey(b, y, k).
+view hb1(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb1(b, y, brun(f, l)) :- fr1(b, y, f), kidsb2(b, y, l).
-hb1(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr1(b, y, f), not haskid(b, y).
-view kidsb1(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb1(p, py, collect((k, (b, (y, (it, (r.h, r.mb))))))) :- kidp1(p, py, b, y), hb1(b, y, r), it3_1(b, y, it), dkey(b, y, k).
-view hb0(b: str, y: int, r: (h: int, out: out_t, mb: int))
+hb1(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr1(b, y, f), not haskid(b, y).
+view kidsb1(p: str, py: int, l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb1(p, py, collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- kidp1(p, py, b, y), hb1(b, y, r), it3_1(b, y, it), dkey(b, y, k).
+view hb0(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hb0(b, y, brun(f, l)) :- fr0(b, y, f), kidsb1(b, y, l).
-hb0(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)) :- fr0(b, y, f), not haskid(b, y).
-view kidsb0(l: list<((int, (int, int)), (str, (int, (item3_t, (int, int)))))>)
-kidsb0(collect((k, (b, (y, (it, (r.h, r.mb))))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).
-view hbroot(r: (h: int, out: out_t, mb: int))
+hb0(b, y, brun(f, nil<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)) :- fr0(b, y, f), not haskid(b, y).
+view kidsb0(l: list<((int, (int, int)), (str, (int, (item3_t, (int, (int, int))))))>)
+kidsb0(collect((k, (b, (y, (it, (r.h, (r.mb, r.bl)))))))) :- hb0(b, y, r), it3_0(b, y, it), dkey(b, y, k).
+view hbroot(r: (h: int, out: out_t, mb: int, bl: int))
 hbroot(brun(root_frame(w, h), l)) :- kidsb0(l), vp(w, h).
-view hbr(b: str, y: int, r: (h: int, out: out_t, mb: int))
+view hbr(b: str, y: int, r: (h: int, out: out_t, mb: int, bl: int))
 hbr(b, y, r) :- hb0(b, y, r).
 hbr(b, y, r) :- hb1(b, y, r).
 hbr(b, y, r) :- hb2(b, y, r).
@@ -3024,10 +3183,15 @@ scv(b, y, 0) :- box(b, y, _, _), not scrolled(b, y, _).
 
 // translate() offsets of the box and those above it
 view tr(b: str, y: int, dx: int, dy: int)
-tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h).
+tr(b, y, translate_x(v, w), translate_y(v, h)) :- ppv(b, y, "transform", v), rel(b, y, _, _, w, h),
+  not aprop(b, y, _, "transform").
+tr(b, y, dx, dy) :- anim_tr(b, y, dx, dy).
 
+// (of the first function: scale() and others after it are not drawn)
 fn translate_arg(v: str, i: int) =
-  let s = lower(trim(v)) in
+  let s0 = lower(trim(v)) in
+  let j = index_of(s0, ")") in
+  let s = if j < 0 then s0 else take(s0, j + 1) in
   if starts_with(s, "translatex(") then (if i == 0 then nth_str(args(s), 0, "0") else "0")
   else if starts_with(s, "translatey(") then (if i == 1 then nth_str(args(s), 0, "0") else "0")
   else if starts_with(s, "translate(") then nth_str(args(s), i, "0")
@@ -3038,7 +3202,15 @@ fn translate_y(v: str, h: int) = px(css_len(translate_arg(v, 1)), 1600, h).
 
 // where each box is, as if nothing were scrolled (its layer is: below)
 view geo(b: str, y: int, x: int, yy: int, w: int, h: int)
-geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty).
+geo(b, y, x + tx, yy + ty, w, h) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty), not inl_adj(b, y, _, _).
+// An inline element in a flow is as tall as its font's content area (and
+// its padding and border), not its line: what is drawn of it, and where it is
+// hit (its children are placed from its line, as they were)
+view inl_adj(b: str, y: int, dy: int, dh: int)
+inl_adj(b, y, (lh - ca) / 2 / 100 * 100, lh - ca) :- box(b, y, b, 0), blr(b, y, r), r.disp == 2, bpar(b, y, p, py), blr(p, py, pr),
+  pr.disp == 1 || pr.disp == 2 || pr.disp == 3, fnt(b, y, f), lh = line_px(f.lhk, f.fs, f.mono), ca = line_px((0, 0), f.fs, f.mono),
+  lh != ca, rel(b, y, _, _, _, h), h >= lh.
+geo(b, y, x + tx, yy + ty + dy, w, h - dh) :- rel(b, y, _, _, w, h), axl(b, y, x, yy), tsl(b, y, tx, ty), inl_adj(b, y, dy, dh).
 // (benchmarks) where each element's box is, by its kind and key
 output elgeo(k: str, y: int, x: int, yy: int, w: int, h: int)
 elgeo(k, y, x, yy, w, h) :- geo(k, y, x, yy, w, h), box(k, y, k, 0).
@@ -3066,6 +3238,9 @@ soff(b, y, s) :- sfl(b, y, s).
 // of the window's layer
 view clipper(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clipper(b, y, x + r.bl, yy + r.bt, x + w - r.br, yy + h - r.bb) :- blr(b, y, r), r.ovx != 0 || r.ovy != 0, geo(b, y, x, yy, w, h).
+// (a field's text, across: to its content box, as a browser's editor in it)
+clipper(k, y, x + r.bl + px(r.pl, f.fs, w), yy + r.bt, x + w - r.br - px(r.pr, f.fs, w), yy + h - r.bb) :- textfield(k, y),
+  box(k, y, k, 0), blr(k, y, r), r.ovx == 0 && r.ovy == 0, geo(k, y, x, yy, w, h), fnt(k, y, f).
 fn far() = 1000000000.
 view clip(b: str, y: int, x0: int, y0: int, x1: int, y1: int)
 clip(b, y, max2(x0, 0), max2(y0, 0), x1, y1) :- cll(b, y, x0, y0, x1, y1).
@@ -3078,6 +3253,10 @@ fn paint_inherited(p: str) = p == "color" || p == "visibility" || p == "cursor" 
 // (a box's own declarations of them; the nearest above or on it: ivl)
 view ownip(b: str, y: int, p: str, v: str)
 ownip(b, y, p, v) :- ppv(b, y, p, v), paint_inherited(p), v != "inherit".
+// (and, inherited as they are, whether the box is on a layer a browser
+// composites apart: a backdrop filter, will-change; its text has no ClearType)
+ownip(b, y, "-olr-gray", "1") :- ppv(b, y, "backdrop-filter", v), v != "none".
+ownip(b, y, "-olr-gray", "1") :- ppv(b, y, "will-change", v), v != "auto".
 view ownipp(b: str, y: int, p: str)
 ownipp(b, y, p) :- ownip(b, y, p, _).
 view ipv(b: str, y: int, p: str, v: str)
@@ -3087,9 +3266,128 @@ view fg(b: str, y: int, c: int)
 fg(b, y, if k.0 then k.1 else rgba(0, 0, 0, 255)) :- ipv(b, y, "color", v), colv(v, k).
 fg(b, y, rgba(0, 0, 0, 255)) :- box(b, y, _, _), not ipv(b, y, "color", _).
 
+// ---------- animations ----------
+//
+// An animation (animation: NAME DURATION TIMING [infinite]) of opacity, an
+// outer box-shadow or a translate(), from the sheet's @keyframes NAME: its
+// value now, by the host's clock (anow, in ms, each tick), and when it changes
+// next (anim_wake: the end of a stepped or still segment, else the next
+// frame). One that repeats runs from the clock's start; one that does not,
+// from when its box first had it, until it ends.
+input anow(rid: int, ms: int)
+view kfrule(name: str, body: str)
+kfrule(trim(rest_after(x.0, 10)), x.1) :- sheet_blocks(l), x in l, starts_with(x.0, "@keyframes").
+// a keyframe: where (in 1/10 %), a property and its value
+fn kf_at(s: str) = if s == "from" then 0 else if s == "to" then 1000 else number(take(s, max_i(index_of(s, "%"), 0)), 0) / 10.
+view kf(name: str, at: int, p: str, v: str)
+kf(n, kf_at(trim(s)), d.0, d.1.0) :- kfrule(n, body), x in blocks(uncomment(body)), s in split_top(x.0, ","),
+  ds in split_top(x.1, ";"), d = decl(ds), d.0 != "".
+
+// the shorthand: its duration (ms), stepped (steps(1): the value of the
+// segment's start), repeating, and its timing as a cubic Bezier (x1, y1, x2, y2
+// in 1/100)
+type anim_t = (dur: int, steps: bool, inf: bool, x1: int, y1: int, x2: int, y2: int).
+fn anim_spec(v: str) =
+  fold words(v) from (dur: 0, steps: false, inf: false, x1: 25, y1: 10, x2: 25, y2: 100) with (w0, a) =>
+    let w = lower(w0) in
+    let n = num_unit(w) in
+    if n.0 && (n.1.1 == "s" || n.1.1 == "ms") && a.dur == 0 then
+      (dur: if n.1.1 == "s" then n.1.0 * 10 else n.1.0 / 100, steps: a.steps, inf: a.inf, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if w == "infinite" then (dur: a.dur, steps: a.steps, inf: true, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if starts_with(w, "steps(") || w == "step-start" || w == "step-end" then
+      (dur: a.dur, steps: true, inf: a.inf, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2)
+    else if w == "linear" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 0, y1: 0, x2: 100, y2: 100)
+    else if w == "ease-out" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 0, y1: 0, x2: 58, y2: 100)
+    else if w == "ease-in" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 42, y1: 0, x2: 100, y2: 100)
+    else if w == "ease-in-out" then (dur: a.dur, steps: a.steps, inf: a.inf, x1: 42, y1: 0, x2: 58, y2: 100)
+    else if starts_with(w, "cubic-bezier(") then
+      let ps = split_top(inside(w), ",") in
+      (dur: a.dur, steps: a.steps, inf: a.inf, x1: number(trim(nth_str(ps, 0, "")), 0), y1: number(trim(nth_str(ps, 1, "")), 0),
+       x2: number(trim(nth_str(ps, 2, "")), 100), y2: number(trim(nth_str(ps, 3, "")), 100))
+    else a.
+// a Bezier coordinate (control points p1, p2 in 1/100) at s (1/1000), in 1/1000
+fn bez(p1: int, p2: int, s: int) =
+  (3 * (1000 - s) * (1000 - s) * s * p1 / 100 + 3 * (1000 - s) * s * s * p2 / 100 + s * s * s) / 1000000.
+// the timing at t (1/1000): the curve's y where its x is t
+fn eased(a: anim_t, t: int) =
+  let r = fold [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] from (0, 1000) with (i, lr) =>
+    let m = (lr.0 + lr.1) / 2 in if bez(a.x1, a.x2, m) < t then (m, lr.1) else (lr.0, m) in
+  bez(a.y1, a.y2, (r.0 + r.1) / 2).
+
+view kfname(n: str)
+kfname(n) :- kfrule(n, _).
+view anim(b: str, y: int, name: str, a: anim_t)
+anim(b, y, w, a) :- ppv(b, y, "animation", v), w in words(v), kfname(w), a = anim_spec(v), a.dur > 0.
+state st_astart(b: str, y: int, name: str, t: int)
+view astart(b: str, y: int, name: str, t: int)
+astart(b, y, n, t) :- anim(b, y, n, a), !a.inf, st_astart(b, y, n, t).
+astart(b, y, n, t) :- anim(b, y, n, a), !a.inf, not st_astart(b, y, n, _), anow(_, t).
+next st_astart(b, y, n, t) :- astart(b, y, n, t).
+// where in its cycle it is (1/1000), and when the cycle began (while it runs)
+view aph(b: str, y: int, name: str, ph: int, base: int)
+aph(b, y, n, (t % a.dur) * 1000 / a.dur, t - t % a.dur) :- anim(b, y, n, a), a.inf, anow(_, t).
+aph(b, y, n, (t - t0) * 1000 / a.dur, t0) :- anim(b, y, n, a), astart(b, y, n, t0), anow(_, t), t - t0 < a.dur.
+// the properties it changes, their keyframes (the box's own value where the
+// first or last is not given), the two around now, and how far between them
+view aprop(b: str, y: int, name: str, p: str)
+aprop(b, y, n, p) :- aph(b, y, n, _, _), kf(n, _, p, _), p == "opacity" || p == "box-shadow" || p == "transform".
+view aown(b: str, y: int, p: str, v: str)
+aown(b, y, p, v) :- aprop(b, y, _, p), ppv(b, y, p, v).
+aown(b, y, "opacity", "1") :- aprop(b, y, _, "opacity"), not ppv(b, y, "opacity", _).
+aown(b, y, "box-shadow", "none") :- aprop(b, y, _, "box-shadow"), not ppv(b, y, "box-shadow", _).
+aown(b, y, "transform", "none") :- aprop(b, y, _, "transform"), not ppv(b, y, "transform", _).
+view akf(b: str, y: int, p: str, at: int, v: str)
+akf(b, y, p, at, v) :- aprop(b, y, n, p), kf(n, at, p, v).
+akf(b, y, p, 0, v) :- aprop(b, y, n, p), not kf(n, 0, p, _), aown(b, y, p, v).
+akf(b, y, p, 1000, v) :- aprop(b, y, n, p), not kf(n, 1000, p, _), aown(b, y, p, v).
+view alo(b: str, y: int, p: str, at: int)
+alo(b, y, p, max(at)) :- aprop(b, y, n, p), aph(b, y, n, ph, _), akf(b, y, p, at, _), at <= ph.
+view ahi(b: str, y: int, p: str, at: int)
+ahi(b, y, p, min(at)) :- aprop(b, y, n, p), aph(b, y, n, ph, _), akf(b, y, p, at, _), at > ph.
+view aseg(b: str, y: int, p: str, v0: str, v1: str, e: int, still: bool, ends: int)
+aseg(b, y, p, v0, v1, if a.steps then 0 else eased(a, (ph - lo) * 1000 / max_i(hi - lo, 1)), a.steps || v0 == v1,
+  base + (hi * a.dur + 999) / 1000) :- alo(b, y, p, lo), ahi(b, y, p, hi), aprop(b, y, n, p), anim(b, y, n, a),
+  aph(b, y, n, ph, base), akf(b, y, p, lo, v0), akf(b, y, p, hi, v1).
+
+view anim_op(b: str, y: int, o: int)
+anim_op(b, y, o0 + (number(v1, 100) - o0) * e / 1000) :- aseg(b, y, "opacity", v0, v1, e, _, _), o0 = number(v0, 100).
+
+view anim_tr(b: str, y: int, dx: int, dy: int)
+anim_tr(b, y, mix(translate_x(v0, w), translate_x(v1, w), e), mix(translate_y(v0, h), translate_y(v1, h), e)) :-
+  aseg(b, y, "transform", v0, v1, e, _, _), rel(b, y, _, _, w, h).
+
+// a shadow's color: currentColor the box's, none transparent
+fn sh_col(v: str, cur: int) =
+  let w = fold words(trim(v)) from "" with (x, acc) =>
+    if lower(x) == "inset" || is_digit(nth_str(chars(x), 0, "")) || starts_with(x, "-") || starts_with(x, ".") then acc else x in
+  if lower(w) == "currentcolor" then cur
+  else let k = color(w) in if k.0 then k.1 else 0.
+// colors between two, as a browser mixes them (premultiplied by alpha)
+fn mix(a: int, b: int, e: int) = a + (b - a) * e / 1000.
+fn mix_ch(c0: int, c1: int, sh: int, a: int, e: int) =
+  if a == 0 then 0 else mix(c0 / sh % 256 * alpha_of(c0), c1 / sh % 256 * alpha_of(c1), e) / a.
+fn mix_color(c0: int, c1: int, e: int) =
+  let a = mix(alpha_of(c0), alpha_of(c1), e) in
+  rgba(mix_ch(c0, c1, 65536, a, e), mix_ch(c0, c1, 256, a, e), mix_ch(c0, c1, 1, a, e), a).
+view anim_sh(b: str, y: int, sx: int, sy: int, blur: int, sp: int, c: int)
+anim_sh(b, y, mix(s0.x, s1.x, e), mix(s0.y, s1.y, e), mix(s0.blur, s1.blur, e), mix(s0.spread, s1.spread, e),
+  mix_color(sh_col(p0, cur), sh_col(p1, cur), e)) :- aseg(b, y, "box-shadow", v0, v1, e, _, _), fg(b, y, cur),
+  p0 = nth_str(split_top(v0, ","), 0, ""), p1 = nth_str(split_top(v1, ","), 0, ""), s0 = shadow_of(p0), s1 = shadow_of(p1).
+
+// when to draw again: the soonest a value changes (still or stepped: when the
+// segment ends; else the next frame, about 30 a second)
+view awake(t: int)
+awake(t) :- aseg(_, _, _, _, _, _, true, t).
+awake(t + 33) :- aseg(_, _, _, _, _, _, false, _), anow(_, t).
+view awake_min(t: int)
+awake_min(min(t)) :- awake(t).
+output anim_wake(t: int)
+anim_wake(t) :- awake_min(t).
+
 // opacity: the least of the box's and those above it
 view opv(b: str, y: int, o: int)
-opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v).
+opv(b, y, number(v, 100)) :- ppv(b, y, "opacity", v), not aprop(b, y, _, "opacity").
+opv(b, y, o) :- anim_op(b, y, o).
 fn nop() = 1000000000.
 view alpha_by(b: str, y: int, o: int)
 alpha_by(b, y, if o == nop() then 100 else o) :- opl(b, y, o).
@@ -3123,6 +3421,11 @@ stroke(z, x, yy, w, h, bw, c, r, x0, y0, x1, y1) :- pstroke(z, x, yy, w, h, bw, 
 view ptrun(z: int, x: int, y: int, lh: int, s: str, font: int, size: int, color: int, esc: bool, cx0: int, cy0: int,
   cx1: int, cy1: int, ls: int, bk: str, bky: int)
 text_run(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls) :- ptrun(z, x, yy, lh, s, f, fs, c, esc, x0, y0, x1, y1, ls, _, _).
+// the text runs drawn in grayscale, by paint order: on a layer composited
+// apart, or under opacity (a browser's ClearType needs an opaque layer)
+output gray_text(z: int)
+gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, ipv(b, y, "-olr-gray", _), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
+gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, drawn(b, y, z, _, _, _, _, o, _, _, _, _), o < 100.
 
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
 drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
@@ -3151,7 +3454,7 @@ radius(b, y, r) :- rad(b, y, r).
 radius(b, y, 0) :- box(b, y, _, _), not rad(b, y, _).
 
 view bgc(b: str, y: int, c: int)
-bgc(b, y, k.1) :- ppv(b, y, "background-color", v), !grad_spec(v).ok, k = color(v), k.0, alpha_of(k.1) > 0,
+bgc(b, y, k.1) :- ppv(b, y, "background-color", v), !grad_spec(v, 0).ok, k = color(v), k.0, alpha_of(k.1) > 0,
   not mask_src(b, y, _).
 // a box masked by an image (mask: url(...)): its background color drawn
 // through the image, an SVG the host draws (at "contain" size, centered)
@@ -3173,14 +3476,33 @@ output icon(z: int, x: int, y: int, w: int, h: int, color: int, src: str, cx0: i
 icon(z, x, yy, w, h, fade(c, o), s, x0, y0, x1, y1) :- mask_src(b, y, s), mask_color(b, y, c), alpha_of(c) > 0,
   drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1).
 
+// a select's arrow, at its right, in its color (as a browser draws a menu list)
+fn select_arrow() =
+  "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 6L8 11L13 6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>".
+icon(z + 2, x + w - 1950, yy + (h - 1400) / 2, 1400, 1400, fade(c, o), select_arrow(), x0, y0, x1, y1) :- etag(b, y, "select"),
+  box(b, y, b, 0), fg(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), w > 3000, h > 1200.
+
+// backdrop-filter: blur(N): what is drawn under the box blurred (before its
+// background), by the host
+fn blur_px(v: str) =
+  let s = lower(trim(v)) in
+  if starts_with(s, "blur(") then px(css_len(trim(take(rest_after(s, 5), len(s) - 6))), 1600, 0) else 0.
+output backdrop(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, cx0: int, cy0: int, cx1: int, cy1: int)
+backdrop(z, x, yy, w, h, r, bl, x0, y0, x1, y1) :- ppv(b, y, "backdrop-filter", v), bl = blur_px(v), bl > 0,
+  drawn(b, y, z, x, yy, w, h, _, x0, y0, x1, y1), radius(b, y, r).
+
 // a background that is a gradient (values.ol: grad_spec), drawn by the host
 view bgrad(b: str, y: int, g: (ok: bool, kind: int, a: int, cx: int, cy: int, stops: str))
-bgrad(b, y, g) :- ppv(b, y, "background-color", v), contains(v, "gradient("), g = grad_spec(v), g.ok.
-// (o: the box's opacity, in %)
+bgrad(b, y, g) :- ppv(b, y, "background-color", v), contains(v, "gradient("), fg(b, y, c), g = grad_spec(v, c), g.ok.
+view bgbox(b: str, y: int, v: str)
+bgbox(b, y, v) :- ppv(b, y, "background-color", v), contains(v, "gradient(").
+// (o: the box's opacity, in %; kind + 10: a tile smaller than the box, not
+// snapped to whole pixels)
 output gfill(z: int, x: int, y: int, w: int, h: int, radius: int, kind: int, a: int, gx: int, gy: int, stops: str, o: int,
              cx0: int, cy0: int, cx1: int, cy1: int)
-gfill(z, x, yy, w, h, r, g.kind, g.a, g.cx, g.cy, g.stops, o, x0, y0, x1, y1) :- bgrad(b, y, g),
-  drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
+gfill(z, x + bx.dx, yy + bx.dy, bx.w, bx.h, if bx.w == w && bx.h == h then r else 0,
+  g.kind + (if bx.w == w && bx.h == h then 0 else 10), g.a, g.cx, g.cy, g.stops, o, x0, y0,
+  x1, y1) :- bgrad(b, y, g), bgbox(b, y, v), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r), bx = bg_box(v, w, h).
 
 pfill(z, x, yy, w, h, fade(c, o), r, x0, y0, x1, y1, b, y) :- bgc(b, y, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1),
   radius(b, y, r).
@@ -3263,9 +3585,9 @@ ptrun(z + 2, x + lx, yy + ly, t.lh, s, font_id(h), h.fs, fade(c, o), esc, x0, y0
 
 // inset box shadows without blur: strips along the sides (an x or y
 // offset) and a ring (a spread); outer and blurred shadows are not drawn
+// (one layer of the list: shadow_layers)
 fn shadow_of(v: str) =
-  let first = trim(nth_str(split_top(v, ","), 0, "")) in
-  let ws = words(first) in
+  let ws = words(trim(v)) in
   let r = fold ws from (inset: false, nums: nil<int>, col: "") with (w, a) =>
     if lower(w) == "inset" then (inset: true, nums: a.nums, col: a.col)
     else if is_digit(nth_str(chars(w), 0, "")) || starts_with(w, "-") || starts_with(w, ".") then
@@ -3275,7 +3597,7 @@ fn shadow_of(v: str) =
    spread: nth_int(r.nums, 3, 0), color: color(r.col)).
 
 view inset_shadow(b: str, y: int, sx: int, sy: int, spread: int, c: int)
-inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), sh.inset,
+inset_shadow(b, y, sh.x, sh.y, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), sh.inset,
   sh.blur == 0, sh.color.0, alpha_of(sh.color.1) > 0.
 
 view shadow_rect(b: str, y: int, x: int, yy: int, w: int, h: int, c: int)
@@ -3299,16 +3621,37 @@ pstroke(z + 1, x, yy, w, h, sp, fade(c, o), r, x0, y0, x1, y1, b, y) :- inset_sh
 // outer shadows: the box's shape (offset, grown by the spread) under it,
 // its edge blurred by the host
 view outer_shadow(b: str, y: int, sx: int, sy: int, blur: int, spread: int, c: int)
-outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), sh = shadow_of(v), !sh.inset,
-  sh.color.0, alpha_of(sh.color.1) > 0.
+outer_shadow(b, y, sh.x, sh.y, sh.blur, sh.spread, sh.color.1) :- ppv(b, y, "box-shadow", v), part in split_top(v, ","), sh = shadow_of(part), !sh.inset,
+  sh.color.0, alpha_of(sh.color.1) > 0, not aprop(b, y, _, "box-shadow").
+outer_shadow(b, y, sx, sy, blur, sp, c) :- anim_sh(b, y, sx, sy, blur, sp, c), alpha_of(c) > 0.
 output bshadow(z: int, x: int, y: int, w: int, h: int, radius: int, blur: int, color: int, cx0: int, cy0: int, cx1: int,
                cy1: int)
 bshadow(z - 1, x + sx - sp, yy + sy - sp, w + 2 * sp, h + 2 * sp, max2(r + sp, 0), blur, fade(c, o), x0, y0, x1, y1) :-
   outer_shadow(b, y, sx, sy, blur, sp, c), drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1), radius(b, y, r).
 
 // a scroll bar's thumb, where a box's content is taller than it
-pfill(z + 3, x + w - 700, yy + off * room / c, 500, room * room / c, rgba(128, 128, 128, 90), 250, x0, y0, x1, y1, b, y) :-
-  extent(b, y, c, room), c > room, room > 0, cur_scroll(b, y, off), drawn(b, y, z, x, yy, w, _, _, x0, y0, x1, y1).
+// (in the color the sheet's ::-webkit-scrollbar-thumb gives, its var() from
+// the box's element or the nearest above it; inside its 2 px border)
+pfill(z + 3, x + w - 700, yy + off * room / c + 200, 500, room * room / c - 400, tc, 250, x0, y0, x1, y1, b, y) :-
+  extent(b, y, c, room), c > room, room > 0, cur_scroll(b, y, off), drawn(b, y, z, x, yy, w, _, _, x0, y0, x1, y1),
+  thumb_color(b, y, tc).
+view thumb_v(v: str)
+thumb_v(v) :- psel(ri, _, s), s == "::-webkit-scrollbar-thumb", pdecl(ri, _, p, v, _), p == "background" || p == "background-color".
+view sbx(b: str, y: int)
+sbx(b, y) :- extent(b, y, c, room), c > room.
+view thumb_cand(b: str, y: int, d: int, v: str)
+thumb_cand(b, y, d, v) :- sbx(b, y), thumb_v(t), f = first_var(t), f.found, box(b, y, k, _), cvar(k, y, f.name, v), depth(k, y, d).
+thumb_cand(b, y, d, v) :- sbx(b, y), thumb_v(t), f = first_var(t), f.found, box(b, y, k, _), anc(k, y, a, ay), cvar(a, ay, f.name, v),
+  depth(a, ay, d).
+view thumb_deep(b: str, y: int, d: int)
+thumb_deep(b, y, max(d)) :- thumb_cand(b, y, d, _).
+view thumb_color(b: str, y: int, c: int)
+thumb_color(b, y, k.1) :- thumb_cand(b, y, d, v), thumb_deep(b, y, d), k = color(v), k.0.
+thumb_color(b, y, k.1) :- sbx(b, y), thumb_v(t), !first_var(t).found, k = color(t), k.0.
+thumb_color(b, y, rgba(128, 128, 128, 90)) :- sbx(b, y), not thumb_any(b, y).
+view thumb_any(b: str, y: int)
+thumb_any(b, y) :- thumb_cand(b, y, _, _).
+thumb_any(b, y) :- sbx(b, y), thumb_v(t), !first_var(t).found, k = color(t), k.0.
 
 // the caret of the field that has the focus
 pfill(z + 3, x + lx + lw + 50, yy + ly, 120, t.lh, c, 0, x0, y0, x1, y1, b, y) :- focused(k, y), textfield(k, y),
@@ -3545,7 +3888,7 @@ app_submitted(fk, fy) :- submit_form(fk, fy), etag(fk, fy, "form").
 view fieldval(k: str, y: int, v: str)
 fieldval(k, y, v) :- textfield(k, y), typed_value(k, y, v).
 fieldval(k, y, "") :- textfield(k, y), not typed_value(k, y, _).
-fieldval(k, y, v) :- etag(k, y, "select"), eattr(k, y, "value", v).
+fieldval(k, y, v) :- chosen(k, y, v).
 fieldval(k, y, v) :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr(k, y, "checked", c), c != "false",
   eattr(k, y, "value", v).
 fieldval(k, y, "on") :- etag(k, y, "input"), eattr(k, y, "type", "checkbox"), eattr(k, y, "checked", c), c != "false",
@@ -3630,6 +3973,17 @@ listed_key(k, y, c) :- keypress(_, c), focused(k, y), eattr(k, y, "data-keys", k
 // (keys it lists in data-keys stay the app's).
 view widget(k: str, y: int)
 widget(k, y) :- etag(k, y, t), contains(t, "-").
+// (a terminal: data-term="ID", its screen the terminal program's page, put in it by the host)
+widget(k, y) :- eattr(k, y, "data-term", _).
+// a widget's screen: the font of the element in it (its font, size and line
+// height) and its content box (the host works out its size in cells)
+output widget_cell(kind: str, key: int, font: int, size: int, lh: int, cw: int, ch: int)
+widget_cell(k, y, font_id(f), f.fs, line_px(f.lhk, f.fs, f.mono), w - r.bl - r.br - px(r.pl, f0.fs, w) - px(r.pr, f0.fs, w),
+  h - r.bt - r.bb - px(r.pt, f0.fs, w) - px(r.pb, f0.fs, w)) :-
+  widget(k, y), par(c, cy, k, y), box(c, cy, c, 0), fnt(c, cy, f), fnt(k, y, f0), blr(k, y, r), geo(k, y, _, _, w, h).
+// the widget with the keyboard focus
+output widget_focused(kind: str, key: int)
+widget_focused(k, y) :- focused(k, y), widget(k, y).
 // where it is, its place in the paint order (the host draws it over the
 // element's own background, under what is painted after it) and its clip
 output widget_geo(kind: str, key: int, z: int, x: int, y: int, w: int, h: int, cx0: int, cy0: int, cx1: int, cy1: int)
