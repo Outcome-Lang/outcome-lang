@@ -13,40 +13,63 @@ exception Bail
    Equality is exact (no hashes), and a raised Bail never populates a cell. *)
 type memo_cell = { inputs : Obj.t array; result : Obj.t }
 let memo_profile = Sys.getenv_opt "GIR_MEMO_PROFILE" = Some "1"
-type memo_stat = { mutable hits : int; mutable misses : int; mutable compare_s : float; mutable compute_s : float }
+let memo_profile_after = match Sys.getenv_opt "GIR_MEMO_PROFILE_AFTER" with
+  | Some n -> int_of_string n | None -> 0
+let memo_tick = ref 0
+type memo_stat = { mutable hits : int; mutable misses : int; mutable reused : int;
+  mutable compare_s : float; mutable compute_s : float; mutable reuse_s : float }
 let memo_stats : (int, memo_stat) Hashtbl.t = Hashtbl.create 32
-let memo cells index inputs compute =
+let memo_plain cells index inputs compute =
   let same a b = a == b || a = b in
-  let started = if memo_profile then Sys.time () else 0. in
+  match cells.(index) with
+  | Some old when Array.for_all2 same inputs old.inputs -> Obj.obj old.result
+  | previous ->
+      let result = Obj.repr (compute ()) in
+      let result = match previous with Some old when same result old.result -> old.result | _ -> result in
+      cells.(index) <- Some { inputs; result };
+      Obj.obj result
+let memo_profiled cells index inputs compute =
+  let same a b = a == b || a = b in
+  if memo_profile && index = 0 then incr memo_tick;
+  let profiling = memo_profile && !memo_tick > memo_profile_after in
+  let started = if profiling then Unix.gettimeofday () else 0. in
   let previous = cells.(index) in
   let hit = match previous with
     | Some old -> Array.for_all2 same inputs old.inputs
     | None -> false in
-  let compared = if memo_profile then Sys.time () else 0. in
+  let compared = if profiling then Unix.gettimeofday () else 0. in
+  let computed = ref compared and reused = ref false in
   let result = match previous with
     | Some old when hit -> old.result
     | _ ->
         let boxed = Obj.repr (compute ()) in
-        let boxed = match previous with Some old when same boxed old.result -> old.result | _ -> boxed in
+        if profiling then computed := Unix.gettimeofday ();
+        let boxed = match previous with Some old when same boxed old.result ->
+          reused := true; old.result | _ -> boxed in
         cells.(index) <- Some { inputs; result = boxed };
         boxed in
-  if memo_profile then begin
-    let finished = Sys.time () in
+  if profiling then begin
+    let finished = Unix.gettimeofday () in
     let stat = match Hashtbl.find_opt memo_stats index with
       | Some stat -> stat
-      | None -> let stat = { hits=0; misses=0; compare_s=0.; compute_s=0. } in
+      | None -> let stat = { hits=0; misses=0; reused=0; compare_s=0.; compute_s=0.; reuse_s=0. } in
           Hashtbl.add memo_stats index stat; stat in
     if hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
+    if !reused then stat.reused <- stat.reused + 1;
     stat.compare_s <- stat.compare_s +. compared -. started;
-    stat.compute_s <- stat.compute_s +. finished -. compared
+    stat.compute_s <- stat.compute_s +. !computed -. compared;
+    stat.reuse_s <- stat.reuse_s +. finished -. !computed
   end;
   Obj.obj result
+let memo = if memo_profile then memo_profiled else memo_plain
 let () = if memo_profile then at_exit (fun () ->
-  Hashtbl.fold (fun i s xs -> (s.compare_s +. s.compute_s, i, s) :: xs) memo_stats []
+  let total = Hashtbl.fold (fun _ s sum -> sum +. s.compare_s +. s.compute_s +. s.reuse_s) memo_stats 0. in
+  Printf.eprintf "memo profile: %.1f ms after call %d\n" (total *. 1000.) memo_profile_after;
+  Hashtbl.fold (fun i s xs -> (s.compare_s +. s.compute_s +. s.reuse_s, i, s) :: xs) memo_stats []
   |> List.sort (fun (a,_,_) (b,_,_) -> Float.compare b a)
-  |> List.iteri (fun rank (total, i, s) -> if rank < 30 then
-      Printf.eprintf "memo definition %d: %.1f ms total, %.1f compare, %.1f compute, %d hits/%d misses\n"
-        i (total *. 1000.) (s.compare_s *. 1000.) (s.compute_s *. 1000.) s.hits s.misses))
+  |> List.iteri (fun rank (total, i, s) -> if rank < 40 then
+      Printf.eprintf "memo definition %d: %.1f ms total, %.1f inputs, %.1f compute, %.1f reuse; %d hits/%d misses/%d equal results\n"
+        i (total *. 1000.) (s.compare_s *. 1000.) (s.compute_s *. 1000.) (s.reuse_s *. 1000.) s.hits s.misses s.reused))
 
 let z = Big_int_Z.big_int_of_int
 let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail
@@ -120,22 +143,20 @@ let[@inline] get (a : 'a array) i = if i < 0 || i >= Array.length a then raise B
 (* tables ([Gir.GA]): vectors whose first [len] slots of [data] are the
    table's rows. Only carried tables grow (vec_insert, at a commit); every
    other table is built once (vec_of_list) and never changed. *)
-type 'a vec = { mutable data : 'a array; mutable len : int }
+type 'a vec = { mutable data : 'a array; mutable len : int; mutable stamp : unit ref }
 
-let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; len = Array.length a }
+let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; len = Array.length a; stamp = ref () }
 let[@inline] vlen (v : 'a vec) = v.len
 let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
 
-(* Secondary indexes hold positions, preserving a range fold's original
-   descending order even for unsorted vectors. Ephemerons do not retain dead
-   vectors. vec_insert invalidates before changing a vector (and its hash). *)
-module Vec_indexes = Ephemeron.K1.Make (struct
-  type t = Obj.t
-  let equal a b = a == b
-  let hash = Hashtbl.hash
-end)
-let vec_indexes : ((int, (Obj.t, int array) Hashtbl.t) Hashtbl.t) Vec_indexes.t = Vec_indexes.create 256
-let fold_index v column project key lo hi initial body =
+(* One cache per generated table slot. Lookup uses physical identity rather
+   than hashing table contents. A fresh unit reference invalidates an in-place
+   mutation; stamps remain structurally equal, preserving pure memo equality. *)
+type range_cache = { mutable cached_vector : Obj.t; mutable cached_stamp : unit ref;
+  mutable cached_column : int; mutable cached_index : (Obj.t, int array) Hashtbl.t }
+let make_range_cache () = { cached_vector = Obj.repr (); cached_stamp = ref ();
+  cached_column = -1; cached_index = Hashtbl.create 0 }
+let fold_index cache (v : 'a vec) column project key lo hi initial body =
   if hi <= lo then initial else begin
     if lo < 0 || hi > v.len then raise Bail;
     if hi - lo <= 16 then begin
@@ -145,13 +166,9 @@ let fold_index v column project key lo hi initial body =
       done;
       !result
     end else begin
-    let columns = match Vec_indexes.find_opt vec_indexes (Obj.repr v) with
-      | Some columns -> columns
-      | None -> let columns = Hashtbl.create 2 in
-          Vec_indexes.add vec_indexes (Obj.repr v) columns; columns in
-    let index = match Hashtbl.find_opt columns column with
-      | Some index -> index
-      | None ->
+    let index = if cache.cached_vector == Obj.repr v &&
+        cache.cached_stamp == v.stamp && cache.cached_column = column then cache.cached_index
+      else begin
           let positions = Hashtbl.create (min v.len 1024) in
           for i = v.len - 1 downto 0 do
             let k = Obj.repr (project (Array.unsafe_get v.data i)) in
@@ -160,7 +177,11 @@ let fold_index v column project key lo hi initial body =
           done;
           let index = Hashtbl.create (Hashtbl.length positions) in
           Hashtbl.iter (fun k xs -> Hashtbl.add index k (Array.of_list xs)) positions;
-          Hashtbl.add columns column index; index in
+          cache.cached_vector <- Obj.repr v;
+          cache.cached_stamp <- v.stamp;
+          cache.cached_column <- column;
+          cache.cached_index <- index;
+          index end in
     match Hashtbl.find_opt index (Obj.repr key) with
     | None -> initial
     | Some positions ->
@@ -214,7 +235,7 @@ let vec_insert (cmp : 'a -> 'a -> int) (v : 'a vec) (ins : 'a list) : 'a vec =
   match ins with
   | [] -> v
   | x0 :: _ ->
-      Vec_indexes.remove vec_indexes (Obj.repr v);
+      v.stamp <- ref ();
       let k = List.length ins and n = v.len in
       if n + k > Array.length v.data then begin
         let d = Array.make (max (n + k) (2 * Array.length v.data)) x0 in

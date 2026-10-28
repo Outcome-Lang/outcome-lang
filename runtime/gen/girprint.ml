@@ -205,19 +205,34 @@ let rec concat_args (e : C.ge) : C.ge list =
   | e -> [ e ]
 
 let shared = ref (Girshare.create ())
-let expression_helpers : (int, string) Hashtbl.t = Hashtbl.create 1024
+let expression_helpers : (int * bool, string) Hashtbl.t = Hashtbl.create 1024
 let expression_defs = ref []
+let memo_expressions = ref false
+let index_helpers : (int, string) Hashtbl.t = Hashtbl.create 128
+let index_helper table =
+  match Hashtbl.find_opt index_helpers table with
+  | Some name -> name
+  | None ->
+      let name = fresh "expression_index_" in
+      expression_defs := ("let " ^ name ^ " = Rt.make_range_cache ()\n") :: !expression_defs;
+      Hashtbl.add index_helpers table name;
+      name
 
 let rec expr (ng : int) (env : string list) (e : C.ge) : string =
   let node = Girshare.find !shared e in
   let locals = Girshare.Ints.elements node.locals in
   let globals = Girshare.Ints.elements node.globals in
-  if node.size < 80 || node.uses < 2 || node.glet ||
+  (* A rule's sorted output is independent of sibling rules contributing to
+     the same relation. Cache only closed, immutable rule expressions. *)
+  let cache_rule = !memo_expressions && locals = [] && not node.mutates &&
+    (match e with C.XPrim (C.PSortRows _, [_]) -> true | _ -> false) in
+  if node.size < 80 || (node.uses < 2 && not cache_rule) || node.glet ||
      List.length locals + List.length globals > 16 ||
      List.exists (fun i -> i >= List.length env) locals ||
      List.exists (fun i -> i >= ng) globals then expr_raw ng env e
   else
-    let name = match Hashtbl.find_opt expression_helpers node.id with
+    let key = node.id, !memo_expressions in
+    let name = match Hashtbl.find_opt expression_helpers key with
       | Some name -> name
       | None ->
           let name = fresh "expression_" in
@@ -225,7 +240,14 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
           let inner_env = List.init len (fun i -> if Girshare.Ints.mem i node.locals then "v" ^ string_of_int i else bail) in
           let parameters = List.map (fun i -> "g" ^ string_of_int i) globals @ List.map (fun i -> "v" ^ string_of_int i) locals in
           let body = expr_raw ng inner_env e in
-          Hashtbl.add expression_helpers node.id name;
+          let body = if not cache_rule then body else begin
+            let cache = fresh "expression_cache_" in
+            expression_defs := ("let " ^ cache ^ " : Rt.memo_cell option array = Array.make 1 None\n") :: !expression_defs;
+            "Rt.memo_plain " ^ cache ^ " 0 [|" ^
+              String.concat "; " (List.map (fun p -> "Obj.repr " ^ p) parameters) ^
+              "|] (fun () -> " ^ body ^ ")"
+          end in
+          Hashtbl.add expression_helpers key name;
           expression_defs := ("let[@inline never] " ^ name ^ " " ^ String.concat " " (if parameters = [] then ["()"] else parameters) ^ " = " ^ body ^ "\n") :: !expression_defs;
           name
     in
@@ -268,8 +290,9 @@ and expr_raw (ng : int) (env : string list) (e : C.ge) : string =
       (match (if !indexed_ranges && not (Girshare.find !shared b).mutates then range_index env b else None) with
        | Some (table, n, key) when table < ng ->
            let field = fresh "field" in
-           Printf.sprintf "(let %s = %s in let %s = %s in let %s = %s in Rt.fold_index g%d 1 (fun %s -> %s) %s %s %s %s (fun %s %s -> %s))"
-             xlo (ex lo) xhi (ex hi) xi (ex i) table
+           let cache = index_helper table in
+           Printf.sprintf "(let %s = %s in let %s = %s in let %s = %s in Rt.fold_index %s g%d 1 (fun %s -> %s) %s %s %s %s (fun %s %s -> %s))"
+             xlo (ex lo) xhi (ex hi) xi (ex i) cache table
              (row_pat (List.init n (fun j -> if j = 1 then field else "_"))) field key
              xlo xhi xi k acc (expr ng (k :: acc :: env) b)
        | _ ->
@@ -308,6 +331,7 @@ and expr_raw (ng : int) (env : string list) (e : C.ge) : string =
    those last are table results (wrapped). [None] for a bail, or for a table
    input that is not wrapped. *)
 let run_fn ~slots ~memo b name (p : C.gprog) nr nt nto =
+  memo_expressions := memo;
   let pr fmt = Printf.bprintf b fmt in
   let ng_end = nr + nt + List.length p.C.gp_defs in
   if memo && List.exists (fun e -> (Girshare.find !shared e).mutates) (p.C.gp_main :: p.C.gp_defs)
@@ -371,6 +395,7 @@ let program ~(source : string) ?(carried = []) ?(main = true) ?(slots = false) ?
   counter := 0;
   Hashtbl.clear helpers; helper_defs := [];
   Hashtbl.clear expression_helpers; expression_defs := [];
+  Hashtbl.clear index_helpers;
   shared := Girshare.create ();
   let p = Girshare.program !shared p in
   let carried = List.map (fun (step, load, dump, nr, ns) ->

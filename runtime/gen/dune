@@ -4,7 +4,7 @@
  (name girrt)
  (modules rt)
  (wrapped false)
- (libraries oc_core zarith))
+ (libraries oc_core zarith unix))
 
 (library
  (name girprint)

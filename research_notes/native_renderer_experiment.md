@@ -38,9 +38,20 @@ either failed comparison returns the unchanged accumulator. Bodies that
 mutate tables are excluded. An index on column 1 skips only those failed
 iterations, retains the original body for matches, and visits positions in
 the original descending order. No table-sort assumption is needed. Short
-ranges (at most 16 positions) use a direct scan. Ephemeron caches do not
-retain dead vectors, and in-place insertion invalidates a vector's indexes
-before changing its contents or hash.
+ranges (at most 16 positions) use a direct scan. Each generated table slot
+has one index cache, identified by the vector's physical identity, column
+and mutation stamp. In-place insertion replaces the stamp before changing
+the contents. The stamps are fresh unit references, which remain
+structurally equal so they do not disturb immutable result equality.
+Each cache retains at most one vector and index.
+
+The former global Ephemeron lookup hashed vector contents; similar tables
+collided heavily (one hover profile had 1,842 bindings, 1,024 buckets and a
+240-entry longest chain). Direct per-slot caches remove that lookup. Closed,
+immutable sorted rule results are also memoized, so changing one rule's
+inputs need not recompute its unchanged siblings. All free global inputs
+form the exact cache key; expressions with free locals or mutations are
+excluded. The renderer currently has 1,061 rule caches and 705 index caches.
 
 The native path initially sped up cold renders but recomputed every view
 after every small change. Memoization helped, while indexing helped large
@@ -60,7 +71,10 @@ OL_GEN=1 OLR_GEN=1 OLR_GEN_REQUIRE_NATIVE=1 olr_generated.exe olr.olc TRACE none
 Environment assignment syntax depends on the shell. `OLR_GEN_REQUIRE_NATIVE`
 rejects missing registrations and native bails, preventing accidental timings
 of a fallback evaluator. Startup/generator diagnostics go to stderr.
-`GIR_MEMO_PROFILE=1` reports CPU time and cache hits/misses by definition;
+`GIR_MEMO_PROFILE=1` reports wall time and cache hits/misses by definition,
+separating input equality, computation and result canonicalization;
+`GIR_MEMO_PROFILE_AFTER=N` excludes the first N calls. With profiling off,
+the runtime selects a separate fast path without clocks or statistics.
 `OLGEN_LABELS=PATH` writes the matching definition-to-relation labels during
 generation. Neither diagnostic mode belongs in final timing runs.
 
@@ -72,10 +86,11 @@ page text and remain local. Reports contain only hashes, counts and timings.
 
 Validation includes the existing generated-code/reference tests on eight
 programs, repeated and interleaved memoization tests against GIR semantics
-and language ticks, 40,000 free-variable/sharing checks, and 50,003 indexed
-range/order checks plus insertion invalidation and boundary cases.
+and language ticks, 40,000 free-variable/sharing checks, and 50,007 indexed
+range/order checks plus insertion invalidation, interleaved vectors,
+structural equality and boundary cases.
 
-## Current timings
+## Initial cached/indexed checkpoint (d473b31)
 
 Three alternating rounds after one warmup, with all output multisets checked
 before timing. These are renderer-engine replay totals, not desktop input
@@ -99,6 +114,37 @@ The full Linux Dune test suite passes with OCaml 5.3 Flambda, including all
 61 renderer checks. The targeted Windows generated-code, memoization,
 sharing and index checks also pass. Desktop screenshot/input comparison has
 not yet been run for the native-generated path.
+
+## Direct index caches and rule reuse
+
+Five alternating rounds after one warmup, same two-CPU replay harness and
+655 output multisets checked before timing. Native executable SHA-256:
+`88354cfa1c967fd71d7ed6dba3d5a34e20f55454020d0b1383cb9cc68dd3c927`.
+
+| Recorded trace | Ticks | Current IVM, ms | Native experiment, ms | Reduction |
+|---|---:|---:|---:|---:|
+| Fresh editor, History and Jump | 332 | 8007.7 | 4591.8 | 42.7% |
+| Older History, Jump and inputs | 140 | 1405.9 | 578.5 | 58.9% |
+| Older History with repeated hover | 136 | 1853.6 | 1798.3 | 3.0% |
+| Older History with text changes | 47 | 1335.4 | 645.8 | 51.6% |
+
+These are medians of whole-trace sums. Absolute times were higher than the
+earlier session, including the unchanged reference; compare candidates
+within this run, not milliseconds across the tables. Fresh-trace totals
+ranged from 6769.8 to 8467.9 ms for IVM and 4258.1 to 4999.5 ms for native.
+The reference uses OCaml 4.14/O3 and native uses OCaml 5.3/default Flambda,
+so these remain whole-build comparisons rather than isolated compiler claims.
+
+For the fresh trace, per-tick medians for the two History opens were
+562.7/532.6 ms (IVM) and 135.0/165.1 ms (native); Jump was 558.4/680.6 ms
+and 151.2/124.2 ms. Cold rendering was 870.5 versus 139.0 ms. Those gains
+still mask a steady-hover regression: after the first 20 ticks of the hover
+trace, the median of per-tick medians was 8.9 ms for IVM versus 12.8 ms for
+native. Hover therefore remains an explicit integration blocker.
+
+The full Linux test suite and targeted Windows generator/memo/index checks
+pass after these changes. This is still engine replay, not a measured
+Chromium comparison or proof of native printer correctness.
 
 ## Integration still required
 
