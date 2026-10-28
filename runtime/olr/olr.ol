@@ -865,9 +865,7 @@ pqdecl(q, p, v) :- pqs(q, g, pe, _, _), pgdecl(g, pe, p, v).
 pqdecl(q, x.0, x.1) :- dq(_, _, q, l), x in l.
 
 // the position of the first sub in s, or -1
-fn find_sub(s: str, sub: str) =
-  (fold chars(s) from (len(s), "", -1) with (c, acc) =>
-     let t = c ++ acc.1.0 in (acc.0 - 1, t, if starts_with(t, sub) then acc.0 - 1 else acc.1.1)).1.1.
+fn find_sub(s: str, sub: str) = if s == "" then -1 else find(s, sub).
 
 // the position of the ) that closes s (which starts just after a "(")
 fn close_paren(s: str) =
@@ -887,9 +885,7 @@ fn first_var(s: str) =
    fallback: (if comma < 0 then "" else trim(rest_after(arg, comma + 1))), post: (if j < 0 then "" else rest_after(rest, j + 1))).
 
 // whether a value has a var() (one pass over it)
-fn has_var(v: str) =
-  (fold chars(v) from ("", "", "", false) with (c, acc) =>
-     (c, acc.0, acc.1.0, acc.1.1.1 || (c == "v" && acc.0 == "a" && acc.1.0 == "r" && acc.1.1.0 == "("))).1.1.1.
+fn has_var(v: str) = find(v, "var(") >= 0.
 
 // layout values: a value with a var() goes through up to three substitutions
 // (each distinct value worked out once); one without is final as declared

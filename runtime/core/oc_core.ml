@@ -17956,6 +17956,7 @@ type cexpr =
 | CPair of cexpr * cexpr
 | CFst of cexpr
 | CSnd of cexpr
+| CField of int * bool * cexpr
 | CInl of cexpr
 | CInr of cexpr
 | CCase of cexpr * cexpr * cexpr
@@ -17964,6 +17965,22 @@ type cexpr =
 | CNil
 | CCons of cexpr * cexpr
 | CFold of cexpr * cexpr * cexpr
+
+(** val field_value : int -> bool -> value -> value option **)
+
+let rec field_value n0 first v =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ ->
+    if first
+    then (match v with
+          | VPair (a, _) -> Some a
+          | _ -> None)
+    else Some v)
+    (fun n1 ->
+    match v with
+    | VPair (_, b) -> field_value n1 first b
+    | _ -> None)
+    n0
 
 (** val ceval : value list -> cexpr -> value option **)
 
@@ -18000,6 +18017,10 @@ let rec ceval sv = function
    | Some v -> (match v with
                 | VPair (_, vb) -> Some vb
                 | _ -> None)
+   | None -> None)
+| CField (n0, first, a) ->
+  (match ceval sv a with
+   | Some v -> field_value n0 first v
    | None -> None)
 | CInl a -> (match ceval sv a with
              | Some va -> Some (VInl va)
@@ -18050,6 +18071,22 @@ let rec ceval sv = function
       | None -> None)
    | None -> None)
 
+(** val cfst : cexpr -> cexpr **)
+
+let cfst a = match a with
+| CField (n0, first, base) ->
+  if first then CField (0, true, a) else CField (n0, true, base)
+| _ -> CField (0, true, a)
+
+(** val csnd : cexpr -> cexpr **)
+
+let csnd a = match a with
+| CField (n0, first, base) ->
+  if first
+  then CField ((Stdlib.Int.succ 0), false, a)
+  else CField ((Stdlib.Int.succ n0), false, base)
+| _ -> CField ((Stdlib.Int.succ 0), false, a)
+
 (** val cexp : string list -> expr -> cexpr **)
 
 let rec cexp cx = function
@@ -18060,8 +18097,8 @@ let rec cexp cx = function
 | EUn (o, a) -> CUn (o, (cexp cx a))
 | EBin (o, a, b) -> CBin (o, (cexp cx a), (cexp cx b))
 | EPair (a, b) -> CPair ((cexp cx a), (cexp cx b))
-| EFst a -> CFst (cexp cx a)
-| ESnd a -> CSnd (cexp cx a)
+| EFst a -> cfst (cexp cx a)
+| ESnd a -> csnd (cexp cx a)
 | EInl (_, a) -> CInl (cexp cx a)
 | EInr (_, a) -> CInr (cexp cx a)
 | ECase (a, x, l0, y, r) ->

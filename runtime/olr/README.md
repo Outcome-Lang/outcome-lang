@@ -135,6 +135,31 @@ Chromium needs 13-21, and the Jump dialog about 45 ms where it needs 2.5.
 measurements, where the time goes, and in detail what could close the rest.
 `dune build @olr/runtest` checks the renderer on small pages.
 
+`bench_replay.py` compares builds on recorded renderer ticks. It first
+checks every output of every tick, then alternates timed runs after a
+warmup. It uses the verified incremental evaluator by default; `--fast`
+explicitly selects the unverified evaluator. Keep private page traces
+outside the repository: the JSON report records hashes and timings, not
+page text.
+
+```sh
+python olr/bench_replay.py --tool before/olr_tool.exe \
+  --runner after=after/olr_tool.exe \
+  --program before=before/olr.olc --program after=after/olr.olc \
+  --trace history=history.ticks --rounds 5 --output comparison.json
+```
+
+Use the same compiler and optimization settings for both executables, and
+serialize benchmarks through the machine's benchmark queue when available.
+Replay timings cover the renderer engine; they exclude native drawing and
+browser frame scheduling, so they cannot establish Chromium parity alone.
+
+For a diagnostic breakdown, run `olr_tool` with `OL_IVM=1 OLR_INCR=1
+OLR_IVM_PROFILE=13` to profile incremental tick 13. The extra pass reports
+each stratum's evaluation and delta time, allocated words, and GC counts.
+It warms caches before the ordinary tick: do not use that tick's timing
+as a benchmark sample. It does not profile the initial cold tick.
+
 ## Not done (yet)
 
 Text selection outside terminals, `title` tooltips, transitions, images

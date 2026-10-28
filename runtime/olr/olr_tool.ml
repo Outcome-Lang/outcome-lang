@@ -8,6 +8,56 @@ module C = Oc_core
 
 let read_file f = In_channel.with_open_bin f In_channel.input_all
 
+(* Profile one incremental tick without changing the verified evaluator.
+   This mirrors only its stratum scheduling and calls the core's own
+   stratum_ivm for every step. The actual replay still uses ist_tick below.
+   OLR_IVM_PROFILE=N selects a one-based tick; its timings are diagnostic,
+   not benchmark samples (this extra pass warms the caches). *)
+let profile_ivm (state : C.ist) inputs =
+  match state.C.ist_c with
+  | C.COld (ps, Some previous) -> (
+      match ps.C.ps_dirty with
+      | None -> ()
+      | Some dirty ->
+          let cp = state.C.ist_cplan in
+          let changed = C.rs_of (C.fact_rels inputs @ dirty) in
+          let rec go index plans dirty_strata dirty_rels current deltas =
+            match plans with
+            | [] -> ()
+            | (sp, rules) :: rest ->
+                if not (C.NatSet.mem index dirty_strata) then
+                  go (index + 1) rest dirty_strata dirty_rels current deltas
+                else begin
+                  let gc0 = Gc.quick_stat () in
+                  let start = Unix.gettimeofday () in
+                  match C.stratum_ivm state.C.ist_fuel sp rules previous dirty_rels current
+                          (C.cdl previous current deltas) with
+                  | None -> failwith "profile: out of fuel"
+                  | Some updated ->
+                      let evaluated = Unix.gettimeofday () in
+                      let changed_heads = List.filter
+                        (fun r -> not (C.facts_eqb (C.rfacts current r) (C.rfacts updated r))) sp.C.sp_heads in
+                      let next_dirty = C.ds_add cp.C.cp_rd changed_heads dirty_strata in
+                      let next_rels = C.rs_add_all changed_heads dirty_rels in
+                      let next_deltas = List.map (fun h -> h, C.dl1s previous updated h) (C.uniq changed_heads) @ deltas in
+                      let finished = Unix.gettimeofday () in
+                      let gc1 = Gc.quick_stat () in
+                      let total = (finished -. start) *. 1000. in
+                      if total >= 0.3 then
+                        Printf.printf "  ivm %.3f eval %.3f delta %.3f heads %s facts %d alloc_words %.0f minor %d major %d\n%!"
+                          total ((evaluated -. start) *. 1000.) ((finished -. evaluated) *. 1000.)
+                          (String.concat "," (C.uniq sp.C.sp_heads))
+                          (List.fold_left (fun n h -> n + List.length (C.rfacts updated h)) 0 (C.uniq sp.C.sp_heads))
+                          (gc1.Gc.minor_words +. gc1.Gc.major_words -. gc1.Gc.promoted_words
+                           -. gc0.Gc.minor_words -. gc0.Gc.major_words +. gc0.Gc.promoted_words)
+                          (gc1.Gc.minor_collections - gc0.Gc.minor_collections)
+                          (gc1.Gc.major_collections - gc0.Gc.major_collections);
+                      go (index + 1) rest next_dirty next_rels updated next_deltas
+                end
+          in
+          go 0 cp.C.cp_strata (C.ds_of cp.C.cp_rd changed) changed (C.rm_add inputs ps.C.ps_map) [])
+  | _ -> ()
+
 let rec show (v : C.value) =
   match v with
   | C.VUnit -> "()"
@@ -119,6 +169,7 @@ let () =
       in
       let st = ref a.Olart.init in
       let ist = ref None in
+      let ivm_profile = Option.bind (Sys.getenv_opt "OLR_IVM_PROFILE") int_of_string_opt in
       let fast = ref None in
       let ticks = match Olart.of_string ("(" ^ read_file ticks ^ ")") with Olart.L l -> l | _ -> [] in
       List.iteri
@@ -126,6 +177,9 @@ let () =
           let facts = match t with Olart.L l -> List.map (function Olart.L (Olart.A r :: vs) -> (r, List.map Olart.sx_value vs) | f -> Olart.sx_fact f) l | _ -> [] in
           let rid = C.VInt (Z.of_int (i + 1)) in
           let inputs = List.map (fun (r, vs) -> (Olart.intern r, rid :: vs)) facts in
+          (match ivm_profile, !ist with
+           | Some n, Some state when n = i + 1 -> profile_ivm state inputs
+           | _ -> ());
           (* OLR_PROFILE=1: each stratum timed on its own (run_strata, the
              plain evaluation, which tick's indexed one agrees with) *)
           if Sys.getenv_opt "OLR_PROFILE" <> None then begin

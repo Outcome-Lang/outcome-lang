@@ -5,7 +5,7 @@ Status (2026-10-27). olr (`runtime/olr/`) draws ol-desktop apps natively
 the WebView2 path (Chromium) on terminol, what was done to get there, where
 the time goes now, and, in detail, what could close the rest of the gap.
 
-Branches (all local, nothing pushed):
+Worktrees used for this work (`renderer-ivm` is now published on origin):
 
 - `renderer-levels` (worktree `messin/outcome-lang-renderer`): olr itself,
   its host (`runtime/desktop/`), the generator of its level relations
@@ -13,6 +13,77 @@ Branches (all local, nothing pushed):
 - `renderer-ivm` (worktree `messin/outcome-lang-rivm`): `main` with the IVM
   evaluator work, `renderer-levels` merged in, and the unverified fast
   evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
+
+## Update (2026-10-27): measured optimizations in the verified evaluator
+
+The card flex-column minimum fix is published as `efcdb6a`. The next round
+keeps the verified evaluator as the default and retains two changes:
+
+- CSS substring, character-search and `var()` helpers use the language's
+  existing byte-string primitives, preserving their boundary behavior.
+  This avoids allocating a list and interpreting a fold for each scan.
+- `Plan.cexp` collapses record projections into `CField`: one tail walk
+  followed by the selected field. Previously each nested projection
+  interpreted another expression and allocated an option. `cfst_correct`,
+  `csnd_correct` and the updated `cexp_correct` prove exact agreement,
+  including malformed records and missing values. The extracted core is
+  regenerated from these proofs; no new trusted realization or axiom.
+
+Matched Windows builds on an i5-13600KF, OCaml 4.14 Flambda, Dune release
+profile and `OCAMLPARAM=_,O3=1`; five alternating rounds after a warmup,
+serialized through benchq on logical CPUs 0 and 1. Before is `efcdb6a`;
+after includes both changes. These are **engine replay times**, not
+input-to-screen latency or a fresh Chromium comparison.
+
+| Recorded workload | Ticks | Before total ms | After total ms | Reduction |
+|---|---:|---:|---:|---:|
+| History, Jump and input sequence | 140 | 985.9 | 883.0 | 10.4% |
+| History and repeated row hover | 136 | 1173.6 | 1104.7 | 5.9% |
+| History and individual text updates | 47 | 952.1 | 922.0 | 3.2% |
+
+Totals are medians of per-run totals. Per-tick medians in the first
+workload: initialization 297.3 -> 261.7 ms, first History open 174.9 ->
+162.1 ms, second History open 183.0 -> 153.0 ms. This is useful progress,
+but the large-update gap to Chromium in the earlier measurements below
+remains substantial. A separate matched release build without `O3`
+also improved aggregate replay time, by 3.8-6.4%.
+
+Validation: all outputs match on all 323 recorded ticks before timing;
+all 52 renderer checks pass; 122,733 projection cases agree with the
+reference interpreter on both Windows and Linux; the full Linux Dune
+test suite passes. The Windows full-suite attempt encountered fork and
+file-lock limitations, so it is not reported as passing. Rocq rebuilt
+the dependent incremental evaluators and extraction; `Print Assumptions`
+for `cexp_correct`, `plan_out_eq`, `citick_spec` and `ist_tick_spec` says
+each is closed under the global context.
+
+The new `runtime/olr/bench_replay.py` checks output equality, alternates
+variants, supports separate runtime executables via `--runner`, and
+records hashes, individual samples and medians in JSON. Raw traces contain
+private page text and are kept outside the repository. `OLR_IVM_PROFILE=N`
+in `olr_tool` provides an incremental stratum breakdown, including
+allocation and GC counts, without changing the evaluator; its extra pass
+is diagnostic and must not be used for benchmark timing.
+
+A live 52-step pilot on the current Terminol build is less conclusive:
+History's largest native update improved by about 3-4%, but Jump timings
+and peak managed heap varied between runs. Do not extrapolate the replay
+percentage to the whole application or claim a stable memory reduction.
+The browser measurement now starts at `olhost._result`, before DOM
+patching, through the next frame/task; the earlier MutationObserver timer
+omitted patch work. WebView2 155.0.4283.62 measured 6.6/16.3 ms for its two
+History updates and 1.9/6.0 ms for Jump. Native large updates remain much
+slower. These offscreen timings are scheduling/rendering proxies, not
+measurements of pixels presented to the monitor. The next step is a new
+renderer-input capture of the current application, since the older replay
+workloads underrepresent its live cost.
+
+Experiments removed after measurement: a flattened child-frame relation,
+shared text/glyph relations, per-property maximum-rank cascade grouping,
+independent provisional flex frames, ASCII/trim fast paths, a separate
+forced-break relation, and physical-identity value comparison. Their gains
+were inconsistent or other workloads regressed. Keep those results in
+mind before retrying the same approaches.
 
 ## Update (2026-10-27, later): style sharing and after
 

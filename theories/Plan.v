@@ -69,6 +69,7 @@ Inductive cexpr : Type :=
 | CPair (a b : cexpr)
 | CFst (a : cexpr)
 | CSnd (a : cexpr)
+| CField (n : nat) (first : bool) (a : cexpr)
 | CInl (a : cexpr)
 | CInr (a : cexpr)
 | CCase (a l r : cexpr)     (* [l], [r] see the payload at slot 0 *)
@@ -77,6 +78,25 @@ Inductive cexpr : Type :=
 | CNil
 | CCons (h t : cexpr)
 | CFold (l i b : cexpr).    (* [b] sees the element at slot 0, the accumulator at 1 *)
+
+(** A record is a right-nested pair. Walk its tail without allocating an
+    option at every projection, then select the field (or the tail itself).
+    Ill-typed values still fail at exactly the same point. *)
+Fixpoint field_value (n : nat) (first : bool) (v : value) : option value :=
+  match n with
+  | 0 => if first then match v with VPair a _ => Some a | _ => None end else Some v
+  | S n => match v with VPair _ b => field_value n first b | _ => None end
+  end.
+
+Lemma field_value_fst : forall n v,
+  field_value n true v =
+    match field_value n false v with Some (VPair a _) => Some a | _ => None end.
+Proof. induction n; intros v; destruct v; cbn; auto. Qed.
+
+Lemma field_value_snd : forall n v,
+  field_value (S n) false v =
+    match field_value n false v with Some (VPair _ b) => Some b | _ => None end.
+Proof. induction n; intros v; destruct v; cbn; auto. apply IHn. Qed.
 
 Fixpoint ceval (sv : list value) (e : cexpr) : option value :=
   match e with
@@ -96,6 +116,7 @@ Fixpoint ceval (sv : list value) (e : cexpr) : option value :=
       end
   | CFst a => match ceval sv a with Some (VPair va _) => Some va | _ => None end
   | CSnd a => match ceval sv a with Some (VPair _ vb) => Some vb | _ => None end
+  | CField n first a => match ceval sv a with Some v => field_value n first v | None => None end
   | CInl a => match ceval sv a with Some va => Some (VInl va) | None => None end
   | CInr a => match ceval sv a with Some va => Some (VInr va) | None => None end
   | CCase a l r =>
@@ -134,6 +155,30 @@ Fixpoint ceval (sv : list value) (e : cexpr) : option value :=
       end
   end.
 
+Definition cfst (a : cexpr) : cexpr :=
+  match a with CField n false base => CField n true base | _ => CField 0 true a end.
+
+Definition csnd (a : cexpr) : cexpr :=
+  match a with CField n false base => CField (S n) false base | _ => CField 1 false a end.
+
+Lemma cfst_correct : forall a sv,
+  ceval sv (cfst a) = match ceval sv a with Some (VPair v _) => Some v | _ => None end.
+Proof.
+  intros a sv. destruct a; cbn [cfst]; try reflexivity.
+  destruct first; cbn [cfst ceval field_value].
+  - destruct (ceval sv a) as [v|]; [destruct (field_value n true v) as [[]|] |]; reflexivity.
+  - destruct (ceval sv a) as [v|]; [apply field_value_fst | reflexivity].
+Qed.
+
+Lemma csnd_correct : forall a sv,
+  ceval sv (csnd a) = match ceval sv a with Some (VPair _ v) => Some v | _ => None end.
+Proof.
+  intros a sv. destruct a; cbn [csnd]; try reflexivity.
+  destruct first; cbn [csnd ceval field_value].
+  - destruct (ceval sv a) as [v|]; [destruct (field_value n true v) as [[]|] |]; reflexivity.
+  - destruct (ceval sv a) as [v|]; [apply field_value_snd | reflexivity].
+Qed.
+
 Fixpoint cexp (cx : list string) (e : expr) : cexpr :=
   match e with
   | EVar x => match slot_of cx x with Some i => CVar i | None => CNone end
@@ -141,8 +186,8 @@ Fixpoint cexp (cx : list string) (e : expr) : cexpr :=
   | EUn o a => CUn o (cexp cx a)
   | EBin o a b => CBin o (cexp cx a) (cexp cx b)
   | EPair a b => CPair (cexp cx a) (cexp cx b)
-  | EFst a => CFst (cexp cx a)
-  | ESnd a => CSnd (cexp cx a)
+  | EFst a => cfst (cexp cx a)
+  | ESnd a => csnd (cexp cx a)
   | EInl _ a => CInl (cexp cx a)
   | EInr _ a => CInr (cexp cx a)
   | ECase a x l y r => CCase (cexp cx a) (cexp (x :: cx) l) (cexp (y :: cx) r)
@@ -165,8 +210,8 @@ Proof.
   - rewrite IHa by exact H. reflexivity.
   - rewrite IHa, IHb by exact H. reflexivity.
   - rewrite IHa, IHb by exact H. reflexivity.
-  - rewrite IHa by exact H. reflexivity.
-  - rewrite IHa by exact H. reflexivity.
+  - rewrite cfst_correct, IHa by exact H. reflexivity.
+  - rewrite csnd_correct, IHa by exact H. reflexivity.
   - rewrite IHa by exact H. reflexivity.
   - rewrite IHa by exact H. reflexivity.
   - rewrite IHa by exact H. destruct (eval (combine cx sv) a) as [[]|]; try reflexivity.

@@ -5283,6 +5283,7 @@ type cexpr =
 | CPair of cexpr * cexpr
 | CFst of cexpr
 | CSnd of cexpr
+| CField of int * bool * cexpr
 | CInl of cexpr
 | CInr of cexpr
 | CCase of cexpr * cexpr * cexpr
@@ -5292,7 +5293,13 @@ type cexpr =
 | CCons of cexpr * cexpr
 | CFold of cexpr * cexpr * cexpr
 
+val field_value : int -> bool -> value -> value option
+
 val ceval : value list -> cexpr -> value option
+
+val cfst : cexpr -> cexpr
+
+val csnd : cexpr -> cexpr
 
 val cexp : string list -> expr -> cexpr
 
