@@ -4,7 +4,7 @@
 (executable
  (name olr_tool)
  (modules olr_tool)
- (libraries oc_core olart olfast zarith unix str))
+ (libraries oc_core olart olfast zarith unix str girclock))
 
 ; Opt-in native GIR experiment. Keep generated code out of ordinary builds.
 (library
@@ -18,7 +18,7 @@
  (name olr_generated)
  (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
  (modules olr_generated)
- (libraries oc_core olart olfast olr_nativegen gir_hook zarith unix str))
+ (libraries oc_core olart olfast olr_nativegen gir_hook zarith unix str girclock))
 
 (rule
  (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))

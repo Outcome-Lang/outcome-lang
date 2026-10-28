@@ -146,10 +146,10 @@ let () =
         match gen with
         | None -> None
         | Some m -> (
-            let t0 = Unix.gettimeofday () in
+            let t0 = Girclock.now () in
             let k = if m = "h" then C.genh_checked 100_000 a.Olart.prog else C.genc 100_000 a.Olart.prog in
             Printf.eprintf "gen: %s (%.0f ms)
-%!" (if k = None then "not covered" else "ok") ((Unix.gettimeofday () -. t0) *. 1000.);
+%!" (if k = None then "not covered" else "ok") ((Girclock.now () -. t0) *. 1000.);
             match k with
             | Some k ->
                 if require_native then
@@ -176,11 +176,11 @@ let () =
             let times =
               List.map
                 (fun s ->
-                  let t = Unix.gettimeofday () in
+                  let t = Girclock.now () in
                   (match C.run_strata_p 100_000 [ s ] (fst !cur) [] (snd !cur) with
                    | Some r -> cur := r
                    | None -> ());
-                  ((Unix.gettimeofday () -. t) *. 1000., String.concat "," (List.sort_uniq compare (C.heads s))))
+                  ((Girclock.now () -. t) *. 1000., String.concat "," (List.sort_uniq compare (C.heads s))))
                 a.Olart.prog.C.strata
             in
             List.iter (fun (ms, h) -> if ms >= 0.5 then Printf.printf "  %6.1f ms  %s
@@ -194,21 +194,21 @@ let () =
             if not fast_on then None
             else begin
               let fe = match !fast with Some fe -> fe | None -> let fe = Olfast.Fast.create a.Olart.prog a.Olart.init in fast := Some fe; fe in
-              let t0 = Unix.gettimeofday () in
+              let t0 = Girclock.now () in
               let out = Olfast.Fast.tick fe inputs in
               if Sys.getenv_opt "OLR_FASTDBG" <> None && i < 1 then
                 List.iter (fun (k, n) -> Printf.printf "  size %s %d
 " k n) (Olfast.Fast.sizes fe);
-              Some (out, (Unix.gettimeofday () -. t0) *. 1000.)
+              Some (out, (Girclock.now () -. t0) *. 1000.)
             end
           in
           let gen_out =
             match (gk, !gtabs) with
             | Some k, Some tabs ->
                 let gc0 = if gc_profile then Some (Gc.quick_stat ()) else None in
-                let t0 = Unix.gettimeofday () in
+                let t0 = Girclock.now () in
                 let r = C.genc_tick k tabs inputs in
-                let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+                let ms = (Girclock.now () -. t0) *. 1000. in
                 report_gc (i + 1) gc0;
                 (match r with
                  | Some (((tabs', _), _), out) -> gtabs := Some tabs'; Some (out, ms)
@@ -218,14 +218,14 @@ let () =
           let fast_out = match gen_out with Some _ -> gen_out | None -> fast_out in
           match fast_out with
           | Some (out, ms) when Sys.getenv_opt "OLR_FASTCHK" = None ->
-              Printf.printf "tick %d: %.1f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out) 0;
+              Printf.printf "tick %d: %.3f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out) 0;
               List.iter
                 (fun ((r, vs) : C.fact) ->
                   if rels = [] || List.mem r rels then Printf.printf "  %s(%s)\n" r (String.concat ", " (List.map show vs)))
                 out
           | _ ->
           let gc0 = if gc_profile then Some (Gc.quick_stat ()) else None in
-          let t0 = Unix.gettimeofday () in
+          let t0 = Girclock.now () in
           let result =
             if Sys.getenv_opt "OLR_INCR" = None then C.tick 100_000 a.Olart.prog !st inputs
             else begin
@@ -239,7 +239,7 @@ let () =
           match result with
           | None -> Printf.printf "tick %d: out of fuel\n" (i + 1)
           | Some (st', out) ->
-              let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+              let ms = (Girclock.now () -. t0) *. 1000. in
               report_gc (i + 1) gc0;
               st := st';
               if sizes then begin
@@ -249,7 +249,7 @@ let () =
                 List.iter (fun (r, n) -> Printf.printf "  #%s %d
 " r n) l
               end;
-              Printf.printf "tick %d: %.1f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out)
+              Printf.printf "tick %d: %.3f ms, %d outputs, %d state facts\n" (i + 1) ms (List.length out)
                 (List.length st');
               (match fast_out with
                | Some (fout, fms) ->

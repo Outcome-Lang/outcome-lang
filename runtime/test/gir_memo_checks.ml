@@ -98,3 +98,71 @@ let () =
   for _ = 1 to 100000 do ignore (Rt.memo_slots_plain projected 0 columns globals compute : int) done;
   Printf.printf "Caller key allocation: direct %.0f, projected %.0f bytes for 100000 hits\n%!"
     direct_bytes (Gc.allocated_bytes () -. before)
+
+let () =
+  let check memo =
+    let cells = Array.make 1 Rt.empty_bank in
+    let columns = [|1|] and globals = [|Obj.repr 999; Obj.repr 1|] in
+    let calls = ref 0 in
+    let compute () = incr calls; [Obj.obj globals.(1)] in
+    let first = memo cells 0 columns globals compute in
+    let bank = cells.(0) in
+    assert (first = [1] && !calls = 1);
+    globals.(0) <- Obj.repr 88;
+    assert (memo cells 0 columns globals compute == first && cells.(0) == bank);
+    globals.(1) <- Obj.repr 2;
+    let second = memo cells 0 columns globals compute in
+    assert (second = [2] && !calls = 2);
+    globals.(1) <- Obj.repr 1;
+    assert (memo cells 0 columns globals (fun () -> failwith "older variant recomputed") == first);
+    assert (Option.get cells.(0).Girmemo.recent == Option.get bank.Girmemo.recent);
+    globals.(1) <- Obj.repr 3;
+    let previous = cells.(0) in
+    (match memo cells 0 columns globals (fun () -> raise Rt.Bail) with
+     | _ -> failwith "variant cache swallowed bail"
+     | exception Rt.Bail -> ());
+    assert (cells.(0) == previous);
+    ignore (memo cells 0 columns globals compute : int list);
+    assert (!calls = 3);
+    globals.(1) <- Obj.repr 2;
+    ignore (memo cells 0 columns globals compute : int list);
+    assert (!calls = 4); (* key 2 was evicted after promoting 1 and inserting 3 *)
+    for i = 0 to 999 do
+      globals.(1) <- Obj.repr (2 + i mod 2);
+      assert (memo cells 0 columns globals compute = [2 + i mod 2])
+    done;
+    assert (!calls = 4);
+    let cells = Array.make 1 Rt.empty_bank in
+    globals.(1) <- Obj.repr 1;
+    let value = memo cells 0 columns globals (fun () -> [7]) in
+    globals.(1) <- Obj.repr 2;
+    assert (memo cells 0 columns globals (fun () -> [7]) == value);
+    globals.(1) <- Obj.repr 1;
+    assert (memo cells 0 columns globals (fun () -> failwith "canonical older hit missed") == value)
+  in
+  check Rt.memo_variants_plain;
+  check Rt.memo_variants_profiled;
+  check (fun cells index columns globals compute ->
+    Rt.memo_variants_direct cells index (Rt.memo_capture_slots columns globals) compute);
+  print_endline "Two variants: promotion, bounded eviction, failure atomicity, equal-result reuse and alternating keys passed"
+
+let () =
+  let check memo =
+    let cells = Array.make 1 Rt.empty_bank and columns = [|0|] in
+    let globals = [|Obj.repr [|1; 2; 3|]|] in
+    let first = memo cells 0 columns globals (fun () -> [11]) in
+    globals.(0) <- Obj.repr (Array.init 3 (fun i -> i + 1));
+    assert (memo cells 0 columns globals (fun () -> failwith "equal snapshot recomputed") == first);
+    assert ((Option.get cells.(0).Girmemo.recent).Girmemo.inputs.(0) == globals.(0));
+    globals.(0) <- Obj.repr [|4; 5; 6|];
+    ignore (memo cells 0 columns globals (fun () -> [22]) : int list);
+    globals.(0) <- Obj.repr (Array.init 3 (fun i -> i + 1));
+    assert (memo cells 0 columns globals (fun () -> failwith "equal older snapshot recomputed") == first);
+    assert ((Option.get cells.(0).Girmemo.recent).Girmemo.inputs.(0) == globals.(0));
+    let old = cells.(0) in
+    assert (memo cells 0 columns globals (fun () -> failwith "physical hit recomputed") == first);
+    assert (cells.(0) == old)
+  in
+  check Rt.memo_variants_plain;
+  check Rt.memo_variants_profiled;
+  print_endline "Variant keys: equal snapshots refresh references; physical hits preserve the cache cell"

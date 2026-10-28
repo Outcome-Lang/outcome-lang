@@ -101,3 +101,115 @@ Print Assumptions memo_update_hit.
 Print Assumptions memo_projected_sound.
 Print Assumptions memo_projected_hit.
 Print Assumptions memo_projected_identity.
+
+(** Two retained variants. A hit on the older key promotes that entry;
+    a miss keeps the most recent entry and evicts only the older one. *)
+Record memo_bank (K V : Type) := bank {
+  recent : option (memo_entry K V);
+  previous : option (memo_entry K V)
+}.
+Arguments bank {K V} _ _.
+Arguments recent {K V} _.
+Arguments previous {K V} _.
+
+Definition bank_valid {K V} (f : K -> V) (b : memo_bank K V) : Prop :=
+  memo_valid f (recent b) /\ memo_valid f (previous b).
+
+Definition memo_matches {C Q K V} (same_key : C -> Q -> K -> bool)
+    (context : C) (query : Q) (e : option (memo_entry K V)) : bool :=
+  match e with Some e => same_key context query (inputs e) | None => false end.
+
+Definition memo_bank_update {C Q K V W}
+    (same_key : C -> Q -> K -> bool) (same_result : V -> V -> bool)
+    (context : C) (query : Q) (old : memo_bank K V)
+    (capture : C -> Q -> K) (box : W -> V) (compute : unit -> W) : memo_bank K V :=
+  if memo_matches same_key context query (recent old) then old else
+  if memo_matches same_key context query (previous old)
+  then bank (previous old) (recent old)
+  else bank (memo_projected (fun _ _ _ => false) same_result context query (recent old) capture box compute)
+            (recent old).
+
+Theorem memo_bank_sound : forall C Q K V W (f : K -> V)
+    same_key same_result (context : C) (query : Q) old capture (box : W -> V) compute,
+  (forall q k, same_key context q k = true -> capture context q = k) ->
+  (forall a b, same_result a b = true -> a = b) ->
+  bank_valid f old -> box (compute tt) = f (capture context query) ->
+  exists entry,
+    recent (memo_bank_update same_key same_result context query old capture box compute) = Some entry /\
+    result entry = f (capture context query) /\
+    bank_valid f (memo_bank_update same_key same_result context query old capture box compute).
+Proof.
+  intros C Q K V W f same_key same_result context query old capture box compute HK HV [HR HP] HC.
+  unfold memo_bank_update.
+  destruct (memo_matches same_key context query (recent old)) eqn:ER.
+  - destruct (recent old) as [e|] eqn:E; cbn [memo_matches] in ER; try discriminate.
+    exists e. apply HK in ER. cbn [memo_valid] in HR.
+    split; [reflexivity|]. split; [rewrite ER; exact HR|].
+    split; [rewrite E; exact HR|exact HP].
+  - destruct (memo_matches same_key context query (previous old)) eqn:EP.
+    + destruct (previous old) as [e|] eqn:E; cbn [memo_matches] in EP; try discriminate.
+      exists e. apply HK in EP. cbn [memo_valid] in HP.
+      cbn [recent bank_valid previous]. split; [reflexivity|].
+      split; [rewrite EP; exact HP|]. split; assumption.
+    + destruct (memo_projected_sound C Q K V W f (fun _ _ _ => false) same_result context query
+        (recent old) capture box compute (fun q k H => False_rect _ (Bool.diff_false_true H)) HV HR HC) as [e [E [HE Hvalid]]].
+      rewrite E. exists e. split; [reflexivity|].
+      split; [exact HE|]. split; [exact Hvalid|exact HR].
+Qed.
+
+Theorem memo_bank_recent_hit : forall C Q K V W same_key same_result
+    (context : C) (query : Q) (old : memo_bank K V) capture (box : W -> V) compute,
+  memo_matches same_key context query (recent old) = true ->
+  memo_bank_update same_key same_result context query old capture box compute = old.
+Proof. intros. unfold memo_bank_update. rewrite H. reflexivity. Qed.
+
+Theorem memo_bank_previous_hit : forall C Q K V W same_key same_result
+    (context : C) (query : Q) (old : memo_bank K V) capture (box : W -> V) compute,
+  memo_matches same_key context query (recent old) = false ->
+  memo_matches same_key context query (previous old) = true ->
+  memo_bank_update same_key same_result context query old capture box compute =
+    bank (previous old) (recent old).
+Proof. intros. unfold memo_bank_update. rewrite H, H0. reflexivity. Qed.
+
+Print Assumptions memo_bank_sound.
+Print Assumptions memo_bank_recent_hit.
+Print Assumptions memo_bank_previous_hit.
+
+
+(** A structurally equal hit can still refer to a different heap snapshot.
+    Refresh its key to the current representatives, so future hits need not
+    repeatedly walk those equal structures. The representative predicate
+    controls allocation only and needs no semantic equality assumption. *)
+Definition memo_bank_refresh {C Q K V W}
+    (same_key : C -> Q -> K -> bool) (same_result : V -> V -> bool)
+    (same_representative : C -> Q -> K -> bool)
+    (context : C) (query : Q) (old : memo_bank K V)
+    (capture : C -> Q -> K) (box : W -> V) (compute : unit -> W) : memo_bank K V :=
+  let next := memo_bank_update same_key same_result context query old capture box compute in
+  match recent next with
+  | None => next
+  | Some e => if same_representative context query (inputs e) then next
+      else bank (Some (entry (capture context query) (result e))) (previous next)
+  end.
+
+Theorem memo_bank_refresh_sound : forall C Q K V W (f : K -> V)
+    same_key same_result same_representative (context : C) (query : Q) old capture (box : W -> V) compute,
+  (forall q k, same_key context q k = true -> capture context q = k) ->
+  (forall a b, same_result a b = true -> a = b) ->
+  bank_valid f old -> box (compute tt) = f (capture context query) ->
+  exists e,
+    recent (memo_bank_refresh same_key same_result same_representative context query old capture box compute) = Some e /\
+    result e = f (capture context query) /\
+    bank_valid f (memo_bank_refresh same_key same_result same_representative context query old capture box compute).
+Proof.
+  intros C Q K V W f same_key same_result same_representative context query old capture box compute HK HV HB HC.
+  destruct (memo_bank_sound C Q K V W f same_key same_result context query old capture box compute
+    HK HV HB HC) as [e [E [HE [HR HP]]]].
+  unfold memo_bank_refresh. rewrite E.
+  destruct (same_representative context query (inputs e)).
+  - exists e. split; [exact E|]. split; [exact HE|]. split; assumption.
+  - exists (entry (capture context query) (result e)).
+    split; [reflexivity|]. split; [exact HE|]. split; [exact HE|exact HP].
+Qed.
+
+Print Assumptions memo_bank_refresh_sound.

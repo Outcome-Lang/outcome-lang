@@ -8,7 +8,7 @@
 
 exception Bail
 
-(* One result per pure definition. The printer enables this only for the
+(* Bounded caches of pure definitions. The printer enables these only for the
    immutable carried-state path; inputs and outputs must never be mutated.
    Equality is exact (no hashes), and a raised Bail never populates a cell. *)
 open Girmemo
@@ -30,6 +30,10 @@ let memo_same_slots columns globals inputs =
   let n = Array.length columns in
   n = Array.length inputs &&
   Girindexreuse.same_selected Array.unsafe_get Array.unsafe_get memo_same n inputs globals columns
+let memo_same_physical_slots columns globals inputs =
+  let n = Array.length columns in
+  n = Array.length inputs &&
+  Girindexreuse.same_selected Array.unsafe_get Array.unsafe_get (==) n inputs globals columns
 let memo_capture_slots columns globals =
   let n = Array.length columns in
   let inputs = Array.make n (Obj.repr ()) in
@@ -53,24 +57,24 @@ let memo_profiled_with same_key capture context cells index query compute =
   if memo_profile && index = 0 then incr memo_tick;
   let profiling = memo_profile && !memo_tick > memo_profile_after in
   let allocated = if profiling && memo_alloc_profile then Gc.allocated_bytes () else 0. in
-  let started = if profiling then Unix.gettimeofday () else 0. in
+  let started = if profiling then Girclock.now () else 0. in
   let previous = cells.(index) in
   let hit = ref false and reused = ref false in
   let compared = ref started and computed = ref started in
   let same_inputs context query inputs =
     hit := same_key context query inputs;
-    if profiling then begin compared := Unix.gettimeofday (); computed := !compared end;
+    if profiling then begin compared := Girclock.now (); computed := !compared end;
     !hit in
   let same_result a b = reused := memo_same a b; !reused in
   let compute () =
     let boxed = Obj.repr (compute ()) in
-    if profiling then computed := Unix.gettimeofday ();
+    if profiling then computed := Girclock.now ();
     boxed in
   let next = Girmemo.memo_projected same_inputs same_result context query previous capture Fun.id compute in
   if next != previous then cells.(index) <- next;
   let result = match next with Some cell -> cell.result | None -> assert false in
   if profiling then begin
-    let finished = Unix.gettimeofday () in
+    let finished = Girclock.now () in
     let allocated = if memo_alloc_profile then Gc.allocated_bytes () -. allocated else 0. in
     let stat = match Hashtbl.find_opt memo_stats index with
       | Some stat -> stat
@@ -91,7 +95,58 @@ let memo_profiled cells index inputs compute =
 let memo_slots_profiled cells index columns globals compute =
   memo_profiled_with memo_same_slots memo_capture_slots columns cells index globals compute
 let memo = if memo_profile then memo_profiled else memo_plain
-let memo_slots = if memo_profile then memo_slots_profiled else memo_slots_plain
+type memo_bank = (Obj.t array, Obj.t) Girmemo.memo_bank
+let empty_bank = { recent = None; previous = None }
+let memo_variants_direct cells index inputs compute =
+  let old = cells.(index) in
+  let next = Girmemo.memo_bank_update memo_direct_key memo_same () inputs old
+    memo_direct_capture Obj.repr compute in
+  if next != old then cells.(index) <- next;
+  match next.recent with Some cell -> Obj.obj cell.result | None -> assert false
+let memo_variants_plain cells index columns globals compute =
+  let old = cells.(index) in
+  let next = Girmemo.memo_bank_refresh memo_same_slots memo_same memo_same_physical_slots columns globals old
+    memo_capture_slots Obj.repr compute in
+  if next != old then cells.(index) <- next;
+  match next.recent with Some cell -> Obj.obj cell.result | None -> assert false
+let memo_variants_profiled cells index columns globals compute =
+  if memo_profile && index = 0 then incr memo_tick;
+  let profiling = memo_profile && !memo_tick > memo_profile_after in
+  let allocated = if profiling && memo_alloc_profile then Gc.allocated_bytes () else 0. in
+  let started = if profiling then Girclock.now () else 0. in
+  let old = cells.(index) in
+  let hit = ref false and reused = ref false in
+  let compared = ref started and computed = ref started in
+  let same_key columns globals inputs =
+    let same = memo_same_slots columns globals inputs in
+    if same then hit := true;
+    if profiling then begin compared := Girclock.now (); computed := !compared end;
+    same in
+  let same_result a b = reused := memo_same a b; !reused in
+  let compute () =
+    let boxed = Obj.repr (compute ()) in
+    if profiling then computed := Girclock.now ();
+    boxed in
+  let next = Girmemo.memo_bank_refresh same_key same_result memo_same_physical_slots columns globals old
+    memo_capture_slots Fun.id compute in
+  if next != old then cells.(index) <- next;
+  let result = match next.recent with Some cell -> cell.result | None -> assert false in
+  if profiling then begin
+    let finished = Girclock.now () in
+    let allocated = if memo_alloc_profile then Gc.allocated_bytes () -. allocated else 0. in
+    let stat = match Hashtbl.find_opt memo_stats index with
+      | Some stat -> stat
+      | None -> let stat = { hits=0; misses=0; reused=0; compare_s=0.; compute_s=0.; reuse_s=0.; allocated_bytes=0. } in
+          Hashtbl.add memo_stats index stat; stat in
+    if !hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
+    if !reused then stat.reused <- stat.reused + 1;
+    stat.compare_s <- stat.compare_s +. !compared -. started;
+    stat.compute_s <- stat.compute_s +. !computed -. !compared;
+    stat.reuse_s <- stat.reuse_s +. finished -. !computed;
+    stat.allocated_bytes <- stat.allocated_bytes +. allocated
+  end;
+  Obj.obj result
+let memo_slots = if memo_profile then memo_variants_profiled else memo_variants_plain
 let () = if memo_profile then at_exit (fun () ->
   let total = Hashtbl.fold (fun _ s sum -> sum +. s.compare_s +. s.compute_s +. s.reuse_s) memo_stats 0. in
   Printf.eprintf "memo profile: %.1f ms after call %d\n" (total *. 1000.) memo_profile_after;

@@ -772,3 +772,107 @@ edits and immutable snapshots. A desktop artifact is built; desktop timings
 have not yet been repeated for this checkpoint. Local report:
 `nativegen-projected.json`; executable SHA-256:
 `d27a3997bceac97aca30968b126360e3728d9fd546a04e4f6e03d14d9f6043d8`.
+
+
+### Row-cache screens, 2026-10-28 (rejected)
+
+Three prototypes tested whether row reuse pays before building a full
+producer-maintained delta pipeline. Each was screened against projected keys
+with two alternating rounds and one warm-up; these are rejection screens,
+not precision estimates. All 655 replay outputs agreed. The two join-prefix
+variants also passed the eight generated-program checks (300 randomized
+state/input cases each, repeated/interleaved calls and bails).
+
+| Variant | Fresh before/after ms | Mixed | Hover | Text |
+|---|---:|---:|---:|---:|
+| Bounded memo of pure row transformations | 2183.5/2099.1 | 266.5/280.1 | 608.3/590.6 | 359.2/361.0 |
+| Hash-indexed row join-prefix cache | 2158.3/2921.2 | 278.3/411.0 | 588.5/937.2 | 355.8/488.7 |
+| Positional arrays, activated after stable context | 2176.5/2240.2 | 272.1/292.2 | 584.0/616.4 | 356.2/348.6 |
+
+The hash-based prototype reused 2,082,643 row results in the hover diagnostic,
+but still missed 1,741,037 and reset context 11,265 times. Per-row hashing,
+retained lists, output reconstruction and unchanged whole-table invalidation
+outweighed the saved computation. Positional arrays and avoiding cold cache
+population reduced the regression but did not produce a general win.
+
+The join prototypes recognized bodies that only prepend to an accumulator,
+then reused their prefixes. That recognizer was experimental and unproved;
+it was removed with the prototypes. None of these prototypes is shipped or
+part of the proof claim. Private patches and reports preserve the experiments.
+This does not reject incremental evaluation: it identifies the need to carry
+changes and stable indexes between producers and consumers, rather than
+reconstructing and scanning every intermediate table around a row cache.
+
+
+### Two retained query variants, 2026-10-28
+
+Generated definitions retain the two most recent exact input/result pairs.
+Returning to the older input promotes its entry. A semantic hit with different
+heap representatives refreshes the saved input references, preventing repeated
+deep comparisons of equal tables. Misses do not repeat the failed key check.
+Rule-expression caches remain single-entry. This is reuse of recurring query
+states, not a complete CSS/template specializer or a maintained-delta pipeline.
+
+The runtime calls extracted `memo_bank_update` and `memo_bank_refresh`.
+`memo_bank_sound`, the hit lemmas and `memo_bank_refresh_sound` are closed under
+the global context. The latter holds for any representative predicate: that
+predicate controls allocation, not semantic equality. Kernel checking of
+GirDeps, GirMemo and GirIndexReuse and byte-identical extraction pass. Windows
+memo/generated checks and the full Linux Flambda release suite pass, including
+promotion, eviction, interleaving, failure atomicity, result reuse and reference
+refresh. Obj representation, immutable storage, native emission and the host
+remain outside the end-to-end proof.
+
+The first two-entry version regressed fresh replays through deep equality on
+hits. A miss-streak cutoff and extending retention to rule caches did not fix
+it. A high-resolution profile identified the repeated comparisons; refreshing
+representatives removed that regression in the final matched median. The
+benchmark clock now uses QueryPerformanceCounter on Windows and CLOCK_MONOTONIC
+on Unix. Both measured builds include the same timing-only changes; the baseline
+is `797a4fd` in an isolated checkout with byte-identical renderer source, including
+line endings. Tick output now retains three decimal places.
+
+Five alternating rounds, one warm-up, CPUs 0/1, no concurrent builds or profiling;
+all 655 output multisets match:
+
+| Trace | Before median, ms | Candidate median, ms | Change | Before range | Candidate range |
+|---|---:|---:|---:|---:|---:|
+| Fresh live capture (332 ticks) | 2163.77 | 1988.37 | -8.1% | 2134.66-2199.87 | 1952.04-2372.62 |
+| Mixed (140 ticks) | 281.61 | 251.47 | -10.7% | 277.46-300.08 | 244.65-271.91 |
+| Repeated hover (136 ticks) | 584.63 | 150.25 | -74.3% | 571.93-595.16 | 143.29-156.50 |
+| Text changes (47 ticks) | 358.57 | 231.56 | -35.4% | 352.85-365.86 | 224.20-249.94 |
+
+**Scope of the large gain:** mixed, hover and text traces contain no `anow`
+facts. They exercise recurring states without advancing animation time. The
+fresh capture contains 332 distinct animation-time facts. Warm hover after tick
+20 falls from 3.92 to 0.21 ms (about 19x); the whole hover replay is 3.9x faster.
+Warm text falls from 14.78 to 2.33 ms. These are evaluator timings for those
+workloads, not a 19x live UI or whole-renderer speedup. Cold fresh is 80.787 to
+82.673 ms; first/repeated History ticks are 88.925/84.467 to 87.198/64.461 ms.
+The fresh candidate has a slow outlier; this does not establish a tail-latency
+improvement.
+
+Two desktop pilots execute all 52 interactions each, before/after then
+candidate/before. The four editor/cards/History/Jump screenshots are pixel
+identical to the existing reference. Live desktop hover stays essentially
+unchanged: 6.8 to 6.8 ms, then 6.7 to 6.8 ms. History opening is 43.45 to 44.05 ms
+in the first pilot; the reverse pilot's baseline includes a 490 ms outlier, so
+its 270.25 versus 47.65 ms median is not a credible speedup estimate. Jump is
+24.4 to 28.0 ms, then 26.85 to 26.35 ms. Desktop opening gains are not established,
+and Jump regresses in one pilot. The previous Chromium reference (8.4 ms History,
+5.3 ms Jump) was not rerun here and uses a different timing boundary. No parity
+claim follows from these results.
+
+A separate fresh-replay process-memory observation reports peak working set
+841.25 to 833.57 MiB, and private commit 841.84 to 834.07 MiB. This includes startup
+and is a single observation, not a live-heap or general memory-reduction claim.
+The change remains opt-in; the user's preview has not been switched.
+
+Local reports: `nativegen-clockrefresh.json`, `nativegen-clockrefresh-memory.json`,
+`variants-pilot{1,2}-{before,after}.out.log`. Artifact SHA-256 values:
+
+```text
+67f75addac6456e7bf3e0d850fff1197ff1732a3aa4f4f502bf4662722c70e8d  nativegen-clockbase-o3.exe
+88117ccbdd9f4dad5a6202b97ad2f2fac793a0733547dbe7701683bb578a4d03  nativegen-clockrefresh-o3.exe
+98a9dd7e2e1c58dde6df8dbf1ccd4807cb59b4d916dec719cfdc83ac89e5e402  generated_clockrefresh_o3_desktop.exe
+```

@@ -4,7 +4,7 @@
  (name girrt)
  (modules rt girmemo girindexreuse)
  (wrapped false)
- (libraries oc_core zarith unix))
+ (libraries oc_core zarith unix girclock))
 
 (library
  (name girprint)
@@ -16,3 +16,10 @@
  (name olgen)
  (modules olgen)
  (libraries ollang olc girprint))
+
+; Accurate timings on Windows as well as Unix; never a language primitive.
+(library
+ (name girclock)
+ (modules girclock)
+ (wrapped false)
+ (foreign_stubs (language c) (names gir_clock_stubs)))

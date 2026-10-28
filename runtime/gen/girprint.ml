@@ -380,7 +380,7 @@ let run_fn ~slots ~memo b name (p : C.gprog) nr nt nto =
     | _ -> raise (Unprintable "main is not a tuple") in
   let nrow = List.length results - nto in
   if nrow < 0 then raise (Unprintable "fewer results than tables");
-  if memo then pr "let cache_%s : Rt.memo_cell option array = Array.make %d None\n" name (List.length definitions + List.length results);
+  if memo then pr "let cache_%s : Rt.memo_bank array = Array.make %d Rt.empty_bank\n" name (List.length definitions + List.length results);
   pr "let run_%s (rows : Oc_core.value list list list) (tabs : Obj.t list) : (Oc_core.value list list list * Obj.t list) option =\n" name;
   if slots then begin
     pr "  if List.length rows <> %d || List.length tabs <> %d then None else\n" nr nt;
