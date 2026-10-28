@@ -125,14 +125,15 @@ keys it infers (one best rank per element and property, one depth per box,
 
 ## How fast
 
-On terminol, against the same app in WebView2 (Chromium), input to frame:
-hover, clicks, wheel, keys and typing are faster than Chromium (hover 5.8 ms
-against 6.5, a key 1.0 against 3.4; with `OL_FAST=1`, the unverified fast
-evaluator, hover is 2.6). Updates that change much of the page are not:
-opening the History dialog (about 750 elements) takes 130-220 ms where
-Chromium needs 13-21, and the Jump dialog about 45 ms where it needs 2.5.
-`research_notes/olr_performance.md` (branch `renderer-ivm`) has the
-measurements, where the time goes, and in detail what could close the rest.
+Performance depends strongly on the page and measurement boundary. The
+2026-10-27 optimizations improve verified engine replays by 5-14% against
+the card-layout-fix baseline. On a fresh current-app capture, History's
+large updates fall from 376-386 ms to 274-276 ms. This excludes native
+painting and is still far from Chromium's large-update performance.
+The host also avoids repeat layout for missing glyph widths by preloading
+the actual font IDs. See `research_notes/olr_performance.md` for current
+measurements, earlier experiments, and the remaining gap; older small-page
+input timings do not establish whole-renderer parity.
 `dune build @olr/runtest` checks the renderer on small pages.
 
 `bench_replay.py` compares builds on recorded renderer ticks. It first

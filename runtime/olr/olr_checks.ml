@@ -47,6 +47,25 @@ let render ?(w = 400) ?(h = 300) ?(events = []) css els =
   List.iter (fun ev -> ignore (tick (ev :: base)); out := tick base) events;
   (!out, !apps)
 
+(* Changes to a stylesheet and page on the same carried renderer, including
+   removing the last use of a selector combinator. *)
+let render_changes steps =
+  let p = Lazy.force prog in
+  let state = ref (C.ist_new 100_000 p.Olart.prog (C.add_facts p.Olart.init [])) in
+  let rid = ref 0 in
+  let tick facts =
+    incr rid;
+    let inputs = List.map (fun (n, vs) -> (Olart.intern n, i !rid :: vs))
+      (("viewport", [i 400; i 300]) :: facts) in
+    match C.ist_tick !state inputs with
+    | None -> failwith "incremental renderer out of fuel"
+    | Some (((next, _), _), out) -> state := next; out
+  in
+  List.map (fun (css, els, events) ->
+    ignore (tick (("sheet", [s css]) :: ("page_sent", []) :: page_facts els @ events));
+    ignore (tick []);
+    tick []) steps
+
 let ints vs = List.map (function C.VInt z -> Z.to_int z | _ -> 0) vs
 
 (* fills of a color: (x, y, w, h) *)
@@ -86,6 +105,33 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  let sibling_base = reset ^ "div { height: 10px; background: #f00 } " in
+  let lead = el "div" "lead" ~attrs:[("class", "lead")] in
+  let b = el "div" "b" ~attrs:[("class", "target")] in
+  let c = el "div" "c" ~attrs:[("class", "target")] in
+  let general = sibling_base ^ ".lead ~ .target { background: #0f0 }" in
+  let adjacent = sibling_base ^ ".lead + .target { background: #0f0 }" in
+  let dynamic = sibling_base ^ ".lead:hover ~ .target { background: #0f0 }" in
+  let changes = render_changes [
+    sibling_base, [lead; b; c], [];
+    general, [lead; b; c], [];
+    adjacent, [lead; b; c], [];
+    adjacent, [b; c], [];
+    general, [b; c; lead], [];
+    dynamic, [lead; b; c], [("mouse", [i 5; i 5])];
+    dynamic, [lead; b; c], [("mouse", [i 5; i 50])];
+    sibling_base, [lead; b; c], [];
+    adjacent, [lead; b; c], []
+  ] in
+  List.iter2 (fun out (name, rows) ->
+    let want = List.map (fun row -> (0, row * 1000, 40000, 1000)) rows in
+    let got = fills out green in
+    check ("sibling selector: " ^ name) (List.sort compare got = List.sort compare want)
+      (Printf.sprintf "want %s, got %s" (show_rects want) (show_rects got))) changes
+    ["initially unused", []; "general added", [1; 2]; "replaced by adjacent", [1];
+     "leading sibling removed", []; "leading sibling moved after targets", [];
+     "hover on leading sibling", [1; 2]; "hover ends", [];
+     "last combinator removed", []; "adjacent restored", [1]];
   (* blocks stack *)
   let out, _ =
     render (reset ^ ".a { height: 20px; background: #f00 } .b { height: 30px; background: #0f0 }")

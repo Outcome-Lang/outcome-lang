@@ -5274,32 +5274,38 @@ val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db
 
 val slot_of : string list -> string -> int option
 
-type cexpr =
+type ctree =
 | CVar of int
 | CNone
 | CConst of value
-| CUn of unop * cexpr
-| CBin of binop * cexpr * cexpr
-| CPair of cexpr * cexpr
-| CFst of cexpr
-| CSnd of cexpr
-| CField of int * bool * cexpr
-| CInl of cexpr
-| CInr of cexpr
-| CCase of cexpr * cexpr * cexpr
-| CIf of cexpr * cexpr * cexpr
-| CLet of cexpr * cexpr
+| CUn of unop * ctree
+| CBin of binop * ctree * ctree
+| CPair of ctree * ctree
+| CFst of ctree
+| CSnd of ctree
+| CField of int * bool * ctree
+| CInl of ctree
+| CInr of ctree
+| CCase of ctree * ctree * ctree
+| CIf of ctree * ctree * ctree
+| CLet of ctree * ctree
 | CNil
-| CCons of cexpr * cexpr
-| CFold of cexpr * cexpr * cexpr
+| CCons of ctree * ctree
+| CFold of ctree * ctree * ctree
 
 val field_value : int -> bool -> value -> value option
 
+val cfst : ctree -> ctree
+
+val csnd : ctree -> ctree
+
+val texp : string list -> expr -> ctree
+
+val ccompile : ctree -> value list -> value option
+
+type cexpr = value list -> value option
+
 val ceval : value list -> cexpr -> value option
-
-val cfst : cexpr -> cexpr
-
-val csnd : cexpr -> cexpr
 
 val cexp : string list -> expr -> cexpr
 

@@ -17947,24 +17947,24 @@ let rec slot_of cx x =
     then Some 0
     else option_map (fun x0 -> Stdlib.Int.succ x0) (slot_of cx' x)
 
-type cexpr =
+type ctree =
 | CVar of int
 | CNone
 | CConst of value
-| CUn of unop * cexpr
-| CBin of binop * cexpr * cexpr
-| CPair of cexpr * cexpr
-| CFst of cexpr
-| CSnd of cexpr
-| CField of int * bool * cexpr
-| CInl of cexpr
-| CInr of cexpr
-| CCase of cexpr * cexpr * cexpr
-| CIf of cexpr * cexpr * cexpr
-| CLet of cexpr * cexpr
+| CUn of unop * ctree
+| CBin of binop * ctree * ctree
+| CPair of ctree * ctree
+| CFst of ctree
+| CSnd of ctree
+| CField of int * bool * ctree
+| CInl of ctree
+| CInr of ctree
+| CCase of ctree * ctree * ctree
+| CIf of ctree * ctree * ctree
+| CLet of ctree * ctree
 | CNil
-| CCons of cexpr * cexpr
-| CFold of cexpr * cexpr * cexpr
+| CCons of ctree * ctree
+| CFold of ctree * ctree * ctree
 
 (** val field_value : int -> bool -> value -> value option **)
 
@@ -17982,103 +17982,14 @@ let rec field_value n0 first v =
     | _ -> None)
     n0
 
-(** val ceval : value list -> cexpr -> value option **)
-
-let rec ceval sv = function
-| CVar i -> nth_error sv i
-| CNone -> None
-| CConst v -> Some v
-| CUn (o, a) ->
-  (match ceval sv a with
-   | Some va -> eval_unop o va
-   | None -> None)
-| CBin (o, a, b) ->
-  (match ceval sv a with
-   | Some va ->
-     (match ceval sv b with
-      | Some vb -> eval_binop o va vb
-      | None -> None)
-   | None -> None)
-| CPair (a, b) ->
-  (match ceval sv a with
-   | Some va ->
-     (match ceval sv b with
-      | Some vb -> Some (VPair (va, vb))
-      | None -> None)
-   | None -> None)
-| CFst a ->
-  (match ceval sv a with
-   | Some v -> (match v with
-                | VPair (va, _) -> Some va
-                | _ -> None)
-   | None -> None)
-| CSnd a ->
-  (match ceval sv a with
-   | Some v -> (match v with
-                | VPair (_, vb) -> Some vb
-                | _ -> None)
-   | None -> None)
-| CField (n0, first, a) ->
-  (match ceval sv a with
-   | Some v -> field_value n0 first v
-   | None -> None)
-| CInl a -> (match ceval sv a with
-             | Some va -> Some (VInl va)
-             | None -> None)
-| CInr a -> (match ceval sv a with
-             | Some va -> Some (VInr va)
-             | None -> None)
-| CCase (a, l0, r) ->
-  (match ceval sv a with
-   | Some v0 ->
-     (match v0 with
-      | VInl v -> ceval (v :: sv) l0
-      | VInr v -> ceval (v :: sv) r
-      | _ -> None)
-   | None -> None)
-| CIf (c, a, b) ->
-  (match ceval sv c with
-   | Some v ->
-     (match v with
-      | VBool b0 -> if b0 then ceval sv a else ceval sv b
-      | _ -> None)
-   | None -> None)
-| CLet (a, b) ->
-  (match ceval sv a with
-   | Some va -> ceval (va :: sv) b
-   | None -> None)
-| CNil -> Some VNil
-| CCons (h, t0) ->
-  (match ceval sv h with
-   | Some vh ->
-     (match ceval sv t0 with
-      | Some vt -> Some (VCons (vh, vt))
-      | None -> None)
-   | None -> None)
-| CFold (l0, i, b) ->
-  (match ceval sv l0 with
-   | Some vl ->
-     (match ceval sv i with
-      | Some vi ->
-        let rec go = function
-        | VNil -> Some vi
-        | VCons (h, t0) ->
-          (match go t0 with
-           | Some va -> ceval (h :: (va :: sv)) b
-           | None -> None)
-        | _ -> None
-        in go vl
-      | None -> None)
-   | None -> None)
-
-(** val cfst : cexpr -> cexpr **)
+(** val cfst : ctree -> ctree **)
 
 let cfst a = match a with
 | CField (n0, first, base) ->
   if first then CField (0, true, a) else CField (n0, true, base)
 | _ -> CField (0, true, a)
 
-(** val csnd : cexpr -> cexpr **)
+(** val csnd : ctree -> ctree **)
 
 let csnd a = match a with
 | CField (n0, first, base) ->
@@ -18087,28 +17998,161 @@ let csnd a = match a with
   else CField ((Stdlib.Int.succ n0), false, base)
 | _ -> CField ((Stdlib.Int.succ 0), false, a)
 
-(** val cexp : string list -> expr -> cexpr **)
+(** val texp : string list -> expr -> ctree **)
 
-let rec cexp cx = function
+let rec texp cx = function
 | EVar x -> (match slot_of cx x with
              | Some i -> CVar i
              | None -> CNone)
 | EConst (v, _) -> CConst v
-| EUn (o, a) -> CUn (o, (cexp cx a))
-| EBin (o, a, b) -> CBin (o, (cexp cx a), (cexp cx b))
-| EPair (a, b) -> CPair ((cexp cx a), (cexp cx b))
-| EFst a -> cfst (cexp cx a)
-| ESnd a -> csnd (cexp cx a)
-| EInl (_, a) -> CInl (cexp cx a)
-| EInr (_, a) -> CInr (cexp cx a)
+| EUn (o, a) -> CUn (o, (texp cx a))
+| EBin (o, a, b) -> CBin (o, (texp cx a), (texp cx b))
+| EPair (a, b) -> CPair ((texp cx a), (texp cx b))
+| EFst a -> cfst (texp cx a)
+| ESnd a -> csnd (texp cx a)
+| EInl (_, a) -> CInl (texp cx a)
+| EInr (_, a) -> CInr (texp cx a)
 | ECase (a, x, l0, y, r) ->
-  CCase ((cexp cx a), (cexp (x :: cx) l0), (cexp (y :: cx) r))
-| EIf (c, a, b) -> CIf ((cexp cx c), (cexp cx a), (cexp cx b))
-| ELet (x, a, b) -> CLet ((cexp cx a), (cexp (x :: cx) b))
+  CCase ((texp cx a), (texp (x :: cx) l0), (texp (y :: cx) r))
+| EIf (c, a, b) -> CIf ((texp cx c), (texp cx a), (texp cx b))
+| ELet (x, a, b) -> CLet ((texp cx a), (texp (x :: cx) b))
 | ENil _ -> CNil
-| ECons (h, t0) -> CCons ((cexp cx h), (cexp cx t0))
+| ECons (h, t0) -> CCons ((texp cx h), (texp cx t0))
 | EFold (l0, i, x, acc, b) ->
-  CFold ((cexp cx l0), (cexp cx i), (cexp (x :: (acc :: cx)) b))
+  CFold ((texp cx l0), (texp cx i), (texp (x :: (acc :: cx)) b))
+
+(** val ccompile : ctree -> value list -> value option **)
+
+let rec ccompile = function
+| CVar i -> (fun sv -> nth_error sv i)
+| CNone -> (fun _ -> None)
+| CConst v -> (fun _ -> Some v)
+| CUn (o, a) ->
+  let fa = ccompile a in
+  (fun sv -> match fa sv with
+             | Some va -> eval_unop o va
+             | None -> None)
+| CBin (o, a, b) ->
+  let fa = ccompile a in
+  let fb = ccompile b in
+  (fun sv ->
+  match fa sv with
+  | Some va -> (match fb sv with
+                | Some vb -> eval_binop o va vb
+                | None -> None)
+  | None -> None)
+| CPair (a, b) ->
+  let fa = ccompile a in
+  let fb = ccompile b in
+  (fun sv ->
+  match fa sv with
+  | Some va ->
+    (match fb sv with
+     | Some vb -> Some (VPair (va, vb))
+     | None -> None)
+  | None -> None)
+| CFst a ->
+  let fa = ccompile a in
+  (fun sv ->
+  match fa sv with
+  | Some v -> (match v with
+               | VPair (va, _) -> Some va
+               | _ -> None)
+  | None -> None)
+| CSnd a ->
+  let fa = ccompile a in
+  (fun sv ->
+  match fa sv with
+  | Some v -> (match v with
+               | VPair (_, vb) -> Some vb
+               | _ -> None)
+  | None -> None)
+| CField (n0, first, a) ->
+  let fa = ccompile a in
+  (fun sv -> match fa sv with
+             | Some v -> field_value n0 first v
+             | None -> None)
+| CInl a ->
+  let fa = ccompile a in
+  (fun sv -> match fa sv with
+             | Some va -> Some (VInl va)
+             | None -> None)
+| CInr a ->
+  let fa = ccompile a in
+  (fun sv -> match fa sv with
+             | Some va -> Some (VInr va)
+             | None -> None)
+| CCase (a, l0, r) ->
+  let fa = ccompile a in
+  let fl = ccompile l0 in
+  let fr = ccompile r in
+  (fun sv ->
+  match fa sv with
+  | Some v0 ->
+    (match v0 with
+     | VInl v -> fl (v :: sv)
+     | VInr v -> fr (v :: sv)
+     | _ -> None)
+  | None -> None)
+| CIf (c, a, b) ->
+  let fc = ccompile c in
+  let fa = ccompile a in
+  let fb = ccompile b in
+  (fun sv ->
+  match fc sv with
+  | Some v ->
+    (match v with
+     | VBool b0 -> if b0 then fa sv else fb sv
+     | _ -> None)
+  | None -> None)
+| CLet (a, b) ->
+  let fa = ccompile a in
+  let fb = ccompile b in
+  (fun sv -> match fa sv with
+             | Some va -> fb (va :: sv)
+             | None -> None)
+| CNil -> (fun _ -> Some VNil)
+| CCons (h, t0) ->
+  let fh = ccompile h in
+  let ft = ccompile t0 in
+  (fun sv ->
+  match fh sv with
+  | Some vh ->
+    (match ft sv with
+     | Some vt -> Some (VCons (vh, vt))
+     | None -> None)
+  | None -> None)
+| CFold (l0, i, b) ->
+  let fl = ccompile l0 in
+  let fi = ccompile i in
+  let fb = ccompile b in
+  (fun sv ->
+  match fl sv with
+  | Some vl ->
+    (match fi sv with
+     | Some vi ->
+       let rec go = function
+       | VNil -> Some vi
+       | VCons (h, t0) ->
+         (match go t0 with
+          | Some va -> fb (h :: (va :: sv))
+          | None -> None)
+       | _ -> None
+       in go vl
+     | None -> None)
+  | None -> None)
+
+type cexpr = value list -> value option
+
+(** val ceval : value list -> cexpr -> value option **)
+
+let ceval sv e =
+  e sv
+
+(** val cexp : string list -> expr -> cexpr **)
+
+let cexp cx e =
+  ccompile (texp cx e)
 
 (** val ceval_list : value list -> cexpr list -> value list option **)
 

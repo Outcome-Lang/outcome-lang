@@ -341,10 +341,14 @@ good(k, y, ri, si, ci) :- tcand(k, y, ri, si, ci), not fails(k, y, ri, si, ci).
 // compounds 0..i of selector (ri, si) match with (sk, sy) as the subject,
 // compound i at (k, y): one relation per compound (selectors of more than
 // six compounds never match)
+// Sibling pairs are only used by these selector combinators. In particular,
+// do not build the quadratic earlier-sibling relation for sheets without ~.
+view sibling_comb(c: str)
+sibling_comb(c) :- ccomb(_, _, _, c), c == "+" || c == "~".
 view prevsib(k: str, y: int, ak: str, ay: int)
-prevsib(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i - 1, ak, ay).
+prevsib(k, y, ak, ay) :- sibling_comb("+"), sib(k, y, i, _, pk, py), sibat(pk, py, i - 1, ak, ay).
 view earlier(k: str, y: int, ak: str, ay: int)
-earlier(k, y, ak, ay) :- sib(k, y, i, _, pk, py), sibat(pk, py, i2, ak, ay), i2 < i.
+earlier(k, y, ak, ay) :- sibling_comb("~"), sib(k, y, i, _, pk, py), sibat(pk, py, i2, ak, ay), i2 < i.
 
 // (each chain step joins, by its combinator, par: ">", anc: " ",
 // prevsib: "+", earlier: "~")

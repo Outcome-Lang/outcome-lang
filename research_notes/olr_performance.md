@@ -14,6 +14,69 @@ Worktrees used for this work (`renderer-ivm` is now published on origin):
   evaluator work, `renderer-levels` merged in, and the unverified fast
   evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
 
+## Update (2026-10-27): compiled expressions and unused sibling pairs
+
+Two further changes retain the default verified evaluator:
+
+- `Plan.texp` still compiles names and record projections to a tree.
+  `ccompile` turns that tree into reusable functions when building a plan,
+  removing repeated expression-constructor dispatch. `ccompile_correct`
+  proves pointwise equality with the tree evaluator, and `cexp_correct`
+  still proves equality with `Expr.eval`. Missing variables, malformed
+  values, branches, binding and right folds retain their failure behavior.
+  This is extracted proved code, with no new trusted runtime hook or axiom.
+- The `prevsib` and `earlier` relations are now enabled only when the
+  stylesheet uses `+` or `~`, respectively. Terminol's current stylesheet
+  uses neither; this avoids building 34,606 preceding-sibling pairs on
+  History open. Sibling selectors still work when added later, on hover,
+  and after nodes are removed or reordered.
+
+Combined comparison against the pushed card fix `efcdb6a`, including the
+earlier string/field-read changes: same Windows/Flambda/O3 settings, five
+alternating rounds after warmup, benchq on CPUs 0/1. All **655 ticks** have
+identical output multisets before timing. These are engine replay totals;
+they do not include the host's font-preloading improvement.
+
+| Recorded workload | Ticks | Before total ms | After total ms | Reduction |
+|---|---:|---:|---:|---:|
+| Fresh editor, History and Jump capture | 332 | 4939.5 | 4248.1 | 14.0% |
+| Older History, Jump and input sequence | 140 | 992.9 | 877.9 | 11.6% |
+| Older History and repeated row hover | 136 | 1211.3 | 1145.2 | 5.5% |
+| Older History and individual text updates | 47 | 1015.3 | 961.6 | 5.3% |
+
+In the fresh capture, first/second History opens are 375.9/385.6 ->
+273.5/275.7 ms (27-29% lower). Initialization is 630.9 -> 523.2 ms;
+the two Jump transitions are 422.9/422.5 -> 350.6/377.1 ms.
+These remain much slower than Chromium's large updates.
+
+The final 52-step live pilot with the combined native build and WebView2
+155.0.4283.62 confirms the remaining gap. Largest update medians after
+subtracting native app-page computation: History 574.2 ms native versus
+14.0 ms browser; Jump 448.1 versus 5.6 ms. Native/browser input medians:
+hover 10.4/5.8 ms, wheel 4.5/12.3, key 2.5/4.6, typing 2.5/3.6.
+There were no missing targets. The browser update boundary starts before
+DOM patching (`olhost._result`) and ends at the next frame/task; native
+ends after its paint call. Both runs are offscreen, so these are proxies,
+not presented-pixel latency. This pilot is not a repeated statistical
+comparison, and should not be used to claim a whole-app speedup or parity.
+
+Validation: 61 renderer checks, 122,733 projection cases, and 91,260
+expression cases that reuse each compiled function across different
+environments. Windows checks and the full Linux Dune suite pass. Rocq
+rebuilt dependent proofs and extraction; `ccompile_correct`,
+`cexp_correct`, `plan_out_eq`, `citick_spec`, and `ist_tick_spec` are all
+closed under the global context. Main/editor, History and Jump screenshots
+are pixel-identical at 1280x800 with matched app state and animation phase.
+History screenshots must be captured together because relative timestamps
+change with wall-clock time even when animation is frozen.
+
+A selector join-order experiment (visit relatives before matching their
+compound) was removed: it helped the fresh trace but regressed some older
+workloads. The sibling-combinator gate remains. Runtime plans now carry
+functions; artifacts and persisted app state still contain ordinary
+programs/values. A future GIR integration must consume the `texp` tree,
+rather than the executable function returned by `cexp`.
+
 ## Update (2026-10-27): premeasure the fonts actually used
 
 The desktop host still preloaded legacy font IDs 0..3, although olr now
@@ -151,9 +214,14 @@ proved; the Jump step about 35 fast. What the History open's time is now
 ancestor relations 2, other 24. Tried and dropped: GC settings (`o=200`,
 `o=400`, a 1M minor heap: no gain).
 
-## Conclusion first
+## Earlier measurements, before the current capture
 
-- **Every input-to-frame interaction measured is faster than Chromium**:
+The sections below preserve the earlier experiment's measurements and
+design discussion. Its workload, builds and browser timer differ from the
+current measurements above; its input-speed comparison is not a claim
+about every present-day interaction.
+
+- **Every input-to-frame interaction in that earlier run was faster than Chromium**:
   hover, clicks, wheel, keys and typing, on both evaluators (the proved one,
   and more so the fast one).
 - **Updates that change much of the page are not**: opening the History
