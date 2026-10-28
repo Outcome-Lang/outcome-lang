@@ -1019,3 +1019,55 @@ rendered through the native path. The adapter is tested host code, not a new
 end-to-end proof. No comparative reliability or performance claim against
 Chromium follows from this integration fix; terminal-content updates now
 exercise layout work that was previously missing.
+
+### Native OL terminal execution, 2026-10-28
+
+A dense two-pane PTY stream exposed a separate bottleneck: the terminal
+program still used `ist_tick` with `OL_IVM=1`, even when the HTML renderer
+used native GIR. Buffered output took roughly 6 seconds per pane and drawing
+the terminal's HTML facts another 3 seconds. HTML layout itself was about
+100 ms in that trace. Earlier renderer-only benchmarks omitted this cost.
+
+The opt-in desktop build now also compiles `std/term.ol` through the existing
+carried-state GIR generator, slot printer, immutable memo and indexed-range
+path. Each terminal keeps its own native tables. Load/step/dump registrations
+must match the program exactly; custom programs, different fuel, ordinary
+builds and `OL_TERM_GEN=0` retain the interpreter. Draw ticks do not commit
+state. State is dumped only for persistence or reading terminal text, rather
+than rebuilding the interpreted state on each event.
+
+Three serial Windows O3 runs of `termgen_checks` compared the same synthetic
+100x40 terminal events, outputs and saved state, with `OL_GEN=1 OL_IVM=1`:
+
+| Operation | Interpreted median, ms | Native median, ms |
+|---|---:|---:|
+| 32 buffered frames of 45 colored rows | 4426.6 | 104.9 |
+| Draw after that backlog | 14305.3 | 3.2 |
+
+The very large draw ratio reflects a pathological retained interpreted state;
+reloading that state makes interpreted drawing much faster. These figures
+are terminal-emulator timings, not end-to-end latency or a Chromium comparison.
+In a live two-PTY stream, ordinary output batches fell to about 1-9 ms and
+terminal-page generation to about 2 ms. Dense HTML layout still took about
+60-180 ms, which remains a separate responsiveness limit.
+
+Validation compares every output and saved state with `ist_tick`, including
+ANSI colors, dense output/scrollback, discarded draws, key/paste modes, wheel,
+resize, resume and save/load. It checks that old states and a second terminal
+are unchanged and that unregistered programs/fuel fall back. The real two-PTY
+desktop fixture displayed both colored screens and independently echoed input.
+Terminal page, wheel and status checks and the ordinary-build fallback pass.
+
+This reuses `GirCarried.genc_tick_spec`, `genc_load_spec` and `genc_dump_spec`;
+`rocqchk` successfully checks `OC.GirCarried` and its dependencies. The native
+printer/runtime and desktop adapter retain their existing trusted-code scope.
+No new end-to-end proof is claimed, and the reserved Plan/core files are unchanged.
+
+From `runtime/`, set `OL_STD` to the absolute path of `../std`, then build with
+`OL_TERM_GEN_BUILD=1 OLR_GEN_BUILD=1 OL_DESKTOP=1 dune build --profile release
+desktop/ol_desktop.exe termgen/termgen_checks.exe`. Run the checker with
+`OL_GEN=1 OL_IVM=1`; an optional `.olapp` argument checks that app's embedded
+terminal instead of compiling `std/term.ol`. Desktop use still requires
+`OL_GEN=1 OLR_GEN=1 --native`. Package the app's `.olapp` sidecar and auxiliary
+launch configuration beside a renamed preview executable; Terminol's Claude
+command resolves its hooks/settings JSON relative to that executable.

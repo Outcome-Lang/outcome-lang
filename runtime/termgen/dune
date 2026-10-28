@@ -1,0 +1,26 @@
+; std/ lives outside the runtime Dune project. Set OL_STD to its absolute
+; path when enabling this opt-in build, so changes are tracked as a dependency.
+(library
+ (name olterm_nativegen)
+ (enabled_if (= %{env:OL_TERM_GEN_BUILD=0} 1))
+ (modules gen_term gen_term_part00 gen_term_part01 gen_term_part02 gen_term_part03 gen_term_part04 gen_term_part05 gen_term_part06 gen_term_part07 gen_term_part08 gen_term_part09 gen_term_part10 gen_term_part11 gen_term_part12 gen_term_part13 gen_term_part14 gen_term_part15)
+ (ocamlopt_flags (:standard -opaque -linscan))
+ (libraries oc_core girrt gir_hook zarith))
+
+(rule
+ (enabled_if (= %{env:OL_TERM_GEN_BUILD=0} 1))
+ (targets gen_term_raw.ml gen_term_raw.mli)
+ (deps (:terminal %{env:OL_STD=../../std}/term.ol))
+ (action (run %{exe:../gen/olgen.exe} --carried-only --slots --memo-immutable --indexed-ranges %{terminal} gen_term_raw.ml 100000)))
+
+(rule
+ (enabled_if (= %{env:OL_TERM_GEN_BUILD=0} 1))
+ (targets gen_term.ml gen_term.mli gen_term_part00.ml gen_term_part01.ml gen_term_part02.ml gen_term_part03.ml gen_term_part04.ml gen_term_part05.ml gen_term_part06.ml gen_term_part07.ml gen_term_part08.ml gen_term_part09.ml gen_term_part10.ml gen_term_part11.ml gen_term_part12.ml gen_term_part13.ml gen_term_part14.ml gen_term_part15.ml)
+ (deps gen_term_raw.ml gen_term_raw.mli ../gen/split_ocaml.py)
+ (action (run python ../gen/split_ocaml.py gen_term_raw.ml gen_term 16)))
+
+(executable
+ (name termgen_checks)
+ (enabled_if (= %{env:OL_TERM_GEN_BUILD=0} 1))
+ (modules termgen_checks)
+ (libraries oc_core olart ollang olc olterm_nativegen olterminal girclock unix))

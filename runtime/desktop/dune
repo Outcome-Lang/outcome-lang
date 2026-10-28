@@ -12,6 +12,14 @@
  (modules terminal_page)
  (libraries oc_core))
 
+(library
+ (name olterminal)
+ (modules terminal_engine terminal_generated)
+ (libraries oc_core
+  (select terminal_generated.ml from
+   (olterm_nativegen -> terminal_generated.enabled.ml)
+   (-> terminal_generated.disabled.ml))))
+
 (test
  (name terminal_page_checks)
  (modules terminal_page_checks)
@@ -21,7 +29,7 @@
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (modules ol_desktop assets vt renderer_generated)
- (libraries oc_core olart olfast ol_shim olglyphs olnative_term zarith unix
+ (libraries oc_core olart olfast ol_shim olglyphs olnative_term olterminal zarith unix
   (select renderer_generated.ml from
    (olr_nativegen -> renderer_generated.enabled.ml)
    (-> renderer_generated.disabled.ml)))

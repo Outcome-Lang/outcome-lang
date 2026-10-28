@@ -2241,7 +2241,7 @@ let tick ?viewer (given : (string * C.value list) list) =
    again: a draw is a tick of the program, and every wake would otherwise
    draw every terminal) *)
 type vterm = {
-  mutable ist : C.ist;
+  mutable engine : Olterminal.Terminal_engine.t;
   mutable trid : int;
   tbuf : Buffer.t;
   mutable tail : string;
@@ -2273,7 +2273,7 @@ let save_terms () =
               (Olart.to_string
                  (Olart.L
                     [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
-                      Olart.L (List.map Olart.fact_sx t.ist.C.ist_db) ]))
+                      Olart.L (List.map Olart.fact_sx (Olterminal.Terminal_engine.state t.engine)) ]))
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
 
@@ -2302,6 +2302,7 @@ let () =
       match Hashtbl.find_opt vterms id with
       | None -> None
       | Some t ->
+          let db = Olterminal.Terminal_engine.state t.engine in
           let pad = "\xe2\x80\x8b" in
           let strip s =
             let b = Buffer.create (String.length s) in
@@ -2322,7 +2323,7 @@ let () =
                    match vs with
                    | [ C.VInt k; C.VStr text; _ ] when r = rel -> Some (Z.to_int k, strip text)
                    | _ -> None)
-                 t.ist.C.ist_db)
+                 db)
           in
           let all = List.map snd (lines "sb" @ lines "row") in
           let rec drop_blank = function "" :: r -> drop_blank r | l -> l in
@@ -2335,11 +2336,14 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   t.trid <- t.trid + 1;
   let r = vint t.trid in
   let facts = List.filter_map (fun (n, vs) -> if term_declared n then Some (fact n (r :: vs)) else None) given in
-  match C.ist_tick t.ist facts with
+  let started = pclock () in
+  let result = Olterminal.Terminal_engine.tick t.engine facts in
+  if rtrace then Printf.printf "term tick %d %s: %.2f ms\n%!" id (String.concat "," (List.map fst given)) ((pclock () -. started) *. 1000.);
+  match result with
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
-  | Some (((i, _), _), out) ->
-      if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
-      t.ist <- i;
+  | Some (engine, changed, out) ->
+      if changed then t.dirty <- true;
+      t.engine <- engine;
       (* what the program in it asked for: a title (the latest, at most one a
          second: flush_titles), the bell (at most one a second), progress and
          notifications, as the app's inputs *)
@@ -2382,8 +2386,10 @@ let vterm id =
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t =
-            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; page = []; dirty = true }
+            { engine = Olterminal.Terminal_engine.create term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; page = []; dirty = true }
           in
+          if rtrace then Printf.printf "term engine %d: %s\n%!" id
+            (if Olterminal.Terminal_engine.generated t.engine then "native" else "interpreted");
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
              a terminal saved before it had a terminal program (its text only) has that text *)
@@ -2425,12 +2431,14 @@ let term_page (t : vterm) =
   match !app.Olart.terminal with
   | None -> None
   | Some _ -> (
-      (* incrementally, from its carried state (IncrState.ist_tick_spec: the
-         same outputs as a full tick); a draw changes nothing, so the carried
-         state stays as it was *)
-      match C.ist_tick t.ist (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
+      (* Draw from the carried state and discard the resulting state, as on
+         the interpreted path; only real terminal events commit changes. *)
+      let started = pclock () in
+      let result = Olterminal.Terminal_engine.tick t.engine (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) in
+      if rtrace then Printf.printf "term page: %.2f ms\n%!" ((pclock () -. started) *. 1000.);
+      match result with
       | None -> None
-      | Some (_, out) ->
+      | Some (_, _, out) ->
           Some (List.filter (fun (r, _) -> List.mem r page_rels) out))
 
 let term_json out =
