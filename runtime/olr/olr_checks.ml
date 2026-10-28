@@ -105,6 +105,39 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* Reusing geometry must still gate paint/layers and hit testing by the
+     current visibility and opacity, and retain scrolling-layer clips. *)
+  let clipped_els = [el "div" "scroll" ~attrs:["class", "scroll"];
+    el "div" "space" ~parent:"scroll" ~attrs:["class", "space"];
+    el "button" "target" ~parent:"scroll" ~attrs:["class", "target"]] in
+  let clipped_css = reset ^ ".scroll { width: 100px; height: 40px; overflow: auto } " ^
+    ".space { height: 30px } .target { display: block; box-sizing: border-box; " ^
+    "width: 80px; height: 20px; padding: 0; border: 0; background: #f00 } " in
+  let visibility_steps = ["", red; ".target { opacity: 0 }", 0;
+    ".target { opacity: 0.5 }", 0x7FFF0000;
+    ".target { visibility: hidden }", 0; "", red] in
+  let painted = render_changes (List.map (fun (extra, _) -> clipped_css ^ extra, clipped_els, []) visibility_steps) in
+  let initial_z = List.find_map (function
+    | "fill", z :: _ :: _ :: _ :: _ :: c :: _ when c = i red -> Some z
+    | _ -> None) (List.hd painted) |> Option.get in
+  List.iteri (fun index out ->
+    let expected = snd (List.nth visibility_steps index) in
+    check (Printf.sprintf "visibility paint %d" index)
+      (if expected = 0 then not (List.exists (function "fill", z :: _ -> z = initial_z | _ -> false) out)
+       else List.length (fills out expected) = 1) "opacity/visibility did not update paint";
+    check (Printf.sprintf "visibility layer %d" index)
+      (List.exists (function "zlayer", z :: _ -> z = initial_z | _ -> false) out = (expected <> 0))
+      "a hidden box retained or lost its layer mapping") painted;
+  List.iter (fun (name, extra, x, y, want) ->
+    let _, apps = render (clipped_css ^ extra) clipped_els
+      ~events:["press", [i x; i y]; "release", [i x; i y]] in
+    check ("clipped hit: " ^ name) (List.mem ("app_click", [s "target"; i 0]) apps = want)
+      "hit testing disagreed with the visible/pointer-enabled clipped box")
+    ["inside", "", 10, 35, true; "outside", "", 10, 45, false;
+     "transparent", ".target { opacity: 0 }", 10, 35, false;
+     "hidden", ".target { visibility: hidden }", 10, 35, false;
+     "disabled pointer", ".target { pointer-events: none }", 10, 35, false;
+     "partial opacity", ".target { opacity: 0.5 }", 10, 35, true];
   (* Shared paint values must survive changing one consumer, removing the
      last consumer, and later reintroducing that value. *)
   let paint_els = [el "div" "a" ~attrs:[("class", "a")];

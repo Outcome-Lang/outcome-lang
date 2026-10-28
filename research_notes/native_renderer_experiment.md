@@ -325,6 +325,74 @@ Replay executable SHA-256:
 The renderer artifact remains
 `71f96abd86ec04af4e99f5a696fd04666fd320ce1bedde4bbbda43a653d2f67e`.
 
+## Reusing geometry across visibility changes
+
+Paint geometry, layer membership and hit rectangles now have separate
+relations from visibility and opacity. A hover that reveals or fades a box
+can reuse its unchanged geometry; paint and hit testing still use the
+current visibility. `shown` already requires a positive `alpha_by` value,
+so layer and hit joins do not need another opacity lookup.
+
+An initial version did not help steady hover: the language elaborator
+unfolded single-rule views into output rules, repeating the stable joins.
+That version was discarded. Checked properties for the geometry bounds,
+layer membership and shown-box membership now retain those view boundaries
+as well as check their invariants. No compiler, generated core source or
+proof bypass is changed. The named properties deliberately depend on the
+current elaborator's policy of retaining views referenced by properties.
+
+Five alternating rounds after one warmup compare the shipped IVM renderer,
+native checkpoint `68bca40`, and this change. Replays use CPUs 0/1, with no
+concurrent build or profiling. Native builds use OCaml 5.3 Flambda/O3;
+shipped IVM uses 4.14 Flambda/O3. All 655 output multisets agree before
+timing:
+
+| Recorded trace | Ticks | Shipped IVM, ms | Native before, ms | Cached geometry, ms |
+|---|---:|---:|---:|---:|
+| Fresh editor, History and Jump | 332 | 4598.6 | 2666.3 | 2502.9 |
+| Older History, Jump and inputs | 140 | 996.3 | 350.5 | 333.9 |
+| Older History with repeated hover | 136 | 1255.9 | 940.5 | 847.6 |
+| Older History with text changes | 47 | 998.3 | 422.1 | 410.8 |
+
+Native whole-trace totals improve by 2.7-9.9%. After 20 ticks, steady-hover
+time (median of per-tick medians) is 5.7 / 6.55 / 5.8 ms for shipped IVM /
+native before / cached geometry. This closes most of the native hover
+regression, but does not establish parity with either shipped IVM or
+Chromium. Steady text changes are 26.8 / 16.5 / 16.3 ms. Native cold-start
+time changes from 84.9 to 89.0 ms in this run; the whole-trace improvement
+does not imply a cold-start improvement.
+
+All 87 renderer checks pass on the previous and new artifacts, including
+16 new assertions for clipping, layer visibility, opacity and hit testing.
+These preserve existing renderer semantics, including opacity-zero hit
+behavior; they are not a claim of full CSS conformance. The full Linux test
+suite and Windows O3 desktop build pass. Editor, cards, History and Jump
+screenshots match shipped IVM pixel for pixel at identical state and
+viewport.
+
+A new live pilot completes all 52 interactions on each host without
+missing native targets. As above, opening windows include the click and
+following waits. Medians of the largest render-only update per opening:
+
+| Opening and following wait steps, ms | Native before | Cached geometry | Chromium |
+|---|---:|---:|---:|
+| History | 86.7 | 98.1 | 14.9 |
+| Jump | 38.0 | 25.9 | 5.6 |
+
+The two History openings are 104.3 / 69.1 ms before and 86.7 / 109.4 ms
+after. This single pilot is mixed and does not establish a desktop History
+improvement. Input medians (before / after / browser) are hover
+10.2 / 8.4 / 5.2 ms, wheel 2.4 / 3.0 / 10.1, key 1.4 / 1.3 / 3.8 and
+typing 1.6 / 1.1 / 3.8. Offscreen native paint-call and browser
+animation-frame/task boundaries remain different proxies, not
+presented-pixel latency. The larger Chromium gap remains unresolved.
+
+Artifact SHA-256 values for this checkpoint:
+
+- Replay executable: `976b750b4f564cabd9c8cb494d2381e81375757e89578fa7f5b49774b5a9e460`
+- Renderer artifact: `bf12ed9f4772cfe6dbafb530a1c0931804e8c9033b6929a877ed652caa4fe3d8`
+- Desktop executable: `63f844d07bf45e22f646618e56a090dab416dbbf83b4b671aade3736475e7d65`
+
 ## Integration still required
 
 Before this can become a production renderer, preserve the existing IVM

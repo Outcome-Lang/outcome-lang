@@ -3428,7 +3428,11 @@ gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, ipv(b, y, "-olr-
 gray_text(z + 2) :- box(b, y, _, kind), kind == 2 || kind >= 4, drawn(b, y, z, _, _, _, _, o, _, _, _, _), o < 100.
 
 view drawn(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, o: int, x0: int, y0: int, x1: int, y1: int)
-drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- shown(b, y), zorder(b, y, z), geo(b, y, x, yy, w, h), alpha_by(b, y, o),
+drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) :- paintgeom(b, y, z, x, yy, w, h, x0, y0, x1, y1), shown(b, y), alpha_by(b, y, o).
+// Geometry and clips are independent of visibility/opacity. Keep that
+// join stable when a hover merely reveals or fades a box.
+view paintgeom(b: str, y: int, z: int, x: int, yy: int, w: int, h: int, x0: int, y0: int, x1: int, y1: int)
+paintgeom(b, y, z, x, yy, w, h, x0, y0, x1, y1) :- zorder(b, y, z), geo(b, y, x, yy, w, h),
   clip(b, y, x0, y0, x1, y1), x0 < x1, y0 < y1, x < x1, x + w > x0, yy < y1, yy + h > y0.
 
 // The layers, for the host: each layer's clip (its box's padding box, in
@@ -3442,10 +3446,9 @@ layer(lk, ly, pk, py, x0, y0, x1, y1) :- lrect(lk, ly, pk, py, x0, y0, x1, y1).
 output layer_off(lk: str, ly: int, dy: int)
 layer_off(a, ay, o) :- scroller(a, ay), scrolled(a, ay, o).
 output zlayer(z: int, lk: str, ly: int)
-zlayer(z, lk, ly) :- zbox(z, b, y), ldepth(b, y, _), blayer(b, y, lk, ly), drawn(b, y, z, _, _, _, _, _, _, _, _, _).
-// boxes by their z (looked up by it)
-view zbox(z: int, b: str, y: int)
-zbox(z, b, y) :- zorder(b, y, z).
+zlayer(z, lk, ly) :- layerpaint(b, y, z, lk, ly), shown(b, y).
+view layerpaint(b: str, y: int, z: int, lk: str, ly: int)
+layerpaint(b, y, z, lk, ly) :- paintgeom(b, y, z, _, _, _, _, _, _, _, _), ldepth(b, y, _), blayer(b, y, lk, ly).
 
 // Keep independent paint properties separate: a background change must not
 // make every border, mask, radius and shadow parse its unchanged value again.
@@ -3788,11 +3791,13 @@ lvis(a, ay, x0, y0, x1, y1) :- lvx0(a, ay, x0), lvy0(a, ay, y0), lvx1(a, ay, x1)
 // on the screen (inside its clips, and in a layer inside what the layers
 // let through, the layer's scroll taken off), kept for the next tick.
 view hrect(b: str, y: int, z: int, x0: int, y0: int, x1: int, y1: int)
-hrect(b, y, z, max2(x, cx0), max2(yy, cy0), min2(x + w, cx1), min2(yy + h, cy1)) :-
-  drawn(b, y, z, x, yy, w, h, _, cx0, cy0, cx1, cy1), not ldepth(b, y, _), not ipv(b, y, "pointer-events", "none").
-hrect(b, y, z, max2(max2(x, cx0), vx0), max2(max2(yy - s, cy0 - s), vy0), min2(min2(x + w, cx1), vx1),
+hrect(b, y, z, x0, y0, x1, y1) :- hitgeom(b, y, z, x0, y0, x1, y1), shown(b, y).
+view hitgeom(b: str, y: int, z: int, x0: int, y0: int, x1: int, y1: int)
+hitgeom(b, y, z, max2(x, cx0), max2(yy, cy0), min2(x + w, cx1), min2(yy + h, cy1)) :-
+  paintgeom(b, y, z, x, yy, w, h, cx0, cy0, cx1, cy1), not ldepth(b, y, _), not ipv(b, y, "pointer-events", "none").
+hitgeom(b, y, z, max2(max2(x, cx0), vx0), max2(max2(yy - s, cy0 - s), vy0), min2(min2(x + w, cx1), vx1),
       min2(min2(yy + h - s, cy1 - s), vy1)) :-
-  drawn(b, y, z, x, yy, w, h, _, cx0, cy0, cx1, cy1), blayer(b, y, lk, ly), lvis(lk, ly, vx0, vy0, vx1, vy1), soff(b, y, s),
+  paintgeom(b, y, z, x, yy, w, h, cx0, cy0, cx1, cy1), blayer(b, y, lk, ly), lvis(lk, ly, vx0, vy0, vx1, vy1), soff(b, y, s),
   not ipv(b, y, "pointer-events", "none").
 state lasthit(b: str, y: int, k: str, z: int, x0: int, y0: int, x1: int, y1: int)
 next lasthit(b, y, k, z, x0, y0, x1, y1) :- hrect(b, y, z, x0, y0, x1, y1), x0 < x1, y0 < y1, box(b, y, k, _).
@@ -4236,6 +4241,11 @@ always app_dropped(k, y, tk, ty, a) => drag(k, y, _, _) && drop_at(tk, ty, a).
 
 // Everything drawn has a clip that is not empty and starts inside the window.
 always clip(b, y, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0.
+// Besides checking these boundaries, named properties keep the compiler
+// from unfolding their stable joins into outputs on every visibility change.
+always paintgeom(b, y, z, x, yy, w, h, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
+always layerpaint(b, y, z, lk, ly) => ldepth(b, y, _) && blayer(b, y, lk, ly).
+always shown(b, y) => box(b, y, _, _).
 always drawn(b, y, z, x, yy, w, h, o, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always fill(z, x, y, w, h, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
 always stroke(z, x, y, w, h, bw, c, r, x0, y0, x1, y1) => x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1.
