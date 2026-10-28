@@ -105,6 +105,28 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* Static requirements must refresh with attributes and the stylesheet;
+     positive and negated hover tests must still change with the pointer. *)
+  let selector_base = reset ^ ".target { height: 10px; width: 40px; background: #f00 } " in
+  let selector_rules = ".target.on:hover:not(.blocked) { background: #0f0 } " ^
+    ".target.on:not(:hover):not([disabled]) { background: #00f } " in
+  let selector_els cls disabled = [el "div" "target" ~attrs:
+    (("class", cls) :: if disabled then ["disabled", ""] else [])] in
+  let over = ["mouse", [i 5; i 5]] and away = ["mouse", [i 399; i 299]] in
+  let selector_steps = [
+    selector_rules, "target on", false, away, blue, "negated hover";
+    selector_rules, "target on", false, over, green, "positive hover";
+    selector_rules, "target on blocked", false, over, red, "class blocks hover";
+    selector_rules, "target on", false, over, green, "class restored";
+    selector_rules, "target on", true, away, red, "attribute blocks negated hover";
+    selector_rules, "target on", false, away, blue, "attribute removed";
+    ".target.on:hover { background: #00f }", "target on", false, over, blue, "stylesheet replaced";
+    "", "target on", false, over, red, "dynamic stylesheet removed";
+    selector_rules, "target on", false, over, green, "dynamic stylesheet restored"] in
+  let selector_out = render_changes (List.map (fun (rules, cls, disabled, events, _, _) ->
+    selector_base ^ rules, selector_els cls disabled, events) selector_steps) in
+  List.iter2 (fun out (_, _, _, _, color, name) ->
+    expect ("selector requirements: " ^ name) out color (0, 0, 4000, 1000)) selector_out selector_steps;
   (* Scope caching must distinguish identical styles under different
      ancestors, search past an unrelated declaration, and refresh on page
      and stylesheet changes. Hover uses the same inherited scope. *)

@@ -7,6 +7,8 @@ The renderer sources and layout checks are copied from `renderer-ivm` at
 branch. The desktop experiment now carries its font cache, Windows painter
 and display-list/animation protocol. All 655 recorded renderer ticks agree
 with that branch before timing. Chromium parity has not been achieved.
+The IVM comparisons here predate the separate field-slot integration at
+`63e2200`; that patch has not been applied to this experiment.
 
 ## Making the renderer compile
 
@@ -23,7 +25,9 @@ OCaml variables in one function. A generated interface type-checks the
 original typed flow in an unevaluated module expression. This catches
 inconsistent types in that flow; it does not prove the slot-array lowering.
 The printer, splitter, native runtime and lowering remain trusted code.
-No Rocq theorem or extraction hook is changed by this experiment.
+The original experiment did not alter Rocq or extraction. The subsequent
+proof work below adds separately extracted dependency, memo and array-key
+checks; it does not regenerate the reserved core files.
 
 ## Runtime experiments
 
@@ -65,8 +69,9 @@ measured across all traces; cold-render gains alone are insufficient.
 
 ## Reproduction
 
-The Windows build uses OCaml 5.3 Flambda, Dune's release profile, default
-optimization, and no `OCAMLPARAM` override. Build from `runtime`:
+The initial Windows build used OCaml 5.3 Flambda with Dune's release
+profile and default optimization. Later checkpoints explicitly labeled
+O3 use `OCAMLPARAM=_,O3=1`. Build from `runtime`:
 
 ```text
 OLR_GEN_BUILD=1 dune build --profile release olr/olr_generated.exe olr/olr.olc
@@ -488,8 +493,8 @@ the following obligations:
 | Optimization or boundary | Required correctness argument | Current status |
 |---|---|---|
 | Shared expressions and extracted helpers | Preserve evaluation, free-variable binding, strictness and failure | Dependency covers proved and checked during generation; native emission remains unproved |
-| Immutable definition and rule memoization | Exact dependency keys; immutable inputs/results; hits equal reevaluation; failures never cached | Captured GIR inputs determine results: proved; native representation, cache and immutability obligations remain |
-| Secondary-column indexed iteration | Same selected positions, descending order, bounds and failure behavior as the original loop | Tested; not proved |
+| Immutable definition and rule memoization | Exact dependency keys; immutable inputs/results; hits equal reevaluation; failures never cached | Dependency covers and pure cache transition proved and extracted; native equality/representation, mutation and exception adapter obligations remain |
+| Secondary-column indexed iteration | Same selected positions, descending order, bounds and failure behavior as the original loop | Key-preserving index reuse proved and extracted; original index construction, guard recognition and native array adapter remain unproved |
 | Slot arrays and split OCaml modules | Typed representation relation and preservation of each binding/load/store across modules | Type-checked and tested; not proved |
 | Native primitives and OCaml emission | Simulate GIR operations, including integer overflow, conversions and bails | Tested; trusted implementation |
 | Renderer source refactors | Preserve applicable declared invariants; prove intended equivalences to the reference renderer, not only sampled agreement | Invariants checked; equivalences tested |
@@ -527,7 +532,7 @@ latency. The first fused builder allocated 125.814 MiB on that tick, almost
 unchanged, and triggered 579 minor collections versus 192 in the baseline
 diagnostic. These observations reject the implementations tested; they do
 not rule out more selective array transforms. None is enabled or retained
-in the compiler. There is no new renderer speedup from this batch.
+in the compiler. None of these three prototypes provides a renderer speedup.
 
 ### Dependency proof connected to generation
 
@@ -562,6 +567,163 @@ rocq makefile -f _CoqProject -o Makefile.rocq
 make -f Makefile.rocq theories/GirDeps.vo extraction/ExtractGirDeps.vo
 rocqchk -Q theories OC OC.GirDeps
 ```
+
+### Extracted memo control and index reuse
+
+`GirMemo.v` defines the pure cache transition now used by both ordinary
+and profiled `Rt.memo` calls. `memo_update_sound` proves that successful
+transitions return the function's current result and preserve the cache
+invariant, assuming a valid previous entry, a correct miss computation,
+and sound key/result equality. `memo_update_hit` proves reuse on a matching
+key. `ExtractGirMemo.v` produces the actual `girmemo.ml` implementation;
+there is no separate handwritten transition in `Rt`. Boxing is a separate
+callback, evaluated only on a miss.
+
+The small native adapter still supplies representation equality, boxes
+results, and writes the returned cache cell. It writes only after the
+extracted transition returns; tests check that a raised miss preserves the
+previous cell, hits never evaluate a miss, equal results retain identity,
+and interleaved keys work. The pure theorem does not itself prove OCaml
+exceptions, mutable storage, `Obj.t` representation, or input immutability.
+
+An index can survive a changed table if its indexed keys remain equal at
+every position. `GirIndexReuse.v` proves this criterion preserves selected
+positions, including their order and duplicates. `same_keys_sound` and
+`same_keys_complete` specify the check. Its extracted `same_keys` function
+is called directly by `Rt.fold_index`; the cache retains a key snapshot
+and reuses positions only after the check passes. Bodies still read the
+current table's rows. Key edits, insertions, changed lengths and column
+changes invalidate reuse.
+
+In the stated cost model of one unit per key comparison, the check makes
+at most N comparisons and exactly N when it succeeds. These bounds are
+proved in `key_comparisons_bound` and `equal_keys_comparisons`. They do not
+establish a lower bound for the renderer, nor include string-comparison
+costs, allocation, the compiler or garbage collection.
+
+`exact_check_linear_lower_bound` supplies the matching lower bound for a
+specific model: a terminating deterministic decision tree learns only
+whether a queried position has equal keys. A correct exact check must
+query every position on the all-equal input. The scan therefore attains
+the N-comparison bound in this model. It does not cover stored certificates,
+version stamps, delta-maintained indexes, hashing assumptions or whole
+renderer work; those can avoid doing this check in the first place.
+
+Memo input equality uses the extracted `same_array`, proved equivalent to
+`same_keys` by `same_array_keys`. It takes arrays and an accessor directly,
+avoiding the captured recursive closure in `Array.for_all2`. The isolated
+Windows O3 diagnostic measured 5,600,096 allocated bytes for 100,000 hits
+with the old loop. The final four-key test allocates just 96 bytes of
+measurement overhead. The same final result holds with Linux Flambda's
+default release settings.
+The test preallocates the inputs and computation; it excludes construction
+of a caller's key array or computation closure.
+The standard extracted natural-number eliminator needed explicit OCaml
+inlining hints for its callbacks; without them that Linux build allocated
+per scanned key. This
+is a compiler-dependent allocation observation, not a Rocq heap theorem.
+The extraction mapping otherwise keeps the standard integer realization.
+
+Both new modules are closed under the global context and pass `rocqchk`.
+Their theorem premises remain explicit obligations of the native adapter;
+absence of added axioms is not a proof that the entire native path is
+correct. All six dependency/memo/index extracted files reproduce byte for
+byte from their extractors. Extraction uses only the new files and leaves
+the reserved core files unchanged. The targeted rebuild is:
+
+```sh
+make -f Makefile.rocq theories/GirMemo.vo extraction/ExtractGirMemo.vo \
+  theories/GirIndexReuse.vo extraction/ExtractGirIndexReuse.vo
+rocqchk -Q theories OC OC.GirMemo OC.GirIndexReuse
+```
+
+### Static selector requirements
+
+Candidate/condition joins are cached separately from changing matches.
+The selector checks are then partitioned into those that read hover,
+active, focus or focus-within state and the remaining checks. The latter
+no longer rebuild when only pointer/focus state changes. The partition is
+by condition occurrence, and the varying side checks both static and
+dynamic matches; it does not assume condition indices are unique.
+
+The checked OL invariants pass, as do 114 renderer checks on both the old
+and new artifacts. Nine new assertions exercise positive/negated hover,
+changed classes and attributes, and stylesheet replacement/removal. The
+full Linux suite, Windows generated-program tests, and over 90,000 index
+range/order/invalidation cases pass. All 655 replay outputs agree. The
+source refactor's equivalence is still tested, not formally proved.
+
+Separate allocation diagnostics show steady hover falling from 6.642 to
+approximately 5.992 MiB per tick for the final combined changes (6.127 MiB
+before replacing the memo input comparison). A separate
+Windows replay memory diagnostic, preceding the memo-loop change, reports
+peak working sets of 843.69 MiB before and 839.61 MiB for the index-reuse
+build (private commit 843.75 / 839.59 MiB). This is
+one process-level observation including startup and all replay state, not
+evidence of a meaningful memory reduction or a live-heap measurement.
+
+A three-round GC screen used the same executable with 2, 8 and 32 MiB
+minor heaps, with the existing space-overhead setting unchanged. The
+larger heaps lost on every whole-trace median. They were rejected; the
+runtime's GC settings are unchanged.
+
+### Combined checkpoint, 2026-10-28
+
+The final executable combines extracted memo control, key-preserving
+index reuse, the allocation-free memo comparison loop and static selector
+requirements. Its matched baseline is `1786c59` with the existing scopes
+renderer. Both use Windows OCaml 5.3 Flambda/O3. Five alternating rounds
+after one warm-up run on CPUs 0/1 under benchq, with no builds or profiling
+running during timing. All 655 output multisets agree before timing.
+
+| Trace | Ticks | Before median, ms | Candidate median, ms | Change | Before range | Candidate range |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh editor, History, Jump | 332 | 2274.1 | 2216.4 | -2.5% | 2220.6–2339.9 | 2165.2–2245.6 |
+| Mixed interactions | 140 | 299.0 | 290.3 | -2.9% | 287.2–311.5 | 283.0–299.1 |
+| Repeated hover | 136 | 666.2 | 597.4 | -10.3% | 659.1–693.7 | 589.3–648.3 |
+| Text changes | 47 | 365.7 | 361.0 | -1.3% | 363.7–382.1 | 355.6–369.1 |
+
+The smaller gains have overlapping observed ranges. The preceding
+ten-round run, before adding equivalent extraction inlining hints for
+Linux, measured 2302.85→2203.3 / 298.7→291.95 / 649.2→610.7 /
+380.05→369.95 ms. These are separate matched runs, not samples to pool.
+Hover improvements are repeatable; their magnitude varies. The final
+fresh trace's cold tick is 82.5→83.1 ms and its History ticks are
+88.2→89.5 and 84.8→86.1 ms: those costs have not improved.
+
+The desktop pilot executes all 52 interactions in each of four runs,
+before/after then after/before. Editor, cards, History and Jump screenshots
+match the reference pixel for pixel. Medians below are per pilot:
+
+| Desktop measurement, ms | Pilot 1 before | Pilot 1 candidate | Reverse pilot before | Reverse pilot candidate |
+|---|---:|---:|---:|---:|
+| Hover input handling | 7.3 | 6.8 | 8.1 | 6.9 |
+| History opening render work | 44.7 | 43.65 | 53.7 | 46.1 |
+| Jump opening render work | 24.4 | 25.1 | 23.85 | 25.6 |
+
+Jump opening regresses by 0.7–1.75 ms. History's baseline is variable, so
+these samples do not establish a reliable percentage improvement there.
+The earlier same-session Chromium reference was 8.4 ms for History and
+5.3 ms for Jump; Chromium was not rerun in these two final pilots. Native
+paint-call and browser DOM-update/frame timing remain different proxies.
+This checkpoint does not establish Chromium parity or improve every
+interaction, and remains opt-in.
+
+Local report: `nativegen-keyloop.json`. Final artifact SHA-256 values:
+
+```text
+e3054e817d05612c6ec39d195023d9feb2712988a6ee23f7fd92267a959353ca  nativegen-keyloop-o3.exe
+b2e162b9651ec3113cc9a889b1b76ed1f77c693a12bb01b9a47960dbc3076a65  generated_keyloop_o3_desktop.exe
+bcc872644583b9a55a7634cb8061d58a0b79b6702953acb70fe26b91c1ebd8cc  nativegen-selector-split.olc
+```
+
+The next substantial opportunities are avoiding caller key-array
+construction on cache hits and avoiding whole-table recomputation after
+small changes. In the diagnostic, `pqdecl`, `no_drag`, `gfill` and
+`borderprop` repeatedly recompute equal results. Better invalidation or
+maintained deltas can eliminate that work; converting all intermediates
+to arrays did not. These changes still need implementation, measurement
+and proofs connected to the native path.
 
 ## Integration still required
 

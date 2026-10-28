@@ -421,39 +421,79 @@ dcand(k, y, ri, si, ci) :- cdyn(ri, si), kc(ri, si, ci, "tag", a), etag(k, y, a)
 dcand(k, y, ri, si, ci) :- cdyn(ri, si), kc(ri, si, ci, ty, a), starts_with(ty, "attr"), eattr(k, y, a, _).
 dcand(k, y, ri, si, ci) :- cdyn(ri, si), kc(ri, si, ci, ty, _), prio(ty) == 0, el(k, y).
 
-view dmeets(k: str, y: int, ri: int, si: int, ci: int, j: int)
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
+view dstatic_meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "id", a, _), eattr(k, y, "id", a).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "class", a, _), ecls(k, y, a).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "tag", a, _), etag(k, y, a).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "attr", a, _), eattr(k, y, a, _).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, ty, a, b), starts_with(ty, "attr"), ty != "attr",
   eattr(k, y, a, v), attr_match(ty, v, b).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "any", _, _).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "any", _, _).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "first-child", _), sib(k, y, 0, _, _, _).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "last-child", _), sib(k, y, i, n, _, _),
   i == n - 1.
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "only-child", _), sib(k, y, _, 1, _, _).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-child("),
   sib(k, y, i, _, _, _), nth_ok(inside(nm), i + 1).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", nm, _), starts_with(nm, "nth-last-child("),
   sib(k, y, i, n, _, _), nth_ok(inside(nm), n - i).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "root", _), k == "#html".
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "checked", _), eattr(k, y, "checked", v),
   v != "false".
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
-dmeets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
+dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
   not etext(k, y, _).
 
-view dholds(k: str, y: int, ri: int, si: int, ci: int, j: int)
-dholds(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, false, _, _, _), dmeets(k, y, ri, si, ci, j).
-dholds(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, true, _, _, _), not dmeets(k, y, ri, si, ci, j).
+view ddynamic_meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
+ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
+ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "active", _), act(k, y).
+ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "focus", _), foc(k, y).
+ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "focus-within", _), focw(k, y).
 
+// Candidate/condition joins change with the page or stylesheet. Keep them
+// separate from the matches that change with pointer and focus events.
+view dpositive(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dpositive(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, false, _, _, _).
+view dnegative(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dnegative(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, true, _, _, _).
+view drequired(k: str, y: int, ri: int, si: int, ci: int, j: int)
+drequired(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), ccond(ri, si, ci, j, _, _, _).
+always dpositive(k, y, ri, si, ci, j) => dcand(k, y, ri, si, ci).
+always dnegative(k, y, ri, si, ci, j) => dcand(k, y, ri, si, ci).
+always drequired(k, y, ri, si, ci, j) => dcand(k, y, ri, si, ci).
+
+// Only these four tests read pointer/focus state. Partition by occurrence,
+// so the split also works if multiple condition facts share an index.
+view dvarying(ri: int, si: int, ci: int, j: int)
+dvarying(ri, si, ci, j) :- cc(ri, si, ci, j, _, "pseudo", name, _),
+  name == "hover" || name == "active" || name == "focus" || name == "focus-within".
+view dfixed_need(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dfixed_need(k, y, ri, si, ci, j) :- drequired(k, y, ri, si, ci, j), not dvarying(ri, si, ci, j).
+view dlive_need(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dlive_need(k, y, ri, si, ci, j) :- drequired(k, y, ri, si, ci, j), dvarying(ri, si, ci, j).
+always dfixed_need(k, y, ri, si, ci, j) => drequired(k, y, ri, si, ci, j).
+always dlive_need(k, y, ri, si, ci, j) => drequired(k, y, ri, si, ci, j).
+
+view dstatic_holds(k: str, y: int, ri: int, si: int, ci: int, j: int)
+dstatic_holds(k, y, ri, si, ci, j) :- dpositive(k, y, ri, si, ci, j),
+  not dvarying(ri, si, ci, j), dstatic_meets(k, y, ri, si, ci, j).
+dstatic_holds(k, y, ri, si, ci, j) :- dnegative(k, y, ri, si, ci, j),
+  not dvarying(ri, si, ci, j), not dstatic_meets(k, y, ri, si, ci, j).
+view ddynamic_holds(k: str, y: int, ri: int, si: int, ci: int, j: int)
+ddynamic_holds(k, y, ri, si, ci, j) :- dpositive(k, y, ri, si, ci, j),
+  dvarying(ri, si, ci, j), dstatic_meets(k, y, ri, si, ci, j).
+ddynamic_holds(k, y, ri, si, ci, j) :- dpositive(k, y, ri, si, ci, j),
+  dvarying(ri, si, ci, j), ddynamic_meets(k, y, ri, si, ci, j).
+ddynamic_holds(k, y, ri, si, ci, j) :- dnegative(k, y, ri, si, ci, j),
+  dvarying(ri, si, ci, j), not dstatic_meets(k, y, ri, si, ci, j), not ddynamic_meets(k, y, ri, si, ci, j).
+
+view dstatic_fails(k: str, y: int, ri: int, si: int, ci: int)
+dstatic_fails(k, y, ri, si, ci) :- dfixed_need(k, y, ri, si, ci, j), not dstatic_holds(k, y, ri, si, ci, j).
+view ddynamic_fails(k: str, y: int, ri: int, si: int, ci: int)
+ddynamic_fails(k, y, ri, si, ci) :- dlive_need(k, y, ri, si, ci, j), not ddynamic_holds(k, y, ri, si, ci, j).
 view dfails(k: str, y: int, ri: int, si: int, ci: int)
-dfails(k, y, ri, si, ci) :- dcand(k, y, ri, si, ci), ccond(ri, si, ci, j, _, _, _), not dholds(k, y, ri, si, ci, j).
+dfails(k, y, ri, si, ci) :- dstatic_fails(k, y, ri, si, ci).
+dfails(k, y, ri, si, ci) :- ddynamic_fails(k, y, ri, si, ci).
 
 // (by element first: a selector's compounds are checked against an element's ancestors)
 view dgood(k: str, y: int, ri: int, si: int, ci: int)
