@@ -14,6 +14,36 @@ Worktrees used for this work (`renderer-ivm` is now published on origin):
   evaluator work, `renderer-levels` merged in, and the unverified fast
   evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
 
+## Update (2026-10-27): premeasure the fonts actually used
+
+The desktop host still preloaded legacy font IDs 0..3, although olr now
+requests `1000 + weight * 4 + italic * 2 + monospace`. It therefore laid
+out new text with missing widths, measured them, then laid it out again.
+The host now preloads the common 400/600 sans/mono IDs and learns other
+fonts from `need_glyph`. A newly observed font receives all known glyphs;
+subsequent characters are measured in all observed fonts. Metrics still
+come from the same native callback, with no approximation.
+
+Main/editor, History and Jump screenshots at 1280x800 and a fixed animation
+phase are pixel-identical before/after. Cache tests cover actual font IDs,
+UTF-8, CSS icon escapes, new fonts/text and repeated hits; Windows tests
+and the incremental full Linux suite pass. In a fresh 52-step capture,
+glyph retries dropped from three to one (initial discovery of uncommon
+fonts). First History open no longer runs the extra 341 ms glyph pass.
+Timing with trace capture is diagnostic, not a stable latency benchmark;
+the retained earlier pilot also improved, but does not establish a general
+percentage speedup. Startup still discovers uncommon weights on demand.
+
+The fresh capture has 332 ticks, including the editor and current History
+contents. Three measured engine replays after warmup take a median 4867 ms
+in total; History opens take 359/344 ms and the two Jump transitions
+458/403 ms. This confirms that the old traces underrepresent the current
+live workload. Its largest profiled relation is `earlier` (all preceding
+sibling pairs): 34,606 facts on the first History open. That is the next
+target. Captures and screenshots remain local because they contain page
+text; repeatable comparisons should use the same capture, not compare
+these totals with the older 140-tick trace.
+
 ## Update (2026-10-27): measured optimizations in the verified evaluator
 
 The card flex-column minimum fix is published as `efcdb6a`. The next round

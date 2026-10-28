@@ -1,4 +1,9 @@
 (test
+ (name glyph_cache_checks)
+ (modules glyph_cache_checks)
+ (libraries olglyphs))
+
+(test
  (name plan_fields)
  (modules plan_fields)
  (libraries oc_core))

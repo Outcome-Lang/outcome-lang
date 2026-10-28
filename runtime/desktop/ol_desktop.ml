@@ -1537,17 +1537,15 @@ let rwin_of wid =
       r
 
 (* glyph widths (1/1000 em) by font and glyph, as the host measured them *)
-let glyph_w : (int * string, int) Hashtbl.t = Hashtbl.create 256
+let glyph_cache = Olglyphs.Glyph_cache.create nw_measure
+let glyph_w = Olglyphs.Glyph_cache.widths glyph_cache
 
-(* Glyphs measured, in each of the renderer's four fonts, before it asks for
-   them: printable ASCII, the other characters of the page's text and
+(* Glyphs measured in the common fonts and every font the renderer has used,
+   before it asks for them: printable ASCII, the other characters of the page's text and
    attributes, and the characters and escapes of the shell's stylesheet
    (icons as CSS content, "\E921", kept as written). A page is then laid out
    once, with its widths, not again when they come. *)
-let measure_all g =
-  for f = 0 to 3 do
-    if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
-  done
+let measure_all g = Olglyphs.Glyph_cache.premeasure glyph_cache g
 
 let ascii_measured = ref false
 let css_scanned = ref ""
@@ -1632,7 +1630,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
         match (r, vs) with
         | "need_glyph", [ C.VInt f; C.VStr g ] ->
             let f = Z.to_int f in
-            if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
+            Olglyphs.Glyph_cache.need glyph_cache f g
         | _ -> ())
       out
   in
