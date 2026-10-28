@@ -52,6 +52,11 @@
  (modules gir_index_checks)
  (libraries girrt))
 
+(test
+ (name glyph_cache_checks)
+ (modules glyph_cache_checks)
+ (libraries olglyphs))
+
 ; printed GIR programs (runtime/gen) against the GIR semantics they are
 ; printed from, and generated ticks against tick, on random states
 (test

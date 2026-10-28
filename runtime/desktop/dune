@@ -3,11 +3,18 @@
 ; Windows, WebKit on macOS, WebKitGTK 4.1 on Linux). Build it with
 ;   OL_DESKTOP=1 dune build desktop/ol_desktop.exe
 
+(library
+ (name olglyphs)
+ (modules glyph_cache))
+
 (executable
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
- (modules ol_desktop assets vt)
- (libraries oc_core olart olfast ol_shim zarith unix)
+ (modules ol_desktop assets vt renderer_generated)
+ (libraries oc_core olart olfast ol_shim olglyphs zarith unix
+  (select renderer_generated.ml from
+   (olr_nativegen -> renderer_generated.enabled.ml)
+   (-> renderer_generated.disabled.ml)))
  (foreign_stubs
   (language cxx)
   (names host_stubs)

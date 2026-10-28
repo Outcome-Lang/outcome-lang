@@ -3,8 +3,9 @@
 This is an opt-in experiment on `codex/renderer-nativegen`, based on
 `renderer-gen`. It is not the default renderer or the Terminol preview.
 The renderer sources and layout checks are copied from `renderer-ivm` at
-`f240350`; its compiled-expression evaluator and desktop font changes have
-not been merged into this branch. All 655 recorded renderer ticks agree
+`f240350`; its compiled-expression evaluator has not been merged into this
+branch. The desktop experiment now carries its font cache, Windows painter
+and display-list/animation protocol. All 655 recorded renderer ticks agree
 with that branch before timing. Chromium parity has not been achieved.
 
 ## Making the renderer compile
@@ -146,6 +147,53 @@ The full Linux test suite and targeted Windows generator/memo/index checks
 pass after these changes. This is still engine replay, not a measured
 Chromium comparison or proof of native printer correctness.
 
+## Opt-in desktop checkpoint
+
+An opt-in desktop build now shares `olr_nativegen` with the replay tool:
+
+```text
+OL_DESKTOP=1 OLR_GEN_BUILD=1 dune build --profile release desktop/ol_desktop.exe
+OL_GEN=1 OLR_GEN=1 ol_desktop.exe APP.olapp --native
+```
+
+Each window carries its own native tables. Codec construction is shared for
+the same immutable renderer program, but every load/step/dump must have an
+exact native registration. Missing build support, an unsupported mode,
+missing `OL_GEN`, an unsupported program or a native bail fails explicitly.
+Ordinary desktop builds omit the generated library and keep the IVM path.
+Both build configurations and the full Linux test suite pass.
+
+To preserve the existing display behavior, the experimental host imports
+`renderer-ivm`'s glyph cache, Windows painter, display-list encoding and
+animation/select messages. Editor, project-card, History and Jump images
+match the current renderer pixel for pixel at 1280x800, with identical app
+state and animation phase. History comparisons must be captured together:
+its relative time labels use wall-clock time independently of animation.
+
+One live pilot ran the same 52-step History/Jump/hover/wheel/key/type
+sequence on generated native, current IVM and WebView2 156.0.4314.50. Every
+native target was found. This snapshot starts at the project home page;
+older editor-start measurements are not directly comparable.
+
+| Largest update after app-page computation, ms | Current IVM | Generated native | Chromium |
+|---|---:|---:|---:|
+| History | 623.0 | 87.1 | 6.1 |
+| Jump | 359.2 | 36.5 | 6.1 |
+
+These are medians of the largest update per opening in a single pilot.
+Input medians (current IVM / generated / browser) were hover
+11.4 / 10.9 / 5.1 ms, wheel 3.1 / 1.6 / 11.2, key 2.1 / 1.4 / 4.0 and
+typing 1.9 / 1.3 / 2.3. They do not eliminate the steady-hover replay
+regression above. Maximum logged OCaml heap capacity was 661 MB for current
+IVM and 468 MB for generated native; these are not process RSS, live memory,
+or a browser-memory comparison. Memory and cache lifetimes need dedicated
+measurement.
+
+Both hosts run offscreen. Native ends after its paint call; browser timing
+starts before DOM patching and ends at the next animation-frame/task. These
+are different boundary proxies, not presented-pixel latency. The pilot
+supports continued investigation, not a general speedup or parity claim.
+
 ## Integration still required
 
 Before this can become a production renderer, preserve the existing IVM
@@ -153,5 +201,8 @@ improvements, eliminate representative-workload regressions, and repeat
 desktop visual/input tests and the Chromium comparison. GIR currently
 consumes the older expression trees; integrating with `renderer-ivm` must
 use `Plan.ctree`/`texp` and adapt the corresponding proofs, since `cexpr` on
-that branch is now an executable function. Memory use and startup also need
-separate measurement. The current desktop preview remains on `renderer-ivm`.
+that branch is now an executable function. Other native desktop features,
+including terminal-program page embedding, remain on `renderer-ivm`; this
+experiment is not a wholesale host replacement. Memory use and startup also
+need separate measurement. The user's preview has not been switched to this
+experiment.

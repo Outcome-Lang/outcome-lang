@@ -17,11 +17,14 @@
 // DPI, and mouse positions are scaled back to DIPs.
 
 #include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1effects.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <windowsx.h>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <thread>
@@ -29,16 +32,20 @@
 #include <vector>
 
 static const UINT OLR_PAINT = WM_APP + 21;
+static const UINT OLR_POPUP = WM_APP + 22; // a select's menu (ol_nw_popup), shown once the event that asked is done
 
 struct nwin {
   intnat wid;
   HWND hwnd = nullptr;
   ID2D1HwndRenderTarget *rt = nullptr;
   std::string ops;         // the display list it shows
+  std::string shown;       // the one its target holds (drawn again only where they differ); "": none
   LPCWSTR cursor = MAKEINTRESOURCEW(32512);
   bool tracking = false;    // asked to hear when the mouse leaves
   bool maximized = false;
   std::vector<RECT> drag, nodrag; // the page's title bar, 1/100 DIP: where a press moves the window
+  std::string popup;               // a menu to show (OLR_POPUP): "KIND\tKEY" then lines "* VALUE\tLABEL"
+  int popup_x = 0, popup_y = 0;    // where, DIP
 };
 
 static std::map<intnat, nwin *> nwins;
@@ -97,6 +104,18 @@ static void ensure_d2d() {
   if (has_family(L"Segoe Fluent Icons")) icons = L"Segoe Fluent Icons";
 }
 
+// The weight a browser draws for a weight asked for, of the faces the
+// system lists (Segoe UI Variable's and Cascadia Mono's named instances: 200
+// (mono), 300, 350, 400, 600, 700): the nearest, the heavier of two as near
+// (DirectWrite's matching, as Chromium's on Windows: 620 is 600, 650 is 700)
+static int css_weight(int w, bool mono) {
+  static const int sans_w[] = {300, 350, 400, 600, 700}, mono_w[] = {200, 300, 350, 400, 600, 700};
+  const int *ws = mono ? mono_w : sans_w;
+  int n = mono ? 6 : 5, best = ws[0];
+  for (int i = 0; i < n; i++) if (abs(ws[i] - w) <= abs(best - w)) best = ws[i];
+  return best;
+}
+
 // font 0 sans, 1 sans bold, 2 mono, 3 mono bold; 4 the icon font; from
 // 1000: 1000 + weight * 4 + 2 if italic + 1 if monospace (olr's font_id)
 static IDWriteTextFormat *format(int font, int size100) {
@@ -116,6 +135,7 @@ static IDWriteTextFormat *format(int font, int size100) {
     wt = (font == 1 || font == 3) ? 600 : 400;
   }
   const wchar_t *fam = icon ? icons.c_str() : mon ? mono.c_str() : sans.c_str();
+  if (!icon) wt = css_weight(wt, mon);
   // the weight exactly (a variable font's weight axis: Segoe UI Variable,
   // Cascadia Mono), as a browser draws it; italic as the font's own style
   if (!icon && !ital) {
@@ -201,10 +221,11 @@ extern "C" value ol_nw_measure(value font, value glyph) {
 //   F x y w h color radius cx0 cy0 cx1 cy1          fill a rectangle
 //   S x y w h width color radius cx0 cy0 cx1 cy1    outline one
 //   T x y lh font size color esc cx0 cy0 cx1 cy1 n:text   a run of text, n bytes
-//   U x y lh font size color esc cx0 cy0 cx1 cy1 ls n:text   the same, letters ls apart
+//   U x y lh font size color esc cx0 cy0 cx1 cy1 ls gray n:text   the same, letters ls apart, grayscale
 //   D x y w h width color radius style cx0 cy0 cx1 cy1  outline one, dashed (1) or dotted (2)
 //   I x y w h color cx0 cy0 cx1 cy1 n:src                an icon: an SVG data URL in one color
 //   B x y w h radius blur color cx0 cy0 cx1 cy1          a shadow: the rectangle, its edge blurred
+//   K x y w h radius blur cx0 cy0 cx1 cy1                what is drawn there so far, blurred
 //   G x y w h radius kind a gx gy opacity cx0 cy0 cx1 cy1 n:stops   fill with a gradient
 //     (kind 0 linear, a its angle in 1/100 degree; 1 radial at (gx, gy), in
 //     1/100 % of the box, a 1 for a circle; stops "pos:color;", pos in 1/100 %
@@ -640,17 +661,179 @@ static void draw_icon(ID2D1RenderTarget *rt, ID2D1SolidColorBrush *br, const std
   rt->SetTransform(old);
 }
 
-static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
+// text's gamma, contrast and ClearType level (OLR_TEXT=g,c,l to try others)
+static IDWriteRenderingParams *text_params() {
+  static IDWriteRenderingParams *tp = nullptr;
+  static bool made = false;
+  if (!made) {
+    made = true;
+    const char *e = getenv("OLR_TEXT");
+    float g = 1.8f, c = 0.5f, l = 1.0f;
+    int m = (int)DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+    if (e) sscanf(e, "%f,%f,%f,%d", &g, &c, &l, &m);
+    if (e) dwf->CreateCustomRenderingParams(g, c, l, DWRITE_PIXEL_GEOMETRY_RGB, (DWRITE_RENDERING_MODE)m, &tp);
+  }
+  return tp;
+}
+
+// A box's edges at whole device pixels, as a browser paints boxes (its
+// layout's fractions would blur them): each edge rounded on its own
+static void snap(ID2D1RenderTarget *rt, float &x, float &y, float &w, float &h) {
+  float dx, dy;
+  rt->GetDpi(&dx, &dy);
+  float sx = dx / 96.f, sy = dy / 96.f;
+  float x0 = roundf(x * sx) / sx, y0 = roundf(y * sy) / sy;
+  float x1 = roundf((x + w) * sx) / sx, y1 = roundf((y + h) * sy) / sy;
+  x = x0, y = y0, w = x1 - x0, h = y1 - y0;
+}
+
+// ---------- damage: where a display list differs from the last ----------
+
+// an op of a display list: where its text is, and what of the window it can
+// paint (its shape, a little grown for snapping, blur and glyphs past their
+// line, within its clip)
+struct opspan {
+  size_t a, b;
+  D2D1_RECT_F r;
+};
+
+static D2D1_RECT_F meet(D2D1_RECT_F a, D2D1_RECT_F b) {
+  return D2D1::RectF(fmaxf(a.left, b.left), fmaxf(a.top, b.top), fminf(a.right, b.right), fminf(a.bottom, b.bottom));
+}
+static bool empty_rect(D2D1_RECT_F a) { return a.right <= a.left || a.bottom <= a.top; }
+static D2D1_RECT_F join_rect(D2D1_RECT_F a, D2D1_RECT_F b) {
+  if (empty_rect(a)) return b;
+  if (empty_rect(b)) return a;
+  return D2D1::RectF(fminf(a.left, b.left), fminf(a.top, b.top), fmaxf(a.right, b.right), fmaxf(a.bottom, b.bottom));
+}
+
+// the ops of a display list (false: one it does not know)
+static bool scan_ops(const std::string &ops, std::vector<opspan> &out) {
+  rd r(ops);
+  while (r.more()) {
+    size_t a = r.i;
+    char k = r.op();
+    float x = 0, y = 0, w = 0, h = 0, grow = 2;
+    auto clip = [&]() {
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      return D2D1::RectF(c0, c1, c2, c3);
+    };
+    auto box = [&]() { x = r.num() / 100.f, y = r.num() / 100.f, w = r.num() / 100.f, h = r.num() / 100.f; };
+    D2D1_RECT_F c;
+    if (k == 'F' || k == 'S') {
+      box();
+      if (k == 'S') r.num();
+      r.num(), r.num();
+      c = clip();
+    } else if (k == 'D') {
+      box();
+      r.num(), r.num(), r.num(), r.num();
+      c = clip();
+    } else if (k == 'K') {
+      box();
+      r.num(), r.num();
+      c = clip();
+    } else if (k == 'B') {
+      box();
+      r.num();
+      grow += r.num() / 100.f;
+      r.num();
+      c = clip();
+    } else if (k == 'I') {
+      box();
+      r.num();
+      c = clip();
+      r.text();
+    } else if (k == 'G') {
+      box();
+      r.num(), r.num(), r.num(), r.num(), r.num(), r.num();
+      c = clip();
+      r.text();
+    } else if (k == 'T' || k == 'U') {
+      x = r.num() / 100.f, y = r.num() / 100.f;
+      float lh = r.num() / 100.f;
+      r.num(), r.num(), r.num(), r.num();
+      c = clip();
+      if (k == 'U') r.num(), r.num();
+      r.text();
+      // (as wide as its clip lets it be; glyphs may pass their line)
+      w = c.right - x, h = lh;
+      grow = lh / 2 + 2;
+    } else
+      return false;
+    out.push_back({a, r.i, meet(D2D1::RectF(x - grow, y - grow, x + w + grow, y + h + grow), c)});
+  }
+  return true;
+}
+
+// where the new list paints otherwise than the old: the ops of each that the
+// other does not have in the same order (passed over by matching them in
+// order, looking a little ahead in each where they part), and a backdrop blur
+// any of them touches (an empty rect: nowhere)
+static void damage_of(const std::string &olds, const std::vector<opspan> &o, const std::string &news,
+                      const std::vector<opspan> &n, D2D1_RECT_F &d) {
+  auto same = [&](const opspan &a, const opspan &b) {
+    return a.b - a.a == b.b - b.a && olds.compare(a.a, a.b - a.a, news, b.a, b.b - b.a) == 0;
+  };
+  d = D2D1::RectF(0, 0, 0, 0);
+  auto lost = [&](const opspan &s) { d = join_rect(d, s.r); };
+  const size_t ahead = 64;
+  size_t i = 0, j = 0;
+  while (i < o.size() && j < n.size()) {
+    if (same(o[i], n[j])) {
+      i++, j++;
+      continue;
+    }
+    size_t k = 1;
+    for (; k <= ahead; k++) {
+      if (j + k < n.size() && same(o[i], n[j + k])) {
+        for (size_t m = j; m < j + k; m++) lost(n[m]);
+        j += k;
+        break;
+      }
+      if (i + k < o.size() && same(o[i + k], n[j])) {
+        for (size_t m = i; m < i + k; m++) lost(o[m]);
+        i += k;
+        break;
+      }
+    }
+    if (k > ahead) {
+      lost(o[i++]);
+      lost(n[j++]);
+    }
+  }
+  for (; i < o.size(); i++) lost(o[i]);
+  for (; j < n.size(); j++) lost(n[j]);
+  // a backdrop blur reads what is under it: drawn again whole, if at all
+  for (const opspan &s : n)
+    if (news[s.a] == 'K' && !empty_rect(meet(s.r, d))) d = join_rect(d, s.r);
+}
+
+static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops, const D2D1_RECT_F *dmg = nullptr,
+                        const std::vector<opspan> *spans = nullptr) {
   rt->BeginDraw();
+  if (IDWriteRenderingParams *tp = text_params()) rt->SetTextRenderingParams(tp);
   rt->SetTransform(D2D1::Matrix3x2F::Identity());
+  // (only the damage: the target keeps the rest)
+  if (dmg) rt->PushAxisAlignedClip(*dmg, D2D1_ANTIALIAS_MODE_ALIASED);
   rt->Clear(D2D1::ColorF(1, 1, 1, 1));
   ID2D1SolidColorBrush *br = nullptr;
   rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &br);
   rd r(ops);
+  size_t at = 0;
   while (br && r.more()) {
+    if (dmg && spans) {
+      // an op outside the damage is passed over
+      while (at < spans->size() && (*spans)[at].a < r.i) at++;
+      if (at < spans->size() && (*spans)[at].a == r.i && empty_rect(meet((*spans)[at].r, *dmg))) {
+        r.i = (*spans)[at].b;
+        continue;
+      }
+    }
     char k = r.op();
     if (k == 'F' || k == 'S') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float sw = k == 'S' ? r.num() / 100.f : 0;
       long long c = r.num();
       float rad = r.num() / 100.f;
@@ -669,30 +852,77 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       rt->PopAxisAlignedClip();
     } else if (k == 'D') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float sw = r.num() / 100.f;
       long long c = r.num();
       float rad = r.num() / 100.f;
       int style = (int)r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
-      // dashes three widths long with gaps as long, as a browser draws them; dots round
-      static ID2D1StrokeStyle *dashed = nullptr, *dotted = nullptr;
-      ID2D1StrokeStyle *&ss = style == 2 ? dotted : dashed;
+      // dashes as a browser draws them: three widths long with gaps of two
+      // (from three px wide: two and one), the gaps evened out so whole
+      // dashes go round the box; dots round
+      D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
+      float rr = rad > sw / 2 ? rad - sw / 2 : 0;
+      float dash = style == 2 ? 0.f : sw >= 3 ? 2.f : 3.f, gap = style == 2 ? 2.f : sw >= 3 ? 1.f : 2.f;
+      if (style != 2 && sw > 0) {
+        float around = 2 * (rc.right - rc.left + rc.bottom - rc.top) - (8 - 2 * 3.14159265f) * rr;
+        float n = fmaxf(1.f, roundf(around / ((dash + gap) * sw)));
+        gap = fmaxf(0.5f, around / n / sw - dash);
+      }
+      static std::map<int, ID2D1StrokeStyle *> styles;
+      int key = style * 1000000 + (int)(dash * 1000) * 1000 + (int)(gap * 100);
+      ID2D1StrokeStyle *&ss = styles[key];
       if (!ss) {
-        float dsh[2] = {3.f, 3.f}, dot[2] = {0.f, 2.f};
-        d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,
-                                                           D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f),
-                               style == 2 ? dot : dsh, 2, &ss);
+        float pat[2] = {dash, gap};
+        D2D1_CAP_STYLE cap = style == 2 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+        d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(cap, cap, cap, D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f),
+                               pat, 2, &ss);
       }
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       br->SetColor(color_of(c));
-      D2D1_RECT_F rc = D2D1::RectF(x + sw / 2, y + sw / 2, x + ww - sw / 2, y + hh - sw / 2);
-      float rr = rad > sw / 2 ? rad - sw / 2 : 0;
       rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rr, rr), br, sw, ss);
       rt->PopAxisAlignedClip();
+    } else if (k == 'K') {
+      float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      float rad = r.num() / 100.f, blur = r.num() / 100.f;
+      float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
+      (void)rad;
+      // (a device context's Gaussian blur on a copy of the target's pixels there)
+      ID2D1DeviceContext *dc = nullptr;
+      if (blur > 0 && SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), (void **)&dc)) && dc) {
+        float dpx, dpy;
+        rt->GetDpi(&dpx, &dpy);
+        float sx = dpx / 96.f, sy = dpy / 96.f;
+        D2D1_SIZE_U ps = rt->GetPixelSize();
+        float lx = fmaxf(x, c0), ly = fmaxf(y, c1), rx2 = fminf(x + ww, c2), ry2 = fminf(y + hh, c3);
+        UINT32 px0 = (UINT32)fmaxf(0, lx * sx), py0 = (UINT32)fmaxf(0, ly * sy);
+        UINT32 px1 = (UINT32)fminf((float)ps.width, rx2 * sx), py1 = (UINT32)fminf((float)ps.height, ry2 * sy);
+        if (px1 > px0 && py1 > py0) {
+          ID2D1Bitmap *bm = nullptr;
+          D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(rt->GetPixelFormat(), dpx, dpy);
+          if (SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(px1 - px0, py1 - py0), bp, &bm)) && bm) {
+            D2D1_POINT_2U at = D2D1::Point2U(0, 0);
+            D2D1_RECT_U src = D2D1::RectU(px0, py0, px1, py1);
+            if (SUCCEEDED(bm->CopyFromRenderTarget(&at, rt, &src))) {
+              ID2D1Effect *fx = nullptr;
+              if (SUCCEEDED(dc->CreateEffect(CLSID_D2D1GaussianBlur, &fx)) && fx) {
+                fx->SetInput(0, bm);
+                fx->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blur);
+                fx->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+                rt->PushAxisAlignedClip(D2D1::RectF(lx, ly, rx2, ry2), D2D1_ANTIALIAS_MODE_ALIASED);
+                dc->DrawImage(fx, D2D1::Point2F(px0 / sx, py0 / sy));
+                rt->PopAxisAlignedClip();
+                fx->Release();
+              }
+            }
+            bm->Release();
+          }
+        }
+        dc->Release();
+      }
     } else if (k == 'B') {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
+      snap(rt, x, y, ww, hh);
       float rad = r.num() / 100.f, blur = r.num() / 100.f;
       long long c = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
@@ -724,6 +954,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       long long c = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       std::string src = r.text();
+      snap(rt, x, y, ww, hh);
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       draw_icon(rt, br, src, x, y, ww, hh, c);
       rt->PopAxisAlignedClip();
@@ -731,6 +962,15 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       float x = r.num() / 100.f, y = r.num() / 100.f, ww = r.num() / 100.f, hh = r.num() / 100.f;
       float rad = r.num() / 100.f;
       int kind = (int)r.num();
+      // (a tile smaller than its box, kind + 10, as a browser draws an image:
+      // from a whole pixel, as large as it is; a box's edges at whole pixels)
+      if (kind >= 10) {
+        kind -= 10;
+        float dx, dy;
+        rt->GetDpi(&dx, &dy);
+        x = roundf(x * dx / 96.f) * 96.f / dx, y = roundf(y * dy / 96.f) * 96.f / dy;
+      } else
+        snap(rt, x, y, ww, hh);
       long long a = r.num(), gx = r.num(), gy = r.num(), op = r.num();
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       std::string st = r.text();
@@ -750,6 +990,7 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       bool esc = r.num() != 0;
       float c0 = r.num() / 100.f, c1 = r.num() / 100.f, c2 = r.num() / 100.f, c3 = r.num() / 100.f;
       int ls = k == 'U' ? (int)r.num() : 0;
+      bool gray = k == 'U' && r.num() != 0;
       std::string t = r.text();
       std::wstring wt = esc ? decode_escapes(t) : wide_of(t);
       IDWriteTextFormat *fmt = format(private_use(wt) ? 4 : font, size);
@@ -757,20 +998,62 @@ static HRESULT draw_ops(ID2D1RenderTarget *rt, const std::string &ops) {
       rt->PushAxisAlignedClip(D2D1::RectF(c0, c1, c2, c3), D2D1_ANTIALIAS_MODE_ALIASED);
       br->SetColor(color_of(c));
       IDWriteTextLayout *lay = text_layout(fmt, lh, wt, ls);
-      if (lay) rt->DrawTextLayout(D2D1::Point2F(x, y), lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+      if (lay) {
+        // the baseline where a browser puts it: the font's ascent and descent
+        // rounded to pixels, half the line height they leave above (rounded
+        // down), then the ascent (DirectWrite centers the unrounded line)
+        DWRITE_LINE_METRICS lm;
+        UINT32 nl = 0;
+        float dy = 0;
+        if (SUCCEEDED(lay->GetLineMetrics(&lm, 1, &nl)) && nl >= 1) {
+          float asc = roundf(lm.baseline), desc = roundf(lm.height - lm.baseline);
+          float css = floorf((lh - (asc + desc)) / 2) + asc;
+          float dw = (lh - lm.height) / 2 + lm.baseline;
+          dy = css - dw;
+        }
+        // (color glyphs, as emoji, in their colors)
+        if (gray) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        rt->DrawTextLayout(D2D1::Point2F(x, y + dy), lay, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        if (gray) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+      }
       rt->PopAxisAlignedClip();
     } else
       break;
   }
   if (br) br->Release();
+  if (dmg) rt->PopAxisAlignedClip();
+  static const bool trace = getenv("OL_NATIVE_TRACE") != nullptr;
+  if (trace && dmg)
+    fprintf(stdout, "  damage %.0f,%.0f %.0fx%.0f\n", dmg->left, dmg->top, dmg->right - dmg->left, dmg->bottom - dmg->top), fflush(stdout);
   return rt->EndDraw();
 }
 
-static void draw(nwin *w) {
+// whole: the window's target is to be drawn whole (it was uncovered or resized)
+static void draw(nwin *w, bool whole = true) {
   if (!w->rt) return;
-  if (draw_ops(w->rt, w->ops) == (HRESULT)D2DERR_RECREATE_TARGET) {
+  static const bool no_damage = getenv("OLR_NO_DAMAGE") != nullptr;
+  HRESULT hr;
+  std::vector<opspan> o, n;
+  D2D1_RECT_F d;
+  if (!whole && !no_damage && !w->shown.empty() && scan_ops(w->shown, o) && scan_ops(w->ops, n)) {
+    damage_of(w->shown, o, w->ops, n, d);
+    if (empty_rect(d)) {
+      w->shown = w->ops;
+      return;
+    }
+    // the damage at whole device pixels
+    float dx, dy;
+    w->rt->GetDpi(&dx, &dy);
+    float sx = dx / 96.f, sy = dy / 96.f;
+    d = D2D1::RectF(floorf(d.left * sx) / sx, floorf(d.top * sy) / sy, ceilf(d.right * sx) / sx, ceilf(d.bottom * sy) / sy);
+    hr = draw_ops(w->rt, w->ops, &d, &n);
+  } else
+    hr = draw_ops(w->rt, w->ops);
+  w->shown = w->ops;
+  if (hr == (HRESULT)D2DERR_RECREATE_TARGET) {
     w->rt->Release();
     w->rt = nullptr;
+    w->shown.clear();
   }
 }
 
@@ -784,15 +1067,20 @@ static void ensure_target(nwin *w) {
   // presented at once: the compositor takes the frame (waiting for vsync here
   // would hold up the next event behind every frame)
   d2d->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(w->hwnd, D2D1::SizeU(rc.right, rc.bottom),
-                                                                  D2D1_PRESENT_OPTIONS_IMMEDIATELY),
+                                                                  D2D1_PRESENT_OPTIONS_IMMEDIATELY |
+                                                                      D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS),
                               &w->rt);
+  // text as a browser draws it on Windows: ClearType
+  if (w->rt) w->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
 }
 
 // ---------- events, to OCaml ----------
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
-                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12;
+                 NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12, NW_ANIM = 13,
+                 NW_PICK = 14;
 static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
+static const UINT_PTR ANIM_TIMER = 12;  // an animation's next frame (ol_nw_anim)
 
 static void nw_event(intnat wid, int kind, int a, int b, int c, const std::string &s) {
   with_runtime([&] {
@@ -890,6 +1178,7 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return 1;
   case WM_SIZE: {
     if (w->rt) w->rt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+    w->shown.clear();
     bool maxd = wp == SIZE_MAXIMIZED;
     if (wp != SIZE_MINIMIZED) nw_event(w->wid, NW_SIZE, dip(h, LOWORD(lp)), dip(h, HIWORD(lp)), maxd ? 1 : 0, "");
     return 0;
@@ -915,10 +1204,49 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     nw_event(w->wid, NW_MOVE, dip(h, GET_X_LPARAM(lp)), dip(h, GET_Y_LPARAM(lp)), 0, "");
     SetTimer(h, DWELL_TIMER, 600, nullptr);
     return 0;
+  case OLR_POPUP: {
+    // a select's options as a menu; the one picked goes back as "KIND\tKEY\tVALUE"
+    std::string all = w->popup, head;
+    w->popup.clear();
+    std::vector<std::string> values;
+    HMENU m = CreatePopupMenu();
+    size_t i = 0;
+    bool first = true;
+    while (i < all.size()) {
+      size_t e = all.find('\n', i);
+      if (e == std::string::npos) e = all.size();
+      std::string line = all.substr(i, e - i);
+      i = e + 1;
+      if (first) {
+        head = line;
+        first = false;
+        continue;
+      }
+      if (line.size() < 2) continue;
+      size_t t = line.find('\t', 2);
+      std::string v = line.substr(2, t == std::string::npos ? std::string::npos : t - 2);
+      std::string label = t == std::string::npos ? v : line.substr(t + 1);
+      values.push_back(v);
+      AppendMenuW(m, MF_STRING | (line[0] == '*' ? MF_CHECKED : 0), values.size(), wide_of(label).c_str());
+    }
+    UINT dpi = GetDpiForWindow(h);
+    POINT p = {MulDiv(w->popup_x, dpi, 96), MulDiv(w->popup_y, dpi, 96)};
+    ClientToScreen(h, &p);
+    SetForegroundWindow(h);
+    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, h, nullptr);
+    DestroyMenu(m);
+    if (id > 0 && (size_t)id <= values.size()) nw_event(w->wid, NW_PICK, 0, 0, 0, head + "\t" + values[id - 1]);
+    return 0;
+  }
   case WM_TIMER:
     if (wp == DWELL_TIMER) {
       KillTimer(h, DWELL_TIMER);
       nw_event(w->wid, NW_DWELL, 0, 0, 0, "");
+      return 0;
+    }
+    if (wp == ANIM_TIMER) {
+      KillTimer(h, ANIM_TIMER);
+      nw_event(w->wid, NW_ANIM, 0, 0, 0, "");
       return 0;
     }
     break;
@@ -1105,12 +1433,32 @@ extern "C" value ol_nw_paint(value vwid, value ops) {
     QueryPerformanceCounter(&t0);
     ensure_target(w);
     QueryPerformanceCounter(&t1);
-    draw(w);
+    draw(w, false);
     QueryPerformanceCounter(&t2);
     if (trace && (t2.QuadPart - t0.QuadPart) * 1000 / f.QuadPart >= 20)
       fprintf(stdout, "  (target %.1f ms, draw %.1f ms)\n", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart,
               (t2.QuadPart - t1.QuadPart) * 1000.0 / f.QuadPart), fflush(stdout);
     ValidateRect(w->hwnd, nullptr);
+  }
+  return Val_unit;
+}
+
+// show a select's menu at (x, y), DIP, once the event being handled is done
+extern "C" value ol_nw_popup(value vwid, value x, value y, value items) {
+  if (nwin *w = nwin_of(Long_val(vwid))) {
+    w->popup.assign(String_val(items), caml_string_length(items));
+    w->popup_x = Long_val(x), w->popup_y = Long_val(y);
+    PostMessageW(w->hwnd, OLR_POPUP, 0, 0);
+  }
+  return Val_unit;
+}
+
+// draw a window again in ms (an animation's next frame); negative: not
+extern "C" value ol_nw_anim(value vwid, value ms) {
+  if (nwin *w = nwin_of(Long_val(vwid))) {
+    long d = Long_val(ms);
+    if (d < 0) KillTimer(w->hwnd, ANIM_TIMER);
+    else SetTimer(w->hwnd, ANIM_TIMER, (UINT)(d < 10 ? 10 : d), nullptr);
   }
   return Val_unit;
 }
@@ -1225,12 +1573,14 @@ extern "C" value ol_nw_screenshot(value ops, value vw, value vh, value path) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
   IWICBitmap *bmp = nullptr;
-  if (wic) wic->CreateBitmap(ww, hh, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp);
+  // (opaque, as a window is: ClearType text needs a target without alpha)
+  if (wic) wic->CreateBitmap(ww, hh, GUID_WICPixelFormat32bppBGR, WICBitmapCacheOnLoad, &bmp);
   ID2D1RenderTarget *rt = nullptr;
   if (bmp)
     d2d->CreateWicBitmapRenderTarget(bmp, D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)),
                                      &rt);
+  if (rt) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
   bool ok = false;
   if (rt) {
     draw_ops(rt, std::string(String_val(ops), caml_string_length(ops)));
@@ -1243,7 +1593,7 @@ extern "C" value ol_nw_screenshot(value ops, value vw, value vh, value path) {
         SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) &&
         SUCCEEDED(fr->Initialize(nullptr))) {
       fr->SetSize(ww, hh);
-      WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppPBGRA;
+      WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGR;
       fr->SetPixelFormat(&fmt);
       fr->WriteSource(bmp, nullptr);
       fr->Commit();

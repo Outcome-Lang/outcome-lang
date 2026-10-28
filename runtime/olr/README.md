@@ -125,15 +125,14 @@ keys it infers (one best rank per element and property, one depth per box,
 
 ## How fast
 
-On terminol, against the same app in WebView2 (Chromium), input to frame:
-hover, clicks, wheel, keys and typing are faster than Chromium (hover 5.8 ms
-against 6.5, a key 1.0 against 3.4; with `OL_FAST=1`, the unverified fast
-evaluator, hover is 2.6). Updates that change much of the page are not:
-opening the History dialog (about 750 elements) takes 130-220 ms where
-Chromium needs 13-21, and the Jump dialog about 45 ms where it needs 2.5.
-`research_notes/olr_performance.md` (branch `renderer-ivm`) has the
-measurements, where the time goes, and in detail what could close the rest.
-`dune build @olr/runtest` checks the renderer on small pages.
+The current opt-in native-generation experiment and its reproduction steps
+are in [native_renderer_experiment.md](../../research_notes/native_renderer_experiment.md).
+It preserves outputs on 655 recorded ticks and reduces several replay
+totals substantially, but steady hover still regresses. A 52-step desktop
+pilot measured History rendering at 87 ms and Jump at 37 ms, versus about
+6 ms each for WebView2. Those are offscreen boundary proxies from one pilot,
+not presented-pixel latency or Chromium parity. The experiment is disabled
+by default. `dune build @olr/runtest` checks the renderer on small pages.
 
 ## Not done (yet)
 

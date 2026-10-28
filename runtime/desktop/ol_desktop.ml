@@ -100,6 +100,8 @@ external nw_quit : unit -> unit = "ol_nw_quit"
 external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
 external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
 external nw_regions : int -> string -> unit = "ol_nw_regions"
+external nw_anim : int -> int -> unit = "ol_nw_anim"
+external nw_popup : int -> int -> int -> string -> unit = "ol_nw_popup"
 
 (* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
    renderer written in ol (runtime/olr), not by the OS's web view; browser
@@ -1390,6 +1392,7 @@ let shell_css () =
 
 type rwin = {
   mutable ist : C.ist option;
+  mutable generated : Renderer_generated.t option;
   mutable fresh : bool;
   mutable maxd : bool;
   mutable sent_page : (string * C.value list) list option; (* the page it last got *)
@@ -1404,22 +1407,20 @@ let rwin_of wid =
   match Hashtbl.find_opt rwins wid with
   | Some r -> r
   | None ->
-      let r = { ist = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false; fast = None } in
+      let r = { ist = None; generated = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false; fast = None } in
       Hashtbl.replace rwins wid r;
       r
 
 (* glyph widths (1/1000 em) by font and glyph, as the host measured them *)
-let glyph_w : (int * string, int) Hashtbl.t = Hashtbl.create 256
+let glyph_cache = Olglyphs.Glyph_cache.create nw_measure
+let glyph_w = Olglyphs.Glyph_cache.widths glyph_cache
 
 (* Glyphs measured, in each of the renderer's four fonts, before it asks for
    them: printable ASCII, the other characters of the page's text and
    attributes, and the characters and escapes of the shell's stylesheet
    (icons as CSS content, "\E921", kept as written). A page is then laid out
    once, with its widths, not again when they come. *)
-let measure_all g =
-  for f = 0 to 3 do
-    if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
-  done
+let measure_all g = Olglyphs.Glyph_cache.premeasure glyph_cache g
 
 let ascii_measured = ref false
 let css_scanned = ref ""
@@ -1481,6 +1482,18 @@ let page_facts out =
    outputs, and the app's events from all of them. *)
 let use_fast = Sys.getenv_opt "OL_FAST" <> None
 
+(* the clock olr's animations run by (ms since the start). OL_ANIM_MS (for
+   screenshots): a fixed time, a whole number of the page's cycles (17.6 s:
+   1.1 s and 1.6 s) further each draw, so one-off animations are over and
+   repeating ones are where that time puts them *)
+let anim_epoch = pclock ()
+let anim_fixed = Option.bind (Sys.getenv_opt "OL_ANIM_MS") int_of_string_opt
+let anim_draws = ref 0
+let anim_now () =
+  match anim_fixed with
+  | Some t -> t + (!anim_draws * 176000)
+  | None -> int_of_float ((pclock () -. anim_epoch) *. 1000.)
+
 let olr_draw ?(defer = false) wid ~size ~page ~event =
   let rw = rwin_of wid in
   let t0 = pclock () in
@@ -1492,7 +1505,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
         match (r, vs) with
         | "need_glyph", [ C.VInt f; C.VStr g ] ->
             let f = Z.to_int f in
-            if not (Hashtbl.mem glyph_w (f, g)) then Hashtbl.replace glyph_w (f, g) (nw_measure f g)
+            Olglyphs.Glyph_cache.need glyph_cache f g
         | _ -> ())
       out
   in
@@ -1505,7 +1518,7 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
     let w, h = size in
     let facts =
       (if rw.fresh then [ ("sheet", [ vstr css ]) ] else [])
-      @ [ ("viewport", [ vint w; vint h ]) ]
+      @ [ ("viewport", [ vint w; vint h ]); ("anow", [ vint (incr anim_draws; anim_now ()) ]) ]
       @ (if rw.maxd then [ ("maximized", []) ] else [])
       (* the glyph widths and the page when they changed (olr keeps the last ones) *)
       @ (if Hashtbl.length glyph_w = rw.sent_glyphs then []
@@ -1534,7 +1547,16 @@ let olr_draw ?(defer = false) wid ~size ~page ~event =
     let t0 = pclock () in
     let gc0 = if rtrace then Some (Gc.quick_stat ()) else None in
     let res =
-      if use_fast then begin
+      if Renderer_generated.requested then begin
+        let state = match rw.generated with
+          | Some state -> state
+          | None ->
+              let state = Renderer_generated.create prog (Lazy.force olr).Olart.init in
+              rw.generated <- Some state;
+              state in
+        Renderer_generated.tick state inputs
+      end
+      else if use_fast then begin
         (* the fast evaluator (unverified; checked against the proved one on recorded ticks) *)
         let fe =
           match rw.fast with
@@ -1661,6 +1683,9 @@ let display_ops ?ly out =
   let ly = match ly with Some ly -> ly | None -> layers_of out in
   let i = function C.VInt z -> Z.to_int z | C.VBool b -> if b then 1 else 0 | _ -> 0 in
   let s = string_of_int in
+  (* the text runs drawn in grayscale (olr's gray_text), by paint order *)
+  let gray = Hashtbl.create 16 in
+  List.iter (fun ((r, vs) : C.fact) -> match (r, vs) with "gray_text", [ C.VInt z ] -> Hashtbl.replace gray z () | _ -> ()) out;
   let ops =
     List.filter_map
       (fun ((r, vs) : C.fact) ->
@@ -1678,6 +1703,12 @@ let display_ops ?ly out =
                     Printf.sprintf "G %s %d:%s"
                       (String.concat " " (List.map s [ i x; y; i w; i h; i rad; i kind; i a; i gx; i gy; i o; c0; c1; c2; c3 ]))
                       (String.length st) st )
+            | None -> None)
+        | "backdrop", [ C.VInt z; x; y; w; h; rad; blur; c0; c1; c2; c3 ] -> (
+            (* (before the box's own background: it draws over the blur) *)
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, -1), String.concat " " ("K" :: List.map s [ i x; y; i w; i h; i rad; i blur; c0; c1; c2; c3 ]))
             | None -> None)
         | "bshadow", [ C.VInt z; x; y; w; h; rad; blur; color; c0; c1; c2; c3 ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
@@ -1706,8 +1737,9 @@ let display_ops ?ly out =
         | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3; ls ] -> (
             match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
             | Some (y, (c0, c1, c2, c3)) ->
-                (* U: a run with letter spacing *)
-                let sp = if i ls = 0 then "" else " " ^ s (i ls) in
+                (* U: a run with letter spacing, or in grayscale *)
+                let g = Hashtbl.mem gray z in
+                let sp = if i ls = 0 && not g then "" else " " ^ s (i ls) ^ (if g then " 1" else " 0") in
                 Some
                   ( (z, 2),
                     Printf.sprintf "%s %s%s %d:%s" (if sp = "" then "T" else "U")
@@ -1889,6 +1921,21 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
       paint w.wid;
       if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((pclock () -. t1) *. 1000.) ((pclock () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
       nw_cursor w.wid (cursor_of rout);
+      (* a select's menu, where the pointer came up (not for background runs: a
+         menu waits for a pick) *)
+      if Sys.getenv_opt "OL_DESKTOP_BACKGROUND" = None then
+        List.iter
+          (fun ((r, vs) : C.fact) ->
+            match (r, vs) with
+            | "select_menu", [ C.VInt x; C.VInt y; C.VStr items ] -> nw_popup w.wid (Z.to_int x) (Z.to_int y) items
+            | _ -> ())
+          rout;
+      (* an animation's next frame: the window draws again then *)
+      nw_anim w.wid
+        (List.fold_left
+           (fun acc ((r, vs) : C.fact) ->
+             match (r, vs) with "anim_wake", [ C.VInt t ] -> max 1 (Z.to_int t - anim_now ()) | _ -> acc)
+           (-1) rout);
       let rw = rwin_of w.wid in
       if rw.again_due && depth < 4 then begin
         rw.again_due <- false;
@@ -2593,6 +2640,15 @@ let renderer_event kind a b c s =
   | 7 -> [ ("keypress", [ vstr s ]) ]
   | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
   | 10 -> [ ("dwell", []) ]
+  (* 13: an animation's next frame (a draw, nothing more) *)
+  | 14 -> (
+      (* an option picked from a select's menu: "KIND\tKEY\tVALUE" *)
+      match String.split_on_char '\t' s with
+      | k :: key :: v -> (
+          match int_of_string_opt key with
+          | Some y -> [ ("select_pick", [ vstr k; vint y; vstr (String.concat "\t" v) ]) ]
+          | None -> [])
+      | _ -> [])
   | _ -> []
 
 (* the app's events among what the renderer reported, each one tick *)

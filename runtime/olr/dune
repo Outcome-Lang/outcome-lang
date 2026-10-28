@@ -7,19 +7,25 @@
  (libraries oc_core olart olfast zarith unix str))
 
 ; Opt-in native GIR experiment. Keep generated code out of ordinary builds.
+(library
+ (name olr_nativegen)
+ (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
+ (modules gen_olr gen_olr_part00 gen_olr_part01 gen_olr_part02 gen_olr_part03 gen_olr_part04 gen_olr_part05 gen_olr_part06 gen_olr_part07 gen_olr_part08 gen_olr_part09 gen_olr_part10 gen_olr_part11 gen_olr_part12 gen_olr_part13 gen_olr_part14 gen_olr_part15 gen_olr_part16 gen_olr_part17 gen_olr_part18 gen_olr_part19 gen_olr_part20 gen_olr_part21 gen_olr_part22 gen_olr_part23 gen_olr_part24 gen_olr_part25 gen_olr_part26 gen_olr_part27 gen_olr_part28 gen_olr_part29 gen_olr_part30 gen_olr_part31)
+ (ocamlopt_flags (:standard -opaque -linscan -dtimings))
+ (libraries oc_core girrt gir_hook zarith))
+
 (executable
  (name olr_generated)
  (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
- (modules olr_generated gen_olr gen_olr_part00 gen_olr_part01 gen_olr_part02 gen_olr_part03 gen_olr_part04 gen_olr_part05 gen_olr_part06 gen_olr_part07 gen_olr_part08 gen_olr_part09 gen_olr_part10 gen_olr_part11 gen_olr_part12 gen_olr_part13 gen_olr_part14 gen_olr_part15 gen_olr_part16 gen_olr_part17 gen_olr_part18 gen_olr_part19 gen_olr_part20 gen_olr_part21 gen_olr_part22 gen_olr_part23 gen_olr_part24 gen_olr_part25 gen_olr_part26 gen_olr_part27 gen_olr_part28 gen_olr_part29 gen_olr_part30 gen_olr_part31)
- (ocamlopt_flags (:standard -opaque -linscan -dtimings))
- (libraries oc_core olart olfast girrt gir_hook zarith unix str))
+ (modules olr_generated)
+ (libraries oc_core olart olfast olr_nativegen gir_hook zarith unix str))
 
 (rule
  (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
  (targets olr_generated.ml)
  (deps olr_tool.ml)
  (action (with-stdout-to %{targets}
-   (progn (echo "let () = ignore Gen_olr.registered\n") (cat olr_tool.ml)))))
+   (progn (echo "let () = ignore Olr_nativegen.Gen_olr.registered\n") (cat olr_tool.ml)))))
 
 (rule
  (enabled_if (= %{env:OLR_GEN_BUILD=0} 1))
