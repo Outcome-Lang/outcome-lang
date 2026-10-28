@@ -3,6 +3,31 @@
 module C = Oc_core
 
 let () =
+  let cache = Rt.make_range_cache () in
+  let original = Rt.vec_of_list (List.init 48 (fun i -> i, i mod 3)) in
+  let query v key lo hi =
+    let expected = ref [] in
+    for i = hi - 1 downto lo do
+      if snd (Rt.vget v i) = key then expected := Rt.vget v i :: !expected
+    done;
+    let actual = Rt.fold_index cache v 1 snd key lo hi [] (fun i xs -> Rt.vget v i :: xs) in
+    assert (actual = !expected) in
+  query original 1 0 48;
+  let index = cache.Rt.cached_index in
+  let changed = Rt.vec_of_list (List.init 48 (fun i -> 100+i, i mod 3)) in
+  query changed 1 0 48;
+  assert (cache.Rt.cached_index == index);
+  query changed 2 3 45;
+  changed.Rt.data.(37) <- (137, 1);
+  changed.Rt.data.(38) <- (138, 1);
+  changed.Rt.stamp <- ref ();
+  query changed 1 0 48;
+  assert (cache.Rt.cached_index != index);
+  query changed 2 0 48;
+  query changed 1 17 42;
+  print_endline "GIR index reuse: non-key edits reuse positions; key edits rebuild; results read current rows"
+
+let () =
   let row body = C.XLet0 (C.XPrim (C.PGet, [C.XGlob 4; C.XVar 0]), body) in
   let guard n col key body = C.XIf0
     (C.XPrim (C.PBin C.OEq, [C.XProj (n, col, C.XVar 0); key]), body, C.XVar 2) in

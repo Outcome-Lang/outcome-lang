@@ -11,7 +11,8 @@ exception Bail
 (* One result per pure definition. The printer enables this only for the
    immutable carried-state path; inputs and outputs must never be mutated.
    Equality is exact (no hashes), and a raised Bail never populates a cell. *)
-type memo_cell = { inputs : Obj.t array; result : Obj.t }
+open Girmemo
+type memo_cell = (Obj.t array, Obj.t) Girmemo.memo_entry
 let memo_alloc_profile = Sys.getenv_opt "GIR_MEMO_PROFILE_ALLOC" = Some "1"
 let memo_profile = Sys.getenv_opt "GIR_MEMO_PROFILE" = Some "1" || memo_alloc_profile
 let memo_profile_after = match Sys.getenv_opt "GIR_MEMO_PROFILE_AFTER" with
@@ -21,36 +22,38 @@ type memo_stat = { mutable hits : int; mutable misses : int; mutable reused : in
   mutable compare_s : float; mutable compute_s : float; mutable reuse_s : float;
   mutable allocated_bytes : float }
 let memo_stats : (int, memo_stat) Hashtbl.t = Hashtbl.create 32
+let memo_same a b = a == b || a = b
+let memo_same_inputs a b =
+  let n = Array.length a in
+  n = Array.length b && Girindexreuse.same_array Array.unsafe_get memo_same n a b
 let memo_plain cells index inputs compute =
-  let same a b = a == b || a = b in
-  match cells.(index) with
-  | Some old when Array.for_all2 same inputs old.inputs -> Obj.obj old.result
-  | previous ->
-      let result = Obj.repr (compute ()) in
-      let result = match previous with Some old when same result old.result -> old.result | _ -> result in
-      cells.(index) <- Some { inputs; result };
-      Obj.obj result
+  let previous = cells.(index) in
+  let next = Girmemo.memo_update memo_same_inputs memo_same inputs previous
+    Obj.repr compute in
+  (* The pure extracted transition completes before the cache is written.
+     A raised computation leaves the previous entry intact. *)
+  if next != previous then cells.(index) <- next;
+  match next with Some cell -> Obj.obj cell.result | None -> assert false
 let memo_profiled cells index inputs compute =
-  let same a b = a == b || a = b in
   if memo_profile && index = 0 then incr memo_tick;
   let profiling = memo_profile && !memo_tick > memo_profile_after in
   let allocated = if profiling && memo_alloc_profile then Gc.allocated_bytes () else 0. in
   let started = if profiling then Unix.gettimeofday () else 0. in
   let previous = cells.(index) in
-  let hit = match previous with
-    | Some old -> Array.for_all2 same inputs old.inputs
-    | None -> false in
-  let compared = if profiling then Unix.gettimeofday () else 0. in
-  let computed = ref compared and reused = ref false in
-  let result = match previous with
-    | Some old when hit -> old.result
-    | _ ->
-        let boxed = Obj.repr (compute ()) in
-        if profiling then computed := Unix.gettimeofday ();
-        let boxed = match previous with Some old when same boxed old.result ->
-          reused := true; old.result | _ -> boxed in
-        cells.(index) <- Some { inputs; result = boxed };
-        boxed in
+  let hit = ref false and reused = ref false in
+  let compared = ref started and computed = ref started in
+  let same_inputs a b =
+    hit := memo_same_inputs a b;
+    if profiling then begin compared := Unix.gettimeofday (); computed := !compared end;
+    !hit in
+  let same_result a b = reused := memo_same a b; !reused in
+  let compute () =
+    let boxed = Obj.repr (compute ()) in
+    if profiling then computed := Unix.gettimeofday ();
+    boxed in
+  let next = Girmemo.memo_update same_inputs same_result inputs previous Fun.id compute in
+  if next != previous then cells.(index) <- next;
+  let result = match next with Some cell -> cell.result | None -> assert false in
   if profiling then begin
     let finished = Unix.gettimeofday () in
     let allocated = if memo_alloc_profile then Gc.allocated_bytes () -. allocated else 0. in
@@ -58,10 +61,10 @@ let memo_profiled cells index inputs compute =
       | Some stat -> stat
       | None -> let stat = { hits=0; misses=0; reused=0; compare_s=0.; compute_s=0.; reuse_s=0.; allocated_bytes=0. } in
           Hashtbl.add memo_stats index stat; stat in
-    if hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
+    if !hit then stat.hits <- stat.hits + 1 else stat.misses <- stat.misses + 1;
     if !reused then stat.reused <- stat.reused + 1;
-    stat.compare_s <- stat.compare_s +. compared -. started;
-    stat.compute_s <- stat.compute_s +. !computed -. compared;
+    stat.compare_s <- stat.compare_s +. !compared -. started;
+    stat.compute_s <- stat.compute_s +. !computed -. !compared;
     stat.reuse_s <- stat.reuse_s +. finished -. !computed;
     stat.allocated_bytes <- stat.allocated_bytes +. allocated
   end;
@@ -167,9 +170,10 @@ let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else A
    than hashing table contents. A fresh unit reference invalidates an in-place
    mutation; stamps remain structurally equal, preserving pure memo equality. *)
 type range_cache = { mutable cached_vector : Obj.t; mutable cached_stamp : unit ref;
-  mutable cached_column : int; mutable cached_index : (Obj.t, int array) Hashtbl.t }
+  mutable cached_column : int; mutable cached_keys : Obj.t array;
+  mutable cached_index : (Obj.t, int array) Hashtbl.t }
 let make_range_cache () = { cached_vector = Obj.repr (); cached_stamp = ref ();
-  cached_column = -1; cached_index = Hashtbl.create 0 }
+  cached_column = -1; cached_keys = [||]; cached_index = Hashtbl.create 0 }
 let fold_index cache (v : 'a vec) column project key lo hi initial body =
   if hi <= lo then initial else begin
     if lo < 0 || hi > v.len then raise Bail;
@@ -183,14 +187,24 @@ let fold_index cache (v : 'a vec) column project key lo hi initial body =
     let index = if cache.cached_vector == Obj.repr v &&
         cache.cached_stamp == v.stamp && cache.cached_column = column then cache.cached_index
       else begin
+          let unchanged = cache.cached_column = column &&
+            Array.length cache.cached_keys = v.len &&
+            Girindexreuse.same_keys memo_same v.len
+              (Array.unsafe_get cache.cached_keys)
+              (fun i -> Obj.repr (project (Array.unsafe_get v.data i))) in
+          let index = if unchanged then cache.cached_index else begin
           let positions = Hashtbl.create (min v.len 1024) in
+          let keys = Array.make v.len (Obj.repr ()) in
           for i = v.len - 1 downto 0 do
             let k = Obj.repr (project (Array.unsafe_get v.data i)) in
+            Array.unsafe_set keys i k;
             let old = match Hashtbl.find_opt positions k with Some xs -> xs | None -> [] in
             Hashtbl.replace positions k (i :: old)
           done;
           let index = Hashtbl.create (Hashtbl.length positions) in
           Hashtbl.iter (fun k xs -> Hashtbl.add index k (Array.of_list xs)) positions;
+          cache.cached_keys <- keys;
+          index end in
           cache.cached_vector <- Obj.repr v;
           cache.cached_stamp <- v.stamp;
           cache.cached_column <- column;

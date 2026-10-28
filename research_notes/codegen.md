@@ -176,8 +176,9 @@ existing extraction:
      both are vectors, and every operation that hands back the same vector
      keeps the `GRef` in the model).
    - `olgen --rt` pastes rt.ml into the module (dune's dev profile otherwise
-     hides Rt from the inliner): the same source.
-2. **The runtime** `runtime/gen/rt.ml` (about 130 lines): checked integer
+     hides Rt from the inliner): the same source, using the extracted
+     `Girmemo` and `Girindexreuse` modules from the `girrt` library.
+2. **The runtime** `runtime/gen/rt.ml`: checked integer
    arithmetic (`add`, `sub`, `mul`, `neg`, floor `div` and `md` with Z's
    conventions at 0), `string_of_int` as `show_int` on 63-bit integers,
    `sort_dedup` (`List.sort_uniq` after a sortedness check) as

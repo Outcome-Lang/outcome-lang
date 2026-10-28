@@ -48,6 +48,11 @@
  (libraries oc_core girprint))
 
 (test
+ (name gir_memo_checks)
+ (modules gir_memo_checks)
+ (libraries girrt))
+
+(test
  (name gir_index_checks)
  (modules gir_index_checks)
  (libraries oc_core girrt girprint))

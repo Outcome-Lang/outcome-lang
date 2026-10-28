@@ -2,7 +2,7 @@
 ; (trusted) and the olgen tool. Generated code runs only with OL_GEN set.
 (library
  (name girrt)
- (modules rt)
+ (modules rt girmemo girindexreuse)
  (wrapped false)
  (libraries oc_core zarith unix))
 

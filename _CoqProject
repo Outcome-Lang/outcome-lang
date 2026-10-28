@@ -37,6 +37,8 @@ theories/Carried.v
 theories/Keep.v
 theories/Gir.v
 theories/GirDeps.v
+theories/GirMemo.v
+theories/GirIndexReuse.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
@@ -47,3 +49,5 @@ examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v
 extraction/ExtractGirDeps.v
+extraction/ExtractGirMemo.v
+extraction/ExtractGirIndexReuse.v
