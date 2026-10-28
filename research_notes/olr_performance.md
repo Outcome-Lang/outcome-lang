@@ -14,6 +14,31 @@ Worktrees used for this work (`renderer-ivm` is now published on origin):
   evaluator work, `renderer-levels` merged in, and the unverified fast
   evaluator `runtime/fast/fast.ml` (`OL_FAST=1`). This note lives here.
 
+## Native code-generation checkpoint (2026-10-27)
+
+The separate [native-generation experiment](https://github.com/the-rooster/outcome-lang/blob/codex/renderer-nativegen/research_notes/native_renderer_experiment.md)
+now builds and passes output comparisons on all 655 recorded ticks. It is
+published on `codex/renderer-nativegen` at `d473b31`, based on `renderer-gen`
+with the current renderer sources copied across. It is not enabled here or
+in the Terminol preview. Its printer/runtime remain trusted; it does not
+replace the verified evaluator improvements below.
+
+Generated source shrank from about 330 MiB to 8 MiB through sharing and
+factoring. Native execution, immutable result caching, and secondary indexes
+make the fresh trace's cold render 541.2 -> 113.7 ms, History opens
+286.4/284.4 -> 123.7/131.2 ms, and Jump transitions 338.9/389.3 ->
+84.5/84.2 ms in a three-round replay comparison. However, the whole fresh
+trace regresses 4369.8 -> 4545.9 ms and the older hover trace regresses
+1149.3 -> 1822.7 ms. The older mixed-input trace improves 921.9 -> 497.6 ms;
+text changes improve 960.5 -> 900.6 ms. These are engine timings, with
+different compiler configurations documented in the experiment, not a
+Chromium comparison or a claim of overall improvement.
+
+The full Linux Dune suite and targeted Windows generator/cache/index tests
+pass. Further work must eliminate small-update regressions, integrate the
+current expression-tree/function split with GIR proofs, and repeat desktop
+visual, latency, memory, and Chromium measurements before rollout.
+
 ## Update (2026-10-27): compiled expressions and unused sibling pairs
 
 Two further changes retain the default verified evaluator:
