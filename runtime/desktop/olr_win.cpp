@@ -1078,7 +1078,7 @@ static void ensure_target(nwin *w) {
 
 static const int NW_MOVE = 1, NW_PRESS = 2, NW_RELEASE = 3, NW_WHEEL = 4, NW_LEAVE = 5, NW_TYPED = 6, NW_KEY = 7,
                  NW_SIZE = 8, NW_DOUBLE = 9, NW_DWELL = 10, NW_SIZING = 11, NW_SIZED = 12, NW_ANIM = 13,
-                 NW_PICK = 14;
+                 NW_PICK = 14, NW_PASTE = 15;
 static const UINT_PTR DWELL_TIMER = 11; // the pointer rested: a tooltip
 static const UINT_PTR ANIM_TIMER = 12;  // an animation's next frame (ol_nw_anim)
 
@@ -1301,7 +1301,8 @@ static LRESULT CALLBACK nw_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         CloseClipboard();
       }
-      if (!text.empty()) nw_event(w->wid, NW_TYPED, 0, 0, 0, text);
+      // Keep paste distinct so an OL terminal can apply bracketed-paste mode.
+      if (!text.empty()) nw_event(w->wid, NW_PASTE, 0, 0, 0, text);
       return 0;
     }
     if (!k.empty() && (special || ctrl || alt)) {

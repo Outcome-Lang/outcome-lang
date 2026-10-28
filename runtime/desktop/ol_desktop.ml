@@ -1249,6 +1249,18 @@ let terms_in page =
       | _ -> None)
     page
 
+(* The OL terminal program is defined below the app renderer. These hooks
+   embed its page and deliver widget inputs without a second emulator. *)
+module Terminal_page = Olnative_term.Terminal_page
+let native_term_page : (int -> C.fact list) ref = ref (fun _ -> [])
+let native_term_event : (int -> (string * C.value list) list -> unit) ref = ref (fun _ _ -> ())
+let native_terms_revision = ref 0
+let program_terms page = if !app.Olart.terminal = None then [] else Terminal_page.mounts page
+let embed_terms page =
+  match program_terms page with
+  | [] -> page
+  | ts -> page @ List.concat_map (fun ((_, id) as mount) -> Terminal_page.embed mount (!native_term_page id)) ts
+
 (* the terminals' boxes, each drawn by the host, with what the element shows
    behind it *)
 let mark_light page ts =
@@ -1269,7 +1281,7 @@ let term_styles ts =
 let with_terms page =
   let ts = terms_in page in
   mark_light page ts;
-  page @ term_styles ts
+  embed_terms page @ term_styles ts
 
 (* each window's renderer page, by the app's page it came from: the same
    list while neither it nor its terminals' colours change *)
@@ -1280,6 +1292,66 @@ let page_memo = Hashtbl.create 4
    and the terminal sizes its processes get when it ends *)
 let sizing = ref false
 let held_sizes : (int, int * int) Hashtbl.t = Hashtbl.create 4
+
+let term_focus : (int, int option) Hashtbl.t = Hashtbl.create 4
+let term_cells : (int, int * int) Hashtbl.t = Hashtbl.create 8
+let term_widths : (int, int) Hashtbl.t = Hashtbl.create 4
+let term_wheels : ((int * int), int) Hashtbl.t = Hashtbl.create 8
+
+let program_term_outputs ?(pasting = false) wid page out event =
+  let ts = program_terms page in
+  let id_of k y = List.assoc_opt (k, y) ts in
+  let emit id name args = !native_term_event id [name, args] in
+  let focus = List.find_map (function
+    | "widget_focused", [C.VStr k; C.VInt y] -> id_of k y | _ -> None) out in
+  let old = Option.value ~default:None (Hashtbl.find_opt term_focus wid) in
+  if old <> focus then begin
+    Option.iter (fun id -> emit id "focus" [C.VBool false]) old;
+    Option.iter (fun id -> emit id "focus" [C.VBool true]) focus;
+    Hashtbl.replace term_focus wid focus
+  end;
+  List.iter (function
+    | "widget_cell", [C.VStr k; C.VInt y; C.VInt font; C.VInt size; C.VInt lh; C.VInt w; C.VInt h] ->
+        Option.iter (fun id ->
+          let font = Z.to_int font in
+          let advance = match Hashtbl.find_opt term_widths font with
+            | Some w -> w
+            | None -> let w = nw_measure font "M" in Hashtbl.replace term_widths font w; w in
+          let cw = max 1 (advance * Z.to_int size / 1000) in
+          let lh = max 1 (Z.to_int lh) in
+          Hashtbl.replace term_cells id (cw, lh);
+          let cols = max 2 (Z.to_int w / cw) and rows = max 1 (Z.to_int h / lh) in
+          if Hashtbl.find_opt sizes id <> Some (cols, rows) then begin
+            Hashtbl.replace sizes id (cols, rows);
+            emit id "size" [vint cols; vint rows];
+            if !sizing then Hashtbl.replace held_sizes id (cols, rows)
+            else match Hashtbl.find_opt procs id with Some p when p.alive -> pty_resize p.h cols rows | _ -> ()
+          end) (id_of k y)
+    | "widget_typed", [C.VStr k; C.VInt y; C.VStr text] ->
+        Option.iter (fun id ->
+          if pasting then emit id "paste" [vstr text]
+          else emit id "key" [vstr ""; vint 0; vstr text]) (id_of k y)
+    | "widget_key", [C.VStr k; C.VInt y; C.VStr combo] ->
+        Option.iter (fun id ->
+          if combo = "mod+v" || combo = "mod+shift+v" || combo = "shift+insert" then
+            emit id "paste" [vstr (clipboard_text ())]
+          else emit id "key" (Terminal_page.key combo)) (id_of k y)
+    | "widget_wheel", [C.VStr k; C.VInt y; C.VInt dy] ->
+        Option.iter (fun id ->
+          let cw, lh = Option.value ~default:(800, 1600) (Hashtbl.find_opt term_cells id) in
+          let point = List.find_map (function "wheel", [C.VInt x; C.VInt y; _] -> Some (Z.to_int x * 100, Z.to_int y * 100) | _ -> None) event in
+          let origin = List.find_map (function
+            | "widget_geo", [C.VStr k'; C.VInt y'; _; C.VInt x; C.VInt yy; _; _; _; _; _; _] when k = k' && Z.equal y y' -> Some (Z.to_int x, Z.to_int yy)
+            | _ -> None) out in
+          let col, row = match point, origin with Some (x,y), Some (x0,y0) -> max 0 ((x-x0)/cw), max 0 ((y-y0)/lh) | _ -> 0,0 in
+          let d = Z.to_int dy in
+          let old = Option.value ~default:0 (Hashtbl.find_opt term_wheels (wid,id)) in
+          let old = if (old > 0 && d > 0) || (old < 0 && d < 0) then 0 else old in
+          let delta = old - d * 100 and unit = max 1 (lh * 3 / 2) in
+          let lines = delta / unit in
+          Hashtbl.replace term_wheels (wid,id) (delta mod unit);
+          if lines <> 0 then emit id "wheel" [vint lines; vint col; vint row]) (id_of k y)
+    | _ -> ()) out
 
 let term_outputs page out =
   let ts = terms_in page in
@@ -1869,7 +1941,7 @@ let window_page wid =
 
 let last_rout : (int, C.fact list) Hashtbl.t = Hashtbl.create 4
 
-let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
+let rec native_render ?(depth = 0) ?(pasting = false) ?(event = []) ?(set_text = []) (w : win) =
   let t0 = pclock () in
   match window_page w.wid with
   | None -> []
@@ -1878,12 +1950,12 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
       let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
       let page, ts, tpage =
         match Hashtbl.find_opt page_memo w.wid with
-        | Some (o, page, ts, sty, tpage) when o == out ->
+        | Some (o, revision, page, ts, sty, tpage) when o == out && revision = !native_terms_revision ->
             let sty' = term_styles ts in
             if sty' = sty then (page, ts, tpage)
             else begin
-              let tpage = page @ sty' in
-              Hashtbl.replace page_memo w.wid (out, page, ts, sty', tpage);
+              let tpage = embed_terms page @ sty' in
+              Hashtbl.replace page_memo w.wid (out, !native_terms_revision, page, ts, sty', tpage);
               (page, ts, tpage)
             end
         | _ ->
@@ -1891,20 +1963,23 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
             let ts = terms_in page in
             mark_light page ts;
             let sty = term_styles ts in
-            let tpage = page @ sty in
-            Hashtbl.replace page_memo w.wid (out, page, ts, sty, tpage);
+            let tpage = embed_terms page @ sty in
+            Hashtbl.replace page_memo w.wid (out, !native_terms_revision, page, ts, sty, tpage);
             (page, ts, tpage)
       in
+      let terms_revision = !native_terms_revision in
       let tq = pclock () in
       let app_evs, rout = olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:tpage ~event:(st @ event) in
       let ta = pclock () in
       term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
+      let widget_state = List.filter (fun (r, _) -> r = "widget_geo" || r = "widget_cell" || r = "widget_focused") rout in
+      program_term_outputs ~pasting w.wid page (widget_state @ app_evs) event;
       Hashtbl.replace last_rout w.wid rout;
       let tb = pclock () in
       let ly = layers_of rout in
       let dops = display_ops ~ly rout in
       let tc = pclock () in
-      let wn = widget_notes ~ts page rout in
+      let wn = widget_notes ~ts:(ts @ program_terms page) page rout in
       let td = pclock () in
       let pt = placed_terms ~ts ~ly page rout in
       let te = pclock () in
@@ -1937,7 +2012,7 @@ let rec native_render ?(depth = 0) ?(event = []) ?(set_text = []) (w : win) =
              match (r, vs) with "anim_wake", [ C.VInt t ] -> max 1 (Z.to_int t - anim_now ()) | _ -> acc)
            (-1) rout);
       let rw = rwin_of w.wid in
-      if rw.again_due && depth < 4 then begin
+      if (rw.again_due || terms_revision <> !native_terms_revision) && depth < 4 then begin
         rw.again_due <- false;
         app_evs @ native_render ~depth:(depth + 1) w
       end
@@ -2171,6 +2246,7 @@ type vterm = {
   tbuf : Buffer.t;
   mutable tail : string;
   mutable drawn : string;
+  mutable page : C.fact list;
   mutable dirty : bool;
 }
 
@@ -2306,7 +2382,7 @@ let vterm id =
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t =
-            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
+            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; page = []; dirty = true }
           in
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
@@ -2344,17 +2420,20 @@ let term_feed id data =
   | Some t -> Buffer.add_string t.tbuf data
   | None -> ()
 
-(* a terminal's page, as JSON for olhost._term *)
+(* A terminal's HTML facts, shared by the web view and native renderer. *)
 let term_page (t : vterm) =
   match !app.Olart.terminal with
-  | None -> ""
+  | None -> None
   | Some _ -> (
       (* incrementally, from its carried state (IncrState.ist_tick_spec: the
          same outputs as a full tick); a draw changes nothing, so the carried
          state stays as it was *)
       match C.ist_tick t.ist (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
-      | None -> ""
+      | None -> None
       | Some (_, out) ->
+          Some (List.filter (fun (r, _) -> List.mem r page_rels) out))
+
+let term_json out =
           let b = Buffer.create 8192 in
           Buffer.add_char b '{';
           List.iteri
@@ -2372,9 +2451,29 @@ let term_page (t : vterm) =
               Buffer.add_char b ']')
             page_rels;
           Buffer.add_char b '}';
-          Buffer.contents b)
+          Buffer.contents b
 
 let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
+
+let refresh_term id (t : vterm) =
+  if t.dirty then begin
+    t.dirty <- false;
+    match term_page t with
+    | None -> ()
+    | Some page when page = t.page -> ()
+    | Some page ->
+        t.page <- page;
+        if native then begin
+          incr native_terms_revision;
+          terms_dirty := true
+        end else begin
+          t.drawn <- term_json page;
+          Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id t.drawn)) windows
+        end
+  end
+
+let () = native_term_page := fun id ->
+  match vterm id with Some t -> refresh_term id t; t.page | None -> []
 
 (* what came for each terminal since the last wake, a tick each; then each
    page that changed, to every window *)
@@ -2389,14 +2488,13 @@ let flush_terms () =
         t.tail <- String.sub s cut (String.length s - cut);
         if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
       end;
-      let page = if t.dirty then (t.dirty <- false; incr drew; term_page t) else "" in
-      if page <> "" && page <> t.drawn then begin
-        if trace && t.drawn = "" then
+      if t.dirty then begin
+        incr drew;
+        if trace && t.page = [] then
           (match Hashtbl.find_opt born id with
            | Some b -> Printf.printf "[%d ms] %d drawn first, %d ms after it started\n%!" (since boot_time) id (since b)
            | None -> ());
-        t.drawn <- page;
-        Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
+        refresh_term id t
       end)
     vterms;
   if trace && !drew > 0 then
@@ -2408,9 +2506,13 @@ let () = prime_terms := fun w -> Hashtbl.iter (fun id (t : vterm) -> if t.drawn 
 let term_event id given =
   match vterm id with
   | Some t ->
+      if List.exists (fun (name, _) -> name = "key" || name = "paste") given then
+        (match Hashtbl.find_opt procs id with Some p -> p.last_input <- now () | None -> ());
       term_tick id t given;
       flush_terms ()
   | None -> ()
+
+let () = native_term_event := term_event
 
 let pumping = ref false
 
@@ -2460,7 +2562,7 @@ let rec on_wake () =
   (* --native: terminals that printed are drawn again *)
   if native && !terms_dirty then begin
     terms_dirty := false;
-    repaint_terms ()
+    if !app.Olart.terminal <> None then render_all () else repaint_terms ()
   end
 
 and drain () =
@@ -2636,7 +2738,7 @@ let renderer_event kind a b c s =
   | 3 -> [ ("release", [ vint a; vint b ]) ]
   | 4 -> [ ("wheel", [ vint a; vint b; vint c ]) ]
   | 5 -> [ ("leave", []) ]
-  | 6 -> [ ("typed", [ vstr s ]) ]
+  | 6 | 15 -> [ ("typed", [ vstr s ]) ]
   | 7 -> [ ("keypress", [ vstr s ]) ]
   | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
   | 10 -> [ ("dwell", []) ]
@@ -2679,7 +2781,7 @@ let native_event wid kind a b c s =
       drain ();
       flush_titles ();
       if kind = 8 then (rwin_of wid).maxd <- c = 1;
-      let evs = native_render ~event:(renderer_event kind a b c s) w in
+      let evs = native_render ~pasting:(kind = 15) ~event:(renderer_event kind a b c s) w in
       List.iter
         (fun ((r, vs) : C.fact) ->
           match (r, vs) with
@@ -2743,7 +2845,11 @@ let screenshot out =
   let pg = page () in
   let _, o = olr_draw wid ~size:(w, h) ~page:pg ~event:[] in
   term_outputs pg (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") o);
-  if nw_screenshot (compose (display_ops o @ widget_notes pg o, placed_terms pg o)) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
+  let revision = !native_terms_revision in
+  program_term_outputs wid pg o [];
+  let pg, o = if revision = !native_terms_revision then pg, o else
+    let pg = page () in pg, snd (olr_draw wid ~size:(w,h) ~page:pg ~event:[]) in
+  if nw_screenshot (compose (display_ops o @ widget_notes ~ts:(terms_in pg @ program_terms pg) pg o, placed_terms pg o)) w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
   else (prerr_endline "could not write the screenshot"; exit 1)
 
 (* OCaml is entered from the windows' loop, and from loops that run inside

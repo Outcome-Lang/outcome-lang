@@ -994,3 +994,28 @@ Producer-maintained additions/deletions with counted joins, full CSS/template
 specialization, a compositor-only animation path and broader offscreen layout
 skipping remain unimplemented. The experiments identify costs and useful proof
 conditions for that architectural work; they do not substitute for it.
+
+### OL terminal integration, 2026-10-28
+
+Terminol's current terminal elements use `data-term`, with the HTML screen
+produced by `std/term.ol`. The native renderer already reported these widgets'
+geometry, font metrics, focus and input, but the desktop host only composed
+legacy `<ol-term>` screens. Terminal program pages were sent to the web-view
+bridge and never embedded into the native page.
+
+The host now attaches the OL page's `(root, 0)` children to their terminal
+element, scopes node identities independently for each mount, and invalidates
+the retained native page when terminal content changes. Sizing uses the
+renderer's content-box/font metrics. Keys, focus, wheel and paste go through
+the OL emulator; Windows paste has a distinct event so bracketed-paste mode
+can be respected. Legacy terminal composition is retained.
+
+Validation includes a test against the actual compiled `std/term.ol` page,
+parent resolution and disjoint mount identities, application-cursor keys and
+bracketed paste, plus the existing wheel and status tests. A separate live
+two-PTY native fixture displayed both screens, ANSI colors and cursor, and
+independently echoed input to each pane. Terminol's project view was also
+rendered through the native path. The adapter is tested host code, not a new
+end-to-end proof. No comparative reliability or performance claim against
+Chromium follows from this integration fix; terminal-content updates now
+exercise layout work that was previously missing.

@@ -7,11 +7,21 @@
  (name olglyphs)
  (modules glyph_cache))
 
+(library
+ (name olnative_term)
+ (modules terminal_page)
+ (libraries oc_core))
+
+(test
+ (name terminal_page_checks)
+ (modules terminal_page_checks)
+ (libraries olnative_term oc_core ollang olc))
+
 (executable
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (modules ol_desktop assets vt renderer_generated)
- (libraries oc_core olart olfast ol_shim olglyphs zarith unix
+ (libraries oc_core olart olfast ol_shim olglyphs olnative_term zarith unix
   (select renderer_generated.ml from
    (olr_nativegen -> renderer_generated.enabled.ml)
    (-> renderer_generated.disabled.ml)))
