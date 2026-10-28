@@ -50,7 +50,7 @@
 (test
  (name gir_index_checks)
  (modules gir_index_checks)
- (libraries girrt))
+ (libraries oc_core girrt girprint))
 
 (test
  (name glyph_cache_checks)

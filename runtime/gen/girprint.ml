@@ -22,14 +22,28 @@ let indexed_ranges = ref false
 (* Only skip iterations whose leading, total equality tests return the
    unchanged accumulator. Keep the original body for every matching index.
    Locals after loading the row are row, index, accumulator, outer locals. *)
-let range_index env = function
-  | C.XLet0 (C.XPrim (C.PGet, [C.XGlob table; C.XVar 0]),
-      C.XIf0 (C.XPrim (C.PBin C.OEq, [C.XProj (n, 0, C.XVar 0); C.XVar k0]),
-        C.XIf0 (C.XPrim (C.PBin C.OEq, [C.XProj (m, 1, C.XVar 0); C.XVar k1]),
-          _, C.XVar 2), C.XVar 2))
-    when n = m && n >= 2 && k0 >= 3 && k1 >= 3 &&
-         k0 - 3 < List.length env && k1 - 3 < List.length env ->
-      Some (table, n, List.nth env (k1 - 3))
+let range_index env expression =
+  (* Hoist only total keys. In particular, a missing local or an overflowing
+     constant must not make an empty range bail before its body is entered. *)
+  let key = function
+    | C.XVar k when k >= 3 && k - 3 < List.length env && List.nth env (k - 3) <> bail ->
+        Some (C.XVar (k - 3))
+    | C.XConst ((C.GU | C.GB _ | C.GS _) as c) -> Some (C.XConst c)
+    | C.XConst (C.GI n as c) when Big_int_Z.is_int_big_int n -> Some (C.XConst c)
+    | _ -> None in
+  let rec guards arity = function
+    | C.XIf0 (C.XPrim (C.PBin C.OEq, [C.XProj (n, column, C.XVar 0); rhs]), yes, C.XVar 2)
+      when n >= 2 && column >= 0 && column < n && (arity = 0 || arity = n) ->
+        (match key rhs with
+         (* Column zero already benefits from the generator's sorted ranges.
+            Keep walking total guards to find a useful secondary column. *)
+         | Some key when column > 0 -> Some (n, column, key)
+         | Some _ -> guards n yes
+         | None -> None)
+    | _ -> None in
+  match expression with
+  | C.XLet0 (C.XPrim (C.PGet, [C.XGlob table; C.XVar 0]), body) when table >= 0 ->
+      Option.map (fun (n, column, key) -> table, n, column, key) (guards 0 body)
   | _ -> None
 
 (* ---- types: converters and comparisons ---- *)
@@ -208,14 +222,14 @@ let shared = ref (Girshare.create ())
 let expression_helpers : (int * bool, string) Hashtbl.t = Hashtbl.create 1024
 let expression_defs = ref []
 let memo_expressions = ref false
-let index_helpers : (int, string) Hashtbl.t = Hashtbl.create 128
-let index_helper table =
-  match Hashtbl.find_opt index_helpers table with
+let index_helpers : (int * int, string) Hashtbl.t = Hashtbl.create 128
+let index_helper table column =
+  match Hashtbl.find_opt index_helpers (table, column) with
   | Some name -> name
   | None ->
       let name = fresh "expression_index_" in
       expression_defs := ("let " ^ name ^ " = Rt.make_range_cache ()\n") :: !expression_defs;
-      Hashtbl.add index_helpers table name;
+      Hashtbl.add index_helpers (table, column) name;
       name
 
 let rec expr (ng : int) (env : string list) (e : C.ge) : string =
@@ -288,12 +302,12 @@ and expr_raw (ng : int) (env : string list) (e : C.ge) : string =
   | C.XRange (lo, hi, i, b) ->
       let xlo = fresh "lo" and xhi = fresh "hi" and xi = fresh "ri" and go = fresh "go" and k = fresh "k" and acc = fresh "acc" in
       (match (if !indexed_ranges && not (Girshare.find !shared b).mutates then range_index env b else None) with
-       | Some (table, n, key) when table < ng ->
+       | Some (table, n, column, key) when table < ng ->
            let field = fresh "field" in
-           let cache = index_helper table in
-           Printf.sprintf "(let %s = %s in let %s = %s in let %s = %s in Rt.fold_index %s g%d 1 (fun %s -> %s) %s %s %s %s (fun %s %s -> %s))"
-             xlo (ex lo) xhi (ex hi) xi (ex i) cache table
-             (row_pat (List.init n (fun j -> if j = 1 then field else "_"))) field key
+           let cache = index_helper table column in
+           Printf.sprintf "(let %s = %s in let %s = %s in let %s = %s in Rt.fold_index %s g%d %d (fun %s -> %s) %s %s %s %s (fun %s %s -> %s))"
+             xlo (ex lo) xhi (ex hi) xi (ex i) cache table column
+             (row_pat (List.init n (fun j -> if j = column then field else "_"))) field (expr_raw ng env key)
              xlo xhi xi k acc (expr ng (k :: acc :: env) b)
        | _ ->
       Printf.sprintf

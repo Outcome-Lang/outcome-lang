@@ -1,5 +1,59 @@
 (* The indexed fold must preserve selected positions and descending order,
    including unsorted rows, repeated keys, subranges and vector mutation. *)
+module C = Oc_core
+
+let () =
+  let row body = C.XLet0 (C.XPrim (C.PGet, [C.XGlob 4; C.XVar 0]), body) in
+  let guard n col key body = C.XIf0
+    (C.XPrim (C.PBin C.OEq, [C.XProj (n, col, C.XVar 0); key]), body, C.XVar 2) in
+  let accept name body expected =
+    if Girprint.range_index ["outer0"; "outer1"] (row body) <> Some expected then
+      failwith ("missing safe secondary index: " ^ name) in
+  let reject name body =
+    if Girprint.range_index ["outer0"; "outer1"] (row body) <> None then
+      failwith ("unsafe secondary index: " ^ name) in
+  accept "existing column pair"
+    (guard 3 0 (C.XVar 3) (guard 3 1 (C.XVar 4) C.XBail)) (4, 3, 1, C.XVar 1);
+  accept "later bound column" (guard 4 3 (C.XVar 3) C.XBail) (4, 4, 3, C.XVar 0);
+  let literal = C.XConst (C.GS "class") in
+  accept "literal" (guard 4 2 literal C.XBail) (4, 4, 2, literal);
+  reject "failing prefix" (C.XIf0 (C.XBail, guard 3 2 literal C.XBail, C.XVar 2));
+  reject "failing key" (guard 3 2 C.XBail C.XBail);
+  reject "missing local" (guard 3 2 (C.XVar 5) C.XBail);
+  reject "accumulator key" (guard 3 2 (C.XVar 2) C.XBail);
+  reject "nontrivial else" (C.XIf0
+    (C.XPrim (C.PBin C.OEq, [C.XProj (3, 2, C.XVar 0); literal]), C.XVar 2, C.XBail));
+  reject "inconsistent arity" (guard 3 0 literal (guard 4 2 literal C.XBail));
+  reject "bad column" (guard 3 3 literal C.XBail);
+  reject "only primary column" (guard 3 0 literal C.XBail);
+  let huge = C.XConst (C.GI (Big_int_Z.shift_left_big_int Big_int_Z.unit_big_int 80)) in
+  reject "overflowing literal" (guard 3 2 huge C.XBail);
+  Random.init 20261028;
+  let cache = Rt.make_range_cache () in
+  let checked = ref 0 in
+  for _ = 1 to 500 do
+    let vector = Rt.vec_of_list (List.init (20 + Random.int 40) (fun _ ->
+      Random.int 5, Random.int 7, Random.int 9, Random.int 11)) in
+    (* Sharing one cache deliberately exercises column invalidation too. *)
+    List.iter (fun (column, project) ->
+      for _ = 1 to 20 do
+        let key = Random.int 12 in
+        let a = Random.int (Rt.vlen vector + 1) and b = Random.int (Rt.vlen vector + 1) in
+        let lo, hi = min a b, max a b in
+        let body i acc = i :: acc in
+        let reference = ref [] in
+        for i = hi - 1 downto lo do
+          if project (Rt.vget vector i) = key then reference := body i !reference
+        done;
+        let actual = Rt.fold_index cache vector column project key lo hi [] body in
+        if actual <> !reference then failwith "later-column index changed order or range";
+        incr checked
+      done)
+      [0, (fun (a, _, _, _) -> a); 1, (fun (_, b, _, _) -> b);
+       2, (fun (_, _, c, _) -> c); 3, (fun (_, _, _, d) -> d)]
+  done;
+  Printf.printf "GIR secondary columns: %d randomized checks and guard safety passed\n%!" !checked
+
 let () =
   Random.init 20261027;
   let checks = ref 0 in

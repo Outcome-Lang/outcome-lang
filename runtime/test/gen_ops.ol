@@ -74,3 +74,7 @@ next e(b, a) :- n(a, b), a < 4.
 next kept(a, b, c) :- kept(a, b, c).
 next kept(a, x, c) :- n(a, c), s(x, _).
 r("kept", a + c) :- kept(a, _, c).
+// Secondary indexes must handle later bound columns and literal keys.
+r("kept_late", a) :- n(c, _), kept(a, _, c).
+t("kept_const", b) :- kept(_, b, 2).
+r("kept_bound", a) :- s(x, _), kept(a, x, 2).

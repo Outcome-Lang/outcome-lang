@@ -161,6 +161,23 @@ let check file =
              | _ -> failwith (file ^ ": a generated tick (carried state) differs from tick")))
     | _ -> failwith (file ^ ": compiled load and GIR semantics differ (one bailed)")
   in
+  (* More than the direct-scan cutoff, with repeated later-column keys.
+     Check native indexes on changing/interleaved carried tables as well as
+     the normal small random states below. *)
+  if Filename.basename file = "gen_ops.ol" then begin
+    let vi n = VInt (Zt.of_int n) in
+    for offset = 0 to 5 do
+      let state = norm (List.init 48 (fun i ->
+        "kept", [vi (i + offset); VStr (if i mod 2 = 0 then "a" else "b"); vi (i mod 4)])) in
+      let inputs = ["n", [vi 2; vi 3]; "s", [VStr "a"; VStr "b"]] in
+      List.iter (fun c -> carried c state inputs) codecs;
+      let ins = split_rels g.gc_rels (add_facts inputs state) in
+      let compiled : value list list list option = Obj.obj (f (Obj.repr ins)) in
+      let reference = ir_exec_ref g.gc_prog ins in
+      if compiled <> reference || compiled = None then
+        differ file "large secondary-column joins" ins compiled reference
+    done
+  end;
   for _ = 1 to rounds do
     (let state = norm (rnd_facts p.decls State) and inputs = rnd_facts p.decls Input in
      List.iter (fun c -> carried c state inputs) codecs);

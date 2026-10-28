@@ -33,15 +33,17 @@ programs containing in-place table insertion and requires `--carried-only
 --slots`. Results and input tables must remain immutable. Exceptions do not
 populate cache cells; structurally equal new results reuse the old object.
 
-`--indexed-ranges` recognizes a restricted loop body: after loading a row,
-its first two actions compare columns 0 and 1 with existing outer variables;
-either failed comparison returns the unchanged accumulator. Bodies that
-mutate tables are excluded. An index on column 1 skips only those failed
-iterations, retains the original body for matches, and visits positions in
-the original descending order. No table-sort assumption is needed. Short
-ranges (at most 16 positions) use a direct scan. Each generated table slot
-has one index cache, identified by the vector's physical identity, column
-and mutation stamp. In-place insertion replaces the stamp before changing
+`--indexed-ranges` recognizes restricted leading equality guards after
+loading a row. Their keys must be existing outer variables or supported
+scalar literals, and a failed comparison must return the unchanged
+accumulator. The first nonzero column with such a guard gets an index;
+preceding column-zero guards must also be total. Bodies that mutate tables
+are excluded. The index skips only failed iterations, retains the original
+body for matches, and visits positions in the original descending order.
+No table-sort assumption is needed. Short ranges (at most 16 positions) use
+a direct scan. Each generated table-slot/column pair has one index cache,
+identified by the vector's physical identity, column and mutation stamp.
+In-place insertion replaces the stamp before changing
 the contents. The stamps are fresh unit references, which remain
 structurally equal so they do not disturb immutable result equality.
 Each cache retains at most one vector and index.
@@ -52,7 +54,9 @@ collided heavily (one hover profile had 1,842 bindings, 1,024 buckets and a
 immutable sorted rule results are also memoized, so changing one rule's
 inputs need not recompute its unchanged siblings. All free global inputs
 form the exact cache key; expressions with free locals or mutations are
-excluded. The renderer currently has 1,061 rule caches and 705 index caches.
+excluded. The direct-index checkpoint had 1,061 rule caches and 705 index
+caches; shared paint values and broader guards subsequently change those
+counts. The current renderer has 717 index caches.
 
 The native path initially sped up cold renders but recomputed every view
 after every small change. Memoization helped, while indexing helped large
@@ -271,6 +275,55 @@ remain different proxies, not presented pixels or a parity claim.
 A separate first-History profile now puts selector candidate matching and
 layout among the largest costs. Broader indexes for bound selector columns
 are a next experiment; no such optimization is included in this checkpoint.
+
+## Secondary-column and literal-guard indexes
+
+The original range matcher required two leading variable comparisons, on
+columns zero and one. Class/tag candidate joins instead start with a literal
+such as `"class"`, so they missed that optimization. The matcher now accepts
+total scalar literals and other secondary columns, while retaining the
+original body, failure behavior and descending iteration order. Caches are
+separate for each table/column pair to avoid alternating-column rebuilds.
+No new GIR operation, language optimization or theorem is introduced; this
+extends the trusted printer's existing range lowering.
+
+Five alternating rounds after warmup compare against the shared-paint O3
+checkpoint `d9618a8`, with identical OCaml 5.3/O3 settings and renderer
+artifact. All 655 output multisets agree before timing:
+
+| Recorded trace | Before, ms | Broader indexes, ms |
+|---|---:|---:|
+| Fresh editor, History and Jump | 2974.5 | 2917.4 |
+| Older History, Jump and inputs | 374.0 | 386.8 |
+| Older History with repeated hover | 979.9 | 963.5 |
+| Older History with text changes | 432.3 | 426.6 |
+
+These are small and mixed whole-trace changes. Steady hover remains 6.6 ms
+on both builds. A separate ten-round alternating follow-up finds 386.4 to
+377.0 ms for mixed inputs, with overlapping round ranges (355.8-398.5 ms
+before, 346.9-404.1 after). The initial mixed-input slowdown did not repeat;
+these data do not establish a precise whole-workload gain.
+
+On the first 41 ticks of the fresh trace, ending at the first History open,
+the same ten-round follow-up reduces total time from 677.1 to 616.0 ms.
+The History tick's median falls from 112.45 to 103.2 ms. A separate four-run
+alternating diagnostic profile puts candidate matching at about 7.0 ms
+before and 1.1 ms after. Profiling is disabled for all replay timings.
+The improvement is worth retaining in the experiment but does not resolve
+the steady-hover integration blocker or the larger Chromium gap.
+
+Validation includes 40,000 additional randomized checks across four index
+columns, the existing 50,007 range/order checks, unsafe-guard rejection,
+large generated joins with changing carried tables, and generated and memo
+comparisons against reference semantics. The full Linux suite and native
+Windows desktop build pass. Editor, cards, History and Jump screenshots
+again match shipped IVM pixel for pixel. A new live Chromium latency pilot
+has not been run for this index-only checkpoint.
+
+Replay executable SHA-256:
+`71fe6d36548d83673d14708d0f3617f81f9b4e3f5e594922855c4653b7ba6964`.
+The renderer artifact remains
+`71f96abd86ec04af4e99f5a696fd04666fd320ce1bedde4bbbda43a653d2f67e`.
 
 ## Integration still required
 

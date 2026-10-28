@@ -149,7 +149,7 @@ let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; 
 let[@inline] vlen (v : 'a vec) = v.len
 let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
 
-(* One cache per generated table slot. Lookup uses physical identity rather
+(* One cache per generated table slot and column. Lookup uses physical identity rather
    than hashing table contents. A fresh unit reference invalidates an in-place
    mutation; stamps remain structurally equal, preserving pure memo equality. *)
 type range_cache = { mutable cached_vector : Obj.t; mutable cached_stamp : unit ref;
