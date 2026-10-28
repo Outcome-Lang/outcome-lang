@@ -18,7 +18,7 @@ Worktrees used for this work (`renderer-ivm` is now published on origin):
 
 The separate [native-generation experiment](https://github.com/the-rooster/outcome-lang/blob/codex/renderer-nativegen/research_notes/native_renderer_experiment.md)
 now builds and passes output comparisons on all 655 recorded ticks. It is
-published on `codex/renderer-nativegen` at `d9618a8`, based on `renderer-gen`
+published on `codex/renderer-nativegen` at `68bca40`, based on `renderer-gen`
 with the current renderer sources copied across. It is not enabled here or
 in the Terminol preview. Its printer/runtime remain trusted; it does not
 replace the verified evaluator improvements below.
@@ -33,7 +33,17 @@ vary across sessions; compare within each run. Shipped IVM uses OCaml 4.14
 Flambda/O3 and native uses 5.3 Flambda/O3. A matched native comparison finds
 O3 reduces totals by 9.8-18.5% versus default optimization. The paint-source
 change alone regresses the native text trace 2.6% and is mostly neutral on
-IVM, so it has not been ported here.
+IVM, so it has not been ported here. These numbers describe the shared-paint
+O3 checkpoint `d9618a8`.
+
+The subsequent `68bca40` index matcher also handles literal guards and later
+bound columns. Against that O3 checkpoint, a ten-round focused replay puts
+the first History tick at 112.45 -> 103.2 ms; a separate profile puts selector
+candidate matching at about 7.0 -> 1.1 ms. Whole-workload changes are small
+and mixed across sessions, and steady hover is unchanged. All 655 outputs,
+four desktop screenshots, generated-code/index checks and the full Linux
+suite pass. The experiment note records both the initial mixed-input
+slowdown and the follow-up where it did not recur.
 
 Cold-render gains mask a steady-hover regression: after the first 20 ticks,
 the hover trace's median of per-tick medians is 5.8 ms here versus 6.6 ms
