@@ -45,8 +45,8 @@ let build ~fuel ~file ~out (p : Elab.program) =
         List.filter_map
           (Option.map (fun k ->
                (k.Oc_core.gk_step, k.Oc_core.gk_load, k.Oc_core.gk_dump, List.length k.Oc_core.gk_rels,
-                List.length k.Oc_core.gk_states)))
-          [ Oc_core.genc fuel prog; Oc_core.genh_checked fuel prog ]
+                Girprint.carried_count k.Oc_core.gk_load)))
+          [ Oc_core.genc fuel prog; Oc_core.genh_checked fuel prog; Oc_core.genm fuel prog ]
       in
       let root = build_root () in
       let rt = Filename.concat (Filename.concat root "gen") "rt.ml" in
@@ -68,7 +68,7 @@ let build ~fuel ~file ~out (p : Elab.program) =
       close_out oc;
       let incs = String.concat " " (List.map (fun d -> "-I " ^ Filename.quote d) (include_dirs root)) in
       let cmd =
-        Printf.sprintf "ocamlfind ocamlopt -package zarith -shared -O3 -w -a %s -o %s %s" incs (Filename.quote out)
+        Printf.sprintf "ocamlfind ocamlopt -package zarith -shared -g -O3 -w -a %s -o %s %s" incs (Filename.quote out)
           (Filename.quote ml)
       in
       if Sys.command cmd <> 0 then begin Printf.eprintf "ol gen code: compiling %s failed\n" ml; exit 1 end;

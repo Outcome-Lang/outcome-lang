@@ -47,7 +47,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen GirServer.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen GirSkip GirServer.
 
 Extraction Language OCaml.
 
@@ -264,4 +264,4 @@ Extraction "runtime/core/oc_core.ml"
   citick cplan_of plan_out compile_rule exec cbody
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  gst_new gst_set gst_tick retag_ref.
+  genm gst_new gst_set gst_tick retag_ref.

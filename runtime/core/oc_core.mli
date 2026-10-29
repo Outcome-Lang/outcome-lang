@@ -6433,6 +6433,8 @@ val row_below : gv -> gv -> bool
 
 val tab_rows : gv -> gv list option
 
+val tabs_eqb : gv list -> gv list -> bool
+
 val bs_result : int option -> gv option
 
 val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
@@ -6456,6 +6458,7 @@ type prim =
 | PRowCmp of ty list
 | PBsearch of int * bool
 | PRBsearch of ty list
+| PTabEq of ty list
 
 val raws : gv list -> value list option
 
@@ -6664,20 +6667,66 @@ val genh_checked : int -> prog -> gcodec option
 
 val states_of : prog -> rel list
 
+val glets : ge list -> ge -> ge
+
+val gtrue : ge
+
+val gfalse : ge
+
+val gor : ge -> ge -> ge
+
+val nonempty_in : int -> ge
+
+val flag_of : (rel * int) list -> rel -> ge
+
+val any_flag : (rel * int) list -> rel list -> ge
+
+val stratum_rels : rule list -> rel list
+
+val head_tup : cctx -> rel list -> ge option
+
+type mstate = { ms_g : gstate; ms_flags : (rel * int) list;
+                ms_cache : (rel * int) list; ms_valid : int }
+
+val head_flag : int -> int -> int -> ty list -> ge
+
+val proj_defs : int -> int -> ge list
+
+val skip_stratum : int -> mstate -> rule list -> mstate option
+
+val skip_strata : int -> mstate -> rule list list -> mstate option
+
+val skip_heads : prog -> rel list
+
+val next_reads : rule list -> rel -> rel list
+
+val skip_next :
+  cctx -> int -> (rel * int) list -> rule list -> (rel * (int * int)) list ->
+  gstate -> ((int * int) * int) list -> (gstate * ((int * int) * int) list)
+  option
+
+val genm : int -> prog -> gcodec option
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
 
 val cst_after : cst -> db -> db -> cst
 
-val gmode : int -> prog -> bool -> (gcodec * bool) option
+type gkind =
+| KC
+| KH
+| KM
 
-type gst = { gs_c : cst; gs_mode : (gcodec * bool) option;
+val gmode : int -> prog -> gkind -> (gcodec * gkind) option
+
+type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
 
 type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
-val gst_new : int -> prog -> rel list -> key0 list -> db -> bool option -> gst
+val gst_new :
+  int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
 
 val gst_set : gst -> db -> gstep0
 
@@ -6688,5 +6737,7 @@ val gst_tabs : gst -> gcodec -> bool -> ctabs option
 val retag_ref : ctabs -> ctabs
 
 val retag : ctabs -> ctabs
+
+val pre : gkind -> ctabs -> ctabs
 
 val gst_tick : gst -> bool -> db -> (gstep0 * db) option

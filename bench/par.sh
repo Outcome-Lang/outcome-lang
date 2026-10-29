@@ -5,13 +5,13 @@
 # on the other 4. State is stored in SQLite (in the container, full sync)
 # unless PAR_NODB=1. PAR_GEN=1: the server runs ticks through the proved
 # generator's compiled code (ol gen code, OL_GEN=1; PAR_GEN=check checks each
-# against ist_tick). Queue it through benchq:
+# against ist_tick; PAR_GEN_KIND picks the code, as OL_GEN_KIND). Queue it through benchq:
 #   benchq -Kind headless -Cores 8 -Name ol-par -- bash bench/par.sh TODOS "WORKERS..." "POST%..." [CLIENTS] [SECONDS]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host="$(pwd -W 2>/dev/null || pwd)"
 todos=${1:-100}; workers=${2:-"1 2 4"}; mixes=${3:-"0 10"}; clients=${4:-16}; secs=${5:-4}
-MSYS_NO_PATHCONV=1 docker run --rm ${PAR_GEN:+-e OL_GEN=$PAR_GEN} ${PAR_FIXED:+-e OL_PAR_FIXED=1} ${OL_GROUP_COMMIT:+-e OL_GROUP_COMMIT=$OL_GROUP_COMMIT} --cpuset-cpus=12-19 -v "$host":/work -w /work ol-dev:par bash -c '
+MSYS_NO_PATHCONV=1 docker run --rm ${PAR_GEN:+-e OL_GEN=$PAR_GEN} ${PAR_GEN_KIND:+-e OL_GEN_KIND=$PAR_GEN_KIND} ${PAR_FIXED:+-e OL_PAR_FIXED=1} ${OL_GROUP_COMMIT:+-e OL_GROUP_COMMIT=$OL_GROUP_COMMIT} --cpuset-cpus=12-19 -v "$host":/work -w /work ol-dev:par bash -c '
   set -e
   dbopt="--db /tmp/par_bench.sqlite"; [ "'"${PAR_NODB:-0}"'" = 1 ] && dbopt=""
   ol=./runtime/_build/default/bin/ol.exe; load=./runtime/_build/default/bench/parload.exe

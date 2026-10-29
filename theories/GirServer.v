@@ -26,7 +26,7 @@
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes IncrProof IncrState Carried.
-From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame.
+From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip.
 Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
@@ -78,16 +78,22 @@ Qed.
 
 (** ** The carried state with generated code *)
 
-(** The code a server runs ticks through: [genh_checked] (in place) or
-    [genc]. *)
-Definition gmode (fuel : nat) (p : prog) (inplace : bool) : option (gcodec * bool) :=
-  if inplace then option_map (fun g => (g, true)) (genh_checked fuel p)
-  else option_map (fun g => (g, false)) (genc fuel p).
+(** The code a server runs ticks through: [genc] ([KC]), [genh_checked]
+    (in place, [KH]), or [GirSkip.genm] (strata skipped when what they
+    depend on did not change, [KM]). *)
+Inductive gkind : Type := KC | KH | KM.
+
+Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) :=
+  match kd with
+  | KC => option_map (fun g => (g, KC)) (genc fuel p)
+  | KH => option_map (fun g => (g, KH)) (genh_checked fuel p)
+  | KM => option_map (fun g => (g, KM)) (genm fuel p)
+  end.
 
 Record gst : Type := mk_gst {
   gs_c : cst;
-  gs_mode : option (gcodec * bool);  (* the code, and whether it updates the tables in place *)
-  gs_tabs : option ctabs             (* the carried tables, when known *)
+  gs_mode : option (gcodec * gkind);  (* the code, and which *)
+  gs_tabs : option ctabs              (* the carried tables, when known *)
 }.
 
 Record gstep : Type := mk_gstep {
@@ -97,8 +103,8 @@ Record gstep : Type := mk_gstep {
 }.
 
 (** A new carried state; [mode]: the code to run ticks through, if any. *)
-Definition gst_new (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) (mode : option bool) : gst :=
-  mk_gst (cst_new fuel p viewers keys s) (match mode with Some b => gmode fuel p b | None => None end) None.
+Definition gst_new (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) (mode : option gkind) : gst :=
+  mk_gst (cst_new fuel p viewers keys s) (match mode with Some kd => gmode fuel p kd | None => None end) None.
 
 (** Any new state: no tables until the next tick loads them. *)
 Definition gst_set (c : gst) (s : db) : gstep :=
@@ -107,7 +113,7 @@ Definition gst_set (c : gst) (s : db) : gstep :=
 (** A state that only has facts of state relations, sorted: what the
     tables can stand for. *)
 Definition loadable (p : prog) (s : db) : bool :=
-  sorted_b s && forallb (fun f => existsb (String.eqb (fst f)) (states_of p)) s.
+  let st := states_of p in sorted_b s && forallb (fun f => existsb (String.eqb (fst f)) st) s.
 
 (** The tables a tick starts from: the state's own if it still owns them
     ([own]), else loaded from its facts. *)
@@ -125,6 +131,9 @@ Definition retag_ref (t : ctabs) : ctabs :=
   tagged (map (fun x => match erase x with GA l => l | _ => [] end) t).
 Definition retag (t : ctabs) : ctabs := retag_ref t.
 
+(** The tables a step runs on. *)
+Definition pre (kd : gkind) (t : ctabs) : ctabs := match kd with KH => retag t | _ => t end.
+
 (** One tick: through the generated code when it has tables and does not
     bail, else [cst_tick]. *)
 Definition gst_tick (c : gst) (own : bool) (inputs : db) : option (gstep * db) :=
@@ -134,10 +143,10 @@ Definition gst_tick (c : gst) (own : bool) (inputs : db) : option (gstep * db) :
     | None => None
     end in
   match gs_mode c with
-  | Some (g, ip) =>
+  | Some (g, kd) =>
       match gst_tabs c g own with
       | Some t =>
-          match genc_tick g (if ip then retag t else t) inputs with
+          match genc_tick g (pre kd t) inputs with
           | Some (t', adds, dels, outs) =>
               let c' := cst_after (gs_c c) adds dels in
               Some (mk_gstep c (mk_gst c' (gs_mode c) (Some t')) (mk_step (gs_c c) c' adds dels), outs)
@@ -149,16 +158,27 @@ Definition gst_tick (c : gst) (own : bool) (inputs : db) : option (gstep * db) :
   end.
 
 (** What the tables stand for. *)
-Definition gtabs_ok (p : prog) (ip : bool) (t : ctabs) (s : db) : Prop :=
-  if ip then crep p (map erase t) s else crep p t s.
+Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : Prop :=
+  match kd with
+  | KC => crep p t s
+  | KH => crep p (map erase t) s
+  | KM => crepm fuel p t s
+  end.
 
 Definition gst_ok (c : gst) : Prop :=
   cst_ok (gs_c c) /\ kinv (gs_c c) /\
   match gs_mode c with
-  | Some (g, ip) => gmode (cst_fuel (gs_c c)) (cst_prog (gs_c c)) ip = Some (g, ip) /\
-      forall t, gs_tabs c = Some t -> gtabs_ok (cst_prog (gs_c c)) ip t (cst_db (gs_c c))
+  | Some (g, kd) => gmode (cst_fuel (gs_c c)) (cst_prog (gs_c c)) kd = Some (g, kd) /\
+      forall t, gs_tabs c = Some t -> gtabs_ok (cst_fuel (gs_c c)) (cst_prog (gs_c c)) kd t (cst_db (gs_c c))
   | None => gs_tabs c = None
   end.
+
+Lemma gmode_kind : forall fuel p kd g kd', gmode fuel p kd = Some (g, kd') -> kd' = kd.
+Proof.
+  intros fuel p kd g kd' E. destruct kd; cbn in E;
+    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p)];
+    cbn in E; try discriminate; injection E as _ <-; reflexivity.
+Qed.
 
 Theorem gst_new_spec : forall fuel p vs keys s mode,
   gst_ok (gst_new fuel p vs keys s mode) /\ cst_db (gs_c (gst_new fuel p vs keys s mode)) = s /\
@@ -168,10 +188,8 @@ Proof.
   unfold gst_new, gst_ok. cbn [gs_c gs_mode gs_tabs]. rewrite P, F.
   split; [| auto]. split; [exact O |]. split; [exact K |].
   destruct mode as [b|]; [| reflexivity].
-  destruct (gmode fuel p b) as [[g ip]|] eqn:E; [| reflexivity].
-  assert (ip = b) by (unfold gmode in E; destruct b; [destruct (genh_checked fuel p) | destruct (genc fuel p)];
-                     cbn in E; try discriminate; injection E as _ <-; reflexivity).
-  subst ip. split; [exact E | discriminate].
+  destruct (gmode fuel p b) as [[g kd]|] eqn:E; [| reflexivity].
+  pose proof (gmode_kind _ _ _ _ _ E). subst kd. split; [exact E | discriminate].
 Qed.
 
 Theorem gst_set_spec : forall c s, gst_ok c ->
@@ -183,13 +201,13 @@ Proof.
   unfold gst_set. cbn [gp_step gp_new gp_old gs_c gs_mode gs_tabs].
   split; [exact So |]. split; [| auto].
   split; [exact (proj1 (proj2 So)) |]. split; [exact K |].
-  unfold gst_ok in Hm |- *. cbn [gs_c gs_mode gs_tabs] in *. destruct (gs_mode c) as [[g ip]|]; [| reflexivity]. rewrite P, F. split; [exact (proj1 Hm) | discriminate].
+  unfold gst_ok in Hm |- *. cbn [gs_c gs_mode gs_tabs] in *. destruct (gs_mode c) as [[g kd]|]; [| reflexivity]. rewrite P, F. split; [exact (proj1 Hm) | discriminate].
 Qed.
 
 Lemma loadable_spec : forall p s, loadable p s = true ->
   StronglySorted flt s /\ forall f, In f s -> In (fst f) (states_of p).
 Proof.
-  intros p s H. unfold loadable in H. apply andb_true_iff in H as [Hs Hf].
+  intros p s H. unfold loadable in H. cbv zeta in H. apply andb_true_iff in H as [Hs Hf].
   split; [apply sorted_b_sorted, Hs |]. intros f Hin. rewrite forallb_forall in Hf. specialize (Hf f Hin).
   apply existsb_exists in Hf as [r [Hr Heq]]. apply String.eqb_eq in Heq. subst. exact Hr.
 Qed.
@@ -205,25 +223,35 @@ Proof.
   rewrite erase_GA, (map_erase_refree gs (rows_refree gs _ Hrows)). reflexivity.
 Qed.
 
-(** The tables a tick starts from stand for the state. *)
-Lemma gst_tabs_ok : forall c g ip own t, gst_ok c -> gs_mode c = Some (g, ip) -> gst_tabs c g own = Some t ->
-  gtabs_ok (cst_prog (gs_c c)) ip t (cst_db (gs_c c)).
+(** Each kind of code: loaded tables stand for the state. *)
+Lemma kind_load : forall fuel p kd g s t, gmode fuel p kd = Some (g, kd) ->
+  StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> gtabs_ok fuel p kd t s.
 Proof.
-  intros c g ip own t [_ [_ Hm]] Hmode H. rewrite Hmode in Hm. destruct Hm as [Hg Ht].
+  intros fuel p kd g s t Hg So Sr H. destruct kd; cbn in Hg.
+  - destruct (genc fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (genc_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (genh_checked fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-. unfold genh_checked in Eh.
+    destruct (genh fuel p) as [g''|] eqn:Eh'; [| discriminate].
+    destruct (_ && _); [| discriminate]. injection Eh as <-.
+    pose proof (genh_load_spec _ _ _ _ _ Eh' So Sr H) as Hc. cbn. rewrite (crep_erase _ _ _ Hc). exact Hc.
+  - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (genm_load_spec _ _ _ _ _ Eh So Sr H).
+Qed.
+
+(** What the tables stand for is sorted. *)
+Lemma kind_sorted : forall fuel p kd t s, gtabs_ok fuel p kd t s -> StronglySorted flt s.
+Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H)]. Qed.
+
+(** The tables a tick starts from stand for the state. *)
+Lemma gst_tabs_ok : forall c g kd own t, gst_ok c -> gs_mode c = Some (g, kd) -> gst_tabs c g own = Some t ->
+  gtabs_ok (cst_fuel (gs_c c)) (cst_prog (gs_c c)) kd t (cst_db (gs_c c)).
+Proof.
+  intros c g kd own t [_ [_ Hm]] Hmode H. rewrite Hmode in Hm. destruct Hm as [Hg Ht].
   unfold gst_tabs in H. destruct (if own then gs_tabs c else None) as [t0|] eqn:E.
   - injection H as <-. destruct own; [exact (Ht t0 E) | discriminate].
   - destruct (loadable (cst_prog (gs_c c)) (cst_db (gs_c c))) eqn:L; [| discriminate].
-    destruct (loadable_spec _ _ L) as [So Sr].
-    assert (Hc : crep (cst_prog (gs_c c)) t (cst_db (gs_c c))).
-    { unfold gmode in Hg. destruct ip.
-      - destruct (genh_checked (cst_fuel (gs_c c)) (cst_prog (gs_c c))) as [g'|] eqn:Eh; [| discriminate].
-        injection Hg as <-. unfold genh_checked in Eh.
-        destruct (genh (cst_fuel (gs_c c)) (cst_prog (gs_c c))) as [g''|] eqn:Eh'; [| discriminate].
-        destruct (_ && _); [| discriminate]. injection Eh as <-.
-        exact (genh_load_spec _ _ _ _ _ Eh' So Sr H).
-      - destruct (genc (cst_fuel (gs_c c)) (cst_prog (gs_c c))) as [g'|] eqn:Eh; [| discriminate].
-        injection Hg as <-. exact (genc_load_spec _ _ _ _ _ Eh So Sr H). }
-    unfold gtabs_ok. destruct ip; [rewrite (crep_erase _ _ _ Hc) |]; exact Hc.
+    destruct (loadable_spec _ _ L) as [So Sr]. exact (kind_load _ _ _ _ _ _ Hg So Sr H).
 Qed.
 
 (** Retagging keeps the rows. *)
@@ -239,21 +267,23 @@ Proof.
   rewrite Hgs. reflexivity.
 Qed.
 
-(** The generated tick, in either mode: [tick], and tables that stand for
+(** The generated tick, of each kind: [tick], and tables that stand for
     the next state. *)
-Lemma gen_tick_ok : forall fuel p g ip t s inputs t' adds dels outs,
-  gmode fuel p ip = Some (g, ip) -> gtabs_ok p ip t s ->
-  genc_tick g (if ip then retag t else t) inputs = Some (t', adds, dels, outs) ->
-  exists s', tick fuel p s inputs = Some (s', outs) /\ gtabs_ok p ip t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+Lemma gen_tick_ok : forall fuel p g kd t s inputs t' adds dels outs,
+  gmode fuel p kd = Some (g, kd) -> gtabs_ok fuel p kd t s ->
+  genc_tick g (pre kd t) inputs = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ gtabs_ok fuel p kd t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
 Proof.
-  intros fuel p g ip t s inputs t' adds dels outs Hg Ht Hr. unfold gmode in Hg. destruct ip.
+  intros fuel p g kd t s inputs t' adds dels outs Hg Ht Hr. destruct kd; cbn in Hg, Ht, Hr |- *.
+  - destruct (genc fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (genc_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
   - destruct (genh_checked fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
-    unfold gtabs_ok in Ht |- *. unfold retag, retag_ref in Hr.
+    unfold retag, retag_ref in Hr.
     rewrite <- (retag_rows _ _ _ Ht) in Ht.
     destruct (genh_inplace_spec fuel p g _ s inputs t' adds dels outs Eh Ht Hr) as [s' [Htk [Hc [Ea [Ed _]]]]].
     eauto.
-  - destruct (genc fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
-    exact (genc_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
+  - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (genm_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
 Qed.
 
 Theorem gst_tick_spec : forall c own inputs, gst_ok c ->
@@ -283,14 +313,14 @@ Proof.
     destruct H as [Ht [So [K [Eo [P F]]]]]. cbn [gp_new gp_step gp_old gs_c gs_mode gs_tabs].
     split; [exact Ht |]. split; [exact So |]. split; [| auto].
     split; [exact (proj1 (proj2 So)) |]. split; [exact K |]. cbn [gs_c gs_mode gs_tabs].
-    destruct (gs_mode c) as [[g ip]|]; [| reflexivity]. rewrite P, F. split; [exact (proj1 Hm) | discriminate]. }
-  unfold gst_tick. destruct (gs_mode c) as [[g ip]|] eqn:Hmode; [| exact Hfb].
+    destruct (gs_mode c) as [[g kd]|]; [| reflexivity]. rewrite P, F. split; [exact (proj1 Hm) | discriminate]. }
+  unfold gst_tick. destruct (gs_mode c) as [[g kd]|] eqn:Hmode; [| exact Hfb].
   destruct (gst_tabs c g own) as [t|] eqn:Ht; [| exact Hfb].
-  destruct (genc_tick g (if ip then retag t else t) inputs) as [[[[t' adds] dels] outs]|] eqn:Hr; [| exact Hfb].
-  pose proof (gst_tabs_ok c g ip own t Hok Hmode Ht) as Htok.
+  destruct (genc_tick g (pre kd t) inputs) as [[[[t' adds] dels] outs]|] eqn:Hr; [| exact Hfb].
+  pose proof (gst_tabs_ok c g kd own t Hok Hmode Ht) as Htok.
   destruct Hm as [Hg _].
   destruct (gen_tick_ok _ _ _ _ _ _ _ _ _ _ _ Hg Htok Hr) as [s' [Htk [Hc' [Ea Ed]]]].
-  assert (So : StronglySorted flt (cst_db (gs_c c))) by (unfold gtabs_ok in Htok; destruct ip; apply Htok).
+  pose proof (kind_sorted _ _ _ _ _ Htok) as So.
   destruct (cst_after_spec (gs_c c) inputs s' outs adds dels Hc Hk Htk So Ea Ed) as [D [Sk [K [P F]]]].
   cbn [gp_new gp_step gp_old gs_c gs_mode gs_tabs sp_old sp_new]. rewrite D.
   split; [exact Htk |]. split; [exact Sk |]. split; [| auto].
@@ -303,15 +333,15 @@ Qed.
     table (the printed step inserts into a slot's table only, and the
     tables it returns are fresh or that one). *)
 Theorem gst_tick_frame : forall c own inputs g t t' adds dels outs, gst_ok c ->
-  gs_mode c = Some (g, true) -> gst_tabs c g own = Some t ->
+  gs_mode c = Some (g, KH) -> gst_tabs c g own = Some t ->
   genc_tick g (retag t) inputs = Some (t', adds, dels, outs) ->
   (forall j x, nth_error (retag t) j = Some x -> exists l, x = GRef j l) /\
   (forall j x, nth_error t' j = Some x -> (exists l, x = GA l) \/ (exists l, x = GRef j l)).
 Proof.
   intros c own inputs g t t' adds dels outs Hok Hmode Ht Hr.
-  pose proof (gst_tabs_ok c g true own t Hok Hmode Ht) as Htok. unfold gtabs_ok in Htok.
+  pose proof (gst_tabs_ok c g KH own t Hok Hmode Ht) as Htok. cbn in Htok.
   destruct Hok as [_ [_ Hm]]. rewrite Hmode in Hm. destruct Hm as [Hg _].
-  unfold gmode in Hg. destruct (genh_checked _ _) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+  cbn in Hg. destruct (genh_checked _ _) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
   split.
   - intros j x Hj. unfold retag, retag_ref in Hj.
     set (rows := map (fun x => match erase x with GA l => l | _ => [] end) t) in *.

@@ -56,7 +56,7 @@ let () =
   let st = Server.load_state p ~db_path ~import:None in
   if Sys.getenv_opt "FZ_GEN" <> None then
     Printf.printf "generated code: %s\n%!"
-      (match Server.Cur.gen st.Server.cur with Some true -> "in place" | Some false -> "carried tables" | None -> "none for this program");
+      (match Server.Cur.gen st.Server.cur with Some KH -> "in place" | Some KM -> "strata skipped" | Some KC -> "carried tables" | None -> "none for this program");
   at_exit (fun () -> if Sys.getenv_opt "FZ_GEN" <> None then Printf.printf "generated code: %d ticks ran through it\n" !Server.Cur.gen_ticks);
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in

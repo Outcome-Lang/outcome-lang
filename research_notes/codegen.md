@@ -82,6 +82,20 @@ so nothing on a default path uses it.
   set and a module printed from the program linked (`ol gen code FILE
   OUT.cmxs`, `ol run FILE --gen OUT.cmxs`), serial ticks run this way;
   OL_GEN=check compares each with `ist_tick`.
+- **Skipping strata** (M6, `GirSkip.v`, `genm`): the step also carries,
+  from the tick before, every stratum head's table and one flag per
+  declared relation (whether its facts may differ from the last tick's,
+  apart from this tick's inputs), and whether those are from a tick at all
+  (not after a load). A stratum runs only when a relation it reads, or one
+  of its heads, may have changed (`any_flag`); otherwise its heads keep the
+  carried tables. A head's flag after its stratum is whether its table
+  differs from the carried one (`PTabEq`, a new primitive: equal rows), so a
+  stratum that ran and came out the same changes nothing downstream. A
+  state relation's next table is computed only when a relation its next
+  rules read may have changed; otherwise it is the carried state table and
+  nothing is added or removed. The flags a tick leaves: the relation had
+  input facts, or (a state relation) gained or lost facts. In the server it
+  is `KM` (`OL_GEN_KIND`, default order h m c).
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -144,6 +158,19 @@ so nothing on a default path uses it.
     is a new one or the slot's own carried table. So inserting rows into
     carried table `j` in place changes no other result of the tick: the
     frame.
+  - `GirSkip` (M6): `skip_stratum_ok` (one stratum: computed or carried,
+    its heads' tables stand for `saturate`'s result either way; when the
+    carried tables are a tick's, the clear flags name relations with the same
+    facts as that tick had at the same point: `saturate_ref_frame` on the
+    stratum's relations, `run_strata_frozen` for the later strata),
+    `skip_strata_ok`, `skip_next_ok` (a next table computed, or carried when
+    nothing its rules read changed, with the tick before's next state being
+    the state); **`genm_tick_spec`** (as `genc_tick_spec`, for `crepm`: the
+    state tables stand for the state, and when the carried tables are from a
+    tick, there is that tick's database whose strata reach a database the
+    head tables stand for, which has the state's facts of every relation
+    whose flag is clear, and whose next state is the state) and
+    `genm_load_spec`.
   - `GirServer` (server): `cst_after_spec` (a tick's new `cst` from its
     delta: the state, `step_ok`, the keys); **`gst_tick_spec`**: from a
     `gst_ok` state, for either value of `own`, `gst_tick` returns `tick`'s
@@ -186,6 +213,11 @@ existing extraction:
      all bound first, left to right (string concatenation is associative, and
      each operand is evaluated, and can bail, exactly as in the chain);
    - `OEscape` prints as `Rt.escape`;
+   - `PTabEq ts` prints as `Rt.vec_equal` with the row type's comparator;
+   - a carried-state program carries as many values as its load returns
+     (`Girprint.carried_count`: for `genm`, flags and head tables besides the
+     state tables); a dump reads the first ones (it matches a prefix: `genm`'s
+     dump is `genc`'s, registered under the same program);
    - `PBsearch n upper` prints as `Rt.bsearch` with `below` the row's first
      column `compare`d with the key (`< 0`, or `<= 0` for the upper bound;
      `fun _ -> true` for rows with no columns), `PRBsearch ts` with the
@@ -216,7 +248,10 @@ existing extraction:
    gen_agrees); `bsearch` as `Gir.gbs` from 0 to the length with 64 halvings
    (an integer loop; the search itself and its correctness, `gbs_spec`, are
    in Rocq: the binary searches that were GIR loops are now this one
-   primitive, so the printer prints no search of its own).
+   primitive, so the printer prints no search of its own); `vec_equal` as
+   `Gir.tabs_eqb` (same length, every row comparing equal; a vector is
+   equal to itself, `row_cmp` being reflexive); `traced` only prints where
+   a printed program bailed (OL_GEN_TRACE), and changes no result.
 3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
    function is used only for the entry point (`Exec`, `Step`, `Load`,
    `Dump`) and the program it was printed for (structural equality on the

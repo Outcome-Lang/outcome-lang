@@ -461,8 +461,8 @@ let release fd =
 module Cur : sig
   type t
   type step
-  val make : ?gen:bool option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
-    (* [gst_new]: [cst_new], with the viewer relations and keys, and the code ([Some true]: in place) *)
+  val make : ?gen:gkind option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
+    (* [gst_new]: [cst_new], with the viewer relations and keys, and the code ([KH]: in place) *)
   val set : t -> db -> step (* [cst_set]: any new state *)
   val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
   val prev : step -> t (* the step's state before ([sp_old]) *)
@@ -480,7 +480,7 @@ module Cur : sig
   val prog : t -> prog
   val fuel : t -> int
   val carried : t -> bool (* holds a [pstate] *)
-  val gen : t -> bool option (* the generated code it ticks through ([Some true]: in place) *)
+  val gen : t -> gkind option (* the generated code it ticks through ([KH]: in place, [KM]: skipping strata) *)
   val gen_ticks : int ref (* ticks the generated code ran (no fallback) *)
   val gen_reloads : int ref (* in-place ticks from a state that no longer owned its tables *)
   val same : t -> t -> bool
@@ -495,7 +495,7 @@ end = struct
   let tick t inputs =
     let own = t.owns in
     (match t.g.gs_mode with
-     | Some (_, true) -> if not own then incr gen_reloads; t.owns <- false
+     | Some (_, KH) -> if not own then incr gen_reloads; t.owns <- false
      | _ -> ());
     match gst_tick t.g own inputs with
     | Some (gs, out) ->
@@ -546,15 +546,16 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
 
 (* The generated code to run [p]'s ticks through at fuel [f], if any: with
    OL_GEN set, the carried-state code a linked module was printed from
-   ([GirGen.genh_checked], in place, else [GirGen.genc]). OL_GEN_INPLACE=0
-   keeps to [genc]. Which code runs only decides speed: every tick is
-   [tick] ([GirServer.gst_tick_spec]). *)
-let gen_choice : (prog * int * bool option) option ref = ref None
+   ([GirGen.genh_checked], in place; [GirSkip.genm], skipping strata whose
+   relations did not change; [GirGen.genc]), the first of OL_GEN_KIND's
+   letters (h, m, c; default hmc) that one was printed for. Which code runs
+   only decides speed: every tick is [tick] ([GirServer.gst_tick_spec]). *)
+let gen_choice : (prog * int * gkind option) option ref = ref None
 
 (* false: no generated code, whatever is linked (for tests) *)
 let gen_on = ref true
 
-let gen_mode f (p : prog) : bool option =
+let gen_mode f (p : prog) : gkind option =
   if not !gen_on then None else
   match !gen_choice with
   | Some (q, g, m) when q == p && g = f -> m
@@ -563,9 +564,15 @@ let gen_mode f (p : prog) : bool option =
       let m =
         if not Gir_hook.enabled then None
         else
-          match (if Sys.getenv_opt "OL_GEN_INPLACE" = Some "0" then None else genh_checked f p) with
-          | Some k when has k -> Some true
-          | _ -> ( match genc f p with Some k when has k -> Some false | _ -> None)
+          let order = Option.value (Sys.getenv_opt "OL_GEN_KIND") ~default:"hmc" in
+          let code = function
+            | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
+            | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
+            | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
+            | _ -> None
+          in
+          List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)
+            (List.init (String.length order) (String.get order))
       in
       gen_choice := Some (p, f, m);
       m
@@ -1897,9 +1904,9 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
   Unix.set_nonblock sock;
   Printf.printf "listening on http://localhost:%d\n%!" port;
   (match Cur.gen st.cur with
-   | Some ip ->
+   | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
-         (if ip then "tables updated in place" else "carried tables")
+         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KC -> "carried tables")
          (if gen_checking then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;

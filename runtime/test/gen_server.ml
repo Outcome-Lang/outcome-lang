@@ -100,7 +100,13 @@ let timers_events n =
       in
       fun st -> st.Server.last_rid <- st.Server.last_rid + gap; ev)
 
-let check name p evs =
+(* each kind of generated code in turn (Server.gen_mode: OL_GEN_KIND) *)
+let kinds = [ ("in place", "h"); ("skipping strata", "m"); ("carried tables", "c") ]
+
+let rec check name p evs = List.iter (fun (kname, kd) -> check_kind (name ^ ", " ^ kname) kd p evs) kinds
+
+and check_kind name kd p evs =
+  Unix.putenv "OL_GEN_KIND" kd;
   let plain = run false p evs in
   let t0 = !Server.Cur.gen_ticks and r0 = !Server.Cur.gen_reloads and f0 = !failed_n and b0 = !putback_n in
   let gen = run true p evs in

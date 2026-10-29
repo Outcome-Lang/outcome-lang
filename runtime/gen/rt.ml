@@ -3,10 +3,17 @@
    it prints for computes in [Gir.prim_sem], on the native values the
    printer uses (OCaml [int] for GIR integers, which stay within OCaml's
    63-bit range: every integer result outside it raises [Bail]), or raises
-   [Bail] where [prim_sem] is [None]. runtime/test/gir_rt_agrees.ml checks
-   them against the extracted [prim_sem]. *)
+   [Bail] where [prim_sem] is [None]. runtime/test/gen_agrees.ml checks
+   the printed programs that call them against the extracted GIR
+   semantics. *)
 
 exception Bail
+
+(* OL_GEN_TRACE=1: say where a printed program bailed (with OCAMLRUNPARAM=b,
+   and the module compiled with -g); for finding why generated code falls
+   back, never changes a result *)
+let trace = Sys.getenv_opt "OL_GEN_TRACE" <> None
+let traced (e : exn) = if trace then prerr_endline ("generated code bailed: " ^ Printexc.to_string e ^ "\n" ^ Printexc.get_backtrace ())
 
 let z = Big_int_Z.big_int_of_int
 let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail
@@ -98,6 +105,14 @@ let[@inline] bsearch (below : 'a -> bool) (v : 'a vec) : int =
     else lo
   in
   go 64 0 v.len
+
+(* [Gir.PTabEq]: the same rows ([Gir.tabs_eqb]); a vector is equal to
+   itself ([row_cmp] is reflexive) *)
+let vec_equal (cmp : 'a -> 'a -> int) (a : 'a vec) (b : 'a vec) : bool =
+  a == b
+  || (a.len = b.len
+     && let rec go i = i >= a.len || (cmp (Array.unsafe_get a.data i) (Array.unsafe_get b.data i) = 0 && go (i + 1)) in
+        go 0)
 
 let vto_list (v : 'a vec) : 'a list =
   let rec go i acc = if i < 0 then acc else go (i - 1) (Array.unsafe_get v.data i :: acc) in
