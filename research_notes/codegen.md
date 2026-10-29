@@ -439,3 +439,19 @@ medians of 3): default 1073 / 872 req/s (0% / 10% POST), `h` 3589 / 2123,
 `m` 3133 / 1915. `m` pays for its flags and carried head tables, and its
 copy relations are merged rather than updated in place.
 
+
+### Fused arithmetic: no more fallbacks on Friendzi (c89ecdb)
+
+Same fzprof setup (benchq headless 2 cores, medians of 3 alternating runs,
+tick ms). Every one of the 1378 ticks now runs through generated code.
+
+| event | incremental | h | m |
+|---|---|---|---|
+| report | 0.164 | 0.716 | 0.323 |
+| open | 0.480 | 0.290 | 0.302 |
+| join | 0.132 | 0.338 | 0.200 |
+| add_game | 0.158 | 0.608 | 0.311 |
+| clock | 0.558 | 1.085 | 0.478 |
+| host | 0.078 | 0.089 | 0.082 |
+| start | 0.347 | 0.739 | 0.421 |
+| all 1378 ticks | 363 ms | 606 ms | 379 ms |
