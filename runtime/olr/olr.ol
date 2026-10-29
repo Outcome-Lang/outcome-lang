@@ -27,7 +27,8 @@ type item1_t = (b: str, y: int, d: int, r: lrec_t).
 type kagg_t = (n: int, smax: int, mmax: int, mmin: int, smin: int, sih: int, mih: int, inl: int, blk: int, rb: int,
   cb: int, g: int, srb: int, scb: int, ninl: int, nmb: int, nam: int).
 type txt_t = (rwords: list<(str, int)>, total: int, min: int, space: int, lh: int).
-type item2_t = (b: str, y: int, d: int, r: lrec_t, fs: int, txt: txt_t).
+type intrinsic_text_t = (total: int, min: int, lh: int).
+type item2_t = (b: str, y: int, d: int, r: lrec_t, fs: int, txt: intrinsic_text_t).
 type item3_t = (b: str, y: int, d: int, r: lrec_t, fs: int, inh: inh_t, sz: (int, int, int), k: kagg_t, txt: txt_t,
   tag: str).
 type entry_t = (b: str, y: int, x: int, w: int, h: int, align: int, autoh: bool, mt: int, mb: int, bl: int).
@@ -206,6 +207,11 @@ ecls(x.0, 0, "ol-drag-active") :- dragging(1), x in shell(), x.0 == "#html".
 view etext(k: str, y: int, s: str)
 etext(k, y, s) :- pt(k, y, s), reach(k, y), s != "".
 
+// Presence, independently of the text's value: changing nonempty text must
+// not invalidate selectors or the box tree that only ask whether it exists.
+view has_text(k: str, y: int)
+has_text(k, y) :- etext(k, y, _).
+
 // siblings, in order: (pos, kind, key)
 view kids(pk: str, py: int, l: list<(int, str, int)>)
 kids(pk, py, collect((pos, k, y))) :- par(k, y, pk, py), epos(k, y, pos).
@@ -314,7 +320,7 @@ meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pse
   v != "false".
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
-  not etext(k, y, _).
+  not has_text(k, y).
 
 // :has(one simple selector): the elements with a descendant it matches (of
 // the selectors the sheet has)
@@ -442,7 +448,7 @@ dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j,
   v != "false".
 dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
 dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
-  not etext(k, y, _).
+  not has_text(k, y).
 
 view ddynamic_meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
 ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
@@ -704,7 +710,7 @@ textfield(k, y) :- etag(k, y, "input"), eattr(k, y, "type", t), t != "checkbox",
 view box(b: str, y: int, k: str, kind: int)
 box(k, y, k, 0) :- el(k, y), not gone(k, y).
 box(k ++ "::before", y, k, 1) :- pbox(k, y, "before"), el(k, y).
-box(k ++ "::text", y, k, 2) :- etext(k, y, _), el(k, y), not textfield(k, y), not gone(k, y), not etag(k, y, "select").
+box(k ++ "::text", y, k, 2) :- has_text(k, y), el(k, y), not textfield(k, y), not gone(k, y), not etag(k, y, "select").
 box(k ++ "::text", y, k, 2) :- field_text(k, y, _, _), el(k, y), not gone(k, y).
 box(k ++ "::text", y, k, 2) :- select_text(k, y, _), el(k, y), not gone(k, y).
 box(k ++ "::after", y, k, 3) :- pbox(k, y, "after"), el(k, y).
@@ -1178,16 +1184,21 @@ fn squash(s: str) =
           if is_ws(c) then (acc.0, true)
           else (c :: (if acc.1 && acc.0 != nil<str> then " " :: acc.0 else acc.0), false)).0).
 
+// Resolve a font/glyph pair once, however many text cells use it. These
+// tables remain reusable when the text changes but its alphabet does not.
+view used_glyph(font: int, g: str)
+used_glyph(f, g) :- tg(_, _, _, g, f).
+// Keep the shared relation at the output boundary as well: its key is the
+// font/glyph pair, independent of the cells that use it.
+key used_glyph(font, g).
+view glyph_width(font: int, g: str, w: int)
+glyph_width(f, g, w) :- used_glyph(f, g), gl(f, g, w).
+glyph_width(f, g, 550) :- used_glyph(f, g), not gl(f, g, _).
 view gw(b: str, y: int, i: int, g: str, w: int)
-gw(b, y, i, g, w) :- tg(b, y, i, g, f), gl(f, g, w).
-gw(b, y, i, g, 550) :- tg(b, y, i, g, f), not gl(f, g, _).
+gw(b, y, i, g, w) :- tg(b, y, i, g, f), glyph_width(f, g, w).
 
-// glyphs the host has not measured yet (by box first: a glyph is looked up
-// where it is used, and there is rarely one to measure)
-view missing(b: str, y: int, i: int, g: str, font: int)
-missing(b, y, i, g, f) :- tg(b, y, i, g, f), not gl(f, g, _).
 output need_glyph(font: int, g: str)
-need_glyph(f, g) :- missing(_, _, _, g, f).
+need_glyph(f, g) :- used_glyph(f, g), not gl(f, g, _).
 
 view tgl(b: str, y: int, l: list<(int, (str, int))>)
 tgl(b, y, collect((i, (g, w)))) :- gw(b, y, i, g, w).
@@ -1213,16 +1224,22 @@ btxt0(b, y, no_txt()) :- box(b, y, _, _), not trw(b, y, _).
 // text's, so the element goes on in its line as the text does: layout.ol, role 5)
 view nbkid(b: str, y: int, n: int)
 nbkid(b, y, count()) :- bpar(_, _, b, y).
+view forced_text(b: str, y: int, t: txt_t)
+forced_text(b, y, t) :- btxt0(b, y, t), has_brk(t.rwords).
 view sbrk(b: str, y: int, t: txt_t)
-sbrk(b, y, t) :- nbkid(b, y, 1), bpar(c, cy, b, y), box(c, cy, _, 2), btxt0(c, cy, t), has_brk(t.rwords), blr(b, y, r),
+sbrk(b, y, t) :- forced_text(c, cy, t), box(c, cy, _, 2), bpar(c, cy, b, y), nbkid(b, y, 1), blr(b, y, r),
   r.disp == 2.
 view btxt(b: str, y: int, t: txt_t)
 btxt(b, y, t) :- btxt0(b, y, t), not sbrk(b, y, _).
 btxt(b, y, t) :- sbrk(b, y, t).
 
 // pass 2, bottom up: intrinsic sizes (isz, by level below)
+// Intrinsic sizing consumes three metrics, never the text's bytes or word
+// list. Equal-width edits therefore leave its items and parent sums intact.
+view intrinsic_text(b: str, y: int, t: intrinsic_text_t)
+intrinsic_text(b, y, (total: t.total, min: t.min, lh: t.lh)) :- btxt(b, y, t).
 view it2(b: str, y: int, x: item2_t)
-it2(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)) :- bdepth(b, y, d), blr(b, y, r), fnt(b, y, h), btxt(b, y, t).
+it2(b, y, (b: b, y: y, d: d, r: r, fs: h.fs, txt: t)) :- bdepth(b, y, d), blr(b, y, r), fnt(b, y, h), intrinsic_text(b, y, t).
 fn sum_kids(l: list<(str, (int, kagg_t))>) = fold l from no_kids() with (e, acc) => merge_kids(acc, e.1.1).
 
 // ---------- tables ----------
@@ -4178,7 +4195,7 @@ ghost(l, h) :- now_dragging(1), not outside(1), drag(k, y, _, _), ghost_label(k,
 view ghost_label(k: str, y: int, s: str)
 ghost_label(k, y, s) :- drag(k, y, _, _), eattr(k, y, "data-drag-label", s).
 ghost_label(k, y, s) :- drag(k, y, _, _), not eattr(k, y, "data-drag-label", _), etext(k, y, s).
-ghost_label(k, y, "") :- drag(k, y, _, _), not eattr(k, y, "data-drag-label", _), not etext(k, y, _).
+ghost_label(k, y, "") :- drag(k, y, _, _), not eattr(k, y, "data-drag-label", _), not has_text(k, y).
 view ghost_hint(k: str, y: int, s: str)
 ghost_hint(k, y, s) :- drag(k, y, _, _), eattr(k, y, "data-drag-hint", s).
 ghost_hint(k, y, "Drop outside the window to open it in a new one") :- drag(k, y, _, _), not eattr(k, y, "data-drag-hint", _).

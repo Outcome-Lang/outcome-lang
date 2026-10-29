@@ -105,6 +105,54 @@ let expect name out color want =
 
 let () =
   let reset = "body { margin: 0 } div { box-sizing: border-box } " in
+  (* Text presence must refresh on insertion/removal, while a different
+     nonempty value leaves static and hovered :empty selectors unchanged. *)
+  let empty_css = reset ^ ".target { width: 80px; height: 20px; background: #00f } " ^
+    ".target:empty { background: #f00 } .target:empty:hover { background: #0f0 } " in
+  let empty_steps = ["", false, false, red; "a", false, false, blue;
+    "b", false, false, blue; "", false, false, red;
+    "", true, false, green; "a", true, false, blue;
+    "", true, false, green; "", true, true, blue] in
+  let empty_out = render_changes (List.map (fun (text, hover, child, _) ->
+    empty_css, [el "div" "target" ~text ~attrs:["class", "target"]] @
+      (if child then [el "span" "child" ~parent:"target"] else []),
+    ["mouse", [i (if hover then 5 else 399); i 5]]) empty_steps) in
+  List.iter2 (fun out (_, _, _, color) ->
+    expect "text presence and :empty" out color (0, 0, 8000, 2000)) empty_out empty_steps;
+  (* Repeated cells share glyph resolution, including missing widths,
+     arrival/replacement/removal of metrics and different fonts. *)
+  let glyph_css = reset ^ "div { display: inline-block; font-size: 10px; line-height: 10px } " ^
+    ".a { background: #00f } .b { background: #f00 } .c { background: #0f0; font-weight: 700 } " in
+  let glyph_els = [el "div" "a" ~text:"aa" ~attrs:["class", "a"];
+    el "div" "b" ~text:"aaa" ~attrs:["class", "b"];
+    el "div" "c" ~text:"a" ~attrs:["class", "c"]] in
+  let metrics font width = "glyph", [i font; s "a"; i width] in
+  let glyph_steps = [[], 1100, 550, [2600;3800];
+    [metrics 2600 1000], 2000, 550, [3800];
+    [metrics 2600 800; metrics 3800 1200], 1600, 1200, [];
+    ["glyphs_sent", []], 1100, 550, [2600;3800]] in
+  let glyph_out = render_changes (List.map (fun (events, _, _, _) -> glyph_css, glyph_els, events) glyph_steps) in
+  List.iter2 (fun out (_, regular, bold, missing) ->
+    List.iter (fun (color, width) -> check "shared glyph width"
+      (List.exists (fun (_,_,w,_) -> w = width) (fills out color)) (show_rects (fills out color)))
+      [blue, regular; green, bold];
+    let needs = List.filter_map (function "need_glyph", [C.VInt f; C.VStr "a"] -> Some (Z.to_int f) | _ -> None) out in
+    check "shared missing glyph requests" (List.sort compare needs = missing) "wrong font requests") glyph_out glyph_steps;
+  let breaks_css = reset ^ "div { width: 200px; font-size: 10px; line-height: 10px } span { white-space: pre-wrap } " in
+  let breaks_out = render_changes (List.map (fun text -> breaks_css,
+    [el "div" "parent"; el "span" "child" ~parent:"parent" ~text], []) ["aa\nbb"; "aa bb"; "aa\nbb"]) in
+  List.iter2 (fun out count ->
+    let ys = runs out |> List.map (fun (_,y,_) -> y) |> List.sort_uniq compare in
+    check "inline forced breaks after text edits" (List.length ys = count) "wrong line count") breaks_out [2;1;2];
+  (* Equal-width edits reuse intrinsic metrics but must still change paint;
+     longer text and a later shorter edit must resize the parent again. *)
+  let intrinsic_css = reset ^ ".parent { display: inline-block; background: #00f; font-size: 10px; line-height: 10px } " in
+  let intrinsic_steps = ["aa", 1100; "bb", 1100; "bbbb", 2200; "aa", 1100] in
+  let intrinsic_out = render_changes (List.map (fun (text, _) -> intrinsic_css,
+    [el "div" "parent" ~attrs:["class", "parent"]; el "span" "child" ~parent:"parent" ~text], []) intrinsic_steps) in
+  List.iter2 (fun out (text, width) ->
+    check "intrinsic metrics after text edits" (List.exists (fun (_,_,w,_) -> w = width) (fills out blue)) "wrong parent width";
+    check "paint refreshes with equal intrinsic metrics" (List.exists (fun (_,_,t) -> t = text) (runs out)) "stale text") intrinsic_out intrinsic_steps;
   (* Static requirements must refresh with attributes and the stylesheet;
      positive and negated hover tests must still change with the pointer. *)
   let selector_base = reset ^ ".target { height: 10px; width: 40px; background: #f00 } " in

@@ -1071,3 +1071,61 @@ terminal instead of compiling `std/term.ol`. Desktop use still requires
 `OL_GEN=1 OLR_GEN=1 --native`. Package the app's `.olapp` sidecar and auxiliary
 launch configuration beside a renamed preview executable; Terminol's Claude
 command resolves its hooks/settings JSON relative to that executable.
+
+### Narrower text dependencies, 2026-10-28
+
+After native terminal execution removed the emulator stalls, a captured
+two-PTY stream exposed repeated work inside the HTML renderer. A profile
+showed selector matching, forced-break detection and glyph resolution
+recomputing after text edits, even when their results were unchanged.
+
+The renderer now projects nonempty text presence into `has_text`, used by
+`:empty`, text-box creation and the fallback drag label. It resolves measured
+or fallback widths per distinct font/glyph pair and requests missing metrics
+from that shared relation. An explicit key keeps the shared glyph relation
+from being unfolded into the output query. Forced-break candidates are
+filtered before joining their parent boxes. Intrinsic sizing now carries only
+`total`, `min` and `lh`: its functions never read word strings or inter-word
+spacing. The separate paint/layout-text path still receives the full text.
+
+Five alternating Windows O3 replay rounds, after one warm-up, ran under the
+machine's benchmark queue on CPUs 0/1 against `7c9674e`. Every output multiset
+matched on all 746 ticks before timing:
+
+| Trace | Ticks | Before median total, ms | After, ms | Change |
+|---|---:|---:|---:|---:|
+| Dense two-PTY terminal stream | 91 | 3610.76 | 2861.12 | -20.8% |
+| Text edits | 47 | 231.87 | 210.38 | -9.3% |
+| Fresh editor, History and Jump | 332 | 1976.33 | 1807.14 | -8.6% |
+| Mixed interactions | 140 | 252.57 | 243.56 | -3.6% |
+| Animation-free hover | 136 | 141.87 | 143.90 | +1.4% |
+
+The hover ranges overlap (137.40-158.13 / 135.48-146.02 ms); this round does
+not establish a hover improvement. After the first three terminal ticks,
+the 12 text-only updates have a median tick of 38.51/26.35 ms, and maximum
+45.29/30.71 ms. The 38 updates changing node facts have median 57.00/32.81 ms,
+but their worst tick is still 165.67/169.94 ms. Thus this reduces recurring
+text costs without solving the largest structural-update stalls. Replay
+times measure renderer execution, not presented-pixel latency.
+
+All 145 renderer checks pass, including new carried-state cases for static
+and hovered `:empty`, insertion/removal of text and children, repeated glyphs
+in different fonts, metric arrival/replacement/removal, forced-break edits,
+equal-width paint changes and intrinsic-width growth/shrinkage. The live
+two-PTY fixture independently echoes input to both panes; its final image is
+pixel-identical to the preceding native-terminal build. The compiled OL
+program retains its checker-accepted invariants.
+
+`OlrTextDeps.v` proves the set-valued query equivalences for presence,
+forced-break filtering, shared glyph widths/requests and projecting metrics
+before a consumer. No uniqueness premise is needed for the glyph or metric
+rewrites. All six results are closed under the global context and pass
+independent kernel checking with `rocqchk`. These are relational rewrite
+proofs, not a full old-to-new compiled-program equivalence certificate;
+elaboration, native printing and host integration retain their existing
+trusted-code scope. The reserved Plan/core files remain untouched.
+
+Private artifacts: `terminal-layout-baseline.ticks`,
+`terminal-layout-textmetrics.json`, `terminal-layout-by-change.json`,
+`textmetrics-checks.log`, `textmetrics-proof.log`, `textmetrics-kernel.log`,
+and `textmetrics-terminal-smoke.png`.
