@@ -322,3 +322,42 @@ identical tick cannot be replayed): the state grows from 1000 rows, each tick
 appends one in O(1). Remaining: reach's semi-naive rounds over sorted lists
 (a visited set would make each round its delta), report's grouping by sort
 and GC, todo-get's string building.
+
+### Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s)
+
+benchq headless 8 cores (server on 4, load generator on 4), medians of 3
+alternating runs, requests/s (p50 latency). `default w1`: today's serial
+path (incremental `ist_tick`); `default w4`: parallel batches on 4 workers
+(full ticks); `gen`: OL_GEN=1 with `ol gen code`'s plugin (serial, in place).
+Every reply was 200 or 303.
+
+| todos | POST | default w1 | default w4 | gen |
+|---|---|---|---|---|
+| 1000 | 0% | 1119 (13.9 ms) | 2101 (7.2 ms) | 3769 (4.0 ms) |
+| 1000 | 10% | 914 (17.0 ms) | 1192 (12.9 ms) | 2223 (7.1 ms) |
+| 100 | 0% | 8295 (1.7 ms) | 10279 (1.2 ms) | 13638 (0.8 ms) |
+| 100 | 10% | 1777 (8.7 ms) | 2116 (7.1 ms) | 3063 (5.2 ms) |
+
+### Friendzi (fzprof, 50 lobbies x 8 players, 2 rounds; benchq headless 2 cores, medians of 3)
+
+Median tick ms per event, incremental (`FZ_INCR=1`) against generated code
+(`FZ_GEN`, OL_GEN=1; `FZ_INCR=check` with it: all 438 ticks of a 20x6 run
+equal `tick`):
+
+| event | incremental | generated |
+|---|---|---|
+| report | 0.161 | 1.287 |
+| open | 0.453 | 1.541 |
+| join | 0.129 | 0.312 |
+| add_game | 0.162 | 0.598 |
+| clock | 0.559 | 25.18 |
+| host | 0.075 | 0.337 (falls back) |
+| start | 0.351 | 170.5 (falls back) |
+
+Generated code loses here: it computes every stratum over the whole state on
+every tick, where the incremental tick runs only the strata whose inputs
+changed (M6: dirty-stratum skipping). `host` and `start` bail (their
+arithmetic leaves 63 bits: `mix`, the deal seed) and fall back to `cst_tick`
+from a state with no incremental carry (`cst_after` starts it again), which
+rebuilds it: 170 ms. Both are M6 items.
+
