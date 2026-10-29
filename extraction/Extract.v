@@ -47,7 +47,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen.
+From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen GirServer.
 
 Extraction Language OCaml.
 
@@ -227,6 +227,14 @@ Extract Constant ir_load =>
 Extract Constant ir_dump =>
   "(fun p tabs -> Obj.obj (Gir_hook.dump (Obj.repr p) (Obj.magic tabs) (fun () -> Obj.repr (ir_dump_ref p tabs))))".
 
+(* Retagging carried tables ([GirServer.retag]: each table its slot's
+   [GRef]) changes only the model's values: a printed module's tables are
+   its vectors either way (a [GA] and a [GRef] table are the same vector).
+   TRUSTED as the carried tables above: native tables are kept as they
+   are, [gv] tables are retagged. *)
+Extract Constant retag =>
+  "(fun t -> if Gir_hook.carried (Obj.magic t) = Gir_hook.Native_tabs then t else retag_ref t)".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
 
@@ -255,4 +263,5 @@ Extraction "runtime/core/oc_core.ml"
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody
   gen gen_run gen_tick ir_exec_ref run_prog geval
-  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked.
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
+  gst_new gst_set gst_tick retag_ref.

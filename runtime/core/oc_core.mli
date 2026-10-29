@@ -6661,3 +6661,32 @@ val tab_ok : int -> int -> int -> ge list -> ge -> bool
 val frame_ok : gprog -> int -> int -> bool
 
 val genh_checked : int -> prog -> gcodec option
+
+val states_of : prog -> rel list
+
+val erase : gv -> gv
+
+val tagged : gv list list -> gv list
+
+val cst_after : cst -> db -> db -> cst
+
+val gmode : int -> prog -> bool -> (gcodec * bool) option
+
+type gst = { gs_c : cst; gs_mode : (gcodec * bool) option;
+             gs_tabs : ctabs option }
+
+type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
+
+val gst_new : int -> prog -> rel list -> key0 list -> db -> bool option -> gst
+
+val gst_set : gst -> db -> gstep0
+
+val loadable : prog -> db -> bool
+
+val gst_tabs : gst -> gcodec -> bool -> ctabs option
+
+val retag_ref : ctabs -> ctabs
+
+val retag : ctabs -> ctabs
+
+val gst_tick : gst -> bool -> db -> (gstep0 * db) option

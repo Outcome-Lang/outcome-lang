@@ -11,6 +11,10 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
+                                      (needs the build tree and ocamlfind)
+     ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
+                                      (theories/GirServer.v; research_notes/codegen.md)
      ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
                                       "shell.html".) into one file the native host runs
                                       (runtime/desktop: ol-desktop OUT.olapp)
@@ -414,6 +418,10 @@ let () =
   end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  (* --gen PLUGIN.cmxs (ol gen code): generated code for the program, used
+     with OL_GEN set (Gencode) *)
+  (let rec gen = function "--gen" :: f :: _ -> Some f | _ :: r -> gen r | [] -> None in
+   match Array.to_list Sys.argv with _ :: "run" :: _ :: rest -> Option.iter Gencode.load (gen rest) | _ -> ());
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
@@ -530,6 +538,10 @@ let () =
       let p = compile file in
       let st = Fuzz.main (Fuzz.parse_args rest) ~file p in
       if st.Fuzz.hits <> [] then exit 1
+  | _ :: "gen" :: "code" :: file :: out :: _ ->
+      (* the proved generator's code for [file], as a plugin for ol run --gen *)
+      let p = compile file in
+      Gencode.build ~fuel:(Server.fuel ()) ~file ~out p
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -634,7 +646,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -668,7 +680,7 @@ let () =
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->
             opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
@@ -702,5 +714,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2

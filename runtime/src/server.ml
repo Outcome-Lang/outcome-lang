@@ -442,11 +442,27 @@ let release fd =
    only ever built by the three functions [Carried.cst_built] covers; and
    each committed change as a [Carried.cstep], built only by [cst_tick] and
    [cst_set], so always right ([Carried.step_built_ok]: its facts added and
-   removed are the difference of its two states). *)
+   removed are the difference of its two states).
+
+   With generated code (OL_GEN, and a compiled module registered for the
+   program: [GirServer]), the carried state is a [GirServer.gst]: a [cst]
+   and the generated code's carried tables. Ticks run through the
+   generated code when it can, else through [cst_tick]; either way the
+   step is [tick]'s and right ([GirServer.gst_tick_spec],
+   [GirServer.gstep_built_ok]). Code that updates the tables in place
+   ([genh_checked]) changes them under the state a tick started from
+   ([GirServer.gst_tick_frame]: only the tick's new state holds them
+   after); so a state hands its tables to at most one tick ([owns],
+   below), and a state that ticked again (its tick was rolled back, or a
+   group commit put it back) reloads them from its facts, proved the same
+   ([GirServer.gst_tick_spec] holds whatever the caller says of [own]).
+   TRUSTED (research_notes/codegen.md): [owns] is true only while no
+   in-place tick has been given the state's tables. *)
 module Cur : sig
   type t
   type step
-  val make : int -> prog -> rel list -> (rel * int list) list -> db -> t (* [cst_new], with the viewer relations and keys *)
+  val make : ?gen:bool option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
+    (* [gst_new]: [cst_new], with the viewer relations and keys, and the code ([Some true]: in place) *)
   val set : t -> db -> step (* [cst_set]: any new state *)
   val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
   val prev : step -> t (* the step's state before ([sp_old]) *)
@@ -464,28 +480,44 @@ module Cur : sig
   val prog : t -> prog
   val fuel : t -> int
   val carried : t -> bool (* holds a [pstate] *)
+  val gen : t -> bool option (* the generated code it ticks through ([Some true]: in place) *)
+  val gen_ticks : int ref (* ticks the generated code ran (no fallback) *)
+  val gen_reloads : int ref (* in-place ticks from a state that no longer owned its tables *)
   val same : t -> t -> bool
 end = struct
-  type t = cst
-  type step = cstep
-  let make = cst_new
-  let set = cst_set
-  let tick = cst_tick
-  let prev s = s.sp_old
-  let next s = s.sp_new
-  let adds s = s.sp_adds
-  let dels s = s.sp_dels
+  type t = { g : gst; mutable owns : bool (* its tables were given to no in-place tick *) }
+  type step = { gs : gstep0; old : t; nw : t }
+  let wrap g = { g; owns = true }
+  let make ?(gen = None) f p vs keys s = wrap (gst_new f p vs keys s gen)
+  let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
+  let gen_ticks = ref 0
+  let gen_reloads = ref 0
+  let tick t inputs =
+    let own = t.owns in
+    (match t.g.gs_mode with
+     | Some (_, true) -> if not own then incr gen_reloads; t.owns <- false
+     | _ -> ());
+    match gst_tick t.g own inputs with
+    | Some (gs, out) ->
+        if gs.gp_new.gs_tabs <> None then incr gen_ticks;
+        Some ({ gs; old = t; nw = wrap gs.gp_new }, out)
+    | None -> None
+  let prev s = s.old
+  let next s = s.nw
+  let adds s = s.gs.gp_step.sp_adds
+  let dels s = s.gs.gp_step.sp_dels
   let share opens scs cs s =
-    let texts, per = share_step opens scs (List.map Zint.z_of_int cs) s in
+    let texts, per = share_step opens scs (List.map Zint.z_of_int cs) s.gs.gp_step in
     (texts, List.map (fun (c, ts) -> (Zint.int_of_z c, ts)) per)
-  let snap t r sc conn = snap_step t r sc (Zint.z_of_int conn)
-  let rows = cst_rows
-  let key_ok = key_step
-  let answers s = answers_rows s.sp_new
-  let db = cst_db
-  let prog = cst_prog
-  let fuel = cst_fuel
-  let carried = cst_carried
+  let snap t r sc conn = snap_step t.g.gs_c r sc (Zint.z_of_int conn)
+  let rows t = cst_rows t.g.gs_c
+  let key_ok s = key_step s.gs.gp_step
+  let answers s = answers_rows s.gs.gp_step.sp_new
+  let db t = cst_db t.g.gs_c
+  let prog t = cst_prog t.g.gs_c
+  let fuel t = cst_fuel t.g.gs_c
+  let carried t = cst_carried t.g.gs_c
+  let gen t = Option.map snd t.g.gs_mode
   let same a b = a == b
 end
 
@@ -512,8 +544,34 @@ let is_state (p : Elab.program) r =
    hold, and checks them from each tick's delta *)
 let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state p r then Some (Lexer.intern r, ks) else None) p.Elab.keys
 
+(* The generated code to run [p]'s ticks through at fuel [f], if any: with
+   OL_GEN set, the carried-state code a linked module was printed from
+   ([GirGen.genh_checked], in place, else [GirGen.genc]). OL_GEN_INPLACE=0
+   keeps to [genc]. Which code runs only decides speed: every tick is
+   [tick] ([GirServer.gst_tick_spec]). *)
+let gen_choice : (prog * int * bool option) option ref = ref None
+
+(* false: no generated code, whatever is linked (for tests) *)
+let gen_on = ref true
+
+let gen_mode f (p : prog) : bool option =
+  if not !gen_on then None else
+  match !gen_choice with
+  | Some (q, g, m) when q == p && g = f -> m
+  | _ ->
+      let has k = Gir_hook.find Gir_hook.Step (Obj.repr k.gk_step) <> None in
+      let m =
+        if not Gir_hook.enabled then None
+        else
+          match (if Sys.getenv_opt "OL_GEN_INPLACE" = Some "0" then None else genh_checked f p) with
+          | Some k when has k -> Some true
+          | _ -> ( match genc f p with Some k when has k -> Some false | _ -> None)
+      in
+      gen_choice := Some (p, f, m);
+      m
+
 (* a carried state for [db] *)
-let new_cur f (p : Elab.program) db = Cur.make f p.Elab.prog (viewers p) (state_keys p) db
+let new_cur f (p : Elab.program) db = Cur.make ~gen:(gen_mode f p.Elab.prog) f p.Elab.prog (viewers p) (state_keys p) db
 
 (* makes [s] the current state (with nothing carried for incremental ticks) *)
 let set_db st s =
@@ -784,6 +842,31 @@ let incr_tick st (inputs : db) : (Cur.step * db) option =
   if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
   Cur.tick st.cur inputs
 
+(* OL_GEN=check: every tick through generated code is compared with
+   [ist_tick] on the same state (the reference does not touch the carried
+   state), and the server stops if they differ. *)
+let gen_checking = Sys.getenv_opt "OL_GEN" = Some "check"
+let gen_checked = ref 0
+
+let gen_check st inputs (r : (Cur.step * db) option) =
+  if gen_checking && Cur.gen st.cur <> None then begin
+    let p = Cur.prog st.cur and f = Cur.fuel st.cur in
+    let reference = ist_tick (ist_new f p (db_of st)) inputs in
+    incr gen_checked;
+    match (r, reference) with
+    | Some (sp, o1), Some ((((i', _), _), o2)) when db_eqb (Cur.db (Cur.next sp)) i'.ist_db && db_eqb o1 o2 -> ()
+    | None, None -> ()
+    | _ ->
+        Printf.printf "OL_GEN=check: a tick through generated code differs from ist_tick\n%!";
+        exit 3
+  end;
+  r
+
+let gen_report () =
+  if Gir_hook.enabled then
+  Printf.printf "generated code: %d ticks ran through it%s\n%!" !Cur.gen_ticks
+    (if gen_checking then Printf.sprintf ", %d checked against ist_tick" !gen_checked else "")
+
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
@@ -796,7 +879,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   let next =
-    if !incr_on then incr_tick st inputs
+    if !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
   match next with
@@ -1725,7 +1808,11 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
   (match replicate_to with Some target -> Replication.connect p target (db_of st) st.last_rid | None -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
      tick history records each tick with the state before it. *)
-  if (workers > 1 || remote_workers <> []) && dev = None then begin
+  (* generated code runs on the serial path (parallel batches run full
+     ticks), which it outruns: with it, ticks run one at a time *)
+  if Cur.gen st.cur <> None && (workers > 1 || remote_workers <> []) then
+    Printf.printf "generated code: ticks run one at a time (not in parallel batches)\n%!";
+  if (workers > 1 || remote_workers <> []) && dev = None && Cur.gen st.cur = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
       Remote.connect p remote_workers;
@@ -1737,10 +1824,13 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
              Printf.printf
                "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
                !batches_n !committed_n !patched_n !rerun_n;
+             gen_report ();
              exit 0))
     end
     else Printf.printf "parallel ticks need OCaml 5; running one tick at a time\n%!"
   end;
+  if Cur.gen st.cur <> None && !pool = None then
+    Sys.set_signal Sys.sigterm (Sys.Signal_handle (fun _ -> gen_report (); exit 0));
   install_sharing st;
   start_ports st.program ~dir;
   List.iter (fun ph -> Io.touch ph.from_h) !ports;
@@ -1806,6 +1896,12 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
   Unix.listen sock 64;
   Unix.set_nonblock sock;
   Printf.printf "listening on http://localhost:%d\n%!" port;
+  (match Cur.gen st.cur with
+   | Some ip ->
+       Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
+         (if ip then "tables updated in place" else "carried tables")
+         (if gen_checking then ", each checked against ist_tick" else "")
+   | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
   (* A request read whole from its connection (hconns): answered here, or as
      a tick, whose reply goes out once it is committed. *)

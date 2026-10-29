@@ -70,6 +70,18 @@ so nothing on a default path uses it.
   location is the table's identity, so where a carried table flows (and could
   be seen changing) is visible in the values: the frame is a statement about
   where `GRef`s go.
+- **In the server** (`GirServer.v`, `Server.Cur`): the server's carried
+  state is a `gst`: Carried's `cst` plus the generated code (`genh_checked`,
+  in place, else `genc`) and its carried tables. `gst_tick` runs a tick
+  through the generated code when it has tables that stand for the state and
+  does not bail, and otherwise through `cst_tick`; the new `cst` is built
+  from the tick's delta (`cst_after`: views, keys known to hold, the state by
+  `apply_delta`). In place, a state hands its tables to at most one tick
+  (`Cur`'s `owns`); a state that ticks again (its tick was rolled back, or a
+  failed group commit put it back) reloads them from its facts. With OL_GEN
+  set and a module printed from the program linked (`ol gen code FILE
+  OUT.cmxs`, `ol run FILE --gen OUT.cmxs`), serial ticks run this way;
+  OL_GEN=check compares each with `ist_tick`.
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -132,6 +144,16 @@ so nothing on a default path uses it.
     is a new one or the slot's own carried table. So inserting rows into
     carried table `j` in place changes no other result of the tick: the
     frame.
+  - `GirServer` (server): `cst_after_spec` (a tick's new `cst` from its
+    delta: the state, `step_ok`, the keys); **`gst_tick_spec`**: from a
+    `gst_ok` state, for either value of `own`, `gst_tick` returns `tick`'s
+    next state and outputs, a step with `step_ok` (so `share_step_correct`,
+    `key_step_correct`, `answers_rows_correct` apply to it as to
+    `cst_tick`'s), and a `gst_ok` new state, or `None` exactly when `tick`
+    does; `gst_new_spec`, `gst_set_spec`, `gst_built_ok`, `gstep_built_ok`
+    (every state and step the server builds); **`gst_tick_frame`**: in
+    place, the tables a tick runs on are each its slot's carried table, and
+    each next table is a new table or its own slot's.
   - Proof method: the generated code is matched with `Plan.gexec` and
     `Rules.sat_split` as sets, and strict sortedness turns equal sets into
     equal lists (`fsorted_unique`, `rlt_unique`), so the theorem is an
@@ -215,6 +237,25 @@ existing extraction:
    tables' origin instead; gen_agrees under `OL_GEN=check`, which hands the
    GIR semantics' tables to `genc_tick`, segfaulted on it.)
 
+5. **Ownership in the server** (`Server.Cur`, about 10 lines): a
+   `Cur.t`'s `owns` is true only while no in-place tick has been given its
+   tables (it is cleared before `gst_tick` runs with `own = true`, and only
+   a tick's new state starts with it set). With `gst_tick_frame`, the
+   tables a state owns are physically its model's tables: only an in-place
+   step changes a table, only the slot's own, and the old state never uses
+   it again. A state that no longer owns its tables reloads them
+   (`gst_tick_spec` holds for `own = false`), so rollbacks and put-back
+   states cost a reload and change nothing.
+6. **`retag`** (`extraction/Extract.v`): `GirServer.retag` makes each table
+   its slot's `GRef` in the model; on a printed module's tables (wrapped
+   vectors) it is the identity, which is right because `GA` and `GRef`
+   tables are the same vector there (item 1).
+7. **`ol gen code` / `--gen`** (`runtime/bin/gencode.ml`): the plugin is the
+   printer's output for the program at the server's fuel, compiled by the
+   build tree's OCaml (Dynlink checks its interfaces against the running
+   ol). Gir_hook uses a function only for the program it was printed from,
+   so a stale or foreign plugin is unused, not misused.
+
 Checks of the trusted base:
 - `runtime/test/gen_agrees.ml` (in `dune test`): for 8 programs
   (`runtime/test/gen_ops.ol`, which calls every `Rt` primitive and every
@@ -229,6 +270,14 @@ Checks of the trusted base:
   per program on OCaml 5.3 and on the default rounds on 4.14.
 - `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
   `ist_tick`.
+- `runtime/test/gen_server.ml` (in `dune test`, under OL_GEN=check):
+  random events through the serial server path with and without generated
+  code (the todo list with a failing key check, rooms, timers) give the
+  same outcome and state after every tick, with ticks rolled back, states
+  put back to the carried state of three ticks before (a failed group
+  commit; their tables had since been updated in place), states set and
+  programs reloaded in between; and the server compares each generated tick
+  with `ist_tick`. Ignoring ownership (always `own = true`) makes it fail.
 
 ## Follow-ups
 
@@ -238,9 +287,8 @@ Checks of the trusted base:
   tick. `suite.exe` adds it and refuses a response that differs from
   bench/rust's (size and fnv); `ceiling`, `cgproto`, `olbench`, `olprof`,
   `postprof`, `reachprof` and `reportprof` add it too (0f68905).
-- The in-place step changes the carried tables: a caller that needs the old
-  state back (a rolled-back tick in the server) must undo the tick's delta;
-  the server does not run generated code yet.
+- The parallel batch path (`--workers N`, N > 1) still runs full ticks
+  (`step_d`); generated code runs on the serial path.
 
 ## Measurements (benchq headless, 2 cores, medians of 3 alternating runs, µs)
 

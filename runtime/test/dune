@@ -65,3 +65,18 @@
 (rule (targets gen_t_timers.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/timers.ol %{targets})))
 (rule (targets gen_t_shop.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/shop/shop.ol %{targets})))
 (rule (targets gen_t_csi.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/textproc/csi.ol %{targets})))
+
+; server ticks through generated code (GirServer, Server.Cur) against ticks
+; without it, with rollbacks and states put back; OL_GEN=check also compares
+; each generated tick with ist_tick in the server. The modules are printed at
+; the server's fuel.
+(test
+ (name gen_server)
+ (modules gen_server gen_s_todo gen_s_rooms gen_s_timers)
+ (deps gen_server.ol)
+ (action (setenv OL_GEN check (run %{test})))
+ (libraries oc_core ollang olc girrt gir_hook zarith))
+
+(rule (targets gen_s_todo.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} %{dep:gen_server.ol} %{targets} 100000)))
+(rule (targets gen_s_rooms.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/rooms.ol %{targets} 100000)))
+(rule (targets gen_s_timers.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/timers.ol %{targets} 100000)))

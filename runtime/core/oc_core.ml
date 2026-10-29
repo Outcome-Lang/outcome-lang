@@ -22033,3 +22033,131 @@ let genh_checked fuel p =
     then Some g
     else None
   | None -> None
+
+(** val states_of : prog -> rel list **)
+
+let states_of p =
+  filter (fun r ->
+    match grole_of p.decls r with
+    | Some r0 -> (match r0 with
+                  | State -> true
+                  | _ -> false)
+    | None -> false) (rsort (map (fun r -> r.rname) p.decls))
+
+(** val erase : gv -> gv **)
+
+let rec erase g =
+  let es = let rec es = function
+           | [] -> []
+           | x :: r -> (erase x) :: (es r)
+           in es
+  in
+  (match g with
+   | GT1 l0 -> GT1 (es l0)
+   | GInl a -> GInl (erase a)
+   | GInr a -> GInr (erase a)
+   | GL0 l0 -> GL0 (es l0)
+   | GA0 l0 -> GA0 (es l0)
+   | GRef (_, l0) -> GA0 (es l0)
+   | _ -> g)
+
+(** val tagged : gv list list -> gv list **)
+
+let tagged rows0 =
+  map (fun jl -> GRef ((fst jl), (snd jl)))
+    (combine (seq 0 (length rows0)) rows0)
+
+(** val cst_after : cst -> db -> db -> cst **)
+
+let cst_after c adds dels =
+  let i' = ist_with c.cs_ist (apply_delta (cst_db c) adds dels) in
+  { cs_ist = i'; cs_viewers = c.cs_viewers; cs_vs =
+  (tick_views c i' adds dels); cs_keys = c.cs_keys; cs_kok =
+  (tick_kok c i' adds) }
+
+(** val gmode : int -> prog -> bool -> (gcodec * bool) option **)
+
+let gmode fuel p = function
+| true -> option_map (fun g -> (g, true)) (genh_checked fuel p)
+| false -> option_map (fun g -> (g, false)) (genc fuel p)
+
+type gst = { gs_c : cst; gs_mode : (gcodec * bool) option;
+             gs_tabs : ctabs option }
+
+type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
+
+(** val gst_new :
+    int -> prog -> rel list -> key0 list -> db -> bool option -> gst **)
+
+let gst_new fuel p viewers keys0 s mode =
+  { gs_c = (cst_new fuel p viewers keys0 s); gs_mode =
+    (match mode with
+     | Some b -> gmode fuel p b
+     | None -> None);
+    gs_tabs = None }
+
+(** val gst_set : gst -> db -> gstep0 **)
+
+let gst_set c s =
+  let sp = cst_set c.gs_c s in
+  { gp_old = c; gp_new = { gs_c = sp.sp_new; gs_mode = c.gs_mode; gs_tabs =
+  None }; gp_step = sp }
+
+(** val loadable : prog -> db -> bool **)
+
+let loadable p s =
+  (&&) (sorted_b s)
+    (forallb (fun f ->
+      existsb ((fun (a : string) b -> a == b || String.equal a b) (fst f))
+        (states_of p))
+      s)
+
+(** val gst_tabs : gst -> gcodec -> bool -> ctabs option **)
+
+let gst_tabs c g own =
+  match if own then c.gs_tabs else None with
+  | Some t0 -> Some t0
+  | None ->
+    if loadable (cst_prog c.gs_c) (cst_db c.gs_c)
+    then genc_load g (cst_db c.gs_c)
+    else None
+
+(** val retag_ref : ctabs -> ctabs **)
+
+let retag_ref t0 =
+  tagged (map (fun x -> match erase x with
+                        | GA0 l0 -> l0
+                        | _ -> []) t0)
+
+(** val retag : ctabs -> ctabs **)
+
+let retag = (fun t -> if Gir_hook.carried (Obj.magic t) = Gir_hook.Native_tabs then t else retag_ref t)
+
+(** val gst_tick : gst -> bool -> db -> (gstep0 * db) option **)
+
+let gst_tick c own inputs =
+  let fallback = fun _ ->
+    match cst_tick c.gs_c inputs with
+    | Some p ->
+      let (sp, outs) = p in
+      Some ({ gp_old = c; gp_new = { gs_c = sp.sp_new; gs_mode = c.gs_mode;
+      gs_tabs = None }; gp_step = sp }, outs)
+    | None -> None
+  in
+  (match c.gs_mode with
+   | Some p ->
+     let (g, ip) = p in
+     (match gst_tabs c g own with
+      | Some t0 ->
+        (match genc_tick g (if ip then retag t0 else t0) inputs with
+         | Some p0 ->
+           let (p1, outs) = p0 in
+           let (p2, dels) = p1 in
+           let (t', adds) = p2 in
+           let c' = cst_after c.gs_c adds dels in
+           Some ({ gp_old = c; gp_new = { gs_c = c'; gs_mode = c.gs_mode;
+           gs_tabs = (Some t') }; gp_step = { sp_old = c.gs_c; sp_new = c';
+           sp_adds = adds; sp_dels = dels } }, outs)
+         | None -> fallback ())
+      | None -> fallback ())
+   | None -> fallback ())
