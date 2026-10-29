@@ -91,6 +91,19 @@ let () =
   let gen_fallbacks : (string, int) Hashtbl.t = Hashtbl.create 8 in
   at_exit (fun () ->
       Hashtbl.iter (fun k n -> Printf.printf "generated code: %d %s ticks fell back to the interpreter\n" n k) gen_fallbacks);
+  (* allocation per tick, by kind of event: minor words, words promoted to
+     the major heap, words allocated directly in the major heap *)
+  let gcacc : (string, float array) Hashtbl.t = Hashtbl.create 8 in
+  let gc_add kind (a : Gc.stat) (b : Gc.stat) =
+    let x = match Hashtbl.find_opt gcacc kind with Some x -> x | None -> let x = Array.make 4 0. in Hashtbl.add gcacc kind x; x in
+    x.(0) <- x.(0) +. (b.Gc.minor_words -. a.Gc.minor_words);
+    x.(1) <- x.(1) +. (b.Gc.promoted_words -. a.Gc.promoted_words);
+    x.(2) <- x.(2) +. (b.Gc.major_words -. a.Gc.major_words -. (b.Gc.promoted_words -. a.Gc.promoted_words));
+    x.(3) <- x.(3) +. 1.
+  in
+  at_exit (fun () ->
+      Printf.printf "%-14s %7s %12s %12s %12s  (words per tick)\n" "gc" "count" "minor" "promoted" "major direct";
+      Hashtbl.iter (fun k x -> Printf.printf "%-14s %7.0f %12.0f %12.0f %12.0f\n" k x.(3) (x.(0) /. x.(3)) (x.(1) /. x.(3)) (x.(2) /. x.(3))) gcacc);
   let run_tick kind inputs =
     match (pl, incr_mode) with
     | Some pl, _ ->
@@ -269,9 +282,11 @@ let () =
          end;
          dumped_prev := Some cur
      | None -> ());
+    let g0 = Gc.quick_stat () in
     let t0 = Unix.gettimeofday () in
     let r = run_tick kind inputs in
     let t0' = Unix.gettimeofday () in
+    gc_add kind g0 (Gc.quick_stat ());
     verify kind inputs r;
     let t0 = t0 +. (Unix.gettimeofday () -. t0') in
     match r with
