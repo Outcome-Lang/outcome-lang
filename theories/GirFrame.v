@@ -329,6 +329,9 @@ Proof.
     cbn [map prim_sem]. rewrite !tab_rows_erase.
     destruct (tab_rows a) as [x|]; [| reflexivity]. destruct (tab_rows b) as [y|]; [| reflexivity].
     cbn [option_map]. rewrite tabs_eqb_erase. reflexivity.
+  - (* PArith *) cbn [prim_sem]. rewrite decs_erase. destruct (decs vs) as [ws|]; [| reflexivity].
+    destruct (ceval ws t) as [r|]; [| reflexivity]. destruct (enc r) as [g|] eqn:E; [| reflexivity].
+    cbn [option_map]. rewrite (erase_refree g (enc_refree _ _ E)). reflexivity.
 Qed.
 
 (** ** Evaluation does not see locations *)

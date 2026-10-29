@@ -6459,6 +6459,7 @@ type prim =
 | PBsearch of int * bool
 | PRBsearch of ty list
 | PTabEq of ty list
+| PArith of cexpr
 
 val raws : gv list -> value list option
 
@@ -6497,6 +6498,14 @@ val run_prog : gprog -> gv list -> gv option
 val obind : 'a1 option -> ('a1 -> 'a2 option) -> 'a2 option
 
 val lift : (int -> int) -> int -> int
+
+val is_arith : binop -> bool
+
+val as_arith : ge -> (cexpr * ge list) option
+
+val arith_part : ge -> cexpr * ge list
+
+val tshift : int -> cexpr -> cexpr
 
 val cg_expr : int -> (int -> int) -> cexpr -> ge option
 

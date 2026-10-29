@@ -20368,6 +20368,7 @@ type prim =
 | PBsearch of int * bool
 | PRBsearch of ty list
 | PTabEq of ty list
+| PArith of cexpr
 
 (** val raws : gv list -> value list option **)
 
@@ -20705,6 +20706,12 @@ let prim_sem p vs =
                  | None -> None)
               | None -> None)
            | _ :: _ -> None)))
+  | PArith t0 ->
+    (match decs vs with
+     | Some vs0 -> (match ceval vs0 t0 with
+                    | Some r -> enc r
+                    | None -> None)
+     | None -> None)
 
 type ge =
 | XVar of int
@@ -20925,6 +20932,53 @@ let lift pos i =
     (fun j -> Stdlib.Int.succ (pos j))
     i
 
+(** val is_arith : binop -> bool **)
+
+let is_arith = function
+| OAdd -> true
+| OSub -> true
+| OMul -> true
+| ODiv -> true
+| OMod -> true
+| _ -> false
+
+(** val as_arith : ge -> (cexpr * ge list) option **)
+
+let as_arith = function
+| XPrim (p0, xs) ->
+  (match p0 with
+   | PBin o ->
+     (match xs with
+      | [] -> None
+      | p :: l0 ->
+        (match l0 with
+         | [] -> None
+         | q :: l1 ->
+           (match l1 with
+            | [] ->
+              if is_arith o
+              then Some ((CBin (o, (CVar 0), (CVar (Stdlib.Int.succ 0)))),
+                     (p :: (q :: [])))
+              else None
+            | _ :: _ -> None)))
+   | PArith t0 -> Some (t0, xs)
+   | _ -> None)
+| _ -> None
+
+(** val arith_part : ge -> cexpr * ge list **)
+
+let arith_part x =
+  match as_arith x with
+  | Some r -> r
+  | None -> ((CVar 0), (x :: []))
+
+(** val tshift : int -> cexpr -> cexpr **)
+
+let rec tshift k t0 = match t0 with
+| CVar i -> CVar (add k i)
+| CBin (o, a, b) -> CBin (o, (tshift k a), (tshift k b))
+| _ -> t0
+
 (** val cg_expr : int -> (int -> int) -> cexpr -> ge option **)
 
 let rec cg_expr ns pos = function
@@ -20937,8 +20991,22 @@ let rec cg_expr ns pos = function
   obind (cg_expr ns pos a) (fun a' -> Some (XPrim ((PUn o), (a' :: []))))
 | CBin (o, a, b) ->
   obind (cg_expr ns pos a) (fun a' ->
-    obind (cg_expr ns pos b) (fun b' -> Some (XPrim ((PBin o),
-      (a' :: (b' :: []))))))
+    obind (cg_expr ns pos b) (fun b' -> Some
+      (if is_arith o
+       then (match as_arith a' with
+             | Some _ ->
+               XPrim ((PArith (CBin (o, (fst (arith_part a')),
+                 (tshift (length (snd (arith_part a'))) (fst (arith_part b')))))),
+                 (app (snd (arith_part a')) (snd (arith_part b'))))
+             | None ->
+               (match as_arith b' with
+                | Some _ ->
+                  XPrim ((PArith (CBin (o, (fst (arith_part a')),
+                    (tshift (length (snd (arith_part a')))
+                      (fst (arith_part b')))))),
+                    (app (snd (arith_part a')) (snd (arith_part b'))))
+                | None -> XPrim ((PBin o), (a' :: (b' :: [])))))
+       else XPrim ((PBin o), (a' :: (b' :: []))))))
 | CPair (a, b) ->
   obind (cg_expr ns pos a) (fun a' ->
     obind (cg_expr ns pos b) (fun b' -> Some (XTup (a' :: (b' :: [])))))

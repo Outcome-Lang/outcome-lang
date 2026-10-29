@@ -96,6 +96,13 @@ so nothing on a default path uses it.
   nothing is added or removed. The flags a tick leaves: the relation had
   input facts, or (a state relation) gained or lost facts. In the server it
   is `KM` (`OL_GEN_KIND`, default order h m c).
+- **Wide intermediate arithmetic** (`PArith`): integer arithmetic nested in
+  integer arithmetic is compiled to one primitive whose meaning is the
+  evaluator's own `ceval` of the arithmetic (a template over the leaves'
+  values), with only the result required to fit 63 bits. Hashes such as
+  `std/text.ol`'s `mix` (`(a * K1 + b * K2 + c) % M`) no longer bail.
+  `cg_expr_ok` holds as before (proved through `cg_expr_ok2`: every fused
+  template stands for its expression, `tmpl_rep`).
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -214,6 +221,10 @@ existing extraction:
      each operand is evaluated, and can bail, exactly as in the chain);
    - `OEscape` prints as `Rt.escape`;
    - `PTabEq ts` prints as `Rt.vec_equal` with the row type's comparator;
+   - `PArith t` prints as `t` with the native operations over its
+     arguments (as `PBin` prints them), and when one of them bails,
+     `Rt.arith_z t args`: the extracted `ceval` itself on the boxed
+     arguments, its result converted back or a bail;
    - a carried-state program carries as many values as its load returns
      (`Girprint.carried_count`: for `genm`, flags and head tables besides the
      state tables); a dump reads the first ones (it matches a prefix: `genm`'s
@@ -250,7 +261,8 @@ existing extraction:
    in Rocq: the binary searches that were GIR loops are now this one
    primitive, so the printer prints no search of its own); `vec_equal` as
    `Gir.tabs_eqb` (same length, every row comparing equal; a vector is
-   equal to itself, `row_cmp` being reflexive); `traced` only prints where
+   equal to itself, `row_cmp` being reflexive); `arith_z` as `PArith` past
+   the native range (the extracted `Oc_core.ceval`, and `ofz`); `traced` only prints where
    a printed program bailed (OL_GEN_TRACE), and changes no result.
 3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
    function is used only for the entry point (`Exec`, `Step`, `Load`,

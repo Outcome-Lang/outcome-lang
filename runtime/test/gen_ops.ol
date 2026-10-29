@@ -20,6 +20,9 @@ r("mul", a * b) :- n(a, b).
 r("div", a / b) :- n(a, b).
 r("mod", a % b) :- n(a, b).
 r("half", a / 2) :- n(a, _).
+// fused arithmetic (PArith): intermediate values past 63 bits, results in range
+r("hash", (a * 2862933555777941757 + b * 3202034522624059733 + 1013904223) % 4611686018427387847) :- n(a, b).
+r("wide", (a * b * 3 - b) / 7 + (a - b) % 5) :- n(a, b).
 r("neg", -a) :- n(a, _).
 q("lt", a < b) :- n(a, b).
 q("le", a <= b) :- n(a, b).

@@ -19,7 +19,7 @@
     constants are built by [enc] too ([GirGen]). *)
 
 From Stdlib Require Import ZArith String List Bool Lia.
-From OC Require Import Types Order Expr Rules.
+From OC Require Import Types Order Expr Rules Plan.
 Import ListNotations.
 
 Definition int_min : Z := - 2 ^ 62.
@@ -300,7 +300,10 @@ Inductive prim : Type :=
                             (* in a table of [n]-column rows sorted by first column, the number of rows
                                below a key ([gbs], [first_below]) *)
 | PRBsearch (ts : list ty)  (* in a sorted table of rows, the number below a row ([gbs], [row_below]) *)
-| PTabEq (ts : list ty).    (* whether two tables hold the same rows ([tabs_eqb]) *)
+| PTabEq (ts : list ty)     (* whether two tables hold the same rows ([tabs_eqb]) *)
+| PArith (t : cexpr).       (* an expression of the evaluator over the decoded arguments
+                               ([CVar i]: argument [i]), only its result encoded: integer
+                               arithmetic whose intermediate values may leave the native range *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -316,6 +319,11 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match dec a, dec b with
       | Some x, Some y => match eval_binop o x y with Some r => enc r | None => None end
       | _, _ => None
+      end
+  | PArith t, args =>
+      match decs args with
+      | Some vs => match ceval vs t with Some r => enc r | None => None end
+      | None => None
       end
   | PCmp, [a; b] =>
       match dec a, dec b with Some x, Some y => Some (GI (cmp_int (value_cmp x y))) | _, _ => None end

@@ -126,6 +126,24 @@ let binop (o : C.binop) a b =
   | C.OPrefix -> f "Rt.prefix" | C.OSlice -> f "Rt.slice" | C.OByte -> f "Rt.byte" | C.OFind -> f "Rt.find"
   | C.OSplit -> f "Rt.split" | C.ORepeat -> f "Rt.repeat" | C.OSliceChars -> f "Rt.slice_chars"
 
+(* [Gir.PArith]'s template ([GirGen.as_arith]: [CVar] and integer [CBin]
+   only), as native code over the arguments' names, and as a value *)
+let rec arith_native (args : string list) (t : C.cexpr) : string =
+  match t with
+  | C.CVar i -> (match List.nth_opt args i with Some a -> a | None -> raise (Unprintable "template variable"))
+  | C.CBin (o, a, b) -> "(" ^ binop o (arith_native args a) (arith_native args b) ^ ")"
+  | _ -> raise (Unprintable "template")
+
+let rec arith_value (t : C.cexpr) : string =
+  match t with
+  | C.CVar i -> Printf.sprintf "(Oc_core.CVar %d)" i
+  | C.CBin (o, a, b) ->
+      let op = match o with
+        | C.OAdd -> "OAdd" | C.OSub -> "OSub" | C.OMul -> "OMul" | C.ODiv -> "ODiv" | C.OMod -> "OMod"
+        | _ -> raise (Unprintable "template operator") in
+      Printf.sprintf "(Oc_core.CBin (Oc_core.%s, %s, %s))" op (arith_value a) (arith_value b)
+  | _ -> raise (Unprintable "template")
+
 let prim (p : C.prim) (args : string list) : string =
   let xs = List.map (fun _ -> fresh "a") args in
   let body =
@@ -151,6 +169,9 @@ let prim (p : C.prim) (args : string list) : string =
         in
         Printf.sprintf "Rt.bsearch %s %s" below t
     | C.PTabEq ts, [ a; b ] -> Printf.sprintf "Rt.vec_equal %s %s %s" (cmp_row ts) a b
+    | C.PArith t, xs ->
+        Printf.sprintf "(try %s with Rt.Bail -> Rt.arith_z %s [%s])" (arith_native xs t) (arith_value t)
+          (String.concat "; " (List.map (fun x -> "Rt.v_of_int " ^ x) xs))
     | C.PRBsearch ts, [ t; k ] -> Printf.sprintf "Rt.bsearch (fun r -> %s r %s < 0) %s" (cmp_row ts) k t
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
