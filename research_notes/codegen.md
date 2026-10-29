@@ -455,3 +455,65 @@ tick ms). Every one of the 1378 ticks now runs through generated code.
 | host | 0.078 | 0.089 | 0.082 |
 | start | 0.347 | 0.739 | 0.421 |
 | all 1378 ticks | 363 ms | 606 ms | 379 ms |
+
+## Next: incremental generated code (design, before the proof)
+
+Where `genm`'s ticks go on Friendzi (perf over 8 rounds, e308f55):
+- About a third is GC.
+- The hottest generated loops are next-state blocks that scan a whole state
+  relation. Those are keep rules, for example `next seat(l, m, p, t) :- seat(l, m, p, t),
+  not dealing(l), not reset_round(l), not out(l, p).`
+- These blocks run whenever anything they read changed, and each run costs
+  the relation's size.
+
+The incremental interpreter (`FZ_INCR=1`; `OL_IVM` is off by default) does
+not scan here. `Incr.rel_delta` finds the facts that may stop being kept
+from the negated relations' facts (`KAnti`, `cand_rules`: a join from `out`,
+`closing`, and so on into the relation, by its first column), and keeps the
+rest. That, not IVM inside strata, is most of its lead.
+
+### Step one: next state from candidates
+
+This takes the delta from this tick for the next state, and the proof reuses
+`IncrProof`'s keep-rule lemmas.
+
+It applies to a state relation `h` whose keep rules have only negated
+literals (`mode_of = KAnti cs`). The next table is `(h \ (L \ G)) ∪ G`,
+where:
+- `G` is the rows of the other next rules.
+- `C` is the rows that `cs` derive. They are compiled as rules by the
+  existing `cg_merge`, so `cg_merge_ok` covers them.
+- `L` is the candidates no keep rule holds for: `C` minus the rows of the
+  rules `h(xs) :- C(xs), <negated literals>`, evaluated over a table of `C`.
+
+The added rows are `G \ h` and the removed rows are `L \ G`. The cost is the
+negated relations' facts and the candidates, not the size of `h`.
+
+The theorem is stated as `next_entry`: the rows are exactly the next rules'
+facts on the tick's database. It follows from `keep_rule_iff`, `cand_sound`
+and `cand_complete`.
+
+### Step two: deltas inside strata
+
+This follows `Ivm.v` (delete-and-rederive), and is needed only if step one
+does not close the gap; on Friendzi the strata are already skipped the way
+the interpreter skips them.
+
+Each non-recursive stratum whose rules qualify (`ivm_ok`):
+- evaluates each rule once per positive or negated atom, with that atom
+  reading only its relation's change;
+- reads, for the other atoms, the new table and the removed rows;
+- then rechecks the candidates with the head bound.
+
+The change of each relation comes from carried values:
+- for state relations, the last tick's added and removed rows;
+- for inputs, the last tick's input tables;
+- for heads of earlier strata, the rows a re-run changed.
+
+The theorem follows from `Ivm.ivm_spec` (`evd_superset`, `recheck_iff`).
+
+### Then
+
+In-place updates for `genm`, and the per-tick costs:
+- the full-state `apply_delta` list built every tick in `cst_after`;
+- the passes over all 156 relations.
