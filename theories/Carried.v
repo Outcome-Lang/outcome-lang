@@ -275,6 +275,7 @@ Definition ist_rows (i : ist) (r : rel) : db :=
   | COld ps _ => ps_rows i ps r
   | CId T M _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
   | CNone => rows_of r (ist_db i)
+  | CIx m => rfacts m r
   end.
 
 Lemma ps_rows_spec : forall i ps Po r, ist_cplan i = Plan.cplan_of (ist_prog i) -> ghost_ok i ps Po ->
@@ -300,10 +301,86 @@ Qed.
 Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
 Proof.
   intros i r [Hp [Hi [Hw Hc]]]. unfold ist_rows.
-  destruct (ist_c i) as [| ps Po | T M chd Po]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) |].
-  destruct Hc as [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]].
-  rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
-  rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
+  destruct (ist_c i) as [| ps Po | T M chd Po | m]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) | |].
+  - destruct Hc as [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]].
+    rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
+    rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
+  - destruct Hc as [Ss Hm]. destruct (Hm r) as [Sr Ir].
+    apply fsorted_unique; [exact Sr | apply sorted_filter, Ss |]. intros f. rewrite Ir, rows_of_iff. reflexivity.
+Qed.
+
+(** ** An index of a state: each relation's facts
+
+    After a tick through generated code ([GirServer.cst_after]) the state
+    carries only this ([CIx]), kept up to date from each tick's delta, so
+    that [ist_rows] does not scan the state. *)
+
+Definition ix_build (s : db) : rmap :=
+  fold_left (fun m r => rm_set m r (rows_of r s)) (fact_rels s) (RMap.empty rentry).
+
+Definition ix_upd (m : rmap) (adds dels : db) : rmap :=
+  fold_left (fun m' r => rm_set m' r (apply_delta (rfacts m r) (rows_of r adds) (rows_of r dels)))
+            (fact_rels (adds ++ dels)) m.
+
+(** The index of a state's next state, from its delta. *)
+Definition ix_next (i : ist) (adds dels : db) : rmap :=
+  ix_upd (match ist_c i with CIx m => m | _ => ix_build (ist_db i) end) adds dels.
+
+(** Each relation's facts in an index. *)
+Definition ix_ag (m : rmap) (s : db) : Prop :=
+  forall r, StronglySorted flt (rfacts m r) /\ forall f, In f (rfacts m r) <-> In f s /\ fst f = r.
+
+Lemma fold_set_get : forall (g : rel -> list fact) L m r,
+  rfacts (fold_left (fun m x => rm_set m x (g x)) L m) r = if mem r L then g r else rfacts m r.
+Proof.
+  intros g L. induction L as [|x L IH]; intros m r; [reflexivity |]. cbn [fold_left]. rewrite IH.
+  unfold rfacts. rewrite rm_get_set. cbn [mem existsb]. destruct (String.eqb r x) eqn:E.
+  - apply String.eqb_eq in E. subst x. rewrite String.eqb_refl. cbn. destruct (mem r L); reflexivity.
+  - cbn. rewrite String.eqb_sym, E. reflexivity.
+Qed.
+
+Lemma rows_of_sorted : forall r s, StronglySorted flt s -> StronglySorted flt (rows_of r s).
+Proof. intros r s S. apply sorted_filter, S. Qed.
+
+Lemma ix_build_ag : forall s, StronglySorted flt s -> ix_ag (ix_build s) s.
+Proof.
+  intros s Ss r. unfold ix_build. rewrite (fold_set_get (fun x => rows_of x s)).
+  destruct (mem r (fact_rels s)) eqn:E.
+  - split; [apply rows_of_sorted, Ss | apply rows_of_iff].
+  - unfold rfacts, rm_get. rewrite RMapF.empty_o. split; [constructor |]. intros f. split; [intros [] |].
+    intros [Hf Hr]. exfalso. assert (H : mem r (fact_rels s) = true).
+    { apply mem_iff, fact_rels_In. exists f. auto. }
+    congruence.
+Qed.
+
+Lemma apply_delta_in : forall a b c z, StronglySorted flt a -> StronglySorted flt c ->
+  In z (apply_delta a b c) <-> In z b \/ (In z a /\ ~ In z c).
+Proof.
+  intros a b c z Sa Sc. unfold apply_delta. rewrite (proj1 (merge_spec _ _)), (fresh_iff _ _ _ Sa Sc). reflexivity.
+Qed.
+
+Lemma apply_delta_sorted : forall a b c, StronglySorted flt a -> StronglySorted flt b -> StronglySorted flt (apply_delta a b c).
+Proof. intros a b c Sa Sb. unfold apply_delta. apply merge_sorted; [exact Sb | apply fresh_sorted, Sa]. Qed.
+
+Lemma ix_upd_ag : forall m s adds dels, ix_ag m s -> StronglySorted flt s -> StronglySorted flt adds -> StronglySorted flt dels ->
+  ix_ag (ix_upd m adds dels) (apply_delta s adds dels).
+Proof.
+  intros m s adds dels Hm Ss Sa Sd r. unfold ix_upd.
+  rewrite (fold_set_get (fun x => apply_delta (rfacts m x) (rows_of x adds) (rows_of x dels))).
+  destruct (Hm r) as [Sr Ir].
+  assert (Hin : forall f, In f (apply_delta s adds dels) /\ fst f = r <->
+             In f (rows_of r adds) \/ (In f (rfacts m r) /\ ~ In f (rows_of r dels))).
+  { intros f. rewrite (apply_delta_in _ _ _ _ Ss Sd), !rows_of_iff, Ir. tauto. }
+  destruct (mem r (fact_rels (adds ++ dels))) eqn:E.
+  - split; [apply apply_delta_sorted; [exact Sr | apply rows_of_sorted, Sa] |].
+    intros f. rewrite (apply_delta_in _ _ _ _ Sr (rows_of_sorted r dels Sd)), Hin. reflexivity.
+  - split; [exact Sr |]. intros f. rewrite Hin.
+    assert (Nr : forall g, In g (adds ++ dels) -> fst g <> r).
+    { intros g Hg Hr. assert (H : mem r (fact_rels (adds ++ dels)) = true).
+      { apply mem_iff, fact_rels_In. exists g. auto. }
+      congruence. }
+    rewrite !rows_of_iff. split; [intros H; right; split; [exact H |]; intros [Hd Hr]; apply (Nr f); [apply in_or_app; right; exact Hd | exact Hr] |].
+    intros [[Ha Hr] | [H _]]; [exfalso; apply (Nr f); [apply in_or_app; left; exact Ha | exact Hr] | exact H].
 Qed.
 
 (** ** Keys, checked from the delta *)

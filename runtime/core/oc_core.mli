@@ -5907,6 +5907,7 @@ type carry =
 | CNone0
 | COld of pstate * rmap option
 | CId of itab * imap * rel list * imap option
+| CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_db : db; ist_c : carry }
@@ -6276,6 +6277,12 @@ val vw_update : view -> db -> db -> view
 val ps_rows : ist -> pstate -> rel -> db
 
 val ist_rows : ist -> rel -> db
+
+val ix_build : db -> rmap
+
+val ix_upd : rmap -> db -> db -> rmap
+
+val ix_next : ist -> db -> db -> rmap
 
 type key0 = rel * int list
 
@@ -6719,6 +6726,8 @@ val genm : int -> prog -> gcodec option
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
+
+val ist_after : ist -> db -> db -> ist
 
 val cst_after : cst -> db -> db -> cst
 

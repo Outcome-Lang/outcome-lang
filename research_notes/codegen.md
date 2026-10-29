@@ -527,3 +527,31 @@ and by the server's key and answer checks) and `apply_delta`'s merge of the
 whole state list. So before step one, the cheaper lead may be giving the
 generated path's `cst` a per-relation index of the new state (from the
 delta), so `cst_rows` stops scanning.
+
+### A per-relation index for the generated path
+
+After a generated tick the state now carries an index of each relation's
+facts (`IncrState.CIx`, an `rmap`), instead of no incremental carry at all.
+
+- `Carried.ix_next` builds the index from the tick's delta. Only the
+  relations the tick changed are touched, each through `apply_delta`.
+- The index is first built from the state's list (`ix_build`) only when the
+  state before carried something else.
+- `ist_rows` reads the index, so `cst_rows` and `tick_kok` no longer scan
+  the state.
+- The agreement is part of `carry_ok`: each entry is strictly sorted and
+  holds exactly that relation's facts. It is kept by `ix_upd_ag` and
+  `ix_build_ag`, and gives `ist_rows_spec`.
+- `GirServer.ist_after` is the new `ist`. `ist_after_spec` and
+  `cst_after_spec` use it.
+- On the default path, an indexed state starts its next incremental tick as
+  a state with nothing carried does (`ist_start`).
+
+Measured with fzprof on Friendzi, 50x8: the `rows_of` scans are gone from
+the profile, but the time per tick did not change (`m` 394 ms over the 1378
+ticks, the incremental interpreter 362 ms, medians of 3). What remains
+outside the printed module is mostly GC: major marking and sweeping, about
+a third of the time. The likely source is the arrays and lists that the
+next-state blocks and recomputed strata build on every tick, which step one
+also targets. `apply_delta` shares the state list's tail after its last
+change.

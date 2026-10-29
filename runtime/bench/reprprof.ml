@@ -88,7 +88,7 @@ let () =
             let a = Array.init reps (fun _ ->
                 let t0 = Unix.gettimeofday () in ignore (Sys.opaque_identity (C.ist_tick i0 inputs)); Unix.gettimeofday () -. t0) in
             Array.sort compare a;
-            let c = match i0.C.ist_c with C.CNone0 -> "none" | C.COld _ -> "old" | C.CId (_, _, _, None) -> "id" | C.CId _ -> "id+P" in
+            let c = match i0.C.ist_c with C.CNone0 -> "none" | C.COld _ -> "old" | C.CId (_, _, _, None) -> "id" | C.CId _ -> "id+P" | C.CIx _ -> "ix" in
             Printf.printf "event %d %s %.1f %s\n" k kind (a.(reps / 2) *. 1e6) c)
           ists
       else if loops > 0 then
