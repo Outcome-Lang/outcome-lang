@@ -517,3 +517,13 @@ The theorem follows from `Ivm.ivm_spec` (`evd_superset`, `recheck_iff`).
 In-place updates for `genm`, and the per-tick costs:
 - the full-state `apply_delta` list built every tick in `cst_after`;
 - the passes over all 156 relations.
+
+Profile by object (perf, 8 rounds of Friendzi through `genm`): the printed
+module is 24% of the time, the rest is the runtime: GC (about 35%), and the
+carried state's bookkeeping after a generated tick, mostly `rows_of` scans
+of the whole state list (`Carried.ist_rows` on a state with no incremental
+carry, called by `tick_kok` for each key of a relation the tick added to,
+and by the server's key and answer checks) and `apply_delta`'s merge of the
+whole state list. So before step one, the cheaper lead may be giving the
+generated path's `cst` a per-relation index of the new state (from the
+delta), so `cst_rows` stops scanning.
