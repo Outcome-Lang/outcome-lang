@@ -96,6 +96,17 @@ so nothing on a default path uses it.
   nothing is added or removed. The flags a tick leaves: the relation had
   input facts, or (a state relation) gained or lost facts. In the server it
   is `KM` (`OL_GEN_KIND`, default order h m c).
+- **Next state from candidates** (`GirSkip.cgk_one`, used by `genm`'s
+  `skip_next`): a state relation with a keep rule whose other literals are
+  all negated (`Incr.mode_of = KAnti cs`), whose keep rules all have its
+  arity and do not read it outside their first literal (`anti_ok`), gets
+  its next table as `Incr.rel_delta` finds it, not from all its rows. `G`:
+  the other next rules' rows; `C`: the rows of the candidate rules `cs`;
+  `K`: the keep rules (the program's own rules) run with `C` as the
+  relation's table; removed `R = (C \ K) \ G`; added `A = G \ T`. The
+  next table is the relation's table itself when `R` and `A` are empty,
+  else `(T \ R) ∪ G`; with no input facts of the relation this tick, the
+  deltas are `A` and `R` directly. Other relations keep `cgc_next`'s code.
 - **Wide intermediate arithmetic** (`PArith`): integer arithmetic nested in
   integer arithmetic is compiled to one primitive whose meaning is the
   evaluator's own `ceval` of the arithmetic (a template over the leaves'
@@ -172,7 +183,13 @@ so nothing on a default path uses it.
     stratum's relations, `run_strata_frozen` for the later strata),
     `skip_strata_ok`, `skip_next_ok` (a next table computed, or carried when
     nothing its rules read changed, with the tick before's next state being
-    the state); **`genm_tick_spec`** (as `genc_tick_spec`, for `crepm`: the
+    the state); `cgk_one_ok` (the candidate code gives `cgc_next`'s
+    `next_entry`: the rows are exactly the next rules' facts on the tick's
+    database, the deltas against the carried table exact; from
+    `IncrProof`'s `keep_rule_iff`, `cand_sound` and `cand_complete`, through
+    `cand_cover` and the set lemma `kanti_sets`; the keep rules are run over
+    `repl`, the database with the candidates as the relation's facts, which
+    `keep_sem_frame` shows they cannot tell apart); **`genm_tick_spec`** (as `genc_tick_spec`, for `crepm`: the
     state tables stand for the state, and when the carried tables are from a
     tick, there is that tick's database whose strata reach a database the
     head tables stand for, which has the state's facts of every relation

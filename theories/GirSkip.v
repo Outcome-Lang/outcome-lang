@@ -22,7 +22,7 @@
     input facts, or (a state relation) it gained or lost facts. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof Gir GirFacts GirGen GirProof GirCarried.
+From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof Gir GirFacts GirGen GirProof GirCarried GirInPlace.
 Import ListNotations.
 
 Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
@@ -116,11 +116,58 @@ Definition skip_heads (p : prog) : list rel := flat_map (fun rs => dedup_rels (m
 Definition next_reads (rs : list rule) (h : rel) : list rel :=
   dedup_rels (flat_map (fun r => body_rels (body r)) (rules_of rs h)).
 
+(** A state relation's keep rules ([Incr.keep_of]). *)
+Definition keep_rules (rs : list rule) (h : rel) : list rule :=
+  filter (fun r => match keep_of r with Some _ => true | None => false end) (rules_of rs h).
+
+(** A state relation with keep rules, each of arity [n] and none of whose
+    other literals reads the relation itself. *)
+Definition anti_ok (h : rel) (n : nat) (ks : list (list string * list literal)) : bool :=
+  match ks with [] => false | _ => true end &&
+  forallb (fun k => Nat.eqb (length (fst k)) n &&
+     forallb (fun l => match l with LPos y _ | LNeg y _ => negb (String.eqb y h) | _ => true end) (snd k)) ks.
+
+(** One state relation's next table and its added and removed rows. When
+    some keep rule has only negated literals ([KAnti cs], the facts it may
+    stop keeping are those [cs] finds), as [Incr.rel_delta]:
+    - [G]: the rows of the relation's other next rules;
+    - [C]: the rows of [cs], each a row of the relation;
+    - [K]: those of [C] that a keep rule keeps (the keep rules run with [C]
+      as the relation's table, which they read only in their first literal);
+    - the removed rows [R = (C \ K) \ G], and the added rows [A = G \ T].
+    The next table is the relation's table [T] when [R] and [A] are empty,
+    else [(T \ R) ∪ G]; with no input facts of the relation this tick, the
+    deltas are [A] and [R]. Otherwise [GirGen.cgc_next]'s code. *)
+Definition cgk_one (C : cctx) (rs : list rule) (h : rel) (c i : nat) (s : gstate)
+    : option (gstate * list (nat * (ge * ge))) :=
+  let np := nplan_of rs h in
+  match np_mode np, tyof C h with
+  | KAnti cs, Some ts =>
+      if anti_ok h (length ts) (np_keeps np) then
+        do T <- tabof C h;
+        do eG <- cg_merge (fun _ => C) ts (np_gens np) XNil;
+        do eC <- cg_merge (fun _ => C) ts cs XNil;
+        do eK <- cg_merge (fun _ => set_tab C h (S (S (gs_ng s)))) ts (keep_rules rs h) XNil;
+        let gG := gs_ng s in let gC := S gG in let gK := S (S (S gG)) in
+        let gR := S gK in let gA := S gR in let gN := S gA in
+        let full := XPrim PArr [XPrim (PMergeRows ts) [XPrim (PMinusRows ts) [XPrim PToList [XGlob T]; XGlob gR]; XGlob gG]] in
+        let ds := [eG; eC; XPrim PArr [XGlob gC]; eK;
+                   XPrim (PMinusRows ts) [XPrim (PMinusRows ts) [XGlob gC; XGlob gK]; XGlob gG];
+                   not_in T ts (XGlob gG);
+                   XMatchL (XGlob gR) (XMatchL (XGlob gA) (XGlob T) full) full] in
+        let fa := dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts in
+        let fd := dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts in
+        Some (mk_gstate (gs_defs s ++ ds) (gs_ng s + 7) (gs_ctx s),
+              [(gN, (XMatchL (XGlob i) (dec_rows (XGlob gA) ts) fa, XMatchL (XGlob i) (dec_rows (XGlob gR) ts) fd))])
+      else cgc_next C rs [(h, (c, i))] s []
+  | _, _ => cgc_next C rs [(h, (c, i))] s []
+  end.
+
 (** Each state relation's next table and its added and removed rows, as
-    globals: [GirGen.cgc_next]'s code for the relation, run only when a
-    relation its next rules read may have changed; else the carried table,
-    and nothing added or removed. [hs]: each state relation with its
-    carried table's global and its row input's global. *)
+    globals: [cgk_one]'s code for the relation, run only when a relation
+    its next rules read may have changed; else the carried table, and
+    nothing added or removed. [hs]: each state relation with its carried
+    table's global and its row input's global. *)
 Fixpoint skip_next (C : cctx) (gvalid : nat) (F : list (rel * nat)) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
     (acc : list (nat * nat * nat)) : option (gstate * list (nat * nat * nat)) :=
   match hs with
@@ -128,7 +175,7 @@ Fixpoint skip_next (C : cctx) (gvalid : nat) (F : list (rel * nat)) (rs : list r
   | (h, (c, i)) :: hs' =>
       let gd := gs_ng s in
       let s1 := add_def s (XIf (XGlob gvalid) (any_flag F (next_reads rs h)) gtrue) in
-      do r <- cgc_next C rs [(h, (c, i))] s1 [];
+      do r <- cgk_one C rs h c i s1;
       match r with
       | (s2, [(gN, (ad, dl))]) =>
           let ds := skipn (length (gs_defs s1)) (gs_defs s2) in
@@ -707,6 +754,349 @@ Definition skip_entry (rs : list rule) (d : db) (G' : list gv) (h : rel) (ts : l
 Lemma next_reads_in : forall rs h r x, In r (rules_of rs h) -> In x (body_rels (body r)) -> In x (next_reads rs h).
 Proof. intros rs h r x Hr Hx. unfold next_reads. apply dedup_rels_in, in_flat_map. eauto. Qed.
 
+(** ** A state relation's next rows from candidates ([cgk_one])
+
+    As [IncrProof.rel_delta_spec]: the facts a keep rule with only negated
+    literals may stop keeping are those its candidate rules find; the keep
+    rules, which read the relation only in their first literal, are run over
+    a database whose facts of the relation are the candidates ([repl]). *)
+
+Lemma kanti_parts : forall rs h cs, np_mode (nplan_of rs h) = KAnti cs ->
+  exists xs0 b0, In (xs0, b0) (np_keeps (nplan_of rs h)) /\ forallb is_neg b0 = true /\ cs = cand_rules h xs0 b0.
+Proof.
+  intros rs h cs H. change (mode_of h (np_keeps (nplan_of rs h)) = KAnti cs) in H. unfold mode_of in H.
+  destruct (existsb (fun k => negb (nonempty (snd k))) (np_keeps (nplan_of rs h))); [discriminate |].
+  destruct (find (fun k => forallb is_neg (snd k)) (np_keeps (nplan_of rs h))) as [[xs0 b0]|] eqn:Ef; [| discriminate].
+  injection H as <-. apply find_some in Ef as [Hk Hn]. exists xs0, b0. auto.
+Qed.
+
+(** The facts a keep rule with only negated literals may stop keeping are
+    found by its candidate rules. *)
+Lemma cand_cover : forall d rs h xs0 b0, In (xs0, b0) (np_keeps (nplan_of rs h)) -> forallb is_neg b0 = true ->
+  IncrProof.arity_ok d rs h ->
+  forall f, In f d -> fst f = h -> ~ next_of d rs h f -> exists cr, In cr (cand_rules h xs0 b0) /\ In f (apply_rule d cr).
+Proof.
+  intros d rs h xs0 b0 Hk0 Hneg Ha f Hfd Hfx Hn.
+  destruct (keep_match rs h (xs0, b0) f d Hk0 Ha Hfd Hfx) as [E HE]. cbn [fst] in HE.
+  destruct (existsb (fun l => match l with LNeg y ps => existsb (matches E y ps) d | _ => false end) b0) eqn:Ew.
+  - apply existsb_exists in Ew as [l [Hl Hw]]. destruct l as [| y ps | | |]; try discriminate.
+    assert (Hd0 : distinct xs0 = true).
+    { apply np_keeps_iff in Hk0 as [r [_ [_ Hr]]]. apply (keep_of_parts r xs0 b0 Hr). }
+    exact (cand_complete d h xs0 b0 y ps f E Hd0 Hl Hfd Hfx HE Hw).
+  - exfalso. apply Hn. apply next_of_split. left. split; [exact Hfd |]. split; [exact Hfx |].
+    exists (xs0, b0). split; [exact Hk0 |]. exists E. split; [exact HE |].
+    apply (neg_body_iff d b0 E Hneg). intros y ps Hl.
+    destruct (existsb (matches E y ps) d) eqn:Em; [| reflexivity].
+    assert (existsb (fun l => match l with LNeg y ps => existsb (matches E y ps) d | _ => false end) b0 = true)
+      by (apply existsb_exists; exists (LNeg y ps); split; [exact Hl | exact Em]).
+    congruence.
+Qed.
+
+Lemma cand_head : forall h xs b r, In r (cand_rules h xs b) -> head r = h.
+Proof.
+  intros h xs b r Hr. unfold cand_rules in Hr. apply in_flat_map in Hr as [l [_ Hl]].
+  destruct l as [| y ps | | |]; try contradiction. destruct Hl as [<- | []]. reflexivity.
+Qed.
+
+Lemma next_rules_of : forall d rs h vs,
+  (exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r)) <-> next_of d rs h (h, vs).
+Proof.
+  intros d rs h vs. unfold next_of, rules_of. split.
+  - intros [r [Hr Hf]]. apply filter_In in Hr as [Hr E]. apply String.eqb_eq in E.
+    exists r. split; [exact Hr |]. split; [exact E | apply rule_out_iff, Hf].
+  - intros [r [Hr [E Hf]]]. exists r. split; [apply filter_In; split; [exact Hr | apply String.eqb_eq, E] |].
+    apply rule_out_iff, Hf.
+Qed.
+
+(** The keep rules over a database whose facts of [h] are replaced. *)
+Lemma keep_rules_iff : forall d' rs h vs,
+  (exists r, In r (keep_rules rs h) /\ In (head r, vs) (rule_out d' r)) <->
+  In (h, vs) d' /\ exists k, In k (np_keeps (nplan_of rs h)) /\ keep_sem d' (fst k) (snd k) (h, vs).
+Proof.
+  intros d' rs h vs. split.
+  - intros [r [Hr Hf]]. unfold keep_rules, rules_of in Hr. apply filter_In in Hr as [Hr Hk].
+    apply filter_In in Hr as [Hr E]. apply String.eqb_eq in E.
+    destruct (keep_of r) as [[xs b]|] eqn:Ek; [| discriminate].
+    apply rule_out_iff, (keep_rule_iff d' r xs b _ Ek) in Hf as [Hf [_ Hs]]. rewrite E in Hf, Hs.
+    split; [exact Hf |]. exists (xs, b). split; [apply np_keeps_iff; eauto | exact Hs].
+  - intros [Hf [[xs b] [Hk Hs]]]. apply np_keeps_iff in Hk as [r [Hr [E Ek]]].
+    exists r. split.
+    + unfold keep_rules, rules_of. apply filter_In. split; [apply filter_In; split; [exact Hr | apply String.eqb_eq, E] |].
+      rewrite Ek. reflexivity.
+    + rewrite E. apply rule_out_iff, (keep_rule_iff d' r xs b _ Ek). rewrite E. auto.
+Qed.
+
+Lemma keep_sem_frame : forall d1 d2 h xs b f,
+  (forall l, In l b -> match l with LPos y _ | LNeg y _ => negb (String.eqb y h) | _ => true end = true) ->
+  (forall x vs, x <> h -> (In (x, vs) d1 <-> In (x, vs) d2)) ->
+  keep_sem d1 xs b f <-> keep_sem d2 xs b f.
+Proof.
+  intros d1 d2 h xs b f Hb Hd. unfold keep_sem.
+  assert (He : forall E E', In E' (eval_body d1 b E) <-> In E' (eval_body d2 b E)).
+  { intros E E'. apply eval_body_ext. intros x ps vs [Hl | Hl]; apply Hd; intros ->;
+      specialize (Hb _ Hl); cbn in Hb; rewrite String.eqb_refl in Hb; discriminate. }
+  split; intros [E [HE [E' H']]]; exists E; split; auto; exists E'; apply He; auto.
+Qed.
+
+Definition repl (d : db) (h : rel) (rows : list (list value)) : db :=
+  norm (filter (fun f => negb (String.eqb (fst f) h)) d ++ map (fun vs => (h, vs)) rows).
+
+Lemma repl_in : forall d h rows x vs, In (x, vs) (repl d h rows) <-> (x <> h /\ In (x, vs) d) \/ (x = h /\ In vs rows).
+Proof.
+  intros d h rows x vs. unfold repl. rewrite (proj1 (norm_spec _)), in_app_iff, filter_In, in_map_iff. cbn [fst]. split.
+  - intros [[Hin E] | [ws [Eq Hw]]].
+    + left. split; [| exact Hin]. intros ->. rewrite String.eqb_refl in E. discriminate.
+    + right. injection Eq as -> ->. auto.
+  - intros [[Hx Hin] | [-> Hw]].
+    + left. split; [exact Hin |]. apply negb_true_iff, String.eqb_neq, Hx.
+    + right. exists vs. auto.
+Qed.
+
+Lemma repl_sorted : forall d h rows, StronglySorted flt (repl d h rows).
+Proof. intros. apply norm_spec. Qed.
+
+(** The set reasoning of [Incr.rel_delta] with candidates. *)
+Lemma kanti_sets : forall (Hs Gs Cs Ks Rs kp nx : list value -> Prop),
+  (forall vs, nx vs <-> (Hs vs /\ kp vs) \/ Gs vs) ->
+  (forall vs, Ks vs <-> Cs vs /\ kp vs) ->
+  (forall vs, Cs vs -> Hs vs) ->
+  (forall vs, Hs vs -> ~ nx vs -> Cs vs) ->
+  (forall vs, Rs vs <-> (Cs vs /\ ~ Ks vs) /\ ~ Gs vs) ->
+  (forall vs, nx vs \/ ~ nx vs) ->
+  (forall vs, Rs vs <-> Hs vs /\ ~ nx vs) /\ (forall vs, nx vs <-> (Hs vs /\ ~ Rs vs) \/ Gs vs).
+Proof.
+  intros Hs Gs Cs Ks Rs kp nx N1 Kc Cs1 Cc Rd Dn.
+  assert (R1 : forall vs, Rs vs <-> Hs vs /\ ~ nx vs).
+  { intros vs. rewrite Rd. split.
+    - intros [[Hc Hk] Hg]. split; [apply Cs1, Hc |]. intros Hn. apply N1 in Hn as [[_ Hp] | Hn]; [apply Hk, Kc; auto | auto].
+    - intros [Hh Hn]. split; [split |].
+      + apply Cc; auto.
+      + intros Hk. apply Kc in Hk as [_ Hp]. apply Hn, N1. left. auto.
+      + intros Hg. apply Hn, N1. right. exact Hg. }
+  split; [exact R1 |]. intros vs. split.
+  - intros Hn. destruct (proj1 (N1 vs) Hn) as [[Hh _] | Hg]; [left | right; exact Hg].
+    split; [exact Hh |]. intros Hr. apply R1 in Hr as [_ Hr]. auto.
+  - intros [[Hh Hr] | Hg]; [| apply N1; right; exact Hg].
+    destruct (Dn vs) as [Hn | Hn]; [exact Hn |]. exfalso. apply Hr, R1. auto.
+Qed.
+
+Ltac nthk k := rewrite <- ?app_assoc; rewrite nth_error_app2 by lia;
+  match goal with |- context [?a - ?b] => replace (a - b) with k by lia end; reflexivity.
+
+Lemma cgk_one_ok : forall C rs h c i s s' nexts,
+  cgk_one C rs h c i s = Some (s', nexts) ->
+  exists ds tl, gs_defs s' = gs_defs s ++ ds /\ gs_ng s' = gs_ng s + length ds /\ gs_ctx s' = gs_ctx s /\
+    nexts = [] ++ tl /\ length tl = length [(h, (c, i))] /\
+    forall G d, length G = gs_ng s -> tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
+    forall G', run_defs G ds = Some G' -> forall Gf, (exists x, Gf = G' ++ x) ->
+    forall j h0 c0 i0 ts cs cvs ivs, nth_error [(h, (c, i))] j = Some (h0, (c0, i0)) -> tyof C h0 = Some ts ->
+      nth_error G c0 = Some (GA cs) -> all_some (map row_args cs) = Some cvs -> StronglySorted rlt cvs ->
+      nth_error G i0 = Some (raw_rows ivs) -> (forall vs, In (h0, vs) d <-> In vs cvs \/ In vs ivs) ->
+      exists e, nth_error tl j = Some e /\ next_entry rs d G' h0 ts cvs Gf e.
+Proof.
+  intros C rs h c i s s' nexts Hc. unfold cgk_one in Hc.
+  destruct (np_mode (nplan_of rs h)) as [| cs |] eqn:Hm; destruct (tyof C h) as [ts|] eqn:Hts;
+    try exact (cgc_next_ok _ _ _ _ _ _ _ Hc).
+  destruct (anti_ok h (length ts) (np_keeps (nplan_of rs h))) eqn:Hok; [| exact (cgc_next_ok _ _ _ _ _ _ _ Hc)].
+  destruct (tabof C h) as [T|] eqn:HT; [| discriminate]. cbn [obind] in Hc.
+  destruct (cg_merge (fun _ => C) ts (np_gens (nplan_of rs h)) XNil) as [eG|] eqn:HeG; [| discriminate]. cbn [obind] in Hc.
+  destruct (cg_merge (fun _ => C) ts cs XNil) as [eC|] eqn:HeC; [| discriminate]. cbn [obind] in Hc.
+  destruct (cg_merge (fun _ => set_tab C h (S (S (gs_ng s)))) ts (keep_rules rs h) XNil) as [eK|] eqn:HeK; [| discriminate].
+  cbn [obind] in Hc. injection Hc as <- <-.
+  set (n := gs_ng s) in *.
+  eexists _, _. split; [reflexivity |]. split; [cbn [gs_ng length]; lia |]. split; [reflexivity |].
+  split; [reflexivity |]. split; [reflexivity |].
+  intros G d HG Ht Ha Sd G' HG' Gf HGf j h0 c0 i0 ts0 cs0 cvs ivs Hj Hts0 HGc Hcs Scvs HGi Hdh.
+  destruct j as [|j]; [| destruct j; discriminate]. cbn in Hj. injection Hj as <- <- <-.
+  rewrite Hts in Hts0. injection Hts0 as <-.
+  eexists. split; [reflexivity |].
+  (* what the keep rules are *)
+  destruct (kanti_parts rs h cs Hm) as [xs0 [b0 [Hk0 [Hneg Ecs]]]].
+  apply andb_true_iff in Hok as [_ Hok]. rewrite forallb_forall in Hok.
+  assert (Hkl : forall k, In k (np_keeps (nplan_of rs h)) -> length (fst k) = length ts /\
+                  forall l, In l (snd k) -> match l with LPos y _ | LNeg y _ => negb (String.eqb y h) | _ => true end = true).
+  { intros k Hk. apply Hok, andb_true_iff in Hk as [E1 E2]. apply PeanoNat.Nat.eqb_eq in E1. rewrite forallb_forall in E2. auto. }
+  assert (Har : IncrProof.arity_ok d rs h).
+  { intros k f Hk Hf Hx. rewrite (proj1 (Hkl k Hk)). apply (Ha h ts f Hts). unfold slice. apply filter_In.
+    split; [exact Hf | apply String.eqb_eq; exact Hx]. }
+  (* the tick's table of h *)
+  destruct (Ht h T HT) as [gT [HgT [gsT [-> HgsT]]]].
+  set (Hrows := map snd (slice d h)) in *.
+  assert (Sh : StronglySorted rlt Hrows) by apply (slice_sorted d h Sd).
+  assert (Lh : Forall (fun vs => length vs = length ts) Hrows).
+  { apply Forall_forall. intros vs Hvs. apply in_map_iff in Hvs as [[x ws] [<- Hf]]. exact (Ha h ts (x, ws) Hts Hf). }
+  (* G *)
+  rewrite run_defs_cons in HG'. destruct (geval G [] eG) as [vG|] eqn:GvG; [| discriminate].
+  destruct (cg_merge_ok (fun _ => C) (fun _ => d) ts _ XNil eG G [] [] [] HeG
+              ltac:(intros r Hr; apply np_gens_iff in Hr as [_ [Hx _]]; rewrite Hx; auto) eq_refl eq_refl
+              (SSorted_nil _) (Forall_nil _) vG GvG) as [olG [ovG [-> [HoG [SoG [LoG IoG]]]]]].
+  (* C *)
+  rewrite run_defs_cons in HG'. destruct (geval (G ++ [GL olG]) [] eC) as [vC|] eqn:GvC; [| discriminate].
+  destruct (cg_merge_ok (fun _ => C) (fun _ => d) ts _ XNil eC (G ++ [GL olG]) [] [] [] HeC
+              ltac:(intros r Hr; rewrite Ecs in Hr; rewrite (cand_head _ _ _ _ Hr); auto using tabs_ok_app) eq_refl eq_refl
+              (SSorted_nil _) (Forall_nil _) vC GvC) as [olC [ovC [-> [HoC [SoC [LoC IoC]]]]]].
+  (* its table *)
+  rewrite run_defs_cons in HG'.
+  replace (geval ((G ++ [GL olG]) ++ [GL olC]) [] (XPrim PArr [XGlob (S n)])) with (Some (GA olC)) in HG'
+    by (rewrite geval_prim; cbn [gevals geval]; replace (nth_error ((G ++ [GL olG]) ++ [GL olC]) (S n)) with (Some (GL olC)) by (symmetry; nthk 1); reflexivity).
+  (* K, over the database with C for h's facts *)
+  set (G3 := ((G ++ [GL olG]) ++ [GL olC]) ++ [GA olC]) in HG'.
+  set (d' := repl d h ovC).
+  assert (Sd' : StronglySorted flt d') by apply repl_sorted.
+  assert (Sm : forall x vs, x <> h -> (In (x, vs) d <-> In (x, vs) d')).
+  { intros x vs Hx. unfold d'. rewrite repl_in. split; [auto | intros [[_ H] | [H _]]; [exact H | contradiction]]. }
+  assert (Hrd' : map snd (slice d' h) = ovC).
+  { apply rlt_unique; [apply slice_sorted, Sd' | exact SoC |]. intros vs. rewrite in_slice. unfold d'. rewrite repl_in.
+    split; [intros [[H _] | [_ H]]; [contradiction | exact H] | auto]. }
+  assert (Ht' : tabs_ok G3 (set_tab C h (S (S n))) d').
+  { intros r T' HT'. rewrite tabof_set_tab in HT'. destruct (String.eqb r h) eqn:Er.
+    - apply String.eqb_eq in Er. subst r. injection HT' as <-. exists (GA olC). split; [unfold G3; nthk 2 |].
+      exists olC. split; [reflexivity |]. rewrite HoC, Hrd'. reflexivity.
+    - apply String.eqb_neq in Er. destruct (Ht r T' HT') as [g [Hg Hr]]. exists g.
+      split; [unfold G3; apply nth_error_app_l, nth_error_app_l, nth_error_app_l, Hg |].
+      apply (trep_same r d d' g); [| exact Sd | exact Sd' | exact Hr]. intros x vs ->. apply Sm, Er. }
+  assert (Ha' : arity_ok (set_tab C h (S (S n))) d').
+  { intros r ts' [x vs] Hts' Hf. rewrite tyof_set_tab in Hts'. unfold slice in Hf. apply filter_In in Hf as [Hf E].
+    apply String.eqb_eq in E. cbn [fst] in E. subst r. unfold d' in Hf. apply repl_in in Hf as [[Hx Hf] | [-> Hf]].
+    - apply (Ha x ts' (x, vs) Hts'). unfold slice. apply filter_In. split; [exact Hf | apply String.eqb_refl].
+    - rewrite Hts in Hts'. injection Hts' as <-. exact (proj1 (Forall_forall _ _) LoC vs Hf). }
+  rewrite run_defs_cons in HG'. destruct (geval G3 [] eK) as [vK|] eqn:GvK; [| discriminate].
+  destruct (cg_merge_ok (fun _ => set_tab C h (S (S n))) (fun _ => d') ts _ XNil eK G3 [] [] [] HeK
+              ltac:(intros r Hr; unfold keep_rules, rules_of in Hr; apply filter_In in Hr as [Hr _];
+                    apply filter_In in Hr as [_ E]; apply String.eqb_eq in E; rewrite E, tyof_set_tab; auto) eq_refl eq_refl
+              (SSorted_nil _) (Forall_nil _) vK GvK) as [olK [ovK [-> [HoK [SoK [LoK IoK]]]]]].
+  (* R *)
+  rewrite run_defs_cons in HG'.
+  replace (geval (G3 ++ [GL olK]) [] (XPrim (PMinusRows ts) [XPrim (PMinusRows ts) [XGlob (S n); XGlob (S (S (S n)))]; XGlob n]))
+    with (Some (GL (gminus row_cmp (gminus row_cmp olC olK) olG))) in HG'.
+  2:{ repeat (rewrite geval_prim; cbn [gevals]). cbn [geval].
+      replace (nth_error (G3 ++ [GL olK]) (S n)) with (Some (GL olC)) by (symmetry; unfold G3; nthk 1).
+      replace (nth_error (G3 ++ [GL olK]) (S (S (S n)))) with (Some (GL olK)) by (symmetry; unfold G3; nthk 3).
+      replace (nth_error (G3 ++ [GL olK]) n) with (Some (GL olG)) by (symmetry; unfold G3; nthk 0).
+      reflexivity. }
+  destruct (minus_rows_ok olC olK ovC ovK HoC HoK SoC SoK) as [vm1 [Hm1 [Sm1 Im1]]].
+  destruct (minus_rows_ok _ olG vm1 ovG Hm1 HoG Sm1 SoG) as [ovR [HoR [SoR IoR]]].
+  set (olR := gminus row_cmp (gminus row_cmp olC olK) olG) in *.
+  (* A *)
+  rewrite run_defs_cons in HG'.
+  set (G5 := (G3 ++ [GL olK]) ++ [GL olR]) in HG'.
+  destruct (geval G5 [] (not_in T ts (XGlob n))) as [vA|] eqn:GvA; [| discriminate].
+  destruct (not_in_ok G5 [] T ts gsT Hrows (XGlob n) olG ovG vA
+              ltac:(unfold G5, G3; repeat apply nth_error_app_l; exact HgT)
+              HgsT Sh ltac:(cbn [geval]; unfold G5, G3; nthk 0) HoG GvA) as [olA [ovA [-> [HoA EoA]]]].
+  (* the next table *)
+  rewrite run_defs_cons in HG'.
+  set (G6 := G5 ++ [GL olA]) in HG'.
+  set (full := XPrim PArr [XPrim (PMergeRows ts) [XPrim (PMinusRows ts) [XPrim PToList [XGlob T]; XGlob (S (S (S (S n))))]; XGlob n]]) in HG'.
+  assert (NT6 : nth_error G6 T = Some (GA gsT)).
+  { unfold G6, G5, G3. repeat apply nth_error_app_l. exact HgT. }
+  assert (Efull : forall rho, geval G6 rho full = Some (GA (gmerge row_cmp (gminus row_cmp gsT olR) olG))).
+  { intros rho. unfold full. repeat (rewrite geval_prim; cbn [gevals]). cbn [geval]. rewrite NT6.
+    replace (nth_error G6 (S (S (S (S n))))) with (Some (GL olR)) by (symmetry; unfold G6, G5, G3; nthk 4).
+    replace (nth_error G6 n) with (Some (GL olG)) by (symmetry; unfold G6, G5, G3; nthk 0).
+    reflexivity. }
+  set (triv := match olR, olA with [], [] => true | _, _ => false end).
+  set (ol := if triv then gsT else gmerge row_cmp (gminus row_cmp gsT olR) olG).
+  replace (geval G6 [] (XMatchL (XGlob (S (S (S (S n))))) (XMatchL (XGlob (S (S (S (S (S n)))))) (XGlob T) full) full))
+    with (Some (GA ol)) in HG'.
+  2:{ rewrite geval_matchl. cbn [geval].
+      replace (nth_error G6 (S (S (S (S n))))) with (Some (GL olR)) by (symmetry; unfold G6, G5, G3; nthk 4).
+      unfold ol, triv. destruct olR as [|r0 olR'].
+      - cbv beta iota.
+        replace (nth_error G6 (S (S (S (S (S n)))))) with (Some (GL olA)) by (symmetry; unfold G6, G5, G3; nthk 5).
+        destruct olA as [|a0 olA']; [rewrite NT6; reflexivity | rewrite Efull; reflexivity].
+      - rewrite Efull. reflexivity. }
+  cbn [run_defs] in HG'. injection HG' as <-.
+  (* the sets *)
+  set (kp := fun vs => exists k, In k (np_keeps (nplan_of rs h)) /\ keep_sem d (fst k) (snd k) (h, vs)).
+  set (nx := fun vs => next_of d rs h (h, vs)).
+  assert (N1 : forall vs, nx vs <-> (In vs Hrows /\ kp vs) \/ In vs ovG).
+  { intros vs. unfold nx, kp, Hrows. rewrite next_of_split, IoG, in_slice. cbn [fst]. split.
+    - intros [[Hf [_ Hk]] | [g [Hg Hf]]]; [left; auto | right; right].
+      exists g. split; [exact Hg |]. apply np_gens_iff in Hg as [_ [Hx _]]. rewrite Hx. apply rule_out_iff, Hf.
+    - intros [[Hf Hk] | [[] | [g [Hg Hf]]]]; [left; auto | right].
+      exists g. split; [exact Hg |]. apply np_gens_iff in Hg as [_ [Hx _]]. rewrite Hx in Hf. apply rule_out_iff, Hf. }
+  assert (Kc : forall vs, In vs ovK <-> In vs ovC /\ kp vs).
+  { intros vs. rewrite IoK. unfold kp. split.
+    - intros [[] | Hr]. apply keep_rules_iff in Hr as [Hf [k [Hk Hs]]].
+      unfold d' in Hf. apply repl_in in Hf as [[Hx _] | [_ Hf]]; [contradiction |].
+      split; [exact Hf |]. exists k. split; [exact Hk |].
+      apply (keep_sem_frame d d' h); [apply (proj2 (Hkl k Hk)) | exact Sm | exact Hs].
+    - intros [Hf [k [Hk Hs]]]. right. apply keep_rules_iff. split; [unfold d'; apply repl_in; right; auto |].
+      exists k. split; [exact Hk |]. apply (keep_sem_frame d d' h); [apply (proj2 (Hkl k Hk)) | exact Sm | exact Hs]. }
+  assert (Cs1 : forall vs, In vs ovC -> In vs Hrows).
+  { intros vs Hv. apply IoC in Hv as [[] | [cr [Hcr Hf]]]. rewrite Ecs in Hcr.
+    rewrite (cand_head _ _ _ _ Hcr) in Hf. apply rule_out_iff in Hf.
+    destruct (cand_sound d h xs0 b0 cr _ Hcr Hf) as [Hd _]. unfold Hrows. apply in_slice, Hd. }
+  assert (Cc : forall vs, In vs Hrows -> ~ nx vs -> In vs ovC).
+  { intros vs Hv Hn. unfold Hrows in Hv. apply in_slice in Hv.
+    destruct (cand_cover d rs h xs0 b0 Hk0 Hneg Har (h, vs) Hv eq_refl Hn) as [cr [Hcr Hf]].
+    apply IoC. right. exists cr. split; [rewrite Ecs; exact Hcr |]. rewrite (cand_head _ _ _ _ Hcr). apply rule_out_iff, Hf. }
+  assert (Rd : forall vs, In vs ovR <-> (In vs ovC /\ ~ In vs ovK) /\ ~ In vs ovG) by (intros vs; rewrite IoR, Im1; reflexivity).
+  destruct (kanti_sets (fun vs => In vs Hrows) (fun vs => In vs ovG) (fun vs => In vs ovC) (fun vs => In vs ovK)
+              (fun vs => In vs ovR) kp nx N1 Kc Cs1 Cc Rd (fun vs => next_of_dec d rs h (h, vs))) as [R1 X1].
+  assert (A1 : forall vs, In vs ovA <-> In vs ovG /\ ~ In vs Hrows).
+  { intros vs. rewrite EoA, filter_In. unfold inb. destruct (in_dec (list_eq_dec value_eq_dec) vs Hrows); cbn; intuition discriminate. }
+  assert (SoA : StronglySorted rlt ovA) by (rewrite EoA; apply sorted_filter_rlt, SoG).
+  (* the next table's rows *)
+  assert (Hol : exists ovs, all_some (map row_args ol) = Some ovs /\ StronglySorted rlt ovs /\
+                  Forall (fun vs => length vs = length ts) ovs /\ forall vs, In vs ovs <-> nx vs).
+  { assert (Gen : exists ovs, all_some (map row_args (gmerge row_cmp (gminus row_cmp gsT olR) olG)) = Some ovs /\
+                    StronglySorted rlt ovs /\ Forall (fun vs => length vs = length ts) ovs /\ forall vs, In vs ovs <-> nx vs).
+    { destruct (minus_rows_ok gsT _ Hrows ovR HgsT HoR Sh SoR) as [vm2 [Hm2 [Sm2 Im2]]].
+      destruct (merge_rows_ok _ olG vm2 ovG Hm2 HoG Sm2 SoG) as [vm3 [Hm3 [Sm3 Im3]]].
+      exists vm3. split; [exact Hm3 |]. split; [exact Sm3 |]. split.
+      - apply Forall_forall. intros vs Hvs. apply Im3 in Hvs as [Hvs | Hvs].
+        + apply Im2 in Hvs as [Hvs _]. exact (proj1 (Forall_forall _ _) Lh vs Hvs).
+        + exact (proj1 (Forall_forall _ _) LoG vs Hvs).
+      - intros vs. rewrite Im3, Im2, X1. reflexivity. }
+    unfold ol, triv. clearbody olR. destruct olR as [|r0 olR']; [destruct olA as [|a0 olA'] |]; [| exact Gen | exact Gen].
+    cbn in HoR, HoA. injection HoR as <-. injection HoA as <-.
+      exists Hrows. split; [exact HgsT |]. split; [exact Sh |]. split; [exact Lh |].
+      intros vs. rewrite X1. split; [intros Hv; left; split; [exact Hv | intros []] |].
+      intros [[Hv _] | Hv]; [exact Hv |].
+      destruct (in_dec (list_eq_dec value_eq_dec) vs Hrows) as [Hin | Hin]; [exact Hin |].
+      exfalso. apply (proj2 (A1 vs)). auto. }
+  destruct Hol as [ovs [Hod [So [Lo Io]]]].
+  (* where things are *)
+  destruct HGf as [x ->].
+  set (G6' := G6 ++ [GA ol]).
+  assert (HNG' : nth_error G6' (S (S (S (S (S (S n)))))) = Some (GA ol)) by (unfold G6', G6, G5, G3; nthk 6).
+  assert (HNf : nth_error (G6' ++ x) (S (S (S (S (S (S n)))))) = Some (GA ol)) by (apply nth_error_app_l, HNG').
+  assert (HAf : nth_error (G6' ++ x) (S (S (S (S (S n))))) = Some (GL olA)) by (unfold G6', G6, G5, G3; nthk 5).
+  assert (HRf : nth_error (G6' ++ x) (S (S (S (S n)))) = Some (GL olR)) by (unfold G6', G6, G5, G3; nthk 4).
+  assert (Hext : forall k v, nth_error G k = Some v -> nth_error (G6' ++ x) k = Some v).
+  { intros k v Hk. unfold G6', G6, G5, G3. repeat apply nth_error_app_l. exact Hk. }
+  assert (Inx : forall vs, In vs ovs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r)).
+  { intros vs. rewrite Io, next_rules_of. reflexivity. }
+  exists ol, ovs. split; [exact HNG' |]. split; [exact Hod |]. split; [exact So |]. split; [exact Lo |].
+  split; [exact Inx |]. cbn [fst snd]. split.
+  - (* added *)
+    intros v Hv. rewrite geval_matchl in Hv. cbn [geval] in Hv. rewrite (Hext _ _ HGi) in Hv. unfold raw_rows in Hv.
+    destruct ivs as [|vs0 ivs'].
+    + cbn [map] in Hv. cbv beta iota in Hv.
+      destruct (dec_rows_ok _ [] (XGlob (S (S (S (S (S n)))))) ts olA v ltac:(exact HAf) Hv) as [vss [-> Hvss]].
+      rewrite HoA in Hvss. injection Hvss as <-. exists ovA. split; [reflexivity |]. split; [exact SoA |].
+      intros vs. rewrite A1, Io.
+      assert (Hc : In vs Hrows <-> In vs cvs) by (unfold Hrows; rewrite in_slice, Hdh; cbn; tauto).
+      rewrite <- Hc. split.
+      * intros [Hg Hh]. split; [apply X1; right; exact Hg | exact Hh].
+      * intros [Hn Hh]. split; [| exact Hh]. apply X1 in Hn as [[Hh' _] | Hg]; [contradiction | exact Hg].
+    + cbn [map] in Hv. cbv beta iota in Hv.
+      exact (delta_ok _ _ _ c ts ol cs0 ovs cvs v HNf (Hext _ _ HGc) Hod Hcs So Scvs Hv).
+  - (* removed *)
+    intros v Hv. rewrite geval_matchl in Hv. cbn [geval] in Hv. rewrite (Hext _ _ HGi) in Hv. unfold raw_rows in Hv.
+    destruct ivs as [|vs0 ivs'].
+    + cbn [map] in Hv. cbv beta iota in Hv.
+      destruct (dec_rows_ok _ [] (XGlob (S (S (S (S n))))) ts olR v ltac:(exact HRf) Hv) as [vss [-> Hvss]].
+      rewrite HoR in Hvss. injection Hvss as <-. exists ovR. split; [reflexivity |]. split; [exact SoR |].
+      intros vs. rewrite R1, Io.
+      assert (Hc : In vs Hrows <-> In vs cvs) by (unfold Hrows; rewrite in_slice, Hdh; cbn; tauto).
+      rewrite Hc. reflexivity.
+    + cbn [map] in Hv. cbv beta iota in Hv.
+      exact (delta_ok _ _ c _ ts cs0 ol cvs ovs v (Hext _ _ HGc) HNf Hcs Hod Scvs So Hv).
+Qed.
+
 Theorem skip_next_ok : forall C gvalid F rs hs s acc s' nexts,
   skip_next C gvalid F rs hs s acc = Some (s', nexts) ->
   exists ds tl, gs_defs s' = gs_defs s ++ ds /\ gs_ng s' = gs_ng s + length ds /\ gs_ctx s' = gs_ctx s /\
@@ -727,7 +1117,7 @@ Proof.
     intros G d vb _ _ _ _ _ _ G' _ j h c i ts cs cvs ivs Hj. destruct j; discriminate.
   - set (dn := XIf (XGlob gvalid) (any_flag F (next_reads rs h)) gtrue) in Hc.
     set (s1 := add_def s dn) in Hc.
-    destruct (cgc_next C rs [(h, (c, i))] s1 []) as [[s2 [|[gN [ad dl]] [|]]]|] eqn:Hs2; cbn [obind] in Hc; try discriminate.
+    destruct (cgk_one C rs h c i s1) as [[s2 [|[gN [ad dl]] [|]]]|] eqn:Hs2; cbn [obind] in Hc; try discriminate.
     set (ds0 := skipn (length (gs_defs s1)) (gs_defs s2)) in Hc.
     set (blk := XIf (XGlob (gs_ng s)) (glets ds0 (XTup [XGlob gN; ad; dl])) (XTup [XGlob c; XNil; XNil])) in Hc.
     set (ent := (S (S (gs_ng s)), S (S (S (gs_ng s))), S (S (S (S (gs_ng s)))))) in Hc.
@@ -739,7 +1129,7 @@ Proof.
     split; [rewrite Hds, <- !app_assoc; reflexivity |].
     split; [rewrite Hng; unfold proj_defs; rewrite !length_app; cbn [length seq map]; lia |]. split; [exact Hctx |].
     split; [rewrite Hn, <- app_assoc; reflexivity |]. split; [cbn; lia |].
-    destruct (cgc_next_ok C rs [(h, (c, i))] s1 [] s2 [(gN, (ad, dl))] Hs2) as [ds' [tl' [Hds' [Hng' [Hctx' [Hn' [Ltl' Hsem']]]]]]].
+    destruct (cgk_one_ok C rs h c i s1 s2 [(gN, (ad, dl))] Hs2) as [ds' [tl' [Hds' [Hng' [Hctx' [Hn' [Ltl' Hsem']]]]]]].
     cbn [app] in Hn'. subst tl'.
     assert (Eds : ds0 = ds') by (unfold ds0; rewrite Hds'; apply skipn_defs).
     intros G d vb HG Ht Ha Sd Hfl Hvb G' HG' j h' c' i' ts' cs cvs ivs Hj Hts' HGc Hcs Scvs Lcvs HGi Hdh Hpre.

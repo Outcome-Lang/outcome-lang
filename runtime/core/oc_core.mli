@@ -6709,6 +6709,14 @@ val skip_heads : prog -> rel list
 
 val next_reads : rule list -> rel -> rel list
 
+val keep_rules : rule list -> rel -> rule list
+
+val anti_ok : rel -> int -> (string list * literal list) list -> bool
+
+val cgk_one :
+  cctx -> rule list -> rel -> int -> int -> gstate ->
+  (gstate * (int * (ge * ge)) list) option
+
 val skip_next :
   cctx -> int -> (rel * int) list -> rule list -> (rel * (int * int)) list ->
   gstate -> ((int * int) * int) list -> (gstate * ((int * int) * int) list)

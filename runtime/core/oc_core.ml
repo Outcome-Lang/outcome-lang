@@ -22264,6 +22264,92 @@ let skip_heads p =
 let next_reads rs h =
   dedup_rels (flat_map (fun r -> body_rels r.body) (rules_of rs h))
 
+(** val keep_rules : rule list -> rel -> rule list **)
+
+let keep_rules rs h =
+  filter (fun r -> match keep_of r with
+                   | Some _ -> true
+                   | None -> false)
+    (rules_of rs h)
+
+(** val anti_ok : rel -> int -> (string list * literal list) list -> bool **)
+
+let anti_ok h n0 ks =
+  (&&) (match ks with
+        | [] -> false
+        | _ :: _ -> true)
+    (forallb (fun k ->
+      (&&) ((=) (length (fst k)) n0)
+        (forallb (fun l0 ->
+          match l0 with
+          | LPos (y, _) ->
+            negb ((fun (a : string) b -> a == b || String.equal a b) y h)
+          | LNeg (y, _) ->
+            negb ((fun (a : string) b -> a == b || String.equal a b) y h)
+          | _ -> true) (snd k)))
+      ks)
+
+(** val cgk_one :
+    cctx -> rule list -> rel -> int -> int -> gstate ->
+    (gstate * (int * (ge * ge)) list) option **)
+
+let cgk_one c rs h c0 i s =
+  let np = nplan_of rs h in
+  (match np.np_mode with
+   | KAnti cs ->
+     (match tyof c h with
+      | Some ts ->
+        if anti_ok h (length ts) np.np_keeps
+        then obind (tabof c h) (fun t0 ->
+               obind (cg_merge (fun _ -> c) ts np.np_gens XNil) (fun eG ->
+                 obind (cg_merge (fun _ -> c) ts cs XNil) (fun eC ->
+                   obind
+                     (cg_merge (fun _ ->
+                       set_tab c h (Stdlib.Int.succ (Stdlib.Int.succ s.gs_ng)))
+                       ts (keep_rules rs h) XNil)
+                     (fun eK ->
+                     let gG = s.gs_ng in
+                     let gC = Stdlib.Int.succ gG in
+                     let gK = Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ gG))
+                     in
+                     let gR = Stdlib.Int.succ gK in
+                     let gA = Stdlib.Int.succ gR in
+                     let gN = Stdlib.Int.succ gA in
+                     let full = XPrim (PArr, ((XPrim ((PMergeRows ts),
+                       ((XPrim ((PMinusRows ts), ((XPrim (PToList, ((XGlob
+                       t0) :: []))) :: ((XGlob gR) :: [])))) :: ((XGlob
+                       gG) :: [])))) :: []))
+                     in
+                     let ds = eG :: (eC :: ((XPrim (PArr, ((XGlob
+                       gC) :: []))) :: (eK :: ((XPrim ((PMinusRows ts),
+                       ((XPrim ((PMinusRows ts), ((XGlob gC) :: ((XGlob
+                       gK) :: [])))) :: ((XGlob
+                       gG) :: [])))) :: ((not_in t0 ts (XGlob gG)) :: ((XMatchL
+                       ((XGlob gR), (XMatchL ((XGlob gA), (XGlob t0), full)),
+                       full)) :: []))))))
+                     in
+                     let fa =
+                       dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
+                         ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
+                         c0) :: []))) :: [])))) ts
+                     in
+                     let fd =
+                       dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
+                         ((XGlob c0) :: []))) :: ((XPrim (PToList, ((XGlob
+                         gN) :: []))) :: [])))) ts
+                     in
+                     Some ({ gs_defs = (app s.gs_defs ds); gs_ng =
+                     (add s.gs_ng (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                       (Stdlib.Int.succ (Stdlib.Int.succ 0))))))));
+                     gs_ctx = s.gs_ctx }, ((gN, ((XMatchL ((XGlob i),
+                     (dec_rows (XGlob gA) ts), fa)), (XMatchL ((XGlob i),
+                     (dec_rows (XGlob gR) ts), fd)))) :: []))))))
+        else cgc_next c rs ((h, (c0, i)) :: []) s []
+      | None -> cgc_next c rs ((h, (c0, i)) :: []) s [])
+   | _ -> cgc_next c rs ((h, (c0, i)) :: []) s [])
+
 (** val skip_next :
     cctx -> int -> (rel * int) list -> rule list -> (rel * (int * int)) list
     -> gstate -> ((int * int) * int) list -> (gstate * ((int * int) * int)
@@ -22279,7 +22365,7 @@ let rec skip_next c gvalid f rs hs s acc =
     let s1 =
       add_def s (XIf0 ((XGlob gvalid), (any_flag f (next_reads rs h)), gtrue))
     in
-    obind (cgc_next c rs ((h, (c0, i)) :: []) s1 []) (fun r ->
+    obind (cgk_one c rs h c0 i s1) (fun r ->
       let (s2, l0) = r in
       (match l0 with
        | [] -> None
