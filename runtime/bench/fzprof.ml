@@ -47,7 +47,17 @@ let () =
   (* FZ_NOPROVE=1: skip the checker's proofs (the program as written, evaluated as usual) *)
   if Sys.getenv_opt "FZ_NOPROVE" <> None then Elab.proving := false;
   let p = Elab.compile ~file (read file) in
+  (* FZ_GEN=PLUGIN.cmxs (ol gen code FILE PLUGIN.cmxs), with OL_GEN=1 and
+     FZ_INCR=1: incremental ticks run through the generated code
+     (Server.Cur over GirServer.gst) *)
+  (match Sys.getenv_opt "FZ_GEN" with
+   | Some f -> ( try Dynlink.loadfile f with Dynlink.Error e -> failwith (Dynlink.error_message e))
+   | None -> ());
   let st = Server.load_state p ~db_path ~import:None in
+  if Sys.getenv_opt "FZ_GEN" <> None then
+    Printf.printf "generated code: %s\n%!"
+      (match Server.Cur.gen st.Server.cur with Some true -> "in place" | Some false -> "carried tables" | None -> "none for this program");
+  at_exit (fun () -> if Sys.getenv_opt "FZ_GEN" <> None then Printf.printf "generated code: %d ticks ran through it\n" !Server.Cur.gen_ticks);
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
@@ -77,6 +87,10 @@ let () =
   at_exit (fun () ->
       if incr_mode <> None then
         Printf.printf "incr: %d incremental ticks, %d checked against tick, all equal\n" !iticks !ichecked);
+  (* events whose tick did not run through generated code (it bailed) *)
+  let gen_fallbacks : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  at_exit (fun () ->
+      Hashtbl.iter (fun k n -> Printf.printf "generated code: %d %s ticks fell back to the interpreter\n" n k) gen_fallbacks);
   let run_tick kind inputs =
     match (pl, incr_mode) with
     | Some pl, _ ->
@@ -98,7 +112,11 @@ let () =
         | _ -> failwith "incremental tick differs (fuel)")
     | None, Some _ -> (
         incr iticks;
-        match Server.incr_tick st inputs with
+        let g0 = !Server.Cur.gen_ticks in
+        let r = Server.incr_tick st inputs in
+        if Server.Cur.gen st.Server.cur <> None && !Server.Cur.gen_ticks = g0 then
+          Hashtbl.replace gen_fallbacks kind (1 + Option.value ~default:0 (Hashtbl.find_opt gen_fallbacks kind));
+        match r with
         | Some (next, out) -> pending := Some next; Some ((fun () -> Server.Cur.db (Server.Cur.next next)), out)
         | None -> None)
   in
