@@ -396,3 +396,34 @@ arithmetic leaves 63 bits: `mix`, the deal seed) and fall back to `cst_tick`
 from a state with no incremental carry (`cst_after` starts it again), which
 rebuilds it: 170 ms. Both are M6 items.
 
+### M6: skipping strata (ea15424)
+
+Friendzi (fzprof, 50 lobbies x 8 players, 2 rounds; benchq headless 2
+cores, medians of 3 alternating runs; tick ms per event): incremental
+(`FZ_INCR=1`), generated in place (`h`, `genh_checked`), generated skipping
+strata (`m`, `genm`). The earlier Friendzi table above was taken with a
+per-fact `states_of` in `GirServer.loadable` (fixed here: it made every
+reload of the tables cost seconds), so its generated columns are not
+comparable.
+
+| event | incremental | h | m |
+|---|---|---|---|
+| report | 0.172 | 0.695 | 0.316 |
+| open | 0.472 | 0.300 | 0.325 |
+| join | 0.136 | 0.337 | 0.206 |
+| add_game | 0.169 | 0.603 | 0.323 |
+| clock | 0.540 | 1.348 | 1.116 |
+| host | 0.077 | 0.324 (falls back) | 0.359 (falls back) |
+| start | 0.368 | 1.236 (falls back) | 1.373 (falls back) |
+| all 1378 ticks | 365 ms | 641 ms | 458 ms |
+
+`host` and `start` bail in both kinds (their hashing leaves 63 bits) and
+fall back to `cst_tick` from a state with no incremental carry, about 130 ms
+of `m`'s 458; without them `m` is about the incremental tick's total. Every
+generated tick of a 20x6 run under `FZ_INCR=check` equals `tick`.
+
+bench/app.ol through the server (par.sh, todos 1000, workers 1, SQLite;
+medians of 3): default 1073 / 872 req/s (0% / 10% POST), `h` 3589 / 2123,
+`m` 3133 / 1915. `m` pays for its flags and carried head tables, and its
+copy relations are merged rather than updated in place.
+
