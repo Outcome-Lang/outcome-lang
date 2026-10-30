@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof)
+ (modules :standard \ parload parcpu parcheck fzprof tbench)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook))
 
@@ -37,3 +37,11 @@
 (rule
  (targets gen_report.ml)
  (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/report.ol %{targets})))
+
+; terminol's ticks as ol-desktop runs them (tbench.ml), with a high-resolution clock
+(executable
+ (name tbench)
+ (modules tbench)
+ (foreign_stubs (language c) (names tbench_clock))
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc olart unix))
