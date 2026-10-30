@@ -85,3 +85,10 @@ between ticks).
 
 - Measure W against real ticks (work counts) on the examples.
 - Update `LANGUAGE.md`; merge into `main`.
+
+Status (2026-10-30): the port to main's compiled evaluator is integrated into
+`codex/future-work-20261030` (including main's b4cc019). LANGUAGE.md describes
+the bounds and trusted runtime switches. `limit_checks.ml` measures the extracted
+cost functions on 50 cold/carried capped-todo ticks: maximum 1,428 modeled work
+units, below W = 984,920. This is a small regression workload, not a general
+wall-clock calibration or a measurement of every example.

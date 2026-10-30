@@ -229,8 +229,14 @@ The largest items:
    ticks (state map and derived facts kept across ticks, unchanged strata skipped, the
    next state as a delta) are proved against `tick` (`IncrProof.itick_spec`,
    research_notes/incremental_evaluation.md) and on by default. Next: fact-level
-   deltas inside strata.
-2. **More platform:** cookies, sessions and headers. Outbound HTTP's contracts
+   recursive deltas and partitioned primary storage. Non-recursive computed heads
+   and single-rule aggregates now have proved fact/group maintenance (`Ivm.v`).
+2. **Platform:** cookies, sessions and headers are implemented. Outbound HTTP's contracts
    (`theories/Flow.v`) are proved about ticks that commit; only `--sandbox` keeps
    rollbacks from depending on secrets (see LANGUAGE.md).
-3. **The proxy, proved** across ticks, and runs as ITrees.
+3. **The proxy:** `examples/ProxyProof.v` proves across arbitrary runs that
+   every response refers to a request forwarded on an earlier tick. Eventual
+   responses still require an upstream/timeout assumption; an ITree model is open.
+
+The source-by-source status, including unfinished research milestones, is in
+[the future-work audit](docs/future-work-audit.md).

@@ -1229,6 +1229,11 @@ sends requests of every kind through one.
 
 ### WebSockets
 
+In a sandbox, browser upgrades must supply exactly one `Origin` matching the request's `Host`,
+including its port, with an HTTP or HTTPS scheme. Foreign origins, `null`, paths,
+user information and duplicate Origin/Host fields are rejected. Native clients may
+omit Origin. This is an origin check, not client authentication.
+
 A GET with `Upgrade: websocket` (any path) opens a connection, if the program declares
 `ws_msg`. Each event on a connection is one tick, and the connection is named by the id
 of the tick that opened it:
@@ -1886,8 +1891,11 @@ so only send a secret to an endpoint you trust with it.
 
 In a sandbox, the operator gives each secret for one host: `ol run --sandbox --secret
 ANSWER_KEY=api.example.com`. A contract that uses a secret it was not given, or uses it
-for another host, is refused. `ol check` lists every header and secret each contract
-uses.
+for another host, is refused. The net port independently checks the grant before
+reading the environment variable. Hosts are compared case-insensitively, including
+an explicit port: a grant for api.example.com does not grant api.example.com:8443.
+User information in the URL is refused. An explicit empty grant map allows no secrets.
+`ol check` lists every header and secret each contract uses.
 
 The contract says what a request may depend on, in terms of sources:
 
@@ -1908,6 +1916,12 @@ because it would allow every field, a password field as much as the question. A 
 sends, is never a source: name what may leave with a typed message (`from client ...`) or
 one word (`ws_arg.arg[pos = 1]`). Any other input relation can be split the same way, by
 naming one of its string or integer columns (`chat.text[room = "lobby"]`).
+
+In a sandbox, a message from the program's client may repeat anything the server sent
+to it. A contract naming that message must therefore also allow the sources of every
+client-visible message, shared relation (including its visibility), HTTP response and
+redirect. The verified flow checker checks these sinks too. This conservative rule
+does not inspect the client's code to distinguish a user's input from echoed data.
 
 A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
 that reads the relation with a variable in that column (`form(rid, k, v)`) may read any
@@ -1980,7 +1994,9 @@ requests:
 - Its pages can only load from, connect to and submit to its own server. Every response
   carries a Content-Security-Policy (`default-src 'self'`, no inline scripts,
   `form-action 'self'`, and the `sandbox` directive, which stops meta refresh and popups)
-  and `X-Content-Type-Options: nosniff`. The browser enforces both.
+  and `X-Content-Type-Options: nosniff`. It also sends
+  `X-DNS-Prefetch-Control: off` and `Referrer-Policy: no-referrer`; a program
+  cannot override these headers. The browser enforces these policies.
 - The only scripts are the platform's own, `ol.js` and `ol-dom.js`. The platform refuses a
   response with a script content type (500), and nosniff keeps a script tag from running
   anything else.

@@ -95,6 +95,15 @@ the page).
 
 ## Limits, and what is left
 
+Status update (2026-10-30): item 2's non-recursive maintenance, including computed
+heads and single-rule `collect` groups, is proved in `Ivm.v`/`IvmTick.v` and
+available with `OL_IVM=1`. Item 4's storage, key and sharing delta paths exist
+(`Carried.v`, `Storage.write_delta`, `Replica.v`); full-state materialization
+has not disappeared everywhere. The partition-local frame lemma and
+`pl_tick_correct` below are now proved in `PLocal.v`. The remaining storage,
+recursive delta and per-stratum partition proposals are still open. See
+[the audit](../docs/future-work-audit.md) for the consolidated status.
+
 1. Relation entries are sorted lists: a changed relation costs O(|R|) (a merge, and a
    first-key index rebuilt when next read). This is what is left of todo-post-1000.
    Next: entries as verified balanced trees of facts (first-key lookup is a range of the

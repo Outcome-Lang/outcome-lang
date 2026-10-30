@@ -102,9 +102,11 @@ epoch 7, where all 15 runs were solved and all used routes.
 
 ## Open items
 
-- Teach the checker that `length(x) >= 0`, so `length(x) == 0` covers the
-  other case.
-- A better hint when a reply reads a `collect` view without its route view.
+- Done (2026-10-30): the verified checker knows both `length(x) >= 0` and
+  `len(x) >= 0` (`Props.length_cons_ok`). Empty/nonempty reply coverage
+  and rejection of an unjustified strict-positive claim are tested.
+- Done (2026-10-30): a reply reading a `collect` view without its route view
+  names the missing route and the missing-group case in its diagnostic.
 - Possibly carry `int` path values in `#bad` (models typed ids as `str` to
   keep them).
 - Measure `route_exclusions` (epoch 8).

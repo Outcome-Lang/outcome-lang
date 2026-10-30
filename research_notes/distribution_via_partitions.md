@@ -1,7 +1,8 @@
 # Distribution through partitions: notes
 
-Not started; parked while performance work comes first (2026-10-24). These notes say
-how partitions could scale out to a proved distributed runtime, and what is missing.
+These notes describe the sharded-runtime proposal (2026-10-24). Remote workers already
+exist; they do not shard state. A state-commutation theorem was added on 2026-10-30;
+the remaining model and runtime steps below are still open.
 
 ## What already carries over
 
@@ -21,10 +22,12 @@ how partitions could scale out to a proved distributed runtime, and what is miss
 
 ## The missing lemma
 
-Local ticks on disjoint partitions commute (there is no such lemma in Partition.v or
-Parallel.v yet; it should follow from `tick_decompose`). Then any run that keeps each
-partition's own order equals some serial run: Calvin-style deterministic serial
-equivalence, which is what lets shards run independently.
+`Commutation.local_ticks_commute` now proves state commutation from `tick_part`,
+with explicit, disjoint write sets. Both ticks must preserve global state and
+partitions outside their write set, before and after the other tick. Locality alone
+does not imply this: a local rule can update every partition even with no inputs.
+The scheduler still needs to establish these frame conditions and account for output
+ordering. The theorem does not establish message delivery or a replicated-log protocol.
 
 ## Hard parts
 
