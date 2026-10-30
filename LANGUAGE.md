@@ -2309,6 +2309,46 @@ declaration is allowed: list every partitioned relation in it`, `unknown relatio
 outputs follow from their rules)`, `R has no column l to partition it by`, `R's column
 l is str, but S's is int: a partition column has one type`.
 
+## Integer range joins
+
+The default incremental evaluator automatically uses a uniform grid for a
+one- or two-dimensional range join of this form:
+
+```ol
+nearby(q, id) :- search(q, cx, cy, radius), point(id, x, y),
+  x >= cx - radius, x <= cx + radius,
+  y >= cy - radius, y <= cy + radius.
+```
+
+The lower and upper guards for each column must be adjacent, immediately
+after the scanned atom. Either guard order works, and `<`/`>` work as well
+as `<=`/`>=`. The coordinate must be newly bound by that atom. Bounds may be
+constants or arithmetic on variables already bound before the atom. Up to
+two consecutive pairs are indexed; any further guards are still evaluated.
+For a circular neighborhood, add the squared-distance guard shown in
+[`examples/range/nearby.ol`](examples/range/nearby.ol).
+
+Cells are 32 integer units wide on each axis, with floor division for
+negative coordinates. Queries fetch intersecting cells and then check the
+original guards, so cell boundaries do not change the answer. Coordinates
+and bound arithmetic remain arbitrary-precision integers. A box needing
+more than 4,096 cells falls back to a scan before enumerating those cells.
+
+The grid is built once per resolved rule evaluation and reused across its
+outer rows. It is rebuilt on the next evaluation, so moves and deletions
+cannot leave stale entries. This optimization runs on the carried relation-id
+path after the initial cold tick. First-key lookups, recursive saturation,
+`OL_IVM=1`, generated native code, partition-local evaluation, and sandboxed
+evaluation retain their existing access paths. There is no new declaration
+or runtime flag.
+
+The bucket implementation and planner transformation are proved in
+`theories/Grid.v` and `theories/GridPlan.v`. `grid_rexec_eq` establishes
+exact list equality with the ordinary evaluator, preserving order and
+duplicates as well as membership. `IdMap.plan_out_i_ag` carries this through
+the existing tick proof. `runtime/test/grid_agrees.ml` checks extraction,
+planner selection, changing state, and sparse-query candidate reduction.
+
 ## What is trusted
 
 | part | status |
@@ -2359,6 +2399,7 @@ l is str, but S's is int: a partition column has one type`.
 | each connection's share of a tick's changes, computed once for all connections (`Share.share_all`: each scoped relation diffed once with `rel_prep`, each connection's scope found once per scope relation with `conn_scope`, the diff routed with `conn_sync`, falling back to the definition on states `sorted_b` rejects, skipping a relation whose diff is empty while its scope relation is unchanged): the same messages, in the same order, as each connection's `sync_texts` of the open relations and of its `scoped` views, for all states | proved in Rocq (`Share.share_all_correct`, built on `Replica.conn_sync_correct`), extracted to OCaml |
 | interning the shared relations' names and pairing `share_all`'s results with the connection numbers (`Server.share_texts`) | trusted, small; `runtime/test/share_agrees.ml` also checks the whole against the definition on 20k random ticks |
 | incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
+| integer grid range joins on the carried relation-id path | proved in Rocq (`GridPlan.grid_rexec_eq`, exact list equality; integrated through `IdMap.plan_out_i_ag`), extracted directly to OCaml without a new trusted realization; see Integer range joins above |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
 | the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 

@@ -31,6 +31,7 @@ left untouched; its cross-project suggestions are accounted for below.
 | compiled_evaluation / codegen index follow-up | Integrated CIx: generated ticks maintain a per-relation index from their deltas, so row/key lookups no longer scan the whole state list. The carry invariant and generated-server proofs still build. |
 | incremental_evaluation §2 | Integrated proved computed-head maintenance and single-rule aggregate maintenance by affected group, with candidate-count fallback. Direct tests compare 753 transitions with full evaluation, including deletion, negation and duplicate derivations. IVM remains opt-in. |
 | Incremental comparison cost | Integrated the physical-identity fast path for fact comparison. Agreement tests cover 200,000 pairs, copies and self-comparisons. Updated affected cost and GIR proofs. |
+| where_ol_fits range-index proposal (follow-up) | Added proved integer grid buckets and automatic one-/two-dimensional range-guard access paths in the carried relation-id evaluator. `GridPlan.grid_rexec_eq` proves exact list equality, including ordering and duplicates. Grids are rebuilt per rule evaluation; other evaluator paths and a persistent grid cache are not part of this change. See LANGUAGE.md, Integer range joins. |
 | llm-ergonomics open items | The verified arithmetic checker knows byte and character lengths are nonnegative. Empty/nonempty reply coverage proves; strict-positive length claims still fail. |
 | llm-ergonomics open items | A reply reading collect without its route gets a specific diagnostic naming the missing route and absent-group case. |
 | distribution_via_partitions §“missing lemma” | Added Commutation.local_ticks_commute. It proves state commutation with disjoint write sets and explicit preservation of globals and untouched partitions. The scheduler must establish those frames; locality alone is insufficient. |
@@ -69,18 +70,22 @@ left untouched; its cross-project suggestions are accounted for below.
 | EGRESS_TODO | Interactive browser policy checks, the more precise alternative of analyzing client flow, and merging the resulting branch into main. The isolated worktree is committed and reviewable; main was not changed. |
 | STATIC_BOUNDS_PLAN | Cost measurements across the broader example suite and real-time calibration. The new modeled-cost regression is intentionally a small, bounded workload. |
 | Novelty review, follow-up notes, RESEARCH | Empirical Z3/Ivy/lemma-guesser comparisons, monitor-frequency measurements, a CertiCoq-Wasm evaluation or documented adoption decision, missing literature checks and publication wording. These are research/evaluation tasks, not implemented compiler features; historical external-status claims were not refreshed. |
-| Original untracked where_ol_fits.md | Runtime row/cost limits now have implementations. Compile-process isolation, control-plane rate limits/logging, policy library and host integration, module contracts, rational/float semantics, range/vectorized queries, SQL/DuckDB export, Rust/Python bindings, browser arena and renderer/terminol product suggestions remain separate work. The note refers to other branches/projects as well as this language. |
+| Original untracked where_ol_fits.md | Runtime row/cost limits and the integer grid range-join path above now have implementations. Compile-process isolation, control-plane rate limits/logging, policy library and host integration, module contracts, rational/float semantics, vectorized queries, SQL/DuckDB export, Rust/Python bindings, browser arena and renderer/terminol product suggestions remain separate work. The note refers to other branches/projects as well as this language. |
 
 ## Verification
 
 - Full Rocq build and extraction; no Admitted or new axioms. The new length,
-  aggregate, commutation and proxy results print “Closed under the global context”.
+  aggregate, commutation, proxy and grid results print “Closed under the global context”.
   The sandbox theorem retains the existing ids_on boolean parameter and its explicit
   ids_on = false premise; the runtime disables that path in a sandbox.
 - Default OCaml 5.3 runtime suite, including generated-code comparisons, rollback,
   state restoration, remote/parallel ticks, storage, egress and failover.
 - OL_IVM=1 incremental agreement, aggregate and fuzz suites.
 - Direct maintenance test: 753 transitions; fact comparator: 200,000 pairs.
+- Grid follow-up: 720 exact rule comparisons, 50 ticks with moving/deleted points
+  and reloads, large/negative coordinates, strict bounds, malformed/duplicate rows,
+  and cell-enumeration fallbacks. A sparse lookup visits 1 of 10,000 rows; the
+  benchmark reports construction plus query time without imposing a timing threshold.
 - Sandbox cost model: 50 ticks; maximum 1,428 <= 984,920 modeled work units.
 - HTTP references: bookmarks 35/35, polls 34/34, inventory 37/37,
   reservations 36/36, tickets 34/34 (176/176).

@@ -149,6 +149,10 @@ module OrderedTypeFacts :
 
 module Nat :
  sig
+  val add : int -> int -> int
+
+  val mul : int -> int -> int
+
   val sub : int -> int -> int
 
   val ltb : int -> int -> bool
@@ -158,6 +162,8 @@ module Nat :
   val max : int -> int -> int
 
   val min : int -> int -> int
+
+  val pow : int -> int -> int
 
   val divmod : int -> int -> int -> int -> int * int
 
@@ -6067,6 +6073,95 @@ val citick_go_ivm :
 val citick_ivm :
   cplan -> rmap option -> int -> pstate -> db ->
   ((((pstate * db) * db) * db) * rmap option) option
+
+type grid_map = value list VMap.t
+
+val grid_get : grid_map -> value -> value list
+
+val grid_build_from : (value -> value) -> value list -> grid_map -> grid_map
+
+val grid_build : (value -> value) -> value list -> grid_map
+
+val grid_pick : grid_map -> value list -> value list
+
+val grid_payload : value -> value
+
+val grid_width : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val grid_cell : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val grid_key : Big_int_Z.big_int -> Big_int_Z.big_int list -> value
+
+val grid_cell_limit : int
+
+val grid_axis :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int list option
+
+val grid_box :
+  Big_int_Z.big_int -> (Big_int_Z.big_int * Big_int_Z.big_int) list -> value
+  list option
+
+val grid_outer : int -> cexpr -> cexpr option
+
+val grid_nbinds : colop list -> int
+
+val grid_binds : colop list -> value list -> value list option
+
+type grid_half = { gh_slot : int; gh_expr : cexpr; gh_strict : bool }
+
+val grid_lower : int -> cexpr -> grid_half option
+
+val grid_upper : int -> cexpr -> grid_half option
+
+val grid_low : grid_half -> value list -> Big_int_Z.big_int option
+
+val grid_high : grid_half -> value list -> Big_int_Z.big_int option
+
+type grid_dim = grid_half * grid_half
+
+val grid_pair1 : int -> cexpr -> cexpr -> grid_dim option
+
+val grid_pair : int -> cexpr -> cexpr -> grid_dim option
+
+val grid_hints : int -> int -> rstep list -> grid_dim list
+
+val grid_limits :
+  grid_dim list -> value list -> (Big_int_Z.big_int * Big_int_Z.big_int) list
+  option
+
+val grid_points : grid_dim list -> value list -> Big_int_Z.big_int list option
+
+val grid_fact : fact -> value
+
+val grid_unfact : value -> fact
+
+val grid_row_key : colop list -> grid_dim list -> value -> value
+
+val grid_encode_tags : db -> Big_int_Z.big_int -> value list -> value list
+
+val grid_tagged_facts : db -> value list
+
+val grid_table : colop list -> grid_dim list -> db -> grid_map
+
+val grid_lookup :
+  colop list -> grid_dim list -> db -> grid_map -> value list -> db
+
+type grid_access = { ga_cols : colop list; ga_hints : grid_dim list;
+                     ga_rows : db; ga_map : grid_map }
+
+val grid_access_of : rstep -> rstep list -> grid_access option
+
+val grid_prepare : rstep list -> (rstep * grid_access option) list
+
+val grid_exec :
+  (rstep * grid_access option) list -> value list -> value list list
+
+val grid_wanted : rstep list -> bool
+
+val grid_rexec : rstep list -> value list -> value list list
+
+val grid_plan_out : rmap -> prule -> db
 
 module NatOTF :
  sig

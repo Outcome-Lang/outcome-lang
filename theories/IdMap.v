@@ -19,7 +19,7 @@
 From Stdlib Require Import String List Bool Lia Setoid.
 From Stdlib Require FMapAVL FMapFacts Orders.
 From Stdlib Require Import SetoidList.
-From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan IvmTick.
+From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan IvmTick GridPlan.
 Import ListNotations.
 
 (** ** Maps over [nat] *)
@@ -338,12 +338,16 @@ Definition iresolve (T : itab) (M : imap) (p : list istep) : list rstep :=
                  | IIn e => RIn e
                  end) p.
 
+(** Resolved range joins use uniform grids, built once per rule evaluation
+    and reused across outer rows. [grid_rexec_eq] preserves list order and
+    duplicates, so all the agreement theorems below remain exact equalities.
+    The sandbox's cost-bounded path on names still uses [Plan.rexec]. *)
 Definition plan_out_i (T : itab) (M : imap) (ipr : iprule) : db :=
   match pr_copy (ipr_pr ipr) with
   | Some (x, n) => filter (fun f => PeanoNat.Nat.eqb (length (snd f)) n) (ientry_facts (ilook T M x (ipr_copy ipr)))
   | None =>
       let rp := iresolve T M (ipr_steps ipr) in
-      if rp_empty rp then [] else heads_out (ipr_pr ipr) (rexec rp [])
+      if rp_empty rp then [] else heads_out (ipr_pr ipr) (grid_rexec rp [])
   end.
 
 Lemma plan_out_i_ag : forall T0 T M m pr, tab_ext T0 T -> iag T M m ->
@@ -352,7 +356,8 @@ Proof.
   intros T0 T M m pr Hx HA. unfold plan_out_i, plan_out, iprule_of. cbn [ipr_pr ipr_steps ipr_copy].
   destruct (pr_copy pr) as [[x n]|] eqn:Ec.
   - f_equal. unfold rm_get. rewrite (ilook_ag T0 T M m x Hx HA). reflexivity.
-  - replace (iresolve T M (map (istep_of T0) (pr_plan pr))) with (resolve_plan m (pr_plan pr)); [reflexivity |].
+  - rewrite grid_rexec_eq.
+    replace (iresolve T M (map (istep_of T0) (pr_plan pr))) with (resolve_plan m (pr_plan pr)); [reflexivity |].
     unfold iresolve, resolve_plan. rewrite map_map. apply map_ext.
     intros [r k os | r k os | e | e | e]; cbn [istep_of]; rewrite ?(ilook_ag T0 T M m r Hx HA); reflexivity.
 Qed.

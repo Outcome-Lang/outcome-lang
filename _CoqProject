@@ -36,6 +36,8 @@ theories/Incr.v
 theories/IncrProof.v
 theories/Ivm.v
 theories/Plan.v
+theories/Grid.v
+theories/GridPlan.v
 theories/IvmTick.v
 theories/IdMap.v
 theories/IncrState.v

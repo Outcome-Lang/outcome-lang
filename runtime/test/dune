@@ -4,6 +4,12 @@
 
  (libraries oc_core zarith unix ollang olc))
 
+; Proved grid range joins, planner selection and changing state.
+(test
+ (name grid_agrees)
+ (modules grid_agrees)
+ (libraries oc_core zarith ollang unix))
+
 ; Directly exercise maintained groups and computed heads.
 (test
  (name ivm_groups)

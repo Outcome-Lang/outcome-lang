@@ -214,6 +214,22 @@ module OrderedTypeFacts =
 
 module Nat =
  struct
+  (** val add : int -> int -> int **)
+
+  let rec add n0 m =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> m)
+      (fun p -> Stdlib.Int.succ (add p m))
+      n0
+
+  (** val mul : int -> int -> int **)
+
+  let rec mul n0 m =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> 0)
+      (fun p -> add m (mul p m))
+      n0
+
   (** val sub : int -> int -> int **)
 
   let rec sub n0 m =
@@ -258,6 +274,14 @@ module Nat =
         (fun m' -> Stdlib.Int.succ (min n' m'))
         m)
       n0
+
+  (** val pow : int -> int -> int **)
+
+  let rec pow n0 m =
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> Stdlib.Int.succ 0)
+      (fun m0 -> mul n0 (pow n0 m0))
+      m
 
   (** val divmod : int -> int -> int -> int -> int * int **)
 
@@ -20724,6 +20748,477 @@ let citick_ivm cp po fuel ps inputs =
         | Some p -> Some (p, None)
         | None -> None)
 
+type grid_map = value list VMap.t
+
+(** val grid_get : grid_map -> value -> value list **)
+
+let grid_get m k =
+  match VMap.find k m with
+  | Some vs -> vs
+  | None -> []
+
+(** val grid_build_from :
+    (value -> value) -> value list -> grid_map -> grid_map **)
+
+let rec grid_build_from key1 vs m =
+  match vs with
+  | [] -> m
+  | v :: vs' ->
+    grid_build_from key1 vs'
+      (VMap.add (key1 v) (v :: (grid_get m (key1 v))) m)
+
+(** val grid_build : (value -> value) -> value list -> grid_map **)
+
+let grid_build key1 vs =
+  grid_build_from key1 vs VMap.empty
+
+(** val grid_pick : grid_map -> value list -> value list **)
+
+let grid_pick m ks =
+  canon (flat_map (grid_get m) ks)
+
+(** val grid_payload : value -> value **)
+
+let grid_payload = function
+| VPair (_, x) -> x
+| _ -> VUnit
+
+(** val grid_width : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let grid_width w =
+  Z.max Big_int_Z.unit_big_int w
+
+(** val grid_cell :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let grid_cell w z0 =
+  Z.div z0 (grid_width w)
+
+(** val grid_key : Big_int_Z.big_int -> Big_int_Z.big_int list -> value **)
+
+let grid_key w zs =
+  list_to_value (map (fun z0 -> VInt (grid_cell w z0)) zs)
+
+(** val grid_cell_limit : int **)
+
+let grid_cell_limit =
+  Nat.pow (Stdlib.Int.succ (Stdlib.Int.succ 0)) (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))
+
+(** val grid_axis :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int list option **)
+
+let grid_axis w lo hi =
+  let a = grid_cell w lo in
+  let count = Z.add (Z.sub (grid_cell w hi) a) Big_int_Z.unit_big_int in
+  if Z.leb count (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       Big_int_Z.unit_big_int))))))))))))
+  then Some
+         (map (fun n0 -> Z.add a (Big_int_Z.big_int_of_int n0))
+           (seq 0 (Z.to_nat count)))
+  else None
+
+(** val grid_box :
+    Big_int_Z.big_int -> (Big_int_Z.big_int * Big_int_Z.big_int) list ->
+    value list option **)
+
+let rec grid_box w = function
+| [] -> Some (VNil :: [])
+| p :: bs' ->
+  let (lo, hi) = p in
+  (match grid_axis w lo hi with
+   | Some zs ->
+     (match grid_box w bs' with
+      | Some ks ->
+        if (<=) (mul (length zs) (length ks)) grid_cell_limit
+        then Some
+               (flat_map (fun z0 -> map (fun k -> VCons ((VInt z0), k)) ks)
+                 zs)
+        else None
+      | None -> None)
+   | None -> None)
+
+(** val grid_outer : int -> cexpr -> cexpr option **)
+
+let rec grid_outer n0 = function
+| CVar i -> if (<=) n0 i then Some (CVar (sub i n0)) else None
+| CConst v -> Some (CConst v)
+| CUn (op, a) -> option_map (fun x -> CUn (op, x)) (grid_outer n0 a)
+| CBin (op, a, b) ->
+  (match grid_outer n0 a with
+   | Some a' ->
+     (match grid_outer n0 b with
+      | Some b' -> Some (CBin (op, a', b'))
+      | None -> None)
+   | None -> None)
+| _ -> None
+
+(** val grid_nbinds : colop list -> int **)
+
+let grid_nbinds os =
+  length (filter (fun o -> match o with
+                           | OBind -> true
+                           | _ -> false) os)
+
+(** val grid_binds : colop list -> value list -> value list option **)
+
+let rec grid_binds os vs =
+  match os with
+  | [] -> (match vs with
+           | [] -> Some []
+           | _ :: _ -> None)
+  | o :: os' ->
+    (match vs with
+     | [] -> None
+     | v :: vs' ->
+       (match grid_binds os' vs' with
+        | Some tail ->
+          Some (app tail (match o with
+                          | OBind -> v :: []
+                          | _ -> []))
+        | None -> None))
+
+type grid_half = { gh_slot : int; gh_expr : cexpr; gh_strict : bool }
+
+(** val grid_lower : int -> cexpr -> grid_half option **)
+
+let grid_lower n0 = function
+| CBin (op, a, b) ->
+  (match b with
+   | CVar i ->
+     (match op with
+      | OLt ->
+        if Nat.ltb i n0
+        then (match grid_outer n0 a with
+              | Some a' ->
+                Some { gh_slot = i; gh_expr = a'; gh_strict =
+                  (match op with
+                   | OLt -> true
+                   | _ -> false) }
+              | None -> None)
+        else None
+      | OLe ->
+        if Nat.ltb i n0
+        then (match grid_outer n0 a with
+              | Some a' ->
+                Some { gh_slot = i; gh_expr = a'; gh_strict =
+                  (match op with
+                   | OLt -> true
+                   | _ -> false) }
+              | None -> None)
+        else None
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val grid_upper : int -> cexpr -> grid_half option **)
+
+let grid_upper n0 = function
+| CBin (op, a, b) ->
+  (match a with
+   | CVar i ->
+     (match op with
+      | OLt ->
+        if Nat.ltb i n0
+        then (match grid_outer n0 b with
+              | Some b' ->
+                Some { gh_slot = i; gh_expr = b'; gh_strict =
+                  (match op with
+                   | OLt -> true
+                   | _ -> false) }
+              | None -> None)
+        else None
+      | OLe ->
+        if Nat.ltb i n0
+        then (match grid_outer n0 b with
+              | Some b' ->
+                Some { gh_slot = i; gh_expr = b'; gh_strict =
+                  (match op with
+                   | OLt -> true
+                   | _ -> false) }
+              | None -> None)
+        else None
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val grid_low : grid_half -> value list -> Big_int_Z.big_int option **)
+
+let grid_low h sv =
+  match ceval sv h.gh_expr with
+  | Some v ->
+    (match v with
+     | VInt z0 ->
+       Some (if h.gh_strict then Z.add z0 Big_int_Z.unit_big_int else z0)
+     | _ -> None)
+  | None -> None
+
+(** val grid_high : grid_half -> value list -> Big_int_Z.big_int option **)
+
+let grid_high h sv =
+  match ceval sv h.gh_expr with
+  | Some v ->
+    (match v with
+     | VInt z0 ->
+       Some (if h.gh_strict then Z.sub z0 Big_int_Z.unit_big_int else z0)
+     | _ -> None)
+  | None -> None
+
+type grid_dim = grid_half * grid_half
+
+(** val grid_pair1 : int -> cexpr -> cexpr -> grid_dim option **)
+
+let grid_pair1 n0 a b =
+  match grid_lower n0 a with
+  | Some lo ->
+    (match grid_upper n0 b with
+     | Some hi -> if (=) lo.gh_slot hi.gh_slot then Some (lo, hi) else None
+     | None -> None)
+  | None -> None
+
+(** val grid_pair : int -> cexpr -> cexpr -> grid_dim option **)
+
+let grid_pair n0 a b =
+  match grid_pair1 n0 a b with
+  | Some h -> Some h
+  | None -> grid_pair1 n0 b a
+
+(** val grid_hints : int -> int -> rstep list -> grid_dim list **)
+
+let rec grid_hints fuel n0 p =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun fuel' ->
+    match p with
+    | [] -> []
+    | r :: l0 ->
+      (match r with
+       | RIf a ->
+         (match l0 with
+          | [] -> []
+          | r0 :: p' ->
+            (match r0 with
+             | RIf b ->
+               (match grid_pair n0 a b with
+                | Some h -> h :: (grid_hints fuel' n0 p')
+                | None -> [])
+             | _ -> []))
+       | _ -> []))
+    fuel
+
+(** val grid_limits :
+    grid_dim list -> value list -> (Big_int_Z.big_int * Big_int_Z.big_int)
+    list option **)
+
+let rec grid_limits hs sv =
+  match hs with
+  | [] -> Some []
+  | g :: hs' ->
+    let (lo, hi) = g in
+    (match grid_low lo sv with
+     | Some l0 ->
+       (match grid_high hi sv with
+        | Some u ->
+          (match grid_limits hs' sv with
+           | Some bs -> Some ((l0, u) :: bs)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+
+(** val grid_points :
+    grid_dim list -> value list -> Big_int_Z.big_int list option **)
+
+let rec grid_points hs pre0 =
+  match hs with
+  | [] -> Some []
+  | g :: hs' ->
+    let (lo, _) = g in
+    (match nth_error pre0 lo.gh_slot with
+     | Some v ->
+       (match v with
+        | VInt z0 ->
+          (match grid_points hs' pre0 with
+           | Some zs -> Some (z0 :: zs)
+           | None -> None)
+        | _ -> None)
+     | None -> None)
+
+(** val grid_fact : fact -> value **)
+
+let grid_fact f =
+  VPair ((VStr (fst f)), (list_to_value (snd f)))
+
+(** val grid_unfact : value -> fact **)
+
+let grid_unfact = function
+| VPair (a, vs) -> (match a with
+                    | VStr r -> (r, (elems vs))
+                    | _ -> ("", []))
+| _ -> ("", [])
+
+(** val grid_row_key : colop list -> grid_dim list -> value -> value **)
+
+let grid_row_key os hs v =
+  match grid_binds os (snd (grid_unfact v)) with
+  | Some pre0 ->
+    (match grid_points hs pre0 with
+     | Some zs ->
+       grid_key (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) zs
+     | None -> VUnit)
+  | None -> VUnit
+
+(** val grid_encode_tags :
+    db -> Big_int_Z.big_int -> value list -> value list **)
+
+let rec grid_encode_tags fs n0 acc =
+  match fs with
+  | [] -> acc
+  | f :: fs' ->
+    grid_encode_tags fs' (Z.add n0 Big_int_Z.unit_big_int) ((VPair ((VInt
+      n0), (grid_fact f))) :: acc)
+
+(** val grid_tagged_facts : db -> value list **)
+
+let grid_tagged_facts fs =
+  rev_append (grid_encode_tags fs Big_int_Z.zero_big_int []) []
+
+(** val grid_table : colop list -> grid_dim list -> db -> grid_map **)
+
+let grid_table os hs fs =
+  grid_build (fun t0 -> grid_row_key os hs (grid_payload t0))
+    (grid_tagged_facts fs)
+
+(** val grid_lookup :
+    colop list -> grid_dim list -> db -> grid_map -> value list -> db **)
+
+let grid_lookup _ hs fs m sv =
+  match grid_limits hs sv with
+  | Some bs ->
+    (match grid_box (Big_int_Z.mult_int_big_int 2
+             (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             Big_int_Z.unit_big_int))))) bs with
+     | Some ks ->
+       map (fun t0 -> grid_unfact (grid_payload t0)) (grid_pick m ks)
+     | None -> fs)
+  | None -> fs
+
+type grid_access = { ga_cols : colop list; ga_hints : grid_dim list;
+                     ga_rows : db; ga_map : grid_map }
+
+(** val grid_access_of : rstep -> rstep list -> grid_access option **)
+
+let grid_access_of st tail =
+  match st with
+  | RScan (_, e, k, os) ->
+    (match e with
+     | Some r0 ->
+       let (fs, _) = r0 in
+       (match k with
+        | KNone ->
+          (match grid_hints (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                   (grid_nbinds os) tail with
+           | [] -> None
+           | g :: l0 ->
+             let hs = g :: l0 in
+             Some { ga_cols = os; ga_hints = hs; ga_rows = fs; ga_map =
+             (grid_table os hs fs) })
+        | _ -> None)
+     | None -> None)
+  | _ -> None
+
+(** val grid_prepare : rstep list -> (rstep * grid_access option) list **)
+
+let rec grid_prepare = function
+| [] -> []
+| st :: tail -> (st, (grid_access_of st tail)) :: (grid_prepare tail)
+
+(** val grid_exec :
+    (rstep * grid_access option) list -> value list -> value list list **)
+
+let rec grid_exec p sv =
+  match p with
+  | [] -> sv :: []
+  | p0 :: tail ->
+    let (r0, acc) = p0 in
+    (match r0 with
+     | RScan (r, e, k, os) ->
+       let fs =
+         match acc with
+         | Some a -> grid_lookup a.ga_cols a.ga_hints a.ga_rows a.ga_map sv
+         | None -> ecands e sv r k
+       in
+       flat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> grid_exec tail sv'
+               | None -> [])
+         else []) fs
+     | RNot (r, e, k, os) ->
+       if existsb (matches_c r os sv) (ecands e sv r k)
+       then []
+       else grid_exec tail sv
+     | RLet e ->
+       (match ceval sv e with
+        | Some v -> grid_exec tail (v :: sv)
+        | None -> [])
+     | RIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b -> if b then grid_exec tail sv else []
+           | _ -> [])
+        | None -> [])
+     | RIn e ->
+       (match ceval sv e with
+        | Some l0 -> flat_map (fun v -> grid_exec tail (v :: sv)) (elems l0)
+        | None -> []))
+
+(** val grid_wanted : rstep list -> bool **)
+
+let rec grid_wanted = function
+| [] -> false
+| r :: tail ->
+  (match r with
+   | RScan (_, e, k, os) ->
+     (match e with
+      | Some _ ->
+        (match k with
+         | KNone ->
+           (match grid_hints (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                    (grid_nbinds os) tail with
+            | [] -> grid_wanted tail
+            | _ :: _ -> true)
+         | _ -> grid_wanted tail)
+      | None -> grid_wanted tail)
+   | _ -> grid_wanted tail)
+
+(** val grid_rexec : rstep list -> value list -> value list list **)
+
+let grid_rexec p sv =
+  if grid_wanted p then grid_exec (grid_prepare p) sv else rexec p sv
+
+(** val grid_plan_out : rmap -> prule -> db **)
+
+let grid_plan_out m pr =
+  match pr.pr_copy with
+  | Some p ->
+    let (x, n0) = p in
+    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+  | None ->
+    let rp = resolve_plan m pr.pr_plan in
+    if rp_empty rp then [] else heads_out pr (grid_rexec rp [])
+
 module NatOTF =
  struct
   type t = int
@@ -20886,7 +21381,7 @@ let plan_out_i t0 m ipr =
       (ientry_facts (ilook t0 m x ipr.ipr_copy))
   | None ->
     let rp = iresolve t0 m ipr.ipr_steps in
-    if rp_empty rp then [] else heads_out ipr.ipr_pr (rexec rp [])
+    if rp_empty rp then [] else heads_out ipr.ipr_pr (grid_rexec rp [])
 
 type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
