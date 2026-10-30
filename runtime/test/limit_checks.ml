@@ -75,6 +75,6 @@ let () =
           in
           if not has then failwith (decl ^ ": unexpected message " ^ m))
     [ ("limit request 2.\n", "only a state relation"); ("limit nothing 2.\n", "there is no relation");
-      ("limit todo 999999999999999999999999999.\n", "machine-sized") ];
+      ("limit todo 999999999999999999999999999.\n", "too large") ];
   Printf.printf "limit: a tick past a limit is caught; a limit lowers the tick bound (%s to %s); a limit on anything but the state is a compile error\n"
     (Big_int_Z.string_of_big_int free) (Big_int_Z.string_of_big_int capped)

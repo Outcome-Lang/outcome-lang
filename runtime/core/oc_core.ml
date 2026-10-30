@@ -11279,11 +11279,28 @@ let rec dedup0 = function
 | t0 :: l' ->
   let r = dedup0 l' in if existsb (tm_eqb t0) r then r else t0 :: r
 
+(** val length_cons : tm -> poly0 list **)
+
+let length_cons t0 = match t0 with
+| TUn (o, _) ->
+  (match o with
+   | OStrLen -> (pvar t0) :: []
+   | OCharLen -> (pvar t0) :: []
+   | _ -> [])
+| _ -> []
+
+(** val with_lengths : poly0 list -> poly0 list **)
+
+let with_lengths cs =
+  app cs
+    (flat_map (fun p -> flat_map (fun tk -> length_cons (fst tk)) (fst p)) cs)
+
 (** val fm_contra : aenv -> tm list list -> lit list -> bool **)
 
 let fm_contra g cls lits =
   let cs =
-    map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls))
+    with_lengths
+      (map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls)))
   in
   fm_run (dedup0 (flat_map (fun p -> map fst (fst p)) cs)) cs
 

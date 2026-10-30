@@ -1028,14 +1028,49 @@ Fixpoint dedup (l : list tm) : list tm :=
   | t :: l' => let r := dedup l' in if existsb (tm_eqb t) r then r else t :: r
   end.
 
+(** Both byte length and character length are natural numbers. This holds
+    even for [wz]'s default on an undefined term, so adding these constraints
+    requires no assumption about the type or evaluation of the argument. *)
+Definition length_cons (t : tm) : list poly :=
+  match t with
+  | TUn (OStrLen | OCharLen) _ => [pvar t]
+  | _ => []
+  end.
+
+Lemma length_cons_ok : forall V t, Forall (pholds V) (length_cons t).
+Proof.
+  intros V t. destruct t; cbn [length_cons]; try apply Forall_nil.
+  destruct o; cbn [length_cons]; try apply Forall_nil.
+  all: apply Forall_cons; [|apply Forall_nil].
+  all: unfold pholds, peval, pvar; cbn [fst snd psum];
+    unfold wz; cbn [tsem];
+    destruct (tsem V t) as [v|]; try destruct v;
+    cbn [eval_unop zof]; lia.
+Qed.
+
+Definition with_lengths (cs : list poly) : list poly :=
+  cs ++ flat_map (fun p => flat_map (fun tk => length_cons (fst tk)) (fst p)) cs.
+
+Lemma with_lengths_ok : forall V cs,
+  Forall (pholds V) cs -> Forall (pholds V) (with_lengths cs).
+Proof.
+  intros V cs H. unfold with_lengths. apply Forall_app. split; [exact H|].
+  apply Forall_forall. intros p Hp.
+  apply in_flat_map in Hp as [q [_ Hp]].
+  apply in_flat_map in Hp as [tk [_ Hp]].
+  pose proof (length_cons_ok V (fst tk)) as Hlen.
+  rewrite Forall_forall in Hlen. exact (Hlen p Hp).
+Qed.
+
 Definition fm_contra (G : aenv) (cls : list (list tm)) (lits : list lit) : bool :=
-  let cs := map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls) in
+  let cs := with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls)) in
   fm_run (dedup (flat_map (fun p => map fst (fst p)) cs)) cs.
 
 Lemma fm_contra_sound : forall G V lits, vtyped G V ->
   Forall (lit_holds V) lits -> fm_contra G (classes lits) lits = true -> False.
 Proof.
   intros G V lits HV H Hc. unfold fm_contra in Hc. eapply fm_run_sound; [| exact Hc].
+  apply with_lengths_ok.
   apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [q [<- Hq]].
   unfold pholds. rewrite peval_norm. apply in_app_or in Hq as [Hq | Hq].
   - apply in_flat_map in Hq as [l [Hl Hq]]. rewrite Forall_forall in H.

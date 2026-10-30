@@ -11,6 +11,38 @@ let has s sub =
   let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
   go 0
 
+let () =
+  List.iter
+    (fun op ->
+      let program cond =
+        Printf.sprintf
+          {|input ev(rid: int, s: str)
+output reply(rid: int, n: int)
+reply(rid, %s(s)) :- ev(rid, s).
+always reply(rid, n) => n %s.
+|} op cond
+      in
+      (match Elab.compile ~file:"length.ol" (program ">= 0") with
+       | _ -> ()
+       | exception Ast.Error (_, m) -> fail "%s nonnegativity: %s" op m);
+      (match Elab.compile ~file:"length.ol" (program "> 0") with
+       | _ -> fail "%s proved strictly positive for the empty string" op
+       | exception Ast.Error _ -> ());
+      let split =
+        Printf.sprintf
+          {|input ev(rid: int, s: str)
+output reply(rid: int, n: int)
+reply(rid, 0) :- ev(rid, s), %s(s) == 0.
+reply(rid, 1) :- ev(rid, s), %s(s) > 0.
+answers ev(rid) by reply(rid).
+|} op op
+      in
+      (match Elab.compile ~file:"length-split.ol" split with
+       | p -> if p.Elab.answers <> [] then fail "%s coverage left to run time" op
+       | exception Ast.Error (_, m) -> fail "%s empty/nonempty coverage: %s" op m))
+    [ "len"; "length" ];
+  print_endline "arith: byte and character lengths are nonnegative; empty/nonempty replies cover every input"
+
 let shop ~nonneg =
   Printf.sprintf
     {|input ev(rid: int, o: int, item: str, p: int)

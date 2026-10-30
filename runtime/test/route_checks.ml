@@ -116,6 +116,26 @@ let () =
   print_endline "route: clashing names, undecodable types and missing inputs are compile errors"
 ;;
 
+let () =
+  let source =
+    {|input request(rid: int, method: str, path: str)
+input segment(rid: int, pos: int, seg: str)
+output response(rid: int, status: int, ctype: str, body: str)
+state item(s: str)
+view rows(xs: list<str>)
+rows(collect(s)) :- item(s).
+route GET "/" => home.
+response(rid, 200, "text/plain", join(xs)) :- tick(rid), rows(xs).
+response(rid, 400, "text/plain", "bad") :- home#bad(rid).
+response(rid, 404, "text/plain", "missing") :- unrouted(rid).
+|}
+  in
+  (match Elab.compile ~file:"collect-route.ol" source with
+   | _ -> fail "a collect reply without its route compiled"
+   | exception Ast.Error (_, m) ->
+       if not (has m "collect view rows without route view home") then fail "collect route hint: %s" m);
+  print_endline "route: a collect reply without its route names the missing route in its diagnostic"
+
 (* A #bad fact carries the route's str path values, so a reply can look up
    what the request names (404 for a missing item before 400 for a bad
    amount); a route's view is one a tick, so an update of a value from it

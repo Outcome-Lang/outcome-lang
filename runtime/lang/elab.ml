@@ -6041,7 +6041,25 @@ let compile ?(file = "") (src : string) : program =
         rules
     in
     let lits = match C.answer_case cdecls props src k targets defs with Some (l, _) -> l | None -> [] in
-    unusable @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
+    let collect_hints =
+      if not (List.exists (function DRoute (_, _, _, name, _) -> name = src | _ -> false) written) then []
+      else
+        List.filter_map
+          (fun ((ra : C.rule), (rp : pos)) ->
+            if not (List.mem_assoc ra.C.head targets) || reads_other ra
+               || List.exists (function C.LPos (r, _) -> r = src | _ -> false) ra.C.body then None
+            else
+              List.find_map
+                (function
+                  | C.LPos (r, _) when List.exists (fun ((a : C.rule), _) -> a.C.head = r && a.C.ragg <> None) rules ->
+                      Some (Printf.sprintf
+                        "the rule at line %d reads collect view %s without route view %s; add %s(...) to its body and handle an empty collection's missing group"
+                        rp.line r src src)
+                  | _ -> None)
+                ra.C.body)
+          rules
+    in
+    unusable @ collect_hints @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
   in
   let div_report = if !proving then div_warnings cdecls props rules else [] in
   (* keep R.: the compiled program has the copy rule Keep.tick_keeps is about *)

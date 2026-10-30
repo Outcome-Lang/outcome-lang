@@ -4121,6 +4121,10 @@ val cls_cons : aenv -> tm list -> poly0 list
 
 val dedup0 : tm list -> tm list
 
+val length_cons : tm -> poly0 list
+
+val with_lengths : poly0 list -> poly0 list
+
 val fm_contra : aenv -> tm list list -> lit list -> bool
 
 val theory0 : aenv -> lit list -> bool
