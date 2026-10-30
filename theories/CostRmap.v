@@ -325,7 +325,7 @@ Qed.
 (** Indexing by the first two columns keeps the shape. *)
 Lemma cols_entry_shape : forall fs, kix_shape fs (cols_entry [0; 1] fs (build_kindex first_key fs)).
 Proof.
-  intros fs. unfold cols_entry. destruct (cols_pay fs (build_kindex first_key fs)); [right; left | right; right; reflexivity].
+  intros fs. unfold cols_entry. destruct (cols_pay fs (build_kindex first_key fs)); [right; left | left; reflexivity].
   unfold add_cols. destruct (build_kindex first_key fs) eqn:Eb; try reflexivity.
   exfalso. exact (build_kindex_cols _ _ _ _ Eb).
 Qed.
@@ -334,11 +334,7 @@ Lemma rm_wfs_index_cols1 : forall m r, rm_wfs m -> rm_wfs (rm_index_cols1 m (r, 
 Proof.
   intros m r W. unfold rm_index_cols1.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| | exact W].
-  - pose proof (W _ _ _ He) as Sh.
-    destruct ix as [t rest | l | b more]; [| | exact W];
-      (intros k fs' ki'; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k) as [Q|Q]; [| apply W];
-       intros E; injection E as <- <-;
-       destruct Sh as [Sh | [Sh | Sh]]; [rewrite Sh; apply cols_entry_shape | discriminate Sh | discriminate Sh]).
+  - exact W.
   - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [Q|Q]; [| apply W].
     intros E. injection E as <- <-. apply cols_entry_shape.
 Qed.

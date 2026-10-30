@@ -129,11 +129,7 @@ Definition rm_index_cols1_c (m : rmap) (rc : rel * list nat) : nat :=
   1 + find_c (VStr r) m +
   match RMap.find (VStr r) m with
   | Some (fs, None) => build_kindex_c first_key fs + cols_entry_c cs fs (build_kindex first_key fs) + add_c (VStr r) m
-  | Some (fs, Some ix) =>
-      match ix with
-      | IxCols _ _ => 1
-      | _ => cols_entry_c cs fs ix + add_c (VStr r) m
-      end
+  | Some (_, Some _) => 1
   | None => 0
   end.
 
@@ -251,9 +247,8 @@ Section Stratum.
     intros m [r cs] H. unfold rm_index_cols1.
     assert (Hr : forall e, RMap.find (VStr r) m = Some e -> In (VStr r) KS)
       by (intros e E; apply H, RMapF.in_find_iff; rewrite E; discriminate).
-    destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:E; try exact H.
-    - destruct ix; [apply keys_in_add; [exact H | exact (Hr _ eq_refl)] | apply keys_in_add; [exact H | exact (Hr _ eq_refl)] | exact H].
-    - apply keys_in_add; [exact H | exact (Hr _ eq_refl)].
+    destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:E; [exact H | | exact H].
+    apply keys_in_add; [exact H | exact (Hr _ eq_refl)].
   Qed.
 
   Lemma keys_in_index_cols : forall rcs m, keys_in KS m -> keys_in KS (rm_index_cols rcs m).
@@ -295,14 +290,7 @@ Section Stratum.
       pose proof (build_kindex_c_le (cols_key [0; 1]) fs (F + 5) Hv). cbn [length]. nia. }
     assert (8 * (nn + 1) * (F + 9) = 3 * (nn + 1) * (F + 6) + 3 * (nn + 1) * (F + 10) + (nn + 1) * (2 * F + 24)) by ring.
     destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:E; [| | lia].
-    - destruct (HF fs (Some ix) eq_refl) as [Hl HFs].
-      assert (Ce : ix = build_kindex first_key fs -> cols_entry_c [0; 1] fs ix <= 5 + 2 * nn + 7 * nn + 3 * (nn + 1) * (F + 10)).
-      { intros ->. pose proof (B1 fs HFs Hl). pose proof (kix_runs_c_build first_key fs).
-        unfold cols_entry_c, cols_pay_c. destruct (cols_pay fs (build_kindex first_key fs)); nia. }
-      destruct (W _ _ _ E) as [Sh | [Sh | Sh]]; [| subst ix; lia | subst ix; lia].
-      pose proof (Ce Sh) as C1. subst ix.
-      destruct (build_kindex first_key fs) eqn:Eb; [try rewrite Eb in C1; nia | try rewrite Eb in C1; nia |].
-      exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+    - lia.
     - destruct (HF fs None eq_refl) as [Hl HFs].
       pose proof (B0 fs HFs Hl). pose proof (B1 fs HFs Hl). pose proof (kix_runs_c_build first_key fs).
       unfold cols_entry_c, cols_pay_c. destruct (cols_pay fs (build_kindex first_key fs)); nia.

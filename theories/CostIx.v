@@ -349,25 +349,25 @@ Section IBound.
   Lemma cands_sub : forall rels srels m E r ps f, rm_wfs m -> mem r srels = true ->
     In f (cands rels srels (mk_index m []) [] E r ps) -> In f (rm_get m (VStr r)).
   Proof.
-    intros rels srels m E r ps f W Hs H. unfold cands in H. rewrite Hs in H.
+    intros rels srels m E r ps f W Hs H. unfold cands in H. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs in H.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| exact H].
-    cbn [ix_map] in H. apply (first2_sub_get m r v _ f W) in H. apply H.
+    cbn [ix_map] in H. rewrite first2M_eq in H. apply (first2_sub_get m r v _ f W) in H. apply H.
   Qed.
 
   Lemma cands_nodup : forall rels srels m E r ps, rm_wfs m -> mem r srels = true -> NoDup (rm_get m (VStr r)) ->
     NoDup (cands rels srels (mk_index m []) [] E r ps).
   Proof.
-    intros rels srels m E r ps W Hs Hn. unfold cands. rewrite Hs.
+    intros rels srels m E r ps W Hs Hn. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| exact Hn].
-    cbn [ix_map]. apply first2_nodup; assumption.
+    cbn [ix_map]. rewrite first2M_eq. apply first2_nodup; assumption.
   Qed.
 
   Lemma cands_length : forall rels srels m E r ps, rm_wfs m -> mem r srels = true ->
     length (cands rels srels (mk_index m []) [] E r ps) <= length (rm_get m (VStr r)).
   Proof.
-    intros rels srels m E r ps W Hs. unfold cands. rewrite Hs.
+    intros rels srels m E r ps W Hs. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| reflexivity].
-    cbn [ix_map]. apply first2_length, W.
+    cbn [ix_map]. rewrite first2M_eq. apply first2_length, W.
   Qed.
 
   Lemma cands_c_le : forall KS rels srels m E r ps, mbd ct sz A L MCc sg KS m -> cfits cols sg m -> In (VStr r) KS ->
@@ -448,8 +448,8 @@ Lemma cands_le2 : forall kz rels srels m E r p0 ps v, rm_wfs m -> NoDup (rm_get 
   (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> mem r srels = true -> mem r rels = true -> bound_val E p0 = Some v ->
   length (cands rels srels (mk_index m []) [] E r (p0 :: ps)) <= 2.
 Proof.
-  intros kz rels srels m E r p0 ps v W Hnd Hkf HK Hr Hs Hrl Hv. unfold cands. rewrite Hs, Hrl. cbn iota beta. rewrite Hv.
-  cbn [ix_map]. exact (first2_le2 kz m r v _ W Hnd Hkf HK Hr).
+  intros kz rels srels m E r p0 ps v W Hnd Hkf HK Hr Hs Hrl Hv. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs, Hrl. cbn iota beta. rewrite Hv.
+  cbn [ix_map]. rewrite first2M_eq. exact (first2_le2 kz m r v _ W Hnd Hkf HK Hr).
 Qed.
 
 Section IBoundProof.

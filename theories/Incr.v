@@ -167,9 +167,15 @@ Definition cix_of (f : rule -> list (rel * list nat)) (s : list rule) : list (re
 Definition rules_cix (s : list rule) : list (rel * list nat) := cix_of (fun r => body_cols [] None (body r)) s.
 Definition rules_vix (s : list rule) : list (rel * list nat) := cix_of rule_cols s.
 
+(** The relations indexed by first key alone: those without an index by
+    two columns, which [rm_index_cols1] builds with their first-key index in
+    one step. *)
+Definition rules_ixo (s : list rule) : list rel :=
+  filter (fun r => negb (existsb (fun rc => String.eqb (fst rc) r) (rules_cix s))) (rules_ix_rels s).
+
 Definition splan_of (s : list rule) : splan :=
   let rd := flat_map (fun r => body_rels (body r)) s in
-  mk_splan s rd (heads s) (rules_ix_rels s) (reads_own s) (sort_rels (rd ++ heads s)) (rules_cix s) (rules_vix s).
+  mk_splan s rd (heads s) (rules_ixo s) (reads_own s) (sort_rels (rd ++ heads s)) (rules_cix s) (rules_vix s).
 
 (** The indexes a stratum reads through. *)
 Definition sp_index (sp : splan) (m : rmap) : rmap := rm_index_cols (sp_cix sp) (rm_index (sp_ix sp) m).

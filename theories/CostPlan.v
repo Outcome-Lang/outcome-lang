@@ -168,7 +168,7 @@ Definition first2_e_c (e : option rentry) (r : rel) (v0 : value) (o1 : option va
       match o1 with
       | Some v1 =>
           1 + kix_cols_c ix +
-          match kix_cols [0; 1] ix with
+          match kix_cols c01 ix with
           | Some t => kix_find_c (VPair (VStr r) (list_to_value [v0; v1])) t
           | None => kix_find_c (VPair (VStr r) v0) ix
           end
@@ -554,7 +554,7 @@ Proof.
       by (destruct S as [-> | [-> | ->]]; cbn; [destruct (build_kindex first_key fs) eqn:Eb; cbn; try lia; exfalso; exact (build_kindex_cols _ _ _ _ Eb) | lia | lia]).
     assert (3 * (length fs + 1) * (V + 2) <= 4 * (n + 1) * (V + 3)) by nia.
     destruct o1 as [v1|]; [| lia].
-    destruct (kix_cols [0; 1] ki) as [t|] eqn:Ec; [| lia].
+    destruct (kix_cols c01 ki) as [t|] eqn:Ec; [| lia].
     destruct S as [-> | [-> | ->]]; [| | cbn in Ec; discriminate Ec].
     + destruct (build_kindex first_key fs) eqn:Eb; try discriminate. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
     + cbn in Ec. injection Ec as <-.

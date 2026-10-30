@@ -539,29 +539,25 @@ Fixpoint kix_runs (ix : kindex) : nat :=
   end.
 
 (** An index by more columns pays when the first key's runs are long (more
-    than sixteen facts each, on average); else a lookup takes the first key's
-    run. Either way the map's facts are the same. (renderer-ivm had six:
-    olr's pages gain a little more from it, but a server whose relations
-    change every tick rebuilds the index each time: Friendzi's ticks were
-    about 20% slower with six, 5-10% with sixteen.) *)
-Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (16 * kix_runs ix) (length fs).
+    than ten facts each, on average). It is decided when the first-key index
+    is built ([rm_index_cols1] on a relation without one): counting then adds
+    a pass to one that builds the index anyway, and an index built already
+    is left as it is. (renderer-ivm had six, and decided again on every
+    stratum: a server whose relations change every tick paid for the
+    counting on every stratum and the building on every change, Friendzi's
+    ticks about 30% slower. Measured on olr and Friendzi: six costs Friendzi
+    about 15%, ten about 1%, sixteen about 1% but olr gains less.) *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (10 * kix_runs ix) (length fs).
 
-(** A relation's index with the decision on more columns made: the index by
-    [cs] added when it pays, else marked decided ([IxCols ix []]), so that
-    the decision, which counts the facts, is made once per index (an index
-    lives until its relation's facts change). *)
+(** A relation's index, with its index by [cs] when that pays. *)
 Definition cols_entry (cs : list nat) (fs : list fact) (ix : kindex) : kindex :=
-  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else IxCols ix [].
+  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix.
 
 Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
   let (r, cs) := rc in
   match RMap.find (VStr r) m with
   | Some (fs, None) => RMap.add (VStr r) (fs, Some (cols_entry cs fs (build_kindex first_key fs))) m
-  | Some (fs, Some ix) =>
-      match ix with
-      | IxCols _ _ => m
-      | _ => RMap.add (VStr r) (fs, Some (cols_entry cs fs ix)) m
-      end
+  | Some (_, Some _) => m
   | None => m
   end.
 
@@ -651,13 +647,16 @@ Fixpoint body_rels (ls : list literal) : list rel :=
 (** The facts of [r] with first value [v0], from its entry: when the
     second value is known too ([o1]) and the entry has an index by both
     first columns, just the facts with both. *)
+(** The columns of a two-column index (a constant, built once). *)
+Definition c01 : list nat := [0; 1].
+
 Definition first2_e (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : list fact :=
   let k0 := VPair (VStr r) v0 in
   match e with
   | Some (_, Some ix) =>
       match o1 with
       | Some v1 =>
-          match kix_cols [0; 1] ix with
+          match kix_cols c01 ix with
           | Some t => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
           | None => kix_find k0 ix
           end
@@ -674,10 +673,39 @@ Definition first2 (m : rmap) (r : rel) (v0 : value) (o1 : option value) : list f
 Definition second_val (E : env) (ps : list pat) : option value :=
   match ps with _ :: p1 :: _ => bound_val E p1 | _ => None end.
 
+(** [first2_e] with the second value read only when there is an index by
+    two columns to use it ([first2_E_eq]). *)
+Definition first2_E (e : option rentry) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  match e with
+  | Some (_, Some ix) =>
+      match kix_cols c01 ix with
+      | Some t =>
+          match second_val E ps with
+          | Some v1 => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find (VPair (VStr r) v0) ix
+          end
+      | None => kix_find (VPair (VStr r) v0) ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v0)) fs
+  | None => []
+  end.
+
+Lemma first2_E_eq : forall e r v0 E ps, first2_E e r v0 E ps = first2_e e r v0 (second_val E ps).
+Proof.
+  intros e r v0 E ps. unfold first2_E, first2_e.
+  destruct e as [[fs [ix|]]|]; try reflexivity. destruct (kix_cols c01 ix), (second_val E ps); reflexivity.
+Qed.
+
+Definition first2M (m : rmap) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  first2_E (RMap.find (VStr r) m) r v0 E ps.
+
+Lemma first2M_eq : forall m r v0 E ps, first2M m r v0 E ps = first2 m r v0 (second_val E ps).
+Proof. intros. unfold first2M, first2. apply first2_E_eq. Qed.
+
 Definition cands (rels srels : list rel) (ix : index) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => first2 (ix_map ix) r v (second_val E ps)
+  | Some v => first2M (ix_map ix) r v E ps
   | None => if mem r srels then rel_find r ix else d
   end.
 

@@ -8383,17 +8383,13 @@ let cols_pay fs ix =
   Nat.ltb
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      0)))))))))))))))) (kix_runs ix))
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (kix_runs ix))
     (length fs)
 
 (** val cols_entry : int list -> fact list -> kindex -> kindex **)
 
 let cols_entry cs fs ix =
-  if cols_pay fs ix
-  then add_cols cs (build_cols cs fs) ix
-  else IxCols (ix, [])
+  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix
 
 (** val rm_index_cols1 : rmap -> (rel * int list) -> rmap **)
 
@@ -8403,10 +8399,7 @@ let rm_index_cols1 m = function
    | Some r0 ->
      let (fs, o) = r0 in
      (match o with
-      | Some ix ->
-        (match ix with
-         | IxCols (_, _) -> m
-         | _ -> RMap.add (VStr r) (fs, (Some (cols_entry cs fs ix))) m)
+      | Some _ -> m
       | None ->
         RMap.add (VStr r) (fs, (Some
           (cols_entry cs fs (build_kindex first_key fs)))) m)
@@ -8511,6 +8504,11 @@ let rec body_rels = function
    | LNeg (r, _) -> r :: (body_rels ls')
    | _ -> body_rels ls')
 
+(** val c01 : int list **)
+
+let c01 =
+  0 :: ((Stdlib.Int.succ 0) :: [])
+
 (** val first2_e :
     rentry option -> rel -> value -> value option -> fact list **)
 
@@ -8523,7 +8521,7 @@ let first2_e e r v0 o1 =
       | Some ix ->
         (match o1 with
          | Some v1 ->
-           (match kix_cols (0 :: ((Stdlib.Int.succ 0) :: [])) ix with
+           (match kix_cols c01 ix with
             | Some t0 ->
               kix_find (VPair ((VStr r), (list_to_value (v0 :: (v1 :: [])))))
                 t0
@@ -8545,6 +8543,32 @@ let second_val e = function
               | [] -> None
               | p1 :: _ -> bound_val e p1)
 
+(** val first2_E :
+    rentry option -> rel -> value -> env -> pat list -> fact list **)
+
+let first2_E e r v0 e0 ps =
+  match e with
+  | Some r0 ->
+    let (fs, o) = r0 in
+    (match o with
+     | Some ix ->
+       (match kix_cols c01 ix with
+        | Some t0 ->
+          (match second_val e0 ps with
+           | Some v1 ->
+             kix_find (VPair ((VStr r), (list_to_value (v0 :: (v1 :: [])))))
+               t0
+           | None -> kix_find (VPair ((VStr r), v0)) ix)
+        | None -> kix_find (VPair ((VStr r), v0)) ix)
+     | None ->
+       filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0))) fs)
+  | None -> []
+
+(** val first2M : rmap -> rel -> value -> env -> pat list -> fact list **)
+
+let first2M m r v0 e ps =
+  first2_E (RMap.find (VStr r) m) r v0 e ps
+
 (** val cands :
     rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list **)
 
@@ -8554,7 +8578,7 @@ let cands rels srels ix d e r ps =
               | [] -> None
               | p0 :: _ -> bound_val e p0)
         else None with
-  | Some v -> first2 ix.ix_map r v (second_val e ps)
+  | Some v -> first2M ix.ix_map r v e ps
   | None -> if mem0 r srels then rel_find r ix else d
 
 (** val eval_body_ix :
@@ -19274,14 +19298,23 @@ let rules_cix s =
 let rules_vix s =
   cix_of rule_cols s
 
+(** val rules_ixo : rule list -> rel list **)
+
+let rules_ixo s =
+  filter (fun r ->
+    negb
+      (existsb (fun rc ->
+        (fun (a : string) b -> a == b || String.equal a b) (fst rc) r)
+        (rules_cix s)))
+    (rules_ix_rels s)
+
 (** val splan_of : rule list -> splan **)
 
 let splan_of s =
   let rd = flat_map (fun r -> body_rels r.body) s in
-  { sp_rules = s; sp_reads = rd; sp_heads = (heads s); sp_ix =
-  (rules_ix_rels s); sp_own = (reads_own s); sp_all =
-  (sort_rels (app rd (heads s))); sp_cix = (rules_cix s); sp_vix =
-  (rules_vix s) }
+  { sp_rules = s; sp_reads = rd; sp_heads = (heads s); sp_ix = (rules_ixo s);
+  sp_own = (reads_own s); sp_all = (sort_rels (app rd (heads s))); sp_cix =
+  (rules_cix s); sp_vix = (rules_vix s) }
 
 (** val sp_index : splan -> rmap -> rmap **)
 
@@ -20478,11 +20511,32 @@ let resolve_plan m p =
     | PIf e -> RIf e
     | PIn e -> RIn e) p
 
+(** val first2K :
+    rentry option -> rel -> value -> value list -> kref -> fact list **)
+
+let first2K e r v0 sv k =
+  match e with
+  | Some r0 ->
+    let (fs, o) = r0 in
+    (match o with
+     | Some ix ->
+       (match kix_cols c01 ix with
+        | Some t0 ->
+          (match kval2 sv k with
+           | Some v1 ->
+             kix_find (VPair ((VStr r), (list_to_value (v0 :: (v1 :: [])))))
+               t0
+           | None -> kix_find (VPair ((VStr r), v0)) ix)
+        | None -> kix_find (VPair ((VStr r), v0)) ix)
+     | None ->
+       filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0))) fs)
+  | None -> []
+
 (** val ecands : rentry option -> value list -> rel -> kref -> fact list **)
 
 let ecands e sv r k =
   match kval sv k with
-  | Some v -> first2_e e r v (kval2 sv k)
+  | Some v -> first2K e r v sv k
   | None -> (match e with
              | Some r0 -> let (fs, _) = r0 in fs
              | None -> [])
@@ -20573,7 +20627,7 @@ type xstep =
 
 let xcands ix d sv r k sr =
   match kval sv k with
-  | Some v -> first2 ix.ix_map r v (kval2 sv k)
+  | Some v -> first2K (RMap.find (VStr r) ix.ix_map) r v sv k
   | None -> if sr then rel_find r ix else d
 
 (** val xexec : index -> db -> xstep list -> value list -> value list list **)
@@ -21435,10 +21489,7 @@ let iindex_cols1 m = function
    | Some r ->
      let (fs, o) = r in
      (match o with
-      | Some ix ->
-        (match ix with
-         | IxCols (_, _) -> m
-         | _ -> NMap.add i (fs, (Some (cols_entry cs fs ix))) m)
+      | Some _ -> m
       | None ->
         NMap.add i (fs, (Some
           (cols_entry cs fs (build_kindex first_key fs)))) m)
@@ -21624,7 +21675,7 @@ let cands_f fnd rels srels d e r ps =
               | [] -> None
               | p0 :: _ -> bound_val e p0)
         else None with
-  | Some v -> first2_e (fnd r) r v (second_val e ps)
+  | Some v -> first2_E (fnd r) r v e ps
   | None -> if mem0 r srels then ientry_facts (fnd r) else d
 
 (** val eval_body_f :
@@ -23252,7 +23303,7 @@ let first2_e_c e r v0 o1 =
        (match o1 with
         | Some v1 ->
           add (add (Stdlib.Int.succ 0) (kix_cols_c ix))
-            (match kix_cols (0 :: ((Stdlib.Int.succ 0) :: [])) ix with
+            (match kix_cols c01 ix with
              | Some t0 ->
                kix_find_c (VPair ((VStr r),
                  (list_to_value (v0 :: (v1 :: []))))) t0
@@ -24515,10 +24566,7 @@ let rm_index_cols1_c m = function
      | Some r0 ->
        let (fs, o) = r0 in
        (match o with
-        | Some ix ->
-          (match ix with
-           | IxCols (_, _) -> Stdlib.Int.succ 0
-           | _ -> add (cols_entry_c cs fs ix) (add_c (VStr r) m))
+        | Some _ -> Stdlib.Int.succ 0
         | None ->
           add
             (add (build_kindex_c first_key fs)

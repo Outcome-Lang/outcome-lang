@@ -629,7 +629,7 @@ Lemma cands_ok : forall rs (dold dnew U dl : db) ch,
   (forall f, In f dl -> In (fst f) ch) -> cand_ok dold dnew rs (cands U dl ch rs).
 Proof.
   intros rs dold dnew U dl ch HUo HUn Hon Hno Hch r E' vs Hr Hvs H.
-  unfold cands. apply in_flat_map. exists r. split; [exact Hr |].
+  unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. apply in_flat_map. exists r. split; [exact Hr |].
   destruct H as [[H1 H2] | [H1 H2]].
   - exact (cand_complete dold dnew U dl ch r E' vs HUo Hon Hno Hch H1 H2 Hvs).
   - exact (cand_complete dnew dold U dl ch r E' vs HUn Hno Hon Hch H1 H2 Hvs).

@@ -3646,11 +3646,17 @@ val ix_rels : string list -> literal list -> rel list
 
 val body_rels : literal list -> rel list
 
+val c01 : int list
+
 val first2_e : rentry option -> rel -> value -> value option -> fact list
 
 val first2 : rmap -> rel -> value -> value option -> fact list
 
 val second_val : env -> pat list -> value option
+
+val first2_E : rentry option -> rel -> value -> env -> pat list -> fact list
+
+val first2M : rmap -> rel -> value -> env -> pat list -> fact list
 
 val cands :
   rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list
@@ -5454,6 +5460,8 @@ val rules_cix : rule list -> (rel * int list) list
 
 val rules_vix : rule list -> (rel * int list) list
 
+val rules_ixo : rule list -> rel list
+
 val splan_of : rule list -> splan
 
 val sp_index : splan -> rmap -> rmap
@@ -5698,6 +5706,8 @@ type rstep =
 | RIn of cexpr
 
 val resolve_plan : rmap -> pplan -> rstep list
+
+val first2K : rentry option -> rel -> value -> value list -> kref -> fact list
 
 val ecands : rentry option -> value list -> rel -> kref -> fact list
 

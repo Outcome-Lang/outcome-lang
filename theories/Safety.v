@@ -294,7 +294,7 @@ Lemma kix_ok_cols_entry : forall fs ix cs, kix_ok fs ix -> kix_ok fs (cols_entry
 Proof.
   intros fs ix cs H. unfold cols_entry. destruct (cols_pay fs ix).
   - apply kix_ok_add_cols; [exact H | apply build_cols_spec].
-  - destruct H as [Hb _]. split; [intros k f; cbn [kix_find]; apply Hb | intros cs' t' E; discriminate E].
+  - exact H.
 Qed.
 
 (** What an index answers correctly: first-key lookups for [rels], relation
@@ -434,7 +434,7 @@ Lemma rm_get_index_cols1 : forall m rc k, rm_get (rm_index_cols1 m rc) k = rm_ge
 Proof.
   intros m [r cs] k. unfold rm_index_cols1.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He;
-    [destruct ix; [| | reflexivity] | | reflexivity];
+    [reflexivity | | reflexivity];
     unfold rm_get; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k) as [E|E]; try reflexivity;
     unfold RMap.E.eq, ValueOTF.eq in E; rewrite <- E, He; reflexivity.
 Qed.
@@ -449,10 +449,7 @@ Lemma rm_wf_index_cols1 : forall m rc, rm_wf m -> rm_wf (rm_index_cols1 m rc).
 Proof.
   intros m [r cs] W. unfold rm_index_cols1.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He.
-  - assert (Hx : kix_ok fs ix) by exact (W _ _ _ He).
-    destruct ix as [t rest | l | b more]; [| | exact W];
-      (intros k fs' ki'; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k);
-       [intros E; injection E as <- <-; apply kix_ok_cols_entry, Hx | apply W]).
+  - exact W.
   - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
     + intros E. injection E as <- <-. apply kix_ok_cols_entry, kix_ok_build.
     + apply W.
@@ -547,7 +544,7 @@ Proof.
   intros m r v o f W H. unfold first2, first2_e in H. unfold rm_first.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| exact H | exact H].
   destruct o as [v1|]; [| exact H].
-  destruct (kix_cols [0; 1] ix) as [t|] eqn:Ht; [| exact H].
+  destruct (kix_cols c01 ix) as [t|] eqn:Ht; [| exact H].
   pose proof (W _ _ _ He) as [Hb Hc]. apply (Hc _ _ Ht) in H as [Hf Hk]. apply Hb. split; [exact Hf |].
   unfold cols_key in Hk. destruct f as [fr fvs]. cbn in Hk. injection Hk as Hr Hv. subst fr.
   unfold first_key. cbn. rewrite <- Hv. destruct fvs; reflexivity.
@@ -560,7 +557,7 @@ Proof.
   intros m r v o f W H Ho. unfold first2, first2_e. unfold rm_first in H.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| exact H | exact H].
   destruct o as [v1|]; [| exact H].
-  destruct (kix_cols [0; 1] ix) as [t|] eqn:Ht; [| exact H].
+  destruct (kix_cols c01 ix) as [t|] eqn:Ht; [| exact H].
   pose proof (W _ _ _ He) as [Hb Hc]. apply Hb in H as [Hf Hk]. apply (Hc _ _ Ht). split; [exact Hf |].
   specialize (Ho v1 eq_refl). unfold first_key in Hk. unfold cols_key. destruct f as [fr fvs]. cbn in *.
   injection Hk as Hr Hv. subst fr. rewrite <- Ho. destruct fvs as [|w ws]; cbn in Hv |- *; subst; reflexivity.
@@ -583,8 +580,9 @@ Qed.
 Lemma cands_sound : forall rels srels ix d E r ps f, ix_ok2 rels srels ix d ->
   In f (cands rels srels ix d E r ps) -> In f d.
 Proof.
-  intros rels srels ix d E r ps f [H1 [H2 W]]. unfold cands.
+  intros rels srels ix d E r ps f [H1 [H2 W]]. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *.
   destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|]] |].
+  all: rewrite ?first2M_eq.
   all: try (intros Hf; apply (first2_sub _ _ _ _ _ W) in Hf; apply (H1 r v f Hm) in Hf; tauto).
   all: destruct (mem r srels) eqn:Hs; [intros Hf; apply (H2 r f Hs) in Hf; tauto | auto].
 Qed.
@@ -592,10 +590,11 @@ Qed.
 Lemma cands_complete : forall rels srels ix d E r ps f E1, ix_ok2 rels srels ix d ->
   In f d -> fst f = r -> match_pats E ps (snd f) = Some E1 -> In f (cands rels srels ix d E r ps).
 Proof.
-  intros rels srels ix d E r ps f E1 [H1 [H2 W]] Hf Hr Hmp. unfold cands.
+  intros rels srels ix d E r ps f E1 [H1 [H2 W]] Hf Hr Hmp. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *.
   assert (Hsl : (if mem r srels then rel_find r ix else d) = (if mem r srels then rel_find r ix else d))
     by reflexivity.
   destruct (mem r rels) eqn:Hm; [destruct ps as [|p0 ps']; [| destruct (bound_val E p0) as [v|] eqn:Hb] |].
+  all: rewrite ?first2M_eq.
   2: { apply (first2_complete _ _ _ _ _ W).
        - apply (H1 r v f Hm). split; auto.
          destruct (match_first _ _ _ _ _ _ Hmp Hb) as [vs' Hvs].
@@ -2392,7 +2391,7 @@ Qed.
     look at the database passed for the other relations. *)
 Lemma cands_cov : forall rels srels ix d1 d2 E r ps, mem r srels = true ->
   cands rels srels ix d1 E r ps = cands rels srels ix d2 E r ps.
-Proof. intros rels srels ix d1 d2 E r ps H. unfold cands. rewrite H. reflexivity. Qed.
+Proof. intros rels srels ix d1 d2 E r ps H. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite H. reflexivity. Qed.
 
 Lemma eval_body_ix_cov : forall rels srels ix d1 d2 ls E,
   (forall x, In x (body_rels ls) -> mem x srels = true) ->

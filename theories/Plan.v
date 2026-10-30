@@ -700,7 +700,7 @@ Lemma pcands_correct : forall rels srels m cx sv r ps, length sv = length cx -> 
 Proof.
   intros rels srels m cx sv r ps H Hs. unfold pcands, Rules.cands.
   destruct (kval sv (ckey rels cx r ps)) as [v|] eqn:Hk.
-  - rewrite (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
+  - rewrite (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. cbn [ix_map]. rewrite first2M_eq. reflexivity.
   - rewrite ckey_correct in Hk by exact H. rewrite Hk, Hs. reflexivity.
 Qed.
 
@@ -836,10 +836,33 @@ Definition resolve_plan (m : rmap) (p : pplan) : list rstep :=
                  | PIn e => RIn e
                  end) p.
 
+(** [first2_e] with the second slot read only when there is an index by
+    two columns to use it ([first2K_eq]). *)
+Definition first2K (e : option rentry) (r : rel) (v0 : value) (sv : list value) (k : kref) : list fact :=
+  match e with
+  | Some (_, Some ix) =>
+      match kix_cols c01 ix with
+      | Some t =>
+          match kval2 sv k with
+          | Some v1 => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find (VPair (VStr r) v0) ix
+          end
+      | None => kix_find (VPair (VStr r) v0) ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v0)) fs
+  | None => []
+  end.
+
+Lemma first2K_eq : forall e r v0 sv k, first2K e r v0 sv k = first2_e e r v0 (kval2 sv k).
+Proof.
+  intros e r v0 sv k. unfold first2K, first2_e.
+  destruct e as [[fs [ix|]]|]; try reflexivity. destruct (kix_cols c01 ix), (kval2 sv k); reflexivity.
+Qed.
+
 (** [pcands], from the relation's entry. *)
 Definition ecands (e : option rentry) (sv : list value) (r : rel) (k : kref) : list fact :=
   match kval sv k with
-  | Some v => first2_e e r v (kval2 sv k)
+  | Some v => first2K e r v sv k
   | None => match e with Some (fs, _) => fs | None => [] end
   end.
 
@@ -897,7 +920,7 @@ Definition plan_out (m : rmap) (pr : prule) : db :=
 Lemma ecands_find : forall m sv r k, ecands (RMap.find (VStr r) m) sv r k = pcands m sv r k.
 Proof.
   intros m sv r k. unfold ecands, pcands, first2, rm_get.
-  destruct (kval sv k); destruct (RMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
+  destruct (kval sv k); [rewrite first2K_eq |]; destruct (RMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
 Qed.
 
 Lemma rexec_resolve : forall m p sv, rexec (resolve_plan m p) sv = exec m p sv.
@@ -914,11 +937,11 @@ Qed.
 
 Lemma entry_empty_cands : forall e sv r k, entry_empty e = true -> ecands e sv r k = [].
 Proof.
-  intros e sv r k H. unfold entry_empty in H. unfold ecands.
+  intros e sv r k H. unfold entry_empty in H. unfold ecands. rewrite ?first2K_eq.
   destruct e as [[fs [ki|]]|]; [| | destruct (kval sv k); reflexivity].
   - destruct fs; [| discriminate]. destruct ki as [t rest | l | b more]; [| discriminate | discriminate].
     destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); [| reflexivity].
-    unfold first2_e. destruct (kval2 sv k); reflexivity.
+    unfold first2K. destruct (kval2 sv k); reflexivity.
   - destruct fs; [| discriminate]. destruct (kval sv k); reflexivity.
 Qed.
 
@@ -987,7 +1010,7 @@ Inductive xstep : Type :=
 (** [Rules.cands], with the literal's choices made when compiled. *)
 Definition xcands (ix : index) (d : db) (sv : list value) (r : rel) (k : kref) (sr : bool) : list fact :=
   match kval sv k with
-  | Some v => first2 (ix_map ix) r v (kval2 sv k)
+  | Some v => first2K (RMap.find (VStr r) (ix_map ix)) r v sv k
   | None => if sr then rel_find r ix else d
   end.
 
@@ -1042,7 +1065,7 @@ Lemma xcands_correct : forall rels srels ix d cx sv r ps, length sv = length cx 
 Proof.
   intros rels srels ix d cx sv r ps H. unfold xcands, Rules.cands.
   destruct (kval sv (ckey rels cx r ps)) as [v|] eqn:Hk.
-  - rewrite (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
+  - rewrite first2K_eq, (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. rewrite first2M_eq. unfold first2. reflexivity.
   - rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
 Qed.
 
@@ -1189,7 +1212,7 @@ Proof.
   assert (H' : forall f r, In f frz -> In r (xfall p) -> fst f <> r).
   { intros f r Hf Hr. apply (H f r Hf). cbn [xfall flat_map]. apply in_app_iff. right. exact Hr. }
   destruct st as [r k sr os | r k sr os | e | e | e]; cbn [xexec].
-  - unfold xcands. destruct (kval sv k).
+  - unfold xcands. rewrite ?first2K_eq. destruct (kval sv k).
     + apply flat_map_ext. intros f. destruct (String.eqb (fst f) r); [| reflexivity].
       destruct (exec_cols os sv (snd f)); [apply IH, H' | reflexivity].
     + destruct sr.
@@ -1201,7 +1224,7 @@ Proof.
            destruct (exec_cols os sv (snd f)); [apply IH, H' | reflexivity].
         -- intros f Hf. match goal with |- (if ?c then _ else _) = _ => destruct c eqn:E end; [| reflexivity].
            exfalso. apply (H f r Hf); [cbn; left; reflexivity | apply String.eqb_eq, E].
-  - unfold xcands. destruct (kval sv k).
+  - unfold xcands. rewrite ?first2K_eq. destruct (kval sv k).
     + destruct (existsb _ _); [reflexivity | apply IH, H'].
     + destruct sr.
       * destruct (existsb _ _); [reflexivity | apply IH, H'].

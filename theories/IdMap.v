@@ -276,11 +276,7 @@ Definition iindex_cols1 (M : imap) (ic : nat * list nat) : imap :=
   let (i, cs) := ic in
   match NMap.find i M with
   | Some (fs, None) => NMap.add i (fs, Some (cols_entry cs fs (build_kindex first_key fs))) M
-  | Some (fs, Some ix) =>
-      match ix with
-      | IxCols _ _ => M
-      | _ => NMap.add i (fs, Some (cols_entry cs fs ix)) M
-      end
+  | Some (_, Some _) => M
   | None => M
   end.
 
@@ -292,7 +288,7 @@ Proof.
   intros T M m r i cs Ht HA Hi. unfold iindex_cols1, rm_index_cols1.
   pose proof HA as [H1 _]. rewrite (H1 r i Hi).
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|]; [| | exact HA].
-  - destruct ix; [apply (iset_id_ag T M m r i); assumption | apply (iset_id_ag T M m r i); assumption | exact HA].
+  - exact HA.
   - apply (iset_id_ag T M m r i); assumption.
 Qed.
 
@@ -311,13 +307,10 @@ Lemma iindex_cols_bnd : forall T M ics, tab_ok T -> ibnd_pre T M -> ibnd_pre T (
 Proof.
   intros T M ics Ht. revert M. induction ics as [|[i cs] ics IH]; intros M Hb; [exact Hb |].
   cbn [iindex_cols fold_left]. apply IH. unfold iindex_cols1.
-  destruct (NMap.find i M) as [[fs [ix|]]|] eqn:E; try exact Hb.
-  - destruct ix; [| | exact Hb];
-      (intros j e' Hj; rewrite NMapF.add_o in Hj; destruct (NMap.E.eq_dec i j) as [Q|Q];
-       [unfold NMap.E.eq, NatOTF.eq in Q; subst; exact (Hb j _ E) | exact (Hb j e' Hj)]).
-  - intros j e' Hj. rewrite NMapF.add_o in Hj. destruct (NMap.E.eq_dec i j) as [Q|Q].
-    + unfold NMap.E.eq, NatOTF.eq in Q. subst. exact (Hb j _ E).
-    + exact (Hb j e' Hj).
+  destruct (NMap.find i M) as [[fs [ix|]]|] eqn:E; [exact Hb | | exact Hb].
+  intros j e' Hj. rewrite NMapF.add_o in Hj. destruct (NMap.E.eq_dec i j) as [Q|Q].
+  - unfold NMap.E.eq, NatOTF.eq in Q. subst. exact (Hb j _ E).
+  - exact (Hb j e' Hj).
 Qed.
 
 (** Ids of a stratum's column indexes. *)
@@ -691,7 +684,7 @@ Definition efirst (o : option rentry) (k : value) : list fact :=
 Definition cands_f (fnd : rel -> option rentry) (rels srels : list rel) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => first2_e (fnd r) r v (second_val E ps)
+  | Some v => first2_E (fnd r) r v E ps
   | None => if mem r srels then ientry_facts (fnd r) else d
   end.
 
@@ -733,7 +726,7 @@ Fixpoint eval_body_f (fnd : rel -> option rentry) (rels srels : list rel) (d : d
 Lemma cands_f_eq : forall fnd m rels srels d E r ps, (forall r, fnd r = RMap.find (VStr r) m) ->
   cands_f fnd rels srels d E r ps = cands rels srels (mk_index m []) d E r ps.
 Proof.
-  intros fnd m rels srels d E r ps H. unfold cands_f, cands, ix_find, rel_find, first2, rm_get. cbn [ix_map].
+  intros fnd m rels srels d E r ps H. unfold cands_f, cands, first2M, ix_find, rel_find, first2, rm_get. cbn [ix_map].
   rewrite H. destruct (if mem r rels then _ else None); [reflexivity |].
   destruct (mem r srels); [| reflexivity]. unfold ientry_facts. destruct (RMap.find (VStr r) m); reflexivity.
 Qed.
