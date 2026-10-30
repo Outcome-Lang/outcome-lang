@@ -285,8 +285,28 @@ let check name p evs =
   carried := 0;
   failed_carried := 0
 
+(* A stratum's heads, one per rule (the todo program's five response rules),
+   are compared once each on ids: IdMap.isplan_of lists each head once in
+   is_hrd (a page stratum of hundreds of rules for one relation otherwise
+   compares that relation's facts once per rule) *)
+let heads_once name p =
+  let i = ist_new 100_000 p [] in
+  let dup = ref false in
+  List.iter
+    (fun isp ->
+      let ids = List.map fst isp.is_hrd in
+      if List.length (List.sort_uniq compare ids) <> List.length ids then begin
+        Printf.printf "incr_agrees: %s: a stratum lists a head more than once in is_hrd\n" name;
+        exit 1
+      end;
+      if List.length (List.sort_uniq compare isp.is_sp.sp_heads) < List.length isp.is_sp.sp_heads then dup := true)
+    i.ist_icp.ic_isps;
+  if not !dup then (Printf.printf "incr_agrees: %s: no stratum with a head of several rules\n" name; exit 1);
+  Printf.printf "incr_agrees: %s: each stratum's heads once on ids\n" name
+
 let () =
   Server.quiet := true;
+  heads_once "todo" (Lazy.force program).Elab.prog;
   Random.init 11;
   for _ = 1 to 5 do check "todo" (Lazy.force program) (todo_events 120) done;
   for _ = 1 to 5 do check "rooms" (Lazy.force rooms) (rooms_events 200) done;

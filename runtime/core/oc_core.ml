@@ -20773,7 +20773,7 @@ let isplan_of t0 rd = function
              (map (fun h -> ((match tid t0 h with
                               | Some i -> i
                               | None -> 0),
-               (rd_get rd h))) sp.sp_heads) }
+               (rd_get rd h))) (uniq sp.sp_heads)) }
          | None -> None)
       | None -> None)
    | None -> None)
