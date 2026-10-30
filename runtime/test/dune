@@ -4,6 +4,12 @@
 
  (libraries oc_core zarith unix ollang olc))
 
+; Directly exercise maintained groups and computed heads.
+(test
+ (name ivm_groups)
+ (modules ivm_groups)
+ (libraries oc_core zarith ollang))
+
 ; supplied proof files cannot vouch for sandboxed programs
 (test
  (name sandbox_platform)

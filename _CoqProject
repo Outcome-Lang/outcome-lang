@@ -67,4 +67,5 @@ theories/GirSkip.v
 theories/GirServer.v
 examples/Examples.v
 examples/ServerProof.v
+examples/ProxyProof.v
 extraction/Extract.v

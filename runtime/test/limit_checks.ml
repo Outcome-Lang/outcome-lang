@@ -4,6 +4,7 @@
    capping a relation lowers the bound. A limit on anything but a state
    relation is a compile error. *)
 
+module ZZ = Z
 open Oc_core
 open Olc
 
@@ -56,6 +57,35 @@ let () =
   in
   let capped = bound p and free = bound (Elab.compile ~file:"free.ol" (src "")) in
   if Big_int_Z.ge_big_int capped free then failwith "a cap should lower the tick bound";
+  (* Exercise the extracted cost model on the exact path covered by
+     CostCheck.sandbox_tick, including a cold start and carried ticks. *)
+  let cp = cplan_of p.Elab.prog in
+  let keys = List.sort_uniq compare (Server.state_keys p) @ input_keys in
+  let lims = Server.column_limits p and caps = Server.caps_of p in
+  let sg = sandbox_symbols cp keys lims caps (ZZ.of_int 256) (ZZ.of_int 16)
+    (ZZ.of_int (Server.state_quota p 10_000)) (ZZ.of_int max_int) in
+  let measured = ref 0 in
+  let previous_ids = !Ol_budget.ids_on in
+  Ol_budget.ids_on := false;
+  let current = ref (ist_new 100_000 p.Elab.prog []) in
+  for n = 1 to 50 do
+    let rid = 1 + n mod 2 in
+    let inputs = norm [ ("tick", [ z rid ]);
+      ("request", [ z rid; VStr (if n mod 3 = 0 then "GET" else "POST"); VStr "/" ]) ] in
+    if not (inputs_okb cp keys lims sg inputs && fast_path !current inputs) then
+      failwith "the measured tick is outside the sandbox's fast path";
+    let work = max (fast_path_c !current inputs) (ist_tick_c !current inputs) in
+    if work < 0 || ZZ.gt (ZZ.of_int work) capped then failwith "tick cost exceeded its static bound";
+    measured := max !measured work;
+    match ist_tick !current inputs with
+    | Some (((next, adds), _dels), _out) ->
+        if not (commit_okb cp keys lims caps sg next.ist_db adds) then failwith "bounded commit";
+        current := next
+    | None -> failwith "bounded tick failed"
+  done;
+  Ol_budget.ids_on := previous_ids;
+  Printf.printf "tick cost: 50 cold/carried ticks, maximum %d work units <= %s static bound\n"
+    !measured (ZZ.to_string capped);
   let huge = string_of_int max_int in
   let p_huge = Elab.compile ("state a(n: int)\nstate b(n: int)\nlimit a " ^ huge ^
     ".\nlimit b " ^ huge ^ ".\nnext a(n) :- a(n).\nnext b(n) :- b(n).\n") in

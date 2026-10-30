@@ -17,10 +17,12 @@
       body with the head's variables bound ([recheck], [recheck_iff]).
 
     [ivm_spec]: the result is exactly (as a set) what the rules derive from
-    the new database. Rules with an aggregate, or a head argument that is
-    not a variable or a constant, or a body that uses a variable before
-    binding it or binds one twice, are not maintained this way ([ivm_ok]);
-    a stratum with such a rule is recomputed. *)
+    the new database. Computed head arguments are supported; rechecking
+    compares the computed head. A stratum consisting of one aggregate rule
+    is maintained group by group ([ivm_agg_m_spec]). Bodies that use a
+    variable before binding it or bind one twice are recomputed. The
+    stratum driver also falls back when too many candidates would be
+    rechecked. *)
 
 From Stdlib Require Import String List Bool Lia Setoid.
 From OC Require Import Types Order Expr Rules Safety Incr IncrProof.
