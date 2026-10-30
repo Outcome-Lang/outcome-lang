@@ -3596,6 +3596,23 @@ let rec value_cmp a b =
         | x -> x)
      | _ -> Nat.compare (tag a) (tag b))
 
+module ValueOT =
+ struct
+  type t = value
+
+  (** val compare : value -> value -> comparison **)
+
+  let compare =
+    value_cmp
+
+  (** val eq_dec : value -> value -> bool **)
+
+  let eq_dec =
+    value_eq_dec
+ end
+
+module ValueSet = Make(ValueOT)
+
 (** val vsorted_b : value list -> bool **)
 
 let rec vsorted_b = function
@@ -19345,17 +19362,19 @@ let hpat = function
 | EConst (c, _) -> PConst c
 | _ -> PWild
 
+(** val rule_scoped : rule -> bool **)
+
+let rule_scoped r =
+  match bscoped [] r.body with
+  | Some b -> forallb (escoped b) r.head_args
+  | None -> false
+
 (** val ivm_ok : rule -> bool **)
 
 let ivm_ok r =
-  (&&)
-    ((&&) (match r.ragg with
-           | Some _ -> false
-           | None -> true)
-      (forallb copy_arg r.head_args))
-    (match bscoped [] r.body with
-     | Some b -> forallb (escoped b) r.head_args
-     | None -> false)
+  (&&) (match r.ragg with
+        | Some _ -> false
+        | None -> true) (rule_scoped r)
 
 (** val evd_c :
     (env -> rel -> pat list -> fact list) -> db -> int option -> literal list
@@ -19484,14 +19503,68 @@ let cand_rule_s p m dl chs0 r =
        | _ -> [])
     | None -> []) (seq 0 (length r.body))
 
-(** val ivm_out_dl :
-    rmap -> rmap -> db -> rel list -> rule list -> db -> db **)
+(** val ivm_out_cs : rmap -> rule list -> db -> db -> db **)
 
-let ivm_out_dl p m dl chs0 rs o =
-  let c = norm (flat_map (cand_rule_s p m dl chs0) rs) in
+let ivm_out_cs m rs o c =
   fst
     (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
       (fresh (norm o) c))
+
+(** val ivm_agg_ok : rule -> bool **)
+
+let ivm_agg_ok r =
+  match r.ragg with
+  | Some e ->
+    (match bscoped [] r.body with
+     | Some b -> (&&) (forallb (escoped b) r.head_args) (escoped b e)
+     | None -> false)
+  | None -> false
+
+(** val grp_vals : env list -> rule -> expr -> value list -> value list **)
+
+let grp_vals sl r e k =
+  flat_map (fun f ->
+    match eval_exprs f r.head_args with
+    | Some k1 ->
+      (match eval f e with
+       | Some v -> if vals_eqb k1 k then v :: [] else []
+       | None -> [])
+    | None -> []) sl
+
+(** val grp_fact : rel -> value list -> value list -> db **)
+
+let grp_fact h k vs = match vs with
+| [] -> []
+| _ :: _ -> (h, (app k ((list_to_value (canon vs)) :: []))) :: []
+
+(** val regroup_m : rmap -> rule -> expr -> value list -> db **)
+
+let regroup_m m r e k =
+  match match_pats [] (map hpat r.head_args) k with
+  | Some e0 ->
+    grp_fact r.head k
+      (grp_vals
+        (eval_body_ix (body_rels r.body) (body_rels r.body) { ix_map = m;
+          ix_srels = [] } [] r.body e0)
+        r e k)
+  | None -> []
+
+(** val key_set : db -> ValueSet.t **)
+
+let key_set c =
+  fold_left (fun s c0 -> ValueSet.add (list_to_value (snd c0)) s) c
+    ValueSet.empty
+
+(** val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db **)
+
+let ivm_agg_out_cs m r e o c =
+  let s = key_set c in
+  app
+    (filter (fun f ->
+      negb
+        (ValueSet.mem (list_to_value (firstn (length r.head_args) (snd f))) s))
+      o)
+    (flat_map (fun c0 -> regroup_m m r e (snd c0)) c)
 
 (** val slot_of : string list -> string -> int option **)
 
@@ -19801,11 +19874,19 @@ let compile_rule r =
   { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
   (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
   pr_ivm = (ivm_ok r); pr_join =
-  (match body_rels r.body with
-   | [] -> false
-   | _ :: l0 -> (match l0 with
-                 | [] -> false
-                 | _ :: _ -> true)) }
+  ((||)
+    ((||)
+      ((||)
+        (match body_rels r.body with
+         | [] -> false
+         | _ :: l0 -> (match l0 with
+                       | [] -> false
+                       | _ :: _ -> true))
+        (negb (forallb copy_arg r.head_args)))
+      (existsb is_bind r.body))
+    (match r.ragg with
+     | Some _ -> true
+     | None -> false)) }
 
 (** val heads_out : prule -> value list list -> db **)
 
@@ -20376,6 +20457,14 @@ let rec gbody sel cx = function
    | LIn (x, e) ->
      let (p, cx2) = gbody sel (x :: cx) ls' in (((GIn (cexp cx e)) :: p), cx2))
 
+(** val agg_one : rule list -> bool **)
+
+let agg_one = function
+| [] -> false
+| r :: l0 -> (match l0 with
+              | [] -> ivm_agg_ok r
+              | _ :: _ -> false)
+
 (** val at_least : int -> 'a1 list -> bool **)
 
 let rec at_least n0 l0 =
@@ -20413,7 +20502,8 @@ let ivm_enabled = (Sys.getenv_opt "OL_IVM" = Some "1")
 (** val sp_ivm_p : splan -> prule list -> bool **)
 
 let sp_ivm_p sp prs =
-  (&&) (negb sp.sp_own) (forallb (fun p -> p.pr_ivm) prs)
+  (&&) (negb sp.sp_own)
+    ((||) (forallb (fun p -> p.pr_ivm) prs) (agg_one sp.sp_rules))
 
 (** val stratum_ivm :
     int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option **)
@@ -20427,12 +20517,36 @@ let stratum_ivm fuel sp prs p d m =
             let m1 = rm_index sp.sp_ix m0 in
             let chs0 = filter (fun x -> rs_mem x d) sp.sp_reads in
             let dl = dl_of p m1 chs0 in
-            if negb (at_least (Stdlib.Int.succ (div (length o) ivm_ratio)) dl)
-            then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-                    (fun _ -> None)
-                    (fun _ -> Some
-                    (rm_add (ivm_out_dl p m1 dl chs0 sp.sp_rules o) m1))
-                    fuel)
+            let lim = Stdlib.Int.succ (div (length o) ivm_ratio) in
+            if negb (at_least lim dl)
+            then if forallb (fun p0 -> p0.pr_ivm) prs
+                 then let c =
+                        norm (flat_map (cand_rule_s p m1 dl chs0) sp.sp_rules)
+                      in
+                      if at_least lim c
+                      then stratum_mp fuel sp prs m0
+                      else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                              (fun _ -> None)
+                              (fun _ -> Some
+                              (rm_add (ivm_out_cs m1 sp.sp_rules o c) m1))
+                              fuel)
+                 else (match sp.sp_rules with
+                       | [] -> stratum_mp fuel sp prs m0
+                       | r :: l0 ->
+                         (match l0 with
+                          | [] ->
+                            (match r.ragg with
+                             | Some e ->
+                               let c = norm (cand_rule_s p m1 dl chs0 r) in
+                               if at_least lim c
+                               then stratum_mp fuel sp prs m0
+                               else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                       (fun _ -> None)
+                                       (fun _ -> Some
+                                       (rm_add (ivm_agg_out_cs m1 r e o c) m1))
+                                       fuel)
+                             | None -> stratum_mp fuel sp prs m0)
+                          | _ :: _ -> stratum_mp fuel sp prs m0))
             else stratum_mp fuel sp prs m0
        else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
   else stratum_mp fuel sp prs (rm_clear sp.sp_heads m)
