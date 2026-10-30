@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report]
+     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
@@ -49,7 +49,21 @@
    everything again.
    --sandbox is for untrusted programs: the network only through their to net
    contracts (no ports or widgets), and pages that only talk to this server.
-   It proves everything again without reading or writing proof cache files. *)
+   It proves everything again without reading or writing proof cache files.
+   --bounds prints each rule's cost bound: what one solution of its body costs
+   to evaluate, as a polynomial in the sizes of the values it matched
+   (theories/Bound.v). A sandbox refuses a rule with no such bound.
+   --tick-bound prints the bound on a sandboxed tick (below) for the limits
+   given, where it goes, and what would lower it.
+   A sandboxed server limits each tick: --input-facts N (facts a request
+   makes, default 256), --state-facts N (the state's quota, default 10000),
+   --value-size N (the largest value, default 65536), --int-max N (the
+   largest integer in an integer column of an input or of the state, default
+   the largest native integer). From these it computes the most a tick can
+   cost (theories/CostCheck.v, sandbox_tick) and refuses to start if that is
+   more than --tick-limit N (default 10^12); ticks then run on the ordinary
+   evaluator (no generated code), with only the inputs and what each tick
+   commits checked against the limits. *)
 
 open Olc
 
@@ -129,6 +143,11 @@ let strict file (p : Elab.program) =
     exit 1
   end
 
+(* --bounds: print each rule's cost bound *)
+let show_bounds = ref false
+
+(* --tick-bound: print the sandbox's tick bound and where it goes *)
+let show_tick_bound = ref false
 (* --show-core: what the verified checkers were handed, exactly
    (Elab.core_spec), and the core rules, so a reader can check that the
    compiler translated the program's outcomes as they meant them. Nothing
@@ -261,6 +280,33 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   end;
   if !Elab.sandbox then
     pr "sandboxed: the network only through those requests; pages may only load from and link to this server\n";
+  (* cost bounds of the rules (theories/Bound.v, ebound_sound) *)
+  let bounds = List.map (fun ((r : Oc_core.rule), (pos : Ast.pos)) -> (r, pos, Bounds.rule r)) p.Elab.rules_at in
+  let unbounded = List.filter_map (fun (_, pos, b) -> match b with Error f -> Some (pos, f) | Ok _ -> None) bounds in
+  let degree =
+    List.fold_left (fun d (_, _, b) -> match b with Ok (c, _) -> max d (Bounds.degree_of c) | Error _ -> d) 0 bounds
+  in
+  if unbounded = [] then
+    pr "cost of each rule bounded by a polynomial of degree %d in the sizes of what it matched (theories/Bound.v)%s\n"
+      degree (if !show_bounds then ":" else "; --bounds shows them")
+  else
+    List.iter
+      (fun ((pos : Ast.pos), (f : Bounds.failure)) ->
+        pr "warning: line %d: no bound on this rule's cost%s; a sandbox refuses it\n" pos.line
+          (match f.Bounds.acc with
+           | Some a ->
+               Printf.sprintf " (a fold can make its accumulator %s more than a fixed amount bigger at each step)"
+                 (Bounds.visible a)
+           | None -> ""))
+      unbounded;
+  if !show_tick_bound then Option.iter (Server.tick_report p) !Server.sandbox_limits;
+  if !show_bounds then
+    List.iter
+      (fun ((r : Oc_core.rule), (pos : Ast.pos), b) ->
+        match b with
+        | Ok (c, names) -> pr "  %-4d %s: %s\n" pos.line r.Oc_core.head (Bounds.show c names)
+        | Error _ -> ())
+      bounds;
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
     List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report
@@ -408,6 +454,24 @@ let () =
     | _ :: r -> secs r
     | [] -> ()
   in
+  (* the sandbox's limits, wherever they are *)
+  let rec limits = function
+    | ("--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") as flag :: n :: r -> (
+        match int_of_string_opt n, !Server.sandbox_limits with
+        | Some k, Some l when k > 0 ->
+            (match flag with
+             | "--state-facts" -> Server.sandbox_limits := Some { l with Server.st_facts = k }
+             | "--input-facts" -> Server.sandbox_limits := Some { l with Server.in_facts = k }
+             | "--value-size" -> Server.sandbox_limits := Some { l with Server.vsize = k }
+             | "--int-max" -> Server.sandbox_limits := Some { l with Server.int_max = k }
+             | _ -> Server.tick_limit := k);
+            limits r
+        | _ -> Printf.eprintf "%s takes a positive number
+" flag; exit 2)
+    | _ :: r -> limits r
+    | [] -> ()
+  in
+  limits (Array.to_list Sys.argv);
   secs (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
   (* --deterministic (or OL_DETERMINISTIC=1): only step budgets, no time
@@ -418,6 +482,8 @@ let () =
   end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
+  if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
   (* --gen PLUGIN.cmxs (ol gen code): generated code for the program, used
      with OL_GEN set (Gencode) *)
   (let rec gen = function "--gen" :: f :: _ -> Some f | _ :: r -> gen r | [] -> None in
@@ -646,7 +712,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -679,8 +745,8 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers") :: _ :: r ->
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r

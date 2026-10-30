@@ -867,6 +867,19 @@ id)`, a view made from `request(rid, "POST", _), segment(rid, 0, "toggle"), ...`
 to need that request. So two replies made by rules that read different routes' views
 are seen never to meet.
 
+A state relation can have a limit on how many facts the state holds of it:
+
+```
+limit todo 1000.                                 // at most 1000 todos
+```
+
+A limit is checked on what every tick commits. Outside a sandbox, a tick that would go
+past it is rolled back, like one that breaks a `checked` outcome. In a sandbox it is part
+of the state's quota (below). A sandboxed server's tick bound counts the relation's facts
+as at most the limit, not the whole quota, so a limit lowers the bound. A program can
+stay under its limit in its own rules, as `examples/pad/pad.ol` does: `count(count()) :-
+line(_, _).` and `full() :- count(n), n >= 500.`, and a new line only when `not full()`.
+
 Two outcomes are about the next state, and are checked on every tick (the static
 checker reads the tick's facts, not the state the tick makes):
 
@@ -1937,7 +1950,7 @@ relation's columns that `runtime/lang/egress.ml` infers, so the inference is unt
 What the proof does not cover:
 
 - resources: when a tick runs and how long it takes, and whether it exhausts memory or
-  the stack (which aborts it). A program can make these depend on data, so the receiving
+  the stack (which aborts it), or its quota (`--state-facts`, below). A program can make these depend on data, so the receiving
   service can learn from when requests arrive, or whether they arrive at all. The
   bandwidth is low, but it is not zero;
 - whose data it is: `question from form.value[key = "q"]` allows the `q` field from any
@@ -1980,6 +1993,88 @@ requests:
   as many rounds as it needs, and every tick of a checked program finishes
   (`Termination.tick_terminates`). Dev mode, which serves a program before it is proved,
   does not run sandboxed.
+- Every rule's cost has a polynomial bound (below, `ol check --bounds`): no fold may grow
+  its accumulator by more than a fixed amount at each step.
+- Its ticks have a bound on their cost, checked when the server starts (below), and a
+  tick that would grow the state past its quota stops the server instead of being
+  rolled back, for the same reason.
+
+### Tick bounds: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`
+
+A tick of a checked program always finishes, but finishing can take very long:
+`fold chars(q) from 2 with (c, n) => n * n` squares a number once per character of `q`,
+so a 40-byte input asks for an integer of 2^40 bits. A sandboxed server bounds what a
+tick can cost before it runs any tick, and refuses to start when the bound is too big.
+Nothing is counted while ticks run.
+
+The limits: each request's input facts (`--input-facts N`, default 256), the state's
+facts (`--state-facts N`, default 10000), the size of any value (`--value-size N`,
+default 65536) and the magnitude of an integer in a column of an input or of the state
+(`--int-max N`). From them and the program, the server computes a number W
+(`CostCheck.sandbox_W`): `CostCheck.sandbox_tick` proves that a tick on inputs and a
+state within the limits costs at most W units on the incremental evaluator the server
+runs, and leaves a state the next tick's bound holds for. A unit is one step of a
+recursion, or one byte or machine word of a comparison; about 0.3 to 0.6 ns. The costs
+are functions that exist only in the proofs, so ticks run as fast as without a bound.
+The server refuses to start when W is more than `--tick-limit N` (default 10^12), or
+when the stored state is already over its quota.
+
+Per tick, the server checks only the inputs against the limits, and what the tick
+commits (`CostCheck.commit_okb`: the quota, the limits of the state's relations, keys
+and column sizes). A tick that would grow the state past its quota stops the server
+instead of being rolled back, since whether it did could depend on a secret.
+
+W is a worst case over every state within the limits, so it also counts what the limits
+allow: 10000 todos of 65536-byte titles make a 655 MB page. `ol check --tick-bound`
+prints W for the limits given, where it goes (each stratum's bound and its costly rules,
+each state relation's next step), and what would lower it:
+
+```
+tick bound (CostCheck.sandbox_tick): 1.7e+11 steps, about 49.5 s to 99.0 s a tick ...
+where it goes:
+   45.5%  7.5e+10  next step of todo (adds at most 1e+04 facts, removes 2e+04, of at most 2.2e+02 bytes)
+   ...
+what would lower it:
+  todo: up to 1e+04 facts (the state quota); `limit todo N.` caps it
+```
+
+What lowers it:
+
+- `limit R N.` (above): R's facts count as N, not the quota. When every state relation
+  has a limit, the state's quota is at most their sum.
+- A proved length of a state relation's string column: `always todo(id, title, done) =>
+  len(title) <= 200.` makes the title count as 200 bytes, not the value size.
+- A guard `len(x) <= N` in a rule body: after it, `x` counts as N bytes (a title from a
+  form, say).
+- Keys: a lookup by a key finds at most one fact.
+- Bool columns count as one byte; aggregating (`count`, `sum`) instead of collecting a
+  whole relation keeps a page from holding all of it.
+
+#### Static bounds: `ol check --bounds`
+
+`ol check` also bounds, for every rule, what one solution of its body costs to evaluate,
+as a polynomial in the sizes of the values the rule matched (`|x|` is the size of `x`:
+words of an integer, bytes of a string, the sum of the parts of a pair or list):
+
+```
+  69   response: 26014*|rows|^2 + 53833*|rows| + 68386
+  90   target: 1300*|id|^2 + |s| + 106
+```
+
+The analysis (`ebound` in `theories/Bound.v`) bounds each expression's value and cost
+from its parts. A pair keeps a bound for each side, so the parts of a tuple are bounded
+separately. The one thing it refuses is a fold whose body makes its accumulator more
+than a fixed amount bigger at each step, as `n * n`, `acc ++ acc` or `(acc, acc)` do:
+such a fold can take time exponential in the length of its list. For a tuple
+accumulator, each part may grow by an amount that depends on the other parts, as long as
+the parts do not depend on one another in a circle (`(best, rows)` where each row shows
+`best` is fine). `Bound.ebound_sound` proves the bounds: when the matched values are no
+bigger than the bound assumes, `eval_b` costs at most the bound (`ebound_enough`). A sandbox refuses a rule with no
+bound; outside a sandbox, `ol check` warns about it.
+
+The bounds are per solution of a rule's body; the tick bounds above build on them.
+The units are abstract: how many nanoseconds or bytes a unit costs on a machine is
+measured, not proved.
 
 Everything else leaves only toward the app's own users: responses and messages to their
 browsers, which can only talk back to this server. The `to net` requests carry only
@@ -2235,6 +2330,8 @@ l is str, but S's is int: a partition column has one type`.
 | outbound contracts (`flow_check`) | proved sound in Rocq (`theories/Flow.v`, `flow_check_sound`, about runs in which every tick commits: the whole guarantee only under `--sandbox`, which keeps rollbacks from depending on secrets), extracted to OCaml |
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
+| static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
+| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostTick.v`, `tick_b_le`; `theories/TickLimit.v`, `sandbox_tick`, `tick_costN_eq`, `within_next`, `step_length`), extracted to OCaml. Trusted, small: that `Server` keeps `st.nfacts` by `step_length` from the stored state's length. Not proved: that the ordinary evaluator a server runs costs no more than `tick_b` |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |

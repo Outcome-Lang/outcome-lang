@@ -47,7 +47,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick Gir GirGen GirSkip GirServer.
+From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
 
 Extraction Language OCaml.
 
@@ -196,11 +196,20 @@ Extract Constant char_count =>
    sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
+(* The costed expression evaluator ([Cost.eval_b], for tests): its budget's
+   plumbing inlined, so that it runs as direct matches with no closure per
+   step. *)
+Extraction Inline spend rbind.
 (* Whether incremental ticks maintain non-recursive strata instead of
    recomputing them ([IvmTick.stratum_ivm]). Both give the same map
    ([IvmTick.stratum_ivm_eq] holds for either value), so any boolean is
    sound; off unless OL_IVM=1. *)
 Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
+
+(* [IncrState.ids_on]: whether a tick may carry the state on ids, read at each
+   tick; a sandboxed server clears it, so its ticks run on names, the
+   evaluator its tick bound covers. Any value is sound. *)
+Extract Inlined Constant ids_on => "(!Ol_budget.ids_on)".
 
 (* The generated program of a tick ([GirGen.ir_exec], defined as
    [ir_exec_ref], the GIR semantics): when a compiled module printed from
@@ -236,10 +245,10 @@ Extract Constant retag =>
   "(fun t -> if Gir_hook.carried (Obj.magic t) = Gir_hook.Native_tabs then t else retag_ref t)".
 
 (* Keep integer constants as top-level values, built once. *)
-Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound.
+Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16.
 
 Extraction "runtime/core/oc_core.ml"
-  wf_prog tick key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
+  wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
@@ -262,6 +271,9 @@ Extraction "runtime/core/oc_core.ml"
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody
+  fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
+  an_scbs an_nb an_rb an_TB an_srules bevalN
+  ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm gst_new gst_set gst_tick retag_ref.

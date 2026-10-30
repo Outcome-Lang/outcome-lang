@@ -1,10 +1,20 @@
 (tests
- (names bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks)
- (modules bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks)
+ (names cost_agrees bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks)
+ (modules cost_agrees bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks)
 
- (libraries oc_core ollang olc))
+ (libraries oc_core zarith unix ollang olc))
 
 ; supplied proof files cannot vouch for sandboxed programs
+(test
+ (name sandbox_platform)
+ (modules sandbox_platform)
+ (libraries oc_core ollang olc unix))
+
+(rule
+ (alias runtest)
+ (deps net_port_checks.py ../ports/olnet.py)
+ (action (run python3 %{dep:net_port_checks.py})))
+
 (test
  (name sandbox_cache)
  (modules sandbox_cache)

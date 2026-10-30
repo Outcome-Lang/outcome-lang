@@ -100,12 +100,18 @@ Proof.
   destruct (in_dec fact_eq_dec z s); destruct (in_dec fact_eq_dec z s'); tauto.
 Qed.
 
+(** Whether a tick may carry the state on ids. Nothing here depends on its
+    value; off, every tick runs on names, the evaluator a sandbox's tick
+    bound covers ([CostCheck.sandbox_tick]). Extracted as a flag the server
+    clears in a sandbox. *)
+Parameter ids_on : bool.
+
 (** What to carry after a tick on names: the same maps on ids when the next
     tick can run on them, else the [pstate] itself. *)
 Definition ist_carry (ic : icplan) (ps' : pstate) (P' : option rmap) : carry :=
   match ps_dirty ps' with
   | Some d =>
-      if negb ivm_enabled && ic_ok ic then
+      if negb ivm_enabled && ids_on && ic_ok ic then
         let (T1, M1) := iconv (ic_T0 ic) (NMap.empty rentry) (ps_map ps') in
         match P' with
         | Some P => let (T2, P2) := iconv T1 (NMap.empty rentry) P in CId T2 M1 d (Some P2)
@@ -233,8 +239,8 @@ Lemma ist_carry_ok : forall i ic ps' P', ist_icp i = ic -> ic = icplan_of (ist_c
 Proof.
   intros i ic ps' P' Ei Hi G. subst ic. unfold ist_carry.
   destruct (ps_dirty ps') as [d|] eqn:Hd; [| exact G].
-  destruct (negb ivm_enabled && ic_ok (ist_icp i)) eqn:E; [| exact G].
-  apply andb_true_iff in E as [Eoff Eok]. apply negb_true_iff in Eoff.
+  destruct (negb ivm_enabled && ids_on && ic_ok (ist_icp i)) eqn:E; [| exact G].
+  apply andb_true_iff in E as [Eoff Eok]. apply andb_true_iff in Eoff as [Eoff _]. apply negb_true_iff in Eoff.
   assert (Hic : icplan_ok (ist_icp i)) by (rewrite Hi in *; apply icplan_of_ok, Eok).
   assert (HT0 : tab_ok (ic_T0 (ist_icp i))) by apply Hic.
   pose proof (iconv_ag (ic_T0 (ist_icp i)) (NMap.empty rentry) (ps_map ps') HT0 (iag_empty _) (ibnd_empty _)) as C1.

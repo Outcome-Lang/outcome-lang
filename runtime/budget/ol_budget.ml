@@ -4,3 +4,7 @@
 let steps = ref 1_000_000
 
 let fuel () = !steps
+
+(* [IncrState.ids_on]: whether a tick may carry the state on relation ids; a
+   sandboxed server clears it (its tick bound covers ticks on names) *)
+let ids_on = ref true

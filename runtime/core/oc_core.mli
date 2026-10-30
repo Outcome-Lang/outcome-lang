@@ -155,6 +155,10 @@ module Nat :
 
   val compare : int -> int -> comparison
 
+  val max : int -> int -> int
+
+  val min : int -> int -> int
+
   val divmod : int -> int -> int -> int -> int * int
 
   val div : int -> int -> int
@@ -173,6 +177,21 @@ module Pos :
   val add_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  type mask =
+  | IsNul
+  | IsPos of Big_int_Z.big_int
+  | IsNeg
+
+  val succ_double_mask : mask -> mask
+
+  val double_mask : mask -> mask
+
+  val double_pred_mask : Big_int_Z.big_int -> mask
+
+  val sub_mask : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
+
+  val sub_mask_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> mask
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -202,16 +221,48 @@ module Coq_Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val size : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
 module N :
  sig
+  val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val pos_div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val to_nat : Big_int_Z.big_int -> int
 
@@ -264,6 +315,8 @@ val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
 
 val nodup : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list
 
+val list_sum : int list -> int
+
 module Z :
  sig
   val double : Big_int_Z.big_int -> Big_int_Z.big_int
@@ -300,6 +353,8 @@ module Z :
 
   val to_nat : Big_int_Z.big_int -> int
 
+  val of_N : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val pos_div_eucl :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
     Big_int_Z.big_int * Big_int_Z.big_int
@@ -316,7 +371,11 @@ module Z :
 
   val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val abs : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val to_N : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
@@ -3041,7 +3100,63 @@ val eval_unop : unop -> value -> value option
 
 val eval_binop : binop -> value -> value -> value option
 
+type 'a res =
+| ROk of 'a * int
+| RStuck of int
+| ROver
+
+val zwords_def : Big_int_Z.big_int -> int
+
+val z62 : Big_int_Z.big_int
+
+val n64 : Big_int_Z.big_int
+
+val fuel64 : int
+
+val below : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val wup :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int option
+
+val wbin :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int option
+
+val zwords : Big_int_Z.big_int -> int
+
+val k_show1 : int
+
+val k_show : int
+
+val show_cost : int -> int
+
+val k16 : int
+
+val parse_cost : int -> int
+
+val veq_b : value -> value -> int -> bool res
+
+val strs_of_b : value -> int -> string list res
+
+val vbytes : value -> int
+
+val opu : unop -> value -> int -> value res
+
+val opb : binop -> value -> value -> int -> value res
+
+val unop_b : unop -> value -> int -> value res
+
+val binop_b : binop -> value -> value -> int -> value res
+
+val fold_b :
+  (value -> value -> int -> value res) -> value -> value -> int -> value res
+
+val eval_b : env -> expr -> int -> value res
+
 val eval : env -> expr -> value option
+
+val fold_o :
+  (value -> value -> value option) -> value -> value -> value option
 
 type rel = string
 
@@ -3381,6 +3496,165 @@ val outputs : reldecl list -> db -> db
 
 val tick : int -> prog -> db -> db -> (db * db) option
 
+val vsize : value -> int
+
+type bexp =
+| BC of int
+| BV of int
+| BAdd of bexp * bexp
+| BMul of bexp * bexp
+| BMax of bexp * bexp
+| BW of bexp
+
+val bment : int -> bexp -> bool
+
+val bfresh : int -> bexp -> bool
+
+val bsubst : int -> bexp -> bexp -> bexp
+
+val lin : int -> bexp -> bexp option
+
+val ldec : int -> bexp -> (bexp * bexp) option
+
+val ldsplit : int -> bexp -> bexp -> bexp * bexp
+
+val sdec : int -> bexp -> bexp * bexp
+
+val uok : unop -> bool
+
+val bok : binop -> bool
+
+val usize : unop -> bexp -> bexp
+
+val ucost : unop -> bexp -> bexp
+
+val bsize : binop -> bexp -> bexp -> bexp
+
+val bcost : binop -> bexp -> bexp -> bexp
+
+type shape =
+| SL of bexp
+| SP of shape * shape
+| SN of bexp
+| SV of bexp * shape
+
+val flat : shape -> bexp
+
+val join0 : shape -> shape -> shape
+
+val cshape : shape -> shape -> shape
+
+val shape_of : value -> shape
+
+val sfst : shape -> shape
+
+val ssnd : shape -> shape
+
+val desn : shape -> shape
+
+val nleaves : shape -> int
+
+val leaves : shape -> bexp list
+
+val absh : shape -> int -> shape
+
+val comps : shape -> shape -> bexp list option
+
+val fill : shape -> bexp list -> shape
+
+val msubst : int -> bexp list -> bexp -> bexp
+
+val lins : int -> int -> bexp list -> bexp list option
+
+val fstep : int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list
+
+val iter0 : int -> (bexp list -> bexp list) -> bexp list -> bexp list
+
+val bexp_eq_dec : bexp -> bexp -> bool
+
+val bexps_eqb : bexp list -> bexp list -> bool
+
+val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
+
+val ushape : unop -> shape -> shape
+
+val bshape : binop -> shape -> shape -> shape
+
+val fold_try :
+  int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
+  string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+  (shape * bexp) option
+
+val fold_v :
+  int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+  string -> string -> (int -> (string * shape) list -> (shape * bexp) option)
+  -> (shape * bexp) option
+
+val splain : shape -> bool
+
+val fold_all :
+  int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
+  string -> (int -> (string * shape) list -> (shape * bexp) option) ->
+  (shape * bexp) option
+
+val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
+
+val fvs : string list -> expr -> string list
+
+val lit_exprs : literal -> expr list
+
+val rule_exprs : rule -> expr list
+
+val lit_vars : literal -> string list
+
+val rule_vars : rule -> string list
+
+val gsyms : int -> string list -> (string * shape) list
+
+val sum_costs : int -> (string * shape) list -> expr list -> bexp option
+
+val rule_bound : rule -> bexp option
+
+val rules_of : prog -> rule list
+
+val prog_bounded : prog -> bool
+
+type mono = int list
+
+type poly = (mono * int) list
+
+val minsert : int -> mono -> mono
+
+val mmul : mono -> mono -> mono
+
+val pmul : poly -> poly -> poly
+
+val bpoly : bexp -> poly
+
+val mono_eqb : mono -> mono -> bool
+
+val padd1 : (mono * int) -> poly -> poly
+
+val pnorm : poly -> poly
+
+val rule_poly : rule -> poly option
+
+val vmax : value list -> int
+
+val dsize : db -> int
+
+val amax : db -> int
+
+val nmax : db -> int
+
+val within : db -> int -> int -> int -> int -> bool
+
+val db_fits : db -> int -> int -> int -> bool
+
+val wdsN : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int
+
 val project : int list -> value list -> value option list
 
 val ov_eq_dec : value option -> value option -> bool
@@ -3501,39 +3775,39 @@ val cc_classes : lit list -> tm list list
 
 val theory_cc : lit list -> bool
 
-type poly = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
+type poly0 = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 
-val padd : poly -> poly -> poly
+val padd : poly0 -> poly0 -> poly0
 
-val pscale : Big_int_Z.big_int -> poly -> poly
+val pscale : Big_int_Z.big_int -> poly0 -> poly0
 
-val pvar : tm -> poly
+val pvar : tm -> poly0
 
-val lin : tm -> poly
+val lin0 : tm -> poly0
 
 val ins0 :
   tm -> Big_int_Z.big_int -> (tm * Big_int_Z.big_int) list ->
   (tm * Big_int_Z.big_int) list
 
-val pnorm : poly -> poly
+val pnorm0 : poly0 -> poly0
 
-val coef : tm -> poly -> Big_int_Z.big_int
+val coef : tm -> poly0 -> Big_int_Z.big_int
 
-val combine_c : tm -> poly -> poly -> poly
+val combine_c : tm -> poly0 -> poly0 -> poly0
 
-val fm_elim : tm -> poly list -> poly list
+val fm_elim : tm -> poly0 list -> poly0 list
 
-val p_absurd : poly -> bool
+val p_absurd : poly0 -> bool
 
 val fm_limit : int
 
-val fm_run : tm list -> poly list -> bool
+val fm_run : tm list -> poly0 list -> bool
 
-val sub_p : tm -> tm -> Big_int_Z.big_int -> poly
+val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0
 
-val lit_cons : lit -> poly list
+val lit_cons : lit -> poly0 list
 
-val cls_cons : aenv -> tm list -> poly list
+val cls_cons : aenv -> tm list -> poly0 list
 
 val dedup0 : tm list -> tm list
 
@@ -5427,7 +5701,14 @@ val sp_ivm_p : splan -> prule list -> bool
 val stratum_ivm :
   int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option
 
+val run_strata_ivm :
+  int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
+
 val np_reads : nplan -> rel list
+
+val next_step_q :
+  (nplan -> bool) -> rmap -> nplan list -> rmap -> ((rmap * db) * db) * rel
+  list
 
 val skip_q : rmap -> rel list -> rmap -> nplan -> bool
 
@@ -6370,6 +6651,823 @@ val keep_vars : rule -> string list option
 
 val keep_rule : prog -> rel -> rel list -> bool
 
+module SortCost :
+ functor (X:TotalLeBool') ->
+ sig
+  module S :
+   sig
+    val merge : X.t list -> X.t list -> X.t list
+
+    val merge_list_to_stack :
+      X.t list option list -> X.t list -> X.t list option list
+
+    val merge_stack : X.t list option list -> X.t list
+
+    val iter_merge : X.t list option list -> X.t list -> X.t list
+
+    val sort : X.t list -> X.t list
+
+    val flatten_stack : X.t list option list -> X.t list
+   end
+
+  val merge_cost : (X.t -> X.t -> int) -> X.t list -> X.t list -> int
+
+  val mlts_cost :
+    (X.t -> X.t -> int) -> X.t list option list -> X.t list -> int
+
+  val mstack_cost : (X.t -> X.t -> int) -> X.t list option list -> int
+
+  val iter_cost :
+    (X.t -> X.t -> int) -> X.t list option list -> X.t list -> int
+
+  val sort_cost : (X.t -> X.t -> int) -> X.t list -> int
+
+  val pot : int -> int -> X.t list option list -> int
+
+  val ssize : X.t list option list -> int
+ end
+
+val vcmp_c : value -> value -> int
+
+val scmp_c : string -> string -> int
+
+val vals_c : value list -> value list -> int
+
+val fcmp_c : fact -> fact -> int
+
+val vlsize : value list -> int
+
+val merge_c : db -> db -> int
+
+val fresh_c : db -> db -> int
+
+val sorted_c : db -> int
+
+val dedup_c : db -> int
+
+module FSC :
+ sig
+  module S :
+   sig
+    val merge : fact list -> fact list -> fact list
+
+    val merge_list_to_stack :
+      fact list option list -> fact list -> fact list option list
+
+    val merge_stack : fact list option list -> fact list
+
+    val iter_merge : fact list option list -> fact list -> fact list
+
+    val sort : fact list -> fact list
+
+    val flatten_stack : fact list option list -> fact list
+   end
+
+  val merge_cost : (fact -> fact -> int) -> fact list -> fact list -> int
+
+  val mlts_cost :
+    (fact -> fact -> int) -> fact list option list -> fact list -> int
+
+  val mstack_cost : (fact -> fact -> int) -> fact list option list -> int
+
+  val iter_cost :
+    (fact -> fact -> int) -> fact list option list -> fact list -> int
+
+  val sort_cost : (fact -> fact -> int) -> fact list -> int
+
+  val pot : int -> int -> fact list option list -> int
+
+  val ssize : fact list option list -> int
+ end
+
+val norm_c : db -> int
+
+val facts_eqb_c : fact list -> fact list -> int
+
+val key_runs_c : (fact -> int) -> (fact -> value) -> db -> int
+
+val bAL : int
+
+val tfind_c : value -> 'a1 RMap.Raw.tree -> int
+
+val tadd_c : value -> 'a1 RMap.Raw.tree -> int
+
+val tall_c : 'a1 RMap.Raw.tree -> int
+
+val find_c : value -> 'a1 RMap.t -> int
+
+val add_c : value -> 'a1 RMap.t -> int
+
+val all_c : 'a1 RMap.t -> int
+
+val sfind_c : value -> RSet.Raw.tree -> int
+
+val sins_c : value -> RSet.Raw.tree -> int
+
+val smem_c : value -> RSet.t -> int
+
+val sadd_c : value -> RSet.t -> int
+
+val fold_c :
+  ('a1 -> 'a2 -> int) -> ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> int
+
+val ixt_find_c : value -> ixt -> int
+
+val runs_find_c : value -> (value * fact list) list -> int
+
+val kix_find_c : value -> kindex -> int
+
+val keys_sorted_c : (value * fact list) list -> int
+
+val ixt_mk_c : int -> int -> (value * fact list) list -> int
+
+val build_kindex_c : (fact -> value) -> db -> int
+
+val rm_get_c : rmap -> value -> int
+
+val rm_first_c : rmap -> value -> int
+
+val rm_put_c : rmap -> (value * fact list) -> int
+
+val build_rmap_c : db -> int
+
+val rm_index1_c : rmap -> rel -> int
+
+val rm_index_c : rel list -> rmap -> int
+
+val rm_merge_c : rmap -> (value * fact list) -> int
+
+val rm_add_c : db -> rmap -> int
+
+val rm_set_c : rmap -> rel -> int
+
+val rm_clear_c : rel list -> rmap -> int
+
+val rfacts_c : rmap -> rel -> int
+
+val mC : value list -> int -> int
+
+val veq_c : value -> value -> int
+
+val strs_c : value -> int
+
+val uc : unop -> value -> int
+
+val bc : binop -> value -> value -> int
+
+val ccost : value list -> cexpr -> int
+
+val bdepth : expr -> int
+
+val kval_c : value list -> kref -> int
+
+val ecands_c : rentry option -> value list -> rel -> kref -> int
+
+val bpat : (string * shape) list -> pat -> bool
+
+val pshapes :
+  (rel -> int -> shape) -> rel -> int -> pat list -> (string * shape) list
+
+val kpats : (string * shape) list -> pat list -> int list -> bool
+
+val keyed :
+  (rel -> int list list) -> (string * shape) list -> rel -> pat list -> bool
+
+val exec_cols_c : colop list -> value list -> value list -> int
+
+val rexec_c : rstep list -> value list -> int
+
+val fkey :
+  (rel -> int list list) -> (string * shape) list -> rel -> pat list -> bool
+
+val lbinds : literal -> string list
+
+val bvar : (string * shape) list -> string -> bool
+
+val nob : literal list -> string -> bool
+
+val pexp : string -> expr -> bool
+
+val pin_of :
+  (string * shape) list -> literal list -> string -> literal -> bool
+
+val pinned :
+  (rel -> int list list) -> (string * shape) list -> rel -> pat list ->
+  literal list -> bool
+
+val glen : expr -> (string * int) option
+
+val gref : (string * shape) list -> expr -> (string * shape) list
+
+val fZ : (rel -> int -> shape) -> int -> rel -> bexp
+
+val eC :
+  (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> rel -> bexp
+
+val rOW : (rel -> bexp) -> int -> int -> int -> rel -> bexp
+
+val lbound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> int -> (string * shape) list ->
+  literal list -> (bexp * bexp) option
+
+val lvars : literal list -> int
+
+val lgamma :
+  (rel -> int -> shape) -> int -> (string * shape) list -> literal list ->
+  (string * shape) list option
+
+val kc : (value list * value) -> (value list * value) -> int
+
+val kmerge_c : (value list * value) list -> (value list * value) list -> int
+
+val kpairs_c : (value list * value) list list -> int
+
+val kall_c : int -> (value list * value) list list -> int
+
+val ksort_c : (value list * value) list -> int
+
+val runs_c : (value list * value) list -> int
+
+module VSC :
+ sig
+  module S :
+   sig
+    val merge : value list -> value list -> value list
+
+    val merge_list_to_stack :
+      value list option list -> value list -> value list option list
+
+    val merge_stack : value list option list -> value list
+
+    val iter_merge : value list option list -> value list -> value list
+
+    val sort : value list -> value list
+
+    val flatten_stack : value list option list -> value list
+   end
+
+  val merge_cost : (value -> value -> int) -> value list -> value list -> int
+
+  val mlts_cost :
+    (value -> value -> int) -> value list option list -> value list -> int
+
+  val mstack_cost : (value -> value -> int) -> value list option list -> int
+
+  val iter_cost :
+    (value -> value -> int) -> value list option list -> value list -> int
+
+  val sort_cost : (value -> value -> int) -> value list -> int
+
+  val pot : int -> int -> value list option list -> int
+
+  val ssize : value list option list -> int
+ end
+
+val vsorted_c : value list -> int
+
+val vdedup_c : value list -> int
+
+val canon_c : value list -> int
+
+val apply_agg_c : (value list * value) list -> int
+
+val lookup_c : (string * 'a1) list -> string -> int
+
+val emaxn : expr -> int
+
+val icost : env -> expr -> int
+
+val mp_c : env -> pat list -> value list -> int
+
+val pmaxn : pat list -> int
+
+val mem_c : rel -> rel list -> int
+
+val bv_c : env -> pat -> int
+
+val cands_c : rel list -> rel list -> index -> env -> rel -> pat list -> int
+
+val ebix_c : rel list -> rel list -> index -> db -> literal list -> env -> int
+
+val lmaxn : literal list -> int
+
+val eCI :
+  (rel -> bexp) -> (rel -> int -> shape) -> int -> int -> int -> int -> int
+  -> rel -> bexp
+
+val rOWI : (rel -> bexp) -> int -> int -> int -> int -> rel -> bexp
+
+val qI : int -> int -> int
+
+val ibound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> int -> int -> int -> (string * shape)
+  list -> literal list -> (bexp * bexp) option
+
+val ceval_list_c : value list -> cexpr list -> int
+
+val heads_out_c : prule -> value list list -> int
+
+val resolve_c : rmap -> pplan -> int
+
+val plan_out_c : rmap -> prule -> int
+
+val maxb : bexp list -> bexp
+
+val sumb : bexp list -> bexp
+
+val ebounds :
+  int -> (string * shape) list -> expr list -> (shape * bexp) list option
+
+val rule_K : rule -> int
+
+val pis : string -> pat -> bool
+
+val key_lit : string list -> literal list -> (rel * pat list) option
+
+val key_src : rule -> rel option
+
+val pidx : string -> pat list -> int
+
+val vsrc : rule -> string -> (rel * int) option
+
+val csrc : rule -> int -> (rel * int) option
+
+val rbound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  -> ((bexp * bexp) * bexp) option
+
+val rcol : (rel -> int -> shape) -> int -> rule -> int -> shape
+
+val rsols :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> rule -> bexp
+
+val racol :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> rule -> shape
+
+val stratum_c : splan -> prule list -> rmap -> int
+
+val rule_KI : rule -> int
+
+val rule_NL : rule -> int
+
+val isols :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> rule -> bexp
+
+val keep_holds_c : rmap -> fact -> (string list * literal list) -> int
+
+val lost_c : rmap -> (string list * literal list) list -> fact -> int
+
+val in_rmap_c : rmap -> fact -> int
+
+val outs_c : rmap -> rule list -> int
+
+val lost : rmap -> nplan -> fact -> bool
+
+val rel_delta_c0 : rmap -> nplan -> int
+
+val next_one_c0 : rmap -> (((rmap * db) * db) * rel list) -> nplan -> int
+
+val skip_c : rmap -> rel list -> rmap -> nplan -> int
+
+val nskip_c : rmap option -> pstate -> rmap -> nplan -> int
+
+val next_step_q_c :
+  (nplan -> int) -> (nplan -> bool) -> rmap -> nplan list -> rmap -> int
+
+val kbound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> bexp -> (string list * literal list)
+  -> bexp option
+
+val kbounds :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> int -> int -> int -> int -> bexp -> (string list * literal list)
+  list -> bexp option
+
+val gbounds :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> rule
+  list -> ((bexp * bexp) * bexp) list option
+
+val gcost : ((bexp * bexp) * bexp) list -> bexp
+
+val gcnt : ((bexp * bexp) * bexp) list -> bexp
+
+val gsz : ((bexp * bexp) * bexp) list -> bexp
+
+val fXb : (rel -> bexp) -> int -> rel -> bexp -> bexp
+
+val normb : bexp -> bexp -> bexp -> bexp
+
+val in_rmapb :
+  (rel -> bexp) -> (rel -> int list list) -> (rel -> int -> shape) -> int ->
+  int -> rel -> bexp -> bexp
+
+val dbound :
+  (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
+  shape) -> (rel -> int -> bexp) -> int -> int -> int -> int -> bexp -> nplan
+  -> (((bexp * bexp) * bexp) * bexp) option
+
+val dirty_c : rset -> rel list -> int
+
+val dirty_in_c : rset option -> rel list -> int
+
+val ch_c : rmap -> rmap -> rel list -> int
+
+val rs_add_all_c : rel list -> rset -> int
+
+val chs : rmap -> rmap -> splan -> rel list
+
+val run_strata_cp_c :
+  int -> (splan * prule list) list -> rset option -> rmap -> int
+
+val nfind_c : int -> NatSet.Raw.tree -> int
+
+val nins_c : int -> NatSet.Raw.tree -> int
+
+val nmem_c : int -> NatSet.t -> int
+
+val nadd_c : int -> NatSet.t -> int
+
+val ds_add1_c : rdmap -> rel -> NatSet.t -> int
+
+val ds_add_c : rdmap -> rel list -> NatSet.t -> int
+
+val ds_of_c : rdmap -> rset -> int
+
+val run_strata_ivm_r_c :
+  int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->
+  rmap -> rmap -> int
+
+val rdn : (splan * prule list) list -> int
+
+val sM : int -> value list -> int
+
+val fINDC : int -> value list -> int
+
+val nADD : int -> int
+
+val dA1 : int -> value list -> int -> int -> int
+
+val dsof_b : int -> value list -> int -> int -> int
+
+val uniq_c : rel list -> int
+
+val fact_rels_c : db -> int
+
+val db_okb_c : reldecl list -> db -> int
+
+val itick_cc : cplan -> pstate -> db -> int
+
+val junk_c : iplan -> pstate -> int
+
+val itick_ok_c0 : iplan -> pstate -> db -> int
+
+val rs_of_c : rel list -> int
+
+val after_c : cplan -> rmap option -> pstate -> db -> rmap -> int
+
+val citick_go_ivm_c : cplan -> rmap option -> int -> pstate -> db -> int
+
+val citick_ivm_c : cplan -> rmap option -> int -> pstate -> db -> int
+
+val ist_start_c : ist -> int
+
+val apply_delta_c : db -> db -> db -> int
+
+val ist_tick_c : ist -> db -> int
+
+val fast_path : ist -> db -> bool
+
+val fast_path_c : ist -> db -> int
+
+val index_of : rel -> rel list -> int option
+
+val ctb : rel list -> rel -> bexp
+
+val szb : rel list -> rel -> bexp
+
+val ilb : rel list -> rel -> bexp
+
+val lgsym : rel list -> int
+
+val lgb : rel list -> bexp
+
+val izsym : rel list -> int
+
+val slgsym : rel list -> int -> int
+
+val nfresh : rel list -> int -> int
+
+type bcon =
+| CGe of int * bexp
+| CLog of int * bexp
+
+val fSb : int -> bexp -> bexp
+
+val fRb : (rel -> bexp) -> int -> rel -> bexp
+
+val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
+
+val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
+
+val sKBb :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> bexp -> nplan -> bexp
+
+val nbcB :
+  (rel -> bexp) -> int -> (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan
+  -> bexp
+
+val naB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val nrB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val nfB : (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan -> bexp
+
+val afterB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  iplan -> bexp
+
+val stepB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> splan -> bexp
+  -> bexp
+
+val stepRB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> int -> int ->
+  splan -> bexp -> bexp
+
+val goB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  bexp -> iplan -> (splan * prule list) list -> bexp list -> bexp
+
+val istB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> value list -> (nplan ->
+  ((bexp * bexp) * bexp) * bexp) -> bexp -> bexp -> bexp -> bexp -> bexp ->
+  bexp -> bexp -> reldecl list -> iplan -> (splan * prule list) list -> bexp
+  list -> bexp
+
+val rcB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val rkB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val rzB : (rule -> (bexp * bexp) * bexp) -> rule -> bexp
+
+val nfS : (rule -> (bexp * bexp) * bexp) -> splan -> bexp
+
+val stratB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> (rule ->
+  (bexp * bexp) * bexp) -> bexp -> splan -> bexp
+
+val joinl : shape -> shape list -> shape
+
+val strat_okb : splan list -> bool
+
+val rbd : ((bexp * bexp) * bexp) option -> (bexp * bexp) * bexp
+
+val nbd :
+  (((bexp * bexp) * bexp) * bexp) option -> ((bexp * bexp) * bexp) * bexp
+
+val is_some : 'a1 option -> bool
+
+val cands0 : nplan -> rule list
+
+val an_pl : cplan -> iplan
+
+val an_D : cplan -> reldecl list
+
+val an_R : cplan -> rel list
+
+val an_KS : cplan -> value list
+
+val an_L : cplan -> int
+
+val an_MC : cplan -> int
+
+val an_srules : cplan -> rule list
+
+val an_nrules : cplan -> rule list
+
+val an_A : cplan -> int
+
+val an_ct : cplan -> rel -> bexp
+
+val an_sz : cplan -> rel -> bexp
+
+val an_lg : cplan -> bexp
+
+val an_n : cplan -> int
+
+val int_col : cplan -> rel -> int -> bool
+
+val an_iz : cplan -> bexp
+
+val col_lim : cplan -> ((rel * int) * int) list -> rel -> int -> int option
+
+val an_ukz : (rel * int list) list -> rel -> int list list
+
+val agg_key : cplan -> rel -> int list list
+
+val ar1_key : cplan -> rel -> int list list
+
+val an_kz : cplan -> (rel * int list) list -> rel -> int list list
+
+val unit_col : cplan -> rel -> int -> bool
+
+val an_cs0 : cplan -> ((rel * int) * int) list -> rel -> int -> shape
+
+val arity : cplan -> rel -> int
+
+val rowb : cplan -> ((rel * int) * int) list -> rel -> bexp
+
+val an_rz0 : cplan -> ((rel * int) * int) list -> rel -> bexp
+
+val rcolz :
+  cplan -> (rel * int list) list -> (rel -> int -> shape) -> rule -> int ->
+  shape
+
+val hcol :
+  cplan -> (rel * int list) list -> (rel -> int -> shape) -> splan -> rel ->
+  int -> shape
+
+val tcol :
+  cplan -> ((rel * int) * int) list -> (rel * shape list) list -> rel -> int
+  -> shape
+
+val tab_upto :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * shape
+  list) list -> splan list -> (rel * shape list) list
+
+val an_tab :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * shape
+  list) list
+
+val an_cs :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
+  shape
+
+val rdomb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
+  -> bexp) -> rule -> int -> bexp
+
+val hdom :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
+  -> bexp) -> splan -> rel -> int -> bexp
+
+val tdom : cplan -> (rel * bexp list) list -> rel -> int -> bexp
+
+val dtab_upto :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * bexp
+  list) list -> splan list -> (rel * bexp list) list
+
+val an_dm :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int ->
+  bexp
+
+val an_rbl :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp -> rule
+  -> (bexp * bexp) * bexp
+
+val an_rb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule ->
+  (bexp * bexp) * bexp
+
+val an_nb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan ->
+  ((bexp * bexp) * bexp) * bexp
+
+val an_slb : cplan -> int -> bexp
+
+val an_scbs :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list
+
+val an_NI : bexp
+
+val an_NS : bexp
+
+val an_FI : cplan -> bexp
+
+val an_RZ : cplan -> ((rel * int) * int) list -> bexp
+
+val an_FD : cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp
+
+val an_FO : cplan -> bexp
+
+val an_DL : cplan -> bexp
+
+val an_W : cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp
+
+val gcntb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> rule list ->
+  bexp
+
+val an_TB : cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp
+
+val ctc : cplan -> rel -> bexp -> bcon list
+
+val szc : cplan -> rel -> bexp -> bcon list
+
+val capb : (rel * int) list -> rel -> int option
+
+val an_base :
+  cplan -> ((rel * int) * int) list -> (rel * int) list -> bcon list
+
+val nocol : splan -> rel -> bool
+
+val hcnt :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> splan -> rel
+  -> bexp
+
+val an_derived :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
+
+val an_sbody :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> int -> bexp
+
+val an_slog :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list
+
+val an_cons :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> bcon list
+
+val subR : cplan -> rel list -> bool
+
+val rule_okb : cplan -> rel option -> rule -> bool
+
+val sp_okb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> splan -> bool
+
+val np_okb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> nplan -> bool
+
+val an_ok : cplan -> (rel * int list) list -> ((rel * int) * int) list -> bool
+
+val ints_vals :
+  cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int ->
+  value list -> bool
+
+type inputs_ok0 = __
+
+val logkN : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val updN : (int -> Big_int_Z.big_int) -> bcon -> int -> Big_int_Z.big_int
+
+val solveN :
+  bcon list -> (int -> Big_int_Z.big_int) -> int -> Big_int_Z.big_int
+
+val checkN : bcon list -> (int -> Big_int_Z.big_int) -> bool
+
+val one_per_event : rel list
+
+val input_keys : (rel * int list) list
+
+val limitsN :
+  cplan -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rel list -> int -> Big_int_Z.big_int
+
+val sandbox_symbols :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> int -> Big_int_Z.big_int
+
+val sandbox_ok :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> bool
+
+val sandbox_W :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+  Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val vals_okb : (int -> Big_int_Z.big_int) -> value list -> bool
+
+val keys_okb : (rel * int list) list -> db -> bool
+
+val ints_okb :
+  cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) -> db ->
+  bool
+
+val inputs_okb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
+  Big_int_Z.big_int) -> db -> bool
+
+val capsb : (rel * int) list -> db -> bool
+
+val commit_okb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> db -> db -> bool
+
+val state_okb :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> db -> bool
+
 val int_min : Big_int_Z.big_int
 
 val int_max : Big_int_Z.big_int
@@ -6541,7 +7639,7 @@ val cg_rule : cctx -> rule -> ge option
 
 val cg_merge : (rule -> cctx) -> ty list -> rule list -> ge -> ge option
 
-val rules_of : rule list -> rel -> rule list
+val rules_of0 : rule list -> rel -> rule list
 
 val cg_head : cctx -> rule list -> rel -> ge -> ge option
 

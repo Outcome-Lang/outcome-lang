@@ -59,6 +59,7 @@ type program = {
   init : C.db;
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
+  caps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
@@ -2633,6 +2634,7 @@ let rec rename_decl f (d : decl) : decl =
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
+  | DLimit (n, k, p) -> DLimit (f n, k, p)
   | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
   | DChecked (d, p) -> DChecked (rename_decl f d, p)
   | DProp pd -> DProp { pd with prel = f pd.prel; pargs = List.map r pd.pargs; prhs = r pd.prhs }
@@ -2651,7 +2653,7 @@ let rec rename_decl f (d : decl) : decl =
 
 let decl_pos = function
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
-  | DKey (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
+  | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
@@ -3352,7 +3354,7 @@ let net_elems c rels (net_decls : net_decl list) : Egress.elems =
    on compared with what the contract allows (with the sources to add, if
    they need more), then the verified checker's verdict for the request's
    existence, each field, and the whole request. *)
-let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (n : net_decl) : net_info * string =
+let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) (n : net_decl) : net_info * string =
   let module S = Egress.S in
   let s = n.nname in
   let input r p =
@@ -3544,7 +3546,22 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     String.concat ", " (List.map syntax (List.filter (function Egress.Lit l -> not (List.mem l names) | _ -> true) srcs))
   in
   let problems = ref [] in
-  let extra = S.diff (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0)) (Egress.allowed deps wset) in
+  (* A client can echo any data the server shows it, in either the contents
+     or the presence of a message. Declaring that message as a source does
+     not make the server's data fresh user input. Require the dependencies
+     of all client-visible relations too, and verify those sinks below. *)
+  let has_client_source a =
+    S.exists (function Egress.Row (r, _) | Egress.Col (r, _, _) -> List.mem r client_inputs | _ -> false) a
+  in
+  let client_deps =
+    List.fold_left
+      (fun acc (r, arity) ->
+        List.fold_left S.union (S.union acc (Egress.row_deps deps r))
+          (List.init arity (Egress.col_deps deps r)))
+      S.empty client_visible
+  in
+  let feedback a = if has_client_source a then client_deps else S.empty in
+  let extra = S.diff (S.union (feedback wset) (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0))) (Egress.allowed deps wset) in
   if not (S.is_empty extra) then
     problems :=
       Printf.sprintf "whether a request is sent can depend on %s\n    (to allow that: when %s)"
@@ -3554,7 +3571,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   List.iteri
     (fun j (f, _) ->
       let allowed = S.of_list (from_of f) in
-      let extra = S.diff (Egress.col_deps deps s (j + 1)) (Egress.allowed deps (S.union wset allowed)) in
+      let a = S.union wset allowed in
+      let extra = S.diff (S.union (feedback a) (Egress.col_deps deps s (j + 1))) (Egress.allowed deps a) in
       if not (S.is_empty extra) then
         problems :=
           Printf.sprintf "%s can depend on %s\n    (to allow that: %s from %s)" f
@@ -3570,6 +3588,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
         :: !problems)
     (List.rev !unnamed_reads);
   if !problems <> [] then begin
+    if has_client_source (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free))) then
+      problems := "a client message may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
       "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
@@ -3584,7 +3604,13 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   List.iter
     (fun (a, js) ->
       if not (Egress.verified prog init deps a s js) then
-        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s)
+        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s;
+      if has_client_source a then
+        List.iter
+          (fun (r, arity) ->
+            if not (Egress.verified prog init deps a r (List.init arity Fun.id)) then
+              error n.npos "the verified checker cannot cover client-visible %s with the sources of %s" r s)
+          client_visible)
     (((wset, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), [ 0; j + 1 ])) free)
      @ [ (all_from, List.init (1 + List.length free) Fun.id) ]);
   let srcs l = match l with [] -> "nothing" | _ -> String.concat ", " (List.map syntax l) in
@@ -5190,6 +5216,26 @@ let compile ?(file = "") (src : string) : program =
     | (_, p) :: _ -> error p "internal compiler error: the verified checker rejects this rule"
     | [] -> error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the strata"
   end;
+  (* a sandbox needs a bound on what every rule costs (Bound.prog_bounded,
+     rule_bound_sound): no fold may grow its accumulator by more than a fixed
+     amount per step *)
+  if !sandbox && not (C.prog_bounded prog) then
+    List.iter
+      (fun ((r : C.rule), p) ->
+        match Bounds.rule r with
+        | Ok _ -> ()
+        | Error f ->
+            let why =
+              match f.Bounds.acc with
+              | Some a ->
+                  let a = Bounds.visible a in
+                  Printf.sprintf
+                    "a fold can make its accumulator %s more than a fixed amount bigger at each step (as %s * %s or %s ++ %s would), so its cost can grow exponentially with the length of its list"
+                    a a a a a
+              | None -> "the analysis cannot bound one of its expressions"
+            in
+            error p "a sandboxed program needs a bound on what each rule costs, and this one has none: %s" why)
+      rules;
   let init_at =
     List.filter_map
       (function
@@ -5211,7 +5257,26 @@ let compile ?(file = "") (src : string) : program =
     if net_decls = [] then ([], [])
     else
       let deps = Egress.infer prog init input_cols (net_elems c rels net_decls) in
-      List.split (List.map (net_contract c rels rules prog init deps) net_decls)
+      let client_inputs, client_visible =
+        if not !sandbox then ([], [])
+        else
+          let incoming =
+            List.filter_map (function DMsg (true, true, r, _, _) -> Some r | _ -> None) decls
+            @ [ "ws_msg"; "ws_arg" ]
+          in
+          let visible =
+            List.concat_map
+              (function
+                | DMsg (false, true, r, _, _) -> [ r ]
+                | DShare (r, scope, _) -> r :: (match scope with Some (v, _) -> [ v ] | None -> [])
+                | _ -> []) decls
+            @ [ "send"; "response"; "response_header"; "redirect" ]
+          in
+          (incoming, List.filter_map
+             (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))
+             (List.sort_uniq compare visible))
+      in
+      List.split (List.map (net_contract c rels rules prog init deps (client_inputs, client_visible)) net_decls)
   in
   (* the columns named, by the verified Surface.tr_cols (tr_key_ok: each is
      the column of that name); a name no column has is an error *)
@@ -6289,7 +6354,18 @@ let compile ?(file = "") (src : string) : program =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
       cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
   in
-  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  let caps =
+    List.filter_map
+      (function
+        | DLimit (r, n, p) -> (
+            match List.assoc_opt r rels with
+            | Some { role = RState; _ } -> Some (r, n)
+            | Some _ -> error p "limit %s: only a state relation has a limit" r
+            | None -> error p "limit %s: there is no relation %s" r r)
+        | _ -> None)
+      decls
+  in
+  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;

@@ -398,6 +398,19 @@ let local_url u =
    must be one line: a CR or LF in it would start headers of its own. *)
 let header_safe v = not (String.exists (fun c -> Char.code c < 32 || Char.code c = 127) v)
 
+(* Browser Origin is a serialized HTTP(S) origin, not an arbitrary URL.
+   A native client may omit it; multiple origins or hosts are ambiguous. *)
+let websocket_origin_ok headers =
+  let values name = List.filter_map (fun (n, v) -> if n = name then Some v else None) headers in
+  match values "origin", values "host" with
+  | [], _ -> true
+  | [ o ], [ h ] ->
+      let o = String.lowercase_ascii o and h = String.lowercase_ascii (String.trim h) in
+      h <> "" && header_safe o && header_safe h
+      && not (String.exists (fun c -> List.mem c [ '/'; '\\'; '?'; '#'; '@'; ' ' ]) h)
+      && (o = "http://" ^ h || o = "https://" ^ h)
+  | _ -> false
+
 let send fd status headers body =
   (* the platform's own headers first, and no value that could start another *)
   let headers = List.filter (fun (_, v) -> header_safe v) headers in
@@ -480,6 +493,7 @@ module Cur : sig
   val prog : t -> prog
   val fuel : t -> int
   val carried : t -> bool (* holds a [pstate] *)
+  val fast : t -> db -> bool (* [CostIncr.fast_path]: the tick is incremental *)
   val gen : t -> gkind option (* the generated code it ticks through ([KH]: in place, [KM]: skipping strata) *)
   val gen_ticks : int ref (* ticks the generated code ran (no fallback) *)
   val gen_reloads : int ref (* in-place ticks from a state that no longer owned its tables *)
@@ -517,6 +531,7 @@ end = struct
   let prog t = cst_prog t.g.gs_c
   let fuel t = cst_fuel t.g.gs_c
   let carried t = cst_carried t.g.gs_c
+  let fast t inputs = fast_path t.g.gs_c.cs_ist inputs
   let gen t = Option.map snd t.g.gs_mode
   let same a b = a == b
 end
@@ -624,6 +639,193 @@ let now_z () = Zint.z_of_int (now_ms ())
    program may not reveal, so it gets as much as it needs. *)
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
+(* A sandboxed server limits each tick's inputs (how many facts) and its
+   state (how many facts), the size of every value in them, and the
+   magnitude of every integer in their integer columns. When it
+   starts, it computes from those limits a bound on what a tick costs
+   (CostCheck: [sandbox_symbols], checked by [sandbox_ok]; the bound
+   [sandbox_W]) and refuses to run if that is more than [tick_limit]. Ticks
+   then run on the ordinary incremental evaluator: per tick, the inputs are
+   checked ([inputs_okb]), the tick must take the incremental path
+   ([fast_path]), and what it commits is checked ([commit_okb]);
+   [CostCheck.sandbox_tick]: such a tick costs at most the bound, and leaves
+   a state the next tick's bound again holds for. The limits are set by
+   [ol run --sandbox] ([sandbox_limits]); width and name are unused (the
+   analysis takes them from the program). *)
+type limits = { in_facts : int; st_facts : int; width : int; vsize : int; int_max : int; name : int }
+
+let limits : limits option ref = ref None
+
+(* the sandbox's plan, its symbols, and its bound *)
+type sbox = {
+  sb_cp : cplan;
+  sb_keys : (rel * int list) list;
+  sb_lims : ((rel * int) * int) list;
+  sb_caps : (rel * int) list;
+  sb_sg : int -> Big_int_Z.big_int;
+  sb_w : Big_int_Z.big_int;
+}
+
+let sbox : sbox option ref = ref None
+
+(* the program's caps ([limit r n.]), as the bound takes them *)
+let caps_of (p : Elab.program) = List.map (fun (r, n) -> (Lexer.intern r, n)) p.Elab.caps
+
+(* the state's quota: [n], or less when every state relation has a cap (the
+   caps' sum: the state can hold no more) *)
+let state_quota (p : Elab.program) n =
+  let states = List.filter_map (fun (r, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some r else None) p.Elab.rels in
+  if states <> [] && List.for_all (fun r -> List.mem_assoc r p.Elab.caps) states then
+    List.fold_left (fun a r -> let k = List.assoc r p.Elab.caps in if k >= n - a then n else a + k) 0 states
+  else n
+
+(* The column limits the bound may use: column [k] of a state relation whose
+   proved property says [len(x) <= n] (or [== n], [< n]) of its [k]-th variable, at the top of
+   its conjunctions, as a limit on the value's size. Like the keys, they are
+   checked on what each tick commits (CostCheck.commit_okb), so the bound
+   does not rest on how they were found. *)
+let column_limits (p : Elab.program) : ((rel * int) * int) list =
+  let rec conj = function EBin (OAnd, a, b) -> conj a @ conj b | e -> [ e ] in
+  let rec guards = function PfAnd (a, b) -> guards a @ guards b | PfGuard e -> conj e | _ -> [] in
+  (* Bound.v: vsize (VStr s) = 1 + String.length s. Do not allocate a
+     string whose length is an untrusted source-level constant. *)
+  let size_of_len n = n + 1 in
+  List.sort_uniq compare
+    (List.concat_map
+       (fun (r, (pr : prop)) ->
+         if not (is_state p r) then []
+         else
+           List.filter_map
+             (function
+               | EBin ((OLe | OEq), EUn (OStrLen, EVar x), EConst (VInt z, _))
+               | EBin (OEq, EConst (VInt z, _), EUn (OStrLen, EVar x))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0
+                      && Big_int_Z.lt_big_int z (Big_int_Z.big_int_of_int max_int) -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z))
+                   | None -> None)
+               | EBin (OLt, EUn (OStrLen, EVar x), EConst (VInt z, _))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z > 0 -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z - 1))
+                   | None -> None)
+               | _ -> None)
+             (guards pr.pbody))
+       p.Elab.props)
+
+(* what [ol run --sandbox] asks for; the width and name come from the
+   program's declarations *)
+let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 10_000; width = 0; vsize = 65_536; int_max = max_int; name = 0 })
+
+(* [--tick-limit]: the largest tick bound a sandbox accepts *)
+let tick_limit = ref 1_000_000_000_000
+
+(* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
+   (each stratum's bound, each state relation's next step), and what the
+   program could change to lower it. The pieces are terms of the proved
+   bound ([CostAnalysis.an_W]); what they do not cover is the work around
+   them (the inputs, the state's checks, the outputs). *)
+let tick_report (p : Elab.program) (l : limits) =
+  let cp = cplan_of p.Elab.prog in
+  let keys = List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys in
+  let lims = column_limits p in
+  if not (an_ok cp keys lims) then
+    print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
+  else begin
+    let n = Big_int_Z.big_int_of_int and f = Big_int_Z.float_of_big_int in
+    let caps = caps_of p in
+    let l = { l with st_facts = state_quota p l.st_facts } in
+    let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+    let ev b = bevalN sg b in
+    let w = sandbox_W cp keys lims sg in
+    let fw = f w in
+    let e x = Printf.sprintf "%.2g" (f x) in
+    let pct x = 100. *. f x /. fw in
+    let secs a = let t = fw *. a *. 1e-9 in if t < 1. then Printf.sprintf "%.0f ms" (t *. 1000.) else Printf.sprintf "%.1f s" t in
+    Printf.printf "tick bound (CostCheck.sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n" (e w) (secs 0.3) (secs 0.6);
+    Printf.printf "  for %d input facts, %d state facts, values of size %d (--input-facts, --state-facts, --value-size)\n"
+      l.in_facts l.st_facts l.vsize;
+    let strata =
+      List.mapi
+        (fun j ((sp, _), b) -> (ev b, Printf.sprintf "stratum %d (%s)" j (String.concat ", " sp.sp_heads), Some sp))
+        (List.combine cp.cp_strata (an_scbs cp keys lims))
+    in
+    let nexts =
+      List.map
+        (fun np ->
+          let (((c, na), nr), fz) = an_nb cp keys lims np in
+          (ev c, Printf.sprintf "next step of %s (adds at most %s facts, removes %s, of at most %s bytes)" np.np_rel (e (ev na))
+             (e (ev nr)) (e (ev fz)), None))
+        cp.cp_ip.ip_next
+    in
+    let pieces = List.sort (fun (a, _, _) (b, _, _) -> Big_int_Z.compare_big_int b a) (strata @ nexts) in
+    let covered = List.fold_left (fun acc (b, _, _) -> Big_int_Z.add_big_int acc b) Big_int_Z.zero_big_int pieces in
+    let hints = ref [] in
+    let hint h = if not (List.mem h !hints) then hints := h :: !hints in
+    let inputs_wide = ref false in
+    print_string "where it goes:\n";
+    List.iteri
+      (fun i (b, what, sp) ->
+        if i < 8 && pct b >= 0.5 then begin
+          Printf.printf "  %5.1f%%  %s  %s\n" (pct b) (e b) what;
+          match sp with
+          | Some sp when pct b >= 5. ->
+              List.iter
+                (fun (r : rule) ->
+                  let ((c, k), z) = an_rb cp keys lims r in
+                  if pct (ev c) >= 1. then
+                    begin
+                      Printf.printf "            rule %s: costs %s, makes %s facts of at most %s bytes\n" r.head (e (ev c)) (e (ev k)) (e (ev z));
+                      (* a big relation read before a small one sharing a variable with it:
+                         reading the small one first would make the big one a lookup *)
+                      let pos = List.filter_map (function LPos (x, ps) -> Some (x, ps) | _ -> None) r.body in
+                      let vars ps = List.filter_map (function PVar v -> Some v | _ -> None) ps in
+                      match pos with
+                      | (x, ps) :: rest ->
+                          let cx = ev (an_ct cp x) in
+                          List.iter
+                            (fun (y, qs) ->
+                              let cy = ev (an_ct cp y) in
+                              if y <> x && Big_int_Z.lt_big_int (Big_int_Z.mult_int_big_int 10 cy) cx
+                                 && List.exists (fun v -> List.mem v (vars ps)) (vars qs) then
+                                hint (Printf.sprintf "rule %s reads %s (up to %s facts) before %s (up to %s): reading %s first makes %s a lookup"
+                                        r.head x (e cx) y (e cy) y x))
+                            rest
+                      | [] -> ()
+                    end)
+                sp.sp_rules
+          | _ -> ()
+        end)
+      pieces;
+    Printf.printf "  %5.1f%%  %s  the rest (the inputs, the state's checks, the outputs)\n"
+      (pct (Big_int_Z.sub_big_int w covered)) (e (Big_int_Z.sub_big_int w covered));
+    (* what the program could change *)
+
+    List.iter
+      (fun (r, (ri : Elab.rel_info)) ->
+        let rr = Lexer.intern r in
+        let base = ri.Elab.role = Ast.RState || ri.Elab.role = Ast.RInput in
+        if base && List.mem rr (an_R cp) then begin
+          List.iteri
+            (fun k (c, t) ->
+              if t = Ast.TyStr && an_cs cp keys lims rr k = SL (BV 0) then
+                if ri.Elab.role = Ast.RState then
+                  hint (Printf.sprintf "%s.%s: strings of up to %d bytes; a proved `always %s(...) => len(%s) <= N` limits them"
+                          r c l.vsize r c)
+                else inputs_wide := true)
+            ri.Elab.cols;
+          if ri.Elab.role = Ast.RState && not (List.mem_assoc r p.Elab.caps) then
+            hint (Printf.sprintf "%s: up to %s facts (the state quota); `limit %s N.` caps it" r (e (ev (an_ct cp rr))) r)
+        end)
+      p.Elab.rels;
+    if !inputs_wide then
+      hint (Printf.sprintf "the inputs' strings: up to %d bytes; a guard `len(x) <= N` in a rule narrows x for what follows it" l.vsize);
+    if !hints <> [] then begin
+      print_string "what would lower it:\n";
+      List.iter (fun h -> Printf.printf "  %s\n" h) (List.rev !hints)
+    end
+  end
+
 let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
@@ -700,7 +902,14 @@ let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~
         (fun f -> if inv_check pure [] [ f ] then None else Some (Printf.sprintf "%s breaks a property" (Zint.show_fact f)))
         (state' @ out)
   in
-  key_errs @ answer_errs @ prop_errs
+  let cap_errs =
+    List.filter_map
+      (fun (r, n) ->
+        let k = List.length (state_rows r) in
+        if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+      p.Elab.caps
+  in
+  key_errs @ answer_errs @ cap_errs @ prop_errs
 
 (* on the next state as a list, of a tick from [before] *)
 let violations p ~before inputs (state' : db) out =
@@ -719,6 +928,17 @@ let violations_step p inputs (sp : Cur.step) out =
     ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
     ~state_rows:(fun r -> Cur.rows (Cur.next sp) r)
     (lazy (Cur.db (Cur.next sp))) out
+
+(* a step's caps broken ([limit r n.]): outside a sandbox a tick past one is
+   rolled back like one that breaks a [checked] key; in a sandbox, where
+   whether a tick fails must not depend on data, it is past the quota
+   ([commit_okb] checks the caps), which stops the server *)
+let cap_violations (p : Elab.program) (sp : Cur.step) =
+  List.filter_map
+    (fun (r, n) ->
+      let k = List.length (Cur.rows (Cur.next sp) r) in
+      if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+    p.Elab.caps
 
 type outcome = Committed of db | Failed of string
 
@@ -841,13 +1061,15 @@ let serial_tick st inputs =
    nothing until its next incremental tick builds it. *)
 let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
 
-let incr_tick st (inputs : db) : (Cur.step * db) option =
+(* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
+   only ever made for the current ones, but if the program or the fuel were
+   changed without it, start again for them *)
+let sandbox_cur st =
   let p = st.program.Elab.prog and f = fuel () in
-  (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
-     only ever made for the current ones, but if the program or the fuel
-     were changed without it, start again for them *)
   if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
-  Cur.tick st.cur inputs
+  st.cur
+
+let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick (sandbox_cur st) inputs
 
 (* OL_GEN=check: every tick through generated code is compared with
    [ist_tick] on the same state (the reference does not touch the carried
@@ -885,12 +1107,31 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  let next =
+  let next () =
     if !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
-  match next with
+  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_caps b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  match !sbox with
+  | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) ->
+      failed "This request is bigger than the sandbox allows, so it was not run\n"
+  | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
+      failed "This request would take the full evaluator, which a sandbox does not run\n"
+  | _ ->
+  match next () with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
+  | Some (sp, _) when !sbox = None && cap_violations st.program sp <> [] ->
+      let errs = cap_violations st.program sp in
+      if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
+      failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
+  | Some (sp, _) when (match !sbox with Some b -> over_quota b sp | None -> false) ->
+      (* whether the state would grow past its quota can depend on what the
+         program may not reveal: a sandboxed server stops rather than roll
+         the tick back *)
+      let l = Option.get !limits in
+      Printf.printf "  the state would grow past its quota (%d facts%s, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
+        l.st_facts (if st.program.Elab.caps = [] then "" else ", and its limits") l.vsize l.int_max;
+      exit 1
   | Some (sp, out) -> (
       match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
@@ -1813,13 +2054,51 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        st.last_rid <- rid
    | None -> ());
   (match replicate_to with Some target -> Replication.connect p target (db_of st) st.last_rid | None -> ());
+  (match !sandbox_limits with
+   | Some l when !Elab.sandbox ->
+       let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
+       (* the bound is for incremental ticks with non-recursive strata
+          recomputed ([IvmTick.ivm_enabled] false) *)
+       if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
+       if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
+       (* the bound covers ticks on names through [cst_tick]: no generated
+          code, and no state carried on ids ([IncrState.ids_on]) *)
+       gen_on := false;
+       Ol_budget.ids_on := false;
+       st.cur <- new_cur (fuel ()) p (db_of st);
+       let cp = cplan_of p.Elab.prog in
+       (* the keys the bound may use: the state's (proved or not), checked
+          on what each tick commits, and the platform's inputs', checked on
+          each tick's inputs *)
+       let keys =
+         List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
+       in
+       let lims = column_limits p in
+       let caps = caps_of p in
+       let l = { l with st_facts = state_quota p l.st_facts } in
+       if not (an_ok cp keys lims) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
+       let n = Big_int_Z.big_int_of_int in
+       let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+       if not (sandbox_ok cp keys lims caps sg) then refuse "the bound's symbols do not meet its constraints";
+       let w = sandbox_W cp keys lims sg in
+       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
+         (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
+       if Big_int_Z.gt_big_int w (n !tick_limit) then
+         refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
+       if not (state_okb cp keys lims caps sg (db_of st)) then
+         refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d, integers of at most %d)" l.st_facts l.vsize l.int_max);
+       limits := Some l;
+       sbox := Some { sb_cp = cp; sb_keys = keys; sb_lims = lims; sb_caps = caps; sb_sg = sg; sb_w = w }
+   | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
-     tick history records each tick with the state before it. *)
+     tick history records each tick with the state before it. A sandbox runs
+     its ticks one at a time, so that each is checked against its quota. *)
   (* generated code runs on the serial path (parallel batches run full
      ticks), which it outruns: with it, ticks run one at a time *)
   if Cur.gen st.cur <> None && (workers > 1 || remote_workers <> []) then
-    Printf.printf "generated code: ticks run one at a time (not in parallel batches)\n%!";
-  if (workers > 1 || remote_workers <> []) && dev = None && Cur.gen st.cur = None then begin
+    Printf.printf "generated code: ticks run one at a time (not in parallel batches)
+%!";
+  if (workers > 1 || remote_workers <> []) && dev = None && !limits = None && Cur.gen st.cur = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
       Remote.connect p remote_workers;
@@ -1999,12 +2278,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
           (* in a sandbox, only the server's own pages may connect: a browser on
              another site sends its own Origin. (Clients that are not browsers
              send none.) *)
-          let same_origin =
-            match (List.assoc_opt "origin" req.headers, List.assoc_opt "host" req.headers) with
-            | None, _ -> true
-            | Some o, Some h -> Elab.url_host o = String.lowercase_ascii (String.trim h)
-            | Some _, None -> false
-          in
+          let same_origin = websocket_origin_ok req.headers in
           if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; release fd)
           else
           match List.assoc_opt "sec-websocket-key" req.headers with

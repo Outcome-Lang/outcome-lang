@@ -631,6 +631,15 @@ let rec parse_decl s =
       expect_sym s ")";
       expect_dot s "key";
       DKey (name, cols, p)
+  | IDENT "limit" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      (* like "key", only a keyword at the start of a declaration *)
+      advance s;
+      let name = ident s in
+      let n = match peek s with
+        | INT k when Z.sign k >= 0 && Z.fits_int k -> advance s; Z.to_int k
+        | t -> error (pos s) "a limit is a nonnegative machine-sized number of facts, not %s" (show_token t) in
+      expect_sym s ".";
+      DLimit (name, n, p)
   | KW "answers" ->
       advance s;
       let src = ident s in
