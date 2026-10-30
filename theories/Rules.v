@@ -429,7 +429,9 @@ Fixpoint keys_sorted (l : list (value * list fact)) : bool :=
 
 Inductive kindex : Type :=
 | IxTree (t : ixt) (rest : list (value * list fact))
-| IxRuns (l : list (value * list fact)).
+| IxRuns (l : list (value * list fact))
+(* a first-key index, and indexes keyed by other columns ([cols_key]) *)
+| IxCols (base : kindex) (more : list (list nat * kindex)).
 
 Definition build_kindex (key : fact -> value) (d : db) : kindex :=
   let rs := key_runs key d in
@@ -438,10 +440,49 @@ Definition build_kindex (key : fact -> value) (d : db) : kindex :=
     let (t, rest) := ixt_mk n n rs in IxTree t rest
   else IxRuns rs.
 
-Definition kix_find (k : value) (ix : kindex) : list fact :=
+Fixpoint kix_find (k : value) (ix : kindex) : list fact :=
   match ix with
   | IxTree t rest => ixt_find k t ++ runs_find k rest
   | IxRuns l => runs_find k l
+  | IxCols b _ => kix_find k b
+  end.
+
+(** *** Indexes by columns
+
+    A fact's values at some positions, with its relation, as one key. A
+    lookup whose pattern has those positions bound finds just the facts
+    with those values (a fact's first value alone is the first key, which
+    every index has). *)
+
+Definition cols_key (cs : list nat) (f : fact) : value :=
+  VPair (VStr (fst f)) (list_to_value (map (fun i => nth i (snd f) VUnit) cs)).
+
+Fixpoint cols_assoc (cs : list nat) (l : list (list nat * kindex)) : option kindex :=
+  match l with
+  | [] => None
+  | (cs', t) :: l' => if list_eq_dec Nat.eq_dec cs cs' then Some t else cols_assoc cs l'
+  end.
+
+Definition kix_cols (cs : list nat) (ix : kindex) : option kindex :=
+  match ix with IxCols _ more => cols_assoc cs more | _ => None end.
+
+(** The facts cut into runs of one key at [cs]. Indexes are by the first
+    columns ([0; 1; ...]), so a relation's facts, sorted, have their keys in
+    order and the runs make a search tree in one pass (any columns would
+    do, more slowly: [build_kindex] then keeps a list of runs). *)
+Definition build_cols (cs : list nat) (fs : list fact) : kindex := build_kindex (cols_key cs) fs.
+
+(** How many of the positions [is] are [i], [i + 1], ... in order. *)
+Fixpoint prefix_len (is : list nat) (i : nat) : nat :=
+  match is with
+  | j :: is' => if Nat.eqb j i then S (prefix_len is' (S i)) else 0
+  | [] => 0
+  end.
+
+Definition add_cols (cs : list nat) (t : kindex) (ix : kindex) : kindex :=
+  match ix with
+  | IxCols b more => IxCols b ((cs, t) :: more)
+  | _ => IxCols ix [(cs, t)]
   end.
 
 (** *** Relation maps
@@ -484,6 +525,60 @@ Definition rm_index1 (m : rmap) (r : rel) : rmap :=
   end.
 
 Definition rm_index (rels : list rel) (m : rmap) : rmap := fold_left rm_index1 rels m.
+
+(** An index of relation [r] by columns [cs] (with its first-key index). *)
+Fixpoint ixt_size (t : ixt) : nat :=
+  match t with IxLeaf => 0 | IxNode l _ _ r => S (ixt_size l + ixt_size r) end.
+
+(** How many runs a first-key index has. *)
+Fixpoint kix_runs (ix : kindex) : nat :=
+  match ix with
+  | IxTree t rest => ixt_size t + length rest
+  | IxRuns l => length l
+  | IxCols b _ => kix_runs b
+  end.
+
+(** An index by more columns pays when the first key's runs are long (more
+    than six facts each, on average); else a lookup takes the first key's
+    run. Either way the map's facts are the same. *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (6 * kix_runs ix) (length fs).
+
+Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
+  let (r, cs) := rc in
+  match RMap.find (VStr r) m with
+  | Some (fs, None) =>
+      let ix := build_kindex first_key fs in
+      RMap.add (VStr r) (fs, Some (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)) m
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some _ => m
+      | None => if cols_pay fs ix then RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) ix)) m else m
+      end
+  | None => m
+  end.
+
+Definition rm_index_cols (rcs : list (rel * list nat)) (m : rmap) : rmap := fold_left rm_index_cols1 rcs m.
+
+(** The facts of [r] whose values at [cs] are [vs]: through an index by
+    those columns when there is one, else by a scan. *)
+Definition rm_cols (m : rmap) (r : rel) (cs : list nat) (vs : list value) : list fact :=
+  let k := VPair (VStr r) (list_to_value vs) in
+  match RMap.find (VStr r) m with
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some t => kix_find k t
+      | None => filter (fun f => value_eqb (cols_key cs f) k) fs
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (cols_key cs f) k) fs
+  | None => []
+  end.
+
+(** Whether [r] has an index by [cs]. *)
+Definition rm_has_cols (m : rmap) (r : rel) (cs : list nat) : bool :=
+  match RMap.find (VStr r) m with
+  | Some (_, Some ix) => match kix_cols cs ix with Some _ => true | None => false end
+  | _ => false
+  end.
 
 (** *** The index of a rule or a stratum
 
@@ -545,10 +640,36 @@ Fixpoint body_rels (ls : list literal) : list rel :=
 (** The facts a literal on [r] with patterns [ps] has to look at: through
     the first-key index when its first argument is bound, else the
     relation's slice, else the whole database. *)
+(** The facts of [r] with first value [v0], from its entry: when the
+    second value is known too ([o1]) and the entry has an index by both
+    first columns, just the facts with both. *)
+Definition first2_e (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  let k0 := VPair (VStr r) v0 in
+  match e with
+  | Some (_, Some ix) =>
+      match o1 with
+      | Some v1 =>
+          match kix_cols [0; 1] ix with
+          | Some t => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find k0 ix
+          end
+      | None => kix_find k0 ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) k0) fs
+  | None => []
+  end.
+
+Definition first2 (m : rmap) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  first2_e (RMap.find (VStr r) m) r v0 o1.
+
+(** The second pattern's value, when bound. *)
+Definition second_val (E : env) (ps : list pat) : option value :=
+  match ps with _ :: p1 :: _ => bound_val E p1 | _ => None end.
+
 Definition cands (rels srels : list rel) (ix : index) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => ix_find (VPair (VStr r) v) ix
+  | Some v => first2 (ix_map ix) r v (second_val E ps)
   | None => if mem r srels then rel_find r ix else d
   end.
 
@@ -728,15 +849,20 @@ Definition fact_eqb (a b : fact) : bool := if fact_eq_dec a b then true else fal
     already sorted (like a rule that carries a relation over unchanged) need
     no sorting at all. *)
 
-Definition fact_cmp (f g : fact) : comparison :=
+Definition fact_cmp_def (f g : fact) : comparison :=
   match str_cmp (fst f) (fst g) with Eq => vals_cmp (snd f) (snd g) | c => c end.
+
+(** [fact_cmp] is [fact_cmp_def]; the extracted code first answers [Eq]
+    for one fact compared with itself (the same object: [fact_cmp_refl]),
+    which incremental ticks do for every fact a stratum kept. *)
+Definition fact_cmp (f g : fact) : comparison := fact_cmp_def f g.
 
 (** A fact as one value; [fact_cmp] is [value_cmp] on encodings. *)
 Definition enc (f : fact) : value := VPair (VStr (fst f)) (list_to_value (snd f)).
 
 
 Lemma fact_cmp_enc : forall f g, fact_cmp f g = value_cmp (enc f) (enc g).
-Proof. intros [r a] [r' b]. unfold fact_cmp, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
+Proof. intros [r a] [r' b]. unfold fact_cmp, fact_cmp_def, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
 
 Lemma list_to_value_inj : forall a b, list_to_value a = list_to_value b -> a = b.
 Proof.

@@ -34,6 +34,9 @@
     is the same order. [runtime/test/str_cmp_agrees.ml] checks the two agree.
     [ceq] (character equality via bytes) runs as [Char.equal];
     [runtime/test/ceq_agrees.ml] checks it against [N_of_ascii] on all pairs.
+    [fact_cmp] runs as [fact_cmp_def] after a physical equality test: a fact
+    compared with itself (the same object) is [Eq] ([fact_cmp_refl]);
+    [runtime/test/fact_cmp_agrees.ml] checks the two agree.
     [str_rewrite] (character-wise rewriting, defined over character lists) runs
     as a buffer loop; it is used by [escape] and by the [lower] and [upper]
     built-ins; [runtime/test/escape_agrees.ml] checks [escape] against the
@@ -74,6 +77,7 @@ Extract Constant str_rewrite =>
 (* Splitting on a character and percent-decoding, for the platform's input
    facts ([Platform.v]); [runtime/test/platform_agrees.ml] checks both against
    their list-based definitions. *)
+Extract Constant fact_cmp => "(fun f g -> if f == g then Eq else fact_cmp_def f g)".
 Extract Constant str_split => "(fun c s -> String.split_on_char c s)".
 Extract Constant url_dec =>
   "(fun plus s ->
@@ -271,4 +275,4 @@ Extraction "runtime/core/oc_core.ml"
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  genm gst_new gst_new_with gst_set gst_tick retag_ref.
+  genm gst_new gst_new_with gst_set gst_tick retag_ref fact_cmp_def.

@@ -239,6 +239,14 @@ Section Mirror.
     list_sum (map (fun y => 4 + 2 * MCc + (beval sg (ct y) + 1) * (FR sz L sg y + 1)) l).
   Proof. intros l. apply sumb_map_eq. reflexivity. Qed.
 
+  (** Indexing a relation by its first two columns ([Rules.rm_index_cols1]). *)
+  Definition cixB (rc : rel * list nat) : bexp :=
+    BAdd (BC (2 * MCc)) (BMul (BMul (BC 8) (BAdd (ct (fst rc)) (BC 1))) (BAdd (FRb (fst rc)) (BC 9))).
+
+  Lemma cix_sum : forall l, beval sg (sumb (map cixB l)) =
+    list_sum (map (fun rc => 2 * MCc + 8 * (beval sg (ct (fst rc)) + 1) * (FS L (beval sg (sz (fst rc))) + 9)) l).
+  Proof. intros l. apply sumb_map_eq. reflexivity. Qed.
+
   Lemma ix_sum : forall l, beval sg (sumb (map ixB l)) =
     list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FR sz L sg r + 6)) l).
   Proof. intros l. apply sumb_map_eq. reflexivity. Qed.
@@ -405,7 +413,8 @@ Section StratB.
     let rs := sp_rules sp in
     let NF := nfS sp in
     let FO := FSb L (maxb (map rzB rs)) in
-    sumb [BC 1; sumb (map (ixB ct sz L MCc) (sp_ix sp)); BC 1; sumb (map (fun r => BAdd (rcB r) (rkB r)) rs);
+    sumb [BC 1; sumb (map (ixB ct sz L MCc) (sp_ix sp)); BAdd (BC 1) (sumb (map (cixB ct sz L MCc) (sp_cix sp))); BC 1;
+          sumb (map (fun r => BAdd (rcB r) (rkB r)) rs);
           sumb [BMul (BMul (BMul (BC 6) (BAdd FO (BC 1))) lg) (BAdd NF (BC 1)); BMul (BAdd NF (BC 1)) (BC (L + 3)); BC 1;
                 BMul NF (BAdd (BC (2 * MCc + 1)) (BMul (BC 2) (BAdd FO (BC 1))))]].
 
@@ -416,11 +425,12 @@ Section StratB.
     let NF := list_sum (map rcnt (sp_rules sp)) in
     let FO := FS L (lmax rsz (sp_rules sp)) in
     beval sg (stratB sp) =
-    1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS L (beval sg (sz r)) + 6)) (sp_ix sp)) + 1 +
+    1 + list_sum (map (fun r => 2 * MCc + 3 * (beval sg (ct r) + 1) * (FS L (beval sg (sz r)) + 6)) (sp_ix sp)) +
+    (1 + list_sum (map (fun rc => 2 * MCc + 8 * (beval sg (ct (fst rc)) + 1) * (FS L (beval sg (sz (fst rc))) + 9)) (sp_cix sp))) + 1 +
     list_sum (map (fun r => rcost r + rcnt r) (sp_rules sp)) +
     (6 * (FO + 1) * beval sg lg * (NF + 1) + (NF + 1) * (L + 3) + 1 + NF * (2 * MCc + 1 + 2 * (FO + 1))).
   Proof.
-    intros sp rcost rcnt rsz NF FO. unfold stratB, nfS, NF, FO. cbn [sumb beval]. rewrite FSb_eq, ix_sum'.
+    intros sp rcost rcnt rsz NF FO. unfold stratB, nfS, NF, FO. cbn [sumb beval]. rewrite FSb_eq, ix_sum', cix_sum.
     rewrite (sumb_map_eq sg (fun r => BAdd (rcB r) (rkB r)) (fun r => rcost r + rcnt r))
       by (intros r; unfold rcost, rcnt, rcB, rkB; cbn [beval]; destruct (rb r) as [[c k] z]; reflexivity).
     rewrite (sumb_map_eq sg rkB rcnt) by (intros r; unfold rcnt, rkB; destruct (rb r) as [[c k] z]; reflexivity).
@@ -439,6 +449,7 @@ Section StratB.
        (forall x, In x (body_rels (body r)) -> In (VStr x) KS) /\ In (head r) (sp_heads sp) /\
        In (VStr (head r)) KS /\ length (head_args r) + 1 <= A) ->
     (forall x, In x (sp_ix sp) -> In (VStr x) KS) ->
+    (forall rc, In rc (sp_cix sp) -> snd rc = [0; 1] /\ In (VStr (fst rc)) KS) ->
     logk (beval sg (nfS sp)) <= beval sg lg ->
     (forall h, In h (sp_heads sp) ->
        (beval sg (sumb (map rkB (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (ct h) \/
@@ -452,7 +463,7 @@ Section StratB.
                            (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (dm h k)) ->
     stratum_ok ct sz kz cols dm A L MCc sg KS (S fuel) sp (map compile_rule (sp_rules sp)) (beval sg (stratB sp)).
   Proof.
-    intros fuel sp Hown Hkh Hrb Hlg Hr Hix Hnf Hnew Hch Hdn m Hm Hs Hkf Hcf Hdf He.
+    intros fuel sp Hown Hkh Hrb Hlg Hr Hix Hcix Hnf Hnew Hch Hdn m Hm Hs Hkf Hcf Hdf He.
     assert (Hnf' : logk (list_sum (map (fun r => let '(_, k, _) := rb r in beval sg k) (sp_rules sp))) <= beval sg lg).
     { unfold nfS in Hnf. rewrite (sumb_map_eq sg rkB (fun r => let '(_, k, _) := rb r in beval sg k)) in Hnf
         by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact Hnf. }
@@ -476,7 +487,7 @@ Section StratB.
       rewrite (sumb_map_eq sg _ (fun r => match csrc r k with Some (x, j) => beval sg (dm x j) | None => let '(_, k, _) := rb r in beval sg k end)) in Hdn
         by (intros r; destruct (csrc r k) as [[x j]|]; [reflexivity | unfold rkB; destruct (rb r) as [[c k0] z]; reflexivity]).
       exact Hdn. }
-    destruct (stratum_le ct sz ct sz kz cols dm dm A L MCc n sg KS sp m rb (fun _ => lg) lg fuel HKL Hm Hs Hkf Hcf Hdf Hkh Hown He Hrb Hlg Hr Hix Hz Hcsf
+    destruct (stratum_le ct sz ct sz kz cols dm dm A L MCc n sg KS sp m rb (fun _ => lg) lg fuel HKL Hm Hs Hkf Hcf Hdf Hkh Hown He Hrb Hlg Hr Hix Hcix Hz Hcsf
                 Hnf' (fun x _ => conj (le_n _) (le_n _)) Hnew' Hch' (fun x k _ => le_n _) Hdn') as [C [E [M [S [K [Cf Df]]]]]].
     split.
     - rewrite stratB_eq. exact C.
@@ -538,8 +549,8 @@ Proof.
   intros ct sz kz c c' A L K MCc n. induction ls as [|l ls IH]; intros G H; [reflexivity |].
   destruct l as [r ps | r ps | x e | e | x e]; cbn [lbound body_rels] in *.
   - rewrite (pshapes_ext c c' r ps 0 (fun k => H r k (or_introl eq_refl))).
-    rewrite (IH _ (fun y k Hy => H y k (or_intror Hy))). unfold EC, FZ. rewrite (H r 0 (or_introl eq_refl)). reflexivity.
-  - rewrite (IH G (fun y k Hy => H y k (or_intror Hy))). unfold EC, FZ. rewrite (H r 0 (or_introl eq_refl)). reflexivity.
+    rewrite (IH _ (fun y k Hy => H y k (or_intror Hy))). unfold EC, FZ. rewrite (H r 0 (or_introl eq_refl)), (H r 1 (or_introl eq_refl)). reflexivity.
+  - rewrite (IH G (fun y k Hy => H y k (or_intror Hy))). unfold EC, FZ. rewrite (H r 0 (or_introl eq_refl)), (H r 1 (or_introl eq_refl)). reflexivity.
   - destruct (ebound n G e) as [[s0 c0]|]; [rewrite (IH _ H) |]; reflexivity.
   - destruct (ebound n G e) as [[s0 c0]|]; [rewrite (IH _ H) |]; reflexivity.
   - destruct (ebound n G e) as [[s0 c0]|]; [rewrite (IH _ H) |]; reflexivity.
@@ -857,6 +868,11 @@ Section An.
   (** The constraints on the symbols, in an order a single pass meets. *)
   Definition an_cons : list bcon := an_base ++ an_derived ++ an_slog ++ [CLog (lgsym an_R) an_TB].
 
+Definition cols01 (cs : list nat) : bool := match cs with [0; 1] => true | _ => false end.
+
+Lemma cols01_eq : forall cs, cols01 cs = true -> cs = [0; 1].
+Proof. intros [|[|[|]] [|[|[|]] [|]]]; cbn; congruence. Qed.
+
   (** What the bounds need of the plan. *)
   Definition subR (l : list rel) : bool := forallb (fun x => mem x an_R) l.
 
@@ -866,6 +882,7 @@ Section An.
 
   Definition sp_okb (sp : splan) : bool :=
     negb (sp_own sp) && subR (sp_reads sp) && subR (sp_heads sp) && subR (sp_ix sp) &&
+    forallb (fun rc => mem (fst rc) an_R && cols01 (snd rc)) (sp_cix sp) &&
     forallb (fun h => negb (existsb (fun k => String.eqb (fst k) h) keys)) (sp_heads sp) &&
     forallb (fun h => mem h (ip_hs an_pl)) (sp_heads sp) &&
     forallb (fun r => rule_okb None r && mem (head r) (sp_heads sp) &&
@@ -1370,6 +1387,10 @@ Section AnProof2.
       split; [apply (an_sub cp); assumption |]. split; [apply mem_iff; assumption |].
       split; [apply (an_KS_iff cp), mem_iff; assumption | apply Nat.leb_le; assumption].
     - apply (an_sub cp). assumption.
+    - intros rc Hrc.
+      match goal with H : forallb _ (sp_cix sp) = true |- _ =>
+        rewrite forallb_forall in H; specialize (H rc Hrc); cbv beta in H; apply andb_true_iff in H as [Q1 Q2] end.
+      split; [apply cols01_eq, Q2 | apply (an_KS_iff cp), mem_iff, Q1].
     - unfold nfS. rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). apply Hlog. fold (nfS (an_rb cp keys lims) sp). lia.
     - intros h Hh. destruct (an_derived_ok cp keys lims caps sg Hok Hcs sp prs Hin h Hh) as [D1 D2]. split.
       + unfold hcnt in D1. destruct (nocol sp h) eqn:En.
@@ -1900,7 +1921,7 @@ Section Final.
     - split; [unfold an_W; rewrite istB_eq, ED; exact C |].
       exists i', adds, dels, outs. split; [exact Et |]. intros [Hck Hcommit].
       pose proof (ist_tick_spec i inputs Hiok) as Sp. rewrite Et in Sp. destruct Sp as [_ [Hiok' [Hp' [Hf' [Ead _]]]]].
-      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hcfm [Hdfm [ps' [P' [Ec' [Hprev [Kps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]]]]].
+      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hcfm [Hdfm [ps' [P' [Ec' [Hprev [Kps' [Wps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]]]]]].
       assert (Eps' : ist_ps i' = Some ps') by (unfold ist_ps; rewrite Ec'; reflexivity).
       pose proof Hiok' as [Hcpo' [_ [_ Hb']]]. rewrite Ec' in Hb'. cbn [carry_ok] in Hb'. destruct Hb' as [_ [Hdb' [Hpst' _]]].
       rewrite Hp' in Hdb', Hpst'. fold p in Hdb', Hpst'.
@@ -1939,7 +1960,7 @@ Section Final.
       split.
       + intros ps0 E. rewrite Eps' in E. injection E as <-.
         split; [| split; [exact Sps' | split; [| split; [| split]]]].
-        * split; [exact Kps' |]. split; [exact Hwf' |]. split; [apply le_n |]. intros r.
+        * split; [exact Kps' |]. split; [exact Wps' |]. split; [apply le_n |]. intros r.
           destruct (in_dec string_dec r (map np_rel (ip_next pl))) as [Hr | Hr].
           -- assert (Hnh : In r (ip_nh pl)).
              { rewrite Epl in Hr |- *. unfold iplan_of in Hr |- *. cbn [ip_next ip_nh] in Hr |- *. rewrite map_np_rel in Hr. exact Hr. }

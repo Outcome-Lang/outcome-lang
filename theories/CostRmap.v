@@ -74,10 +74,11 @@ Fixpoint runs_find_c (k : value) (l : list (value * list fact)) : nat :=
   | (k', fs) :: l' => 1 + vcmp_c k k' + match value_cmp k k' with Eq => length fs + 1 | _ => 0 end + runs_find_c k l'
   end.
 
-Definition kix_find_c (k : value) (ix : kindex) : nat :=
+Fixpoint kix_find_c (k : value) (ix : kindex) : nat :=
   match ix with
   | IxTree t rest => ixt_find_c k t + runs_find_c k rest + length (ixt_find k t) + 1
   | IxRuns l => runs_find_c k l
+  | IxCols b _ => 1 + kix_find_c k b
   end.
 
 Definition run_facts (l : list (value * list fact)) : nat := list_sum (map (fun kr => length (snd kr)) l).
@@ -233,6 +234,116 @@ Qed.
 
 (** ** Relation maps *)
 
+(** *** The indexes a tick builds
+
+    Each index in the map is its relation's first-key index, maybe with its
+    index by the first two columns ([Rules.rm_index_cols1]: a stratum's
+    [sp_cix] are by the first two columns, [Incr.cols_prefix]). [rm_wfs]
+    says so of every index, so that their lookups' costs are those of
+    [build_kindex]'s (it implies [Safety.rm_wf]). *)
+
+Definition kix_shape (fs : list fact) (ki : kindex) : Prop :=
+  ki = build_kindex first_key fs \/ ki = IxCols (build_kindex first_key fs) [([0; 1], build_cols [0; 1] fs)].
+
+Definition rm_wfs (m : rmap) : Prop :=
+  forall k fs ki, RMap.find k m = Some (fs, Some ki) -> kix_shape fs ki.
+
+Lemma build_kindex_cols : forall key fs b more, build_kindex key fs <> IxCols b more.
+Proof. intros key fs b more. unfold build_kindex. destruct (keys_sorted _); [destruct (ixt_mk _ _ _) |]; discriminate. Qed.
+
+Lemma kix_shape_find : forall fs ki k, kix_shape fs ki -> kix_find k ki = kix_find k (build_kindex first_key fs).
+Proof. intros fs ki k [-> | ->]; reflexivity. Qed.
+
+Lemma kix_shape_find_c : forall fs ki k, kix_shape fs ki -> kix_find_c k ki <= 1 + kix_find_c k (build_kindex first_key fs).
+Proof. intros fs ki k [-> | ->]; cbn [kix_find_c]; lia. Qed.
+
+Lemma kix_shape_ok : forall fs ki, kix_shape fs ki -> kix_ok fs ki.
+Proof.
+  intros fs ki [-> | ->]; [apply kix_ok_build |].
+  assert (E : IxCols (build_kindex first_key fs) [([0; 1], build_cols [0; 1] fs)] =
+              add_cols [0; 1] (build_cols [0; 1] fs) (build_kindex first_key fs)).
+  { unfold add_cols. destruct (build_kindex first_key fs) eqn:Eb; try reflexivity.
+    exfalso. exact (build_kindex_cols _ _ _ _ Eb). }
+  rewrite E. apply kix_ok_add_cols; [apply kix_ok_build | apply build_cols_spec].
+Qed.
+
+Lemma rm_wfs_wf : forall m, rm_wfs m -> rm_wf m.
+Proof. intros m W k fs ki E. apply kix_shape_ok, (W k fs ki E). Qed.
+
+Lemma rm_wfs_none : forall m k fs, rm_wfs m -> rm_wfs (RMap.add k (fs, None) m).
+Proof.
+  intros m k fs H k' fs' ki. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec k k'); [intros E; discriminate E | apply H].
+Qed.
+
+Lemma rm_wfs_empty : rm_wfs (RMap.empty rentry).
+Proof. intros k fs ki E. rewrite RMapF.empty_o in E. discriminate. Qed.
+
+Lemma rm_wfs_put : forall m kr, rm_wfs m -> rm_wfs (rm_put m kr).
+Proof. intros m kr H. unfold rm_put. apply rm_wfs_none. exact H. Qed.
+
+Lemma rm_wfs_build : forall d, rm_wfs (build_rmap d).
+Proof.
+  intros d. unfold build_rmap. generalize rm_wfs_empty. generalize (RMap.empty rentry).
+  induction (key_runs rel_key d) as [|kr l IH]; intros m H; [exact H | apply IH, rm_wfs_put, H].
+Qed.
+
+Lemma rm_wfs_merge : forall m kr, rm_wfs m -> rm_wfs (rm_merge m kr).
+Proof. intros m kr H. unfold rm_merge. apply rm_wfs_none. exact H. Qed.
+
+Lemma rm_wfs_add : forall nd m, rm_wfs m -> rm_wfs (rm_add nd m).
+Proof.
+  intros nd m. unfold rm_add. revert m.
+  induction (key_runs rel_key (norm nd)) as [|kr l IH]; intros m H; [exact H | apply IH, rm_wfs_merge, H].
+Qed.
+
+Lemma rm_wfs_set : forall m r fs, rm_wfs m -> rm_wfs (rm_set m r fs).
+Proof. intros. unfold rm_set. apply rm_wfs_none. auto. Qed.
+
+Lemma rm_wfs_clear : forall rs m, rm_wfs m -> rm_wfs (rm_clear rs m).
+Proof.
+  intros rs. unfold rm_clear. induction rs as [|r rs IH]; intros m W; cbn [fold_left]; [exact W |].
+  apply IH, rm_wfs_set, W.
+Qed.
+
+Lemma rm_wfs_index1 : forall m r, rm_wfs m -> rm_wfs (rm_index1 m r).
+Proof.
+  intros m r W. unfold rm_index1. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
+  intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
+  - intros E. injection E as <- <-. left. reflexivity.
+  - apply W.
+Qed.
+
+Lemma rm_wfs_index : forall rels m, rm_wfs m -> rm_wfs (rm_index rels m).
+Proof.
+  intros rels. unfold rm_index. induction rels as [|r rels IH]; intros m W; cbn [fold_left]; [exact W |].
+  apply IH, rm_wfs_index1, W.
+Qed.
+
+(** Indexing by the first two columns keeps the shape. *)
+Lemma rm_wfs_index_cols1 : forall m r, rm_wfs m -> rm_wfs (rm_index_cols1 m (r, [0; 1])).
+Proof.
+  intros m r W. unfold rm_index_cols1.
+  destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He; [| | exact W].
+  - destruct (kix_cols [0; 1] ix) eqn:Ec; [exact W |]. destruct (cols_pay fs ix); [| exact W].
+    intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [Q|Q]; [| apply W].
+    intros E. injection E as <- <-. right.
+    destruct (W _ _ _ He) as [-> | ->]; [| cbn in Ec; discriminate].
+    unfold add_cols. destruct (build_kindex first_key fs) eqn:Eb; try reflexivity.
+    exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+  - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [Q|Q]; [| apply W].
+    intros E. injection E as <- <-. destruct (cols_pay fs (build_kindex first_key fs)); [right | left; reflexivity].
+    unfold add_cols. destruct (build_kindex first_key fs) eqn:Eb; try reflexivity.
+    exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+Qed.
+
+Lemma rm_wfs_index_cols : forall rcs m, (forall rc, In rc rcs -> snd rc = [0; 1]) -> rm_wfs m -> rm_wfs (rm_index_cols rcs m).
+Proof.
+  intros rcs. unfold rm_index_cols. induction rcs as [|[r cs] rcs IH]; intros m Hc W; cbn [fold_left]; [exact W |].
+  apply IH; [intros rc Hrc; apply Hc; right; exact Hrc |].
+  pose proof (Hc (r, cs) (or_introl eq_refl)) as E. cbn [snd] in E. subst cs. apply rm_wfs_index_cols1, W.
+Qed.
+
 Definition rm_get_c (m : rmap) (k : value) : nat := 1 + find_c k m.
 
 Definition rm_first_c (m : rmap) (k : value) : nat :=
@@ -296,13 +407,13 @@ Section Bounds.
 
   (** The first-key lookup of a key [VPair rk v] whose relation's facts are
       at most [n] facts of size at most [F]. *)
-  Lemma rm_first_c_le : forall m rk v n F, keys_in KS m -> rm_wf m -> vsize rk <= L ->
+  Lemma rm_first_c_le : forall m rk v n F, keys_in KS m -> rm_wfs m -> vsize rk <= L ->
     length (rm_get m rk) <= n -> fbd F (rm_get m rk) ->
-    rm_first_c m (VPair rk v) <= MC + 3 * (n + 1) * (vsize (VPair rk v) + F + 5).
+    rm_first_c m (VPair rk v) <= MC + 3 * (n + 1) * (vsize (VPair rk v) + F + 5) + 1.
   Proof.
     intros m rk v n F Hk W Hr Hn HF. unfold rm_first_c. pose proof (find_mc m rk Hk Hr).
     unfold rm_get in Hn, HF. destruct (RMap.find rk m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HF.
-    - rewrite (W _ _ _ E). pose proof (kix_find_c_le first_key fs (VPair rk v)). nia.
+    - pose proof (kix_shape_find_c fs ki (VPair rk v) (W _ _ _ E)). pose proof (kix_find_c_le first_key fs (VPair rk v)). nia.
     - assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair rk v)) fs) <= length fs * (vsize (VPair rk v) + 3)).
       { rewrite <- list_sum_const. apply list_sum_le. intros f _. unfold vcmp_c. lia. }
       nia.
@@ -386,19 +497,6 @@ Section Bounds.
     destruct (Hb r Hin) as [Hn HF]. apply rm_index1_c_le; auto; rewrite E0; auto.
   Qed.
 
-  Lemma rm_wf_index1 : forall m r, rm_wf m -> rm_wf (rm_index1 m r).
-  Proof.
-    intros m r W. unfold rm_index1. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
-    intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
-    - intros E. injection E as <- <-. reflexivity.
-    - apply W.
-  Qed.
-
-  Lemma rm_wf_index : forall rels m, rm_wf m -> rm_wf (rm_index rels m).
-  Proof.
-    intros rels m W. unfold rm_index. apply (fold_left_inv rm_wf); [| exact W].
-    intros. apply rm_wf_index1. assumption.
-  Qed.
 End Bounds.
 
 (** *** Runs of a sorted list, by relation *)
@@ -417,7 +515,7 @@ Qed.
 
 Lemma flt_rel : forall f g, flt f g -> value_cmp (rel_key f) (rel_key g) <> Gt.
 Proof.
-  intros [r a] [s b] H. unfold flt, fact_cmp in H. unfold rel_key. cbn [fst value_cmp] in *.
+  intros [r a] [s b] H. unfold flt, fact_cmp, fact_cmp_def in H. unfold rel_key. cbn [fst value_cmp] in *.
   destruct (str_cmp r s); congruence.
 Qed.
 

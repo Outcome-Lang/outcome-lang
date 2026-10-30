@@ -356,7 +356,7 @@ Proof.
 Qed.
 
 (** A solution's value of a source variable is a value of the source column. *)
-Lemma vsrc_val : forall r m y x j E', rm_wf m -> vsrc r y = Some (x, j) ->
+Lemma vsrc_val : forall r m y x j E', rm_wfs m -> vsrc r y = Some (x, j) ->
   In E' (eval_body_ix (ix_rels [] (body r)) (body_rels (body r)) (mk_index m []) [] (body r) []) ->
   forall w, lookup E' y = Some w -> exists g, In g (rm_get m (VStr x)) /\ nth_error (snd g) j = Some w.
 Proof.
@@ -375,7 +375,7 @@ Proof.
 Qed.
 
 (** A rule's output in a column with a source: a value of the source column. *)
-Lemma csrc_ok : forall r m k x j f v, rm_wf m -> csrc r k = Some (x, j) -> In f (plan_out m (compile_rule r)) ->
+Lemma csrc_ok : forall r m k x j f v, rm_wfs m -> csrc r k = Some (x, j) -> In f (plan_out m (compile_rule r)) ->
   nth_error (snd f) k = Some v -> exists g, In g (rm_get m (VStr x)) /\ nth_error (snd g) j = Some v.
 Proof.
   intros r m k x j f v W Hc Hf Hv. rewrite plan_out_eq in Hf. unfold flat_out in Hf. unfold csrc in Hc.
@@ -399,7 +399,7 @@ Qed.
 
 (** An aggregate with one group key from a source column: no more facts than
     that column has values. *)
-Lemma agg_count_src : forall r m e x j (Lv : list value), rm_wf m -> copy_of r = None -> ragg r = Some e ->
+Lemma agg_count_src : forall r m e x j (Lv : list value), rm_wfs m -> copy_of r = None -> ragg r = Some e ->
   length (head_args r) = 1 -> csrc r 0 = Some (x, j) ->
   (forall g v, In g (rm_get m (VStr x)) -> nth_error (snd g) j = Some v -> In v Lv) ->
   length (plan_out m (compile_rule r)) <= length Lv.
@@ -415,7 +415,7 @@ Proof.
   destruct (vsrc_val r m y x j E' W Hc HE w Hw) as [g [Hg Hgj]]. exists w. split; [exact (HL g w Hg Hgj) | reflexivity].
 Qed.
 
-Lemma agg_count_le : forall r m x e, rm_wf m -> copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
+Lemma agg_count_le : forall r m x e, rm_wfs m -> copy_of r = None -> ragg r = Some e -> key_src r = Some x ->
   length (plan_out m (compile_rule r)) <= length (rm_get m (VStr x)).
 Proof.
   intros r m x e W Hcp Ha Hk. rewrite plan_out_eq. unfold flat_out. rewrite Hcp. unfold rule_of. rewrite Ha.

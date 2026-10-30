@@ -1930,6 +1930,316 @@ val bool_cmp : bool -> bool -> comparison
 
 val value_cmp : value -> value -> comparison
 
+module ValueOT :
+ sig
+  type t = value
+
+  val compare : value -> value -> comparison
+
+  val eq_dec : value -> value -> bool
+ end
+
+module ValueSet :
+ sig
+  module Raw :
+   sig
+    type elt = value
+
+    type tree =
+    | Leaf
+    | Node of Color.t * tree * value * tree
+
+    val empty : tree
+
+    val is_empty : tree -> bool
+
+    val mem : value -> tree -> bool
+
+    val min_elt : tree -> elt option
+
+    val max_elt : tree -> elt option
+
+    val choose : tree -> elt option
+
+    val fold : (elt -> 'a1 -> 'a1) -> tree -> 'a1 -> 'a1
+
+    val elements_aux : value list -> tree -> value list
+
+    val elements : tree -> value list
+
+    val rev_elements_aux : value list -> tree -> value list
+
+    val rev_elements : tree -> value list
+
+    val cardinal : tree -> int
+
+    val maxdepth : tree -> int
+
+    val mindepth : tree -> int
+
+    val for_all : (elt -> bool) -> tree -> bool
+
+    val exists_ : (elt -> bool) -> tree -> bool
+
+    type enumeration =
+    | End
+    | More of elt * tree * enumeration
+
+    val cons : tree -> enumeration -> enumeration
+
+    val compare_more :
+      value -> (enumeration -> comparison) -> enumeration -> comparison
+
+    val compare_cont :
+      tree -> (enumeration -> comparison) -> enumeration -> comparison
+
+    val compare_end : enumeration -> comparison
+
+    val compare : tree -> tree -> comparison
+
+    val equal : tree -> tree -> bool
+
+    val subsetl : (tree -> bool) -> value -> tree -> bool
+
+    val subsetr : (tree -> bool) -> value -> tree -> bool
+
+    val subset : tree -> tree -> bool
+
+    type t = tree
+
+    val singleton : elt -> tree
+
+    val makeBlack : tree -> tree
+
+    val makeRed : tree -> tree
+
+    val lbal : tree -> value -> tree -> tree
+
+    val rbal : tree -> value -> tree -> tree
+
+    val rbal' : tree -> value -> tree -> tree
+
+    val lbalS : tree -> value -> tree -> tree
+
+    val rbalS : tree -> value -> tree -> tree
+
+    val ins : value -> tree -> tree
+
+    val add : value -> tree -> tree
+
+    val append : tree -> tree -> tree
+
+    val del : value -> tree -> tree
+
+    val remove : value -> tree -> tree
+
+    val delmin : tree -> elt -> tree -> elt * tree
+
+    val remove_min : tree -> (elt * tree) option
+
+    val bogus : tree * elt list
+
+    val treeify_zero : elt list -> tree * elt list
+
+    val treeify_one : elt list -> tree * elt list
+
+    val treeify_cont :
+      (elt list -> tree * elt list) -> (elt list -> tree * elt list) -> elt
+      list -> tree * elt list
+
+    val treeify_aux : bool -> Big_int_Z.big_int -> elt list -> tree * elt list
+
+    val plength_aux : elt list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+    val plength : elt list -> Big_int_Z.big_int
+
+    val treeify : elt list -> tree
+
+    val filter_aux : (elt -> bool) -> tree -> value list -> value list
+
+    val filter : (elt -> bool) -> t -> t
+
+    val partition_aux :
+      (elt -> bool) -> tree -> value list -> value list -> value list * value
+      list
+
+    val partition : (elt -> bool) -> t -> t * t
+
+    val union_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_union : tree -> tree -> tree
+
+    val inter_list : value list -> elt list -> elt list -> elt list
+
+    val linear_inter : tree -> tree -> tree
+
+    val diff_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_diff : tree -> tree -> tree
+
+    val skip_red : tree -> tree
+
+    val skip_black : tree -> tree
+
+    val compare_height : tree -> tree -> tree -> tree -> comparison
+
+    val union : t -> t -> t
+
+    val diff : t -> t -> t
+
+    val inter : t -> t -> t
+
+    val ltb_tree : value -> tree -> bool
+
+    val gtb_tree : value -> tree -> bool
+
+    val isok : tree -> bool
+
+    module MX :
+     sig
+      module OrderTac :
+       sig
+        module OTF :
+         sig
+          type t = value
+
+          val compare : value -> value -> comparison
+
+          val eq_dec : value -> value -> bool
+         end
+
+        module TO :
+         sig
+          type t = value
+
+          val compare : value -> value -> comparison
+
+          val eq_dec : value -> value -> bool
+         end
+       end
+
+      val eq_dec : value -> value -> bool
+
+      val lt_dec : value -> value -> bool
+
+      val eqb : value -> value -> bool
+     end
+
+    module L :
+     sig
+      module MO :
+       sig
+        module OrderTac :
+         sig
+          module OTF :
+           sig
+            type t = value
+
+            val compare : value -> value -> comparison
+
+            val eq_dec : value -> value -> bool
+           end
+
+          module TO :
+           sig
+            type t = value
+
+            val compare : value -> value -> comparison
+
+            val eq_dec : value -> value -> bool
+           end
+         end
+
+        val eq_dec : value -> value -> bool
+
+        val lt_dec : value -> value -> bool
+
+        val eqb : value -> value -> bool
+       end
+     end
+
+    val flatten_e : enumeration -> elt list
+
+    val rcase : (tree -> value -> tree -> 'a1) -> (tree -> 'a1) -> tree -> 'a1
+
+    val rrcase :
+      (tree -> value -> tree -> value -> tree -> 'a1) -> (tree -> 'a1) ->
+      tree -> 'a1
+
+    val rrcase' :
+      (tree -> value -> tree -> value -> tree -> 'a1) -> (tree -> 'a1) ->
+      tree -> 'a1
+   end
+
+  module E :
+   sig
+    type t = value
+
+    val compare : value -> value -> comparison
+
+    val eq_dec : value -> value -> bool
+   end
+
+  type elt = value
+
+  type t_ = Raw.t
+    (* singleton inductive, whose constructor was Mkt *)
+
+  val this : t_ -> Raw.t
+
+  type t = t_
+
+  val mem : elt -> t -> bool
+
+  val add : elt -> t -> t
+
+  val remove : elt -> t -> t
+
+  val singleton : elt -> t
+
+  val union : t -> t -> t
+
+  val inter : t -> t -> t
+
+  val diff : t -> t -> t
+
+  val equal : t -> t -> bool
+
+  val subset : t -> t -> bool
+
+  val empty : t
+
+  val is_empty : t -> bool
+
+  val elements : t -> elt list
+
+  val choose : t -> elt option
+
+  val fold : (elt -> 'a1 -> 'a1) -> t -> 'a1 -> 'a1
+
+  val cardinal : t -> int
+
+  val filter : (elt -> bool) -> t -> t
+
+  val for_all : (elt -> bool) -> t -> bool
+
+  val exists_ : (elt -> bool) -> t -> bool
+
+  val partition : (elt -> bool) -> t -> t * t
+
+  val eq_dec : t -> t -> bool
+
+  val compare : t -> t -> comparison
+
+  val min_elt : t -> elt option
+
+  val max_elt : t -> elt option
+
+  val mk_opt_t : (elt * Raw.t) option -> (elt * t) option
+
+  val remove_min : t_ -> (elt * t) option
+ end
+
 val vsorted_b : value list -> bool
 
 val cle : ('a1 -> 'a1 -> comparison) -> 'a1 -> 'a1 -> bool
@@ -3270,10 +3580,23 @@ val keys_sorted : (value * fact list) list -> bool
 type kindex =
 | IxTree of ixt * (value * fact list) list
 | IxRuns of (value * fact list) list
+| IxCols of kindex * (int list * kindex) list
 
 val build_kindex : (fact -> value) -> db -> kindex
 
 val kix_find : value -> kindex -> fact list
+
+val cols_key : int list -> fact -> value
+
+val cols_assoc : int list -> (int list * kindex) list -> kindex option
+
+val kix_cols : int list -> kindex -> kindex option
+
+val build_cols : int list -> fact list -> kindex
+
+val prefix_len : int list -> int -> int
+
+val add_cols : int list -> kindex -> kindex -> kindex
 
 type rentry = fact list * kindex option
 
@@ -3291,11 +3614,23 @@ val rm_index1 : rmap -> rel -> rmap
 
 val rm_index : rel list -> rmap -> rmap
 
+val ixt_size : ixt -> int
+
+val kix_runs : kindex -> int
+
+val cols_pay : fact list -> kindex -> bool
+
+val rm_index_cols1 : rmap -> (rel * int list) -> rmap
+
+val rm_index_cols : (rel * int list) list -> rmap -> rmap
+
+val rm_cols : rmap -> rel -> int list -> value list -> fact list
+
+val rm_has_cols : rmap -> rel -> int list -> bool
+
 type index = { ix_map : rmap; ix_srels : rel list }
 
 val build_index : rel list -> rel list -> db -> index
-
-val ix_find : value -> index -> fact list
 
 val rel_find : rel -> index -> fact list
 
@@ -3308,6 +3643,12 @@ val first_bound : string list -> pat list -> bool
 val ix_rels : string list -> literal list -> rel list
 
 val body_rels : literal list -> rel list
+
+val first2_e : rentry option -> rel -> value -> value option -> fact list
+
+val first2 : rmap -> rel -> value -> value option -> fact list
+
+val second_val : env -> pat list -> value option
 
 val cands :
   rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list
@@ -3353,6 +3694,8 @@ val apply_rule : db -> rule -> db
 val fact_eq_dec : fact -> fact -> bool
 
 val fact_eqb : fact -> fact -> bool
+
+val fact_cmp_def : fact -> fact -> comparison
 
 val fact_cmp : fact -> fact -> comparison
 
@@ -5080,13 +5423,32 @@ val rm_facts : (rel -> bool) -> rmap -> db
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list }
+               sp_all : rel list; sp_cix : (rel * int list) list }
 
 val ins_rel : rel -> rel list -> rel list
 
 val sort_rels : rel list -> rel list
 
+val bound_pos : string list -> pat list -> int -> int list
+
+val body_cols :
+  string list -> int option -> literal list -> (rel * int list) list
+
+val head_vars : rule -> string list
+
+val rule_cols : rule -> (rel * int list) list
+
+val cols_worth : int list -> bool
+
+val cols_prefix : int list -> int list
+
+val dedup_rc : (rel * int list) list -> (rel * int list) list
+
+val rules_cix : rule list -> (rel * int list) list
+
 val splan_of : rule list -> splan
+
+val sp_index : splan -> rmap -> rmap
 
 val stratum_m : int -> splan -> rmap -> rmap option
 
@@ -5168,6 +5530,8 @@ val bscoped : string list -> literal list -> string list option
 
 val hpat : expr -> pat
 
+val rule_scoped : rule -> bool
+
 val ivm_ok : rule -> bool
 
 val evd_c :
@@ -5176,15 +5540,35 @@ val evd_c :
 
 val cands_rm : rmap -> env -> rel -> pat list -> fact list
 
-val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+val bound_cols : env -> pat list -> int -> int list * value list
 
-val dl_of : rmap -> rmap -> rel list -> db
+val cands_c : rmap -> env -> rel -> pat list -> fact list
+
+val cUd : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_map : db -> rel list -> rmap
+
+val eval_body_c :
+  (env -> rel -> pat list -> fact list) -> literal list -> env -> env list
+
+val dl1 : rmap -> rmap -> rel -> db
 
 val recheck_m : rmap -> rule -> fact -> bool
 
-val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
+val cand_rule_s :
+  (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db
 
-val ivm_out_dl : rmap -> rmap -> db -> rel list -> rule list -> db -> db
+val ivm_agg_ok : rule -> bool
+
+val grp_vals : env list -> rule -> expr -> value list -> value list
+
+val grp_fact : rel -> value list -> value list -> db
+
+val regroup_m : rmap -> rule -> expr -> value list -> db
+
+val key_set : db -> ValueSet.t
+
+val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db
 
 val slot_of : string list -> string -> int option
 
@@ -5226,8 +5610,13 @@ type kref =
 | KNone
 | KConst of value
 | KSlot of int
+| K2 of kref * kref
 
 val kval : value list -> kref -> value option
+
+val kval2 : value list -> kref -> value option
+
+val pkref : string list -> pat -> kref
 
 val ckey : rel list -> string list -> rel -> pat list -> kref
 
@@ -5688,6 +6077,16 @@ val avail : string list -> int -> pat list -> keys
 val gbody :
   (rel -> keys -> keys) -> string list -> literal list -> gplan * string list
 
+val rm_add_s : db -> rmap -> rmap
+
+val rm_out : rel list -> db -> rmap -> rmap
+
+val old_out : rmap -> rel list -> db
+
+val ivm_out_cs2 : rmap -> rule list -> db -> db -> db
+
+val agg_one : rule list -> bool
+
 val at_least : int -> 'a1 list -> bool
 
 val ivm_min : int
@@ -5699,10 +6098,21 @@ val ivm_enabled : bool
 val sp_ivm_p : splan -> prule list -> bool
 
 val stratum_ivm :
-  int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option
+  int -> splan -> prule list -> rmap -> rset -> rmap -> (rel -> db) -> rmap
+  option
+
+val cfind : rel -> (rel * db) list -> db option
+
+val cdl : rmap -> rmap -> (rel * db) list -> rel -> db
+
+val dl1s : rmap -> rmap -> rel -> db
+
+val cache_next :
+  rmap -> rmap -> rel list -> (rel * db) list -> (rel * db) list
 
 val run_strata_ivm :
-  int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
+  int -> (splan * prule list) list -> rset -> rmap -> rmap -> (rel * db) list
+  -> rmap option
 
 val np_reads : nplan -> rel list
 
@@ -5722,7 +6132,7 @@ val ds_of : rdmap -> rset -> NatSet.t
 
 val run_strata_ivm_r :
   int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->
-  rmap -> rmap -> rmap option
+  rmap -> rmap -> (rel * db) list -> rmap option
 
 val next_step_qc :
   (nplan -> bool) -> rmap -> cnplan list -> rmap -> ((rmap * db) * db) * rel
@@ -6085,6 +6495,12 @@ val iindex1 : imap -> int -> imap
 
 val iindex : int list -> imap -> imap
 
+val iindex_cols1 : imap -> (int * int list) -> imap
+
+val iindex_cols : (int * int list) list -> imap -> imap
+
+val tcix : itab -> (rel * int list) list -> (int * int list) list option
+
 val tids : itab -> rel list -> int list option
 
 val ilook : itab -> imap -> rel -> int option -> rentry option
@@ -6108,7 +6524,7 @@ val plan_out_i : itab -> imap -> iprule -> db
 
 type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
-                is_hrd : (int * int list) list }
+                is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
 val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
 
@@ -6825,6 +7241,10 @@ val bdepth : expr -> int
 
 val kval_c : value list -> kref -> int
 
+val kix_cols_c : kindex -> int
+
+val first2_e_c : rentry option -> rel -> value -> value option -> int
+
 val ecands_c : rentry option -> value list -> rel -> kref -> int
 
 val bpat : (string * shape) list -> pat -> bool
@@ -6950,7 +7370,9 @@ val mem_c : rel -> rel list -> int
 
 val bv_c : env -> pat -> int
 
-val cands_c : rel list -> rel list -> index -> env -> rel -> pat list -> int
+val first2_c : rmap -> rel -> value -> value option -> int
+
+val cands_c0 : rel list -> rel list -> index -> env -> rel -> pat list -> int
 
 val ebix_c : rel list -> rel list -> index -> db -> literal list -> env -> int
 
@@ -7012,6 +7434,16 @@ val rsols :
 val racol :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> rule -> shape
+
+val kix_runs_c : kindex -> int
+
+val cols_pay_c : fact list -> kindex -> int
+
+val build_cols_c : int list -> fact list -> int
+
+val rm_index_cols1_c : rmap -> (rel * int list) -> int
+
+val rm_index_cols_c : (rel * int list) list -> rmap -> int
 
 val stratum_c : splan -> prule list -> rmap -> int
 
@@ -7180,6 +7612,9 @@ val fRb : (rel -> bexp) -> int -> rel -> bexp
 val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
 
 val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
+
+val cixB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> (rel * int list) -> bexp
 
 val sKBb :
   (rel -> bexp) -> (rel -> bexp) -> int -> int -> bexp -> nplan -> bexp
@@ -7401,6 +7836,8 @@ val an_slog :
 val an_cons :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
   list -> bcon list
+
+val cols01 : int list -> bool
 
 val subR : cplan -> rel list -> bool
 

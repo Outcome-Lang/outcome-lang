@@ -119,7 +119,7 @@ Definition citick_go_ivm_c (cp : cplan) (Po : option rmap) (fuel : nat) (ps : ps
   (* the final map: the strata's, as [run_strata_ivm] computes it
      ([run_strata_ivm_r_top]: the same map with the readers table) *)
   match (match Po, option_map (fun ch => rs_of (irs ++ ch)) (ps_dirty ps) with
-         | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P m
+         | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P m []
          | _, _ => run_strata_cp fuel (cp_strata cp) (option_map (fun ch => rs_of (irs ++ ch)) (ps_dirty ps)) m
          end) with
   | Some mf => after_c cp Po ps inputs mf
@@ -144,7 +144,7 @@ Lemma citick_go_ivm_o : forall cp Po fuel ps inputs,
   let m := rm_add inputs (ps_map ps) in
   let dirty := option_map (fun ch => rs_of (irs ++ ch)) (ps_dirty ps) in
   match (match Po, dirty with
-         | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P m
+         | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P m []
          | _, _ => run_strata_cp fuel (cp_strata cp) dirty m
          end) with
   | Some mf =>
@@ -300,9 +300,9 @@ Section MapAdd2.
     intros nd m Hm Hs Hnd Hc. pose proof Hm as [Hk [W [HMC Hrel]]].
     split; [| apply msorted_add, Hs].
     split; [apply keys_in_add_facts; [exact Hk | intros f Hf; apply Hnd, Hf] |].
-    split; [apply rm_wf_add, W |]. split; [exact HMC |].
+    split; [apply rm_wfs_add, W |]. split; [exact HMC |].
     intros r. destruct (rm_add_count nd m r (Hs r)) as [_ Lc]. split; [specialize (Hc r); lia |].
-    intros [fr fvs] Hf. apply in_rm_add in Hf; [| exact W]. destruct Hf as [Hf | [Hf Ef]].
+    intros [fr fvs] Hf. apply in_rm_add in Hf; [| exact (rm_wfs_wf _ W)]. destruct Hf as [Hf | [Hf Ef]].
     - destruct (Hrel r) as [_ Hr]. apply Hr, Hf.
     - cbn [fst] in Ef. subst fr. destruct (Hnd _ Hf) as [K [HA HZ]]. cbn [fst snd] in *.
       split; [reflexivity |]. split; [exact HA |]. split; [apply (name_le KS L HKL), K | exact HZ].
@@ -451,6 +451,14 @@ Section AfterThm.
       by (apply Nat.mul_le_mono_r; exact Hl).
     lia.
   Qed.
+  Lemma next_steps_wfs : forall (q : nplan -> bool) (m : rmap) (nps : list nplan) (st : rmap * db * db * list rel), rm_wfs (fst (fst (fst st))) ->
+    rm_wfs (fst (fst (fst (fold_left (fun st np => if q np then st else next_one m st np) nps st)))).
+  Proof.
+    intros q m. induction nps as [|np nps IH]; intros st H; cbn [fold_left]; [exact H |]. apply IH.
+    destruct (q np); [exact H |]. destruct st as [[[acc ad] rm] ch]. unfold next_one.
+    destruct (rel_delta m np) as [x y]. destruct (nonempty x || nonempty y); cbn [fst] in *; [apply rm_wfs_set, H | exact H].
+  Qed.
+
   Theorem after_c_le : forall cp Po ps (inputs : db) mf,
     mbd ct sz A L MCc sg KS mf -> msorted mf -> kfun kz mf -> cfits cols sg mf -> dfits dm sg mf -> mbd ct sz A L MCc sg KS (ps_map ps) ->
     (forall P, Po = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
@@ -465,7 +473,8 @@ Section AfterThm.
     after_c cp Po ps inputs mf <= after_b (cp_ip cp) /\
     let pl := cp_ip cp in
     let '(m2, ad, rm, ch) := next_step_q (nskip Po ps mf) (rm_index (ip_nix pl) mf) (ip_next pl) (rm_index (ip_nix pl) mf) in
-    keys_in KS (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) /\ msorted (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) /\
+    keys_in KS (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) /\ rm_wfs (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) /\
+    msorted (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) /\
     (forall r, ~ In r (map np_rel (ip_next pl)) ->
        rm_get (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) (VStr r) = [] \/
        rm_get (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) (VStr r) = rm_get mf (VStr r)) /\
@@ -496,6 +505,9 @@ Section AfterThm.
                           (m1, @nil fact, @nil fact, @nil rel)) in *.
     destruct res as [[[m2 ad] rm] ch] eqn:Ens.
     destruct (Rn m2 ad rm ch Ens) as [K2 [La [Lr [Fa [Fr Lch]]]]]. cbn [length] in La, Lr, Lch.
+    assert (W2 : rm_wfs m2).
+    { pose proof (next_steps_wfs (nskip Po ps mf) m1 (ip_next pl) (m1, @nil fact, @nil fact, @nil rel) (proj1 (proj2 Hm1))) as H.
+      fold res in H. rewrite Ens in H. exact H. }
     assert (Hm2s : msorted m2).
     { pose proof (next_steps_sorted (nskip Po ps mf) m1 (ip_next pl) (m1, @nil fact, @nil fact, @nil rel) Hs1 Hs1) as H.
       fold res in H. rewrite Ens in H. exact H. }
@@ -548,7 +560,7 @@ Section AfterThm.
       rewrite Ljl in *.
       unfold FR in *. lia.
     - cbv zeta. fold pl. fold m1.
-      split; [apply keys_in_clear; assumption |]. split; [apply msorted_clear, Hm2s |].
+      split; [apply keys_in_clear; assumption |]. split; [apply rm_wfs_clear, W2 |]. split; [apply msorted_clear, Hm2s |].
       split.
       + intros r Hr. rewrite rm_get_clear. destruct (mem r (junk_of pl ps ++ fact_rels inputs)); [left; reflexivity | right].
         pose proof (next_steps_other (nskip Po ps mf) m1 (ip_next pl) (m1, @nil fact, @nil fact, @nil rel) r Hr) as H.
@@ -560,12 +572,12 @@ Section AfterThm.
 End AfterThm.
 
 (** Keys hold on a map with facts added when they hold on what it ends up with. *)
-Lemma kfun_add_in : forall kz nd m, rm_wf m ->
+Lemma kfun_add_in : forall kz nd m, rm_wfs m ->
   (forall r K f g, In K (kz r) -> (In f (rm_get m (VStr r)) \/ (In f nd /\ fst f = r)) ->
      (In g (rm_get m (VStr r)) \/ (In g nd /\ fst g = r)) -> kproj K (snd f) = kproj K (snd g) -> f = g) ->
   kfun kz (rm_add nd m).
 Proof.
-  intros kz nd m W H r K f g HK Hf Hg. apply in_rm_add in Hf; [| exact W]. apply in_rm_add in Hg; [| exact W].
+  intros kz nd m W H r K f g HK Hf Hg. apply in_rm_add in Hf; [| exact (rm_wfs_wf _ W)]. apply in_rm_add in Hg; [| exact (rm_wfs_wf _ W)].
   apply (H r K f g HK Hf Hg).
 Qed.
 
@@ -625,7 +637,7 @@ Section GoThm.
     citick_go_ivm_c cp Po fuel ps inputs <= go_b pl (cp_strata cp) scs /\
     exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\
       (match Po, option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) with
-       | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P (rm_add inputs (ps_map ps))
+       | Some P, Some D => run_strata_ivm fuel (cp_strata cp) D P (rm_add inputs (ps_map ps)) []
        | _, _ => run_strata_cp fuel (cp_strata cp) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))
        end) = Some mf.
   Proof.
@@ -650,7 +662,7 @@ Section GoThm.
     assert (Hstri : forall P D, Po = Some P -> option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) = Some D ->
                    run_strata_ivm_c fuel (cp_strata cp) D P (rm_add inputs (ps_map ps))
                    <= 1 + list_sum (map (fun p => step_c ct sz L MCc sg KS (fst (fst p)) (snd p)) (combine (cp_strata cp) scs)) /\
-                   exists mf, run_strata_ivm fuel (cp_strata cp) D P (rm_add inputs (ps_map ps)) = Some mf /\
+                   exists mf, run_strata_ivm fuel (cp_strata cp) D P (rm_add inputs (ps_map ps)) [] = Some mf /\
                      mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf).
     { intros P D HPo HD. apply run_strata_ivm_le; auto.
       destruct (ps_dirty ps) as [chp|] eqn:Ed; cbn [option_map] in HD; [| discriminate]. injection HD as <-.
@@ -796,7 +808,7 @@ Section Start.
       apply (G (key_runs rel_key s) (RMap.empty rentry)); [intros k0 Hk0; apply RMapF.empty_in_iff in Hk0; contradiction | |].
       + intros [k0 fs0] Hin. destruct (key_runs_keys rel_key s k0 fs0 Hin) as [g [_ [Hg Eg]]]. cbn [fst]. rewrite <- Eg. apply Hs, Hg.
       + apply RMapF.in_find_iff. rewrite E. discriminate.
-    - split; [apply (proj1 (build_rmap_ok s)) |]. split; [exact HMC |].
+    - split; [apply rm_wfs_build |]. split; [exact HMC |].
       intros r. destruct (Hb r) as [Sr Ir]. split.
       + eapply Nat.le_trans; [apply (count_nodup _ s r (sorted_nodup _ Sr) Ir) | apply Hc].
       + intros [fr fvs] Hf. apply Ir in Hf as [Hf Ef]. cbn [fst] in Ef. subst fr. destruct (Hs _ Hf) as [K [HA HZ]].
@@ -964,7 +976,7 @@ Section IstThm2.
     ist_tick_c i inputs <= ist_b ct sz L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\
-      exists ps' P', ist_c i' = COld ps' P' /\ (P' = None \/ P' = Some mf) /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
+      exists ps' P', ist_c i' = COld ps' P' /\ (P' = None \/ P' = Some mf) /\ keys_in KS (ps_map ps') /\ rm_wfs (ps_map ps') /\ msorted (ps_map ps') /\
         (forall r, ~ In r (map np_rel (ip_next pl)) -> rm_get (ps_map ps') (VStr r) = [] \/ rm_get (ps_map ps') (VStr r) = rm_get mf (VStr r)) /\
         (exists chp, ps_dirty ps' = Some chp /\ length chp <= length KS + length (ip_next pl) + NI /\ forall x, In x chp -> In (VStr x) KS).
   Proof.
@@ -991,7 +1003,7 @@ Section IstThm2.
     fold pl in Ha. cbv zeta in Ha.
     destruct (next_step_q (nskip Po ps mf) (rm_index (ip_nix pl) mf) (ip_next pl) (rm_index (ip_nix pl) mf))
       as [[[m2 ad] rm] ch] eqn:Ens.
-    destruct Ha as [K2 [S2 [E2 [Ld [Lad [Fad [Ldl Fdl]]]]]]].
+    destruct Ha as [K2 [W2 [S2 [E2 [Ld [Lad [Fad [Ldl Fdl]]]]]]]].
     assert (Hgo : citick_go_ivm (ist_cplan i) Po (ist_fuel i) ps inputs =
                   Some (mk_pst (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) (Some (junk_of pl ps ++ ch ++ fact_rels inputs)),
                         norm ad, norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm),
@@ -1006,7 +1018,7 @@ Section IstThm2.
         exists mf; split; [exact Hmf |]; split; [exact Hsf |]; split; [exact Hkfm |]; split; [exact Hcfm |]; split; [exact Hdfm |];
         cbn [ist_c ist_ids]; rewrite Hids, ist_carry_off; do 2 eexists; split; [reflexivity |];
         split; [destruct Po, (ps_dirty ps); auto |];
-        cbn [ps_map ps_dirty]; split; [exact K2 |]; split; [exact S2 |].
+        cbn [ps_map ps_dirty]; split; [exact K2 |]; split; [exact W2 |]; split; [exact S2 |].
       all: split; [exact E2 |].
       all: eexists; split; [reflexivity |]; split; [exact Ld |].
       all: intros x Hx; apply in_app_or in Hx as [Hx | Hx];

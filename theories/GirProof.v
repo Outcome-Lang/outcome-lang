@@ -542,7 +542,7 @@ Proof.
   induction S' as [| f l S' IH Fl]; [constructor |]. cbn. constructor.
   - apply IH. intros g Hg. apply F. right. exact Hg.
   - rewrite Forall_forall in *. intros vs Hvs. apply in_map_iff in Hvs as [g [<- Hg]].
-    specialize (Fl g Hg). unfold flt, fact_cmp in Fl. rewrite (F f (or_introl eq_refl)), (F g (or_intror Hg)) in Fl.
+    specialize (Fl g Hg). unfold flt, fact_cmp, fact_cmp_def in Fl. rewrite (F f (or_introl eq_refl)), (F g (or_intror Hg)) in Fl.
     rewrite str_cmp_refl in Fl. exact Fl.
 Qed.
 
@@ -626,7 +626,7 @@ Theorem cand_ok : forall G T gs d r ns ks kx n svn sv acc l h,
 Proof.
   intros G T gs d r ns ks kx n svn sv acc l h HT Hv S Hk Hl F Glo Ghi.
   unfold cands_of, gcands.
-  destruct ks as [| [[|i] [| c | j]] [|kk ks]]; cbn [key_code] in Hk; try discriminate.
+  destruct ks as [| [[|i] [| c | j | ka kb]] [|kk ks]]; cbn [key_code] in Hk; try discriminate.
   - injection Hk as <-. cbn [cand_range fst snd] in Glo, Ghi. cbn in Glo. injection Glo as <-.
     cbn in Ghi. rewrite HT in Ghi. cbn in Ghi.
     destruct (in_range (Z.of_nat (length gs))); [| discriminate]. injection Ghi as <-.
@@ -2034,7 +2034,7 @@ Proof.
 Qed.
 
 Lemma fact_cmp_lt_rel : forall f g, fact_cmp f g = Lt -> str_cmp (fst f) (fst g) <> Gt.
-Proof. intros f g H. unfold fact_cmp in H. destruct (str_cmp (fst f) (fst g)); congruence. Qed.
+Proof. intros f g H. unfold fact_cmp, fact_cmp_def in H. destruct (str_cmp (fst f) (fst g)); congruence. Qed.
 
 Definition after (r : rel) (f : fact) : bool := match str_cmp (fst f) r with Gt => true | _ => false end.
 
@@ -2148,7 +2148,7 @@ Proof.
   apply ss_app; [exact Sh | apply IH; intros h' Hh'; apply H; right; exact Hh' |].
   intros f g Hf Hg. apply in_concat in Hg as [bl [Hbl Hg]]. apply in_map_iff in Hbl as [h' [<- Hh']].
   destruct (H h' (or_intror Hh')) as [_ Fh']. rewrite Forall_forall in F.
-  unfold flt, fact_cmp. rewrite (Fh f Hf), (Fh' g Hg), (F h' Hh'). reflexivity.
+  unfold flt, fact_cmp, fact_cmp_def. rewrite (Fh f Hf), (Fh' g Hg), (F h' Hh'). reflexivity.
 Qed.
 
 Lemma blocks_in : forall (B : rel -> db) Ls f, (forall h g, In h Ls -> In g (B h) -> fst g = h) ->
@@ -2344,11 +2344,11 @@ Proof.
   assert (Sm : StronglySorted flt (map (fun a => (r, a)) vss)).
   { apply (ss_map rlt flt (fun a => Some (r, a)) vss); [exact Sv | | ].
     - clear. induction vss as [|v vss IH]; [reflexivity | cbn; rewrite IH; reflexivity].
-    - intros a b x y _ _ Hab Ha Hb. injection Ha as <-. injection Hb as <-. unfold flt, fact_cmp. cbn [fst snd].
+    - intros a b x y _ _ Hab Ha Hb. injection Ha as <-. injection Hb as <-. unfold flt, fact_cmp, fact_cmp_def. cbn [fst snd].
       rewrite str_cmp_refl. exact Hab. }
   split.
   - apply ss_app; [exact Sm | exact Sr |]. intros f g Hf Hg. apply in_map_iff in Hf as [a [<- _]].
-    apply Ir in Hg as [Hg _]. rewrite Forall_forall in Fr. unfold flt, fact_cmp. cbn [fst snd]. unfold slt in Fr. rewrite (Fr _ Hg). reflexivity.
+    apply Ir in Hg as [Hg _]. rewrite Forall_forall in Fr. unfold flt, fact_cmp, fact_cmp_def. cbn [fst snd]. unfold slt in Fr. rewrite (Fr _ Hg). reflexivity.
   - intros f. rewrite in_app_iff, in_map_iff, Ir. split.
     + intros [[a [<- Ha]] | [Hf Hq]]; [split; [left; reflexivity | apply Iv, Ha] | split; [right; exact Hf | exact Hq]].
     + intros [[Hf | Hf] Hq].

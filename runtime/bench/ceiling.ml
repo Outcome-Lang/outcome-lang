@@ -243,10 +243,10 @@ let fz_breakdown file dump =
                 let rows = ref [] in
                 List.iteri (fun k ((sp : C.splan), prs) ->
                     if C.dirty_in (Some !d) sp.C.sp_reads then begin
-                      let t_ivm = time1 (fun () -> C.stratum_ivm fuel sp prs pm !d !m) in
+                      let t_ivm = time1 (fun () -> C.stratum_ivm fuel sp prs pm !d !m (C.dl1 pm !m)) in
                       let t_mp = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
                       rows := (t_ivm, t_mp, k, C.sp_ivm_p sp prs) :: !rows;
-                      let m1 = Option.get (C.stratum_ivm fuel sp prs pm !d !m) in
+                      let m1 = Option.get (C.stratum_ivm fuel sp prs pm !d !m (C.dl1 pm !m)) in
                       let chh = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
                       d := C.rs_add_all chh !d; m := m1
                     end) cp.C.cp_strata;
@@ -928,7 +928,7 @@ let fz_trace file trace =
            let d = ref (C.rs_of (C.fact_rels inputs @ ch)) and m = ref (C.rm_add inputs ps0.C.ps_map) in
            List.iteri (fun k ((sp : C.splan), prs) ->
                if C.dirty_in (Some !d) sp.C.sp_reads then begin
-                 let t_i = time1 (fun () -> C.stratum_ivm fuel sp prs pmap !d !m) in
+                 let t_i = time1 (fun () -> C.stratum_ivm fuel sp prs pmap !d !m (C.dl1 pmap !m)) in
                  let t_m = time1 (fun () -> C.stratum_mp fuel sp prs (C.rm_clear sp.C.sp_heads !m)) in
                  strata_ix := !strata_ix +. time1 (fun () -> C.rm_index sp.C.sp_ix (C.rm_clear sp.C.sp_heads !m));
                  strata_mp := !strata_mp +. t_m;
@@ -939,7 +939,7 @@ let fz_trace file trace =
                  end;
                  let (a, b, n) = try Hashtbl.find per k with Not_found -> (0., 0., 0) in
                  Hashtbl.replace per k (a +. t_i, b +. t_m, n + 1);
-                 let m1 = Option.get (C.stratum_ivm fuel sp prs pmap !d !m) in
+                 let m1 = Option.get (C.stratum_ivm fuel sp prs pmap !d !m (C.dl1 pmap !m)) in
                  let chh = List.filter (fun r -> not (C.facts_eqb (C.rfacts !m r) (C.rfacts m1 r))) sp.C.sp_heads in
                  d := C.rs_add_all chh !d; m := m1
                end) cp.C.cp_strata

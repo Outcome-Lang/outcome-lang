@@ -272,30 +272,69 @@ Proof.
       specialize (IH cx sv vs H). rewrite Hc in IH. exact IH.
 Qed.
 
-(** The first-key lookup of an atom, if it has one. *)
-Inductive kref : Type := KNone | KConst (c : value) | KSlot (i : nat).
+(** The first-key lookup of an atom, if it has one ([K2]: the first two
+    arguments are bound). *)
+Inductive kref : Type := KNone | KConst (c : value) | KSlot (i : nat) | K2 (a b : kref).
 
-Definition kval (sv : list value) (k : kref) : option value :=
-  match k with KNone => None | KConst c => Some c | KSlot i => nth_error sv i end.
+Fixpoint kval (sv : list value) (k : kref) : option value :=
+  match k with KNone => None | KConst c => Some c | KSlot i => nth_error sv i | K2 a _ => kval sv a end.
+
+(** The second argument's value, for [K2]. *)
+Definition kval2 (sv : list value) (k : kref) : option value :=
+  match k with K2 _ b => kval sv b | _ => None end.
+
+Definition pkref (cx : list string) (p : pat) : kref :=
+  match p with
+  | PVar x => match slot_of cx x with Some i => KSlot i | None => KNone end
+  | PConst c => KConst c
+  | PWild => KNone
+  end.
 
 (** The access path [cands] picks for an atom on [r]: the first-key index
-    when [r] is in [rels] and the first argument is bound. *)
+    when [r] is in [rels] and the first argument is bound (with the second
+    one too, when it is). *)
 Definition ckey (rels : list rel) (cx : list string) (r : rel) (ps : list pat) : kref :=
   if mem r rels then
     match ps with
-    | PVar x :: _ => match slot_of cx x with Some i => KSlot i | None => KNone end
-    | PConst c :: _ => KConst c
-    | _ => KNone
+    | p0 :: rest =>
+        match pkref cx p0 with
+        | KNone => KNone
+        | a => match rest with
+               | p1 :: _ => match pkref cx p1 with KNone => a | b => K2 a b end
+               | [] => a
+               end
+        end
+    | [] => KNone
     end
   else KNone.
+
+Lemma pkref_val : forall cx sv p, length sv = length cx -> kval sv (pkref cx p) = bound_val (combine cx sv) p.
+Proof.
+  intros cx sv [x | | c] H; cbn; try reflexivity.
+  rewrite lookup_combine by exact H. destruct (slot_of cx x); reflexivity.
+Qed.
 
 Lemma ckey_correct : forall rels cx sv r ps, length sv = length cx ->
   kval sv (ckey rels cx r ps) =
   if mem r rels then match ps with p0 :: _ => bound_val (combine cx sv) p0 | [] => None end else None.
 Proof.
   intros rels cx sv r ps H. unfold ckey. destruct (mem r rels); [| reflexivity].
-  destruct ps as [|[x | | c] ps]; cbn; try reflexivity.
-  rewrite lookup_combine by exact H. destruct (slot_of cx x); reflexivity.
+  destruct ps as [|p0 rest]; [reflexivity |]. rewrite <- (pkref_val cx sv p0 H).
+  destruct (pkref cx p0) as [| c | i | a b] eqn:E0; [reflexivity | | |];
+    (destruct rest as [|p1 rest']; [reflexivity |]; destruct (pkref cx p1); reflexivity).
+Qed.
+
+Lemma pkref_k2 : forall cx p a b, pkref cx p <> K2 a b.
+Proof. intros cx [x | | c] a b H; cbn in H; try discriminate. destruct (slot_of cx x); discriminate. Qed.
+
+Lemma ckey2_correct : forall rels cx sv r ps v, length sv = length cx ->
+  kval sv (ckey rels cx r ps) = Some v -> kval2 sv (ckey rels cx r ps) = second_val (combine cx sv) ps.
+Proof.
+  intros rels cx sv r ps v H Hv. unfold ckey in *. destruct (mem r rels); [| discriminate].
+  destruct ps as [|p0 rest]; [discriminate |].
+  destruct (pkref cx p0) as [| c | i | a b] eqn:E0; [discriminate | | | exfalso; exact (pkref_k2 _ _ _ _ E0)];
+    (destruct rest as [|p1 rest']; [reflexivity |]; unfold second_val; rewrite <- (pkref_val cx sv p1 H);
+     destruct (pkref cx p1); reflexivity).
 Qed.
 
 (** ** Plans *)
@@ -312,7 +351,7 @@ Definition pplan := list pstep.
 (** The facts an atom looks at, in a relation map. *)
 Definition pcands (m : rmap) (sv : list value) (r : rel) (k : kref) : list fact :=
   match kval sv k with
-  | Some v => rm_first m (VPair (VStr r) v)
+  | Some v => first2 m r v (kval2 sv k)
   | None => rm_get m (VStr r)
   end.
 
@@ -397,8 +436,10 @@ Proof. intros A f g l H. induction l as [|x l IH]; [reflexivity |]. cbn. rewrite
 Lemma pcands_correct : forall rels srels m cx sv r ps, length sv = length cx -> mem r srels = true ->
   pcands m sv r (ckey rels cx r ps) = Rules.cands rels srels (mk_index m []) [] (combine cx sv) r ps.
 Proof.
-  intros rels srels m cx sv r ps H Hs. unfold pcands, Rules.cands. rewrite ckey_correct by exact H.
-  rewrite Hs. reflexivity.
+  intros rels srels m cx sv r ps H Hs. unfold pcands, Rules.cands.
+  destruct (kval sv (ckey rels cx r ps)) as [v|] eqn:Hk.
+  - rewrite (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
+  - rewrite ckey_correct in Hk by exact H. rewrite Hk, Hs. reflexivity.
 Qed.
 
 Lemma mem_in : forall x l, In x l -> mem x l = true.
@@ -478,13 +519,13 @@ Record prule : Type := mk_prule {
   pr_args : list cexpr;
   pr_agg : option cexpr;
   pr_ivm : bool;                   (* maintainable incrementally ([Ivm.ivm_ok]) *)
-  pr_join : bool                   (* joins two atoms or more (worth maintaining) *)
+  pr_join : bool                   (* not a copy of a relation (worth maintaining) *)
 }.
 
 Definition compile_rule (r : rule) : prule :=
   let (p, cx) := cbody (ix_rels [] (body r)) [] (body r) in
   mk_prule (head r) (copy_of r) p (map (cexp cx) (head_args r)) (option_map (cexp cx) (ragg r)) (ivm_ok r)
-    (match body_rels (body r) with _ :: _ :: _ => true | _ => false end).
+    (match copy_of r with Some _ => false | None => true end).
 
 (** The head of a compiled rule over its body's slot lists. *)
 Definition heads_out (pr : prule) (sl : list (list value)) : db :=
@@ -536,12 +577,7 @@ Definition resolve_plan (m : rmap) (p : pplan) : list rstep :=
 (** [pcands], from the relation's entry. *)
 Definition ecands (e : option rentry) (sv : list value) (r : rel) (k : kref) : list fact :=
   match kval sv k with
-  | Some v =>
-      match e with
-      | Some (_, Some ki) => kix_find (VPair (VStr r) v) ki
-      | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v)) fs
-      | None => []
-      end
+  | Some v => first2_e e r v (kval2 sv k)
   | None => match e with Some (fs, _) => fs | None => [] end
   end.
 
@@ -598,7 +634,7 @@ Definition plan_out (m : rmap) (pr : prule) : db :=
 
 Lemma ecands_find : forall m sv r k, ecands (RMap.find (VStr r) m) sv r k = pcands m sv r k.
 Proof.
-  intros m sv r k. unfold ecands, pcands, rm_first, rm_get.
+  intros m sv r k. unfold ecands, pcands, first2, rm_get.
   destruct (kval sv k); destruct (RMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
 Qed.
 
@@ -618,8 +654,9 @@ Lemma entry_empty_cands : forall e sv r k, entry_empty e = true -> ecands e sv r
 Proof.
   intros e sv r k H. unfold entry_empty in H. unfold ecands.
   destruct e as [[fs [ki|]]|]; [| | destruct (kval sv k); reflexivity].
-  - destruct fs; [| discriminate]. destruct ki as [t rest | l]; [| discriminate].
-    destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); reflexivity.
+  - destruct fs; [| discriminate]. destruct ki as [t rest | l | b more]; [| discriminate | discriminate].
+    destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); [| reflexivity].
+    unfold first2_e. destruct (kval2 sv k); reflexivity.
   - destruct fs; [| discriminate]. destruct (kval sv k); reflexivity.
 Qed.
 
@@ -688,7 +725,7 @@ Inductive xstep : Type :=
 (** [Rules.cands], with the literal's choices made when compiled. *)
 Definition xcands (ix : index) (d : db) (sv : list value) (r : rel) (k : kref) (sr : bool) : list fact :=
   match kval sv k with
-  | Some v => ix_find (VPair (VStr r) v) ix
+  | Some v => first2 (ix_map ix) r v (kval2 sv k)
   | None => if sr then rel_find r ix else d
   end.
 
@@ -740,7 +777,12 @@ Fixpoint xbody (rels srels : list rel) (cx : list string) (ls : list literal) : 
 
 Lemma xcands_correct : forall rels srels ix d cx sv r ps, length sv = length cx ->
   xcands ix d sv r (ckey rels cx r ps) (mem r srels) = Rules.cands rels srels ix d (combine cx sv) r ps.
-Proof. intros. unfold xcands, Rules.cands. rewrite ckey_correct by assumption. reflexivity. Qed.
+Proof.
+  intros rels srels ix d cx sv r ps H. unfold xcands, Rules.cands.
+  destruct (kval sv (ckey rels cx r ps)) as [v|] eqn:Hk.
+  - rewrite (ckey2_correct rels cx sv r ps v H Hk). rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
+  - rewrite ckey_correct in Hk by exact H. rewrite Hk. reflexivity.
+Qed.
 
 Theorem xbody_correct : forall ls rels srels ix d cx sv, length sv = length cx ->
   eval_body_ix rels srels ix d ls (combine cx sv) =
@@ -1035,7 +1077,7 @@ Definition stratum_mp (fuel : nat) (sp : splan) (prs : list prule) (m : rmap) : 
   else
     match fuel with
     | O => None
-    | S _ => let m1 := rm_index (sp_ix sp) m in Some (rm_add (flat_map (plan_out m1) prs) m1)
+    | S _ => let m1 := sp_index sp m in Some (rm_add (flat_map (plan_out m1) prs) m1)
     end.
 
 Lemma stratum_mp_eq : forall fuel sp m,
