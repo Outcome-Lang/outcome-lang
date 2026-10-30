@@ -194,9 +194,9 @@ let either_cmp ca cb a b =
 let int_of_v = function Oc_core.VInt n -> ofz n | _ -> raise Bail
 let v_of_int n = Oc_core.VInt (z n)
 (* [Gir.PArith] when the native operations leave the range: the evaluator's
-   own [ceval] on the boxed arguments, its result back in range or [Bail] *)
-let arith_z (t : Oc_core.cexpr) (vs : Oc_core.value list) : int =
-  match Oc_core.ceval vs t with Some (Oc_core.VInt z) -> ofz z | _ -> raise Bail
+   own [teval] on the boxed arguments, its result back in range or [Bail] *)
+let arith_z (t : Oc_core.ctree) (vs : Oc_core.value list) : int =
+  match Oc_core.teval vs t with Some (Oc_core.VInt z) -> ofz z | _ -> raise Bail
 
 let rec list_of f = function Oc_core.VNil -> [] | Oc_core.VCons (h, t) -> let x = f h in x :: list_of f t | _ -> raise Bail
 let rec list_to f = function [] -> Oc_core.VNil | h :: t -> Oc_core.VCons (f h, list_to f t)

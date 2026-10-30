@@ -5572,23 +5572,60 @@ val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db
 
 val slot_of : string list -> string -> int option
 
-type cexpr =
+type ctree =
 | CVar of int
 | CNone
 | CConst of value
-| CUn of unop * cexpr
-| CBin of binop * cexpr * cexpr
-| CPair of cexpr * cexpr
-| CFst of cexpr
-| CSnd of cexpr
-| CInl of cexpr
-| CInr of cexpr
-| CCase of cexpr * cexpr * cexpr
-| CIf of cexpr * cexpr * cexpr
-| CLet of cexpr * cexpr
+| CUn of unop * ctree
+| CBin of binop * ctree * ctree
+| CPair of ctree * ctree
+| CFst of ctree
+| CSnd of ctree
+| CInl of ctree
+| CInr of ctree
+| CCase of ctree * ctree * ctree
+| CIf of ctree * ctree * ctree
+| CLet of ctree * ctree
 | CNil
-| CCons of cexpr * cexpr
-| CFold of cexpr * cexpr * cexpr
+| CCons of ctree * ctree
+| CFold of ctree * ctree * ctree
+
+val teval : value list -> ctree -> value option
+
+val texp : string list -> expr -> ctree
+
+val field_value : int -> bool -> value -> value option
+
+val field_slot : int -> int -> bool -> value list -> value option
+
+type ftree =
+| FVar of int
+| FNone
+| FConst of value
+| FUn of unop * ftree
+| FBin of binop * ftree * ftree
+| FPair of ftree * ftree
+| FField of int * bool * ftree
+| FInl of ftree
+| FInr of ftree
+| FCase of ftree * ftree * ftree
+| FIf of ftree * ftree * ftree
+| FLet of ftree * ftree
+| FNil
+| FCons of ftree * ftree
+| FFold of ftree * ftree * ftree
+
+val ffst : ftree -> ftree
+
+val fsnd : ftree -> ftree
+
+val fuse : ctree -> ftree
+
+val fcomp : ftree -> value list -> value option
+
+val ccompile : ctree -> value list -> value option
+
+type cexpr = { ce_t : ctree; ce_f : (value list -> value option) }
 
 val ceval : value list -> cexpr -> value option
 
@@ -7235,9 +7272,11 @@ val uc : unop -> value -> int
 
 val bc : binop -> value -> value -> int
 
-val ccost : value list -> cexpr -> int
+val tcost : value list -> ctree -> int
 
 val bdepth : expr -> int
+
+val ccost : value list -> cexpr -> int
 
 val kval_c : value list -> kref -> int
 
@@ -7998,7 +8037,7 @@ type prim =
 | PBsearch of int * bool
 | PRBsearch of ty list
 | PTabEq of ty list
-| PArith of cexpr
+| PArith of ctree
 
 val raws : gv list -> value list option
 
@@ -8040,13 +8079,15 @@ val lift : (int -> int) -> int -> int
 
 val is_arith : binop -> bool
 
-val as_arith : ge -> (cexpr * ge list) option
+val as_arith : ge -> (ctree * ge list) option
 
-val arith_part : ge -> cexpr * ge list
+val arith_part : ge -> ctree * ge list
 
-val tshift : int -> cexpr -> cexpr
+val tshift : int -> ctree -> ctree
 
-val cg_expr : int -> (int -> int) -> cexpr -> ge option
+val cg_expr : int -> (int -> int) -> ctree -> ge option
+
+val cg_ce : int -> (int -> int) -> cexpr -> ge option
 
 type cctx = { cc_tab : (rel * int) list; cc_ty : (rel * ty list) list }
 

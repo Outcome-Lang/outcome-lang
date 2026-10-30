@@ -9,7 +9,8 @@
 
     - variables become positions in a list of values (the "slots"), chosen
       from the static order in which the body binds them: [slot_of];
-    - expressions become [cexpr], which read slots by position: [cexp];
+    - expressions become trees reading slots by position ([texp]), then
+      functions built once ([ccompile]), kept with their tree: [cexp];
     - each atom's columns become one action each (skip, compare with a
       constant, compare with a slot, bind a new slot): [ccols];
     - each atom gets its access path (the relation's slice, or its
@@ -60,72 +61,72 @@ Qed.
 
 (** ** Compiled expressions *)
 
-Inductive cexpr : Type :=
+Inductive ctree : Type :=
 | CVar (i : nat)
 | CNone                (* a variable the body does not bind: no value *)
 | CConst (v : value)
-| CUn (o : unop) (a : cexpr)
-| CBin (o : binop) (a b : cexpr)
-| CPair (a b : cexpr)
-| CFst (a : cexpr)
-| CSnd (a : cexpr)
-| CInl (a : cexpr)
-| CInr (a : cexpr)
-| CCase (a l r : cexpr)     (* [l], [r] see the payload at slot 0 *)
-| CIf (c a b : cexpr)
-| CLet (a b : cexpr)        (* [b] sees [a]'s value at slot 0 *)
+| CUn (o : unop) (a : ctree)
+| CBin (o : binop) (a b : ctree)
+| CPair (a b : ctree)
+| CFst (a : ctree)
+| CSnd (a : ctree)
+| CInl (a : ctree)
+| CInr (a : ctree)
+| CCase (a l r : ctree)     (* [l], [r] see the payload at slot 0 *)
+| CIf (c a b : ctree)
+| CLet (a b : ctree)        (* [b] sees [a]'s value at slot 0 *)
 | CNil
-| CCons (h t : cexpr)
-| CFold (l i b : cexpr).    (* [b] sees the element at slot 0, the accumulator at 1 *)
+| CCons (h t : ctree)
+| CFold (l i b : ctree).    (* [b] sees the element at slot 0, the accumulator at 1 *)
 
-Fixpoint ceval (sv : list value) (e : cexpr) : option value :=
+Fixpoint teval (sv : list value) (e : ctree) : option value :=
   match e with
   | CVar i => nth_error sv i
   | CNone => None
   | CConst v => Some v
-  | CUn o a => match ceval sv a with Some va => eval_unop o va | None => None end
+  | CUn o a => match teval sv a with Some va => eval_unop o va | None => None end
   | CBin o a b =>
-      match ceval sv a, ceval sv b with
+      match teval sv a, teval sv b with
       | Some va, Some vb => eval_binop o va vb
       | _, _ => None
       end
   | CPair a b =>
-      match ceval sv a, ceval sv b with
+      match teval sv a, teval sv b with
       | Some va, Some vb => Some (VPair va vb)
       | _, _ => None
       end
-  | CFst a => match ceval sv a with Some (VPair va _) => Some va | _ => None end
-  | CSnd a => match ceval sv a with Some (VPair _ vb) => Some vb | _ => None end
-  | CInl a => match ceval sv a with Some va => Some (VInl va) | None => None end
-  | CInr a => match ceval sv a with Some va => Some (VInr va) | None => None end
+  | CFst a => match teval sv a with Some (VPair va _) => Some va | _ => None end
+  | CSnd a => match teval sv a with Some (VPair _ vb) => Some vb | _ => None end
+  | CInl a => match teval sv a with Some va => Some (VInl va) | None => None end
+  | CInr a => match teval sv a with Some va => Some (VInr va) | None => None end
   | CCase a l r =>
-      match ceval sv a with
-      | Some (VInl v) => ceval (v :: sv) l
-      | Some (VInr v) => ceval (v :: sv) r
+      match teval sv a with
+      | Some (VInl v) => teval (v :: sv) l
+      | Some (VInr v) => teval (v :: sv) r
       | _ => None
       end
   | CIf c a b =>
-      match ceval sv c with
-      | Some (VBool true) => ceval sv a
-      | Some (VBool false) => ceval sv b
+      match teval sv c with
+      | Some (VBool true) => teval sv a
+      | Some (VBool false) => teval sv b
       | _ => None
       end
-  | CLet a b => match ceval sv a with Some va => ceval (va :: sv) b | None => None end
+  | CLet a b => match teval sv a with Some va => teval (va :: sv) b | None => None end
   | CNil => Some VNil
   | CCons h t =>
-      match ceval sv h, ceval sv t with
+      match teval sv h, teval sv t with
       | Some vh, Some vt => Some (VCons vh vt)
       | _, _ => None
       end
   | CFold l i b =>
-      match ceval sv l, ceval sv i with
+      match teval sv l, teval sv i with
       | Some vl, Some vi =>
           (fix go (v : value) : option value :=
              match v with
              | VNil => Some vi
              | VCons h t =>
                  match go t with
-                 | Some va => ceval (h :: va :: sv) b
+                 | Some va => teval (h :: va :: sv) b
                  | None => None
                  end
              | _ => None
@@ -134,32 +135,32 @@ Fixpoint ceval (sv : list value) (e : cexpr) : option value :=
       end
   end.
 
-Fixpoint cexp (cx : list string) (e : expr) : cexpr :=
+Fixpoint texp (cx : list string) (e : expr) : ctree :=
   match e with
   | EVar x => match slot_of cx x with Some i => CVar i | None => CNone end
   | EConst v _ => CConst v
-  | EUn o a => CUn o (cexp cx a)
-  | EBin o a b => CBin o (cexp cx a) (cexp cx b)
-  | EPair a b => CPair (cexp cx a) (cexp cx b)
-  | EFst a => CFst (cexp cx a)
-  | ESnd a => CSnd (cexp cx a)
-  | EInl _ a => CInl (cexp cx a)
-  | EInr _ a => CInr (cexp cx a)
-  | ECase a x l y r => CCase (cexp cx a) (cexp (x :: cx) l) (cexp (y :: cx) r)
-  | EIf c a b => CIf (cexp cx c) (cexp cx a) (cexp cx b)
-  | ELet x a b => CLet (cexp cx a) (cexp (x :: cx) b)
+  | EUn o a => CUn o (texp cx a)
+  | EBin o a b => CBin o (texp cx a) (texp cx b)
+  | EPair a b => CPair (texp cx a) (texp cx b)
+  | EFst a => CFst (texp cx a)
+  | ESnd a => CSnd (texp cx a)
+  | EInl _ a => CInl (texp cx a)
+  | EInr _ a => CInr (texp cx a)
+  | ECase a x l y r => CCase (texp cx a) (texp (x :: cx) l) (texp (y :: cx) r)
+  | EIf c a b => CIf (texp cx c) (texp cx a) (texp cx b)
+  | ELet x a b => CLet (texp cx a) (texp (x :: cx) b)
   | ENil _ => CNil
-  | ECons h t => CCons (cexp cx h) (cexp cx t)
-  | EFold l i x acc b => CFold (cexp cx l) (cexp cx i) (cexp (x :: acc :: cx) b)
+  | ECons h t => CCons (texp cx h) (texp cx t)
+  | EFold l i x acc b => CFold (texp cx l) (texp cx i) (texp (x :: acc :: cx) b)
   end.
 
-Theorem cexp_correct : forall e cx sv, length sv = length cx ->
-  ceval sv (cexp cx e) = eval (combine cx sv) e.
+Theorem texp_correct : forall e cx sv, length sv = length cx ->
+  teval sv (texp cx e) = eval (combine cx sv) e.
 Proof.
   induction e as [x | v t | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa | t a IHa | t a IHa
                  | a IHa x l IHl y r IHr | c IHc a IHa b IHb | x a IHa b IHb | t | h IHh tl IHt
                  | l IHl i IHi x acc b IHb];
-    intros cx sv H; cbn [cexp ceval eval].
+    intros cx sv H; cbn [texp teval eval].
   - rewrite lookup_combine by exact H. destruct (slot_of cx x); reflexivity.
   - reflexivity.
   - rewrite IHa by exact H. reflexivity.
@@ -186,6 +187,267 @@ Proof.
     match goal with |- match ?o with Some _ => _ | None => None end = _ => destruct o end; [| reflexivity].
     rewrite IHb by (cbn; f_equal; f_equal; exact H). reflexivity.
 Qed.
+
+(** *** Expressions compiled once to functions
+
+    A plan evaluates its expressions for every candidate, so they are
+    compiled once more, when the plan is built, into OCaml closures
+    ([ccompile]): the constructors of the tree are looked at once, not at
+    every evaluation. On the way, a chain of projections ([CFst]/[CSnd],
+    a record's field) becomes one walk down the record's pairs
+    ([field_value]), read straight from its slot when it is one
+    ([field_slot]). [ccompile_correct]: the closure is [teval] of the tree,
+    failures included. The tree stays beside its closure ([cexpr]), for what
+    reads expressions as trees (the cost model, the code generator). *)
+
+(** A record is a right-nested pair: its [n]th tail, then its first
+    component ([first]) or the tail itself. *)
+Fixpoint field_value (n : nat) (first : bool) (v : value) : option value :=
+  match n with
+  | 0 => if first then match v with VPair a _ => Some a | _ => None end else Some v
+  | S n => match v with VPair _ b => field_value n first b | _ => None end
+  end.
+
+Fixpoint field_slot (i n : nat) (first : bool) (sv : list value) : option value :=
+  match sv with
+  | [] => None
+  | v :: rest => match i with 0 => field_value n first v | S j => field_slot j n first rest end
+  end.
+
+Lemma field_slot_correct : forall i n first sv,
+  field_slot i n first sv = match nth_error sv i with Some v => field_value n first v | None => None end.
+Proof. induction i; intros n first [|v sv]; cbn; auto. Qed.
+
+(** Trees with projection chains fused into fields. *)
+Inductive ftree : Type :=
+| FVar (i : nat)
+| FNone
+| FConst (v : value)
+| FUn (o : unop) (a : ftree)
+| FBin (o : binop) (a b : ftree)
+| FPair (a b : ftree)
+| FField (n : nat) (first : bool) (a : ftree)
+| FInl (a : ftree)
+| FInr (a : ftree)
+| FCase (a l r : ftree)
+| FIf (c a b : ftree)
+| FLet (a b : ftree)
+| FNil
+| FCons (h t : ftree)
+| FFold (l i b : ftree).
+
+Fixpoint feval (sv : list value) (e : ftree) : option value :=
+  match e with
+  | FVar i => nth_error sv i
+  | FNone => None
+  | FConst v => Some v
+  | FUn o a => match feval sv a with Some va => eval_unop o va | None => None end
+  | FBin o a b =>
+      match feval sv a, feval sv b with
+      | Some va, Some vb => eval_binop o va vb
+      | _, _ => None
+      end
+  | FPair a b =>
+      match feval sv a, feval sv b with
+      | Some va, Some vb => Some (VPair va vb)
+      | _, _ => None
+      end
+  | FField n first a => match feval sv a with Some v => field_value n first v | None => None end
+  | FInl a => match feval sv a with Some va => Some (VInl va) | None => None end
+  | FInr a => match feval sv a with Some va => Some (VInr va) | None => None end
+  | FCase a l r =>
+      match feval sv a with
+      | Some (VInl v) => feval (v :: sv) l
+      | Some (VInr v) => feval (v :: sv) r
+      | _ => None
+      end
+  | FIf c a b =>
+      match feval sv c with
+      | Some (VBool true) => feval sv a
+      | Some (VBool false) => feval sv b
+      | _ => None
+      end
+  | FLet a b => match feval sv a with Some va => feval (va :: sv) b | None => None end
+  | FNil => Some VNil
+  | FCons h t =>
+      match feval sv h, feval sv t with
+      | Some vh, Some vt => Some (VCons vh vt)
+      | _, _ => None
+      end
+  | FFold l i b =>
+      match feval sv l, feval sv i with
+      | Some vl, Some vi =>
+          (fix go (v : value) : option value :=
+             match v with
+             | VNil => Some vi
+             | VCons h t => match go t with Some va => feval (h :: va :: sv) b | None => None end
+             | _ => None
+             end) vl
+      | _, _ => None
+      end
+  end.
+
+Definition ffst (a : ftree) : ftree := match a with FField n false b => FField n true b | _ => FField 0 true a end.
+Definition fsnd (a : ftree) : ftree := match a with FField n false b => FField (S n) false b | _ => FField 1 false a end.
+
+Lemma field_value_fst : forall n v,
+  field_value n true v = match field_value n false v with Some (VPair a _) => Some a | _ => None end.
+Proof. induction n; intros v; destruct v; cbn; auto. Qed.
+
+Lemma field_value_snd : forall n v,
+  field_value (S n) false v = match field_value n false v with Some (VPair _ b) => Some b | _ => None end.
+Proof. induction n; intros v; destruct v; cbn; auto. apply IHn. Qed.
+
+Lemma ffst_correct : forall a sv,
+  feval sv (ffst a) = match feval sv a with Some (VPair v _) => Some v | _ => None end.
+Proof.
+  intros a sv. destruct a; cbn [ffst]; try reflexivity.
+  destruct first; cbn [ffst feval field_value].
+  - destruct (feval sv a) as [v|]; [destruct (field_value n true v) as [[]|] |]; reflexivity.
+  - destruct (feval sv a) as [v|]; [apply field_value_fst | reflexivity].
+Qed.
+
+Lemma fsnd_correct : forall a sv,
+  feval sv (fsnd a) = match feval sv a with Some (VPair _ v) => Some v | _ => None end.
+Proof.
+  intros a sv. destruct a; cbn [fsnd]; try reflexivity.
+  destruct first; cbn [fsnd feval field_value].
+  - destruct (feval sv a) as [v|]; [destruct (field_value n true v) as [[]|] |]; reflexivity.
+  - destruct (feval sv a) as [v|]; [apply field_value_snd | reflexivity].
+Qed.
+
+Fixpoint fuse (e : ctree) : ftree :=
+  match e with
+  | CVar i => FVar i
+  | CNone => FNone
+  | CConst v => FConst v
+  | CUn o a => FUn o (fuse a)
+  | CBin o a b => FBin o (fuse a) (fuse b)
+  | CPair a b => FPair (fuse a) (fuse b)
+  | CFst a => ffst (fuse a)
+  | CSnd a => fsnd (fuse a)
+  | CInl a => FInl (fuse a)
+  | CInr a => FInr (fuse a)
+  | CCase a l r => FCase (fuse a) (fuse l) (fuse r)
+  | CIf c a b => FIf (fuse c) (fuse a) (fuse b)
+  | CLet a b => FLet (fuse a) (fuse b)
+  | CNil => FNil
+  | CCons h t => FCons (fuse h) (fuse t)
+  | CFold l i b => FFold (fuse l) (fuse i) (fuse b)
+  end.
+
+Lemma fuse_correct : forall e sv, feval sv (fuse e) = teval sv e.
+Proof.
+  induction e as [i | | v | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa | a IHa | a IHa
+                 | a IHa l IHl r IHr | c IHc a IHa b IHb | a IHa b IHb | | h IHh t IHt | l IHl i IHi b IHb];
+    intros sv; cbn [fuse feval teval]; try reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite ffst_correct, IHa. reflexivity.
+  - rewrite fsnd_correct, IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. destruct (teval sv a) as [[]|]; try reflexivity; [apply IHl | apply IHr].
+  - rewrite IHc. destruct (teval sv c) as [[]|]; try reflexivity. destruct b0; [apply IHa | apply IHb].
+  - rewrite IHa. destruct (teval sv a); [apply IHb | reflexivity].
+  - rewrite IHh, IHt. reflexivity.
+  - rewrite IHl, IHi.
+    destruct (teval sv l) as [vl|]; [| reflexivity]. destruct (teval sv i) as [vi|]; [| reflexivity].
+    induction vl as [| | | | | | | | h IHh tl IHt]; try reflexivity.
+    rewrite IHt. match goal with |- match ?o with Some _ => _ | None => None end = _ => destruct o end; [| reflexivity].
+    apply IHb.
+Qed.
+
+(** Closures: each node's closure built once from its children's. *)
+Fixpoint fcomp (e : ftree) : list value -> option value :=
+  match e with
+  | FVar i => fun sv => nth_error sv i
+  | FNone => fun _ => None
+  | FConst v => fun _ => Some v
+  | FUn o a => let fa := fcomp a in
+      fun sv => match fa sv with Some va => eval_unop o va | None => None end
+  | FBin o a b => let fa := fcomp a in let fb := fcomp b in
+      fun sv => match fa sv, fb sv with Some va, Some vb => eval_binop o va vb | _, _ => None end
+  | FPair a b => let fa := fcomp a in let fb := fcomp b in
+      fun sv => match fa sv, fb sv with Some va, Some vb => Some (VPair va vb) | _, _ => None end
+  | FField n first a =>
+      match a with
+      | FVar i => fun sv => field_slot i n first sv
+      | _ => let fa := fcomp a in fun sv => match fa sv with Some v => field_value n first v | None => None end
+      end
+  | FInl a => let fa := fcomp a in fun sv => match fa sv with Some va => Some (VInl va) | None => None end
+  | FInr a => let fa := fcomp a in fun sv => match fa sv with Some va => Some (VInr va) | None => None end
+  | FCase a l r => let fa := fcomp a in let fl := fcomp l in let fr := fcomp r in
+      fun sv => match fa sv with Some (VInl v) => fl (v :: sv) | Some (VInr v) => fr (v :: sv) | _ => None end
+  | FIf c a b => let fc := fcomp c in let fa := fcomp a in let fb := fcomp b in
+      fun sv => match fc sv with Some (VBool true) => fa sv | Some (VBool false) => fb sv | _ => None end
+  | FLet a b => let fa := fcomp a in let fb := fcomp b in
+      fun sv => match fa sv with Some va => fb (va :: sv) | None => None end
+  | FNil => fun _ => Some VNil
+  | FCons h t => let fh := fcomp h in let ft := fcomp t in
+      fun sv => match fh sv, ft sv with Some vh, Some vt => Some (VCons vh vt) | _, _ => None end
+  | FFold l i b => let fl := fcomp l in let fi := fcomp i in let fb := fcomp b in
+      fun sv => match fl sv, fi sv with
+        | Some vl, Some vi =>
+            (fix go (v : value) : option value :=
+               match v with
+               | VNil => Some vi
+               | VCons h t => match go t with Some va => fb (h :: va :: sv) | None => None end
+               | _ => None end) vl
+        | _, _ => None end
+  end.
+
+Lemma fcomp_correct : forall e sv, fcomp e sv = feval sv e.
+Proof.
+  induction e as [i | | v | o a IHa | o a IHa b IHb | a IHa b IHb | n first a IHa | a IHa | a IHa
+                 | a IHa l IHl r IHr | c IHc a IHa b IHb | a IHa b IHb | | h IHh t IHt | l IHl i IHi b IHb];
+    intros sv; cbn [fcomp feval]; try reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - destruct a; cbn [feval]; try (rewrite IHa; reflexivity). apply field_slot_correct.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. destruct (feval sv a) as [[]|]; try reflexivity; [apply IHl | apply IHr].
+  - rewrite IHc. destruct (feval sv c) as [[]|]; try reflexivity. destruct b0; [apply IHa | apply IHb].
+  - rewrite IHa. destruct (feval sv a); [apply IHb | reflexivity].
+  - rewrite IHh, IHt. reflexivity.
+  - rewrite IHl, IHi.
+    destruct (feval sv l) as [vl|]; [| reflexivity]. destruct (feval sv i) as [vi|]; [| reflexivity].
+    induction vl as [| | | | | | | | h IHh tl IHt]; try reflexivity.
+    rewrite IHt. match goal with |- match ?o with Some _ => _ | None => None end = _ => destruct o end; [| reflexivity].
+    apply IHb.
+Qed.
+
+Definition ccompile (e : ctree) : list value -> option value := fcomp (fuse e).
+
+Lemma ccompile_correct : forall e sv, ccompile e sv = teval sv e.
+Proof. intros e sv. unfold ccompile. rewrite fcomp_correct. apply fuse_correct. Qed.
+
+(** A compiled expression: its tree, and its closure, which computes the
+    tree's value. *)
+Record cexpr : Type := mk_cexpr {
+  ce_t : ctree;
+  ce_f : list value -> option value;
+  ce_ok : forall sv, ce_f sv = teval sv ce_t
+}.
+
+Definition ceval (sv : list value) (e : cexpr) : option value := ce_f e sv.
+
+Lemma ceval_t : forall sv e, ceval sv e = teval sv (ce_t e).
+Proof. intros sv e. apply (ce_ok e). Qed.
+
+Definition cexp (cx : list string) (e : expr) : cexpr :=
+  let t := texp cx e in mk_cexpr t (ccompile t) (ccompile_correct t).
+
+Lemma ce_t_cexp : forall cx e, ce_t (cexp cx e) = texp cx e.
+Proof. reflexivity. Qed.
+
+Theorem cexp_correct : forall e cx sv, length sv = length cx ->
+  ceval sv (cexp cx e) = eval (combine cx sv) e.
+Proof. intros e cx sv H. rewrite ceval_t, ce_t_cexp. apply texp_correct, H. Qed.
+
 
 Fixpoint ceval_list (sv : list value) (es : list cexpr) : option (list value) :=
   match es with
