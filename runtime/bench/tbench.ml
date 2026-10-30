@@ -22,6 +22,11 @@
        the incremental strata loop on a pstate of its own, as fzprof does;
        slows everything, so not for timing)
      TB_TSTRATA=1: the same for the terminal program
+     TB_TRACE=1: a line per app tick (phase, viewer, committed or a page's,
+       ms); with TB_STRATA=1 also each stratum over 3 ms and its dirty reads
+     TB_DIGEST=FILE: a digest of every tick's next state and outputs, to
+       diff two builds over the same events; TB_CHECK=1: every tick also as
+       a full tick (C.tick), compared
      TB_GCCONF=1: the server's GC settings (Gcconf) instead of OCaml's defaults
        (the desktop host uses the defaults)
    Prints one line per (phase, metric): count, median, p90, mean, max (ms),
@@ -38,6 +43,7 @@ let rows_of out name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name th
 let env_int k d = match Option.bind (Sys.getenv_opt k) int_of_string_opt with Some n -> n | None -> d
 let flag k = Sys.getenv_opt k = Some "1"
 let full = flag "TB_FULL"
+let trace = flag "TB_TRACE"
 
 (* ---------- what the host sends a page (copied from ol_desktop.ml) ---------- *)
 
@@ -172,8 +178,12 @@ let prof_step pf ~commit inputs =
           let ta = now () in
           match C.stratum_mp pf.pfuel sp prs (C.rm_clear sp.C.sp_heads m) with
           | Some m1 ->
-              let ch = List.filter (fun r -> not (C.facts_eqb (C.rfacts m r) (C.rfacts m1 r))) sp.C.sp_heads in
+              let ch = List.filter (fun r -> not (C.facts_eqb (C.rfacts m r) (C.rfacts m1 r))) (C.uniq sp.C.sp_heads) in
               tm.(i) <- tm.(i) +. (now () -. ta);
+              if trace && now () -. ta > 0.003 then
+                Printf.printf "  prof stratum #%d [%s] %.1f ms, dirty reads: %s\n" i
+                  (String.concat " " (List.sort_uniq compare sp.C.sp_heads)) ((now () -. ta) *. 1000.)
+                  (String.concat " " (List.filter (fun r -> C.dirty_in dirty [ r ]) (List.sort_uniq compare sp.C.sp_reads)));
               runs.(i) <- runs.(i) + 1;
               go (i + 1) sps' (Option.map (C.rs_add_all ch) dirty) m1
           | None -> failwith "fuel"
@@ -236,6 +246,32 @@ let ist_now () =
 
 let next_rid () = incr clock; !clock
 
+(* TB_DIGEST=FILE: one line per tick (the app's, pages', terminals'): the
+   digest of its next state and of its outputs, to compare two builds over
+   the same events (run the benchmark's phases with each, diff the files).
+   TB_CHECK=1: every tick of the app and the terminals also as a full tick
+   (C.tick, the reference), and the two compared; prints how many differed. *)
+let digest_oc = Option.map open_out_bin (Sys.getenv_opt "TB_DIGEST")
+let check = flag "TB_CHECK"
+let checked = ref 0
+let mismatches = ref 0
+let facts_text db = Olart.to_string (Olart.L (List.map Olart.fact_sx db))
+
+let note kind (st : C.db) (out : C.db) =
+  match digest_oc with
+  | Some oc ->
+      Printf.fprintf oc "%s %s %s %s\n" !phase kind (Digest.to_hex (Digest.string (facts_text st)))
+        (Digest.to_hex (Digest.string (facts_text out)))
+  | None -> ()
+
+let check_against kind prog db inputs (st' : C.db) (out : C.db) =
+  if check then begin
+    incr checked;
+    match C.tick 100_000 prog db inputs with
+    | Some (st_ref, out_ref) when st_ref = st' && out_ref = out -> ()
+    | _ -> incr mismatches; Printf.printf "check: %s tick in phase %s differs from the full tick\n%!" kind !phase
+  end
+
 let compute ~boot ?viewer ~commit given =
   let rid = next_rid () in
   let r = vint rid in
@@ -249,14 +285,30 @@ let compute ~boot ?viewer ~commit given =
     @ List.filter_map (fun (n, vs) -> if declared n then Some (fact n (r :: vs)) else None) given
   in
   (match !app_prof with Some pf -> prof_step pf ~commit inputs | None -> ());
-  if full then
-    match C.tick fuel a.Olart.prog !state inputs with
-    | Some (st', out) -> Some (ist_now (), st', out)
-    | None -> None
-  else
-    match C.ist_tick (ist_now ()) inputs with
-    | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
-    | None -> None
+  let t0 = now () in
+  let res =
+    if full then
+      match C.tick fuel a.Olart.prog !state inputs with
+      | Some (st', out) -> Some (ist_now (), st', out)
+      | None -> None
+    else
+      match C.ist_tick (ist_now ()) inputs with
+      | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
+      | None -> None
+  in
+  let dt = now () -. t0 in
+  if trace then
+    Printf.printf "trace %s viewer=%s commit=%b given=%s %.2f ms%s\n" !phase
+      (match viewer with Some w -> string_of_int w | None -> "-") commit
+      (String.concat "," (List.map fst given)) (dt *. 1000.)
+      (match res with Some (_, st', _) when st' <> !state -> " (state changed)" | _ -> "");
+  (match res with
+   | Some (_, st', out) ->
+       let kind = if commit then "app" else "page" in
+       note kind st' out;
+       check_against kind a.Olart.prog !state inputs st' out
+   | None -> note "app-out-of-fuel" [] []);
+  res
 
 (* ---------- terminals ---------- *)
 
@@ -274,11 +326,13 @@ let term_tick (t : vterm) given =
   (match !term_prof with Some (me, pf) when me == t -> prof_step pf ~commit:true facts | _ -> ());
   if full then (
     match C.tick 100_000 tp.Olart.prog t.st facts with
-    | Some (st', _) -> if st' <> t.st then t.dirty <- true; t.st <- st'
+    | Some (st', out) -> note "term" st' out; if st' <> t.st then t.dirty <- true; t.st <- st'
     | None -> failwith "terminal tick ran out of fuel")
   else
     match C.ist_tick t.ist facts with
-    | Some (((i, _), _), _) ->
+    | Some (((i, _), _), out) ->
+        note "term" i.C.ist_db out;
+        check_against "terminal" tp.Olart.prog t.ist.C.ist_db facts i.C.ist_db out;
         if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
         t.ist <- i
     | None -> failwith "terminal tick ran out of fuel"
@@ -287,8 +341,12 @@ let term_page (t : vterm) =
   let inputs = if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else [] in
   let out =
     if full then match C.tick 100_000 tp.Olart.prog t.st inputs with Some (_, o) -> o | None -> []
-    else match C.ist_tick t.ist inputs with Some (_, o) -> o | None -> []
+    else
+      match C.ist_tick t.ist inputs with
+      | Some (((i, _), _), o) -> check_against "terminal draw" tp.Olart.prog t.ist.C.ist_db inputs i.C.ist_db o; o
+      | None -> []
   in
+  note "draw" [] out;
   out
 
 let vterm id =
@@ -625,5 +683,7 @@ let () =
     [ "startup"; "idle"; "switch"; "rerender"; "rerender_diff"; "typing_fill"; "typing"; "burst"; "diff"; "files"; "idle2" ];
   Printf.printf "state facts %d, terminals %d, terminal state facts (tab %d) %d\n" (List.length !state) (Hashtbl.length vterms) tab1
     (match Hashtbl.find_opt vterms tab1 with Some t -> List.length (if full then t.st else t.ist.C.ist_db) | None -> 0);
+  if check then Printf.printf "check: %d ticks compared with full ticks, %d differed\n" !checked !mismatches;
+  Option.iter close_out digest_oc;
   (match !app_prof with Some pf -> prof_report "app" pf | None -> ());
   match !term_prof with Some (_, pf) -> prof_report "term" pf | None -> ()
