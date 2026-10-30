@@ -30,6 +30,7 @@ theories/Flow.v
 theories/Parallel.v
 theories/Share.v
 theories/Partition.v
+theories/Commutation.v
 theories/PLocal.v
 theories/Incr.v
 theories/IncrProof.v
