@@ -154,35 +154,68 @@ Proof.
   - cbn [kix_find_c]. pose proof (runs_find_c_le' k (key_runs key d) V Hk). nia.
 Qed.
 
-Definition kval_c (sv : list value) (k : kref) : nat := match k with KSlot i => 1 + Nat.min i (length sv) | _ => 1 end.
+Fixpoint kval_c (sv : list value) (k : kref) : nat :=
+  match k with KSlot i => 1 + Nat.min i (length sv) | K2 a b => 1 + kval_c sv a + kval_c sv b | _ => 1 end.
+
+(** [Rules.first2_e]: with the second value, the index by the first two
+    columns when the relation has one ([kix_cols]: a walk of its list of
+    column indexes), else the first-key index, else a scan. *)
+Definition kix_cols_c (ix : kindex) : nat := match ix with IxCols _ more => 1 + 3 * length more | _ => 1 end.
+
+Definition first2_e_c (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : nat :=
+  match e with
+  | Some (_, Some ix) =>
+      match o1 with
+      | Some v1 =>
+          1 + kix_cols_c ix +
+          match kix_cols c01 ix with
+          | Some t => kix_find_c (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find_c (VPair (VStr r) v0) ix
+          end
+      | None => 1 + kix_find_c (VPair (VStr r) v0) ix
+      end
+  | Some (fs, None) => 1 + list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v0)) fs)
+  | None => 1
+  end.
 
 Definition ecands_c (e : option rentry) (sv : list value) (r : rel) (k : kref) : nat :=
   1 + kval_c sv k +
   match kval sv k with
-  | Some v =>
-      match e with
-      | Some (_, Some ki) => kix_find_c (VPair (VStr r) v) ki
-      | Some (fs, None) => 1 + list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v)) fs)
-      | None => 1
-      end
+  | Some v => first2_e_c e r v (kval2 sv k)
   | None => 1
   end.
 
-Lemma ecands_sub : forall m sv r k f, rm_wf m ->
+Lemma first2_sub_get : forall m r v o f, rm_wfs m -> In f (first2 m r v o) -> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v.
+Proof.
+  intros m r v o f W H. apply (first2_sub m r v o f (rm_wfs_wf m W)) in H.
+  apply (rm_first_spec m r v f (rm_wfs_wf m W)) in H. exact H.
+Qed.
+
+Lemma first2_length : forall m r v o, rm_wfs m -> length (first2 m r v o) <= length (rm_get m (VStr r)).
+Proof.
+  intros m r v o W. unfold first2, first2_e, rm_get.
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst]; try lia; [| apply filter_length_le].
+  pose proof (W _ _ _ E) as Hs.
+  assert (H0 : length (kix_find (VPair (VStr r) v) ki) <= length fs)
+    by (rewrite (kix_shape_find fs ki _ Hs); apply kix_find_length).
+  destruct o as [v1|]; [| exact H0].
+  destruct Hs as [-> | [-> | ->]]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_length | exact H0].
+  destruct (build_kindex first_key fs) eqn:Eb; try exact H0. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+Qed.
+
+Lemma ecands_sub : forall m sv r k f, rm_wfs m ->
   In f (ecands (RMap.find (VStr r) m) sv r k) -> In f (rm_get m (VStr r)).
 Proof.
   intros m sv r k f W H. rewrite ecands_find in H. unfold pcands in H.
   destruct (kval sv k) as [v|]; [| exact H].
-  apply (rm_first_spec m r v f W) in H. apply H.
+  apply (first2_sub_get m r v _ f W) in H. apply H.
 Qed.
 
-Lemma ecands_length : forall m sv r k, rm_wf m ->
+Lemma ecands_length : forall m sv r k, rm_wfs m ->
   length (ecands (RMap.find (VStr r) m) sv r k) <= length (rm_get m (VStr r)).
 Proof.
-  intros m sv r k W. unfold ecands, rm_get.
-  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; destruct (kval sv k); cbn [fst]; try lia.
-  - rewrite (W _ _ _ E). apply kix_find_length.
-  - apply filter_length_le.
+  intros m sv r k W. rewrite ecands_find. unfold pcands.
+  destruct (kval sv k); [apply first2_length, W | lia].
 Qed.
 
 (** ** A relation's candidates have no repeats *)
@@ -255,17 +288,28 @@ Proof.
   intros key d k H. rewrite kix_find_runs, runs_find_filter. apply nodup_concat_filter. rewrite key_runs_concat. exact H.
 Qed.
 
-Lemma rm_first_nodup : forall m r v, rm_wf m -> NoDup (rm_get m (VStr r)) -> NoDup (rm_first m (VPair (VStr r) v)).
+Lemma rm_first_nodup : forall m r v, rm_wfs m -> NoDup (rm_get m (VStr r)) -> NoDup (rm_first m (VPair (VStr r) v)).
 Proof.
   intros m r v W H. unfold rm_first, rm_get in *. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in H.
-  - rewrite (W _ _ _ E). apply kix_find_nodup, H.
+  - rewrite (kix_shape_find fs ki _ (W _ _ _ E)). apply kix_find_nodup, H.
   - apply NoDup_filter, H.
   - constructor.
 Qed.
 
-Lemma ecands_nodup : forall m sv r k, rm_wf m -> NoDup (rm_get m (VStr r)) -> NoDup (ecands (RMap.find (VStr r) m) sv r k).
+Lemma first2_nodup : forall m r v o, rm_wfs m -> NoDup (rm_get m (VStr r)) -> NoDup (first2 m r v o).
 Proof.
-  intros m sv r k W H. rewrite ecands_find. unfold pcands. destruct (kval sv k) as [v|]; [apply rm_first_nodup; assumption | exact H].
+  intros m r v o W H. unfold first2, first2_e, rm_get in *.
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in H; [| apply NoDup_filter, H | constructor].
+  pose proof (W _ _ _ E) as Hs.
+  assert (H0 : NoDup (kix_find (VPair (VStr r) v) ki)) by (rewrite (kix_shape_find fs ki _ Hs); apply kix_find_nodup, H).
+  destruct o as [v1|]; [| exact H0].
+  destruct Hs as [-> | [-> | ->]]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_nodup, H | exact H0].
+  destruct (build_kindex first_key fs) eqn:Eb; try exact H0. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+Qed.
+
+Lemma ecands_nodup : forall m sv r k, rm_wfs m -> NoDup (rm_get m (VStr r)) -> NoDup (ecands (RMap.find (VStr r) m) sv r k).
+Proof.
+  intros m sv r k W H. rewrite ecands_find. unfold pcands. destruct (kval sv k) as [v|]; [apply first2_nodup; assumption | exact H].
 Qed.
 
 (** ** At most one candidate matches a literal whose patterns are all bound *)
@@ -471,6 +515,57 @@ Proof.
   destruct vs as [|v vs]; cbn [vsize]; [lia |]. pose proof (HZ v eq_refl). lia.
 Qed.
 
+Lemma cols_key_size01 : forall f L Z0 Z1, String.length (fst f) <= L ->
+  (forall v, nth_error (snd f) 0 = Some v -> vsize v <= Z0) -> (forall v, nth_error (snd f) 1 = Some v -> vsize v <= Z1) ->
+  vsize (cols_key [0; 1] f) <= 7 + L + Z0 + Z1.
+Proof.
+  intros [r vs] L Z0 Z1 HL H0 H1. unfold cols_key. cbn [fst snd map list_to_value vsize] in *.
+  assert (A0 : vsize (nth 0 vs VUnit) <= 1 + Z0) by (destruct vs as [|a vs]; cbn; [lia | pose proof (H0 a eq_refl); lia]).
+  assert (A1 : vsize (nth 1 vs VUnit) <= 1 + Z1)
+    by (destruct vs as [|a [|b vs]]; cbn; [lia | lia | pose proof (H1 b eq_refl); lia]).
+  lia.
+Qed.
+
+Lemma kval_c_pkref : forall cx sv p, kval_c sv (pkref cx p) <= 1 + length sv.
+Proof. intros cx sv [x | | c]; cbn; try lia. destruct (slot_of cx x); cbn; lia. Qed.
+
+Lemma kval_c_ckey : forall rels cx r ps sv, kval_c sv (ckey rels cx r ps) <= 2 * length sv + 3.
+Proof.
+  intros rels cx r ps sv. unfold ckey. destruct (mem r rels); [| cbn; lia].
+  destruct ps as [|p0 rest]; [cbn; lia |]. pose proof (kval_c_pkref cx sv p0) as H0.
+  destruct (pkref cx p0) eqn:E0; [cbn; lia | | | exfalso; exact (pkref_k2 _ _ _ _ E0)];
+    (destruct rest as [|p1 rest']; [cbn in *; lia |]; pose proof (kval_c_pkref cx sv p1);
+     destruct (pkref cx p1); cbn [kval_c] in *; lia).
+Qed.
+
+(** A lookup [first2_e] in an entry of at most [n] facts, of keys of size at
+    most [V]. *)
+Lemma first2_e_c_le : forall e r v0 o1 n V,
+  (forall fs ki, e = Some (fs, Some ki) -> kix_shape fs ki) ->
+  (forall fs x, e = Some (fs, x) -> length fs <= n /\ forall f, In f fs -> vsize (first_key f) <= V /\ vsize (cols_key [0; 1] f) <= V) ->
+  first2_e_c e r v0 o1 <= 6 + 4 * (n + 1) * (V + 3).
+Proof.
+  intros e r v0 o1 n V Hs Hb. unfold first2_e_c.
+  destruct e as [[fs [ki|]]|]; [| | lia].
+  - destruct (Hb fs (Some ki) eq_refl) as [Hn Hf]. pose proof (Hs fs ki eq_refl) as S.
+    pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v0) V (fun f Hin => proj1 (Hf f Hin))) as K0.
+    pose proof (kix_shape_find_c fs ki (VPair (VStr r) v0) S) as K2.
+    assert (C : kix_cols_c ki <= 4)
+      by (destruct S as [-> | [-> | ->]]; cbn; [destruct (build_kindex first_key fs) eqn:Eb; cbn; try lia; exfalso; exact (build_kindex_cols _ _ _ _ Eb) | lia | lia]).
+    assert (3 * (length fs + 1) * (V + 2) <= 4 * (n + 1) * (V + 3)) by nia.
+    destruct o1 as [v1|]; [| lia].
+    destruct (kix_cols c01 ki) as [t|] eqn:Ec; [| lia].
+    destruct S as [-> | [-> | ->]]; [| | cbn in Ec; discriminate Ec].
+    + destruct (build_kindex first_key fs) eqn:Eb; try discriminate. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
+    + cbn in Ec. injection Ec as <-.
+      pose proof (kix_find_c_le' (cols_key [0; 1]) fs (VPair (VStr r) (list_to_value [v0; v1])) V (fun f Hin => proj2 (Hf f Hin))).
+      unfold build_cols in *. lia.
+  - destruct (Hb fs None eq_refl) as [Hn Hf].
+    assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v0)) fs) <= length fs * (V + 3)).
+    { rewrite <- list_sum_const. apply list_sum_le. intros f Hin. pose proof (proj1 (Hf f Hin)). unfold vcmp_c. lia. }
+    nia.
+Qed.
+
 Lemma first_key_size : forall f A L Z, length (snd f) <= A -> String.length (fst f) <= L ->
   (forall v, In v (snd f) -> vsize v <= Z) -> vsize (first_key f) <= 3 + L + Z.
 Proof.
@@ -557,7 +652,7 @@ Qed.
 Lemma filter_split : forall {X : Type} (q : X -> bool) l, length l = length (filter q l) + length (filter (fun x => negb (q x)) l).
 Proof. intros X q. induction l as [|x l IH]; [reflexivity |]. cbn [filter length]. destruct (q x); cbn [negb length]; lia. Qed.
 
-Lemma cands_le2 : forall kz m sv r k v, rm_wf m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
+Lemma cands_le2 : forall kz m sv r k v, rm_wfs m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
   (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> kval sv k = Some v ->
   length (ecands (RMap.find (VStr r) m) sv r k) <= 2.
 Proof.
@@ -566,7 +661,7 @@ Proof.
   assert (Nd : NoDup cs) by (apply ecands_nodup; assumption).
   assert (Hc : forall f, In f cs -> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v).
   { intros f Hf. unfold cs in Hf. rewrite ecands_find in Hf. unfold pcands in Hf. rewrite Hv in Hf.
-    apply (rm_first_spec m r v f W) in Hf. exact Hf. }
+    apply (first2_sub_get m r v _ f W) in Hf. exact Hf. }
   set (q := fun f : fact => match snd f with [] => false | _ => true end).
   rewrite (filter_split q cs).
   assert (A1 : length (filter q cs) <= 1).
@@ -835,10 +930,10 @@ Section Bound.
   Variables A L K MCc n : nat.
 
   (** A stored first key: the relation's name and its first column. *)
-  Definition FZ (r : rel) : bexp := BAdd (BC (3 + L)) (flat (cols r 0)).
+  Definition FZ (r : rel) : bexp := BAdd (BC (7 + L)) (BAdd (flat (cols r 0)) (flat (cols r 1))).
 
   Definition EC (r : rel) : bexp :=
-    BAdd (BC (K + 4 + MCc)) (BMul (BC 3) (BMul (BAdd (ct r) (BC 1)) (BAdd (FZ r) (BC 6)))).
+    BAdd (BC (2 * K + 12 + MCc)) (BMul (BC 4) (BMul (BAdd (ct r) (BC 1)) (BAdd (FZ r) (BC 6)))).
 
   Definition ROW (r : rel) : bexp :=
     BAdd (BC (3 + L)) (BMul (BC (A + 1)) (BAdd (BC (K + A + 2)) (sz r))).
@@ -915,34 +1010,31 @@ Section Bound.
 
   (** The map's relations within the bounds. *)
   Definition mbd (KS : list value) (m : rmap) : Prop :=
-    keys_in KS m /\ rm_wf m /\ MC KS L <= MCc /\
+    keys_in KS m /\ rm_wfs m /\ MC KS L <= MCc /\
     forall r, length (rm_get m (VStr r)) <= beval sg (ct r) /\
       forall f, In f (rm_get m (VStr r)) ->
         fst f = r /\ length (snd f) <= A /\ String.length r <= L /\
         vlsize (snd f) <= beval sg (sz r).
 
   Lemma ecands_c_le : forall KS m sv r k, mbd KS m -> cfits cols sg m -> In (VStr r) KS -> length sv <= K ->
+    kval_c sv k <= 2 * K + 3 ->
     ecands_c (RMap.find (VStr r) m) sv r k <= beval sg (EC r).
   Proof.
-    intros KS m sv r k [Hk [W [HM Hb]]] Hcf Hr Hkv.
-    assert (Hkc : kval_c sv k <= K + 1) by (unfold kval_c; destruct k; lia).
+    intros KS m sv r k [Hk [W [HM Hb]]] Hcf Hr Hkv Hkc.
     unfold ecands_c, EC, FZ. cbn [beval].
     destruct (Hb r) as [Hn Hf]. unfold rm_get in Hn, Hf.
     destruct (kval sv k) as [v|]; [| lia].
-    destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, Hf; [| | lia].
-    - rewrite (W _ _ _ E).
-      assert (Hv : forall f, In f fs -> vsize (first_key f) <= 3 + L + beval sg (flat (cols r 0))).
-      { intros f Hin. destruct (Hf f Hin) as [Ef [HA [HL HZ]]]. rewrite <- Ef in HL. apply first_key_size0; [exact HL |].
-        intros v0 Hv0. apply fits_flat, (Hcf r f); [unfold rm_get; rewrite E; exact Hin | exact Hv0]. }
-      pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v) _ Hv). nia.
-    - assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v)) fs) <=
-              length fs * (6 + L + beval sg (flat (cols r 0)))).
-      { rewrite <- list_sum_const. apply list_sum_le. intros f Hin. destruct (Hf f Hin) as [Ef [HA [HL HZ]]].
-        rewrite <- Ef in HL.
-        assert (vsize (first_key f) <= 3 + L + beval sg (flat (cols r 0))).
-        { apply first_key_size0; [exact HL |]. intros v0 Hv0. apply fits_flat, (Hcf r f); [unfold rm_get; rewrite E; exact Hin | exact Hv0]. }
-        unfold vcmp_c. lia. }
-      nia.
+    set (V := 7 + L + (beval sg (flat (cols r 0)) + beval sg (flat (cols r 1)))).
+    assert (C : first2_e_c (RMap.find (VStr r) m) r v (kval2 sv k) <= 6 + 4 * (beval sg (ct r) + 1) * (V + 3)).
+    { apply first2_e_c_le; [intros fs ki E; exact (W _ _ _ E) |].
+      intros fs x E. rewrite E in Hn, Hf. cbn [fst] in Hn, Hf. split; [exact Hn |].
+      intros f Hin. destruct (Hf f Hin) as [Ef [HA [HL HZ]]]. rewrite <- Ef in HL.
+      assert (Z : forall j v0, nth_error (snd f) j = Some v0 -> vsize v0 <= beval sg (flat (cols r j)))
+        by (intros j v0 Hv0; apply fits_flat, (Hcf r f); [unfold rm_get; rewrite E; exact Hin | exact Hv0]).
+      split.
+      - pose proof (first_key_size0 f L _ HL (Z 0)). unfold V. lia.
+      - pose proof (cols_key_size01 f L _ _ HL (Z 0) (Z 1)). unfold V. lia. }
+    unfold V in C. nia.
   Qed.
   Lemma gfresh_pats : forall r ps G, gfresh n G -> bfresh n (sz r) = true ->
     gfresh n (map (fun x => (x, SL (sz r))) (pat_vars ps) ++ G).
@@ -983,7 +1075,8 @@ Section Bound.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
         pose proof (ccols_length ps cx) as Lc. rewrite Hc in Lc. cbn [snd] in Lc.
         destruct (Hrel r) as [Hn Hf].
-        pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)) as He.
+        pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)
+                  ltac:(pose proof (kval_c_ckey rels cx r ps sv); lia)) as He.
         set (cs := ecands (RMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
         assert (Lcs : length cs <= beval sg (ct r)) by (eapply Nat.le_trans; [apply ecands_length; exact W | exact Hn]).
         assert (Hcs : forall f, In f cs -> In f (rm_get m (VStr r))) by (intros f Hin; eapply ecands_sub; eauto).
@@ -1137,7 +1230,8 @@ Section Bound.
         destruct (cbody rels cx ls) as [p cx2] eqn:Hp.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
         destruct (Hrel r) as [Hn Hf].
-        pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)) as He.
+        pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)
+                  ltac:(pose proof (kval_c_ckey rels cx r ps sv); lia)) as He.
         set (cs := ecands (RMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
         assert (Lcs : length cs <= beval sg (ct r)) by (eapply Nat.le_trans; [apply ecands_length; exact W | exact Hn]).
         assert (Hcs : forall f, In f cs -> In f (rm_get m (VStr r))) by (intros f Hin; eapply ecands_sub; eauto).

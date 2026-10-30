@@ -79,7 +79,9 @@ Record splan : Type := mk_splan {
   sp_heads : list rel;
   sp_ix : list rel;      (* relations it looks up by first key *)
   sp_own : bool;         (* reads its own relations (runs to a fixpoint) *)
-  sp_all : list rel      (* reads and heads, in order, without repeats *)
+  sp_all : list rel;     (* reads and heads, in order, without repeats *)
+  sp_cix : list (rel * list nat);  (* relations its plans look up by other columns ([rules_cix]) *)
+  sp_vix : list (rel * list nat)   (* and maintaining it incrementally does ([rules_vix]) *)
 }.
 
 (** Relation names in increasing order, without repeats (only for speed:
@@ -92,9 +94,91 @@ Fixpoint ins_rel (x : rel) (l : list rel) : list rel :=
 
 Definition sort_rels (l : list rel) : list rel := fold_left (fun acc x => ins_rel x acc) l [].
 
+(** *** The columns a stratum's atoms are looked up by
+
+    A rule's body is evaluated with nothing bound first (a stratum
+    computed), and, maintaining a stratum (IvmTick), with some variables
+    bound first: the head's (to recheck a candidate), or one atom's (a
+    changed fact it matches, to find candidates). Each atom is
+    then looked up by the positions of its patterns that are bound; an
+    index by those columns finds just its facts. Only a choice of indexes:
+    any lookup finds the same facts with or without one. *)
+
+Fixpoint bound_pos (B : list string) (ps : list pat) (i : nat) : list nat :=
+  match ps with
+  | [] => []
+  | p :: ps' =>
+      match p with
+      | PVar x => if mem x B then i :: bound_pos B ps' (S i) else bound_pos B ps' (S i)
+      | PConst _ => i :: bound_pos B ps' (S i)
+      | PWild => bound_pos B ps' (S i)
+      end
+  end.
+
+(** The columns of each atom, the variables [B] bound first (the atom at
+    [skip] reads the changed facts instead). *)
+Fixpoint body_cols (B : list string) (skip : option nat) (ls : list literal) : list (rel * list nat) :=
+  let nx := match skip with Some (S k) => Some k | _ => None end in
+  match ls with
+  | [] => []
+  | LPos r ps :: ls' =>
+      match skip with Some 0 => [] | _ => [(r, bound_pos B ps 0)] end ++ body_cols (pat_vars ps ++ B) nx ls'
+  | LNeg r ps :: ls' => match skip with Some 0 => [] | _ => [(r, bound_pos B ps 0)] end ++ body_cols B nx ls'
+  | LBind x _ :: ls' => body_cols (x :: B) nx ls'
+  | LIn x _ :: ls' => body_cols (x :: B) nx ls'
+  | LGuard _ :: ls' => body_cols B nx ls'
+  end.
+
+Definition head_vars (r : rule) : list string :=
+  flat_map (fun e => match e with EVar x => [x] | _ => [] end) (head_args r).
+
+Definition rule_cols (r : rule) : list (rel * list nat) :=
+  body_cols [] None (body r) ++ body_cols (head_vars r) None (body r) ++
+  flat_map (fun k => match nth_error (body r) k with
+                     | Some (LPos _ ps) | Some (LNeg _ ps) => body_cols (pat_vars ps) (Some k) (body r)
+                     | _ => []
+                     end) (seq 0 (length (body r))).
+
+(** Indexes are by the first two columns, when both are bound (a page's
+    elements share their first column, their kind, and differ in their key):
+    one more index per relation at most, built in one pass. *)
+Definition cols_worth (cs : list nat) : bool :=
+  match cs with [] => false | [0] => false | _ => true end.
+
+Definition cols_prefix (cs : list nat) : list nat := firstn (Nat.min 2 (prefix_len cs 0)) cs.
+
+Fixpoint dedup_rc (l : list (rel * list nat)) : list (rel * list nat) :=
+  match l with
+  | [] => []
+  | x :: l' =>
+      let rest := dedup_rc l' in
+      if existsb (fun y => String.eqb (fst x) (fst y) && (if list_eq_dec PeanoNat.Nat.eq_dec (snd x) (snd y) then true else false)) rest
+      then rest else x :: rest
+  end.
+
+Definition cix_of (f : rule -> list (rel * list nat)) (s : list rule) : list (rel * list nat) :=
+  dedup_rc (filter (fun rc => cols_worth (snd rc))
+                   (map (fun rc => (fst rc, cols_prefix (snd rc))) (flat_map f s))).
+
+(** The plans' lookups (each body from no bound variable): what every
+    evaluation of the stratum uses. The other patterns of [rule_cols] (the
+    head bound, one atom reading the changed facts) are incremental
+    maintenance's only, so only it builds their indexes ([IvmTick.stratum_ivm]). *)
+Definition rules_cix (s : list rule) : list (rel * list nat) := cix_of (fun r => body_cols [] None (body r)) s.
+Definition rules_vix (s : list rule) : list (rel * list nat) := cix_of rule_cols s.
+
+(** The relations indexed by first key alone: those without an index by
+    two columns, which [rm_index_cols1] builds with their first-key index in
+    one step. *)
+Definition rules_ixo (s : list rule) : list rel :=
+  filter (fun r => negb (existsb (fun rc => String.eqb (fst rc) r) (rules_cix s))) (rules_ix_rels s).
+
 Definition splan_of (s : list rule) : splan :=
   let rd := flat_map (fun r => body_rels (body r)) s in
-  mk_splan s rd (heads s) (rules_ix_rels s) (reads_own s) (sort_rels (rd ++ heads s)).
+  mk_splan s rd (heads s) (rules_ixo s) (reads_own s) (sort_rels (rd ++ heads s)) (rules_cix s) (rules_vix s).
+
+(** The indexes a stratum reads through. *)
+Definition sp_index (sp : splan) (m : rmap) : rmap := rm_index_cols (sp_cix sp) (rm_index (sp_ix sp) m).
 
 (** One stratum on a map whose entries for the stratum's heads are empty.
     A recursive stratum saturates the facts of just the relations it reads
@@ -108,7 +192,7 @@ Definition stratum_m (fuel : nat) (sp : splan) (m : rmap) : option rmap :=
   else
     match fuel with
     | O => None
-    | S _ => let m1 := rm_index (sp_ix sp) m in Some (rm_add (flat_map (flat_out m1) (sp_rules sp)) m1)
+    | S _ => let m1 := sp_index sp m in Some (rm_add (flat_map (flat_out m1) (sp_rules sp)) m1)
     end.
 
 (** Sets of relation names. *)

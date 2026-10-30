@@ -34,24 +34,24 @@ Definition lift (pos : nat -> nat) (i : nat) : nat := match i with O => O | S j 
 Definition is_arith (o : binop) : bool := match o with OAdd | OSub | OMul | ODiv | OMod => true | _ => false end.
 
 (** Code as a template over arguments, when it is integer arithmetic. *)
-Definition as_arith (x : ge) : option (cexpr * list ge) :=
+Definition as_arith (x : ge) : option (ctree * list ge) :=
   match x with
   | XPrim (PArith t) xs => Some (t, xs)
   | XPrim (PBin o) [p; q] => if is_arith o then Some (CBin o (CVar 0) (CVar 1), [p; q]) else None
   | _ => None
   end.
 
-Definition arith_part (x : ge) : cexpr * list ge := match as_arith x with Some r => r | None => (CVar 0, [x]) end.
+Definition arith_part (x : ge) : ctree * list ge := match as_arith x with Some r => r | None => (CVar 0, [x]) end.
 
 (** A template's arguments shifted by [k]. *)
-Fixpoint tshift (k : nat) (t : cexpr) : cexpr :=
+Fixpoint tshift (k : nat) (t : ctree) : ctree :=
   match t with
   | CVar i => CVar (k + i)
   | CBin o a b => CBin o (tshift k a) (tshift k b)
   | _ => t
   end.
 
-Fixpoint cg_expr (ns : nat) (pos : nat -> nat) (e : cexpr) : option ge :=
+Fixpoint cg_expr (ns : nat) (pos : nat -> nat) (e : ctree) : option ge :=
   match e with
   | CVar i => Some (if Nat.ltb i ns then XVar (pos i) else XBail)
   | CNone => Some XBail
@@ -109,25 +109,25 @@ Proof.
 Qed.
 
 (** A template over arguments standing for an expression. *)
-Fixpoint tmpl_ok (t : cexpr) (n : nat) : bool :=
+Fixpoint tmpl_ok (t : ctree) (n : nat) : bool :=
   match t with
   | CVar i => Nat.ltb i n
   | CBin o a b => tmpl_ok a n && tmpl_ok b n
   | _ => false
   end.
 
-Definition tmpl_rep (ns : nat) (pos : nat -> nat) (e t : cexpr) (xs : list ge) : Prop :=
+Definition tmpl_rep (ns : nat) (pos : nat -> nat) (e t : ctree) (xs : list ge) : Prop :=
   tmpl_ok t (length xs) = true /\
-  forall G rho sv gs, envr ns pos rho sv -> gevals G rho xs = Some gs -> exists vs, decs gs = Some vs /\ ceval vs t = ceval sv e.
+  forall G rho sv gs, envr ns pos rho sv -> gevals G rho xs = Some gs -> exists vs, decs gs = Some vs /\ teval vs t = teval sv e.
 
-Lemma tmpl_app_l : forall t vs1 vs2, tmpl_ok t (length vs1) = true -> ceval (vs1 ++ vs2) t = ceval vs1 t.
+Lemma tmpl_app_l : forall t vs1 vs2, tmpl_ok t (length vs1) = true -> teval (vs1 ++ vs2) t = teval vs1 t.
 Proof.
   induction t; intros vs1 vs2 H; cbn in H |- *; try discriminate.
   - apply PeanoNat.Nat.ltb_lt in H. apply nth_error_app1, H.
   - apply andb_true_iff in H as [H1 H2]. rewrite (IHt1 vs1 vs2 H1), (IHt2 vs1 vs2 H2). reflexivity.
 Qed.
 
-Lemma tmpl_shift : forall t vs1 vs2, tmpl_ok t (length vs2) = true -> ceval (vs1 ++ vs2) (tshift (length vs1) t) = ceval vs2 t.
+Lemma tmpl_shift : forall t vs1 vs2, tmpl_ok t (length vs2) = true -> teval (vs1 ++ vs2) (tshift (length vs1) t) = teval vs2 t.
 Proof.
   induction t; intros vs1 vs2 H; cbn in H |- *; try discriminate.
   - rewrite nth_error_app2 by lia. f_equal. lia.
@@ -175,7 +175,7 @@ Proof.
 Qed.
 
 Lemma arith_part_rep : forall ns pos e x,
-  (forall G rho sv g, envr ns pos rho sv -> geval G rho x = Some g -> exists v, dec g = Some v /\ ceval sv e = Some v) ->
+  (forall G rho sv g, envr ns pos rho sv -> geval G rho x = Some g -> exists v, dec g = Some v /\ teval sv e = Some v) ->
   (forall t xs, as_arith x = Some (t, xs) -> tmpl_rep ns pos e t xs) ->
   tmpl_rep ns pos e (fst (arith_part x)) (snd (arith_part x)).
 Proof.
@@ -194,7 +194,7 @@ Proof.
     destruct (Ra G rho sv ga Hr Ea) as [va [Da Ca]]. destruct (Rb G rho sv gb Hr Eb) as [vb [Db Cb]].
     exists (va ++ vb). rewrite decs_app, Da, Db. split; [reflexivity |].
     assert (Lva : length va = length xa) by (unfold decs in Da; rewrite (all_some_length _ _ Da), length_map; exact La).
-    cbn [ceval]. rewrite tmpl_app_l by (rewrite Lva; exact Ta). rewrite <- Lva, tmpl_shift.
+    cbn [teval]. rewrite tmpl_app_l by (rewrite Lva; exact Ta). rewrite <- Lva, tmpl_shift.
     + rewrite Ca, Cb. reflexivity.
     + assert (Lvb : length vb = length xb).
       { unfold decs in Db. rewrite (all_some_length _ _ Db), length_map. exact (gevals_length' _ _ _ _ Eb). }
@@ -202,34 +202,34 @@ Proof.
 Qed.
 
 Lemma fuse_main : forall ns pos e t xs G rho sv g, tmpl_rep ns pos e t xs -> envr ns pos rho sv ->
-  geval G rho (XPrim (PArith t) xs) = Some g -> exists v, dec g = Some v /\ ceval sv e = Some v.
+  geval G rho (XPrim (PArith t) xs) = Some g -> exists v, dec g = Some v /\ teval sv e = Some v.
 Proof.
   intros ns pos e t xs G rho sv g [_ R] Hr Hg. rewrite geval_prim in Hg.
   destruct (gevals G rho xs) as [gs|] eqn:Gs; [| discriminate].
   destruct (R G rho sv gs Hr Gs) as [vs [Dvs Cvs]]. cbn [prim_sem] in Hg. rewrite Dvs, Cvs in Hg.
-  destruct (ceval sv e) as [v|]; [| discriminate]. exists v. split; [apply enc_dec, Hg | reflexivity].
+  destruct (teval sv e) as [v|]; [| discriminate]. exists v. split; [apply enc_dec, Hg | reflexivity].
 Qed.
 
 Theorem cg_expr_ok2 : forall e ns pos x, cg_expr ns pos e = Some x ->
-  (forall G rho sv g, envr ns pos rho sv -> geval G rho x = Some g -> exists v, dec g = Some v /\ ceval sv e = Some v) /\
+  (forall G rho sv g, envr ns pos rho sv -> geval G rho x = Some g -> exists v, dec g = Some v /\ teval sv e = Some v) /\
   (forall t xs, as_arith x = Some (t, xs) -> tmpl_rep ns pos e t xs).
 Proof.
   induction e as [i | | v | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa | a IHa | a IHa
                  | a IHa l IHl r IHr | c IHc a IHa b IHb | a IHa b IHb | | h IHh t IHt | l IHl i IHi b IHb];
     intros ns pos x Hc; cbn [cg_expr] in Hc; obind_inv.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. pose proof Hr as Hr0. destruct (Nat.ltb i ns) eqn:Hi; [| discriminate].
+    intros G rho sv g Hr Hg; cbn [teval]. pose proof Hr as Hr0. destruct (Nat.ltb i ns) eqn:Hi; [| discriminate].
     apply PeanoNat.Nat.ltb_lt in Hi. destruct Hr as [_ Hr]. destruct (Hr i Hi) as [g' [Hn Hd]].
     cbn in Hg. rewrite Hn in Hg. injection Hg as <-.
     destruct (nth_error sv i) as [vi|] eqn:En; [exists vi; auto |].
     apply nth_error_None in En. destruct Hr0 as [Hl _]. lia.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. discriminate.
+    intros G rho sv g Hr Hg; cbn [teval]. discriminate.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. destruct (enc v) as [g'|] eqn:Ev; [| discriminate]. injection Hc as <-. cbn in Hg. injection Hg as <-.
+    intros G rho sv g Hr Hg; cbn [teval]. destruct (enc v) as [g'|] eqn:Ev; [| discriminate]. injection Hc as <-. cbn in Hg. injection Hg as <-.
     exists v. split; [apply enc_dec, Ev | reflexivity].
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. rewrite geval_prim in Hg. cbn [gevals] in Hg.
+    intros G rho sv g Hr Hg; cbn [teval]. rewrite geval_prim in Hg. cbn [gevals] in Hg.
     destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca.
     cbn [prim_sem] in Hg. rewrite Da in Hg. destruct (eval_unop o va) as [r|]; [| discriminate].
@@ -249,7 +249,7 @@ Proof.
         destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
         destruct (geval G rho x1) as [gb|] eqn:Gb; [| discriminate].
         destruct (Ma G rho sv ga Hr Ga) as [va [Da Ca]]. destruct (Mb G rho sv gb Hr Gb) as [vb [Db Cb]].
-        cbn [ceval]. rewrite Ca, Cb. cbn [prim_sem] in Hg. rewrite Da, Db in Hg. destruct (eval_binop o va vb) as [r|]; [| discriminate].
+        cbn [teval]. rewrite Ca, Cb. cbn [prim_sem] in Hg. rewrite Da, Db in Hg. destruct (eval_binop o va vb) as [r|]; [| discriminate].
         exists r. split; [apply enc_dec, Hg | reflexivity].
       * intros t xs Hax. cbn [as_arith] in Hax. rewrite Ho in Hax. injection Hax as <- <-. exact Hfu.
     + split.
@@ -257,37 +257,37 @@ Proof.
         destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
         destruct (geval G rho x1) as [gb|] eqn:Gb; [| discriminate].
         destruct (Ma G rho sv ga Hr Ga) as [va [Da Ca]]. destruct (Mb G rho sv gb Hr Gb) as [vb [Db Cb]].
-        cbn [ceval]. rewrite Ca, Cb. cbn [prim_sem] in Hg. rewrite Da, Db in Hg. destruct (eval_binop o va vb) as [r|]; [| discriminate].
+        cbn [teval]. rewrite Ca, Cb. cbn [prim_sem] in Hg. rewrite Da, Db in Hg. destruct (eval_binop o va vb) as [r|]; [| discriminate].
         exists r. split; [apply enc_dec, Hg | reflexivity].
       * intros t xs Hax. cbn [as_arith] in Hax. rewrite Ho in Hax. discriminate.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. rewrite geval_tup in Hg. cbn [gevals] in Hg.
+    intros G rho sv g Hr Hg; cbn [teval]. rewrite geval_tup in Hg. cbn [gevals] in Hg.
     destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (geval G rho x1) as [gb|] eqn:Gb; [| discriminate]. injection Hg as <-.
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. destruct (proj1 (IHb _ _ _ E0) _ _ _ _ Hr Gb) as [vb [Db Cb]].
     rewrite Ca, Cb. exists (VPair va vb). cbn. rewrite Da, Db. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
     destruct (PeanoNat.Nat.eqb (length l) 2) eqn:Hl; [| discriminate]. apply PeanoNat.Nat.eqb_eq in Hl.
     destruct l as [| p [| q [| ? ?]]]; try discriminate. cbn in Hg. injection Hg as <-.
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca.
     cbn [dec] in Da. destruct (dec p) as [x|] eqn:Dx; [| discriminate].
     destruct (dec q) as [y|] eqn:Dy; [| discriminate]. injection Da as <-. exists x. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [[]|] eqn:Ga; try discriminate.
     destruct (PeanoNat.Nat.eqb (length l) 2) eqn:Hl; [| discriminate]. apply PeanoNat.Nat.eqb_eq in Hl.
     destruct l as [| p [| q [| ? ?]]]; try discriminate. cbn in Hg. injection Hg as <-.
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca.
     cbn [dec] in Da. destruct (dec p) as [x|] eqn:Dx; [| discriminate].
     destruct (dec q) as [y|] eqn:Dy; [| discriminate]. injection Da as <-. exists y. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInl va). cbn. rewrite Da. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate]. injection Hg as <-.
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca. exists (VInr va). cbn. rewrite Da. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca.
     destruct ga as [| | | | | ga | ga | | | |]; try discriminate.
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
@@ -295,26 +295,26 @@ Proof.
     + cbn [dec] in Da. destruct (dec ga) as [w|] eqn:Dw; [| discriminate]. injection Da as <-.
       exact (proj1 (IHr _ _ _ E1) _ _ _ _ (envr_lift _ _ _ _ _ _ Hr Dw) Hg).
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [gc|] eqn:Gc; [| discriminate].
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [gc|] eqn:Gc; [| discriminate].
     destruct (proj1 (IHc _ _ _ E) _ _ _ _ Hr Gc) as [vc [Dc Cc]]. rewrite Cc.
     destruct gc as [| [|] | | | | | | | | |]; try discriminate; cbn in Dc; injection Dc as <-.
     + exact (proj1 (IHa _ _ _ E0) _ _ _ _ Hr Hg).
     + exact (proj1 (IHb _ _ _ E1) _ _ _ _ Hr Hg).
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [ga|] eqn:Ga; [| discriminate].
     destruct (proj1 (IHa _ _ _ E) _ _ _ _ Hr Ga) as [va [Da Ca]]. rewrite Ca.
     exact (proj1 (IHb _ _ _ E0) _ _ _ _ (envr_lift _ _ _ _ _ _ Hr Da) Hg).
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn in Hg. injection Hg as <-. exists VNil. auto.
+    intros G rho sv g Hr Hg; cbn [teval]. cbn in Hg. injection Hg as <-. exists VNil. auto.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. cbn [geval] in Hg. destruct (geval G rho x0) as [gh|] eqn:Gh; [| discriminate].
+    intros G rho sv g Hr Hg; cbn [teval]. cbn [geval] in Hg. destruct (geval G rho x0) as [gh|] eqn:Gh; [| discriminate].
     destruct (geval G rho x1) as [[]|] eqn:Gt; try discriminate. injection Hg as <-.
     destruct (proj1 (IHh _ _ _ E) _ _ _ _ Hr Gh) as [vh [Dh Ch]]. destruct (proj1 (IHt _ _ _ E0) _ _ _ _ Hr Gt) as [vt [Dt Ct]].
     rewrite Ch, Ct. exists (VCons vh vt). split; [| reflexivity].
     change (match dec gh, dec (GL l) with Some x, Some y => Some (VCons x y) | _, _ => None end = Some (VCons vh vt)).
     rewrite Dh, Dt. reflexivity.
   - split; [| intros t0 xs0 Hax; exfalso; try (match type of Hc with context [enc ?w] => destruct (enc w); [injection Hc as <- | discriminate] end); repeat match type of Hax with context [if ?c then _ else _] => destruct c end; cbn in Hax; discriminate].
-    intros G rho sv g Hr Hg; cbn [ceval]. rewrite geval_foldr in Hg.
+    intros G rho sv g Hr Hg; cbn [teval]. rewrite geval_foldr in Hg.
     destruct (geval G rho x0) as [[| ? | ? | ? | ? | ? | ? | xs | ? | ? |]|] eqn:Gl; try discriminate.
     destruct (geval G rho x1) as [gi|] eqn:Gi; [| discriminate].
     destruct (proj1 (IHl _ _ _ E) _ _ _ _ Hr Gl) as [vl [Dl Cl]]. destruct (proj1 (IHi _ _ _ E0) _ _ _ _ Hr Gi) as [vi [Di Ci]].
@@ -332,8 +332,16 @@ Qed.
 
 Theorem cg_expr_ok : forall e ns pos x G rho sv g,
   cg_expr ns pos e = Some x -> envr ns pos rho sv -> geval G rho x = Some g ->
-  exists v, dec g = Some v /\ ceval sv e = Some v.
+  exists v, dec g = Some v /\ teval sv e = Some v.
 Proof. intros e ns pos x G rho sv g Hc Hr Hg. exact (proj1 (cg_expr_ok2 e ns pos x Hc) G rho sv g Hr Hg). Qed.
+
+(** A compiled expression's code: its tree's. *)
+Definition cg_ce (ns : nat) (pos : nat -> nat) (e : cexpr) : option ge := cg_expr ns pos (ce_t e).
+
+Theorem cg_ce_ok : forall e ns pos x G rho sv g,
+  cg_ce ns pos e = Some x -> envr ns pos rho sv -> geval G rho x = Some g ->
+  exists v, dec g = Some v /\ ceval sv e = Some v.
+Proof. intros e ns pos x G rho sv g Hc Hr Hg. rewrite ceval_t. exact (cg_expr_ok _ ns pos x G rho sv g Hc Hr Hg). Qed.
 
 (** ** Compilation context: where each relation's current table is, and its column types *)
 
@@ -421,12 +429,12 @@ Fixpoint cg_plan (C : cctx) (ns : nat) (p : gplan) (hd : nat -> option ge) : opt
                    (XLet (XPrim PGet [XGlob T; XVar 0]) test))
                 (XVar 0) rest)
   | GLet e :: p' =>
-      do e' <- cg_expr ns S e; do rest <- cg_plan C (S ns) p' hd;
+      do e' <- cg_ce ns S e; do rest <- cg_plan C (S ns) p' hd;
       Some (XWith (XVar 0 :: e' :: map (fun j => XVar (S j)) (seq 0 ns)) rest)
   | GIf e :: p' =>
-      do e' <- cg_expr ns S e; do rest <- cg_plan C ns p' hd; Some (XIf e' rest (XVar 0))
+      do e' <- cg_ce ns S e; do rest <- cg_plan C ns p' hd; Some (XIf e' rest (XVar 0))
   | GIn e :: p' =>
-      do e' <- cg_expr ns S e; do rest <- cg_plan C (S ns) p' hd;
+      do e' <- cg_ce ns S e; do rest <- cg_plan C (S ns) p' hd;
       Some (XFoldR e' (XVar 0) (XWith (XVar 1 :: XVar 0 :: map (fun j => XVar (j + 3)) (seq 0 ns)) rest))
   end.
 
@@ -455,14 +463,14 @@ Definition cg_rule (C : cctx) (r : rule) : option ge :=
   | None =>
       if negb (Nat.eqb (length (head_args r)) (length ts)) then None else
       cg_plan C 0 p (fun ns =>
-        do args <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
+        do args <- all_some (map (cg_ce ns S) (map (cexp cx) (head_args r)));
         Some (XCons (XTup args) (XVar 0)))
   | Some e =>
       let nk := length (head_args r) in
       if negb (Nat.eqb (S nk) (length ts)) then None else
       do pc <- cg_plan C 0 p (fun ns =>
-        do ks <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
-        do v <- cg_expr ns S (cexp cx e);
+        do ks <- all_some (map (cg_ce ns S) (map (cexp cx) (head_args r)));
+        do v <- cg_ce ns S (cexp cx e);
         Some (XCons (XTup [XTup ks; v]) (XVar 0)));
       Some (XFoldR (rows_of_groups nk (group_code (XPrim (PSortPairs (firstn nk ts) (elem_ty (last ts TUnit)))
                                                     [XWith [XNil] pc])))

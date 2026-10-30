@@ -429,7 +429,9 @@ Fixpoint keys_sorted (l : list (value * list fact)) : bool :=
 
 Inductive kindex : Type :=
 | IxTree (t : ixt) (rest : list (value * list fact))
-| IxRuns (l : list (value * list fact)).
+| IxRuns (l : list (value * list fact))
+(* a first-key index, and indexes keyed by other columns ([cols_key]) *)
+| IxCols (base : kindex) (more : list (list nat * kindex)).
 
 Definition build_kindex (key : fact -> value) (d : db) : kindex :=
   let rs := key_runs key d in
@@ -438,10 +440,49 @@ Definition build_kindex (key : fact -> value) (d : db) : kindex :=
     let (t, rest) := ixt_mk n n rs in IxTree t rest
   else IxRuns rs.
 
-Definition kix_find (k : value) (ix : kindex) : list fact :=
+Fixpoint kix_find (k : value) (ix : kindex) : list fact :=
   match ix with
   | IxTree t rest => ixt_find k t ++ runs_find k rest
   | IxRuns l => runs_find k l
+  | IxCols b _ => kix_find k b
+  end.
+
+(** *** Indexes by columns
+
+    A fact's values at some positions, with its relation, as one key. A
+    lookup whose pattern has those positions bound finds just the facts
+    with those values (a fact's first value alone is the first key, which
+    every index has). *)
+
+Definition cols_key (cs : list nat) (f : fact) : value :=
+  VPair (VStr (fst f)) (list_to_value (map (fun i => nth i (snd f) VUnit) cs)).
+
+Fixpoint cols_assoc (cs : list nat) (l : list (list nat * kindex)) : option kindex :=
+  match l with
+  | [] => None
+  | (cs', t) :: l' => if list_eq_dec Nat.eq_dec cs cs' then Some t else cols_assoc cs l'
+  end.
+
+Definition kix_cols (cs : list nat) (ix : kindex) : option kindex :=
+  match ix with IxCols _ more => cols_assoc cs more | _ => None end.
+
+(** The facts cut into runs of one key at [cs]. Indexes are by the first
+    columns ([0; 1; ...]), so a relation's facts, sorted, have their keys in
+    order and the runs make a search tree in one pass (any columns would
+    do, more slowly: [build_kindex] then keeps a list of runs). *)
+Definition build_cols (cs : list nat) (fs : list fact) : kindex := build_kindex (cols_key cs) fs.
+
+(** How many of the positions [is] are [i], [i + 1], ... in order. *)
+Fixpoint prefix_len (is : list nat) (i : nat) : nat :=
+  match is with
+  | j :: is' => if Nat.eqb j i then S (prefix_len is' (S i)) else 0
+  | [] => 0
+  end.
+
+Definition add_cols (cs : list nat) (t : kindex) (ix : kindex) : kindex :=
+  match ix with
+  | IxCols b more => IxCols b ((cs, t) :: more)
+  | _ => IxCols ix [(cs, t)]
   end.
 
 (** *** Relation maps
@@ -484,6 +525,64 @@ Definition rm_index1 (m : rmap) (r : rel) : rmap :=
   end.
 
 Definition rm_index (rels : list rel) (m : rmap) : rmap := fold_left rm_index1 rels m.
+
+(** An index of relation [r] by columns [cs] (with its first-key index). *)
+Fixpoint ixt_size (t : ixt) : nat :=
+  match t with IxLeaf => 0 | IxNode l _ _ r => S (ixt_size l + ixt_size r) end.
+
+(** How many runs a first-key index has. *)
+Fixpoint kix_runs (ix : kindex) : nat :=
+  match ix with
+  | IxTree t rest => ixt_size t + length rest
+  | IxRuns l => length l
+  | IxCols b _ => kix_runs b
+  end.
+
+(** An index by more columns pays when the first key's runs are long (more
+    than ten facts each, on average). It is decided when the first-key index
+    is built ([rm_index_cols1] on a relation without one): counting then adds
+    a pass to one that builds the index anyway, and an index built already
+    is left as it is. (renderer-ivm had six, and decided again on every
+    stratum: a server whose relations change every tick paid for the
+    counting on every stratum and the building on every change, Friendzi's
+    ticks about 30% slower. Measured on olr and Friendzi: six costs Friendzi
+    about 15%, ten about 1%, sixteen about 1% but olr gains less.) *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (10 * kix_runs ix) (length fs).
+
+(** A relation's index, with its index by [cs] when that pays. *)
+Definition cols_entry (cs : list nat) (fs : list fact) (ix : kindex) : kindex :=
+  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix.
+
+Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
+  let (r, cs) := rc in
+  match RMap.find (VStr r) m with
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (cols_entry cs fs (build_kindex first_key fs))) m
+  | Some (_, Some _) => m
+  | None => m
+  end.
+
+Definition rm_index_cols (rcs : list (rel * list nat)) (m : rmap) : rmap := fold_left rm_index_cols1 rcs m.
+
+(** The facts of [r] whose values at [cs] are [vs]: through an index by
+    those columns when there is one, else by a scan. *)
+Definition rm_cols (m : rmap) (r : rel) (cs : list nat) (vs : list value) : list fact :=
+  let k := VPair (VStr r) (list_to_value vs) in
+  match RMap.find (VStr r) m with
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some t => kix_find k t
+      | None => filter (fun f => value_eqb (cols_key cs f) k) fs
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (cols_key cs f) k) fs
+  | None => []
+  end.
+
+(** Whether [r] has an index by [cs]. *)
+Definition rm_has_cols (m : rmap) (r : rel) (cs : list nat) : bool :=
+  match RMap.find (VStr r) m with
+  | Some (_, Some ix) => match kix_cols cs ix with Some _ => true | None => false end
+  | _ => false
+  end.
 
 (** *** The index of a rule or a stratum
 
@@ -545,10 +644,68 @@ Fixpoint body_rels (ls : list literal) : list rel :=
 (** The facts a literal on [r] with patterns [ps] has to look at: through
     the first-key index when its first argument is bound, else the
     relation's slice, else the whole database. *)
+(** The facts of [r] with first value [v0], from its entry: when the
+    second value is known too ([o1]) and the entry has an index by both
+    first columns, just the facts with both. *)
+(** The columns of a two-column index (a constant, built once). *)
+Definition c01 : list nat := [0; 1].
+
+Definition first2_e (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  let k0 := VPair (VStr r) v0 in
+  match e with
+  | Some (_, Some ix) =>
+      match o1 with
+      | Some v1 =>
+          match kix_cols c01 ix with
+          | Some t => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find k0 ix
+          end
+      | None => kix_find k0 ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) k0) fs
+  | None => []
+  end.
+
+Definition first2 (m : rmap) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  first2_e (RMap.find (VStr r) m) r v0 o1.
+
+(** The second pattern's value, when bound. *)
+Definition second_val (E : env) (ps : list pat) : option value :=
+  match ps with _ :: p1 :: _ => bound_val E p1 | _ => None end.
+
+(** [first2_e] with the second value read only when there is an index by
+    two columns to use it ([first2_E_eq]). *)
+Definition first2_E (e : option rentry) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  match e with
+  | Some (_, Some ix) =>
+      match kix_cols c01 ix with
+      | Some t =>
+          match second_val E ps with
+          | Some v1 => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find (VPair (VStr r) v0) ix
+          end
+      | None => kix_find (VPair (VStr r) v0) ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v0)) fs
+  | None => []
+  end.
+
+Lemma first2_E_eq : forall e r v0 E ps, first2_E e r v0 E ps = first2_e e r v0 (second_val E ps).
+Proof.
+  intros e r v0 E ps. unfold first2_E, first2_e.
+  destruct e as [[fs [ix|]]|]; try reflexivity. destruct (kix_cols c01 ix), (second_val E ps); reflexivity.
+Qed.
+
+Definition first2M (m : rmap) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  first2_E (RMap.find (VStr r) m) r v0 E ps.
+
+Lemma first2M_eq : forall m r v0 E ps, first2M m r v0 E ps = first2 m r v0 (second_val E ps).
+Proof. intros. unfold first2M, first2. apply first2_E_eq. Qed.
+
 Definition cands (rels srels : list rel) (ix : index) (d : db) (E : env)
     (r : rel) (ps : list pat) : list fact :=
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => ix_find (VPair (VStr r) v) ix
+  | Some v => first2M (ix_map ix) r v E ps
   | None => if mem r srels then rel_find r ix else d
   end.
 

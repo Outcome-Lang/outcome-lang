@@ -301,7 +301,7 @@ Inductive prim : Type :=
                                below a key ([gbs], [first_below]) *)
 | PRBsearch (ts : list ty)  (* in a sorted table of rows, the number below a row ([gbs], [row_below]) *)
 | PTabEq (ts : list ty)     (* whether two tables hold the same rows ([tabs_eqb]) *)
-| PArith (t : cexpr).       (* an expression of the evaluator over the decoded arguments
+| PArith (t : ctree).       (* an expression of the evaluator over the decoded arguments
                                ([CVar i]: argument [i]), only its result encoded: integer
                                arithmetic whose intermediate values may leave the native range *)
 
@@ -322,7 +322,7 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       end
   | PArith t, args =>
       match decs args with
-      | Some vs => match ceval vs t with Some r => enc r | None => None end
+      | Some vs => match teval vs t with Some r => enc r | None => None end
       | None => None
       end
   | PCmp, [a; b] =>

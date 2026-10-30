@@ -128,13 +128,13 @@ let binop (o : C.binop) a b =
 
 (* [Gir.PArith]'s template ([GirGen.as_arith]: [CVar] and integer [CBin]
    only), as native code over the arguments' names, and as a value *)
-let rec arith_native (args : string list) (t : C.cexpr) : string =
+let rec arith_native (args : string list) (t : C.ctree) : string =
   match t with
   | C.CVar i -> (match List.nth_opt args i with Some a -> a | None -> raise (Unprintable "template variable"))
   | C.CBin (o, a, b) -> "(" ^ binop o (arith_native args a) (arith_native args b) ^ ")"
   | _ -> raise (Unprintable "template")
 
-let rec arith_value (t : C.cexpr) : string =
+let rec arith_value (t : C.ctree) : string =
   match t with
   | C.CVar i -> Printf.sprintf "(Oc_core.CVar %d)" i
   | C.CBin (o, a, b) ->

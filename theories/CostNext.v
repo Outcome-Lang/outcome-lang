@@ -331,10 +331,10 @@ Definition next_step_q_c (qc : nplan -> nat) (q : nplan -> bool) (m : rmap) (nps
 
 (** ** Bounds *)
 
-Lemma rm_first_length : forall m r v, rm_wf m -> length (rm_first m (VPair (VStr r) v)) <= length (rm_get m (VStr r)).
+Lemma rm_first_length : forall m r v, rm_wfs m -> length (rm_first m (VPair (VStr r) v)) <= length (rm_get m (VStr r)).
 Proof.
   intros m r v W. unfold rm_first, rm_get. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst]; try lia.
-  - rewrite (W _ _ _ E). apply kix_find_length.
+  - rewrite (kix_shape_find fs ki _ (W _ _ _ E)). apply kix_find_length.
   - apply filter_length_le.
 Qed.
 
@@ -385,7 +385,7 @@ Section NextBound.
       first column), then the facts with that key (two at most when the
       first column is a key). *)
   Definition in_rmapb (x : rel) (F : bexp) : bexp :=
-    BAdd (BC (4 + MCc)) (BAdd (BMul (BC 3) (BMul (BAdd (ct x) (BC 1)) (BAdd (flat (cols x 0)) (BC (7 + L)))))
+    BAdd (BC (5 + MCc)) (BAdd (BMul (BC 3) (BMul (BAdd (ct x) (BC 1)) (BAdd (flat (cols x 0)) (BC (7 + L)))))
       (BMul (if existsb (fun K => match K with [0] => true | _ => false end) (kz x) then BC 2 else ct x) (BAdd (BC 1) F))).
 
   (** The cost of [x]'s delta, and how many facts it adds and removes. *)
@@ -577,7 +577,7 @@ Section DeltaProof.
       - eapply Nat.le_trans; [apply rm_first_length, W | exact Hn]. }
     assert (S1 : list_sum (map (fun g => 1 + fcmp_c (x, vs) g) (rm_first m (VPair (VStr x) v))) <=
                  length (rm_first m (VPair (VStr x) v)) * (1 + beval sg F)).
-    { apply list_sum_mul_le. intros g Hg. apply (rm_first_spec m x v g W) in Hg as [Hg _].
+    { apply list_sum_mul_le. intros g Hg. apply (rm_first_spec m x v g (rm_wfs_wf m W)) in Hg as [Hg _].
       pose proof (fcmp_c_le2 (x, vs) g _ (HF g Hg)). lia. }
     assert (length (rm_first m (VPair (VStr x) v)) * (1 + beval sg F) <= beval sg CX * (1 + beval sg F))
       by (apply Nat.mul_le_mono_r; exact Lr).

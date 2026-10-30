@@ -29,6 +29,9 @@ Qed.
 Lemma keyed_index : forall rels m, keyed m -> keyed (rm_index rels m).
 Proof. intros rels m K r f H. rewrite rm_get_index in H. apply (K r f H). Qed.
 
+Lemma keyed_sp_index : forall sp m, keyed m -> keyed (sp_index sp m).
+Proof. intros sp m K r f H. rewrite rm_get_sp_index in H. apply (K r f H). Qed.
+
 (** A database with a map's facts of some relations. *)
 Definition db_of (m : rmap) (xs : list rel) : db := norm (flat_map (fun x => rm_get m (VStr x)) xs).
 
@@ -44,6 +47,137 @@ Proof.
   - intros H. split; [exists r; split; assumption | apply (K r f H)].
   - intros [[x [Hx H]] Hfr]. rewrite <- Hfr. rewrite (K x f H). exact H.
 Qed.
+
+(** ** Sorted entries
+
+    The strata's head relations are only ever written by [rm_add] (merges
+    of sorted runs), so their lists stay sorted ([hsorted]): a maintained
+    stratum and the per-tick differences then need not sort them again. *)
+
+Definition hsorted (xs : list rel) (m : rmap) : Prop := forall x, In x xs -> StronglySorted flt (rm_get m (VStr x)).
+
+Lemma sorted_sorted_b : forall l, StronglySorted flt l -> sorted_b l = true.
+Proof.
+  induction l as [|x l IH]; intros H; [reflexivity |].
+  destruct l as [|y l]; [reflexivity |]. apply StronglySorted_inv in H as [Hs Hf].
+  inversion Hf as [| ? ? Hxy _]. unfold flt in Hxy. simpl. rewrite Hxy. apply IH, Hs.
+Qed.
+
+Lemma norm_sorted_id : forall l, StronglySorted flt l -> norm l = l.
+Proof. intros l H. unfold norm. rewrite (sorted_sorted_b l H). reflexivity. Qed.
+
+Lemma key_runs_sorted : forall key d k fs, StronglySorted flt d -> In (k, fs) (key_runs key d) -> StronglySorted flt fs.
+Proof.
+  intros key. induction d as [|f d IH]; intros k fs Hs Hin; [destruct Hin |].
+  apply StronglySorted_inv in Hs as [Hs Hf]. cbn [key_runs] in Hin.
+  destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R.
+  - destruct Hin as [Hin | []]. injection Hin as _ <-. repeat constructor.
+  - assert (H0 : StronglySorted flt fs0) by (apply (IH k0 fs0 Hs); left; reflexivity).
+    destruct (value_cmp (key f) k0); destruct Hin as [Hin | Hin];
+      try (injection Hin as _ <-; repeat constructor; fail);
+      try (apply (IH k fs Hs); first [exact Hin | right; exact Hin]).
+    injection Hin as _ <-. constructor; [exact H0 |]. apply Forall_forall. intros g Hg.
+    assert (Hgd : In g d).
+    { assert (Hk : exists fs1, In (k0, fs1) (key_runs key d) /\ In g fs1)
+        by (exists fs0; rewrite R; split; [left; reflexivity | exact Hg]).
+      exact (proj1 (proj1 (key_runs_spec key d k0 g) Hk)). }
+    apply (proj1 (Forall_forall _ _) Hf g Hgd).
+Qed.
+
+Lemma rm_merge_sorted : forall m kr k, StronglySorted flt (snd kr) -> StronglySorted flt (rm_get m k) ->
+  StronglySorted flt (rm_get (rm_merge m kr) k).
+Proof.
+  intros m [k0 fs] k Hs Ho. unfold rm_merge. cbn [fst snd]. unfold rm_get at 1. rewrite RMapF.add_o.
+  destruct (RMap.E.eq_dec k0 k) as [He | Hne].
+  - unfold RMap.E.eq, RelKeyOTF.eq in He. subst k0. cbn [fst]. apply merge_sorted; assumption.
+  - exact Ho.
+Qed.
+
+Lemma rm_add_sorted : forall fs m k, StronglySorted flt (rm_get m k) -> StronglySorted flt (rm_get (rm_add fs m) k).
+Proof.
+  intros fs m k H. unfold rm_add.
+  assert (G : forall L m, (forall k0 l, In (k0, l) L -> StronglySorted flt l) ->
+                StronglySorted flt (rm_get m k) -> StronglySorted flt (rm_get (fold_left rm_merge L m) k)).
+  { induction L as [|[k0 l] L IH]; intros m0 Hr Hm; cbn [fold_left]; [exact Hm |].
+    apply IH; [intros k1 l1 Hk; apply (Hr k1 l1); right; exact Hk |].
+    apply rm_merge_sorted; [apply (Hr k0 l); left; reflexivity | exact Hm]. }
+  apply G; [| exact H]. intros k0 l Hin. apply (key_runs_sorted rel_key (norm fs) k0 l (proj2 (norm_spec fs)) Hin).
+Qed.
+
+Lemma clear_sorted : forall rs m x, (In x rs \/ StronglySorted flt (rm_get m (VStr x))) ->
+  StronglySorted flt (rm_get (rm_clear rs m) (VStr x)).
+Proof.
+  intros rs m x H. rewrite rm_get_clear. destruct (mem x rs) eqn:E; [constructor |].
+  destruct H as [H | H]; [apply mem_iff in H; congruence | exact H].
+Qed.
+
+Lemma stratum_m_sorted : forall fuel sp m m1 k, stratum_m fuel sp m = Some m1 ->
+  StronglySorted flt (rm_get m k) -> StronglySorted flt (rm_get m1 k).
+Proof.
+  intros fuel sp m m1 k Hs H. revert Hs. unfold stratum_m. destruct (sp_own sp).
+  - destruct (saturate _ _ _); intros Hs; [| discriminate]. injection Hs as <-. apply rm_add_sorted, H.
+  - destruct fuel; intros Hs; [discriminate |]. injection Hs as <-. cbv zeta.
+    apply rm_add_sorted. rewrite rm_get_sp_index. exact H.
+Qed.
+
+(** [rm_add] of facts already sorted, without checking that they are. *)
+Definition rm_add_s (fs : db) (m : rmap) : rmap := fold_left rm_merge (key_runs rel_key fs) m.
+
+Lemma rm_add_s_eq : forall fs m, StronglySorted flt fs -> rm_add_s fs m = rm_add fs m.
+Proof. intros fs m H. unfold rm_add_s, rm_add. rewrite (norm_sorted_id fs H). reflexivity. Qed.
+
+(** Facts of one relation are one run. *)
+Lemma key_runs_one : forall h f l, (forall g, In g (f :: l) -> fst g = h) ->
+  key_runs rel_key (f :: l) = [(VStr h, f :: l)].
+Proof.
+  intros h f l. revert f. induction l as [|g l IH]; intros f H.
+  - cbn. unfold rel_key. rewrite (H f (or_introl eq_refl)). reflexivity.
+  - change (key_runs rel_key (f :: g :: l)) with
+      (match key_runs rel_key (g :: l) with
+       | (k, fs) :: rs => match value_cmp (rel_key f) k with
+                          | Eq => (k, f :: fs) :: rs
+                          | _ => (rel_key f, [f]) :: (k, fs) :: rs
+                          end
+       | [] => [(rel_key f, [f])]
+       end).
+    rewrite (IH g (fun x Hx => H x (or_intror Hx))).
+    unfold rel_key. rewrite (H f (or_introl eq_refl)), value_cmp_refl. reflexivity.
+Qed.
+
+(** A single-head stratum's new output, put in as its one run. *)
+Definition rm_out (hs : list rel) (fs : db) (m : rmap) : rmap :=
+  match uniq hs, fs with
+  | [h], _ :: _ => rm_merge m (VStr h, fs)
+  | _, _ => rm_add_s fs m
+  end.
+
+Lemma rm_out_eq : forall hs fs m, (forall f, In f fs -> In (fst f) (uniq hs)) -> rm_out hs fs m = rm_add_s fs m.
+Proof.
+  intros hs fs m H. unfold rm_out. destruct (uniq hs) as [|h [|h2 l]] eqn:E; try reflexivity.
+  destruct fs as [|f fs]; [reflexivity |].
+  unfold rm_add_s. rewrite (key_runs_one h f fs). { reflexivity. }
+  intros g Hg. specialize (H g Hg). destruct H as [H | []]. symmetry. exact H.
+Qed.
+
+(** A stratum's previous output, sorted: a single head's list as it is. *)
+Definition old_out (m : rmap) (hs : list rel) : db :=
+  match uniq hs with [h] => rfacts m h | l => norm (flat_map (rfacts m) l) end.
+
+Lemma old_out_eq : forall m hs, hsorted hs m ->
+  old_out m hs = norm (flat_map (rfacts m) (uniq hs)) /\ StronglySorted flt (old_out m hs).
+Proof.
+  intros m hs H. unfold old_out. destruct (uniq hs) as [|h [|h2 l]] eqn:E; try (split; [reflexivity | apply norm_spec]).
+  assert (Hh : StronglySorted flt (rfacts m h)) by (apply H, (proj1 (uniq_In hs h)); rewrite E; left; reflexivity).
+  cbn [flat_map]. rewrite app_nil_r, (norm_sorted_id _ Hh). split; [reflexivity | exact Hh].
+Qed.
+
+(** [ivm_out_cs] with the previous output already sorted. *)
+Definition ivm_out_cs2 (m : rmap) (rs : list rule) (On C : db) : db :=
+  fst (merge (filter (fun h => existsb (fun r => recheck_m m r h) rs) C) (fresh On C)).
+
+Lemma ivm_out_cs2_sorted : forall m rs On C, StronglySorted flt On -> StronglySorted flt C ->
+  StronglySorted flt (ivm_out_cs2 m rs On C).
+Proof. intros m rs On C Ho Hc. unfold ivm_out_cs2. apply merge_sorted; [apply sorted_filter, Hc | apply fresh_sorted, Ho]. Qed.
 
 (** ** One stratum *)
 
@@ -69,9 +203,9 @@ Fixpoint at_least {A} (n : nat) (l : list A) : bool :=
   | S n', _ :: l' => at_least n' l'
   end.
 
-(** Strata with a small previous output are cheaper to recompute than to
-    maintain. Either way gives the same map ([stratum_ivm_eq]); this only
-    chooses. *)
+(** Maintaining pays unless many facts a stratum reads changed (at least
+    [ivm_min], and one per [ivm_ratio] of its output). Either way gives the
+    same map ([stratum_ivm_eq]); this only chooses. *)
 Definition ivm_min : nat := 32.
 
 (** Maintenance pays when the stratum's previous output is large and few
@@ -99,43 +233,45 @@ Proof. intros sp. unfold sp_ivm_p, sp_ivm. rewrite pr_ivm_map. reflexivity. Qed.
 (** A maintained stratum: its candidates found once, the stratum recomputed
     when they are many (a rule reading one fact that lists many, say: each
     candidate would evaluate it again). *)
-Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (D : rset) (m : rmap) : option rmap :=
+Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (D : rset) (m : rmap)
+    (dlf : rel -> db) : option rmap :=
   if ivm_enabled && sp_ivm_p sp prs && existsb pr_join prs then
     (* the previous output, each head relation once *)
     let O := flat_map (rfacts m) (uniq (sp_heads sp)) in
-    if at_least ivm_min O then
       let m0 := rm_clear (sp_heads sp) m in
-      let m1 := rm_index (sp_ix sp) m0 in
-      let chs := filter (fun x => rs_mem x D) (sp_reads sp) in
-      let dl := dl_of P m1 chs in
-      let lim := S (Nat.div (length O) ivm_ratio) in
+      let m1 := sp_index sp m0 in
+      (* looked up through the indexes maintenance also uses *)
+      let mv := rm_index_cols (sp_vix sp) m1 in
+      let chs := filter (fun x => rs_mem x D) (uniq (sp_reads sp)) in
+      (* each changed relation's difference, as [dl1] gives it *)
+      let dl := flat_map dlf chs in
+      let lim := Nat.max (S (Nat.div (length O) ivm_ratio)) ivm_min in
       if negb (at_least lim dl) then
         if forallb pr_ivm prs then
-          let C := norm (flat_map (cand_rule_s P m1 dl chs) (sp_rules sp)) in
+          let C := norm (flat_map (cand_rule_s (cUd mv (dl_map dl chs)) dl chs) (sp_rules sp)) in
           if at_least lim C then stratum_mp fuel sp prs m0
           else
             match fuel with
             | O => None
-            | S _ => Some (rm_add (ivm_out_cs m1 (sp_rules sp) O C) m1)
+            | S _ => Some (rm_out (sp_heads sp) (ivm_out_cs2 mv (sp_rules sp) (old_out m (sp_heads sp)) C) m1)
             end
         else
           match sp_rules sp with
           | [r] =>
               match ragg r with
               | Some e =>
-                  let C := norm (cand_rule_s P m1 dl chs r) in
+                  let C := norm (cand_rule_s (cUd mv (dl_map dl chs)) dl chs r) in
                   if at_least lim C then stratum_mp fuel sp prs m0
                   else
                     match fuel with
                     | O => None
-                    | S _ => Some (rm_add (ivm_agg_out_cs m1 r e O C) m1)
+                    | S _ => Some (rm_add (ivm_agg_out_cs mv r e O C) m1)
                     end
               | None => stratum_mp fuel sp prs m0
               end
           | _ => stratum_mp fuel sp prs m0
           end
       else stratum_mp fuel sp prs m0
-    else stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)
   else stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
 
 Lemma rm_add_norm : forall nd1 nd2 m, (forall f, In f nd1 <-> In f nd2) -> rm_add nd1 m = rm_add nd2 m.
@@ -166,43 +302,51 @@ Proof.
   unfold reads_own in Ho. congruence.
 Qed.
 
-Theorem stratum_ivm_eq : forall fuel s P D m,
-  rm_wf P -> rm_wf m -> keyed P -> keyed m ->
+Theorem stratum_ivm_eq : forall fuel s P D m dlf,
+  rm_wf P -> rm_wf m -> keyed P -> keyed m -> hsorted (heads s) m -> (forall x, dlf x = dl1 P m x) ->
   (sp_ivm (splan_of s) = true ->
      consistent P (splan_of s) /\
      (forall x, In x (sp_reads (splan_of s)) -> rs_mem x D = false ->
         forall f, In f (rm_get P (VStr x)) <-> In f (rm_get m (VStr x))) /\
      (forall h f, In h (heads s) -> (In f (rm_get m (VStr h)) <-> In f (rm_get P (VStr h))))) ->
-  stratum_ivm fuel (splan_of s) (map compile_rule s) P D m =
+  stratum_ivm fuel (splan_of s) (map compile_rule s) P D m dlf =
   stratum_mp fuel (splan_of s) (map compile_rule s) (rm_clear (heads s) m).
 Proof.
-  intros fuel s P D m WP Wm KP Km Hc. unfold stratum_ivm.
+  intros fuel s P D m dlf WP Wm KP Km HSo Hdl Hc. unfold stratum_ivm.
   destruct ivm_enabled; [| reflexivity]. cbn [andb].
   change (map compile_rule s) with (map compile_rule (sp_rules (splan_of s))). rewrite sp_ivm_p_eq.
   destruct (sp_ivm (splan_of s)) eqn:Hiv; [| reflexivity]. cbn [andb].
   destruct (existsb pr_join _); [| reflexivity]. cbv zeta.
-  destruct (at_least ivm_min _); [| reflexivity].
   destruct (negb (at_least _ _)); [| reflexivity].
   rewrite pr_ivm_map.
   destruct (Hc eq_refl) as [Hcons [Hsame Hheads]]. clear Hc.
   unfold sp_ivm in Hiv. apply andb_true_iff in Hiv as [Hown Hok]. apply negb_true_iff in Hown.
   cbn [sp_own sp_rules sp_heads sp_reads sp_ix splan_of] in *.
-  assert (W1 : rm_wf (rm_index (rules_ix_rels s) (rm_clear (heads s) m))) by (apply rm_wf_index, rm_wf_clear, Wm).
-  assert (K1 : keyed (rm_index (rules_ix_rels s) (rm_clear (heads s) m))) by (apply keyed_index, keyed_clear, Km).
+  assert (W1 : rm_wf (sp_index (splan_of s) (rm_clear (heads s) m))) by (apply rm_wf_sp_index, rm_wf_clear, Wm).
+  assert (K1 : keyed (sp_index (splan_of s) (rm_clear (heads s) m))) by (apply keyed_sp_index, keyed_clear, Km).
   set (reads := flat_map (fun r => body_rels (body r)) s) in *.
-  set (m1 := rm_index (rules_ix_rels s) (rm_clear (heads s) m)) in *.
-  set (chs := filter (fun x => rs_mem x D) reads) in *.
+  set (m1 := sp_index (splan_of s) (rm_clear (heads s) m)) in *.
+  set (mv := rm_index_cols (sp_vix (splan_of s)) m1) in *.
+  assert (Wv : rm_wf mv) by (apply rm_wf_index_cols, W1).
+  assert (Hmv : forall k, rm_get mv k = rm_get m1 k) by (intros k; apply rm_get_index_cols).
+  set (chs := filter (fun x => rs_mem x D) (uniq reads)) in *.
   assert (Hm1 : forall x, In x reads -> rm_get m1 (VStr x) = rm_get m (VStr x)).
-  { intros x Hx. unfold m1. rewrite rm_get_index, rm_get_clear.
+  { intros x Hx. unfold m1. rewrite rm_get_sp_index, rm_get_clear.
     destruct (mem x (heads s)) eqn:E; [| reflexivity]. exfalso. apply (reads_not_heads s x Hown Hx), mem_iff, E. }
+  assert (Hm1v : forall x, In x reads -> rm_get mv (VStr x) = rm_get m (VStr x)) by (intros x Hx; rewrite Hmv; apply Hm1, Hx).
   set (dnew := db_of m1 reads). set (dold := db_of P reads).
   assert (An : agree_on (fun x => In x reads) m1 dnew) by (apply db_of_agree, K1).
+  assert (Anv : agree_on (fun x => In x reads) mv dnew) by (intros x f Hx; rewrite Hmv; apply An, Hx).
   assert (Ao : agree_on (fun x => In x reads) P dold) by (apply db_of_agree, KP).
   assert (Hq : forall r x, In r s -> In x (body_rels (body r)) -> In x reads) by (intros r x Hr Hx; apply in_flat_map; eauto).
-  assert (Hch : forall x, In x chs -> In x reads) by (intros x Hx; apply filter_In in Hx; apply Hx).
-  assert (Hsm : forall x f', In x reads -> ~ In x chs -> (In f' (rm_get P (VStr x)) <-> In f' (rm_get m1 (VStr x)))).
-  { intros x f' Hx Hn. rewrite Hm1 by exact Hx. apply Hsame; [exact Hx |].
-    destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. auto. }
+  assert (Hch : forall x, In x chs -> In x reads) by (intros x Hx; apply filter_In in Hx; apply uniq_In, Hx).
+  assert (Edl : flat_map dlf chs = dl_of P mv chs).
+  { rewrite dl_of_dl1. apply flat_map_ext_in. intros x Hx. rewrite Hdl. unfold dl1.
+    rewrite (Hm1v x (Hch x Hx)). reflexivity. }
+  rewrite Edl.
+  assert (Hsm : forall x f', In x reads -> ~ In x chs -> (In f' (rm_get P (VStr x)) <-> In f' (rm_get mv (VStr x)))).
+  { intros x f' Hx Hn. rewrite Hm1v by exact Hx. apply Hsame; [exact Hx |].
+    destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. split; [apply uniq_In, Hx | exact E]. }
   assert (HOall : forall f', In f' (flat_map (rfacts m) (uniq (heads s))) <-> In f' (flat_map (rule_out dold) s)).
   { intros f'. transitivity (In f' (flat_map (rfacts P) (heads s))); [| exact (Hcons f')]. rewrite !in_flat_map. unfold rfacts.
     split; intros [h [Hh Hf]]; exists h.
@@ -218,10 +362,25 @@ Proof.
   - destruct (at_least _ _); [reflexivity |].
     unfold stratum_mp. cbn [sp_own splan_of]. rewrite Hown.
     destruct fuel as [|fuel']; [reflexivity |]. f_equal.
-    apply rm_add_norm. intros f.
-    change (In f (ivm_out_m P m1 chs s (flat_map (rfacts m) (uniq (heads s)))) <->
+    destruct (old_out_eq m (heads s) HSo) as [Eo So].
+    rewrite Eo.
+    assert (Hout : forall f, In f (ivm_out_cs2 mv s (norm (flat_map (rfacts m) (uniq (heads s))))
+                                  (norm (flat_map (cand_rule_s (cUd mv (dl_map (dl_of P mv chs) chs)) (dl_of P mv chs) chs) s)))
+                             <-> In f (flat_map (plan_out m1) (map compile_rule s))).
+    { intros f.
+      change (In f (ivm_out_m P mv chs s (flat_map (rfacts m) (uniq (heads s)))) <->
+              In f (flat_map (plan_out m1) (map compile_rule s))).
+      rewrite (ivm_m_spec s P mv dold dnew reads chs _ Hall WP Wv Ao Anv Hq Hch Hsm HOall).
+      symmetry. apply Hfin. }
+    rewrite rm_out_eq.
+    2: { intros f Hf. apply Hout, Hfin in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
+         apply rule_out_iff, apply_rule_head in Hf. rewrite Hf. apply uniq_In, in_heads, Hr. }
+    rewrite <- Eo.
+    rewrite rm_add_s_eq by (apply ivm_out_cs2_sorted; [exact So | apply norm_spec]).
+    rewrite Eo. apply rm_add_norm. intros f.
+    change (In f (ivm_out_m P mv chs s (flat_map (rfacts m) (uniq (heads s)))) <->
             In f (flat_map (plan_out m1) (map compile_rule s))).
-    rewrite (ivm_m_spec s P m1 dold dnew reads chs _ Hall WP W1 Ao An Hq Hch Hsm HOall).
+    rewrite (ivm_m_spec s P mv dold dnew reads chs _ Hall WP Wv Ao Anv Hq Hch Hsm HOall).
     symmetry. apply Hfin.
   - cbn [orb] in Hok.
     assert (Hone : exists r, s = [r] /\ ivm_agg_ok r = true).
@@ -235,9 +394,9 @@ Proof.
     unfold stratum_mp. cbn [sp_own splan_of]. rewrite Hown.
     destruct fuel as [|fuel']; [reflexivity |]. f_equal.
     apply rm_add_norm. intros f.
-    change (In f (ivm_agg_out_m P m1 chs r e (flat_map (rfacts m) (uniq (heads [r])))) <->
+    change (In f (ivm_agg_out_m P mv chs r e (flat_map (rfacts m) (uniq (heads [r])))) <->
             In f (flat_map (plan_out m1) (map compile_rule [r]))).
-    rewrite (ivm_agg_m_spec r e P m1 dold dnew reads chs _ Hokr He WP W1 Ao An
+    rewrite (ivm_agg_m_spec r e P mv dold dnew reads chs _ Hokr He WP Wv Ao Anv
                (fun x Hx => Hq r x (or_introl eq_refl) Hx) Hch Hsm).
     + rewrite Hfin. cbn [flat_map]. rewrite app_nil_r. reflexivity.
     + intros f'. rewrite HOall. cbn [flat_map]. rewrite app_nil_r. reflexivity.
@@ -323,19 +482,88 @@ Qed.
 
 (** ** All strata *)
 
-Fixpoint run_strata_ivm (fuel : nat) (sps : list (splan * list prule)) (D : rset) (P m : rmap) : option rmap :=
+(** The differences of relations worked out this tick, by relation. *)
+Fixpoint cfind (x : rel) (c : list (rel * db)) : option db :=
+  match c with
+  | [] => None
+  | (y, d) :: c' => if String.eqb x y then Some d else cfind x c'
+  end.
+
+Definition cdl (P m : rmap) (c : list (rel * db)) (x : rel) : db :=
+  match cfind x c with Some d => d | None => dl1 P m x end.
+
+(** [dl1] of a relation whose lists are sorted in both maps (a stratum's
+    head), without checking that they are. *)
+Definition dl1s (P m : rmap) (x : rel) : db :=
+  let o := rm_get P (VStr x) in let n := rm_get m (VStr x) in fresh o n ++ fresh n o.
+
+Lemma dl1s_eq : forall P m x, StronglySorted flt (rm_get P (VStr x)) -> StronglySorted flt (rm_get m (VStr x)) ->
+  dl1s P m x = dl1 P m x.
+Proof. intros P m x H1 H2. unfold dl1s, dl1. rewrite (norm_sorted_id _ H1), (norm_sorted_id _ H2). reflexivity. Qed.
+
+(** The strata, each changed relation's difference worked out once, when
+    its stratum makes it ([c]), for the strata that read it. *)
+(** The cache of differences after a stratum: the differences of the heads
+    it changed, in front (only with IVM on; off, nothing reads it). *)
+Definition cache_next (P m1 : rmap) (ch : list rel) (c : list (rel * db)) : list (rel * db) :=
+  if ivm_enabled then map (fun h => (h, dl1s P m1 h)) (uniq ch) ++ c else [].
+
+Fixpoint run_strata_ivm (fuel : nat) (sps : list (splan * list prule)) (D : rset) (P m : rmap)
+    (c : list (rel * db)) : option rmap :=
   match sps with
   | [] => Some m
   | (sp, prs) :: sps' =>
       if dirty_in (Some D) (sp_reads sp) then
-        match stratum_ivm fuel sp prs P D m with
+        match stratum_ivm fuel sp prs P D m (cdl P m c) with
         | Some m1 =>
             let ch := filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp) in
-            run_strata_ivm fuel sps' (rs_add_all ch D) P m1
+            run_strata_ivm fuel sps' (rs_add_all ch D) P m1 (cache_next P m1 ch c)
         | None => None
         end
-      else run_strata_ivm fuel sps' D P m
+      else run_strata_ivm fuel sps' D P m c
   end.
+
+Definition cache_ok (P m : rmap) (c : list (rel * db)) : Prop := forall x d, cfind x c = Some d -> d = dl1 P m x.
+
+Lemma cdl_ok : forall P m c, cache_ok P m c -> forall x, cdl P m c x = dl1 P m x.
+Proof. intros P m c H x. unfold cdl. destruct (cfind x c) as [d|] eqn:E; [exact (H x d E) | reflexivity]. Qed.
+
+Lemma cfind_app : forall x c1 c2, cfind x (c1 ++ c2) = match cfind x c1 with Some d => Some d | None => cfind x c2 end.
+Proof. intros x c1 c2. induction c1 as [|[y d] c1 IH]; [reflexivity |]. cbn. destruct (String.eqb x y); [reflexivity | exact IH]. Qed.
+
+Lemma cfind_map : forall x g l d, cfind x (map (fun h => (h, g h)) l) = Some d -> d = g x /\ In x l.
+Proof.
+  intros x g l d. induction l as [|h l IH]; [discriminate |]. cbn. destruct (String.eqb x h) eqn:E.
+  - apply String.eqb_eq in E. subst h. intros H. injection H as <-. split; [reflexivity | left; reflexivity].
+  - intros H. destruct (IH H) as [H1 H2]. split; [exact H1 | right; exact H2].
+Qed.
+
+Lemma cfind_map_none : forall x g l, cfind x (map (fun h => (h, g h)) l) = None -> ~ In x l.
+Proof.
+  intros x g l. induction l as [|h l IH]; [intros _ [] |]. cbn. destruct (String.eqb x h) eqn:E; [discriminate |].
+  intros H [C | C]; [subst h; rewrite String.eqb_refl in E; discriminate | exact (IH H C)].
+Qed.
+
+(** The cache after a stratum: what it made is new, the rest unchanged. *)
+Lemma cache_step : forall P m m1 c hs g, cache_ok P m c ->
+  (forall x, ~ In x hs -> forall f, In f (rm_get m1 (VStr x)) <-> In f (rm_get m (VStr x))) ->
+  (forall h, In h hs -> g h = dl1 P m1 h) ->
+  cache_ok P m1 (map (fun h => (h, g h)) (uniq (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) hs)) ++ c).
+Proof.
+  intros P m m1 c hs g Hc Hf Hg x d H. rewrite cfind_app in H.
+  destruct (cfind x (map (fun h => (h, g h)) _)) as [d1|] eqn:E1.
+  - injection H as <-. destruct (cfind_map x g _ d1 E1) as [-> Hx]. apply Hg.
+    apply (proj1 (uniq_In _ _)) in Hx. apply filter_In in Hx. exact (proj1 Hx).
+  - apply cfind_map_none in E1. rewrite (Hc x d H). unfold dl1.
+    assert (Hn : norm (rm_get m (VStr x)) = norm (rm_get m1 (VStr x))).
+    { destruct (in_dec string_dec x hs) as [Hx | Hx].
+      - assert (Ht : facts_eqb (rfacts m x) (rfacts m1 x) = true).
+        { destruct (facts_eqb (rfacts m x) (rfacts m1 x)) eqn:Ee; [reflexivity |].
+          exfalso. apply E1, uniq_In, filter_In. rewrite Ee. auto. }
+        apply facts_eqb_eq in Ht. unfold rfacts in Ht. rewrite Ht. reflexivity.
+      - apply norm_ext. intros f. symmetry. exact (Hf x Hx f). }
+    rewrite Hn. reflexivity.
+Qed.
 
 Definition srels (ss : list (list rule)) (x : rel) : Prop :=
   In x (flat_map heads ss) \/ In x (flat_map (fun s => flat_map (fun r => body_rels (body r)) s) ss).
@@ -387,30 +615,69 @@ Proof.
     + rewrite (F1 x Hxs). exact (Hx x Hrel HD0 f).
 Qed.
 
-Theorem run_strata_ivm_eq : forall fuel ss nh D P m, strata_sep ss nh = true -> inv_r P D m ss ->
-  run_strata_ivm fuel (plans_of (map splan_of ss)) D P m = run_strata_cp fuel (plans_of (map splan_of ss)) (Some D) m.
+Theorem run_strata_ivm_eq_c : forall fuel ss nh D P m c, strata_sep ss nh = true -> inv_r P D m ss ->
+  hsorted (flat_map heads ss) P -> hsorted (flat_map heads ss) m -> cache_ok P m c ->
+  run_strata_ivm fuel (plans_of (map splan_of ss)) D P m c = run_strata_cp fuel (plans_of (map splan_of ss)) (Some D) m.
 Proof.
-  intros fuel ss nh. induction ss as [|s ss IH]; intros D P m Hsep Hinv; [reflexivity |].
+  intros fuel ss nh. induction ss as [|s ss IH]; intros D P m c Hsep Hinv HSP HSm Hca; [reflexivity |].
   cbn [map plans_of run_strata_ivm run_strata_cp]. fold (plans_of (map splan_of ss)).
   replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) by reflexivity.
   destruct (strata_sep_cons s ss nh Hsep) as [Hsh [Hsr Hsep']].
   pose proof Hinv as [WP [Wm [KP [Km [Hc [Hh Hx]]]]]].
   destruct (dirty_in (Some D) (sp_reads (splan_of s))) eqn:Hdi.
-  - rewrite (stratum_ivm_eq fuel s P D m WP Wm KP Km).
+  - assert (HSo : hsorted (heads s) m) by (intros y Hy; apply HSm; cbn [flat_map]; apply in_app_iff; left; exact Hy).
+    rewrite (stratum_ivm_eq fuel s P D m (cdl P m c) WP Wm KP Km HSo (cdl_ok P m c Hca)).
     + replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) by reflexivity.
       rewrite stratum_mp_eq.
       destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| reflexivity].
-      apply (IH _ P m1 Hsep'). exact (inv_r_step fuel s ss nh P D m m1 Hsep Hinv Hs).
+      assert (HS1 : forall y, In y (heads s) \/ In y (flat_map heads ss) -> StronglySorted flt (rm_get m1 (VStr y))).
+      { intros y Hy. apply (stratum_m_sorted fuel (splan_of s) (rm_clear (heads s) m) m1 (VStr y) Hs).
+        apply clear_sorted. destruct Hy as [Hy | Hy]; [left; exact Hy |].
+        right. apply HSm. cbn [flat_map]. apply in_app_iff. right. exact Hy. }
+      apply (IH _ P m1 _ Hsep'); [exact (inv_r_step fuel s ss nh P D m m1 Hsep Hinv Hs) | | |].
+      * intros y Hy. apply HSP. cbn [flat_map]. apply in_app_iff. right. exact Hy.
+      * intros y Hy. apply HS1. right. exact Hy.
+      * destruct (stratum_step fuel s m m1 Wm Km Hs) as [_ [_ [Hfr _]]].
+        unfold cache_next. destruct ivm_enabled; [| intros x d Hxd; discriminate Hxd].
+        apply (cache_step P m m1 c (sp_heads (splan_of s)) (dl1s P m1) Hca Hfr).
+        intros h Hh0. apply dl1s_eq; [apply HSP; cbn [flat_map]; apply in_app_iff; left; exact Hh0 | apply HS1; left; exact Hh0].
     + intros Hiv. split; [apply Hc; [left; reflexivity | exact Hiv] |]. split.
       * intros x Hxr HD f. symmetry. apply Hx.
         -- right. cbn [flat_map]. apply in_app_iff. left. exact Hxr.
         -- intros C. apply rs_mem_spec in C. congruence.
       * intros h f Hh'. apply Hx; [left; cbn [flat_map]; apply in_app_iff; left; exact Hh' |].
         apply Hh. cbn [flat_map]. apply in_app_iff. left. exact Hh'.
-  - apply (IH D P m Hsep'). split; [exact WP |]. split; [exact Wm |]. split; [exact KP |]. split; [exact Km |].
+  - apply (IH D P m c Hsep'); [| intros y Hy; apply HSP; cbn [flat_map]; apply in_app_iff; right; exact Hy
+                              | intros y Hy; apply HSm; cbn [flat_map]; apply in_app_iff; right; exact Hy | exact Hca].
+    split; [exact WP |]. split; [exact Wm |]. split; [exact KP |]. split; [exact Km |].
     split; [intros s' Hs' Hi; apply Hc; [right; exact Hs' | exact Hi] |].
     split; [intros x Hx'; apply Hh; cbn [flat_map]; apply in_app_iff; right; exact Hx' |].
     intros x Hx' HD. apply Hx; [| exact HD]. unfold srels in *. cbn [flat_map]. rewrite !in_app_iff. tauto.
+Qed.
+
+Theorem run_strata_ivm_eq : forall fuel ss nh D P m, strata_sep ss nh = true -> inv_r P D m ss ->
+  hsorted (flat_map heads ss) P -> hsorted (flat_map heads ss) m ->
+  run_strata_ivm fuel (plans_of (map splan_of ss)) D P m [] = run_strata_cp fuel (plans_of (map splan_of ss)) (Some D) m.
+Proof.
+  intros fuel ss nh D P m Hsep Hinv HSP HSm. apply (run_strata_ivm_eq_c fuel ss nh D P m [] Hsep Hinv HSP HSm).
+  intros x d H. discriminate.
+Qed.
+
+(** The strata keep a relation's list sorted. *)
+Lemma run_sorted : forall fuel ss Dopt m mf x, run_strata_cp fuel (plans_of (map splan_of ss)) Dopt m = Some mf ->
+  StronglySorted flt (rm_get m (VStr x)) -> StronglySorted flt (rm_get mf (VStr x)).
+Proof.
+  intros fuel ss. induction ss as [|s ss IH]; intros Dopt m mf x Hr H.
+  { cbn in Hr. injection Hr as <-. exact H. }
+  cbn [map plans_of run_strata_cp] in Hr. fold (plans_of (map splan_of ss)) in Hr.
+  replace (map compile_rule (sp_rules (splan_of s))) with (map compile_rule s) in Hr by reflexivity.
+  destruct (dirty_in Dopt (sp_reads (splan_of s))).
+  - replace (rm_clear (sp_heads (splan_of s)) m) with (rm_clear (heads s) m) in Hr by reflexivity.
+    rewrite stratum_mp_eq in Hr.
+    destruct (stratum_m fuel (splan_of s) (rm_clear (heads s) m)) as [m1|] eqn:Hs; [| discriminate].
+    apply (IH _ m1 mf x Hr). apply (stratum_m_sorted fuel (splan_of s) (rm_clear (heads s) m) m1 (VStr x) Hs).
+    apply clear_sorted. right. exact H.
+  - exact (IH _ m mf x Hr H).
 Qed.
 
 (** After the strata, the final map is a model of every maintained stratum:
@@ -707,18 +974,18 @@ Definition ds_of (rd : rdmap) (D : rset) : NatSet.t :=
   RSet.fold (fun v ds => match v with VStr x => ds_add1 rd x ds | _ => ds end) D NatSet.empty.
 
 Fixpoint run_strata_ivm_r (fuel : nat) (rd : rdmap) (i : nat) (sps : list (splan * list prule))
-    (DS : NatSet.t) (D : rset) (P m : rmap) : option rmap :=
+    (DS : NatSet.t) (D : rset) (P m : rmap) (c : list (rel * db)) : option rmap :=
   match sps with
   | [] => Some m
   | (sp, prs) :: sps' =>
       if NatSet.mem i DS then
-        match stratum_ivm fuel sp prs P D m with
+        match stratum_ivm fuel sp prs P D m (cdl P m c) with
         | Some m1 =>
             let ch := filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp) in
-            run_strata_ivm_r fuel rd (S i) sps' (ds_add rd ch DS) (rs_add_all ch D) P m1
+            run_strata_ivm_r fuel rd (S i) sps' (ds_add rd ch DS) (rs_add_all ch D) P m1 (cache_next P m1 ch c)
         | None => None
         end
-      else run_strata_ivm_r fuel rd (S i) sps' DS D P m
+      else run_strata_ivm_r fuel rd (S i) sps' DS D P m c
   end.
 
 Lemma ds_add1_spec : forall rd x ds j, NatSet.In j (ds_add1 rd x ds) <-> NatSet.In j ds \/ In j (rd_get rd x).
@@ -757,13 +1024,13 @@ Proof.
     apply RSet.elements_spec1 in Hx. apply SetoidList.InA_alt in Hx as [y [-> Hy]]. exact Hy.
 Qed.
 
-Lemma run_strata_ivm_r_eq : forall fuel rd sps i DS D P m,
+Lemma run_strata_ivm_r_eq : forall fuel rd sps i DS D P m c,
   (forall k e x, nth_error sps k = Some e -> (In (i + k) (rd_get rd x) <-> In x (sp_reads (fst e)))) ->
   (forall k e, nth_error sps k = Some e ->
      (NatSet.In (i + k) DS <-> exists x, RSet.In (VStr x) D /\ In x (sp_reads (fst e)))) ->
-  run_strata_ivm_r fuel rd i sps DS D P m = run_strata_ivm fuel sps D P m.
+  run_strata_ivm_r fuel rd i sps DS D P m c = run_strata_ivm fuel sps D P m c.
 Proof.
-  intros fuel rd. induction sps as [|[sp prs] sps IH]; intros i DS D P m Hrd Hds; [reflexivity |].
+  intros fuel rd. induction sps as [|[sp prs] sps IH]; intros i DS D P m c Hrd Hds; [reflexivity |].
   cbn [run_strata_ivm_r run_strata_ivm].
   assert (Hm : NatSet.mem i DS = dirty_in (@Some rset D) (sp_reads sp)).
   { cbn [dirty_in]. specialize (Hds 0 (sp, prs) eq_refl). rewrite <- plus_n_O in Hds. cbn [fst] in Hds.
@@ -775,7 +1042,7 @@ Proof.
   assert (Hrd' : forall k e x, nth_error sps k = Some e -> (In (S i + k) (rd_get rd x) <-> In x (sp_reads (fst e)))).
   { intros k e x Hk. replace (S i + k) with (i + S k) by lia. apply (Hrd (S k)). exact Hk. }
   destruct (dirty_in (@Some rset D) (sp_reads sp)).
-  - destruct (stratum_ivm fuel sp prs P D m) as [m1|]; [| reflexivity].
+  - destruct (stratum_ivm fuel sp prs P D m (cdl P m c)) as [m1|]; [| reflexivity].
     apply IH; [exact Hrd' |]. intros k e Hk.
     rewrite ds_add_spec. replace (S i + k) with (i + S k) by lia. rewrite (Hds (S k) e Hk). split.
     + intros [[x [HD Hx]] | [x [Hx Hj]]].
@@ -786,10 +1053,10 @@ Proof.
   - apply IH; [exact Hrd' |]. intros k e Hk. replace (S i + k) with (i + S k) by lia. apply (Hds (S k) e Hk).
 Qed.
 
-Theorem run_strata_ivm_r_top : forall fuel sps D P m,
-  run_strata_ivm_r fuel (readers_of sps) 0 sps (ds_of (readers_of sps) D) D P m = run_strata_ivm fuel sps D P m.
+Theorem run_strata_ivm_r_top : forall fuel sps D P m c,
+  run_strata_ivm_r fuel (readers_of sps) 0 sps (ds_of (readers_of sps) D) D P m c = run_strata_ivm fuel sps D P m c.
 Proof.
-  intros fuel sps D P m. apply run_strata_ivm_r_eq.
+  intros fuel sps D P m c. apply run_strata_ivm_r_eq.
   - intros k e x Hk. change (0 + k) with k. rewrite readers_of_spec. split.
     + intros [e' [He' Hx]]. rewrite Hk in He'. injection He' as <-. exact Hx.
     + intros Hx. exists e. auto.
@@ -819,7 +1086,7 @@ Definition citick_go_ivm (cp : cplan) (Po : option rmap) (fuel : nat) (ps : psta
   let m := rm_add inputs (ps_map ps) in
   let dirty := option_map (fun ch => rs_of (irs ++ ch)) (ps_dirty ps) in
   match (match Po, dirty with
-         | Some P, Some D => run_strata_ivm_r fuel (cp_rd cp) 0 (cp_strata cp) (ds_of (cp_rd cp) D) D P m
+         | Some P, Some D => run_strata_ivm_r fuel (cp_rd cp) 0 (cp_strata cp) (ds_of (cp_rd cp) D) D P m []
          | _, _ => run_strata_cp fuel (cp_strata cp) dirty m
          end) with
   | Some mf =>
@@ -861,16 +1128,34 @@ Definition cinv (p : prog) (P : rmap) (ps : pstate) : Prop :=
       (forall x, srels (strata p) x -> ~ In x ch ->
          forall f, In f (rm_get (ps_map ps) (VStr x)) <-> In f (rm_get P (VStr x))) /\
       (forall x, In x (ip_nh (iplan_of p)) -> ~ In x ch ->
-         rel_delta (rm_index (ip_nix (iplan_of p)) P) (nplan_of (next_rules p) x) = ([], []))
+         rel_delta (rm_index (ip_nix (iplan_of p)) P) (nplan_of (next_rules p) x) = ([], [])) /\
+      hsorted (flat_map heads (strata p)) P /\ hsorted (flat_map heads (strata p)) (ps_map ps)
   | None => True
   end.
+
+(** The strata's heads are sorted at the start of a tick. *)
+Lemma tick_hsorted : forall p P ps inputs ch, cinv p P ps -> ps_dirty ps = Some ch ->
+  hsorted (flat_map heads (strata p)) P /\ hsorted (flat_map heads (strata p)) (rm_add inputs (ps_map ps)).
+Proof.
+  intros p P ps inputs ch [_ [_ Hc]] Hd. rewrite Hd in Hc. destruct Hc as [_ [_ [_ [_ [_ [_ [HP Hm]]]]]]].
+  split; [exact HP |]. intros x Hx. apply rm_add_sorted, Hm, Hx.
+Qed.
+
+Lemma ps_heads_sorted : forall p P ps, cinv p P ps ->
+  (ps_dirty ps = None -> forall x, In x (flat_map heads (strata p)) -> rfacts (ps_map ps) x = []) ->
+  hsorted (flat_map heads (strata p)) (ps_map ps).
+Proof.
+  intros p P ps [_ [_ Hc]] Hb x Hx. revert Hc Hb. destruct (ps_dirty ps) as [ch|]; intros Hc Hb.
+  - destruct Hc as [_ [_ [_ [_ [_ [_ [_ Hm]]]]]]]. exact (Hm x Hx).
+  - pose proof (Hb eq_refl x Hx) as E. unfold rfacts in E. rewrite E. constructor.
+Qed.
 
 (** The relations [nskip] skips have an empty delta. *)
 Lemma skip_sound : forall p P ps chp mf x, cinv p P ps -> ps_dirty ps = Some chp -> rm_wf mf -> keyed mf ->
   In x (ip_nh (iplan_of p)) -> skip_q P chp mf (nplan_of (next_rules p) x) = true ->
   rel_delta (rm_index (ip_nix (iplan_of p)) mf) (nplan_of (next_rules p) x) = ([], []).
 Proof.
-  intros p P ps chp mf x [_ [_ Hc]] Hd W K Hx Hq. rewrite Hd in Hc. destruct Hc as [WP [KP [_ [_ [_ Hn]]]]].
+  intros p P ps chp mf x [_ [_ Hc]] Hd W K Hx Hq. rewrite Hd in Hc. destruct Hc as [WP [KP [_ [_ [_ [Hn _]]]]]].
   unfold skip_q in Hq. destruct (np_mode (nplan_of (next_rules p) x)); try discriminate.
   apply andb_true_iff in Hq as [Hm Hq]. apply negb_true_iff in Hm. rewrite forallb_forall in Hq.
   apply (rel_delta_nil (next_rules p) x _ (rm_index (ip_nix (iplan_of p)) P)).
@@ -949,12 +1234,14 @@ Proof.
   2: { destruct (itick_full (iplan_of p) fuel ps inputs) as [[[[? ?] ?] ?]|]; reflexivity. }
   unfold citick_go_ivm, citick_go. cbn [cp_ip cp_strata cp_rd cp_next cplan_of].
   assert (Hrun : match Po, option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps) with
-                 | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (ip_strata (iplan_of p)))) 0 (plans_of (ip_strata (iplan_of p))) (ds_of (readers_of (plans_of (ip_strata (iplan_of p)))) D) D P (rm_add inputs (ps_map ps))
+                 | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (ip_strata (iplan_of p)))) 0 (plans_of (ip_strata (iplan_of p))) (ds_of (readers_of (plans_of (ip_strata (iplan_of p)))) D) D P (rm_add inputs (ps_map ps)) []
                  | _, _ => run_strata_cp fuel (plans_of (ip_strata (iplan_of p))) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))
                  end = run_strata_cp fuel (plans_of (ip_strata (iplan_of p))) (option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)) (rm_add inputs (ps_map ps))).
   { destruct Po as [P|]; [| reflexivity]. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map].
     destruct (itick_ok_parts p ps inputs Hok) as [Hsep _]. rewrite run_strata_ivm_r_top.
-    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep);
+      [exact (tick_inv_r p P ps inputs ch Hok HP Hd) | exact (proj1 (tick_hsorted p P ps inputs ch HP Hd))
+      | exact (proj2 (tick_hsorted p P ps inputs ch HP Hd))]. }
   rewrite Hrun.
   destruct (run_strata_cp _ _ _ _) as [mf|] eqn:Hr; [| reflexivity].
   assert (HQ : match Po with Some P => cinv p P ps /\ rm_wf mf /\ keyed mf | None => True end).
@@ -984,11 +1271,13 @@ Proof.
   assert (K0 : keyed m) by (apply keyed_add; assumption).
   set (dirty := option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)).
   assert (Hrun_eq : match Po, dirty with
-                    | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (map splan_of (strata p)))) 0 (plans_of (map splan_of (strata p))) (ds_of (readers_of (plans_of (map splan_of (strata p)))) D) D P m
+                    | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (map splan_of (strata p)))) 0 (plans_of (map splan_of (strata p))) (ds_of (readers_of (plans_of (map splan_of (strata p)))) D) D P m []
                     | _, _ => run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m
                     end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
   { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map]. rewrite run_strata_ivm_r_top.
-    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep);
+      [exact (tick_inv_r p P ps inputs ch Hok HP Hd) | exact (proj1 (tick_hsorted p P ps inputs ch HP Hd))
+      | exact (proj2 (tick_hsorted p P ps inputs ch HP Hd))]. }
   unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cp_next cplan_of] in Hg.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].
@@ -1010,9 +1299,14 @@ Proof.
   assert (K1 : keyed m1) by (apply keyed_index, Kf).
   assert (W1 : rm_wf m1) by (apply rm_wf_index, Wf).
   destruct (next_fold_props (next_rules p) m1 nh m1 [] [] [] m2 ad rm ch K1 Hn) as [_ [Cn [Fn [Wn Kn]]]].
+  assert (HSps : hsorted (flat_map heads (strata p)) (ps_map ps)).
+  { destruct Po as [P|]; [exact (ps_heads_sorted p P ps HP Hbase) |].
+    intros x Hx. pose proof (Hbase (HPo eq_refl) x Hx) as E. unfold rfacts in E. rewrite E. constructor. }
+  assert (HSf : hsorted (flat_map heads (strata p)) mf').
+  { intros x Hx. apply (run_sorted fuel (strata p) dirty m mf' x Hr). apply rm_add_sorted, HSps, Hx. }
   unfold cinv. cbn [ps_map ps_dirty].
   split; [apply rm_wf_clear, Wn, W1 |]. split; [apply keyed_clear, Kn, K1 |].
-  split; [exact Wf |]. split; [exact Kf |]. split; [exact Cf |]. split; [| split].
+  split; [exact Wf |]. split; [exact Kf |]. split; [exact Cf |]. split; [| split; [| split; [| split]]].
   - intros x Hx Hh. apply in_app_iff in Hx as [Hx | Hx].
     + unfold junk_of in Hx. destruct (ps_dirty ps) eqn:Hd; [destruct Hx |].
       apply filter_In in Hx as [_ Hx]. apply andb_true_iff in Hx as [_ Hx].
@@ -1027,6 +1321,10 @@ Proof.
       unfold m1. rewrite rm_get_index. reflexivity.
   - intros x Hx Hc. apply (next_ch_nil (next_rules p) m1 nh m1 [] [] [] m2 ad rm ch K1 Hn x Hx).
     intros C. apply Hc, in_app_iff. right. apply in_app_iff. left. exact C.
+  - exact HSf.
+  - intros x Hx. apply clear_sorted. right.
+    rewrite Fn by (intros C; destruct (Cn x C) as [[] | C']; apply (strata_sep_nh _ _ _ Hsep Hx), C').
+    unfold m1. rewrite rm_get_index. apply HSf, Hx.
 Qed.
 
 
@@ -1050,11 +1348,13 @@ Proof.
   assert (K0 : keyed m) by (apply keyed_add; assumption).
   set (dirty := option_map (fun ch => rs_of (fact_rels inputs ++ ch)) (ps_dirty ps)).
   assert (Hrun_eq : match Po, dirty with
-                    | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (map splan_of (strata p)))) 0 (plans_of (map splan_of (strata p))) (ds_of (readers_of (plans_of (map splan_of (strata p)))) D) D P m
+                    | Some P, Some D => run_strata_ivm_r fuel (readers_of (plans_of (map splan_of (strata p)))) 0 (plans_of (map splan_of (strata p))) (ds_of (readers_of (plans_of (map splan_of (strata p)))) D) D P m []
                     | _, _ => run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m
                     end = run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m).
   { destruct Po as [P|]; [| reflexivity]. unfold dirty. destruct (ps_dirty ps) as [ch|] eqn:Hd; [| reflexivity]. cbn [option_map]. rewrite run_strata_ivm_r_top.
-    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep). exact (tick_inv_r p P ps inputs ch Hok HP Hd). }
+    apply (run_strata_ivm_eq fuel (strata p) _ _ P _ Hsep);
+      [exact (tick_inv_r p P ps inputs ch Hok HP Hd) | exact (proj1 (tick_hsorted p P ps inputs ch HP Hd))
+      | exact (proj2 (tick_hsorted p P ps inputs ch HP Hd))]. }
   unfold citick_go_ivm in Hg. cbn [cp_ip cp_strata cp_rd cp_next cplan_of] in Hg.
   change (ip_strata (iplan_of p)) with (map splan_of (strata p)) in Hg. fold m dirty in Hg. rewrite Hrun_eq in Hg.
   destruct (run_strata_cp fuel (plans_of (map splan_of (strata p))) dirty m) as [mf'|] eqn:Hr; [| discriminate].

@@ -2,6 +2,7 @@
 module C = Oc_core
 
 let z n = C.VInt (Z.of_int n)
+let compiled ce_t = { C.ce_t; ce_f = C.ccompile ce_t }
 let point id x y = ("point", [z id; C.VInt x; C.VInt y])
 let check what ok = if not ok then failwith ("grid: " ^ what)
 
@@ -71,8 +72,8 @@ let () =
 
   (* Unsupported bound expressions keep the reference scan. *)
   let unsafe = [C.RScan ("point", Some ([point 1 Z.zero Z.one], None), C.KNone, [C.OBind; C.OBind; C.OBind]);
-                C.RIf (C.CBin (C.OLe, C.CVar 0, C.CVar 1));
-                C.RIf (C.CBin (C.OLe, C.CVar 1, C.CConst (z 100)))] in
+                C.RIf (compiled (C.CBin (C.OLe, C.CVar 0, C.CVar 1)));
+                C.RIf (compiled (C.CBin (C.OLe, C.CVar 1, C.CConst (z 100))))] in
   check "row-dependent bounds are not indexed" (accesses (C.grid_prepare unsafe) = []);
   check "fallback output" (C.grid_rexec unsafe [] = C.rexec unsafe []);
 

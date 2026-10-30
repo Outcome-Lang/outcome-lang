@@ -193,10 +193,15 @@ Definition mem_c (r : rel) (l : list rel) : nat := 1 + list_sum (map (fun y => 1
 
 Definition bv_c (E : env) (p : pat) : nat := match p with PVar x => lookup_c E x | _ => 1 end.
 
+(** [Rules.first2]: the relation's entry, then [first2_e]. *)
+Definition first2_c (m : rmap) (r : rel) (v : value) (o : option value) : nat :=
+  1 + find_c (VStr r) m + first2_e_c (RMap.find (VStr r) m) r v o.
+
 Definition cands_c (rels srels : list rel) (ix : index) (E : env) (r : rel) (ps : list pat) : nat :=
-  1 + mem_c r rels + (if mem r rels then match ps with p0 :: _ => bv_c E p0 | [] => 0 end else 0) +
+  1 + mem_c r rels +
+  (if mem r rels then match ps with p0 :: rest => bv_c E p0 + match rest with p1 :: _ => bv_c E p1 | [] => 0 end | [] => 0 end else 0) +
   match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
-  | Some v => rm_first_c (ix_map ix) (VPair (VStr r) v)
+  | Some v => first2_c (ix_map ix) r v (second_val E ps)
   | None => mem_c r srels + if mem r srels then rm_get_c (ix_map ix) (VStr r) else 1
   end.
 
@@ -256,14 +261,14 @@ Fixpoint lmaxn (ls : list literal) : nat :=
   end.
 
 (** A first-key lookup, bounded by the stored keys' size. *)
-Lemma rm_first_c_le' : forall KS L m r v n V, keys_in KS m -> rm_wf m -> vsize (VStr r) <= L ->
+Lemma rm_first_c_le' : forall KS L m r v n V, keys_in KS m -> rm_wfs m -> vsize (VStr r) <= L ->
   length (rm_get m (VStr r)) <= n -> (forall f, In f (rm_get m (VStr r)) -> vsize (first_key f) <= V) ->
-  rm_first_c m (VPair (VStr r) v) <= 1 + MC KS L + 3 * (n + 1) * (V + 4).
+  rm_first_c m (VPair (VStr r) v) <= 2 + MC KS L + 3 * (n + 1) * (V + 4).
 Proof.
   intros KS L m r v n V Hk W Hr Hn HV. unfold rm_first_c.
   pose proof (find_mc KS L m (VStr r) Hk Hr). unfold rm_get in Hn, HV.
   destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HV.
-  - rewrite (W _ _ _ E). pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v) V HV). nia.
+  - pose proof (kix_shape_find_c fs ki (VPair (VStr r) v) (W _ _ _ E)). pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v) V HV). nia.
   - assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v)) fs) <= length fs * (V + 3)).
     { apply list_sum_mul_le. intros f Hin. pose proof (HV f Hin). unfold vcmp_c. lia. }
     nia.
@@ -277,7 +282,8 @@ Section IBound.
   Variables A L K MCc n NL R : nat.
 
   Definition ECI (r : rel) : bexp :=
-    BAdd (BC (7 + 2 * R * (2 + L) + K * (2 + NL) + MCc)) (BMul (BC 3) (BMul (BAdd (ct r) (BC 1)) (BAdd (BC (7 + L)) (flat (cols r 0))))).
+    BAdd (BC (14 + 2 * R * (2 + L) + 2 * K * (2 + NL) + MCc))
+      (BMul (BC 4) (BMul (BAdd (ct r) (BC 1)) (BAdd (BC (10 + L)) (BAdd (flat (cols r 0)) (flat (cols r 1)))))).
 
   Definition ROWI (r : rel) : bexp :=
     BAdd (BC (3 + L)) (BMul (BC (A + 1)) (BAdd (BC (2 + (K + A) * (2 + NL))) (sz r))).
@@ -340,31 +346,28 @@ Section IBound.
 
   Variable sg : nat -> nat.
 
-  Lemma cands_sub : forall rels srels m E r ps f, rm_wf m -> mem r srels = true ->
+  Lemma cands_sub : forall rels srels m E r ps f, rm_wfs m -> mem r srels = true ->
     In f (cands rels srels (mk_index m []) [] E r ps) -> In f (rm_get m (VStr r)).
   Proof.
-    intros rels srels m E r ps f W Hs H. unfold cands in H. rewrite Hs in H.
+    intros rels srels m E r ps f W Hs H. unfold cands in H. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs in H.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| exact H].
-    unfold ix_find in H. cbn [ix_map] in H. apply (rm_first_spec m r v f W) in H. apply H.
+    cbn [ix_map] in H. rewrite first2M_eq in H. apply (first2_sub_get m r v _ f W) in H. apply H.
   Qed.
 
-  Lemma cands_nodup : forall rels srels m E r ps, rm_wf m -> mem r srels = true -> NoDup (rm_get m (VStr r)) ->
+  Lemma cands_nodup : forall rels srels m E r ps, rm_wfs m -> mem r srels = true -> NoDup (rm_get m (VStr r)) ->
     NoDup (cands rels srels (mk_index m []) [] E r ps).
   Proof.
-    intros rels srels m E r ps W Hs Hn. unfold cands. rewrite Hs.
+    intros rels srels m E r ps W Hs Hn. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| exact Hn].
-    unfold ix_find. cbn [ix_map]. apply rm_first_nodup; assumption.
+    cbn [ix_map]. rewrite first2M_eq. apply first2_nodup; assumption.
   Qed.
 
-  Lemma cands_length : forall rels srels m E r ps, rm_wf m -> mem r srels = true ->
+  Lemma cands_length : forall rels srels m E r ps, rm_wfs m -> mem r srels = true ->
     length (cands rels srels (mk_index m []) [] E r ps) <= length (rm_get m (VStr r)).
   Proof.
-    intros rels srels m E r ps W Hs. unfold cands. rewrite Hs.
+    intros rels srels m E r ps W Hs. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| reflexivity].
-    unfold ix_find, rm_first, rm_get. cbn [ix_map].
-    destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E'; cbn [fst]; try lia.
-    - rewrite (W _ _ _ E'). apply kix_find_length.
-    - apply filter_length_le.
+    cbn [ix_map]. rewrite first2M_eq. apply first2_length, W.
   Qed.
 
   Lemma cands_c_le : forall KS rels srels m E r ps, mbd ct sz A L MCc sg KS m -> cfits cols sg m -> In (VStr r) KS ->
@@ -378,28 +381,39 @@ Section IBound.
     pose proof (mem_c_le r rels). pose proof (mem_c_le r srels).
     assert (length rels * (2 + String.length r) <= R * (2 + L)) by (apply Nat.mul_le_mono; lia).
     assert (length srels * (2 + String.length r) <= R * (2 + L)) by (apply Nat.mul_le_mono; lia).
-    assert (Hbv : (if mem r rels then match ps with p0 :: _ => bv_c E p0 | [] => 0 end else 0) <= 1 + K * (2 + NL)).
-    { destruct (mem r rels); [| lia]. destruct ps as [|[x | | c] ps]; cbn [bv_c]; try lia.
-      pose proof (lookup_c_le _ E x). cbn [pmaxn] in HN.
+    assert (Hbv1 : forall p, pmaxn [p] <= NL -> bv_c E p <= 1 + K * (2 + NL)).
+    { intros [x | | c] Hp; cbn [bv_c]; try lia.
+      pose proof (lookup_c_le _ E x). cbn [pmaxn] in Hp.
       assert (length E * (2 + String.length x) <= K * (2 + NL)) by (apply Nat.mul_le_mono; lia). lia. }
+    assert (Hbv : (if mem r rels then match ps with p0 :: rest => bv_c E p0 + match rest with p1 :: _ => bv_c E p1 | [] => 0 end | [] => 0 end else 0)
+                  <= 2 * (1 + K * (2 + NL))).
+    { destruct (mem r rels); [| lia]. destruct ps as [|p0 [|p1 ps]]; [lia | |].
+      - pose proof (Hbv1 p0 HN). lia.
+      - assert (Q0 : pmaxn [p0] <= NL) by (destruct p0; cbn [pmaxn] in *; lia).
+        assert (Q1 : pmaxn [p1] <= NL) by (destruct p0, p1; cbn [pmaxn] in *; lia).
+        pose proof (Hbv1 p0 Q0). pose proof (Hbv1 p1 Q1). lia. }
     destruct (Hrel r) as [Hn Hf].
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|].
-    - assert (HV : forall f, In f (rm_get m (VStr r)) -> vsize (first_key f) <= 3 + L + beval sg (flat (cols r 0))).
-      { intros [fr fvs] Hfi. destruct (Hf _ Hfi) as [Ef [HA [HL HZ]]]. cbn [fst snd] in *. subst fr.
-        apply first_key_size0; [exact HL |]. intros v0 Hv0. apply fits_flat, (Hcf r _ Hfi 0 v0 Hv0). }
-      pose proof (rm_first_c_le' KS L m r v (beval sg (ct r)) _ Hk W (HKL _ Kr) Hn HV). unfold MC in *. nia.
+    - set (V := 7 + L + (beval sg (flat (cols r 0)) + beval sg (flat (cols r 1)))).
+      assert (C : first2_e_c (RMap.find (VStr r) m) r v (second_val E ps) <= 6 + 4 * (beval sg (ct r) + 1) * (V + 3)).
+      { apply first2_e_c_le; [intros fs ki E0; exact (W _ _ _ E0) |].
+        intros fs x E0. unfold rm_get in Hn, Hf. rewrite E0 in Hn, Hf. cbn [fst] in Hn, Hf. split; [exact Hn |].
+        intros f Hin. destruct (Hf f Hin) as [Ef [HA [HL HZ]]]. rewrite <- Ef in HL.
+        assert (Z : forall j v0, nth_error (snd f) j = Some v0 -> vsize v0 <= beval sg (flat (cols r j)))
+          by (intros j v0 Hv0; apply fits_flat, (Hcf r f); [unfold rm_get; rewrite E0; exact Hin | exact Hv0]).
+        split.
+        - pose proof (first_key_size0 f L _ HL (Z 0)). unfold V. lia.
+        - pose proof (cols_key_size01 f L _ _ HL (Z 0) (Z 1)). unfold V. lia. }
+      unfold first2_c. pose proof (find_mc KS L m (VStr r) Hk (HKL _ Kr)). unfold V in C. unfold MC in *. nia.
     - pose proof (rm_get_c_le KS L m (VStr r) Hk (HKL _ Kr)). unfold MC in *. nia.
   Qed.
 End IBound.
 
-Lemma rm_first_le2 : forall kz m r v, rm_wf m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
-  (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> length (rm_first m (VPair (VStr r) v)) <= 2.
+Lemma le2_of : forall kz m r v cs, NoDup cs -> kfun kz m -> In [0] (kz r) ->
+  (forall f, In f (rm_get m (VStr r)) -> fst f = r) ->
+  (forall f, In f cs -> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v) -> length cs <= 2.
 Proof.
-  intros kz m r v W Hnd Hkf HK Hr.
-  set (cs := rm_first m (VPair (VStr r) v)).
-  assert (Nd : NoDup cs) by (apply rm_first_nodup; assumption).
-  assert (Hc : forall f, In f cs -> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v)
-    by (intros f Hf; apply (rm_first_spec m r v f W), Hf).
+  intros kz m r v cs Nd Hkf HK Hr Hc.
   set (q := fun f : fact => match snd f with [] => false | _ => true end).
   rewrite (filter_split q cs).
   assert (A1 : length (filter q cs) <= 1).
@@ -416,12 +430,26 @@ Proof.
   lia.
 Qed.
 
-Lemma cands_le2 : forall kz rels srels m E r p0 ps v, rm_wf m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
+Lemma rm_first_le2 : forall kz m r v, rm_wfs m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
+  (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> length (rm_first m (VPair (VStr r) v)) <= 2.
+Proof.
+  intros kz m r v W Hnd Hkf HK Hr. apply (le2_of kz m r v); [apply rm_first_nodup; assumption | assumption | assumption | assumption |].
+  intros f Hf. apply (rm_first_spec m r v f (rm_wfs_wf m W)), Hf.
+Qed.
+
+Lemma first2_le2 : forall kz m r v o, rm_wfs m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
+  (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> length (first2 m r v o) <= 2.
+Proof.
+  intros kz m r v o W Hnd Hkf HK Hr. apply (le2_of kz m r v); [apply first2_nodup; assumption | assumption | assumption | assumption |].
+  intros f Hf. apply (first2_sub_get m r v o f W), Hf.
+Qed.
+
+Lemma cands_le2 : forall kz rels srels m E r p0 ps v, rm_wfs m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
   (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> mem r srels = true -> mem r rels = true -> bound_val E p0 = Some v ->
   length (cands rels srels (mk_index m []) [] E r (p0 :: ps)) <= 2.
 Proof.
-  intros kz rels srels m E r p0 ps v W Hnd Hkf HK Hr Hs Hrl Hv. unfold cands. rewrite Hs, Hrl. cbn iota beta. rewrite Hv.
-  unfold ix_find. cbn [ix_map]. exact (rm_first_le2 kz m r v W Hnd Hkf HK Hr).
+  intros kz rels srels m E r p0 ps v W Hnd Hkf HK Hr Hs Hrl Hv. unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. rewrite Hs, Hrl. cbn iota beta. rewrite Hv.
+  cbn [ix_map]. rewrite first2M_eq. exact (first2_le2 kz m r v _ W Hnd Hkf HK Hr).
 Qed.
 
 Section IBoundProof.

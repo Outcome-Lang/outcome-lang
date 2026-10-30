@@ -9,7 +9,7 @@ From Stdlib Require Import String List Bool ZArith Lia.
 From OC Require Import Types Order Expr Rules Safety Plan Grid.
 Import ListNotations.
 
-Fixpoint grid_outer (n : nat) (e : cexpr) : option cexpr :=
+Fixpoint grid_outer (n : nat) (e : ctree) : option ctree :=
   match e with
   | CVar i => if Nat.leb n i then Some (CVar (i - n)) else None
   | CConst v => Some (CConst v)
@@ -20,17 +20,17 @@ Fixpoint grid_outer (n : nat) (e : cexpr) : option cexpr :=
   end.
 
 Lemma grid_outer_ok : forall e n e', grid_outer n e = Some e' ->
-  forall pre sv, length pre = n -> ceval (pre ++ sv) e = ceval sv e'.
+  forall pre sv, length pre = n -> teval (pre ++ sv) e = teval sv e'.
 Proof.
   induction e; intros n e' H pre sv N; cbn [grid_outer] in H; try discriminate.
   - destruct (Nat.leb n i) eqn:E; [| discriminate]. injection H as <-.
-    cbn [ceval]. rewrite nth_error_app2 by (apply Nat.leb_le in E; lia). rewrite N. reflexivity.
+    cbn [teval]. rewrite nth_error_app2 by (apply Nat.leb_le in E; lia). rewrite N. reflexivity.
   - injection H as <-. reflexivity.
   - destruct (grid_outer n e) as [a|] eqn:E; [| discriminate]. injection H as <-.
-    cbn [ceval]. rewrite (IHe _ _ E _ _ N). reflexivity.
+    cbn [teval]. rewrite (IHe _ _ E _ _ N). reflexivity.
   - destruct (grid_outer n e1) as [a|] eqn:Ea; [| discriminate].
     destruct (grid_outer n e2) as [b|] eqn:Eb; [| discriminate]. injection H as <-.
-    cbn [ceval]. rewrite (IHe1 _ _ Ea _ _ N), (IHe2 _ _ Eb _ _ N). reflexivity.
+    cbn [teval]. rewrite (IHe1 _ _ Ea _ _ N), (IHe2 _ _ Eb _ _ N). reflexivity.
 Qed.
 
 Definition grid_nbinds (os : list colop) := length (filter (fun o => match o with OBind => true | _ => false end) os).
@@ -66,14 +66,15 @@ Qed.
 
 (** Each recognized half-bound carries a strictness bit. *)
 Record grid_half := mk_grid_half { gh_slot : nat; gh_expr : cexpr; gh_strict : bool }.
-Definition grid_lower (n : nat) (e : cexpr) : option grid_half :=
+Definition grid_lower (n : nat) (e : ctree) : option grid_half :=
   match e with
   | CBin op a (CVar i) =>
       match op with
       | OLe | OLt =>
           if Nat.ltb i n then
             match grid_outer n a with
-            | Some a' => Some (mk_grid_half i a' (match op with OLt => true | _ => false end))
+            | Some a' => Some (mk_grid_half i (mk_cexpr a' (ccompile a') (ccompile_correct a'))
+                                              (match op with OLt => true | _ => false end))
             | None => None
             end
           else None
@@ -81,14 +82,15 @@ Definition grid_lower (n : nat) (e : cexpr) : option grid_half :=
       end
   | _ => None
   end.
-Definition grid_upper (n : nat) (e : cexpr) : option grid_half :=
+Definition grid_upper (n : nat) (e : ctree) : option grid_half :=
   match e with
   | CBin op (CVar i) b =>
       match op with
       | OLe | OLt =>
           if Nat.ltb i n then
             match grid_outer n b with
-            | Some b' => Some (mk_grid_half i b' (match op with OLt => true | _ => false end))
+            | Some b' => Some (mk_grid_half i (mk_cexpr b' (ccompile b') (ccompile_correct b'))
+                                              (match op with OLt => true | _ => false end))
             | None => None
             end
           else None
@@ -102,46 +104,46 @@ Definition grid_high (h : grid_half) (sv : list value) : option Z :=
   match ceval sv (gh_expr h) with Some (VInt z) => Some (if gh_strict h then (z - 1)%Z else z) | _ => None end.
 
 Lemma grid_lower_ok : forall e n h, grid_lower n e = Some h ->
-  forall pre sv, length pre = n -> ceval (pre ++ sv) e = Some (VBool true) ->
+  forall pre sv, length pre = n -> teval (pre ++ sv) e = Some (VBool true) ->
   exists z lo, nth_error pre (gh_slot h) = Some (VInt z) /\ grid_low h sv = Some lo /\ (lo <= z)%Z.
 Proof.
   intros e n h H pre sv N E. destruct e; cbn [grid_lower] in H; try discriminate.
   destruct e2; try discriminate. destruct o; try discriminate;
     destruct (Nat.ltb i n) eqn:Hi; try discriminate;
     destruct (grid_outer n e1) as [a|] eqn:Ha; try discriminate;
-    injection H as <-; cbn [ceval] in E;
+    injection H as <-; cbn [teval] in E;
     rewrite (grid_outer_ok _ _ _ Ha _ _ N), nth_error_app1 in E by (apply Nat.ltb_lt in Hi; lia);
-    destruct (ceval sv a) as [[]|] eqn:Va; try discriminate;
+    destruct (teval sv a) as [[]|] eqn:Va; try discriminate;
     destruct (nth_error pre i) as [[]|] eqn:Vi; try discriminate;
     cbn [eval_binop] in E; injection E as E.
-  - exists z0, (z + 1)%Z. unfold grid_low. cbn [gh_slot gh_expr gh_strict]. rewrite Va.
+  - exists z0, (z + 1)%Z. unfold grid_low. cbn [gh_slot gh_expr gh_strict]. rewrite ceval_t. cbn [ce_t]. rewrite Va.
     split; [exact Vi |]. split; [reflexivity |]. apply Z.ltb_lt in E. lia.
-  - exists z0, z. unfold grid_low. cbn [gh_slot gh_expr gh_strict]. rewrite Va.
+  - exists z0, z. unfold grid_low. cbn [gh_slot gh_expr gh_strict]. rewrite ceval_t. cbn [ce_t]. rewrite Va.
     split; [exact Vi |]. split; [reflexivity |]. apply Z.leb_le, E.
 Qed.
 
 Lemma grid_upper_ok : forall e n h, grid_upper n e = Some h ->
-  forall pre sv, length pre = n -> ceval (pre ++ sv) e = Some (VBool true) ->
+  forall pre sv, length pre = n -> teval (pre ++ sv) e = Some (VBool true) ->
   exists z hi, nth_error pre (gh_slot h) = Some (VInt z) /\ grid_high h sv = Some hi /\ (z <= hi)%Z.
 Proof.
   intros e n h H pre sv N E. destruct e; cbn [grid_upper] in H; try discriminate.
   destruct e1; try discriminate. destruct o; try discriminate;
     destruct (Nat.ltb i n) eqn:Hi; try discriminate;
     destruct (grid_outer n e2) as [b|] eqn:Hb; try discriminate;
-    injection H as <-; cbn [ceval] in E;
+    injection H as <-; cbn [teval] in E;
     rewrite (grid_outer_ok _ _ _ Hb _ _ N), nth_error_app1 in E by (apply Nat.ltb_lt in Hi; lia);
-    destruct (ceval sv b) as [[]|] eqn:Vb; try discriminate;
+    destruct (teval sv b) as [[]|] eqn:Vb; try discriminate;
     destruct (nth_error pre i) as [[]|] eqn:Vi; try discriminate;
     cbn [eval_binop] in E; injection E as E.
-  - exists z0, (z - 1)%Z. unfold grid_high. cbn [gh_slot gh_expr gh_strict]. rewrite Vb.
+  - exists z0, (z - 1)%Z. unfold grid_high. cbn [gh_slot gh_expr gh_strict]. rewrite ceval_t. cbn [ce_t]. rewrite Vb.
     split; [exact Vi |]. split; [reflexivity |]. apply Z.ltb_lt in E. lia.
-  - exists z0, z. unfold grid_high. cbn [gh_slot gh_expr gh_strict]. rewrite Vb.
+  - exists z0, z. unfold grid_high. cbn [gh_slot gh_expr gh_strict]. rewrite ceval_t. cbn [ce_t]. rewrite Vb.
     split; [exact Vi |]. split; [reflexivity |]. apply Z.leb_le, E.
 Qed.
 
 Definition grid_dim := (grid_half * grid_half)%type.
 Definition grid_pair1 (n : nat) (a b : cexpr) : option grid_dim :=
-  match grid_lower n a, grid_upper n b with
+  match grid_lower n (ce_t a), grid_upper n (ce_t b) with
   | Some lo, Some hi => if Nat.eqb (gh_slot lo) (gh_slot hi) then Some (lo, hi) else None
   | _, _ => None
   end.
@@ -156,8 +158,9 @@ Lemma grid_pair1_ok : forall n a b h pre sv, grid_pair1 n a b = Some h -> length
   ceval (pre ++ sv) a = Some (VBool true) -> ceval (pre ++ sv) b = Some (VBool true) -> grid_dim_ok h pre sv.
 Proof.
   intros n a b h pre sv H N A B. unfold grid_pair1 in H.
-  destruct (grid_lower n a) as [lo|] eqn:L; [| discriminate].
-  destruct (grid_upper n b) as [hi|] eqn:U; [| discriminate].
+  rewrite ceval_t in A, B.
+  destruct (grid_lower n (ce_t a)) as [lo|] eqn:L; [| discriminate].
+  destruct (grid_upper n (ce_t b)) as [hi|] eqn:U; [| discriminate].
   destruct (Nat.eqb _ _) eqn:S; [| discriminate]. injection H as <-. apply Nat.eqb_eq in S.
   destruct (grid_lower_ok _ _ _ L _ _ N A) as [z [l [Iz [El Lz]]]].
   destruct (grid_upper_ok _ _ _ U _ _ N B) as [z' [u [Iz' [Eu Uz]]]].

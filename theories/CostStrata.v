@@ -16,8 +16,8 @@ Import ListNotations.
 Set Default Timeout 120.
 
 (** With IVM off, a maintained stratum is recomputed. *)
-Lemma stratum_ivm_off : forall fuel sp prs P D m,
-  stratum_ivm fuel sp prs P D m = stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
+Lemma stratum_ivm_off : forall fuel sp prs P D m dlf,
+  stratum_ivm fuel sp prs P D m dlf = stratum_mp fuel sp prs (rm_clear (sp_heads sp) m).
 Proof. intros. unfold stratum_ivm. reflexivity. Qed.
 
 (** ** Costs *)
@@ -60,7 +60,7 @@ Fixpoint run_strata_ivm_c (fuel : nat) (sps : list (splan * list prule)) (D : rs
       dirty_c D (sp_reads sp) + 1 +
       if dirty_in (Some D) (sp_reads sp) then
         rm_clear_c (sp_heads sp) m + stratum_c sp prs (rm_clear (sp_heads sp) m) +
-        match stratum_ivm fuel sp prs P D m with
+        match stratum_ivm fuel sp prs P D m (fun _ => []) with
         | Some m1 => ch_c m m1 (sp_heads sp) + rs_add_all_c (chs m m1 sp) D + run_strata_ivm_c fuel sps' (rs_add_all (chs m m1 sp) D) P m1
         | None => 0
         end
@@ -109,7 +109,7 @@ Fixpoint run_strata_ivm_r_c (fuel : nat) (rd : rdmap) (i : nat) (sps : list (spl
       nmem_c i DS + 1 +
       if NatSet.mem i DS then
         rm_clear_c (sp_heads sp) m + stratum_c sp prs (rm_clear (sp_heads sp) m) +
-        match stratum_ivm fuel sp prs P D m with
+        match stratum_ivm fuel sp prs P D m (fun _ => []) with
         | Some m1 =>
             ch_c m m1 (sp_heads sp) + ds_add_c rd (chs m m1 sp) DS + rs_add_all_c (chs m m1 sp) D +
             run_strata_ivm_r_c fuel rd (S i) sps' (ds_add rd (chs m m1 sp) DS) (rs_add_all (chs m m1 sp) D) P m1
@@ -220,7 +220,7 @@ Section Strata.
   Lemma mbd_clear : forall rs m, mbd ct sz A L MCc sg KS m -> (forall r, In r rs -> In (VStr r) KS) ->
     mbd ct sz A L MCc sg KS (rm_clear rs m).
   Proof.
-    intros rs m [Hk [W [HM Hrel]]] Hr. split; [apply keys_in_clear; auto |]. split; [apply rm_wf_clear, W |].
+    intros rs m [Hk [W [HM Hrel]]] Hr. split; [apply keys_in_clear; auto |]. split; [apply rm_wfs_clear, W |].
     split; [exact HM |]. intros x. rewrite rm_get_clear. destruct (mem x rs); [cbn; split; [lia | intros f []] | apply Hrel].
   Qed.
 
@@ -287,16 +287,16 @@ Section Strata.
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
   Qed.
 
-  Theorem run_strata_ivm_le : forall fuel sps (scs : list nat) (D : rset) P m,
+  Theorem run_strata_ivm_le : forall fuel sps (scs : list nat) (D : rset) P m c,
     length scs = length sps ->
     (forall i sp prs sc, nth_error sps i = Some (sp, prs) -> nth_error scs i = Some sc ->
        stratum_ok fuel sp prs sc /\ (forall x, In x (sp_reads sp) -> In (VStr x) KS) /\
        (forall x, In x (sp_heads sp) -> In (VStr x) KS)) ->
     mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m -> skeys_in KS D ->
     run_strata_ivm_c fuel sps D P m <= 1 + list_sum (map (fun p => step_c (fst (fst p)) (snd p)) (combine sps scs)) /\
-    exists m', run_strata_ivm fuel sps D P m = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m' /\ dfits dm sg m'.
+    exists m', run_strata_ivm fuel sps D P m c = Some m' /\ mbd ct sz A L MCc sg KS m' /\ msorted m' /\ kfun kz m' /\ cfits cols sg m' /\ dfits dm sg m'.
   Proof.
-    induction sps as [|[sp prs] sps IH]; intros scs D P m Hl Hs Hm Hso Hkf Hcf Hdf HD.
+    induction sps as [|[sp prs] sps IH]; intros scs D P m c Hl Hs Hm Hso Hkf Hcf Hdf HD.
     - cbn. split; [lia | exists m; split; [reflexivity | tauto]].
     - destruct scs as [|sc scs]; [discriminate |]. injection Hl as Hl.
       destruct (Hs 0 sp prs sc eq_refl eq_refl) as [Hok [Hrd Hhd]].
@@ -307,7 +307,7 @@ Section Strata.
       pose proof (dirty_c_le D (sp_reads sp) HD Hrd) as Dc.
       pose proof Hm as [Hk _].
       destruct (dirty_in (Some D) (sp_reads sp)).
-      + rewrite stratum_ivm_off.
+      + rewrite !stratum_ivm_off.
         remember (rm_clear (sp_heads sp) m) as m0 eqn:Em0.
         assert (Hm0 : mbd ct sz A L MCc sg KS m0) by (rewrite Em0; apply mbd_clear; assumption).
         assert (Hs0 : msorted m0) by (rewrite Em0; apply msorted_clear, Hso).
@@ -325,9 +325,9 @@ Section Strata.
         assert (Lch : length (chs m m1 sp) <= length (sp_heads sp)) by (unfold chs; apply filter_length_le).
         destruct (rs_add_all_c_le (chs m m1 sp) D HD Hchs) as [Ra HD'].
         assert (length (chs m m1 sp) * (1 + SM) <= length (sp_heads sp) * (1 + SM)) by (apply Nat.mul_le_mono_r; exact Lch).
-        destruct (IH scs _ P m1 Hl Hs' Hm1 Hso1 Hkf1 Hcf1 Hdf1 HD') as [Ic Ir].
+        destruct (IH scs _ P m1 (cache_next P m1 (chs m m1 sp) c) Hl Hs' Hm1 Hso1 Hkf1 Hcf1 Hdf1 HD') as [Ic Ir].
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
-      + destruct (IH scs D P m Hl Hs' Hm Hso Hkf Hcf Hdf HD) as [Ic Ir].
+      + destruct (IH scs D P m c Hl Hs' Hm Hso Hkf Hcf Hdf HD) as [Ic Ir].
         split; [cbn [fst snd]; unfold step_c at 1; lia | exact Ir].
   Qed.
   (** The readers table's part: looking up a changed relation's readers
@@ -417,7 +417,7 @@ Section Strata.
       pose proof (nmem_c_le NS i DS HDS) as Nm.
       pose proof Hm as [Hk _].
       destruct (NatSet.mem i DS).
-      + rewrite stratum_ivm_off.
+      + rewrite !stratum_ivm_off.
         remember (rm_clear (sp_heads sp) m) as m0 eqn:Em0.
         assert (Hm0 : mbd ct sz A L MCc sg KS m0) by (rewrite Em0; apply mbd_clear; assumption).
         assert (Hs0 : msorted m0) by (rewrite Em0; apply msorted_clear, Hso).

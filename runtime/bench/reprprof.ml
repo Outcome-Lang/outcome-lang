@@ -142,7 +142,7 @@ let () =
                           | [] -> m
                           | ((sp : C.splan), prs) :: sps' ->
                               if C.dirty_in (Some d) sp.C.sp_reads then begin
-                                let m1, dt = t (fun () -> Option.get (C.stratum_ivm fuel sp prs p d m)) in
+                                let m1, dt = t (fun () -> Option.get (C.stratum_ivm fuel sp prs p d m (C.dl1 p m))) in
                                 a.(3) <- a.(3) +. dt;
                                 (if r = 0 then begin let key = String.concat "," sp.C.sp_heads in
                                    Hashtbl.replace per_st key (dt +. (try Hashtbl.find per_st key with Not_found -> 0.)) end);

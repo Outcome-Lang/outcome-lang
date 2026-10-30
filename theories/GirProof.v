@@ -626,7 +626,7 @@ Theorem cand_ok : forall G T gs d r ns ks kx n svn sv acc l h,
 Proof.
   intros G T gs d r ns ks kx n svn sv acc l h HT Hv S Hk Hl F Glo Ghi.
   unfold cands_of, gcands.
-  destruct ks as [| [[|i] [| c | j]] [|kk ks]]; cbn [key_code] in Hk; try discriminate.
+  destruct ks as [| [[|i] [| c | j | ka kb]] [|kk ks]]; cbn [key_code] in Hk; try discriminate.
   - injection Hk as <-. cbn [cand_range fst snd] in Glo, Ghi. cbn in Glo. injection Glo as <-.
     cbn in Ghi. rewrite HT in Ghi. cbn in Ghi.
     destruct (in_range (Z.of_nat (length gs))); [| discriminate]. injection Ghi as <-.
@@ -960,7 +960,7 @@ Proof.
       * cbn in Hg. injection Hg as <-. exists []. split; [reflexivity | constructor].
       * exact (IH C ns hd rest Er G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg).
     + (* x = e *)
-      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_ce ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
       destruct (cg_plan C (S ns) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
       injection Hc as <-.
       rewrite geval_with in Hg. cbn [gevals] in Hg. cbn [geval nth_error] in Hg.
@@ -970,14 +970,14 @@ Proof.
         destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
         exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
         rewrite Ev. exact Dv. }
-      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
+      destruct (cg_ce_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
       change (map (fun j => XVar (S j)) (seq 0 ns)) with (map (fun j => XVar (1 + j)) (seq 0 ns)) in Hg.
       rewrite gevals_vars in Hg by (cbn; lia). cbn [skipn] in Hg. rewrite <- Hl, firstn_all in Hg.
       cbn [gexec]. rewrite Cv.
       exact (IH C (S ns) hd rest Er G d HR Ht Ha Sd Hhd (ge' :: svn) (v :: sv) acc res
                ltac:(cbn; lia) (Forall2_cons _ _ Dv F) Hg).
     + (* guard e *)
-      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_ce ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
       destruct (cg_plan C ns p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
       injection Hc as <-.
       rewrite geval_if in Hg.
@@ -987,13 +987,13 @@ Proof.
         destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
         exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
         rewrite Ev. exact Dv. }
-      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
+      destruct (cg_ce_ok e ns S e' G (GL acc :: svn) sv ge' Ee Hr Ge) as [v [Dv Cv]].
       cbn [gexec]. rewrite Cv.
       destruct ge' as [| [|] | | | | | | | | |]; try discriminate; cbn in Dv; injection Dv as <-.
       * exact (IH C ns hd rest Er G d HR Ht Ha Sd Hhd svn sv acc res Hl F Hg).
       * cbn in Hg. injection Hg as <-. exists []. split; [reflexivity | constructor].
     + (* x in e *)
-      destruct (cg_expr ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
+      destruct (cg_ce ns S e) as [e'|] eqn:Ee; [| discriminate]. cbn [obind] in Hc.
       destruct (cg_plan C (S ns) p hd) as [rest|] eqn:Er; [| discriminate]. cbn [obind] in Hc.
       injection Hc as <-.
       rewrite geval_foldr in Hg.
@@ -1004,7 +1004,7 @@ Proof.
         destruct (nth_error svn i) as [g|] eqn:Ei; [| apply nth_error_None in Ei; lia].
         exists g. split; [reflexivity |]. destruct (Forall2_nth_error' decR svn sv i g F Ei) as [v [Ev Dv]].
         rewrite Ev. exact Dv. }
-      destruct (cg_expr_ok e ns S e' G (GL acc :: svn) sv _ Ee Hr Ge) as [v [Dv Cv]].
+      destruct (cg_ce_ok e ns S e' G (GL acc :: svn) sv _ Ee Hr Ge) as [v [Dv Cv]].
       destruct (dec_list_inv xs v Dv) as [vs [Dxs ->]].
       cbn [gexec]. rewrite Cv, elems_list.
       clear Ge Dv Cv. revert res Hg vs Dxs. induction xs as [|x xs IHx]; intros res Hg vs Dxs.
@@ -1023,16 +1023,16 @@ Qed.
 (** ** Rules *)
 
 Lemma cg_exprs_ok : forall es ns pos xs G rho sv gs,
-  all_some (map (cg_expr ns pos) es) = Some xs -> envr ns pos rho sv -> gevals G rho xs = Some gs ->
+  all_some (map (cg_ce ns pos) es) = Some xs -> envr ns pos rho sv -> gevals G rho xs = Some gs ->
   exists vs, decs gs = Some vs /\ ceval_list sv es = Some vs.
 Proof.
   induction es as [|e es IH]; intros ns pos xs G rho sv gs Hx Hr Hg; cbn in Hx.
   - injection Hx as <-. cbn in Hg. injection Hg as <-. exists []. auto.
-  - destruct (cg_expr ns pos e) as [x|] eqn:Ex; [| discriminate].
-    destruct (all_some (map (cg_expr ns pos) es)) as [xs'|] eqn:Exs; [| discriminate]. injection Hx as <-.
+  - destruct (cg_ce ns pos e) as [x|] eqn:Ex; [| discriminate].
+    destruct (all_some (map (cg_ce ns pos) es)) as [xs'|] eqn:Exs; [| discriminate]. injection Hx as <-.
     cbn [gevals] in Hg. destruct (geval G rho x) as [g|] eqn:Gx; [| discriminate].
     destruct (gevals G rho xs') as [gs'|] eqn:Gxs; [| discriminate]. injection Hg as <-.
-    destruct (cg_expr_ok e ns pos x G rho sv g Ex Hr Gx) as [v [Dv Cv]].
+    destruct (cg_ce_ok e ns pos x G rho sv g Ex Hr Gx) as [v [Dv Cv]].
     destruct (IH ns pos xs' G rho sv gs' Exs Hr Gxs) as [vs [Dvs Cvs]].
     exists (v :: vs). split; [unfold decs; cbn; rewrite Dv; fold (decs gs'); rewrite Dvs; reflexivity |].
     cbn. rewrite Cv, Cvs. reflexivity.
@@ -1075,7 +1075,7 @@ Qed.
 Lemma cg_rule_plain : forall C r p cx ts code G d acc res,
   gbody sel0 [] (body r) = (p, cx) -> ragg r = None -> tyof C (head r) = Some ts -> length (head_args r) = length ts ->
   cg_plan C 0 p (fun ns =>
-    do args <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
+    do args <- all_some (map (cg_ce ns S) (map (cexp cx) (head_args r)));
     Some (XCons (XTup args) (XVar 0))) = Some code ->
   tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
   geval G [GL acc] code = Some res ->
@@ -1086,7 +1086,7 @@ Proof.
   intros C r p cx ts code G d acc res Hb Hag Hts Hlen Hc Ht Ha Sd Hg.
   set (cargs := map (cexp cx) (head_args r)).
   assert (HHD : forall sv svn acc' res' hc, Forall2 decR svn sv ->
-            (fun ns => do args <- all_some (map (cg_expr ns S) cargs); Some (XCons (XTup args) (XVar 0))) (length sv) = Some hc ->
+            (fun ns => do args <- all_some (map (cg_ce ns S) cargs); Some (XCons (XTup args) (XVar 0))) (length sv) = Some hc ->
             geval G (GL acc' :: svn) hc = Some res' ->
             exists out, res' = GL (out ++ acc') /\
               (exists g vs, out = [g] /\ row_args g = Some vs /\ ceval_list sv cargs = Some vs)).
@@ -1094,7 +1094,7 @@ Proof.
               (fun sv out => exists g vs, out = [g] /\ row_args g = Some vs /\ ceval_list sv cargs = Some vs)
               Ht Ha Sd HHD [] [] acc res eq_refl (Forall2_nil _) Hg) as [outs [-> Fo]].
   - intros sv svn acc' res' hc F Hhc Hg'.
-    cbv beta in Hhc. destruct (all_some (map (cg_expr (length sv) S) cargs)) as [args|] eqn:Ea; [| cbn in Hhc; discriminate].
+    cbv beta in Hhc. destruct (all_some (map (cg_ce (length sv) S) cargs)) as [args|] eqn:Ea; [| cbn in Hhc; discriminate].
     cbn [obind] in Hhc. injection Hhc as <-.
     rewrite geval_cons, geval_tup in Hg'.
     destruct (gevals G (GL acc' :: svn) args) as [gs|] eqn:Gs; [| cbn in Hg'; discriminate]. cbn in Hg'. injection Hg' as <-.
@@ -1515,8 +1515,8 @@ Lemma cg_rule_agg : forall C r p cx ts e pc G d acc res,
   gbody sel0 [] (body r) = (p, cx) -> ragg r = Some e -> tyof C (head r) = Some ts ->
   S (length (head_args r)) = length ts ->
   cg_plan C 0 p (fun ns =>
-    do ks <- all_some (map (cg_expr ns S) (map (cexp cx) (head_args r)));
-    do v <- cg_expr ns S (cexp cx e);
+    do ks <- all_some (map (cg_ce ns S) (map (cexp cx) (head_args r)));
+    do v <- cg_ce ns S (cexp cx e);
     Some (XCons (XTup [XTup ks; v]) (XVar 0))) = Some pc ->
   tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
   geval G [GL acc]
@@ -1534,21 +1534,21 @@ Proof.
   set (E3 := XPrim (PSortPairs (firstn nk ts) (elem_ty (last ts TUnit))) [XWith [XNil] pc]) in *.
   (* the pairs the body adds *)
   assert (HHD : forall sv svn acc' res' hc, Forall2 decR svn sv ->
-            (fun ns => do ks <- all_some (map (cg_expr ns S) cks); do v <- cg_expr ns S ce;
+            (fun ns => do ks <- all_some (map (cg_ce ns S) cks); do v <- cg_ce ns S ce;
                        Some (XCons (XTup [XTup ks; v]) (XVar 0))) (length sv) = Some hc ->
             geval G (GL acc' :: svn) hc = Some res' ->
             exists out, res' = GL (out ++ acc') /\
               (exists g k v, out = [g] /\ pdec nk g = Some (k, v) /\ ceval_list sv cks = Some k /\ ceval sv ce = Some v)).
   { intros sv svn acc' res' hc F Hhc Hg'.
-    cbv beta in Hhc. destruct (all_some (map (cg_expr (length sv) S) cks)) as [ks|] eqn:Eks; [| cbn in Hhc; discriminate].
-    cbn [obind] in Hhc. destruct (cg_expr (length sv) S ce) as [vx|] eqn:Ev; [| cbn in Hhc; discriminate].
+    cbv beta in Hhc. destruct (all_some (map (cg_ce (length sv) S) cks)) as [ks|] eqn:Eks; [| cbn in Hhc; discriminate].
+    cbn [obind] in Hhc. destruct (cg_ce (length sv) S ce) as [vx|] eqn:Ev; [| cbn in Hhc; discriminate].
     cbn [obind] in Hhc. injection Hhc as <-.
     rewrite geval_cons, geval_tup in Hg'. cbn [gevals] in Hg'. rewrite geval_tup in Hg'.
     destruct (gevals G (GL acc' :: svn) ks) as [gks|] eqn:Gks; [| cbn in Hg'; discriminate].
     destruct (geval G (GL acc' :: svn) vx) as [gv'|] eqn:Gv; [| cbn in Hg'; discriminate].
     cbn in Hg'. injection Hg' as <-.
     destruct (cg_exprs_ok cks (length sv) S ks G _ sv gks Eks (envr_slots svn sv acc' F) Gks) as [k [Dk Ck]].
-    destruct (cg_expr_ok ce (length sv) S vx G _ sv gv' Ev (envr_slots svn sv acc' F) Gv) as [v [Dv Cv]].
+    destruct (cg_ce_ok ce (length sv) S vx G _ sv gv' Ev (envr_slots svn sv acc' F) Gv) as [v [Dv Cv]].
     exists [GT [GT gks; gv']]. split; [reflexivity |]. exists (GT [GT gks; gv']), k, v. split; [reflexivity |].
     split; [| split; assumption].
     cbn. assert (Lk : length gks = nk).

@@ -3586,10 +3586,23 @@ val keys_sorted : (value * fact list) list -> bool
 type kindex =
 | IxTree of ixt * (value * fact list) list
 | IxRuns of (value * fact list) list
+| IxCols of kindex * (int list * kindex) list
 
 val build_kindex : (fact -> value) -> db -> kindex
 
 val kix_find : value -> kindex -> fact list
+
+val cols_key : int list -> fact -> value
+
+val cols_assoc : int list -> (int list * kindex) list -> kindex option
+
+val kix_cols : int list -> kindex -> kindex option
+
+val build_cols : int list -> fact list -> kindex
+
+val prefix_len : int list -> int -> int
+
+val add_cols : int list -> kindex -> kindex -> kindex
 
 type rentry = fact list * kindex option
 
@@ -3607,11 +3620,25 @@ val rm_index1 : rmap -> rel -> rmap
 
 val rm_index : rel list -> rmap -> rmap
 
+val ixt_size : ixt -> int
+
+val kix_runs : kindex -> int
+
+val cols_pay : fact list -> kindex -> bool
+
+val cols_entry : int list -> fact list -> kindex -> kindex
+
+val rm_index_cols1 : rmap -> (rel * int list) -> rmap
+
+val rm_index_cols : (rel * int list) list -> rmap -> rmap
+
+val rm_cols : rmap -> rel -> int list -> value list -> fact list
+
+val rm_has_cols : rmap -> rel -> int list -> bool
+
 type index = { ix_map : rmap; ix_srels : rel list }
 
 val build_index : rel list -> rel list -> db -> index
-
-val ix_find : value -> index -> fact list
 
 val rel_find : rel -> index -> fact list
 
@@ -3624,6 +3651,18 @@ val first_bound : string list -> pat list -> bool
 val ix_rels : string list -> literal list -> rel list
 
 val body_rels : literal list -> rel list
+
+val c01 : int list
+
+val first2_e : rentry option -> rel -> value -> value option -> fact list
+
+val first2 : rmap -> rel -> value -> value option -> fact list
+
+val second_val : env -> pat list -> value option
+
+val first2_E : rentry option -> rel -> value -> env -> pat list -> fact list
+
+val first2M : rmap -> rel -> value -> env -> pat list -> fact list
 
 val cands :
   rel list -> rel list -> index -> db -> env -> rel -> pat list -> fact list
@@ -5402,13 +5441,40 @@ val rm_facts : (rel -> bool) -> rmap -> db
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list }
+               sp_all : rel list; sp_cix : (rel * int list) list;
+               sp_vix : (rel * int list) list }
 
 val ins_rel : rel -> rel list -> rel list
 
 val sort_rels : rel list -> rel list
 
+val bound_pos : string list -> pat list -> int -> int list
+
+val body_cols :
+  string list -> int option -> literal list -> (rel * int list) list
+
+val head_vars : rule -> string list
+
+val rule_cols : rule -> (rel * int list) list
+
+val cols_worth : int list -> bool
+
+val cols_prefix : int list -> int list
+
+val dedup_rc : (rel * int list) list -> (rel * int list) list
+
+val cix_of :
+  (rule -> (rel * int list) list) -> rule list -> (rel * int list) list
+
+val rules_cix : rule list -> (rel * int list) list
+
+val rules_vix : rule list -> (rel * int list) list
+
+val rules_ixo : rule list -> rel list
+
 val splan_of : rule list -> splan
+
+val sp_index : splan -> rmap -> rmap
 
 val stratum_m : int -> splan -> rmap -> rmap option
 
@@ -5500,15 +5566,23 @@ val evd_c :
 
 val cands_rm : rmap -> env -> rel -> pat list -> fact list
 
-val cU2 : rmap -> rmap -> env -> rel -> pat list -> fact list
+val bound_cols : env -> pat list -> int -> int list * value list
 
-val dl_of : rmap -> rmap -> rel list -> db
+val cands_c : rmap -> env -> rel -> pat list -> fact list
+
+val cUd : rmap -> rmap -> env -> rel -> pat list -> fact list
+
+val dl_map : db -> rel list -> rmap
+
+val eval_body_c :
+  (env -> rel -> pat list -> fact list) -> literal list -> env -> env list
+
+val dl1 : rmap -> rmap -> rel -> db
 
 val recheck_m : rmap -> rule -> fact -> bool
 
-val cand_rule_s : rmap -> rmap -> db -> rel list -> rule -> db
-
-val ivm_out_cs : rmap -> rule list -> db -> db -> db
+val cand_rule_s :
+  (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db
 
 val ivm_agg_ok : rule -> bool
 
@@ -5524,23 +5598,60 @@ val ivm_agg_out_cs : rmap -> rule -> expr -> db -> db -> db
 
 val slot_of : string list -> string -> int option
 
-type cexpr =
+type ctree =
 | CVar of int
 | CNone
 | CConst of value
-| CUn of unop * cexpr
-| CBin of binop * cexpr * cexpr
-| CPair of cexpr * cexpr
-| CFst of cexpr
-| CSnd of cexpr
-| CInl of cexpr
-| CInr of cexpr
-| CCase of cexpr * cexpr * cexpr
-| CIf of cexpr * cexpr * cexpr
-| CLet of cexpr * cexpr
+| CUn of unop * ctree
+| CBin of binop * ctree * ctree
+| CPair of ctree * ctree
+| CFst of ctree
+| CSnd of ctree
+| CInl of ctree
+| CInr of ctree
+| CCase of ctree * ctree * ctree
+| CIf of ctree * ctree * ctree
+| CLet of ctree * ctree
 | CNil
-| CCons of cexpr * cexpr
-| CFold of cexpr * cexpr * cexpr
+| CCons of ctree * ctree
+| CFold of ctree * ctree * ctree
+
+val teval : value list -> ctree -> value option
+
+val texp : string list -> expr -> ctree
+
+val field_value : int -> bool -> value -> value option
+
+val field_slot : int -> int -> bool -> value list -> value option
+
+type ftree =
+| FVar of int
+| FNone
+| FConst of value
+| FUn of unop * ftree
+| FBin of binop * ftree * ftree
+| FPair of ftree * ftree
+| FField of int * bool * ftree
+| FInl of ftree
+| FInr of ftree
+| FCase of ftree * ftree * ftree
+| FIf of ftree * ftree * ftree
+| FLet of ftree * ftree
+| FNil
+| FCons of ftree * ftree
+| FFold of ftree * ftree * ftree
+
+val ffst : ftree -> ftree
+
+val fsnd : ftree -> ftree
+
+val fuse : ctree -> ftree
+
+val fcomp : ftree -> value list -> value option
+
+val ccompile : ctree -> value list -> value option
+
+type cexpr = { ce_t : ctree; ce_f : (value list -> value option) }
 
 val ceval : value list -> cexpr -> value option
 
@@ -5562,8 +5673,13 @@ type kref =
 | KNone
 | KConst of value
 | KSlot of int
+| K2 of kref * kref
 
 val kval : value list -> kref -> value option
+
+val kval2 : value list -> kref -> value option
+
+val pkref : string list -> pat -> kref
 
 val ckey : rel list -> string list -> rel -> pat list -> kref
 
@@ -5600,6 +5716,8 @@ type rstep =
 | RIn of cexpr
 
 val resolve_plan : rmap -> pplan -> rstep list
+
+val first2K : rentry option -> rel -> value -> value list -> kref -> fact list
 
 val ecands : rentry option -> value list -> rel -> kref -> fact list
 
@@ -6024,6 +6142,14 @@ val avail : string list -> int -> pat list -> keys
 val gbody :
   (rel -> keys -> keys) -> string list -> literal list -> gplan * string list
 
+val rm_add_s : db -> rmap -> rmap
+
+val rm_out : rel list -> db -> rmap -> rmap
+
+val old_out : rmap -> rel list -> db
+
+val ivm_out_cs2 : rmap -> rule list -> db -> db -> db
+
 val agg_one : rule list -> bool
 
 val at_least : int -> 'a1 list -> bool
@@ -6037,10 +6163,21 @@ val ivm_enabled : bool
 val sp_ivm_p : splan -> prule list -> bool
 
 val stratum_ivm :
-  int -> splan -> prule list -> rmap -> rset -> rmap -> rmap option
+  int -> splan -> prule list -> rmap -> rset -> rmap -> (rel -> db) -> rmap
+  option
+
+val cfind : rel -> (rel * db) list -> db option
+
+val cdl : rmap -> rmap -> (rel * db) list -> rel -> db
+
+val dl1s : rmap -> rmap -> rel -> db
+
+val cache_next :
+  rmap -> rmap -> rel list -> (rel * db) list -> (rel * db) list
 
 val run_strata_ivm :
-  int -> (splan * prule list) list -> rset -> rmap -> rmap -> rmap option
+  int -> (splan * prule list) list -> rset -> rmap -> rmap -> (rel * db) list
+  -> rmap option
 
 val np_reads : nplan -> rel list
 
@@ -6060,7 +6197,7 @@ val ds_of : rdmap -> rset -> NatSet.t
 
 val run_strata_ivm_r :
   int -> rdmap -> int -> (splan * prule list) list -> NatSet.t -> rset ->
-  rmap -> rmap -> rmap option
+  rmap -> rmap -> (rel * db) list -> rmap option
 
 val next_step_qc :
   (nplan -> bool) -> rmap -> cnplan list -> rmap -> ((rmap * db) * db) * rel
@@ -6102,7 +6239,7 @@ val grid_box :
   Big_int_Z.big_int -> (Big_int_Z.big_int * Big_int_Z.big_int) list -> value
   list option
 
-val grid_outer : int -> cexpr -> cexpr option
+val grid_outer : int -> ctree -> ctree option
 
 val grid_nbinds : colop list -> int
 
@@ -6110,9 +6247,9 @@ val grid_binds : colop list -> value list -> value list option
 
 type grid_half = { gh_slot : int; gh_expr : cexpr; gh_strict : bool }
 
-val grid_lower : int -> cexpr -> grid_half option
+val grid_lower : int -> ctree -> grid_half option
 
-val grid_upper : int -> cexpr -> grid_half option
+val grid_upper : int -> ctree -> grid_half option
 
 val grid_low : grid_half -> value list -> Big_int_Z.big_int option
 
@@ -6512,6 +6649,12 @@ val iindex1 : imap -> int -> imap
 
 val iindex : int list -> imap -> imap
 
+val iindex_cols1 : imap -> (int * int list) -> imap
+
+val iindex_cols : (int * int list) list -> imap -> imap
+
+val tcix : itab -> (rel * int list) list -> (int * int list) list option
+
 val tids : itab -> rel list -> int list option
 
 val ilook : itab -> imap -> rel -> int option -> rentry option
@@ -6535,7 +6678,7 @@ val plan_out_i : itab -> imap -> iprule -> db
 
 type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
-                is_hrd : (int * int list) list }
+                is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
 val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
 
@@ -7253,11 +7396,17 @@ val uc : unop -> value -> int
 
 val bc : binop -> value -> value -> int
 
-val ccost : value list -> cexpr -> int
+val tcost : value list -> ctree -> int
 
 val bdepth : expr -> int
 
+val ccost : value list -> cexpr -> int
+
 val kval_c : value list -> kref -> int
+
+val kix_cols_c : kindex -> int
+
+val first2_e_c : rentry option -> rel -> value -> value option -> int
 
 val ecands_c : rentry option -> value list -> rel -> kref -> int
 
@@ -7384,7 +7533,9 @@ val mem_c : rel -> rel list -> int
 
 val bv_c : env -> pat -> int
 
-val cands_c : rel list -> rel list -> index -> env -> rel -> pat list -> int
+val first2_c : rmap -> rel -> value -> value option -> int
+
+val cands_c0 : rel list -> rel list -> index -> env -> rel -> pat list -> int
 
 val ebix_c : rel list -> rel list -> index -> db -> literal list -> env -> int
 
@@ -7446,6 +7597,18 @@ val rsols :
 val racol :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> rule -> shape
+
+val kix_runs_c : kindex -> int
+
+val cols_pay_c : fact list -> kindex -> int
+
+val build_cols_c : int list -> fact list -> int
+
+val cols_entry_c : int list -> fact list -> kindex -> int
+
+val rm_index_cols1_c : rmap -> (rel * int list) -> int
+
+val rm_index_cols_c : (rel * int list) list -> rmap -> int
 
 val stratum_c : splan -> prule list -> rmap -> int
 
@@ -7614,6 +7777,9 @@ val fRb : (rel -> bexp) -> int -> rel -> bexp
 val rdB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
 
 val ixB : (rel -> bexp) -> (rel -> bexp) -> int -> int -> rel -> bexp
+
+val cixB :
+  (rel -> bexp) -> (rel -> bexp) -> int -> int -> (rel * int list) -> bexp
 
 val sKBb :
   (rel -> bexp) -> (rel -> bexp) -> int -> int -> bexp -> nplan -> bexp
@@ -7836,6 +8002,8 @@ val an_cons :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
   list -> bcon list
 
+val cols01 : int list -> bool
+
 val subR : cplan -> rel list -> bool
 
 val rule_okb : cplan -> rel option -> rule -> bool
@@ -7995,7 +8163,7 @@ type prim =
 | PBsearch of int * bool
 | PRBsearch of ty list
 | PTabEq of ty list
-| PArith of cexpr
+| PArith of ctree
 
 val raws : gv list -> value list option
 
@@ -8037,13 +8205,15 @@ val lift : (int -> int) -> int -> int
 
 val is_arith : binop -> bool
 
-val as_arith : ge -> (cexpr * ge list) option
+val as_arith : ge -> (ctree * ge list) option
 
-val arith_part : ge -> cexpr * ge list
+val arith_part : ge -> ctree * ge list
 
-val tshift : int -> cexpr -> cexpr
+val tshift : int -> ctree -> ctree
 
-val cg_expr : int -> (int -> int) -> cexpr -> ge option
+val cg_expr : int -> (int -> int) -> ctree -> ge option
+
+val cg_ce : int -> (int -> int) -> cexpr -> ge option
 
 type cctx = { cc_tab : (rel * int) list; cc_ty : (rel * ty list) list }
 

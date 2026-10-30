@@ -306,44 +306,44 @@ Qed.
 
 (** ** Compiled expressions *)
 
-Fixpoint ccost (sv : list value) (e : cexpr) {struct e} : nat :=
+Fixpoint tcost (sv : list value) (e : ctree) {struct e} : nat :=
   1 + match e with
       | CVar i => i
       | CNone | CConst _ | CNil => 0
-      | CUn o a => ccost sv a + match ceval sv a with Some va => uc o va | None => 0 end
+      | CUn o a => tcost sv a + match teval sv a with Some va => uc o va | None => 0 end
       | CBin o a d =>
-          ccost sv a + match ceval sv a with
-                       | Some va => ccost sv d + match ceval sv d with Some vd => bc o va vd | None => 0 end
+          tcost sv a + match teval sv a with
+                       | Some va => tcost sv d + match teval sv d with Some vd => bc o va vd | None => 0 end
                        | None => 0
                        end
-      | CPair a d => ccost sv a + match ceval sv a with Some _ => ccost sv d | None => 0 end
-      | CCons a d => ccost sv a + match ceval sv a with Some _ => ccost sv d | None => 0 end
-      | CFst a | CSnd a | CInl a | CInr a => ccost sv a
+      | CPair a d => tcost sv a + match teval sv a with Some _ => tcost sv d | None => 0 end
+      | CCons a d => tcost sv a + match teval sv a with Some _ => tcost sv d | None => 0 end
+      | CFst a | CSnd a | CInl a | CInr a => tcost sv a
       | CCase a l r =>
-          ccost sv a + match ceval sv a with
-                       | Some (VInl w) => ccost (w :: sv) l
-                       | Some (VInr w) => ccost (w :: sv) r
+          tcost sv a + match teval sv a with
+                       | Some (VInl w) => tcost (w :: sv) l
+                       | Some (VInr w) => tcost (w :: sv) r
                        | _ => 0
                        end
       | CIf c a d =>
-          ccost sv c + match ceval sv c with
-                       | Some (VBool true) => ccost sv a
-                       | Some (VBool false) => ccost sv d
+          tcost sv c + match teval sv c with
+                       | Some (VBool true) => tcost sv a
+                       | Some (VBool false) => tcost sv d
                        | _ => 0
                        end
-      | CLet a d => ccost sv a + match ceval sv a with Some va => ccost (va :: sv) d | None => 0 end
+      | CLet a d => tcost sv a + match teval sv a with Some va => tcost (va :: sv) d | None => 0 end
       | CFold l i body =>
-          ccost sv l +
-          match ceval sv l with
+          tcost sv l +
+          match teval sv l with
           | Some vl =>
-              ccost sv i +
-              match ceval sv i with
+              tcost sv i +
+              match teval sv i with
               | Some vi =>
                   (fix fc (v : value) : nat :=
                      1 + match v with
                          | VCons h t =>
-                             fc t + match fold_o (fun h va => ceval (h :: va :: sv) body) vi t with
-                                    | Some va => ccost (h :: va :: sv) body
+                             fc t + match fold_o (fun h va => teval (h :: va :: sv) body) vi t with
+                                    | Some va => tcost (h :: va :: sv) body
                                     | None => 0
                                     end
                          | _ => 0
@@ -370,9 +370,9 @@ Lemma ceval_fold_eq : forall sv vl vi body,
   (fix go (v : value) : option value :=
      match v with
      | VNil => Some vi
-     | VCons h t => match go t with Some va => ceval (h :: va :: sv) body | None => None end
+     | VCons h t => match go t with Some va => teval (h :: va :: sv) body | None => None end
      | _ => None
-     end) vl = fold_o (fun h va => ceval (h :: va :: sv) body) vi vl.
+     end) vl = fold_o (fun h va => teval (h :: va :: sv) body) vi vl.
 Proof. intros sv vl vi body. induction vl; try reflexivity. cbn [fold_o]. rewrite IHvl2. reflexivity. Qed.
 
 Lemma fold_o_ext : forall f g vi vl, (forall h va, f h va = g h va) -> fold_o f vi vl = fold_o g vi vl.
@@ -380,57 +380,57 @@ Proof. intros f g vi vl H. induction vl; cbn [fold_o]; try reflexivity. rewrite 
 
 (** A compiled expression costs at most [K] times its source, for [K] at
     least the longest slot list it reads. *)
-Theorem ccost_cexp : forall e cx sv K, length sv = length cx -> 1 + length cx + bdepth e <= K ->
-  ccost sv (cexp cx e) <= K * ecost (combine cx sv) e.
+Theorem tcost_texp : forall e cx sv K, length sv = length cx -> 1 + length cx + bdepth e <= K ->
+  tcost sv (texp cx e) <= K * ecost (combine cx sv) e.
 Proof.
   induction e as [x | v t | o a IHa | o a IHa d IHd | a IHa d IHd | a IHa | a IHa
                  | tr a IHa | tl a IHa | a IHa x l IHl y r IHr | c IHc a IHa d IHd
                  | x a IHa d IHd | t | h IHh tl IHtl | l IHl i IHi x acc body IHbody];
-    intros cx sv K Hl HK; cbn [cexp ccost ecost bdepth] in *.
-  - destruct (slot_of cx x) as [j|] eqn:Hs; cbn [ccost]; [pose proof (slot_of_lt cx x j Hs) |]; nia.
+    intros cx sv K Hl HK; cbn [texp tcost ecost bdepth] in *.
+  - destruct (slot_of cx x) as [j|] eqn:Hs; cbn [tcost]; [pose proof (slot_of_lt cx x j Hs) |]; nia.
   - nia.
-  - rewrite cexp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
+  - rewrite texp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) a); nia.
-  - rewrite !cexp_correct by exact Hl.
+  - rewrite !texp_correct by exact Hl.
     pose proof (IHa cx sv K Hl ltac:(lia)). pose proof (IHd cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) a); [destruct (eval (combine cx sv) d) |]; nia.
-  - rewrite !cexp_correct by exact Hl.
+  - rewrite !texp_correct by exact Hl.
     pose proof (IHa cx sv K Hl ltac:(lia)). pose proof (IHd cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) a); nia.
   - pose proof (IHa cx sv K Hl ltac:(lia)). nia.
   - pose proof (IHa cx sv K Hl ltac:(lia)). nia.
   - pose proof (IHa cx sv K Hl ltac:(lia)). nia.
   - pose proof (IHa cx sv K Hl ltac:(lia)). nia.
-  - rewrite cexp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
+  - rewrite texp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) a) as [[| | | | | w | w | |]|]; try nia.
     + pose proof (IHl (x :: cx) (w :: sv) K ltac:(cbn; lia) ltac:(cbn; lia)). cbn [combine] in *. nia.
     + pose proof (IHr (y :: cx) (w :: sv) K ltac:(cbn; lia) ltac:(cbn; lia)). cbn [combine] in *. nia.
-  - rewrite cexp_correct by exact Hl. pose proof (IHc cx sv K Hl ltac:(lia)).
+  - rewrite texp_correct by exact Hl. pose proof (IHc cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) c) as [[| [|] | | | | | | |]|]; try nia.
     + pose proof (IHa cx sv K Hl ltac:(lia)). nia.
     + pose proof (IHd cx sv K Hl ltac:(lia)). nia.
-  - rewrite cexp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
+  - rewrite texp_correct by exact Hl. pose proof (IHa cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) a) as [va|]; [| nia].
     pose proof (IHd (x :: cx) (va :: sv) K ltac:(cbn; lia) ltac:(cbn; lia)). cbn [combine] in *. nia.
   - nia.
-  - rewrite !cexp_correct by exact Hl.
+  - rewrite !texp_correct by exact Hl.
     pose proof (IHh cx sv K Hl ltac:(lia)). pose proof (IHtl cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) h); nia.
-  - rewrite !cexp_correct by exact Hl.
+  - rewrite !texp_correct by exact Hl.
     pose proof (IHl cx sv K Hl ltac:(lia)). pose proof (IHi cx sv K Hl ltac:(lia)).
     destruct (eval (combine cx sv) l) as [vl|]; [| nia].
     destruct (eval (combine cx sv) i) as [vi|]; [| nia].
-    assert (Hb : forall h va, ccost (h :: va :: sv) (cexp (x :: acc :: cx) body) <=
+    assert (Hb : forall h va, tcost (h :: va :: sv) (texp (x :: acc :: cx) body) <=
                               K * ecost ((x, h) :: (acc, va) :: combine cx sv) body)
       by (intros h va; exact (IHbody (x :: acc :: cx) (h :: va :: sv) K ltac:(cbn; lia) ltac:(cbn; lia))).
-    assert (Ho : forall t, fold_o (fun h va => ceval (h :: va :: sv) (cexp (x :: acc :: cx) body)) vi t =
+    assert (Ho : forall t, fold_o (fun h va => teval (h :: va :: sv) (texp (x :: acc :: cx) body)) vi t =
                            fold_o (fun h va => eval ((x, h) :: (acc, va) :: combine cx sv) body) vi t).
-    { intros t. apply fold_o_ext. intros h va. rewrite cexp_correct by (cbn; lia). reflexivity. }
+    { intros t. apply fold_o_ext. intros h va. rewrite texp_correct by (cbn; lia). reflexivity. }
     assert (Hf : forall v,
       (fix fc (v : value) : nat :=
          1 + match v with
-             | VCons h t => fc t + match fold_o (fun h va => ceval (h :: va :: sv) (cexp (x :: acc :: cx) body)) vi t with
-                                   | Some va => ccost (h :: va :: sv) (cexp (x :: acc :: cx) body)
+             | VCons h t => fc t + match fold_o (fun h va => teval (h :: va :: sv) (texp (x :: acc :: cx) body)) vi t with
+                                   | Some va => tcost (h :: va :: sv) (texp (x :: acc :: cx) body)
                                    | None => 0
                                    end
              | _ => 0
@@ -448,3 +448,10 @@ Proof.
         [pose proof (Hb h va) |]; nia. }
     pose proof (Hf vl). nia.
 Qed.
+
+(** A compiled expression costs its tree's. *)
+Definition ccost (sv : list value) (e : cexpr) : nat := tcost sv (ce_t e).
+
+Theorem ccost_cexp : forall e cx sv K, length sv = length cx -> 1 + length cx + bdepth e <= K ->
+  ccost sv (cexp cx e) <= K * ecost (combine cx sv) e.
+Proof. intros e cx sv K Hl HK. unfold ccost. rewrite ce_t_cexp. apply tcost_texp; assumption. Qed.

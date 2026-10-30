@@ -32,10 +32,10 @@ let () =
     in
     let before = C.build_rmap !old and after = C.build_rmap fresh in
     let changed = ["item"; "blocked"] in
-    let delta = C.dl_of before after changed in
+    let delta = List.concat_map (C.dl1 before after) changed in
     List.iter (fun (r : C.rule) ->
       let prior = C.rule_out !old r in
-      let candidates = C.norm (C.cand_rule_s before after delta changed r) in
+      let candidates = C.norm (C.cand_rule_s (C.cUd after (C.dl_map delta changed)) delta changed r) in
       let maintained =
         match r.C.ragg with
         | Some e ->
@@ -43,7 +43,7 @@ let () =
             C.ivm_agg_out_cs after r e prior candidates
         | None ->
             if not (C.ivm_ok r) then failwith "computed head is not maintainable";
-            C.ivm_out_cs after [r] prior candidates
+            C.ivm_out_cs2 after [r] (C.norm prior) candidates
       in
       if C.norm maintained <> C.norm (C.rule_out fresh r) then
         failwith (Printf.sprintf "IVM %s differs on transition %d" r.C.head round))

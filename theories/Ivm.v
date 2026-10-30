@@ -17,12 +17,10 @@
       body with the head's variables bound ([recheck], [recheck_iff]).
 
     [ivm_spec]: the result is exactly (as a set) what the rules derive from
-    the new database. Computed head arguments are supported; rechecking
-    compares the computed head. A stratum consisting of one aggregate rule
-    is maintained group by group ([ivm_agg_m_spec]). Bodies that use a
-    variable before binding it or bind one twice are recomputed. The
-    stratum driver also falls back when too many candidates would be
-    rechecked. *)
+    the new database. Rules with an aggregate, or a head argument that is
+    not a variable or a constant, or a body that uses a variable before
+    binding it or binds one twice, are not maintained this way ([ivm_ok]);
+    a stratum with such a rule is recomputed. *)
 
 From Stdlib Require Import String List Bool Lia Setoid.
 From OC Require Import Types Order Expr Rules Safety Incr IncrProof.
@@ -631,7 +629,7 @@ Lemma cands_ok : forall rs (dold dnew U dl : db) ch,
   (forall f, In f dl -> In (fst f) ch) -> cand_ok dold dnew rs (cands U dl ch rs).
 Proof.
   intros rs dold dnew U dl ch HUo HUn Hon Hno Hch r E' vs Hr Hvs H.
-  unfold cands. apply in_flat_map. exists r. split; [exact Hr |].
+  unfold cands. rewrite ?first2_E_eq, ?first2M_eq in *. apply in_flat_map. exists r. split; [exact Hr |].
   destruct H as [[H1 H2] | [H1 H2]].
   - exact (cand_complete dold dnew U dl ch r E' vs HUo Hon Hno Hch H1 H2 Hvs).
   - exact (cand_complete dnew dold U dl ch r E' vs HUn Hno Hon Hch H1 H2 Hvs).
@@ -827,6 +825,173 @@ Proof.
     + right. apply (cands_rm_complete m E r ps f E1 Wm); [apply (Am r f HQ); auto | exact Hr | exact Hm].
 Qed.
 
+(** *** Lookups by the columns that are bound
+
+    An atom whose patterns have several positions bound is looked up
+    through an index by those columns when the map has one ([sp_index]
+    builds those [rules_cix] names), else as before. *)
+
+Fixpoint bound_cols (E : env) (ps : list pat) (i : nat) : list nat * list value :=
+  match ps with
+  | [] => ([], [])
+  | p :: ps' =>
+      let bc := bound_cols E ps' (S i) in
+      match bound_val E p with Some v => (i :: fst bc, v :: snd bc) | None => bc end
+  end.
+
+Definition cands_c (M : rmap) (E : env) (r : rel) (ps : list pat) : list fact :=
+  let bc := bound_cols E ps 0 in
+  let n := Nat.min 2 (prefix_len (fst bc) 0) in
+  let cs := firstn n (fst bc) in
+  if cols_worth cs && rm_has_cols M r cs then rm_cols M r cs (firstn n (snd bc))
+  else cands_rm M E r ps.
+
+(** A pattern matching [vs] (from an environment that extends [E]) has
+    [vs]'s values at the positions [E] binds. *)
+Lemma bound_cols_vals : forall ps vs E E' E1 pre,
+  (forall y v, lookup E y = Some v -> lookup E' y = Some v) ->
+  match_pats E' ps vs = Some E1 ->
+  map (fun j => nth j (pre ++ vs) VUnit) (fst (bound_cols E ps (length pre))) = snd (bound_cols E ps (length pre)).
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' E1 pre HE Hm; [reflexivity |].
+  destruct vs as [|v vs]; [destruct p; discriminate |].
+  cbn [bound_cols].
+  assert (Hrest : forall E'', (forall y w, lookup E y = Some w -> lookup E'' y = Some w) ->
+            match_pats E'' ps vs = Some E1 ->
+            map (fun j => nth j (pre ++ v :: vs) VUnit) (fst (bound_cols E ps (S (length pre)))) =
+            snd (bound_cols E ps (S (length pre)))).
+  { intros E'' HE'' Hm''. replace (pre ++ v :: vs) with ((pre ++ [v]) ++ vs) by (rewrite <- app_assoc; reflexivity).
+    replace (S (length pre)) with (length (pre ++ [v])) by (rewrite length_app; cbn; lia).
+    apply (IH vs E E'' E1 (pre ++ [v]) HE'' Hm''). }
+  destruct p as [x | | c]; cbn [match_pats bound_val] in *.
+  - destruct (lookup E x) as [w|] eqn:Ex.
+    + rewrite (HE x w Ex) in Hm. destruct (value_eqb w v) eqn:Ew; [| discriminate]. apply value_eqb_eq in Ew. subst w.
+      cbn [fst snd map]. rewrite nth_middle. f_equal. apply (Hrest E'); assumption.
+    + destruct (lookup E' x) as [w|] eqn:E'x.
+      * destruct (value_eqb w v); [| discriminate]. apply (Hrest E'); assumption.
+      * apply (Hrest ((x, v) :: E')); [| exact Hm].
+        intros y u Hy. cbn. destruct (String.eqb y x) eqn:Eyx; [| apply HE, Hy].
+        apply String.eqb_eq in Eyx. subst y. rewrite Ex in Hy. discriminate.
+  - apply (Hrest E'); assumption.
+  - destruct (value_eqb c v) eqn:Ec; [| discriminate]. apply value_eqb_eq in Ec. subst c.
+    cbn [fst snd map]. rewrite nth_middle. f_equal. apply (Hrest E'); assumption.
+Qed.
+
+Lemma cands_c_sound : forall M E r ps f, rm_wf M -> In f (cands_c M E r ps) -> In f (rm_get M (VStr r)).
+Proof.
+  intros M E r ps f W H. unfold cands_c in H.
+  destruct (cols_worth _ && rm_has_cols _ _ _); [apply (rm_cols_spec M r _ _ f W) in H; apply H |].
+  exact (cands_rm_sound M E r ps f W H).
+Qed.
+
+Lemma cands_c_complete : forall M E r ps f E1, rm_wf M -> In f (rm_get M (VStr r)) -> fst f = r ->
+  match_pats E ps (snd f) = Some E1 -> In f (cands_c M E r ps).
+Proof.
+  intros M E r ps f E1 W Hf Hr Hm. unfold cands_c.
+  destruct (cols_worth _ && rm_has_cols _ _ _); [| exact (cands_rm_complete M E r ps f E1 W Hf Hr Hm)].
+  apply (rm_cols_spec M r _ _ f W). split; [exact Hf |].
+  unfold cols_key. rewrite Hr. f_equal. f_equal.
+  rewrite <- firstn_map. f_equal.
+  apply (bound_cols_vals ps (snd f) E E E1 [] (fun y v H => H) Hm).
+Qed.
+
+(** Candidates from the new map, and the changed facts: every fact of the
+    old database a pattern matches is in the new one or among them. *)
+Definition cUd (M Ml : rmap) (E : env) (r : rel) (ps : list pat) : list fact :=
+  cands_c M E r ps ++ cands_c Ml E r ps.
+
+(** The changed facts, by relation and first key. *)
+Definition dl_map (dl : db) (chs : list rel) : rmap := rm_index chs (build_rmap dl).
+
+Lemma dl_map_ok : forall dl chs, rm_ok (dl_map dl chs) dl.
+Proof. intros dl chs. unfold dl_map. apply rm_index_ok, build_rmap_ok. Qed.
+
+Lemma cUd_ok : forall (Q : rel -> Prop) M Ml (dold dnew dl : db), rm_wf M -> agree_on Q M dnew -> rm_ok Ml dl ->
+  (forall f, In f dl -> In f dold \/ In f dnew) ->
+  (forall f, In f dold -> ~ In f dnew -> Q (fst f) -> In f dl) ->
+  srcs_ok Q (cUd M Ml) (dold ++ dnew).
+Proof.
+  intros Q M Ml dold dnew dl W A [Wl Al] Hdl Hon. split.
+  - intros E r ps f HQ H. unfold cUd in H. apply in_app_iff in H as [H | H]; apply in_app_iff.
+    + right. apply (A r f HQ), (cands_c_sound M E r ps f W H).
+    + apply (cands_c_sound Ml E r ps f Wl), Al in H as [H _]. destruct (Hdl f H); auto.
+  - intros E r ps f E1 HQ Hf Hr Hm. unfold cUd. apply in_app_iff.
+    destruct (in_dec fact_eq_dec f dnew) as [Hn | Hn].
+    + left. apply (cands_c_complete M E r ps f E1 W); [apply (A r f HQ); auto | exact Hr | exact Hm].
+    + right. apply in_app_iff in Hf as [Hf | Hf]; [| contradiction].
+      apply (cands_c_complete Ml E r ps f E1 Wl); [| exact Hr | exact Hm].
+      apply Al. split; [apply Hon; [exact Hf | exact Hn | rewrite Hr; exact HQ] | exact Hr].
+Qed.
+
+(** A body evaluated with each atom's candidates from [cS]. *)
+Fixpoint eval_body_c (cS : env -> rel -> list pat -> list fact) (ls : list literal) (E : env) : list env :=
+  match ls with
+  | [] => [E]
+  | l :: ls' =>
+      match l with
+      | LPos r ps =>
+          flat_map (fun f =>
+            if String.eqb (fst f) r then
+              match match_pats E ps (snd f) with
+              | Some E' => eval_body_c cS ls' E'
+              | None => []
+              end
+            else []) (cS E r ps)
+      | LNeg r ps => if existsb (matches E r ps) (cS E r ps) then [] else eval_body_c cS ls' E
+      | LBind x e =>
+          match eval E e with
+          | Some v => eval_body_c cS ls' ((x, v) :: E)
+          | None => []
+          end
+      | LGuard e =>
+          match eval E e with
+          | Some (VBool true) => eval_body_c cS ls' E
+          | _ => []
+          end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body_c cS ls' ((x, v) :: E)) (elems l)
+          | None => []
+          end
+      end
+  end.
+
+Lemma eval_body_c_iff : forall Q cS d ls E E', srcs_ok Q cS d -> (forall r, In r (body_rels ls) -> Q r) ->
+  (In E' (eval_body_c cS ls E) <-> In E' (eval_body d ls E)).
+Proof.
+  intros Q cS d ls. induction ls as [|l ls IH]; intros E E' Hok HQ; [cbn; tauto |].
+  pose proof Hok as [Hs Hc].
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [eval_body_c eval_body body_rels] in *.
+  - assert (HQr : Q r) by (apply HQ; left; reflexivity).
+    assert (HQ' : forall r', In r' (body_rels ls) -> Q r') by (intros r' Hr'; apply HQ; right; exact Hr').
+    apply fm_iff.
+    + intros f Hf. exact (Hs E r ps f HQr Hf).
+    + intros f E1 Hf Hr Hm. exact (Hc E r ps f E1 HQr Hf Hr Hm).
+    + intros E1. apply IH; assumption.
+  - assert (HQr : Q r) by (apply HQ; left; reflexivity).
+    assert (HQ' : forall r', In r' (body_rels ls) -> Q r') by (intros r' Hr'; apply HQ; right; exact Hr').
+    assert (Hx : existsb (matches E r ps) (cS E r ps) = existsb (matches E r ps) d).
+    { apply Bool.eq_iff_eq_true. rewrite !existsb_exists. split; intros [f [Hf Hm]]; exists f.
+      - split; [exact (Hs E r ps f HQr Hf) | exact Hm].
+      - split; [| exact Hm]. unfold matches in Hm. apply andb_true_iff in Hm as [Hr Hm].
+        destruct (match_pats E ps (snd f)) as [E1|] eqn:Hmp; [| discriminate].
+        exact (Hc E r ps f E1 HQr Hf (proj1 (String.eqb_eq _ _) Hr) Hmp). }
+    rewrite Hx. destruct (existsb _ d); [tauto | apply IH; assumption].
+  - destruct (eval E e); [apply IH; assumption | tauto].
+  - destruct (eval E e) as [[]|]; try tauto. destruct b; [apply IH; assumption | tauto].
+  - destruct (eval E e) as [l|]; [| tauto]. rewrite !in_flat_map.
+    split; intros [v [Hv H]]; exists v; split; try exact Hv; apply (IH _ _ Hok HQ); exact H.
+Qed.
+
+(** The map's own candidates are right about a database it agrees with. *)
+Lemma cands_c_ok : forall (Q : rel -> Prop) M d, rm_wf M -> agree_on Q M d ->
+  srcs_ok Q (cands_c M) d.
+Proof.
+  intros Q M d W A. split.
+  - intros E r ps f HQ H. apply (A r f HQ), (cands_c_sound M E r ps f W H).
+  - intros E r ps f E1 HQ Hf Hr Hm. apply (cands_c_complete M E r ps f E1 W); [apply (A r f HQ); auto | exact Hr | exact Hm].
+Qed.
+
 Lemma ex_iff_local : forall {A} (P Q : A -> Prop), (forall x, P x <-> Q x) -> ((exists x, P x) <-> (exists x, Q x)).
 Proof. intros A P Q H. split; intros [x Hx]; exists x; apply H, Hx. Qed.
 
@@ -851,12 +1016,19 @@ Definition dl_of (P m : rmap) (chs : list rel) : db :=
   flat_map (fun x => let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in
                      fresh o n ++ fresh n o) chs.
 
+(** One relation's part of [dl_of]. *)
+Definition dl1 (P m : rmap) (x : rel) : db :=
+  let o := norm (rm_get P (VStr x)) in let n := norm (rm_get m (VStr x)) in fresh o n ++ fresh n o.
+
+Lemma dl_of_dl1 : forall P m chs, dl_of P m chs = flat_map (dl1 P m) chs.
+Proof. reflexivity. Qed.
+
 Definition recheck_m (m : rmap) (r : rule) (h : fact) : bool :=
   String.eqb (fst h) (head r) &&
   match match_pats [] (map hpat (head_args r)) (snd h) with
   | Some E0 =>
       existsb (fun F => match eval_exprs F (head_args r) with Some vs => vals_eqb vs (snd h) | None => false end)
-              (eval_body_ix (body_rels (body r)) (body_rels (body r)) (mk_index m []) [] (body r) E0)
+              (eval_body_c (cands_c m) (body r) E0)
   | None => false
   end.
 
@@ -873,10 +1045,7 @@ Proof.
   intros m qs d r h W A Hq. unfold recheck_m, recheck. f_equal.
   destruct (match_pats [] (map hpat (head_args r)) (snd h)) as [E0|]; [| reflexivity].
   apply existsb_In_ext. intros F.
-  rewrite (eval_body_ix_cov _ _ _ [] d) by (intros x Hx; apply mem_iff; exact Hx).
-  apply (eval_body_ix_iff (body_rels (body r)) (body_rels (body r)) (mk_index m []) d).
-  apply ix_ok_agree; [exact W | intros x Hx; exact Hx |].
-  intros x f Hx. apply A, Hq, mem_iff, Hx.
+  apply (eval_body_c_iff (fun x => In x qs)); [apply cands_c_ok; assumption | exact Hq].
 Qed.
 
 
@@ -1094,14 +1263,14 @@ Proof.
 Qed.
 
 (** The candidates of a rule, seeded by the changed facts. *)
-Definition cand_rule_s (P m : rmap) (dl : db) (chs : list rel) (r : rule) : db :=
+Definition cand_rule_s (cU : env -> rel -> list pat -> list fact) (dl : db) (chs : list rel) (r : rule) : db :=
   flat_map (fun k => match nth_error (body r) k with
                      | Some (LPos x ps) | Some (LNeg x ps) =>
                          if mem x chs then
                            flat_map (fun f =>
                              if String.eqb (fst f) x then
                                match match_pats [] ps (snd f) with
-                               | Some E0 => plain_of (evd_c (cU2 P m) dl (Some k) (body r) E0) r
+                               | Some E0 => plain_of (evd_c cU dl (Some k) (body r) E0) r
                                | None => []
                                end
                              else []) dl
@@ -1112,11 +1281,11 @@ Definition cand_rule_s (P m : rmap) (dl : db) (chs : list rel) (r : rule) : db :
 Lemma empty_bound : forall y, lookup ([] : env) y <> None <-> In y ([] : list string).
 Proof. intros y. split; [intros H; exfalso; apply H; reflexivity | intros []]. Qed.
 
-Lemma cand_rule_seed : forall P m (qs : list rel) U dl chs r h, rule_scoped r = true ->
-  srcs_ok (fun x => In x qs) (cU2 P m) U -> (forall x, In x (body_rels (body r)) -> In x qs) ->
-  In h (cand_rule U dl chs r) -> In h (cand_rule_s P m dl chs r).
+Lemma cand_rule_seed : forall cU (qs : list rel) U dl chs r h, rule_scoped r = true ->
+  srcs_ok (fun x => In x qs) cU U -> (forall x, In x (body_rels (body r)) -> In x qs) ->
+  In h (cand_rule U dl chs r) -> In h (cand_rule_s cU dl chs r).
 Proof.
-  intros P m qs U dl chs r h Hsc Hs Hq H.
+  intros cU qs U dl chs r h Hsc Hs Hq H.
   unfold rule_scoped in Hsc.
   destruct (bscoped [] (body r)) as [B'|] eqn:Hb; [| discriminate].
   assert (R0 : forall E0, Rel E0 [] [] E0) by (intros E0 y; split; [intros [] | intros _; split; reflexivity]).
@@ -1126,7 +1295,7 @@ Proof.
             In h (plain_of (evd U dl (Some k) (body r) []) r) ->
             In h (flat_map (fun f => if String.eqb (fst f) x then
                                        match match_pats [] ps (snd f) with
-                                       | Some E0 => plain_of (evd_c (cU2 P m) dl (Some k) (body r) E0) r
+                                       | Some E0 => plain_of (evd_c cU dl (Some k) (body r) E0) r
                                        | None => [] end else []) dl)).
   { intros x ps Hnk Hh. unfold plain_of in Hh. apply in_flat_map in Hh as [E' [HE' Hh]].
     destruct (eval_exprs E' (head_args r)) as [vs|] eqn:Hvs; [| contradiction].
@@ -1139,7 +1308,7 @@ Proof.
     change (match_pats [] ps (@snd string (list value) f) = Some E0) in Hm.
     rewrite Hx1, Hm.
     unfold plain_of. apply in_flat_map. exists F'. split.
-    - apply (evd_c_iff _ _ U dl (body r) (Some k) E0 F' Hs Hq). exact HF'.
+    - apply (evd_c_iff _ cU U dl (body r) (Some k) E0 F' Hs Hq). exact HF'.
     - rewrite <- (eval_exprs_agree (head_args r) B' E' F' Hsc (Rel_agree E0 B' E' F' R')), Hvs. exact Hh. }
   destruct l as [x ps | x ps | | |]; try exact H; destruct (mem x chs); try exact H;
     apply (Hcase x ps); [left; exact Hn | exact H | right; exact Hn | exact H].
@@ -1156,15 +1325,15 @@ Definition ivm_out_cs (m : rmap) (rs : list rule) (O C : db) : db :=
   fst (merge (filter (fun h => existsb (fun r => recheck_m m r h) rs) C) (fresh (norm O) C)).
 
 Definition ivm_out_dl (P m : rmap) (dl : db) (chs : list rel) (rs : list rule) (O : db) : db :=
-  ivm_out_cs m rs O (norm (flat_map (cand_rule_s P m dl chs) rs)).
+  ivm_out_cs m rs O (norm (flat_map (cand_rule_s (cUd m (dl_map dl chs)) dl chs) rs)).
 
 Lemma ivm_out_dl_iff : forall P m dl chs rs O f,
   In f (ivm_out_dl P m dl chs rs O) <->
-  In f (let C := flat_map (cand_rule_s P m dl chs) rs in
+  In f (let C := flat_map (cand_rule_s (cUd m (dl_map dl chs)) dl chs) rs in
         filter (fun h => negb (existsb (fact_eqb h) C)) O ++ filter (fun h => existsb (fun r => recheck_m m r h) rs) C).
 Proof.
   intros P m dl chs rs O f. unfold ivm_out_dl, ivm_out_cs.
-  set (C0 := flat_map (cand_rule_s P m dl chs) rs).
+  set (C0 := flat_map (cand_rule_s (cUd m (dl_map dl chs)) dl chs) rs).
   rewrite (proj1 (merge_spec _ _)), in_app_iff, !filter_In.
   rewrite (fresh_iff _ _ _ (proj2 (norm_spec O)) (proj2 (norm_spec C0))).
   rewrite !(proj1 (norm_spec _)).
@@ -1224,11 +1393,16 @@ Proof.
   set (U := dold ++ dnew).
   assert (HUo : forall f, In f dqo -> In f U) by (intros f Hf; apply in_app_iff; left; apply Hdqo, Hf).
   assert (HUn : forall f, In f dqn -> In f U) by (intros f Hf; apply in_app_iff; right; apply Hdqn, Hf).
-  assert (Hsrc : srcs_ok (fun x => In x qs) (cU2 P m) U) by (apply cU2_ok; assumption).
-  set (C := flat_map (cand_rule_s P m dl chs) rs).
+  assert (Hsrc : srcs_ok (fun x => In x qs) (cUd m (dl_map dl chs)) U).
+  { apply (cUd_ok _ m (dl_map dl chs) dold dnew dl); [exact Wm | exact Am | apply dl_map_ok | |].
+    - intros f Hf. apply Hdl in Hf as [x [Hx [[H _] | [H _]]]].
+      + left. apply (AP x f (Hch x Hx)) in H. apply H.
+      + right. apply (Am x f (Hch x Hx)) in H. apply H.
+    - intros f Hf Hn HQ. apply Hon; [apply Hdqo; split; assumption | intros C; apply Hn; apply Hdqn in C; apply C]. }
+  set (C := flat_map (cand_rule_s (cUd m (dl_map dl chs)) dl chs) rs).
   assert (HC : cand_ok dqo dqn rs C).
   { intros r E' vs Hr Hvs Hd. unfold C. apply in_flat_map. exists r. split; [exact Hr |].
-    apply (cand_rule_seed P m qs U dl chs r (head r, vs));
+    apply (cand_rule_seed (cUd m (dl_map dl chs)) qs U dl chs r (head r, vs));
       [rewrite forallb_forall in Hok; pose proof (Hok r Hr) as Ho; apply andb_true_iff in Ho as [_ Hs']; exact Hs'
       | exact Hsrc | intros x Hx; exact (Hq r x Hr Hx) |].
     destruct Hd as [[H1 H2] | [H1 H2]];
@@ -1458,9 +1632,7 @@ Qed.
 (** [regroup] with the body evaluated on the map's index. *)
 Definition regroup_m (m : rmap) (r : rule) (e : expr) (k : list value) : db :=
   match match_pats [] (map hpat (head_args r)) k with
-  | Some E0 =>
-      grp_fact (head r) k
-        (grp_vals (eval_body_ix (body_rels (body r)) (body_rels (body r)) (mk_index m []) [] (body r) E0) r e k)
+  | Some E0 => grp_fact (head r) k (grp_vals (eval_body_c (cands_c m) (body r) E0) r e k)
   | None => []
   end.
 
@@ -1471,12 +1643,8 @@ Proof.
   destruct (match_pats [] (map hpat (head_args r)) k) as [E0|]; [| reflexivity].
   apply grp_fact_ext. intros v. rewrite !in_grp_vals.
   split; intros [F [HF H]]; exists F; split; try exact H.
-  - rewrite (eval_body_ix_cov _ _ _ [] d) in HF by (intros x Hx; apply mem_iff; exact Hx).
-    apply (eval_body_ix_iff (body_rels (body r)) (body_rels (body r)) (mk_index m []) d) in HF; [exact HF |].
-    apply ix_ok_agree; [exact W | intros x Hx; exact Hx |]. intros x f Hx. apply A, Hq, mem_iff, Hx.
-  - rewrite (eval_body_ix_cov _ _ _ [] d) by (intros x Hx; apply mem_iff; exact Hx).
-    apply (eval_body_ix_iff (body_rels (body r)) (body_rels (body r)) (mk_index m []) d); [| exact HF].
-    apply ix_ok_agree; [exact W | intros x Hx; exact Hx |]. intros x f Hx. apply A, Hq, mem_iff, Hx.
+  - apply (eval_body_c_iff (fun x => In x qs) (cands_c m) d); [apply cands_c_ok; assumption | exact Hq | exact HF].
+  - apply (eval_body_c_iff (fun x => In x qs) (cands_c m) d); [apply cands_c_ok; assumption | exact Hq | exact HF].
 Qed.
 
 Lemma plain_of_head : forall sl r c, In c (plain_of sl r) -> fst c = head r.
@@ -1485,14 +1653,14 @@ Proof.
   destruct (eval_exprs E (head_args r)); [destruct H as [<- | []]; reflexivity | destruct H].
 Qed.
 
-Lemma cand_rule_s_head : forall P m dl chs r c, In c (cand_rule_s P m dl chs r) -> fst c = head r.
+Lemma cand_rule_s_head : forall cU dl chs r c, In c (cand_rule_s cU dl chs r) -> fst c = head r.
 Proof.
-  intros P m dl chs r c H. unfold cand_rule_s in H. apply in_flat_map in H as [k [_ H]].
+  intros cU dl chs r c H. unfold cand_rule_s in H. apply in_flat_map in H as [k [_ H]].
   destruct (nth_error (body r) k) as [l|]; [| destruct H].
   assert (G : forall x ps, In c (if mem x chs then
                  flat_map (fun f => if String.eqb (fst f) x then
                                       match match_pats [] ps (snd f) with
-                                      | Some E0 => plain_of (evd_c (cU2 P m) dl (Some k) (body r) E0) r
+                                      | Some E0 => plain_of (evd_c cU dl (Some k) (body r) E0) r
                                       | None => [] end else []) dl else []) -> fst c = head r).
   { intros x ps G. destruct (mem x chs); [| destruct G]. apply in_flat_map in G as [f [_ G]].
     destruct (String.eqb (fst f) x); [| destruct G]. destruct (match_pats [] ps (snd f)); [| destruct G].
@@ -1535,7 +1703,7 @@ Definition ivm_agg_out_cs (m : rmap) (r : rule) (e : expr) (O C : db) : db :=
   ++ flat_map (fun c => regroup_m m r e (snd c)) C.
 
 Definition ivm_agg_out_dl (P m : rmap) (dl : db) (chs : list rel) (r : rule) (e : expr) (O : db) : db :=
-  ivm_agg_out_cs m r e O (norm (cand_rule_s P m dl chs r)).
+  ivm_agg_out_cs m r e O (norm (cand_rule_s (cUd m (dl_map dl chs)) dl chs r)).
 
 Definition ivm_agg_out_m (P m : rmap) (chs : list rel) (r : rule) (e : expr) (O : db) : db :=
   ivm_agg_out_dl P m (dl_of P m chs) chs r e O.
@@ -1585,17 +1753,22 @@ Proof.
   set (U := dold ++ dnew).
   assert (HUo : forall f, In f dqo -> In f U) by (intros f Hf; apply in_app_iff; left; apply Hdqo, Hf).
   assert (HUn : forall f, In f dqn -> In f U) by (intros f Hf; apply in_app_iff; right; apply Hdqn, Hf).
-  assert (Hsrc : srcs_ok (fun x => In x qs) (cU2 P m) U) by (apply cU2_ok; assumption).
-  set (C := norm (cand_rule_s P m dl chs r)).
+  assert (Hsrc : srcs_ok (fun x => In x qs) (cUd m (dl_map dl chs)) U).
+  { apply (cUd_ok _ m (dl_map dl chs) dold dnew dl); [exact Wm | exact Am | apply dl_map_ok | |].
+    - intros f Hf. apply Hdl in Hf as [x [Hx [[H _] | [H _]]]].
+      + left. apply (AP x f (Hch x Hx)) in H. apply H.
+      + right. apply (Am x f (Hch x Hx)) in H. apply H.
+    - intros f Hf Hn HQ. apply Hon; [apply Hdqo; split; assumption | intros C; apply Hn; apply Hdqn in C; apply C]. }
+  set (C := norm (cand_rule_s (cUd m (dl_map dl chs)) dl chs r)).
   assert (HC : cand_ok dqo dqn [r] C).
   { intros r1 E1 vs [<- | []] Hvs Hd. unfold C. apply (proj1 (norm_spec _)).
-    apply (cand_rule_seed P m qs U dl chs r (head r, vs)); [exact (ivm_agg_scoped r Hok) | exact Hsrc | exact Hq |].
+    apply (cand_rule_seed (cUd m (dl_map dl chs)) qs U dl chs r (head r, vs)); [exact (ivm_agg_scoped r Hok) | exact Hsrc | exact Hq |].
     destruct Hd as [[H1 H2] | [H1 H2]];
       [exact (cand_complete dqo dqn U dl chs r E1 vs HUo Hon Hno Hdlr H1 H2 Hvs) |
        exact (cand_complete dqn dqo U dl chs r E1 vs HUn Hno Hon Hdlr H1 H2 Hvs)]. }
   assert (HCh : forall c, In c C -> fst c = head r).
-  { intros c Hc. apply (cand_rule_s_head P m dl chs r c).
-    apply (proj1 (norm_spec (cand_rule_s P m dl chs r))). exact Hc. }
+  { intros c Hc. apply (cand_rule_s_head (cUd m (dl_map dl chs)) dl chs r c).
+    apply (proj1 (norm_spec (cand_rule_s (cUd m (dl_map dl chs)) dl chs r))). exact Hc. }
   assert (HOq : forall f, In f O <-> In f (rule_out dqo r)) by (intros f; rewrite HO; apply Hro).
   pose proof (ivm_agg_spec_c r e dqo dqn O C Hok He HC HCh HOq) as Hspec.
   assert (Hreg : forall c : fact, regroup_m m r e (snd c) = regroup dqn r e (snd c)).

@@ -55,7 +55,7 @@ Proof.
   intros m r W. unfold rm_index1.
   destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
   intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
-  - intros E. injection E as <- <-. reflexivity.
+  - intros E. injection E as <- <-. apply kix_ok_build.
   - apply W.
 Qed.
 
@@ -64,6 +64,12 @@ Proof.
   intros rels. unfold rm_index. induction rels as [|r rels IH]; intros m W; cbn [fold_left]; [exact W |].
   apply IH, rm_wf_index1, W.
 Qed.
+
+Lemma rm_get_sp_index : forall sp m k, rm_get (sp_index sp m) k = rm_get m k.
+Proof. intros sp m k. unfold sp_index. rewrite rm_get_index_cols, rm_get_index. reflexivity. Qed.
+
+Lemma rm_wf_sp_index : forall sp m, rm_wf m -> rm_wf (sp_index sp m).
+Proof. intros sp m W. unfold sp_index. apply rm_wf_index_cols, rm_wf_index, W. Qed.
 
 Lemma rm_get_set : forall m r fs r',
   rm_get (rm_set m r fs) (VStr r') = if String.eqb r r' then fs else rm_get m (VStr r').
@@ -112,7 +118,7 @@ Lemma ix_ok_agree : forall rels srels srels0 m d, rm_wf m ->
   (forall x, mem x rels = true -> mem x srels = true) ->
   agree_on (fun x => mem x srels = true) m d -> ix_ok2 rels srels (mk_index m srels0) d.
 Proof.
-  intros rels srels srels0 m d W Hsub A. split.
+  intros rels srels srels0 m d W Hsub A. split; [| split; [| exact W]].
   - intros r v f Hm. unfold ix_find. cbn [ix_map]. rewrite (rm_first_spec m r v f W), (A r f (Hsub r Hm)).
     split; [intros [[Hf _] Hk]; auto |].
     intros [Hf Hk]. split; [| exact Hk]. split; [exact Hf |].
@@ -333,9 +339,9 @@ Proof.
     rewrite saturate_eq. cbn [saturate_ref].
     destruct (apply_all_spec d s d) as [A1 _]. destruct (apply_all d s d) as [d1 c]. cbn [fst] in A1.
     rewrite Ho. cbn [negb]. exists d1. split; [reflexivity |].
-    set (m1 := rm_index (rules_ix_rels s) m).
-    assert (W1 : rm_wf m1) by (apply rm_wf_index, W).
-    assert (A1m : agree_on (rs_rels s) m1 d) by (intros r f Hr; unfold m1; rewrite rm_get_index; apply A, Hr).
+    set (m1 := sp_index (splan_of s) m).
+    assert (W1 : rm_wf m1) by (apply rm_wf_sp_index, W).
+    assert (A1m : agree_on (rs_rels s) m1 d) by (intros r f Hr; unfold m1; rewrite rm_get_sp_index; apply A, Hr).
     assert (Hout : forall f, In f (flat_map (flat_out m1) s) <-> In f (flat_map (apply_rule d) s)).
     { intros f. rewrite !in_flat_map. split; intros [r [Hr Hf]]; exists r; split; auto.
       - apply rule_out_iff. apply (flat_out_agree m1 d r f W1); [| exact Hf].
@@ -343,7 +349,7 @@ Proof.
       - apply (flat_out_agree m1 d r f W1); [| apply rule_out_iff; exact Hf].
         intros x g Hx. apply A1m. unfold rs_rels. apply in_app_iff. left. apply in_flat_map. eauto. }
     split; [apply rm_wf_add, W1 |].
-    intros r f. rewrite (in_rm_add _ m1 r f W1). unfold m1. rewrite rm_get_index. fold m1. rewrite Hout.
+    intros r f. rewrite (in_rm_add _ m1 r f W1). unfold m1. rewrite rm_get_sp_index. fold m1. rewrite Hout.
     split; intros [H | H]; auto.
     + right. destruct H as [Hf Hr]. split; [apply A1; right; exact Hf |]. split; [exact Hr |].
       rewrite <- Hr. apply (new_heads d s f Hf).
