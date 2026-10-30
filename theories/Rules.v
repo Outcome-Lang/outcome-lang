@@ -728,15 +728,20 @@ Definition fact_eqb (a b : fact) : bool := if fact_eq_dec a b then true else fal
     already sorted (like a rule that carries a relation over unchanged) need
     no sorting at all. *)
 
-Definition fact_cmp (f g : fact) : comparison :=
+Definition fact_cmp_def (f g : fact) : comparison :=
   match str_cmp (fst f) (fst g) with Eq => vals_cmp (snd f) (snd g) | c => c end.
+
+(** [fact_cmp] is [fact_cmp_def]; the extracted code first answers [Eq]
+    for one fact compared with itself (the same object: [fact_cmp_refl]),
+    which incremental ticks do for every fact a stratum kept. *)
+Definition fact_cmp (f g : fact) : comparison := fact_cmp_def f g.
 
 (** A fact as one value; [fact_cmp] is [value_cmp] on encodings. *)
 Definition enc (f : fact) : value := VPair (VStr (fst f)) (list_to_value (snd f)).
 
 
 Lemma fact_cmp_enc : forall f g, fact_cmp f g = value_cmp (enc f) (enc g).
-Proof. intros [r a] [r' b]. unfold fact_cmp, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
+Proof. intros [r a] [r' b]. unfold fact_cmp, fact_cmp_def, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
 
 Lemma list_to_value_inj : forall a b, list_to_value a = list_to_value b -> a = b.
 Proof.

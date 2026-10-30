@@ -417,7 +417,7 @@ Qed.
 
 Lemma flt_rel : forall f g, flt f g -> value_cmp (rel_key f) (rel_key g) <> Gt.
 Proof.
-  intros [r a] [s b] H. unfold flt, fact_cmp in H. unfold rel_key. cbn [fst value_cmp] in *.
+  intros [r a] [s b] H. unfold flt, fact_cmp, fact_cmp_def in H. unfold rel_key. cbn [fst value_cmp] in *.
   destruct (str_cmp r s); congruence.
 Qed.
 

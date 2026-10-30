@@ -8627,13 +8627,17 @@ let fact_eq_dec a b =
 let fact_eqb a b =
   if fact_eq_dec a b then true else false
 
-(** val fact_cmp : fact -> fact -> comparison **)
+(** val fact_cmp_def : fact -> fact -> comparison **)
 
-let fact_cmp f g =
+let fact_cmp_def f g =
   match (fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)
           (fst f) (fst g) with
   | Eq -> vals_cmp (snd f) (snd g)
   | x -> x
+
+(** val fact_cmp : fact -> fact -> comparison **)
+
+let fact_cmp = (fun f g -> if f == g then Eq else fact_cmp_def f g)
 
 (** val sorted_b : db -> bool **)
 
