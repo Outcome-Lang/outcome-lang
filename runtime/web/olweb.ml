@@ -75,9 +75,11 @@ let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
   Js.Unsafe.inject
     (Js.array (Array.of_list (List.map (fun vs -> Js.array (Array.of_list (List.map to_js vs))) rows)))
 
-let make (a : Olart.t) =
+(* [first_rid]: ticks are numbered from the one after it (the playground
+   starts past the small ids [init] facts use, as the server's clock does) *)
+let make ?(first_rid = 0) (a : Olart.t) =
   let state = ref (C.add_facts a.Olart.init []) in
-  let rid = ref 0 in
+  let rid = ref first_rid in
   (* the copies of shared server state *)
   let copies = List.map (fun (r, ts) -> (r, ts, ref [])) a.Olart.shared in
   let copy_facts () =
@@ -197,7 +199,12 @@ let make (a : Olart.t) =
   in
   Js.Unsafe.obj
     [| ("tick", Js.Unsafe.inject (Js.wrap_callback tick));
-       ("receive", Js.Unsafe.inject (Js.wrap_callback receive));
+       (* by its arguments: a callback of two parameters called with one
+          (prog.receive(text)) would return its partial application *)
+       ("receive",
+         Js.Unsafe.inject
+           (Js.Unsafe.callback_with_arguments (fun args ->
+                receive (Js.Unsafe.coerce (Js.Unsafe.get args 0)) (Js.Unsafe.get args 1))));
        ("state", Js.Unsafe.inject (Js.wrap_callback state_of));
        ("reset", Js.Unsafe.inject (Js.wrap_callback reset));
        ("inputs",

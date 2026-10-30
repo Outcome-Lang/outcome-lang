@@ -1,0 +1,4 @@
+# built by docs/build.sh
+play/olplay.bc.*
+play/ol-dom.js
+play/std.js

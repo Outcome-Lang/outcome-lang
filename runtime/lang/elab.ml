@@ -476,7 +476,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
     ce
   in
   match e.e with
-  | EInt n -> (C.EConst (C.VInt (Zint.z_of_int n), C.TInt), TyInt)
+  | EInt n -> (C.EConst (C.VInt n, C.TInt), TyInt)
   | EStr s -> (C.EConst (C.VStr s, C.TStr), TyStr)
   | EBool b -> (C.EConst (C.VBool b, C.TBool), TyBool)
   | EUnit -> (C.EConst (C.VUnit, C.TUnit), TyUnit)
@@ -853,7 +853,7 @@ let builtin_un = function
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
   let s = surf c env in
   match e.e with
-  | EInt n -> C.SConst (C.VInt (Zint.z_of_int n), C.TInt)
+  | EInt n -> C.SConst (C.VInt n, C.TInt)
   | EStr x -> C.SConst (C.VStr x, C.TStr)
   | EBool b -> C.SConst (C.VBool b, C.TBool)
   | EUnit -> C.SConst (C.VUnit, C.TUnit)
@@ -938,8 +938,9 @@ let surf_fns (c : ctx) : C.sfns =
   List.map (fun (f, (params, body, _)) -> (f, (List.map fst params, surf c params body))) c.fns
 
 (* fuel for the verified translation: it spends one unit per node of the
-   inlined tree, and is never short with this much *)
-let surf_fuel = 1 lsl 30
+   inlined tree, and is never short with this much (max_int where ints are
+   narrower: 2^30 does not fit WebAssembly's 31-bit ints) *)
+let surf_fuel = if Sys.int_size > 31 then 1 lsl 30 else max_int
 
 (* ---------- rule bodies ---------- *)
 
@@ -2554,11 +2555,14 @@ let proving = ref true
 (* ---------- modules ---------- *)
 
 (* The standard modules: OL_STD, or std/ beside a released ol (bin/../std),
-   or std/ in the outcome-lang checkout the compiler was built in. *)
+   or std/ in the outcome-lang checkout the compiler was built in; [std_path]
+   when set (the browser playground, whose std/ is in memory) comes first. *)
+let std_path : string option ref = ref None
+
 let std_dir () =
-  match Sys.getenv_opt "OL_STD" with
-  | Some d -> d
-  | None ->
+  match (!std_path, Sys.getenv_opt "OL_STD") with
+  | Some d, _ | None, Some d -> d
+  | None, None ->
       let exe = Sys.executable_name in
       let up d = Filename.dirname d in
       let release = Filename.concat (up (up exe)) "std" in
@@ -4017,7 +4021,7 @@ let desugar_updates (decls : decl list) : decl list =
     let not_lit p n ks = LNot (n, ks, p) in
     let pos_lit p n args = LExpr { e = ECall (n, args); pos = p } in
     let op_rule p r ks body o =
-      DRule (false, { hname = r ^ "#op"; hargs = ks @ [ { e = EInt o; pos = p } ]; hagg = None; hpos = p }, body)
+      DRule (false, { hname = r ^ "#op"; hargs = ks @ [ { e = EInt (Z.of_int o); pos = p } ]; hagg = None; hpos = p }, body)
     in
     let conflict r = updates r && has "delete" r && prefer r = None in
     let expand = function
@@ -4143,7 +4147,7 @@ let desugar_updates (decls : decl list) : decl list =
       let inits r = List.filter_map (function DInit (n, es, p) when n = r -> Some (es, p) | _ -> None) decls in
       let rec same (a : expr) (b : expr) =
         match (a.e, b.e) with
-        | EInt x, EInt y -> x = y
+        | EInt x, EInt y -> Z.equal x y
         | EStr x, EStr y -> x = y
         | EBool x, EBool y -> x = y
         | EUnit, EUnit -> true
@@ -4442,7 +4446,7 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
         let gs = List.mapi (fun i _ -> v ("%g" ^ string_of_int i)) groups in
         (* the value of a solution's tuple: its first part, when there is more *)
         let value = if List.length args + List.length vars > 1 then { e = EProj (v "%x", 0); pos = ap } else v "%x" in
-        let int i = { e = EInt i; pos = ap } in
+        let int i = { e = EInt (Z.of_int i); pos = ap } in
         let bin o a b = { e = EBin (o, a, b); pos = ap } in
         let fold init body = { e = EFold (v "%xs", init, "%x", "%a", body); pos = ap } in
         (if what = "count" || what = "sum" then
@@ -4612,7 +4616,7 @@ let expand_routes (decls : decl list) : decl list =
     let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect" ] in
     let v p x = { e = EVar x; pos = p } in
     let lit p s = { e = EStr s; pos = p } in
-    let int p n = { e = EInt n; pos = p } in
+    let int p n = { e = EInt (Z.of_int n); pos = p } in
     let wild p = { e = EWild; pos = p } in
     let atom p r args = LExpr { e = ECall (r, args); pos = p } in
     let rule p name args body = DRule (false, { hname = name; hargs = args; hagg = None; hpos = p }, body) in
