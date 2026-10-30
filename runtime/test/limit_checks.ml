@@ -65,14 +65,12 @@ let () =
   let sg = sandbox_symbols cp keys lims caps (ZZ.of_int 256) (ZZ.of_int 16)
     (ZZ.of_int (Server.state_quota p 10_000)) (ZZ.of_int max_int) in
   let measured = ref 0 in
-  let previous_ids = !Ol_budget.ids_on in
-  Ol_budget.ids_on := false;
-  let current = ref (ist_new 100_000 p.Elab.prog []) in
+  let current = ref (ist_new_with false 100_000 p.Elab.prog []) in
   for n = 1 to 50 do
     let rid = 1 + n mod 2 in
     let inputs = norm [ ("tick", [ z rid ]);
       ("request", [ z rid; VStr (if n mod 3 = 0 then "GET" else "POST"); VStr "/" ]) ] in
-    if not (inputs_okb cp keys lims sg inputs && fast_path !current inputs) then
+    if (!current).ist_ids || not (inputs_okb cp keys lims sg inputs && fast_path !current inputs) then
       failwith "the measured tick is outside the sandbox's fast path";
     let work = max (fast_path_c !current inputs) (ist_tick_c !current inputs) in
     if work < 0 || ZZ.gt (ZZ.of_int work) capped then failwith "tick cost exceeded its static bound";
@@ -83,7 +81,6 @@ let () =
         current := next
     | None -> failwith "bounded tick failed"
   done;
-  Ol_budget.ids_on := previous_ids;
   Printf.printf "tick cost: 50 cold/carried ticks, maximum %d work units <= %s static bound\n"
     !measured (ZZ.to_string capped);
   let huge = string_of_int max_int in

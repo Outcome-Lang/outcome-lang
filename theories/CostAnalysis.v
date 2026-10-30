@@ -1753,7 +1753,7 @@ Section Final.
             apply (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))). rewrite Ef. exact Hr.
   Qed.
 
-  Theorem an_tick : forall i inputs, ids_on = false -> IB cp keys lims caps sg i -> fast_path i inputs = true -> inputs_ok cp keys lims sg inputs ->
+  Theorem an_tick : forall i inputs, ist_ids i = false -> IB cp keys lims caps sg i -> fast_path i inputs = true -> inputs_ok cp keys lims sg inputs ->
     ist_tick_c i inputs <= beval sg (an_W cp keys lims) /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       (commit_ok cp keys lims caps sg (ist_db i') adds -> IB cp keys lims caps sg i').

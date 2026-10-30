@@ -76,8 +76,9 @@ left untouched; its cross-project suggestions are accounted for below.
 
 - Full Rocq build and extraction; no Admitted or new axioms. The new length,
   aggregate, commutation, proxy and grid results print “Closed under the global context”.
-  The sandbox theorem retains the existing ids_on boolean parameter and its explicit
-  ids_on = false premise; the runtime disables that path in a sandbox.
+  After integration with main, the sandbox theorem uses the explicit ist_ids state
+  field, with ist_ids i = false as its premise; the runtime constructs sandboxed
+  states with that setting. There is no assumed global ids_on parameter.
 - Default OCaml 5.3 runtime suite, including generated-code comparisons, rollback,
   state restoration, remote/parallel ticks, storage, egress and failover.
 - OL_IVM=1 incremental agreement, aggregate and fuzz suites.

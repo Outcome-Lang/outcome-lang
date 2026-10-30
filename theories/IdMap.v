@@ -366,7 +366,11 @@ Qed.
 
 (** A compiled stratum with the ids of its relations: heads, first-key
     indexed relations, all relations (for recursive strata), and for each
-    head the positions of the strata that read it ([readers_of]). *)
+    head the positions of the strata that read it ([readers_of]). A
+    stratum's [sp_heads] has a head per rule ([heads]: a page's [node]
+    once for each of its hundreds of rules); [is_hrd] has each head once
+    ([uniq]), so that a re-evaluated stratum compares a head's old and new
+    facts once, not once per rule ([irun]). *)
 Record isplan : Type := mk_isplan {
   is_sp : splan;
   is_prs : list prule;
@@ -382,7 +386,7 @@ Definition isplan_of (T0 : itab) (rd : rdmap) (spr : splan * list prule) : optio
   match tids T0 (sp_heads sp), tids T0 (sp_ix sp), tids T0 (sp_all sp) with
   | Some hs, Some ix, Some al =>
       Some (mk_isplan sp prs (map (iprule_of T0) prs) hs ix al
-              (map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp)))
+              (map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (uniq (sp_heads sp))))
   | _, _, _ => None
   end.
 
@@ -404,7 +408,7 @@ Lemma isplan_of_spec : forall T0 rd sp prs isp, isplan_of T0 rd (sp, prs) = Some
   is_sp isp = sp /\ is_prs isp = prs /\ is_iprs isp = map (iprule_of T0) prs /\
   tids T0 (sp_heads sp) = Some (is_heads isp) /\ tids T0 (sp_ix sp) = Some (is_ix isp) /\
   tids T0 (sp_all sp) = Some (is_all isp) /\
-  is_hrd isp = map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (sp_heads sp).
+  is_hrd isp = map (fun h => (match tid T0 h with Some i => i | None => 0 end, rd_get rd h)) (uniq (sp_heads sp)).
 Proof.
   intros T0 rd sp prs isp H. unfold isplan_of in H.
   destruct (tids T0 (sp_heads sp)) as [hs|] eqn:E1; [| discriminate].
@@ -487,6 +491,81 @@ Proof.
   apply IH; assumption.
 Qed.
 
+(** A head listed once or many times makes the same strata dirty: dirty
+    sets are compared by their elements ([NatSet.Equal]), and [irun] only
+    asks [NatSet.mem]. *)
+Lemma uniq_iff : forall l x, In x (uniq l) <-> In x l.
+Proof.
+  induction l as [|y l IH]; intros x; cbn [uniq]; [tauto |].
+  destruct (mem y l) eqn:E.
+  - rewrite IH. split; [intros H; right; exact H |].
+    intros [<- | H]; [| exact H].
+    unfold mem in E. apply existsb_exists in E as [z [Hz Ez]]. apply String.eqb_eq in Ez. subst z. exact Hz.
+  - cbn [In]. rewrite IH. tauto.
+Qed.
+
+Lemma ds_addl_in : forall l ds j, NatSet.In j (ds_addl l ds) <-> NatSet.In j ds \/ In j l.
+Proof.
+  unfold ds_addl. induction l as [|k l IH]; intros ds j; cbn [fold_left In]; [tauto |].
+  rewrite IH, NatSet.add_spec. unfold NatOT.eq. intuition.
+Qed.
+
+Lemma ds_add_in : forall rd l ds j,
+  NatSet.In j (ds_add rd l ds) <-> NatSet.In j ds \/ exists x, In x l /\ In j (rd_get rd x).
+Proof.
+  intros rd l. unfold ds_add. induction l as [|x l IH]; intros ds j; cbn [fold_left].
+  - split; [tauto |]. intros [H | [x [[] _]]]. exact H.
+  - rewrite IH. change (ds_add1 rd x ds) with (ds_addl (rd_get rd x) ds). rewrite ds_addl_in. split.
+    + intros [[H | H] | [y [Hy Hj]]].
+      * left. exact H.
+      * right. exists x. split; [left; reflexivity | exact H].
+      * right. exists y. split; [right; exact Hy | exact Hj].
+    + intros [H | [y [[<- | Hy] Hj]]].
+      * left. left. exact H.
+      * left. right. exact Hj.
+      * right. exists y. split; assumption.
+Qed.
+
+Lemma ds_add_filter_uniq : forall rd (p : rel -> bool) hs DS,
+  NatSet.Equal (ds_add rd (filter p (uniq hs)) DS) (ds_add rd (filter p hs) DS).
+Proof.
+  intros rd p hs DS j. rewrite !ds_add_in. split.
+  - intros [H | [x [Hx Hj]]]; [left; exact H |]. right. exists x. split; [| exact Hj].
+    apply filter_In in Hx as [Hx Hp]. apply filter_In. split; [apply uniq_iff, Hx | exact Hp].
+  - intros [H | [x [Hx Hj]]]; [left; exact H |]. right. exists x. split; [| exact Hj].
+    apply filter_In in Hx as [Hx Hp]. apply filter_In. split; [apply uniq_iff, Hx | exact Hp].
+Qed.
+
+Lemma fold_hr_in : forall (l : list (nat * list nat)) ds j,
+  NatSet.In j (fold_left (fun ds hr => ds_addl (snd hr) ds) l ds) <-> NatSet.In j ds \/ exists hr, In hr l /\ In j (snd hr).
+Proof.
+  induction l as [|hr l IH]; intros ds j; cbn [fold_left].
+  - split; [tauto |]. intros [H | [hr [[] _]]]. exact H.
+  - rewrite IH, ds_addl_in. split.
+    + intros [[H | H] | [hr' [Hr Hj]]].
+      * left. exact H.
+      * right. exists hr. split; [left; reflexivity | exact H].
+      * right. exists hr'. split; [right; exact Hr | exact Hj].
+    + intros [H | [hr' [[<- | Hr] Hj]]].
+      * left. left. exact H.
+      * left. right. exact Hj.
+      * right. exists hr'. split; assumption.
+Qed.
+
+Lemma irun_equal : forall fuel isps i DS DS' T M, NatSet.Equal DS DS' ->
+  irun fuel i isps DS T M = irun fuel i isps DS' T M.
+Proof.
+  intros fuel isps. induction isps as [|isp isps IH]; intros i DS DS' T M E; [reflexivity |].
+  cbn [irun].
+  assert (Em : NatSet.mem i DS = NatSet.mem i DS').
+  { destruct (NatSet.mem i DS) eqn:E1; destruct (NatSet.mem i DS') eqn:E2; try reflexivity.
+    - apply NatSet.mem_spec in E1. apply E, NatSet.mem_spec in E1. congruence.
+    - apply NatSet.mem_spec in E2. apply E, NatSet.mem_spec in E2. congruence. }
+  rewrite Em. destruct (NatSet.mem i DS'); [| apply IH, E].
+  destruct (istratum fuel isp T (iclear (is_heads isp) M)) as [[T1 M1]|]; [| reflexivity].
+  apply IH. intros j. rewrite !fold_hr_in. rewrite (E j). tauto.
+Qed.
+
 Lemma tids_some : forall T rs is, tids T rs = Some is -> forall r, In r rs -> exists i, tid T r = Some i.
 Proof.
   intros T rs is H. apply tids_spec in H. induction H as [|r i rs is Hi H IH]; intros r' Hr; [destruct Hr |].
@@ -513,7 +592,11 @@ Proof.
       destruct (istratum fuel isp T (iclear (is_heads isp) M)) as [[T1 M1]|];
         destruct (stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)) as [m1|]; try contradiction; [| exact I].
       destruct S as [Ht1 [Hx1 HA1]].
-      rewrite Ehrd, (ds_chh T0 T T1 M M1 m m1 rd (sp_heads sp) DS Hx Hx1 HA HA1 (tids_some T0 _ _ Eh)).
+      assert (Hu : forall h, In h (uniq (sp_heads sp)) -> exists i, tid T0 h = Some i)
+        by (intros h Hh; apply (tids_some T0 _ _ Eh), uniq_iff, Hh).
+      rewrite Ehrd, (ds_chh T0 T T1 M M1 m m1 rd (uniq (sp_heads sp)) DS Hx Hx1 HA HA1 Hu).
+      rewrite (irun_equal fuel isps (S i) _ (ds_add rd (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) DS)
+                 T1 M1 (ds_add_filter_uniq rd _ (sp_heads sp) DS)).
       pose proof (IH (S i) (ds_add rd (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) DS)
                     (rs_add_all (filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp)) D)
                     P T1 M1 m1 Ht1 (tab_ext_trans _ _ _ Hx Hx1) HA1) as R.
