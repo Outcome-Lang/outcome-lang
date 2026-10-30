@@ -2013,7 +2013,9 @@ default 65536) and the magnitude of an integer in a column of an input or of the
 (`--int-max N`). From them and the program, the server computes a number W
 (`CostCheck.sandbox_W`): `CostCheck.sandbox_tick` proves that a tick on inputs and a
 state within the limits costs at most W units on the incremental evaluator the server
-runs, and leaves a state the next tick's bound holds for. A unit is one step of a
+runs (with its compiled plans, readers table and compiled next step; a sandboxed server
+runs no generated code and carries the state on relation names), and leaves a state the
+next tick's bound holds for. A unit is one step of a
 recursion, or one byte or machine word of a comparison; about 0.3 to 0.6 ns. The costs
 are functions that exist only in the proofs, so ticks run as fast as without a bound.
 The server refuses to start when W is more than `--tick-limit N` (default 10^12), or
@@ -2331,7 +2333,7 @@ l is str, but S's is int: a partition column has one type`.
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
-| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostTick.v`, `tick_b_le`; `theories/TickLimit.v`, `sandbox_tick`, `tick_costN_eq`, `within_next`, `step_length`), extracted to OCaml. Trusted, small: that `Server` keeps `st.nfacts` by `step_length` from the stored state's length. Not proved: that the ordinary evaluator a server runs costs no more than `tick_b` |
+| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostCheck.v`, `sandbox_tick`: every tick within the limits costs at most W, as the incremental evaluator's costs are counted in `theories/Cost*.v`, and leaves a state within them), extracted to OCaml. Trusted, small: that a sandboxed `Server` clears `Ol_budget.ids_on` (`IncrState.ids_on`, a parameter the incremental tick's proofs hold for either way; the bound assumes it off) and turns generated code off, and that the costs, which exist only in the proofs, follow what the evaluator does |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
