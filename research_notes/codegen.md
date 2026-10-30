@@ -70,6 +70,50 @@ so nothing on a default path uses it.
   location is the table's identity, so where a carried table flows (and could
   be seen changing) is visible in the values: the frame is a statement about
   where `GRef`s go.
+- **In the server** (`GirServer.v`, `Server.Cur`): the server's carried
+  state is a `gst`: Carried's `cst` plus the generated code (`genh_checked`,
+  in place, else `genc`) and its carried tables. `gst_tick` runs a tick
+  through the generated code when it has tables that stand for the state and
+  does not bail, and otherwise through `cst_tick`; the new `cst` is built
+  from the tick's delta (`cst_after`: views, keys known to hold, the state by
+  `apply_delta`). In place, a state hands its tables to at most one tick
+  (`Cur`'s `owns`); a state that ticks again (its tick was rolled back, or a
+  failed group commit put it back) reloads them from its facts. With OL_GEN
+  set and a module printed from the program linked (`ol gen code FILE
+  OUT.cmxs`, `ol run FILE --gen OUT.cmxs`), serial ticks run this way;
+  OL_GEN=check compares each with `ist_tick`.
+- **Skipping strata** (M6, `GirSkip.v`, `genm`): the step also carries,
+  from the tick before, every stratum head's table and one flag per
+  declared relation (whether its facts may differ from the last tick's,
+  apart from this tick's inputs), and whether those are from a tick at all
+  (not after a load). A stratum runs only when a relation it reads, or one
+  of its heads, may have changed (`any_flag`); otherwise its heads keep the
+  carried tables. A head's flag after its stratum is whether its table
+  differs from the carried one (`PTabEq`, a new primitive: equal rows), so a
+  stratum that ran and came out the same changes nothing downstream. A
+  state relation's next table is computed only when a relation its next
+  rules read may have changed; otherwise it is the carried state table and
+  nothing is added or removed. The flags a tick leaves: the relation had
+  input facts, or (a state relation) gained or lost facts. In the server it
+  is `KM` (`OL_GEN_KIND`, default order h m c).
+- **Next state from candidates** (`GirSkip.cgk_one`, used by `genm`'s
+  `skip_next`): a state relation with a keep rule whose other literals are
+  all negated (`Incr.mode_of = KAnti cs`), whose keep rules all have its
+  arity and do not read it outside their first literal (`anti_ok`), gets
+  its next table as `Incr.rel_delta` finds it, not from all its rows. `G`:
+  the other next rules' rows; `C`: the rows of the candidate rules `cs`;
+  `K`: the keep rules (the program's own rules) run with `C` as the
+  relation's table; removed `R = (C \ K) \ G`; added `A = G \ T`. The
+  next table is the relation's table itself when `R` and `A` are empty,
+  else `(T \ R) ∪ G`; with no input facts of the relation this tick, the
+  deltas are `A` and `R` directly. Other relations keep `cgc_next`'s code.
+- **Wide intermediate arithmetic** (`PArith`): integer arithmetic nested in
+  integer arithmetic is compiled to one primitive whose meaning is the
+  evaluator's own `ceval` of the arithmetic (a template over the leaves'
+  values), with only the result required to fit 63 bits. Hashes such as
+  `std/text.ol`'s `mix` (`(a * K1 + b * K2 + c) % M`) no longer bail.
+  `cg_expr_ok` holds as before (proved through `cg_expr_ok2`: every fused
+  template stands for its expression, `tmpl_rep`).
 - **Coverage**: `gen` is generic and covers every program in the repository
   (all 19 under `bench/` and `examples/`, the suite included).
 
@@ -132,6 +176,35 @@ so nothing on a default path uses it.
     is a new one or the slot's own carried table. So inserting rows into
     carried table `j` in place changes no other result of the tick: the
     frame.
+  - `GirSkip` (M6): `skip_stratum_ok` (one stratum: computed or carried,
+    its heads' tables stand for `saturate`'s result either way; when the
+    carried tables are a tick's, the clear flags name relations with the same
+    facts as that tick had at the same point: `saturate_ref_frame` on the
+    stratum's relations, `run_strata_frozen` for the later strata),
+    `skip_strata_ok`, `skip_next_ok` (a next table computed, or carried when
+    nothing its rules read changed, with the tick before's next state being
+    the state); `cgk_one_ok` (the candidate code gives `cgc_next`'s
+    `next_entry`: the rows are exactly the next rules' facts on the tick's
+    database, the deltas against the carried table exact; from
+    `IncrProof`'s `keep_rule_iff`, `cand_sound` and `cand_complete`, through
+    `cand_cover` and the set lemma `kanti_sets`; the keep rules are run over
+    `repl`, the database with the candidates as the relation's facts, which
+    `keep_sem_frame` shows they cannot tell apart); **`genm_tick_spec`** (as `genc_tick_spec`, for `crepm`: the
+    state tables stand for the state, and when the carried tables are from a
+    tick, there is that tick's database whose strata reach a database the
+    head tables stand for, which has the state's facts of every relation
+    whose flag is clear, and whose next state is the state) and
+    `genm_load_spec`.
+  - `GirServer` (server): `cst_after_spec` (a tick's new `cst` from its
+    delta: the state, `step_ok`, the keys); **`gst_tick_spec`**: from a
+    `gst_ok` state, for either value of `own`, `gst_tick` returns `tick`'s
+    next state and outputs, a step with `step_ok` (so `share_step_correct`,
+    `key_step_correct`, `answers_rows_correct` apply to it as to
+    `cst_tick`'s), and a `gst_ok` new state, or `None` exactly when `tick`
+    does; `gst_new_spec`, `gst_set_spec`, `gst_built_ok`, `gstep_built_ok`
+    (every state and step the server builds); **`gst_tick_frame`**: in
+    place, the tables a tick runs on are each its slot's carried table, and
+    each next table is a new table or its own slot's.
   - Proof method: the generated code is matched with `Plan.gexec` and
     `Rules.sat_split` as sets, and strict sortedness turns equal sets into
     equal lists (`fsorted_unique`, `rlt_unique`), so the theorem is an
@@ -164,6 +237,15 @@ existing extraction:
      all bound first, left to right (string concatenation is associative, and
      each operand is evaluated, and can bail, exactly as in the chain);
    - `OEscape` prints as `Rt.escape`;
+   - `PTabEq ts` prints as `Rt.vec_equal` with the row type's comparator;
+   - `PArith t` prints as `t` with the native operations over its
+     arguments (as `PBin` prints them), and when one of them bails,
+     `Rt.arith_z t args`: the extracted `ceval` itself on the boxed
+     arguments, its result converted back or a bail;
+   - a carried-state program carries as many values as its load returns
+     (`Girprint.carried_count`: for `genm`, flags and head tables besides the
+     state tables); a dump reads the first ones (it matches a prefix: `genm`'s
+     dump is `genc`'s, registered under the same program);
    - `PBsearch n upper` prints as `Rt.bsearch` with `below` the row's first
      column `compare`d with the key (`< 0`, or `<= 0` for the upper bound;
      `fun _ -> true` for rows with no columns), `PRBsearch ts` with the
@@ -194,7 +276,11 @@ existing extraction:
    gen_agrees); `bsearch` as `Gir.gbs` from 0 to the length with 64 halvings
    (an integer loop; the search itself and its correctness, `gbs_spec`, are
    in Rocq: the binary searches that were GIR loops are now this one
-   primitive, so the printer prints no search of its own).
+   primitive, so the printer prints no search of its own); `vec_equal` as
+   `Gir.tabs_eqb` (same length, every row comparing equal; a vector is
+   equal to itself, `row_cmp` being reflexive); `arith_z` as `PArith` past
+   the native range (the extracted `Oc_core.ceval`, and `ofz`); `traced` only prints where
+   a printed program bailed (OL_GEN_TRACE), and changes no result.
 3. **The registry** `runtime/girhook/gir_hook.ml`: a linked module's
    function is used only for the entry point (`Exec`, `Step`, `Load`,
    `Dump`) and the program it was printed for (structural equality on the
@@ -215,6 +301,25 @@ existing extraction:
    tables' origin instead; gen_agrees under `OL_GEN=check`, which hands the
    GIR semantics' tables to `genc_tick`, segfaulted on it.)
 
+5. **Ownership in the server** (`Server.Cur`, about 10 lines): a
+   `Cur.t`'s `owns` is true only while no in-place tick has been given its
+   tables (it is cleared before `gst_tick` runs with `own = true`, and only
+   a tick's new state starts with it set). With `gst_tick_frame`, the
+   tables a state owns are physically its model's tables: only an in-place
+   step changes a table, only the slot's own, and the old state never uses
+   it again. A state that no longer owns its tables reloads them
+   (`gst_tick_spec` holds for `own = false`), so rollbacks and put-back
+   states cost a reload and change nothing.
+6. **`retag`** (`extraction/Extract.v`): `GirServer.retag` makes each table
+   its slot's `GRef` in the model; on a printed module's tables (wrapped
+   vectors) it is the identity, which is right because `GA` and `GRef`
+   tables are the same vector there (item 1).
+7. **`ol gen code` / `--gen`** (`runtime/bin/gencode.ml`): the plugin is the
+   printer's output for the program at the server's fuel, compiled by the
+   build tree's OCaml (Dynlink checks its interfaces against the running
+   ol). Gir_hook uses a function only for the program it was printed from,
+   so a stale or foreign plugin is unused, not misused.
+
 Checks of the trusted base:
 - `runtime/test/gen_agrees.ml` (in `dune test`): for 8 programs
   (`runtime/test/gen_ops.ol`, which calls every `Rt` primitive and every
@@ -229,6 +334,14 @@ Checks of the trusted base:
   per program on OCaml 5.3 and on the default rounds on 4.14.
 - `OL_GEN=check` in `bench/suite.exe` compares every timed tick with
   `ist_tick`.
+- `runtime/test/gen_server.ml` (in `dune test`, under OL_GEN=check):
+  random events through the serial server path with and without generated
+  code (the todo list with a failing key check, rooms, timers) give the
+  same outcome and state after every tick, with ticks rolled back, states
+  put back to the carried state of three ticks before (a failed group
+  commit; their tables had since been updated in place), states set and
+  programs reloaded in between; and the server compares each generated tick
+  with `ist_tick`. Ignoring ownership (always `own = true`) makes it fail.
 
 ## Follow-ups
 
@@ -238,9 +351,8 @@ Checks of the trusted base:
   tick. `suite.exe` adds it and refuses a response that differs from
   bench/rust's (size and fnv); `ceiling`, `cgproto`, `olbench`, `olprof`,
   `postprof`, `reachprof` and `reportprof` add it too (0f68905).
-- The in-place step changes the carried tables: a caller that needs the old
-  state back (a rolled-back tick in the server) must undo the tick's delta;
-  the server does not run generated code yet.
+- The parallel batch path (`--workers N`, N > 1) still runs full ticks
+  (`step_d`); generated code runs on the serial path.
 
 ## Measurements (benchq headless, 2 cores, medians of 3 alternating runs, µs)
 
@@ -274,3 +386,161 @@ identical tick cannot be replayed): the state grows from 1000 rows, each tick
 appends one in O(1). Remaining: reach's semi-naive rounds over sorted lists
 (a visited set would make each round its delta), report's grouping by sort
 and GC, todo-get's string building.
+
+### Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s)
+
+benchq headless 8 cores (server on 4, load generator on 4), medians of 3
+alternating runs, requests/s (p50 latency). `default w1`: today's serial
+path (incremental `ist_tick`); `default w4`: parallel batches on 4 workers
+(full ticks); `gen`: OL_GEN=1 with `ol gen code`'s plugin (serial, in place).
+Every reply was 200 or 303.
+
+| todos | POST | default w1 | default w4 | gen |
+|---|---|---|---|---|
+| 1000 | 0% | 1119 (13.9 ms) | 2101 (7.2 ms) | 3769 (4.0 ms) |
+| 1000 | 10% | 914 (17.0 ms) | 1192 (12.9 ms) | 2223 (7.1 ms) |
+| 100 | 0% | 8295 (1.7 ms) | 10279 (1.2 ms) | 13638 (0.8 ms) |
+| 100 | 10% | 1777 (8.7 ms) | 2116 (7.1 ms) | 3063 (5.2 ms) |
+
+### Friendzi (fzprof, 50 lobbies x 8 players, 2 rounds; benchq headless 2 cores, medians of 3)
+
+Median tick ms per event, incremental (`FZ_INCR=1`) against generated code
+(`FZ_GEN`, OL_GEN=1; `FZ_INCR=check` with it: all 438 ticks of a 20x6 run
+equal `tick`):
+
+| event | incremental | generated |
+|---|---|---|
+| report | 0.161 | 1.287 |
+| open | 0.453 | 1.541 |
+| join | 0.129 | 0.312 |
+| add_game | 0.162 | 0.598 |
+| clock | 0.559 | 25.18 |
+| host | 0.075 | 0.337 (falls back) |
+| start | 0.351 | 170.5 (falls back) |
+
+Generated code loses here: it computes every stratum over the whole state on
+every tick, where the incremental tick runs only the strata whose inputs
+changed (M6: dirty-stratum skipping). `host` and `start` bail (their
+arithmetic leaves 63 bits: `mix`, the deal seed) and fall back to `cst_tick`
+from a state with no incremental carry (`cst_after` starts it again), which
+rebuilds it: 170 ms. Both are M6 items.
+
+### M6: skipping strata (ea15424)
+
+Friendzi (fzprof, 50 lobbies x 8 players, 2 rounds; benchq headless 2
+cores, medians of 3 alternating runs; tick ms per event): incremental
+(`FZ_INCR=1`), generated in place (`h`, `genh_checked`), generated skipping
+strata (`m`, `genm`). The earlier Friendzi table above was taken with a
+per-fact `states_of` in `GirServer.loadable` (fixed here: it made every
+reload of the tables cost seconds), so its generated columns are not
+comparable.
+
+| event | incremental | h | m |
+|---|---|---|---|
+| report | 0.172 | 0.695 | 0.316 |
+| open | 0.472 | 0.300 | 0.325 |
+| join | 0.136 | 0.337 | 0.206 |
+| add_game | 0.169 | 0.603 | 0.323 |
+| clock | 0.540 | 1.348 | 1.116 |
+| host | 0.077 | 0.324 (falls back) | 0.359 (falls back) |
+| start | 0.368 | 1.236 (falls back) | 1.373 (falls back) |
+| all 1378 ticks | 365 ms | 641 ms | 458 ms |
+
+`host` and `start` bail in both kinds (their hashing leaves 63 bits) and
+fall back to `cst_tick` from a state with no incremental carry, about 130 ms
+of `m`'s 458; without them `m` is about the incremental tick's total. Every
+generated tick of a 20x6 run under `FZ_INCR=check` equals `tick`.
+
+bench/app.ol through the server (par.sh, todos 1000, workers 1, SQLite;
+medians of 3): default 1073 / 872 req/s (0% / 10% POST), `h` 3589 / 2123,
+`m` 3133 / 1915. `m` pays for its flags and carried head tables, and its
+copy relations are merged rather than updated in place.
+
+
+### Fused arithmetic: no more fallbacks on Friendzi (c89ecdb)
+
+Same fzprof setup (benchq headless 2 cores, medians of 3 alternating runs,
+tick ms). Every one of the 1378 ticks now runs through generated code.
+
+| event | incremental | h | m |
+|---|---|---|---|
+| report | 0.164 | 0.716 | 0.323 |
+| open | 0.480 | 0.290 | 0.302 |
+| join | 0.132 | 0.338 | 0.200 |
+| add_game | 0.158 | 0.608 | 0.311 |
+| clock | 0.558 | 1.085 | 0.478 |
+| host | 0.078 | 0.089 | 0.082 |
+| start | 0.347 | 0.739 | 0.421 |
+| all 1378 ticks | 363 ms | 606 ms | 379 ms |
+
+## Next: incremental generated code (design, before the proof)
+
+Where `genm`'s ticks go on Friendzi (perf over 8 rounds, e308f55):
+- About a third is GC.
+- The hottest generated loops are next-state blocks that scan a whole state
+  relation. Those are keep rules, for example `next seat(l, m, p, t) :- seat(l, m, p, t),
+  not dealing(l), not reset_round(l), not out(l, p).`
+- These blocks run whenever anything they read changed, and each run costs
+  the relation's size.
+
+The incremental interpreter (`FZ_INCR=1`; `OL_IVM` is off by default) does
+not scan here. `Incr.rel_delta` finds the facts that may stop being kept
+from the negated relations' facts (`KAnti`, `cand_rules`: a join from `out`,
+`closing`, and so on into the relation, by its first column), and keeps the
+rest. That, not IVM inside strata, is most of its lead.
+
+### Step one: next state from candidates
+
+This takes the delta from this tick for the next state, and the proof reuses
+`IncrProof`'s keep-rule lemmas.
+
+It applies to a state relation `h` whose keep rules have only negated
+literals (`mode_of = KAnti cs`). The next table is `(h \ (L \ G)) ∪ G`,
+where:
+- `G` is the rows of the other next rules.
+- `C` is the rows that `cs` derive. They are compiled as rules by the
+  existing `cg_merge`, so `cg_merge_ok` covers them.
+- `L` is the candidates no keep rule holds for: `C` minus the rows of the
+  rules `h(xs) :- C(xs), <negated literals>`, evaluated over a table of `C`.
+
+The added rows are `G \ h` and the removed rows are `L \ G`. The cost is the
+negated relations' facts and the candidates, not the size of `h`.
+
+The theorem is stated as `next_entry`: the rows are exactly the next rules'
+facts on the tick's database. It follows from `keep_rule_iff`, `cand_sound`
+and `cand_complete`.
+
+### Step two: deltas inside strata
+
+This follows `Ivm.v` (delete-and-rederive), and is needed only if step one
+does not close the gap; on Friendzi the strata are already skipped the way
+the interpreter skips them.
+
+Each non-recursive stratum whose rules qualify (`ivm_ok`):
+- evaluates each rule once per positive or negated atom, with that atom
+  reading only its relation's change;
+- reads, for the other atoms, the new table and the removed rows;
+- then rechecks the candidates with the head bound.
+
+The change of each relation comes from carried values:
+- for state relations, the last tick's added and removed rows;
+- for inputs, the last tick's input tables;
+- for heads of earlier strata, the rows a re-run changed.
+
+The theorem follows from `Ivm.ivm_spec` (`evd_superset`, `recheck_iff`).
+
+### Then
+
+In-place updates for `genm`, and the per-tick costs:
+- the full-state `apply_delta` list built every tick in `cst_after`;
+- the passes over all 156 relations.
+
+Profile by object (perf, 8 rounds of Friendzi through `genm`): the printed
+module is 24% of the time, the rest is the runtime: GC (about 35%), and the
+carried state's bookkeeping after a generated tick, mostly `rows_of` scans
+of the whole state list (`Carried.ist_rows` on a state with no incremental
+carry, called by `tick_kok` for each key of a relation the tick added to,
+and by the server's key and answer checks) and `apply_delta`'s merge of the
+whole state list. So before step one, the cheaper lead may be giving the
+generated path's `cst` a per-relation index of the new state (from the
+delta), so `cst_rows` stops scanning.

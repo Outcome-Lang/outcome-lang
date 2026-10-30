@@ -1702,6 +1702,10 @@ obligations; after an edit, a handful. `ol check` reports it (`628 proofs reused
 earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
 neither reads nor writes the cache.
 
+`--sandbox` also neither reads nor writes proof cache files. It starts each compile
+with no remembered proofs and rechecks every obligation, including the client's:
+a proof file supplied alongside an untrusted program cannot vouch for that program.
+
 ### Dev mode
 
 `ol run FILE --dev` starts serving at once, before anything is proved: every declared key
@@ -1969,6 +1973,8 @@ What the proof does not cover:
 generated ones. In a sandbox, a program's only way to the network is its `to net`
 requests:
 
+- Every proof is checked again. Supplied `.ol-cache/*.proofs` files are ignored, and
+  sandboxed compiles do not write proof cache files.
 - No ports (`extern`, `output ... to`) and no widgets: a sandboxed program has no code
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response
@@ -2007,7 +2013,9 @@ default 65536) and the magnitude of an integer in a column of an input or of the
 (`--int-max N`). From them and the program, the server computes a number W
 (`CostCheck.sandbox_W`): `CostCheck.sandbox_tick` proves that a tick on inputs and a
 state within the limits costs at most W units on the incremental evaluator the server
-runs, and leaves a state the next tick's bound holds for. A unit is one step of a
+runs (with its compiled plans, readers table and compiled next step; a sandboxed server
+runs no generated code and carries the state on relation names), and leaves a state the
+next tick's bound holds for. A unit is one step of a
 recursion, or one byte or machine word of a comparison; about 0.3 to 0.6 ns. The costs
 are functions that exist only in the proofs, so ticks run as fast as without a bound.
 The server refuses to start when W is more than `--tick-limit N` (default 10^12), or
@@ -2316,7 +2324,7 @@ l is str, but S's is int: a partition column has one type`.
 | the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
-| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh` or `OL_NO_CACHE=1` takes it out |
+| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
 | a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick whose time is at or after the deadline and that commits" into about a second after it; without `on clock`, nothing makes a tick come |
@@ -2325,7 +2333,7 @@ l is str, but S's is int: a partition column has one type`.
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
-| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostTick.v`, `tick_b_le`; `theories/TickLimit.v`, `sandbox_tick`, `tick_costN_eq`, `within_next`, `step_length`), extracted to OCaml. Trusted, small: that `Server` keeps `st.nfacts` by `step_length` from the stored state's length. Not proved: that the ordinary evaluator a server runs costs no more than `tick_b` |
+| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostCheck.v`, `sandbox_tick`: every tick within the limits costs at most W, as the incremental evaluator's costs are counted in `theories/Cost*.v`, and leaves a state within them), extracted to OCaml. Trusted, small: that a sandboxed `Server` clears `Ol_budget.ids_on` (`IncrState.ids_on`, a parameter the incremental tick's proofs hold for either way; the bound assumes it off) and turns generated code off, and that the costs, which exist only in the proofs, follow what the evaluator does |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |

@@ -111,7 +111,7 @@ let suggested m (lits : C.lit list) (same : C.atom -> bool) (a : C.atom) : C.val
               | Some t when free t -> (
                   match (f, ev (Hashtbl.find_opt m) t) with
                   | C.OStrLen, Some (C.VInt n) ->
-                      let n = Big_int_Z.int_of_big_int n in
+                      let n = Zint.int_of_z n in
                       List.concat_map
                         (fun k -> if k >= 0 && k <= 64 then [ C.VStr (String.make k 'a'); C.VStr (String.make k 'b') ] else [])
                         [ n; n + 1; n - 1 ]

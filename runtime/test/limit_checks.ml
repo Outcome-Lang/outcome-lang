@@ -28,7 +28,7 @@ let () =
   let p = Elab.compile ~file:"limit.ol" (src "limit todo 2.\n") in
   if p.Elab.caps <> [ ("todo", 2) ] then failwith "limit todo 2 should be the program's cap";
   let run before m rid =
-    let inputs = add_facts [ (Lexer.intern "request", [ z rid; VStr m; VStr "/" ]) ] [] in
+    let inputs = add_facts [ (Lexer.intern "request", [ z rid; VStr m; VStr "/" ]); (Lexer.intern "tick", [ z rid ]) ] [] in
     match tick 100_000 p.Elab.prog before inputs with
     | Some (st', out) -> Server.violations p ~before inputs st' out
     | None -> failwith "out of fuel"

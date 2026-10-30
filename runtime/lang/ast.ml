@@ -3,8 +3,10 @@
 type pos = { line : int; col : int }
 
 (* A module's positions are its lines plus [k * module_lines] for the k-th
-   module a program uses, so a position also says which file it is in. *)
-let module_lines = 1_000_000_000
+   module a program uses, so a position also says which file it is in.
+   Where ints are narrower (31 bits in WebAssembly, the playground), a
+   module gets ten million lines rather than a billion. *)
+let module_lines = if Sys.int_size >= 62 then 1_000_000_000 else 10_000_000
 let files : (int, string) Hashtbl.t = Hashtbl.create 8
 
 let file_of (p : pos) = Hashtbl.find_opt files (p.line / module_lines)
@@ -71,7 +73,7 @@ let rec show_sty = function
 type expr = { e : expr_desc; pos : pos }
 
 and expr_desc =
-  | EInt of int
+  | EInt of Z.t
   | EStr of string
   | EBool of bool
   | EUnit

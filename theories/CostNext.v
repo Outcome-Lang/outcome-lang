@@ -272,8 +272,11 @@ Definition lost_c (m : rmap) (keeps : list (list string * list literal)) (f : fa
 Definition in_rmap_c (m : rmap) (f : fact) : nat :=
   3 + rm_first_c m (first_key f) + list_sum (map (fun g => 1 + fcmp_c f g) (rm_first m (first_key f))).
 
+(** A generator's or candidate rule's output, as the next step computes
+    it: with the rule compiled once with the plan ([Plan.cnplan_of]), so
+    each output costs its compiled plan ([plan_out_c]). *)
 Definition outs_c (m : rmap) (rs : list rule) : nat :=
-  1 + list_sum (map (fun r => flat_out_c m r + length (flat_out m r)) rs).
+  1 + list_sum (map (fun r => plan_out_c m (compile_rule r) + length (flat_out m r)) rs).
 
 Definition lost (m : rmap) (np : nplan) (f : fact) : bool := negb (existsb (keep_holds m f) (np_keeps np)).
 
@@ -358,14 +361,14 @@ Section NextBound.
     | k :: ks' => match kbound z k, kbounds z ks' with Some c, Some cs => Some (BAdd (BAdd (BC 1) c) cs) | _, _ => None end
     end.
 
-  (** Each rule's interpreted cost, number of facts and largest value. *)
+  (** Each rule's compiled cost, number of facts and largest value. *)
   Fixpoint gbounds (rs : list rule) : option (list (bexp * bexp * bexp)) :=
     match rs with
     | [] => Some []
     | r :: rs' =>
-        match ircost ct sz kz cols A L MCc n lg r, rbound ct sz kz cols dm A L MCc n lg r, gbounds rs' with
-        | Some c, Some (_, k, z), Some bs => Some ((c, k, z) :: bs)
-        | _, _, _ => None
+        match rbound ct sz kz cols dm A L MCc n lg r, gbounds rs' with
+        | Some (c, k, z), Some bs => Some ((c, k, z) :: bs)
+        | _, _ => None
         end
     end.
 
@@ -501,7 +504,7 @@ Section NextProof.
       unfold lost_c in *. cbn [map]. rewrite lsum_cons. cbn [beval]. lia.
   Qed.
 
-  (** Rules' outputs: interpreted cost, number and size of facts. *)
+  (** Rules' outputs: compiled cost, number and size of facts. *)
   Lemma gbounds_le : forall rs m gs, gbounds ct sz kz cols dm A L MCc n lg rs = Some gs ->
     mbd ct sz A L MCc sg KS m -> (forall x, NoDup (rm_get m (VStr x))) -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
     (forall r, In r rs -> (forall y, In y (body_rels (body r)) -> In (VStr y) KS) /\
@@ -514,12 +517,10 @@ Section NextProof.
   Proof.
     induction rs as [|r rs IH]; intros m gs Hb Hm Hnd Hkf Hcf Hdf Hr; cbn [gbounds] in Hb.
     - injection Hb as <-. unfold outs_c. cbn. split; [lia | split; [lia | intros f []]].
-    - destruct (ircost ct sz kz cols A L MCc n lg r) as [c|] eqn:Hc; [| discriminate].
-      destruct (rbound ct sz kz cols dm A L MCc n lg r) as [[[c' k] z]|] eqn:Hrb; [| discriminate].
+    - destruct (rbound ct sz kz cols dm A L MCc n lg r) as [[[c k] z]|] eqn:Hrb; [| discriminate].
       destruct (gbounds ct sz kz cols dm A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection Hb as <-.
-      destruct (Hr r (or_introl eq_refl)) as [HKS [Hl1 Hl2]].
-      pose proof (flat_out_le ct sz kz cols A L MCc n sg r KS m lg c Hc Hm Hnd Hkf Hcf HKL HKS Hz Hcsf Hl1) as Cf.
-      destruct (plan_out_le ct sz kz cols dm A L MCc n sg r KS m lg c' k z Hrb Hm Hnd Hkf Hcf Hdf HKL HKS Hz Hcsf Hl2) as [_ [Cn Co]].
+      destruct (Hr r (or_introl eq_refl)) as [HKS [_ Hl2]].
+      destruct (plan_out_le ct sz kz cols dm A L MCc n sg r KS m lg c k z Hrb Hm Hnd Hkf Hcf Hdf HKL HKS Hz Hcsf Hl2) as [Cf [Cn Co]].
       rewrite plan_out_eq in Cn, Co.
       destruct (IH m bs eq_refl Hm Hnd Hkf Hcf Hdf (fun r0 H0 => Hr r0 (or_intror H0))) as [I1 [I2 I3]].
       unfold outs_c in *. cbn [map flat_map]. rewrite lsum_cons. unfold gcost, gcnt, gsz in *. cbn [map sumb maxb beval].

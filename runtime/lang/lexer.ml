@@ -5,13 +5,15 @@ open Ast
 type token =
   | IDENT of string
   | KW of string
-  | INT of int
+  | INT of Z.t (* exact, so a literal means the same where machine ints are narrower (the browser) *)
   | STRING of string
   | PROJ of int (* ".0", ".1" *)
   | FIELD of string (* ".title", written right after what it is a field of *)
   | SYM of string (* punctuation and operators *)
   | TEMPLATE of string (* the raw text of [page { ... }], parsed by Parser.parse_page *)
   | EOF
+
+let max_literal = Z.of_string "4611686018427387903"
 
 let keywords =
   [ "input"; "state"; "view"; "output"; "init"; "next"; "not"; "if"; "then"; "else";
@@ -26,7 +28,7 @@ let symbols =
 let show_token = function
   | IDENT s -> s
   | KW s -> s
-  | INT n -> string_of_int n
+  | INT n -> Z.to_string n
   | STRING s -> Printf.sprintf "%S" s
   | PROJ n -> "." ^ string_of_int n
   | FIELD f -> "." ^ f
@@ -64,9 +66,10 @@ let tokenize (src : string) : (token * pos) array =
       let start = !i in
       while !i < n && is_digit src.[!i] do incr i done;
       let digits = String.sub src start (!i - start) in
-      match int_of_string_opt digits with
-      | Some v -> emit (INT v) p
-      | None -> error p "the number %s is too large to write here; compute it (for example 4611686018427387903 * 4)" digits
+      (* the same limit everywhere: a native OCaml int's (2^62 - 1) *)
+      match Z.of_string digits with
+      | v when Z.leq v max_literal -> emit (INT v) p
+      | _ -> error p "the number %s is too large to write here; compute it (for example 4611686018427387903 * 4)" digits
     end
     else if is_ident_start c then begin
       let p = pos_at !i in

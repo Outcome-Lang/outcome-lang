@@ -13,7 +13,8 @@
    equivalent), in this run or an earlier run of the same build. Failures are
    remembered too, with the step budget they failed under: a remembered
    failure can only make the compiler try less, never accept more.
-   `--fresh` (or OL_NO_CACHE=1) proves everything again. *)
+   `--fresh` (or OL_NO_CACHE=1) proves everything again. Sandboxed compiles
+   never read or write proof files, which may come from the untrusted program. *)
 
 module C = Oc_core
 
@@ -133,13 +134,16 @@ let record (o : C.oblig) (r : res) = remember (key o) r
 let header () = "ol proof cache 2 " ^ Lazy.force build_id
 
 (* Starts the cache for the program in [file]: [fresh] skips what earlier
-   compiles found. *)
-let start ~fresh (file : string) =
+   compiles found on disk. [sandbox] also discards in-memory results from
+   earlier compiles (which may have come from disk) and disables proof files.
+   Only proofs checked during this compile may then be reused. *)
+let start ?(sandbox = false) ~fresh (file : string) =
+  if sandbox then Hashtbl.reset memo;
   Hashtbl.reset used;
   Hashtbl.reset from_disk;
   hits := 0;
   proved := 0;
-  if disabled then path := None
+  if disabled || sandbox then path := None
   else begin
     let dir = Filename.concat (Filename.dirname file) ".ol-cache" in
     let p = Filename.concat dir (Filename.basename file ^ ".proofs") in

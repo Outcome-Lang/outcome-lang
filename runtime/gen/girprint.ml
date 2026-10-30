@@ -126,6 +126,24 @@ let binop (o : C.binop) a b =
   | C.OPrefix -> f "Rt.prefix" | C.OSlice -> f "Rt.slice" | C.OByte -> f "Rt.byte" | C.OFind -> f "Rt.find"
   | C.OSplit -> f "Rt.split" | C.ORepeat -> f "Rt.repeat" | C.OSliceChars -> f "Rt.slice_chars"
 
+(* [Gir.PArith]'s template ([GirGen.as_arith]: [CVar] and integer [CBin]
+   only), as native code over the arguments' names, and as a value *)
+let rec arith_native (args : string list) (t : C.cexpr) : string =
+  match t with
+  | C.CVar i -> (match List.nth_opt args i with Some a -> a | None -> raise (Unprintable "template variable"))
+  | C.CBin (o, a, b) -> "(" ^ binop o (arith_native args a) (arith_native args b) ^ ")"
+  | _ -> raise (Unprintable "template")
+
+let rec arith_value (t : C.cexpr) : string =
+  match t with
+  | C.CVar i -> Printf.sprintf "(Oc_core.CVar %d)" i
+  | C.CBin (o, a, b) ->
+      let op = match o with
+        | C.OAdd -> "OAdd" | C.OSub -> "OSub" | C.OMul -> "OMul" | C.ODiv -> "ODiv" | C.OMod -> "OMod"
+        | _ -> raise (Unprintable "template operator") in
+      Printf.sprintf "(Oc_core.CBin (Oc_core.%s, %s, %s))" op (arith_value a) (arith_value b)
+  | _ -> raise (Unprintable "template")
+
 let prim (p : C.prim) (args : string list) : string =
   let xs = List.map (fun _ -> fresh "a") args in
   let body =
@@ -150,6 +168,10 @@ let prim (p : C.prim) (args : string list) : string =
             Printf.sprintf "(fun %s -> compare %s %s %s 0)" (row_pat (List.init n (fun j -> if j = 0 then x else "_"))) x k op
         in
         Printf.sprintf "Rt.bsearch %s %s" below t
+    | C.PTabEq ts, [ a; b ] -> Printf.sprintf "Rt.vec_equal %s %s %s" (cmp_row ts) a b
+    | C.PArith t, xs ->
+        Printf.sprintf "(try %s with Rt.Bail -> Rt.arith_z %s [%s])" (arith_native xs t) (arith_value t)
+          (String.concat "; " (List.map (fun x -> "Rt.v_of_int " ^ x) xs))
     | C.PRBsearch ts, [ t; k ] -> Printf.sprintf "Rt.bsearch (fun r -> %s r %s < 0) %s" (cmp_row ts) k t
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
@@ -237,12 +259,17 @@ let rec expr (ng : int) (env : string list) (e : C.ge) : string =
    of its main tuple, all but the last [nto] components are row results,
    those last are table results (wrapped). [None] for a bail, or for a table
    input that is not wrapped. *)
-let run_fn b name (p : C.gprog) nr nt nto =
+let run_fn ?(prefix = false) b name (p : C.gprog) nr nt nto =
   let pr fmt = Printf.bprintf b fmt in
   let names pre k = String.concat "; " (List.init k (fun i -> Printf.sprintf "%s%d" pre i)) in
   pr "let run_%s (rows : Oc_core.value list list list) (tabs : Obj.t list) : (Oc_core.value list list list * Obj.t list) option =\n" name;
   pr "  match rows, tabs with\n";
-  pr "  | [%s], [%s] ->\n" (names "g" nr) (names "t" nt);
+  (* [prefix]: the first [nt] tables, of any more (a dump reads the state's
+     tables, the first ones, whatever else is carried: GirSkip.genm's dump
+     is GirGen.genc's) *)
+  if prefix then
+    pr "  | [%s], %s_ ->\n" (names "g" nr) (String.concat "" (List.init nt (fun i -> Printf.sprintf "t%d :: " i)))
+  else pr "  | [%s], [%s] ->\n" (names "g" nr) (names "t" nt);
   pr "    (try\n";
   for i = 0 to nt - 1 do pr "      let g%d = Obj.obj (Gir_hook.unwrap t%d) in\n" (nr + i) i done;
   let ng = ref (nr + nt) in
@@ -263,8 +290,14 @@ let run_fn b name (p : C.gprog) nr nt nto =
        pr "      Some ([%s],\n        [%s])\n" (String.concat "; " rs)
          (String.concat "; " (List.map (fun x -> "Gir_hook.wrap (Obj.repr " ^ x ^ ")") ts))
    | _ -> raise (Unprintable "main is not a tuple"));
-  pr "    with Rt.Bail | Gir_hook.Not_native -> None)\n";
+  pr "    with (Rt.Bail | Gir_hook.Not_native) as e -> Rt.traced e; None)\n";
   pr "  | _ -> None\n\n"
+
+(* How many values a carried-state program carries: the results of its load
+   (the state's tables, and for [GirSkip.genm] the strata's head tables and
+   the flags) *)
+let carried_count (load : C.gprog) : int =
+  match load.C.gp_main with C.XTup es -> List.length es | _ -> raise (Unprintable "load's main is not a tuple")
 
 (* The module of a program's tick ([GirGen.gen], [ninputs] relations) and
    its carried-state programs ([GirGen.genc], [GirGen.genh]: each step,
@@ -289,8 +322,8 @@ let program ~(source : string) ?(carried = []) ?rt (p : C.gprog) (ninputs : int)
        pr "let ir_load%d : Oc_core.gprog = Marshal.from_string %S 0\n" j (Marshal.to_string load []);
        pr "let ir_dump%d : Oc_core.gprog = Marshal.from_string %S 0\n\n" j (Marshal.to_string dump []);
        run_fn b (Printf.sprintf "step%d" j) step nrels nstates nstates;
-       run_fn b (Printf.sprintf "load%d" j) load nstates 0 nstates;
-       run_fn b (Printf.sprintf "dump%d" j) dump 0 nstates 0;
+       run_fn b (Printf.sprintf "load%d" j) load (List.length load.C.gp_defs) 0 nstates;
+       run_fn ~prefix:true b (Printf.sprintf "dump%d" j) dump 0 (carried_count dump) 0;
        pr "let () = Gir_hook.register Gir_hook.Step (Obj.repr ir_step%d) (fun x -> let (rows, tabs) = Obj.obj x in Obj.repr (run_step%d rows tabs))\n" j j;
        pr "let () = Gir_hook.register Gir_hook.Load (Obj.repr ir_load%d) (fun x -> Obj.repr (Option.map snd (run_load%d (Obj.obj x) [])))\n" j j;
        pr "let () = Gir_hook.register Gir_hook.Dump (Obj.repr ir_dump%d) (fun x -> Obj.repr (Option.map fst (run_dump%d [] (Obj.obj x))))\n\n" j j)

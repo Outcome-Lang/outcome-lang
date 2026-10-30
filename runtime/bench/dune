@@ -1,8 +1,17 @@
 (executables
- (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof fzprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck)
+ (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
+ (modules :standard \ parload parcpu parcheck fzprof)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook))
+
+; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
+; generated code for it (linked whole, so a plugin finds what it uses)
+(executable
+ (name fzprof)
+ (modules fzprof)
+ (ocamlopt_flags (:standard -O3))
+ (link_flags (-linkall))
+ (libraries ollang olc unix girrt gir_hook dynlink))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)

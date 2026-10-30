@@ -635,7 +635,7 @@ let rec parse_decl s =
       (* like "key", only a keyword at the start of a declaration *)
       advance s;
       let name = ident s in
-      let n = match peek s with INT k when k >= 0 -> advance s; k | t -> error (pos s) "a limit is a number of facts, not %s" (show_token t) in
+      let n = match peek s with INT k when Z.sign k >= 0 && Z.fits_int k -> advance s; Z.to_int k | t -> error (pos s) "a limit is a number of facts, not %s" (show_token t) in
       expect_sym s ".";
       DLimit (name, n, p)
   | KW "answers" ->
@@ -1413,9 +1413,9 @@ let parse_page (raw : string) (base : pos) : decl list =
             let place =
               match order with
               | Some (TExpr e) ->
-                  { e = EBin ("+", { e = EInt (!counter * 1000000); pos = p }, e); pos = p }
+                  { e = EBin ("+", { e = EInt (Z.mul (Z.of_int !counter) (Z.of_int 1000000)); pos = p }, e); pos = p }
               | Some _ -> error p "order takes an expression: order={...}"
-              | None -> { e = EInt (!counter * 1000000); pos = p }
+              | None -> { e = EInt (Z.mul (Z.of_int !counter) (Z.of_int 1000000)); pos = p }
             in
             add "node" [ fst me; key; fst parent; snd parent; place; str el.tag p ] conds p el.tsrc;
             incr counter;
@@ -1434,7 +1434,7 @@ let parse_page (raw : string) (base : pos) : decl list =
         | TTextExpr e -> if not inside then error e.pos "text outside an element")
       kids
   in
-  walk ~inside:false (str "root" base, { e = EInt 0; pos = base }) true [] top;
+  walk ~inside:false (str "root" base, { e = EInt Z.zero; pos = base }) true [] top;
   List.rev !rules
 
 let parse_program ?(base = 0) (src : string) : decl list =

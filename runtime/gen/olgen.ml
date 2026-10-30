@@ -35,9 +35,9 @@ let () =
             Option.map
               (fun k ->
                 (k.Oc_core.gk_step, k.Oc_core.gk_load, k.Oc_core.gk_dump, List.length k.Oc_core.gk_rels,
-                 List.length k.Oc_core.gk_states))
+                 Girprint.carried_count k.Oc_core.gk_load))
               k)
-          [ Oc_core.genc fuel p.Elab.prog; Oc_core.genh_checked fuel p.Elab.prog ]
+          [ Oc_core.genc fuel p.Elab.prog; Oc_core.genh_checked fuel p.Elab.prog; Oc_core.genm fuel p.Elab.prog ]
       in
       let text = Girprint.program ~source:(Filename.basename file) ~carried ?rt g.Oc_core.gc_prog (List.length g.Oc_core.gc_rels) in
       let oc = open_out_bin out in

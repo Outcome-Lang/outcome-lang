@@ -313,6 +313,21 @@ Section Mirror.
   Lemma stepB_eq : forall sp scb, beval sg (stepB sp scb) = step_c ct sz L MCc sg KS sp (beval sg scb).
   Proof. intros sp scb. unfold stepB, step_c. cbn [sumb beval]. rewrite rd_sum. ring. Qed.
 
+  (** [step_rc]: a stratum's bound with the readers table. *)
+  Definition stepRB (NS RN : nat) (sp : splan) (scb : bexp) : bexp :=
+    sumb [stepB sp scb; BC (2 * (NS + 1) + 1); BC (length (sp_heads sp) * (1 + DA1 L KS NS RN))].
+
+  Lemma stepRB_eq : forall NS RN sp scb, beval sg (stepRB NS RN sp scb) = step_rc ct sz L MCc sg KS NS RN sp (beval sg scb).
+  Proof. intros NS RN sp scb. unfold stepRB, step_rc. cbn [sumb beval]. rewrite stepB_eq. ring. Qed.
+
+  Lemma stepsR_sum : forall NS RN (sps : list (splan * list prule)) scbs,
+    beval sg (sumb (map (fun p => stepRB NS RN (fst (fst p)) (snd p)) (combine sps scbs))) =
+    list_sum (map (fun p => step_rc ct sz L MCc sg KS NS RN (fst (fst p)) (snd p)) (combine sps (map (beval sg) scbs))).
+  Proof.
+    intros NS RN. induction sps as [|p sps IH]; intros scbs; [reflexivity |]. destruct scbs as [|b scbs]; [reflexivity |].
+    cbn [combine map sumb beval fst snd]. rewrite lsum_cons, IH, stepRB_eq. reflexivity.
+  Qed.
+
   Lemma steps_sum : forall (sps : list (splan * list prule)) scbs,
     beval sg (sumb (map (fun p => stepB (fst (fst p)) (snd p)) (combine sps scbs))) =
     list_sum (map (fun p => step_c ct sz L MCc sg KS (fst (fst p)) (snd p)) (combine sps (map (beval sg) scbs))).
@@ -329,13 +344,14 @@ Section Mirror.
           sumb [BMul (BMul (BMul (BC 6) (BAdd FIb (BC 1))) LGb) NI1; BMul NI1 (BC (L + 3)); BC 1;
                 BMul NIb (BAdd (BC (2 * MCc + 1)) (BMul (BC 2) (BAdd FIb (BC 1))))];
           BAdd NI1 (BMul (BAdd NIb DLb) (BC (1 + SM L KS)));
-          BAdd (BC 1) (sumb (map (fun p => stepB (fst (fst p)) (snd p)) (combine sps scbs)));
+          BAdd (BC (dsof_b L KS (length sps) (rdn sps)))
+            (BAdd (BC 1) (sumb (map (fun p => stepRB (length sps) (rdn sps) (fst (fst p)) (snd p)) (combine sps scbs))));
           afterB pl].
 
   Lemma goB_eq : forall pl sps scbs, beval sg (goB pl sps scbs) =
     go_b ct sz L MCc sg KS nb (beval sg LGb) (beval sg DLb) (beval sg NIb) (beval sg FIb) (beval sg FDb) (beval sg FOb)
       pl sps (map (beval sg) scbs).
-  Proof. intros pl sps scbs. unfold goB, go_b. cbn [sumb beval]. rewrite steps_sum, afterB_eq. ring. Qed.
+  Proof. intros pl sps scbs. unfold goB, go_b. cbn [sumb beval]. rewrite stepsR_sum, afterB_eq. ring. Qed.
 
   Definition istB (D : list reldecl) (pl : iplan) (sps : list (splan * list prule)) (scbs : list bexp) : bexp :=
     let NA := sumb (map naB (ip_next pl)) in
@@ -349,6 +365,9 @@ Section Mirror.
           sumb [BC 3; BMul NS1 FD1; BAdd (BC 1) (BMul NSb dmD); BMul NS1 (BC (L + 3)); BC 1; BMul NSb (BC (2 * MC KS L + 3))];
           sumb [BC 2; BMul (BAdd NIb (BC 1)) (BAdd (BC 3) (BMul NIb (BC (2 + L))));
                 BMul NIb (BC (4 + length (ip_hs pl) * (2 + L) + length (ip_nh pl) * (2 + L)));
+                BAdd (BC 1) (BC (length (ip_hs pl) * (3 + MCc)))];
+          sumb [BC 2; BMul (BAdd NIb (BC 1)) (BAdd (BC 3) (BMul NIb (BC (2 + L))));
+                BMul NIb (BC (2 + (length (ip_hs pl) + length (ip_nh pl) + 1) * (L + 1)));
                 BAdd (BC 1) (BC (length (ip_hs pl) * (3 + MCc)))];
           goB pl sps scbs; BC 2;
           BMul (BAdd (BAdd NSb NR) (BC 1)) FD1;
@@ -1220,7 +1239,6 @@ Lemma gbounds_fresh : forall ct sz kz cols dm A L MCc n lg, (forall x, bfresh n 
   forall rs gs, gbounds ct sz kz cols dm A L MCc n lg rs = Some gs -> bfresh n (gsz gs) = true.
 Proof.
   intros ct sz kz cols dm A L MCc n lg Hc Hs Hcf. induction rs as [|r rs IH]; intros gs H; cbn [gbounds] in H; [injection H as <-; reflexivity |].
-  destruct (ircost ct sz kz cols A L MCc n lg r) as [c|]; [| discriminate].
   destruct (rbound ct sz kz cols dm A L MCc n lg r) as [[[c' k] z]|] eqn:Hb; [| discriminate].
   destruct (gbounds ct sz kz cols dm A L MCc n lg rs) as [bs|] eqn:Hbs; [| discriminate]. injection H as <-.
   unfold gsz. cbn [map maxb bfresh]. rewrite (rbound_fresh ct sz kz cols dm A L MCc n Hc Hs Hcf lg r c' k z Hb). apply (IH bs eq_refl).
@@ -1500,6 +1518,20 @@ Qed.
 (** What a server keeps true of its carried state between ticks: the
     state within the limits, and what an incremental tick carries within the
     bounds. *)
+(** What a tick on names carries ([IncrState.COld]): its [pstate], and the
+    previous final map. *)
+Definition ist_ps (i : ist) : option pstate := match ist_c i with COld ps _ => Some ps | _ => None end.
+Definition ist_po (i : ist) : option rmap := match ist_c i with COld _ Po => Po | _ => None end.
+
+Lemma ist_start_po : forall i ps Po, ist_start i = Some (ps, Po) -> ist_po i = Po /\ (ist_ps i = Some ps \/ Po = None).
+Proof.
+  intros i ps Po H. unfold ist_start in H. unfold ist_po, ist_ps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0].
+  - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate].
+    injection H as <- <-. split; [reflexivity | right; reflexivity].
+  - injection H as <- <-. split; [reflexivity | left; reflexivity].
+  - discriminate.
+Qed.
+
 Definition IB (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (caps : list (rel * nat)) (sg : nat -> nat) (i : ist) : Prop :=
   ist_ok i /\ ist_cplan i = cp /\ (exists f, ist_fuel i = S f) /\
   length (ist_db i) <= sg 2 /\ db_ok (an_D cp) (ist_db i) /\
@@ -1617,25 +1649,26 @@ Section Final.
   Qed.
 
   (** The carried map a tick starts from is within the bounds. *)
-  Lemma an_start : forall i ps, IB cp keys lims caps sg i -> ist_start i = Some ps ->
+  Lemma an_start : forall i ps Po, IB cp keys lims caps sg i -> ist_start i = Some (ps, Po) ->
     an_mbd cp sg (ps_map ps) /\ msorted (ps_map ps) /\ cfits (an_cs cp keys lims) sg (ps_map ps) /\ kfun (an_kz cp keys) (ps_map ps) /\
     (forall chp, ps_dirty ps = Some chp -> length chp <= beval sg (an_DL cp) /\ forall x, In x chp -> In (VStr x) KS) /\
     dfits (an_dm cp keys lims) sg (ps_map ps).
   Proof.
-    intros i ps [Hiok [Hcp [_ [HNS [_ [Hst [Hsk [Hint [Hps [_ Hcap]]]]]]]]]] Hs.
+    intros i ps Po [Hiok [Hcp [_ [HNS [_ [Hst [Hsk [Hint [Hps [_ Hcap]]]]]]]]]] Hs.
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
     assert (Epl : pl = iplan_of p) by (rewrite Ecp; reflexivity).
     assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
-    destruct (ist_start_ok i ps Hiok Hs) as [_ [Hdbs [Hpst _]]]. fold p in Hdbs, Hpst.
+    destruct (ist_start_ok i ps Po Hiok Hs) as [_ [Hdbs [Hpst _]]]. fold p in Hdbs, Hpst.
     pose proof Hpst as [Hsorted _].
     assert (Hdbs' : forall f, In f (ist_db i) -> In (fst f) R /\ length (snd f) <= an_A cp)
       by (apply (an_db_ok cp keys lims Hok); rewrite ED; exact Hdbs).
-    destruct (ist_ps i) as [ps0|] eqn:Eps.
-      - unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <-. apply Hps. reflexivity.
+    unfold ist_ps in Hps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0] eqn:Eps.
+      2: { unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <- <-. apply Hps. reflexivity. }
+      2: { unfold ist_start in Hs. rewrite Eps in Hs. discriminate. }
       - unfold ist_start in Hs. rewrite Eps in Hs.
-        destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <-.
+        destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <- <-.
         cbn [ps_map ps_dirty].
         match goal with |- ?M /\ _ => assert (Hmb : M) end.
         { apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
@@ -1677,21 +1710,24 @@ Section Final.
             apply (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))). rewrite Ef. exact Hr.
   Qed.
 
-  Theorem an_tick : forall i inputs, IB cp keys lims caps sg i -> fast_path i inputs = true -> inputs_ok cp keys lims sg inputs ->
+  Theorem an_tick : forall i inputs, ids_on = false -> IB cp keys lims caps sg i -> fast_path i inputs = true -> inputs_ok cp keys lims sg inputs ->
     ist_tick_c i inputs <= beval sg (an_W cp keys lims) /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
       (commit_ok cp keys lims caps sg (ist_db i') adds -> IB cp keys lims caps sg i').
   Proof.
-    intros i inputs HIB Hfp [HNI [Hil [Hik [Hii Hinv]]]]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hsk [Hint [Hps [HPo Hcap]]]]]]]]]].
+    intros i inputs Hids HIB Hfp [HNI [Hil [Hik [Hii Hinv]]]]. pose proof HIB as [Hiok [Hcp [[fuel Hfu] [HNS [_ [Hst [Hsk [Hint [Hps [HPo Hcap]]]]]]]]]].
     pose proof Hiok as [Hcpo _].
     set (p := ist_prog i) in *.
     assert (Ecp : cp = cplan_of p) by (rewrite <- Hcp; exact Hcpo).
     assert (Epl : pl = iplan_of p) by (rewrite Ecp; reflexivity).
     assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
     pose proof Hfp as Hfp'. unfold fast_path in Hfp'. apply andb_true_iff in Hfp' as [Hdb Hfp'].
-    destruct (ist_start i) as [ps|] eqn:Hs; [| discriminate].
-    assert (Hit : itick_ok pl ps inputs = true) by (rewrite <- Hcp; exact Hfp').
-    destruct (ist_start_ok i ps Hiok Hs) as [Hwf [Hdbs [Hpst _]]]. fold p in Hwf, Hdbs, Hpst.
+    assert (Hfp2 : match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end = true)
+      by (destruct (ist_c i); [exact Hfp' | exact Hfp' | discriminate]).
+    clear Hfp'.
+    destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| discriminate].
+    assert (Hit : itick_ok pl ps inputs = true) by (rewrite <- Hcp; exact Hfp2).
+    destruct (ist_start_ok i ps Po Hiok Hs) as [Hwf [Hdbs [Hpst _]]]. fold p in Hwf, Hdbs, Hpst.
     pose proof Hpst as [Hsorted _].
     assert (Hdbs' : forall f, In f (ist_db i) -> In (fst f) R /\ length (snd f) <= an_A cp)
       by (apply (an_db_ok cp keys lims Hok); rewrite ED; exact Hdbs).
@@ -1706,7 +1742,7 @@ Section Final.
       assert (existsb (fun r => mem r (ip_hs pl) || mem r (ip_nh pl)) (fact_rels inputs) = true).
       { apply existsb_exists. exists r. split; [exact Hx |]. apply in_app_or in Hr as [Hr | Hr]; apply orb_true_iff; [left | right]; apply mem_iff, Hr. }
       congruence. }
-    destruct (an_start i ps HIB Hs) as [Hpm [Hpso [Hcfp [Hkfp [Hdl Hdfp]]]]].
+    destruct (an_start i ps Po HIB Hs) as [Hpm [Hpso [Hcfp [Hkfp [Hdl Hdfp]]]]].
     assert (Hcin : forall f, In f inputs -> forall k v, nth_error (snd f) k = Some v -> fits sg v (an_cs cp keys lims (fst f) k)).
     { intros f Hf. apply an_cs_fits; [exact (proj1 (Hin' f Hf)) | | exact (proj2 (proj2 (Hinv f Hf))) | apply Hii, Hf |
                                       rewrite ED; exact (db_okb_ok _ _ Hdb f Hf)].
@@ -1832,10 +1868,12 @@ Section Final.
     rewrite Hcp, Hfu in T. cbv zeta in T.
     destruct (an_TB_facts cp keys lims sg) as [TB1 [TB2 [TB3 TB4]]].
     destruct T as [C [i' [adds [dels [outs [Et Hpost]]]]]].
+    - exact Hids.
     - exact Hfp.
-    - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hpm (conj Hpso (conj Hdl Hic))).
-    - intros ps0 E. rewrite Hs in E. injection E as <-. exact (conj Hjunk (conj HFE (conj Hkin (conj Hcfp (conj Hcin Hdin))))).
-    - exact HPo.
+    - exact Ecp.
+    - intros ps0 Po0 E. rewrite Hs in E. injection E as <- <-. exact (conj Hpm (conj Hpso (conj Hdl Hic))).
+    - intros ps0 Po0 E. rewrite Hs in E. injection E as <- <-. exact (conj Hjunk (conj HFE (conj Hkin (conj Hcfp (conj Hcin Hdin))))).
+    - intros ps0 P E. destruct (ist_start_po i ps0 (Some P) E) as [Ep _]. exact (HPo P Ep).
     - exact HNS.
     - intros f Hf. destruct (Hdbs' f Hf) as [HR HA].
       apply an_FSd; [exact HR | exact (proj1 (Hst f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
@@ -1862,8 +1900,9 @@ Section Final.
     - split; [unfold an_W; rewrite istB_eq, ED; exact C |].
       exists i', adds, dels, outs. split; [exact Et |]. intros [Hck Hcommit].
       pose proof (ist_tick_spec i inputs Hiok) as Sp. rewrite Et in Sp. destruct Sp as [_ [Hiok' [Hp' [Hf' [Ead _]]]]].
-      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hcfm [Hdfm [Hprev [ps' [Eps' [Kps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]]]].
-      pose proof Hiok' as [Hcpo' [_ [Hb' _]]]. rewrite Eps' in Hb'. destruct Hb' as [_ [Hdb' Hpst']].
+      destruct Hpost as [mf [Hmf [Hsmf [Hkfm [Hcfm [Hdfm [ps' [P' [Ec' [Hprev [Kps' [Sps' [Hent [chp [Ech [Lch Kch]]]]]]]]]]]]]]]].
+      assert (Eps' : ist_ps i' = Some ps') by (unfold ist_ps; rewrite Ec'; reflexivity).
+      pose proof Hiok' as [Hcpo' [_ [_ Hb']]]. rewrite Ec' in Hb'. cbn [carry_ok] in Hb'. destruct Hb' as [_ [Hdb' [Hpst' _]]].
       rewrite Hp' in Hdb', Hpst'. fold p in Hdb', Hpst'.
       pose proof Hpst' as [Hsort' [Hwf' Hd']]. rewrite Ech in Hd'. destruct Hd' as [Hsep [Hag [Hnh' _]]].
       assert (Hsub : forall f, In f (ist_db i') -> In f (ist_db i) \/ In f adds).
@@ -1964,7 +2003,7 @@ Section Final.
              ++ destruct (Hdfm r k) as [Lv [L1 L2]]. exists Lv. split; [exact L1 |].
                 destruct (Hent r Hr) as [E | E]; rewrite E; [intros f v [] | exact L2].
       + split; [| exact Hcap'].
-        intros P E. unfold ist_po in E. rewrite Eps' in E.
+        intros P E. unfold ist_po in E. rewrite Ec' in E.
         destruct Hprev as [Hp0 | Hp0]; rewrite Hp0 in E; [discriminate | injection E as <-; exact (conj Hmf Hsmf)].
   Qed.
 
@@ -1984,7 +2023,7 @@ Section Final.
                   i inputs (map (beval sg) (an_scbs cp keys lims))) as T.
     rewrite Hcp in T. cbv zeta in T.
     unfold an_W. rewrite istB_eq, ED. apply T.
-    - intros ps Hs. apply (an_start i ps HIB Hs).
+    - intros ps Po Hs. apply (an_start i ps Po HIB Hs).
     - exact HNS.
     - intros f Hf. destruct (an_db_ok cp keys lims Hok _ Hdbi f Hf) as [HR HA].
       apply an_FSd; [exact HR | exact (proj1 (Hst f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |

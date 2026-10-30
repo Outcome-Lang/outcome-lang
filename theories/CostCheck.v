@@ -176,6 +176,7 @@ Lemma sandbox_W_eq : forall cp keys lims sg, N.to_nat (sandbox_W cp keys lims sg
 Proof. intros cp keys lims sg. unfold sandbox_W. rewrite bevalN_toNat, Nat2N.id. reflexivity. Qed.
 
 Theorem sandbox_tick : forall cp keys lims caps sg i inputs,
+  ids_on = false ->
   sandbox_ok cp keys lims caps sg = true -> IB cp keys lims caps (toNat sg) i -> inputs_okb cp keys lims sg inputs = true ->
   (fast_path_c i inputs <= N.to_nat (sandbox_W cp keys lims sg))%nat /\
   (fast_path i inputs = true ->
@@ -183,10 +184,10 @@ Theorem sandbox_tick : forall cp keys lims caps sg i inputs,
    exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
      (commit_okb cp keys lims caps sg (ist_db i') adds = true -> IB cp keys lims caps (toNat sg) i')).
 Proof.
-  intros cp keys lims caps sg i inputs Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok Hc].
+  intros cp keys lims caps sg i inputs Hids Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok Hc].
   pose proof (checkN_ok _ _ Hc) as Hcs. pose proof (inputs_okb_ok _ _ _ _ _ Hin) as Hin'. rewrite sandbox_W_eq.
   split; [apply (an_fast cp keys lims caps (toNat sg) Hok Hcs i inputs HIB Hin') |].
-  intros Hfp. destruct (an_tick cp keys lims caps (toNat sg) Hok Hcs i inputs HIB Hfp Hin') as [C [i' [adds [dels [outs [E H]]]]]].
+  intros Hfp. destruct (an_tick cp keys lims caps (toNat sg) Hok Hcs i inputs Hids HIB Hfp Hin') as [C [i' [adds [dels [outs [E H]]]]]].
   split; [exact C |]. exists i', adds, dels, outs. split; [exact E |]. intros Hk. apply H, commit_okb_ok, Hk.
 Qed.
 

@@ -47,7 +47,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen.
+From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
 
 Extraction Language OCaml.
 
@@ -236,6 +236,14 @@ Extract Constant ir_load =>
 Extract Constant ir_dump =>
   "(fun p tabs -> Obj.obj (Gir_hook.dump (Obj.repr p) (Obj.magic tabs) (fun () -> Obj.repr (ir_dump_ref p tabs))))".
 
+(* Retagging carried tables ([GirServer.retag]: each table its slot's
+   [GRef]) changes only the model's values: a printed module's tables are
+   its vectors either way (a [GA] and a [GRef] table are the same vector).
+   TRUSTED as the carried tables above: native tables are kept as they
+   are, [gv] tables are retagged. *)
+Extract Constant retag =>
+  "(fun t -> if Gir_hook.carried (Obj.magic t) = Gir_hook.Native_tabs then t else retag_ref t)".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16.
 
@@ -267,4 +275,5 @@ Extraction "runtime/core/oc_core.ml"
   an_scbs an_nb an_rb an_TB an_srules bevalN
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
-  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked.
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
+  genm gst_new gst_set gst_tick retag_ref.

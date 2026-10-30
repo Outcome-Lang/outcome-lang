@@ -1,0 +1,26 @@
+/* A program's page in the docs' frame, drawn by ol-dom.js from its facts. */
+:root {
+  --ink: #1d2433; --muted: #5b6577; --rule: #d3dbe4; --sheet: #ffffff; --paper: #f5f8fa; --accent: #0e7a6b;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #dfe6ee; --muted: #97a3b4; --rule: #2e3845; --sheet: #1b222b; --paper: #222a34; --accent: #4cc2ab; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--sheet); color: var(--ink); }
+body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px 20px; }
+main { max-width: 32rem; }
+h1 { font-size: 1.3rem; margin: 0 0 0.6rem; }
+form { display: flex; gap: 8px; margin-bottom: 12px; }
+input { flex: 1; font: inherit; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); }
+button { font: inherit; padding: 5px 12px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--rule); }
+li .check { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--accent); font-weight: 700; }
+li span { flex: 1; }
+li.done span { color: var(--muted); text-decoration: line-through; }
+li .drop { font-size: 0.85rem; color: var(--muted); }
+p { color: var(--muted); }
+button + button { margin-left: 8px; }

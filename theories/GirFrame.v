@@ -266,6 +266,12 @@ Qed.
 Lemma row_below_erase : forall k x, row_below (erase k) (erase x) = row_below k x.
 Proof. intros. unfold row_below. rewrite row_cmp_erase. reflexivity. Qed.
 
+Lemma tabs_eqb_erase : forall x y, tabs_eqb (map erase x) (map erase y) = tabs_eqb x y.
+Proof.
+  induction x as [|a x IH]; intros [|b y]; try reflexivity. cbn [map tabs_eqb]. rewrite row_cmp_erase.
+  destruct (row_cmp a b); [apply IH | reflexivity | reflexivity].
+Qed.
+
 Lemma tab_rows_erase : forall g, tab_rows (erase g) = option_map (map erase) (tab_rows g).
 Proof. intros g. destruct g; try (rewrite erase_GA || rewrite erase_GRef); reflexivity. Qed.
 
@@ -319,6 +325,13 @@ Proof.
     cbn [map]. rewrite !prim_rbsearch, tab_rows_erase.
     destruct (tab_rows a) as [t|]; [| reflexivity]. cbn [option_map].
     rewrite length_map, (gbs_erase _ _ _ _ _ _ (row_below_erase b)). unfold bs_result. destruct (gbs _ _ _ _ _); [destruct (in_range _) |]; reflexivity.
+  - (* PTabEq *) destruct vs as [|a [|b [|c vs]]]; [reflexivity | reflexivity | | reflexivity].
+    cbn [map prim_sem]. rewrite !tab_rows_erase.
+    destruct (tab_rows a) as [x|]; [| reflexivity]. destruct (tab_rows b) as [y|]; [| reflexivity].
+    cbn [option_map]. rewrite tabs_eqb_erase. reflexivity.
+  - (* PArith *) cbn [prim_sem]. rewrite decs_erase. destruct (decs vs) as [ws|]; [| reflexivity].
+    destruct (ceval ws t) as [r|]; [| reflexivity]. destruct (enc r) as [g|] eqn:E; [| reflexivity].
+    cbn [option_map]. rewrite (erase_refree g (enc_refree _ _ E)). reflexivity.
 Qed.
 
 (** ** Evaluation does not see locations *)
