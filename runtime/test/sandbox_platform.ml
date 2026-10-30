@@ -23,6 +23,8 @@ let () =
       ([ "origin", "file://example.com:8787" ], false);
       ([ "origin", "http://example.com:8787"; "origin", "https://evil.example" ], false) ];
   if Server.websocket_origin_ok [ "origin", "http://example.com" ] then failwith "Origin without Host";
+  if Server.websocket_origin_ok [ "origin", "http://example.com"; "host", "example.com"; "host", "evil.example" ] then
+    failwith "Origin with duplicate Host";
   (* Assert the actual HTTP response, including platform-owned headers. *)
   let readfd, writefd = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   Elab.sandbox := true;

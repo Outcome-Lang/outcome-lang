@@ -171,7 +171,8 @@ forward(rid, q) :- echoed(rid, _, q).
   let visible =
     [ "to client shown(q: str).\nshown(1, 1, \"classified\").\n";
       "state hidden(q: str)\nkey hidden(q).\ninit hidden(\"classified\").\nkeep hidden.\nshare hidden.\n";
-      "output response(rid: int, status: int, ctype: str, body: str)\nresponse(rid, 200, \"text/plain\", \"classified\") :- tick(rid).\n" ]
+      "output response(rid: int, status: int, ctype: str, body: str)\nresponse(rid, 200, \"text/plain\", \"classified\") :- tick(rid).\n";
+      "output ws_send(rid: int, conn: int, text: str)\nws_send(rid, 1, \"classified\") :- tick(rid).\n" ]
   in
   Elab.sandbox := true;
   List.iter
@@ -184,6 +185,7 @@ forward(rid, q) :- echoed(rid, _, q).
   ignore (Elab.compile (feedback (List.nth visible 0) ", \"classified\""));
   ignore (Elab.compile (feedback (List.nth visible 1) ", \"classified\""));
   ignore (Elab.compile (feedback (List.nth visible 2) ", \"classified\", \"text/plain\", tick"));
+  ignore (Elab.compile (feedback (List.nth visible 3) ", \"classified\", tick"));
   (* A client with no server data can still send fresh input. *)
   ignore (Elab.compile (feedback "" ""));
   Elab.sandbox := false;

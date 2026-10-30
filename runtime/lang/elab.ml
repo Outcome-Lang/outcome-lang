@@ -5270,7 +5270,7 @@ let compile ?(file = "") (src : string) : program =
                 | DMsg (false, true, r, _, _) -> [ r ]
                 | DShare (r, scope, _) -> r :: (match scope with Some (v, _) -> [ v ] | None -> [])
                 | _ -> []) decls
-            @ [ "send"; "response"; "response_header"; "redirect" ]
+            @ [ "ws_send"; "response"; "response_header"; "redirect" ]
           in
           (incoming, List.filter_map
              (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))
