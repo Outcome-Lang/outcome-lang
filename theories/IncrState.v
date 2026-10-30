@@ -40,7 +40,9 @@ Import ListNotations.
 Inductive carry : Type :=
 | CNone
 | COld (ps : pstate) (P : option rmap)
-| CId (T : itab) (M : imap) (chd : list rel) (P : option imap).
+| CId (T : itab) (M : imap) (chd : list rel) (P : option imap)
+| CIx (m : rmap).   (* only each relation's facts of the state (after a tick through
+                       generated code, [GirServer]): what [Carried.ist_rows] reads *)
 
 Record ist : Type := mk_ist {
   ist_cplan : cplan;           (* the incremental plan, strata compiled ([Plan.v]) *)
@@ -68,10 +70,10 @@ Definition ist_carried (i : ist) : bool := match ist_c i with CNone => false | _
 Definition ist_start (i : ist) : option (pstate * option rmap) :=
   match ist_c i with
   | COld ps Po => Some (ps, Po)
-  | CNone =>
+  | CId _ _ _ _ => None
+  | _ =>
       if ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)
       then Some (pst_init (ist_db i), None) else None
-  | CId _ _ _ _ => None
   end.
 
 (** A full [tick], when an incremental one does not apply. (A definition of
@@ -174,6 +176,8 @@ Definition carry_ok (i : ist) (c : carry) : Prop :=
   | CNone => True
   | COld ps Po => ghost_ok i ps Po
   | CId T M chd Po => exists ps Pg, ghost_ok i ps Pg /\ ps_dirty ps = Some chd /\ id_ok (ist_icp i) T M ps Po Pg
+  | CIx m => StronglySorted flt (ist_db i) /\
+      forall r, StronglySorted flt (rfacts m r) /\ forall f, In f (rfacts m r) <-> In f (ist_db i) /\ fst f = r
   end.
 
 Definition ist_ok (i : ist) : Prop :=
@@ -192,11 +196,11 @@ Proof. intros i s [Hp [Hi [Hw _]]]. unfold ist_ok, ist_with, ist_prog in *. cbn.
 
 Lemma ist_start_ok : forall i ps Po, ist_ok i -> ist_start i = Some (ps, Po) -> ghost_ok i ps Po.
 Proof.
-  intros i ps Po [Hp [Hi [Hw Hc]]] Hs. unfold ist_start in Hs. destruct (ist_c i) as [| ps0 Po0 | T M chd P0] eqn:Ec.
-  - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)) eqn:E; [| discriminate].
-    injection Hs as <- <-. apply andb_true_iff in E as [E Hdb]. apply andb_true_iff in E as [Hwf Hso].
-    split; [rewrite <- Hw; exact Hwf |]. split; [apply db_okb_ok, Hdb |].
-    split; [apply pst_init_ok, sorted_b_sorted, Hso |]. split; [apply keyed_build_rmap | exact I].
+  intros i ps Po [Hp [Hi [Hw Hc]]] Hs. unfold ist_start in Hs. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 | m] eqn:Ec.
+  1, 4: destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)) eqn:E; [| discriminate];
+    injection Hs as <- <-; apply andb_true_iff in E as [E Hdb]; apply andb_true_iff in E as [Hwf Hso];
+    split; [rewrite <- Hw; exact Hwf |]; split; [apply db_okb_ok, Hdb |];
+    split; [apply pst_init_ok, sorted_b_sorted, Hso |]; split; [apply keyed_build_rmap | exact I].
   - injection Hs as <- <-. exact Hc.
   - discriminate.
 Qed.
@@ -306,7 +310,8 @@ Proof.
     apply ist_carry_ok; [reflexivity | cbn [ist_icp ist_cplan]; exact Hi |]. unfold ghost_ok, ist_prog, ist_plan. cbn [ist_cplan ist_db ist_fuel].
     split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hps' |]. split; [exact K' | exact HP']. }
   unfold ist_tick. destruct (db_okb (decls (ist_prog i)) inputs) eqn:Hin; [| exact Hfull].
-  destruct (ist_c i) as [| ps0 Po0 | T M chd Po] eqn:Ec.
+  destruct (ist_c i) as [| ps0 Po0 | T M chd Po | m] eqn:Ec.
+  4: destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| exact Hfull]; apply Hold; [apply (ist_start_ok i ps Po Hok Hs) | first [exact Hin | reflexivity]].
   - destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| exact Hfull]. apply Hold; [apply (ist_start_ok i ps Po Hok Hs) | first [exact Hin | reflexivity]].
   - destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| exact Hfull]. apply Hold; [apply (ist_start_ok i ps Po Hok Hs) | first [exact Hin | reflexivity]].
   - destruct (negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs) eqn:E; [| exact Hfull].

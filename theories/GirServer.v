@@ -31,11 +31,27 @@ Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
 
-(** The state after a tick that gained [adds] and lost [dels]: everything
-    but the incremental carry is kept up to date from the delta, as in
-    [cst_tick]; the incremental carry starts again ([ist_with]). *)
+(** The state after a tick that gained [adds] and lost [dels]; it carries
+    an index of each relation's facts ([CIx], [Carried.ix_next]), kept from
+    the delta, so reading a relation does not scan the state. *)
+Definition ist_after (i : ist) (adds dels : db) : ist :=
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels) (CIx (ix_next i adds dels)).
+
+Lemma ist_after_spec : forall i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
+  StronglySorted flt adds -> StronglySorted flt dels ->
+  ist_ok (ist_after i adds dels) /\ ist_prog (ist_after i adds dels) = ist_prog i /\
+  ist_fuel (ist_after i adds dels) = ist_fuel i /\ ist_db (ist_after i adds dels) = apply_delta (ist_db i) adds dels.
+Proof.
+  intros i adds dels [Hp [Hi [Hw Hc]]] Ss Sa Sd. unfold ist_ok, ist_after, ist_prog, ist_plan in *. cbn [ist_cplan ist_icp ist_wf ist_c ist_db ist_fuel].
+  split; [| auto]. split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
+  cbn [carry_ok ist_db]. split; [apply apply_delta_sorted; assumption |].
+  apply ix_upd_ag; [| exact Ss | exact Sa | exact Sd].
+  destruct (ist_c i) eqn:E; try exact (ix_build_ag _ Ss).
+  destruct Hc as [_ Hm]. exact Hm.
+Qed.
+
 Definition cst_after (c : cst) (adds dels : db) : cst :=
-  let i' := ist_with (cs_ist c) (apply_delta (cst_db c) adds dels) in
+  let i' := ist_after (cs_ist c) adds dels in
   mk_cst i' (cs_viewers c) (tick_views c i' adds dels) (cs_keys c) (tick_kok c i' adds).
 
 Lemma cst_after_spec : forall c inputs s' outs adds dels, cst_ok c -> kinv c ->
@@ -46,10 +62,11 @@ Lemma cst_after_spec : forall c inputs s' outs adds dels, cst_ok c -> kinv c ->
   cst_fuel (cst_after c adds dels) = cst_fuel c.
 Proof.
   intros c inputs s' outs adds dels Hc Hk Ht So Ha Hd.
-  set (i' := ist_with (cs_ist c) (apply_delta (cst_db c) adds dels)).
-  destruct (ist_with_spec (cs_ist c) (apply_delta (cst_db c) adds dels) (proj1 Hc)) as [O [P [F D]]].
-  fold i' in O, P, F, D.
+  set (i' := ist_after (cs_ist c) adds dels).
   pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
+  destruct (ist_after_spec (cs_ist c) adds dels (proj1 Hc) So ltac:(rewrite Ha; apply fresh_sorted, Sn)
+              ltac:(rewrite Hd; apply fresh_sorted, So)) as [O [P [F D]]].
+  fold i' in O, P, F, D.
   assert (D' : ist_db i' = s').
   { rewrite D, Ha, Hd. apply apply_delta_spec; assumption. }
   unfold cst_db in Ht, So, Ha, Hd. unfold cst_prog, cst_fuel in Ht.

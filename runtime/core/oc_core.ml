@@ -21119,6 +21119,7 @@ type carry =
 | CNone0
 | COld of pstate * rmap option
 | CId of itab * imap * rel list * imap option
+| CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_db : db; ist_c : carry }
@@ -21157,13 +21158,13 @@ let ist_carried i =
 
 let ist_start i =
   match i.ist_c with
-  | CNone0 ->
+  | COld (ps, po) -> Some (ps, po)
+  | CId (_, _, _, _) -> None
+  | _ ->
     if (&&) ((&&) i.ist_wf (sorted_b i.ist_db))
          (db_okb (ist_prog i).decls i.ist_db)
     then Some ((pst_init i.ist_db), None)
     else None
-  | COld (ps, po) -> Some (ps, po)
-  | CId (_, _, _, _) -> None
 
 (** val ist_full : ist -> db -> (((ist * db) * db) * db) option **)
 
@@ -21353,6 +21354,26 @@ let ist_rows i r =
     if mem0 r (ist_plan i).ip_hs
     then []
     else norm (ientry_facts (ifind t0 m r))
+  | CIx m -> rfacts m r
+
+(** val ix_build : db -> rmap **)
+
+let ix_build s =
+  fold_left (fun m r -> rm_set m r (rows_of r s)) (fact_rels s) RMap.empty
+
+(** val ix_upd : rmap -> db -> db -> rmap **)
+
+let ix_upd m adds dels =
+  fold_left (fun m' r ->
+    rm_set m' r (apply_delta (rfacts m r) (rows_of r adds) (rows_of r dels)))
+    (fact_rels (app adds dels)) m
+
+(** val ix_next : ist -> db -> db -> rmap **)
+
+let ix_next i adds dels =
+  ix_upd (match i.ist_c with
+          | CIx m -> m
+          | _ -> ix_build i.ist_db) adds dels
 
 type key0 = rel * int list
 
@@ -28347,10 +28368,17 @@ let tagged rows0 =
   map (fun jl -> GRef ((fst jl), (snd jl)))
     (combine (seq 0 (length rows0)) rows0)
 
+(** val ist_after : ist -> db -> db -> ist **)
+
+let ist_after i adds dels =
+  { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
+    ist_wf = i.ist_wf; ist_db = (apply_delta i.ist_db adds dels); ist_c =
+    (CIx (ix_next i adds dels)) }
+
 (** val cst_after : cst -> db -> db -> cst **)
 
 let cst_after c adds dels =
-  let i' = ist_with c.cs_ist (apply_delta (cst_db c) adds dels) in
+  let i' = ist_after c.cs_ist adds dels in
   { cs_ist = i'; cs_viewers = c.cs_viewers; cs_vs =
   (tick_views c i' adds dels); cs_keys = c.cs_keys; cs_kok =
   (tick_kok c i' adds) }
