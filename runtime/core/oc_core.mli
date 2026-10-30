@@ -6190,11 +6190,13 @@ type carry =
 | CId of itab * imap * rel list * imap option
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_db : db; ist_c : carry }
+             ist_wf : bool; ist_ids : bool; ist_db : db; ist_c : carry }
 
 val ist_plan : ist -> iplan
 
 val ist_prog : ist -> prog
+
+val ist_new_with : bool -> int -> prog -> db -> ist
 
 val ist_new : int -> prog -> db -> ist
 
@@ -6208,7 +6210,7 @@ val ist_full : ist -> db -> (((ist * db) * db) * db) option
 
 val apply_delta : db -> db -> db -> db
 
-val ist_carry : icplan -> pstate -> rmap option -> carry
+val ist_carry : bool -> icplan -> pstate -> rmap option -> carry
 
 val itick_ok_ci : cplan -> db -> bool
 
@@ -6582,6 +6584,8 @@ val cst_carried : cst -> bool
 val views_of : rel list -> db -> view list option
 
 val keys_of : key0 list -> db -> key0 list
+
+val cst_new_with : bool -> int -> prog -> rel list -> key0 list -> db -> cst
 
 val cst_new : int -> prog -> rel list -> key0 list -> db -> cst
 
@@ -7839,6 +7843,9 @@ type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
 
 type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
+
+val gst_new_with :
+  bool -> int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
 
 val gst_new :
   int -> prog -> rel list -> key0 list -> db -> gkind option -> gst

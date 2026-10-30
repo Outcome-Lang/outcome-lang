@@ -489,7 +489,7 @@ end = struct
   type t = { g : gst; mutable owns : bool (* its tables were given to no in-place tick *) }
   type step = { gs : gstep0; old : t; nw : t }
   let wrap g = { g; owns = true }
-  let make ?(gen = None) f p vs keys s = wrap (gst_new f p vs keys s gen)
+  let make ?(gen = None) f p vs keys s = wrap (gst_new_with !Ol_budget.ids_on f p vs keys s gen)
   let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
   let gen_ticks = ref 0
   let gen_reloads = ref 0
@@ -2046,7 +2046,8 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
        if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
        (* the bound covers ticks on names through [cst_tick]: no generated
-          code, and no state carried on ids ([IncrState.ids_on]) *)
+          code, and no state carried on ids ([IncrState.ist_ids], from
+          [Ol_budget.ids_on] when the state is made) *)
        gen_on := false;
        Ol_budget.ids_on := false;
        st.cur <- new_cur (fuel ()) p (db_of st);

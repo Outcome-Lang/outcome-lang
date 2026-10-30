@@ -206,11 +206,6 @@ Extraction Inline spend rbind.
    sound; off unless OL_IVM=1. *)
 Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
 
-(* [IncrState.ids_on]: whether a tick may carry the state on ids, read at each
-   tick; a sandboxed server clears it, so its ticks run on names, the
-   evaluator its tick bound covers. Any value is sound. *)
-Extract Inlined Constant ids_on => "(!Ol_budget.ids_on)".
-
 (* The generated program of a tick ([GirGen.ir_exec], defined as
    [ir_exec_ref], the GIR semantics): when a compiled module printed from
    this very program is linked ([runtime/gen/gir_hook.ml] holds the modules
@@ -276,4 +271,4 @@ Extraction "runtime/core/oc_core.ml"
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  genm gst_new gst_set gst_tick retag_ref.
+  genm gst_new gst_new_with gst_set gst_tick retag_ref.

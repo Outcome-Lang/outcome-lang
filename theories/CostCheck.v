@@ -176,7 +176,7 @@ Lemma sandbox_W_eq : forall cp keys lims sg, N.to_nat (sandbox_W cp keys lims sg
 Proof. intros cp keys lims sg. unfold sandbox_W. rewrite bevalN_toNat, Nat2N.id. reflexivity. Qed.
 
 Theorem sandbox_tick : forall cp keys lims caps sg i inputs,
-  ids_on = false ->
+  ist_ids i = false ->
   sandbox_ok cp keys lims caps sg = true -> IB cp keys lims caps (toNat sg) i -> inputs_okb cp keys lims sg inputs = true ->
   (fast_path_c i inputs <= N.to_nat (sandbox_W cp keys lims sg))%nat /\
   (fast_path i inputs = true ->
@@ -191,15 +191,19 @@ Proof.
   split; [exact C |]. exists i', adds, dels, outs. split; [exact E |]. intros Hk. apply H, commit_okb_ok, Hk.
 Qed.
 
-(** A state the server starts from or sets satisfies the invariant. *)
+(** A state the server starts from or sets satisfies the invariant; a
+    sandbox's runs on names ([ist_ids] off), which its ticks and
+    [ist_with] keep. *)
 Theorem sandbox_new : forall p keys lims caps sg fuel s,
-  state_okb (cplan_of p) keys lims caps sg s = true -> IB (cplan_of p) keys lims caps (toNat sg) (ist_new (Datatypes.S fuel) p s).
+  state_okb (cplan_of p) keys lims caps sg s = true -> IB (cplan_of p) keys lims caps (toNat sg) (ist_new_with false (Datatypes.S fuel) p s) /\
+  ist_ids (ist_new_with false (Datatypes.S fuel) p s) = false.
 Proof.
   intros p keys lims caps sg fuel s H. unfold state_okb in H. apply andb_true_iff in H as [H Hcap]. apply andb_true_iff in H as [H Hf]. apply andb_true_iff in H as [H Hi].
   apply andb_true_iff in H as [H Hk].
   apply andb_true_iff in H as [Hl Hd].
   rewrite forallb_forall in Hf.
-  split; [apply ist_new_spec |]. split; [reflexivity |]. split; [exists fuel; reflexivity |].
+  split; [| reflexivity].
+  split; [apply ist_new_with_spec |]. split; [reflexivity |]. split; [exists fuel; reflexivity |].
   split; [apply len_okb, Hl |]. split; [apply db_okb_ok, Hd |].
   split; [intros f Hfs; specialize (Hf f Hfs); apply andb_true_iff in Hf as [Hm Hv]; split; [apply mem_iff, Hm | apply vals_okb_ok, Hv] |].
   split; [apply keys_okb_ok, Hk |].

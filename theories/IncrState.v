@@ -47,6 +47,7 @@ Record ist : Type := mk_ist {
   ist_icp : icplan;            (* the same on relation ids ([IdMap.v]) *)
   ist_fuel : nat;
   ist_wf : bool;               (* [wf_prog] of the plan's program *)
+  ist_ids : bool;              (* whether a tick may carry the state on ids ([ist_carry]) *)
   ist_db : db;                 (* the state *)
   ist_c : carry                (* standing for [ist_db], once there is one *)
 }.
@@ -54,11 +55,16 @@ Record ist : Type := mk_ist {
 Definition ist_plan (i : ist) : iplan := cp_ip (ist_cplan i).
 Definition ist_prog (i : ist) : prog := ip_prog (ist_plan i).
 
-Definition ist_new (fuel : nat) (p : prog) (s : db) : ist :=
-  let cp := cplan_of p in mk_ist cp (icplan_of cp) fuel (wf_prog p) s CNone.
+(** [ids]: whether ticks may carry the state on relation ids; off, every
+    tick runs on names, the evaluator a sandbox's tick bound covers
+    ([CostCheck.sandbox_tick]). *)
+Definition ist_new_with (ids : bool) (fuel : nat) (p : prog) (s : db) : ist :=
+  let cp := cplan_of p in mk_ist cp (icplan_of cp) fuel (wf_prog p) ids s CNone.
+
+Definition ist_new (fuel : nat) (p : prog) (s : db) : ist := ist_new_with true fuel p s.
 
 Definition ist_with (i : ist) (s : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) s CNone.
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) s CNone.
 
 (** Whether something is carried. *)
 Definition ist_carried (i : ist) : bool := match ist_c i with CNone => false | _ => true end.
@@ -100,18 +106,12 @@ Proof.
   destruct (in_dec fact_eq_dec z s); destruct (in_dec fact_eq_dec z s'); tauto.
 Qed.
 
-(** Whether a tick may carry the state on ids. Nothing here depends on its
-    value; off, every tick runs on names, the evaluator a sandbox's tick
-    bound covers ([CostCheck.sandbox_tick]). Extracted as a flag the server
-    clears in a sandbox. *)
-Parameter ids_on : bool.
-
 (** What to carry after a tick on names: the same maps on ids when the next
     tick can run on them, else the [pstate] itself. *)
-Definition ist_carry (ic : icplan) (ps' : pstate) (P' : option rmap) : carry :=
+Definition ist_carry (ids : bool) (ic : icplan) (ps' : pstate) (P' : option rmap) : carry :=
   match ps_dirty ps' with
   | Some d =>
-      if negb ivm_enabled && ids_on && ic_ok ic then
+      if negb ivm_enabled && ids && ic_ok ic then
         let (T1, M1) := iconv (ic_T0 ic) (NMap.empty rentry) (ps_map ps') in
         match P' with
         | Some P => let (T2, P2) := iconv T1 (NMap.empty rentry) P in CId T2 M1 d (Some P2)
@@ -137,7 +137,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
         if negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs then
           match citick_go_id (ist_icp i) Po (ist_fuel i) T M chd inputs with
           | Some (T', M', d', adds, dels, outs, Mf) =>
-              Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
+              Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (apply_delta (ist_db i) adds dels)
                       (CId T' M' d' (match Po with Some _ => Some Mf | None => None end)), adds, dels, outs)
           | None => None
           end
@@ -147,8 +147,8 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
         | Some (ps, Po) =>
             match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
             | Some (ps', adds, dels, outs, P') =>
-                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
-                        (ist_carry (ist_icp i) ps' P'), adds, dels, outs)
+                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (apply_delta (ist_db i) adds dels)
+                        (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
             | None => None
             end
         | None => ist_full i inputs
@@ -179,6 +179,12 @@ Definition carry_ok (i : ist) (c : carry) : Prop :=
 Definition ist_ok (i : ist) : Prop :=
   ist_cplan i = cplan_of (ist_prog i) /\ ist_icp i = icplan_of (ist_cplan i) /\
   ist_wf i = wf_prog (ist_prog i) /\ carry_ok i (ist_c i).
+
+Theorem ist_new_with_spec : forall ids fuel p s,
+  ist_ok (ist_new_with ids fuel p s) /\ ist_prog (ist_new_with ids fuel p s) = p /\
+  ist_fuel (ist_new_with ids fuel p s) = fuel /\ ist_db (ist_new_with ids fuel p s) = s /\
+  ist_ids (ist_new_with ids fuel p s) = ids.
+Proof. intros ids fuel p s. repeat split. Qed.
 
 Theorem ist_new_spec : forall fuel p s,
   ist_ok (ist_new fuel p s) /\ ist_prog (ist_new fuel p s) = p /\
@@ -234,12 +240,12 @@ Proof.
 Qed.
 
 (** The carried value after a tick on names stands for the new state. *)
-Lemma ist_carry_ok : forall i ic ps' P', ist_icp i = ic -> ic = icplan_of (ist_cplan i) -> ghost_ok i ps' P' ->
-  carry_ok i (ist_carry ic ps' P').
+Lemma ist_carry_ok : forall i ids ic ps' P', ist_icp i = ic -> ic = icplan_of (ist_cplan i) -> ghost_ok i ps' P' ->
+  carry_ok i (ist_carry ids ic ps' P').
 Proof.
-  intros i ic ps' P' Ei Hi G. subst ic. unfold ist_carry.
+  intros i ids ic ps' P' Ei Hi G. subst ic. unfold ist_carry.
   destruct (ps_dirty ps') as [d|] eqn:Hd; [| exact G].
-  destruct (negb ivm_enabled && ids_on && ic_ok (ist_icp i)) eqn:E; [| exact G].
+  destruct (negb ivm_enabled && ids && ic_ok (ist_icp i)) eqn:E; [| exact G].
   apply andb_true_iff in E as [Eoff Eok]. apply andb_true_iff in Eoff as [Eoff _]. apply negb_true_iff in Eoff.
   assert (Hic : icplan_ok (ist_icp i)) by (rewrite Hi in *; apply icplan_of_ok, Eok).
   assert (HT0 : tab_ok (ic_T0 (ist_icp i))) by apply Hic.
@@ -286,8 +292,8 @@ Proof.
   assert (Hold : forall ps Po, ghost_ok i ps Po -> db_okb (decls (ist_prog i)) inputs = true ->
     match (match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
            | Some (ps', adds, dels, outs, P') =>
-               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
-                       (ist_carry (ist_icp i) ps' P'), adds, dels, outs)
+               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (apply_delta (ist_db i) adds dels)
+                       (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
            | None => None
            end) with
     | Some (i', adds, dels, outs) =>
@@ -342,15 +348,28 @@ Qed.
 (** ** Every carried state the three functions build satisfies the invariant *)
 
 Inductive ist_built : ist -> Prop :=
-| ib_new : forall fuel p s, ist_built (ist_new fuel p s)
+| ib_new : forall ids fuel p s, ist_built (ist_new_with ids fuel p s)
 | ib_with : forall i s, ist_built i -> ist_built (ist_with i s)
 | ib_tick : forall i inputs i' adds dels outs,
     ist_built i -> ist_tick i inputs = Some (i', adds, dels, outs) -> ist_built i'.
 
+(** Ticks and [ist_with] keep whether the state may be carried on ids. *)
+Lemma ist_with_ids : forall i s, ist_ids (ist_with i s) = ist_ids i.
+Proof. reflexivity. Qed.
+
+Lemma ist_tick_ids : forall i inputs i' adds dels outs,
+  ist_tick i inputs = Some (i', adds, dels, outs) -> ist_ids i' = ist_ids i.
+Proof.
+  intros i inputs i' adds dels outs E. unfold ist_tick, ist_full in E.
+  repeat match type of E with
+  | context [match ?x with _ => _ end] => destruct x; try discriminate
+  end; injection E as <-; reflexivity.
+Qed.
+
 Theorem ist_built_ok : forall i, ist_built i -> ist_ok i.
 Proof.
-  induction 1 as [fuel p s | i s _ IH | i inputs i' adds dels outs _ IH Ht].
-  - apply ist_new_spec.
+  induction 1 as [ids fuel p s | i s _ IH | i inputs i' adds dels outs _ IH Ht].
+  - apply ist_new_with_spec.
   - apply ist_with_spec, IH.
   - pose proof (ist_tick_spec i inputs IH) as H. rewrite Ht in H. apply H.
 Qed.

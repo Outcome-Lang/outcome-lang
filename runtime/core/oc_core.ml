@@ -21121,7 +21121,7 @@ type carry =
 | CId of itab * imap * rel list * imap option
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_db : db; ist_c : carry }
+             ist_wf : bool; ist_ids : bool; ist_db : db; ist_c : carry }
 
 (** val ist_plan : ist -> iplan **)
 
@@ -21133,18 +21133,23 @@ let ist_plan i =
 let ist_prog i =
   (ist_plan i).ip_prog
 
+(** val ist_new_with : bool -> int -> prog -> db -> ist **)
+
+let ist_new_with ids fuel p s =
+  let cp = cplan_of p in
+  { ist_cplan = cp; ist_icp = (icplan_of cp); ist_fuel = fuel; ist_wf =
+  (wf_prog p); ist_ids = ids; ist_db = s; ist_c = CNone0 }
+
 (** val ist_new : int -> prog -> db -> ist **)
 
 let ist_new fuel p s =
-  let cp = cplan_of p in
-  { ist_cplan = cp; ist_icp = (icplan_of cp); ist_fuel = fuel; ist_wf =
-  (wf_prog p); ist_db = s; ist_c = CNone0 }
+  ist_new_with true fuel p s
 
 (** val ist_with : ist -> db -> ist **)
 
 let ist_with i s =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_db = s; ist_c = CNone0 }
+    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_db = s; ist_c = CNone0 }
 
 (** val ist_carried : ist -> bool **)
 
@@ -21179,12 +21184,12 @@ let ist_full i inputs =
 let apply_delta s adds dels =
   fst (merge0 adds (fresh s dels))
 
-(** val ist_carry : icplan -> pstate -> rmap option -> carry **)
+(** val ist_carry : bool -> icplan -> pstate -> rmap option -> carry **)
 
-let ist_carry ic ps' p' =
+let ist_carry ids ic ps' p' =
   match ps'.ps_dirty with
   | Some d ->
-    if (&&) ((&&) (negb ivm_enabled) (!Ol_budget.ids_on)) ic.ic_ok
+    if (&&) ((&&) (negb ivm_enabled) ids) ic.ic_ok
     then let (t1, m1) = iconv ic.ic_T0 NMap.empty ps'.ps_map in
          (match p' with
           | Some p ->
@@ -21216,8 +21221,9 @@ let ist_tick i inputs =
                   let (p4, d') = p3 in
                   let (t', m') = p4 in
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
-                  ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_db =
-                  (apply_delta i.ist_db adds dels); ist_c = (CId (t', m', d',
+                  ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
+                  i.ist_ids; ist_db = (apply_delta i.ist_db adds dels);
+                  ist_c = (CId (t', m', d',
                   (match po with
                    | Some _ -> Some mf
                    | None -> None))) },
@@ -21235,9 +21241,9 @@ let ist_tick i inputs =
                 let (p3, dels) = p2 in
                 let (ps', adds) = p3 in
                 Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
-                ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_db =
-                (apply_delta i.ist_db adds dels); ist_c =
-                (ist_carry i.ist_icp ps' p') }, adds), dels), outs)
+                ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
+                i.ist_ids; ist_db = (apply_delta i.ist_db adds dels); ist_c =
+                (ist_carry i.ist_ids i.ist_icp ps' p') }, adds), dels), outs)
               | None -> None)
            | None -> ist_full i inputs))
   else ist_full i inputs
@@ -21415,11 +21421,17 @@ let views_of vs s =
 let keys_of keys0 s =
   filter (fun k -> key_check s (fst k) (snd k)) keys0
 
+(** val cst_new_with :
+    bool -> int -> prog -> rel list -> key0 list -> db -> cst **)
+
+let cst_new_with ids fuel p viewers keys0 s =
+  { cs_ist = (ist_new_with ids fuel p s); cs_viewers = viewers; cs_vs =
+    (views_of viewers s); cs_keys = keys0; cs_kok = (keys_of keys0 s) }
+
 (** val cst_new : int -> prog -> rel list -> key0 list -> db -> cst **)
 
 let cst_new fuel p viewers keys0 s =
-  { cs_ist = (ist_new fuel p s); cs_viewers = viewers; cs_vs =
-    (views_of viewers s); cs_keys = keys0; cs_kok = (keys_of keys0 s) }
+  cst_new_with true fuel p viewers keys0 s
 
 type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
 
@@ -28372,15 +28384,21 @@ type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
 
 type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
-(** val gst_new :
-    int -> prog -> rel list -> key0 list -> db -> gkind option -> gst **)
+(** val gst_new_with :
+    bool -> int -> prog -> rel list -> key0 list -> db -> gkind option -> gst **)
 
-let gst_new fuel p viewers keys0 s mode =
-  { gs_c = (cst_new fuel p viewers keys0 s); gs_mode =
+let gst_new_with ids fuel p viewers keys0 s mode =
+  { gs_c = (cst_new_with ids fuel p viewers keys0 s); gs_mode =
     (match mode with
      | Some kd -> gmode fuel p kd
      | None -> None);
     gs_tabs = None }
+
+(** val gst_new :
+    int -> prog -> rel list -> key0 list -> db -> gkind option -> gst **)
+
+let gst_new fuel p viewers keys0 s mode =
+  gst_new_with true fuel p viewers keys0 s mode
 
 (** val gst_set : gst -> db -> gstep0 **)
 

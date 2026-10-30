@@ -170,8 +170,8 @@ Definition ist_start_c (i : ist) : nat :=
 
 Definition apply_delta_c (s adds dels : db) : nat := fresh_c s dels + merge_c adds (fresh s dels).
 
-(** A tick on names (a sandbox's ticks: [IncrState.ids_on] off, so nothing
-    is carried on ids). *)
+(** A tick on names (a sandbox's ticks: [ist_ids] off, so nothing is
+    carried on ids). *)
 Definition ist_tick_c (i : ist) (inputs : db) : nat :=
   db_okb_c (decls (ist_prog i)) inputs + 1 +
   match ist_c i with
@@ -202,11 +202,11 @@ Definition fast_path_c (i : ist) (inputs : db) : nat :=
     ist_start_c i + match ist_start i with Some (ps, _) => itick_ok_c (cp_ip (ist_cplan i)) ps inputs | None => 0 end + 1
   else 0.
 
-(** With [ids_on] off, a tick on names carries its [pstate]. *)
-Lemma ist_carry_off : forall ic ps P, ids_on = false -> ist_carry ic ps P = COld ps P.
+(** With [ids] off, a tick on names carries its [pstate]. *)
+Lemma ist_carry_off : forall ic ps P, ist_carry false ic ps P = COld ps P.
 Proof.
-  intros ic ps P H. unfold ist_carry. destruct (ps_dirty ps); [| reflexivity].
-  rewrite H, andb_false_r. reflexivity.
+  intros ic ps P. unfold ist_carry. destruct (ps_dirty ps); [| reflexivity].
+  rewrite andb_false_r. reflexivity.
 Qed.
 
 (** ** Bounds of the small pieces *)
@@ -936,7 +936,7 @@ Section IstThm2.
 
   Theorem ist_tick_le : forall i (inputs : db) scs,
     let pl := cp_ip (ist_cplan i) in
-    ids_on = false -> fast_path i inputs = true -> ist_cplan i = cplan_of (ist_prog i) ->
+    ist_ids i = false -> fast_path i inputs = true -> ist_cplan i = cplan_of (ist_prog i) ->
     (forall ps Po, ist_start i = Some (ps, Po) ->
        mbd ct sz A L MCc sg KS (ps_map ps) /\ msorted (ps_map ps) /\
        (forall chp, ps_dirty ps = Some chp -> length chp <= DL /\ forall x, In x chp -> In (VStr x) KS) /\
@@ -1004,7 +1004,7 @@ Section IstThm2.
     - unfold ist_tick. rewrite Hdb. destruct (ist_c i) eqn:Ec; try contradiction; rewrite Hs; unfold citick_ivm; rewrite Hfpc, Hgo.
       all: (eexists; do 3 eexists; split; [reflexivity |]);
         exists mf; split; [exact Hmf |]; split; [exact Hsf |]; split; [exact Hkfm |]; split; [exact Hcfm |]; split; [exact Hdfm |];
-        cbn [ist_c]; rewrite ist_carry_off by exact Hids; do 2 eexists; split; [reflexivity |];
+        cbn [ist_c ist_ids]; rewrite Hids, ist_carry_off; do 2 eexists; split; [reflexivity |];
         split; [destruct Po, (ps_dirty ps); auto |];
         cbn [ps_map ps_dirty]; split; [exact K2 |]; split; [exact S2 |].
       all: split; [exact E2 |].
