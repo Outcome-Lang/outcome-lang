@@ -1525,11 +1525,13 @@ Definition ist_po (i : ist) : option rmap := match ist_c i with COld _ Po => Po 
 
 Lemma ist_start_po : forall i ps Po, ist_start i = Some (ps, Po) -> ist_po i = Po /\ (ist_ps i = Some ps \/ Po = None).
 Proof.
-  intros i ps Po H. unfold ist_start in H. unfold ist_po, ist_ps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0].
+  intros i ps Po H. unfold ist_start in H. unfold ist_po, ist_ps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 | ix].
   - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate].
     injection H as <- <-. split; [reflexivity | right; reflexivity].
   - injection H as <- <-. split; [reflexivity | left; reflexivity].
   - discriminate.
+  - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate].
+    injection H as <- <-. split; [reflexivity | right; reflexivity].
 Qed.
 
 Definition IB (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (caps : list (rel * nat)) (sg : nat -> nat) (i : ist) : Prop :=
@@ -1664,9 +1666,50 @@ Section Final.
     pose proof Hpst as [Hsorted _].
     assert (Hdbs' : forall f, In f (ist_db i) -> In (fst f) R /\ length (snd f) <= an_A cp)
       by (apply (an_db_ok cp keys lims Hok); rewrite ED; exact Hdbs).
-    unfold ist_ps in Hps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0] eqn:Eps.
+    unfold ist_ps in Hps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 | ix] eqn:Eps.
       2: { unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <- <-. apply Hps. reflexivity. }
       2: { unfold ist_start in Hs. rewrite Eps in Hs. discriminate. }
+      - unfold ist_start in Hs. rewrite Eps in Hs.
+        destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <- <-.
+        cbn [ps_map ps_dirty].
+        match goal with |- ?M /\ _ => assert (Hmb : M) end.
+        { apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
+          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
+            apply an_row_sz; [exact HR | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
+                              exact (proj2 (Hst f Hf)) | apply Hint, Hf | rewrite ED; exact (Hdbs f Hf)].
+          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
+            -- exact (an_ct_nh cp keys lims caps sg Hok Hcs r _ Hr HNS Hcap).
+            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
+               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf). }
+        split; [exact Hmb | split; [| split; [| split; [| split; [intros chp Hc; discriminate |]]]]].
+        + apply (mbd_build (an_ct cp) (an_sz cp) (an_A cp) (an_L cp) (an_MC cp) sg KS (an_HKL cp) (le_n _) (ist_db i) Hsorted).
+          * intros f Hf. destruct (Hdbs' f Hf) as [HR HA]. split; [apply (an_KS_iff cp), HR |]. split; [exact HA |].
+            apply an_row_sz; [exact HR | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
+                              exact (proj2 (Hst f Hf)) | apply Hint, Hf | rewrite ED; exact (Hdbs f Hf)].
+          * intros r. destruct (in_dec string_dec r (ip_nh pl)) as [Hr | Hr].
+            -- exact (an_ct_nh cp keys lims caps sg Hok Hcs r _ Hr HNS Hcap).
+            -- rewrite filter_nil; [cbn; lia |]. intros f Hf. destruct (String.eqb (fst f) r) eqn:E; [| reflexivity].
+               apply String.eqb_eq in E. exfalso. apply Hr. rewrite <- E. apply (Hst f Hf).
+        + intros r f Hf k v Hk. apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef]. subst r.
+          apply an_cs_fits; [exact (proj1 (Hdbs' f Hf)) | exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))) |
+                             exact (proj2 (Hst f Hf)) | apply Hint, Hf | rewrite ED; exact (Hdbs f Hf) | exact Hk].
+        + intros r K f g HK Hf Hg Hp. apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef].
+          apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) g) in Hg as [Hg Eg].
+          unfold an_kz in HK. apply in_app_or in HK as [HK | HK]; [exact (Hsk r K f g HK Hf Hg Ef Eg Hp) |].
+          apply in_app_or in HK as [HK | HK].
+          { exfalso. apply (proj2 (an_order cp keys lims Hok) r); [rewrite <- Ef; apply (Hst f Hf) | exact (agg_key_head cp keys lims Hok r K HK)]. }
+          assert (Hnh : ~ In r (ip_hs pl)) by (rewrite <- Ef; exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf)))).
+          destruct (ar1_key_base cp r K HK Hnh) as [-> [t Ht]].
+          assert (Hd : db_ok (an_D cp) (ist_db i)) by (rewrite ED; exact Hdbs).
+          apply one_col_eq; [congruence | rewrite (db_arity _ _ f [t] Hd Hf ltac:(rewrite Ef; exact Ht)); reflexivity |
+                             rewrite (db_arity _ _ g [t] Hd Hg ltac:(rewrite Eg; exact Ht)); reflexivity | exact Hp].
+        + (* domains: no head has facts yet *)
+          apply (dfits_split (an_ct cp) _ sg (ip_hs pl)).
+          * intros r k Hr. apply (an_dm_base cp keys lims Hok), Hr.
+          * intros r _. pose proof Hmb as [_ [_ [_ Hrel]]]. apply (Hrel r).
+          * intros r k Hr. exists []. split; [cbn; lia |]. intros f v Hf _.
+            apply (proj2 (build_rmap_entry (ist_db i) r Hsorted) f) in Hf as [Hf Ef]. exfalso.
+            apply (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf))). rewrite Ef. exact Hr.
       - unfold ist_start in Hs. rewrite Eps in Hs.
         destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate]. injection Hs as <- <-.
         cbn [ps_map ps_dirty].
@@ -1723,7 +1766,7 @@ Section Final.
     assert (ED : an_D cp = decls p) by (unfold an_D; rewrite Epl; reflexivity).
     pose proof Hfp as Hfp'. unfold fast_path in Hfp'. apply andb_true_iff in Hfp' as [Hdb Hfp'].
     assert (Hfp2 : match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end = true)
-      by (destruct (ist_c i); [exact Hfp' | exact Hfp' | discriminate]).
+      by (destruct (ist_c i); [exact Hfp' | exact Hfp' | discriminate | exact Hfp']).
     clear Hfp'.
     destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| discriminate].
     assert (Hit : itick_ok pl ps inputs = true) by (rewrite <- Hcp; exact Hfp2).

@@ -61,8 +61,8 @@ let () =
     ".\nlimit b " ^ huge ^ ".\nnext a(n) :- a(n).\nnext b(n) :- b(n).\n") in
   if Server.state_quota p_huge 10_000 <> 10_000 then failwith "state quota overflow";
   let p_long = Elab.compile
-    "state text(s: str)\nnext text(s) :- text(s).\nalways text(s) => len(s) <= 1000000000.\n" in
-  if Server.column_limits p_long <> [ (("text", 0), 1000000001) ] then failwith "large column limit";
+    "state payload(s: str)\nnext payload(s) :- payload(s).\nalways payload(s) => len(s) <= 1000000000.\n" in
+  if Server.column_limits p_long <> [ (("payload", 0), 1000000001) ] then failwith "large column limit";
   List.iter
     (fun (decl, want) ->
       match Elab.compile ~file:"bad.ol" (src decl) with

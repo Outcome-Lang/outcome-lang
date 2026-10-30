@@ -24350,6 +24350,13 @@ let ist_start_c i =
           (sorted_c i.ist_db))
         (db_okb_c (ist_prog i).decls i.ist_db))
       (build_rmap_c i.ist_db)
+  | CIx _ ->
+    add
+      (add
+        (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+          (sorted_c i.ist_db))
+        (db_okb_c (ist_prog i).decls i.ist_db))
+      (build_rmap_c i.ist_db)
   | _ -> Stdlib.Int.succ 0
 
 (** val apply_delta_c : db -> db -> db -> int **)

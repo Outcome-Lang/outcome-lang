@@ -164,7 +164,7 @@ Qed.
 
 Definition ist_start_c (i : ist) : nat :=
   match ist_c i with
-  | CNone => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
+  | CNone | CIx _ => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
   | _ => 1
   end.
 
@@ -973,9 +973,9 @@ Section IstThm2.
     assert (Hnxm : cp_next (ist_cplan i) = map cnplan_of (ip_next (cp_ip (ist_cplan i)))) by (rewrite Hcpo; reflexivity).
     assert (Hhset : cp_hset (ist_cplan i) = rs_of (ip_hs (cp_ip (ist_cplan i)) ++ ip_nh (cp_ip (ist_cplan i)))) by (rewrite Hcpo; reflexivity).
     unfold fast_path in Hfp. apply andb_true_iff in Hfp as [Hdb Hfp].
-    assert (Hnid : match ist_c i with CId _ _ _ _ => False | _ => True end) by (destruct (ist_c i); [exact I | exact I | discriminate]).
+    assert (Hnid : match ist_c i with CId _ _ _ _ => False | _ => True end) by (destruct (ist_c i); [exact I | exact I | discriminate | exact I]).
     assert (Hfp' : match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end = true)
-      by (destruct (ist_c i); [exact Hfp | exact Hfp | discriminate]).
+      by (destruct (ist_c i); [exact Hfp | exact Hfp | discriminate | exact Hfp]).
     clear Hfp. rename Hfp' into Hfp.
     destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| discriminate].
     destruct (Hps ps Po eq_refl) as [Hpm [Hpso [Hdl Hic]]].
@@ -999,8 +999,8 @@ Section IstThm2.
     { rewrite (citick_go_ivm_o _ _ _ _ _ Hrdm Hnxm). cbv zeta. rewrite Hr. fold pl. rewrite Ens. reflexivity. }
     split.
     - (* the cost *)
-      unfold ist_tick_c. destruct (ist_c i) eqn:Ec; [| | contradiction]; rewrite Hs; unfold citick_ivm_c; rewrite Hfpc.
-      all: (unfold citick_ivm; rewrite Hfpc, Hgo; pose proof (db_okb_c_le (decls (ist_prog i)) inputs FI Fin) as Cd; assert (length inputs * (2 + length (decls (ist_prog i)) * (2 + FI) + FI) <= NI * (2 + length (decls (ist_prog i)) * (2 + FI) + FI)) by (apply Nat.mul_le_mono_r; exact HNI); assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) + ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))) by (unfold ist_start_c; destruct (ist_c i); [| lia | lia]; pose proof (sorted_c_le FD (ist_db i) HFs); pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs); pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs); assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); assert (length (ist_db i) * (2 + length (decls (ist_prog i)) * (2 + FD) + FD) <= NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) by (apply Nat.mul_le_mono_r; lia); assert ((length (ist_db i) + 1) * (L + 3) <= (NS + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia); assert (length (ist_db i) * (2 * MC KS L + 3) <= NS * (2 * MC KS L + 3)) by (apply Nat.mul_le_mono_r; lia); lia); pose proof (itick_cc_le ct sz A L MCc sg KS HKL HMC NI (ist_cplan i) ps inputs Hpm Hhset (fun f Hf => proj1 (Hin f Hf)) HNI Hhs) as Ci; pose proof (apply_delta_c_le FD (ist_db i) (norm ad) (norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm)) HFs Fad Fdl) as Cad; assert ((length (ist_db i) + length (norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm)) + 1) * (FD + 1) <= (NS + list_sum (map (nb_r sg nb) (ip_next pl)) + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); assert ((length (norm ad) + length (ist_db i) + 1) * (FD + 1) <= (list_sum (map (nb_a sg nb) (ip_next pl)) + NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); unfold ist_b; unfold pl in *; lia).
+      unfold ist_tick_c. destruct (ist_c i) eqn:Ec; [| | contradiction |]; rewrite Hs; unfold citick_ivm_c; rewrite Hfpc.
+      all: (unfold citick_ivm; rewrite Hfpc, Hgo; pose proof (db_okb_c_le (decls (ist_prog i)) inputs FI Fin) as Cd; assert (length inputs * (2 + length (decls (ist_prog i)) * (2 + FI) + FI) <= NI * (2 + length (decls (ist_prog i)) * (2 + FI) + FI)) by (apply Nat.mul_le_mono_r; exact HNI); assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) + ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))) by (unfold ist_start_c; destruct (ist_c i); [| lia | lia |]; pose proof (sorted_c_le FD (ist_db i) HFs); pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs); pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs); assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); assert (length (ist_db i) * (2 + length (decls (ist_prog i)) * (2 + FD) + FD) <= NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) by (apply Nat.mul_le_mono_r; lia); assert ((length (ist_db i) + 1) * (L + 3) <= (NS + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia); assert (length (ist_db i) * (2 * MC KS L + 3) <= NS * (2 * MC KS L + 3)) by (apply Nat.mul_le_mono_r; lia); lia); pose proof (itick_cc_le ct sz A L MCc sg KS HKL HMC NI (ist_cplan i) ps inputs Hpm Hhset (fun f Hf => proj1 (Hin f Hf)) HNI Hhs) as Ci; pose proof (apply_delta_c_le FD (ist_db i) (norm ad) (norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm)) HFs Fad Fdl) as Cad; assert ((length (ist_db i) + length (norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm)) + 1) * (FD + 1) <= (NS + list_sum (map (nb_r sg nb) (ip_next pl)) + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); assert ((length (norm ad) + length (ist_db i) + 1) * (FD + 1) <= (list_sum (map (nb_a sg nb) (ip_next pl)) + NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia); unfold ist_b; unfold pl in *; lia).
     - unfold ist_tick. rewrite Hdb. destruct (ist_c i) eqn:Ec; try contradiction; rewrite Hs; unfold citick_ivm; rewrite Hfpc, Hgo.
       all: (eexists; do 3 eexists; split; [reflexivity |]);
         exists mf; split; [exact Hmf |]; split; [exact Hsf |]; split; [exact Hkfm |]; split; [exact Hcfm |]; split; [exact Hdfm |];
@@ -1035,7 +1035,17 @@ Section IstThm2.
       by (apply Nat.mul_le_mono_r; exact HNI).
     assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) +
                                   ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))).
-    { unfold ist_start_c. destruct (ist_c i); [| lia | lia].
+    { unfold ist_start_c. destruct (ist_c i); [| lia | lia |].
+      -
+      pose proof (sorted_c_le FD (ist_db i) HFs). pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs).
+      pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs).
+      assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia).
+      assert (length (ist_db i) * (2 + length (decls (ist_prog i)) * (2 + FD) + FD) <= NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD))
+        by (apply Nat.mul_le_mono_r; lia).
+      assert ((length (ist_db i) + 1) * (L + 3) <= (NS + 1) * (L + 3)) by (apply Nat.mul_le_mono_r; lia).
+      assert (length (ist_db i) * (2 * MC KS L + 3) <= NS * (2 * MC KS L + 3)) by (apply Nat.mul_le_mono_r; lia).
+      lia.
+      -
       pose proof (sorted_c_le FD (ist_db i) HFs). pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs).
       pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs).
       assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia).
