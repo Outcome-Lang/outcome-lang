@@ -1,0 +1,19 @@
+{
+  "model": "qwen/qwen3.5-9b",
+  "task": "reservations",
+  "turns": 40,
+  "finished": false,
+  "summary": null,
+  "tool_counts": {
+    "write_file": 19,
+    "ol_check": 17,
+    "read_file": 7
+  },
+  "usage": {
+    "prompt_tokens": 1679967,
+    "completion_tokens": 29517,
+    "cost": 0.17537595
+  },
+  "seconds": 311,
+  "infra_error": null
+}

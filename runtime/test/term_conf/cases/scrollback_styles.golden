@@ -1,0 +1,20 @@
+size 10 3
+cursor 2 2
+pendwrap 0
+alt 0
+region 0 2
+modes cursor=1 wrap=1 appcur=0 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "r3"
+style 0 0-1 0:1:2
+row 1 "r4"
+style 1 0-1 0:1:2 2-9 0:-1:2
+row 2 "r5"
+style 2 2-9 0:-1:2
+sbcount 2
+sb 0 "r1"
+sbstyle 0 0-1 0:1:-1
+sb 1 "r2"
+sbstyle 1 0-1 0:1:2 2-9 0:-1:2

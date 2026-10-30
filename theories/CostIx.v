@@ -262,7 +262,7 @@ Lemma rm_first_c_le' : forall KS L m r v n V, keys_in KS m -> rm_wf m -> vsize (
 Proof.
   intros KS L m r v n V Hk W Hr Hn HV. unfold rm_first_c.
   pose proof (find_mc KS L m (VStr r) Hk Hr). unfold rm_get in Hn, HV.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HV.
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HV.
   - rewrite (W _ _ _ E). pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v) V HV). nia.
   - assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair (VStr r) v)) fs) <= length fs * (V + 3)).
     { apply list_sum_mul_le. intros f Hin. pose proof (HV f Hin). unfold vcmp_c. lia. }
@@ -362,7 +362,7 @@ Section IBound.
     intros rels srels m E r ps W Hs. unfold cands. rewrite Hs.
     destruct (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) as [v|]; [| reflexivity].
     unfold ix_find, rm_first, rm_get. cbn [ix_map].
-    destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E'; cbn [fst]; try lia.
+    destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E'; cbn [fst]; try lia.
     - rewrite (W _ _ _ E'). apply kix_find_length.
     - apply filter_length_le.
   Qed.

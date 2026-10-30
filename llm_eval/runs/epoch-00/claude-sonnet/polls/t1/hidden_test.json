@@ -1,0 +1,179 @@
+{
+  "passed": 34,
+  "total": 34,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "oved: key option(id)\n       proved: key response(rid)\n       proved: at most one new_poll fact per tick\n       proved: at most one optpoll fact per tick\n       proved: at most one pg fact per tick\n       proved: key plist(rid)\n       proved: at most one vote fact per tick\n       proved: key olist(rid)\n       proved: at most one newopt fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 108 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "oll fact per tick\n       proved: at most one pg fact per tick\n       proved: key plist(rid)\n       proved: at most one vote fact per tick\n       proved: key olist(rid)\n       proved: at most one newopt fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 108 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_keys",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_votes_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "home_200",
+      "ok": true,
+      "detail": "200 <!doctype html><html><body><h1>Polls</h1><ul></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form></body></html>"
+    },
+    {
+      "test": "home_form",
+      "ok": true,
+      "detail": "<!doctype html><html><body><h1>Polls</h1><ul></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form></body></html>"
+    },
+    {
+      "test": "create_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032172016 "
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "303 /poll/1793032172060"
+    },
+    {
+      "test": "poll_empty",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_long",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "poll_missing",
+      "ok": true,
+      "detail": "400 invalid poll"
+    },
+    {
+      "test": "home_lists",
+      "ok": true,
+      "detail": "<!doctype html><html><body><h1>Polls</h1><ul><li><a href=\"/poll/1793032172016\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032172060\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form></body></html>"
+    },
+    {
+      "test": "home_escapes",
+      "ok": true,
+      "detail": "<!doctype html><html><body><h1>Polls</h1><ul><li><a href=\"/poll/1793032172016\">Best &lt;prover&gt; &amp; why?</a></li><li><a href=\"/poll/1793032172060\">Tabs or spaces</a></li></ul><form method=\"post\" action=\"/polls\"><input name=\"question\"><button>create</button></form></body></html>"
+    },
+    {
+      "test": "home_sorted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "poll_page",
+      "ok": true,
+      "detail": "200 <!doctype html><html><body><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793032172016/options\"><input name=\"label\"><button>add</button></form></body></html>"
+    },
+    {
+      "test": "poll_option_form",
+      "ok": true,
+      "detail": "<!doctype html><html><body><h1>Best &lt;prover&gt; &amp; why?</h1><ul></ul><form method=\"post\" action=\"/poll/1793032172016/options\"><input name=\"label\"><button>add</button></form></body></html>"
+    },
+    {
+      "test": "poll_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "add_option_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032172016 "
+    },
+    {
+      "test": "option_empty",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_long",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_missing",
+      "ok": true,
+      "detail": "400 invalid option"
+    },
+    {
+      "test": "option_no_poll_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "options_listed",
+      "ok": true,
+      "detail": "[(1793032172111, 'Rocq', 0), (1793032172133, '&lt;Lean&gt;', 0)] <!doctype html><html><body><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032172016/vote/1793032172111\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032172016/vote/1793032172133\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793032172016/options\"><input name=\"label\"><button>add</button></form></body></h"
+    },
+    {
+      "test": "options_sorted",
+      "ok": true,
+      "detail": "[(1793032172111, 'Rocq', 0), (1793032172133, '&lt;Lean&gt;', 0)]"
+    },
+    {
+      "test": "option_escaped",
+      "ok": true,
+      "detail": "<!doctype html><html><body><h1>Best &lt;prover&gt; &amp; why?</h1><ul><li>Rocq: 0 votes <form method=\"post\" action=\"/poll/1793032172016/vote/1793032172111\"><button>vote</button></form></li><li>&lt;Lean&gt;: 0 votes <form method=\"post\" action=\"/poll/1793032172016/vote/1793032172133\"><button>vote</button></form></li></ul><form method=\"post\" action=\"/poll/1793032172016/options\"><input name=\"label\"><button>add</button></form></body></html>"
+    },
+    {
+      "test": "options_per_poll",
+      "ok": true,
+      "detail": "[(1793032172162, 'Tabs', 0)]"
+    },
+    {
+      "test": "vote_redirects",
+      "ok": true,
+      "detail": "303 /poll/1793032172016"
+    },
+    {
+      "test": "votes_counted",
+      "ok": true,
+      "detail": "{1793032172111: 2, 1793032172133: 1}"
+    },
+    {
+      "test": "vote_wrong_poll_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "vote_missing_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "patch_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 14 relations, 24 rules in 9 strata (+5 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       new_poll(rid, q) => q != \"\" && len(q) <= 200\n       pg(rid, pid, q) => q != \"\" && len(q) <= 200\n       newopt(rid, pid, label) => label != \"\" && len(label) <= 50\nproved for every run:\n  18   always poll(id, q) => q != \"\" && len(q) <= 200.   (2 rules)\n  19   always option(id, p, l, v) => l != \"\" && len(l) <= 50 && v >= 0.   (3 rules)\nkeys and answers:\n       proved: key poll(id)\n       proved: key option(id)\n       proved: key response(rid)\n       proved: at most one new_poll fact per tick\n       proved: at most one optpoll fact per tick\n       proved: at most one pg fact per tick\n       proved: key plist(rid)\n       proved: at most one vote fact per tick\n       proved: key olist(rid)\n       proved: at most one newopt fact per tick\n       proved: answers request(rid) by response(rid), redirect(rid)\nproofs took 0.0 s of CPU; 0 proofs reused from earlier compiles, 108 checked now\n"
+}

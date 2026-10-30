@@ -1,0 +1,41 @@
+# Known, deliberate differences between std/term.ol and xterm.js (the
+# reference of term_conform): CASE KEY -- why. KEY is a line of the dump
+# ("reply", "row 0", "style 11", "sbcount"), or with * every line it starts
+# ("sb*", "row*").
+
+# Device attributes (DA2, CSI > c): term.ol answers as Windows Terminal does
+# (0;10;1), xterm.js as xterm patch 276. Programs only read the kind of
+# terminal from it.
+prog_tmux reply -- DA2: term.ol answers 0;10;1, xterm.js 0;276;0
+prog_vim_edit reply -- DA2: term.ol answers 0;10;1, xterm.js 0;276;0
+prog_vim_scroll reply -- DA2: term.ol answers 0;10;1, xterm.js 0;276;0
+prog_vim_syntax reply -- DA2: term.ol answers 0;10;1, xterm.js 0;276;0
+
+# At the pending wrap (a character written in the last column), xterm.js
+# keeps the cursor one past the last column; xterm and the VT100 keep it on
+# the last column, as term.ol does: a cursor report gives that column, and
+# erasing to the end of the line erases the character there.
+dsr_cpr_pending_wrap reply -- pending wrap: xterm.js reports column cols+1, xterm and term.ol cols
+el_pending_wrap row 0 -- pending wrap: EL erases the last column in xterm and term.ol, nothing in xterm.js
+
+# Hyperlinks (OSC 8): xterm.js draws linked text underlined; term.ol leaves
+# OSC 8 out and finds web addresses in the text itself.
+osc_unknown style 0 -- OSC 8 links: xterm.js underlines them
+rec_pwsh_start style 11 -- OSC 8 links: xterm.js underlines them
+
+# OSC 7501 (the Program Status Protocol) is term.ol's: it answers the query.
+rec_pwsh_start reply -- OSC 7501 query answered by term.ol only
+
+# Scrolling up (SU, CSI S) with the region the whole screen: xterm keeps the
+# lines that go in its scrollback, as term.ol does; xterm.js drops them.
+su_sd_full sbcount -- SU with the whole screen: xterm and term.ol keep the line in the scrollback, xterm.js does not
+su_sd_full sb* -- SU with the whole screen: as sbcount
+
+# Zero-width characters (combining marks, the zero-width joiner, variation
+# selectors): a cell of term.ol's holds one code point, so they are left out
+# (the cells line up as in xterm.js, but an accent added by a combining mark
+# is not shown).
+combining row* -- combining marks left out of the row
+combining_at_wrap row 0 -- combining marks left out of the row
+vs16 row 0 -- variation selectors left out of the row
+zwj_emoji row 0 -- the zero-width joiner left out of the row

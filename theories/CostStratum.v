@@ -16,7 +16,7 @@ Set Default Timeout 120.
 (** ** What adding facts leaves in a relation *)
 
 Lemma rm_get_merge_eq : forall m k fs, rm_get (rm_merge m (k, fs)) k = fst (merge fs (rm_get m k)).
-Proof. intros m k fs. unfold rm_merge, rm_get at 1. cbn [fst snd]. rewrite VMapF.add_eq_o by reflexivity. reflexivity. Qed.
+Proof. intros m k fs. unfold rm_merge, rm_get at 1. cbn [fst snd]. rewrite RMapF.add_eq_o by reflexivity. reflexivity. Qed.
 
 Lemma find_none_intro : forall {A} (p : A -> bool) l, (forall x, In x l -> p x = false) -> find p l = None.
 Proof.

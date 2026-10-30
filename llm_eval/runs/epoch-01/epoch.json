@@ -1,0 +1,25 @@
+{
+  "n": 1,
+  "label": "errors that name the fix; '...' strings; optional . after declarations",
+  "commit": "2b2de68",
+  "dirty": false,
+  "harness": 1,
+  "models": [
+    "claude-haiku",
+    "claude-sonnet"
+  ],
+  "tasks": [
+    "bookmarks",
+    "polls",
+    "inventory",
+    "reservations",
+    "tickets"
+  ],
+  "trials": 1,
+  "trials_by_model": {
+    "claude-haiku": 1,
+    "claude-sonnet": 1
+  },
+  "max_turns": 40,
+  "started": "2026-10-26T09:22:05"
+}

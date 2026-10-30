@@ -52,7 +52,7 @@ Definition junk_c (pl : iplan) (ps : pstate) : nat :=
   | None =>
       all_c (ps_map ps) +
       list_sum (map (fun r => 2 + mem_c r (ip_nh pl) + rfacts_c (ps_map ps) r)
-                    (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []))
+                    (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []))
   | Some _ => 1
   end.
 
@@ -63,7 +63,7 @@ Definition itick_ok_c (pl : iplan) (ps : pstate) (inputs : db) : nat :=
   | Some _ => 1
   end.
 
-Definition rs_of_c (l : list rel) : nat := rs_add_all_c l ValueSet.empty.
+Definition rs_of_c (l : list rel) : nat := rs_add_all_c l RSet.empty.
 
 (** After the strata: the next step and the new carried map, the state's
     delta and the outputs. *)
@@ -105,35 +105,51 @@ Definition citick_ivm_c (cp : cplan) (Po : option rmap) (fuel : nat) (ps : pstat
   itick_ok_c (cp_ip cp) ps inputs + if itick_ok (cp_ip cp) ps inputs then citick_go_ivm_c cp Po fuel ps inputs + 2 else 0.
 
 Definition ist_start_c (i : ist) : nat :=
-  match ist_ps i with
-  | Some _ => 1
-  | None => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
+  match ist_c i with
+  | CNone => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
+  | _ => 1
   end.
 
 Definition apply_delta_c (s adds dels : db) : nat := fresh_c s dels + merge_c adds (fresh s dels).
 
+(** A tick on names (a sandbox's ticks: [IncrState.ids_on] off, so nothing
+    is carried on ids). *)
 Definition ist_tick_c (i : ist) (inputs : db) : nat :=
   db_okb_c (decls (ist_prog i)) inputs + 1 +
-  match ist_start i with
-  | Some ps =>
-      ist_start_c i + citick_ivm_c (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs +
-      match citick_ivm (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs with
-      | Some (_, adds, dels, _, _) => apply_delta_c (ist_db i) adds dels + 1
+  match ist_c i with
+  | CId _ _ _ _ => 0
+  | _ =>
+      match ist_start i with
+      | Some (ps, Po) =>
+          ist_start_c i + citick_ivm_c (ist_cplan i) Po (ist_fuel i) ps inputs +
+          match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
+          | Some (_, adds, dels, _, _) => apply_delta_c (ist_db i) adds dels + 1
+          | None => 0
+          end
       | None => 0
       end
-  | None => 0
   end.
 
 (** The path a sandboxed server takes. *)
 Definition fast_path (i : ist) (inputs : db) : bool :=
   db_okb (decls (ist_prog i)) inputs &&
-  match ist_start i with Some ps => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end.
+  match ist_c i with
+  | CId _ _ _ _ => false
+  | _ => match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end
+  end.
 
 Definition fast_path_c (i : ist) (inputs : db) : nat :=
   db_okb_c (decls (ist_prog i)) inputs + 1 +
   if db_okb (decls (ist_prog i)) inputs then
-    ist_start_c i + match ist_start i with Some ps => itick_ok_c (cp_ip (ist_cplan i)) ps inputs | None => 0 end + 1
+    ist_start_c i + match ist_start i with Some (ps, _) => itick_ok_c (cp_ip (ist_cplan i)) ps inputs | None => 0 end + 1
   else 0.
+
+(** With [ids_on] off, a tick on names carries its [pstate]. *)
+Lemma ist_carry_off : forall ic ps P, ids_on = false -> ist_carry ic ps P = COld ps P.
+Proof.
+  intros ic ps P H. unfold ist_carry. destruct (ps_dirty ps); [| reflexivity].
+  rewrite H, andb_false_r. reflexivity.
+Qed.
 
 (** ** Bounds of the small pieces *)
 
@@ -172,16 +188,16 @@ Section Pieces.
 
   Lemma rs_of_c_le : forall (l : list rel), (forall x, In x l -> In (VStr x) KS) -> rs_of_c l <= 1 + length l * (1 + SM L KS).
   Proof.
-    intros l H. unfold rs_of_c. apply (rs_add_all_c_le L (MC KS L) KS HKL (le_n _) l ValueSet.empty (skeys_in_empty KS) H).
+    intros l H. unfold rs_of_c. apply (rs_add_all_c_le L (MC KS L) KS HKL (le_n _) l RSet.empty (skeys_in_empty KS) H).
   Qed.
 
   Lemma rs_of_keys : forall (l : list rel), (forall x, In x l -> In (VStr x) KS) -> skeys_in KS (rs_of l).
-  Proof. intros l H. apply (rs_add_all_c_le L (MC KS L) KS HKL (le_n _) l ValueSet.empty (skeys_in_empty KS) H). Qed.
+  Proof. intros l H. apply (rs_add_all_c_le L (MC KS L) KS HKL (le_n _) l RSet.empty (skeys_in_empty KS) H). Qed.
 
   Lemma vmap_fold_rels : forall (m : rmap) r,
-    In r (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []) -> VMap.In (VStr r) m.
+    In r (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []) -> RMap.In (VStr r) m.
   Proof.
-    intros m r. rewrite VMap.fold_1.
+    intros m r. rewrite RMap.fold_1.
     assert (G : forall l acc, In r (fold_left (fun (a : list rel) (p : value * rentry) => match fst p with VStr r0 => r0 :: a | _ => a end) l acc) ->
                 In r acc \/ exists e, In (VStr r, e) l).
     { induction l as [|[k e] l IH]; intros acc Hin; cbn [fold_left] in Hin; [left; exact Hin |].
@@ -189,19 +205,19 @@ Section Pieces.
       cbn [fst] in H. destruct k; try (left; exact H).
       destruct H as [<- | H]; [right; exists e; left; reflexivity | left; exact H]. }
     intros Hin. destruct (G _ [] Hin) as [[] | [e He]].
-    apply VMapF.elements_in_iff. exists e. apply InA_alt. exists (VStr r, e). split; [reflexivity | exact He].
+    apply RMapF.elements_in_iff. exists e. apply InA_alt. exists (VStr r, e). split; [reflexivity | exact He].
   Qed.
 
   Lemma vmap_fold_length : forall (m : rmap),
-    length (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []) <= VMap.cardinal m.
+    length (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []) <= RMap.cardinal m.
   Proof.
-    intros m. rewrite VMap.fold_1, VMap.cardinal_1.
+    intros m. rewrite RMap.fold_1, RMap.cardinal_1.
     assert (G : forall l acc, length (fold_left (fun (a : list rel) (p : value * rentry) => match fst p with VStr r0 => r0 :: a | _ => a end) l acc) <=
                 length acc + length l).
     { induction l as [|[k e] l IH]; intros acc; cbn [fold_left length]; [lia |].
       specialize (IH (match fst (k, e) with VStr r0 => r0 :: acc | _ => acc end)). cbn [fst] in IH |- *.
       destruct k; cbn [length] in *; lia. }
-    specialize (G (VMap.elements m) []). cbn in G. exact G.
+    specialize (G (RMap.elements m) []). cbn in G. exact G.
   Qed.
 End Pieces.
 
@@ -361,18 +377,18 @@ Section AfterThm.
   Proof.
     intros pl ps Hm. pose proof Hm as [Hk _]. unfold junk_c. destruct (ps_dirty ps) as [chp|]; [lia |].
     pose proof (all_c_le _ KS (ps_map ps) Hk).
-    assert (Hl : length (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) <= length KS)
+    assert (Hl : length (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) <= length KS)
       by (eapply Nat.le_trans; [apply vmap_fold_length | apply card_keys, Hk]).
     assert (list_sum (map (fun r => 2 + mem_c r (ip_nh pl) + rfacts_c (ps_map ps) r)
-              (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) [])) <=
-            length (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) *
+              (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) [])) <=
+            length (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) *
               (4 + length (ip_nh pl) * (2 + L) + MCc)).
     { apply list_sum_mul_le. intros r Hr. pose proof (vmap_fold_rels _ r Hr) as Hin. apply Hk in Hin.
       pose proof (mem_c_le r (ip_nh pl)). pose proof (name_le KS L HKL r Hin).
       pose proof (rm_get_c_le KS L (ps_map ps) (VStr r) Hk (HKL _ Hin)). unfold rfacts_c.
       assert (length (ip_nh pl) * (2 + String.length r) <= length (ip_nh pl) * (2 + L)) by (apply Nat.mul_le_mono_l; lia).
       lia. }
-    assert (length (VMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) *
+    assert (length (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) (ps_map ps) []) *
               (4 + length (ip_nh pl) * (2 + L) + MCc) <= length KS * (4 + length (ip_nh pl) * (2 + L) + MCc))
       by (apply Nat.mul_le_mono_r; exact Hl).
     lia.
@@ -627,12 +643,12 @@ End GoThm.
 
 Lemma rm_get_put_neq : forall m k fs k', k <> k' -> rm_get (rm_put m (k, fs)) k' = rm_get m k'.
 Proof.
-  intros m k fs k' Hne. unfold rm_put, rm_get at 1. cbn [fst snd]. rewrite VMapF.add_neq_o; [reflexivity |].
+  intros m k fs k' Hne. unfold rm_put, rm_get at 1. cbn [fst snd]. rewrite RMapF.add_neq_o; [reflexivity |].
   intros E. apply Hne. exact E.
 Qed.
 
 Lemma rm_get_put_eq : forall m k fs, rm_get m k = [] -> rm_get (rm_put m (k, fs)) k = fs.
-Proof. intros m k fs H. unfold rm_put, rm_get at 1. cbn [fst snd]. rewrite VMapF.add_eq_o by reflexivity. rewrite H. reflexivity. Qed.
+Proof. intros m k fs H. unfold rm_put, rm_get at 1. cbn [fst snd]. rewrite RMapF.add_eq_o by reflexivity. rewrite H. reflexivity. Qed.
 
 Lemma rm_get_fold_put : forall L m k, NoDup (map fst L) -> rm_get m k = [] ->
   rm_get (fold_left rm_put L m) k =
@@ -660,7 +676,7 @@ Proof.
   - destruct (find _ (key_runs rel_key s)) as [[k fs]|] eqn:Ef; [| constructor].
     apply find_some in Ef as [Hin _]. eapply key_runs_sorted; eauto.
   - apply klt_nodup, key_runs_rel_sorted, Ss.
-  - unfold rm_get. rewrite VMapF.empty_o. reflexivity.
+  - unfold rm_get. rewrite RMapF.empty_o. reflexivity.
 Qed.
 
 Lemma count_nodup : forall (l : db) d r, NoDup l -> (forall f, In f l <-> In f d /\ fst f = r) ->
@@ -691,16 +707,16 @@ Section Start.
                forall f, In f (rm_get (build_rmap s) (VStr r)) <-> In f s /\ fst f = r) by (intros r; apply build_rmap_entry, Ss).
     split; [| intros r; apply Hb].
     split.
-    - intros k Hk. unfold build_rmap in Hk. apply VMapF.in_find_iff in Hk.
-      destruct (VMap.find k (fold_left rm_put (key_runs rel_key s) (VMap.empty rentry))) as [[fs ki]|] eqn:E; [| contradiction].
-      assert (G : forall L0 m, (forall k, VMap.In k m -> In k KS) -> (forall kr, In kr L0 -> In (fst kr) KS) ->
-                 forall k, VMap.In k (fold_left rm_put L0 m) -> In k KS).
+    - intros k Hk. unfold build_rmap in Hk. apply RMapF.in_find_iff in Hk.
+      destruct (RMap.find k (fold_left rm_put (key_runs rel_key s) (RMap.empty rentry))) as [[fs ki]|] eqn:E; [| contradiction].
+      assert (G : forall L0 m, (forall k, RMap.In k m -> In k KS) -> (forall kr, In kr L0 -> In (fst kr) KS) ->
+                 forall k, RMap.In k (fold_left rm_put L0 m) -> In k KS).
       { induction L0 as [|kr L0 IH]; intros m Hm HL k0 Hk0; [apply Hm, Hk0 |]. cbn [fold_left] in Hk0.
         apply IH in Hk0; [exact Hk0 | | intros kr' H; apply HL; right; exact H].
-        intros k1 Hk1. unfold rm_put in Hk1. apply VMapF.add_in_iff in Hk1 as [Hk1 | Hk1]; [rewrite <- Hk1; apply HL; left; reflexivity | apply Hm, Hk1]. }
-      apply (G (key_runs rel_key s) (VMap.empty rentry)); [intros k0 Hk0; apply VMapF.empty_in_iff in Hk0; contradiction | |].
+        intros k1 Hk1. unfold rm_put in Hk1. apply RMapF.add_in_iff in Hk1 as [Hk1 | Hk1]; [rewrite <- Hk1; apply HL; left; reflexivity | apply Hm, Hk1]. }
+      apply (G (key_runs rel_key s) (RMap.empty rentry)); [intros k0 Hk0; apply RMapF.empty_in_iff in Hk0; contradiction | |].
       + intros [k0 fs0] Hin. destruct (key_runs_keys rel_key s k0 fs0 Hin) as [g [_ [Hg Eg]]]. cbn [fst]. rewrite <- Eg. apply Hs, Hg.
-      + apply VMapF.in_find_iff. rewrite E. discriminate.
+      + apply RMapF.in_find_iff. rewrite E. discriminate.
     - split; [apply (proj1 (build_rmap_ok s)) |]. split; [exact HMC |].
       intros r. destruct (Hb r) as [Sr Ir]. split.
       + eapply Nat.le_trans; [apply (count_nodup _ s r (sorted_nodup _ Sr) Ir) | apply Hc].
@@ -809,17 +825,17 @@ Section IstThm2.
 
   Theorem ist_tick_le : forall i (inputs : db) scs,
     let pl := cp_ip (ist_cplan i) in
-    fast_path i inputs = true ->
-    (forall ps, ist_start i = Some ps ->
+    ids_on = false -> fast_path i inputs = true ->
+    (forall ps Po, ist_start i = Some (ps, Po) ->
        mbd ct sz A L MCc sg KS (ps_map ps) /\ msorted (ps_map ps) /\
        (forall chp, ps_dirty ps = Some chp -> length chp <= DL /\ forall x, In x chp -> In (VStr x) KS) /\
        (forall r, length (rm_get (ps_map ps) (VStr r)) + length (filter (fun f => String.eqb (fst f) r) inputs) <= beval sg (ct r))) ->
-    (forall ps, ist_start i = Some ps -> junk_of pl ps = [] /\ (forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []) /\
+    (forall ps Po, ist_start i = Some (ps, Po) -> junk_of pl ps = [] /\ (forall f, In f inputs -> rm_get (ps_map ps) (VStr (fst f)) = []) /\
        (forall r K f g, In K (kz r) -> (In f (rm_get (ps_map ps) (VStr r)) \/ (In f inputs /\ fst f = r)) ->
        (In g (rm_get (ps_map ps) (VStr r)) \/ (In g inputs /\ fst g = r)) -> kproj K (snd f) = kproj K (snd g) -> f = g) /\
        cfits cols sg (ps_map ps) /\ (forall f, In f inputs -> forall k v, nth_error (snd f) k = Some v -> fits sg v (cols (fst f) k)) /\
        dfits dm sg (rm_add inputs (ps_map ps))) ->
-    (forall P, ist_po i = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
+    (forall ps P, ist_start i = Some (ps, Some P) -> mbd ct sz A L MCc sg KS P /\ msorted P) ->
     length (ist_db i) <= NS -> fbd FD (ist_db i) -> (forall f, In f (ist_db i) -> In (VStr (fst f)) KS) ->
     (forall f, In f inputs -> In (VStr (fst f)) KS /\ length (snd f) <= A /\ vlsize (snd f) <= beval sg (sz (fst f))) ->
     fbd FI inputs -> length inputs <= NI -> NI <= TB ->
@@ -836,41 +852,45 @@ Section IstThm2.
     list_sum (map (nb_r sg nb) (ip_next pl)) <= TB -> list_sum (map (fun r => beval sg (ct r)) (ip_outs pl)) <= TB ->
     ist_tick_c i inputs <= ist_b ct sz L MCc sg KS nb LG DL NI NS FI FD FO (decls (ist_prog i)) pl (cp_strata (ist_cplan i)) scs /\
     exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
-      exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\ (ist_prev i' = None \/ ist_prev i' = Some mf) /\
-      exists ps', ist_ps i' = Some ps' /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
+      exists mf, mbd ct sz A L MCc sg KS mf /\ msorted mf /\ kfun kz mf /\ cfits cols sg mf /\ dfits dm sg mf /\
+      exists ps' P', ist_c i' = COld ps' P' /\ (P' = None \/ P' = Some mf) /\ keys_in KS (ps_map ps') /\ msorted (ps_map ps') /\
         (forall r, ~ In r (map np_rel (ip_next pl)) -> rm_get (ps_map ps') (VStr r) = [] \/ rm_get (ps_map ps') (VStr r) = rm_get mf (VStr r)) /\
         (exists chp, ps_dirty ps' = Some chp /\ length chp <= length KS + length (ip_next pl) + NI /\ forall x, In x chp -> In (VStr x) KS).
   Proof.
-    intros i inputs scs pl Hfp Hps Hjk HPo HNS HFs HKs Hin Fin HNI HNT Hl Hst Hnix Houts HFO Hhs Hnp HTA HTR HTO.
+    intros i inputs scs pl Hids Hfp Hps Hjk HPo HNS HFs HKs Hin Fin HNI HNT Hl Hst Hnix Houts HFO Hhs Hnp HTA HTR HTO.
     unfold fast_path in Hfp. apply andb_true_iff in Hfp as [Hdb Hfp].
-    destruct (ist_start i) as [ps|] eqn:Hs; [| discriminate].
-    destruct (Hps ps eq_refl) as [Hpm [Hpso [Hdl Hic]]].
-    destruct (Hjk ps eq_refl) as [Hjunk [HFE [Hkin [Hcfp [Hcin Hdm]]]]].
-    assert (HPo' : forall P, ist_po i = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) by exact HPo.
+    assert (Hnid : match ist_c i with CId _ _ _ _ => False | _ => True end) by (destruct (ist_c i); [exact I | exact I | discriminate]).
+    assert (Hfp' : match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end = true)
+      by (destruct (ist_c i); [exact Hfp | exact Hfp | discriminate]).
+    clear Hfp. rename Hfp' into Hfp.
+    destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| discriminate].
+    destruct (Hps ps Po eq_refl) as [Hpm [Hpso [Hdl Hic]]].
+    destruct (Hjk ps Po eq_refl) as [Hjunk [HFE [Hkin [Hcfp [Hcin Hdm]]]]].
+    assert (HPo' : forall P, Po = Some P -> mbd ct sz A L MCc sg KS P /\ msorted P) by (intros P ->; exact (HPo ps P eq_refl)).
     destruct (citick_go_ivm_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FI FD FO Hlg
-                (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs scs Hpm Hpso Hkin Hcfp Hcin Hdm HPo' Hdl Hjunk Hin Fin HFE Hic HNI HNT Hl Hst Hnix Houts HFO Hnp HTA HTR HTO)
+                (ist_cplan i) Po (ist_fuel i) ps inputs scs Hpm Hpso Hkin Hcfp Hcin Hdm HPo' Hdl Hjunk Hin Fin HFE Hic HNI HNT Hl Hst Hnix Houts HFO Hnp HTA HTR HTO)
       as [Cg [mf [Hmf [Hsf [Hkfm [Hcfm [Hdfm Hr]]]]]]].
-    pose proof (after_c_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FD FO Hlg (ist_cplan i) (ist_po i) ps inputs mf
+    pose proof (after_c_le ct sz kz cols dm A L MCc n lg sg KS HKL Hz Hcsf HMC nb LG TB DL NI FD FO Hlg (ist_cplan i) Po ps inputs mf
                   Hmf Hsf Hkfm Hcfm Hdfm Hpm HPo' (fun chp H => proj1 (Hdl chp H)) Hjunk Hnix Houts HFO (fun f Hf => proj1 (Hin f Hf)) HNI Hnp HTA HTR HTO) as [_ Ha].
     fold pl in Ha. cbv zeta in Ha.
-    destruct (next_step_q (nskip (ist_po i) ps mf) (rm_index (ip_nix pl) mf) (ip_next pl) (rm_index (ip_nix pl) mf))
+    destruct (next_step_q (nskip Po ps mf) (rm_index (ip_nix pl) mf) (ip_next pl) (rm_index (ip_nix pl) mf))
       as [[[m2 ad] rm] ch] eqn:Ens.
     destruct Ha as [K2 [S2 [E2 [Ld [Lad [Fad [Ldl Fdl]]]]]]].
-    assert (Hgo : citick_go_ivm (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs =
+    assert (Hgo : citick_go_ivm (ist_cplan i) Po (ist_fuel i) ps inputs =
                   Some (mk_pst (rm_clear (junk_of pl ps ++ fact_rels inputs) m2) (Some (junk_of pl ps ++ ch ++ fact_rels inputs)),
                         norm ad, norm (flat_map (rfacts (ps_map ps)) (junk_of pl ps) ++ rm),
                         norm (flat_map (rfacts mf) (ip_outs pl)), mf)).
     { unfold citick_go_ivm. cbv zeta. rewrite Hr. fold pl. rewrite Ens. reflexivity. }
     split.
     - (* the cost *)
-      unfold ist_tick_c. rewrite Hs. unfold citick_ivm_c. rewrite Hfp.
+      unfold ist_tick_c. destruct (ist_c i) eqn:Ec; [| | contradiction]; rewrite Hs; unfold citick_ivm_c; rewrite Hfp.
       unfold citick_ivm. rewrite Hfp, Hgo.
       pose proof (db_okb_c_le (decls (ist_prog i)) inputs FI Fin) as Cd.
       assert (length inputs * (2 + length (decls (ist_prog i)) * (2 + FI) + FI) <= NI * (2 + length (decls (ist_prog i)) * (2 + FI) + FI))
         by (apply Nat.mul_le_mono_r; exact HNI).
       assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) +
                                     ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))).
-      { unfold ist_start_c. destruct (ist_ps i); [lia |].
+      { unfold ist_start_c. destruct (ist_c i); [| lia | lia].
         pose proof (sorted_c_le FD (ist_db i) HFs). pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs).
         pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs).
         assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia).
@@ -886,17 +906,18 @@ Section IstThm2.
       assert ((length (norm ad) + length (ist_db i) + 1) * (FD + 1) <= (list_sum (map (nb_a sg nb) (ip_next pl)) + NS + 1) * (FD + 1))
         by (apply Nat.mul_le_mono_r; lia).
       unfold ist_b. unfold pl in *. lia.
-    - unfold ist_tick. rewrite Hdb, Hs. unfold citick_ivm. rewrite Hfp, Hgo.
-      eexists. do 3 eexists. split; [reflexivity |].
-      exists mf. split; [exact Hmf |]. split; [exact Hsf |]. split; [exact Hkfm |]. split; [exact Hcfm |]. split; [exact Hdfm |].
-      split; [cbn [ist_prev]; destruct (ist_po i), (ps_dirty ps); auto |].
-      eexists. cbn [ist_ps ps_map ps_dirty]. split; [reflexivity |]. split; [exact K2 |]. split; [exact S2 |].
+    - unfold ist_tick. rewrite Hdb. destruct (ist_c i) eqn:Ec; [| | contradiction]; rewrite Hs; unfold citick_ivm; rewrite Hfp, Hgo;
+      (eexists; do 3 eexists; split; [reflexivity |]);
+      exists mf; split; [exact Hmf |]; split; [exact Hsf |]; split; [exact Hkfm |]; split; [exact Hcfm |]; split; [exact Hdfm |];
+      cbn [ist_c]; rewrite ist_carry_off by exact Hids; do 2 eexists; split; [reflexivity |];
+      split; [destruct Po, (ps_dirty ps); auto |];
+      cbn [ps_map ps_dirty]; split; [exact K2 |]; split; [exact S2 |].
       split; [exact E2 |].
       eexists. split; [reflexivity |]. split; [exact Ld |].
       intros x Hx. apply in_app_or in Hx as [Hx | Hx].
       + eapply (fun J => proj1 J x Hx); eapply junk_props; first [exact (proj1 Hpm) | exact HMC | exact kz | exact dm | exact cols | eassumption].
       + apply in_app_or in Hx as [Hx | Hx].
-        * pose proof (next_steps_ch (nskip (ist_po i) ps mf) (rm_index (ip_nix pl) mf) (ip_next pl)
+        * pose proof (next_steps_ch (nskip Po ps mf) (rm_index (ip_nix pl) mf) (ip_next pl)
                         (rm_index (ip_nix pl) mf, @nil fact, @nil fact, @nil rel) x) as Hc.
           unfold next_step_q in Ens. rewrite Ens in Hc. cbn [snd] in Hc. destruct (Hc Hx) as [[] | Hm].
           apply in_map_iff in Hm as [np [<- Hnp']]. exact (proj1 (proj1 (proj2 (Hnp np Hnp')))).
@@ -906,7 +927,7 @@ Section IstThm2.
       would ([&&] stops at the first false). *)
   Theorem fast_path_c_le : forall i (inputs : db) scs,
     let pl := cp_ip (ist_cplan i) in
-    (forall ps, ist_start i = Some ps -> mbd ct sz A L MCc sg KS (ps_map ps)) ->
+    (forall ps Po, ist_start i = Some (ps, Po) -> mbd ct sz A L MCc sg KS (ps_map ps)) ->
     length (ist_db i) <= NS -> fbd FD (ist_db i) -> (forall f, In f (ist_db i) -> In (VStr (fst f)) KS) ->
     fbd FI inputs -> (db_okb (decls (ist_prog i)) inputs = true -> forall f, In f inputs -> In (VStr (fst f)) KS) ->
     length inputs <= NI ->
@@ -919,7 +940,7 @@ Section IstThm2.
       by (apply Nat.mul_le_mono_r; exact HNI).
     assert (Cs : ist_start_c i <= 3 + (NS + 1) * (FD + 1) + (1 + NS * (2 + length (decls (ist_prog i)) * (2 + FD) + FD)) +
                                   ((NS + 1) * (L + 3) + 1 + NS * (2 * MC KS L + 3))).
-    { unfold ist_start_c. destruct (ist_ps i); [lia |].
+    { unfold ist_start_c. destruct (ist_c i); [| lia | lia].
       pose proof (sorted_c_le FD (ist_db i) HFs). pose proof (db_okb_c_le (decls (ist_prog i)) (ist_db i) FD HFs).
       pose proof (build_rmap_c_le KS L HKL FD (ist_db i) HKs HFs).
       assert ((length (ist_db i) + 1) * (FD + 1) <= (NS + 1) * (FD + 1)) by (apply Nat.mul_le_mono_r; lia).
@@ -930,8 +951,8 @@ Section IstThm2.
       lia. }
     unfold fast_path_c, ist_b. fold pl.
     destruct (db_okb (decls (ist_prog i)) inputs) eqn:Edb; [| lia].
-    destruct (ist_start i) as [ps|] eqn:Es; [| lia].
-    pose proof (itick_ok_c_le ct sz A L MCc sg KS HKL HMC NI pl ps inputs (Hps ps eq_refl) (fun f Hf => Hin eq_refl f Hf) HNI Hhs) as Ci.
+    destruct (ist_start i) as [[ps Po]|] eqn:Es; [| lia].
+    pose proof (itick_ok_c_le ct sz A L MCc sg KS HKL HMC NI pl ps inputs (Hps ps Po eq_refl) (fun f Hf => Hin eq_refl f Hf) HNI Hhs) as Ci.
     lia.
   Qed.
 End IstThm2.

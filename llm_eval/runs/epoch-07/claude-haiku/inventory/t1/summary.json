@@ -1,0 +1,11 @@
+{
+  "model": "claude-code/claude-haiku",
+  "task": "inventory",
+  "turns": 34,
+  "finished": true,
+  "summary": "",
+  "usage": {},
+  "seconds": 284,
+  "infra_error": null,
+  "harness": "claude-code subagent; one olbox call = one turn"
+}

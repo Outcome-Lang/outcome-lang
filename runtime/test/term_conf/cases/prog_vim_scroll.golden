@@ -1,0 +1,58 @@
+size 80 24
+cursor 4 0
+pendwrap 0
+alt 1
+region 0 23
+modes cursor=1 wrap=1 appcur=1 paste=1 insert=0 origin=0 mouse=0 sgrmouse=0 focus=1 keypad=1
+title ""
+bell 0
+reply "\x1b[2;2R\x1b[3;1R\x1b[>0;276;0c"
+row 0 "  1 line   0: the quick brown fox jumps over the lazy dog"
+style 0 0-3 0:130:-1
+row 1 "  2 line   1: the quick brown fox jumps over the lazy dog x"
+style 1 0-3 0:130:-1
+row 2 "  3 line   2: the quick brown fox jumps over the lazy dog xx"
+style 2 0-3 0:130:-1
+row 3 "  4 line   3: the quick brown fox jumps over the lazy dog xxx"
+style 3 0-3 0:130:-1
+row 4 "  5 line   4: the quick brown fox jumps over the lazy dog xxxx"
+style 4 0-3 0:130:-1
+row 5 "  6 line   5: the quick brown fox jumps over the lazy dog xxxxx"
+style 5 0-3 0:130:-1
+row 6 "  7 line   6: the quick brown fox jumps over the lazy dog xxxxxx"
+style 6 0-3 0:130:-1
+row 7 "  8 line   7: the quick brown fox jumps over the lazy dog xxxxxxx"
+style 7 0-3 0:130:-1
+row 8 "  9 line   8: the quick brown fox jumps over the lazy dog xxxxxxxx"
+style 8 0-3 0:130:-1
+row 9 " 10 line   9: the quick brown fox jumps over the lazy dog xxxxxxxxx"
+style 9 0-3 0:130:-1
+row 10 " 11 line  10: the quick brown fox jumps over the lazy dog xxxxxxxxxx"
+style 10 0-3 0:130:-1
+row 11 " 12 line  11: the quick brown fox jumps over the lazy dog xxxxxxxxxxx"
+style 11 0-3 0:130:-1
+row 12 " 13 line  12: the quick brown fox jumps over the lazy dog xxxxxxxxxxxx"
+style 12 0-3 0:130:-1
+row 13 " 14 line  13: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxx"
+style 13 0-3 0:130:-1
+row 14 " 15 line  14: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxx"
+style 14 0-3 0:130:-1
+row 15 " 16 line  15: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxx"
+style 15 0-3 0:130:-1
+row 16 " 17 line  16: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxx"
+style 16 0-3 0:130:-1
+row 17 " 18 line  17: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxx"
+style 17 0-3 0:130:-1
+row 18 " 19 line  18: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxx"
+style 18 0-3 0:130:-1
+row 19 " 20 line  19: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxx"
+style 19 0-3 0:130:-1
+row 20 " 21 line  20: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxx"
+style 20 0-3 0:130:-1
+row 21 " 22 line  21: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxx"
+style 21 0-3 0:130:-1
+row 22 " 23 line  22: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxx"
+style 22 0-3 0:130:-1
+row 23 "E486: Pattern not found: fox 1"
+style 23 0-29 0:15:1
+sbcount 0

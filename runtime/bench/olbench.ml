@@ -21,9 +21,9 @@ let () =
   in
   let state = C.add_facts state [] in
   let rid = vint 2_000_000_000 in
-  let get = [ ("request", [ rid; C.VStr "GET"; C.VStr "/" ]) ] in
+  let get = [ ("request", [ rid; C.VStr "GET"; C.VStr "/" ]); ("tick", [ rid ]) ] in
   let post =
-    [ ("request", [ rid; C.VStr "POST"; C.VStr "/add" ]); ("form", [ rid; C.VStr "title"; C.VStr "New item" ]) ]
+    [ ("request", [ rid; C.VStr "POST"; C.VStr "/add" ]); ("form", [ rid; C.VStr "title"; C.VStr "New item" ]); ("tick", [ rid ]) ]
   in
   let fuel = 100_000 in
   (match C.tick fuel p.Elab.prog state get with

@@ -29,6 +29,7 @@
     environment [combine cx sv]. *)
 
 From Stdlib Require Import String List Bool Lia Setoid.
+From Stdlib Require MSetRBT Orders.
 From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Ivm.
 Import ListNotations.
 
@@ -525,8 +526,8 @@ Inductive rstep : Type :=
 
 Definition resolve_plan (m : rmap) (p : pplan) : list rstep :=
   map (fun st => match st with
-                 | PScan r k os => RScan r (VMap.find (VStr r) m) k os
-                 | PNot r k os => RNot r (VMap.find (VStr r) m) k os
+                 | PScan r k os => RScan r (RMap.find (VStr r) m) k os
+                 | PNot r k os => RNot r (RMap.find (VStr r) m) k os
                  | PLet e => RLet e
                  | PIf e => RIf e
                  | PIn e => RIn e
@@ -595,10 +596,10 @@ Definition plan_out (m : rmap) (pr : prule) : db :=
       if rp_empty rp then [] else heads_out pr (rexec rp [])
   end.
 
-Lemma ecands_find : forall m sv r k, ecands (VMap.find (VStr r) m) sv r k = pcands m sv r k.
+Lemma ecands_find : forall m sv r k, ecands (RMap.find (VStr r) m) sv r k = pcands m sv r k.
 Proof.
   intros m sv r k. unfold ecands, pcands, rm_first, rm_get.
-  destruct (kval sv k); destruct (VMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
+  destruct (kval sv k); destruct (RMap.find (VStr r) m) as [[fs [ki|]]|]; reflexivity.
 Qed.
 
 Lemma rexec_resolve : forall m p sv, rexec (resolve_plan m p) sv = exec m p sv.
@@ -1073,14 +1074,189 @@ Proof.
   rewrite stratum_mp_eq. destruct (stratum_m fuel sp (rm_clear (sp_heads sp) m)); [apply IH | reflexivity].
 Qed.
 
+(** *** Readers of each relation
+
+    For each relation, the positions of the strata whose bodies read it
+    (most recent first). Computed once with the compiled plan, so that a
+    tick finds the strata a change makes dirty by these positions, compared
+    as machine integers, instead of testing every stratum's reads against
+    the changed relations by name ([IvmTick.run_strata_ivm_r]). *)
+
+Module NatOT <: Orders.OrderedType.
+  Definition t := nat.
+  Definition eq := @Logic.eq nat.
+  #[global] Instance eq_equiv : Equivalence eq := eq_equivalence.
+  Definition lt := Peano.lt.
+  #[global] Instance lt_strorder : StrictOrder lt.
+  Proof. split; [intros x H; unfold lt in H; lia | intros x y z H1 H2; unfold lt in *; lia]. Qed.
+  #[global] Instance lt_compat : Morphisms.Proper (Morphisms.respectful eq (Morphisms.respectful eq iff)) lt.
+  Proof. intros x x' Hx y y' Hy. unfold eq in *. subst. reflexivity. Qed.
+  (* Through [Nat.ltb] (extracted with [Int.succ], so OCaml types it [int]
+     and compares natively; [Nat.compare]'s realization is polymorphic and
+     would go through OCaml's generic comparison). *)
+  Definition compare (x y : nat) : comparison :=
+    if PeanoNat.Nat.ltb x y then Lt else if PeanoNat.Nat.ltb y x then Gt else Eq.
+  Lemma compare_spec : forall x y, CompareSpec (eq x y) (lt x y) (lt y x) (compare x y).
+  Proof.
+    intros x y. unfold compare, eq, lt.
+    destruct (PeanoNat.Nat.ltb x y) eqn:E1; [apply PeanoNat.Nat.ltb_lt in E1; constructor; exact E1 |].
+    destruct (PeanoNat.Nat.ltb y x) eqn:E2; [apply PeanoNat.Nat.ltb_lt in E2; constructor; exact E2 |].
+    apply PeanoNat.Nat.ltb_ge in E1, E2. constructor. lia.
+  Qed.
+  Definition eq_dec := PeanoNat.Nat.eq_dec.
+End NatOT.
+
+Module NatSet := MSetRBT.Make NatOT.
+
+Definition rdmap : Type := RMap.t (list nat).
+
+Definition rd_get (rd : rdmap) (x : rel) : list nat :=
+  match RMap.find (VStr x) rd with Some l => l | None => [] end.
+
+Definition rd_add1 (i : nat) (rd : rdmap) (x : rel) : rdmap := RMap.add (VStr x) (i :: rd_get rd x) rd.
+
+Fixpoint readers_go (i : nat) (sps : list (splan * list prule)) (rd : rdmap) : rdmap :=
+  match sps with
+  | [] => rd
+  | (sp, _) :: sps' => readers_go (S i) sps' (fold_left (rd_add1 i) (sp_reads sp) rd)
+  end.
+
+Definition readers_of (sps : list (splan * list prule)) : rdmap := readers_go 0 sps (RMap.empty (list nat)).
+
+Lemma rd_get_add1 : forall i rd x y j, In j (rd_get (rd_add1 i rd x) y) <-> In j (rd_get rd y) \/ (j = i /\ x = y).
+Proof.
+  intros i rd x y j. unfold rd_get, rd_add1. destruct (string_dec x y) as [E | E].
+  - subst y. rewrite RMapF.add_eq_o by reflexivity. cbn [In]. fold (rd_get rd x). intuition.
+  - rewrite RMapF.add_neq_o by (intros C; apply E; injection C; auto). intuition.
+Qed.
+
+Lemma rd_get_fold : forall i l rd y j, In j (rd_get (fold_left (rd_add1 i) l rd) y) <-> In j (rd_get rd y) \/ (j = i /\ In y l).
+Proof.
+  intros i l. induction l as [|x l IH]; intros rd y j; cbn [fold_left In]; [tauto |].
+  rewrite IH, rd_get_add1. intuition.
+Qed.
+
+Lemma readers_go_spec : forall sps i rd x j,
+  In j (rd_get (readers_go i sps rd) x) <->
+  In j (rd_get rd x) \/ exists k e, j = i + k /\ nth_error sps k = Some e /\ In x (sp_reads (fst e)).
+Proof.
+  induction sps as [|[sp prs] sps IH]; intros i rd x j; cbn [readers_go].
+  - split; [tauto |]. intros [H | [k [e [_ [H _]]]]]; [exact H | destruct k; discriminate].
+  - rewrite IH, rd_get_fold. split.
+    + intros [[H | [-> H]] | [k [e [-> [Hk Hx]]]]]; [tauto | |].
+      * right. exists 0, (sp, prs). split; [lia | auto].
+      * right. exists (S k), e. split; [lia | auto].
+    + intros [H | [k [e [-> [Hk Hx]]]]]; [tauto |]. destruct k as [|k].
+      * injection Hk as <-. left. right. split; [lia | auto].
+      * right. exists k, e. split; [lia | auto].
+Qed.
+
+Theorem readers_of_spec : forall sps x j,
+  In j (rd_get (readers_of sps) x) <-> exists e, nth_error sps j = Some e /\ In x (sp_reads (fst e)).
+Proof.
+  intros sps x j. unfold readers_of. rewrite readers_go_spec. unfold rd_get at 1.
+  rewrite RMapF.empty_o. cbn [In]. split.
+  - intros [[] | [k [e [-> H]]]]. exists e. exact H.
+  - intros [e H]. right. exists j, e. auto.
+Qed.
+
+(** *** The next step, compiled
+
+    [Incr.rel_delta] evaluates a relation's generator and candidate rules
+    with [flat_out] and its keep rules with [keep_holds], which work out the
+    rules' static parts ([copy_of], [ix_rels], [body_rels]) again on every
+    call, for keep rules once per fact. Here they are worked out once, with
+    the plan: generator and candidate rules compiled ([plan_out_eq]), keep
+    rules with their relation lists. [rel_delta_c_eq]: the same delta. *)
+
+Definition keep_holds_x (ixr br : list rel) (m : rmap) (f : fact) (k : list string * list literal) : bool :=
+  match match_pats [] (map PVar (fst k)) (snd f) with
+  | Some E => nonempty (eval_body_ix ixr br (mk_index m []) [] (snd k) E)
+  | None => false
+  end.
+
+Record cnplan : Type := mk_cnplan {
+  cn_np : nplan;
+  cn_gens : list prule;                                    (* [np_gens], compiled *)
+  cn_cands : list prule;                                   (* [KAnti]'s rules, compiled *)
+  cn_keeps : list (list rel * list rel * (list string * list literal))
+}.
+
+Definition cnplan_of (np : nplan) : cnplan :=
+  mk_cnplan np (map compile_rule (np_gens np))
+    (match np_mode np with KAnti cs => map compile_rule cs | _ => [] end)
+    (map (fun k => (ix_rels (fst k) (snd k), body_rels (snd k), k)) (np_keeps np)).
+
+Definition rel_delta_c (m : rmap) (cn : cnplan) : db * db :=
+  let np := cn_np cn in
+  let gen := norm (flat_map (plan_out m) (cn_gens cn)) in
+  let added := filter (fun f => negb (in_rmap m f)) gen in
+  let lost := fun f => negb (existsb (fun x => keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) (cn_keeps cn)) in
+  let removed := match np_mode np with
+    | KAll => []
+    | KAnti _ => fresh (filter lost (norm (flat_map (plan_out m) (cn_cands cn)))) gen
+    | KScan => fresh (filter lost (norm (rfacts m (np_rel np)))) gen
+    end in
+  (added, removed).
+
+Lemma flat_map_plan_out : forall m rs, flat_map (plan_out m) (map compile_rule rs) = flat_map (flat_out m) rs.
+Proof.
+  intros m rs. induction rs as [|r rs IH]; [reflexivity |]. cbn [map flat_map]. rewrite IH, plan_out_eq. reflexivity.
+Qed.
+
+Theorem rel_delta_c_eq : forall m np, rel_delta_c m (cnplan_of np) = rel_delta m np.
+Proof.
+  intros m np. unfold rel_delta_c, rel_delta, cnplan_of. cbn [cn_np cn_gens cn_cands cn_keeps].
+  rewrite flat_map_plan_out.
+  assert (Hl : forall f, existsb (fun x => keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x))
+                           (map (fun k => (ix_rels (fst k) (snd k), body_rels (snd k), k)) (np_keeps np)) =
+                         existsb (keep_holds m f) (np_keeps np)).
+  { intros f. induction (np_keeps np) as [|k ks IH]; [reflexivity |]. cbn [map existsb]. rewrite IH. reflexivity. }
+  destruct (np_mode np) as [| cs |]; [reflexivity | | ].
+  - rewrite flat_map_plan_out. f_equal. f_equal. apply filter_ext. intros f. rewrite Hl. reflexivity.
+  - f_equal. f_equal. apply filter_ext. intros f. rewrite Hl. reflexivity.
+Qed.
+
+Definition next_one_c (m : rmap) (st : rmap * db * db * list rel) (cn : cnplan) : rmap * db * db * list rel :=
+  let '(acc, ad, rm, ch) := st in
+  let (a, r) := rel_delta_c m cn in
+  if nonempty a || nonempty r then
+    (rm_set acc (np_rel (cn_np cn)) (fst (merge a (fresh (norm (rfacts m (np_rel (cn_np cn)))) r))),
+     a ++ ad, r ++ rm, np_rel (cn_np cn) :: ch)
+  else (acc, ad, rm, ch).
+
+Lemma next_one_c_eq : forall m st np, next_one_c m st (cnplan_of np) = next_one m st np.
+Proof. intros m [[[acc ad] rm] ch] np. unfold next_one_c, next_one. rewrite rel_delta_c_eq. reflexivity. Qed.
+
 (** A program's incremental plan with its strata compiled. *)
 Record cplan : Type := mk_cplan {
   cp_ip : iplan;
-  cp_strata : list (splan * list prule)
+  cp_strata : list (splan * list prule);
+  cp_rd : rdmap;                   (* [readers_of cp_strata] *)
+  cp_next : list cnplan;           (* [map cnplan_of (ip_next cp_ip)] *)
+  cp_hset : rset                   (* [rs_of (ip_hs cp_ip ++ ip_nh cp_ip)] *)
 }.
 
 Definition cplan_of (p : prog) : cplan :=
-  let ip := iplan_of p in mk_cplan ip (plans_of (ip_strata ip)).
+  let ip := iplan_of p in
+  let sps := plans_of (ip_strata ip) in
+  mk_cplan ip sps (readers_of sps) (map cnplan_of (ip_next ip)) (rs_of (ip_hs ip ++ ip_nh ip)).
+
+(** [Incr.itick_ok], with the relations rules define as a set
+    ([itick_ok_c_eq]) instead of two lists searched by name. *)
+Definition itick_ok_c (cp : cplan) (ps : pstate) (inputs : db) : bool :=
+  ip_ok (cp_ip cp) && negb (existsb (fun r => rs_mem r (cp_hset cp)) (fact_rels inputs))
+  && match ps_dirty ps with
+     | None => negb (existsb (fun r => nonempty (rfacts (ps_map ps) r)) (ip_hs (cp_ip cp)))
+     | Some _ => true
+     end.
+
+Lemma itick_ok_c_eq : forall p ps inputs, itick_ok_c (cplan_of p) ps inputs = itick_ok (iplan_of p) ps inputs.
+Proof.
+  intros p ps inputs. unfold itick_ok_c, itick_ok, cplan_of. cbn [cp_ip cp_hset].
+  f_equal. f_equal. f_equal. apply existsb_ext. intros r.
+  apply Bool.eq_iff_eq_true. rewrite rs_mem_spec, rs_of_In, in_app_iff, Bool.orb_true_iff, !mem_iff. reflexivity.
+Qed.
 
 (** [Incr.itick_go], with the strata evaluated through plans. *)
 Definition citick_go (cp : cplan) (fuel : nat) (ps : pstate) (inputs : db) : option (pstate * db * db * db) :=

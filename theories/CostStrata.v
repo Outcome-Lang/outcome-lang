@@ -31,7 +31,7 @@ Definition ch_c (m m1 : rmap) (hs : list rel) : nat :=
   1 + list_sum (map (fun r => 2 + rfacts_c m r + rfacts_c m1 r + facts_eqb_c (rfacts m r) (rfacts m1 r)) hs).
 
 Definition rs_add_all_c (l : list rel) (D : rset) : nat :=
-  fold_c (fun s x => 1 + sadd_c (VStr x) s) (fun s x => ValueSet.add (VStr x) s) l D.
+  fold_c (fun s x => 1 + sadd_c (VStr x) s) (fun s x => RSet.add (VStr x) s) l D.
 
 Definition chs (m m1 : rmap) (sp : splan) : list rel :=
   filter (fun r => negb (facts_eqb (rfacts m r) (rfacts m1 r))) (sp_heads sp).

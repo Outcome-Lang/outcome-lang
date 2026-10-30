@@ -4,7 +4,8 @@
     property, key, answer, liveness and flow checks, and their cached forms
     from [Cache.v]), one reaction ([tick]) and the ways of running it that are
     proved to compute the same thing (the incremental tick through its carried
-    state, [IncrState.ist_tick]; parallel and partition-local ticks,
+    state, [IncrState.ist_tick], on relation ids once a tick has run ([IdMap]);
+    parallel and partition-local ticks,
     [Parallel.v], [Partition.v], [PLocal.v]), the outcome monitors, the
     platform's input facts and wire format, and replication ([share_all],
     [conn_sync] and the rest of [Replica.v] and [Share.v]). The list at the
@@ -36,12 +37,17 @@
     [str_rewrite] (character-wise rewriting, defined over character lists) runs
     as a buffer loop; it is used by [escape] and by the [lower] and [upper]
     built-ins; [runtime/test/escape_agrees.ml] checks [escape] against the
-    list-based [escape_ref] on random strings. [Props.refute_fuel], a
+    list-based [escape_ref] on random strings. The byte-string built-ins
+    ([Expr.str_slice], [str_slice_chars], [str_byte], [str_of_byte], [str_find], [str_splits],
+    [str_repeat], defined on byte lists) run as OCaml string operations;
+    [runtime/test/bytes_agrees.ml] checks each against its list-based
+    definition ([slice_l], [cslice_l], [byte_l], [of_byte_l], [find_l], [split_l],
+    [repeat_l]). [Props.refute_fuel], a
     constant in Rocq, runs as a mutable budget (see its realization below). *)
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck.
+From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen.
 
 Extraction Language OCaml.
 
@@ -87,6 +93,81 @@ Extract Constant url_dec =>
      done;
      Buffer.contents b)".
 
+(* The byte-string built-ins ([Expr.v]: [slice], [byte], [from_byte],
+   [find], [split], [repeat]) as OCaml's own string operations, instead of
+   the definitions' byte lists. Integer arguments are exact (Zarith), so they
+   are compared as big integers before any becomes an OCaml int; every int
+   computed is at most the string's length. [repeat] raises Out_of_memory
+   when its result could not be an OCaml string at all (the definition's
+   value has more than [Sys.max_string_length] bytes).
+   [runtime/test/bytes_agrees.ml] checks each against its definition. *)
+Extract Constant str_slice =>
+  "(fun s i n ->
+     let lo = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi = Big_int_Z.min_big_int (Big_int_Z.add_big_int i n) (Big_int_Z.big_int_of_int (String.length s)) in
+     if Big_int_Z.lt_big_int lo hi then
+       let lo = Big_int_Z.int_of_big_int lo in String.sub s lo (Big_int_Z.int_of_big_int hi - lo)
+     else """")".
+(* By characters: the byte offsets of character [max i 0] and of character
+   [i + n] (or the end), found by scanning the bytes that begin one. *)
+Extract Constant str_slice_chars =>
+  "(fun s i n ->
+     let len = String.length s in
+     let lo_t = Big_int_Z.max_big_int i Big_int_Z.zero_big_int in
+     let hi_t = Big_int_Z.add_big_int i n in
+     let lim = Big_int_Z.big_int_of_int (len + 1) in
+     if Big_int_Z.le_big_int hi_t lo_t || Big_int_Z.le_big_int lim lo_t then """" else
+     let lo_k = Big_int_Z.int_of_big_int lo_t in
+     let hi_k = if Big_int_Z.lt_big_int hi_t lim then Big_int_Z.int_of_big_int hi_t else len + 1 in
+     let cont c = let b = Char.code c in b >= 128 && b <= 191 in
+     let rec start k j cnt =
+       if j >= len then len
+       else if cont (String.get s j) then start k (j + 1) cnt
+       else if cnt = k then j else start k (j + 1) (cnt + 1) in
+     let lo = start lo_k 0 0 in
+     let hi = start (hi_k - lo_k) lo 0 in
+     String.sub s lo (hi - lo))".
+Extract Constant str_byte =>
+  "(fun s i ->
+     if Big_int_Z.sign_big_int i >= 0 && Big_int_Z.lt_big_int i (Big_int_Z.big_int_of_int (String.length s))
+     then Big_int_Z.big_int_of_int (Char.code (String.get s (Big_int_Z.int_of_big_int i)))
+     else Big_int_Z.big_int_of_int (-1))".
+Extract Constant str_of_byte =>
+  "(fun n ->
+     if Big_int_Z.sign_big_int n >= 0 && Big_int_Z.le_big_int n (Big_int_Z.big_int_of_int 255)
+     then String.make 1 (Char.chr (Big_int_Z.int_of_big_int n)) else """")".
+Extract Constant str_find =>
+  "(fun s sub from ->
+     let n = String.length s and m = String.length sub in
+     let start =
+       if Big_int_Z.sign_big_int from <= 0 then 0
+       else if Big_int_Z.le_big_int from (Big_int_Z.big_int_of_int n) then Big_int_Z.int_of_big_int from
+       else n + 1 in
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sub j && at i (j + 1)) in
+     let rec go i = if i + m > n then -1 else if at i 0 then i else go (i + 1) in
+     Big_int_Z.big_int_of_int (go start))".
+Extract Constant str_splits =>
+  "(fun s sep ->
+     let n = String.length s and m = String.length sep in
+     if m = 0 then [s] else
+     let rec at i j = j >= m || (String.get s (i + j) = String.get sep j && at i (j + 1)) in
+     let rec go start i acc =
+       if i + m > n then List.rev (String.sub s start (n - start) :: acc)
+       else if at i 0 then go (i + m) (i + m) (String.sub s start (i - start) :: acc)
+       else go start (i + 1) acc in
+     go 0 0 [])".
+Extract Constant str_repeat =>
+  "(fun s n ->
+     let m = String.length s in
+     if m = 0 || Big_int_Z.sign_big_int n <= 0 then """"
+     else if not (Big_int_Z.is_int_big_int n) || Big_int_Z.int_of_big_int n > Sys.max_string_length / m then raise Out_of_memory
+     else begin
+       let k = Big_int_Z.int_of_big_int n in
+       let b = Bytes.create (k * m) in
+       for j = 0 to k - 1 do Bytes.blit_string s 0 b (j * m) m done;
+       Bytes.unsafe_to_string b
+     end)".
+
 (* String length and the conversion of a length to an integer, as OCaml's
    own operations instead of the definitions' unary recursion (which would
    take time quadratic in the length, and stack linear in it). Strings are
@@ -125,6 +206,36 @@ Extraction Inline spend rbind.
    sound; off unless OL_IVM=1. *)
 Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
 
+(* [IncrState.ids_on]: whether a tick may carry the state on ids, read at each
+   tick; a sandboxed server clears it, so its ticks run on names, the
+   evaluator its tick bound covers. Any value is sound. *)
+Extract Inlined Constant ids_on => "(!Ol_budget.ids_on)".
+
+(* The generated program of a tick ([GirGen.ir_exec], defined as
+   [ir_exec_ref], the GIR semantics): when a compiled module printed from
+   this very program is linked ([runtime/gen/gir_hook.ml] holds the modules
+   by the program they were printed from, compared structurally), it runs
+   instead. TRUSTED (opt-in, OL_GEN only): the printed module computes
+   [ir_exec_ref] of its program, or raises [Bail], which gives [None]
+   (research_notes/codegen.md lists what the printer and its runtime
+   assume). *)
+Extract Constant ir_exec =>
+  "(fun p ins -> match Gir_hook.find Gir_hook.Exec (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
+
+(* The carried-state programs ([GirGen.genc]: step, load, dump), the same
+   way. TRUSTED as [ir_exec], and in one more way: the carried tables
+   ([ctabs]) a compiled load or step returns are that module's own OCaml
+   arrays (each wrapped with Gir_hook's mark), not [gv] values. Where a
+   list of tables came from is checked at each call (Gir_hook.step, dump):
+   wrapped tables go only to the compiled step and dump, [gv] tables only to
+   the GIR semantics, and a mixed list gives [None]. *)
+Extract Constant ir_step =>
+  "(fun p ins tabs -> Obj.obj (Gir_hook.step (Obj.repr p) (Obj.repr ins) (Obj.magic tabs) (fun () -> Obj.repr (ir_step_ref p ins tabs))))".
+Extract Constant ir_load =>
+  "(fun p ins -> Obj.obj (Gir_hook.load (Obj.repr p) (Obj.repr ins) (fun () -> Obj.repr (ir_load_ref p ins))))".
+Extract Constant ir_dump =>
+  "(fun p tabs -> Obj.obj (Gir_hook.dump (Obj.repr p) (Obj.magic tabs) (fun () -> Obj.repr (ir_dump_ref p tabs))))".
+
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16.
 
@@ -146,6 +257,7 @@ Extraction "runtime/core/oc_core.ml"
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
+  str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
   json_get jparse json_enc
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
@@ -153,4 +265,6 @@ Extraction "runtime/core/oc_core.ml"
   citick cplan_of plan_out compile_rule exec cbody
   fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
   an_scbs an_nb an_rb an_TB an_srules bevalN
-  ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c.
+  ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
+  gen gen_run gen_tick ir_exec_ref run_prog geval
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked.

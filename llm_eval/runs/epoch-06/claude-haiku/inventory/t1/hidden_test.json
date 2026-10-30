@@ -1,0 +1,194 @@
+{
+  "passed": 37,
+  "total": 37,
+  "proved": true,
+  "compiled": true,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": true,
+      "detail": "      proved: answers make#bad(rid) by answer_response(rid)\n       proved: answers incr(rid) by answer_response(rid)\n       proved: answers incr#bad(rid) by answer_response(rid)\n       proved: answers decr(rid) by answer_response(rid)\n       proved: answers decr#bad(rid) by answer_response(rid)\n       proved: answers removal(rid) by answer_response(rid)\n       proved: answers unrouted(rid) by answer_response(rid)\nproofs took 0.0 s of CPU; 321 proofs reused from earlier compiles, 188 checked now\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": true,
+      "detail": "nswers incr#bad(rid) by answer_response(rid)\n       proved: answers decr(rid) by answer_response(rid)\n       proved: answers decr#bad(rid) by answer_response(rid)\n       proved: answers removal(rid) by answer_response(rid)\n       proved: answers unrouted(rid) by answer_response(rid)\nproofs took 0.0 s of CPU; 321 proofs reused from earlier compiles, 0 checked now\ncreated /tmp/hidden.sqlite (0 state facts)\nparallel ticks: up to 8 at once (Parallel.commit_serial)\nlistening on http://localhost:8090\n"
+    },
+    {
+      "test": "states_key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "states_qty_prop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "list_empty",
+      "ok": true,
+      "detail": "200 ''"
+    },
+    {
+      "test": "create",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create2",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_max",
+      "ok": true,
+      "detail": "201 'created'"
+    },
+    {
+      "test": "create_exists",
+      "ok": true,
+      "detail": "409 'exists'"
+    },
+    {
+      "test": "bad_empty_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_long_name",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_neg",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_plus",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_lead_zero",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_junk",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_empty_qty",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_big",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "bad_missing",
+      "ok": true,
+      "detail": "400 'invalid item'"
+    },
+    {
+      "test": "list",
+      "ok": true,
+      "detail": "200 'banana 0\\ncherry 1000000\\nred apple 10\\n'"
+    },
+    {
+      "test": "get",
+      "ok": true,
+      "detail": "200 'red apple 10'"
+    },
+    {
+      "test": "get_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "add",
+      "ok": true,
+      "detail": "200 '15'"
+    },
+    {
+      "test": "add_too_many",
+      "ok": true,
+      "detail": "409 'too many'"
+    },
+    {
+      "test": "add_zero",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_junk",
+      "ok": true,
+      "detail": "400 'invalid amount'"
+    },
+    {
+      "test": "add_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "take",
+      "ok": true,
+      "detail": "200 '0'"
+    },
+    {
+      "test": "take_not_enough",
+      "ok": true,
+      "detail": "409 'not enough'"
+    },
+    {
+      "test": "take_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "unchanged_after_409",
+      "ok": true,
+      "detail": "200 'cherry 1000000'"
+    },
+    {
+      "test": "delete",
+      "ok": true,
+      "detail": "200 'deleted'"
+    },
+    {
+      "test": "delete_missing",
+      "ok": true,
+      "detail": "404 'not found'"
+    },
+    {
+      "test": "list_after",
+      "ok": true,
+      "detail": "200 'cherry 1000000\\nred apple 0\\n'"
+    },
+    {
+      "test": "get_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "post_404",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "test": "put_405",
+      "ok": true,
+      "detail": "405"
+    }
+  ],
+  "check_output": "ok: 25 relations, 47 rules in 17 strata (+4 next rules); verified checker accepted\nproved of the platform's inputs (theories/Platform.v):\n       segment(rid, pos, seg) => pos >= 0 && seg != \"\"\ninferred of views, and proved:\n       incr#bad(rid, name) => name != \"\"\n       decr#bad(rid, name) => name != \"\"\n       answer_response(rid, status, ctype, body) => ctype == \"text/plain; charset=utf-8\"\n       item#updated(name) => 0 < length(name) && length(name) <= 40\nproved for every run:\n  11   always item(n, q) => length(n) > 0 && length(n) <= 40 && q >= 0 && q <= 1000000.   (4 rules)\n  13   every listing fact is a GET /items request (route listing)   (1 rule)\n  13   every listing#bad fact is a GET /items request (route listing)   (0 rules)\n  14   every fetch fact is a GET /items/{name} request (route fetch)   (1 rule)\n  14   every fetch#bad fact is a GET /items/{name} request (route fetch)   (0 rules)\n  15   every make fact is a POST /items request (route make)   (1 rule)\n  15   every make#bad fact is a POST /items request (route make)   (2 rules)\n  16   every incr fact is a POST /items/{name}/add/{n} request (route incr)   (1 rule)\n  16   every incr#bad fact is a POST /items/{name}/add/{n} request (route incr)   (1 rule)\n  17   every decr fact is a POST /items/{name}/take/{n} request (route decr)   (1 rule)\n  17   every decr#bad fact is a POST /items/{name}/take/{n} request (route decr)   (1 rule)\n  18   every removal fact is a POST /items/{name}/delete request (route removal)   (1 rule)\n  18   every removal#bad fact is a POST /items/{name}/delete request (route removal)   (0 rules)\nkeys and answers:\n       proved: keep item: every item fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key item(name)\n       proved: key listing(rid)\n       proved: key listing()\n       proved: key fetch(rid)\n       proved: key fetch()\n       proved: key make(rid)\n       proved: key make()\n       proved: key incr(rid)\n       proved: key incr()\n       proved: key decr(rid)\n       proved: key decr()\n       proved: key removal(rid)\n       proved: key removal()\n       proved: key answer_response(rid)\n       proved: key response(rid)\n       proved: at most one odd_method fact per tick\n       proved: at most one route#any fact per tick\n       proved: at most one make#bad fact per tick\n       proved: at most one incr#bad fact per tick\n       proved: at most one decr#bad fact per tick\n       proved: at most one unrouted fact per tick\n       proved: key rows(rid)\n       proved: at most one listing#bad fact per tick\n       proved: at most one fetch#bad fact per tick\n       proved: at most one removal#bad fact per tick\n       proved: at most one item#deleted fact per tick\n       proved: answers request(rid) by response(rid)\n       proved: answers listing(rid) by answer_response(rid)\n       proved: answers fetch(rid) by answer_response(rid)\n       proved: answers make(rid) by answer_response(rid)\n       proved: answers make#bad(rid) by answer_response(rid)\n       proved: answers incr(rid) by answer_response(rid)\n       proved: answers incr#bad(rid) by answer_response(rid)\n       proved: answers decr(rid) by answer_response(rid)\n       proved: answers decr#bad(rid) by answer_response(rid)\n       proved: answers removal(rid) by answer_response(rid)\n       proved: answers unrouted(rid) by answer_response(rid)\nproofs took 0.0 s of CPU; 321 proofs reused from earlier compiles, 188 checked now\n"
+}

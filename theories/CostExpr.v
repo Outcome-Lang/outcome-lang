@@ -45,6 +45,7 @@ Definition uc (o : unop) (v : value) : nat :=
   | OLower, VStr s => 2 * String.length s
   | OUpper, VStr s => 2 * String.length s
   | OJoin, v => strs_c v
+  | OFromByte, _ | ORev, _ => match eval_unop o v with Some r => vbytes v + vbytes r | None => 0 end
   | _, _ => 0
   end.
 
@@ -60,6 +61,8 @@ Definition bc (o : binop) (x y : value) : nat :=
   | OEq, x, y => veq_c x y
   | OConcat, VStr s, VStr t => String.length s + String.length t
   | OPrefix, VStr s, VStr _ => String.length s
+  | OSlice, _, _ | OByte, _, _ | OFind, _, _ | OSplit, _, _ | ORepeat, _, _ | OSliceChars, _, _ =>
+      match eval_binop o x y with Some r => vbytes x + vbytes y + vbytes r | None => 0 end
   | _, _, _ => 0
   end.
 
@@ -113,6 +116,7 @@ Qed.
 Lemma uc_costs : forall o v, costs (unop_b o v) (eval_unop o v) (uc o v).
 Proof.
   intros o v. destruct o.
+  12, 13: unfold unop_b, uc, opu; destruct (eval_unop _ v); [eapply costs_eq; [cstep; cstep | lia] | cstep].
   6: { (* join *)
     pose proof (strs_c_costs v) as Hk. unfold unop_b, eval_unop, uc. cbv beta iota.
     destruct (strs_of v) as [l|] eqn:E.
@@ -125,6 +129,7 @@ Qed.
 Lemma bc_costs : forall o x y, costs (binop_b o x y) (eval_binop o x y) (bc o x y).
 Proof.
   intros o x y. destruct o.
+  13, 14, 15, 16, 17, 18: unfold binop_b, bc, opb; destruct (eval_binop _ x y); [eapply costs_eq; [cstep; cstep | lia] | cstep].
   8: { (* equality *)
     unfold binop_b, eval_binop, bc. cbv beta iota.
     eapply costs_eq; [eapply rbind_some_costs; [exact (veq_c_costs x y) | cstep] | lia]. }

@@ -169,7 +169,7 @@ Definition ecands_c (e : option rentry) (sv : list value) (r : rel) (k : kref) :
   end.
 
 Lemma ecands_sub : forall m sv r k f, rm_wf m ->
-  In f (ecands (VMap.find (VStr r) m) sv r k) -> In f (rm_get m (VStr r)).
+  In f (ecands (RMap.find (VStr r) m) sv r k) -> In f (rm_get m (VStr r)).
 Proof.
   intros m sv r k f W H. rewrite ecands_find in H. unfold pcands in H.
   destruct (kval sv k) as [v|]; [| exact H].
@@ -177,10 +177,10 @@ Proof.
 Qed.
 
 Lemma ecands_length : forall m sv r k, rm_wf m ->
-  length (ecands (VMap.find (VStr r) m) sv r k) <= length (rm_get m (VStr r)).
+  length (ecands (RMap.find (VStr r) m) sv r k) <= length (rm_get m (VStr r)).
 Proof.
   intros m sv r k W. unfold ecands, rm_get.
-  destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; destruct (kval sv k); cbn [fst]; try lia.
+  destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; destruct (kval sv k); cbn [fst]; try lia.
   - rewrite (W _ _ _ E). apply kix_find_length.
   - apply filter_length_le.
 Qed.
@@ -257,13 +257,13 @@ Qed.
 
 Lemma rm_first_nodup : forall m r v, rm_wf m -> NoDup (rm_get m (VStr r)) -> NoDup (rm_first m (VPair (VStr r) v)).
 Proof.
-  intros m r v W H. unfold rm_first, rm_get in *. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in H.
+  intros m r v W H. unfold rm_first, rm_get in *. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in H.
   - rewrite (W _ _ _ E). apply kix_find_nodup, H.
   - apply NoDup_filter, H.
   - constructor.
 Qed.
 
-Lemma ecands_nodup : forall m sv r k, rm_wf m -> NoDup (rm_get m (VStr r)) -> NoDup (ecands (VMap.find (VStr r) m) sv r k).
+Lemma ecands_nodup : forall m sv r k, rm_wf m -> NoDup (rm_get m (VStr r)) -> NoDup (ecands (RMap.find (VStr r) m) sv r k).
 Proof.
   intros m sv r k W H. rewrite ecands_find. unfold pcands. destruct (kval sv k) as [v|]; [apply rm_first_nodup; assumption | exact H].
 Qed.
@@ -559,10 +559,10 @@ Proof. intros X q. induction l as [|x l IH]; [reflexivity |]. cbn [filter length
 
 Lemma cands_le2 : forall kz m sv r k v, rm_wf m -> NoDup (rm_get m (VStr r)) -> kfun kz m -> In [0] (kz r) ->
   (forall f, In f (rm_get m (VStr r)) -> fst f = r) -> kval sv k = Some v ->
-  length (ecands (VMap.find (VStr r) m) sv r k) <= 2.
+  length (ecands (RMap.find (VStr r) m) sv r k) <= 2.
 Proof.
   intros kz m sv r k v W Hnd Hkf HK Hr Hv.
-  set (cs := ecands (VMap.find (VStr r) m) sv r k).
+  set (cs := ecands (RMap.find (VStr r) m) sv r k).
   assert (Nd : NoDup cs) by (apply ecands_nodup; assumption).
   assert (Hc : forall f, In f cs -> In f (rm_get m (VStr r)) /\ first_key f = VPair (VStr r) v).
   { intros f Hf. unfold cs in Hf. rewrite ecands_find in Hf. unfold pcands in Hf. rewrite Hv in Hf.
@@ -922,14 +922,14 @@ Section Bound.
         vlsize (snd f) <= beval sg (sz r).
 
   Lemma ecands_c_le : forall KS m sv r k, mbd KS m -> cfits cols sg m -> In (VStr r) KS -> length sv <= K ->
-    ecands_c (VMap.find (VStr r) m) sv r k <= beval sg (EC r).
+    ecands_c (RMap.find (VStr r) m) sv r k <= beval sg (EC r).
   Proof.
     intros KS m sv r k [Hk [W [HM Hb]]] Hcf Hr Hkv.
     assert (Hkc : kval_c sv k <= K + 1) by (unfold kval_c; destruct k; lia).
     unfold ecands_c, EC, FZ. cbn [beval].
     destruct (Hb r) as [Hn Hf]. unfold rm_get in Hn, Hf.
     destruct (kval sv k) as [v|]; [| lia].
-    destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, Hf; [| | lia].
+    destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, Hf; [| | lia].
     - rewrite (W _ _ _ E).
       assert (Hv : forall f, In f fs -> vsize (first_key f) <= 3 + L + beval sg (flat (cols r 0))).
       { intros f Hin. destruct (Hf f Hin) as [Ef [HA [HL HZ]]]. rewrite <- Ef in HL. apply first_key_size0; [exact HL |].
@@ -984,7 +984,7 @@ Section Bound.
         pose proof (ccols_length ps cx) as Lc. rewrite Hc in Lc. cbn [snd] in Lc.
         destruct (Hrel r) as [Hn Hf].
         pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)) as He.
-        set (cs := ecands (VMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
+        set (cs := ecands (RMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
         assert (Lcs : length cs <= beval sg (ct r)) by (eapply Nat.le_trans; [apply ecands_length; exact W | exact Hn]).
         assert (Hcs : forall f, In f cs -> In f (rm_get m (VStr r))) by (intros f Hin; eapply ecands_sub; eauto).
         (* each candidate: only one that matches goes on *)
@@ -1138,7 +1138,7 @@ Section Bound.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
         destruct (Hrel r) as [Hn Hf].
         pose proof (ecands_c_le KS m sv r (ckey rels cx r ps) Hm Hcf (HKS r (or_introl eq_refl)) ltac:(lia)) as He.
-        set (cs := ecands (VMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
+        set (cs := ecands (RMap.find (VStr r) m) sv r (ckey rels cx r ps)) in *.
         assert (Lcs : length cs <= beval sg (ct r)) by (eapply Nat.le_trans; [apply ecands_length; exact W | exact Hn]).
         assert (Hcs : forall f, In f cs -> In f (rm_get m (VStr r))) by (intros f Hin; eapply ecands_sub; eauto).
         destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd Hkf Hcf (fun r' Hr' => HKS r' (or_intror Hr')) Hz Hcsf ltac:(lia)

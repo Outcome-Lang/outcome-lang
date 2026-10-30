@@ -26,7 +26,9 @@
     - [reach_keys]: the same for every run of the platform: every reachable
       state has the state's keys (the initial state is checked, each tick
       keeps them), and every tick from one has the keys of views and
-      outputs. *)
+      outputs.
+    - [enum_shape_unique], [same_pos_hyps_hold]: in [enumerate], a position
+      determines its element, also across the two rules of a pair. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia Arith.
 From OC Require Import Types Order Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal.
@@ -1300,6 +1302,282 @@ Proof.
     simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
+(** *** A position in [enumerate] determines its element
+
+    [(k, x) in enumerate(l)] is [el in E], [k = el.0] and [x = el.1] in the
+    core, where [E] is [enumerate]'s fold ([enum_shape]: a right fold that
+    counts down from the list's length, consing [(position, element)] onto
+    its list). The positions in a list it makes are distinct
+    ([enum_shape_unique]). So two solutions that read the same list (the
+    variables [E] reads are equal) and have equal positions have the same
+    element, and the same parts of it ([same_pos_hyps_hold]), although the
+    checker knows nothing else about an element. *)
+
+(** No two elements of [L] are pairs with the same first part and different
+    second parts. *)
+Definition pos_unique (L : value) : Prop :=
+  forall p a b, In (VPair p a) (elems L) -> In (VPair p b) (elems L) -> a = b.
+
+(** [enumerate]'s step: [(acc.0 - 1, (acc.0, x) :: acc.1)]. *)
+Definition enum_step (x a : string) : expr :=
+  EPair (EBin OSub (EFst (EVar a)) (EConst (VInt 1) TInt))
+        (ECons (EPair (EFst (EVar a)) (EVar x)) (ESnd (EVar a))).
+
+(** [let ... in (fold l from (i, nil) with (x, a) => enum_step x a).1]. *)
+Fixpoint enum_shape (e : expr) : bool :=
+  match e with
+  | ELet _ _ b => enum_shape b
+  | ESnd (EFold _ (EPair _ (ENil _)) x a b) =>
+      negb (String.eqb x a) && (if expr_eq_dec b (enum_step x a) then true else false)
+  | _ => false
+  end.
+
+(** What the fold keeps: a counter below every position in its list. *)
+Definition enum_inv (v : value) : Prop :=
+  exists c L, v = VPair c L /\ pos_unique L /\
+    forall w, In w (elems L) -> exists z q u, c = VInt z /\ w = VPair (VInt q) u /\ (z < q)%Z.
+
+Lemma enum_step_inv : forall E x a h va v, String.eqb x a = false -> enum_inv va ->
+  eval ((x, h) :: (a, va) :: E) (enum_step x a) = Some v -> enum_inv v.
+Proof.
+  intros E x a h va v Hxa [c [L [-> [HU HB]]]] Hv.
+  assert (Hax : String.eqb a x = false) by (rewrite String.eqb_sym; exact Hxa).
+  simpl in Hv. rewrite Hax, String.eqb_refl, String.eqb_refl in Hv.
+  destruct c as [| | z | | | | | |]; simpl in Hv; try discriminate.
+  injection Hv as <-.
+  exists (VInt (z - 1)), (VCons (VPair (VInt z) h) L). split; [reflexivity |]. split.
+  - intros p a1 b1 H1 H2. simpl in H1, H2.
+    destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
+    + injection E1 as <- <-. injection E2 as E2. exact E2.
+    + injection E1 as <- <-. destruct (HB _ H2) as [z' [q [u [Ez [Ew Hq]]]]].
+      injection Ez as <-. injection Ew as <- _. lia.
+    + injection E2 as <- <-. destruct (HB _ H1) as [z' [q [u [Ez [Ew Hq]]]]].
+      injection Ez as <-. injection Ew as <- _. lia.
+    + exact (HU p a1 b1 H1 H2).
+  - intros w Hw. simpl in Hw. destruct Hw as [<- | Hw].
+    + exists (z - 1)%Z, z, h. split; [reflexivity |]. split; [reflexivity | lia].
+    + destruct (HB _ Hw) as [z' [q [u [Ez [Ew Hq]]]]]. injection Ez as <-.
+      exists (z - 1)%Z, q, u. split; [reflexivity |]. split; [exact Ew | lia].
+Qed.
+
+Lemma enum_fold_inv : forall E l i0 t x a v, String.eqb x a = false ->
+  eval E (EFold l (EPair i0 (ENil t)) x a (enum_step x a)) = Some v -> enum_inv v.
+Proof.
+  intros E l i0 t x a v Hxa Hv. cbn [eval] in Hv.
+  destruct (eval E l) as [vl|]; [| discriminate].
+  destruct (eval E i0) as [vi|]; [| discriminate].
+  revert v Hv. induction vl; intros v Hv; try discriminate.
+  - injection Hv as <-. exists vi, VNil. split; [reflexivity |]. split.
+    + intros p a1 b1 [].
+    + intros w [].
+  - destruct ((fix go (v : value) : option value :=
+                 match v with
+                 | VNil => Some (VPair vi VNil)
+                 | VCons h t => match go t with
+                                | Some va => eval ((x, h) :: (a, va) :: E) (enum_step x a)
+                                | None => None
+                                end
+                 | _ => None
+                 end) vl2) as [va|] eqn:Hgo; [| discriminate].
+    exact (enum_step_inv E x a vl1 va v Hxa (IHvl2 va eq_refl) Hv).
+Qed.
+
+Lemma enum_shape_cases : forall e, enum_shape e = true ->
+  (exists y a b, e = ELet y a b /\ enum_shape b = true) \/
+  (exists l i0 t x a, e = ESnd (EFold l (EPair i0 (ENil t)) x a (enum_step x a)) /\ String.eqb x a = false).
+Proof.
+  intros e H. destruct e; try discriminate H.
+  - right. destruct e; try discriminate H.
+    destruct e2; try discriminate H. destruct e2_2; try discriminate H.
+    cbn [enum_shape] in H. apply andb_true_iff in H as [H1 H2]. apply negb_true_iff in H1.
+    destruct (expr_eq_dec e3 (enum_step x acc)) as [-> | _]; [| discriminate].
+    eexists _, _, _, _, _. split; [reflexivity | exact H1].
+  - left. eauto.
+Qed.
+
+Theorem enum_shape_unique : forall e E v, enum_shape e = true -> eval E e = Some v -> pos_unique v.
+Proof.
+  induction e; intros E0 v0 Hs Hv;
+    destruct (enum_shape_cases _ Hs) as [[y' [a' [b' [Ee Hb]]]] | [l' [i' [t' [x' [a' [Ee Hxa]]]]]]];
+    try discriminate Ee.
+  - (* ESnd *) injection Ee as ->.
+    remember (EFold l' (EPair i' (ENil t')) x' a' (enum_step x' a')) as f eqn:Hf. cbn [eval] in Hv. subst f.
+    destruct (eval E0 (EFold l' (EPair i' (ENil t')) x' a' (enum_step x' a'))) as [w|] eqn:Hw; [| discriminate].
+    destruct (enum_fold_inv E0 l' i' t' x' a' w Hxa Hw) as [c [L [-> [HU _]]]].
+    injection Hv as <-. exact HU.
+  - (* ELet *) injection Ee as -> -> ->. cbn [eval] in Hv.
+    destruct (eval E0 a') as [va|]; [| discriminate]. exact (IHe2 _ _ Hb Hv).
+Qed.
+
+(** A chain of [.0] and [.1] from a variable. *)
+Fixpoint path_of (el : string) (e : expr) : option (list bool) :=
+  match e with
+  | EVar y => if String.eqb y el then Some [] else None
+  | EFst a => option_map (cons true) (path_of el a)
+  | ESnd a => option_map (cons false) (path_of el a)
+  | _ => None
+  end.
+
+Lemma path_of_eval : forall e1 e2 el1 el2 p s1 s2 v,
+  path_of el1 e1 = Some p -> path_of el2 e2 = Some p ->
+  lookup s1 el1 = Some v -> lookup s2 el2 = Some v -> eval s1 e1 = eval s2 e2.
+Proof.
+  induction e1; intros e2 el1 el2 p s1 s2 w0 H1 H2 L1 L2; cbn [path_of] in H1; try discriminate H1.
+  - destruct (String.eqb x el1) eqn:E; [| discriminate]. apply String.eqb_eq in E. subst x.
+    injection H1 as <-.
+    destruct e2; cbn [path_of] in H2; try discriminate H2;
+      [| destruct (path_of el2 e2); discriminate ..].
+    destruct (String.eqb x el2) eqn:E; [| discriminate]. apply String.eqb_eq in E. subst x.
+    cbn [eval]. rewrite L1, L2. reflexivity.
+  - destruct (path_of el1 e1) as [p1|] eqn:P1; [| discriminate]. injection H1 as <-.
+    destruct e2; cbn [path_of] in H2; try discriminate H2.
+    + destruct (String.eqb x el2); discriminate.
+    + destruct (path_of el2 e2) as [p2|] eqn:P2; [| discriminate]. injection H2 as ->.
+      cbn [eval]. rewrite (IHe1 e2 el1 el2 p1 s1 s2 w0 P1 P2 L1 L2). reflexivity.
+    + destruct (path_of el2 e2); discriminate.
+  - destruct (path_of el1 e1) as [p1|] eqn:P1; [| discriminate]. injection H1 as <-.
+    destruct e2; cbn [path_of] in H2; try discriminate H2.
+    + destruct (String.eqb x el2); discriminate.
+    + destruct (path_of el2 e2); discriminate.
+    + destruct (path_of el2 e2) as [p2|] eqn:P2; [| discriminate]. injection H2 as ->.
+      cbn [eval]. rewrite (IHe1 e2 el1 el2 p1 s1 s2 w0 P1 P2 L1 L2). reflexivity.
+Qed.
+
+(** The [x in e] literals of a body. *)
+Definition ins (ls : list literal) : list (string * expr) :=
+  flat_map (fun l => match l with LIn x e => [(x, e)] | _ => [] end) ls.
+
+Lemma ins_holds : forall P s ls x e, Forall (holds P s) ls -> In (x, e) (ins ls) ->
+  exists l v, eval s e = Some l /\ In v (elems l) /\ lookup s x = Some v.
+Proof.
+  intros P s ls x e Hf Hin. unfold ins in Hin. apply in_flat_map in Hin as [l [Hl Hx]].
+  rewrite Forall_forall in Hf. pose proof (Hf l Hl) as H.
+  destruct l as [r ps | r ps | y e' | e' | y e']; simpl in Hx; try contradiction.
+  destruct Hx as [E | []]. injection E as <- <-. exact H.
+Qed.
+
+(** The variables [e] reads, equal in both rules (as in [same_bind_hyps]). *)
+Definition vars_eq (G1 : ctx) (e : expr) : list (tm * tm) :=
+  map (fun xt => (TA (AV (fst xt)), TA (AW (fst xt)))) (restrict G1 e).
+
+Definition reads_same (G1 G2 : ctx) (e : expr) : bool :=
+  forallb (fun xt => match lookup G2 (fst xt) with Some t => ty_eqb t (snd xt) | None => false end)
+          (restrict G1 e)
+  && match typeof (restrict G1 e) e with Some _ => true | None => false end.
+
+Lemma vars_eq_eval : forall G1 G2 e V s1 s2,
+  env_ok G1 s1 -> env_ok G2 s2 ->
+  (forall x v, lookup s1 x = Some v -> V (AV x) = v) -> (forall x v, lookup s2 x = Some v -> V (AW x) = v) ->
+  reads_same G1 G2 e = true ->
+  Forall (fun ab => tsem V (fst ab) = tsem V (snd ab)) (vars_eq G1 e) ->
+  eval s1 e = eval s2 e.
+Proof.
+  intros G1 G2 e V s1 s2 HE1 HE2 Hs1 Hs2 Hr Heqs. unfold reads_same in Hr.
+  apply andb_true_iff in Hr as [Hg2 Ht].
+  destruct (typeof (restrict G1 e) e) as [t|] eqn:Hty; [| discriminate].
+  apply (eval_agree e (restrict G1 e) s1 s2 t Hty).
+  intros x tx Hx. apply lookup_in in Hx as Hin.
+  pose proof (proj1 (filter_In _ _ _) Hin) as [HinG1 _].
+  destruct (in_lookup _ _ _ HinG1) as [t1 Ht1]. destruct (HE1 x t1 Ht1) as [v1 [Hv1 _]].
+  rewrite forallb_forall in Hg2. specialize (Hg2 _ Hin). simpl in Hg2.
+  destruct (lookup G2 x) as [t2|] eqn:Ht2; [| discriminate].
+  destruct (HE2 x t2 Ht2) as [v2 [Hv2 _]].
+  rewrite Forall_forall in Heqs.
+  assert (Hq : In (TA (AV x), TA (AW x)) (vars_eq G1 e))
+    by (apply in_map_iff; exists (x, tx); auto).
+  specialize (Heqs _ Hq). simpl in Heqs. injection Heqs as Heqs.
+  rewrite (Hs1 x v1 Hv1), (Hs2 x v2 Hv2) in Heqs. rewrite Hv1, Hv2, Heqs. reflexivity.
+Qed.
+
+Definition at_eq (y1 y2 : string) : hf := HL (LTrue (TBin OEq (TA (AV y1)) (TA (AW y2)))).
+
+(** For [el1 in e] in the first rule and [el2 in e] in the second, [e] an
+    [enumerate], and positions [k1 = el1.0], [k2 = el2.0]: if [e] reads equal
+    variables and [k1 = k2], then [el1 = el2], and every [y1 = el1.p] equals
+    every [y2 = el2.p] (the same chain [p] of [.0] and [.1]). *)
+Definition same_pos_hyps (G1 G2 : ctx) (r1 r2 : rule) : list hf :=
+  let b1 := binds (body r1) in
+  let b2 := binds (body r2) in
+  flat_map (fun xe1 : string * expr => flat_map (fun xe2 : string * expr =>
+    let (el1, e) := xe1 in
+    let (el2, e2) := xe2 in
+    if expr_eq_dec e e2 then
+      if enum_shape e && reads_same G1 G2 e then
+        flat_map (fun kb1 : string * expr => flat_map (fun kb2 : string * expr =>
+          if expr_eq_dec (snd kb1) (EFst (EVar el1)) then
+            if expr_eq_dec (snd kb2) (EFst (EVar el2)) then
+              let pre := vars_eq G1 e ++ [(TA (AV (fst kb1)), TA (AW (fst kb2)))] in
+              implied pre (at_eq el1 el2) ::
+              flat_map (fun yb1 : string * expr => flat_map (fun yb2 : string * expr =>
+                match path_of el1 (snd yb1), path_of el2 (snd yb2) with
+                | Some p1, Some p2 =>
+                    if list_eq_dec Bool.bool_dec p1 p2 then
+                      if list_eq_dec Bool.bool_dec p1 [true] then [] (* the positions themselves *)
+                      else [implied pre (at_eq (fst yb1) (fst yb2))]
+                    else []
+                | _, _ => []
+                end) b2) b1
+            else []
+          else []) b2) b1
+      else []
+    else []) (ins (body r2))) (ins (body r1)).
+
+Lemma same_pos_hyps_hold : forall G1 G2 r1 r2 V s1 s2 P Q,
+  env_ok G1 s1 -> env_ok G2 s2 ->
+  (forall x v, lookup s1 x = Some v -> V (AV x) = v) -> (forall x v, lookup s2 x = Some v -> V (AW x) = v) ->
+  Forall (holds P s1) (body r1) -> Forall (holds Q s2) (body r2) ->
+  Forall (hf_holds V) (same_pos_hyps G1 G2 r1 r2).
+Proof.
+  intros G1 G2 r1 r2 V s1 s2 P Q HE1 HE2 Hs1 Hs2 Hb1 Hb2.
+  apply Forall_forall. intros h Hh. unfold same_pos_hyps in Hh.
+  apply in_flat_map in Hh as [[el1 e] [Hx1 Hh]]. apply in_flat_map in Hh as [[el2 e2] [Hx2 Hh]].
+  destruct (expr_eq_dec e e2) as [<- | _]; [| contradiction].
+  destruct (enum_shape e && reads_same G1 G2 e) eqn:Hsh; [| contradiction].
+  apply andb_true_iff in Hsh as [Hsh Hrs].
+  apply in_flat_map in Hh as [[k1 ek1] [Hk1 Hh]]. apply in_flat_map in Hh as [[k2 ek2] [Hk2 Hh]].
+  cbn [fst snd] in Hh.
+  destruct (expr_eq_dec ek1 (EFst (EVar el1))) as [-> | _]; [| contradiction].
+  destruct (expr_eq_dec ek2 (EFst (EVar el2))) as [-> | _]; [| contradiction].
+  set (pre := vars_eq G1 e ++ [(TA (AV k1), TA (AW k2))]) in Hh.
+  (* the two elements are equal when [pre] holds *)
+  destruct (ins_holds _ _ _ _ _ Hb1 Hx1) as [L1 [w1 [Hl1 [Hw1 Hv1]]]].
+  destruct (ins_holds _ _ _ _ _ Hb2 Hx2) as [L2 [w2 [Hl2 [Hw2 Hv2]]]].
+  assert (Hsame : Forall (fun ab => tsem V (fst ab) = tsem V (snd ab)) pre -> w1 = w2).
+  { intros Heqs. unfold pre in Heqs. apply Forall_app in Heqs as [Hvars Hk].
+    rewrite (vars_eq_eval G1 G2 e V s1 s2 HE1 HE2 Hs1 Hs2 Hrs Hvars), Hl2 in Hl1.
+    injection Hl1 as HL. subst L2.
+    destruct (binds_holds _ _ _ _ _ Hb1 Hk1) as [u1 [Hu1 Hlk1]].
+    destruct (binds_holds _ _ _ _ _ Hb2 Hk2) as [u2 [Hu2 Hlk2]].
+    cbn [eval] in Hu1, Hu2. rewrite Hv1 in Hu1. rewrite Hv2 in Hu2.
+    destruct w1 as [| | | | a1 b1 | | | |]; try discriminate Hu1.
+    destruct w2 as [| | | | a2 b2 | | | |]; try discriminate Hu2.
+    injection Hu1 as <-. injection Hu2 as <-.
+    inversion Hk as [| ab ? Hk0 _]. subst. cbn [fst snd tsem] in Hk0. injection Hk0 as Hk0.
+    rewrite (Hs1 _ _ Hlk1), (Hs2 _ _ Hlk2) in Hk0. subst a2.
+    rewrite (enum_shape_unique e s2 L1 Hsh Hl2 a1 b1 b2 Hw1 Hw2). reflexivity. }
+  assert (Hpre : Forall (fun ab => simple (fst ab) = true /\ simple (snd ab) = true) pre).
+  { unfold pre, vars_eq. apply Forall_app. split.
+    - apply Forall_forall. intros ab Hab. apply in_map_iff in Hab as [xt [<- _]]. split; reflexivity.
+    - constructor; [split; reflexivity | constructor]. }
+  destruct Hh as [<- | Hh].
+  - apply implied_holds; [exact Hpre |]. intros Heqs. rewrite <- (Hsame Heqs) in Hv2.
+    unfold at_eq, hf_holds, lit_holds. cbn [tsem]. rewrite (Hs1 _ _ Hv1), (Hs2 _ _ Hv2).
+    simpl. rewrite value_eqb_refl. reflexivity.
+  - apply in_flat_map in Hh as [[y1 ey1] [Hy1 Hh]]. apply in_flat_map in Hh as [[y2 ey2] [Hy2 Hh]].
+    cbn [fst snd] in Hh.
+    destruct (path_of el1 ey1) as [p1|] eqn:P1; [| contradiction].
+    destruct (path_of el2 ey2) as [p2|] eqn:P2; [| contradiction].
+    destruct (list_eq_dec Bool.bool_dec p1 p2) as [<- | _]; [| contradiction].
+    destruct (list_eq_dec Bool.bool_dec p1 [true]) as [_ | _]; [contradiction |].
+    destruct Hh as [<- | []].
+    apply implied_holds; [exact Hpre |]. intros Heqs. rewrite <- (Hsame Heqs) in Hv2.
+    destruct (binds_holds _ _ _ _ _ Hb1 Hy1) as [z1 [Hz1 Hly1]].
+    destruct (binds_holds _ _ _ _ _ Hb2 Hy2) as [z2 [Hz2 Hly2]].
+    rewrite (path_of_eval ey1 ey2 el1 el2 p1 s1 s2 w1 P1 P2 Hv1 Hv2), Hz2 in Hz1. injection Hz1 as <-.
+    unfold at_eq, hf_holds, lit_holds. cbn [tsem]. rewrite (Hs1 _ _ Hly1), (Hs2 _ _ Hly2).
+    simpl. rewrite value_eqb_refl. reflexivity.
+Qed.
+
 Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
@@ -1317,7 +1595,7 @@ Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) 
           ++ key_hyps K all
           ++ map (fun k => HL (LFalse (TA (AE k)))) (seq 0 (length negs))
           ++ inst_query_hyps all Qs ++ cover_hyps Qs ++ closure_hyps (length negs) cl
-          ++ same_col_hyps G1 G2 r1 r2 h2 ++ same_bind_hyps G1 G2 r1 r2)
+          ++ same_col_hyps G1 G2 r1 r2 h2 ++ same_bind_hyps G1 G2 r1 r2 ++ same_pos_hyps G1 G2 r1 r2)
          ++ [hor (map (fun i => LFalse (TBin OEq (TA (AH i)) (TA (AF h2 i)))) (seq 0 (length ts))) HF])
   | _, _, _ => Some []
   end.
@@ -1472,6 +1750,7 @@ Proof.
   - eapply closure_hyps_hold; eauto.
   - exact (same_col_hyps_hold G1 G2 r1 r2 h2 V s1 s2 vs1 vs2 HE1 HE2 Hs1 Hs2 He1 He2 (fun i => eq_refl) HVh).
   - exact (same_bind_hyps_hold G1 G2 r1 r2 V s1 s2 _ _ HE1 HE2 Hs1 Hs2 Hb1 Hb2).
+  - exact (same_pos_hyps_hold G1 G2 r1 r2 V s1 s2 _ _ HE1 HE2 Hs1 Hs2 Hb1 Hb2).
   - constructor; [| constructor]. apply hor_holds. left.
     pose proof (check_values_length _ _ Ht1) as L1. pose proof (check_values_length _ _ Ht2) as L2.
     destruct (nth_differs vs1 vs2 ltac:(lia) Hne) as [i [Hi Hd]].

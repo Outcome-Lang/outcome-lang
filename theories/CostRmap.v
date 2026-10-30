@@ -239,7 +239,7 @@ Definition rm_first_c (m : rmap) (k : value) : nat :=
   1 + match k with
       | VPair rk _ =>
           find_c rk m +
-          match VMap.find rk m with
+          match RMap.find rk m with
           | Some (_, Some ki) => kix_find_c k ki
           | Some (fs, None) => 1 + list_sum (map (fun f => 3 + vcmp_c (first_key f) k) fs)
           | None => 0
@@ -252,11 +252,11 @@ Definition rm_put_c (m : rmap) (kr : value * list fact) : nat :=
   rm_get_c m (fst kr) + length (snd kr) + 1 + add_c (fst kr) m.
 
 Definition build_rmap_c (d : db) : nat :=
-  key_runs_c (fun _ => 2) rel_key d + fold_c rm_put_c rm_put (key_runs rel_key d) (VMap.empty rentry).
+  key_runs_c (fun _ => 2) rel_key d + fold_c rm_put_c rm_put (key_runs rel_key d) (RMap.empty rentry).
 
 Definition rm_index1_c (m : rmap) (r : rel) : nat :=
   find_c (VStr r) m +
-  match VMap.find (VStr r) m with
+  match RMap.find (VStr r) m with
   | Some (fs, None) => build_kindex_c first_key fs + add_c (VStr r) m
   | _ => 1
   end.
@@ -301,7 +301,7 @@ Section Bounds.
     rm_first_c m (VPair rk v) <= MC + 3 * (n + 1) * (vsize (VPair rk v) + F + 5).
   Proof.
     intros m rk v n F Hk W Hr Hn HF. unfold rm_first_c. pose proof (find_mc m rk Hk Hr).
-    unfold rm_get in Hn, HF. destruct (VMap.find rk m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HF.
+    unfold rm_get in Hn, HF. destruct (RMap.find rk m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HF.
     - rewrite (W _ _ _ E). pose proof (kix_find_c_le first_key fs (VPair rk v)). nia.
     - assert (list_sum (map (fun f => 3 + vcmp_c (first_key f) (VPair rk v)) fs) <= length fs * (vsize (VPair rk v) + 3)).
       { rewrite <- list_sum_const. apply list_sum_le. intros f _. unfold vcmp_c. lia. }
@@ -326,8 +326,8 @@ Section Bounds.
 
   Lemma keys_in_index1 : forall m r, keys_in KS m -> keys_in KS (rm_index1 m r).
   Proof.
-    intros m r H. unfold rm_index1. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; try exact H.
-    apply keys_in_add; [exact H |]. apply H. apply VMapF.in_find_iff. rewrite E. discriminate.
+    intros m r H. unfold rm_index1. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; try exact H.
+    apply keys_in_add; [exact H |]. apply H. apply RMapF.in_find_iff. rewrite E. discriminate.
   Qed.
 
   Lemma keys_in_index : forall rels m, keys_in KS m -> keys_in KS (rm_index rels m).
@@ -353,7 +353,7 @@ Section Bounds.
     rm_index1_c m r <= 2 * MC + 3 * (n + 1) * (F + 6).
   Proof.
     intros m r n F H Hr Hn HF. unfold rm_index1_c. pose proof (find_mc m (VStr r) H (HKS _ Hr)).
-    unfold rm_get in Hn, HF. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HF; try lia.
+    unfold rm_get in Hn, HF. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst] in Hn, HF; try lia.
     pose proof (add_mc m (VStr r) H (HKS _ Hr)).
     assert (Hv : forall f, In f fs -> vsize (first_key f) <= F + 1).
     { intros f Hf. pose proof (HF f Hf) as Hs. unfold fsize, vlsize, first_key in *.
@@ -363,9 +363,9 @@ Section Bounds.
 
   Lemma rm_get_index1 : forall m r k, rm_get (rm_index1 m r) k = rm_get m k.
   Proof.
-    intros m r k. unfold rm_index1, rm_get. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; try reflexivity.
-    rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k) as [Ek|Ek]; [| reflexivity].
-    unfold VMap.E.eq, ValueOTF.eq in Ek. subst k. rewrite E. reflexivity.
+    intros m r k. unfold rm_index1, rm_get. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; try reflexivity.
+    rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [Ek|Ek]; [| reflexivity].
+    unfold RMap.E.eq, ValueOTF.eq in Ek. subst k. rewrite E. reflexivity.
   Qed.
 
   Lemma rm_get_index : forall rels m k, rm_get (rm_index rels m) k = rm_get m k.
@@ -388,8 +388,8 @@ Section Bounds.
 
   Lemma rm_wf_index1 : forall m r, rm_wf m -> rm_wf (rm_index1 m r).
   Proof.
-    intros m r W. unfold rm_index1. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
-    intros k fs' ki'. rewrite VMapF.add_o. destruct (VMap.E.eq_dec (VStr r) k).
+    intros m r W. unfold rm_index1. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:He; try exact W.
+    intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
     - intros E. injection E as <- <-. reflexivity.
     - apply W.
   Qed.
@@ -450,7 +450,7 @@ Qed.
 
 Lemma rm_get_merge_neq : forall m k fs k', k <> k' -> rm_get (rm_merge m (k, fs)) k' = rm_get m k'.
 Proof.
-  intros m k fs k' Hne. unfold rm_merge, rm_get. cbn [fst snd]. rewrite VMapF.add_neq_o; [reflexivity |].
+  intros m k fs k' Hne. unfold rm_merge, rm_get. cbn [fst snd]. rewrite RMapF.add_neq_o; [reflexivity |].
   intros E. apply Hne. exact E.
 Qed.
 
@@ -531,7 +531,7 @@ Section MapAdd.
     pose proof (key_runs_c_le (fun _ => 2) rel_key 2 L d (fun _ _ => le_n 2) (fun f Hin => HKS _ (Hr f Hin))).
     assert (Hk : forall k fs, In (k, fs) (key_runs rel_key d) -> In k KS).
     { intros k fs Hin. destruct (key_runs_keys rel_key d k fs Hin) as [g [_ [Hg Eg]]]. rewrite <- Eg. apply Hr, Hg. }
-    assert (Hc : fold_c rm_put_c rm_put (key_runs rel_key d) (VMap.empty rentry) <=
+    assert (Hc : fold_c rm_put_c rm_put (key_runs rel_key d) (RMap.empty rentry) <=
                  1 + list_sum (map (fun kr => 2 * MC KS L + 2 + length (snd kr)) (key_runs rel_key d))).
     { apply (fold_c_le (keys_in KS)); [| apply keys_in_empty].
       intros m [k fs] Hm Hin. split; [apply keys_in_put; [exact Hm | exact (Hk k fs Hin)] |].

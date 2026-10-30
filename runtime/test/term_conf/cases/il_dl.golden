@@ -1,0 +1,16 @@
+size 10 6
+cursor 0 4
+pendwrap 0
+alt 0
+region 0 5
+modes cursor=1 wrap=1 appcur=0 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "abcdefghij"
+row 1 ""
+row 2 "defghijklm"
+row 3 "ghijklmnop"
+row 4 ""
+row 5 ""
+sbcount 0

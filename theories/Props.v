@@ -315,7 +315,7 @@ Definition is_int (G : aenv) (t : tm) : bool :=
   match t with
   | TA a => match G a with Some TInt => true | _ => false end
   | TC (VInt _) => true
-  | TBin (OAdd | OSub | OMul | ODiv | OMod) _ _ => true
+  | TBin (OAdd | OSub | OMul | ODiv | OMod | OByte | OFind) _ _ => true
   | TUn (ONeg | OStrLen | OCharLen | OParseInt) _ => true
   | _ => false
   end.
@@ -330,7 +330,9 @@ Proof.
   - apply tsem_un in Ht as [va [_ Hv]].
     destruct o; try discriminate; destruct va; simpl in Hv; inversion Hv; eauto.
   - apply tsem_bin in Ht as [va [vb [_ [_ Hv]]]].
-    destruct o; try discriminate; destruct va, vb; simpl in Hv; inversion Hv; eauto.
+    destruct o; try discriminate; destruct va, vb; simpl in Hv;
+      repeat match goal with H : match ?x with _ => _ end = Some _ |- _ => destruct x; simpl in H; try discriminate H end;
+      inversion Hv; eauto.
   - discriminate.
 Qed.
 

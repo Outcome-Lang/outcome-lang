@@ -1,0 +1,47 @@
+size 70 12
+cursor 6 11
+pendwrap 0
+alt 0
+region 0 11
+modes cursor=1 wrap=1 appcur=0 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "23 ───────────────────────"
+row 1 "24 ────────────────────────"
+row 2 "25 ─────────────────────────"
+row 3 "26 ──────────────────────────"
+row 4 "27 ───────────────────────────"
+row 5 "28 ────────────────────────────"
+row 6 "29 ─────────────────────────────"
+row 7 ">>> \"x\" * 150"
+row 8 "'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+row 9 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+row 10 "xxxxxxxxxxx'"
+row 11 ">>> 12 +"
+sbcount 25
+sb 0 ">>> for i in range(30): print(i, \"─\" * i)"
+sb 1 "..."
+sb 2 "0"
+sb 3 "1 ─"
+sb 4 "2 ──"
+sb 5 "3 ───"
+sb 6 "4 ────"
+sb 7 "5 ─────"
+sb 8 "6 ──────"
+sb 9 "7 ───────"
+sb 10 "8 ────────"
+sb 11 "9 ─────────"
+sb 12 "10 ──────────"
+sb 13 "11 ───────────"
+sb 14 "12 ────────────"
+sb 15 "13 ─────────────"
+sb 16 "14 ──────────────"
+sb 17 "15 ───────────────"
+sb 18 "16 ────────────────"
+sb 19 "17 ─────────────────"
+sb 20 "18 ──────────────────"
+sb 21 "19 ───────────────────"
+sb 22 "20 ────────────────────"
+sb 23 "21 ─────────────────────"
+sb 24 "22 ──────────────────────"

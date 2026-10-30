@@ -1,0 +1,46 @@
+size 80 24
+cursor 1 23
+pendwrap 0
+alt 1
+region 0 23
+modes cursor=1 wrap=1 appcur=1 paste=0 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=1
+title ""
+bell 0
+reply ""
+row 0 "line  27: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 0 26-28 32:-1:-1
+row 1 "x"
+row 2 "line  28: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 2 26-28 32:-1:-1
+row 3 "xx"
+row 4 "line  29: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 4 26-28 32:-1:-1
+row 5 "xxx"
+row 6 "line  30: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 6 26-28 32:-1:-1
+row 7 "xxxx"
+row 8 "line  31: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 8 26-28 32:-1:-1
+row 9 "xxxxx"
+row 10 "line  32: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 10 26-28 32:-1:-1
+row 11 "xxxxxx"
+row 12 "line  33: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 12 26-28 32:-1:-1
+row 13 "xxxxxxx"
+row 14 "line  34: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 14 26-28 32:-1:-1
+row 15 "xxxxxxxx"
+row 16 "line  35: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 16 26-28 32:-1:-1
+row 17 "xxxxxxxxx"
+row 18 "line  36: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 18 26-28 32:-1:-1
+row 19 "xxxxxxxxxx"
+row 20 "line  37: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 20 26-28 32:-1:-1
+row 21 "xxxxxxxxxxx"
+row 22 "line  38: the quick brown fox jumps over the lazy dog xxxxxxxxxxxxxxxxxxxxxxxxxx"
+style 22 26-28 32:-1:-1
+row 23 ":"
+sbcount 0

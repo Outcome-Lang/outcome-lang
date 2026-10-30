@@ -1,0 +1,19 @@
+{
+  "passed": 0,
+  "total": 36,
+  "proved": false,
+  "compiled": false,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": false,
+      "detail": "/work/app.ol:10:36: expected a declaration or a rule but found :-\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": false,
+      "detail": "/work/app.ol:10:36: expected a declaration or a rule but found :-\n"
+    }
+  ],
+  "check_output": "/work/app.ol:10:36: expected a declaration or a rule but found :-\n"
+}

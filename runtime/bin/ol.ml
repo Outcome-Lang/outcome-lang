@@ -11,6 +11,9 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
+                                      "shell.html".) into one file the native host runs
+                                      (runtime/desktop: ol-desktop OUT.olapp)
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
      ol replay FILE LOG [--against OLD.ol]
@@ -531,6 +534,67 @@ let () =
       end;
       if List.mem "--strict" rest then strict file p;
       ignore (client_of ~strict_:(List.mem "--strict" rest) file p)
+  | _ :: "build" :: file :: out :: rest ->
+      (* a desktop app: compiled and proved here, once; the native host only runs it *)
+      let p = compile file in
+      summary ~cache:!cache_note p;
+      (* the host has no run-time monitors: every outcome must be proved *)
+      ignore rest;
+      strict file p;
+      let name, page, icon =
+        match p.Elab.desktop with
+        | Some d -> d
+        | None ->
+            Printf.eprintf "%s: not a desktop app (declare desktop \"name\" page \"shell.html\".)
+" file;
+            exit 1
+      in
+      let dir = Filename.dirname file in
+      let asset f =
+        let path = Filename.concat dir f in
+        try read_file path with Sys_error _ -> Printf.eprintf "%s: missing %s
+" file path; exit 1
+      in
+      (* the program its terminals run: compiled and proved here too *)
+      let terminal =
+        match p.Elab.terminal with
+        | None -> None
+        | Some f ->
+            let path =
+              if String.length f > 4 && String.sub f 0 4 = "std/" then
+                Filename.concat (Elab.std_dir ()) (String.sub f 4 (String.length f - 4))
+              else if Filename.is_relative f then Filename.concat dir f
+              else f
+            in
+            if not (Sys.file_exists path) then (Printf.eprintf "%s: missing %s\n" file path; exit 1);
+            let tp = compile path in
+            summary ~cache:!cache_note tp;
+            strict path tp;
+            Some (Server.client_artifact tp)
+      in
+      let app =
+        { Olart.app_name = name; client = Server.client_artifact p; page = asset page; terminal;
+          icon = (match icon with Some f -> asset f | None -> "");
+          widgets = List.map (fun w -> (w, asset w)) p.Elab.widgets;
+          state_props =
+            List.filter
+              (fun (r, (pr : Oc_core.prop)) ->
+                Oc_core.pf_pure pr.Oc_core.pbody
+                && (match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false))
+              p.Elab.props;
+          state_keys = p.Elab.state_keys }
+      in
+      let oc = open_out_bin out in
+      output_string oc (Olart.encode_app app);
+      close_out oc;
+      Printf.printf "wrote %s: desktop app %S (%d widgets); run it with ol-desktop %s
+" out name
+        (List.length app.Olart.widgets) out
+  | _ :: "fuzz" :: file :: rest ->
+      (* random event sequences, checking the program's stuck_* monitors (src/fuzz.ml) *)
+      let p = compile file in
+      let st = Fuzz.main (Fuzz.parse_args rest) ~file p in
+      if st.Fuzz.hits <> [] then exit 1
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -703,5 +767,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2

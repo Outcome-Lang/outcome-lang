@@ -1,0 +1,19 @@
+{
+  "passed": 0,
+  "total": 34,
+  "proved": false,
+  "compiled": false,
+  "results": [
+    {
+      "test": "check_strict",
+      "ok": false,
+      "detail": "/work/app.ol:39:38: unexpected character ';'\n"
+    },
+    {
+      "test": "server_starts",
+      "ok": false,
+      "detail": "/work/app.ol:39:38: unexpected character ';'\n"
+    }
+  ],
+  "check_output": "/work/app.ol:39:38: unexpected character ';'\n"
+}

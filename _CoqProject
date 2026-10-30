@@ -36,6 +36,7 @@ theories/IncrProof.v
 theories/Ivm.v
 theories/Plan.v
 theories/IvmTick.v
+theories/IdMap.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
@@ -54,6 +55,13 @@ theories/CostNext.v
 theories/CostIncr.v
 theories/CostAnalysis.v
 theories/CostCheck.v
+theories/Gir.v
+theories/GirFacts.v
+theories/GirGen.v
+theories/GirProof.v
+theories/GirCarried.v
+theories/GirInPlace.v
+theories/GirFrame.v
 examples/Examples.v
 examples/ServerProof.v
 extraction/Extract.v

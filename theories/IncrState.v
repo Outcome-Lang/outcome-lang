@@ -4,55 +4,74 @@
     [pstate] that stands for the current state ([pst_ok]), for a well-formed
     program and a well-typed state. This file packs everything that claim
     needs into one value, [ist]: the program's plan, the fuel, the state, and
-    (once an incremental tick has run) the [pstate] standing for that state.
-    An [ist] is only built by three functions:
+    (once an incremental tick has run) the carried state standing for that
+    state ([carry]). An [ist] is only built by three functions:
 
-    - [ist_new fuel p s]: the state [s] of program [p], with no [pstate] yet;
+    - [ist_new fuel p s]: the state [s] of program [p], with nothing carried;
     - [ist_with i s]: the state [s] instead of [i]'s (a parallel commit, a
-      restored state), same program and fuel, with no [pstate] yet;
+      restored state), same program and fuel, with nothing carried;
     - [ist_tick i inputs]: one reaction; its result carries the next state
-      and the [pstate] standing for it.
+      and what stands for it.
 
     Every [ist] they build satisfies [ist_ok] ([ist_built_ok]), and from one
     that does, [ist_tick] gives exactly [tick]'s next state and outputs
     ([ist_tick_spec]). So a server that keeps an [ist] as its current state,
     and builds it only with these functions, never needs to know which state
-    a [pstate] was made for: the [ist] says. A missing [pstate] is built (by
-    [pst_init]) when an incremental tick needs one, after checking at run
-    time what [itick_spec] assumes of the state: sorted and well-typed.
+    a carried value was made for: the [ist] says. A missing [pstate] is built
+    (by [pst_init]) when an incremental tick needs one, after checking at
+    run time what [itick_spec] assumes of the state: sorted and well-typed.
     Inputs are checked to be well-typed on every tick ([tick] keeps a
     well-typed state well-typed only for well-typed inputs); a tick that
-    fails a check is a full [tick]. *)
+    fails a check is a full [tick].
+
+    What is carried after a tick is either a [pstate] and the tick's final
+    map ([COld], as [IvmTick.citick_ivm] computes them), or, when strata are
+    re-evaluated rather than maintained ([ivm_enabled] off), the same maps
+    keyed by relation ids ([CId], [IdMap]): the next tick then runs on ids
+    ([IdMap.citick_go_id]), and its results agree with what [citick_ivm]
+    would compute from the [pstate] the id maps stand for
+    ([IdMap.citick_go_id_ag]); [ist_ok] keeps that [pstate] as a witness. *)
 
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap.
 Import ListNotations.
+
+(** What stands for the state between ticks. *)
+Inductive carry : Type :=
+| CNone
+| COld (ps : pstate) (P : option rmap)
+| CId (T : itab) (M : imap) (chd : list rel) (P : option imap).
 
 Record ist : Type := mk_ist {
   ist_cplan : cplan;           (* the incremental plan, strata compiled ([Plan.v]) *)
+  ist_icp : icplan;            (* the same on relation ids ([IdMap.v]) *)
   ist_fuel : nat;
   ist_wf : bool;               (* [wf_prog] of the plan's program *)
   ist_db : db;                 (* the state *)
-  ist_ps : option pstate;      (* standing for [ist_db], once there is one *)
-  ist_prev : option rmap       (* the final map of the tick that left [ist_ps] ([IvmTick]) *)
+  ist_c : carry                (* standing for [ist_db], once there is one *)
 }.
 
 Definition ist_plan (i : ist) : iplan := cp_ip (ist_cplan i).
 Definition ist_prog (i : ist) : prog := ip_prog (ist_plan i).
 
 Definition ist_new (fuel : nat) (p : prog) (s : db) : ist :=
-  mk_ist (cplan_of p) fuel (wf_prog p) s None None.
+  let cp := cplan_of p in mk_ist cp (icplan_of cp) fuel (wf_prog p) s CNone.
 
 Definition ist_with (i : ist) (s : db) : ist :=
-  mk_ist (ist_cplan i) (ist_fuel i) (ist_wf i) s None None.
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) s CNone.
 
-(** The [pstate] an incremental tick starts from, if one applies. *)
-Definition ist_start (i : ist) : option pstate :=
-  match ist_ps i with
-  | Some ps => Some ps
-  | None =>
+(** Whether something is carried. *)
+Definition ist_carried (i : ist) : bool := match ist_c i with CNone => false | _ => true end.
+
+(** The [pstate] (and previous final map) an incremental tick on names
+    starts from, if one applies. *)
+Definition ist_start (i : ist) : option (pstate * option rmap) :=
+  match ist_c i with
+  | COld ps Po => Some (ps, Po)
+  | CNone =>
       if ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)
-      then Some (pst_init (ist_db i)) else None
+      then Some (pst_init (ist_db i), None) else None
+  | CId _ _ _ _ => None
   end.
 
 (** A full [tick], when an incremental one does not apply. (A definition of
@@ -81,38 +100,85 @@ Proof.
   destruct (in_dec fact_eq_dec z s); destruct (in_dec fact_eq_dec z s'); tauto.
 Qed.
 
-(** The previous final map, when the carried [pstate] came from a tick. *)
-Definition ist_po (i : ist) : option rmap := match ist_ps i with Some _ => ist_prev i | None => None end.
+(** Whether a tick may carry the state on ids. Nothing here depends on its
+    value; off, every tick runs on names, the evaluator a sandbox's tick
+    bound covers ([CostCheck.sandbox_tick]). Extracted as a flag the server
+    clears in a sandbox. *)
+Parameter ids_on : bool.
+
+(** What to carry after a tick on names: the same maps on ids when the next
+    tick can run on them, else the [pstate] itself. *)
+Definition ist_carry (ic : icplan) (ps' : pstate) (P' : option rmap) : carry :=
+  match ps_dirty ps' with
+  | Some d =>
+      if negb ivm_enabled && ids_on && ic_ok ic then
+        let (T1, M1) := iconv (ic_T0 ic) (NMap.empty rentry) (ps_map ps') in
+        match P' with
+        | Some P => let (T2, P2) := iconv T1 (NMap.empty rentry) P in CId T2 M1 d (Some P2)
+        | None => CId T1 M1 d None
+        end
+      else COld ps' P'
+  | None => COld ps' P'
+  end.
+
+(** [itick_ok_c] for a carried state that came from a tick. *)
+Definition itick_ok_ci (cp : cplan) (inputs : db) : bool :=
+  ip_ok (cp_ip cp) && negb (existsb (fun r => rs_mem r (cp_hset cp)) (fact_rels inputs)).
+
+Lemma itick_ok_ci_eq : forall cp ps inputs ch, ps_dirty ps = Some ch -> itick_ok_ci cp inputs = itick_ok_c cp ps inputs.
+Proof. intros cp ps inputs ch H. unfold itick_ok_ci, itick_ok_c. rewrite H, andb_true_r. reflexivity. Qed.
 
 (** One reaction: the next carried state, the facts the state gained and
-    lost, and the outputs. Re-evaluated non-recursive strata are maintained
-    from the previous final map when there is one ([IvmTick.citick_ivm]). *)
+    lost, and the outputs. *)
 Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
   if db_okb (decls (ist_prog i)) inputs then
-    match ist_start i with
-    | Some ps =>
-        match citick_ivm (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs with
-        | Some (ps', adds, dels, outs, P') =>
-            Some (mk_ist (ist_cplan i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels) (Some ps') P', adds, dels, outs)
-        | None => None
+    match ist_c i with
+    | CId T M chd Po =>
+        if negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs then
+          match citick_go_id (ist_icp i) Po (ist_fuel i) T M chd inputs with
+          | Some (T', M', d', adds, dels, outs, Mf) =>
+              Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
+                      (CId T' M' d' (match Po with Some _ => Some Mf | None => None end)), adds, dels, outs)
+          | None => None
+          end
+        else ist_full i inputs
+    | _ =>
+        match ist_start i with
+        | Some (ps, Po) =>
+            match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
+            | Some (ps', adds, dels, outs, P') =>
+                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
+                        (ist_carry (ist_icp i) ps' P'), adds, dels, outs)
+            | None => None
+            end
+        | None => ist_full i inputs
         end
-    | None => ist_full i inputs
     end
   else ist_full i inputs.
 
 (** ** The invariant *)
 
-Definition ist_ok (i : ist) : Prop :=
-  ist_cplan i = cplan_of (ist_prog i) /\ ist_wf i = wf_prog (ist_prog i) /\
-  match ist_ps i with
-  | Some ps => wf_prog (ist_prog i) = true /\ db_ok (decls (ist_prog i)) (ist_db i) /\
-               pst_ok (ist_fuel i) (ist_prog i) ps (ist_db i)
-  | None => True
-  end /\
-  match ist_ps i with
-  | Some ps => keyed (ps_map ps) /\ match ist_prev i with Some P => cinv (ist_prog i) P ps | None => True end
-  | None => True
+(** A [pstate] (and previous final map) standing for [i]'s state. *)
+Definition ghost_ok (i : ist) (ps : pstate) (Po : option rmap) : Prop :=
+  wf_prog (ist_prog i) = true /\ db_ok (decls (ist_prog i)) (ist_db i) /\
+  pst_ok (ist_fuel i) (ist_prog i) ps (ist_db i) /\ keyed (ps_map ps) /\
+  match Po with Some P => cinv (ist_prog i) P ps | None => True end.
+
+(** Id maps standing for a [pstate] and previous final map. *)
+Definition id_ok (ic : icplan) (T : itab) (M : imap) (ps : pstate) (Po : option imap) (Pg : option rmap) : Prop :=
+  ivm_enabled = false /\ icplan_ok ic /\ tab_ok T /\ tab_ext (ic_T0 ic) T /\ iag T M (ps_map ps) /\ ibnd T M /\
+  pag T Po Pg.
+
+Definition carry_ok (i : ist) (c : carry) : Prop :=
+  match c with
+  | CNone => True
+  | COld ps Po => ghost_ok i ps Po
+  | CId T M chd Po => exists ps Pg, ghost_ok i ps Pg /\ ps_dirty ps = Some chd /\ id_ok (ist_icp i) T M ps Po Pg
   end.
+
+Definition ist_ok (i : ist) : Prop :=
+  ist_cplan i = cplan_of (ist_prog i) /\ ist_icp i = icplan_of (ist_cplan i) /\
+  ist_wf i = wf_prog (ist_prog i) /\ carry_ok i (ist_c i).
 
 Theorem ist_new_spec : forall fuel p s,
   ist_ok (ist_new fuel p s) /\ ist_prog (ist_new fuel p s) = p /\
@@ -122,20 +188,74 @@ Proof. intros fuel p s. repeat split. Qed.
 Theorem ist_with_spec : forall i s, ist_ok i ->
   ist_ok (ist_with i s) /\ ist_prog (ist_with i s) = ist_prog i /\
   ist_fuel (ist_with i s) = ist_fuel i /\ ist_db (ist_with i s) = s.
-Proof. intros i s [Hp [Hw _]]. unfold ist_ok, ist_with, ist_prog in *. cbn. repeat split; assumption. Qed.
+Proof. intros i s [Hp [Hi [Hw _]]]. unfold ist_ok, ist_with, ist_prog in *. cbn. repeat split; assumption. Qed.
 
-Lemma ist_start_ok : forall i ps, ist_ok i -> ist_start i = Some ps ->
-  wf_prog (ist_prog i) = true /\ db_ok (decls (ist_prog i)) (ist_db i) /\
-  pst_ok (ist_fuel i) (ist_prog i) ps (ist_db i) /\ keyed (ps_map ps) /\
-  match ist_po i with Some P => cinv (ist_prog i) P ps | None => True end.
+Lemma ist_start_ok : forall i ps Po, ist_ok i -> ist_start i = Some (ps, Po) -> ghost_ok i ps Po.
 Proof.
-  intros i ps [Hp [Hw [Hc Hx]]] Hs. unfold ist_start, ist_po in *. destruct (ist_ps i) as [ps0|].
-  - injection Hs as <-. destruct Hc as [H1 [H2 H3]]. destruct Hx as [K Hx].
-    split; [exact H1 |]. split; [exact H2 |]. split; [exact H3 |]. split; [exact K | exact Hx].
+  intros i ps Po [Hp [Hi [Hw Hc]]] Hs. unfold ist_start in Hs. destruct (ist_c i) as [| ps0 Po0 | T M chd P0] eqn:Ec.
   - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)) eqn:E; [| discriminate].
-    injection Hs as <-. apply andb_true_iff in E as [E Hdb]. apply andb_true_iff in E as [Hwf Hso].
+    injection Hs as <- <-. apply andb_true_iff in E as [E Hdb]. apply andb_true_iff in E as [Hwf Hso].
     split; [rewrite <- Hw; exact Hwf |]. split; [apply db_okb_ok, Hdb |].
     split; [apply pst_init_ok, sorted_b_sorted, Hso |]. split; [apply keyed_build_rmap | exact I].
+  - injection Hs as <- <-. exact Hc.
+  - discriminate.
+Qed.
+
+(** A tick on names from a [pstate] that stands for the state. *)
+Lemma old_step : forall i ps Po inputs, ist_ok i -> ghost_ok i ps Po -> db_okb (decls (ist_prog i)) inputs = true ->
+  match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
+  | Some (ps', adds, dels, outs, P') =>
+      tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = Some (apply_delta (ist_db i) adds dels, outs) /\
+      db_ok (decls (ist_prog i)) (apply_delta (ist_db i) adds dels) /\
+      pst_ok (ist_fuel i) (ist_prog i) ps' (apply_delta (ist_db i) adds dels) /\ keyed (ps_map ps') /\
+      match P' with Some P => cinv (ist_prog i) P ps' | None => True end /\
+      adds = fresh (apply_delta (ist_db i) adds dels) (ist_db i) /\ dels = fresh (ist_db i) (apply_delta (ist_db i) adds dels)
+  | None => tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = None
+  end.
+Proof.
+  intros i ps Po inputs [Hp _] [Hwf [Hdb [Hps [Kps HPo]]]] Hin.
+  pose proof (itick_spec (ist_fuel i) (ist_prog i) ps (ist_db i) inputs Hwf Hdb Hps) as Hi.
+  rewrite <- citick_eq in Hi.
+  rewrite <- (citick_ivm_eq (ist_prog i) Po (ist_fuel i) ps inputs HPo) in Hi.
+  pose proof (citick_ivm_keyed (ist_prog i) Po (ist_fuel i) ps inputs) as HK.
+  pose proof (citick_ivm_next (ist_prog i) Po (ist_fuel i) ps inputs) as HN.
+  rewrite <- Hp in Hi, HK, HN.
+  destruct (citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs) as [[[[[ps' adds] dels] outs] P']|]; [| exact Hi].
+  cbn [drop5] in Hi.
+  destruct Hi as [s' [Ht [Hps' [Ha Hd]]]].
+  assert (Wps : rm_wf (ps_map ps)) by exact (proj1 (proj2 Hps)).
+  specialize (HK ps' adds dels outs P' Wps Kps HPo eq_refl).
+  assert (Hdb' : apply_delta (ist_db i) adds dels = s').
+  { rewrite Ha, Hd. apply apply_delta_spec; [exact (proj1 Hps) | eapply tick_sorted'; exact Ht]. }
+  rewrite Hdb'. split; [exact Ht |].
+  split; [destruct (tick_sound _ _ _ _ _ _ Hwf Hdb (db_okb_ok _ _ Hin) Ht) as [H _]; exact H |].
+  split; [exact Hps' |]. split; [exact HK |]. split; [| split; assumption].
+  destruct P' as [P'|]; [| exact I]. exact (HN ps' adds dels outs P' Wps Kps HPo eq_refl).
+Qed.
+
+(** The carried value after a tick on names stands for the new state. *)
+Lemma ist_carry_ok : forall i ic ps' P', ist_icp i = ic -> ic = icplan_of (ist_cplan i) -> ghost_ok i ps' P' ->
+  carry_ok i (ist_carry ic ps' P').
+Proof.
+  intros i ic ps' P' Ei Hi G. subst ic. unfold ist_carry.
+  destruct (ps_dirty ps') as [d|] eqn:Hd; [| exact G].
+  destruct (negb ivm_enabled && ids_on && ic_ok (ist_icp i)) eqn:E; [| exact G].
+  apply andb_true_iff in E as [Eoff Eok]. apply andb_true_iff in Eoff as [Eoff _]. apply negb_true_iff in Eoff.
+  assert (Hic : icplan_ok (ist_icp i)) by (rewrite Hi in *; apply icplan_of_ok, Eok).
+  assert (HT0 : tab_ok (ic_T0 (ist_icp i))) by apply Hic.
+  pose proof (iconv_ag (ic_T0 (ist_icp i)) (NMap.empty rentry) (ps_map ps') HT0 (iag_empty _) (ibnd_empty _)) as C1.
+  destruct (iconv (ic_T0 (ist_icp i)) (NMap.empty rentry) (ps_map ps')) as [T1 M1]. destruct C1 as [Ht1 [G1 [HA1 B1]]].
+  destruct P' as [P|].
+  - pose proof (iconv_ag T1 (NMap.empty rentry) P Ht1 (iag_empty _) (ibnd_empty _)) as C2.
+    destruct (iconv T1 (NMap.empty rentry) P) as [T2 P2]. destruct C2 as [Ht2 [G2 [HA2 B2]]].
+    destruct (iag_grow T1 T2 M1 (ps_map ps') HA1 B1 G2) as [HA1' B1'].
+    exists ps', (Some P). split; [exact G |]. split; [exact Hd |].
+    split; [exact Eoff |]. split; [exact Hic |]. split; [exact Ht2 |].
+    split; [exact (tab_ext_trans _ _ _ (proj1 G1) (proj1 G2)) |]. split; [exact HA1' |]. split; [exact B1' |].
+    split; assumption.
+  - exists ps', None. split; [exact G |]. split; [exact Hd |].
+    split; [exact Eoff |]. split; [exact Hic |]. split; [exact Ht1 |]. split; [exact (proj1 G1) |].
+    split; [exact HA1 |]. split; [exact B1 | exact I].
 Qed.
 
 (** [ist_tick] computes [tick]: the same next state and outputs, the facts
@@ -161,30 +281,62 @@ Proof.
   { unfold ist_full. destruct (tick (ist_fuel i) (ist_prog i) (ist_db i) inputs) as [[s' outs]|] eqn:Ht; [| reflexivity].
     destruct (ist_with_spec i s' Hok) as [W [Wp [Wf Wd]]]. rewrite Wd.
     split; [reflexivity |]. split; [exact W |]. split; [exact Wp |]. split; [exact Wf |]. split; reflexivity. }
+  pose proof Hok as [Hp [Hi [Hw Hc]]].
+  (* a tick on names, from a pstate standing for the state *)
+  assert (Hold : forall ps Po, ghost_ok i ps Po -> db_okb (decls (ist_prog i)) inputs = true ->
+    match (match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
+           | Some (ps', adds, dels, outs, P') =>
+               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (apply_delta (ist_db i) adds dels)
+                       (ist_carry (ist_icp i) ps' P'), adds, dels, outs)
+           | None => None
+           end) with
+    | Some (i', adds, dels, outs) =>
+        tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = Some (ist_db i', outs) /\
+        ist_ok i' /\ ist_prog i' = ist_prog i /\ ist_fuel i' = ist_fuel i /\
+        adds = fresh (ist_db i') (ist_db i) /\ dels = fresh (ist_db i) (ist_db i')
+    | None => tick (ist_fuel i) (ist_prog i) (ist_db i) inputs = None
+    end).
+  { intros ps Po G Hin. pose proof (old_step i ps Po inputs Hok G Hin) as S.
+    destruct (citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs) as [[[[[ps' adds] dels] outs] P']|]; [| exact S].
+    destruct S as [Ht [Hdb' [Hps' [K' [HP' [Ha Hd]]]]]].
+    cbn [ist_db ist_prog ist_plan ist_cplan ist_fuel]. split; [exact Ht |].
+    split; [| split; [reflexivity | split; [reflexivity | split; assumption]]].
+    unfold ist_ok. cbn [ist_cplan ist_icp ist_wf ist_c]. unfold ist_prog, ist_plan in *. cbn [ist_cplan].
+    split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
+    apply ist_carry_ok; [reflexivity | cbn [ist_icp ist_cplan]; exact Hi |]. unfold ghost_ok, ist_prog, ist_plan. cbn [ist_cplan ist_db ist_fuel].
+    split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hps' |]. split; [exact K' | exact HP']. }
   unfold ist_tick. destruct (db_okb (decls (ist_prog i)) inputs) eqn:Hin; [| exact Hfull].
-  destruct (ist_start i) as [ps|] eqn:Hs; [| exact Hfull].
-  destruct (ist_start_ok i ps Hok Hs) as [Hwf [Hdb [Hps [Kps HPo]]]].
-  pose proof (itick_spec (ist_fuel i) (ist_prog i) ps (ist_db i) inputs Hwf Hdb Hps) as Hi.
-  destruct Hok as [Hp [Hw _]]. rewrite <- citick_eq in Hi.
-  rewrite <- (citick_ivm_eq (ist_prog i) (ist_po i) (ist_fuel i) ps inputs HPo) in Hi.
-  pose proof (citick_ivm_keyed (ist_prog i) (ist_po i) (ist_fuel i) ps inputs) as HK.
-  pose proof (citick_ivm_next (ist_prog i) (ist_po i) (ist_fuel i) ps inputs) as HN.
-  rewrite <- Hp in Hi, HK, HN.
-  destruct (citick_ivm (ist_cplan i) (ist_po i) (ist_fuel i) ps inputs) as [[[[[ps' adds] dels] outs] P']|]; [| exact Hi].
-  cbn [drop5] in Hi.
-  destruct Hi as [s' [Ht [Hps' [Ha Hd]]]].
-  assert (Wps : rm_wf (ps_map ps)) by exact (proj1 (proj2 Hps)).
-  specialize (HK ps' adds dels outs P' Wps Kps HPo eq_refl).
-  assert (Hdb' : apply_delta (ist_db i) adds dels = s').
-  { rewrite Ha, Hd. apply apply_delta_spec; [exact (proj1 Hps) | eapply tick_sorted'; exact Ht]. }
-  cbn [ist_db]. rewrite Hdb'.
-  split; [exact Ht |]. refine (conj _ (conj eq_refl (conj eq_refl (conj Ha Hd)))).
-  unfold ist_ok, ist_prog, ist_plan in *. cbn [ist_cplan ist_wf ist_ps ist_db ist_fuel ist_prev].
-  split; [exact Hp |]. split; [exact Hw |]. split.
-  - split; [exact Hwf |]. split; [| exact Hps'].
-    destruct (tick_sound _ _ _ _ _ _ Hwf Hdb (db_okb_ok _ _ Hin) Ht) as [H _]. exact H.
-  - split; [exact HK |]. destruct P' as [P'|]; [| exact I].
-    exact (HN ps' adds dels outs P' Wps Kps HPo eq_refl).
+  destruct (ist_c i) as [| ps0 Po0 | T M chd Po] eqn:Ec.
+  - destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| exact Hfull]. apply Hold; [apply (ist_start_ok i ps Po Hok Hs) | first [exact Hin | reflexivity]].
+  - destruct (ist_start i) as [[ps Po]|] eqn:Hs; [| exact Hfull]. apply Hold; [apply (ist_start_ok i ps Po Hok Hs) | first [exact Hin | reflexivity]].
+  - destruct (negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs) eqn:E; [| exact Hfull].
+    apply andb_true_iff in E as [_ Eok].
+    unfold carry_ok in Hc. destruct Hc as [ps [Pg [G [Hd Hid]]]].
+    pose proof Hid as [Hoff [Hic [Ht [Hx [HA [Hb HP]]]]]].
+    assert (Hcp : ic_cp (ist_icp i) = ist_cplan i) by (rewrite Hi; apply icplan_of_cp).
+    assert (Hrd : cp_rd (ic_cp (ist_icp i)) = readers_of (cp_strata (ic_cp (ist_icp i)))).
+    { rewrite Hcp, Hp. reflexivity. }
+    pose proof (citick_go_id_ag (ist_icp i) Po Pg (ist_fuel i) T M ps chd inputs Hoff Hic Hrd Hd Ht Hx HA Hb HP) as R.
+    rewrite Hcp in R.
+    pose proof (old_step i ps Pg inputs Hok G Hin) as S. unfold citick_ivm in S.
+    rewrite <- (itick_ok_ci_eq (ist_cplan i) ps inputs chd Hd), Eok in S.
+    destruct (citick_go_id (ist_icp i) Po (ist_fuel i) T M chd inputs) as [[[[[[[T' M'] d'] adds] dels] outs] Mf]|];
+      destruct (citick_go_ivm (ist_cplan i) Pg (ist_fuel i) ps inputs) as [[[[[ps' adds'] dels'] outs'] mf]|];
+      try contradiction; [| exact S].
+    destruct R as [Ht' [Hx' [HA' [Hb' [Hd' [-> [-> [-> [HAf Hbf]]]]]]]]].
+    destruct S as [Htk [Hdb' [Hps' [K' [HP' [Ha Hdl]]]]]].
+    cbn [ist_db ist_prog ist_plan ist_cplan ist_fuel]. split; [exact Htk |].
+    split; [| split; [reflexivity | split; [reflexivity | split; assumption]]].
+    unfold ist_ok. cbn [ist_cplan ist_icp ist_wf ist_c]. unfold ist_prog, ist_plan in *. cbn [ist_cplan].
+    split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
+    exists ps', (match Pg, ps_dirty ps with None, Some _ => None | _, _ => Some mf end).
+    rewrite Hd. split.
+    + unfold ghost_ok, ist_prog, ist_plan. cbn [ist_cplan ist_db ist_fuel].
+      split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hps' |]. split; [exact K' |].
+      rewrite Hd in HP'. exact HP'.
+    + split; [exact Hd' |]. split; [exact Hoff |]. split; [exact Hic |]. split; [exact Ht' |]. split; [exact Hx' |].
+      split; [exact HA' |]. split; [exact Hb' |].
+      destruct Po as [P|]; destruct Pg as [Pr|]; cbn [pag] in HP |- *; try contradiction; [split; assumption | exact I].
 Qed.
 
 (** ** Every carried state the three functions build satisfies the invariant *)

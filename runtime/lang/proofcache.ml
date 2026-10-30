@@ -52,10 +52,31 @@ let known (o : C.oblig) : (Digest.t * res option) =
   | Some (Fails (b, gave)) when b >= !Ol_budget.steps || not gave -> note k; (k, Some (Fails (b, gave)))
   | _ -> (k, None)
 
+(* OL_CACHE_TRACE=FILE: one line per obligation asked of the oracle, hit or
+   miss, with a short hash of each part of its slice (to see which part of a
+   missed obligation changed between two compiles) *)
+let trace_oc = match Sys.getenv_opt "OL_CACHE_TRACE" with Some f -> Some (open_out f) | None -> None
+let h x = String.sub (Digest.to_hex (Digest.string (Marshal.to_string x [ Marshal.No_sharing ]))) 0 8
+let trace (o : C.oblig) hit =
+  match trace_oc with
+  | None -> ()
+  | Some oc -> (
+      match o with
+      | C.OPair (d, i, k, defs, ks, r1, r2) ->
+          Printf.fprintf oc "%s pair %s %s r1=%s r2=%s D=%s I=%s K=%s defs=%s(%d) ks=%s\n%!"
+            (if hit then "hit" else "miss") r1.C.head
+            (h (r1, r2)) (h r1) (h r2) (h d) (h i) (h k) (h defs) (List.length defs) (h ks)
+      | C.OProp (d, i, r, pr) ->
+          Printf.fprintf oc "%s prop %s %s r=%s D=%s I=%s pr=%s\n%!" (if hit then "hit" else "miss") r.C.head
+            (h (r, pr)) (h r) (h d) (h i) (h pr)
+      | C.OAns _ -> Printf.fprintf oc "%s ans %s\n%!" (if hit then "hit" else "miss") (h o))
+
 (* The oracle: what an obligation comes out to, checking it with the
    verified checker unless it is known. *)
 let oracle (o : C.oblig) : bool option =
-  match known o with
+  let kn = known o in
+  if trace_oc <> None then trace o (snd kn <> None);
+  match kn with
   | _, Some Holds -> Some true
   | _, Some (Fails _) -> Some false
   | k, None ->

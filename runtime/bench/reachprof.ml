@@ -10,7 +10,7 @@ let () =
   let edges = List.concat (List.init n (fun k -> let i = k + 1 in
     (if i < n then [ ("edge", [ vint i; vint (i + 1) ]) ] else []) @ [ ("edge", [ vint i; vint ((i * 7 mod n) + 1) ]) ])) in
   let inputs = [ ("request", [ rid; vstr "GET"; vstr "/reach/1" ]); ("segment", [ rid; vint 0; vstr "reach" ]);
-                 ("segment", [ rid; vint 1; vstr "1" ]) ] in
+                 ("segment", [ rid; vint 1; vstr "1" ]); ("tick", [ rid ]) ] in
   let d = ref (C.add_facts inputs (C.add_facts edges [])) in
   List.iteri (fun i s ->
       let rounds = let rec go f = match C.saturate f s !d with Some _ -> f | None -> go (f + 1) in go 1 in

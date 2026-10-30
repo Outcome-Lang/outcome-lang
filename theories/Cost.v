@@ -165,9 +165,20 @@ Proof.
   - eexists. step. step. apply rbind_none_costs. exact Ht.
 Qed.
 
+Lemma opu_costs : forall o v, exists c, costs (opu o v) (eval_unop o v) c.
+Proof.
+  intros o v. unfold opu. destruct (eval_unop o v) as [r|]; eexists; [step; step | step].
+Qed.
+
+Lemma opb_costs : forall o x y, exists c, costs (opb o x y) (eval_binop o x y) c.
+Proof.
+  intros o x y. unfold opb. destruct (eval_binop o x y) as [r|]; eexists; [step; step | step].
+Qed.
+
 Lemma unop_b_costs : forall o v, exists c, costs (unop_b o v) (eval_unop o v) c.
 Proof.
   intros o v. destruct o.
+  12, 13: apply opu_costs.
   6: { (* join *)
     destruct (strs_of_b_costs v) as [k Hk]. unfold unop_b, eval_unop.
     cbv beta iota. destruct (strs_of v) as [l|] eqn:E; try rewrite E in Hk.
@@ -179,6 +190,7 @@ Qed.
 Lemma binop_b_costs : forall o x y, exists c, costs (binop_b o x y) (eval_binop o x y) c.
 Proof.
   intros o x y. destruct o.
+  13, 14, 15, 16, 17, 18: apply opb_costs.
   8: { (* equality *)
     destruct (veq_b_costs x y) as [k Hk]. unfold binop_b, eval_binop. cbv beta iota.
     eexists. eapply rbind_some_costs; [exact Hk |]. step. }

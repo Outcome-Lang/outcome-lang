@@ -63,18 +63,26 @@ let unop = function
   | C.OLower -> "lower"
   | C.OUpper -> "upper"
   | C.OCharLen -> "length"
+  | C.OFromByte -> "from_byte"
+  | C.ORev -> "rev"
 
 let binop = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
   | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
+  | C.OSliceChars -> "slice_chars"
 
 (* [un] and [bin] print an operation given its printed operands, the same way
    for expressions and terms. [OPrefix (a, b)]: [a] is a prefix of [b], which
    ol writes [starts_with(b, a)]. *)
 let un o a = match o with C.ONot | C.ONeg -> unop o ^ a | _ -> unop o ^ "(" ^ a ^ ")"
 
-let bin o a b = match o with C.OPrefix -> "starts_with(" ^ b ^ ", " ^ a ^ ")" | _ -> "(" ^ a ^ " " ^ binop o ^ " " ^ b ^ ")"
+let bin o a b =
+  match o with
+  | C.OPrefix -> "starts_with(" ^ b ^ ", " ^ a ^ ")"
+  | C.OSlice | C.OSliceChars | C.OByte | C.OFind | C.OSplit | C.ORepeat -> binop o ^ "(" ^ a ^ ", " ^ b ^ ")"
+  | _ -> "(" ^ a ^ " " ^ binop o ^ " " ^ b ^ ")"
 
 let rec expr = function
   | C.EVar x -> x

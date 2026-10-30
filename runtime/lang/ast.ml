@@ -88,6 +88,7 @@ and expr_desc =
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
   | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EWith of expr * (string * expr) list (* r with (title: "y"): r, some fields changed *)
   | EField of expr * string (* r.title *)
   | ENone of sty (* none<T> *)
   | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
@@ -118,6 +119,7 @@ type decl =
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DType of string * sty * pos (* [type point = (x: int, y: int).]: a name for a type, in this file *)
   | DUnion of string * (string * (string * sty) list) list * pos
       (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
   | DNominal of string * sty * expr option * pos
@@ -131,12 +133,19 @@ type decl =
   | DKeep of string * pos (* [keep R.] *)
   | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
   | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
+  | DOwn of string * string list * string * string list * string * pos
+      (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
+         columns, the declaration's text; an owned fact lives only while its owner does
+         (Elab.desugar_updates) *)
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
   | DLimit of string * int * pos (* [limit todo 1000.]: the state holds at most 1000 todo facts *)
   | DAnswers of string * string * (string * string) list * pos
+  | DAnswersElse of string * string * (string * string) list * head * pos
+      (* [answers request(rid) by response(rid), redirect(rid) else response(rid, 404, ...).]:
+         the default answer; [Elab.answers_else] turns it into ordinary declarations *)
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl
   | DMsg of bool * bool * string * (string * sty) list * pos
@@ -160,6 +169,9 @@ type decl =
   | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
+  | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
+  | DTerminal of string * pos (* [terminal "std/term.ol".]: the program a desktop app's terminals run *)
+      (* [desktop "name" page "shell.html".]: a desktop app (runtime/desktop), its name and page shell *)
   | DEventually of live_decl
   | DPort of string * bool * string * pos
       (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)

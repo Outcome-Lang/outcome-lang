@@ -447,21 +447,22 @@ Definition kix_find (k : value) (ix : kindex) : list fact :=
 (** *** Relation maps
 
     A relation map takes each relation [r] (as the key [VStr r], in a verified
-    AVL map) to its facts and, once some rule needs it, their first-key
-    index. *)
+    AVL map ordered by [Order.rk_cmp]: names by length first, so most
+    comparisons in a lookup do not read the names' characters) to its facts
+    and, once some rule needs it, their first-key index. *)
 
 Definition rentry : Type := (list fact * option kindex)%type.
-Definition rmap : Type := VMap.t rentry.
+Definition rmap : Type := RMap.t rentry.
 
 Definition rm_get (m : rmap) (k : value) : list fact :=
-  match VMap.find k m with Some e => fst e | None => [] end.
+  match RMap.find k m with Some e => fst e | None => [] end.
 
 (** The facts with first key [k]: through the relation's first-key index
     when it has one, else by a scan of its facts. *)
 Definition rm_first (m : rmap) (k : value) : list fact :=
   match k with
   | VPair rk _ =>
-      match VMap.find rk m with
+      match RMap.find rk m with
       | Some (_, Some ki) => kix_find k ki
       | Some (fs, None) => filter (fun f => value_eqb (first_key f) k) fs
       | None => []
@@ -471,14 +472,14 @@ Definition rm_first (m : rmap) (k : value) : list fact :=
 
 (** Adds a run of facts under a key (no copy when the key is new). *)
 Definition rm_put (m : rmap) (kr : value * list fact) : rmap :=
-  VMap.add (fst kr) (match rm_get m (fst kr) with [] => snd kr | old => snd kr ++ old end, None) m.
+  RMap.add (fst kr) (match rm_get m (fst kr) with [] => snd kr | old => snd kr ++ old end, None) m.
 
-Definition build_rmap (d : db) : rmap := fold_left rm_put (key_runs rel_key d) (VMap.empty rentry).
+Definition build_rmap (d : db) : rmap := fold_left rm_put (key_runs rel_key d) (RMap.empty rentry).
 
 (** Builds the first-key index of relation [r] if it has none yet. *)
 Definition rm_index1 (m : rmap) (r : rel) : rmap :=
-  match VMap.find (VStr r) m with
-  | Some (fs, None) => VMap.add (VStr r) (fs, Some (build_kindex first_key fs)) m
+  match RMap.find (VStr r) m with
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (build_kindex first_key fs)) m
   | _ => m
   end.
 
@@ -1092,7 +1093,7 @@ Fixpoint run_strata (fuel : nat) (ss : list (list rule)) (d : db) : option db :=
 
 (** Adds a sorted run of facts under a key, merged with the facts already there. *)
 Definition rm_merge (m : rmap) (kr : value * list fact) : rmap :=
-  VMap.add (fst kr) (fst (merge (snd kr) (rm_get m (fst kr))), None) m.
+  RMap.add (fst kr) (fst (merge (snd kr) (rm_get m (fst kr))), None) m.
 
 Definition rm_add (fs : db) (m : rmap) : rmap := fold_left rm_merge (key_runs rel_key (norm fs)) m.
 

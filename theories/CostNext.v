@@ -330,7 +330,7 @@ Definition next_step_q_c (qc : nplan -> nat) (q : nplan -> bool) (m : rmap) (nps
 
 Lemma rm_first_length : forall m r v, rm_wf m -> length (rm_first m (VPair (VStr r) v)) <= length (rm_get m (VStr r)).
 Proof.
-  intros m r v W. unfold rm_first, rm_get. destruct (VMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst]; try lia.
+  intros m r v W. unfold rm_first, rm_get. destruct (RMap.find (VStr r) m) as [[fs [ki|]]|] eqn:E; cbn [fst]; try lia.
   - rewrite (W _ _ _ E). apply kix_find_length.
   - apply filter_length_le.
 Qed.

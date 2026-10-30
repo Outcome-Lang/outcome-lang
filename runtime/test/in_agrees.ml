@@ -68,4 +68,54 @@ let () =
   (* recursion through x in e makes values, so it is rejected like x = e + 1 *)
   rejects "recursion through x in e"
     "input ev(rid: int)\nview n(x: int)\nn(0) :- ev(_).\nn(y) :- n(x), y in [x + 1].\n";
+  (* keys: a position in enumerate determines its element (Static.same_pos_hyps),
+     so two solutions with the same position in the same list have the same
+     element; an element of any other list is still unknown *)
+  let keyed =
+    {|use "std/text.ol".
+input tick(rid: int)
+state scanned(project: int, out: str)
+key scanned().
+state repo(id: int, project: int, path: str)
+view new_repo(id: int, project: int, path: str)
+new_repo(rid * 100 + k, p, x) :- scanned(p, out), (k, x) in enumerate(lines(out)), k >= 0, k < 100, tick(rid), rid > 0, x != "", not repo(rid * 100 + k, _, _).
+key new_repo(id).
+|}
+  in
+  (match Elab.compile ~file:"keyed.ol" keyed with
+   | _ -> ()
+   | exception Ast.Error (pos, m) -> fail "the key of a position in enumerate is not proved: %s: %s" (Ast.show_pos pos) m);
+  (* the same, with the parts of a pair element, in two rules *)
+  (match
+     Elab.compile ~file:"keyed2.ol"
+       {|input ev(rid: int)
+state rows(xs: list<(str, int)>)
+key rows().
+output o(rid: int, k: int, name: str, n: int)
+o(rid, k, a, b) :- ev(rid), rows(xs), (k, a, b) in enumerate(xs), k < 10.
+o(rid, k, a, b) :- ev(rid), rows(xs), (k, a, b) in enumerate(xs), k >= 10.
+key o(rid, k).
+|}
+   with
+   | _ -> ()
+   | exception Ast.Error (pos, m) -> fail "the key of a position in enumerate (two rules) is not proved: %s: %s" (Ast.show_pos pos) m);
+  (* a list of pairs that is not an enumerate may repeat a first part *)
+  rejects "a key on the first parts of any list of pairs"
+    "input ev(rid: int)
+state ps(xs: list<(int, str)>)
+key ps().
+output o(rid: int, k: int, x: str)
+o(rid, k, x) :- ev(rid), ps(xs), (k, x) in xs.
+key o(rid, k).
+";
+  (* the same position in two different lists *)
+  rejects "a key on positions in enumerates of different lists"
+    "use \"std/text.ol\".
+input ev(rid: int)
+state scanned(project: int, out: str)
+output o(rid: int, k: int, x: str)
+o(rid, k, x) :- ev(rid), scanned(_, out), (k, x) in enumerate(lines(out)).
+key o(rid, k).
+";
+  print_endline "in: keys from positions in enumerate are proved; ambiguous ones are not";
   print_endline "in: 300 random states: lines, enumerate and elements of lists give exactly their elements; misuses are compile errors"

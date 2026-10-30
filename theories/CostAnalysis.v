@@ -1026,8 +1026,8 @@ Proof. intros R l H x Hx. rewrite forallb_forall in H. apply mem_iff, H, Hx. Qed
 
 Lemma rm_get_out : forall KS (m : rmap) k, keys_in KS m -> ~ In k KS -> rm_get m k = [].
 Proof.
-  intros KS m k Hk Hn. unfold rm_get. destruct (VMap.find k m) as [[fs ki]|] eqn:E; [| reflexivity].
-  exfalso. apply Hn, Hk. apply VMapF.in_find_iff. rewrite E. discriminate.
+  intros KS m k Hk Hn. unfold rm_get. destruct (RMap.find k m) as [[fs ki]|] eqn:E; [| reflexivity].
+  exfalso. apply Hn, Hk. apply RMapF.in_find_iff. rewrite E. discriminate.
 Qed.
 
 Lemma find_decl_in : forall D x d, find_decl D x = Some d -> In d D.

@@ -1,6 +1,6 @@
 (tests
- (names cost_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks nominal_checks arith_checks route_checks requirements_checks limit_checks)
- (modules cost_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks nominal_checks arith_checks route_checks requirements_checks limit_checks)
+ (names cost_agrees bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks)
+ (modules cost_agrees bytes_agrees str_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks)
 
  (libraries oc_core zarith unix ollang olc))
 
@@ -33,3 +33,28 @@
  (build_if (>= %{ocaml_version} 5.0))
  (libraries unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
+
+; std/term.ol against xterm.js: the screens it ends with, case by case, as
+; the goldens in term_conf/cases say (term_conf/xterm_dump.js made them)
+(test
+ (name term_conform)
+ (modules term_conform)
+ (deps (source_tree term_conf))
+ (libraries oc_core ollang olc str))
+
+; printed GIR programs (runtime/gen) against the GIR semantics they are
+; printed from, and generated ticks against tick, on random states
+(test
+ (name gen_agrees)
+ (modules gen_agrees gen_t_ops gen_t_app gen_t_reach gen_t_report gen_t_rooms gen_t_timers gen_t_shop gen_t_csi)
+ (deps gen_ops.ol)
+ (libraries oc_core ollang olc girrt gir_hook zarith))
+
+(rule (targets gen_t_ops.ml) (action (run %{exe:../gen/olgen.exe} %{dep:gen_ops.ol} %{targets})))
+(rule (targets gen_t_app.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/app.ol %{targets})))
+(rule (targets gen_t_reach.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/reach.ol %{targets})))
+(rule (targets gen_t_report.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/suite/report.ol %{targets})))
+(rule (targets gen_t_rooms.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/rooms.ol %{targets})))
+(rule (targets gen_t_timers.ml) (action (run %{exe:../gen/olgen.exe} ../../../../bench/timers.ol %{targets})))
+(rule (targets gen_t_shop.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/shop/shop.ol %{targets})))
+(rule (targets gen_t_csi.ml) (action (run %{exe:../gen/olgen.exe} ../../../../examples/textproc/csi.ol %{targets})))

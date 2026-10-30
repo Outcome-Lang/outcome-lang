@@ -1,0 +1,25 @@
+size 60 15
+cursor 10 2
+pendwrap 0
+alt 0
+region 0 14
+modes cursor=1 wrap=1 appcur=0 paste=1 insert=0 origin=0 mouse=0 sgrmouse=0 focus=0 keypad=0
+title ""
+bell 0
+reply ""
+row 0 "bash-5.2# printf \"after clear\\n\""
+row 1 "after clear"
+row 2 "bash-5.2#"
+row 3 ""
+row 4 ""
+row 5 ""
+row 6 ""
+row 7 ""
+row 8 ""
+row 9 ""
+row 10 ""
+row 11 ""
+row 12 ""
+row 13 ""
+row 14 ""
+sbcount 0

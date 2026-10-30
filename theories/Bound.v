@@ -940,9 +940,16 @@ Proof.
     simpl; [lia |]. destruct (cont c); simpl; lia.
 Qed.
 
+(** The operations with a bound: not yet the byte-string ones and [rev]
+    (a rule that uses one has no bound, which a sandbox refuses). *)
+Definition uok (o : unop) : bool := match o with OFromByte | ORev => false | _ => true end.
+Definition bok (o : binop) : bool :=
+  match o with OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => false | _ => true end.
+
 (** The size and the cost of a unary operation, from its operand's size. *)
 Definition usize (o : unop) (s : bexp) : bexp :=
   match o with
+  | OFromByte | ORev => BC 0
   | ONot => BC 1
   | ONeg | OJoin | OLower | OUpper => s
   | OStrLen | OCharLen | OParseInt => BAdd s (BC 1)
@@ -953,6 +960,7 @@ Definition usize (o : unop) (s : bexp) : bexp :=
 
 Definition ucost (o : unop) (s : bexp) : bexp :=
   match o with
+  | OFromByte | ORev => BC 0
   | ONot | OStrLen => BC 0
   | ONeg | OJoin | OCharLen => s
   | OShow => BAdd (BC k_show1) (BMul (BC k_show) (BMul s s))
@@ -965,6 +973,7 @@ Definition bsize (o : binop) (s1 s2 : bexp) : bexp :=
   match o with
   | OAdd | OSub | OMul | ODiv | OMod | OConcat => BAdd s1 s2
   | OLt | OLe | OEq | OAnd | OOr | OPrefix => BC 1
+  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => BC 0
   end.
 
 Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
@@ -973,6 +982,7 @@ Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
   | OMul | ODiv | OMod => BAdd (BMul s1 s2) (BAdd s1 s2)
   | OEq | OPrefix => s1
   | OAnd | OOr => BC 0
+  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => BC 0
   end.
 
 Lemma show_cost_le : forall w, show_cost w <= k_show1 + k_show * (w * w).
@@ -983,11 +993,12 @@ Proof.
   intro n. unfold parse_cost, k16. change (4 * 4) with 16. pose proof (Nat.div_le_upper_bound n 16 n ltac:(lia) ltac:(lia)). nia.
 Qed.
 
-Lemma unop_le : forall o v s sg, vsize v <= beval sg s ->
+Lemma unop_le : forall o v s sg, uok o = true -> vsize v <= beval sg s ->
   costs_le (unop_b o v) (eval_unop o v) (beval sg (ucost o s)) /\
   (forall r, eval_unop o v = Some r -> vsize r <= beval sg (usize o s)).
 Proof.
-  intros o v s sg Hv. destruct o.
+  intros o v s sg Hu Hv. destruct o.
+  12, 13: discriminate Hu.
   6: { (* join *)
     pose proof (strs_of_b_le v) as Hk. unfold unop_b, eval_unop. cbv beta iota.
     split.
@@ -1021,11 +1032,12 @@ Proof.
     | match goal with |- context [upper ?t] => pose proof (upper_len t); lia end ].
 Qed.
 
-Lemma binop_le : forall o x y s1 s2 sg, vsize x <= beval sg s1 -> vsize y <= beval sg s2 ->
+Lemma binop_le : forall o x y s1 s2 sg, bok o = true -> vsize x <= beval sg s1 -> vsize y <= beval sg s2 ->
   costs_le (binop_b o x y) (eval_binop o x y) (beval sg (bcost o s1 s2)) /\
   (forall r, eval_binop o x y = Some r -> vsize r <= beval sg (bsize o s1 s2)).
 Proof.
-  intros o x y s1 s2 sg Hx Hy. destruct o.
+  intros o x y s1 s2 sg Hb Hx Hy. destruct o.
+  13, 14, 15, 16, 17, 18: discriminate Hb.
   8: { (* equality *)
     unfold binop_b, eval_binop. cbv beta iota. split.
     - eapply le_weaken; [eapply rbind_some_le; [exact (veq_b_le x y) | bstep] | cbn [vsize beval ucost usize bcost bsize]; lia].
@@ -1584,10 +1596,10 @@ Definition bshape (o : binop) (sa sd : shape) : shape :=
   | _, _, _ => SL (bsize o (flat sa) (flat sd))
   end.
 
-Lemma ushape_fits : forall o va sa w sg, fits sg va sa -> eval_unop o va = Some w -> fits sg w (ushape o sa).
+Lemma ushape_fits : forall o va sa w sg, uok o = true -> fits sg va sa -> eval_unop o va = Some w -> fits sg w (ushape o sa).
 Proof.
-  intros o va sa w sg Hf He. pose proof (fits_flat _ _ _ Hf) as F.
-  destruct (unop_le o va (flat sa) sg F) as [_ So].
+  intros o va sa w sg Hu Hf He. pose proof (fits_flat _ _ _ Hf) as F.
+  destruct (unop_le o va (flat sa) sg Hu F) as [_ So].
   destruct o; cbn [ushape]; try (apply So; exact He).
   - destruct sa as [b | a c | b | b e]; try (apply So; exact He).
     destruct va; try contradiction. cbn in He. injection He as <-. cbn [fits] in *. rewrite Z.abs_opp. exact Hf.
@@ -1597,11 +1609,11 @@ Proof.
     pose proof (char_count_le s). rewrite Z.abs_eq by lia. lia.
 Qed.
 
-Lemma bshape_fits : forall o va vd sa sd w sg, fits sg va sa -> fits sg vd sd -> eval_binop o va vd = Some w ->
+Lemma bshape_fits : forall o va vd sa sd w sg, bok o = true -> fits sg va sa -> fits sg vd sd -> eval_binop o va vd = Some w ->
   fits sg w (bshape o sa sd).
 Proof.
-  intros o va vd sa sd w sg Ha Hd He.
-  destruct (binop_le o va vd (flat sa) (flat sd) sg (fits_flat _ _ _ Ha) (fits_flat _ _ _ Hd)) as [_ So].
+  intros o va vd sa sd w sg Hb Ha Hd He.
+  destruct (binop_le o va vd (flat sa) (flat sd) sg Hb (fits_flat _ _ _ Ha) (fits_flat _ _ _ Hd)) as [_ So].
   assert (Hsl : fits sg w (SL (bsize o (flat sa) (flat sd)))) by (apply So; exact He).
   destruct o; destruct sa as [a1 | a1 a2 | a1 | a1 a2]; destruct sd as [d1 | d1 d2 | d1 | d1 d2]; cbn [bshape]; try exact Hsl;
     destruct va; try contradiction; destruct vd; try contradiction; cbn in He; injection He as <-; cbn [fits beval] in *.
@@ -1702,14 +1714,16 @@ Fixpoint ebound (n : nat) (G : list (string * shape)) (e : expr) : option (shape
   | EConst v _ => Some (shape_of v, BC 1)
   | EUn o a =>
       match ebound n G a with
-      | Some (sa, ca) => Some (ushape o sa, BAdd (BC 1) (BAdd ca (ucost o (flat sa))))
+      | Some (sa, ca) => if uok o then Some (ushape o sa, BAdd (BC 1) (BAdd ca (ucost o (flat sa)))) else None
       | None => None
       end
   | EBin o a d =>
       match ebound n G a, ebound n G d with
       | Some (sa, ca), Some (sd, cd) =>
-          Some (bshape o sa sd,
-                BAdd (BC 1) (BAdd ca (BAdd cd (bcost o (flat sa) (flat sd)))))
+          if bok o then
+            Some (bshape o sa sd,
+                  BAdd (BC 1) (BAdd ca (BAdd cd (bcost o (flat sa) (flat sd)))))
+          else None
       | _, _ => None
       end
   | EPair a d =>
@@ -1960,10 +1974,12 @@ Proof.
   - destruct (lookup G x) as [p|] eqn:L; inversion Hb; subst.
     split; [apply (HG x); apply lookup_in; exact L | reflexivity].
   - inversion Hb; subst. split; [apply sfresh_shape_of | reflexivity].
-  - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; inversion Hb; subst.
+  - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
+    destruct (uok o); inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG). fresh_fin.
   - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
-    destruct (ebound n G d) as [[sd cd]|] eqn:Hd; inversion Hb; subst.
+    destruct (ebound n G d) as [[sd cd]|] eqn:Hd; [| discriminate].
+    destruct (bok o); inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG). destruct (IHd _ _ _ _ Hd HG). fresh_fin.
   - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
     destruct (ebound n G d) as [[sd cd]|] eqn:Hd; inversion Hb; subst.
@@ -2411,27 +2427,29 @@ Proof.
     + eapply le_weaken; [bstep; bstep | cbn [beval]; lia].
     + intros w Hw. inversion Hw; subst. apply fits_shape_of.
   - (* EUn *)
-    destruct (ebound n G a) as [[sa ca]|] eqn:Ha; inversion Hb; subst.
+    destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
+    destruct (uok o) eqn:Hu; inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG E sg HE) as [Ca Sa].
     cbn [eval_b eval].
     destruct (eval E a) as [va|] eqn:Ea; try rewrite Ea in Ca.
-    + destruct (unop_le o va (flat sa) sg (fits_flat _ _ _ (Sa va eq_refl))) as [Co So]. split.
+    + destruct (unop_le o va (flat sa) sg Hu (fits_flat _ _ _ (Sa va eq_refl))) as [Co So]. split.
       * eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ca | exact Co] | cbn [beval]; lia].
-      * intros w Hw. exact (ushape_fits o va sa w sg (Sa va eq_refl) Hw).
+      * intros w Hw. exact (ushape_fits o va sa w sg Hu (Sa va eq_refl) Hw).
     + split; [eapply le_weaken; [bstep; apply rbind_none_le; exact Ca | cbn [beval]; lia] | nosome].
   - (* EBin *)
     destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
-    destruct (ebound n G d) as [[sd cd]|] eqn:Hd; inversion Hb; subst.
+    destruct (ebound n G d) as [[sd cd]|] eqn:Hd; [| discriminate].
+    destruct (bok o) eqn:Hbo; inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG E sg HE) as [Ca Sa].
     destruct (IHd _ _ _ _ Hd HG E sg HE) as [Cd Sd].
     cbn [eval_b eval].
     destruct (eval E a) as [va|] eqn:Ea; try rewrite Ea in Ca.
     + destruct (eval E d) as [vd|] eqn:Ed; try rewrite Ed in Cd.
-      * destruct (binop_le o va vd (flat sa) (flat sd) sg (fits_flat _ _ _ (Sa va eq_refl))
+      * destruct (binop_le o va vd (flat sa) (flat sd) sg Hbo (fits_flat _ _ _ (Sa va eq_refl))
                     (fits_flat _ _ _ (Sd vd eq_refl))) as [Co So]. split.
         -- eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ca |];
              eapply rbind_some_le; [exact Cd | exact Co] | cbn [beval]; lia].
-        -- intros w Hw. exact (bshape_fits o va vd sa sd w sg (Sa va eq_refl) (Sd vd eq_refl) Hw).
+        -- intros w Hw. exact (bshape_fits o va vd sa sd w sg Hbo (Sa va eq_refl) (Sd vd eq_refl) Hw).
       * split; [| nosome].
         eapply le_weaken; [bstep; eapply rbind_some_le; [exact Ca |];
           apply rbind_none_le; exact Cd | cbn [beval]; lia].
