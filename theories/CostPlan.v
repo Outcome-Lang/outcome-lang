@@ -199,7 +199,7 @@ Proof.
   assert (H0 : length (kix_find (VPair (VStr r) v) ki) <= length fs)
     by (rewrite (kix_shape_find fs ki _ Hs); apply kix_find_length).
   destruct o as [v1|]; [| exact H0].
-  destruct Hs as [-> | ->]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_length].
+  destruct Hs as [-> | [-> | ->]]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_length | exact H0].
   destruct (build_kindex first_key fs) eqn:Eb; try exact H0. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
 Qed.
 
@@ -303,7 +303,7 @@ Proof.
   pose proof (W _ _ _ E) as Hs.
   assert (H0 : NoDup (kix_find (VPair (VStr r) v) ki)) by (rewrite (kix_shape_find fs ki _ Hs); apply kix_find_nodup, H).
   destruct o as [v1|]; [| exact H0].
-  destruct Hs as [-> | ->]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_nodup, H].
+  destruct Hs as [-> | [-> | ->]]; cbn [kix_cols cols_assoc list_eq_dec]; [| apply kix_find_nodup, H | exact H0].
   destruct (build_kindex first_key fs) eqn:Eb; try exact H0. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
 Qed.
 
@@ -551,11 +551,11 @@ Proof.
     pose proof (kix_find_c_le' first_key fs (VPair (VStr r) v0) V (fun f Hin => proj1 (Hf f Hin))) as K0.
     pose proof (kix_shape_find_c fs ki (VPair (VStr r) v0) S) as K2.
     assert (C : kix_cols_c ki <= 4)
-      by (destruct S as [-> | ->]; cbn; [destruct (build_kindex first_key fs) eqn:Eb; cbn; try lia; exfalso; exact (build_kindex_cols _ _ _ _ Eb) | lia]).
+      by (destruct S as [-> | [-> | ->]]; cbn; [destruct (build_kindex first_key fs) eqn:Eb; cbn; try lia; exfalso; exact (build_kindex_cols _ _ _ _ Eb) | lia | lia]).
     assert (3 * (length fs + 1) * (V + 2) <= 4 * (n + 1) * (V + 3)) by nia.
     destruct o1 as [v1|]; [| lia].
     destruct (kix_cols [0; 1] ki) as [t|] eqn:Ec; [| lia].
-    destruct S as [-> | ->].
+    destruct S as [-> | [-> | ->]]; [| | cbn in Ec; discriminate Ec].
     + destruct (build_kindex first_key fs) eqn:Eb; try discriminate. exfalso. exact (build_kindex_cols _ _ _ _ Eb).
     + cbn in Ec. injection Ec as <-.
       pose proof (kix_find_c_le' (cols_key [0; 1]) fs (VPair (VStr r) (list_to_value [v0; v1])) V (fun f Hin => proj2 (Hf f Hin))).

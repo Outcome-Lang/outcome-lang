@@ -80,7 +80,8 @@ Record splan : Type := mk_splan {
   sp_ix : list rel;      (* relations it looks up by first key *)
   sp_own : bool;         (* reads its own relations (runs to a fixpoint) *)
   sp_all : list rel;     (* reads and heads, in order, without repeats *)
-  sp_cix : list (rel * list nat)   (* relations it looks up by other columns ([rules_cix]) *)
+  sp_cix : list (rel * list nat);  (* relations its plans look up by other columns ([rules_cix]) *)
+  sp_vix : list (rel * list nat)   (* and maintaining it incrementally does ([rules_vix]) *)
 }.
 
 (** Relation names in increasing order, without repeats (only for speed:
@@ -155,13 +156,20 @@ Fixpoint dedup_rc (l : list (rel * list nat)) : list (rel * list nat) :=
       then rest else x :: rest
   end.
 
-Definition rules_cix (s : list rule) : list (rel * list nat) :=
+Definition cix_of (f : rule -> list (rel * list nat)) (s : list rule) : list (rel * list nat) :=
   dedup_rc (filter (fun rc => cols_worth (snd rc))
-                   (map (fun rc => (fst rc, cols_prefix (snd rc))) (flat_map rule_cols s))).
+                   (map (fun rc => (fst rc, cols_prefix (snd rc))) (flat_map f s))).
+
+(** The plans' lookups (each body from no bound variable): what every
+    evaluation of the stratum uses. The other patterns of [rule_cols] (the
+    head bound, one atom reading the changed facts) are incremental
+    maintenance's only, so only it builds their indexes ([IvmTick.stratum_ivm]). *)
+Definition rules_cix (s : list rule) : list (rel * list nat) := cix_of (fun r => body_cols [] None (body r)) s.
+Definition rules_vix (s : list rule) : list (rel * list nat) := cix_of rule_cols s.
 
 Definition splan_of (s : list rule) : splan :=
   let rd := flat_map (fun r => body_rels (body r)) s in
-  mk_splan s rd (heads s) (rules_ix_rels s) (reads_own s) (sort_rels (rd ++ heads s)) (rules_cix s).
+  mk_splan s rd (heads s) (rules_ix_rels s) (reads_own s) (sort_rels (rd ++ heads s)) (rules_cix s) (rules_vix s).
 
 (** The indexes a stratum reads through. *)
 Definition sp_index (sp : splan) (m : rmap) : rmap := rm_index_cols (sp_cix sp) (rm_index (sp_ix sp) m).

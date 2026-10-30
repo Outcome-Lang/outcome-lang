@@ -240,30 +240,32 @@ Definition stratum_ivm (fuel : nat) (sp : splan) (prs : list prule) (P : rmap) (
     let O := flat_map (rfacts m) (uniq (sp_heads sp)) in
       let m0 := rm_clear (sp_heads sp) m in
       let m1 := sp_index sp m0 in
+      (* looked up through the indexes maintenance also uses *)
+      let mv := rm_index_cols (sp_vix sp) m1 in
       let chs := filter (fun x => rs_mem x D) (uniq (sp_reads sp)) in
       (* each changed relation's difference, as [dl1] gives it *)
       let dl := flat_map dlf chs in
       let lim := Nat.max (S (Nat.div (length O) ivm_ratio)) ivm_min in
       if negb (at_least lim dl) then
         if forallb pr_ivm prs then
-          let C := norm (flat_map (cand_rule_s (cUd m1 (dl_map dl chs)) dl chs) (sp_rules sp)) in
+          let C := norm (flat_map (cand_rule_s (cUd mv (dl_map dl chs)) dl chs) (sp_rules sp)) in
           if at_least lim C then stratum_mp fuel sp prs m0
           else
             match fuel with
             | O => None
-            | S _ => Some (rm_out (sp_heads sp) (ivm_out_cs2 m1 (sp_rules sp) (old_out m (sp_heads sp)) C) m1)
+            | S _ => Some (rm_out (sp_heads sp) (ivm_out_cs2 mv (sp_rules sp) (old_out m (sp_heads sp)) C) m1)
             end
         else
           match sp_rules sp with
           | [r] =>
               match ragg r with
               | Some e =>
-                  let C := norm (cand_rule_s (cUd m1 (dl_map dl chs)) dl chs r) in
+                  let C := norm (cand_rule_s (cUd mv (dl_map dl chs)) dl chs r) in
                   if at_least lim C then stratum_mp fuel sp prs m0
                   else
                     match fuel with
                     | O => None
-                    | S _ => Some (rm_add (ivm_agg_out_cs m1 r e O C) m1)
+                    | S _ => Some (rm_add (ivm_agg_out_cs mv r e O C) m1)
                     end
               | None => stratum_mp fuel sp prs m0
               end
@@ -324,21 +326,26 @@ Proof.
   assert (K1 : keyed (sp_index (splan_of s) (rm_clear (heads s) m))) by (apply keyed_sp_index, keyed_clear, Km).
   set (reads := flat_map (fun r => body_rels (body r)) s) in *.
   set (m1 := sp_index (splan_of s) (rm_clear (heads s) m)) in *.
+  set (mv := rm_index_cols (sp_vix (splan_of s)) m1) in *.
+  assert (Wv : rm_wf mv) by (apply rm_wf_index_cols, W1).
+  assert (Hmv : forall k, rm_get mv k = rm_get m1 k) by (intros k; apply rm_get_index_cols).
   set (chs := filter (fun x => rs_mem x D) (uniq reads)) in *.
   assert (Hm1 : forall x, In x reads -> rm_get m1 (VStr x) = rm_get m (VStr x)).
   { intros x Hx. unfold m1. rewrite rm_get_sp_index, rm_get_clear.
     destruct (mem x (heads s)) eqn:E; [| reflexivity]. exfalso. apply (reads_not_heads s x Hown Hx), mem_iff, E. }
+  assert (Hm1v : forall x, In x reads -> rm_get mv (VStr x) = rm_get m (VStr x)) by (intros x Hx; rewrite Hmv; apply Hm1, Hx).
   set (dnew := db_of m1 reads). set (dold := db_of P reads).
   assert (An : agree_on (fun x => In x reads) m1 dnew) by (apply db_of_agree, K1).
+  assert (Anv : agree_on (fun x => In x reads) mv dnew) by (intros x f Hx; rewrite Hmv; apply An, Hx).
   assert (Ao : agree_on (fun x => In x reads) P dold) by (apply db_of_agree, KP).
   assert (Hq : forall r x, In r s -> In x (body_rels (body r)) -> In x reads) by (intros r x Hr Hx; apply in_flat_map; eauto).
   assert (Hch : forall x, In x chs -> In x reads) by (intros x Hx; apply filter_In in Hx; apply uniq_In, Hx).
-  assert (Edl : flat_map dlf chs = dl_of P m1 chs).
+  assert (Edl : flat_map dlf chs = dl_of P mv chs).
   { rewrite dl_of_dl1. apply flat_map_ext_in. intros x Hx. rewrite Hdl. unfold dl1.
-    rewrite (Hm1 x (Hch x Hx)). reflexivity. }
+    rewrite (Hm1v x (Hch x Hx)). reflexivity. }
   rewrite Edl.
-  assert (Hsm : forall x f', In x reads -> ~ In x chs -> (In f' (rm_get P (VStr x)) <-> In f' (rm_get m1 (VStr x)))).
-  { intros x f' Hx Hn. rewrite Hm1 by exact Hx. apply Hsame; [exact Hx |].
+  assert (Hsm : forall x f', In x reads -> ~ In x chs -> (In f' (rm_get P (VStr x)) <-> In f' (rm_get mv (VStr x)))).
+  { intros x f' Hx Hn. rewrite Hm1v by exact Hx. apply Hsame; [exact Hx |].
     destruct (rs_mem x D) eqn:E; [| reflexivity]. exfalso. apply Hn. apply filter_In. split; [apply uniq_In, Hx | exact E]. }
   assert (HOall : forall f', In f' (flat_map (rfacts m) (uniq (heads s))) <-> In f' (flat_map (rule_out dold) s)).
   { intros f'. transitivity (In f' (flat_map (rfacts P) (heads s))); [| exact (Hcons f')]. rewrite !in_flat_map. unfold rfacts.
@@ -357,13 +364,13 @@ Proof.
     destruct fuel as [|fuel']; [reflexivity |]. f_equal.
     destruct (old_out_eq m (heads s) HSo) as [Eo So].
     rewrite Eo.
-    assert (Hout : forall f, In f (ivm_out_cs2 m1 s (norm (flat_map (rfacts m) (uniq (heads s))))
-                                  (norm (flat_map (cand_rule_s (cUd m1 (dl_map (dl_of P m1 chs) chs)) (dl_of P m1 chs) chs) s)))
+    assert (Hout : forall f, In f (ivm_out_cs2 mv s (norm (flat_map (rfacts m) (uniq (heads s))))
+                                  (norm (flat_map (cand_rule_s (cUd mv (dl_map (dl_of P mv chs) chs)) (dl_of P mv chs) chs) s)))
                              <-> In f (flat_map (plan_out m1) (map compile_rule s))).
     { intros f.
-      change (In f (ivm_out_m P m1 chs s (flat_map (rfacts m) (uniq (heads s)))) <->
+      change (In f (ivm_out_m P mv chs s (flat_map (rfacts m) (uniq (heads s)))) <->
               In f (flat_map (plan_out m1) (map compile_rule s))).
-      rewrite (ivm_m_spec s P m1 dold dnew reads chs _ Hall WP W1 Ao An Hq Hch Hsm HOall).
+      rewrite (ivm_m_spec s P mv dold dnew reads chs _ Hall WP Wv Ao Anv Hq Hch Hsm HOall).
       symmetry. apply Hfin. }
     rewrite rm_out_eq.
     2: { intros f Hf. apply Hout, Hfin in Hf. apply in_flat_map in Hf as [r [Hr Hf]].
@@ -371,9 +378,9 @@ Proof.
     rewrite <- Eo.
     rewrite rm_add_s_eq by (apply ivm_out_cs2_sorted; [exact So | apply norm_spec]).
     rewrite Eo. apply rm_add_norm. intros f.
-    change (In f (ivm_out_m P m1 chs s (flat_map (rfacts m) (uniq (heads s)))) <->
+    change (In f (ivm_out_m P mv chs s (flat_map (rfacts m) (uniq (heads s)))) <->
             In f (flat_map (plan_out m1) (map compile_rule s))).
-    rewrite (ivm_m_spec s P m1 dold dnew reads chs _ Hall WP W1 Ao An Hq Hch Hsm HOall).
+    rewrite (ivm_m_spec s P mv dold dnew reads chs _ Hall WP Wv Ao Anv Hq Hch Hsm HOall).
     symmetry. apply Hfin.
   - cbn [orb] in Hok.
     assert (Hone : exists r, s = [r] /\ ivm_agg_ok r = true).
@@ -387,9 +394,9 @@ Proof.
     unfold stratum_mp. cbn [sp_own splan_of]. rewrite Hown.
     destruct fuel as [|fuel']; [reflexivity |]. f_equal.
     apply rm_add_norm. intros f.
-    change (In f (ivm_agg_out_m P m1 chs r e (flat_map (rfacts m) (uniq (heads [r])))) <->
+    change (In f (ivm_agg_out_m P mv chs r e (flat_map (rfacts m) (uniq (heads [r])))) <->
             In f (flat_map (plan_out m1) (map compile_rule [r]))).
-    rewrite (ivm_agg_m_spec r e P m1 dold dnew reads chs _ Hokr He WP W1 Ao An
+    rewrite (ivm_agg_m_spec r e P mv dold dnew reads chs _ Hokr He WP Wv Ao Anv
                (fun x Hx => Hq r x (or_introl eq_refl) Hx) Hch Hsm).
     + rewrite Hfin. cbn [flat_map]. rewrite app_nil_r. reflexivity.
     + intros f'. rewrite HOall. cbn [flat_map]. rewrite app_nil_r. reflexivity.

@@ -8382,8 +8382,18 @@ let rec kix_runs = function
 let cols_pay fs ix =
   Nat.ltb
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) (kix_runs ix))
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))) (kix_runs ix))
     (length fs)
+
+(** val cols_entry : int list -> fact list -> kindex -> kindex **)
+
+let cols_entry cs fs ix =
+  if cols_pay fs ix
+  then add_cols cs (build_cols cs fs) ix
+  else IxCols (ix, [])
 
 (** val rm_index_cols1 : rmap -> (rel * int list) -> rmap **)
 
@@ -8394,18 +8404,12 @@ let rm_index_cols1 m = function
      let (fs, o) = r0 in
      (match o with
       | Some ix ->
-        (match kix_cols cs ix with
-         | Some _ -> m
-         | None ->
-           if cols_pay fs ix
-           then RMap.add (VStr r) (fs, (Some
-                  (add_cols cs (build_cols cs fs) ix))) m
-           else m)
+        (match ix with
+         | IxCols (_, _) -> m
+         | _ -> RMap.add (VStr r) (fs, (Some (cols_entry cs fs ix))) m)
       | None ->
-        let ix = build_kindex first_key fs in
         RMap.add (VStr r) (fs, (Some
-          (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)))
-          m)
+          (cols_entry cs fs (build_kindex first_key fs)))) m)
    | None -> m)
 
 (** val rm_index_cols : (rel * int list) list -> rmap -> rmap **)
@@ -19125,7 +19129,8 @@ let rm_facts keep m =
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list; sp_cix : (rel * int list) list }
+               sp_all : rel list; sp_cix : (rel * int list) list;
+               sp_vix : (rel * int list) list }
 
 (** val ins_rel : rel -> rel list -> rel list **)
 
@@ -19251,13 +19256,23 @@ let rec dedup_rc = function
   then rest
   else x :: rest
 
+(** val cix_of :
+    (rule -> (rel * int list) list) -> rule list -> (rel * int list) list **)
+
+let cix_of f s =
+  dedup_rc
+    (filter (fun rc -> cols_worth (snd rc))
+      (map (fun rc -> ((fst rc), (cols_prefix (snd rc)))) (flat_map f s)))
+
 (** val rules_cix : rule list -> (rel * int list) list **)
 
 let rules_cix s =
-  dedup_rc
-    (filter (fun rc -> cols_worth (snd rc))
-      (map (fun rc -> ((fst rc), (cols_prefix (snd rc))))
-        (flat_map rule_cols s)))
+  cix_of (fun r -> body_cols [] None r.body) s
+
+(** val rules_vix : rule list -> (rel * int list) list **)
+
+let rules_vix s =
+  cix_of rule_cols s
 
 (** val splan_of : rule list -> splan **)
 
@@ -19265,7 +19280,8 @@ let splan_of s =
   let rd = flat_map (fun r -> body_rels r.body) s in
   { sp_rules = s; sp_reads = rd; sp_heads = (heads s); sp_ix =
   (rules_ix_rels s); sp_own = (reads_own s); sp_all =
-  (sort_rels (app rd (heads s))); sp_cix = (rules_cix s) }
+  (sort_rels (app rd (heads s))); sp_cix = (rules_cix s); sp_vix =
+  (rules_vix s) }
 
 (** val sp_index : splan -> rmap -> rmap **)
 
@@ -21079,6 +21095,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
   then let o = flat_map (rfacts m) (uniq sp.sp_heads) in
        let m0 = rm_clear sp.sp_heads m in
        let m1 = sp_index sp m0 in
+       let mv = rm_index_cols sp.sp_vix m1 in
        let chs0 = filter (fun x -> rs_mem x d) (uniq sp.sp_reads) in
        let dl = flat_map dlf chs0 in
        let lim =
@@ -21089,7 +21106,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
             then let c =
                    norm
                      (flat_map
-                       (cand_rule_s (cUd m1 (dl_map dl chs0)) dl chs0)
+                       (cand_rule_s (cUd mv (dl_map dl chs0)) dl chs0)
                        sp.sp_rules)
                  in
                  if at_least lim c
@@ -21098,7 +21115,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
                          (fun _ -> None)
                          (fun _ -> Some
                          (rm_out sp.sp_heads
-                           (ivm_out_cs2 m1 sp.sp_rules
+                           (ivm_out_cs2 mv sp.sp_rules
                              (old_out m sp.sp_heads) c)
                            m1))
                          fuel)
@@ -21111,7 +21128,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
                         | Some e ->
                           let c =
                             norm
-                              (cand_rule_s (cUd m1 (dl_map dl chs0)) dl chs0
+                              (cand_rule_s (cUd mv (dl_map dl chs0)) dl chs0
                                 r)
                           in
                           if at_least lim c
@@ -21119,7 +21136,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
                           else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
                                   (fun _ -> None)
                                   (fun _ -> Some
-                                  (rm_add (ivm_agg_out_cs m1 r e o c) m1))
+                                  (rm_add (ivm_agg_out_cs mv r e o c) m1))
                                   fuel)
                         | None -> stratum_mp fuel sp prs m0)
                      | _ :: _ -> stratum_mp fuel sp prs m0))
@@ -21419,17 +21436,12 @@ let iindex_cols1 m = function
      let (fs, o) = r in
      (match o with
       | Some ix ->
-        (match kix_cols cs ix with
-         | Some _ -> m
-         | None ->
-           if cols_pay fs ix
-           then NMap.add i (fs, (Some (add_cols cs (build_cols cs fs) ix))) m
-           else m)
+        (match ix with
+         | IxCols (_, _) -> m
+         | _ -> NMap.add i (fs, (Some (cols_entry cs fs ix))) m)
       | None ->
-        let ix = build_kindex first_key fs in
         NMap.add i (fs, (Some
-          (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)))
-          m)
+          (cols_entry cs fs (build_kindex first_key fs)))) m)
    | None -> m)
 
 (** val iindex_cols : (int * int list) list -> imap -> imap **)
@@ -24486,6 +24498,14 @@ let build_cols_c cs fs =
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
     (build_kindex_c (cols_key cs) fs)
 
+(** val cols_entry_c : int list -> fact list -> kindex -> int **)
+
+let cols_entry_c cs fs ix =
+  add (cols_pay_c fs ix)
+    (if cols_pay fs ix
+     then add (build_cols_c cs fs) (Stdlib.Int.succ 0)
+     else Stdlib.Int.succ 0)
+
 (** val rm_index_cols1_c : rmap -> (rel * int list) -> int **)
 
 let rm_index_cols1_c m = function
@@ -24496,23 +24516,13 @@ let rm_index_cols1_c m = function
        let (fs, o) = r0 in
        (match o with
         | Some ix ->
-          add (kix_cols_c ix)
-            (match kix_cols cs ix with
-             | Some _ -> 0
-             | None ->
-               add (cols_pay_c fs ix)
-                 (if cols_pay fs ix
-                  then add (add (build_cols_c cs fs) (Stdlib.Int.succ 0))
-                         (add_c (VStr r) m)
-                  else 0))
+          (match ix with
+           | IxCols (_, _) -> Stdlib.Int.succ 0
+           | _ -> add (cols_entry_c cs fs ix) (add_c (VStr r) m))
         | None ->
           add
-            (add
-              (add (build_kindex_c first_key fs)
-                (cols_pay_c fs (build_kindex first_key fs)))
-              (if cols_pay fs (build_kindex first_key fs)
-               then add (build_cols_c cs fs) (Stdlib.Int.succ 0)
-               else 0))
+            (add (build_kindex_c first_key fs)
+              (cols_entry_c cs fs (build_kindex first_key fs)))
             (add_c (VStr r) m))
      | None -> 0)
 

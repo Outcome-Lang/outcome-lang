@@ -539,20 +539,28 @@ Fixpoint kix_runs (ix : kindex) : nat :=
   end.
 
 (** An index by more columns pays when the first key's runs are long (more
-    than six facts each, on average); else a lookup takes the first key's
-    run. Either way the map's facts are the same. *)
-Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (6 * kix_runs ix) (length fs).
+    than sixteen facts each, on average); else a lookup takes the first key's
+    run. Either way the map's facts are the same. (renderer-ivm had six:
+    olr's pages gain a little more from it, but a server whose relations
+    change every tick rebuilds the index each time: Friendzi's ticks were
+    about 20% slower with six, 5-10% with sixteen.) *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (16 * kix_runs ix) (length fs).
+
+(** A relation's index with the decision on more columns made: the index by
+    [cs] added when it pays, else marked decided ([IxCols ix []]), so that
+    the decision, which counts the facts, is made once per index (an index
+    lives until its relation's facts change). *)
+Definition cols_entry (cs : list nat) (fs : list fact) (ix : kindex) : kindex :=
+  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else IxCols ix [].
 
 Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
   let (r, cs) := rc in
   match RMap.find (VStr r) m with
-  | Some (fs, None) =>
-      let ix := build_kindex first_key fs in
-      RMap.add (VStr r) (fs, Some (if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix)) m
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (cols_entry cs fs (build_kindex first_key fs))) m
   | Some (fs, Some ix) =>
-      match kix_cols cs ix with
-      | Some _ => m
-      | None => if cols_pay fs ix then RMap.add (VStr r) (fs, Some (add_cols cs (build_cols cs fs) ix)) m else m
+      match ix with
+      | IxCols _ _ => m
+      | _ => RMap.add (VStr r) (fs, Some (cols_entry cs fs ix)) m
       end
   | None => m
   end.

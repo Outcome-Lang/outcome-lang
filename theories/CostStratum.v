@@ -121,18 +121,18 @@ Definition cols_pay_c (fs : list fact) (ix : kindex) : nat := 2 + kix_runs_c ix 
 Definition build_cols_c (cs : list nat) (fs : list fact) : nat :=
   length fs * (2 * length cs + 3) + build_kindex_c (cols_key cs) fs.
 
+Definition cols_entry_c (cs : list nat) (fs : list fact) (ix : kindex) : nat :=
+  cols_pay_c fs ix + if cols_pay fs ix then build_cols_c cs fs + 1 else 1.
+
 Definition rm_index_cols1_c (m : rmap) (rc : rel * list nat) : nat :=
   let (r, cs) := rc in
   1 + find_c (VStr r) m +
   match RMap.find (VStr r) m with
-  | Some (fs, None) =>
-      build_kindex_c first_key fs + cols_pay_c fs (build_kindex first_key fs) +
-      (if cols_pay fs (build_kindex first_key fs) then build_cols_c cs fs + 1 else 0) + add_c (VStr r) m
+  | Some (fs, None) => build_kindex_c first_key fs + cols_entry_c cs fs (build_kindex first_key fs) + add_c (VStr r) m
   | Some (fs, Some ix) =>
-      kix_cols_c ix +
-      match kix_cols cs ix with
-      | Some _ => 0
-      | None => cols_pay_c fs ix + if cols_pay fs ix then build_cols_c cs fs + 1 + add_c (VStr r) m else 0
+      match ix with
+      | IxCols _ _ => 1
+      | _ => cols_entry_c cs fs ix + add_c (VStr r) m
       end
   | None => 0
   end.
@@ -252,8 +252,7 @@ Section Stratum.
     assert (Hr : forall e, RMap.find (VStr r) m = Some e -> In (VStr r) KS)
       by (intros e E; apply H, RMapF.in_find_iff; rewrite E; discriminate).
     destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:E; try exact H.
-    - destruct (kix_cols cs ix); [exact H |]. destruct (cols_pay fs ix); [| exact H].
-      apply keys_in_add; [exact H | exact (Hr _ eq_refl)].
+    - destruct ix; [apply keys_in_add; [exact H | exact (Hr _ eq_refl)] | apply keys_in_add; [exact H | exact (Hr _ eq_refl)] | exact H].
     - apply keys_in_add; [exact H | exact (Hr _ eq_refl)].
   Qed.
 
@@ -297,15 +296,16 @@ Section Stratum.
     assert (8 * (nn + 1) * (F + 9) = 3 * (nn + 1) * (F + 6) + 3 * (nn + 1) * (F + 10) + (nn + 1) * (2 * F + 24)) by ring.
     destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:E; [| | lia].
     - destruct (HF fs (Some ix) eq_refl) as [Hl HFs].
-      assert (C : kix_cols_c ix <= 4)
-        by (destruct (W _ _ _ E) as [-> | ->]; cbn; [destruct (build_kindex first_key fs) eqn:Eb; cbn; try lia; exfalso; exact (build_kindex_cols _ _ _ _ Eb) | lia]).
-      destruct (kix_cols [0; 1] ix) eqn:Ec; [nia |].
-      assert (Cp : cols_pay_c fs ix <= 4 + 2 * nn).
-      { unfold cols_pay_c. destruct (W _ _ _ E) as [-> | ->]; [pose proof (kix_runs_c_build first_key fs); lia | cbn in Ec; discriminate]. }
-      pose proof (B1 fs HFs Hl). destruct (cols_pay fs ix); nia.
+      assert (Ce : ix = build_kindex first_key fs -> cols_entry_c [0; 1] fs ix <= 5 + 2 * nn + 7 * nn + 3 * (nn + 1) * (F + 10)).
+      { intros ->. pose proof (B1 fs HFs Hl). pose proof (kix_runs_c_build first_key fs).
+        unfold cols_entry_c, cols_pay_c. destruct (cols_pay fs (build_kindex first_key fs)); nia. }
+      destruct (W _ _ _ E) as [Sh | [Sh | Sh]]; [| subst ix; lia | subst ix; lia].
+      pose proof (Ce Sh) as C1. subst ix.
+      destruct (build_kindex first_key fs) eqn:Eb; [try rewrite Eb in C1; nia | try rewrite Eb in C1; nia |].
+      exfalso. exact (build_kindex_cols _ _ _ _ Eb).
     - destruct (HF fs None eq_refl) as [Hl HFs].
       pose proof (B0 fs HFs Hl). pose proof (B1 fs HFs Hl). pose proof (kix_runs_c_build first_key fs).
-      unfold cols_pay_c. destruct (cols_pay fs (build_kindex first_key fs)); nia.
+      unfold cols_entry_c, cols_pay_c. destruct (cols_pay fs (build_kindex first_key fs)); nia.
   Qed.
 
   Lemma rm_index_cols_c_le : forall (rcs : list (rel * list nat)) m, mbd ct sz A L MCc sg KS m ->

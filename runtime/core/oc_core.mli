@@ -3620,6 +3620,8 @@ val kix_runs : kindex -> int
 
 val cols_pay : fact list -> kindex -> bool
 
+val cols_entry : int list -> fact list -> kindex -> kindex
+
 val rm_index_cols1 : rmap -> (rel * int list) -> rmap
 
 val rm_index_cols : (rel * int list) list -> rmap -> rmap
@@ -5423,7 +5425,8 @@ val rm_facts : (rel -> bool) -> rmap -> db
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
                sp_heads : rel list; sp_ix : rel list; sp_own : bool;
-               sp_all : rel list; sp_cix : (rel * int list) list }
+               sp_all : rel list; sp_cix : (rel * int list) list;
+               sp_vix : (rel * int list) list }
 
 val ins_rel : rel -> rel list -> rel list
 
@@ -5444,7 +5447,12 @@ val cols_prefix : int list -> int list
 
 val dedup_rc : (rel * int list) list -> (rel * int list) list
 
+val cix_of :
+  (rule -> (rel * int list) list) -> rule list -> (rel * int list) list
+
 val rules_cix : rule list -> (rel * int list) list
+
+val rules_vix : rule list -> (rel * int list) list
 
 val splan_of : rule list -> splan
 
@@ -7479,6 +7487,8 @@ val kix_runs_c : kindex -> int
 val cols_pay_c : fact list -> kindex -> int
 
 val build_cols_c : int list -> fact list -> int
+
+val cols_entry_c : int list -> fact list -> kindex -> int
 
 val rm_index_cols1_c : rmap -> (rel * int list) -> int
 

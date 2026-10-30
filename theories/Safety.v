@@ -290,6 +290,13 @@ Proof.
     apply (Hc cs' t'). exact H.
 Qed.
 
+Lemma kix_ok_cols_entry : forall fs ix cs, kix_ok fs ix -> kix_ok fs (cols_entry cs fs ix).
+Proof.
+  intros fs ix cs H. unfold cols_entry. destruct (cols_pay fs ix).
+  - apply kix_ok_add_cols; [exact H | apply build_cols_spec].
+  - destruct H as [Hb _]. split; [intros k f; cbn [kix_find]; apply Hb | intros cs' t' E; discriminate E].
+Qed.
+
 (** What an index answers correctly: first-key lookups for [rels], relation
     slices for [srels]. *)
 Definition ix_ok2 (rels srels : list rel) (ix : index) (d : db) : Prop :=
@@ -427,7 +434,7 @@ Lemma rm_get_index_cols1 : forall m rc k, rm_get (rm_index_cols1 m rc) k = rm_ge
 Proof.
   intros m [r cs] k. unfold rm_index_cols1.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He;
-    [destruct (kix_cols cs ix); [reflexivity | destruct (cols_pay fs ix); [| reflexivity]] | | reflexivity];
+    [destruct ix; [| | reflexivity] | | reflexivity];
     unfold rm_get; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k) as [E|E]; try reflexivity;
     unfold RMap.E.eq, ValueOTF.eq in E; rewrite <- E, He; reflexivity.
 Qed.
@@ -442,13 +449,12 @@ Lemma rm_wf_index_cols1 : forall m rc, rm_wf m -> rm_wf (rm_index_cols1 m rc).
 Proof.
   intros m [r cs] W. unfold rm_index_cols1.
   destruct (RMap.find (VStr r) m) as [[fs [ix|]]|] eqn:He.
-  - destruct (kix_cols cs ix); [exact W |]. destruct (cols_pay fs ix); [| exact W].
-    intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
-    + intros E. injection E as <- <-. apply kix_ok_add_cols; [exact (W _ _ _ He) |]. apply build_cols_spec.
-    + apply W.
+  - assert (Hx : kix_ok fs ix) by exact (W _ _ _ He).
+    destruct ix as [t rest | l | b more]; [| | exact W];
+      (intros k fs' ki'; rewrite RMapF.add_o; destruct (RMap.E.eq_dec (VStr r) k);
+       [intros E; injection E as <- <-; apply kix_ok_cols_entry, Hx | apply W]).
   - intros k fs' ki'. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k).
-    + intros E. injection E as <- <-. destruct (cols_pay _ _); [| apply kix_ok_build].
-      apply kix_ok_add_cols; [apply kix_ok_build |]. apply build_cols_spec.
+    + intros E. injection E as <- <-. apply kix_ok_cols_entry, kix_ok_build.
     + apply W.
   - exact W.
 Qed.
