@@ -1,0 +1,52 @@
+(** Reproducible audit of the public delegation safety guarantees.
+    Each command should print "Closed under the global context". *)
+From OC Require Import Delegation Coordination DelegationProtocol DelegationJournal.
+
+Print Assumptions check_chain_spec.
+Print Assumptions eligible_spec.
+Print Assumptions chain_ancestor_restricts.
+Print Assumptions eligible_ancestor_permissions.
+Print Assumptions revoked_ancestor_rejected.
+Print Assumptions expired_ancestor_rejected.
+Print Assumptions child_authenticated_grantor.
+Print Assumptions no_delegation_at_zero_depth.
+Print Assumptions coord_init_valid.
+Print Assumptions coord_init_roots.
+Print Assumptions coord_authenticate_sound.
+Print Assumptions coord_apply_preserves.
+Print Assumptions coord_reserve_fits_every_ancestor.
+Print Assumptions coord_commit_pending_authorized.
+Print Assumptions coord_success_authenticated.
+Print Assumptions coord_fresh_success.
+Print Assumptions coord_issue_uses_allowed_edge.
+Print Assumptions coord_apply_edges_immutable.
+Print Assumptions coord_replay_provenance.
+Print Assumptions coord_retry_exact.
+Print Assumptions coord_retry_conflict.
+Print Assumptions coord_effects_once.
+Print Assumptions coord_failure_no_effect.
+Print Assumptions coord_apply_credentials_immutable.
+Print Assumptions coord_apply_revocation_monotone.
+Print Assumptions protocol_auth_exact.
+Print Assumptions duplicate_header_denied.
+Print Assumptions reserve_decoding_exact.
+Print Assumptions form_values_exact.
+Print Assumptions protocol_init_checked.
+Print Assumptions protocol_dispatch_exact.
+Print Assumptions protocol_reply_roundtrip.
+Print Assumptions oauth_error_roundtrip.
+Print Assumptions protocol_unauthorized_challenge.
+Print Assumptions protocol_response_no_store.
+Print Assumptions strict_json_utf8.
+Print Assumptions oauth_encoding_checked.
+Print Assumptions config_utf8_checked.
+Print Assumptions protocol_framing_exact.
+Print Assumptions protocol_success_credential_bound.
+Print Assumptions protocol_preserves_validity.
+Print Assumptions journal_config_matches_exact.
+Print Assumptions journal_prepare_replays.
+Print Assumptions journal_accept_exact.
+Print Assumptions journal_time_monotone.
+Print Assumptions journal_replay_append.
+Print Assumptions journal_replay_length.
+Print Assumptions journal_service_safety.

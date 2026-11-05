@@ -3,6 +3,7 @@
 -Q extraction OC.Extraction
 
 theories/Types.v
+theories/Delegation.v
 theories/Order.v
 theories/Expr.v
 theories/Cost.v
@@ -67,7 +68,12 @@ theories/GirInPlace.v
 theories/GirFrame.v
 theories/GirSkip.v
 theories/GirServer.v
+theories/Coordination.v
+theories/DelegationProtocol.v
+theories/DelegationJournal.v
 examples/Examples.v
 examples/ServerProof.v
 examples/ProxyProof.v
 extraction/Extract.v
+extraction/ExtractDelegation.v
+extraction/DelegationAssumptions.v
