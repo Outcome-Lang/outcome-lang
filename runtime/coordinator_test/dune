@@ -1,0 +1,4 @@
+(test
+ (name journal_checks)
+ (modules journal_checks)
+ (libraries delegation_core zarith))
