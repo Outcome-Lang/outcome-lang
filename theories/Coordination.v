@@ -320,6 +320,20 @@ Definition coord_may_revoke (principal : string) (g : grant) : bool :=
   | None => false
   end.
 
+(** Everything an exchange requires before its requested targets are
+    considered: the parent's actor is the authenticated caller, the parent's
+    chain is live, and the operator graph permits the recipient. Only a caller
+    that passes this gate learns that its requested audience or resource is
+    outside the parent's ([invalid_target], RFC 8693 section 2.2.2). *)
+Definition coord_exchange_gate (now : Z) (entropy principal target : string)
+    (parent : grant) (chain : list grant) (s : coord_state) : bool :=
+  negb (String.eqb entropy "") &&
+  negb (memberb entropy (map grant_id (coord_grants s))) &&
+  coord_known target (coord_credentials s) &&
+  coord_edge_allowed principal target (coord_edges s) &&
+  check_chain now (coord_revoked s) chain &&
+  String.eqb principal (actor parent).
+
 (** [coord_step] constructs the successor. Each transition is proved to keep the
     whole ledger valid ([coord_step_valid]), including charges on every ancestor.
     Reservation lookups answer "invalid_reservation" both for an unknown
@@ -332,13 +346,13 @@ Definition coord_step (now : Z) (entropy principal : string) (cmd : coord_comman
       | Some parent, Some chain =>
           let child := mkGrant entropy (Some token) (subject parent) (tenant parent)
             principal target ws wr wa now exp depth budget uses in
-          if negb (String.eqb entropy "") &&
-             negb (memberb entropy (map grant_id (coord_grants s))) &&
-             coord_known target (coord_credentials s) &&
-             coord_edge_allowed principal target (coord_edges s) &&
-             check_chain now (coord_revoked s) chain && child_ok now principal parent child
-          then (coord_with_grants s (child :: coord_grants s),
-            mkCoordResponse true "issued" "" "" entropy (exp - now))
+          if coord_exchange_gate now entropy principal target parent chain s
+          then if subsetb wa (audiences parent) && subsetb wr (resources parent)
+            then if child_ok now principal parent child
+              then (coord_with_grants s (child :: coord_grants s),
+                mkCoordResponse true "issued" "" "" entropy (exp - now))
+              else (s, coord_error "invalid_grant")
+            else (s, coord_error "invalid_target")
           else (s, coord_error "invalid_grant")
       | _, _ => (s, coord_error "invalid_grant")
       end
@@ -489,6 +503,45 @@ Proof.
   - apply Forall_forall. intros g Hg. apply forallb_forall with (x := g) in Hr; [|assumption].
     repeat rewrite andb_true_iff in Hr. apply check_chain_spec; tauto.
   - split; apply coord_nodupb_spec; assumption.
+Qed.
+
+Theorem coord_step_failure_no_change : forall now entropy principal cmd s,
+  response_ok (snd (coord_step now entropy principal cmd s)) = false ->
+  fst (coord_step now entropy principal cmd s) = s.
+Proof.
+  intros now entropy principal cmd s H; destruct cmd; cbn [coord_step] in H |- *;
+    repeat match type of H with
+    | context [match ?e with _ => _ end] => destruct e eqn:?
+    end; simpl in H |- *; try discriminate; reflexivity.
+Qed.
+
+Lemma coord_exchange_success : forall now entropy principal token target wa ws wr exp depth
+    budget uses s s' answer,
+  coord_step now entropy principal (CmdExchange token target wa ws wr exp depth budget uses) s =
+    (s', answer) ->
+  response_ok answer = true ->
+  exists parent chain,
+    let child := mkGrant entropy (Some token) (subject parent) (tenant parent)
+      principal target ws wr wa now exp depth budget uses in
+    coord_lookup_grant token (coord_grants s) = Some parent /\
+    coord_chain s token = Some chain /\
+    coord_exchange_gate now entropy principal target parent chain s = true /\
+    child_ok now principal parent child = true /\
+    s' = coord_with_grants s (child :: coord_grants s) /\
+    answer = mkCoordResponse true "issued" "" "" entropy (exp - now).
+Proof.
+  intros now entropy principal token target wa ws wr exp depth budget uses s s' answer H Hok.
+  cbn [coord_step] in H.
+  destruct (coord_lookup_grant token (coord_grants s)) as [parent|];
+    [|inversion H; subst; discriminate].
+  destruct (coord_chain s token) as [chain|]; [|inversion H; subst; discriminate].
+  destruct (coord_exchange_gate now entropy principal target parent chain s) eqn:G;
+    [|inversion H; subst; discriminate].
+  destruct (subsetb wa (audiences parent) && subsetb wr (resources parent));
+    [|inversion H; subst; discriminate].
+  match type of H with context [if child_ok ?a ?b ?c ?d then _ else _] =>
+    destruct (child_ok a b c d) eqn:K end; [|inversion H; subst; discriminate].
+  inversion H; subst. exists parent, chain. repeat split; assumption.
 Qed.
 
 (** ** The shared ledger is safe at every transition.
@@ -642,10 +695,20 @@ Proof.
   destruct cmd as [token target wa ws wr exp depth budget uses|token audience scope resource amount
     |id|id|token|id]; cbn [coord_step].
   - (* exchange: a fresh child grant that no reservation charges yet *)
-    destruct (coord_lookup_grant token (coord_grants s)) as [parent|]; [|coord_keep V].
-    destruct (coord_chain s token) as [chain|]; [|coord_keep V].
-    match goal with |- context [if ?b then _ else _] => destruct b eqn:G end; [|coord_keep V].
-    repeat rewrite andb_true_iff in G. destruct G as [[[[[E1 E2] E3] E4] E5] E6].
+    match goal with |- CoordValid (fst ?step) =>
+      destruct step as [s' answer] eqn:S end.
+    destruct (response_ok answer) eqn:Ok.
+    2: { pose proof (coord_step_failure_no_change now entropy principal
+           (CmdExchange token target wa ws wr exp depth budget uses) s) as F.
+         cbn [coord_step] in F; rewrite S in F; cbn [fst snd] in F |- *; rewrite F;
+           [exact V|exact Ok]. }
+    assert (S' : coord_step now entropy principal
+      (CmdExchange token target wa ws wr exp depth budget uses) s = (s', answer))
+      by (cbn [coord_step]; exact S).
+    destruct (coord_exchange_success now entropy principal token target wa ws wr exp depth
+      budget uses s s' answer S' Ok) as [parent [chain [_ [_ [G [E6 [-> _]]]]]]].
+    unfold coord_exchange_gate in G.
+    repeat rewrite andb_true_iff in G. destruct G as [[[[[E1 E2] E3] E4] E5] E7].
     apply not_memberb_spec in E2. apply child_ok_spec in E6.
     destruct E6 as [_ [[Wf _] _]].
     cbn [fst]. unfold CoordValid, coord_with_grants; cbn [coord_grants coord_reservations map].
@@ -826,14 +889,14 @@ Theorem coord_issue_authorized : forall now entropy principal token target wa ws
       principal target ws wr wa now exp depth budget uses :: coord_grants s.
 Proof.
   intros now entropy principal token target wa ws wr exp depth budget uses s s' answer H Hok.
-  cbn [coord_step] in H.
-  destruct (coord_lookup_grant token (coord_grants s)) as [parent|] eqn:L;
-    [|inversion H; subst; discriminate].
-  destruct (coord_chain s token) as [chain|] eqn:C; [|inversion H; subst; discriminate].
-  destruct (_ && child_ok _ _ _ _) eqn:G;
-    inversion H; subst; simpl in Hok; try discriminate.
-  repeat rewrite andb_true_iff in G.
-  exists parent, chain. split; [reflexivity|]. split; [reflexivity|].
+  destruct (coord_exchange_success now entropy principal token target wa ws wr exp depth
+    budget uses s s' answer H Hok) as [parent [chain [L [C [G [K [-> _]]]]]]].
+  unfold coord_exchange_gate in G. repeat rewrite andb_true_iff in G.
+  assert (G' : check_chain now (coord_revoked s) chain = true /\
+    child_ok now principal parent (mkGrant entropy (Some token) (subject parent) (tenant parent)
+      principal target ws wr wa now exp depth budget uses) = true) by tauto.
+  clear G; rename G' into G.
+  exists parent, chain. split; [exact L|]. split; [exact C|].
   split; [apply check_chain_spec; tauto|]. split; [apply child_ok_spec; tauto|]. reflexivity.
 Qed.
 
@@ -1059,13 +1122,10 @@ Theorem coord_issue_uses_allowed_edge : forall now entropy principal token targe
   response_ok answer = true -> In (principal, target) (coord_edges s).
 Proof.
   intros now entropy principal token target wa ws wr exp depth budget uses s s' answer H Hok.
-  cbn [coord_step] in H.
-  destruct (coord_lookup_grant token (coord_grants s)) as [parent|] eqn:L;
-    [|inversion H; subst; discriminate].
-  destruct (coord_chain s token) as [chain|] eqn:C; [|inversion H; subst; discriminate].
-  destruct (_ && child_ok _ _ _ _) eqn:G;
-    inversion H; subst; simpl in Hok; try discriminate.
-  repeat rewrite andb_true_iff in G. apply coord_edge_allowed_spec; tauto.
+  destruct (coord_exchange_success now entropy principal token target wa ws wr exp depth
+    budget uses s s' answer H Hok) as [parent [chain [_ [_ [G _]]]]].
+  unfold coord_exchange_gate in G. repeat rewrite andb_true_iff in G.
+  apply coord_edge_allowed_spec; tauto.
 Qed.
 
 Theorem coord_step_edges_immutable : forall now entropy principal cmd s,
@@ -1103,18 +1163,18 @@ Theorem coord_step_grant_origin : forall now entropy principal cmd s g,
 Proof.
   intros now entropy principal cmd s g Hin.
   destruct cmd as [token target wa ws wr exp depth budget uses|token audience scope resource amount|id|id|token|id].
-  - cbn [coord_step] in Hin.
-    destruct (coord_lookup_grant token (coord_grants s)) as [parent|] eqn:L;
-      [|simpl in Hin; auto].
-    destruct (coord_chain s token) as [chain|] eqn:C; [|simpl in Hin; auto].
-    destruct (_ && child_ok _ _ _ _) eqn:G; simpl in Hin; [|auto].
-    destruct Hin as [<-|Hin]; [|auto]. right; exists parent; split.
+  - destruct (coord_step now entropy principal
+      (CmdExchange token target wa ws wr exp depth budget uses) s) as [s' answer] eqn:S.
+    cbn [fst] in Hin. destruct (response_ok answer) eqn:Ok.
+    2: { pose proof (coord_step_failure_no_change now entropy principal
+           (CmdExchange token target wa ws wr exp depth budget uses) s) as F.
+         rewrite S in F; cbn [fst snd] in F. rewrite F in Hin; [left; exact Hin|exact Ok]. }
+    destruct (coord_exchange_success now entropy principal token target wa ws wr exp depth
+      budget uses s s' answer S Ok) as [parent [chain [L [_ [_ [A [-> _]]]]]]].
+    cbn [coord_with_grants coord_grants] in Hin.
+    destruct Hin as [<-|Hin]; [|left; exact Hin]. right; exists parent; split.
     + apply coord_lookup_grant_sound in L; tauto.
-    + repeat rewrite andb_true_iff in G.
-      assert (A : child_ok now principal parent
-        (mkGrant entropy (Some token) (subject parent) (tenant parent) principal target
-          ws wr wa now exp depth budget uses) = true) by tauto.
-      apply child_ok_spec in A. unfold ChildOK in A; tauto.
+    + apply child_ok_spec in A. unfold ChildOK in A; tauto.
   - cbn [coord_step] in Hin;
     repeat match type of Hin with
     | context [match ?e with _ => _ end] => destruct e eqn:?
@@ -1202,15 +1262,6 @@ Proof.
     destruct (response_ok answer); simpl in *; assumption.
 Qed.
 
-Theorem coord_step_failure_no_change : forall now entropy principal cmd s,
-  response_ok (snd (coord_step now entropy principal cmd s)) = false ->
-  fst (coord_step now entropy principal cmd s) = s.
-Proof.
-  intros now entropy principal cmd s H; destruct cmd; cbn [coord_step] in H |- *;
-    repeat match type of H with
-    | context [match ?e with _ => _ end] => destruct e eqn:?
-    end; simpl in H |- *; try discriminate; reflexivity.
-Qed.
 
 (** A denial changes nothing at all, not even the receipts: retrying the same
     key later is a fresh evaluation, never a cached refusal. *)

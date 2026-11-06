@@ -69,6 +69,7 @@ theories/GirFrame.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/Coordination.v
+theories/CoordinationImpl.v
 theories/DelegationProtocol.v
 theories/DelegationJournal.v
 examples/Examples.v

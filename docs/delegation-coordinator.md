@@ -31,10 +31,26 @@ effect; there is no callback performing an unproved external action.
 | A backward host clock cannot lower the authority's persisted time | `journal_time_monotone`, `journal_raise_related` |
 | Only fresh authenticated successes are journaled; the replay of the journal always rebuilds the live state | `journal_handle_unrecorded`, `journal_handle_replays`, `protocol_apply_unchanged` |
 | Missing credentials get 401 with a challenge; request framing is linear in the body size | `protocol_missing_credential_challenge`, `byte_count_length` |
+| The indexed implementation behaves exactly as the specification, request by request | `impl_step_refines`, `impl_apply_refines`, `protocol_apply_impl_refines`, `protocol_init_impl_spec` |
+| Client-chosen references are at most 256 bytes | `protocol_refs_bounded` |
+| A requested audience or resource outside the parent is reported as `invalid_target`, only to the parent's actor | `coord_exchange_success` |
 | Validated raw genesis and a replayed wire-request history preserve state safety and configured-root provenance | `journal_service_safety` |
 
 The files are `theories/Delegation.v`, `theories/Coordination.v`,
-`theories/DelegationProtocol.v` and `theories/DelegationJournal.v`.
+`theories/CoordinationImpl.v`, `theories/DelegationProtocol.v` and
+`theories/DelegationJournal.v`.
+
+`Coordination.v` is the specification, stated over lists. The deployed
+coordinator is the indexed implementation in `CoordinationImpl.v`: AVL maps for
+grants and revocations, the current version of each reservation, the budget and
+use totals charged to each grant, the reservations charged under each grant, and
+receipts by (principal, key). `impl_apply_refines` proves that every request
+yields exactly the specification's successor state and response, and
+`protocol_apply_impl_refines` lifts that to the raw request and reply bytes, so
+every theorem above holds for the running service. A request costs logarithmic
+time in the history (times the delegation depth); a revocation also visits the
+reservations charged under the revoked grant. Replaying a journal of n
+operations takes O(n log n).
 `extraction/ExtractDelegation.v` produces `runtime/delegation/delegation_core.ml`.
 Do not edit the extracted file. `extraction/DelegationAssumptions.v` prints the
 assumptions of the public safety theorems; the intended result for every one is
@@ -114,8 +130,12 @@ decision. A reference to an unknown reservation and to another principal's
 reservation both answer `invalid_reservation`, and revoking an unknown grant or
 one the caller may not revoke both answer `invalid_grant`, so references cannot
 be probed. The token endpoint answers RFC 6749 errors `invalid_client`,
-`invalid_grant` (unusable subject token or refused delegation) or
-`invalid_request`; it does not distinguish `invalid_target`. JSON/form command parsing and all decisions about fields and
+`invalid_grant` (unusable subject token or refused delegation),
+`invalid_target` (RFC 8693 section 2.2.2: a requested audience or resource
+outside the parent grant) or `invalid_request`. `invalid_target` is only
+reported to the parent grant's actor once every other authority check has
+passed, so it reveals nothing about grants the caller cannot use. Request keys
+and grant, reservation and recipient references are at most 256 bytes. JSON/form command parsing and all decisions about fields and
 credentials happen inside the extracted protocol. Raw HTTP framing still uses
 the existing host parser. Duplicate selected headers/parameters, extra JSON
 command fields, unsupported content types and transfer encoding are rejected.
@@ -201,8 +221,14 @@ runtime/_build/default/coordinator/olcoord.exe --config genesis.json --db author
 persisting nothing, when the wall clock jumps further forward than the boot
 clock (`/proc/uptime`) has advanced since the last served request. Otherwise
 one request served during a bogus forward jump would expire every grant
-permanently. The refusal lasts until the clock returns or an operator restarts
-the coordinator, which accepts the clock as it then reads.
+permanently. The refusal lasts until the clock returns. Each persisted write
+also stores a clock anchor (boot id, wall clock, boot clock); on a restart in
+the same boot the coordinator refuses to start if the wall clock moved further
+ahead than the boot clock since that anchor, until the operator passes
+`--accept-clock`. After a reboot the boot clock restarts, so the first reading
+is trusted and the coordinator says so on stderr. Without `/proc/uptime` the
+guard cannot run: the coordinator refuses to start unless `--max-clock-step 0`
+explicitly disables it.
 The server binds only `127.0.0.1`. The integration harness starts two actual
 sandboxed OL programs, injects separate secrets into the existing net port, and
 checks contention and retries through real HTTP. The example programs are in

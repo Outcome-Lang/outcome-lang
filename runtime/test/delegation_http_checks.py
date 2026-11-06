@@ -97,11 +97,12 @@ class CoordinatorHTTP(unittest.TestCase):
         self.processes.append(process)
         return process
 
-    def start_coordinator(self, attempts=3):
+    def start_coordinator(self, attempts=3, extra=()):
         for attempt in range(attempts):
             name = "coordinator-%d" % len(self.processes)
             self.coordinator = self.spawn([COORD, "--config", str(self.config_file),
-                                          "--db", str(self.database), "--port", str(self.port)], name)
+                                          "--db", str(self.database), "--port", str(self.port),
+                                          *extra], name)
 
             def ready():
                 if self.coordinator.poll() is not None:
@@ -432,6 +433,50 @@ class CoordinatorHTTP(unittest.TestCase):
         self.assertEqual(self.reserve(token, key="after-big")[0], 200)
         stalled.close()
         self.assertIsNone(self.coordinator.poll())
+
+    def test_invalid_target_only_for_the_parent_actor(self):
+        other = "urn:outcome:resource:elsewhere"
+        status, result = self.exchange(resource=other)
+        self.assertEqual((status, result["status"]), (403, "invalid_target"))
+        status, result = self.request("/v1/exchange", dict(
+            request_id="probe", subject_token=self.root_tokens["a"], target_client="client-b",
+            audience="coordinator", scope="append", resource=other, expires_at=self.expires - 1,
+            depth=0, budget=1, uses=1), "client-a")
+        self.assertEqual((status, result["status"]), (403, "invalid_grant"))
+        fields = dict(grant_type="urn:ietf:params:oauth:grant-type:token-exchange",
+                      subject_token_type=TOKEN_TYPE, subject_token=self.root_tokens["a"],
+                      outcome_request_id="target", outcome_target_client="client-a",
+                      audience="coordinator", scope="append", resource=other,
+                      outcome_expires_at=self.expires - 1, outcome_depth=0, outcome_budget=1,
+                      outcome_uses=1)
+        status, result = self.request("/oauth/token", principal="owner-a",
+                                      raw=urllib.parse.urlencode(fields),
+                                      ctype="application/x-www-form-urlencoded")
+        self.assertEqual((status, result), (400, {"error": "invalid_target"}))
+
+    def test_long_references_are_rejected(self):
+        token = self.child()
+        self.assertEqual(self.reserve(token, key="k" * 257)[0], 400)
+        self.assertEqual(self.reserve(token, key="k" * 256)[0], 200)
+        self.assertEqual(self.finish("r" * 257, key="long")[0], 400)
+
+    def test_restart_refused_after_forward_clock_jump(self):
+        self.child()  # persists an event and a clock anchor
+        self.coordinator.terminate()
+        self.coordinator.wait(timeout=5)
+        with sqlite3.connect(self.database) as db:
+            boot_id, wall, boot = db.execute(
+                "SELECT value FROM ol_meta WHERE key = 'coord_clock_anchor'").fetchone()[0].split()
+            # Pretend the last request was 10000 s earlier on the wall clock than
+            # the boot clock says: the wall clock now looks 10000 s ahead.
+            db.execute("UPDATE ol_meta SET value = ? WHERE key = 'coord_clock_anchor'",
+                       ("%s %.3f %s" % (boot_id, float(wall) - 10000, boot),))
+        refused = self.spawn([COORD, "--config", str(self.config_file), "--db", str(self.database),
+                              "--port", str(self.port)], "clock-refused")
+        self.assertNotEqual(refused.wait(timeout=10), 0)
+        self.assertIn("further ahead", (self.directory / "clock-refused.log").read_text())
+        self.start_coordinator(extra=("--accept-clock",))
+        self.assertEqual(self.reserve(self.child(key="after-clock"), key="ok")[0], 200)
 
     @unittest.skipUnless(OL, "supply OL_EXE to run the real sandbox client integration")
     def test_two_real_sandboxed_ol_programs(self):

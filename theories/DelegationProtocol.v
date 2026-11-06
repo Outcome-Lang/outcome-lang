@@ -9,7 +9,7 @@
     opaque, client-bound authorization-grant references, not OAuth access
     tokens.  The private token type URI is not an IANA registration. *)
 From Stdlib Require Import ZArith String Ascii List Bool Lia.
-From OC Require Import Types Expr Protocol Json Platform Delegation Coordination.
+From OC Require Import Types Expr Protocol Json Platform Delegation Coordination CoordinationImpl.
 Import ListNotations.
 Open Scope string_scope.
 
@@ -247,6 +247,21 @@ Definition decode_oauth (body : string) : option (string * coord_command) :=
     | _ => None end
   else None else None.
 
+(** Client-chosen references (request keys, grant and reservation
+    references, recipients) are at most [max_reference] bytes. They are keys of
+    the coordinator's search trees, so this bounds the cost of each lookup. *)
+Definition max_reference : Z := 256.
+Definition short_reference (s : string) : bool := Z.leb (byte_count s) max_reference.
+Definition refs_bounded (rc : string * coord_command) : bool :=
+  let '(rid, cmd) := rc in
+  short_reference rid &&
+  match cmd with
+  | CmdExchange tok client _ _ _ _ _ _ _ => short_reference tok && short_reference client
+  | CmdReserve tok _ _ _ _ => short_reference tok
+  | CmdCommit r | CmdRelease r | CmdStatus r => short_reference r
+  | CmdRevoke t => short_reference t
+  end.
+
 Definition protocol_decode (meth path : string) (hs : list (string * string)) (body : string)
   : option (string * (string * coord_command)) :=
   if (match header_matches "transfer-encoding" hs, single_header "content-length" hs with
@@ -264,7 +279,9 @@ Definition protocol_decode (meth path : string) (hs : list (string * string)) (b
               | Some tok => decode_json_command path tok body | None => None end
             else decode_json_command path "" body
           else None in
-        match decoded with Some rc => Some (credential,rc) | None => None end
+        match decoded with
+        | Some rc => if refs_bounded rc then Some (credential,rc) else None
+        | None => None end
     | _,_ => None end
   else None else None.
 
@@ -287,7 +304,19 @@ Proof.
                            | Some tok => decode_json_command path tok body | None => None end
                       else decode_json_command path "" body
                  else None) as [p|]; try discriminate.
+  destruct (refs_bounded p); try discriminate.
   injection H as <- <-. split; [exact M|eapply single_header_exact; eauto].
+Qed.
+
+Theorem protocol_refs_bounded : forall meth path hs body credential rc,
+  protocol_decode meth path hs body = Some (credential,rc) -> refs_bounded rc = true.
+Proof.
+  intros meth path hs body credential rc H. unfold protocol_decode in H.
+  repeat match type of H with
+  | context [if ?b then _ else _] => destruct b eqn:?; try discriminate
+  | context [match ?e with _ => _ end] => destruct e eqn:?; try discriminate
+  end.
+  all: injection H as _ <-; assumption.
 Qed.
 
 Definition reply_fields : list (string * ty) :=
@@ -303,10 +332,12 @@ Definition protocol_error : string :=
            [VBool false;VStr "invalid_request";VStr "invalid_request"].
 (** RFC 6749 section 5.2: a client that fails authentication gets
     [invalid_client]; an unusable, revoked or expired subject token gets
-    [invalid_grant]; anything else (malformed, conflicting) [invalid_request]. *)
+    [invalid_grant]; an audience or resource outside the parent grant gets
+    [invalid_target] (RFC 8693 section 2.2.2); anything else [invalid_request]. *)
 Definition oauth_error_code (r : coord_response) :=
   if String.eqb (response_status r) "invalid_client" then "invalid_client"
   else if String.eqb (response_status r) "invalid_grant" then "invalid_grant"
+  else if String.eqb (response_status r) "invalid_target" then "invalid_target"
   else "invalid_request".
 Definition oauth_error_reply (r : coord_response) :=
   json_enc [("error",TStr)] [VStr (oauth_error_code r)].
@@ -547,4 +578,46 @@ Proof.
   destruct (coord_apply now entropy credential rid cmd s) as [next answer] eqn:E. simpl.
   pose proof (coord_apply_preserves now entropy credential rid cmd s H) as V.
   rewrite E in V. exact V.
+Qed.
+
+(** ** The deployed, indexed coordinator behind the same wire protocol *)
+
+Definition protocol_init_impl (now : Z) (body : string) : option coord_impl :=
+  match protocol_init now body with Some s => Some (impl_init s) | None => None end.
+
+Theorem protocol_init_impl_spec : forall now body i,
+  protocol_init_impl now body = Some i ->
+  exists s, protocol_init now body = Some s /\ impl_abs i = s /\ ImplInv i.
+Proof.
+  intros now body i H. unfold protocol_init_impl in H.
+  destruct (protocol_init now body) as [s|] eqn:P; [|discriminate]. injection H as <-.
+  exists s. split; [reflexivity|].
+  apply protocol_init_checked in P as [cs [es [roots [_ C]]]].
+  unfold coord_init in C. destruct (_ && coord_validb _); [|discriminate]. injection C as <-.
+  apply impl_init_spec; reflexivity.
+Qed.
+
+Definition protocol_apply_impl (now : Z) (entropy meth path : string)
+  (hs : list (string * string)) (body : string) (i : coord_impl)
+  : coord_impl * (Z * string) :=
+  match protocol_decode meth path hs body with
+  | None => (i, protocol_reject path hs)
+  | Some (credential,(rid,cmd)) =>
+      let '(i',r) := impl_apply now entropy credential rid cmd i in
+      (i', protocol_response path r)
+  end.
+
+(** Every request to the deployed coordinator yields exactly the spec's
+    successor state and the spec's reply bytes. *)
+Theorem protocol_apply_impl_refines : forall now entropy meth path hs body i i' out,
+  ImplInv i -> protocol_apply_impl now entropy meth path hs body i = (i', out) ->
+  protocol_apply now entropy meth path hs body (impl_abs i) = (impl_abs i', out) /\ ImplInv i'.
+Proof.
+  intros now entropy meth path hs body i i' out Inv H.
+  unfold protocol_apply_impl in H; unfold protocol_apply.
+  destruct (protocol_decode meth path hs body) as [[c [rid cmd]]|].
+  - destruct (impl_apply now entropy c rid cmd i) as [i1 r] eqn:A.
+    destruct (impl_apply_refines now entropy c rid cmd i i1 r Inv A) as [E I1].
+    rewrite E. inversion H; subst. split; [reflexivity|exact I1].
+  - inversion H; subst. split; [reflexivity|exact Inv].
 Qed.

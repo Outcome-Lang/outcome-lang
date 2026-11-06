@@ -1,6 +1,6 @@
 (** Reproducible audit of the public delegation safety guarantees.
     Each command should print "Closed under the global context". *)
-From OC Require Import Delegation Coordination DelegationProtocol DelegationJournal.
+From OC Require Import Delegation Coordination CoordinationImpl DelegationProtocol DelegationJournal.
 
 Print Assumptions check_chain_spec.
 Print Assumptions eligible_spec.
@@ -32,6 +32,11 @@ Print Assumptions coord_effects_once.
 Print Assumptions coord_failure_no_effect.
 Print Assumptions coord_apply_credentials_immutable.
 Print Assumptions coord_apply_revocation_monotone.
+Print Assumptions coord_exchange_success.
+Print Assumptions impl_step_refines.
+Print Assumptions impl_apply_refines.
+Print Assumptions impl_apply_failure_no_change.
+Print Assumptions impl_init_spec.
 Print Assumptions protocol_auth_exact.
 Print Assumptions duplicate_header_denied.
 Print Assumptions reserve_decoding_exact.
@@ -51,6 +56,9 @@ Print Assumptions protocol_missing_credential_challenge.
 Print Assumptions protocol_response_ok.
 Print Assumptions protocol_success_credential_bound.
 Print Assumptions protocol_preserves_validity.
+Print Assumptions protocol_refs_bounded.
+Print Assumptions protocol_init_impl_spec.
+Print Assumptions protocol_apply_impl_refines.
 Print Assumptions journal_config_matches_exact.
 Print Assumptions journal_prepare_replays.
 Print Assumptions journal_accept_exact.

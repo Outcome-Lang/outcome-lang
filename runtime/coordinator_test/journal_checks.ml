@@ -16,7 +16,7 @@ let commit = {|{"request_id":"commit-1","reservation":"r1"}|}
 let later_commit = {|{"request_id":"commit-2","reservation":"r1"}|}
 
 let () =
-  let initial = match protocol_init (z 10) config with
+  let initial = match protocol_init_impl (z 10) config with
     | Some s -> journal_start s (z 10)
     | None -> failwith "valid wire genesis rejected"
   in
@@ -43,7 +43,7 @@ let () =
     "/v1/commit" (headers later_commit) later_commit in
   require (Exact.equal rollback.je_time (z 1000)) "clock high-water mark lost";
   require (Exact.equal rollback.je_status (z 403)) "clock rollback resurrected grant";
-  require (coord_effects after_rollback.js_core = []) "denied commit produced effect";
+  require (coord_effects (impl_abs after_rollback.js_core) = []) "denied commit produced effect";
   require (journal_replay initial [first; retry; expired; rollback] = Some after_rollback)
     "durable prefix replay differed from live transitions";
   require (journal_config_matches config config) "same genesis rejected";
@@ -79,7 +79,7 @@ let () =
      the remaining string per character and took hours on this input. *)
   let huge = String.make (2 * 1024 * 1024) 'x' in
   let started = Sys.time () in
-  let (_, (code, _)) = protocol_apply (z 20) "e" "POST" "/v1/reserve" (headers huge) huge initial.js_core in
+  let (_, (code, _)) = protocol_apply_impl (z 20) "e" "POST" "/v1/reserve" (headers huge) huge initial.js_core in
   require (Exact.equal code (z 400)) "oversized garbage body was not rejected";
   require (Sys.time () -. started < 5.) "request framing is not linear in the body size";
   print_endline "journal checks: replay, retries, corruption checks, monotonic expiry and genesis binding passed"

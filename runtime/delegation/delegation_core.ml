@@ -63,6 +63,18 @@ let rec sub n0 m =
             | O -> n0
             | S l0 -> sub k l0)
 
+module type EqLtLe =
+ sig
+  type t
+ end
+
+module MakeOrderTac =
+ functor (O:EqLtLe) ->
+ functor (P:sig
+ end) ->
+ struct
+ end
+
 module Nat =
  struct
   (** val sub : nat -> nat -> nat **)
@@ -462,6 +474,11 @@ module Coq_Pos =
 
 module N =
  struct
+  (** val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison **)
+
+  let compare = (fun x y -> let s = Big_int_Z.compare_big_int x y in
+  if s = 0 then Eq else if s < 0 then Lt else Gt)
+
   (** val add :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -855,6 +872,45 @@ let n_of_ascii a =
 let nat_of_ascii a =
   N.to_nat (n_of_ascii a)
 
+(** val compare0 : char -> char -> comparison **)
+
+let compare0 = fun c1 c2 ->
+    let cmp = Char.compare c1 c2 in
+    if cmp < 0 then Lt else if cmp = 0 then Eq else Gt
+
+
+
+(** val compare1 : string -> string -> comparison **)
+
+let rec compare1 s1 s2 =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ ->
+    (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+      (fun _ -> Eq)
+      (fun _ _ -> Lt)
+      s2)
+    (fun c1 s1' ->
+    (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+      (fun _ -> Gt)
+      (fun c2 s2' ->
+      match compare0 c1 c2 with
+      | Eq -> compare1 s1' s2'
+      | x -> x)
+      s2)
+    s1
+
 
 
 type grant = { grant_id : string; parent_id : string option;
@@ -1221,9 +1277,9 @@ let coord_lookup_reservation id rs =
 (** val coord_lookup_receipt :
     string -> string -> coord_receipt list -> coord_receipt option **)
 
-let coord_lookup_receipt principal key rs =
+let coord_lookup_receipt principal key0 rs =
   find (fun r ->
-    (&&) ((=) principal r.receipt_principal) ((=) key r.receipt_key)) rs
+    (&&) ((=) principal r.receipt_principal) ((=) key0 r.receipt_key)) rs
 
 (** val coord_is_charged : coord_reservation -> bool **)
 
@@ -1405,6 +1461,23 @@ let coord_may_revoke principal g =
      | Some _ -> (=) principal g.grantor
      | None -> false)
 
+(** val coord_exchange_gate :
+    Big_int_Z.big_int -> string -> string -> string -> grant -> grant list ->
+    coord_state -> bool **)
+
+let coord_exchange_gate now entropy principal target parent chain s =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&) (negb ((=) entropy ""))
+            (negb
+              (memberb entropy (map (fun g -> g.grant_id) s.coord_grants))))
+          (coord_known target s.coord_credentials))
+        (coord_edge_allowed principal target s.coord_edges))
+      (check_chain now s.coord_revoked chain))
+    ((=) principal parent.actor)
+
 (** val coord_step :
     Big_int_Z.big_int -> string -> string -> coord_command -> coord_state ->
     coord_state * coord_response **)
@@ -1423,23 +1496,17 @@ let coord_step now entropy principal cmd s =
             remaining_depth = depth; budget_limit = budget; uses_limit =
             uses }
           in
-          if (&&)
-               ((&&)
-                 ((&&)
-                   ((&&)
-                     ((&&) (negb ((=) entropy ""))
-                       (negb
-                         (memberb entropy
-                           (map (fun g -> g.grant_id) s.coord_grants))))
-                     (coord_known target s.coord_credentials))
-                   (coord_edge_allowed principal target s.coord_edges))
-                 (check_chain now s.coord_revoked chain))
-               (child_ok now principal parent child)
-          then ((coord_with_grants s (child :: s.coord_grants)),
-                 { response_ok = true; response_status = "issued";
-                 response_reservation = ""; response_receipt = "";
-                 response_token = entropy; response_expires =
-                 (Z.sub exp now) })
+          if coord_exchange_gate now entropy principal target parent chain s
+          then if (&&) (subsetb wa parent.audiences)
+                    (subsetb wr parent.resources)
+               then if child_ok now principal parent child
+                    then ((coord_with_grants s (child :: s.coord_grants)),
+                           { response_ok = true; response_status = "issued";
+                           response_reservation = ""; response_receipt = "";
+                           response_token = entropy; response_expires =
+                           (Z.sub exp now) })
+                    else (s, (coord_error "invalid_grant"))
+               else (s, (coord_error "invalid_target"))
           else (s, (coord_error "invalid_grant"))
         | None -> (s, (coord_error "invalid_grant")))
      | None -> (s, (coord_error "invalid_grant")))
@@ -1580,6 +1647,1275 @@ let coord_effects s =
     match r.reservation_phase with
     | Committed -> true
     | _ -> false) s.coord_reservations
+
+type 'x compare2 =
+| LT
+| EQ
+| GT
+
+module type OrderedType =
+ sig
+  type t
+
+  val compare : t -> t -> t compare2
+
+  val eq_dec : t -> t -> bool
+ end
+
+module OrderedTypeFacts =
+ functor (O:OrderedType) ->
+ struct
+  module TO =
+   struct
+    type t = O.t
+   end
+
+  module IsTO =
+   struct
+   end
+
+  module OrderTac = MakeOrderTac(TO)(IsTO)
+
+  (** val eq_dec : O.t -> O.t -> bool **)
+
+  let eq_dec =
+    O.eq_dec
+
+  (** val lt_dec : O.t -> O.t -> bool **)
+
+  let lt_dec x y =
+    match O.compare x y with
+    | LT -> true
+    | _ -> false
+
+  (** val eqb : O.t -> O.t -> bool **)
+
+  let eqb x y =
+    if eq_dec x y then true else false
+ end
+
+module KeyOrderedType =
+ functor (O:OrderedType) ->
+ struct
+  module MO = OrderedTypeFacts(O)
+ end
+
+module Raw =
+ functor (X:OrderedType) ->
+ struct
+  module MX = OrderedTypeFacts(X)
+
+  module PX = KeyOrderedType(X)
+
+  type key = X.t
+
+  type 'elt t = (X.t * 'elt) list
+
+  (** val empty : 'a1 t **)
+
+  let empty =
+    []
+
+  (** val is_empty : 'a1 t -> bool **)
+
+  let is_empty = function
+  | [] -> true
+  | _ :: _ -> false
+
+  (** val mem : key -> 'a1 t -> bool **)
+
+  let rec mem k = function
+  | [] -> false
+  | p :: l0 ->
+    let (k', _) = p in
+    (match X.compare k k' with
+     | LT -> false
+     | EQ -> true
+     | GT -> mem k l0)
+
+  (** val find : key -> 'a1 t -> 'a1 option **)
+
+  let rec find k = function
+  | [] -> None
+  | p :: s' ->
+    let (k', x) = p in
+    (match X.compare k k' with
+     | LT -> None
+     | EQ -> Some x
+     | GT -> find k s')
+
+  (** val add : key -> 'a1 -> 'a1 t -> 'a1 t **)
+
+  let rec add k x s = match s with
+  | [] -> (k, x) :: []
+  | p :: l0 ->
+    let (k', y) = p in
+    (match X.compare k k' with
+     | LT -> (k, x) :: s
+     | EQ -> (k, x) :: l0
+     | GT -> (k', y) :: (add k x l0))
+
+  (** val remove : key -> 'a1 t -> 'a1 t **)
+
+  let rec remove k s = match s with
+  | [] -> []
+  | p :: l0 ->
+    let (k', x) = p in
+    (match X.compare k k' with
+     | LT -> s
+     | EQ -> l0
+     | GT -> (k', x) :: (remove k l0))
+
+  (** val elements : 'a1 t -> 'a1 t **)
+
+  let elements m =
+    m
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2 **)
+
+  let rec fold f m acc =
+    match m with
+    | [] -> acc
+    | p :: m' -> let (k, e) = p in fold f m' (f k e acc)
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool **)
+
+  let rec equal cmp0 m m' =
+    match m with
+    | [] -> (match m' with
+             | [] -> true
+             | _ :: _ -> false)
+    | p :: l0 ->
+      let (x, e) = p in
+      (match m' with
+       | [] -> false
+       | p0 :: l' ->
+         let (x', e') = p0 in
+         (match X.compare x x' with
+          | EQ -> (&&) (cmp0 e e') (equal cmp0 l0 l')
+          | _ -> false))
+
+  (** val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let rec map f = function
+  | [] -> []
+  | p :: m' -> let (k, e) = p in (k, (f e)) :: (map f m')
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let rec mapi f = function
+  | [] -> []
+  | p :: m' -> let (k, e) = p in (k, (f k e)) :: (mapi f m')
+
+  (** val option_cons :
+      key -> 'a1 option -> (key * 'a1) list -> (key * 'a1) list **)
+
+  let option_cons k o l0 =
+    match o with
+    | Some e -> (k, e) :: l0
+    | None -> l0
+
+  (** val map2_l :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a3 t **)
+
+  let rec map2_l f = function
+  | [] -> []
+  | p :: l0 -> let (k, e) = p in option_cons k (f (Some e) None) (map2_l f l0)
+
+  (** val map2_r :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a2 t -> 'a3 t **)
+
+  let rec map2_r f = function
+  | [] -> []
+  | p :: l' ->
+    let (k, e') = p in option_cons k (f None (Some e')) (map2_r f l')
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t **)
+
+  let rec map2 f m = match m with
+  | [] -> map2_r f
+  | p :: l0 ->
+    let (k, e) = p in
+    let rec map2_aux m' = match m' with
+    | [] -> map2_l f m
+    | p0 :: l' ->
+      let (k', e') = p0 in
+      (match X.compare k k' with
+       | LT -> option_cons k (f (Some e) None) (map2 f l0 m')
+       | EQ -> option_cons k (f (Some e) (Some e')) (map2 f l0 l')
+       | GT -> option_cons k' (f None (Some e')) (map2_aux l'))
+    in map2_aux
+
+  (** val combine : 'a1 t -> 'a2 t -> ('a1 option * 'a2 option) t **)
+
+  let rec combine m = match m with
+  | [] -> map (fun e' -> (None, (Some e')))
+  | p :: l0 ->
+    let (k, e) = p in
+    let rec combine_aux m' = match m' with
+    | [] -> map (fun e0 -> ((Some e0), None)) m
+    | p0 :: l' ->
+      let (k', e') = p0 in
+      (match X.compare k k' with
+       | LT -> (k, ((Some e), None)) :: (combine l0 m')
+       | EQ -> (k, ((Some e), (Some e'))) :: (combine l0 l')
+       | GT -> (k', (None, (Some e'))) :: (combine_aux l'))
+    in combine_aux
+
+  (** val fold_right_pair :
+      ('a1 -> 'a2 -> 'a3 -> 'a3) -> ('a1 * 'a2) list -> 'a3 -> 'a3 **)
+
+  let fold_right_pair f l0 i =
+    fold_right (fun p -> f (fst p) (snd p)) i l0
+
+  (** val map2_alt :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t ->
+      (key * 'a3) list **)
+
+  let map2_alt f m m' =
+    let m0 = combine m m' in
+    let m1 = map (fun p -> f (fst p) (snd p)) m0 in
+    fold_right_pair option_cons m1 []
+
+  (** val at_least_one :
+      'a1 option -> 'a2 option -> ('a1 option * 'a2 option) option **)
+
+  let at_least_one o o' =
+    match o with
+    | Some _ -> Some (o, o')
+    | None -> (match o' with
+               | Some _ -> Some (o, o')
+               | None -> None)
+
+  (** val at_least_one_then_f :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 option -> 'a2 option ->
+      'a3 option **)
+
+  let at_least_one_then_f f o o' =
+    match o with
+    | Some _ -> f o o'
+    | None -> (match o' with
+               | Some _ -> f o o'
+               | None -> None)
+ end
+
+module type Int =
+ sig
+  type t
+
+  val i2z : t -> Big_int_Z.big_int
+
+  val _0 : t
+
+  val _1 : t
+
+  val _2 : t
+
+  val _3 : t
+
+  val add : t -> t -> t
+
+  val opp : t -> t
+
+  val sub : t -> t -> t
+
+  val mul : t -> t -> t
+
+  val max : t -> t -> t
+
+  val eqb : t -> t -> bool
+
+  val ltb : t -> t -> bool
+
+  val leb : t -> t -> bool
+
+  val gt_le_dec : t -> t -> bool
+
+  val ge_lt_dec : t -> t -> bool
+
+  val eq_dec : t -> t -> bool
+ end
+
+module Z_as_Int =
+ struct
+  type t = Big_int_Z.big_int
+
+  (** val _0 : Big_int_Z.big_int **)
+
+  let _0 =
+    Big_int_Z.zero_big_int
+
+  (** val _1 : Big_int_Z.big_int **)
+
+  let _1 =
+    Big_int_Z.unit_big_int
+
+  (** val _2 : Big_int_Z.big_int **)
+
+  let _2 =
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+
+  (** val _3 : Big_int_Z.big_int **)
+
+  let _3 =
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)
+
+  (** val add :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let add =
+    Z.add
+
+  (** val opp : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let opp =
+    Z.opp
+
+  (** val sub :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let sub =
+    Z.sub
+
+  (** val mul :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let mul =
+    Z.mul
+
+  (** val max :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let max =
+    Z.max
+
+  (** val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eqb =
+    Z.eqb
+
+  (** val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let ltb =
+    Z.ltb
+
+  (** val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let leb =
+    Z.leb
+
+  (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eq_dec =
+    Z.eq_dec
+
+  (** val gt_le_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let gt_le_dec i j =
+    let b = Z.ltb j i in if b then true else false
+
+  (** val ge_lt_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let ge_lt_dec i j =
+    let b = Z.ltb i j in if b then false else true
+
+  (** val i2z : t -> Big_int_Z.big_int **)
+
+  let i2z n0 =
+    n0
+ end
+
+module Coq_Raw =
+ functor (I:Int) ->
+ functor (X:OrderedType) ->
+ struct
+  type key = X.t
+
+  type 'elt tree =
+  | Leaf
+  | Node of 'elt tree * key * 'elt * 'elt tree * I.t
+
+  (** val tree_rect :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> I.t -> 'a2)
+      -> 'a1 tree -> 'a2 **)
+
+  let rec tree_rect f f0 = function
+  | Leaf -> f
+  | Node (t1, k, y, t2, t3) ->
+    f0 t1 (tree_rect f f0 t1) k y t2 (tree_rect f f0 t2) t3
+
+  (** val tree_rec :
+      'a2 -> ('a1 tree -> 'a2 -> key -> 'a1 -> 'a1 tree -> 'a2 -> I.t -> 'a2)
+      -> 'a1 tree -> 'a2 **)
+
+  let rec tree_rec f f0 = function
+  | Leaf -> f
+  | Node (t1, k, y, t2, t3) ->
+    f0 t1 (tree_rec f f0 t1) k y t2 (tree_rec f f0 t2) t3
+
+  (** val height : 'a1 tree -> I.t **)
+
+  let height = function
+  | Leaf -> I._0
+  | Node (_, _, _, _, h) -> h
+
+  (** val cardinal : 'a1 tree -> nat **)
+
+  let rec cardinal = function
+  | Leaf -> O
+  | Node (l0, _, _, r, _) -> S (add (cardinal l0) (cardinal r))
+
+  (** val empty : 'a1 tree **)
+
+  let empty =
+    Leaf
+
+  (** val is_empty : 'a1 tree -> bool **)
+
+  let is_empty = function
+  | Leaf -> true
+  | Node (_, _, _, _, _) -> false
+
+  (** val mem : X.t -> 'a1 tree -> bool **)
+
+  let rec mem x = function
+  | Leaf -> false
+  | Node (l0, y, _, r, _) ->
+    (match X.compare x y with
+     | LT -> mem x l0
+     | EQ -> true
+     | GT -> mem x r)
+
+  (** val find : X.t -> 'a1 tree -> 'a1 option **)
+
+  let rec find x = function
+  | Leaf -> None
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT -> find x l0
+     | EQ -> Some d
+     | GT -> find x r)
+
+  (** val create : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let create l0 x e r =
+    Node (l0, x, e, r, (I.add (I.max (height l0) (height r)) I._1))
+
+  (** val assert_false : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let assert_false =
+    create
+
+  (** val bal : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let bal l0 x d r =
+    let hl = height l0 in
+    let hr = height r in
+    if I.gt_le_dec hl (I.add hr I._2)
+    then (match l0 with
+          | Leaf -> assert_false l0 x d r
+          | Node (ll, lx, ld, lr, _) ->
+            if I.ge_lt_dec (height ll) (height lr)
+            then create ll lx ld (create lr x d r)
+            else (match lr with
+                  | Leaf -> assert_false l0 x d r
+                  | Node (lrl, lrx, lrd, lrr, _) ->
+                    create (create ll lx ld lrl) lrx lrd (create lrr x d r)))
+    else if I.gt_le_dec hr (I.add hl I._2)
+         then (match r with
+               | Leaf -> assert_false l0 x d r
+               | Node (rl, rx, rd, rr, _) ->
+                 if I.ge_lt_dec (height rr) (height rl)
+                 then create (create l0 x d rl) rx rd rr
+                 else (match rl with
+                       | Leaf -> assert_false l0 x d r
+                       | Node (rll, rlx, rld, rlr, _) ->
+                         create (create l0 x d rll) rlx rld
+                           (create rlr rx rd rr)))
+         else create l0 x d r
+
+  (** val add : key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let rec add x d = function
+  | Leaf -> Node (Leaf, x, d, Leaf, I._1)
+  | Node (l0, y, d', r, h) ->
+    (match X.compare x y with
+     | LT -> bal (add x d l0) y d' r
+     | EQ -> Node (l0, y, d, r, h)
+     | GT -> bal l0 y d' (add x d r))
+
+  (** val remove_min :
+      'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree * (key * 'a1) **)
+
+  let rec remove_min l0 x d r =
+    match l0 with
+    | Leaf -> (r, (x, d))
+    | Node (ll, lx, ld, lr, _) ->
+      let (l', m) = remove_min ll lx ld lr in ((bal l' x d r), m)
+
+  (** val merge : 'a1 tree -> 'a1 tree -> 'a1 tree **)
+
+  let merge s1 s2 =
+    match s1 with
+    | Leaf -> s2
+    | Node (_, _, _, _, _) ->
+      (match s2 with
+       | Leaf -> s1
+       | Node (l2, x2, d2, r2, _) ->
+         let (s2', p) = remove_min l2 x2 d2 r2 in
+         let (x, d) = p in bal s1 x d s2')
+
+  (** val remove : X.t -> 'a1 tree -> 'a1 tree **)
+
+  let rec remove x = function
+  | Leaf -> Leaf
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT -> bal (remove x l0) y d r
+     | EQ -> merge l0 r
+     | GT -> bal l0 y d (remove x r))
+
+  (** val join : 'a1 tree -> key -> 'a1 -> 'a1 tree -> 'a1 tree **)
+
+  let rec join l0 = match l0 with
+  | Leaf -> add
+  | Node (ll, lx, ld, lr, lh) ->
+    (fun x d ->
+      let rec join_aux r = match r with
+      | Leaf -> add x d l0
+      | Node (rl, rx, rd, rr, rh) ->
+        if I.gt_le_dec lh (I.add rh I._2)
+        then bal ll lx ld (join lr x d r)
+        else if I.gt_le_dec rh (I.add lh I._2)
+             then bal (join_aux rl) rx rd rr
+             else create l0 x d r
+      in join_aux)
+
+  type 'elt triple = { t_left : 'elt tree; t_opt : 'elt option;
+                       t_right : 'elt tree }
+
+  (** val t_left : 'a1 triple -> 'a1 tree **)
+
+  let t_left t0 =
+    t0.t_left
+
+  (** val t_opt : 'a1 triple -> 'a1 option **)
+
+  let t_opt t0 =
+    t0.t_opt
+
+  (** val t_right : 'a1 triple -> 'a1 tree **)
+
+  let t_right t0 =
+    t0.t_right
+
+  (** val split : X.t -> 'a1 tree -> 'a1 triple **)
+
+  let rec split x = function
+  | Leaf -> { t_left = Leaf; t_opt = None; t_right = Leaf }
+  | Node (l0, y, d, r, _) ->
+    (match X.compare x y with
+     | LT ->
+       let { t_left = ll; t_opt = o; t_right = rl } = split x l0 in
+       { t_left = ll; t_opt = o; t_right = (join rl y d r) }
+     | EQ -> { t_left = l0; t_opt = (Some d); t_right = r }
+     | GT ->
+       let { t_left = rl; t_opt = o; t_right = rr } = split x r in
+       { t_left = (join l0 y d rl); t_opt = o; t_right = rr })
+
+  (** val concat : 'a1 tree -> 'a1 tree -> 'a1 tree **)
+
+  let concat m1 m2 =
+    match m1 with
+    | Leaf -> m2
+    | Node (_, _, _, _, _) ->
+      (match m2 with
+       | Leaf -> m1
+       | Node (l2, x2, d2, r2, _) ->
+         let (m2', xd) = remove_min l2 x2 d2 r2 in
+         join m1 (fst xd) (snd xd) m2')
+
+  (** val elements_aux : (key * 'a1) list -> 'a1 tree -> (key * 'a1) list **)
+
+  let rec elements_aux acc = function
+  | Leaf -> acc
+  | Node (l0, x, d, r, _) -> elements_aux ((x, d) :: (elements_aux acc r)) l0
+
+  (** val elements : 'a1 tree -> (key * 'a1) list **)
+
+  let elements m =
+    elements_aux [] m
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2 **)
+
+  let rec fold f m a =
+    match m with
+    | Leaf -> a
+    | Node (l0, x, d, r, _) -> fold f r (f x d (fold f l0 a))
+
+  type 'elt enumeration =
+  | End
+  | More of key * 'elt * 'elt tree * 'elt enumeration
+
+  (** val enumeration_rect :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2 **)
+
+  let rec enumeration_rect f f0 = function
+  | End -> f
+  | More (k, e0, t0, e1) -> f0 k e0 t0 e1 (enumeration_rect f f0 e1)
+
+  (** val enumeration_rec :
+      'a2 -> (key -> 'a1 -> 'a1 tree -> 'a1 enumeration -> 'a2 -> 'a2) -> 'a1
+      enumeration -> 'a2 **)
+
+  let rec enumeration_rec f f0 = function
+  | End -> f
+  | More (k, e0, t0, e1) -> f0 k e0 t0 e1 (enumeration_rec f f0 e1)
+
+  (** val cons : 'a1 tree -> 'a1 enumeration -> 'a1 enumeration **)
+
+  let rec cons m e =
+    match m with
+    | Leaf -> e
+    | Node (l0, x, d, r, _) -> cons l0 (More (x, d, r, e))
+
+  (** val equal_more :
+      ('a1 -> 'a1 -> bool) -> X.t -> 'a1 -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool **)
+
+  let equal_more cmp0 x1 d1 cont0 = function
+  | End -> false
+  | More (x2, d2, r2, e3) ->
+    (match X.compare x1 x2 with
+     | EQ -> if cmp0 d1 d2 then cont0 (cons r2 e3) else false
+     | _ -> false)
+
+  (** val equal_cont :
+      ('a1 -> 'a1 -> bool) -> 'a1 tree -> ('a1 enumeration -> bool) -> 'a1
+      enumeration -> bool **)
+
+  let rec equal_cont cmp0 m1 cont0 e2 =
+    match m1 with
+    | Leaf -> cont0 e2
+    | Node (l1, x1, d1, r1, _) ->
+      equal_cont cmp0 l1 (equal_more cmp0 x1 d1 (equal_cont cmp0 r1 cont0)) e2
+
+  (** val equal_end : 'a1 enumeration -> bool **)
+
+  let equal_end = function
+  | End -> true
+  | More (_, _, _, _) -> false
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 tree -> 'a1 tree -> bool **)
+
+  let equal cmp0 m1 m2 =
+    equal_cont cmp0 m1 equal_end (cons m2 End)
+
+  (** val map : ('a1 -> 'a2) -> 'a1 tree -> 'a2 tree **)
+
+  let rec map f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, h) -> Node ((map f l0), x, (f d), (map f r), h)
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 tree -> 'a2 tree **)
+
+  let rec mapi f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, h) -> Node ((mapi f l0), x, (f x d), (mapi f r), h)
+
+  (** val map_option : (key -> 'a1 -> 'a2 option) -> 'a1 tree -> 'a2 tree **)
+
+  let rec map_option f = function
+  | Leaf -> Leaf
+  | Node (l0, x, d, r, _) ->
+    (match f x d with
+     | Some d' -> join (map_option f l0) x d' (map_option f r)
+     | None -> concat (map_option f l0) (map_option f r))
+
+  (** val map2_opt :
+      (key -> 'a1 -> 'a2 option -> 'a3 option) -> ('a1 tree -> 'a3 tree) ->
+      ('a2 tree -> 'a3 tree) -> 'a1 tree -> 'a2 tree -> 'a3 tree **)
+
+  let rec map2_opt f mapl mapr m1 m2 =
+    match m1 with
+    | Leaf -> mapr m2
+    | Node (l1, x1, d1, r1, _) ->
+      (match m2 with
+       | Leaf -> mapl m1
+       | Node (_, _, _, _, _) ->
+         let { t_left = l2'; t_opt = o2; t_right = r2' } = split x1 m2 in
+         (match f x1 d1 o2 with
+          | Some e ->
+            join (map2_opt f mapl mapr l1 l2') x1 e
+              (map2_opt f mapl mapr r1 r2')
+          | None ->
+            concat (map2_opt f mapl mapr l1 l2') (map2_opt f mapl mapr r1 r2')))
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 tree -> 'a2 tree -> 'a3
+      tree **)
+
+  let map2 f =
+    map2_opt (fun _ d o -> f (Some d) o)
+      (map_option (fun _ d -> f (Some d) None))
+      (map_option (fun _ d' -> f None (Some d')))
+
+  module Proofs =
+   struct
+    module MX = OrderedTypeFacts(X)
+
+    module PX = KeyOrderedType(X)
+
+    module L = Raw(X)
+
+    (** val fold' : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 tree -> 'a2 -> 'a2 **)
+
+    let fold' f s =
+      L.fold f (elements s)
+
+    (** val flatten_e : 'a1 enumeration -> (key * 'a1) list **)
+
+    let rec flatten_e = function
+    | End -> []
+    | More (x, e0, t0, r) -> (x, e0) :: (app (elements t0) (flatten_e r))
+   end
+ end
+
+module IntMake =
+ functor (I:Int) ->
+ functor (X:OrderedType) ->
+ struct
+  module E = X
+
+  module Raw = Coq_Raw(I)(X)
+
+  type 'elt bst =
+    'elt Raw.tree
+    (* singleton inductive, whose constructor was Bst *)
+
+  (** val this : 'a1 bst -> 'a1 Raw.tree **)
+
+  let this b =
+    b
+
+  type 'elt t = 'elt bst
+
+  type key = E.t
+
+  (** val empty : 'a1 t **)
+
+  let empty =
+    Raw.empty
+
+  (** val is_empty : 'a1 t -> bool **)
+
+  let is_empty =
+    Raw.is_empty
+
+  (** val add : key -> 'a1 -> 'a1 t -> 'a1 t **)
+
+  let add =
+    Raw.add
+
+  (** val remove : key -> 'a1 t -> 'a1 t **)
+
+  let remove =
+    Raw.remove
+
+  (** val mem : key -> 'a1 t -> bool **)
+
+  let mem =
+    Raw.mem
+
+  (** val find : key -> 'a1 t -> 'a1 option **)
+
+  let find =
+    Raw.find
+
+  (** val map : ('a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let map =
+    Raw.map
+
+  (** val mapi : (key -> 'a1 -> 'a2) -> 'a1 t -> 'a2 t **)
+
+  let mapi =
+    Raw.mapi
+
+  (** val map2 :
+      ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t -> 'a3 t **)
+
+  let map2 =
+    Raw.map2
+
+  (** val elements : 'a1 t -> (key * 'a1) list **)
+
+  let elements =
+    Raw.elements
+
+  (** val cardinal : 'a1 t -> nat **)
+
+  let cardinal =
+    Raw.cardinal
+
+  (** val fold : (key -> 'a1 -> 'a2 -> 'a2) -> 'a1 t -> 'a2 -> 'a2 **)
+
+  let fold =
+    Raw.fold
+
+  (** val equal : ('a1 -> 'a1 -> bool) -> 'a1 t -> 'a1 t -> bool **)
+
+  let equal =
+    Raw.equal
+ end
+
+module Make =
+ functor (X:OrderedType) ->
+ IntMake(Z_as_Int)(X)
+
+module PairOrderedType =
+ functor (O1:OrderedType) ->
+ functor (O2:OrderedType) ->
+ struct
+  module MO1 = OrderedTypeFacts(O1)
+
+  module MO2 = OrderedTypeFacts(O2)
+
+  type t = O1.t * O2.t
+
+  (** val compare : t -> t -> (O1.t * O2.t) compare2 **)
+
+  let compare x y =
+    let (t0, t1) = x in
+    let (t2, t3) = y in
+    let c = O1.compare t0 t2 in
+    (match c with
+     | LT -> LT
+     | EQ ->
+       let c0 = O2.compare t1 t3 in
+       (match c0 with
+        | LT -> LT
+        | EQ -> EQ
+        | GT -> GT)
+     | GT -> GT)
+
+  (** val eq_dec : t -> t -> bool **)
+
+  let eq_dec x y =
+    match compare x y with
+    | EQ -> true
+    | _ -> false
+ end
+
+module String_as_OT =
+ struct
+  type t = string
+
+  (** val cmp : string -> string -> comparison **)
+
+  let cmp =
+    compare1
+
+  (** val compare : string -> string -> string compare2 **)
+
+  let compare a b =
+    match cmp a b with
+    | Eq -> EQ
+    | Lt -> LT
+    | Gt -> GT
+
+  (** val eq_dec : string -> string -> bool **)
+
+  let eq_dec =
+    (=)
+ end
+
+module SM = Make(String_as_OT)
+
+module KeyOT = PairOrderedType(String_as_OT)(String_as_OT)
+
+module PM = Make(KeyOT)
+
+type coord_impl = { ci_credentials : coord_credential list;
+                    ci_edges : (string * string) list;
+                    ci_grants : grant list; ci_grant_map : grant SM.t;
+                    ci_grant_count : nat; ci_revoked : string list;
+                    ci_revoked_map : unit SM.t; ci_log : string list;
+                    ci_res : coord_reservation SM.t;
+                    ci_charges : (Big_int_Z.big_int * Big_int_Z.big_int) SM.t;
+                    ci_deps : string list SM.t;
+                    ci_receipts : coord_receipt list;
+                    ci_receipt_map : coord_receipt PM.t }
+
+(** val res_of :
+    coord_reservation SM.t -> string list -> coord_reservation list **)
+
+let rec res_of m = function
+| [] -> []
+| id :: rest ->
+  (match SM.find id m with
+   | Some r -> r :: (res_of m rest)
+   | None -> res_of m rest)
+
+(** val impl_abs : coord_impl -> coord_state **)
+
+let impl_abs i =
+  { coord_credentials = i.ci_credentials; coord_edges = i.ci_edges;
+    coord_grants = i.ci_grants; coord_revoked = i.ci_revoked;
+    coord_reservations = (res_of i.ci_res i.ci_log); coord_receipts =
+    i.ci_receipts }
+
+(** val charge_of :
+    string -> (Big_int_Z.big_int * Big_int_Z.big_int) SM.t ->
+    Big_int_Z.big_int * Big_int_Z.big_int **)
+
+let charge_of x c =
+  match SM.find x c with
+  | Some v -> v
+  | None -> (Big_int_Z.zero_big_int, Big_int_Z.zero_big_int)
+
+(** val deps_of : string -> string list SM.t -> string list **)
+
+let deps_of x d =
+  match SM.find x d with
+  | Some l0 -> l0
+  | None -> []
+
+(** val impl_load_chain : nat -> grant SM.t -> string -> grant list option **)
+
+let rec impl_load_chain fuel m id =
+  match fuel with
+  | O -> None
+  | S n0 ->
+    (match SM.find id m with
+     | Some g ->
+       (match g.parent_id with
+        | Some pid ->
+          (match impl_load_chain n0 m pid with
+           | Some rest -> Some (g :: rest)
+           | None -> None)
+        | None -> Some (g :: []))
+     | None -> None)
+
+(** val impl_chain : coord_impl -> string -> grant list option **)
+
+let impl_chain i id =
+  impl_load_chain (S i.ci_grant_count) i.ci_grant_map id
+
+(** val impl_check_chain :
+    Big_int_Z.big_int -> unit SM.t -> grant list -> bool **)
+
+let rec impl_check_chain now rv = function
+| [] -> false
+| g :: rest ->
+  (&&)
+    ((&&) ((&&) (liveb now g) (negb (SM.mem g.grant_id rv)))
+      (negb (memberb g.grant_id (map (fun g0 -> g0.grant_id) rest))))
+    (match rest with
+     | [] -> root_ok g
+     | parent :: _ ->
+       (&&) (check_edge parent g) (impl_check_chain now rv rest))
+
+(** val impl_eligible :
+    Big_int_Z.big_int -> unit SM.t -> string -> string -> string -> string ->
+    grant list -> bool **)
+
+let impl_eligible now rv principal audience scope resource chain = match chain with
+| [] -> false
+| leaf :: _ ->
+  (&&)
+    ((&&)
+      ((&&) ((&&) (impl_check_chain now rv chain) ((=) principal leaf.actor))
+        (memberb audience leaf.audiences))
+      (memberb scope leaf.scopes))
+    (memberb resource leaf.resources)
+
+(** val impl_exchange_gate :
+    Big_int_Z.big_int -> string -> string -> string -> grant -> grant list ->
+    coord_impl -> bool **)
+
+let impl_exchange_gate now entropy principal target parent chain i =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&) (negb ((=) entropy ""))
+            (negb (SM.mem entropy i.ci_grant_map)))
+          (coord_known target i.ci_credentials))
+        (coord_edge_allowed principal target i.ci_edges))
+      (impl_check_chain now i.ci_revoked_map chain))
+    ((=) principal parent.actor)
+
+(** val impl_fits :
+    grant list -> Big_int_Z.big_int ->
+    (Big_int_Z.big_int * Big_int_Z.big_int) SM.t -> bool **)
+
+let impl_fits chain amount c =
+  forallb (fun g ->
+    (&&) (Z.leb (Z.add amount (fst (charge_of g.grant_id c))) g.budget_limit)
+      (Z.leb (Z.add Big_int_Z.unit_big_int (snd (charge_of g.grant_id c)))
+        g.uses_limit))
+    chain
+
+(** val charges_add :
+    grant list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    (Big_int_Z.big_int * Big_int_Z.big_int) SM.t ->
+    (Big_int_Z.big_int * Big_int_Z.big_int) SM.t **)
+
+let rec charges_add chain db du c =
+  match chain with
+  | [] -> c
+  | g :: rest ->
+    charges_add rest db du
+      (SM.add g.grant_id ((Z.add (fst (charge_of g.grant_id c)) db),
+        (Z.add (snd (charge_of g.grant_id c)) du)) c)
+
+(** val deps_add :
+    grant list -> string -> string list SM.t -> string list SM.t **)
+
+let rec deps_add chain id d =
+  match chain with
+  | [] -> d
+  | g :: rest ->
+    deps_add rest id (SM.add g.grant_id (id :: (deps_of g.grant_id d)) d)
+
+(** val impl_release_one :
+    string -> (coord_reservation
+    SM.t * (Big_int_Z.big_int * Big_int_Z.big_int) SM.t) -> coord_reservation
+    SM.t * (Big_int_Z.big_int * Big_int_Z.big_int) SM.t **)
+
+let impl_release_one id rc = match rc with
+| (res, charges) ->
+  (match SM.find id res with
+   | Some r ->
+     if coord_pending r
+     then ((SM.add id (coord_set_phase Released r) res),
+            (charges_add r.reservation_chain (Z.opp r.reservation_amount)
+              (Big_int_Z.minus_big_int Big_int_Z.unit_big_int) charges))
+     else rc
+   | None -> rc)
+
+(** val impl_release_dependent :
+    string -> (coord_reservation
+    SM.t * (Big_int_Z.big_int * Big_int_Z.big_int) SM.t) -> string ->
+    coord_reservation SM.t * (Big_int_Z.big_int * Big_int_Z.big_int) SM.t **)
+
+let impl_release_dependent token rc id =
+  match SM.find id (fst rc) with
+  | Some r ->
+    if memberb token (map (fun g -> g.grant_id) r.reservation_chain)
+    then impl_release_one id rc
+    else rc
+  | None -> rc
+
+(** val impl_with_grant : coord_impl -> grant -> coord_impl **)
+
+let impl_with_grant i g =
+  { ci_credentials = i.ci_credentials; ci_edges = i.ci_edges; ci_grants =
+    (g :: i.ci_grants); ci_grant_map = (SM.add g.grant_id g i.ci_grant_map);
+    ci_grant_count = (S i.ci_grant_count); ci_revoked = i.ci_revoked;
+    ci_revoked_map = i.ci_revoked_map; ci_log = i.ci_log; ci_res = i.ci_res;
+    ci_charges = i.ci_charges; ci_deps = i.ci_deps; ci_receipts =
+    i.ci_receipts; ci_receipt_map = i.ci_receipt_map }
+
+(** val impl_with_reservation :
+    coord_impl -> coord_reservation -> coord_impl **)
+
+let impl_with_reservation i r =
+  { ci_credentials = i.ci_credentials; ci_edges = i.ci_edges; ci_grants =
+    i.ci_grants; ci_grant_map = i.ci_grant_map; ci_grant_count =
+    i.ci_grant_count; ci_revoked = i.ci_revoked; ci_revoked_map =
+    i.ci_revoked_map; ci_log = (r.reservation_id :: i.ci_log); ci_res =
+    (SM.add r.reservation_id r i.ci_res); ci_charges =
+    (charges_add r.reservation_chain r.reservation_amount
+      Big_int_Z.unit_big_int i.ci_charges);
+    ci_deps = (deps_add r.reservation_chain r.reservation_id i.ci_deps);
+    ci_receipts = i.ci_receipts; ci_receipt_map = i.ci_receipt_map }
+
+(** val impl_with_res :
+    coord_impl -> (coord_reservation
+    SM.t * (Big_int_Z.big_int * Big_int_Z.big_int) SM.t) -> coord_impl **)
+
+let impl_with_res i rc =
+  { ci_credentials = i.ci_credentials; ci_edges = i.ci_edges; ci_grants =
+    i.ci_grants; ci_grant_map = i.ci_grant_map; ci_grant_count =
+    i.ci_grant_count; ci_revoked = i.ci_revoked; ci_revoked_map =
+    i.ci_revoked_map; ci_log = i.ci_log; ci_res = (fst rc); ci_charges =
+    (snd rc); ci_deps = i.ci_deps; ci_receipts = i.ci_receipts;
+    ci_receipt_map = i.ci_receipt_map }
+
+(** val impl_with_revoked : coord_impl -> string -> coord_impl **)
+
+let impl_with_revoked i token =
+  if SM.mem token i.ci_revoked_map
+  then i
+  else { ci_credentials = i.ci_credentials; ci_edges = i.ci_edges;
+         ci_grants = i.ci_grants; ci_grant_map = i.ci_grant_map;
+         ci_grant_count = i.ci_grant_count; ci_revoked =
+         (token :: i.ci_revoked); ci_revoked_map =
+         (SM.add token () i.ci_revoked_map); ci_log = i.ci_log; ci_res =
+         i.ci_res; ci_charges = i.ci_charges; ci_deps = i.ci_deps;
+         ci_receipts = i.ci_receipts; ci_receipt_map = i.ci_receipt_map }
+
+(** val impl_with_receipt : coord_impl -> coord_receipt -> coord_impl **)
+
+let impl_with_receipt i r =
+  { ci_credentials = i.ci_credentials; ci_edges = i.ci_edges; ci_grants =
+    i.ci_grants; ci_grant_map = i.ci_grant_map; ci_grant_count =
+    i.ci_grant_count; ci_revoked = i.ci_revoked; ci_revoked_map =
+    i.ci_revoked_map; ci_log = i.ci_log; ci_res = i.ci_res; ci_charges =
+    i.ci_charges; ci_deps = i.ci_deps; ci_receipts = (r :: i.ci_receipts);
+    ci_receipt_map =
+    (PM.add (r.receipt_principal, r.receipt_key) r i.ci_receipt_map) }
+
+(** val impl_step :
+    Big_int_Z.big_int -> string -> string -> coord_command -> coord_impl ->
+    coord_impl * coord_response **)
+
+let impl_step now entropy principal cmd i =
+  match cmd with
+  | CmdExchange (token, target, wa, ws0, wr, exp, depth, budget, uses) ->
+    (match SM.find token i.ci_grant_map with
+     | Some parent ->
+       (match impl_chain i token with
+        | Some chain ->
+          let child = { grant_id = entropy; parent_id = (Some token);
+            subject = parent.subject; tenant = parent.tenant; grantor =
+            principal; actor = target; scopes = ws0; resources = wr;
+            audiences = wa; issued_at = now; expires_at = exp;
+            remaining_depth = depth; budget_limit = budget; uses_limit =
+            uses }
+          in
+          if impl_exchange_gate now entropy principal target parent chain i
+          then if (&&) (subsetb wa parent.audiences)
+                    (subsetb wr parent.resources)
+               then if child_ok now principal parent child
+                    then ((impl_with_grant i child), { response_ok = true;
+                           response_status = "issued"; response_reservation =
+                           ""; response_receipt = ""; response_token =
+                           entropy; response_expires = (Z.sub exp now) })
+                    else (i, (coord_error "invalid_grant"))
+               else (i, (coord_error "invalid_target"))
+          else (i, (coord_error "invalid_grant"))
+        | None -> (i, (coord_error "invalid_grant")))
+     | None -> (i, (coord_error "invalid_grant")))
+  | CmdReserve (token, audience, scope, resource, amount) ->
+    (match impl_chain i token with
+     | Some chain ->
+       if (&&)
+            ((&&)
+              ((&&) (negb ((=) entropy "")) (negb (SM.mem entropy i.ci_res)))
+              (Z.leb Big_int_Z.zero_big_int amount))
+            (impl_eligible now i.ci_revoked_map principal audience scope
+              resource chain)
+       then if impl_fits chain amount i.ci_charges
+            then ((impl_with_reservation i { reservation_id = entropy;
+                    reservation_owner = principal; reservation_token = token;
+                    reservation_chain = chain; reservation_audience =
+                    audience; reservation_scope = scope;
+                    reservation_resource = resource; reservation_amount =
+                    amount; reservation_phase = Pending }),
+                   (coord_success "pending" entropy))
+            else (i, (coord_error "quota_or_state_conflict"))
+       else (i, (coord_error "invalid_grant"))
+     | None -> (i, (coord_error "invalid_grant")))
+  | CmdCommit id ->
+    (match SM.find id i.ci_res with
+     | Some r ->
+       if (=) principal r.reservation_owner
+       then (match r.reservation_phase with
+             | Pending ->
+               (match impl_chain i r.reservation_token with
+                | Some chain ->
+                  if impl_eligible now i.ci_revoked_map principal
+                       r.reservation_audience r.reservation_scope
+                       r.reservation_resource chain
+                  then ((impl_with_res i
+                          ((SM.add id (coord_set_phase Committed r) i.ci_res),
+                          i.ci_charges)),
+                         (coord_success "committed" id))
+                  else (i, (coord_error "invalid_grant"))
+                | None -> (i, (coord_error "invalid_grant")))
+             | Committed -> (i, (coord_success "committed" id))
+             | Released -> (i, (coord_error "already_released")))
+       else (i, (coord_error "invalid_reservation"))
+     | None -> (i, (coord_error "invalid_reservation")))
+  | CmdRelease id ->
+    (match SM.find id i.ci_res with
+     | Some r ->
+       if (=) principal r.reservation_owner
+       then (match r.reservation_phase with
+             | Pending ->
+               ((impl_with_res i
+                  (impl_release_one id (i.ci_res, i.ci_charges))),
+                 (coord_success "released" id))
+             | Committed -> (i, (coord_error "already_committed"))
+             | Released -> (i, (coord_success "released" id)))
+       else (i, (coord_error "invalid_reservation"))
+     | None -> (i, (coord_error "invalid_reservation")))
+  | CmdRevoke token ->
+    (match SM.find token i.ci_grant_map with
+     | Some g ->
+       if coord_may_revoke principal g
+       then ((impl_with_revoked
+               (impl_with_res i
+                 (fold_left (impl_release_dependent token)
+                   (deps_of token i.ci_deps) (i.ci_res, i.ci_charges)))
+               token),
+              (coord_success "revoked" ""))
+       else (i, (coord_error "invalid_grant"))
+     | None -> (i, (coord_error "invalid_grant")))
+  | CmdStatus id ->
+    (match SM.find id i.ci_res with
+     | Some r ->
+       if (=) principal r.reservation_owner
+       then (i,
+              (coord_success
+                (match r.reservation_phase with
+                 | Pending -> "pending"
+                 | Committed -> "committed"
+                 | Released -> "released")
+                id))
+       else (i, (coord_error "invalid_reservation"))
+     | None -> (i, (coord_error "invalid_reservation")))
+
+(** val impl_apply :
+    Big_int_Z.big_int -> string -> string -> string -> coord_command ->
+    coord_impl -> coord_impl * coord_response **)
+
+let impl_apply now entropy credential request_id cmd i =
+  match coord_authenticate credential i.ci_credentials with
+  | Some principal ->
+    if (=) request_id ""
+    then (i, (coord_error "invalid_request"))
+    else (match PM.find (principal, request_id) i.ci_receipt_map with
+          | Some r ->
+            if coord_command_eq_dec cmd r.receipt_command
+            then (i, r.receipt_response)
+            else (i, (coord_error "idempotency_conflict"))
+          | None ->
+            let (candidate, answer) = impl_step now entropy principal cmd i in
+            if answer.response_ok
+            then ((impl_with_receipt candidate { receipt_principal =
+                    principal; receipt_key = request_id; receipt_command =
+                    cmd; receipt_response = answer }),
+                   answer)
+            else (i, answer))
+  | None -> (i, (coord_error "invalid_client"))
+
+(** val impl_init : coord_state -> coord_impl **)
+
+let impl_init s =
+  { ci_credentials = s.coord_credentials; ci_edges = s.coord_edges;
+    ci_grants = s.coord_grants; ci_grant_map =
+    (fold_right (fun g m -> SM.add g.grant_id g m) SM.empty s.coord_grants);
+    ci_grant_count = (length s.coord_grants); ci_revoked = [];
+    ci_revoked_map = SM.empty; ci_log = []; ci_res = SM.empty; ci_charges =
+    SM.empty; ci_deps = SM.empty; ci_receipts = []; ci_receipt_map =
+    PM.empty }
 
 type ty =
 | TUnit
@@ -2217,7 +3553,7 @@ let str_rewrite f s =
       String.init (Array.length a) (fun i -> a.(i)))
     (flat_map (fun c ->
       match f c with
-      | Some t -> (fun s -> List.init (String.length s) (fun i -> s.[i])) t
+      | Some t0 -> (fun s -> List.init (String.length s) (fun i -> s.[i])) t0
       | None -> c :: [])
       ((fun s -> List.init (String.length s) (fun i -> s.[i])) s))
 
@@ -2338,8 +3674,8 @@ let dec_int l0 = match l0 with
 
 (** val dec_val : ty -> char list -> (value * char list) option **)
 
-let dec_val t l0 =
-  match t with
+let dec_val t0 l0 =
+  match t0 with
   | TBool ->
     (match l0 with
      | [] -> None
@@ -2379,12 +3715,12 @@ let rec dec_fields ts l0 =
   | [] -> (match l0 with
            | [] -> Some []
            | _ :: _ -> None)
-  | t :: ts' ->
+  | t0 :: ts' ->
     (match l0 with
      | [] -> None
      | c :: r ->
        if ceq c ' '
-       then (match dec_val t r with
+       then (match dec_val t0 r with
              | Some p ->
                let (v, rest) = p in
                (match dec_fields ts' rest with
@@ -3247,8 +4583,8 @@ let jparse s =
 
 (** val jval : ty -> json -> value option **)
 
-let jval t j =
-  match t with
+let jval t0 j =
+  match t0 with
   | TBool -> (match j with
               | JBool b -> Some (VBool b)
               | _ -> None)
@@ -3275,14 +4611,14 @@ let rec json_fields fs kvs =
   match fs with
   | [] -> Some []
   | p :: fs' ->
-    let (f, t) = p in
+    let (f, t0) = p in
     (match named f kvs with
      | [] -> None
      | p0 :: l0 ->
        let (_, j) = p0 in
        (match l0 with
         | [] ->
-          (match jval t j with
+          (match jval t0 j with
            | Some v ->
              (match json_fields fs' kvs with
               | Some vs -> Some (v :: vs)
@@ -3809,9 +5145,9 @@ let decode_json_command path grant0 body =
                                      | [] -> None
                                      | v0 :: l2 ->
                                        (match v0 with
-                                        | VStr t ->
+                                        | VStr t0 ->
                                           (match l2 with
-                                           | [] -> Some (rid, (CmdRevoke t))
+                                           | [] -> Some (rid, (CmdRevoke t0))
                                            | _ :: _ -> None)
                                         | _ -> None))
                                   | _ -> None))
@@ -3940,8 +5276,8 @@ let form_number s =
 
 (** val form_value : ty -> string -> value option **)
 
-let form_value t s =
-  match t with
+let form_value t0 s =
+  match t0 with
   | TInt ->
     (match form_number s with
      | Some n0 -> Some (VInt n0)
@@ -3956,12 +5292,12 @@ let rec form_values fs ps =
   match fs with
   | [] -> Some []
   | p :: rest ->
-    let (name, t) = p in
+    let (name, t0) = p in
     (match form_one name ps with
      | Some text ->
        (match form_values rest ps with
         | Some vs ->
-          (match form_value t text with
+          (match form_value t0 text with
            | Some v -> Some (v :: vs)
            | None -> None)
         | None -> None)
@@ -3983,9 +5319,9 @@ let requested_type_ok ps =
   match filter (fun kv -> (=) (fst kv) "requested_token_type") ps with
   | [] -> true
   | p :: l0 ->
-    let (_, t) = p in
+    let (_, t0) = p in
     (match l0 with
-     | [] -> (=) t delegation_token_type
+     | [] -> (=) t0 delegation_token_type
      | _ :: _ -> false)
 
 (** val percent_octets : char list -> bool **)
@@ -4138,6 +5474,34 @@ let decode_oauth body =
        else None
   else None
 
+(** val max_reference : Big_int_Z.big_int **)
+
+let max_reference =
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))))))
+
+(** val short_reference : string -> bool **)
+
+let short_reference s =
+  Z.leb (byte_count s) max_reference
+
+(** val refs_bounded : (string * coord_command) -> bool **)
+
+let refs_bounded = function
+| (rid, cmd) ->
+  (&&) (short_reference rid)
+    (match cmd with
+     | CmdExchange (tok, client, _, _, _, _, _, _, _) ->
+       (&&) (short_reference tok) (short_reference client)
+     | CmdReserve (tok, _, _, _, _) -> short_reference tok
+     | CmdCommit r -> short_reference r
+     | CmdRelease r -> short_reference r
+     | CmdRevoke t0 -> short_reference t0
+     | CmdStatus r -> short_reference r)
+
 (** val protocol_decode :
     string -> string -> (string * string) list -> string ->
     (string * (string * coord_command)) option **)
@@ -4169,7 +5533,8 @@ let protocol_decode meth path hs body =
                          else None
                   in
                   (match decoded with
-                   | Some rc -> Some (credential, rc)
+                   | Some rc ->
+                     if refs_bounded rc then Some (credential, rc) else None
                    | None -> None)
                 | None -> None)
              | None -> None)
@@ -4211,7 +5576,9 @@ let oauth_error_code r =
   then "invalid_client"
   else if (=) r.response_status "invalid_grant"
        then "invalid_grant"
-       else "invalid_request"
+       else if (=) r.response_status "invalid_target"
+            then "invalid_target"
+            else "invalid_request"
 
 (** val oauth_error_reply : coord_response -> string **)
 
@@ -4589,6 +5956,27 @@ let protocol_init now body =
     let (credentials, edges) = p0 in coord_init now credentials edges roots
   | None -> None
 
+(** val protocol_init_impl :
+    Big_int_Z.big_int -> string -> coord_impl option **)
+
+let protocol_init_impl now body =
+  match protocol_init now body with
+  | Some s -> Some (impl_init s)
+  | None -> None
+
+(** val protocol_apply_impl :
+    Big_int_Z.big_int -> string -> string -> string -> (string * string) list
+    -> string -> coord_impl -> coord_impl * (Big_int_Z.big_int * string) **)
+
+let protocol_apply_impl now entropy meth path hs body i =
+  match protocol_decode meth path hs body with
+  | Some p ->
+    let (credential, p0) = p in
+    let (rid, cmd) = p0 in
+    let (i', r) = impl_apply now entropy credential rid cmd i in
+    (i', (protocol_response path r))
+  | None -> (i, (protocol_reject path hs))
+
 (** val journal_config_matches : string -> string -> bool **)
 
 let journal_config_matches =
@@ -4602,9 +5990,9 @@ type journal_event = { je_sequence : Big_int_Z.big_int;
                        je_response : string }
 
 type journal_state = { js_sequence : Big_int_Z.big_int;
-                       js_time : Big_int_Z.big_int; js_core : coord_state }
+                       js_time : Big_int_Z.big_int; js_core : coord_impl }
 
-(** val journal_start : coord_state -> Big_int_Z.big_int -> journal_state **)
+(** val journal_start : coord_impl -> Big_int_Z.big_int -> journal_state **)
 
 let journal_start s genesis_time =
   { js_sequence = Big_int_Z.zero_big_int; js_time = genesis_time; js_core =
@@ -4613,8 +6001,8 @@ let journal_start s genesis_time =
 (** val journal_raise_time :
     journal_state -> Big_int_Z.big_int -> journal_state **)
 
-let journal_raise_time s t =
-  { js_sequence = s.js_sequence; js_time = (Z.max s.js_time t); js_core =
+let journal_raise_time s t0 =
+  { js_sequence = s.js_sequence; js_time = (Z.max s.js_time t0); js_core =
     s.js_core }
 
 (** val journal_prepare :
@@ -4624,7 +6012,7 @@ let journal_raise_time s t =
 let journal_prepare s now entropy meth path headers body =
   let effective_now = Z.max s.js_time now in
   let (next, p) =
-    protocol_apply effective_now entropy meth path headers body s.js_core
+    protocol_apply_impl effective_now entropy meth path headers body s.js_core
   in
   let (status, response) = p in
   ({ je_sequence = (Z.add s.js_sequence Big_int_Z.unit_big_int); je_time =
@@ -4640,7 +6028,7 @@ let journal_accept s e =
   if (&&) (Z.eqb e.je_sequence (Z.add s.js_sequence Big_int_Z.unit_big_int))
        (Z.leb s.js_time e.je_time)
   then let (next, p) =
-         protocol_apply e.je_time e.je_entropy e.je_method e.je_path
+         protocol_apply_impl e.je_time e.je_entropy e.je_method e.je_path
            e.je_headers e.je_body s.js_core
        in
        let (status, response) = p in
@@ -4661,18 +6049,17 @@ let rec journal_replay s = function
    | None -> None)
 
 (** val journal_records :
-    coord_state -> string -> string -> (string * string) list -> string ->
-    bool **)
+    coord_impl -> string -> string -> (string * string) list -> string -> bool **)
 
 let journal_records core meth path headers body =
   match protocol_decode meth path headers body with
   | Some p ->
     let (credential, p0) = p in
     let (rid, _) = p0 in
-    (match coord_authenticate credential core.coord_credentials with
+    (match coord_authenticate credential core.ci_credentials with
      | Some principal ->
        (&&) (negb ((=) rid ""))
-         (match coord_lookup_receipt principal rid core.coord_receipts with
+         (match PM.find (principal, rid) core.ci_receipt_map with
           | Some _ -> false
           | None -> true)
      | None -> false)

@@ -68,22 +68,63 @@ let uptime () =
       (fun () -> Some (Scanf.sscanf (input_line channel) "%f" Fun.id))
   with _ -> None
 
+(* Identifies the current boot, so that boot clock readings from an earlier
+   run of the coordinator can be compared with this one. *)
+let boot_id () =
+  try
+    let channel = open_in "/proc/sys/kernel/random/boot_id" in
+    Fun.protect ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> Some (String.trim (input_line channel)))
+  with _ -> None
+
 (* The journal never lets time go backward, so a single request served while
    the wall clock is far ahead would expire every grant permanently. A forward
    step of more than [max_step] seconds beyond the elapsed boot time since the
    last served request is refused (503, nothing persisted) until the clock
-   returns or the operator restarts the coordinator to accept the new time. *)
-type clock = { mutable wall : float; mutable boot : float option; max_step : float }
+   returns. Across a restart within the same boot the same comparison is made
+   against the anchor persisted with the last write, and the coordinator does
+   not start unless the operator passes --accept-clock. [max_step] = 0 turns
+   the guard off; otherwise an unreadable boot clock fails closed. *)
+type clock = { mutable wall : float; mutable boot : float; max_step : float }
 
 let clock_reading c =
-  let wall = Unix.gettimeofday () and boot = uptime () in
-  let plausible =
-    match c.boot, boot with
-    | Some before, Some after when c.max_step > 0. ->
-        wall <= c.wall +. (after -. before) +. c.max_step
-    | _ -> true
-  in
-  if plausible then (c.wall <- wall; c.boot <- boot; Some wall) else None
+  let wall = Unix.gettimeofday () in
+  if c.max_step <= 0. then (c.wall <- wall; Some wall)
+  else match uptime () with
+    | None -> None
+    | Some boot ->
+        if wall <= c.wall +. (boot -. c.boot) +. c.max_step
+        then (c.wall <- wall; c.boot <- boot; Some wall) else None
+
+let anchor_key = "coord_clock_anchor"
+
+let anchor_text c =
+  match boot_id () with
+  | Some id -> Some (Printf.sprintf "%s %.3f %.3f" id c.wall c.boot)
+  | None -> None
+
+let save_anchor db c =
+  match anchor_text c with Some a -> S.meta_set db anchor_key a | None -> ()
+
+(* Refuse to start after a forward wall-clock jump since the last persisted
+   request, when both readings come from the same boot. A reboot loses the
+   boot clock, so the first reading after one is trusted (and reported). *)
+let check_restart_clock db c accept =
+  if c.max_step > 0. && not accept then
+    match S.meta_get db anchor_key with
+    | None -> ()
+    | Some anchor ->
+        (match String.split_on_char ' ' anchor, boot_id () with
+         | [id; wall; boot], Some current when id = current ->
+             let elapsed = c.boot -. float_of_string boot in
+             let ahead = c.wall -. (float_of_string wall +. elapsed) in
+             if ahead > c.max_step then
+               die (Printf.sprintf
+                 "the wall clock is %.0f s further ahead than the time elapsed since the last \
+                  request; check the clock, or restart with --accept-clock to accept it" ahead)
+         | [_; _; _], Some _ ->
+             prerr_endline "olcoord: rebooted since the last request; the wall clock was not checked"
+         | _ -> die "the persisted clock anchor is malformed")
 
 let floor_key = "coord_time_floor"
 
@@ -143,7 +184,7 @@ let initialize db config =
     | Some stored, Some at when journal_config_matches stored config -> Exact.of_string at
     | _ -> die "genesis differs from the durable journal or metadata is incomplete"
   in
-  let initial = match protocol_init config_time config with
+  let initial = match protocol_init_impl config_time config with
     | Some s -> s
     | None -> die "genesis rejected by the verified initializer"
   in
@@ -177,12 +218,14 @@ let handle db clock state floor fd (req : H.request) =
        | Some event ->
            S.exec db "BEGIN EXCLUSIVE";
            append db event;
+           save_anchor db clock;
            S.exec db "COMMIT";
            floor := event.je_time
        | None when Exact.gt next.js_time !floor ->
            (* At most one small write per second: time is whole seconds. *)
            S.exec db "BEGIN EXCLUSIVE";
            S.meta_set db floor_key (Exact.to_string next.js_time);
+           save_anchor db clock;
            S.exec db "COMMIT";
            floor := next.js_time
        | None -> ());
@@ -191,7 +234,7 @@ let handle db clock state floor fd (req : H.request) =
 
 type conn = { fd : Unix.file_descr; input : Buffer.t; deadline : float }
 
-let serve db state port max_step =
+let serve db state port clock =
   let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt socket Unix.SO_REUSEADDR true;
   Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
@@ -199,7 +242,6 @@ let serve db state port max_step =
   Unix.set_nonblock socket;
   Printf.printf "olcoord listening on http://127.0.0.1:%d (one durable authority)\n%!" port;
   let state = ref state and floor = ref state.js_time in
-  let clock = { wall = Unix.gettimeofday (); boot = uptime (); max_step } in
   let conns = ref [] and chunk = Bytes.create 4096 in
   let close c =
     conns := List.filter (fun x -> x.fd != c.fd) !conns;
@@ -249,13 +291,15 @@ let serve db state port max_step =
 
 let () =
   let config = ref "" and database = ref "" and port = ref 8790 and check = ref false
-  and max_step = ref 300 in
+  and max_step = ref 300 and accept_clock = ref false in
   Arg.parse
     [("--config", Arg.Set_string config, "FILE Operator genesis JSON (required)");
      ("--db", Arg.Set_string database, "FILE Durable journal (required for serving)");
      ("--port", Arg.Set_int port, "PORT Loopback port (default 8790)");
      ("--max-clock-step", Arg.Set_int max_step,
       "SECONDS Refuse requests after a larger forward wall-clock jump (default 300; 0 disables)");
+     ("--accept-clock", Arg.Set accept_clock,
+      " Start even though the wall clock jumped forward since the last request");
      ("--check", Arg.Set check, " Validate genesis and exit")]
     (fun _ -> raise (Arg.Bad "unexpected argument"))
     "olcoord --config genesis.json --db authority.sqlite [--port 8790]";
@@ -272,10 +316,18 @@ let () =
       if !database = "" then die "--db is required";
       if !port < 1 || !port > 65535 then die "invalid port";
       if !max_step < 0 then die "invalid --max-clock-step";
+      let max_step = float_of_int !max_step in
+      let boot = match uptime () with
+        | Some b -> b
+        | None when max_step <= 0. -> 0.
+        | None -> die "no boot clock (/proc/uptime) to check the wall clock against; pass --max-clock-step 0 to run unguarded"
+      in
+      let clock = { wall = Unix.gettimeofday (); boot; max_step } in
       let db = Sqlite3.db_open !database in
       Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
         let state = initialize db raw_config in
-        serve db state !port (float_of_int !max_step))
+        check_restart_clock db clock !accept_clock;
+        serve db state !port clock)
     end
   with exn ->
     (* Do not print request/config contents, credentials or tokens. *)
