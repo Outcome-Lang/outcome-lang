@@ -76,15 +76,16 @@ let () =
   require (Big_int_Z.eq_big_int (coord_uses_used "root-token" (!current).coord_reservations) (z 2))
     "sibling use count did not charge common root";
   require (coord_replay initial !history = !current) "recovery lost pending reservations or their charges";
-  status "wrong_owner" (run "bob" "steal-commit" "unused" (CmdCommit "reservation-a"));
-  status "wrong_owner" (run "bob" "steal-release" "unused" (CmdRelease "reservation-a"));
-  status "wrong_owner" (run "bob" "steal-status" "unused" (CmdStatus "reservation-a"));
+  status "invalid_reservation" (run "bob" "steal-commit" "unused" (CmdCommit "reservation-a"));
+  status "invalid_reservation" (run "bob" "steal-release" "unused" (CmdRelease "reservation-a"));
+  status "invalid_reservation" (run "bob" "steal-status" "unused" (CmdStatus "reservation-a"));
   status "committed" (run "alice" "commit-a" "unused" (CmdCommit "reservation-a"));
   status "committed" (run "alice" "commit-a-again" "unused" (CmdCommit "reservation-a"));
   require (List.length (coord_effects !current) = 1) "duplicate commit produced second effect";
   status "already_committed" (run "alice" "release-a" "unused" (CmdRelease "reservation-a"));
   status "revoked" (run "issuer" "revoke-parent" "unused" (CmdRevoke "root-token"));
-  status "invalid_grant" (run "bob" "commit-b" "unused" (CmdCommit "reservation-b"));
+  (* Revocation released bob's pending reservation: it can never commit. *)
+  status "already_released" (run "bob" "commit-b" "unused" (CmdCommit "reservation-b"));
   let old_reserve = run "bob" "reserve-b" "unused" (reserve "child-b" 4) in
   status "pending" old_reserve;
   require (List.length (coord_effects !current) = 1) "cached reserve executed an effect";
@@ -93,7 +94,9 @@ let () =
   require (Big_int_Z.eq_big_int (coord_budget_used "root-token" (!current).coord_reservations) (z 6))
     "release did not remove pending charge";
   status "invalid_grant" (run "bob" "new-after-revoke" "new-id" (reserve "child-b" 1));
-  status "quota_or_state_conflict" (run "bob" "too-large" "ignored" (reserve "child-b" 6));
+  (* The earlier quota denial under this key was not cached: it is evaluated
+     afresh, and the grant is now revoked. *)
+  status "invalid_grant" (run "bob" "too-large" "ignored" (reserve "child-b" 6));
   let recovered = coord_replay initial !history in
   require (recovered = !current) "journal replay did not recover exact state";
   require (List.length (coord_effects recovered) = 1) "recovery repeated or lost effect";
@@ -127,4 +130,33 @@ let () =
   let _, zero_denial = coord_apply (z 20) "second-zero" "secret-issuer" "another-zero"
     (reserve "root-token" 0) zero_state in
   status "quota_or_state_conflict" zero_denial;
+  (* A principal whose name equals a root's subject cannot revoke that root:
+     a root's grantor is its subject, not a provisioned principal. *)
+  let named = credentials @ [{ credential_secret = "secret-authority"; credential_principal = "authority" }] in
+  let named_state = match coord_init (z 10) named edges [root] with
+    | Some s -> s | None -> failwith "genesis with subject-named principal rejected" in
+  let named_state', denied = coord_apply (z 20) "unused" "secret-authority" "revoke-root"
+    (CmdRevoke "root-token") named_state in
+  status "invalid_grant" denied;
+  require (named_state' = named_state) "denied revocation changed state";
+  (* Revoking a delegate releases the budget it was holding on the shared
+     ancestor, and a sibling's earlier denial is re-evaluated under the same key. *)
+  let shared = genesis () in
+  let step who key entropy cmd st = coord_apply (z 20) entropy ("secret-" ^ who) key cmd st in
+  let shared, r = step "issuer" "issue-a" "hold-a" (exchange "alice") shared in status "issued" r;
+  let shared, r = step "issuer" "issue-b" "hold-b" (exchange "bob") shared in status "issued" r;
+  let shared, r = step "alice" "hold" "held" (reserve "hold-a" 10) shared in status "pending" r;
+  let shared, r = step "bob" "wait" "bob-1" (reserve "hold-b" 1) shared in
+  status "quota_or_state_conflict" r;
+  let shared, r = step "alice" "revoke-other" "unused" (CmdRevoke "hold-b") shared in
+  status "invalid_grant" r;
+  let shared, r = step "issuer" "revoke-a" "unused" (CmdRevoke "hold-a") shared in
+  status "revoked" r;
+  require (Big_int_Z.eq_big_int (coord_budget_used "root-token" shared.coord_reservations) (z 0))
+    "revocation left the revoked delegate's pending charge on the root";
+  let shared, r = step "bob" "wait" "bob-1" (reserve "hold-b" 1) shared in
+  status "pending" r;
+  let _, r = step "alice" "commit-held" "unused" (CmdCommit "held") shared in
+  status "already_released" r;
+  require (coord_validb shared) "revocation release broke ledger validity";
   print_endline "coordination: extracted genesis, authority, shared quotas, retries, revocation, expiry and recovery passed"

@@ -135,6 +135,8 @@ module Z :
 
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
@@ -179,12 +181,6 @@ val n_of_digits : bool list -> Big_int_Z.big_int
 val n_of_ascii : char -> Big_int_Z.big_int
 
 val nat_of_ascii : char -> nat
-
-
-
-val length0 : string -> nat
-
-val substring : nat -> nat -> string -> string
 
 
 
@@ -317,14 +313,26 @@ val coord_with_grants : coord_state -> grant list -> coord_state
 val coord_with_reservations :
   coord_state -> coord_reservation list -> coord_state
 
-val coord_with_revoked : coord_state -> string list -> coord_state
-
 val coord_with_receipt : coord_state -> coord_receipt -> coord_state
 
 val coord_set_phase : coord_phase -> coord_reservation -> coord_reservation
 
+val coord_pending : coord_reservation -> bool
+
+val coord_set_when :
+  (coord_reservation -> bool) -> coord_phase -> coord_reservation list ->
+  coord_reservation list
+
 val coord_replace_phase :
   string -> coord_phase -> coord_reservation list -> coord_reservation list
+
+val coord_release_dependents :
+  string -> coord_reservation list -> coord_reservation list
+
+val coord_fits :
+  grant list -> Big_int_Z.big_int -> coord_reservation list -> bool
+
+val coord_may_revoke : string -> grant -> bool
 
 val coord_step :
   Big_int_Z.big_int -> string -> string -> coord_command -> coord_state ->
@@ -569,7 +577,15 @@ val profile_char : char -> bool
 
 val profile_word : string -> bool
 
+val resource_prefix : string
+
+val ascii_prefixb : char list -> char list -> bool
+
+val profile_chars : char list -> bool
+
 val profile_resource : string -> bool
+
+val byte_count : string -> Big_int_Z.big_int
 
 val profile_permissions : string -> string -> string -> bool
 
@@ -611,9 +627,14 @@ val oauth_error_code : coord_response -> string
 
 val oauth_error_reply : coord_response -> string
 
+val response_code : coord_response -> Big_int_Z.big_int
+
 val protocol_response : string -> coord_response -> Big_int_Z.big_int * string
 
 val protocol_headers : Big_int_Z.big_int -> (string * string) list
+
+val protocol_reject :
+  string -> (string * string) list -> Big_int_Z.big_int * string
 
 val protocol_apply :
   Big_int_Z.big_int -> string -> string -> string -> (string * string) list
@@ -653,7 +674,9 @@ type journal_event = { je_sequence : Big_int_Z.big_int;
 type journal_state = { js_sequence : Big_int_Z.big_int;
                        js_time : Big_int_Z.big_int; js_core : coord_state }
 
-val journal_start : coord_state -> journal_state
+val journal_start : coord_state -> Big_int_Z.big_int -> journal_state
+
+val journal_raise_time : journal_state -> Big_int_Z.big_int -> journal_state
 
 val journal_prepare :
   journal_state -> Big_int_Z.big_int -> string -> string -> string ->
@@ -663,3 +686,11 @@ val journal_accept : journal_state -> journal_event -> journal_state option
 
 val journal_replay :
   journal_state -> journal_event list -> journal_state option
+
+val journal_records :
+  coord_state -> string -> string -> (string * string) list -> string -> bool
+
+val journal_handle :
+  journal_state -> Big_int_Z.big_int -> string -> string -> string ->
+  (string * string) list -> string -> (journal_event
+  option * journal_state) * (Big_int_Z.big_int * string)

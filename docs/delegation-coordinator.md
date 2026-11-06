@@ -19,14 +19,18 @@ effect; there is no callback performing an unproved external action.
 | A grant can be used only by its authenticated actor | `eligible_spec`, `coord_success_authenticated` |
 | Only operator-approved delegation hops are accepted | `coord_issue_uses_allowed_edge`, `coord_apply_edges_immutable` |
 | Reachable grants originate at validated configured roots | `coord_init_provenance`, `coord_replay_provenance` |
-| Siblings charge the same ancestor budget and use allowance | `coord_apply_preserves`, `coord_reserve_fits_every_ancestor` |
+| Siblings charge the same ancestor budget and use allowance | `coord_step_valid`, `coord_apply_preserves`, `coord_reserve_fits_every_ancestor` |
+| Revoking a grant releases the pending reservations under it, never a committed effect | `coord_revoke_releases_dependents` |
+| Only a root's actor can revoke it (its grantor is a subject name, not a principal) | `coord_revoke_authorized`, `coord_root_revoked_by_actor` |
 | A reservation cannot commit after its authority expires or an ancestor is revoked | `coord_commit_pending_authorized` |
 | Exact retries do not change authority state; changed payloads conflict | `coord_retry_exact`, `coord_retry_conflict` |
-| Committed effects have unique IDs; denial produces no protected effect | `coord_effects_once`, `coord_failure_no_effect` |
+| Committed effects have unique IDs; a denial changes no state at all | `coord_effects_once`, `coord_apply_failure_no_change` |
 | Wire credentials are unambiguous and forwarded exactly to the verified authenticator | `protocol_auth_exact`, `duplicate_header_denied` |
 | Wire results and errors round-trip through the existing verified JSON implementation | `protocol_reply_roundtrip`, `oauth_error_roundtrip` |
 | Restart replay reconstructs the same state and response sequence | `journal_prepare_replays`, `journal_accept_exact`, `journal_replay_append` |
-| A backward host clock cannot lower the authority's persisted time | `journal_time_monotone` |
+| A backward host clock cannot lower the authority's persisted time | `journal_time_monotone`, `journal_raise_related` |
+| Only fresh authenticated successes are journaled; the replay of the journal always rebuilds the live state | `journal_handle_unrecorded`, `journal_handle_replays`, `protocol_apply_unchanged` |
+| Missing credentials get 401 with a challenge; request framing is linear in the body size | `protocol_missing_credential_challenge`, `byte_count_length` |
 | Validated raw genesis and a replayed wire-request history preserve state safety and configured-root provenance | `journal_service_safety` |
 
 The files are `theories/Delegation.v`, `theories/Coordination.v`,
@@ -34,14 +38,19 @@ The files are `theories/Delegation.v`, `theories/Coordination.v`,
 `extraction/ExtractDelegation.v` produces `runtime/delegation/delegation_core.ml`.
 Do not edit the extracted file. `extraction/DelegationAssumptions.v` prints the
 assumptions of the public safety theorems; the intended result for every one is
-`Closed under the global context`.
+`Closed under the global context`. `verify-delegation.sh` fails unless every
+audited theorem is closed and the committed extraction is byte-identical to a
+fresh one.
 
 The coordinator validates the candidate state before accepting it. Quotas are
 computed from pending and committed reservations, including their authoritative
 ancestor records. There is no independent SQL counter or handwritten policy
-implementation. Released reservations stop charging; committed ones cannot be
-released. Authenticated first-time failures may create an idempotency receipt,
-but cannot change grants, revocations, reservations or effects.
+implementation. Each transition is proved to preserve the whole-ledger invariant
+(`coord_step_valid`), so a request only checks the grants on its own chain; the
+ledger is not re-scanned per request. Released reservations stop charging;
+committed ones cannot be released. Revoking a grant releases every pending
+reservation under it, so a revoked delegate cannot keep holding its ancestors'
+budget. Denials change nothing, not even the idempotency receipts.
 
 ## Operator policy and credentials
 
@@ -93,12 +102,27 @@ validated transitions and are not implemented.
 ## HTTP and token-exchange profile
 
 Every command requires exactly one `Authorization` header with a configured
-credential value. JSON/form command parsing and all decisions about fields and
+credential value. The configured secret is the whole header value, scheme
+included, so a client can also be provisioned with an HTTP Basic value
+(`"Basic <base64 id:secret>"`) as RFC 6749 section 2.3.1 expects at a token
+endpoint.
+
+Status codes: 200 success; 401 with `WWW-Authenticate` for a missing or unknown
+credential; 400 for a malformed request (including duplicated credentials);
+409 for a request key reused with a different command; 403 for every authority
+decision. A reference to an unknown reservation and to another principal's
+reservation both answer `invalid_reservation`, and revoking an unknown grant or
+one the caller may not revoke both answer `invalid_grant`, so references cannot
+be probed. The token endpoint answers RFC 6749 errors `invalid_client`,
+`invalid_grant` (unusable subject token or refused delegation) or
+`invalid_request`; it does not distinguish `invalid_target`. JSON/form command parsing and all decisions about fields and
 credentials happen inside the extracted protocol. Raw HTTP framing still uses
 the existing host parser. Duplicate selected headers/parameters, extra JSON
 command fields, unsupported content types and transfer encoding are rejected.
 Requests require canonical decimal `Content-Length`; the host closes each
-connection after one request.
+connection after one request. A request is at most 80 KiB and must arrive
+within 10 s; at most 64 connections are open; reads are multiplexed, so a
+stalled or slow client delays nobody else.
 
 | Endpoint | Input |
 |---|---|
@@ -111,7 +135,10 @@ connection after one request.
 | `POST /v1/revoke` | JSON `request_id`, `token` |
 
 Every new operation needs its own `request_id`. Reusing a key with the same typed
-command returns its recorded result; changing that command conflicts. In
+command returns its recorded result; changing that command conflicts (409). Only
+successes are recorded: retrying a denied request under the same key evaluates it
+again, so a reservation refused for lack of budget can succeed once budget is
+released. In
 particular, a status query with an old key returns the old recorded status. Use a
 new key for a fresh query. A retry can return an already committed receipt after
 revocation; it cannot create another effect.
@@ -170,6 +197,12 @@ runtime/_build/default/coordinator/olcoord.exe --config genesis.json --db author
 ```
 
 `--check --config genesis.json` validates genesis without opening a service.
+`--max-clock-step SECONDS` (default 300, 0 disables) refuses requests with 503,
+persisting nothing, when the wall clock jumps further forward than the boot
+clock (`/proc/uptime`) has advanced since the last served request. Otherwise
+one request served during a bogus forward jump would expire every grant
+permanently. The refusal lasts until the clock returns or an operator restarts
+the coordinator, which accepts the clock as it then reads.
 The server binds only `127.0.0.1`. The integration harness starts two actual
 sandboxed OL programs, injects separate secrets into the existing net port, and
 checks contention and retries through real HTTP. The example programs are in
@@ -184,7 +217,10 @@ JSON serialization and journal checks are proved and extracted. Host glue in
 - It reuses the existing OL HTTP parser/sender and random source, plus SQLite
   storage helpers. HTTP byte framing and header normalization precede the proved
   protocol; they are not newly claimed to be verified.
-- SQLite stores ordered event fields and headers. A transaction commits before
+- SQLite stores ordered event fields and headers for each fresh authenticated
+  success; the extracted `journal_handle` decides which requests need an entry.
+  Other requests leave the authority state unchanged and only raise a persisted
+  clock floor (at most one small write per second). A transaction commits before
   publishing the successor in memory or sending its response. A storage error
   stops the service; restart replays the committed prefix. Exclusive SQLite
   locking enforces a single process for this database.

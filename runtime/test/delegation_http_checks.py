@@ -97,18 +97,25 @@ class CoordinatorHTTP(unittest.TestCase):
         self.processes.append(process)
         return process
 
-    def start_coordinator(self):
-        self.coordinator = self.spawn([COORD, "--config", str(self.config_file),
-                                      "--db", str(self.database), "--port", str(self.port)],
-                                     "coordinator-%d" % len(self.processes))
+    def start_coordinator(self, attempts=3):
+        for attempt in range(attempts):
+            name = "coordinator-%d" % len(self.processes)
+            self.coordinator = self.spawn([COORD, "--config", str(self.config_file),
+                                          "--db", str(self.database), "--port", str(self.port)], name)
 
-        def ready():
-            if self.coordinator.poll() is not None:
-                logs = "\n".join(p.read_text(errors="replace") for p in self.directory.glob("*.log"))
-                raise AssertionError("coordinator exited: " + logs)
-            with socket.create_connection(("127.0.0.1", self.port), timeout=.2):
-                return True
-        wait_until(ready)
+            def ready():
+                if self.coordinator.poll() is not None:
+                    raise ChildProcessError(name)
+                with socket.create_connection(("127.0.0.1", self.port), timeout=.2):
+                    return True
+            try:
+                wait_until(ready)
+                return
+            except ChildProcessError:
+                log = (self.directory / (name + ".log")).read_text(errors="replace")
+                if "I/O failure" not in log or attempt == attempts - 1:
+                    raise AssertionError("coordinator exited: " + log)
+                self.port = free_port()  # another process took the port first
 
     def restart(self):
         self.coordinator.terminate()
@@ -167,7 +174,7 @@ class CoordinatorHTTP(unittest.TestCase):
         self.assertEqual(first[0], 200, first)
         self.assertEqual(first[1]["access_token"], "")
         self.assertEqual(self.reserve(token), first)
-        self.assertEqual(self.reserve(token, amount=2)[0], 403)
+        self.assertEqual(self.reserve(token, amount=2)[0], 409)
         committed = self.finish(first[1]["reservation"])
         self.assertEqual(committed[0], 200, committed)
         self.assertEqual(committed[1]["status"], "committed")
@@ -185,8 +192,8 @@ class CoordinatorHTTP(unittest.TestCase):
 
     def test_no_credential_no_authority(self):
         token = self.child()
-        self.assertEqual(self.reserve(token, principal=None)[0], 400)
-        self.assertEqual(self.reserve(token, principal="Bearer wrong")[0], 403)
+        self.assertEqual(self.reserve(token, principal=None)[0], 401)
+        self.assertEqual(self.reserve(token, principal="Bearer wrong")[0], 401)
         self.assertEqual(self.reserve(token, principal="client-b")[0], 403)
         self.assertEqual(self.exchange("owner-b")[0], 403)
 
@@ -263,10 +270,11 @@ class CoordinatorHTTP(unittest.TestCase):
         self.assertEqual(self.reserve(token, key="revoked")[0], 403)
 
     def test_expiration_rechecked_after_reservation(self):
-        token = self.child(expires_at=int(time.time()) + 2)
+        expires = int(time.time()) + 4
+        token = self.child(expires_at=expires)
         status, reserved = self.reserve(token)
         self.assertEqual(status, 200)
-        time.sleep(2.1)
+        time.sleep(max(0, expires - time.time()) + 1.1)
         self.assertEqual(self.finish(reserved["reservation"])[0], 403)
 
     def test_rfc8693_profile_and_duplicate_form_fields(self):
@@ -342,6 +350,87 @@ class CoordinatorHTTP(unittest.TestCase):
         self.assertEqual(receipt[0], 200, receipt)
         self.assertEqual(self.finish(reserved["reservation"], key="lost-commit"), receipt)
         self.assertEqual(self.reserve(token, key="after-lost")[0], 403)
+        self.assertIsNone(self.coordinator.poll())
+
+    def journal_rows(self):
+        # The coordinator holds an exclusive lock: stop it to inspect the journal.
+        self.coordinator.terminate()
+        self.coordinator.wait(timeout=5)
+        with sqlite3.connect(self.database) as db:
+            rows = db.execute("SELECT COUNT(*) FROM coord_events").fetchone()[0]
+        self.start_coordinator()
+        return rows
+
+    def test_only_fresh_successes_are_journaled(self):
+        token = self.child()
+        before = self.journal_rows()
+        self.assertEqual(before, 1)
+        for _ in range(5):
+            self.assertEqual(self.reserve(token, principal=None)[0], 401)
+            self.assertEqual(self.reserve(token, key="bad", principal="Bearer wrong")[0], 401)
+            self.assertEqual(self.request("/v1/reserve", token=token, raw="{")[0], 400)
+            self.assertEqual(self.reserve(token, key="denied", amount=3)[0], 403)
+        self.assertEqual(self.journal_rows(), before)
+        first = self.reserve(token)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.reserve(token), first)
+        self.assertEqual(self.journal_rows(), before + 1)
+
+    def test_denial_is_not_cached(self):
+        token = self.child()
+        status, held = self.reserve(token, key="hold", amount=2)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.reserve(token, key="later")[0], 403)
+        self.assertEqual(self.finish(held["reservation"], key="free", route="release")[0], 200)
+        self.assertEqual(self.reserve(token, key="later")[0], 200)
+
+    def test_revoking_a_delegate_releases_its_budget(self):
+        a, b = self.child(), self.child("client-b")
+        status, held = self.reserve(a, key="hoard", amount=2)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.reserve(b, key="blocked", principal="client-b")[0], 403)
+        self.assertEqual(self.request("/v1/revoke", dict(request_id="cut", token=a), "client-b")[0], 403)
+        self.assertEqual(self.request("/v1/revoke", dict(request_id="cut", token=a), "owner-a")[0], 200)
+        status, released = self.finish(held["reservation"], key="look", route="status")
+        self.assertEqual((status, released["status"]), (200, "released"))
+        self.assertEqual(self.reserve(b, key="blocked", principal="client-b", amount=2)[0], 200)
+
+    def test_unknown_and_foreign_reservations_look_alike(self):
+        token = self.child()
+        status, reserved = self.reserve(token)
+        self.assertEqual(status, 200)
+        foreign = self.finish(reserved["reservation"], key="peek", principal="client-b", route="status")
+        unknown = self.finish("no-such-reservation", key="peek2", principal="client-b", route="status")
+        self.assertEqual((foreign[0], foreign[1]["status"]), (unknown[0], unknown[1]["status"]))
+
+    def test_oversized_and_stalled_clients_do_not_block_others(self):
+        token = self.child()
+        stalled = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        stalled.sendall(b"POST /v1/reserve HTTP/1.1\r\nContent-Length: 50\r\n")
+        started = time.monotonic()
+        status, _ = self.reserve(token)
+        self.assertEqual(status, 200)
+        self.assertLess(time.monotonic() - started, 3, "a stalled connection delayed another client")
+        big = json.dumps(dict(request_id="big", audience="coordinator", scope="append",
+                              resource=RESOURCE + "x" * 200000, amount=1))
+        body = big.encode()
+        head = ("POST /v1/reserve HTTP/1.1\r\nContent-Type: application/json\r\n"
+                "Content-Length: %d\r\nAuthorization: %s\r\nX-Outcome-Grant: %s\r\n\r\n"
+                % (len(body), self.auth["client-a"], token)).encode()
+        started = time.monotonic()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as connection:
+            try:
+                connection.sendall(head + body)
+            except OSError:
+                pass  # the coordinator may close before reading everything
+            try:
+                reply = connection.recv(4096)
+            except OSError:
+                reply = b""
+        self.assertFalse(reply.startswith(b"HTTP/1.1 200"), reply[:200])
+        self.assertLess(time.monotonic() - started, 5, "an oversized body was processed")
+        self.assertEqual(self.reserve(token, key="after-big")[0], 200)
+        stalled.close()
         self.assertIsNone(self.coordinator.poll())
 
     @unittest.skipUnless(OL, "supply OL_EXE to run the real sandbox client integration")

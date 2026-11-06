@@ -14,6 +14,11 @@ Print Assumptions coord_init_valid.
 Print Assumptions coord_init_roots.
 Print Assumptions coord_authenticate_sound.
 Print Assumptions coord_apply_preserves.
+Print Assumptions coord_step_valid.
+Print Assumptions coord_apply_failure_no_change.
+Print Assumptions coord_revoke_releases_dependents.
+Print Assumptions coord_root_revoked_by_actor.
+Print Assumptions coord_revoke_authorized.
 Print Assumptions coord_reserve_fits_every_ancestor.
 Print Assumptions coord_commit_pending_authorized.
 Print Assumptions coord_success_authenticated.
@@ -41,6 +46,9 @@ Print Assumptions strict_json_utf8.
 Print Assumptions oauth_encoding_checked.
 Print Assumptions config_utf8_checked.
 Print Assumptions protocol_framing_exact.
+Print Assumptions byte_count_length.
+Print Assumptions protocol_missing_credential_challenge.
+Print Assumptions protocol_response_ok.
 Print Assumptions protocol_success_credential_bound.
 Print Assumptions protocol_preserves_validity.
 Print Assumptions journal_config_matches_exact.
@@ -50,3 +58,8 @@ Print Assumptions journal_time_monotone.
 Print Assumptions journal_replay_append.
 Print Assumptions journal_replay_length.
 Print Assumptions journal_service_safety.
+Print Assumptions protocol_apply_unchanged.
+Print Assumptions journal_handle_recorded.
+Print Assumptions journal_handle_unrecorded.
+Print Assumptions journal_handle_replays.
+Print Assumptions journal_raise_related.

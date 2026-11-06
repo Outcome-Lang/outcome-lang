@@ -95,9 +95,36 @@ Definition profile_char (c : ascii) : bool :=
    Nat.leb 97 n && Nat.leb n 122 || Ascii.eqb c "-" || Ascii.eqb c "_" || Ascii.eqb c ".")%bool.
 Definition profile_word (s : string) :=
   negb (String.eqb s "") && forallb profile_char (list_ascii_of_string s).
+(** Untrusted strings are inspected as character lists. With [nat] kept
+    inductive for extraction, [String.length] and [substring] copy the rest of
+    the string at every character, which is quadratic in the input size. *)
+Definition resource_prefix := "urn:outcome:resource:".
+Fixpoint ascii_prefixb (p cs : list ascii) : bool :=
+  match p, cs with
+  | [], _ => true
+  | a :: p', c :: cs' => Ascii.eqb a c && ascii_prefixb p' cs'
+  | _ :: _, [] => false
+  end.
+Definition profile_chars (cs : list ascii) : bool :=
+  match cs with [] => false | _ => forallb profile_char cs end.
 Definition profile_resource (s : string) :=
-  let prefix := "urn:outcome:resource:" in
-  String.prefix prefix s && profile_word (substring (String.length prefix) (String.length s) s).
+  let cs := list_ascii_of_string s in
+  let p := list_ascii_of_string resource_prefix in
+  ascii_prefixb p cs && profile_chars (skipn (List.length p) cs).
+
+(** The body length as an exact integer, in one linear pass. *)
+Definition byte_count (s : string) : Z :=
+  fold_left (fun n (_ : ascii) => Z.succ n) (list_ascii_of_string s) 0%Z.
+
+Lemma byte_count_length : forall s, byte_count s = Z.of_nat (String.length s).
+Proof.
+  assert (F : forall l n, fold_left (fun n (_ : ascii) => Z.succ n) l n =
+    (n + Z.of_nat (List.length l))%Z).
+  { induction l as [|c l IH]; intros n; simpl; [lia|]. rewrite IH. lia. }
+  assert (L : forall s, List.length (list_ascii_of_string s) = String.length s).
+  { induction s as [|c s IH]; simpl; [reflexivity|]. rewrite IH; reflexivity. }
+  intros s; unfold byte_count; rewrite F, L; lia.
+Qed.
 Definition profile_permissions (a sc r : string) :=
   profile_word a && profile_word sc && profile_resource r.
 
@@ -223,7 +250,7 @@ Definition decode_oauth (body : string) : option (string * coord_command) :=
 Definition protocol_decode (meth path : string) (hs : list (string * string)) (body : string)
   : option (string * (string * coord_command)) :=
   if (match header_matches "transfer-encoding" hs, single_header "content-length" hs with
-      | [], Some len => String.eqb len (show_int (Z.of_nat (String.length body)))
+      | [], Some len => String.eqb len (show_int (byte_count body))
       | _, _ => false end) then
   if String.eqb meth "POST" then
     match single_header "authorization" hs, single_header "content-type" hs with
@@ -247,7 +274,7 @@ Theorem protocol_auth_exact : forall meth path hs body credential rc,
 Proof.
   intros meth path hs body credential rc H. unfold protocol_decode in H.
   destruct (match header_matches "transfer-encoding" hs, single_header "content-length" hs with
-      | [], Some len => String.eqb len (show_int (Z.of_nat (String.length body)))
+      | [], Some len => String.eqb len (show_int (byte_count body))
       | _, _ => false end); try discriminate.
   destruct (String.eqb meth "POST") eqn:M; try discriminate. apply String.eqb_eq in M.
   destruct (single_header "authorization" hs) as [c|] eqn:A; try discriminate.
@@ -274,15 +301,42 @@ Definition protocol_reply (r : coord_response) : string := json_enc reply_fields
 Definition protocol_error : string :=
   json_enc [("ok",TBool);("status",TStr);("error",TStr)]
            [VBool false;VStr "invalid_request";VStr "invalid_request"].
+(** RFC 6749 section 5.2: a client that fails authentication gets
+    [invalid_client]; an unusable, revoked or expired subject token gets
+    [invalid_grant]; anything else (malformed, conflicting) [invalid_request]. *)
 Definition oauth_error_code (r : coord_response) :=
   if String.eqb (response_status r) "invalid_client" then "invalid_client"
+  else if String.eqb (response_status r) "invalid_grant" then "invalid_grant"
   else "invalid_request".
 Definition oauth_error_reply (r : coord_response) :=
   json_enc [("error",TStr)] [VStr (oauth_error_code r)].
+(** 401 (with a challenge) for a missing or unknown client credential, 409 for
+    a reused request key with a different command, 400 for a malformed
+    request and 403 for every authority decision. *)
+Definition response_code (r : coord_response) : Z :=
+  if response_ok r then 200
+  else if String.eqb (response_status r) "invalid_client" then 401
+  else if String.eqb (response_status r) "invalid_request" then 400
+  else if String.eqb (response_status r) "idempotency_conflict" then 409
+  else 403.
 Definition protocol_response (path : string) (r : coord_response) : Z * string :=
   if String.eqb path "/oauth/token" && negb (response_ok r) then
     ((if String.eqb (response_status r) "invalid_client" then 401 else 400)%Z,oauth_error_reply r)
-  else ((if response_ok r then 200 else 403)%Z, protocol_reply r).
+  else (response_code r, protocol_reply r).
+
+Theorem protocol_response_ok : forall path r,
+  response_ok r = true -> protocol_response path r = (200%Z, protocol_reply r).
+Proof.
+  intros path r H; unfold protocol_response, response_code; rewrite H.
+  simpl; rewrite andb_false_r; reflexivity.
+Qed.
+
+Theorem protocol_response_invalid_client : forall path,
+  fst (protocol_response path (coord_error "invalid_client")) = 401%Z.
+Proof.
+  intros path; unfold protocol_response; simpl.
+  destruct (String.eqb path "/oauth/token"); reflexivity.
+Qed.
 Definition protocol_headers (status : Z) : list (string * string) :=
   [("Content-Type","application/json");("Cache-Control","no-store");("Pragma","no-cache")]
   ++ if Z.eqb status 401 then [("WWW-Authenticate","Bearer realm=""ol-coordinator""")] else [].
@@ -320,11 +374,20 @@ Theorem protocol_reply_extensional : forall a b,
   reply_values a = reply_values b -> protocol_reply a = protocol_reply b.
 Proof. intros a b H. unfold protocol_reply. rewrite H. reflexivity. Qed.
 
+(** A request that does not decode is answered 401 with a challenge when it
+    carries no credential at all, and 400 otherwise (including duplicated
+    credentials, which RFC 6749 treats as an invalid request). *)
+Definition protocol_reject (path : string) (hs : list (string * string)) : Z * string :=
+  match header_matches "authorization" hs with
+  | [] => protocol_response path (coord_error "invalid_client")
+  | _ => (400%Z, protocol_error)
+  end.
+
 Definition protocol_apply (now : Z) (entropy meth path : string)
   (hs : list (string * string)) (body : string) (s : coord_state)
   : coord_state * (Z * string) :=
   match protocol_decode meth path hs body with
-  | None => (s,(400%Z,protocol_error))
+  | None => (s, protocol_reject path hs)
   | Some (credential,(rid,cmd)) =>
       let '(s',r) := coord_apply now entropy credential rid cmd s in
       (s', protocol_response path r)
@@ -332,8 +395,20 @@ Definition protocol_apply (now : Z) (entropy meth path : string)
 
 Theorem malformed_request_no_effect : forall now entropy meth path hs body s,
   protocol_decode meth path hs body = None ->
-  protocol_apply now entropy meth path hs body s = (s,(400%Z,protocol_error)).
+  protocol_apply now entropy meth path hs body s = (s, protocol_reject path hs).
 Proof. intros. unfold protocol_apply. rewrite H. reflexivity. Qed.
+
+Theorem protocol_missing_credential_challenge : forall now entropy meth path hs body s,
+  header_matches "authorization" hs = [] ->
+  protocol_apply now entropy meth path hs body s =
+    (s, protocol_response path (coord_error "invalid_client")) /\
+  fst (protocol_response path (coord_error "invalid_client")) = 401%Z.
+Proof.
+  intros now entropy meth path hs body s H. split; [|apply protocol_response_invalid_client].
+  unfold protocol_apply. destruct (protocol_decode meth path hs body) as [[c rc]|] eqn:D.
+  - apply protocol_auth_exact in D as [_ [k K]]. rewrite H in K; discriminate.
+  - unfold protocol_reject; rewrite H; reflexivity.
+Qed.
 
 Theorem protocol_dispatch_exact : forall now entropy meth path hs body s c rid cmd,
   protocol_decode meth path hs body = Some (c,(rid,cmd)) ->
@@ -446,8 +521,9 @@ Proof.
   intros meth path hs body credential rc H. unfold protocol_decode in H.
   destruct (header_matches "transfer-encoding" hs) as [|h rest] eqn:T; try discriminate.
   destruct (single_header "content-length" hs) as [len|] eqn:L; try discriminate.
-  destruct (String.eqb len (show_int (Z.of_nat (String.length body)))) eqn:E; try discriminate.
+  destruct (String.eqb len (show_int (byte_count body))) eqn:E; try discriminate.
   apply single_header_exact in L. destruct L as [k K]. apply String.eqb_eq in E.
+  rewrite byte_count_length in E.
   split; [reflexivity|exists k,len; auto].
 Qed.
 

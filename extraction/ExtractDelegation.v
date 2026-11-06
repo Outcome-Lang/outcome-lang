@@ -16,4 +16,5 @@ Extraction "runtime/delegation/delegation_core.ml"
   coord_init coord_apply coord_event_apply coord_replay coord_effects
   coord_budget_used coord_uses_used coord_validb coord_authenticate
   protocol_init protocol_apply protocol_headers
-  journal_config_matches journal_start journal_prepare journal_accept journal_replay.
+  journal_config_matches journal_start journal_raise_time journal_prepare journal_accept
+  journal_replay journal_handle.

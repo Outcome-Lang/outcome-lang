@@ -2,17 +2,28 @@
 
    SECURITY BOUNDARY: no authentication, authorization, grant reconstruction,
    accounting, retry handling, JSON/config decoding or response construction is
-   implemented here. Those decisions, journal sequencing and replay checks are
-   extracted from Delegation{,Protocol,Journal}.v and Coordination.v.
+   implemented here. Those decisions, which requests are journaled, journal
+   sequencing and replay checks are extracted from Delegation{,Protocol,Journal}.v
+   and Coordination.v.
 
    This adapter remains trusted for faithful HTTP/SQLite I/O, time and entropy,
    and persist-before-publish ordering. It reuses the existing OL HTTP parser,
    sender, random source and storage primitives. It is not a proved socket or
-   SQLite implementation. Only loopback service is supported. *)
+   SQLite implementation. Only loopback service is supported.
+
+   Resource limits enforced here (availability only, not security decisions):
+   a request is at most [max_request] bytes and must arrive within
+   [request_timeout] seconds; at most [max_conns] connections are open; reads
+   are multiplexed, so a stalled client delays nobody else. *)
 module Exact = Z
 open Delegation_core
 module S = Olc.Storage
 module H = Olc.Server
+
+let max_request = 65536 + 16384 (* head + body; commands are a few hundred bytes *)
+let max_conns = 64
+let request_timeout = 10.
+let send_timeout = 5.
 
 let die message = failwith ("olcoord: " ^ message)
 let ztext z = Sqlite3.Data.TEXT (Exact.to_string z)
@@ -46,7 +57,35 @@ let read_file path =
   Fun.protect ~finally:(fun () -> close_in_noerr channel)
     (fun () -> really_input_string channel (in_channel_length channel))
 
-let now () = Exact.of_int64 (Int64.of_float (Unix.gettimeofday ()))
+let seconds wall = Exact.of_int64 (Int64.of_float wall)
+
+(* Seconds since boot, including suspend (CLOCK_BOOTTIME on Linux). It is never
+   stepped, so it tells a wall-clock jump apart from elapsed time. *)
+let uptime () =
+  try
+    let channel = open_in "/proc/uptime" in
+    Fun.protect ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> Some (Scanf.sscanf (input_line channel) "%f" Fun.id))
+  with _ -> None
+
+(* The journal never lets time go backward, so a single request served while
+   the wall clock is far ahead would expire every grant permanently. A forward
+   step of more than [max_step] seconds beyond the elapsed boot time since the
+   last served request is refused (503, nothing persisted) until the clock
+   returns or the operator restarts the coordinator to accept the new time. *)
+type clock = { mutable wall : float; mutable boot : float option; max_step : float }
+
+let clock_reading c =
+  let wall = Unix.gettimeofday () and boot = uptime () in
+  let plausible =
+    match c.boot, boot with
+    | Some before, Some after when c.max_step > 0. ->
+        wall <= c.wall +. (after -. before) +. c.max_step
+    | _ -> true
+  in
+  if plausible then (c.wall <- wall; c.boot <- boot; Some wall) else None
+
+let floor_key = "coord_time_floor"
 
 let append db (e : journal_event) =
   run db
@@ -59,8 +98,8 @@ let append db (e : journal_event) =
       [Sqlite3.Data.INT row; Sqlite3.Data.INT (Int64.of_int ordinal); text name; text value])
     e.je_headers
 
-let replay db initial =
-  let state = ref (journal_start initial) in
+let replay db initial genesis_time =
+  let state = ref (journal_start initial genesis_time) in
   rows db "SELECT rowid, sequence, time, entropy, method, path, body, status, response FROM coord_events ORDER BY rowid" []
     (fun st ->
       let row = Sqlite3.column st 0 in
@@ -97,7 +136,7 @@ let initialize db config =
   let config_time =
     match S.meta_get db "coord_config", S.meta_get db "coord_genesis_time" with
     | None, None ->
-        let at = now () in
+        let at = seconds (Unix.gettimeofday ()) in
         S.meta_set db "coord_config" config;
         S.meta_set db "coord_genesis_time" (Exact.to_string at);
         at
@@ -108,66 +147,115 @@ let initialize db config =
     | Some s -> s
     | None -> die "genesis rejected by the verified initializer"
   in
-  let state = replay db initial in
+  let replayed = replay db initial config_time in
+  (* Answers that needed no journal entry still raised the clock floor. *)
+  let state = match S.meta_get db floor_key with
+    | Some floor -> journal_raise_time replayed (Exact.of_string floor)
+    | None -> replayed
+  in
   S.exec db "COMMIT";
   state
 
-let receive fd =
-  let input = Buffer.create 4096 and chunk = Bytes.create 4096 in
-  let deadline = Unix.gettimeofday () +. 10. in
-  let rec read () =
-    match H.parse_request (Buffer.contents input) with
-    | `Req (request, _, _) -> Some request
-    | `Bad (status, body) -> H.send fd status [("Content-Type", "text/plain")] body; None
-    | `Need ->
-        let remaining = deadline -. Unix.gettimeofday () in
-        if remaining <= 0. then None
-        else
-          let ready, _, _ = Unix.select [fd] [] [] remaining in
-          if ready = [] then None
-          else
-            let n = Unix.read fd chunk 0 (Bytes.length chunk) in
-            if n = 0 then None
-            else (Buffer.add_subbytes input chunk 0 n; read ())
-  in
-  read ()
+let send fd status headers body =
+  try H.send fd status headers body with Unix.Unix_error _ -> ()
 
-let serve db state port =
-  let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+(* One complete request: decide (extracted), persist if the extracted journal
+   policy says so, then publish the successor and reply. A storage exception
+   terminates the authority with no reply; restart replays the committed prefix. *)
+let handle db clock state floor fd (req : H.request) =
+  match clock_reading clock with
+  | None ->
+      prerr_endline "olcoord: the wall clock jumped forward; refusing requests until it returns or the coordinator restarts";
+      send fd 503 [("Content-Type", "text/plain"); ("Cache-Control", "no-store")]
+        "the coordinator's clock jumped forward; an operator must check it\n"
+  | Some wall ->
+      let (recorded, next), (status, response) =
+        journal_handle !state (seconds wall) (H.random_hex ())
+          req.H.meth req.H.target req.H.headers req.H.body
+      in
+      (match recorded with
+       | Some event ->
+           S.exec db "BEGIN EXCLUSIVE";
+           append db event;
+           S.exec db "COMMIT";
+           floor := event.je_time
+       | None when Exact.gt next.js_time !floor ->
+           (* At most one small write per second: time is whole seconds. *)
+           S.exec db "BEGIN EXCLUSIVE";
+           S.meta_set db floor_key (Exact.to_string next.js_time);
+           S.exec db "COMMIT";
+           floor := next.js_time
+       | None -> ());
+      state := next;
+      send fd (Exact.to_int status) (protocol_headers status) response
+
+type conn = { fd : Unix.file_descr; input : Buffer.t; deadline : float }
+
+let serve db state port max_step =
+  let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt socket Unix.SO_REUSEADDR true;
   Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
   Unix.listen socket 64;
+  Unix.set_nonblock socket;
   Printf.printf "olcoord listening on http://127.0.0.1:%d (one durable authority)\n%!" port;
-  let state = ref state in
+  let state = ref state and floor = ref state.js_time in
+  let clock = { wall = Unix.gettimeofday (); boot = uptime (); max_step } in
+  let conns = ref [] and chunk = Bytes.create 4096 in
+  let close c =
+    conns := List.filter (fun x -> x.fd != c.fd) !conns;
+    try Unix.close c.fd with Unix.Unix_error _ -> ()
+  in
+  let accept () =
+    match Unix.accept ~cloexec:true socket with
+    | exception Unix.Unix_error _ -> () (* EAGAIN, ECONNABORTED, EMFILE...: keep serving *)
+    | fd, _ ->
+        if List.length !conns >= max_conns then (try Unix.close fd with Unix.Unix_error _ -> ())
+        else begin
+          (try Unix.setsockopt_float fd Unix.SO_SNDTIMEO send_timeout with Unix.Unix_error _ -> ());
+          conns := { fd; input = Buffer.create 1024;
+                     deadline = Unix.gettimeofday () +. request_timeout } :: !conns
+        end
+  in
+  let read c =
+    match Unix.read c.fd chunk 0 (Bytes.length chunk) with
+    | exception Unix.Unix_error _ -> close c
+    | 0 -> close c
+    | n ->
+        Buffer.add_subbytes c.input chunk 0 n;
+        if Buffer.length c.input > max_request then begin
+          send c.fd 413 [("Content-Type", "text/plain")] "the request is too large\n";
+          close c
+        end else
+          match H.parse_request (Buffer.contents c.input) with
+          | `Need -> ()
+          | `Bad (status, body) -> send c.fd status [("Content-Type", "text/plain")] body; close c
+          | `Req (req, _, _) ->
+              Fun.protect ~finally:(fun () -> close c) (fun () -> handle db clock state floor c.fd req)
+  in
   while true do
-    let fd, _ = Unix.accept socket in
-    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-      let request =
-        try receive fd with Unix.Unix_error _ -> None
-      in
-      match request with
-      | None -> ()
-      | Some req ->
-          let event, next = journal_prepare !state (now ())
-            (H.random_hex ()) req.H.meth req.H.target req.H.headers req.H.body in
-          (* A storage exception terminates the authority, with no success
-             response or publication. Restart replays the committed prefix. *)
-          S.exec db "BEGIN EXCLUSIVE";
-          append db event;
-          S.exec db "COMMIT";
-          state := next;
-          (try H.send fd (Exact.to_int event.je_status)
-            (protocol_headers event.je_status)
-            event.je_response
-           with Unix.Unix_error _ -> ()))
+    let now = Unix.gettimeofday () in
+    List.iter (fun c -> if c.deadline <= now then close c) !conns;
+    let wait = List.fold_left (fun w c -> Float.min w (c.deadline -. now)) 1. !conns in
+    let ready =
+      try let r, _, _ = Unix.select (socket :: List.map (fun c -> c.fd) !conns) [] [] (Float.max 0. wait) in r
+      with Unix.Unix_error (Unix.EINTR, _, _) -> []
+    in
+    List.iter (fun fd ->
+      if fd = socket then accept ()
+      else match List.find_opt (fun c -> c.fd = fd) !conns with
+        | Some c -> read c
+        | None -> ()) ready
   done
 
 let () =
-  let config = ref "" and database = ref "" and port = ref 8790 and check = ref false in
+  let config = ref "" and database = ref "" and port = ref 8790 and check = ref false
+  and max_step = ref 300 in
   Arg.parse
     [("--config", Arg.Set_string config, "FILE Operator genesis JSON (required)");
      ("--db", Arg.Set_string database, "FILE Durable journal (required for serving)");
      ("--port", Arg.Set_int port, "PORT Loopback port (default 8790)");
+     ("--max-clock-step", Arg.Set_int max_step,
+      "SECONDS Refuse requests after a larger forward wall-clock jump (default 300; 0 disables)");
      ("--check", Arg.Set check, " Validate genesis and exit")]
     (fun _ -> raise (Arg.Bad "unexpected argument"))
     "olcoord --config genesis.json --db authority.sqlite [--port 8790]";
@@ -177,16 +265,17 @@ let () =
     if !config = "" then die "--config is required";
     let raw_config = read_file !config in
     if !check then begin
-      match protocol_init (now ()) raw_config with
+      match protocol_init (seconds (Unix.gettimeofday ())) raw_config with
       | Some _ -> print_endline "genesis accepted by the verified initializer"
       | None -> die "genesis rejected by the verified initializer"
     end else begin
       if !database = "" then die "--db is required";
       if !port < 1 || !port > 65535 then die "invalid port";
+      if !max_step < 0 then die "invalid --max-clock-step";
       let db = Sqlite3.db_open !database in
       Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
         let state = initialize db raw_config in
-        serve db state !port)
+        serve db state !port (float_of_int !max_step))
     end
   with exn ->
     (* Do not print request/config contents, credentials or tokens. *)
