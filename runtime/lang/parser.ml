@@ -345,7 +345,7 @@ and parse_primary s =
       | FIELD f ->
           advance s;
           advance s;
-          let args = list_until s parse_expr ")" in
+          let args = list_until s parse_arg ")" in
           expect_sym s ")";
           mk (ECall (x ^ "." ^ f, args)) p
       | _ -> assert false)
@@ -353,7 +353,7 @@ and parse_primary s =
       advance s;
       if peek s = SYM "(" then begin
         advance s;
-        let args = list_until s parse_expr ")" in
+        let args = list_until s parse_arg ")" in
         expect_sym s ")";
         mk (ECall (x, args)) p
       end
@@ -375,22 +375,47 @@ and parse_primary s =
   | KW "not" -> error p "not is for rule bodies (not fact(...)); in an expression write !(condition)"
   | t -> error p "unexpected %s in an expression" (show_token t)
 
+(* an argument of a call: an expression, [col: e] (the column [col] of a relation) or
+   [..] (its other columns); Elab.resolve_named puts them in place *)
+and parse_arg s =
+  let p = pos s in
+  match (peek s, peek_at s 1) with
+  | IDENT x, SYM ":" ->
+      advance s;
+      advance s;
+      mk (ENamed (x, parse_expr s)) p
+  | SYM ".", SYM "." ->
+      let q = snd s.toks.(s.i + 1) in
+      if q.line <> p.line || q.col <> p.col + 1 then error p "write the other columns as .. (two dots together)";
+      advance s;
+      advance s;
+      mk ERest p
+  | _ -> parse_expr s
+
 let parse_head s =
   let p = pos s in
   let name = ident s in
   expect_sym s "(";
-  let args = list_until s parse_expr ")" in
+  let args = list_until s parse_arg ")" in
   expect_sym s ")";
-  let args, agg =
-    match List.rev args with
-    | { e = ECall ("collect", [ e ]); _ } :: rest -> (List.rev rest, Some e)
+  let agg_of (a : expr) =
+    match a.e with
+    | ECall ("collect", [ e ]) -> Some e
     (* count(), sum(e), min(e), max(e): aggregates over the body's solutions,
        marked with a name no program can write (Elab.expand_aggregates) *)
-    | ({ e = ECall (("count" as k), []); _ } as a) :: rest
-    | ({ e = ECall ((("sum" | "min" | "max") as k), [ _ ]); _ } as a) :: rest ->
-        let es = match a.e with ECall (_, es) -> es | _ -> [] in
-        (List.rev rest, Some { a with e = ECall ("%" ^ k, es) })
-    | _ -> (args, None)
+    | ECall ((("count" as k), ([] as es)))
+    | ECall ((("sum" | "min" | "max") as k), ([ _ ] as es)) -> Some { a with e = ECall ("%" ^ k, es) }
+    | _ -> None
+  in
+  let args, agg =
+    match List.rev args with
+    | a :: rest -> (
+        match a.e with
+        | ENamed (f, b) -> (
+            (* [n: count()]: the aggregate, named; Elab.resolve_named checks the name *)
+            match agg_of b with Some g -> (List.rev rest, Some { a with e = ENamed (f, g) }) | None -> (args, None))
+        | _ -> ( match agg_of a with Some g -> (List.rev rest, Some g) | None -> (args, None)))
+    | [] -> (args, None)
   in
   { hname = name; hargs = args; hagg = agg; hpos = p }
 
@@ -541,7 +566,7 @@ let rec parse_decl s =
       advance s;
       let name = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       expect_dot s "init";
       DInit (name, args, p)
@@ -1049,7 +1074,7 @@ let rec parse_decl s =
       advance s;
       let rel = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       let rec conds acc = if peek s = SYM "," then (advance s; conds (parse_expr s :: acc)) else List.rev acc in
       let lconds = conds [] in
@@ -1058,7 +1083,7 @@ let rec parse_decl s =
         let gp = pos s in
         let g = ident s in
         expect_sym s "(";
-        let gargs = list_until s parse_expr ")" in
+        let gargs = list_until s parse_arg ")" in
         expect_sym s ")";
         let acc = (g, gargs, gp) :: acc in
         if peek s = SYM "||" then (advance s; goals acc) else List.rev acc
@@ -1076,7 +1101,7 @@ let rec parse_decl s =
       if pnext then advance s;
       let rel = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       expect_sym s "=>";
       let rhs = parse_expr s in
@@ -1128,12 +1153,13 @@ let rec parse_decl s =
       let last = snd s.toks.(s.i - 1) in
       (match a.e with
        | ECall (_, args) ->
-           List.iter
-             (fun (x : expr) ->
-               match x.e with
-               | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> ()
-               | _ -> error x.pos "the fact of an on block takes names, _ or constants; put conditions in its rules")
-             args
+           let rec simple (x : expr) =
+             match x.e with
+             | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) | ERest -> ()
+             | ENamed (_, v) -> simple v
+             | _ -> error x.pos "the fact of an on block takes names, _ or constants; put conditions in its rules"
+           in
+           List.iter simple args
        | _ -> error q "on takes one fact, like on say(rid, conn, room, text) { ... }");
       match block_rules s ("the block on " ^ s.slice q last) (LExpr a) (fun _ -> ()) with
       | [] -> error p "this on block has no rules"
@@ -1315,12 +1341,12 @@ and decl_names (d : decl) : (string * pos) list =
     | EVar x -> (x, e.pos) :: acc
     | ECall (_, a) | ETuple a | EList a -> List.fold_left ex acc a
     | EBin (_, a, b) | ELet (_, a, b) -> ex (ex acc a) b
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> ex acc a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> ex acc a
     | EIf (a, b, c) | EFold (a, b, _, _, c) | EMatch (a, b, _, c) -> ex (ex (ex acc a) b) c
     | ERecord fs -> List.fold_left (fun acc (_, x) -> ex acc x) acc fs
     | EWith (a, fs) -> List.fold_left (fun acc (_, x) -> ex acc x) (ex acc a) fs
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, _, x, _) -> ex acc x) (ex acc a) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
   in
   let lit acc = function
     | LNot (_, a, _) -> List.fold_left ex acc a

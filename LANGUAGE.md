@@ -256,6 +256,7 @@ Body literals:
 | `todo(id, t, false)` | join: a fact matches; names bind, `_` matches anything, constants filter |
 | `form(rid, "title", t)` | literal arguments must equal the column |
 | `todo(id + 1, _, _)` | an expression argument is computed first, then joined on |
+| `todo(id: i, done: true, ..)` | columns by name; `..` matches the others (see "Columns by name") |
 | `not touched(id)` | no such fact (variables must already be bound) |
 | `html = "<li>" ++ t` | bind a new name to a value |
 | `some(n) = int(s)` | `int(s)` is `some(v)`: bind `n` to `v` (no solution if it is `none`) |
@@ -307,6 +308,36 @@ checked, so what is proved and how does not change:
   in either.
 
 Messages and `ol check --report` name these views.
+
+### Columns by name: `automation(id: a, prio: p, ..)`
+
+An atom of a declared relation can give its columns by name, and end with `..` for the
+columns it does not name, which then match anything:
+
+```
+state automation(id: int, name: str, trigger: str, cond: str, act: str, prio: str, on: bool)
+
+// the same rule, by position and by name
+add pending(i, pr, ms) :- new_tab(i, _, _, _, _, _), automation(a, _, _, _, _, pr, _), clock(ms).
+add pending(i, pr, ms) :- new_tab(i, ..), automation(id: a, prio: pr, ..), clock(ms).
+```
+
+- Positional arguments come first, then `col: e` in any order, then `..` last:
+  `new_tab(i, ..)` gives the first column and matches the rest.
+- Without `..` every column must be given: `automation(id: a, prio: pr)` is an error that
+  lists the missing columns. The `..` says, where a reader sees it, that some are left out.
+- A head makes a fact, so it gives every column and cannot end with `..` (a `delete`,
+  which names only the key, can: `delete s(k: k, ..) :- ...`). An aggregate is the last
+  column, named like the others: `o(rid, n: count()) :- ...`.
+- It works wherever an atom does: bodies, `not`, heads, `init`, `always`, `eventually`
+  and an `on` block's fact. Functions take their arguments by position.
+- A column that does not exist, or one given twice, is an error that names the
+  relation's columns (and the closest one, for a typo).
+
+It is only notation: the compiler puts each argument in its column's place, `_` for the
+columns `..` covers, before anything is checked, so the core, the proofs and messages'
+facts are those of the positional rule. When a column is added to a relation, an atom
+ending with `..` still compiles and means what it did; a positional one stops compiling.
 
 ### Blocks: an event's rules, a relation's outcomes
 

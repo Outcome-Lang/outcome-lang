@@ -85,6 +85,10 @@ and expr_desc =
   | EUnit
   | EVar of string
   | EWild (* only meaningful as an atom argument *)
+  | ENamed of string * expr
+      (* [automation(id: a, ..)]: an atom's argument for the column [id]; gone after
+         Elab.resolve_named, which puts each in its column's place *)
+  | ERest (* [..]: an atom's remaining columns, each [_] (Elab.resolve_named) *)
   | ECall of string * expr list
   | EBin of string * expr * expr
   | EUn of string * expr

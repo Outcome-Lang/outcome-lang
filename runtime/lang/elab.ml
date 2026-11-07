@@ -659,6 +659,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       let x' = bound_name x and acc' = bound_name acc in
       (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
+  | ENamed _ | ERest -> error p "col: e and .. are only arguments of an atom of a declared relation"
 
 and elab_call c env p f args =
   let arity n =
@@ -934,7 +935,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
           C.SInr (C.TUnit, C.SBin ((if f = "safe_div" then C.SDiv else C.SMod), s a, s d)) )
   | ECall (f, [ a ]) when builtin_un f <> None -> C.SUn (Option.get (builtin_un f), s a)
   | ECall (f, args) -> C.SCall (f, List.fold_right (fun a acc -> C.SACons (s a, acc)) args C.SANil)
-  | EWild -> assert false
+  | EWild | ENamed _ | ERest -> assert false
 
 (* the program's functions, as the surface language has them *)
 let surf_fns (c : ctx) : C.sfns =
@@ -2650,6 +2651,7 @@ let rec rename_expr f (e : expr) : expr =
     | ECall (n, args) -> ECall (f n, List.map r args)
     | EBin (o, a, b) -> EBin (o, r a, r b)
     | EUn (o, a) -> EUn (o, r a)
+    | ENamed (k, a) -> ENamed (k, r a)
     | ETuple es -> ETuple (List.map r es)
     | EProj (a, i) -> EProj (r a, i)
     | EList es -> EList (List.map r es)
@@ -2663,7 +2665,7 @@ let rec rename_expr f (e : expr) : expr =
     | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
     | EOk (t, a) -> EOk (t, r a)
     | EErr (t, a) -> EErr (t, r a)
-    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _) as x -> x
   in
   { e with e = d }
 
@@ -2823,6 +2825,7 @@ let resolve_types (decls : decl list) : decl list =
         | ECall (n, args) -> ECall (n, List.map ex args)
         | EBin (o, a, b) -> EBin (o, ex a, ex b)
         | EUn (o, a) -> EUn (o, ex a)
+        | ENamed (f, a) -> ENamed (f, ex a)
         | ETuple es -> ETuple (List.map ex es)
         | EProj (a, i) -> EProj (ex a, i)
         | EList es -> EList (List.map ex es)
@@ -2838,7 +2841,7 @@ let resolve_types (decls : decl list) : decl list =
         | EMatchCases (a, cs) -> EMatchCases (ex a, List.map (fun (k, xs, b, p) -> (k, xs, ex b, p)) cs)
         | EOk (t, a) -> EOk (ty t, ex a)
         | EErr (t, a) -> EErr (ty t, ex a)
-        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild) as x -> x
+        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest) as x -> x
       in
       { e with e = d }
     in
@@ -3218,7 +3221,7 @@ let inline_binds (decls : decl list) : decl list =
     | EVar y -> y :: acc
     | ECall (_, a) | ETuple a | EList a -> List.fold_left names acc a
     | EBin (_, a, b) -> names (names acc a) b
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> names acc a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> names acc a
     | EIf (a, b, c) -> names (names (names acc a) b) c
     | ELet (y, a, b) -> names (names (y :: acc) a) b
     | EFold (a, b, y, z, c) -> names (names (names (y :: z :: acc) a) b) c
@@ -3226,7 +3229,7 @@ let inline_binds (decls : decl list) : decl list =
     | EWith (a, fs) -> List.fold_left (fun acc (_, v) -> names acc v) (names acc a) fs
     | EMatch (a, b, y, c) -> names (names (names (y :: acc) a) b) c
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, vs, b, _) -> names (vs @ acc) b) (names acc a) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
   in
   (* [by] in place of [x]; Skip where a binder inside would capture or shadow *)
   let subst x (by : expr) =
@@ -3236,10 +3239,11 @@ let inline_binds (decls : decl list) : decl list =
       let d =
         match e.e with
         | EVar y when y = x -> by.e
-        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> e.e
+        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
         | ECall (f, a) -> ECall (f, List.map s a)
         | EBin (o, a, b) -> EBin (o, s a, s b)
         | EUn (o, a) -> EUn (o, s a)
+        | ENamed (f, a) -> ENamed (f, s a)
         | ETuple a -> ETuple (List.map s a)
         | EProj (a, i) -> EProj (s a, i)
         | EList a -> EList (List.map s a)
@@ -5031,14 +5035,14 @@ let expand_formulas (decls : decl list) : decl list =
     match e.e with
     | ECall (f, args) -> is_rel f || List.exists has_atom args
     | EUn ("not", _) -> true
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> has_atom a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> has_atom a
     | EBin (_, a, b) | ELet (_, a, b) -> has_atom a || has_atom b
     | ETuple es | EList es -> List.exists has_atom es
     | EIf (a, b, d) | EFold (a, b, _, _, d) | EMatch (a, b, _, d) -> has_atom a || has_atom b || has_atom d
     | ERecord fs -> List.exists (fun (_, x) -> has_atom x) fs
     | EWith (a, fs) -> has_atom a || List.exists (fun (_, x) -> has_atom x) fs
     | EMatchCases (a, cs) -> has_atom a || List.exists (fun (_, _, x, _) -> has_atom x) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _ -> false
+    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _ -> false
   in
   (* a literal that is a formula: facts combined, rather than one fact or a condition *)
   let is_formula (e : expr) = has_atom e && (match e.e with ECall (r, _) -> not (is_rel r) | _ -> true) in
@@ -5052,7 +5056,7 @@ let expand_formulas (decls : decl list) : decl list =
           if not (List.mem x bound || List.mem x cases || List.mem_assoc x !acc) then acc := (x, e.pos) :: !acc
       | ECall (_, a) | ETuple a | EList a -> List.iter g a
       | EBin (_, a, b) -> g a; g b
-      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> g a
+      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> g a
       | EIf (a, b, d) -> g a; g b; g d
       | ELet (x, a, b) -> g a; go (x :: bound) b
       | EFold (a, b, x, y, d) -> g a; g b; go (x :: y :: bound) d
@@ -5060,7 +5064,7 @@ let expand_formulas (decls : decl list) : decl list =
       | EMatchCases (a, cs) -> g a; List.iter (fun (_, xs, x, _) -> go (xs @ bound) x) cs
       | ERecord fs -> List.iter (fun (_, x) -> g x) fs
       | EWith (a, fs) -> g a; List.iter (fun (_, x) -> g x) fs
-      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> ()
+      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> ()
     in
     go [] e;
     List.rev !acc
@@ -5218,12 +5222,185 @@ let formula_view_types (c0 : ctx) (decls : decl list) : (string * rel_info) list
           List.map (fun (n, ri) -> if n = name then (n, { ri with cols }) else (n, ri)) rels)
     c0.rels !formula_views
 
+(* ---------- named columns: [automation(id: a, prio: p, ..)] ---------- *)
+
+(* The edit distance of two names (for "did you mean"). *)
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let d = Array.make_matrix (la + 1) (lb + 1) 0 in
+  for i = 0 to la do d.(i).(0) <- i done;
+  for j = 0 to lb do d.(0).(j) <- j done;
+  for i = 1 to la do
+    for j = 1 to lb do
+      let c = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+      d.(i).(j) <- min (min (d.(i - 1).(j) + 1) (d.(i).(j - 1) + 1)) (d.(i - 1).(j - 1) + c)
+    done
+  done;
+  d.(la).(lb)
+
+(* The columns of every relation a program declares, by name: declared relations,
+   messages, shared copies, module parameters, outbound requests (and their replies)
+   and the views of routes. *)
+let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
+  let t = Hashtbl.create 64 in
+  let add n cols = if not (Hashtbl.mem t n) then Hashtbl.replace t n cols in
+  List.iter
+    (function
+      | DRel (_, n, cols, _) | DShared (n, cols, _) | DParam (n, cols, _) -> add n (List.map fst cols)
+      | DMsg (_, peer_client, n, fields, _) ->
+          add n (("rid" :: (if peer_client then [ "conn" ] else [])) @ List.map fst fields)
+      | DNet nd ->
+          let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
+          add nd.nname ("rid" :: free);
+          add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map fst fs)) nd.nreply
+      | DRoute (_, segs, form, n, _) ->
+          add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
+      | _ -> ())
+    decls;
+  t
+
+let has_named (args : expr list) = List.exists (fun (a : expr) -> match a.e with ENamed _ | ERest -> true | _ -> false) args
+
+(* [args] of an atom of [rel] in column order: positional arguments first, then
+   [col: e] for any column, then [..] for every column not given yet ([_]). [head]:
+   the atom makes facts, so it gives every column and [..] is an error. [agg]: the
+   head's aggregate, which is its last column. *)
+let place_named cols_of ~head ?agg (rel : string) (p : pos) (args : expr list) : expr list * expr option =
+  let named_agg = match agg with Some { e = ENamed _; _ } -> true | _ -> false in
+  if not (has_named args || named_agg) then (args, agg)
+  else
+    let cols =
+      match Hashtbl.find_opt cols_of rel with
+      | Some cols -> cols
+      | None ->
+          error p "%s has no declared columns to name: named columns (col: e) and .. are for relations the program declares"
+            rel
+    in
+    let agg =
+      match agg with
+      | Some ({ e = ENamed (f, g); _ } as a) ->
+          let last = List.nth cols (List.length cols - 1) in
+          if f <> last then error a.pos "the aggregate of %s makes its last column, %s: write %s: ..." rel last last;
+          Some g
+      | a -> a
+    in
+    let ncols = List.length cols - if agg <> None then 1 else 0 in
+    let cols = List.filteri (fun i _ -> i < ncols) cols in
+    let rec split acc = function
+      | ({ e = ENamed _ | ERest; _ } :: _) as rest -> (List.rev acc, rest)
+      | a :: rest -> split (a :: acc) rest
+      | [] -> (List.rev acc, [])
+    in
+    let positional, rest = split [] args in
+    let npos = List.length positional in
+    if npos > ncols then error p "%s has %d columns but is given %d before its named ones" rel ncols npos;
+    let given = Hashtbl.create 8 in
+    List.iteri (fun i a -> Hashtbl.replace given (List.nth cols i) a) positional;
+    let rec walk saw_rest = function
+      | [] -> saw_rest
+      | ({ e = ERest; _ } as a) :: more ->
+          if head then error a.pos "a fact of %s that a rule makes needs every column: .. is for atoms a rule reads" rel;
+          if more <> [] then error a.pos ".. comes last: it stands for the columns not given before it";
+          walk true more
+      | ({ e = ENamed (f, v); _ } as a) :: more ->
+          if not (List.mem f cols) then begin
+            let close = List.filter (fun c -> edit_distance c f <= max 1 (String.length f / 3)) cols in
+            error a.pos "%s has no column %s%s (its columns: %s)" rel f
+              (match close with c :: _ -> Printf.sprintf "; did you mean %s?" c | [] -> "")
+              (String.concat ", " cols)
+          end;
+          if Hashtbl.mem given f then begin
+            let rec index i = function [] -> None | c :: cs -> if c = f then Some i else index (i + 1) cs in
+            error a.pos "the column %s of %s is given twice%s" f rel
+              (match index 0 cols with
+              | Some i when i < npos -> Printf.sprintf " (it is column %d, given by position)" (i + 1)
+              | _ -> "")
+          end;
+          Hashtbl.replace given f v;
+          walk saw_rest more
+      | (a : expr) :: _ ->
+          error a.pos "a positional argument of %s comes after a named one: name it (col: e) or move it first" rel
+    in
+    let saw_rest = walk false rest in
+    let missing = List.filter (fun c -> not (Hashtbl.mem given c)) cols in
+    if missing <> [] && not saw_rest then
+      error p "%s is missing the column%s %s%s" rel
+        (if List.length missing > 1 then "s" else "")
+        (String.concat ", " missing)
+        (if head then "" else " (end with .. to match any value in the columns not named)");
+    (List.map (fun c -> match Hashtbl.find_opt given c with Some v -> v | None -> { e = EWild; pos = p }) cols, agg)
+
+(* Every atom with named columns or [..] as the plain atom it stands for, in column
+   order with [_] for the columns [..] leaves out. Only notation: nothing after this
+   sees a name. *)
+let resolve_named (decls : decl list) : decl list =
+  let cols_of = named_columns decls in
+  let atom ?(head = false) rel p args = fst (place_named cols_of ~head rel p args) in
+  let rec ex (e : expr) : expr =
+    let r = ex in
+    let d =
+      match e.e with
+      | ECall (n, args) -> ECall (n, List.map r (atom n e.pos args))
+      | ENamed (f, _) -> error e.pos "%s: ... names a column of a relation: it is only an argument of an atom" f
+      | ERest -> error e.pos ".. stands for a relation's other columns: it only ends an atom's arguments"
+      | EBin (o, a, b) -> EBin (o, r a, r b)
+      | EUn (o, a) -> EUn (o, r a)
+      | ETuple es -> ETuple (List.map r es)
+      | EProj (a, i) -> EProj (r a, i)
+      | EList es -> EList (List.map r es)
+      | EIf (a, b, c) -> EIf (r a, r b, r c)
+      | ELet (x, a, b) -> ELet (x, r a, r b)
+      | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
+      | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
+      | EField (a, k) -> EField (r a, k)
+      | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
+      | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
+      | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
+      | EOk (t, a) -> EOk (t, r a)
+      | EErr (t, a) -> EErr (t, r a)
+      | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+    in
+    { e with e = d }
+  in
+  let lit = function
+    | LNot (n, args, p) -> LNot (n, List.map ex (atom n p args), p)
+    | LBind (x, e, p) -> LBind (x, ex e, p)
+    | LSome (x, e, p) -> LSome (x, ex e, p)
+    | LIn (xs, e, p) -> LIn (xs, ex e, p)
+    | LExpr e -> LExpr (ex e)
+  in
+  let head ?(rest_ok = false) h =
+    let args, agg = place_named cols_of ~head:(not rest_ok) ?agg:h.hagg h.hname h.hpos h.hargs in
+    { h with hargs = List.map ex args; hagg = Option.map ex agg }
+  in
+  let rec decl = function
+    | DRule (nx, h, lits) -> DRule (nx, head h, List.map lit lits)
+    | DUpdate (k, h, lits) ->
+        (* [delete R(k, _)]: a delete names only the key, so it may end with .. *)
+        DUpdate (k, head ~rest_ok:(k = "delete") h, List.map lit lits)
+    | DInit (n, es, p) -> DInit (n, List.map ex (atom ~head:true n p es), p)
+    | DFn (n, ps, body, p) -> DFn (n, ps, ex body, p)
+    | DChecked (d, p) -> DChecked (decl d, p)
+    | DAnswersElse (s, k, ts, h, p) -> DAnswersElse (s, k, ts, head h, p)
+    | DProp pd -> DProp { pd with pargs = List.map ex (atom pd.prel pd.ppos pd.pargs); prhs = ex pd.prhs }
+    | DEventually ld ->
+        DEventually
+          { ld with
+            largs = List.map ex (atom ld.lrel ld.lpos ld.largs);
+            lconds = List.map ex ld.lconds;
+            lgoals = List.map (fun (g, es, q) -> (g, List.map ex (atom g q es), q)) ld.lgoals;
+            ldeadline = ex ld.ldeadline }
+    | d -> d
+  in
+  List.map decl decls
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (expand_uses file (Parser.parse_program src))) in
+  let written = expand_formulas (resolve_types (resolve_named (expand_uses file (Parser.parse_program src)))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
