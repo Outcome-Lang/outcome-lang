@@ -200,7 +200,11 @@ the OCaml 5.3 switch; `OL_SWITCH=default` for 4.14):
   `ol run FILE` compiles and instantiates `FILE.wasm` beside the program if it
   exists (cache in `.ol-cache/`) and keeps it in `Gir_hook.wasm`;
   `Server.gen_mode` skips `w` (no entry points yet), so ticks run exactly as
-  without it. Without `OL_GEN` or without `w`, nothing new runs.
+  without it. Without `OL_GEN` or without `w`, nothing new runs. Default path
+  A/B (suite.exe of wasm-backend a2f5c14 against this branch, benchq
+  headless 2 cores, 3 alternating runs, medians, other agents' builds on the
+  machine): geomean new/base 0.999 (per benchmark 0.95 to 1.10, inside the run
+  to run spread); `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
 - **Bench** `runtime/bench/wasmbench.ml`: bench/wasmceiling's modules through
   the bindings, outputs checked against the Rust suite's FNV hashes, timed with
   the suite's method; numbers in bench/wasmceiling/README.md.
