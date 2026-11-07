@@ -1,0 +1,441 @@
+(** * An UNPROVED primitives library, for benchmarks only
+
+    [bench_lib] gives [GirWasm.compile_tick] instances for the primitives
+    the suite programs use, written directly as WasmSub code, so that the
+    backend can be run end to end and measured before the proved library
+    ([WasmPrims], the primitives piece) lands. Nothing here is proved, no
+    theorem uses it, and it is never on a default path: [OL_GEN_KIND=w]
+    with [OL_GEN=check] (or the suite's agreement check) compares every
+    tick with the interpreter. Primitives on values whose layout it does
+    not handle are refused ([None]), and the compiler then refuses the
+    program. *)
+
+From Stdlib Require Import ZArith NArith List Bool.
+From OC Require Import Types Expr Plan Gir WasmSub GirWasm.
+Import ListNotations.
+
+Local Open Scope Z_scope.
+
+Local Notation "'do' ' p <- a ; b" := (match a with Some p => b | None => None end)
+  (at level 200, p pattern, a at level 100, b at level 200).
+
+(** A function of [params] and [results] whose body is built with fresh
+    locals after the parameters. *)
+Definition mkfn (params results : list vt) (body : cst -> list instr * cst) : func :=
+  let c0 := mk_cst params [] [] in
+  let (code, c) := body c0 in
+  mk_func params results (skipn (length params) (c_locals c)) code.
+
+Definition get (k : nat) : instr := ILocalGet k.
+Definition set (k : nat) : instr := ILocalSet k.
+Definition i32 (z : Z) : instr := IConst I32 z.
+Definition i64 (z : Z) : instr := IConst I64 z.
+Definition add32 : instr := IBin I32 BAdd.
+Definition sub32 : instr := IBin I32 BSub.
+Definition mul32 : instr := IBin I32 BMul.
+Definition ld32 (off : N) : instr := ILoad I32 None off.
+Definition st32 (off : N) : instr := IStore I32 None off.
+Definition sz (t : gty) : Z := Z.of_N (msize t).
+
+(** [-1, 0, 1] from two i32 (or i64) on the stack, unsigned or signed. *)
+Definition sign3 (t : vt) (lt gt : relop) (ka kb : list instr) : list instr :=
+  ka ++ kb ++ [IRel t gt] ++ ka ++ kb ++ [IRel t lt; sub32].
+
+(** ** Comparison of two values of type [t] inline at the addresses in
+    locals [ka], [kb]: pushes -1, 0 or 1 ([value_cmp] on what they stand
+    for). *)
+
+Definition str_cmp_code (ka kb : nat) (c : cst) : list instr * cst :=
+  let (pa, c1) := fresh_vt I32 c in
+  let (la, c2) := fresh_vt I32 c1 in
+  let (pb, c3) := fresh_vt I32 c2 in
+  let (lb, c4) := fresh_vt I32 c3 in
+  let (i, c5) := fresh_vt I32 c4 in
+  let (n, c6) := fresh_vt I32 c5 in
+  let (x, c7) := fresh_vt I32 c6 in
+  let (y, c8) := fresh_vt I32 c7 in
+  ([get ka; ld32 0; set pa; get ka; ld32 4; set la; get kb; ld32 0; set pb; get kb; ld32 4; set lb;
+    i32 0; set i; get la; get lb; get la; get lb; IRel I32 RLtU; ISelect; set n;
+    IBlock (Some I32) [ILoop None (
+      [get i; get n; IRel I32 REq;
+       IIf None (sign3 I32 RLtU RGtU [get la] [get lb] ++ [IBr 2]) [];
+       get pa; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set x;
+       get pb; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set y;
+       get x; get y; IRel I32 RNe;
+       IIf None (sign3 I32 RLtU RGtU [get x] [get y] ++ [IBr 2]) [];
+       get i; i32 1; add32; set i; IBr 0]); IUnreachable]], c8).
+
+Section Cmp.
+  Variable cmpf : gty -> nat -> nat -> cst -> list instr * cst.
+
+  (** Record fields from offset [off]: the first that differs decides. *)
+  Fixpoint cmp_fields (ts : list gty) (off : N) (ka kb kr : nat) (c : cst) : list instr * cst :=
+    match ts with
+    | [] => ([], c)
+    | t :: ts' =>
+        let o := up (galign t) off in
+        let (fa, c1) := fresh_vt I32 c in
+        let (fb, c2) := fresh_vt I32 c1 in
+        let (code, c3) := cmpf t fa fb c2 in
+        let (rest, c4) := cmp_fields ts' (o + msize t) ka kb kr c3 in
+        ([get ka; i32 (Z.of_N o); add32; set fa; get kb; i32 (Z.of_N o); add32; set fb] ++ code ++
+         [ILocalTee kr; get kr; IBrIf 0; IDrop] ++ rest, c4)
+    end.
+End Cmp.
+
+Fixpoint cmp_code (t : gty) (ka kb : nat) (c : cst) {struct t} : list instr * cst :=
+  match t with
+  | YBot | YU | YA _ | YRef _ | YRaw _ => ([i32 0], c)
+  | YB => (sign3 I32 RLtU RGtU [get ka; ld32 0] [get kb; ld32 0], c)
+  | YI => (sign3 I64 RLtS RGtS [get ka; ILoad I64 None 0] [get kb; ILoad I64 None 0], c)
+  | YS => str_cmp_code ka kb c
+  | YT ts =>
+      let (kr, c1) := fresh_vt I32 c in
+      let (code, c2) := cmp_fields cmp_code ts 0 ka kb kr c1 in
+      ([IBlock (Some I32) (code ++ [i32 0])], c2)
+  | YSum ta tb =>
+      let (pa, c1) := fresh_vt I32 c in
+      let (pb, c2) := fresh_vt I32 c1 in
+      let (xa, c3) := fresh_vt I32 c2 in
+      let (xb, c4) := fresh_vt I32 c3 in
+      let (ca, c5) := cmp_code ta xa xb c4 in
+      let (cb, c6) := cmp_code tb xa xb c5 in
+      ([get ka; ld32 0; set pa; get kb; ld32 0; set pb;
+        get pa; i32 (Z.of_N payload); add32; set xa; get pb; i32 (Z.of_N payload); add32; set xb;
+        IBlock (Some I32)
+          [get pa; ld32 0; get pb; ld32 0; IRel I32 RNe;
+           IIf None ([get pa; ld32 0; get pb; ld32 0; sub32; IBr 1]) [];
+           get pa; ld32 0; IEqz I32; IIf (Some I32) ca cb]], c6)
+  | YL te =>
+      let (pa, c1) := fresh_vt I32 c in
+      let (pb, c2) := fresh_vt I32 c1 in
+      let (xa, c3) := fresh_vt I32 c2 in
+      let (xb, c4) := fresh_vt I32 c3 in
+      let (kr, c5) := fresh_vt I32 c4 in
+      let (ce, c6) := cmp_code te xa xb c5 in
+      ([get ka; ld32 0; set pa; get kb; ld32 0; set pb;
+        IBlock (Some I32) [ILoop None (
+          [get pa; IEqz I32; get pb; IEqz I32; IBin I32 BAnd; IIf None [i32 0; IBr 2] [];
+           get pa; IEqz I32; IIf None [i32 (-1); IBr 2] [];
+           get pb; IEqz I32; IIf None [i32 1; IBr 2] [];
+           get pa; i32 (Z.of_N payload); add32; set xa; get pb; i32 (Z.of_N payload); add32; set xb] ++
+          ce ++ [ILocalTee kr; get kr; IBrIf 1; IDrop;
+                 get pa; ld32 0; set pa; get pb; ld32 0; set pb; IBr 0]); IUnreachable]], c6)
+  | YV te =>
+      let (pa, c1) := fresh_vt I32 c in
+      let (na, c2) := fresh_vt I32 c1 in
+      let (pb, c3) := fresh_vt I32 c2 in
+      let (nb, c4) := fresh_vt I32 c3 in
+      let (kr, c5) := fresh_vt I32 c4 in
+      let (ce, c6) := cmp_code te pa pb c5 in
+      ([get ka; ld32 0; set pa; get ka; ld32 4; set na; get kb; ld32 0; set pb; get kb; ld32 4; set nb;
+        IBlock (Some I32) [ILoop None (
+          [get na; IEqz I32; get nb; IEqz I32; IBin I32 BAnd; IIf None [i32 0; IBr 2] [];
+           get na; IEqz I32; IIf None [i32 (-1); IBr 2] [];
+           get nb; IEqz I32; IIf None [i32 1; IBr 2] []] ++
+          ce ++ [ILocalTee kr; get kr; IBrIf 1; IDrop;
+                 get pa; i32 (sz te); add32; set pa; get pb; i32 (sz te); add32; set pb;
+                 get na; i32 1; sub32; set na; get nb; i32 1; sub32; set nb; IBr 0]); IUnreachable]], c6)
+  end.
+
+(** The value of type [t] in locals [k ..] stored in a fresh allocation; its
+    address in a fresh local. Records are their own address. *)
+Definition spill (t : gty) (k : nat) (c : cst) : list instr * nat * cst :=
+  match t with
+  | YT _ | YRaw _ => ([], k, c)
+  | _ =>
+      let (kp, c1) := fresh_vt I32 c in
+      (alloc_into (msize t) kp ++ store_at kp 0 t k, kp, c1)
+  end.
+
+(** ** Instances *)
+
+(** Lists: count the cells from local [kl] into [kn]. *)
+Definition count_cells (kl kq kn : nat) : list instr :=
+  [i32 0; set kn; get kl; set kq;
+   IBlock None [ILoop None [get kq; IEqz I32; IBrIf 1; get kn; i32 1; add32; set kn; get kq; ld32 0; set kq; IBr 0]]].
+
+(** A new cell whose element is the [n] bytes at (local [ks]), linked after
+    the cell in [klast] (or as the head [khead]); [kc] scratch. *)
+Definition emit (n : Z) (ks khead klast kc : nat) : list instr :=
+  [i32 (8 + n); ICall 0; set kc; get kc; i32 0; st32 0;
+   get kc; i32 (Z.of_N payload); add32; get ks; i32 n; IMemCopy;
+   get klast; IEqz I32; IIf None [get kc; set khead] [get klast; get kc; st32 0];
+   get kc; set klast].
+
+(** Sorting a list of [te], duplicates dropped ([sort_dedup] by
+    [value_cmp]): bottom-up merge sort over the elements' addresses. *)
+Definition sort_fn (te : gty) : func :=
+  mkfn [I32] [I32] (fun c =>
+    let (n, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (A, c) := fresh_vt I32 c in
+    let (B, c) := fresh_vt I32 c in
+    let (T, c) := fresh_vt I32 c in
+    let (i, c) := fresh_vt I32 c in
+    let (j, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    let (w, c) := fresh_vt I32 c in
+    let (lo, c) := fresh_vt I32 c in
+    let (mid, c) := fresh_vt I32 c in
+    let (hi, c) := fresh_vt I32 c in
+    let (x, c) := fresh_vt I32 c in
+    let (y, c) := fresh_vt I32 c in
+    let (acc, c) := fresh_vt I32 c in
+    let (kc, c) := fresh_vt I32 c in
+    let (cmp, c) := cmp_code te x y c in
+    let min a b := [a; b; a; b; IRel I32 RLtU; ISelect] in
+    let ix A i := [get A; get i; i32 4; mul32; add32; ld32 0] in
+    (count_cells 0 q n ++
+     [get n; i32 4; mul32; ICall 0; set A; get n; i32 4; mul32; ICall 0; set B;
+      get 0; set q; i32 0; set i;
+      IBlock None [ILoop None [get q; IEqz I32; IBrIf 1;
+        get A; get i; i32 4; mul32; add32; get q; i32 (Z.of_N payload); add32; st32 0;
+        get i; i32 1; add32; set i; get q; ld32 0; set q; IBr 0]];
+      i32 1; set w;
+      IBlock None [ILoop None (
+        [get w; get n; IRel I32 RGeU; IBrIf 1; i32 0; set lo;
+         IBlock None [ILoop None (
+           [get lo; get n; IRel I32 RGeU; IBrIf 1] ++
+           [get lo; get w; add32; set mid] ++ min (get mid) (get n) ++ [set mid] ++
+           [get lo; get w; add32; get w; add32; set hi] ++ min (get hi) (get n) ++ [set hi] ++
+           [get lo; set i; get mid; set j; get lo; set k;
+            IBlock None [ILoop None (
+              [get k; get hi; IRel I32 RGeU; IBrIf 1;
+               get i; get mid; IRel I32 RLtU;
+               IIf (Some I32)
+                 ([get j; get hi; IRel I32 RGeU;
+                   IIf (Some I32) [i32 1] (ix A i ++ [set x] ++ ix A j ++ [set y] ++ cmp ++ [i32 0; IRel I32 RLeS])])
+                 [i32 0];
+               IIf None
+                 ([get B; get k; i32 4; mul32; add32] ++ ix A i ++ [st32 0; get i; i32 1; add32; set i])
+                 ([get B; get k; i32 4; mul32; add32] ++ ix A j ++ [st32 0; get j; i32 1; add32; set j]);
+               get k; i32 1; add32; set k; IBr 0])];
+            get hi; set lo; IBr 0])];
+         get A; set T; get B; set A; get T; set B;
+         get w; i32 2; mul32; set w; IBr 0])];
+      i32 0; set acc; get n; set i;
+      IBlock None [ILoop None (
+        [get i; IEqz I32; IBrIf 1; get i; i32 1; sub32; set i;
+         get i; get n; i32 1; sub32; IRel I32 REq;
+         IIf (Some I32) [i32 1] (ix A i ++ [set x; get A; get i; i32 1; add32; i32 4; mul32; add32; ld32 0; set y] ++
+                                 cmp ++ [i32 0; IRel I32 RNe]);
+         IIf None ([i32 (8 + sz te); ICall 0; set kc; get kc; get acc; st32 0;
+                    get kc; i32 (Z.of_N payload); add32] ++ ix A i ++ [i32 (sz te); IMemCopy; get kc; set acc]) [];
+         IBr 0])];
+      get acc], c)).
+
+(** Merging two sorted lists ([gmerge]), or the first minus the second
+    ([gminus]). *)
+Definition merge_fn (minus : bool) (te : gty) : func :=
+  mkfn [I32; I32] [I32] (fun c =>
+    let (head, c) := fresh_vt I32 c in
+    let (last, c) := fresh_vt I32 c in
+    let (kc, c) := fresh_vt I32 c in
+    let (x, c) := fresh_vt I32 c in
+    let (y, c) := fresh_vt I32 c in
+    let (r, c) := fresh_vt I32 c in
+    let (rest, c) := fresh_vt I32 c in
+    let (cmp, c) := cmp_code te x y c in
+    let n := sz te in
+    let emit_from k := [get k; i32 (Z.of_N payload); add32; set x] ++ emit n x head last kc in
+    ([i32 0; set head; i32 0; set last;
+      IBlock None [ILoop None (
+        [get 0; IEqz I32; IIf None [(if minus then i32 0 else get 1); set rest; IBr 2] [];
+         get 1; IEqz I32; IIf None [get 0; set rest; IBr 2] [];
+         get 0; i32 (Z.of_N payload); add32; set x; get 1; i32 (Z.of_N payload); add32; set y] ++
+        cmp ++ [set r;
+         get r; i32 0; IRel I32 RLtS;
+         IIf None (emit_from 0%nat ++ [get 0; ld32 0; set 0])
+           [get r; IEqz I32;
+            IIf None ((if minus then [] else emit_from 0%nat) ++ [get 0; ld32 0; set 0; get 1; ld32 0; set 1])
+              ((if minus then [] else emit_from 1%nat) ++ [get 1; ld32 0; set 1])];
+         IBr 0])];
+      get last; IEqz I32; IIf None [get rest; set head] [get last; get rest; st32 0];
+      get head], c)).
+
+(** A list of cells to an array. *)
+Definition arr_fn (te : gty) : func :=
+  mkfn [I32] [I32; I32] (fun c =>
+    let (n, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (p, c) := fresh_vt I32 c in
+    let (d, c) := fresh_vt I32 c in
+    (count_cells 0 q n ++
+     [get n; i32 (sz te); mul32; ICall 0; set p; get p; set d; get 0; set q;
+      IBlock None [ILoop None [get q; IEqz I32; IBrIf 1;
+        get d; get q; i32 (Z.of_N payload); add32; i32 (sz te); IMemCopy;
+        get d; i32 (sz te); add32; set d; get q; ld32 0; set q; IBr 0]];
+      get p; get n], c)).
+
+(** Element [i] of an array (a trap out of bounds). *)
+Definition get_fn (te : gty) : func :=
+  mkfn [I32; I32; I64] (flat te) (fun c =>
+    let (a, c) := fresh_vt I32 c in
+    ([get 2; i64 0; IRel I64 RLtS; get 2; get 1; IExtendU; IRel I64 RGeS; IBin I32 BOr;
+      IIf None [IUnreachable] [];
+      get 0; get 2; IWrap; i32 (sz te); mul32; add32; set a] ++ load_at a 0 te, c)).
+
+(** Binary search: the number of rows of the sorted array below the key
+    ([gbs] with [below] by [cmp], the comparison of the row at local [x]
+    with the key at local [y]; [le]: a tie counts as below). *)
+Definition bsearch_body (rowsz : Z) (cmp : list instr) (le : bool) (p n x y lo hi mid : nat) : list instr :=
+  [i32 0; set lo; get n; set hi;
+   IBlock None [ILoop None (
+     [get lo; get hi; IRel I32 RGeU; IBrIf 1;
+      get lo; get hi; add32; i32 1; IBin I32 BShrU; set mid;
+      get p; get mid; i32 rowsz; mul32; add32; set x] ++
+     cmp ++ [i32 0; IRel I32 (if le then RLeS else RLtS);
+     IIf None [get mid; i32 1; add32; set lo] [get mid; set hi]; IBr 0])];
+   get lo; IExtendU].
+
+Definition bsearch_fn (rowt : gty) (upper : bool) (kt : gty) : option func :=
+  match rowt with
+  | YT [] => Some (mkfn ([I32; I32] ++ flat kt) [I64] (fun c => ([get 1; IExtendU], c)))
+  | YT (t0 :: _) =>
+      Some (mkfn ([I32; I32] ++ flat kt) [I64] (fun c =>
+        let '(sp, y, c) := spill kt 2 c in
+        let (x, c) := fresh_vt I32 c in
+        let (lo, c) := fresh_vt I32 c in
+        let (hi, c) := fresh_vt I32 c in
+        let (mid, c) := fresh_vt I32 c in
+        let (cmp, c) := cmp_code t0 x y c in
+        (sp ++ bsearch_body (sz rowt) cmp upper 0 1 x y lo hi mid, c)))
+  | _ => None
+  end.
+
+Definition rbsearch_fn (rowt : gty) : func :=
+  mkfn [I32; I32; I32] [I64] (fun c =>
+    let (x, c) := fresh_vt I32 c in
+    let (lo, c) := fresh_vt I32 c in
+    let (hi, c) := fresh_vt I32 c in
+    let (mid, c) := fresh_vt I32 c in
+    let (cmp, c) := cmp_code rowt x 2 c in
+    (bsearch_body (sz rowt) cmp false 0 1 x 2 lo hi mid, c)).
+
+(** [value_cmp] of two values of type [t] given flat: -1/0/1 as i64, or as
+    the boolean "equal". *)
+Definition cmp2_fn (t : gty) (eq : bool) : func :=
+  mkfn (flat t ++ flat t) [if eq then I32 else I64] (fun c =>
+    let '(s1, x, c) := spill t 0 c in
+    let '(s2, y, c) := spill t (nflat t) c in
+    let (cmp, c) := cmp_code t x y c in
+    (s1 ++ s2 ++ cmp ++ (if eq then [IEqz I32] else [IExtendS]), c)).
+
+(** Strings. *)
+Definition concat_fn : func :=
+  mkfn [I32; I32; I32; I32] [I32; I32] (fun c =>
+    let (p, c) := fresh_vt I32 c in
+    ([get 1; get 3; add32; ICall 0; set p;
+      get p; get 0; get 1; IMemCopy;
+      get p; get 1; add32; get 2; get 3; IMemCopy;
+      get p; get 1; get 3; add32], c)).
+
+Definition show_fn : func :=
+  mkfn [I64] [I32; I32] (fun c =>
+    let (b, c) := fresh_vt I32 c in
+    let (i, c) := fresh_vt I32 c in
+    let (neg, c) := fresh_vt I32 c in
+    let (x, c) := fresh_vt I64 c in
+    ([i32 24; ICall 0; set b; i32 24; set i;
+      get 0; i64 0; IRel I64 RLtS; set neg;
+      get neg; IIf None [i64 0; get 0; IBin I64 BSub; set x] [get 0; set x];
+      IBlock None [ILoop None [
+        get i; i32 1; sub32; set i;
+        get b; get i; add32; get x; i64 10; IBin I64 BRemU; IWrap; i32 48; add32; IStore I32 (Some P8) 0;
+        get x; i64 10; IBin I64 BDivU; set x;
+        get x; IEqz I64; IBrIf 1; IBr 0]];
+      get neg; IIf None [get i; i32 1; sub32; set i; get b; get i; add32; i32 45; IStore I32 (Some P8) 0] [];
+      get b; get i; add32; i32 24; get i; sub32], c)).
+
+(** HTML escaping ([Expr.escape]): the output's length, then the bytes. *)
+Definition esc_len (ch : nat) : list instr :=
+  [get ch; i32 60; IRel I32 REq; IIf (Some I32) [i32 4]
+    [get ch; i32 62; IRel I32 REq; IIf (Some I32) [i32 4]
+      [get ch; i32 38; IRel I32 REq; IIf (Some I32) [i32 5]
+        [get ch; i32 34; IRel I32 REq; IIf (Some I32) [i32 6]
+          [get ch; i32 39; IRel I32 REq; IIf (Some I32) [i32 5] [i32 1]]]]]].
+
+Definition put_bytes (kd : nat) (bs : list Z) : list instr :=
+  flat_map (fun '(o, b) => [get kd; i32 b; IStore I32 (Some P8) (N.of_nat o)])
+    (combine (List.seq 0 (length bs)) bs) ++ [get kd; i32 (Z.of_nat (length bs)); add32; set kd].
+
+Definition escape_fn : func :=
+  mkfn [I32; I32] [I32; I32] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (n, c) := fresh_vt I32 c in
+    let (ch, c) := fresh_vt I32 c in
+    let (p, c) := fresh_vt I32 c in
+    let (d, c) := fresh_vt I32 c in
+    let byte := [get 0; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set ch] in
+    ([i32 0; set i; i32 0; set n;
+      IBlock None [ILoop None (
+        [get i; get 1; IRel I32 RGeU; IBrIf 1] ++ byte ++
+        [get n] ++ esc_len ch ++ [add32; set n; get i; i32 1; add32; set i; IBr 0])];
+      get n; ICall 0; set p; get p; set d; i32 0; set i;
+      IBlock None [ILoop None (
+        [get i; get 1; IRel I32 RGeU; IBrIf 1] ++ byte ++
+        [get ch; i32 60; IRel I32 REq;
+         IIf None (put_bytes d [38; 108; 116; 59])
+          [get ch; i32 62; IRel I32 REq;
+           IIf None (put_bytes d [38; 103; 116; 59])
+            [get ch; i32 38; IRel I32 REq;
+             IIf None (put_bytes d [38; 97; 109; 112; 59])
+              [get ch; i32 34; IRel I32 REq;
+               IIf None (put_bytes d [38; 113; 117; 111; 116; 59])
+                [get ch; i32 39; IRel I32 REq;
+                 IIf None (put_bytes d [38; 35; 51; 57; 59])
+                  [get d; get ch; IStore I32 (Some P8) 0; get d; i32 1; add32; set d]]]]];
+         get i; i32 1; add32; set i; IBr 0])];
+      get p; get n], c)).
+
+(** [join] of a list of strings. *)
+Definition join_fn : func :=
+  mkfn [I32] [I32; I32] (fun c =>
+    let (q, c) := fresh_vt I32 c in
+    let (n, c) := fresh_vt I32 c in
+    let (p, c) := fresh_vt I32 c in
+    let (d, c) := fresh_vt I32 c in
+    let (l, c) := fresh_vt I32 c in
+    ([i32 0; set n; get 0; set q;
+      IBlock None [ILoop None [get q; IEqz I32; IBrIf 1; get n; get q; ld32 (payload + 4); add32; set n;
+                               get q; ld32 0; set q; IBr 0]];
+      get n; ICall 0; set p; get p; set d; get 0; set q;
+      IBlock None [ILoop None [get q; IEqz I32; IBrIf 1; get q; ld32 (payload + 4); set l;
+                               get d; get q; ld32 payload; get l; IMemCopy; get d; get l; add32; set d;
+                               get q; ld32 0; set q; IBr 0]];
+      get p; get n], c)).
+
+Definition strlen_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
+Definition len_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
+Definition arr_id_fn : func := mkfn [I32; I32] [I32; I32] (fun c => ([get 0; get 1], c)).
+
+(** The rows of a list of [te] that are not in the sorted array [t]
+    ([not_in] in the generator uses [PRBsearch]; this is [PInsRows]'s
+    merge, for arrays: a new array of the merged rows). *)
+
+Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
+  do 'rt <- prim_rt p ats;
+  match p, ats with
+  | PSortRows _, [YL te] | PSortPairs _ _, [YL te] => Some (rt, sort_fn te)
+  | PMergeRows _, [YL _; YL _] => match rt with YL te => Some (rt, merge_fn false te) | _ => None end
+  | PMinusRows _, [YL _; YL _] => match rt with YL te => Some (rt, merge_fn true te) | _ => None end
+  | PArr, [YL te] => Some (rt, arr_fn te)
+  | PArr, [YV te] => Some (rt, arr_id_fn)
+  | PLen, [YA _] => Some (rt, len_fn)
+  | PGet, [YA te; YI] => Some (rt, get_fn te)
+  | PBsearch _ upper, [YA r; kt] => do 'f <- bsearch_fn r upper kt; Some (rt, f)
+  | PRBsearch _, [YA r; YT _] => Some (rt, rbsearch_fn r)
+  | PRowCmp _, [YT a; YT b] => if gty_eqb (YT a) (YT b) then Some (rt, cmp2_fn (YT a) false) else None
+  | PRowEq, [YT a; YT b] => if gty_eqb (YT a) (YT b) then Some (rt, cmp2_fn (YT a) true) else None
+  | PCmp, [a; _] => Some (rt, cmp2_fn a false)
+  | PBin OEq, [a; _] => Some (rt, cmp2_fn a true)
+  | PBin OConcat, [YS; YS] => Some (rt, concat_fn)
+  | PUn OShow, [YI] => Some (rt, show_fn)
+  | PUn OEscape, [YS] => Some (rt, escape_fn)
+  | PUn OJoin, [YL YS] => Some (rt, join_fn)
+  | PUn OStrLen, [YS] => Some (rt, strlen_fn)
+  | _, _ => None
+  end.
+
+Definition bench_lib : prim_lib := mk_prim_lib [] bench_inst.

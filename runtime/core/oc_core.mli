@@ -184,6 +184,8 @@ module Pos :
 
   val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val pred_N : Big_int_Z.big_int -> Big_int_Z.big_int
+
   type mask =
   | IsNul
   | IsPos of Big_int_Z.big_int
@@ -203,12 +205,28 @@ module Pos :
 
   val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
 
+  val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div2_up : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val compare_cont :
     comparison -> Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val coq_Nsucc_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_Ndouble : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val ldiff : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val iter_op : ('a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int -> 'a1 -> 'a1
 
@@ -225,14 +243,51 @@ module Coq_Pos :
 
   val add_carry : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val pred_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pred_N : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
+
+  val pow : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val size : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
 module N :
+ sig
+  val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val succ_pos : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val sub : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
+
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val pos_div_eucl :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val ldiff : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+ end
+
+module Coq_N :
  sig
   val succ_double : Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -256,9 +311,15 @@ module N :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val min : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val pow : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -269,6 +330,8 @@ module N :
   val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val to_nat : Big_int_Z.big_int -> int
 
@@ -375,6 +438,26 @@ module Z :
 
   val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val quotrem :
+    Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int * Big_int_Z.big_int
+
+  val quot : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val rem : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val geb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val gtb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
@@ -383,10 +466,18 @@ module Z :
 
   val to_N : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val odd : Big_int_Z.big_int -> bool
+
   val log2 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
+
+val to_N0 : char -> Big_int_Z.big_int
+
+val of_N0 : Big_int_Z.big_int -> char option
 
 val zero : char
 
@@ -405,6 +496,8 @@ val n_of_digits : bool list -> Big_int_Z.big_int
 val n_of_ascii : char -> Big_int_Z.big_int
 
 val nat_of_ascii : char -> int
+
+
 
 type ty =
 | TUnit
@@ -3656,10 +3749,6 @@ val body_rels : literal list -> rel list
 
 val c01 : int list
 
-val first2_e : rentry option -> rel -> value -> value option -> fact list
-
-val first2 : rmap -> rel -> value -> value option -> fact list
-
 val second_val : env -> pat list -> value option
 
 val first2_E : rentry option -> rel -> value -> env -> pat list -> fact list
@@ -4552,7 +4641,7 @@ val hexv : char -> Big_int_Z.big_int option
 
 val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option
 
-val byte : Big_int_Z.big_int -> char
+val byte0 : Big_int_Z.big_int -> char
 
 val utf8_of : Big_int_Z.big_int -> char list
 
@@ -5251,9 +5340,6 @@ val flow_check :
   option) list -> ((rel * value option) * int) list -> labeling -> prog -> db
   -> rel -> int list -> bool
 
-val step :
-  (db -> db -> db -> bool) -> int -> prog -> db -> db -> (db * db) option
-
 val after : db -> (db * db) option -> db
 
 val db_eqb : db -> db -> bool
@@ -5719,11 +5805,7 @@ type pstep =
 
 type pplan = pstep list
 
-val pcands : rmap -> value list -> rel -> kref -> fact list
-
 val matches_c : rel -> colop list -> value list -> fact -> bool
-
-val exec : rmap -> pplan -> value list -> value list list
 
 val cbody : rel list -> string list -> literal list -> pplan * string list
 
@@ -8577,3 +8659,564 @@ val decode_facts :
 
 val decode_rels :
   (int -> char option) -> ty list list -> int -> value list list list option
+
+type vt =
+| I32
+| I64
+
+val vt_eqb : vt -> vt -> bool
+
+type val0 =
+| V32 of Big_int_Z.big_int
+| V64 of Big_int_Z.big_int
+
+val typeof0 : val0 -> vt
+
+val width0 : vt -> Big_int_Z.big_int
+
+val modulus : vt -> Big_int_Z.big_int
+
+val wrap : vt -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val signed : vt -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val mkval : vt -> Big_int_Z.big_int -> val0
+
+val default_val : vt -> val0
+
+val as_t : vt -> val0 -> Big_int_Z.big_int option
+
+type binop0 =
+| BAdd0
+| BSub
+| BMul0
+| BDivS
+| BDivU
+| BRemS
+| BRemU
+| BAnd
+| BOr
+| BXor
+| BShl
+| BShrS
+| BShrU
+
+type relop =
+| REq
+| RNe
+| RLtS
+| RLtU
+| RLeS
+| RLeU
+| RGtS
+| RGtU
+| RGeS
+| RGeU
+
+val eval_bin :
+  vt -> binop0 -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+  option
+
+val eval_rel : vt -> relop -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val bool_val : bool -> val0
+
+val page_size : Big_int_Z.big_int
+
+val max_pages : Big_int_Z.big_int
+
+type mem1 = { mem_bytes : (Big_int_Z.big_int -> char);
+              mem_pages : Big_int_Z.big_int }
+
+val mem_size : mem1 -> Big_int_Z.big_int
+
+val byte_of_Z : Big_int_Z.big_int -> char
+
+val z_of_byte : char -> Big_int_Z.big_int
+
+val le_bytes0 : int -> Big_int_Z.big_int -> char list
+
+val le_Z : char list -> Big_int_Z.big_int
+
+val read_bytes :
+  (Big_int_Z.big_int -> char) -> Big_int_Z.big_int -> int -> char list
+
+val write_bytes :
+  (Big_int_Z.big_int -> char) -> Big_int_Z.big_int -> char list ->
+  Big_int_Z.big_int -> char
+
+val fill_bytes :
+  (Big_int_Z.big_int -> char) -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  char -> Big_int_Z.big_int -> char
+
+val copy_bytes :
+  (Big_int_Z.big_int -> char) -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> char
+
+val in_bounds : mem1 -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+type packsize =
+| P8
+| P16
+| P32
+
+type sx =
+| SX_S
+| SX_U
+
+type blocktype = vt option
+
+val bt_arity : blocktype -> int
+
+type instr =
+| IConst of vt * Big_int_Z.big_int
+| IBin of vt * binop0
+| IRel of vt * relop
+| IEqz of vt
+| IWrap
+| IExtendS
+| IExtendU
+| IDrop
+| ISelect
+| INop
+| ILocalGet of int
+| ILocalSet of int
+| ILocalTee of int
+| IGlobalGet of int
+| IGlobalSet of int
+| ILoad of vt * (packsize * sx) option * Big_int_Z.big_int
+| IStore of vt * packsize option * Big_int_Z.big_int
+| IMemSize
+| IMemGrow
+| IMemFill
+| IMemCopy
+| IBlock of blocktype * instr list
+| ILoop of blocktype * instr list
+| IIf0 of blocktype * instr list * instr list
+| IBr of int
+| IBrIf of int
+| IReturn
+| ICall of int
+| IUnreachable
+
+val access_width : vt -> packsize option -> int option
+
+val sign_extend : int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+type func = { fn_params : vt list; fn_results : vt list; fn_locals : 
+              vt list; fn_body : instr list }
+
+type global = { gl_type : vt; gl_mut : bool; gl_init : Big_int_Z.big_int }
+
+type data = { d_offset : Big_int_Z.big_int; d_bytes : char list }
+
+type export_desc =
+| EFunc of int
+| EMem
+| EGlobal of int
+
+type wmodule = { wm_funcs : func list; wm_globals : global list;
+                 wm_mem_min : Big_int_Z.big_int;
+                 wm_mem_max : Big_int_Z.big_int option; wm_data : data list;
+                 wm_exports : (string * export_desc) list }
+
+type functype = vt list * vt list
+
+val wm_types : wmodule -> functype list
+
+val mem_limit : wmodule -> Big_int_Z.big_int
+
+type state = { s_locals : val0 list; s_globals : val0 list; s_mem : mem1 }
+
+val with_locals : state -> val0 list -> state
+
+val with_globals : state -> val0 list -> state
+
+val with_mem : state -> mem1 -> state
+
+type outcome =
+| ONormal of state * val0 list
+| OBranch of int * state * val0 list
+| OReturn of state * val0 list
+| OTrap
+| OOutOfFuel
+
+val set_val : val0 list -> int -> val0 -> val0 list option
+
+val exec_load :
+  state -> val0 list -> vt -> (packsize * sx) option -> Big_int_Z.big_int ->
+  outcome
+
+val exec_store :
+  state -> val0 list -> vt -> packsize option -> Big_int_Z.big_int -> outcome
+
+val grow_mem : mem1 -> Big_int_Z.big_int -> mem1
+
+val exec_basic : wmodule -> instr -> state -> val0 list -> outcome
+
+val seq0 :
+  (instr -> state -> val0 list -> outcome) -> instr list -> state -> val0
+  list -> outcome
+
+val block_out : int -> val0 list -> outcome -> outcome
+
+val call_out : state -> int -> val0 list -> outcome -> outcome
+
+val args_ok : vt list -> val0 list -> bool
+
+val call_locals : func -> val0 list -> val0 list
+
+val step :
+  wmodule -> (instr list -> state -> val0 list -> outcome) -> instr -> state
+  -> val0 list -> outcome
+
+val exec : int -> wmodule -> instr list -> state -> val0 list -> outcome
+
+val init_globals : wmodule -> val0 list
+
+val empty_mem : Big_int_Z.big_int -> mem1
+
+val load_data : mem1 -> data list -> mem1 option
+
+val instantiate : wmodule -> (val0 list * mem1) option
+
+val invoke :
+  int -> wmodule -> int -> val0 list -> val0 list -> mem1 -> outcome
+
+val b : Big_int_Z.big_int -> char
+
+val uleb_aux : int -> Big_int_Z.big_int -> char list
+
+val uleb : Big_int_Z.big_int -> char list
+
+val ulebN : Big_int_Z.big_int -> char list
+
+val ulebn : int -> char list
+
+val sleb_aux : int -> Big_int_Z.big_int -> char list
+
+val sleb : Big_int_Z.big_int -> char list
+
+val vec : ('a1 -> char list) -> 'a1 list -> char list
+
+val name : string -> char list
+
+val valtype : vt -> char
+
+val blocktype_b : blocktype -> char
+
+val functype_b : functype -> char list
+
+val binop_index : binop0 -> Big_int_Z.big_int
+
+val binop_op : vt -> binop0 -> Big_int_Z.big_int
+
+val relop_index : relop -> Big_int_Z.big_int
+
+val relop_op : vt -> relop -> Big_int_Z.big_int
+
+val eqz_op : vt -> Big_int_Z.big_int
+
+val load_op :
+  vt -> (packsize * sx) option -> (Big_int_Z.big_int * Big_int_Z.big_int)
+  option
+
+val store_op :
+  vt -> packsize option -> (Big_int_Z.big_int * Big_int_Z.big_int) option
+
+val u32_max : Big_int_Z.big_int
+
+val memarg : Big_int_Z.big_int -> Big_int_Z.big_int -> char list option
+
+val obind0 : 'a1 option -> ('a1 -> 'a2 option) -> 'a2 option
+
+val all_some1 : char list option list -> char list option
+
+val end_b : char
+
+val mem_op :
+  (Big_int_Z.big_int * Big_int_Z.big_int) option -> Big_int_Z.big_int -> char
+  list option
+
+val instr_b : instr -> char list option
+
+val expr_b : instr list -> char list option
+
+val section : Big_int_Z.big_int -> char list -> char list
+
+val runs0 : vt list -> (int * vt) list
+
+val local_decl : (int * vt) -> char list
+
+val code_b : func -> char list option
+
+val limits_b :
+  Big_int_Z.big_int -> Big_int_Z.big_int option -> char list option
+
+val const_b : vt -> Big_int_Z.big_int -> char list
+
+val global_b : global -> char list
+
+val export_b : (string * export_desc) -> char list
+
+val data_b : data -> char list option
+
+val header : char list
+
+val encode0 : wmodule -> char list option
+
+type gty =
+| YBot
+| YU
+| YB
+| YI
+| YS
+| YT of gty list
+| YSum of gty * gty
+| YL of gty
+| YA of gty
+| YV of gty
+| YRef of gty
+| YRaw of ty list
+
+val ty_gty : ty -> gty
+
+val tys_eqb : ty list -> ty list -> bool
+
+val join_list :
+  (gty -> gty -> gty option) -> gty list -> gty list -> gty list option
+
+val eqb_list : (gty -> gty -> bool) -> gty list -> gty list -> bool
+
+val gty_eqb : gty -> gty -> bool
+
+val join1 : gty -> gty -> gty option
+
+val sub0 : gty -> gty -> bool
+
+val up : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val talign : ty -> Big_int_Z.big_int
+
+val msize_ty : ty -> Big_int_Z.big_int
+
+val ty_end : ty list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val galign : gty -> Big_int_Z.big_int
+
+val msize : gty -> Big_int_Z.big_int
+
+val flat0 : gty -> vt list
+
+val offsets : Big_int_Z.big_int -> gty list -> Big_int_Z.big_int list
+
+val payload : Big_int_Z.big_int
+
+val tab_base : Big_int_Z.big_int
+
+val tab_hdr : int -> Big_int_Z.big_int
+
+val str_bytes : string -> char list
+
+val heap_base : int -> Big_int_Z.big_int
+
+type prim_lib = { pl_funcs : func list;
+                  pl_inst : (prim -> gty list -> (gty * func) option) }
+
+val is_tab : gty -> gty option
+
+val prim_rt : prim -> gty list -> gty option
+
+val alloc_body : instr list
+
+val alloc : func
+
+val get_vars : int -> int -> instr list
+
+val set_vars : int -> int -> instr list
+
+val nflat : gty -> int
+
+val load_at : int -> Big_int_Z.big_int -> gty -> instr list
+
+val store_at : int -> Big_int_Z.big_int -> gty -> int -> instr list
+
+val alloc_into : Big_int_Z.big_int -> int -> instr list
+
+val range_check : int -> instr list
+
+type cst0 = { c_locals : vt list; c_data : char list; c_insts : func list }
+
+val fresh0 : gty -> cst0 -> int * cst0
+
+val fresh_vt : vt -> cst0 -> int * cst0
+
+val fresh_many : gty list -> cst0 -> int list * cst0
+
+val set_all : gty list -> int list -> instr list
+
+val store_fields :
+  int -> Big_int_Z.big_int -> gty list -> int list -> instr list
+
+val mk_record : gty list -> cst0 -> instr list * cst0
+
+val mk_sum : Big_int_Z.big_int -> gty -> cst0 -> instr list * cst0
+
+val mk_cell : gty -> cst0 -> instr list * cst0
+
+val add_data : char list -> cst0 -> cst0
+
+val elem : gty -> gty option
+
+val data_at : Big_int_Z.big_int -> cst0 -> Big_int_Z.big_int
+
+val cconst :
+  Big_int_Z.big_int -> gv -> cst0 -> ((gty * instr list) * cst0) option
+
+val inst_base : prim_lib -> int
+
+val add_inst : func -> cst0 -> cst0
+
+val int_op : binop -> cst0 -> (instr list * cst0) option
+
+val tmpl_code : int list -> ctree -> cst0 -> (instr list * cst0) option
+
+val all_int : gty list -> bool
+
+val lib_call :
+  prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
+
+val cprim :
+  prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
+
+val max_iter : int
+
+val acc_fix : int -> (gty -> gty option) -> gty -> gty option
+
+val fst4 : ((('a1 * 'a2) * 'a3) * 'a4) -> 'a1
+
+val cexp0 :
+  prim_lib -> Big_int_Z.big_int -> (gty * int) list -> (gty * int) list -> ge
+  -> cst0 -> ((gty * instr list) * cst0) option
+
+val cdefs :
+  prim_lib -> Big_int_Z.big_int -> (gty * int) list -> ge list -> cst0 ->
+  (((gty * int) list * instr list) * cst0) option
+
+val flat_col : ty -> bool
+
+val in_globals :
+  int -> ty list list -> cst0 -> ((gty * int) list * instr list) * cst0
+
+val out_code :
+  int -> int -> int -> int -> int -> int -> int -> int -> int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
+
+val outs_code :
+  int -> int -> int -> int -> int -> int -> int -> int -> int ->
+  Big_int_Z.big_int list -> ty list list -> instr list
+
+val out_ok : (gty * ty list) -> bool
+
+val ctick :
+  prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
+  (func * cst0) option
+
+val tick_name : string
+
+val alloc_name : string
+
+val reset_name : string
+
+val hp_name : string
+
+val mem_name : string
+
+val round8 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val reset_func : Big_int_Z.big_int -> func
+
+val compile_tick :
+  prim_lib -> int -> gprog -> ty list list -> ty list list -> wmodule option
+
+val entry_index : wmodule -> int
+
+val compile_value : prim_lib -> gprog -> (wmodule * gty) option
+
+val mkfn : vt list -> vt list -> (cst0 -> instr list * cst0) -> func
+
+val get : int -> instr
+
+val set : int -> instr
+
+val i32 : Big_int_Z.big_int -> instr
+
+val i64 : Big_int_Z.big_int -> instr
+
+val add32 : instr
+
+val sub32 : instr
+
+val mul32 : instr
+
+val ld32 : Big_int_Z.big_int -> instr
+
+val st32 : Big_int_Z.big_int -> instr
+
+val sz : gty -> Big_int_Z.big_int
+
+val sign3 : vt -> relop -> relop -> instr list -> instr list -> instr list
+
+val str_cmp_code : int -> int -> cst0 -> instr list * cst0
+
+val cmp_fields :
+  (gty -> int -> int -> cst0 -> instr list * cst0) -> gty list ->
+  Big_int_Z.big_int -> int -> int -> int -> cst0 -> instr list * cst0
+
+val cmp_code : gty -> int -> int -> cst0 -> instr list * cst0
+
+val spill : gty -> int -> cst0 -> (instr list * int) * cst0
+
+val count_cells : int -> int -> int -> instr list
+
+val emit : Big_int_Z.big_int -> int -> int -> int -> int -> instr list
+
+val sort_fn : gty -> func
+
+val merge_fn : bool -> gty -> func
+
+val arr_fn : gty -> func
+
+val get_fn : gty -> func
+
+val bsearch_body :
+  Big_int_Z.big_int -> instr list -> bool -> int -> int -> int -> int -> int
+  -> int -> int -> instr list
+
+val bsearch_fn : gty -> bool -> gty -> func option
+
+val rbsearch_fn : gty -> func
+
+val cmp2_fn : gty -> bool -> func
+
+val concat_fn : func
+
+val show_fn : func
+
+val esc_len : int -> instr list
+
+val put_bytes : int -> Big_int_Z.big_int list -> instr list
+
+val escape_fn : func
+
+val join_fn : func
+
+val strlen_fn : func
+
+val len_fn : func
+
+val arr_id_fn : func
+
+val bench_inst : prim -> gty list -> (gty * func) option
+
+val bench_lib : prim_lib

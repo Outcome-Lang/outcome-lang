@@ -390,9 +390,11 @@ Fixpoint rflats (m : N -> byte) (lim : N) (ts : list gty) (ws : list val) (vs : 
 (** Where the arena starts: past the carried tables' headers ([nt] of them). *)
 Definition heap_base (nt : nat) : N := (tab_hdr nt + 8)%N.
 
-(** The arena's top is global 0, inside the memory. *)
+(** The arena's top is global 0, inside the memory, below 2^32; the memory
+    has at most [max_pages] pages. *)
 Definition arena (g : list val) (m : mem) (hp : N) : Prop :=
-  exists g', g = V32 (Z.of_N hp) :: g' /\ (hp <= mem_size m)%N /\ (8 <= hp)%N.
+  exists g', g = V32 (Z.of_N hp) :: g' /\ (hp <= mem_size m)%N /\ (8 <= hp)%N /\ (hp < 2 ^ 32)%N /\
+             (mem_pages m <= max_pages)%N.
 
 (** [m'] has the bytes of [m] below [lim]. *)
 Definition same_below (lim : N) (m m' : N -> byte) : Prop := forall x, (x < lim)%N -> m' x = m x.
@@ -435,6 +437,62 @@ Definition inst_ok (alloc : func) (L : prim_lib) (p : prim) (ats : list gty) (rt
 
 Definition lib_ok (alloc : func) (L : prim_lib) : Prop :=
   forall p ats rt f, pl_inst L p ats = Some (rt, f) -> inst_ok alloc L p ats rt f.
+
+(** ** The primitives' result types
+
+    The type of [prim_sem p args] for arguments of types [ats], when it has
+    one: what a library instance for [p] on [ats] returns (an instance
+    whose result type is another cannot meet [inst_ok] but on arguments that
+    never occur). The compiler does not rely on this function: the library
+    gives each instance's result type. *)
+Definition is_tab (t : gty) : option gty :=
+  match t with YA x | YRef x => Some x | _ => None end.
+
+Definition prim_rt (p : prim) (ats : list gty) : option gty :=
+  match p, ats with
+  | PUn o, [t] =>
+      match o, t with
+      | ONot, YB => Some YB
+      | ONeg, YI => Some YI
+      | (OStrLen | OCharLen | OParseInt), YS => Some YI
+      | (OShow | OFromByte), YI => Some YS
+      | (OEscape | OLower | OUpper), YS => Some YS
+      | OJoin, (YL YS | YL YBot) => Some YS
+      | OChars, YS => Some (YL YS)
+      | ORev, YL x => Some (YL x)
+      | _, _ => None
+      end
+  | PBin o, [a; b] =>
+      match o, a, b with
+      | (OAdd | OSub | OMul | ODiv | OMod), YI, YI => Some YI
+      | (OLt | OLe), YI, YI => Some YB
+      | OEq, _, _ => if gty_eqb a b then Some YB else None
+      | (OAnd | OOr), YB, YB => Some YB
+      | OConcat, YS, YS => Some YS
+      | OPrefix, YS, YS => Some YB
+      | (OSlice | OSliceChars), YS, YT [YI; YI] => Some YS
+      | OByte, YS, YI => Some YI
+      | OFind, YS, YT [YS; YI] => Some YI
+      | OSplit, YS, YS => Some (YL YS)
+      | ORepeat, YS, YI => Some YS
+      | _, _, _ => None
+      end
+  | PCmp, [a; b] => if gty_eqb a b then Some YI else None
+  | (PSortRows _ | PSortPairs _ _), [YL r] => Some (YL r)
+  | (PMergeRows _ | PMinusRows _), [YL a; YL b] => option_map YL (join a b)
+  | PRowEq, [a; b] => Some YB
+  | PArr, [YL x] => Some (YA x)
+  | PArr, [YV x] => Some (YA x)
+  | PToList, [t] => option_map YL (is_tab t)
+  | PLen, [t] => option_map (fun _ => YI) (is_tab t)
+  | PGet, [t; YI] => is_tab t
+  | PInsRows _, [t; YL _] => option_map (fun _ => t) (is_tab t)
+  | PRowCmp _, [_; _] => Some YI
+  | (PBsearch _ _ | PRBsearch _), [t; _] => option_map (fun _ => YI) (is_tab t)
+  | PTabEq _, [a; b] => match is_tab a, is_tab b with Some _, Some _ => Some YB | _, _ => None end
+  | PArith _, _ => if forallb (gty_eqb YI) ats then Some YI else None
+  | _, _ => None
+  end.
 
 (** ** The allocator (function 0)
 
@@ -686,6 +744,7 @@ Definition lib_call (p : prim) (ats : list gty) (c : cst) : option (gty * list i
 
 (** A primitive on arguments of types [ats] on the stack. *)
 Definition cprim (p : prim) (ats : list gty) (c : cst) : option (gty * list instr * cst) :=
+  if existsb (gty_eqb YBot) ats then Some (YBot, [IUnreachable], c) else
   match p, ats with
   | PUn ONot, [YB] => Some (YB, [IEqz I32], c)
   | PUn ONeg, [YI] =>
@@ -774,6 +833,7 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
             let (kp, c2) := fresh_vt I32 c1 in
             Some (ti, ca ++ [ILocalSet kp] ++ load_at kp off ti, c2)
           else None
+      | YBot => Some (YBot, ca ++ [IUnreachable], c1)
       | _ => None
       end
   | XInl a =>
@@ -797,6 +857,7 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
                           IIf None (load_at kp payload tr ++ set_vars kr (nflat tr) ++ cr ++ set_vars k (nflat t))
                                    (load_at kp payload tl ++ set_vars kl (nflat tl) ++ cl ++ set_vars k (nflat t))] ++
                    get_vars k (nflat t), c7)
+      | YBot => Some (YBot, ca ++ [IUnreachable], c1)
       | _ => None
       end
   | XNil => Some (YL YBot, [IConst I32 0], c)
@@ -864,6 +925,7 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
                      load_at kc 0 te ++ set_vars ke (nflat te) ++ cb ++ set_vars ka (nflat ta) ++ [IBr 0])]] ++
                   get_vars ka (nflat ta), c8)
           else None
+      | YBot => Some (YBot, cl ++ [IUnreachable], c1)
       | _ => None
       end
   | XRange lo hi i b =>
@@ -946,6 +1008,7 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
                                      ILocalGet kn; IConst I32 1; IBin I32 BSub; ILocalSet (S kt)] ++
                                     cc ++ set_vars k (nflat t))] ++
                    get_vars k (nflat t), c8)
+      | YBot => Some (YBot, cl ++ [IUnreachable], c1)
       | _ => None
       end
   | XPrim p es =>
@@ -1029,7 +1092,7 @@ Definition out_ok (x : gty * list ty) : bool := sub (fst x) (YL (YRaw (snd x))).
 (** The tick entry of [p], input relations of column types [ins], output
     relations [outs]: the function and the state. *)
 Definition ctick (p : gprog) (ins outs : list (list ty)) : option (func * cst) :=
-  if forallb (forallb flat_col) (ins ++ outs) then
+  if forallb (forallb flat_col) outs then
     let '(Gs0, pro, c0) := in_globals 0 ins (mk_cst [I32] [] []) in
     do '(Gs, cd, c1) <- cdefs Gs0 (gp_defs p) c0;
     do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
