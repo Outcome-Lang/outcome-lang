@@ -9,6 +9,7 @@
 
 import { PAGE_RELS, pageSignature } from "./page";
 import { partitionError } from "./partition";
+import { BodyLit, alternatives, checkOneSided } from "./formulas";
 import { Column, Decl, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq, unchecked } from "./ast";
 
 export interface CheckError {
@@ -267,6 +268,8 @@ class Checker {
       case "un": {
         if (e.op === "!") { this.want(TBool, this.elab(env, e.a), e.a); return TBool; }
         if (e.op === "-") { this.want(TInt, this.elab(env, e.a), e.a); return TInt; }
+        if (e.op === "not")
+          this.fail(e.pos, e, "not is for facts in a rule body (not fact(...), or not (a(x), b(x))); in an expression write !(condition)");
         this.fail(e.pos, e, `unknown operator ${e.op}`);
       }
       case "bin": {
@@ -442,8 +445,8 @@ class Checker {
     return ri;
   }
 
-  elabBody(lits: Literal[]): { env: Env; bodyRels: [string, boolean][]; binds: boolean } {
-    let env: Env = [];
+  elabBody(lits: BodyLit[], env0: Env = []): { env: Env; bodyRels: [string, boolean][]; binds: boolean } {
+    let env: Env = env0;
     const bodyRels: [string, boolean][] = [];
     let binds = false;
     const atomArgs = (rel: Name, args: Expr[], p: number, negated: boolean, span: { start: number; end: number }) => {
@@ -495,6 +498,11 @@ class Checker {
       bodyRels.push([rel.name, negated]);
     };
     for (const l of lits) {
+      if (l.l === "notall") {
+        // not of a group: each alternative checked in the bindings so far; what it binds is its own
+        for (const alt of l.alts) for (const [x] of this.elabBody(alt, env).bodyRels) bodyRels.push([x, true]);
+        continue;
+      }
       if (l.l === "not") {
         atomArgs(l.rel, l.args, l.pos, true, l);
       } else if (l.l === "bind") {
@@ -537,7 +545,23 @@ class Checker {
       if (role === "input") this.fail(h.pos, h.name, `${n} is an input; only the platform provides its facts`);
       this.fail(h.pos, h.name, `'next' rules can only write state, and ${n} is not state`);
     }
-    const { env, bodyRels, binds } = this.elabBody(lits);
+    // a body with || is one rule per alternative (formulas.ts): each is checked
+    const isRel = (f: string) => this.rels.has(f);
+    const alts = alternatives(lits, isRel, (p, sp, m) => this.fail(p, sp, m));
+    checkOneSided(alts, h.agg ? [...h.args, h.agg] : h.args, isRel, (x) => !!this.enumOf(x), (p, sp, m) => this.fail(p, sp, m));
+    const bodies = alts.map((alt) => this.elabBody(alt));
+    const bodyRels = bodies.flatMap((b) => b.bodyRels);
+    const binds = bodies.some((b) => b.binds);
+    const ncols = ri.cols.length;
+    const copies = h.args.every((a) => a.k === "var" || a.k === "int" || a.k === "str" || a.k === "bool" || a.k === "unit");
+    const agg = !!h.aggCall;
+    const info = { head: n, pos: h.pos, span: h.name, bodyRels, agg, generative: !copies || binds || agg };
+    for (const { env } of bodies) this.checkHead(h, ri, env, onlyCols);
+    return info;
+  }
+
+  checkHead(h: Head, ri: RelInfo, env: Env, onlyCols?: number[]): void {
+    const n = h.name.name;
     const ncols = ri.cols.length;
     const args = (cols: RelInfo["cols"]) =>
       cols.forEach(({ name: cn, ty: t }, i) => {
@@ -547,9 +571,6 @@ class Checker {
         const ta = this.elab(env, a);
         if (!fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${htmlHint(t, ta)}`);
       });
-    const copies = h.args.every((a) => a.k === "var" || a.k === "int" || a.k === "str" || a.k === "bool" || a.k === "unit");
-    const agg = !!h.aggCall;
-    const info = { head: n, pos: h.pos, span: h.name, bodyRels, agg, generative: !copies || binds || agg };
     if (!h.aggCall) {
       if (h.args.length !== ncols) this.fail(h.pos, h.name, `${n} has ${ncols} columns but the head gives ${h.args.length}`);
       args(ri.cols);
@@ -574,7 +595,6 @@ class Checker {
           `collect gives a list<${showTy(ta)}>, but column ${last.name.name} of ${n} is a ${showTy(last.ty)}`);
       args(ri.cols.slice(0, ncols - 1));
     }
-    return info;
   }
 
   // ---------- strata ----------

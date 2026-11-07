@@ -9,18 +9,22 @@
 // request is answered exactly once. (The checker treats the string
 // operations as opaque: it proves these from the rules' conditions.)
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
-
-key response(rid).
-answers request(rid) by response(rid).
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+  always status == 200 || status == 400.
+}
 
 fn clamp(v: int, lo: int, hi: int) = if v < lo then lo else if v > hi then hi else v.
 
 // ESC [ row ; col H, 1-based, clamped to the screen. byte(s, i) is -1 past
 // the end, so a short string fails the tests instead of going wrong.
-view move(rid: int, row: int, col: int)
+view move(rid: int, row: int, col: int) {
+  always row >= 1 && row <= 24 && col >= 1 && col <= 80.
+}
 move(rid, row, col) :-
   request(rid, "POST", "/move"), form(rid, "seq", s),
   byte(s, 0) == 27, byte(s, 1) == 91, byte(s, len(s) - 1) == 72,
@@ -29,8 +33,6 @@ move(rid, row, col) :-
   some(r) = int(slice(body, 0, semi)),
   some(c) = int(slice(body, semi + 1, len(body))),
   row = clamp(r, 1, 24), col = clamp(c, 1, 80).
-
-always move(rid, row, col) => row >= 1 && row <= 24 && col >= 1 && col <= 80.
 
 // One screen line with an X in the cursor's column: padding by repeat, and
 // the rest of the line cut with slice, so it is always 80 bytes.
@@ -58,4 +60,3 @@ response(rid, 200, "text/plain", seconds(t)) :-
 response(rid, 400, "text/plain", "bad request") :-
   request(rid, _, _), not move(rid, _, _), not rows_req(rid, _).
 
-always response(rid, status, ctype, body) => status == 200 || status == 400.

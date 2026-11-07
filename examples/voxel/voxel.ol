@@ -14,8 +14,12 @@
 // compiler checks that the two agree on every message.
 serve client "voxel_client.ol".
 
-input  request(rid: int, method: str, path: str)
-output response(rid: int, status: int, ctype: str, body: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 
 input  boot(rid: int)
 input  ws_close(rid: int, conn: int)
@@ -37,15 +41,16 @@ to client said(name: str, text: str).
 // Edits to the terrain: KIND 0 is a dug-out block. Every client keeps an
 // exact copy (theories/Replica.v): the platform sends the facts when it
 // connects and what changed after each tick.
-state cell(x: int, y: int, z: int, kind: int)
-share cell.
+state cell(x: int, y: int, z: int, kind: int) {
+  share.
+  key x, y, z.
+  keep.
+}
 // Who is connected, by connection.
-state player(conn: int, name: str)
-
-key cell(x, y, z).
-key player(conn).
-key response(rid).
-answers request(rid) by response(rid).
+state player(conn: int, name: str) {
+  key conn.
+  keep.
+}
 
 // ---------- properties: proved by the compiler, for every run ----------
 
@@ -65,7 +70,6 @@ always arrived(rid, c, who, name) => player(c, _) && joined(rid, who, _).
 always left(rid, c, who) => player(c, _) && player(who, _) && c != who.
 always moved(rid, c, who, x, y, z, yaw, pitch) => player(c, _) && player(who, _) && c != who.
 always said(rid, c, name, text) => player(c, _) && len(name) <= 16 && len(text) >= 1 && len(text) <= 300.
-
 
 // ---------- across ticks: what can change, and how ----------
 
@@ -97,7 +101,6 @@ gone(c) :- boot(_), player(c, _).
 
 add player(c, n) :- joined(_, c, n).
 delete player(c, _) :- gone(c).
-keep player.
 
 // A new player hears who they are and who is here (the world itself is
 // shared state, so it needs no messages).
@@ -124,10 +127,7 @@ view edit(rid: int, x: int, y: int, z: int, k: int)
 edit(rid, x, y, z, k) :-
   set(rid, c, x, y, z, k), player(c, _), in_world(x, y, z), k >= 0, k <= 8.
 
-
 upsert cell(x, y, z, k) :- edit(_, x, y, z, k).
-keep cell.
-
 
 // ---------- chat ----------
 

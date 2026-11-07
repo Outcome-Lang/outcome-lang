@@ -10,6 +10,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { Decl, Expr, Span, showTy, unchecked } from "./lang/ast";
 import { Analysis, Occurrence, declAt, docComment, occurrenceAt, relSignature, showTyShort } from "./lang/analysis";
 import { BUILTINS } from "./lang/check";
+import { bodyAtoms } from "./lang/formulas";
 import { KEYWORDS, Token } from "./lang/lexer";
 
 export const range = (doc: TextDocument, s: Span): Range => ({ start: doc.positionAt(s.start), end: doc.positionAt(s.end) });
@@ -108,8 +109,7 @@ function usage(a: Analysis, rel: string): { writers: number; readers: number } {
   for (const d of a.decls.flatMap((d) => (d.d === "page" ? d.rules : [d]))) {
     if (d.d !== "rule") continue;
     if (d.head.name.name === rel) writers++;
-    if (d.body.some((l) => (l.l === "not" ? l.rel.name === rel : l.l === "expr" && l.e.k === "call" && l.e.f.name === rel)))
-      readers++;
+    if (bodyAtoms(d.body, (f) => f === rel).some((a) => a.rel.f.name === rel)) readers++;
   }
   return { writers, readers };
 }

@@ -40,7 +40,8 @@ export const KEYWORDS = [
 export const SOFT_KEYWORDS = ["key", "always", "assume"];
 
 // Longest first, so that "==" wins over "=".
-const SYMBOLS = [
+// "{" and "}" are blocks (on a(x) { ... }, state r(...) { ... }); a page's braces are a template
+const SYMBOLS = ["{", "}", 
   ":-", "::", "==", "!=", "<=", ">=", "=>", "++", "&&", "||", "(", ")", "[", "]", ",",
   ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|",
 ];

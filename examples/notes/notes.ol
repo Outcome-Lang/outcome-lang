@@ -6,57 +6,61 @@
 // about checking who someone is. A session is a random token (random(rid,
 // hex): 128 bits the platform draws for each request) kept in a cookie.
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  form(rid: int, key: str, value: str)
 input  cookie(rid: int, name: str, value: str)
 input  random(rid: int, hex: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 output redirect(rid: int, location: str)
 output response_header(rid: int, name: str, value: str)
 
-state session(token: str, user: str)
-state note(id: int, owner: str, text: str)
-
-key session(token).
-key note(id).
-key response(rid).
-key viewer(rid).
-key written(id).
-answers request(rid) by response(rid), redirect(rid).
-
-always session(token, user) => len(token) == 32 && user != "" && len(user) <= 32.
-always note(id, owner, text) => owner != "" && text != "" && len(text) <= 500.
+state session(token: str, user: str) {
+  key token.
+  always len(token) == 32 && user != "" && len(user) <= 32.
+}
+state note(id: int, owner: str, text: str) {
+  key id.
+  always owner != "" && text != "" && len(text) <= 500.
+  // A note never changes owner or text, and a new one is its writer's.
+  always next note(id, owner, text) || written(id, owner, text).
+}
 
 // ---------- who is asking ----------
 
 // The user of a request: the session its cookie names, if any.
-view viewer(rid: int, user: str)
+view viewer(rid: int, user: str) {
+  key rid.
+}
 viewer(rid, u) :- request(rid, _, _), cookie(rid, "sid", t), session(t, u).
 
 // ---------- what each user may see and change ----------
 
-// The notes a page shows.
-view shown(rid: int, id: int, owner: str, text: str)
+// The notes a page shows: only its viewer's.
+view shown(rid: int, id: int, owner: str, text: str) {
+  always viewer(rid, owner) && note(id, owner, text).
+}
 shown(rid, id, u, t) :- request(rid, "GET", "/"), viewer(rid, u), note(id, u, t).
 
-// A page shows only its viewer's notes.
-always shown(rid, id, owner, text) => viewer(rid, owner) && note(id, owner, text).
-
-// A note never changes owner or text, and a new one is its writer's.
-view written(id: int, owner: str, text: str)
+// A new note: its writer is the request's viewer.
+view written(id: int, owner: str, text: str) {
+  key id.
+}
 written(rid, u, t) :-
   request(rid, "POST", "/add"), viewer(rid, u), form(rid, "text", t), t != "", len(t) <= 500.
-
-always next note(id, owner, text) => note(id, owner, text) || written(id, owner, text).
 
 next note(id, u, t) :- written(id, u, t), not note(id, _, _).
 next note(id, u, t) :- note(id, u, t), not removed(_, id, _).
 
 // A user may delete their own notes, and only those: what removes a note is
 // a request whose viewer owns it.
-view removed(rid: int, id: int, owner: str)
+view removed(rid: int, id: int, owner: str) {
+  always viewer(rid, owner) && note(id, owner, _).
+}
 removed(rid, id, u) :- request(rid, "POST", "/delete"), viewer(rid, u), form(rid, "id", s), note(id, u, _), s == show(id).
-always removed(rid, id, owner) => viewer(rid, owner) && note(id, owner, _).
 
 // ---------- signing in and out ----------
 

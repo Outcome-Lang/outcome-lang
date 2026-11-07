@@ -5,8 +5,12 @@
 // widget events. The server keeps the strokes and shares them with every
 // connection; what it keeps is proved below.
 
-input  request(rid: int, method: str, path: str)
-output response(rid: int, status: int, ctype: str, body: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 
 serve client "pad_client.ol".
 use "std/ws.ol".
@@ -14,14 +18,12 @@ use "std/ws.ol".
 from client stroke(points: str).
 from client wipe().
 
-state line(id: int, points: str)
-share line.
-key line(id).
-key response(rid).
-answers request(rid) by response(rid).
-
-// what is kept: never empty, never huge, at most 500 strokes
-always line(id, points) => points != "" && len(points) <= 4000.
+state line(id: int, points: str) {
+  share.
+  key id.
+  // what is kept: never empty, never huge, at most 500 strokes
+  always points != "" && len(points) <= 4000.
+}
 
 view count(n: int)
 count(count()) :- line(_, _).

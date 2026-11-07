@@ -8,8 +8,12 @@
 
 serve client "todo_live_client.ol".
 
-input  request(rid: int, method: str, path: str)
-output response(rid: int, status: int, ctype: str, body: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 
 // ---------- the protocol ----------
 
@@ -20,17 +24,13 @@ from client clear_done().
 
 // ---------- state ----------
 
-state todo(id: int, title: str, done: bool)
-share todo.
-
-key todo(id).
-key response(rid).
-answers request(rid) by response(rid).
-
-always todo(id, title, done) => title != "" && len(title) <= 200.
-
-init todo(1, "Draw the page from node facts", true).
-init todo(2, "Prove what the page lets a user do", false).
+state todo(id: int, title: str, done: bool) {
+  share.
+  key id.
+  always title != "" && len(title) <= 200.
+  init (1, "Draw the page from node facts", true).
+  init (2, "Prove what the page lets a user do", false).
+}
 
 // ---------- changes ----------
 

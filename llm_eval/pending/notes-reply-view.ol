@@ -28,7 +28,7 @@ view go(rid: int, location: str)
 key reply(rid).
 key go(rid).
 key response(rid).
-answers request(rid) by response(rid), redirect(rid).
+answers request(rid) by response(rid) || redirect(rid).
 
 fn ctype(status: int) = if status == 200 then "text/html; charset=utf-8" else "text/plain; charset=utf-8".
 response(rid, s, ctype(s), b) :- reply(rid, s, b), not go(rid, _).

@@ -57,8 +57,8 @@ let undeclared what f edits needle =
 let () =
   Server.quiet := true;
   (* ---------- todo ---------- *)
-  rejected "todo without a retention policy" "todo/todo.ol" [ ("keep todo.\n", "") ] "say what happens to the todo facts";
-  rejected "todo with update and delete and no say in which wins" "todo/todo.ol" [ ("prefer delete todo.\n", "") ]
+  rejected "todo without a retention policy" "todo/todo.ol" [ ("  keep.\n", "") ] "say what happens to the todo facts";
+  rejected "todo with update and delete and no say in which wins" "todo/todo.ol" [ ("  prefer delete.\n", "") ]
     "an update and a delete";
   rejected "todo with a request no rule answers" "todo/todo.ol"
     [ ("response(rid, 404, \"text/plain; charset=utf-8\", \"not found\") :-\n  request(rid, \"GET\", p), p != \"/\".\n", "") ]
@@ -66,14 +66,16 @@ let () =
   rejected "todo adding a title of any length" "todo/todo.ol" [ (", t != \"\", len(t) <= 200.", ", t != \"\".") ]
     "cannot prove this property";
   rejected "todo keeping todos by hand too" "todo/todo.ol"
-    [ ("keep todo.\n", "keep todo.\nnext todo(id, t, d) :- todo(id, t, d).\n") ] "cannot also have `next todo` rules";
+    [ ("  init (4, \"Spin up a web app\", false).\n}\n", "  init (4, \"Spin up a web app\", false).\n}\nnext todo(id, t, d) :- todo(id, t, d).\n") ]
+    "cannot also have `next todo` rules";
   undeclared "todo with no rule keeping todos" "todo/todo.ol"
     [ ("update todo(id, t, !d) :- todo(id, t, d), target(\"toggle\", id).\n", "");
-      ("delete todo(id, _, _) :- target(\"delete\", id).\ndelete todo(id, _, _) :- cleared(id).\nprefer delete todo.\nkeep todo.\n", "");
+      ("delete todo(id, _, _) :- target(\"delete\", id).\ndelete todo(id, _, _) :- cleared(id).\n", "");
+      ("  keep.\n  prefer delete.\n", "");
       ("add todo(rid, t, false) :-", "view added(rid: int, t: str)\nadded(rid, t) :-");
-      ("always next todo(id, title, done) => todo(id, title, _) || form(id, \"title\", title).\n", "") ]
+      ("  always next todo(id, title, _) || form(id, \"title\", title).\n", "") ]
     "state todo: retention: NONE";
-  undeclared "todo answering nothing" "todo/todo.ol" [ ("answers request(rid) by response(rid), redirect(rid).\n", "") ]
+  undeclared "todo answering nothing" "todo/todo.ol" [ ("  answers rid by response(rid) || redirect(rid).\n", "") ]
     "requests: NOT DECLARED";
   print_endline "requirements: broken todos rejected, or their missing requirements flagged";
   (* ---------- notes: several users ---------- *)
@@ -96,7 +98,7 @@ let () =
       ("len(t) == 32, not session(t, _).", "len(t) == 32.") ] "key session(token)";
   print_endline "requirements: notes that show, delete or write another user's notes rejected";
   (* ---------- shop ---------- *)
-  rejected "shop without a retention policy" "shop/shop.ol" [ ("keep line.\n", "") ] "say what happens to the line facts";
+  rejected "shop without a retention policy" "shop/shop.ol" [ ("  keep.\n", "") ] "say what happens to the line facts";
   rejected "shop taking negative prices" "shop/shop.ol" [ ("some(price) = cents(ps), price >= 0, item != \"\".", "some(price) = cents(ps), item != \"\".") ]
     "cannot prove this property";
   rejected "shop with an empty cart unanswered" "shop/shop.ol"

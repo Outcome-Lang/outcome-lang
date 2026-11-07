@@ -548,6 +548,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       (build_match core_mk c cx plan (List.map (fun (_, (cb, _)) -> cb) branches), t)
   | EUn ("!", a) -> (C.EUn (C.ONot, want TyBool (elab c env a) a), TyBool)
   | EUn ("-", a) -> (C.EUn (C.ONeg, want TyInt (elab c env a) a), TyInt)
+  | EUn ("not", _) ->
+      error p "not is for facts in a rule body (not fact(...), or not (a(x), b(x))); in an expression write !(condition)"
   | EUn (op, _) -> error p "unknown operator %s" op
   | EBin (op, a, b) -> (
       let ((ca, ta) as ra) = elab c env a and ((cb, tb) as rb) = elab c env b in
@@ -4918,11 +4920,254 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
   in
   List.map state_line states @ requests @ outputs
 
+(* ---------- formulas over facts in rule bodies ----------
+
+   A body literal may combine facts, and conditions, with &&, ||, not and
+   parentheses:
+
+     ok(x) :- a(x) || b(x), c(x).          ok(x) :- a(x), c(x).   ok(x) :- b(x), c(x).
+     ok(x) :- req(x), not (a(x), b(x)).    ok(x) :- req(x), not ok#not1(x).   ok#not1(x) :- a(x), b(x).
+
+   This pass turns such bodies into ordinary rules right after parsing, so every
+   later pass, every checker and the proved core see only rules one could have
+   written by hand. Nothing here is trusted: what it makes is checked like any
+   other rule.
+
+   - The literal is put in disjunctive normal form: && binds tighter than ||,
+     the comma between literals is looser than both, and each alternative keeps
+     the order things were written in (so a variable is bound left to right as
+     before). The rule becomes one rule per alternative of its body (an update,
+     one update each). A part with no facts in it, like [x > 1 || y > 2], stays
+     one condition.
+   - not of a fact is the usual negated literal; not (A || B) is not A, not B.
+   - not of anything else reads a view [ROOT#notN] that holds when the group
+     does. Its columns are the group's variables bound before the not. When
+     some alternative of the group does not bind them itself, the view's rules
+     start with the literals before the not.
+   - A head with collect or an aggregate must make one group fact, so its
+     alternatives go into a view [ROOT#orN] whose columns are the variables
+     every alternative binds, and the head reads that view.
+
+   ROOT is the head relation of the rule written. The views' column types are
+   inferred once relations are known ([formula_view_types]). *)
+
+(* the views made here, inner ones first: each one's types can be inferred
+   from its first rule once the views it reads have theirs *)
+let formula_views : string list ref = ref []
+
+let max_alternatives = 64
+
+let expand_formulas (decls : decl list) : decl list =
+  formula_views := [];
+  let counter = ref 0 in
+  let fn_names =
+    builtin_names @ [ "ok"; "err"; "safe_div"; "safe_mod" ]
+    @ List.concat_map
+        (function
+          | DFn (n, _, _, _) | DNominal (n, _, _, _) -> [ n ]
+          | DUnion (_, cs, _) -> List.map fst cs
+          | _ -> [])
+        decls
+  in
+  let cases = List.concat_map (function DEnum (_, cs, _) -> cs | DUnion (_, cs, _) -> List.map fst cs | _ -> []) decls in
+  let is_rel f = not (List.mem f fn_names) && not (String.length f > 0 && f.[0] = '%') in
+  let rec has_atom (e : expr) =
+    match e.e with
+    | ECall (f, args) -> is_rel f || List.exists has_atom args
+    | EUn ("not", _) -> true
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> has_atom a
+    | EBin (_, a, b) | ELet (_, a, b) -> has_atom a || has_atom b
+    | ETuple es | EList es -> List.exists has_atom es
+    | EIf (a, b, d) | EFold (a, b, _, _, d) | EMatch (a, b, _, d) -> has_atom a || has_atom b || has_atom d
+    | ERecord fs -> List.exists (fun (_, x) -> has_atom x) fs
+    | EWith (a, fs) -> has_atom a || List.exists (fun (_, x) -> has_atom x) fs
+    | EMatchCases (a, cs) -> has_atom a || List.exists (fun (_, _, x, _) -> has_atom x) cs
+    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _ -> false
+  in
+  (* a literal that is a formula: facts combined, rather than one fact or a condition *)
+  let is_formula (e : expr) = has_atom e && (match e.e with ECall (r, _) -> not (is_rel r) | _ -> true) in
+  (* the variables an expression reads, first occurrence first, with where *)
+  let vars_of (e : expr) : (string * pos) list =
+    let acc = ref [] in
+    let rec go bound (e : expr) =
+      let g = go bound in
+      match e.e with
+      | EVar x ->
+          if not (List.mem x bound || List.mem x cases || List.mem_assoc x !acc) then acc := (x, e.pos) :: !acc
+      | ECall (_, a) | ETuple a | EList a -> List.iter g a
+      | EBin (_, a, b) -> g a; g b
+      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> g a
+      | EIf (a, b, d) -> g a; g b; g d
+      | ELet (x, a, b) -> g a; go (x :: bound) b
+      | EFold (a, b, x, y, d) -> g a; g b; go (x :: y :: bound) d
+      | EMatch (a, b, x, d) -> g a; g b; go (x :: bound) d
+      | EMatchCases (a, cs) -> g a; List.iter (fun (_, xs, x, _) -> go (xs @ bound) x) cs
+      | ERecord fs -> List.iter (fun (_, x) -> g x) fs
+      | EWith (a, fs) -> g a; List.iter (fun (_, x) -> g x) fs
+      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> ()
+    in
+    go [] e;
+    List.rev !acc
+  in
+  let plain_var (a : expr) = match a.e with EVar x when not (List.mem x cases) -> Some x | _ -> None in
+  (* what a literal binds, given what is bound before it *)
+  let binds bound = function
+    | LExpr { e = ECall (r, args); _ } when is_rel r ->
+        List.sort_uniq compare
+          (List.filter_map (fun a -> match plain_var a with Some x when not (List.mem x bound) -> Some x | _ -> None) args)
+    | LBind (x, _, _) | LSome (x, _, _) when not (List.mem x bound) -> [ x ]
+    | LIn (xs, _, _) -> xs
+    | _ -> []
+  in
+  let binds_all lits = List.fold_left (fun bound l -> bound @ binds bound l) [] lits in
+  (* what a literal reads, which must be bound before it *)
+  let uses = function
+    | LExpr { e = ECall (r, args); _ } when is_rel r ->
+        List.concat_map (fun a -> match plain_var a with Some _ -> [] | None -> vars_of a) args
+    | LNot (_, args, _) -> List.concat_map vars_of args
+    | LBind (_, e, _) | LSome (_, e, _) | LIn (_, e, _) | LExpr e -> vars_of e
+  in
+  let product p xs ys =
+    let r = List.concat_map (fun x -> List.map (fun y -> x @ y) ys) xs in
+    if List.length r > max_alternatives then
+      error p "this body has more than %d alternatives (each || multiplies them); name parts of it as views" max_alternatives;
+    r
+  in
+  (* a formula's alternatives, each a list of literals; [not] of a group is
+     left as [LExpr (not g)] to be made a view where its context is known *)
+  let rec dnf (e : expr) : literal list list =
+    if not (has_atom e) then [ [ LExpr e ] ]
+    else
+      match e.e with
+      | EBin ("||", a, b) ->
+          let r = dnf a @ dnf b in
+          if List.length r > max_alternatives then
+            error e.pos "this body has more than %d alternatives; name parts of it as views" max_alternatives;
+          r
+      | EBin ("&&", a, b) -> product e.pos (dnf a) (dnf b)
+      | ETuple es -> List.fold_left (fun acc x -> product e.pos acc (dnf x)) [ [] ] es
+      | ECall (r, args) when is_rel r -> (
+          match List.find_opt has_atom args with
+          | Some a -> error a.pos "a fact's arguments are values; a fact (or not) cannot be one"
+          | None -> [ [ LExpr e ] ])
+      | EUn ("not", g) when not (has_atom g) ->
+          error e.pos "not takes facts, like not form(rid, \"title\", _) or not (a(x), b(x)); for a condition write !(...)"
+      | EUn ("not", g) -> neg e.pos g
+      | EUn ("!", _) -> error e.pos "! is for conditions; to say that facts are absent write not, like not a(x) or not (a(x), b(x))"
+      | _ ->
+          error e.pos
+            "facts combine only with &&, || and not (and parentheses); this one is inside another expression"
+  and neg p (g : expr) : literal list list =
+    match g.e with
+    | ECall (r, args) when is_rel r -> (
+        match List.find_opt has_atom args with
+        | Some a -> error a.pos "a fact's arguments are values; a fact (or not) cannot be one"
+        | None -> [ [ LNot (r, args, p) ] ])
+    | EBin ("||", a, b) ->
+        (* not (a || b) is not a, not b *)
+        let part x = if has_atom x then neg p x else [ [ LExpr { e = EUn ("!", x); pos = x.pos } ] ] in
+        product p (part a) (part b)
+    | _ -> [ [ LExpr { e = EUn ("not", g); pos = p } ] ]
+  in
+  let extra = ref [] in
+  let var p x = { e = EVar x; pos = p } in
+  let view name cols p rules =
+    formula_views := !formula_views @ [ name ];
+    extra := !extra @ (DRel (RView, name, List.map (fun v -> (v, TyUnit)) cols, p) :: rules)
+  in
+  (* the rules a rule written [mk h lits] stands for *)
+  let rec expand ~root (mk : head -> literal list -> decl) (h : head) (lits : literal list) : decl list =
+    if not (List.exists (function LExpr e -> is_formula e | _ -> false) lits) then [ mk h lits ]
+    else begin
+      let alts = List.map (function LExpr e when is_formula e -> dnf e | l -> [ [ l ] ]) lits in
+      let ds = List.fold_left (fun acc a -> product h.hpos acc a) [ [] ] alts in
+      (* each not of a group, as a view, given what comes before it *)
+      let resolve (d : literal list) : literal list =
+        let rec go bound before = function
+          | [] -> List.rev before
+          | LExpr { e = EUn ("not", g); pos } :: rest ->
+              let vs = List.filter_map (fun (x, _) -> if List.mem x bound then Some x else None) (vars_of g) in
+              let self = List.for_all (fun b -> let bb = binds_all b in List.for_all (fun v -> List.mem v bb) vs) (dnf g) in
+              incr counter;
+              let name = root ^ "#not" ^ string_of_int !counter in
+              let hh = { hname = name; hargs = List.map (var pos) vs; hagg = None; hpos = pos } in
+              let body = (if self then [] else List.rev before) @ [ LExpr g ] in
+              let rules = expand ~root (fun h b -> DRule (false, h, b)) hh body in
+              view name vs pos rules;
+              go bound (LNot (name, List.map (var pos) vs, pos) :: before) rest
+          | l :: rest -> go (bound @ binds bound l) (l :: before) rest
+        in
+        go [] [] d
+      in
+      let ds = List.map resolve ds in
+      (* a variable the rest of the rule reads must be bound on every side of an || *)
+      (if List.length ds > 1 then
+         let somewhere = List.concat_map binds_all ds in
+         List.iter
+           (fun d ->
+             let bound = ref [] in
+             let check xs =
+               List.iter
+                 (fun (x, q) ->
+                   if (not (List.mem x !bound)) && List.mem x somewhere then
+                     error q
+                       "%s is bound on one side of || but not on another: each alternative must bind the variables the \
+                        rest of the rule uses (bind %s on every side, or before the ||)"
+                       x x)
+                 xs
+             in
+             List.iter (fun l -> check (uses l); bound := !bound @ binds !bound l) d;
+             check (List.concat_map vars_of h.hargs @ match h.hagg with Some a -> vars_of a | None -> []))
+           ds);
+      match (h.hagg, ds) with
+      | _, [ d ] -> [ mk h d ]
+      | None, _ -> List.map (mk h) ds
+      | Some _, d0 :: _ ->
+          (* one group fact: the alternatives go into a view, which the head reads *)
+          let all = List.map binds_all ds in
+          let common = List.filter (fun x -> List.for_all (List.mem x) all) (binds_all d0) in
+          incr counter;
+          let name = root ^ "#or" ^ string_of_int !counter in
+          let p = h.hpos in
+          let hh = { hname = name; hargs = List.map (var p) common; hagg = None; hpos = p } in
+          view name common p (List.map (fun d -> DRule (false, hh, d)) ds);
+          [ mk h [ LExpr { e = ECall (name, List.map (var p) common); pos = p } ] ]
+      | Some _, [] -> [ mk h [] ]
+    end
+  in
+  let out =
+    List.concat_map
+      (function
+        | DRule (next, h, lits) -> expand ~root:h.hname (fun h b -> DRule (next, h, b)) h lits
+        | DUpdate (kind, h, lits) -> expand ~root:h.hname (fun h b -> DUpdate (kind, h, b)) h lits
+        | d -> [ d ])
+      decls
+  in
+  out @ !extra
+
+(* the column types of the views [expand_formulas] made, from their first rules *)
+let formula_view_types (c0 : ctx) (decls : decl list) : (string * rel_info) list =
+  List.fold_left
+    (fun rels name ->
+      let c = { c0 with rels; fresh = 0; calling = [] } in
+      match List.find_map (function DRule (_, h, b) when h.hname = name -> Some (h, b) | _ -> None) decls with
+      | None -> rels
+      | Some (h, body) ->
+          let _, env = elab_body c body in
+          let cols =
+            match List.assoc_opt name rels with
+            | Some ri -> List.map2 (fun (cn, _) a -> (cn, snd (elab c env a))) ri.cols h.hargs
+            | None -> []
+          in
+          List.map (fun (n, ri) -> if n = name then (n, { ri with cols }) else (n, ri)) rels)
+    c0.rels !formula_views
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
+  Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = resolve_types (expand_uses file (Parser.parse_program src)) in
+  let written = expand_formulas (resolve_types (expand_uses file (Parser.parse_program src))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
@@ -5065,6 +5310,8 @@ let compile ?(file = "") (src : string) : program =
       [] decls
   in
   let c = { rels; shared_names; fns; enums; fresh = 0; calling = [] } in
+  let rels = formula_view_types c decls in
+  let c = { c with rels } in
   (* every type a declaration writes is known; enums are not inputs: a
      decoder could hand the program any string as one *)
   List.iter
@@ -5954,7 +6201,7 @@ let compile ?(file = "") (src : string) : program =
       | None -> string_of_int i
     in
     Printf.sprintf "answers %s(%s) by %s" src (col src k)
-      (String.concat ", " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
+      (String.concat " || " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
   in
   let answer_example =
     Cex.answer_example ~decls:cdecls ~strata

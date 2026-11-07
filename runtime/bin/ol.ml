@@ -109,6 +109,9 @@ let rec compile ?(round = 1) file =
   Proofcache.start ~sandbox:!Elab.sandbox ~fresh file;
   try
     let p = Elab.compile ~file (read_file file) in
+    List.iter
+      (fun (q, msg) -> Printf.eprintf "%s: warning: %s\n%!" (Ast.where file q) (Ast.readable msg))
+      (List.rev !Ast.warnings);
     Proofcache.finish ();
     let reused, checked = Proofcache.stats () in
     cache_note :=

@@ -135,7 +135,7 @@ let key cols (r, ks) =
 
 let answers cols ((src, k), targets) =
   Printf.sprintf "answers %s by %s" (atom src [ col cols src k ])
-    (String.concat ", " (List.map (fun (t, kt) -> atom t [ col cols t kt ]) targets))
+    (String.concat " || " (List.map (fun (t, kt) -> atom t [ col cols t kt ]) targets))
 
 (* Terms of an eventually statement: atom [AF (0, i)] is the source fact's
    column [i] (named by [vars]), [AF (1, 0)] the tick's time. *)

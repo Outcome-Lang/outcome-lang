@@ -1,37 +1,43 @@
 // A todo list, written as outcomes.
 //
 // Every HTTP request is one tick. The rules below say what must be true of the
-// response and of the next state; the verified core works out how.
+// response and of the next state; the verified core works out how. What is true
+// of a relation (its key, its properties, how long its facts last) is written in
+// a block after it.
 
-input  request(rid: int, method: str, path: str)
+// Every request gets a reply, proved.
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
 // The page is html: built from the program's own text, text(s) (escaped) and
 // raw(s) (trusted), so a title can only reach it escaped. Forgetting text(...)
 // around one is a type error.
-output response(rid: int, status: int, ctype: str, body: html)
-output redirect(rid: int, location: str)
+output response(rid: int, status: int, ctype: str, body: html) {
+  key rid.
+  always status == 200 || status == 404 || status == 405.
+}
+output redirect(rid: int, location: str) {
+  always location == "/".
+}
 
-state  todo(id: int, title: str, done: bool)
-
-// Outcomes, proved by the compiler like the properties below.
-key todo(id).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
-
-// Properties, proved by the compiler for every run.
-always todo(id, title, done) => title != "" && len(title) <= 200.
-always response(rid, status, ctype, body) => status == 200 || status == 404 || status == 405.
-always redirect(rid, location) => location == "/".
-
-// Across ticks: a todo's title never changes, and a new todo's title is
-// exactly what was submitted, by the request that names it.
-always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
-
-init todo(1, "Formalize the core calculus in Rocq", true).
-init todo(2, "Prove that every tick terminates", true).
-init todo(3, "Prove the server answers every request exactly once", true).
-init todo(4, "Spin up a web app", false).
+state  todo(id: int, title: str, done: bool) {
+  key id.
+  always title != "" && len(title) <= 200.
+  // Across ticks: a todo's title never changes, and a new todo's title is
+  // exactly what was submitted, by the request that names it.
+  always next todo(id, title, _) || form(id, "title", title).
+  // A todo stays until a rule deletes it. When one tick both updates and
+  // deletes a todo (the checker cannot see that a toggle and a clear never
+  // come in one tick), the delete wins.
+  keep.
+  prefer delete.
+  init (1, "Formalize the core calculus in Rocq", true).
+  init (2, "Prove that every tick terminates", true).
+  init (3, "Prove the server answers every request exactly once", true).
+  init (4, "Spin up a web app", false).
+}
 
 // ---------- reading ----------
 
@@ -97,14 +103,10 @@ target(a, id) :-
 view cleared(id: int)
 cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
 
-// Toggled todos flip, deleted and cleared ones go, and the rest are kept.
-// (The checker cannot see that a toggle and a clear never come in one tick,
-// so the program says which wins: a deleted todo is not also toggled.)
+// Toggled todos flip, and deleted and cleared ones go (todo's block keeps the rest).
 update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
 delete todo(id, _, _) :- target("delete", id).
 delete todo(id, _, _) :- cleared(id).
-prefer delete todo.
-keep todo.
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

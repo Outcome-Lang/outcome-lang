@@ -44,6 +44,12 @@ exception Error of pos * string
 
 let error pos fmt = Printf.ksprintf (fun msg -> raise (Error (pos, msg))) fmt
 
+(* Warnings of the last compile: the program means what it says, but says it
+   in a way that is discouraged. [Elab.compile] resets them. *)
+let warnings : (pos * string) list ref = ref []
+
+let warn pos fmt = Printf.ksprintf (fun msg -> warnings := (pos, msg) :: !warnings) fmt
+
 type sty =
   | TyInt
   | TyStr
@@ -146,7 +152,7 @@ type decl =
   | DLimit of string * int * pos (* [limit todo 1000.]: the state holds at most 1000 todo facts *)
   | DAnswers of string * string * (string * string) list * pos
   | DAnswersElse of string * string * (string * string) list * head * pos
-      (* [answers request(rid) by response(rid), redirect(rid) else response(rid, 404, ...).]:
+      (* [answers request(rid) by response(rid) || redirect(rid) else response(rid, 404, ...).]:
          the default answer; [Elab.answers_else] turns it into ordinary declarations *)
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl

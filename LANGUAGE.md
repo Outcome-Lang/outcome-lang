@@ -11,81 +11,95 @@ response and of the next state, and the verified core computes it.
 ## Writing a server: start here
 
 Most programs are HTTP servers, and this shape proves as written: every request
-answered, one reply each, keys and properties of the state. Start from it.
+answered, one reply each, keys and properties of the state. Start from it. (It is
+[examples/notes/server.ol](examples/notes/server.ol).)
 
 ```
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 output redirect(rid: int, location: str)
-key response(rid).
 
 // A note's text: checked where a note is made, and then proved of every note.
 refine Text = str where length(value) > 0 && length(value) <= 280.
-state note(id: int, text: Text, pinned: bool)
-key note(id).
-keep note.
+state note(id: int, text: Text, pinned: bool) {
+  key id.
+  keep.
+}
 
-// Each route is a view of the requests it decodes: home(rid), create(rid, text),
-// pin(rid, id), remove(rid, id). A request of a route's shape whose values do not
-// decode is create#bad(rid) (and so on); a request of no route's shape is unrouted(rid).
-// The compiler proves each of them gets a reply.
-route GET "/" => home.
-route POST "/notes" form(text: Text) => create.
-route POST "/notes/{id: int}/pin" => pin.
-route POST "/notes/{id: int}/delete" => remove.
+// Each route block holds the rules for the requests it decodes: rid and the
+// path's and form's values are known in every rule inside it. A bad: rule is for
+// a request of the route's shape whose values do not decode, and otherwise for a
+// request of no route's shape. The compiler proves each request gets one reply.
 
 fn page(rows: list<(int, str)>) =
   "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
   ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
 
-// GET /: a collect has no fact when there is nothing to collect, so the empty page is
-// its own rule.
+// The rows of the home page, one per note. home(rid) is the view of GET / requests,
+// named by `as home` on the route below.
 view rows(rid: int, rows: list<(int, str)>)
 rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
   home(rid), note(id, t, p).
-response(rid, 200, "text/html; charset=utf-8", page(rs)) :- home(rid), rows(rid, rs).
-response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- home(rid), not rows(rid, _).
 
-// POST /notes: the new note's id is the request's id, which no note has yet.
-add note(rid, t, false) :- create(rid, t).
-redirect(rid, "/") :- create(rid, _).
-response(rid, 400, "text/plain; charset=utf-8", "invalid note") :- create#bad(rid).
+// GET /: a collect has no fact when there is nothing to collect, so the empty page
+// is its own rule.
+route GET "/" as home {
+  response(rid, 200, "text/html; charset=utf-8", page(rs))                :- rows(rid, rs).
+  response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- not rows(rid, _).
+}
 
-// POST /notes/ID/pin and /notes/ID/delete
-update note(id, t, !p) :- pin(_, id), note(id, t, p).
-redirect(rid, "/") :- pin(rid, id), note(id, _, _).
-response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin(rid, id), not note(id, _, _).
-response(rid, 404, "text/plain; charset=utf-8", "no such note") :- pin#bad(rid).
+// The new note's id is the request's id, which no note has yet.
+route POST "/notes" form(text: Text) {
+  add note(rid, text, false).
+  redirect(rid, "/").
+  bad: response(rid, 400, "text/plain; charset=utf-8", "invalid note").
+}
 
-delete note(id, _, _) :- remove(_, id).
-redirect(rid, "/") :- remove(rid, id), note(id, _, _).
-response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove(rid, id), not note(id, _, _).
-response(rid, 404, "text/plain; charset=utf-8", "no such note") :- remove#bad(rid).
+route POST "/notes/{id: int}/pin" {
+  update note(id, t, !p) :- note(id, t, p).
+  redirect(rid, "/")                                              :- note(id, _, _).
+  response(rid, 404, "text/plain; charset=utf-8", "no such note") :- not note(id, _, _).
+  bad: response(rid, 404, "text/plain; charset=utf-8", "no such note").
+}
+
+route POST "/notes/{id: int}/delete" {
+  delete note(id, _, _).
+  redirect(rid, "/")                                              :- note(id, _, _).
+  response(rid, 404, "text/plain; charset=utf-8", "no such note") :- not note(id, _, _).
+  bad: response(rid, 404, "text/plain; charset=utf-8", "no such note").
+}
 
 // Anything else: 404, or 405 for a method no route uses. The method test is a view, read
 // once with not and once without, so the checker sees the two rules never meet.
 view odd_method(rid: int)
 odd_method(rid) :- request(rid, m, _), m != "GET", m != "POST".
-response(rid, 404, "text/plain; charset=utf-8", "not found") :- unrouted(rid), not odd_method(rid).
-response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- unrouted(rid), odd_method(rid).
+otherwise {
+  response(rid, 404, "text/plain; charset=utf-8", "not found")          :- not odd_method(rid).
+  response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- odd_method(rid).
+}
 ```
 
 What makes it prove:
 
 - **Declare the platform's relations** you use (`input request(...)`, `output
   response(...)`, ...; the table is in "The HTTP platform"). They exist only when declared.
-- **One `route` per endpoint.** A route decodes a request into a view of its values
-  (`pin(rid, id)`), a `#bad` view for one whose values do not decode (with the route's
-  `str` path values: `add#bad(rid, name)` for `/items/{name: str}/add/{n: int}`, so a
-  reply can still look the item up), and `unrouted` for the rest, and the compiler proves
-  each gets a reply. Do not also write `answers request(...)`: the routes' answers say it. Reply rules that read different
-  routes' views are proved never to answer one request twice. Matching `segment(rid, 0,
-  "notes")` by hand instead leaves that proof to you: each reply rule must then restate
-  its whole route, since a rule that reads a view sees only the view's columns.
-- **`add`, `update`, `delete` and `keep`** for keyed state: no `next` rules to write,
-  and the key proves from their shape. A new entity's id is the request's `rid`.
+- **One `route` block per endpoint** ("Blocks" below). A route decodes a request into
+  its values: in its block `rid`, the path's `{name: type}` values and the form's fields
+  are known in every rule. `bad:` is for a request of the route's shape whose values do
+  not decode (only `rid` and the path's `str` values are known there, so a reply can
+  still look up what it names), and `otherwise { }` for a request of no route's shape.
+  The compiler proves each gets a reply. Do not also write `answers request(...)`: the
+  routes' answers say it. Rules of different routes are proved never to answer one
+  request twice. Matching `segment(rid, 0, "notes")` by hand instead leaves that proof to
+  you: each reply rule must then restate its whole route, since a rule that reads a view
+  sees only the view's columns.
+- **`add`, `update`, `delete`, and `keep` in the state's block,** for keyed state: no
+  `next` rules to write, and the key proves from their shape. A new entity's id is the
+  request's `rid`.
 - **A `refine`d type** for checked input (`Text`): the property holds of every column of
   that type, proved.
 - **The empty case of a `collect` is its own rule** (`not rows(rid, _)`).
@@ -95,9 +109,9 @@ What makes it prove:
   n), n >= cap.` for 409, plus `not room(name, _, _)` for 404. Write the split as
   conditions on the same pattern (`ticket(id, _, s), s == Open` and `ticket(id, _, s), s
   != Open`), not as a constant in one rule and a condition in the other.
-- **405 through a view read with and without `not`** (`odd_method`): a rule reading
-  `unrouted(rid), request(rid, m, _), m != "GET"` does not prove, since the checker does
-  not relate `unrouted(rid)` to the request it stands for.
+- **405 through a view read with and without `not`** (`odd_method`): a rule in
+  `otherwise` reading `request(rid, m, _), m != "GET"` does not prove, since the checker
+  does not relate the unrouted request to the request it stands for.
 - **`some(n) = int(s)`** to read a number from text yourself (routes do it for
   `{id: int}`): `int(s)` is `none` unless `s` is a number written plainly.
 
@@ -149,7 +163,9 @@ view   item(id: int, html: str)                    // derived inside a tick
 output response(rid: int, status: int, ctype: str, body: str)  // read by the platform
 ```
 
-A declaration may end with `.` like a rule does (`state todo(id: int, title: str, done: bool).`).
+A declaration may end with `.` like a rule does (`state todo(id: int, title: str, done: bool).`),
+and may be followed by a block of what is true of the relation (`state todo(id: int, title:
+str, done: bool) { key id. keep. }`; "Blocks", under "Rules").
 
 Types: `int`, `str`, `bool`, `unit`, `list<T>`, tuples `(T, U)`, records, enums and
 `option<T>`. Longer tuples nest to the right: `(a, b, c)` is `(a, (b, c))`, so its parts
@@ -244,6 +260,127 @@ Body literals:
 | `html = "<li>" ++ t` | bind a new name to a value |
 | `some(n) = int(s)` | `int(s)` is `some(v)`: bind `n` to `v` (no solution if it is `none`) |
 | `t != ""` | a condition |
+| `pin(rid, id) \|\| star(rid, id)` | either fact matches (see "Combining facts" below) |
+| `todo(id, t, d) && d` | the same as `todo(id, t, d), d` |
+| `not (owns(p, t), banned(t))` | no values make the group hold (here: `p` owns nothing banned) |
+
+### Combining facts: `&&`, `||` and `not`
+
+A literal can combine facts, and conditions, with `&&`, `||`, `not` and parentheses,
+the operators conditions already use:
+
+```
+ok(x)     :- a(x) || b(x), c(x).                 // a or b, and c
+ok(x)     :- a(x) && c(x) || b(x) && c(x).       // && binds tighter than ||
+ok(x)     :- (a(x), c(x)) || (b(x), x > 3).      // a comma inside parentheses is &&
+clean(p)  :- owner(p), not (owns(p, t), banned(t)).   // p owns nothing banned
+quiet(x)  :- c(x), not (a(x) || b(x)).           // neither a nor b
+```
+
+- **`&&` is the comma.** Between literals the comma binds loosest, so `a(x), b(x) ||
+  c(x)` is `a(x), (b(x) || c(x))`; inside a literal `&&` binds tighter than `||`, as for
+  values. (Prolog reads `a, b ; c` the other way, as `(a, b) ; c`; write `a(x) && b(x) ||
+  c(x)` for that.)
+- **Variables bind left to right**, as in any body, and each side of an `||` must bind
+  the variables the rest of the rule reads: `o(y) :- a(x) || b(y).` is a compile error
+  naming `y`.
+- **A part that names no facts stays one condition**: `c(x), x < 2 || x > 3` tests `x`.
+- **`not`** of one fact is the negated literal of the table; `not (A || B)` is `not A,
+  not B`; `not` of a group holds when no values make the whole group hold. The group's
+  variables that are bound earlier in the rule are fixed; the others (`t` above) range
+  over anything. `!` stays for conditions: `!a(x)` is a compile error that suggests
+  `not`, and `not (x > 3)` one that suggests `!`.
+- Facts combine only through `&&`, `||`, `not` and parentheses: a fact inside an `if`, or
+  as another fact's argument, is a compile error.
+
+The compiler turns these into the rules you would otherwise write, before anything is
+checked, so what is proved and how does not change:
+
+- a rule whose body has alternatives becomes one rule per alternative (an `update`, one
+  update each), and `key`, `answers` and properties are proved over those rules. A rule
+  has at most 64 alternatives;
+- `not` of a group reads a view `HEAD#notN` made of the group, whose columns are the
+  group's variables bound before the `not` (when the group does not bind them itself,
+  the view's rules start with the literals before it);
+- a head with `collect` or an aggregate reads a view `HEAD#orN` of the alternatives, so
+  it still makes one group fact: `n(count()) :- a(x) || b(x).` counts the distinct `x`
+  in either.
+
+Messages and `ol check --report` name these views.
+
+### Blocks: an event's rules, a relation's outcomes
+
+Two kinds of block keep things that belong together in one place. Both are written out
+into the flat declarations they stand for before anything is checked, so a program
+means and proves the same either way, and the flat forms stay. (Design:
+[research_notes/blocks.md](research_notes/blocks.md).)
+
+**An event block**, `on A { rules }`, holds the rules for each `A` fact: a message, a
+clock tick, a request. Each rule inside gets `A` first in its body, so `A`'s names are
+known in all of them, like a function's parameters:
+
+```
+on say(rid, conn, room, text) {
+  add line(room, rid, text) :- member(conn, room).
+  heard(rid, c, room, text) :- member(c, room).
+  nope(rid, conn, "join the room first") :- not member(conn, room).
+}
+```
+
+is
+
+```
+add line(room, rid, text) :- say(rid, conn, room, text), member(conn, room).
+heard(rid, c, room, text) :- say(rid, conn, room, text), member(c, room).
+nope(rid, conn, "join the room first") :- say(rid, conn, room, text), not member(conn, room).
+```
+
+- `A` is one fact of a declared relation, with names, `_` or constants as arguments.
+- A rule inside names `A`'s names to mean `A`'s values (they join); its other names are
+  its own, as anywhere. A rule with no condition of its own is written without `:-`
+  (`redirect(rid, "/").` holds for every `A`).
+- Heads are written in full: the block adds nothing to them.
+- Only rules go inside (`next` rules, `add`, `update`, `upsert`, `delete`), and blocks do
+  not nest.
+- **The rules of a block do not run in order**, any more than other rules do: they hold
+  together, with every other rule of the program, in each tick.
+
+A **route block** (`route GET "/" { ... }`) is an event block on the route's requests,
+with a case for those whose values do not decode; see "Routes".
+
+**A relation block** follows a relation's declaration and holds what is true of it:
+
+```
+state note(id: int, owner: str, text: str) {
+  key id.
+  always owner != "" && len(text) <= 500.
+  always next note(id, owner, text) || written(id, owner, text).
+  keep.
+  limit 10000.
+  init (1, "ada", "welcome").
+}
+```
+
+Each line is the declaration it stands for, with the relation's name filled in:
+
+| in the block of `R(c1, ..., cn)` | stands for |
+|---|---|
+| `key a, b.` / `key ().` | `key R(a, b).` / `key R().` |
+| `checked key a.` | `checked key R(a).` |
+| `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
+| `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
+| `limit N.` | `limit R N.` |
+| `share.` / `share to V by c.` | `share R.` / `share R to V by c.` |
+| `partition by c.` | `partition R by c.` |
+| `own by T(k).` / `own (c) by T(k).` | `own R(k) by T(k).` / `own R(c) by T(k).` |
+| `answers c by A(d) \|\| B(e).` | `answers R(c) by A(d) \|\| B(e).` |
+| `foreign c references T(d).` / `promise c => next T(d).` | `foreign R(c) references T(d).` / `promise R(c) => next T(d).` |
+| `always COND.` / `always next COND.` | `always R(c1, ..., cn) => COND.` / `always next R(c1, ..., cn) => COND.` |
+| `init (v1, ..., vn).` | `init R(v1, ..., vn).` |
+
+In a property the relation's column names are its names, as in `always note(id, owner,
+text) => ...` written out; to name them otherwise, write the flat `always`. A relation
+block holds no rules.
 
 Nothing persists by accident: state is exactly what the `next` rules derive. Keeping,
 updating and deleting are all rules:
@@ -826,17 +963,22 @@ decision procedure and the same `always` facts as above (`theories/Temporal.v`,
 ```
 key todo(id).                                    // at most one todo per id
 key response(rid).                               // at most one response per request
-answers request(rid) by response(rid), redirect(rid).   // every request is answered
+answers request(rid) by response(rid) || redirect(rid).   // every request is answered
 ```
 
-`key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d), ...` says
-every `S` fact of a tick has a fact of one of the targets in the same tick with the same
-value in that column.
+In the relations' blocks ("Blocks"), the same reads `state todo(...) { key id. }`,
+`output response(...) { key rid. }` and `input request(...) { answers rid by
+response(rid) || redirect(rid). }`.
+
+`key R(cols)` says no two `R` facts agree on `cols`. `answers S(c) by T(d) || U(e) ...`
+says every `S` fact of a tick has a fact of one of the targets in the same tick with the
+same value in that column. (A comma between the targets, the older spelling, still works
+but is a warning: next to rule bodies it reads as "and".)
 
 **A default answer.** `answers ... else` names the fact for a request no rule answers:
 
 ```
-answers request(rid) by response(rid), redirect(rid)
+answers request(rid) by response(rid) || redirect(rid)
   else response(rid, 404, "text/plain; charset=utf-8", "not found").
 ```
 
@@ -905,8 +1047,8 @@ the report lists them, and says "anyone who sends the request" when there are no
 ```
 requirements (proved, checked on every tick, or NOT DECLARED):
   state todo: retention: keep (proved: ...); key todo(id): proved; an update and a delete of one key: prefer delete; properties: line 23, proved: ...
-  route POST /toggle/{id: TodoId} => toggle: answers toggle(rid) by response(rid), redirect(rid): proved; malformed: ...: proved; who may run it: no property stated (anyone who sends the request)
-  requests of no route's shape: answers unrouted(rid) by response(rid), redirect(rid): proved
+  route POST /toggle/{id: TodoId} => toggle: answers toggle(rid) by response(rid) || redirect(rid): proved; malformed: ...: proved; who may run it: no property stated (anyone who sends the request)
+  requests of no route's shape: answers unrouted(rid) by response(rid) || redirect(rid): proved
   output response: key response(rid): proved
 ```
 
@@ -991,7 +1133,7 @@ When the proof fails, `ol check` names a request no rule answers. For an earlier
 of the epochs tracker, which had no 405 rule:
 
 ```
-not proved, checked on every tick instead: answers request(rid) by response(rid), redirect(rid)
+not proved, checked on every tick instead: answers request(rid) by response(rid) || redirect(rid)
   no rule answers a request where: method != "POST", method != "GET"
 ```
 
@@ -1182,48 +1324,76 @@ always removed(rid, id, owner) => viewer(rid, owner) && note(id, owner, _).
 
 ### Routes
 
-A route decodes a request into a command:
+A route decodes a request into its values, and its block holds the rules for those
+requests:
 
 ```
 newtype TodoId = int.
 refine Title = str where len(value) > 0 && len(value) <= 200.
-route POST "/add" form(title: Title) => add.
-route POST "/toggle/{id: TodoId}" => toggle.
-route GET "/" => home.
+
+route POST "/add" form(title: Title) {
+  add todo(TodoId(rid), title, false).
+  redirect(rid, "/").
+  bad: response(rid, 400, "text/plain", "a title is 1 to 200 characters").
+}
+
+route POST "/toggle/{id: TodoId}" {
+  update todo(id, t, !d)                           :- todo(id, t, d).
+  redirect(rid, "/")                               :- todo(id, _, _).
+  response(rid, 404, "text/plain", "no such todo") :- not todo(id, _, _).
+  bad: response(rid, 400, "text/plain", "bad request").
+}
+
+otherwise {
+  response(rid, 404, "text/plain", "not found").
+}
 ```
 
-Each makes a view named after it, with the request's `rid` and the decoded values
-(`toggle(rid, id)`), for a request of its method and path whose values decode: an `int`
-is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any segment, and
-a newtype or refinement its base, with the refinement's condition. The view
-`toggle#bad(rid)` holds a request of its method and shape whose values do not (a missing
-form field, a value that is not an int, a title too long), and `unrouted(rid)` a request
-of no route's shape (another path, or another method). A `#bad` fact also carries the
-route's `str` path values, which decode from any segment, so a reply can look up what the
-request names before saying what was wrong with it:
+A request of the route's method and path whose values decode is one of its requests:
+an `int` is its own decimal text (`int(s)`, so `/toggle/007` is not `7`), a `str` any
+segment, and a newtype or refinement its base, with the refinement's condition. In the
+block, `rid`, the path's `{name: type}` values and the form's fields are known in every
+rule, decoded.
 
-```
-route POST "/items/{name: str}/add/{n: int}" => add.
-response(rid, 404, "text/plain", "no such item") :- add#bad(rid, name), not item(name, _).
-response(rid, 400, "text/plain", "invalid amount") :- add#bad(rid, name), item(name, _).
-```
+- **`bad:`** (one rule) or **`bad { ... }`** (several) is for a request of the route's
+  method and shape whose values do not decode: a missing form field, a value that is not
+  an int, a title too long. Only `rid` and the path's `str` values, which decode from any
+  segment, are known there, so a reply can still look up what the request names:
+
+  ```
+  route POST "/items/{name: str}/add/{n: int}" {
+    update item(name, q + n) :- item(name, q).
+    response(rid, 404, "text/plain", "no such item") :- not item(name, _).
+    bad {
+      response(rid, 404, "text/plain", "no such item")   :- not item(name, _).
+      response(rid, 400, "text/plain", "invalid amount") :- item(name, _).
+    }
+  }
+  ```
+
+  Naming another of the route's values there is a compile error that says it did not
+  decode. A route with nothing to decode has no `bad`.
+- **`otherwise { ... }`** is for a request of no route's shape (another path, or another
+  method).
+- Rules are a route's own as in any event block ("Blocks"): heads are written in full,
+  and the rules of a block hold together with every other rule.
+
+Behind a route block is a view of its requests, with the request's `rid` and the decoded
+values, and a `#bad` view: `route_post_toggle_id(rid, id)` and
+`route_post_toggle_id#bad(rid)`, named after the method and path; `unrouted(rid)` is
+`otherwise`'s. Rules elsewhere can read them, and `route POST "/toggle/{id: TodoId}" as
+toggle { ... }` names the view `toggle` (and `toggle#bad`) instead. A route can also be
+declared on its own, `route POST "/toggle/{id: TodoId}" => toggle.`, with its rules written
+at the top level reading `toggle(rid, id)`, `toggle#bad(rid)` and `unrouted(rid)`; that is
+what a route block is written out to.
 
 Each route's view has the keys `rid` and `()` (at most one fact a tick, since a tick has
-one request), proved; so `update item(name, q + n) :- add(_, name, n), item(name, q).`
+one request), proved; so `update item(name, q + n) :- item(name, q).` in the route's block
 proves its key. When the program declares its replies (`output response(...)`, and
-`redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid),
+`redirect` if it has one), the compiler adds `answers toggle(rid) by response(rid) ||
 redirect(rid).` for each route's view, its `#bad` view (when it has a value to decode)
-and `unrouted`, proved like any:
-
-```
-redirect(rid, "/") :- toggle(rid, id), todo(id, _, _).
-response(rid, 404, "text/plain", "no such todo") :- toggle(rid, id), not todo(id, _, _).
-response(rid, 400, "text/plain", "bad request") :- toggle#bad(rid).
-response(rid, 404, "text/plain", "not found") :- unrouted(rid).
-```
-
-So every command, every malformed request and every unknown route has its reply, and
-the compiler says which one is missing. A route reads `request`, `segment` and (with
+and `unrouted`, proved like any. So every command, every malformed request and every
+unknown route has its reply, and the compiler says which one is missing. A route reads `request`, `segment` and (with
 `form(...)`) `form`, which the program declares as inputs. `runtime/test/route_checks.ml`
 sends requests of every kind through one.
 
@@ -1270,7 +1440,15 @@ to client placed(x: int, y: int, z: int, kind: int).
 A `from client` message is an input relation `set(rid: int, conn: int, x: int, ...)`.
 It has one fact per well-formed message the client sends. A `to client` message is an
 output relation `placed(rid: int, conn: int, ...)`, and each of its facts is sent to
-connection `conn`. Fields are `int`, `str` or `bool`.
+connection `conn`. Fields are `int`, `str` or `bool`. An `on` block ("Blocks") holds a
+message's rules together:
+
+```
+on set(rid, conn, x, y, z, kind) {
+  upsert cell(x, y, z, kind) :- player(conn, _).
+  placed(rid, c, x, y, z, kind) :- player(c, _).
+}
+```
 
 On the wire a message is its name, then each field after one space:
 - an integer in canonical decimal (`-12`, never `012` or `-0`);
@@ -1599,7 +1777,7 @@ core: properties (props_ok checks each of the program's, and assumes the others)
 core: keys, proved (tick_keys)
   key todo(id)
 core: answers, proved (tick_answers)
-  answers request(rid) by response(rid), redirect(rid)
+  answers request(rid) by response(rid) || redirect(rid)
 core: rules
   # line 102
   next todo(id, t, d) :- todo(id, t, d), not touched(id).

@@ -186,8 +186,12 @@ let tokenize (src : string) : (token * pos) array =
           if c = '\\' then
             error p "a backslash outside a string: the string before it probably ended early. \
                      Inside \"...\" write \\\" for a quote, or use single quotes: '<a href=\"/x\">'"
-          else if c = '{' || c = '}' then
-            error p "unexpected %C: ol has no braces outside page { ... } templates" c
+          else if c = '{' || c = '}' then begin
+            (* blocks: on a(x) { ... }, route ... { ... }, state r(...) { ... }
+               (research_notes/blocks.md) *)
+            incr i;
+            emit (SYM (String.make 1 c)) p
+          end
           else error p "unexpected character %C" c
     end
   done;

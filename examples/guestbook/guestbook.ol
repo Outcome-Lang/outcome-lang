@@ -10,18 +10,21 @@
 use "std/ratelimit.ol" as per_name with attempt = by_name, limit = 3, window = 60000.
 use "std/ratelimit.ol" as overall with attempt = by_all, limit = 20, window = 10000.
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  form(rid: int, key: str, value: str)
 input  time(rid: int, ms: int)
-output response(rid: int, status: int, ctype: str, body: html)
+output response(rid: int, status: int, ctype: str, body: html) {
+  key rid.
+}
 output redirect(rid: int, location: str)
 
-state entry(id: int, name: str, text: str)
-key entry(id).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
-
-always entry(id, name, text) => name != "" && len(name) <= 40 && text != "" && len(text) <= 500.
+state entry(id: int, name: str, text: str) {
+  key id.
+  always name != "" && len(name) <= 40 && text != "" && len(text) <= 500.
+  keep.
+}
 
 view signing(rid: int, name: str, text: str)
 signing(rid, n, t) :-
@@ -38,7 +41,6 @@ view accepted(rid: int, name: str, text: str)
 accepted(rid, n, t) :- signing(rid, n, t), per_name.allowed(rid, n), overall.allowed(rid, "all").
 
 add entry(rid, n, t) :- accepted(rid, n, t).
-keep entry.
 
 redirect(rid, "/") :- request(rid, "POST", "/sign"), accepted(rid, _, _).
 response(rid, 429, "text/plain; charset=utf-8", "too many signatures; try again in a minute\n") :-

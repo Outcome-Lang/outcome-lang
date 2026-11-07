@@ -5,12 +5,16 @@
 // back as an event of its own, a tick later, and is kept with the note.
 // GET / lists the notes.
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  tick(rid: int)
 input  time(rid: int, ms: int)
 input  clock(rid: int)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 output redirect(rid: int, location: str)
 
 extern counter = "python3 wordcount.py".
@@ -21,13 +25,13 @@ input  counted(rid: int, id: int, words: int) from counter
 // the verified Platform.inputs_of), so the rules below can rely on it.
 always counted(rid, id, words) => words >= 0 && words <= 100000.
 
-state note(id: int, text: str)
-state words(id: int, n: int)
-key note(id).
-key words(id).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
-always words(id, n) => n >= 0 && n <= 100000.
+state note(id: int, text: str) {
+  key id.
+}
+state words(id: int, n: int) {
+  key id.
+  always n >= 0 && n <= 100000.
+}
 
 // a new note, named by the tick that made it, goes to the counter too
 view posted(rid: int, text: str)
@@ -44,11 +48,13 @@ next words(id, n) :- words(id, n).
 // A note waits for its count at most 10 seconds; after that it is marked
 // uncounted (the counter may be slow, or gone). Proved below: every note
 // waiting for a count gets one, or is marked, by 10 s after it was posted.
-state waiting(id: int, since: int)
-state uncounted(id: int)
-key waiting(id).
-key uncounted(id).
-always waiting(id, since) => since >= 0.
+state waiting(id: int, since: int) {
+  key id.
+  always since >= 0.
+}
+state uncounted(id: int) {
+  key id.
+}
 
 // the time, in milliseconds (a tick's id only names it)
 view now(t: int)
