@@ -10,11 +10,13 @@
    and the final memory must agree. Every module is also checked with
    `wasm-tools validate` when it is on PATH.
 
-   The engine is an external batch runner (WASMSUB_ENGINE, a command taking a
-   directory; default `python3 wasmsub_engine.py` when the `wasmtime` Python
-   package is importable). With no engine available, the encoder and the
-   semantics still run on every program (each must encode, instantiate and
-   not get stuck) and the differential part is reported as skipped.
+   The engine is wasmtime through runtime/wasmrt (ol-dev:wasmrt). Each
+   module exports [run : () -> ()], which calls the generated entry function
+   on fixed arguments and stores its results and every global into memory,
+   so the whole outcome is compared through memory. Built without wasmtime,
+   the encoder and the semantics still run on every program (each must
+   encode, instantiate and not get stuck) and the differential part is
+   reported as skipped.
 
    WASMSUB_ROUNDS (default 2000) programs, seed WASMSUB_SEED. A disagreement
    prints the program and exits 1. *)
@@ -41,6 +43,8 @@ let pick_w (l : (int * 'a) list) =
 let z = Z.of_int
 let p2 n = Z.shift_left Z.one n
 let page = 65536
+let res_base = 4096
+let glob_base = 4160
 
 (* ---------- constants ---------- *)
 
@@ -307,16 +311,29 @@ let gen_module () =
   let data = List.init (rand 3) (fun _ ->
     let off = rand 250 in
     { d_offset = z off; d_bytes = List.init (rand 24) (fun _ -> Char.chr (rand 256)) }) in
-  let exports =
-    ("run", EFunc (nf - 1)) :: ("mem", EMem)
-    :: List.mapi (fun i _ -> (Printf.sprintf "g%d" i, EGlobal i)) (Array.to_list globals) in
+  (* The exported entry [run : () -> ()] calls the last function on random
+     arguments and stores its results at [res_base] and every global at
+     [glob_base], so the whole outcome is in memory (the engine's interface
+     has i32/i63 values only, and one result). *)
+  let entry = nf - 1 in
+  let es = sigs.(entry) in
+  let args = List.map (fun t -> (t, const_z t)) es.params in
+  let nres = List.length es.results in
+  let wrapper =
+    List.map (fun (t, v) -> IConst (t, v)) args @ [ICall entry]
+    @ List.rev (List.mapi (fun i _ -> ILocalSet i) es.results)
+    @ List.concat (List.mapi (fun i t -> [IConst (I32, z (res_base + 8 * i)); ILocalGet i; IStore (t, None, Z.zero)]) es.results)
+    @ List.concat (List.mapi (fun i (t, _) -> [IConst (I32, z (glob_base + 8 * i)); IGlobalGet i; IStore (t, None, Z.zero)])
+                     (Array.to_list globals)) in
+  ignore nres;
+  let funcs = funcs @ [ { fn_params = []; fn_results = []; fn_locals = es.results; fn_body = wrapper } ] in
+  let exports = [ ("run", EFunc nf); ("memory", EMem) ] in
   let m = {
     wm_funcs = funcs;
     wm_globals = Array.to_list (Array.map (fun (t, mu) -> { gl_type = t; gl_mut = mu; gl_init = const_z t }) globals);
     wm_mem_min = Z.one; wm_mem_max = Some (z maxp); wm_data = data; wm_exports = exports;
   } in
-  let args = List.map (fun t -> (t, const_z t)) sigs.(nf - 1).params in
-  (m, nf - 1, args)
+  (m, nf, [])
 
 (* ---------- printing (for disagreements) ---------- *)
 
@@ -391,7 +408,6 @@ type expect =
   | ESkip                                   (* out of fuel *)
 
 let canon = function V32 v -> Z.erem v (p2 32) | V64 v -> Z.erem v (p2 64)
-let canon_t t v = Z.erem v (p2 (match t with I32 -> 32 | I64 -> 64))
 
 let semantics (m, k, args) =
   match instantiate m with
@@ -412,18 +428,8 @@ let bytes_of_chars cs =
   List.iteri (Bytes.set b) cs; Bytes.to_string b
 
 let write_file path s = let oc = open_out_bin path in output_string oc s; close_out oc
-let read_file path = let ic = open_in_bin path in let s = really_input_string ic (in_channel_length ic) in close_in ic; s
 
 let have cmd = Sys.command (Printf.sprintf "command -v %s > /dev/null 2>&1" cmd) = 0
-
-let engine_cmd () =
-  match Sys.getenv_opt "WASMSUB_ENGINE" with
-  | Some c when c <> "" -> Some c
-  | _ ->
-      let py = Filename.concat (Filename.dirname Sys.argv.(0)) "wasmsub_engine.py" in
-      let py = if Sys.file_exists py then py else "wasmsub_engine.py" in
-      if have "python3" && Sys.command "python3 -c 'import wasmtime' > /dev/null 2>&1" = 0
-      then Some ("python3 " ^ Filename.quote py) else None
 
 let tmpdir () =
   let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "wasmsub_agrees_%d_%d" (Unix.getpid ()) seed) in
@@ -436,10 +442,7 @@ let fail_case m expect_s got_s =
 let show_expect = function
   | ESkip -> "out of fuel"
   | ETrap -> "trap"
-  | ENormal (vs, gs, mem) ->
-      Printf.sprintf "ok results [%s] globals [%s] pages %s"
-        (String.concat " " (List.map Z.to_string vs)) (String.concat " " (List.map Z.to_string gs))
-        (Z.to_string mem.mem_pages)
+  | ENormal (_, _, mem) -> Printf.sprintf "ok, pages %s" (Z.to_string mem.mem_pages)
 
 let () =
   let cases = Array.init rounds (fun _ -> gen_module ()) in
@@ -451,71 +454,61 @@ let () =
   let count p = Array.fold_left (fun a e -> if p e then a + 1 else a) 0 expects in
   Printf.printf "wasmsub: %d programs (%d normal, %d trap, %d out of fuel)\n%!" rounds
     (count (function ENormal _ -> true | _ -> false)) (count (( = ) ETrap)) (count (( = ) ESkip));
-  let dir = tmpdir () in
-  Array.iteri (fun i bs -> write_file (Filename.concat dir (Printf.sprintf "c%d.wasm" i)) bs) encoded;
   (if have "wasm-tools" then begin
+     let dir = tmpdir () in
      Array.iteri (fun i (m, _, _) ->
        let f = Filename.concat dir (Printf.sprintf "c%d.wasm" i) in
+       write_file f encoded.(i);
        if Sys.command ("wasm-tools validate " ^ Filename.quote f) <> 0 then begin
          Printf.printf "wasm-tools validate rejected:\n%s\n" (pp_module m); exit 1 end) cases;
+     ignore (Sys.command ("rm -rf " ^ Filename.quote dir));
      Printf.printf "wasmsub: wasm-tools validate accepted all %d modules\n%!" rounds
    end else print_endline "wasmsub: wasm-tools not found; validation skipped");
-  match engine_cmd () with
-  | None -> print_endline "wasmsub: no wasmtime engine (WASMSUB_ENGINE unset, python3 -c 'import wasmtime' fails); differential part skipped"
-  | Some cmd ->
-      let man = Buffer.create 4096 in
-      Array.iteri (fun i (_, _, args) ->
-        Buffer.add_string man (Printf.sprintf "c%d c%d.wasm %d" i i (List.length args));
-        List.iter (fun (t, v) -> Buffer.add_string man (Printf.sprintf " %s %s" (s_vt t) (Z.to_string (signed t v)))) args;
-        Buffer.add_char man '\n') cases;
-      write_file (Filename.concat dir "manifest") (Buffer.contents man);
-      if Sys.command (cmd ^ " " ^ Filename.quote dir) <> 0 then (print_endline "wasmsub: engine runner failed"; exit 1);
-      let lines = String.split_on_char '\n' (read_file (Filename.concat dir "results")) |> List.filter (( <> ) "") in
-      let full = ref 0 in
-      List.iter (fun line ->
-        let ws = String.split_on_char ' ' line |> List.filter (( <> ) "") in
-        let id = List.hd ws in
-        let i = int_of_string (String.sub id 1 (String.length id - 1)) in
-        let (m, k, _) = cases.(i) in
-        let e = expects.(i) in
-        match List.tl ws, e with
-        | _, ESkip -> ()
-        | "error" :: _, _ -> fail_case m (show_expect e) line
-        | ["trap"], ETrap -> ()
-        | "ok" :: rest, ENormal (vs, gs, mem) ->
-            let rest = Array.of_list rest in
-            let nres = int_of_string rest.(0) in
-            let res = List.init nres (fun j -> Z.of_string rest.(1 + j)) in
-            let ng = int_of_string rest.(1 + nres) in
-            let gl = List.init ng (fun j -> Z.of_string rest.(2 + nres + j)) in
-            let fn = List.nth m.wm_funcs k in
-            let res = List.map2 canon_t fn.fn_results res in
-            let gl = List.map2 (fun g v -> canon_t g.gl_type v) m.wm_globals gl in
-            if res <> vs || gl <> gs then fail_case m (show_expect e) line;
-            let em = read_file (Filename.concat dir (id ^ ".mem")) in
-            let size = Z.to_int (mem_size mem) in
-            if String.length em <> size then
-              fail_case m (show_expect e) (Printf.sprintf "%s, memory of %d bytes" line (String.length em));
-            let check a =
-              let mine = mem.mem_bytes (z a) in
-              if mine <> em.[a] then
-                fail_case m (show_expect e)
-                  (Printf.sprintf "%s, memory differs at %d: WasmSub %d, wasmtime %d" line a (Char.code mine) (Char.code em.[a]))
-            in
-            (* every byte wasmtime has non-zero, and the windows the generator
-               addresses; the whole memory for one program in 25 *)
-            if i mod 25 = 0 then (incr full; for a = 0 to size - 1 do check a done)
-            else begin
-              String.iteri (fun a c -> if c <> '\000' then check a) em;
-              for a = 0 to min size 600 - 1 do check a done;
-              for a = 2048 to min size 2200 - 1 do check a done;
-              let p = ref page in
-              while !p <= size do
-                for a = max 0 (!p - 40) to min size (!p + 8) - 1 do check a done;
-                p := !p + page
-              done
-            end
-        | _, _ -> fail_case m (show_expect e) line) lines;
-      if List.length lines <> rounds then (Printf.printf "wasmsub: engine answered %d of %d\n" (List.length lines) rounds; exit 1);
-      Printf.printf "wasmsub: wasmtime agrees on all %d programs (%d memories compared in full)\n%!" rounds !full;
-      ignore (Sys.command ("rm -rf " ^ Filename.quote dir))
+  if not Wasmrt.available then
+    print_endline "wasmsub: built without wasmtime (Wasmrt.available is false); differential part skipped"
+  else begin
+    let full = ref 0 in
+    Array.iteri (fun i (m, _, _) ->
+      let e = expects.(i) in
+      let inst = match Wasmrt.compile encoded.(i) with
+        | Error msg -> fail_case m (show_expect e) ("compile error: " ^ msg)
+        | Ok md -> (match Wasmrt.instantiate md with
+                    | Error msg -> fail_case m (show_expect e) ("instantiate error: " ^ msg)
+                    | Ok inst -> inst) in
+      let f = match Wasmrt.func inst "run" ":" with
+        | Ok f -> f | Error msg -> fail_case m (show_expect e) ("no run: " ^ msg) in
+      let r = Wasmrt.call f [||] in
+      match r, e with
+      | _, ESkip -> ()
+      | None, ETrap -> ()
+      | None, ENormal _ -> fail_case m (show_expect e) ("trap: " ^ Wasmrt.last_error ())
+      | Some _, ETrap -> fail_case m (show_expect e) "ok"
+      | Some _, ENormal (_, _, mem) ->
+          let size = Z.to_int (mem_size mem) in
+          let esz = Wasmrt.mem_size inst in
+          if esz <> size then fail_case m (show_expect e) (Printf.sprintf "ok, memory of %d bytes" esz);
+          let em = match Wasmrt.read inst 0 size with Some s -> s | None -> fail_case m (show_expect e) "memory unreadable" in
+          let check a =
+            let mine = mem.mem_bytes (z a) in
+            if mine <> em.[a] then
+              fail_case m (show_expect e)
+                (Printf.sprintf "ok, memory differs at %d: WasmSub %d, wasmtime %d" a (Char.code mine) (Char.code em.[a]))
+          in
+          (* every byte wasmtime has non-zero, and the windows the generator
+             addresses (results and globals at 4096..4400, local dumps at
+             2048..2200); the whole memory for one program in 25 *)
+          if i mod 25 = 0 then (incr full; for a = 0 to size - 1 do check a done)
+          else begin
+            String.iteri (fun a c -> if c <> '\000' then check a) em;
+            for a = 0 to min size 600 - 1 do check a done;
+            for a = 2048 to min size 2200 - 1 do check a done;
+            for a = 4096 to min size 4400 - 1 do check a done;
+            let p = ref page in
+            while !p <= size do
+              for a = max 0 (!p - 40) to min size (!p + 8) - 1 do check a done;
+              p := !p + page
+            done
+          end) cases;
+    Printf.printf "wasmsub: wasmtime %s agrees on all %d programs (%d memories compared in full)\n%!"
+      Wasmrt.version rounds !full
+  end

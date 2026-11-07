@@ -120,14 +120,13 @@
  (deps (glob_files blowups/*.ol))
  (libraries oc_core zarith unix ollang olc))
 
-; WasmSub's semantics (extracted) against wasmtime on random programs, and
-; every encoded module through `wasm-tools validate` (each part runs when its
-; tool is available; see the header of wasmsub_agrees.ml).
+; WasmSub's semantics (extracted) against wasmtime (runtime/wasmrt) on random
+; programs, and every encoded module through `wasm-tools validate` (each part
+; runs when its tool is available; see the header of wasmsub_agrees.ml).
 (test
  (name wasmsub_agrees)
  (modules wasmsub_agrees)
- (libraries wasmsub_core zarith unix)
- (deps wasmsub_engine.py))
+ (libraries wasmsub_core zarith unix wasmrt))
 
 ; The Wasm backend's host codec (theories/WasmCodec.v) on random facts, and
 ; with wasmtime (ol-dev:wasmrt) the bindings: wasm-tools validate on the

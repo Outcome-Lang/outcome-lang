@@ -309,12 +309,12 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   tables, natural alignment; `None` for offsets or data offsets >= 2^32,
   memory limits > 65536 pages, `i32.load32`/`i32.store32`). Standalone
   extraction `extraction/ExtractWasmSub.v` -> `runtime/wasmsub/wasmsub_core.ml`.
-- `runtime/test/wasmsub_agrees.ml` (in `dune test`): random typed programs;
-  engine = external batch runner (`WASMSUB_ENGINE`, default
-  `runtime/test/wasmsub_engine.py` when the `wasmtime` Python package is
-  importable; to be switched to runtime/wasmrt's bindings when they land);
+- `runtime/test/wasmsub_agrees.ml` (in `dune test`): random typed programs,
+  run through runtime/wasmrt (wasmtime 37.0.3) in ol-dev:wasmrt; each module
+  exports `run : () -> ()` which calls the generated entry and stores its
+  results and globals in memory, so the outcome is compared through memory;
   `wasm-tools validate` when on PATH; each part skipped with a notice when its
-  tool is missing.
+  tool is missing (plain ol-dev:par).
 - 15,000 random programs (3 seeds x 5,000) agree with wasmtime 37 and pass
   `wasm-tools validate`; deliberate mutations of the semantics (shr_s, load
   sign extension) and of the encoder (extend_s opcode) are each caught.
@@ -324,3 +324,9 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   calling it on two strings in memory returns `Order.str_cmp` as -1/0/1;
   Print Assumptions closed. Convention used: `(ptr, len)` i32 pairs,
   `bytes_at m p bs` (in bounds, ending below 2^32).
+- `f_rowcmp kstr ks` / `rowcmp_call`: rows of int (8 bytes), bool (4) and
+  string (ptr, len: 8) columns inline at two i32 pointers; returns
+  `rows_cmp` (= `Rules.vals_cmp` on the column values) as an i64 -1/0/1;
+  unrolled per column, strings through `f_strcmp`. Provisional column
+  relation `fval_at`/`row_at`; to be bridged to GirWasm's `rmem` and
+  WasmCodec's `row_layout` once those are final.
