@@ -36,11 +36,11 @@ Definition nolib : prim_lib := mk_prim_lib [] (fun _ _ => None).
 
 (** Runs program [p] with no inputs; the flat results and the memory. *)
 Definition runp (p : gprog) : option (gty * list val * mem) :=
-  match compile_with nolib 0 p [] with
+  match compile_value nolib p with
   | Some (M, rt) =>
       match instantiate M with
       | Some (g, m) =>
-          match invoke 1000 M (entry_index nolib M) [] g m with
+          match invoke 1000 M (entry_index M) [] g m with
           | ONormal s st => Some (rt, rev st, s_mem s)
           | _ => None
           end
@@ -138,4 +138,77 @@ Proof. vm_compute. reflexivity. Qed.
 Example t_str : match runp (mk_gprog [] (XConst (GS "hi"%string))) with
   | Some (YS, [V32 p; V32 n], m) => Some (n, read_bytes (mem_bytes m) (Z.to_N p) 2)
   | _ => None end = Some (2, str_bytes "hi"%string).
+Proof. vm_compute. reflexivity. Qed.
+
+(** ** Ticks through the boundary: inputs written by [WasmCodec.encode_rels],
+    outputs read by [WasmCodec.decode_rels] *)
+
+From Stdlib Require Import Ascii.
+From OC Require Import WasmCodec.
+
+Definition put (m : mem) (a : nat) (img : list ascii) : mem :=
+  mk_mem (write_bytes (mem_bytes m) (N.of_nat a) (map byte_of_ascii img)) (mem_pages m).
+
+Definition getm (m : mem) : nat -> option ascii :=
+  fun a => if (N.of_nat a <? mem_size m)%N then Some (ascii_of_byte (mem_bytes m (N.of_nat a))) else None.
+
+(** One tick of [p] on [facts]: reset, write the inputs at the arena's
+    start, raise the top past them, call tick, decode the outputs. *)
+Definition run_tick (p : gprog) (ins outs : list (list ty)) (facts : list (list (list value))) :
+    option (list (list (list value))) :=
+  match compile_tick nolib 0 p ins outs with
+  | Some M =>
+      match instantiate M with
+      | Some (g, m) =>
+          match invoke 10 M (pred (entry_index M)) [] g m with
+          | ONormal s [V32 b] =>
+              match encode_rels ins facts (Z.to_nat b) with
+              | Some img =>
+                  let m1 := put (s_mem s) (Z.to_nat b) img in
+                  match invoke 10 M 0 [V32 (Z.of_nat (List.length img))] (s_globals s) m1 with
+                  | ONormal s2 _ =>
+                      match invoke 1000 M (entry_index M) [V32 b] (s_globals s2) (s_mem s2) with
+                      | ONormal s3 [V32 h] => decode_rels (getm (s_mem s3)) outs (Z.to_nat h)
+                      | _ => None
+                      end
+                  | _ => None
+                  end
+              | None => None
+              end
+          | _ => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition row_ty : list ty := [TInt; TStr; TBool].
+
+(** The identity on one relation: each input row decoded back out. *)
+Definition copy_prog : gprog :=
+  mk_gprog [] (XTup [XFoldR (XGlob 0) XNil
+                       (XCons (XPrim (PRowDec row_ty) [XPrim (PRowEnc row_ty) [XVar 0]]) (XVar 1))]).
+
+Definition facts1 : list (list (list value)) :=
+  [[[VInt 1; VStr "a"; VBool true]; [VInt (-5); VStr "hello"; VBool false]; [VInt (2 ^ 40); VStr ""; VBool true]]].
+
+Example tick_copy : run_tick copy_prog [row_ty] [row_ty] facts1 = Some facts1.
+Proof. vm_compute. reflexivity. Qed.
+
+(** Filtering and projecting: the rows whose int is positive, with their
+    columns as (int + 1, string, not bool), into a second relation; the
+    first output is the input as is. *)
+Definition filt_prog : gprog :=
+  mk_gprog [] (XTup [
+    XFoldR (XGlob 0) XNil (XCons (XVar 0) (XVar 1));
+    XFoldR (XGlob 0) XNil
+      (XLet (XPrim (PRowEnc row_ty) [XVar 0])
+        (XIf (XPrim (PBin OLt) [XConst (GI 0); XProj 3 0 (XVar 0)])
+             (XCons (XPrim (PRowDec row_ty) [XTup [XPrim (PBin OAdd) [XProj 3 0 (XVar 0); XConst (GI 1)];
+                                                   XProj 3 1 (XVar 0);
+                                                   XPrim (PUn ONot) [XProj 3 2 (XVar 0)]]]) (XVar 2))
+             (XVar 2)))]).
+
+Example tick_filter : run_tick filt_prog [row_ty] [row_ty; row_ty] facts1 =
+  Some [hd [] facts1; [[VInt 2; VStr "a"; VBool false]; [VInt (2 ^ 40 + 1); VStr ""; VBool false]]].
 Proof. vm_compute. reflexivity. Qed.

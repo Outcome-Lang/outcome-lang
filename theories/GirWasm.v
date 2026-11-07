@@ -104,6 +104,7 @@ Inductive gty : Type :=
 | YSum (a b : gty)
 | YL (t : gty)
 | YA (t : gty)
+| YV (t : gty)
 | YRef (t : gty)
 | YRaw (tys : list ty).
 
@@ -146,7 +147,7 @@ Fixpoint gty_eqb (a b : gty) {struct a} : bool :=
   | YBot, YBot | YU, YU | YB, YB | YI, YI | YS, YS => true
   | YT xs, YT ys => eqb_list gty_eqb xs ys
   | YSum a1 b1, YSum a2 b2 => gty_eqb a1 a2 && gty_eqb b1 b2
-  | YL x, YL y | YA x, YA y | YRef x, YRef y => gty_eqb x y
+  | YL x, YL y | YA x, YA y | YV x, YV y | YRef x, YRef y => gty_eqb x y
   | YRaw x, YRaw y => tys_eqb x y
   | _, _ => false
   end.
@@ -165,6 +166,7 @@ Fixpoint join (a b : gty) {struct a} : option gty :=
       match join a1 a2, join b1 b2 with Some x, Some y => Some (YSum x y) | _, _ => None end
   | YL x, YL y => option_map YL (join x y)
   | YA x, YA y => option_map YA (join x y)
+  | YV x, YV y => option_map YV (join x y)
   | YRef x, YRef y => if gty_eqb x y then Some a else None
   | YRaw x, YRaw y => if tys_eqb x y then Some a else None
   | _, _ => None
@@ -176,14 +178,33 @@ Definition sub (a b : gty) : bool :=
 
 (** ** Layout *)
 
+(** [off] rounded up to a multiple of [k] ([WasmCodec.wc_up]). *)
+Definition up (k off : N) : N := ((off + (k - 1)) / k * k)%N.
+
+(** The alignment of an ol type's native value inline ([WasmCodec.t_align]
+    on the flat ones). *)
+Definition talign (t : ty) : N :=
+  match t with TInt => 8 | TBool | TStr => 4 | TUnit => 1 | TProd _ _ => 8 | TSum _ _ | TList _ => 4 end%N.
+
 (** The inline size of an ol type's native value ([msize (ty_gty t)]). *)
 Fixpoint msize_ty (t : ty) : N :=
   match t with
   | TUnit => 0
   | TBool => 4
   | TInt | TStr => 8
-  | TProd a b => msize_ty a + msize_ty b
+  | TProd a b => up 8 (up (talign b) (msize_ty a) + msize_ty b)
   | TSum _ _ | TList _ => 4
+  end%N.
+
+(** Where a row of ol types ends, from offset [off] ([WasmCodec.cols_end]). *)
+Definition ty_end (tys : list ty) (off : N) : N :=
+  fold_left (fun o t => up (talign t) o + msize_ty t)%N tys off.
+
+Definition galign (t : gty) : N :=
+  match t with
+  | YBot | YU => 1
+  | YI | YT _ | YRaw _ => 8
+  | _ => 4
   end%N.
 
 Fixpoint msize (t : gty) : N :=
@@ -192,12 +213,12 @@ Fixpoint msize (t : gty) : N :=
   | YB => 4
   | YI => 8
   | YS => 8
-  | YT ts => fold_right (fun x acc => msize x + acc)%N 0%N ts
+  | YT ts => up 8 (fold_left (fun o x => up (galign x) o + msize x)%N ts 0%N)
   | YSum _ _ => 4
   | YL _ => 4
-  | YA _ => 8
+  | YA _ | YV _ => 8
   | YRef _ => 4
-  | YRaw tys => fold_right (fun x acc => msize_ty x + acc)%N 0%N tys
+  | YRaw tys => up 8 (ty_end tys 0)
   end.
 
 Definition flat (t : gty) : list vt :=
@@ -205,20 +226,23 @@ Definition flat (t : gty) : list vt :=
   | YBot | YU => []
   | YB => [I32]
   | YI => [I64]
-  | YS | YA _ => [I32; I32]
+  | YS | YA _ | YV _ => [I32; I32]
   | YT _ | YRaw _ | YSum _ _ | YL _ | YRef _ => [I32]
   end.
 
-(** Field offsets of a record. *)
+(** Field offsets of a record from [off]: each field aligned. *)
 Fixpoint offsets (off : N) (ts : list gty) : list N :=
   match ts with
   | [] => []
-  | t :: ts' => off :: offsets (off + msize t)%N ts'
+  | t :: ts' => up (galign t) off :: offsets (up (galign t) off + msize t)%N ts'
   end.
+
+(** Where a sum block's payload and a list cell's element start. *)
+Definition payload : N := 8%N.
 
 (** The header of carried table [loc]. *)
 Definition tab_base : N := 8%N.
-Definition tab_hdr (loc : nat) : N := (tab_base + 12 * N.of_nat loc)%N.
+Definition tab_hdr (loc : nat) : N := (tab_base + 16 * N.of_nat loc)%N.
 
 (** ** Memory reads *)
 
@@ -246,7 +270,7 @@ Definition str_at (m : N -> byte) (lim p : N) (s : String.string) : Prop :=
 Fixpoint cells (R : N -> gv -> Prop) (m : N -> byte) (lim p : N) (l : list gv) : Prop :=
   match l with
   | [] => p = 0%N
-  | x :: r => p <> 0%N /\ inb lim p 4 /\ R (p + 4)%N x /\ cells R m lim (ldN m p) r
+  | x :: r => p <> 0%N /\ inb lim p payload /\ R (p + payload)%N x /\ cells R m lim (ldN m p) r
   end.
 
 (** Elements one after another from [p], [sz] bytes apart. *)
@@ -256,20 +280,21 @@ Fixpoint elems (R : N -> gv -> Prop) (sz p : N) (l : list gv) : Prop :=
   | x :: r => R p x /\ elems R sz (p + sz)%N r
   end.
 
-(** Record fields from [a], each by its type. *)
-Fixpoint flds (R : gty -> N -> gv -> Prop) (ts : list gty) (a : N) (l : list gv) : Prop :=
+(** Record fields of the record at [b], from offset [off], each by its type,
+    aligned. *)
+Fixpoint flds (R : gty -> N -> gv -> Prop) (ts : list gty) (b off : N) (l : list gv) : Prop :=
   match ts, l with
   | [], [] => True
-  | t :: ts', x :: l' => R t a x /\ flds R ts' (a + msize t)%N l'
+  | t :: ts', x :: l' => R t (b + up (galign t) off)%N x /\ flds R ts' b (up (galign t) off + msize t)%N l'
   | _, _ => False
   end.
 
 (** A sum block at [p]. *)
 Definition sumb (Ra Rb : N -> gv -> Prop) (m : N -> byte) (lim p : N) (v : gv) : Prop :=
-  inb lim p 4 /\
+  inb lim p payload /\
   match v with
-  | GInl x => ld m p 4 = 0 /\ Ra (p + 4)%N x
-  | GInr x => ld m p 4 = 1 /\ Rb (p + 4)%N x
+  | GInl x => ld m p 4 = 0 /\ Ra (p + payload)%N x
+  | GInr x => ld m p 4 = 1 /\ Rb (p + payload)%N x
   | _ => False
   end.
 
@@ -277,7 +302,7 @@ Definition sumb (Ra Rb : N -> gv -> Prop) (m : N -> byte) (lim p : N) (v : gv) :
 Definition arr (R : N -> gv -> Prop) (sz : N) (lim p : N) (c : Z) (l : list gv) : Prop :=
   c = Z.of_nat (length l) /\ inb lim p (sz * N.of_nat (length l))%N /\ elems R sz p l.
 
-(** A table header at [h]. *)
+(** A table header at [h]: rows' ptr, count, capacity. *)
 Definition hdr (R : N -> gv -> Prop) (sz : N) (m : N -> byte) (lim h : N) (v : gv) : Prop :=
   match v with
   | GRef loc l =>
@@ -294,17 +319,21 @@ Fixpoint rmem_ty (m : N -> byte) (lim : N) (t : ty) (a : N) (v : gv) {struct t} 
   | TBool, GB b => inb lim a 4 /\ ld m a 4 = (if b then 1 else 0)
   | TInt, GI n => in_range n = true /\ inb lim a 8 /\ ld m a 8 = wrap I64 n
   | TStr, GS s => inb lim a 8 /\ str_at m lim (ldN m a) s /\ ld m (a + 4)%N 4 = Z.of_nat (String.length s)
-  | TProd ta tb, GT [x; y] => rmem_ty m lim ta a x /\ rmem_ty m lim tb (a + msize_ty ta)%N y
+  | TProd ta tb, GT [x; y] =>
+      rmem_ty m lim ta a x /\ rmem_ty m lim tb (a + up (talign tb) (msize_ty ta))%N y
   | TSum ta tb, (GInl _ | GInr _) =>
       inb lim a 4 /\ sumb (rmem_ty m lim ta) (rmem_ty m lim tb) m lim (ldN m a) v
   | TList te, GL l => inb lim a 4 /\ cells (rmem_ty m lim te) m lim (ldN m a) l
   | _, _ => False
   end.
 
-Fixpoint flds_ty (m : N -> byte) (lim : N) (tys : list ty) (a : N) (l : list gv) : Prop :=
+(** A row of ol types at [b] from offset [off] ([WasmCodec]'s row layout on
+    flat columns). *)
+Fixpoint flds_ty (m : N -> byte) (lim : N) (tys : list ty) (b off : N) (l : list gv) : Prop :=
   match tys, l with
   | [], [] => True
-  | t :: ts', x :: l' => rmem_ty m lim t a x /\ flds_ty m lim ts' (a + msize_ty t)%N l'
+  | t :: ts', x :: l' =>
+      rmem_ty m lim t (b + up (talign t) off)%N x /\ flds_ty m lim ts' b (up (talign t) off + msize_ty t)%N l'
   | _, _ => False
   end.
 
@@ -318,17 +347,15 @@ Fixpoint rmem (m : N -> byte) (lim : N) (t : gty) (a : N) (v : gv) {struct t} : 
   | YB, GB b => inb lim a 4 /\ ld m a 4 = (if b then 1 else 0)
   | YI, GI n => in_range n = true /\ inb lim a 8 /\ ld m a 8 = wrap I64 n
   | YS, GS s => inb lim a 8 /\ str_at m lim (ldN m a) s /\ ld m (a + 4)%N 4 = Z.of_nat (String.length s)
-  | YT ts, GT l => flds (rmem m lim) ts a l
-  | YRaw tys, GL l => exists gs, raw_row tys l gs /\ flds_ty m lim tys a gs
+  | YT ts, GT l => flds (rmem m lim) ts a 0 l
+  | YRaw tys, GL l => exists gs, raw_row tys l gs /\ flds_ty m lim tys a 0 gs
   | YSum ta tb, (GInl _ | GInr _) => inb lim a 4 /\ sumb (rmem m lim ta) (rmem m lim tb) m lim (ldN m a) v
   | YL te, GL l => inb lim a 4 /\ cells (rmem m lim te) m lim (ldN m a) l
   | YA te, GA l => inb lim a 8 /\ arr (rmem m lim te) (msize te) lim (ldN m a) (ld m (a + 4)%N 4) l
+  | YV te, GL l => inb lim a 8 /\ arr (rmem m lim te) (msize te) lim (ldN m a) (ld m (a + 4)%N 4) l
   | YRef te, GRef _ _ => inb lim a 4 /\ hdr (rmem m lim te) (msize te) m lim (ldN m a) v
   | _, _ => False
   end.
-
-(** An i32 Wasm value holding [p]. *)
-Definition is32 (w : val) (p : N) : Prop := w = V32 (Z.of_N p) /\ (p < 2 ^ 32)%N.
 
 (** [v] as the flat values [ws] of type [t]. *)
 Definition rflat (m : N -> byte) (lim : N) (t : gty) (ws : list val) (v : gv) : Prop :=
@@ -338,12 +365,13 @@ Definition rflat (m : N -> byte) (lim : N) (t : gty) (ws : list val) (v : gv) : 
   | YI, [V64 z], GI n => in_range n = true /\ z = wrap I64 n
   | YS, [V32 p; V32 n], GS s =>
       0 <= p < 2 ^ 32 /\ n = Z.of_nat (String.length s) /\ str_at m lim (Z.to_N p) s
-  | YT ts, [V32 p], GT l => 0 <= p < 2 ^ 32 /\ flds (rmem m lim) ts (Z.to_N p) l
-  | YRaw tys, [V32 p], GL l => 0 <= p < 2 ^ 32 /\ exists gs, raw_row tys l gs /\ flds_ty m lim tys (Z.to_N p) gs
+  | YT ts, [V32 p], GT l => 0 <= p < 2 ^ 32 /\ flds (rmem m lim) ts (Z.to_N p) 0 l
+  | YRaw tys, [V32 p], GL l => 0 <= p < 2 ^ 32 /\ exists gs, raw_row tys l gs /\ flds_ty m lim tys (Z.to_N p) 0 gs
   | YSum ta tb, [V32 p], (GInl _ | GInr _) =>
       0 <= p < 2 ^ 32 /\ sumb (rmem m lim ta) (rmem m lim tb) m lim (Z.to_N p) v
   | YL te, [V32 p], GL l => 0 <= p < 2 ^ 32 /\ cells (rmem m lim te) m lim (Z.to_N p) l
   | YA te, [V32 p; V32 c], GA l => 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
+  | YV te, [V32 p; V32 c], GL l => 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
   | YRef te, [V32 p], GRef _ _ => 0 <= p < 2 ^ 32 /\ hdr (rmem m lim te) (msize te) m lim (Z.to_N p) v
   | _, _, _ => False
   end.
@@ -448,7 +476,7 @@ Definition load_at (kp : nat) (off : N) (t : gty) : list instr :=
   | YBot | YU => []
   | YB => [ILocalGet kp; ILoad I32 None off]
   | YI => [ILocalGet kp; ILoad I64 None off]
-  | YS | YA _ => [ILocalGet kp; ILoad I32 None off; ILocalGet kp; ILoad I32 None (off + 4)]
+  | YS | YA _ | YV _ => [ILocalGet kp; ILoad I32 None off; ILocalGet kp; ILoad I32 None (off + 4)]
   | YT _ | YRaw _ => [ILocalGet kp; IConst I32 (Z.of_N off); IBin I32 BAdd]
   | YSum _ _ | YL _ | YRef _ => [ILocalGet kp; ILoad I32 None off]
   end.
@@ -460,7 +488,7 @@ Definition store_at (kp : nat) (off : N) (t : gty) (k : nat) : list instr :=
   | YBot | YU => []
   | YB => [ILocalGet kp; ILocalGet k; IStore I32 None off]
   | YI => [ILocalGet kp; ILocalGet k; IStore I64 None off]
-  | YS | YA _ =>
+  | YS | YA _ | YV _ =>
       [ILocalGet kp; ILocalGet k; IStore I32 None off; ILocalGet kp; ILocalGet (S k); IStore I32 None (off + 4)]
   | YT _ | YRaw _ =>
       [ILocalGet kp; IConst I32 (Z.of_N off); IBin I32 BAdd; ILocalGet k; IConst I32 (Z.of_N (msize t)); IMemCopy]
@@ -507,7 +535,7 @@ Fixpoint set_all (ts : list gty) (ks : list nat) : list instr :=
 
 Fixpoint store_fields (kp : nat) (off : N) (ts : list gty) (ks : list nat) : list instr :=
   match ts, ks with
-  | t :: ts', k :: ks' => store_at kp off t k ++ store_fields kp (off + msize t) ts' ks'
+  | t :: ts', k :: ks' => store_at kp (up (galign t) off) t k ++ store_fields kp (up (galign t) off + msize t) ts' ks'
   | _, _ => []
   end.
 
@@ -521,8 +549,8 @@ Definition mk_record (ts : list gty) (c : cst) : list instr * cst :=
 Definition mk_sum (tag : Z) (t : gty) (c : cst) : list instr * cst :=
   let (k, c1) := fresh t c in
   let (kp, c2) := fresh_vt I32 c1 in
-  (set_vars k (nflat t) ++ alloc_into (4 + msize t) kp ++
-   [ILocalGet kp; IConst I32 tag; IStore I32 None 0] ++ store_at kp 4 t k ++ [ILocalGet kp], c2).
+  (set_vars k (nflat t) ++ alloc_into (payload + msize t) kp ++
+   [ILocalGet kp; IConst I32 tag; IStore I32 None 0] ++ store_at kp payload t k ++ [ILocalGet kp], c2).
 
 (** A list cell of the element of type [te] and the tail on the stack (the
     tail on top). *)
@@ -530,14 +558,14 @@ Definition mk_cell (te : gty) (c : cst) : list instr * cst :=
   let (kt, c1) := fresh_vt I32 c in
   let (kh, c2) := fresh te c1 in
   let (kp, c3) := fresh_vt I32 c2 in
-  ([ILocalSet kt] ++ set_vars kh (nflat te) ++ alloc_into (4 + msize te) kp ++
-   [ILocalGet kp; ILocalGet kt; IStore I32 None 0] ++ store_at kp 4 te kh ++ [ILocalGet kp], c3).
+  ([ILocalSet kt] ++ set_vars kh (nflat te) ++ alloc_into (payload + msize te) kp ++
+   [ILocalGet kp; ILocalGet kt; IStore I32 None 0] ++ store_at kp payload te kh ++ [ILocalGet kp], c3).
 
 (** ** Constants *)
 
 Definition add_data (bs : list byte) (c : cst) : cst := mk_cst (c_locals c) (c_data c ++ bs) (c_insts c).
 
-(** The element type of a list type ([YBot] for [YBot]). *)
+(** The element type of a list type of cells ([YBot] for [YBot]). *)
 Definition elem (t : gty) : option gty :=
   match t with YL x => Some x | YBot => Some YBot | _ => None end.
 
@@ -766,8 +794,8 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
           do 't <- join t1 t2;
           let (k, c7) := fresh t c6 in
           Some (t, ca ++ [ILocalSet kp; ILocalGet kp; ILoad I32 None 0;
-                          IIf None (load_at kp 4 tr ++ set_vars kr (nflat tr) ++ cr ++ set_vars k (nflat t))
-                                   (load_at kp 4 tl ++ set_vars kl (nflat tl) ++ cl ++ set_vars k (nflat t))] ++
+                          IIf None (load_at kp payload tr ++ set_vars kr (nflat tr) ++ cr ++ set_vars k (nflat t))
+                                   (load_at kp payload tl ++ set_vars kl (nflat tl) ++ cl ++ set_vars k (nflat t))] ++
                    get_vars k (nflat t), c7)
       | _ => None
       end
@@ -810,8 +838,31 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
                       ILocalGet kn; IConst I32 1; IBin I32 BSub; ILocalSet kn;
                       ILocalGet kb; ILocalGet kn; IConst I32 4; IBin I32 BMul; IBin I32 BAdd;
                       ILoad I32 None 0; ILocalSet kc] ++
-                     load_at kc 4 te ++ set_vars ke (nflat te) ++ cb ++ set_vars ka (nflat ta) ++ [IBr 0])]] ++
+                     load_at kc payload te ++ set_vars ke (nflat te) ++ cb ++ set_vars ka (nflat ta) ++ [IBr 0])]] ++
                   get_vars ka (nflat ta), c9)
+          else None
+      | YV te =>
+          do '(ti, ci, c2) <- cexp Gs Rs i c1;
+          let (kp, c3) := fresh_vt I32 c2 in
+          let (kn, c4) := fresh_vt I32 c3 in
+          let (kc, c5) := fresh_vt I32 c4 in
+          let (ke, c6) := fresh te c5 in
+          let body := fun ta =>
+            let (ka, c7) := fresh ta c6 in
+            do '(tb, cb, c8) <- cexp Gs ((te, ke) :: (ta, ka) :: Rs) b c7;
+            Some (tb, cb, c8, ka) in
+          do 'ta <- acc_fix max_iter (fun t => option_map fst4 (body t)) ti;
+          do '(tb, cb, c8, ka) <- body ta;
+          if sub ti ta && sub tb ta then
+            Some (ta,
+                  cl ++ [ILocalSet kn; ILocalSet kp] ++ ci ++ set_vars ka (nflat ta) ++
+                  [IBlock None [ILoop None (
+                     [ILocalGet kn; IEqz I32; IBrIf 1;
+                      ILocalGet kn; IConst I32 1; IBin I32 BSub; ILocalSet kn;
+                      ILocalGet kp; ILocalGet kn; IConst I32 (Z.of_N (msize te)); IBin I32 BMul; IBin I32 BAdd;
+                      ILocalSet kc] ++
+                     load_at kc 0 te ++ set_vars ke (nflat te) ++ cb ++ set_vars ka (nflat ta) ++ [IBr 0])]] ++
+                  get_vars ka (nflat ta), c8)
           else None
       | _ => None
       end
@@ -875,10 +926,26 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
           let (k, c7) := fresh t c6 in
           Some (t, cl ++ [ILocalSet kp; ILocalGet kp; IEqz I32;
                           IIf None (cn ++ set_vars k (nflat t))
-                                   (load_at kp 4 te ++ set_vars kh (nflat te) ++
+                                   (load_at kp payload te ++ set_vars kh (nflat te) ++
                                     [ILocalGet kp; ILoad I32 None 0; ILocalSet kt] ++
                                     cc ++ set_vars k (nflat t))] ++
                    get_vars k (nflat t), c7)
+      | YV te =>
+          let (kp, c2) := fresh_vt I32 c1 in
+          let (kn, c3) := fresh_vt I32 c2 in
+          let (kh, c4) := fresh te c3 in
+          let (kt, c5) := fresh (YV te) c4 in
+          do '(t1, cn, c6) <- cexp Gs Rs n c5;
+          do '(t2, cc, c7) <- cexp Gs ((te, kh) :: (YV te, kt) :: Rs) c0 c6;
+          do 't <- join t1 t2;
+          let (k, c8) := fresh t c7 in
+          Some (t, cl ++ [ILocalSet kn; ILocalSet kp; ILocalGet kn; IEqz I32;
+                          IIf None (cn ++ set_vars k (nflat t))
+                                   (load_at kp 0 te ++ set_vars kh (nflat te) ++
+                                    [ILocalGet kp; IConst I32 (Z.of_N (msize te)); IBin I32 BAdd; ILocalSet kt;
+                                     ILocalGet kn; IConst I32 1; IBin I32 BSub; ILocalSet (S kt)] ++
+                                    cc ++ set_vars k (nflat t))] ++
+                   get_vars k (nflat t), c8)
       | _ => None
       end
   | XPrim p es =>
@@ -901,20 +968,89 @@ Fixpoint cdefs (Gs : list (gty * nat)) (ds : list ge) (c : cst) : option (list (
       Some (Gs', code ++ set_vars k (nflat t) ++ codes, c3)
   end.
 
-(** The globals of the inputs: their types and first parameter index. *)
-Fixpoint param_env (k : nat) (ts : list gty) : list (gty * nat) :=
-  match ts with
-  | [] => []
-  | t :: ts' => (t, k) :: param_env (k + nflat t) ts'
+(** ** Entry points
+
+    [tick(inputs : i32) -> i32]: [inputs] is the address of a header of one
+    (ptr : i32, count : i32) pair per input relation, each the relation's
+    rows one after another in [WasmCodec]'s row layout (as
+    [WasmCodec.encode_rels] writes them); the result is the address of the
+    same kind of header for the output relations, whose rows the entry
+    copies out of the program's result lists into fresh arrays. *)
+
+(** The flat column types the boundary handles ([WasmCodec.wc_flat]). *)
+Definition flat_col (t : ty) : bool :=
+  match t with TInt | TBool | TStr | TUnit => true | _ => false end.
+
+(** Loads input [i]'s (ptr, count) from the header in local 0 into fresh
+    locals: its global. *)
+Fixpoint in_globals (i : nat) (tss : list (list ty)) (c : cst) : list (gty * nat) * list instr * cst :=
+  match tss with
+  | [] => ([], [], c)
+  | tys :: r =>
+      let (k, c1) := fresh (YV (YRaw tys)) c in
+      let '(Gs, code, c2) := in_globals (S i) r c1 in
+      ((YV (YRaw tys), k) :: Gs,
+       [ILocalGet 0; ILoad I32 None (N.of_nat (8 * i)); ILocalSet k;
+        ILocalGet 0; ILoad I32 None (N.of_nat (8 * i + 4)); ILocalSet (S k)] ++ code, c2)
   end.
 
-(** The entry function of program [p] on inputs of types [ins]: its result
-    type, the function, and the state (instances, data). *)
-Definition centry (p : gprog) (ins : list gty) : option (gty * func * cst) :=
-  let ps := flat_map flat ins in
-  do '(Gs, cd, c1) <- cdefs (param_env 0 ins) (gp_defs p) (mk_cst ps [] []);
-  do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
-  Some (rt, mk_func ps (flat rt) (skipn (length ps) (c_locals c2)) (cd ++ cm), c2).
+(** Output [j] of the result record in local [kr] (at offset [off], a list
+    of rows of size [rs]) into an array, its (ptr, count) into the header in
+    local [kh]. Scratch locals: [kq], [kc], [kd], [ki] (i32), [kn], [kb] (i64). *)
+Definition out_code (kr kh kq kc kd ki kn kb : nat) (j : nat) (off rs : N) : list instr :=
+  [ILocalGet kr; ILoad I32 None off; ILocalSet kq;
+   IConst I64 0; ILocalSet kn; ILocalGet kq; ILocalSet kc;
+   IBlock None [ILoop None [
+     ILocalGet kc; IEqz I32; IBrIf 1;
+     ILocalGet kn; IConst I64 1; IBin I64 BAdd; ILocalSet kn;
+     ILocalGet kc; ILoad I32 None 0; ILocalSet kc; IBr 0]];
+   ILocalGet kn; IConst I64 (2 ^ 32 - 1); IRel I64 RGtU; IIf None [IUnreachable] [];
+   ILocalGet kn; IConst I64 (Z.of_N rs); IBin I64 BMul; ILocalTee kb;
+   IConst I64 (2 ^ 32 - 1); IRel I64 RGtU; IIf None [IUnreachable] [];
+   ILocalGet kb; IWrap; ICall 0; ILocalSet kd;
+   ILocalGet kq; ILocalSet kc; ILocalGet kd; ILocalSet ki;
+   IBlock None [ILoop None [
+     ILocalGet kc; IEqz I32; IBrIf 1;
+     ILocalGet ki; ILocalGet kc; IConst I32 (Z.of_N payload); IBin I32 BAdd; IConst I32 (Z.of_N rs); IMemCopy;
+     ILocalGet ki; IConst I32 (Z.of_N rs); IBin I32 BAdd; ILocalSet ki;
+     ILocalGet kc; ILoad I32 None 0; ILocalSet kc; IBr 0]];
+   ILocalGet kh; ILocalGet kd; IStore I32 None (N.of_nat (8 * j));
+   ILocalGet kh; ILocalGet kn; IWrap; IStore I32 None (N.of_nat (8 * j + 4))].
+
+Fixpoint outs_code (kr kh kq kc kd ki kn kb : nat) (j : nat) (offs : list N) (outs : list (list ty)) : list instr :=
+  match offs, outs with
+  | off :: offs', tys :: outs' =>
+      out_code kr kh kq kc kd ki kn kb j off (msize (YRaw tys)) ++ outs_code kr kh kq kc kd ki kn kb (S j) offs' outs'
+  | _, _ => []
+  end.
+
+Definition out_ok (x : gty * list ty) : bool := sub (fst x) (YL (YRaw (snd x))).
+
+(** The tick entry of [p], input relations of column types [ins], output
+    relations [outs]: the function and the state. *)
+Definition ctick (p : gprog) (ins outs : list (list ty)) : option (func * cst) :=
+  if forallb (forallb flat_col) (ins ++ outs) then
+    let '(Gs0, pro, c0) := in_globals 0 ins (mk_cst [I32] [] []) in
+    do '(Gs, cd, c1) <- cdefs Gs0 (gp_defs p) c0;
+    do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
+    match rt with
+    | YT ts =>
+        if Nat.eqb (length ts) (length outs) && forallb out_ok (combine ts outs) then
+          let (kr, c3) := fresh_vt I32 c2 in
+          let (kh, c4) := fresh_vt I32 c3 in
+          let (kq, c5) := fresh_vt I32 c4 in
+          let (kc, c6) := fresh_vt I32 c5 in
+          let (kd, c7) := fresh_vt I32 c6 in
+          let (ki, c8) := fresh_vt I32 c7 in
+          let (kn, c9) := fresh_vt I64 c8 in
+          let (kb, c10) := fresh_vt I64 c9 in
+          let epi := [ILocalSet kr] ++ alloc_into (8 * N.of_nat (length outs)) kh ++
+                     outs_code kr kh kq kc kd ki kn kb 0 (offsets 0 ts) outs ++ [ILocalGet kh] in
+          Some (mk_func [I32] [I32] (skipn 1 (c_locals c10)) (pro ++ cd ++ cm ++ epi), c10)
+        else None
+    | _ => None
+    end
+  else None.
 
 End Compile.
 
@@ -923,30 +1059,48 @@ End Compile.
 Import String.
 
 Definition tick_name : string := "tick".
+Definition alloc_name : string := "alloc".
+Definition reset_name : string := "reset".
 Definition hp_name : string := "hp".
 Definition mem_name : string := "memory".
 
 Definition round8 (n : N) : N := (8 * ((n + 7) / 8))%N.
 
-(** The module of [p] on inputs of types [ins], with [nt] carried tables:
-    [alloc], the library, the instances, then the entry, exported as
-    ["tick"]; the arena top as ["hp"]; the memory as ["memory"]. Its result
-    type too. *)
-Definition compile_with (L : prim_lib) (nt : nat) (p : gprog) (ins : list gty) : option (wmodule * gty) :=
+(** [reset() -> i32]: empties the arena (its top back to [top]) and returns
+    [top]. The host writes a tick's inputs there, raises the top past them
+    with [alloc], then calls [tick]. *)
+Definition reset_func (top : N) : func :=
+  mk_func [] [I32] [] [IConst I32 (Z.of_N top); IGlobalSet 0; IConst I32 (Z.of_N top)].
+
+(** The module of a tick ([GirGen.ir_exec]): [p] on input relations of
+    column types [ins], output relations [outs], with [nt] carried tables'
+    headers before the static data. Functions: [alloc] (exported as
+    ["alloc"]), the library, the instances, [reset] (["reset"]), the entry
+    ["tick"]; the arena top is global 0 (["hp"]); the memory ["memory"]. *)
+Definition compile_tick (L : prim_lib) (nt : nat) (p : gprog) (ins outs : list (list ty)) : option wmodule :=
   let db := heap_base nt in
-  do '(rt, f, c) <- centry L db p ins;
+  do '(f, c) <- ctick L db p ins outs;
   let top := round8 (db + N.of_nat (List.length (c_data c))) in
   let k := (inst_base L + List.length (c_insts c))%nat in
-  Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c ++ [f])
+  Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c ++ [reset_func top; f])
                    [mk_global I32 true (Z.of_N top)]
                    (top / page_size + 1) None
                    [mk_data db (c_data c)]
-                   [(tick_name, EFunc k); (hp_name, EGlobal 0); (mem_name, EMem)], rt).
+                   [(tick_name, EFunc (S k)); (reset_name, EFunc k); (alloc_name, EFunc 0);
+                    (hp_name, EGlobal 0); (mem_name, EMem)]).
 
 (** The entry's index. *)
-Definition entry_index (L : prim_lib) (M : wmodule) : nat := pred (List.length (wm_funcs M)).
+Definition entry_index (M : wmodule) : nat := pred (List.length (wm_funcs M)).
 
-(** A tick ([GirGen.ir_exec]): inputs are each relation's facts as boxed
-    rows of the declared column types. *)
-Definition compile (L : prim_lib) (p : gprog) (tss : list (list ty)) : option (wmodule * gty) :=
-  compile_with L 0 p (map (fun tys => YL (YRaw tys)) tss).
+(** A program with no inputs whose main is any value, for tests: the
+    entry takes nothing and returns the main's flat value. *)
+Definition compile_value (L : prim_lib) (p : gprog) : option (wmodule * gty) :=
+  let db := heap_base 0 in
+  do '(Gs, cd, c1) <- cdefs L db [] (gp_defs p) (mk_cst [] [] []);
+  do '(rt, cm, c2) <- cexp L db Gs [] (gp_main p) c1;
+  let f := mk_func [] (flat rt) (c_locals c2) (cd ++ cm) in
+  let top := round8 (db + N.of_nat (List.length (c_data c2))) in
+  Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c2 ++ [f])
+                   [mk_global I32 true (Z.of_N top)]
+                   (top / page_size + 1) None
+                   [mk_data db (c_data c2)] [], rt).
