@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook))
 
@@ -45,3 +45,11 @@
  (foreign_stubs (language c) (names tbench_clock))
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc olart unix))
+
+; bench/wasmceiling's hand-written Wasm run from OCaml through runtime/wasmrt
+; (wasmtime's C API; needs the ol-dev:wasmrt image to do anything)
+(executable
+ (name wasmbench)
+ (modules wasmbench)
+ (ocamlopt_flags (:standard -O3))
+ (libraries wasmrt unix))

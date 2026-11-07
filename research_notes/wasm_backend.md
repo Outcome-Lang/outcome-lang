@@ -160,6 +160,120 @@ Trusted: the bindings, the binary encoder (table-driven, written in Rocq for
 exactly the subset, checked against `wasm-tools validate` and by the
 differential test), wasmtime, and WasmSub.v as the specification of Wasm.
 
+### Runtime piece: status (branch wasm-runtime)
+
+Usable now (`./wasmrt.sh '<command>'` runs a command in `ol-dev:wasmrt` with
+the OCaml 5.3 switch; `OL_SWITCH=default` for 4.14):
+
+- **Image** `docker/wasmrt/Dockerfile`, tag `ol-dev:wasmrt`: `ol-dev:par` plus
+  wasmtime **37.0.3**'s C API (`wasmtime-v37.0.3-x86_64-linux-c-api.tar.xz`,
+  sha256 `06ec412929b84c41671e89bc88745936367c8f87cc95266a43aed930ba1cf7e5`;
+  only `include/` and the static `lib/libwasmtime.a` kept, in `/opt/wasmtime`)
+  and wasm-tools **1.263.0** (sha256
+  `21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431`).
+  37.0.3 is the version the Rust host in bench/wasmceiling uses. `ENV
+  WASMTIME_DIR=/opt/wasmtime` is what turns the bindings on.
+- **Bindings** `runtime/wasmrt/` (library `wasmrt`): one engine per process
+  (Cranelift, opt-level speed), `compile ?cache_dir bytes` (validates and
+  compiles; with a cache directory the native artifact is kept as
+  `<md5(version, config, bytes)>.cwasm`, reused, and recompiled if it fails to
+  load), `instantiate` (own store, no imports, export `memory`), `func i name
+  sig` (the export's type checked once against `sig`, e.g. `":i"`, `"iI:I"`),
+  `call f args : int option` (`None` = trap or failure = bail), `mem_size`,
+  `get_byte`, `read`, `write` (bounds-checked). Built outside `ol-dev:wasmrt`
+  (no `WASMTIME_DIR`), the stubs compile without wasmtime and every call
+  fails, so `ol-dev:par` builds and `dune test` are unchanged. Builds with
+  both switches (the repo's test matrix builds the runtime with 4.14 too).
+- **CLI for differential tests** `runtime/wasmrt/wasmrun.exe` (usable now):
+  `wasmrun FILE.wasm --call NAME SIG ARGS... --writehex ADDR HEX --write ADDR
+  FILE --dump ADDR LEN --dumpfile ADDR LEN FILE --memsize`, steps in order on
+  one instance; prints `call NAME = R` or `call NAME trap MESSAGE`, `dump ADDR
+  LEN HEX`. Build: `./wasmrt.sh 'cd runtime && dune build wasmrt/wasmrun.exe'`.
+  From OCaml, link `wasmrt` and call `Wasmrt.compile/instantiate/func/call/read`
+  directly.
+- **Codec** `theories/WasmCodec.v` (proved, extracted into `oc_core`) and
+  `runtime/wasmrt/wasmio.ml` (library `wasmio`: `write_rels`, `read_rels` on an
+  instance's memory).
+- **Dispatch scaffolding**: `ol gen wasm FILE [OUT.wasm]` elaborates and proves
+  the program, builds its GIR program (`Oc_core.gen` at the server's fuel) and
+  says that nothing is emitted yet. With `OL_GEN=1` and `w` in `OL_GEN_KIND`,
+  `ol run FILE` compiles and instantiates `FILE.wasm` beside the program if it
+  exists (cache in `.ol-cache/`) and keeps it in `Gir_hook.wasm`;
+  `Server.gen_mode` skips `w` (no entry points yet), so ticks run exactly as
+  without it. Without `OL_GEN` or without `w`, nothing new runs. Default path
+  A/B (suite.exe of wasm-backend a2f5c14 against this branch, benchq
+  headless 2 cores, 3 alternating runs, medians, other agents' builds on the
+  machine): geomean new/base 0.999 (per benchmark 0.95 to 1.10, inside the run
+  to run spread); `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
+- **Bench** `runtime/bench/wasmbench.ml`: bench/wasmceiling's modules through
+  the bindings, outputs checked against the Rust suite's FNV hashes, timed with
+  the suite's method; numbers in bench/wasmceiling/README.md.
+
+Waiting on the compiler: the entry-point ABI (`tick(inputs_ptr) ->
+outputs_ptr`, `load`/`step`/`dump`), after which `w` becomes a real fourth kind
+in `Server.gen_mode` and `Gir_hook` (rollback per the server piece).
+
+### Layout as implemented by the codec
+
+This is the compiler's layout (typed, flat, as decided 2026-11-07) for the
+relations that cross the host boundary; `theories/WasmCodec.v` states it as
+one function the compiler imports or restates:
+
+```
+row_layout : list ty -> list N * N   (* each column's offset in the row, padded row size *)
+row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
+```
+
+- Column types: `TInt`, `TBool`, `TStr`, `TUnit` (others: the codec returns
+  `None`, the host bails). Size/alignment: `TInt` 8/8 (i64, little-endian two's
+  complement, only `Gir.in_range` values); `TBool` 4/4 (i32 0 or 1); `TStr` 8/4
+  (i32 ptr then i32 len, the bytes elsewhere, immutable); `TUnit` 0/1.
+- A row: columns in declaration order, each at the previous end rounded up to
+  its alignment (`wc_up k off = (off + k - 1) / k * k`); the row size is the
+  end rounded up to 8. With rows starting 8-aligned every i64 is 8-aligned
+  (`row_layout_aligned`). Padding bytes are zero when the host writes them and
+  ignored when it reads.
+- A relation at `base`: its rows contiguous from `base` (count rows of
+  `row_size`), then its strings' bytes, in row then column order, unaligned,
+  then zero padding to a multiple of 8. The module sees (ptr, count) =
+  (`base`, number of rows).
+- A list of relations at `base` (a tick's inputs, and what a module returns
+  for its outputs): a header of one (ptr i32, count i32) pair per relation,
+  8 bytes each, then the relations' images one after another. The decoder only
+  follows the header and the string pointers, so a module may place output rows
+  and strings anywhere in its memory (arena, tables) and return a header for
+  them.
+- Proved: `decode_encode` (relation) and `decode_rels_encode` (header + list),
+  for every memory that holds the image (whatever is elsewhere: the decoder
+  reads only the image), `encode_facts_bounds`/`encode_rels_bounds` (image a
+  multiple of 8 bytes, below 2^32, pointers and counts fit i32),
+  `encode_facts_typed` (only rows `Gir.row_enc` accepts are encoded),
+  `dec_cols_offs` (the decoder reads column i at offset i of `col_offs`),
+  `row_size_mod8`, `col_offs_aligned`. Print Assumptions closed.
+- Not yet: `TProd`/`TSum`/`TList` columns (inline records and tagged payloads
+  per the compiler's `repr`, when the compiler needs them at the boundary); a
+  theorem tying the codec to `repr` itself (once `repr` exists in GirWasm.v:
+  `encode_rels ... = Some img -> holds mem base img -> repr_inputs ...`).
+
+### Trusted surface of the runtime piece
+
+- `runtime/wasmrt/wasmrt_stubs.c` (about 300 lines): engine creation,
+  module compile/serialize/deserialize, instantiate, export lookup with a type
+  check, `wasmtime_func_call_unchecked` with the recorded kinds (sound only
+  because the type was checked at lookup), bounds-checked memory access, error
+  and trap messages. Traps map to `None`.
+- `runtime/wasmrt/wasmrt.ml` (about 60 lines): the module cache. A cached
+  artifact is native code wasmtime loads without checking it; the cache
+  directory is trusted like the build tree (`.ol-cache/` beside the program).
+- `runtime/wasmrt/wasmio.ml` (about 20 lines): writes exactly
+  `encode_rels_s`'s string, reads through `decode_rels` with `get a` = the byte
+  at `a` or `None` outside memory.
+- `runtime/bin/genwasm.ml`, `Gir_hook.wasm_wanted`/`wasm`, the `w` case in
+  `Server.gen_mode`: no effect on any result today (nothing calls the module).
+- wasmtime 37.0.3 (and its signal-based trap handling, installed beside
+  OCaml's own handlers in the same process).
+- Not trusted: the codec (proved, extracted without realizations).
+
 ### Checks beyond proofs
 
 - `gencheck`-style agreement: every tick of the suite and Friendzi run through

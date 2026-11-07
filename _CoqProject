@@ -72,6 +72,7 @@ theories/GirInPlace.v
 theories/GirFrame.v
 theories/GirSkip.v
 theories/GirServer.v
+theories/WasmCodec.v
 theories/Coordination.v
 theories/CoordinationImpl.v
 theories/DelegationProtocol.v

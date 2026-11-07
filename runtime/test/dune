@@ -128,3 +128,12 @@
  (modules wasmsub_agrees)
  (libraries wasmsub_core zarith unix)
  (deps wasmsub_engine.py))
+
+; The Wasm backend's host codec (theories/WasmCodec.v) on random facts, and
+; with wasmtime (ol-dev:wasmrt) the bindings: wasm-tools validate on the
+; modules it emits, facts through an instance's memory, traps as bails, the
+; module cache. Without wasmtime only the codec part runs.
+(test
+ (name wasm_codec_agrees)
+ (modules wasm_codec_agrees)
+ (libraries oc_core zarith unix wasmrt wasmio))

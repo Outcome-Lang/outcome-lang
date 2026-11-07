@@ -563,7 +563,8 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    OL_GEN set, the carried-state code a linked module was printed from
    ([GirGen.genh_checked], in place; [GirSkip.genm], skipping strata whose
    relations did not change; [GirGen.genc]), the first of OL_GEN_KIND's
-   letters (h, m, c; default hmc) that one was printed for. Which code runs
+   letters (h, m, c; default hmc) that one was printed for ('w', the Wasm
+   backend's placeholder, is skipped: runtime/bin/genwasm.ml). Which code runs
    only decides speed: every tick is [tick] ([GirServer.gst_tick_spec]). *)
 let gen_choice : (prog * int * gkind option) option ref = ref None
 
@@ -584,6 +585,8 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
+            (* 'w': a Wasm module (Gir_hook.wasm), a placeholder with no
+               entry points yet: skipped, the next letter decides *)
             | _ -> None
           in
           List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)

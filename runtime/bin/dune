@@ -1,5 +1,5 @@
 (executable
  (name ol)
- (modules ol gents gencode)
+ (modules ol gents gencode genwasm)
  (link_flags (-linkall))
- (libraries ollang olc girprint dynlink unix))
+ (libraries ollang olc girprint dynlink unix wasmrt))
