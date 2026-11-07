@@ -119,3 +119,12 @@
  (modules blowup_checks)
  (deps (glob_files blowups/*.ol))
  (libraries oc_core zarith unix ollang olc))
+
+; WasmSub's semantics (extracted) against wasmtime on random programs, and
+; every encoded module through `wasm-tools validate` (each part runs when its
+; tool is available; see the header of wasmsub_agrees.ml).
+(test
+ (name wasmsub_agrees)
+ (modules wasmsub_agrees)
+ (libraries wasmsub_core zarith unix)
+ (deps wasmsub_engine.py))

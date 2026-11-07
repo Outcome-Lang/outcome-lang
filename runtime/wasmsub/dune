@@ -1,0 +1,6 @@
+; WasmSub's big-step semantics and binary encoder, extracted by
+; extraction/ExtractWasmSub.v (regenerate wasmsub_core.ml with build.sh).
+(library
+ (name wasmsub_core)
+ (libraries zarith)
+ (flags (:standard -w -a)))
