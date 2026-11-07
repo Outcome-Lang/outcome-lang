@@ -2,18 +2,24 @@
 with tools for files, `ol check`, running the server and HTTP requests.
 
 Env: FAL_KEY, MODEL, TASK, MAX_TURNS (default 40), OUT (default /out), DOC (default /eval/LANGUAGE.md).
+Another OpenAI-compatible API (not used by the eval's epochs): API_URL, API_KEY (sent as a Bearer
+token), MAX_TOKENS, and KEEP_REASONING=1 to send reasoning_content back (DeepSeek's thinking mode).
 Writes OUT/transcript.jsonl, OUT/events.jsonl (tool calls + results), OUT/summary.json.
 """
 import json, os, socket, subprocess, sys, time, urllib.request, urllib.parse, urllib.error
 
-KEY = os.environ["FAL_KEY"]
+API_KEY = os.environ.get("API_KEY")
+KEY = API_KEY or os.environ["FAL_KEY"]
+AUTH = f"Bearer {API_KEY}" if API_KEY else f"Key {KEY}"
+MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "24000"))
+KEEP_REASONING = os.environ.get("KEEP_REASONING") == "1"
 MODEL = os.environ.get("MODEL", "qwen/qwen3.8-27b")
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "40"))
 OUT = os.environ.get("OUT", "/out")
 DOC = open(os.environ.get("DOC", "/eval/LANGUAGE.md"), encoding="utf-8").read()
 TASK = open(f"/eval/tasks/{os.environ['TASK']}/TASK.md", encoding="utf-8").read()
 WORK = "/work"
-URL = "https://fal.run/openrouter/router/openai/v1/chat/completions"
+URL = os.environ.get("API_URL", "https://fal.run/openrouter/router/openai/v1/chat/completions")
 OL = "/usr/local/bin/ol"
 PORT = 8080
 os.makedirs(OUT, exist_ok=True)
@@ -149,14 +155,14 @@ def run_tool(name, args):
 
 def chat(messages):
     body = json.dumps({"model": MODEL, "messages": messages, "tools": TOOLS,
-                       "max_tokens": 24000, "temperature": 0.6}).encode()
+                       "max_tokens": MAX_TOKENS, "temperature": 0.6}).encode()
     # fal allows 10 requests at once: a 429 waits its turn (for up to an hour); other
     # failures are retried a few times. If the API still fails, the run is an
     # infrastructure error (InfraError), not the model's, and run_epoch.py runs it again.
     failures, t0 = 0, time.time()
     while True:
         req = urllib.request.Request(URL, data=body, headers={
-            "Authorization": f"Key {KEY}", "Content-Type": "application/json"})
+            "Authorization": AUTH, "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
                 resp = json.loads(r.read())
@@ -193,6 +199,7 @@ def main():
         calls = msg.get("tool_calls") or []
         keep = {"role": "assistant", "content": msg.get("content") or ""}
         if calls: keep["tool_calls"] = calls
+        if KEEP_REASONING and msg.get("reasoning_content"): keep["reasoning_content"] = msg["reasoning_content"]
         messages.append(keep)
         if not calls:
             messages.append({"role": "user", "content":
