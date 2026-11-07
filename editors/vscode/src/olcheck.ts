@@ -142,7 +142,8 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
  * known: an error in another file is marked [other].
  */
 export function interpret(code: number | null, out: string, err: string, checked?: string): CompilerResult {
-  if (code === 0 && out.startsWith("ok:")) return { kind: "ok", summary: out.trim() };
+  // "ok: ..." may follow warnings (a division the prover could not clear, a slow proof)
+  if (code === 0 && /^ok:/m.test(out)) return { kind: "ok", summary: out.trim() };
   const m = /^([^\n]*?):(\d+):(\d+): ([\s\S]*)$/.exec(err.replace(/\r\n/g, "\n"));
   if (code === 1 && m) {
     const r: CompilerResult = { kind: "error", line: Number(m[2]), col: Number(m[3]), message: m[4].trimEnd() };

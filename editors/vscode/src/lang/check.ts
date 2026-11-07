@@ -10,7 +10,10 @@
 import { PAGE_RELS, pageSignature } from "./page";
 import { partitionError } from "./partition";
 import { BodyLit, alternatives, checkOneSided } from "./formulas";
-import { Column, Decl, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq, unchecked } from "./ast";
+import {
+  Column, Decl, EnumCase, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq,
+  unchecked,
+} from "./ast";
 
 export interface CheckError {
   /** Where the compiler reports the error. */
@@ -42,6 +45,21 @@ export interface FnInfo {
   fixed?: boolean;
 }
 
+/** A newtype or refinement: its base type, and a refinement's condition on [value]. */
+export interface NominalInfo {
+  name: Name;
+  base: Ty;
+  pred?: Expr;
+  decl: Decl & { d: "nominal" };
+}
+
+/** An enum whose cases carry values. */
+export interface UnionInfo {
+  name: Name;
+  cases: EnumCase[];
+  decl: Decl & { d: "enum" };
+}
+
 export interface CheckResult {
   errors: CheckError[];
   rels: Map<string, RelInfo>;
@@ -50,6 +68,12 @@ export interface CheckResult {
   varTypes: Map<number, Ty>;
   /** Each enum and its cases. */
   enums: Map<string, string[]>;
+  /** Newtypes and refinements. */
+  nominals: Map<string, NominalInfo>;
+  /** Enums with values. */
+  unions: Map<string, UnionInfo>;
+  /** [type name = T.], in the program and its modules. */
+  aliases: Map<string, Ty>;
 }
 
 class Fail extends Error {
@@ -65,8 +89,8 @@ const lookup = (env: Env, x: string): Ty | undefined => env.find(([y]) => y === 
 export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   show: { sig: "show(n: int): str", doc: "The decimal text of an integer." },
   escape: { sig: "escape(s: str): str", doc: "HTML-escapes text. Proved never to output `<`." },
-  len: { sig: "len(s: str): int", doc: "The length of a string." },
-  join: { sig: "join(parts: list<str>): str", doc: "Concatenates a list of strings. Use it instead of a `++` chain inside a fold." },
+  len: { sig: "len(s: str): int", doc: "The length of a string, in bytes." },
+  join: { sig: "join(parts: list<str>): str", doc: "Concatenates a list of strings (or of html, into html). Use it instead of a `++` chain inside a fold." },
   int: {
     sig: "int(s: str): option<int>",
     doc: "Parses a decimal integer: `some(n)` only when `s` is `n`'s own decimal text (`show(n) == s`), otherwise `none`.",
@@ -75,6 +99,8 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   text: { sig: "text(s: str): html", doc: "Text as HTML: escaped, so it can only ever be text." },
   raw: { sig: "raw(s: str): html", doc: "Text that is HTML you trust, as it is." },
   some: { sig: "some(x)", doc: "An option that holds `x`. In a rule body, `some(x) = e` matches when `e` holds a value, and names it `x`." },
+  safe_div: { sig: "safe_div(x: int, d: int): option<int>", doc: "`x / d`, or `none` when `d` is 0 (`x / 0` itself is 0)." },
+  safe_mod: { sig: "safe_mod(x: int, d: int): option<int>", doc: "`x % d`, or `none` when `d` is 0 (`x % 0` itself is `x`)." },
   starts_with: { sig: "starts_with(s: str, prefix: str): bool", doc: "Whether `s` starts with `prefix`." },
   chars: { sig: "chars(s: str): list<str>", doc: "The characters (bytes) of a string, in order." },
   lower: { sig: "lower(s: str): str", doc: "ASCII lower-casing." },
@@ -99,6 +125,10 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   },
   repeat: { sig: "repeat(s: str, n: int): str", doc: "`s`, `n` times; `\"\"` for `n <= 0`." },
   rev: { sig: "rev(l: list<T>): list<T>", doc: "The list reversed. `fold rev(l) ...` takes `l` from its first element." },
+  enumerate: {
+    sig: "enumerate(l: list<T>): list<(int, T)>",
+    doc: "The elements with their positions from 0: `[(0, a), (1, b)]`. In a rule body, `(k, x) in enumerate(l)` gives one solution per element; the key checker knows a position determines its element.",
+  },
   collect: {
     sig: "collect(e)",
     doc: "Only as the last argument of a rule head: groups the body's solutions by the other head arguments and gives each group the sorted, duplicate-free list of `e` values. An empty group produces no fact.",
@@ -117,6 +147,72 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
 
 /** Builtins that are only aggregates in a rule head: a program may name its own functions so. */
 export const AGGREGATES = ["count", "sum", "min", "max"];
+
+/** The names the compiler takes as built-ins before the program's functions: a function cannot have one. */
+export const BUILTIN_NAMES = [
+  "show", "escape", "len", "join", "text", "raw", "int", "some", "chars", "lower", "upper", "length",
+  "starts_with", "collect", "enumerate", "slice", "slice_chars", "byte", "from_byte", "find", "split", "repeat", "rev",
+];
+
+/** The HTTP platform's relations, as a program declares them (LANGUAGE.md, The HTTP platform). */
+export const PLATFORM_DECLS: Record<string, string> = {
+  request: "input  request(rid: int, method: str, path: str)",
+  segment: "input  segment(rid: int, pos: int, seg: str)",
+  form: "input  form(rid: int, key: str, value: str)",
+  header: "input  header(rid: int, name: str, value: str)",
+  cookie: "input  cookie(rid: int, name: str, value: str)",
+  random: "input  random(rid: int, hex: str)",
+  tick: "input  tick(rid: int)",
+  response: "output response(rid: int, status: int, ctype: str, body: str)",
+  redirect: "output redirect(rid: int, location: str)",
+  response_header: "output response_header(rid: int, name: str, value: str)",
+};
+
+/** What the desktop host gives an app: its relations, as a program declares them. */
+export const DESKTOP_RELS: { name: string; role: Role; tys: string[]; sig: string }[] = [
+  { name: "pty", role: "output", tys: ["int", "str", "str"], sig: "output pty(id: int, cmd: str, cwd: str)" },
+  { name: "pty_write", role: "output", tys: ["int", "int", "str"], sig: "output pty_write(rid: int, id: int, text: str)" },
+  { name: "pty_output", role: "input", tys: ["int", "int"], sig: "input pty_output(rid: int, id: int)" },
+  { name: "pty_exit", role: "input", tys: ["int", "int", "int"], sig: "input pty_exit(rid: int, id: int, code: int)" },
+  { name: "pty_stopped", role: "input", tys: ["int", "int"], sig: "input pty_stopped(rid: int, id: int)" },
+  { name: "pty_status", role: "input", tys: ["int", "int", "str", "str", "str", "str"], sig: "input pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)" },
+  { name: "pty_title", role: "input", tys: ["int", "int", "str"], sig: "input pty_title(rid: int, id: int, title: str)" },
+  { name: "pty_bell", role: "input", tys: ["int", "int"], sig: "input pty_bell(rid: int, id: int)" },
+  { name: "pty_notify", role: "input", tys: ["int", "int", "str", "str"], sig: "input pty_notify(rid: int, id: int, title: str, body: str)" },
+  { name: "pty_progress", role: "input", tys: ["int", "int", "int", "int"], sig: "input pty_progress(rid: int, id: int, phase: int, pct: int)" },
+  { name: "exec", role: "output", tys: ["int", "int", "str", "str"], sig: "output exec(rid: int, id: int, cmd: str, cwd: str)" },
+  { name: "exec_done", role: "input", tys: ["int", "int", "int", "str"], sig: "input exec_done(rid: int, id: int, code: int, out: str)" },
+  { name: "exec_input", role: "output", tys: ["int", "int", "str", "str", "str"], sig: "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)" },
+  { name: "pipe", role: "output", tys: ["int", "int", "str", "str"], sig: "output pipe(rid: int, id: int, cmd: str, cwd: str)" },
+  { name: "piped", role: "input", tys: ["int", "int", "int"], sig: "input piped(rid: int, id: int, code: int)" },
+  { name: "open_url", role: "output", tys: ["int", "str"], sig: "output open_url(rid: int, url: str)" },
+  { name: "reveal", role: "output", tys: ["int", "str"], sig: "output reveal(rid: int, path: str)" },
+  { name: "browser", role: "output", tys: ["int", "str"], sig: "output browser(id: int, url: str)" },
+  { name: "browser_closed", role: "input", tys: ["int", "int"], sig: "input browser_closed(rid: int, id: int)" },
+  { name: "tz", role: "input", tys: ["int", "int"], sig: "input tz(rid: int, offset: int)" },
+  { name: "read_text", role: "output", tys: ["int", "int", "str"], sig: "output read_text(rid: int, id: int, path: str)" },
+  { name: "read_file", role: "output", tys: ["int", "int", "str"], sig: "output read_file(rid: int, id: int, path: str)" },
+  { name: "file_read", role: "input", tys: ["int", "int", "int", "str"], sig: "input file_read(rid: int, id: int, code: int, text: str)" },
+  { name: "cli", role: "input", tys: ["int", "int", "str"], sig: "input cli(rid: int, conn: int, words: str)" },
+  { name: "cli_reply", role: "output", tys: ["int", "int", "str"], sig: "output cli_reply(rid: int, conn: int, text: str)" },
+  { name: "text_read", role: "input", tys: ["int", "int", "int"], sig: "input text_read(rid: int, id: int, code: int)" },
+  { name: "write_text", role: "output", tys: ["int", "int", "str", "str"], sig: "output write_text(rid: int, id: int, path: str, text: str)" },
+  { name: "text_written", role: "input", tys: ["int", "int", "int", "str"], sig: "input text_written(rid: int, id: int, code: int, msg: str)" },
+  { name: "pick_folder", role: "output", tys: ["int", "int", "str"], sig: "output pick_folder(rid: int, key: int, title: str)" },
+  { name: "folder_picked", role: "input", tys: ["int", "int", "str"], sig: "input folder_picked(rid: int, key: int, path: str)" },
+  { name: "notify", role: "output", tys: ["int", "int", "str", "str"], sig: "output notify(rid: int, key: int, title: str, body: str)" },
+  { name: "notice_clicked", role: "input", tys: ["int", "int"], sig: "input notice_clicked(rid: int, key: int)" },
+  { name: "focused", role: "input", tys: ["int", "bool"], sig: "input focused(rid: int, on: bool)" },
+  { name: "host", role: "input", tys: ["int", "str", "str", "str"], sig: "input host(rid: int, os: str, home: str, shell: str)" },
+  { name: "boot", role: "input", tys: ["int"], sig: "input boot(rid: int)" },
+  { name: "window_title", role: "output", tys: ["str"], sig: "output window_title(title: str)" },
+  { name: "window", role: "output", tys: ["int", "str"], sig: "output window(id: int, title: str)" },
+  { name: "window_closed", role: "input", tys: ["int", "int"], sig: "input window_closed(rid: int, id: int)" },
+  { name: "viewer", role: "input", tys: ["int", "int"], sig: "input viewer(rid: int, id: int)" },
+  { name: "raise_window", role: "output", tys: ["int", "int"], sig: "output raise_window(rid: int, id: int)" },
+  { name: "dragged_out", role: "input", tys: ["int", "str", "int"], sig: "input dragged_out(rid: int, kind: str, key: int)" },
+  { name: "dropped", role: "input", tys: ["int", "str", "int", "str", "int", "str"], sig: "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)" },
+];
 
 /** [e] is text made only of string literals (joined, or chosen by if): the program's own text, trusted as HTML. */
 function literalText(e: Expr): boolean {
@@ -142,10 +238,13 @@ const hasTy = (t: Ty, p: (t: Ty) => boolean): boolean => {
   switch (t.t) {
     case "list": case "opt": return hasTy(t.elem, p);
     case "pair": return hasTy(t.a, p) || hasTy(t.b, p);
+    case "result": return hasTy(t.ok, p) || hasTy(t.err, p);
     case "rec": return t.fs.some(([, x]) => hasTy(x, p));
     default: return false;
   }
 };
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 interface RuleInfo {
   head: string;
@@ -156,6 +255,18 @@ interface RuleInfo {
   generative: boolean;
 }
 
+/** A relation the compiler makes (a route's view, R#updated, answer_response): declared at [at]. */
+const madeRel = (name: string, role: Role, cols: [string, Ty][], at: Decl, what: string): Decl & { d: "rel" } => {
+  const n = { name, start: at.start, end: at.start };
+  return {
+    d: "rel", role, name: n, cols: cols.map(([c, ty]) => ({ name: { name: c, start: at.start, end: at.start }, ty })),
+    via: { kind: "made", what, decl: at }, pos: at.pos, start: at.start, end: at.end,
+  };
+};
+
+/** Where the compiler puts an error it has no declaration for: line 1, column 1. */
+const FILE_START: Span & { pos: number } = { pos: 0, start: 0, end: 1 };
+
 class Checker {
   rels = new Map<string, RelInfo>();
   fns = new Map<string, FnInfo>();
@@ -164,9 +275,14 @@ class Checker {
   errors: CheckError[] = [];
   /** Each enum and its cases. */
   enums = new Map<string, string[]>();
+  nominals = new Map<string, NominalInfo>();
+  unions = new Map<string, UnionInfo>();
+  aliases = new Map<string, Ty>();
   /** Names of module instances that their module does not export (m.NAME). */
   privateNames = new Set<string>();
   private seen = new Set<string>();
+  /** Fresh variables of the compiler's own, numbered as it numbers them. */
+  private fresh = 0;
 
   constructor(private src: string) {}
 
@@ -189,11 +305,18 @@ class Checker {
     }
   }
 
-  // ---------- expressions ----------
+  // ---------- types ----------
 
-  want(t: Ty, got: Ty, what: Expr): void {
-    if (!fits(what, got, t))
-      this.fail(what.pos, what, `expected ${showTy(t)} here but this has type ${showTy(got)}${htmlHint(t, got)}`);
+  nominalOf(n: string): NominalInfo | undefined { return this.nominals.get(n); }
+  unionOf(n: string): UnionInfo | undefined { return this.unions.get(n); }
+
+  /** The union and the position of a case of it. */
+  unionCase(x: string): { union: UnionInfo; index: number; fields: Column[] } | undefined {
+    for (const u of this.unions.values()) {
+      const index = u.cases.findIndex((c) => c.name.name === x);
+      if (index >= 0) return { union: u, index, fields: u.cases[index].fields };
+    }
+    return undefined;
   }
 
   /** The enum a case belongs to. */
@@ -204,7 +327,7 @@ class Checker {
 
   /** Capitalized names are enum cases, never variables. */
   notACase(pos: number, span: Span, x: string): void {
-    if (x !== "" && x[0] >= "A" && x[0] <= "Z" && !this.enumOf(x)) {
+    if (x !== "" && x[0] >= "A" && x[0] <= "Z" && !this.enumOf(x) && !this.unionCase(x)) {
       const near = [...this.enums].find(([, cs]) => cs.some((y) => y.toLowerCase() === x.toLowerCase()));
       this.fail(pos, span,
         `${x} is not a case of any enum${near ? `; ${near[0]} has ${near[1].join(", ")}` : ""} (names that start with a capital letter are enum cases; variables start lower-case)`);
@@ -215,12 +338,63 @@ class Checker {
   checkTy(pos: number, span: Span, t: Ty): void {
     switch (t.t) {
       case "enum":
-        if (!this.enums.has(t.name)) this.fail(pos, span, `unknown type ${t.name} (declare it: enum ${t.name} = A | B.)`);
+        if (!this.enums.has(t.name) && !this.nominalOf(t.name) && !this.unionOf(t.name))
+          this.fail(pos, span, `unknown type ${t.name} (declare it: enum ${t.name} = A | B., or newtype ${t.name} = int.)`);
         return;
       case "list": case "opt": this.checkTy(pos, span, t.elem); return;
+      case "result": this.checkTy(pos, span, t.ok); this.checkTy(pos, span, t.err); return;
       case "pair": this.checkTy(pos, span, t.a); this.checkTy(pos, span, t.b); return;
       case "rec": t.fs.forEach(([, x]) => this.checkTy(pos, span, x)); return;
     }
+  }
+
+  /** A type with a refinement in it. */
+  refinedIn(t: Ty): boolean {
+    switch (t.t) {
+      case "enum": {
+        const n = this.nominalOf(t.name);
+        return n ? (n.pred ? true : this.refinedIn(n.base)) : false;
+      }
+      case "list": case "opt": return this.refinedIn(t.elem);
+      case "pair": return this.refinedIn(t.a) || this.refinedIn(t.b);
+      case "result": return this.refinedIn(t.ok) || this.refinedIn(t.err);
+      case "rec": return t.fs.some(([, x]) => this.refinedIn(x));
+      default: return false;
+    }
+  }
+
+  // ---------- expressions ----------
+
+  /** What to say when a str stands where html is expected, or a newtype where its base is (and the other way round). */
+  hint(want: Ty, have: Ty): string {
+    const h = htmlHint(want, have);
+    if (h) return h;
+    if (have.t === "enum") {
+      const n = this.nominalOf(have.name);
+      if (n && tyEq(n.base, want)) return `: a ${have.name} is not a ${showTy(want)}; write x.value for the ${showTy(want)} it holds`;
+    }
+    if (want.t === "enum") {
+      const n = this.nominalOf(want.name);
+      if (n && tyEq(n.base, have)) return `: write ${want.name}(x) to make a ${want.name} from a ${showTy(have)}`;
+    }
+    return "";
+  }
+
+  /**
+   * What the compiler takes as a fact when it reads a body's formulas (expand_formulas, right
+   * after parsing): any call that is not a function's name, a builtin's, a newtype's or a case's.
+   */
+  isFact(f: string): boolean {
+    return !(BUILTIN_NAMES.includes(f) || ["ok", "err", "safe_div", "safe_mod"].includes(f) || this.fns.has(f) || this.fnNames.has(f) ||
+      this.nominals.has(f) || !!this.unionCase(f) || f.startsWith("%"));
+  }
+
+  /** The program's own functions, by name (for isFact before they are elaborated). */
+  fnNames = new Set<string>();
+
+  want(t: Ty, got: Ty, what: Expr): void {
+    if (!fits(what, got, t))
+      this.fail(what.pos, what, `expected ${showTy(t)} here but this has type ${showTy(got)}${this.hint(t, got)}`);
   }
 
   elab(env: Env, e: Expr): Ty {
@@ -232,10 +406,12 @@ class Checker {
       case "var": {
         const en = this.enumOf(e.name);
         if (en) return { t: "enum", name: en };
+        if (this.unionCase(e.name)) return this.elabCall(env, { k: "call", f: { name: e.name, start: e.start, end: e.end }, args: [], pos: e.pos, start: e.start, end: e.end });
         const t = lookup(env, e.name);
         if (!t) {
           this.notACase(e.pos, e, e.name);
-          this.fail(e.pos, e, `unbound variable ${e.name}`);
+          this.fail(e.pos, e,
+            `unbound variable ${e.name}: in a rule, a name is bound by a fact (rel(..., ${e.name}, ...)) or by ${e.name} = expr before it is used in a condition, a not, or the head; in a fn, only its parameters and let names are bound`);
         }
         this.varTypes.set(e.start, t);
         return t;
@@ -245,8 +421,23 @@ class Checker {
         const fs = e.fs.map((f): [string, Ty] => [f.name.name, this.elab(env, f.e)]);
         return { t: "rec", fs };
       }
+      case "with": {
+        // r with (f: e, ...): the record whose fields are r's, except those given
+        const t = this.elab(env, e.a);
+        if (t.t !== "rec") this.fail(e.pos, e, `only a record can be changed with \`with\`, but this is a ${showTy(t)}`);
+        for (const f of e.fs)
+          if (!t.fs.some(([g]) => g === f.name.name))
+            this.fail(e.pos, e, `${showTy(t)} has no field ${f.name.name} (its fields: ${t.fs.map(([g]) => g).join(", ")})`);
+        const fs = t.fs.map(([g, tg]): [string, Ty] => {
+          const u = e.fs.find((f) => f.name.name === g);
+          return [g, u ? this.elab(env, u.e) : tg];
+        });
+        return { t: "rec", fs };
+      }
       case "field": {
         const ta = this.elab(env, e.a);
+        // n.value: a newtype's or refinement's value, as its base type
+        if (e.f.name === "value" && ta.t === "enum" && this.nominalOf(ta.name)) return this.nominalOf(ta.name)!.base;
         if (ta.t !== "rec") this.fail(e.pos, e.f, `only records have fields, but this is a ${showTy(ta)}`);
         const f = ta.fs.find(([g]) => g === e.f.name);
         if (!f) this.fail(e.pos, e.f, `${showTy(ta)} has no field ${e.f.name} (its fields: ${ta.fs.map(([g]) => g).join(", ")})`);
@@ -255,6 +446,16 @@ class Checker {
       case "none":
         this.checkTy(e.pos, e, e.ty);
         return { t: "opt", elem: e.ty };
+      case "ok": {
+        this.checkTy(e.pos, e, e.ty);
+        const ta = this.elab(env, e.a);
+        return { t: "result", ok: ta, err: e.ty };
+      }
+      case "err": {
+        this.checkTy(e.pos, e, e.ty);
+        const ta = this.elab(env, e.a);
+        return { t: "result", ok: e.ty, err: ta };
+      }
       case "match": {
         const tx = this.elab(env, e.e);
         if (tx.t !== "opt") this.fail(e.e.pos, e.e, `match needs an option, but this is a ${showTy(tx)}`);
@@ -265,6 +466,7 @@ class Checker {
           this.fail(e.some.pos, e.some, `the cases of a match must have one type, but none gives ${showTy(ta)} and some gives ${showTy(tb)}`);
         return ta;
       }
+      case "matchCases": return this.elabMatchCases(env, e);
       case "un": {
         if (e.op === "!") { this.want(TBool, this.elab(env, e.a), e.a); return TBool; }
         if (e.op === "-") { this.want(TInt, this.elab(env, e.a), e.a); return TInt; }
@@ -275,9 +477,13 @@ class Checker {
       case "bin": {
         const ta = this.elab(env, e.a);
         const tb = this.elab(env, e.b);
-        const both = (t: Ty) => { this.want(t, ta, e.a); this.want(t, tb, e.b); };
+        const both = (t: Ty) => { this.want(t, tb, e.b); this.want(t, ta, e.a); };
         switch (e.op) {
-          case "+": case "-": case "*": case "/": case "%": both(TInt); return TInt;
+          case "+": case "-": case "*": case "/": case "%":
+            if (e.op === "+" && (ta.t === "str" || tb.t === "str"))
+              this.fail(e.pos, e, "+ adds numbers; join strings with ++ (and turn a number into a string with show(n))");
+            both(TInt);
+            return TInt;
           case "++":
             if (ta.t === "html" || tb.t === "html") {
               // html ++ html is html; a literal joins html as html; anything else must be made html first
@@ -354,6 +560,82 @@ class Checker {
     }
   }
 
+  /**
+   * match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: every case of the
+   * type gets its branch, the one written for it or the [_] one (the compiler's match_plan).
+   */
+  elabMatchCases(env: Env, e: Expr & { k: "matchCases" }): Ty {
+    const tx = this.elab(env, e.e);
+    const p = e.e.pos;
+    let what: string;
+    let names: string[];
+    /** the names a case binds, with their types */
+    let tysOf: (x: string) => Ty[];
+    if (tx.t === "enum" && this.enums.has(tx.name)) {
+      what = `enum ${tx.name}`;
+      names = this.enums.get(tx.name)!;
+      tysOf = () => [];
+    } else if (tx.t === "enum" && this.unionOf(tx.name)) {
+      const u = this.unionOf(tx.name)!;
+      what = `enum ${tx.name}`;
+      names = u.cases.map((c) => c.name.name);
+      tysOf = (x) => u.cases.find((c) => c.name.name === x)!.fields.map((f) => f.ty);
+    } else if (tx.t === "result") {
+      what = "result";
+      names = ["ok", "err"];
+      tysOf = (x) => [x === "ok" ? tx.ok : tx.err];
+    } else if (tx.t === "opt") {
+      what = "option";
+      names = ["none", "some"];
+      tysOf = (x) => (x === "some" ? [tx.elem] : []);
+    } else this.fail(p, e.e, `match by cases needs an enum, an option or a result, but this is a ${showTy(tx)}`);
+    // every case once, nothing after _, and _ only for cases not written
+    const seen = new Set<string>();
+    e.cases.forEach((c, i) => {
+      const x = c.name.name;
+      const q = c.name;
+      if (x === "_") {
+        if (c.vars.length) this.fail(q.start, q, "_ takes no values");
+        const rest = e.cases[i + 1];
+        if (rest) this.fail(rest.name.start, rest.name, "this case is never reached: _ before it matches everything");
+        if (names.every((n) => seen.has(n))) this.fail(q.start, q, `_ is never reached: every case of ${what} is matched before it`);
+        return;
+      }
+      if (!names.includes(x)) this.fail(q.start, q, `${x} is not a case of ${what} (its cases: ${names.join(", ")})`);
+      if (seen.has(x)) this.fail(q.start, q, `${x} is matched twice`);
+      seen.add(x);
+    });
+    const wild = e.cases.find((c) => c.name.name === "_");
+    const missing = names.filter((n) => !seen.has(n));
+    if (missing.length && !wild)
+      this.fail(p, e.e, `this match on ${what} misses ${missing.join(", ")}: match every case (or say what the rest do with _ => ...)`);
+    // the branches: each case's, with its names bound to its values
+    const branches: { body: Expr; binds: Env }[] = [];
+    for (const x of names) {
+      const c = e.cases.find((k) => k.name.name === x);
+      const tys = tysOf(x);
+      if (!c) continue;
+      if (c.vars.length !== tys.length)
+        this.fail(c.name.start, c.name,
+          `${x} has ${tys.length} ${plural(tys.length, "value", "values")}, but ${c.vars.length} ${plural(c.vars.length, "name is", "names are")} given`);
+      const binds: Env = [];
+      c.vars.forEach((v, j) => {
+        if (v.name === "_") return;
+        binds.push([v.name, tys[j]]);
+        this.varTypes.set(v.start, tys[j]);
+      });
+      branches.push({ body: c.body, binds });
+    }
+    if (wild && missing.length) branches.push({ body: wild.body, binds: [] });
+    // the branches have one type (a literal branch beside an html one is html)
+    const typed = branches.map((b) => ({ body: b.body, ty: this.elab([...b.binds, ...env], b.body) }));
+    const t = typed.reduce((acc: Ty, b) => (fits(b.body, b.ty, acc) ? acc : b.ty), typed[0].ty);
+    for (const b of typed)
+      if (!fits(b.body, b.ty, t))
+        this.fail(b.body.pos, b.body, `the cases of a match must have one type, but this one is a ${showTy(b.ty)} and another a ${showTy(t)}`);
+    return t;
+  }
+
   elabCall(env: Env, e: Expr & { k: "call" }): Ty {
     const f = e.f.name;
     const args = e.args;
@@ -364,8 +646,24 @@ class Checker {
     const arg = (i: number, t: Ty) => {
       const a = args[i];
       const ta = this.elab(env, a);
-      if (!fits(a, ta, t)) this.fail(a.pos, a, `${f} expects a ${showTy(t)} here but this is a ${showTy(ta)}${htmlHint(t, ta)}`);
+      if (!fits(a, ta, t)) this.fail(a.pos, a, `${f} expects a ${showTy(t)} here but this is a ${showTy(ta)}${this.hint(t, ta)}`);
     };
+    const uc = this.unionCase(f);
+    if (uc) {
+      // Rect(2, 3): a case with its values
+      if (args.length !== uc.fields.length)
+        this.fail(e.pos, e,
+          `${f} has ${uc.fields.length} ${plural(uc.fields.length, "value", "values")} (${uc.fields.map((x) => x.name.name).join(", ")}) but ${args.length} ${plural(args.length, "was", "were")} given`);
+      uc.fields.forEach((x, j) => arg(j, x.ty));
+      return { t: "enum", name: uc.union.name.name };
+    }
+    const nom = this.nominalOf(f);
+    if (nom) {
+      // UserId(5), Title(t): a value of the base type, as the newtype
+      arity(1);
+      arg(0, nom.base);
+      return { t: "enum", name: f };
+    }
     switch (f) {
       case "show": arity(1); arg(0, TInt); return TStr;
       case "escape": arity(1); arg(0, TStr); return TStr;
@@ -382,11 +680,12 @@ class Checker {
       case "raw": arity(1); arg(0, TStr); return { t: "html" };
       case "int": arity(1); arg(0, TStr); return { t: "opt", elem: TInt };
       case "some": arity(1); return { t: "opt", elem: this.elab(env, args[0]) };
-      case "starts_with": arity(2); arg(0, TStr); arg(1, TStr); return TBool;
       case "chars": arity(1); arg(0, TStr); return { t: "list", elem: TStr };
       case "lower": arity(1); arg(0, TStr); return TStr;
       case "upper": arity(1); arg(0, TStr); return TStr;
       case "length": arity(1); arg(0, TStr); return TInt;
+      case "safe_div": case "safe_mod": arity(2); arg(0, TInt); arg(1, TInt); return { t: "opt", elem: TInt };
+      case "starts_with": arity(2); arg(0, TStr); arg(1, TStr); return TBool;
       case "slice": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
       case "slice_chars": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
       case "byte": arity(2); arg(0, TStr); arg(1, TInt); return TInt;
@@ -402,16 +701,24 @@ class Checker {
       case "rev": {
         arity(1);
         const tl = this.elab(env, args[0]);
-        if (tl.t !== "list") this.fail(args[0].pos, args[0], `rev takes a list, but this is a ${showTy(tl)}`);
+        if (tl.t !== "list") this.fail(e.pos, e, `rev takes a list, but this is a ${showTy(tl)}`);
         return tl;
       }
       case "collect": this.fail(e.pos, e, "collect(...) can only be the last argument of a rule head");
+      case "enumerate": {
+        arity(1);
+        const tl = this.elab(env, args[0]);
+        if (tl.t !== "list") this.fail(e.pos, e, `enumerate takes a list, but this is a ${showTy(tl)}`);
+        return { t: "list", elem: { t: "pair", a: TInt, b: tl.elem } };
+      }
     }
     this.privateName(e.pos, e.f);
     if (this.rels.has(f))
       this.fail(e.pos, e, `${f} is a relation; relations can only appear as literals in a rule body`);
     const fn = this.fns.get(f);
-    if (!fn) this.fail(e.pos, e.f, `unknown function ${f}`);
+    if (!fn)
+      this.fail(e.pos, e.f,
+        `unknown function ${f}: no fn, builtin or declared relation has this name (a relation must be declared, e.g. view ${f}(rid: int, x: str), and is used only as a literal in a rule body, never inside an expression)`);
     if (this.calling.includes(f)) this.fail(e.pos, e, `function ${f} calls itself; functions cannot recurse`);
     arity(fn.params.length);
     fn.params.forEach((p, i) => arg(i, p.ty));
@@ -438,11 +745,20 @@ class Checker {
 
   // ---------- rule bodies ----------
 
+  unknownRelation(pos: number, span: Span, name: string): never {
+    const d = PLATFORM_DECLS[name];
+    if (d) this.fail(pos, span, `unknown relation ${name}: the platform's relations are used only when the program declares them; add\n  ${d}`);
+    this.fail(pos, span, `unknown relation ${name}: declare it first, e.g. view ${name}(rid: int, x: str)`);
+  }
+
   relInfo(name: Name, pos: number): RelInfo {
     this.privateName(pos, name);
     const ri = this.rels.get(name.name);
-    if (!ri) this.fail(pos, name, `unknown relation ${name.name}`);
-    return ri;
+    if (ri) return ri;
+    if (this.fns.has(name.name))
+      this.fail(pos, name,
+        `${name.name} is a fn, not a relation: use it as a condition, ${name.name}(x), or negate it with !${name.name}(x) (not is only for relations)`);
+    this.unknownRelation(pos, name, name.name);
   }
 
   elabBody(lits: BodyLit[], env0: Env = []): { env: Env; bodyRels: [string, boolean][]; binds: boolean } {
@@ -490,7 +806,7 @@ class Checker {
             // An expression argument: computed first, then joined on.
             const ta = this.elab(env0, a);
             if (!fits(a, ta, t))
-              this.fail(a.pos, a, `column ${cn.name} of ${rel.name} is a ${showTy(t)}, but this is a ${showTy(ta)}${htmlHint(t, ta)}`);
+              this.fail(a.pos, a, `column ${cn.name} of ${rel.name} is a ${showTy(t)}, but this is a ${showTy(ta)}${this.hint(t, ta)}`);
             binds = true;
           }
         }
@@ -526,6 +842,38 @@ class Checker {
         binds = true;
         env = [[l.x.name, t.elem], ...env];
         this.varTypes.set(l.x.start, t.elem);
+      } else if (l.l === "in") {
+        // x in e: one solution per element of a list; (k, x) in e names the parts of each element
+        const t = this.elab(env, l.e);
+        const freshName = (x: Name) => {
+          this.notACase(l.pos, x, x.name);
+          if (lookup(env, x.name)) this.fail(l.pos, x, `${x.name} is already bound; x in e names a new variable`);
+        };
+        if (t.t !== "list") this.fail(l.pos, l, `x in e needs a list, but this is a ${showTy(t)}`);
+        binds = true;
+        if (l.xs.length === 1) {
+          freshName(l.xs[0]);
+          env = [[l.xs[0].name, t.elem], ...env];
+          this.varTypes.set(l.xs[0].start, t.elem);
+        } else {
+          l.xs.forEach(freshName);
+          // the parts of a tuple (or record), which nest to the right
+          const parts = (te: Ty, n: number): Ty[] => {
+            if (n === 1) return [te];
+            if (te.t === "pair") return [te.a, ...parts(te.b, n - 1)];
+            if (te.t === "rec" && te.fs.length >= 2) {
+              const [, a] = te.fs[0];
+              const rest = te.fs.slice(1);
+              return [a, ...parts(rest.length === 1 ? rest[0][1] : { t: "rec", fs: rest }, n - 1)];
+            }
+            this.fail(l.pos, l, `${l.xs.map((x) => x.name).join(", ")} has ${l.xs.length} parts, but the elements are ${showTy(t.elem)}`);
+          };
+          const ts = parts(t.elem, l.xs.length);
+          l.xs.forEach((x, i) => {
+            env = [[x.name, ts[i]], ...env];
+            this.varTypes.set(x.start, ts[i]);
+          });
+        }
       } else if (l.e.k === "call" && this.rels.has(l.e.f.name)) {
         atomArgs(l.e.f, l.e.args, l.e.pos, false, l.e);
       } else {
@@ -546,13 +894,12 @@ class Checker {
       this.fail(h.pos, h.name, `'next' rules can only write state, and ${n} is not state`);
     }
     // a body with || is one rule per alternative (formulas.ts): each is checked
-    const isRel = (f: string) => this.rels.has(f);
+    const isRel = (f: string) => this.isFact(f);
     const alts = alternatives(lits, isRel, (p, sp, m) => this.fail(p, sp, m));
-    checkOneSided(alts, h.agg ? [...h.args, h.agg] : h.args, isRel, (x) => !!this.enumOf(x), (p, sp, m) => this.fail(p, sp, m));
+    checkOneSided(alts, h.agg ? [...h.args, h.agg] : h.args, isRel, (x) => !!this.enumOf(x) || !!this.unionCase(x), (p, sp, m) => this.fail(p, sp, m));
     const bodies = alts.map((alt) => this.elabBody(alt));
     const bodyRels = bodies.flatMap((b) => b.bodyRels);
     const binds = bodies.some((b) => b.binds);
-    const ncols = ri.cols.length;
     const copies = h.args.every((a) => a.k === "var" || a.k === "int" || a.k === "str" || a.k === "bool" || a.k === "unit");
     const agg = !!h.aggCall;
     const info = { head: n, pos: h.pos, span: h.name, bodyRels, agg, generative: !copies || binds || agg };
@@ -569,7 +916,7 @@ class Checker {
         if (onlyCols && !onlyCols.includes(i)) return;
         const a = h.args[i];
         const ta = this.elab(env, a);
-        if (!fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${htmlHint(t, ta)}`);
+        if (!fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${this.hint(t, ta)}`);
       });
     if (!h.aggCall) {
       if (h.args.length !== ncols) this.fail(h.pos, h.name, `${n} has ${ncols} columns but the head gives ${h.args.length}`);
@@ -629,18 +976,7 @@ class Checker {
   // ---------- properties ----------
 
   mentionsRel(e: Expr): boolean {
-    switch (e.k) {
-      case "call": return this.rels.has(e.f.name) || e.args.some((a) => this.mentionsRel(a));
-      case "bin": return this.mentionsRel(e.a) || this.mentionsRel(e.b);
-      case "let": return this.mentionsRel(e.a) || this.mentionsRel(e.b);
-      case "un": case "proj": case "field": return this.mentionsRel(e.a);
-      case "tuple": case "list": return e.es.some((a) => this.mentionsRel(a));
-      case "record": return e.fs.some((f) => this.mentionsRel(f.e));
-      case "if": return this.mentionsRel(e.c) || this.mentionsRel(e.a) || this.mentionsRel(e.b);
-      case "fold": return this.mentionsRel(e.l) || this.mentionsRel(e.init) || this.mentionsRel(e.body);
-      case "match": return this.mentionsRel(e.e) || this.mentionsRel(e.none) || this.mentionsRel(e.some);
-      default: return false;
-    }
+    return mentions(e, (f) => this.rels.has(f));
   }
 
   elabProp(d: Decl & { d: "prop" }): void {
@@ -744,8 +1080,7 @@ class Checker {
     const time = this.rels.get("time");
     if (!time || time.role !== "input" || time.cols.length !== 2 || time.cols.some((c) => c.ty.t !== "int"))
       this.fail(d.pos, d.rel, "eventually needs the platform's time (a deadline is a time): declare input time(rid: int, ms: int)");
-    if (d.trig && !trigOk(d.trig.name))
-      this.fail(d.pos, d.trig, `${d.trig.name} must be an input with one column, the tick (rid: int)`);
+    if (d.trig && !trigOk(d.trig.name)) this.fail(d.pos, d.trig, `${d.trig.name} must be an input with one column, the tick (rid: int)`);
   }
 
   colIndex(rel: Name, col: Name, pos: number): void {
@@ -753,22 +1088,342 @@ class Checker {
     if (!ri.cols.some((c) => c.name.name === col.name)) this.fail(pos, col, `${rel.name} has no column ${col.name}`);
   }
 
+  // ---------- the program's own types: enums, enums with values, newtypes and refinements ----------
+
+  declareTypes(decls: Decl[]): void {
+    const taken = new Map<string, string>();
+    const nameOnce = (pos: number, span: Span, what: string, n: string) => {
+      if (taken.has(n)) this.fail(pos, span, `${what} ${n} is declared twice (or is already a type or case)`);
+      taken.set(n, what);
+    };
+    for (const d of decls) {
+      if (d.d === "enum") {
+        this.attempt(() => {
+          nameOnce(d.pos, d.name, "type", d.name.name);
+          const plain = d.cases.every((c) => !c.fields.length);
+          for (const c of d.cases) {
+            nameOnce(d.pos, c.name, "case", c.name.name);
+            const seen = new Set<string>();
+            for (const f of c.fields) {
+              if (seen.has(f.name.name)) this.fail(d.pos, f.name, `${c.name.name} has two values named ${f.name.name}`);
+              seen.add(f.name.name);
+            }
+          }
+          if (plain) {
+            if (!this.enums.has(d.name.name)) this.enums.set(d.name.name, d.cases.map((x) => x.name.name));
+          } else this.unions.set(d.name.name, { name: d.name, cases: d.cases, decl: d });
+        });
+      } else if (d.d === "nominal") {
+        this.attempt(() => {
+          nameOnce(d.pos, d.name, "type", d.name.name);
+          if (d.base.t === "enum" && d.base.name === d.name.name) this.fail(d.pos, d.name, `${d.name.name} cannot be defined as itself`);
+          if (d.base.t === "html") this.fail(d.pos, d.name, `${d.name.name}: html cannot be a newtype's base (html is checked as it is made)`);
+          this.nominals.set(d.name.name, { name: d.name, base: d.base, pred: d.pred, decl: d });
+        });
+      }
+    }
+    for (const d of decls) {
+      if (d.d !== "enum") continue;
+      for (const c of d.cases)
+        for (const f of c.fields)
+          if (this.refinedIn(f.ty))
+            this.attempt(() =>
+              this.fail(d.pos, f.name, `${c.name.name}'s value ${f.name.name} of enum ${d.name.name} cannot be a refinement (${showTy(f.ty)}): only a relation's column is checked`));
+    }
+  }
+
+  // ---------- update, upsert, delete, add, keep, rebuild, prefer and own ----------
+
+  /** The compiler's desugar_updates: its checks, and the views it makes (R#updated, R#deleted, R#missing, R#exists, O#next). */
+  desugarUpdates(decls: Decl[], stateCols: (r: string) => Column[] | undefined, declared: (n: string) => boolean): void {
+    const updates = decls.flatMap((d) => (d.d === "rule" && d.update ? [d] : []));
+    const kept = decls.flatMap((d) => (d.d === "keep" ? [d] : []));
+    const rebuilt = decls.flatMap((d) => (d.d === "rebuild" ? [d] : []));
+    const prefers = decls.flatMap((d) => (d.d === "prefer" ? [d] : []));
+    const owns = decls.flatMap((d) => (d.d === "own" ? [d] : []));
+    if (!updates.length && !kept.length && !rebuilt.length && !prefers.length && !owns.length) return;
+    const keyCols = (r: string): Name[] | undefined => {
+      for (const d of decls.map(unchecked)) if (d.d === "key" && d.name.name === r) return d.cols;
+      return undefined;
+    };
+    const keyOf = (r: string, pos: number, span: Span): Name[] => {
+      const ks = keyCols(r);
+      if (!ks) this.fail(pos, span, `update, upsert, delete, add and keep need a key of ${r}: declare one (key ${r}(...).)`);
+      return ks;
+    };
+    const colsOr = (pos: number, span: Span, r: string): Column[] => {
+      const c = stateCols(r);
+      if (!c) this.fail(pos, span, `${r} is not a state relation`);
+      return c;
+    };
+    const keyArgs = (pos: number, span: Span, r: string, nargs: number) => {
+      const cols = colsOr(pos, span, r);
+      if (nargs !== cols.length) this.fail(pos, span, `${r} has ${cols.length} columns`);
+      for (const k of keyOf(r, pos, span))
+        if (!cols.some((c) => c.name.name === k.name)) this.fail(pos, k, `${r} has no column ${k.name}`);
+    };
+    const keyTys = (r: string): [string, Ty][] => {
+      const cols = stateCols(r) ?? [];
+      return (keyCols(r) ?? []).map((k): [string, Ty] => [k.name, cols.find((c) => c.name.name === k.name)?.ty ?? TInt]);
+    };
+    const has = (kind: string, r: string) => updates.some((u) => u.update!.kind === kind && u.head.name.name === r);
+    const isUpdated = (r: string) => has("update", r) || has("upsert", r);
+    // the names the program's rules read
+    const read = new Set<string>();
+    const readExpr = (x: Expr): void => {
+      if (x.k === "call") {
+        read.add(x.f.name);
+        x.args.forEach(readExpr);
+      }
+    };
+    for (const d of decls)
+      if (d.d === "rule")
+        for (const l of d.body) {
+          if (l.l === "expr") readExpr(l.e);
+          else if (l.l === "not") read.add(l.rel.name);
+        }
+    const rels = [...new Set([...updates.map((u) => u.head.name.name), ...kept.map((k) => k.name.name), ...rebuilt.map((k) => k.name.name), ...prefers.map((k) => k.name.name)])].sort();
+    // each relation written this way says what happens to untouched facts, once
+    for (const r of rels) {
+      this.attempt(() => {
+        const at = kept.find((k) => k.name.name === r) ?? rebuilt.find((k) => k.name.name === r);
+        const pos = at ? at.pos : FILE_START.pos;
+        const span = at ? at.name : FILE_START;
+        colsOr(pos, span, r);
+        const nk = kept.filter((k) => k.name.name === r).length;
+        const nr = rebuilt.filter((k) => k.name.name === r).length;
+        if (nk + nr === 0) {
+          const u = updates.find((x) => x.head.name.name === r);
+          this.fail(u ? u.head.pos : pos, u ? u.head.name : span,
+            `say what happens to the ${r} facts nothing updates or deletes: \`keep ${r}.\` carries them over, \`rebuild ${r}.\` drops them`);
+        }
+        if (nk + nr > 1) this.fail(pos, span, `${r} says what happens to its untouched facts more than once (keep or rebuild, once)`);
+        // no next rules of its own beside these, except a migration's
+        for (const d of decls) {
+          if (d.d !== "rule" || !d.next || d.update || d.head.name.name !== r) continue;
+          const migration = d.body.some((l) =>
+            l.l === "expr" && l.e.k === "call" && decls.some((s) => s.d === "rel" && s.stored?.table.name === r && s.name.name === (l.e as Expr & { k: "call" }).f.name));
+          if (!migration)
+            this.fail(d.head.pos, d.head.name,
+              `${r} is written with update, upsert, delete and add, so it cannot also have \`next ${r}\` rules: use those (or drop them for next rules only)`);
+        }
+        const pr = prefers.find((k) => k.name.name === r);
+        if (pr && !(isUpdated(r) && has("delete", r)))
+          this.fail(pr.pos, pr.name, `prefer is for a relation with both an update (or upsert) and a delete; ${r} does not have both`);
+      });
+    }
+    // [own R(cs) by O(ks).]: R's columns cs name a key of O, column by column
+    for (const o of owns) {
+      this.attempt(() => {
+        const r = o.name.name;
+        const ow = o.owner.name;
+        const rc = stateCols(r);
+        if (!rc) this.fail(o.pos, o.name, `own ${r}: ${r} is not a state relation (only state is owned)`);
+        const oc = stateCols(ow);
+        if (!oc) {
+          if (declared(ow)) this.fail(o.pos, o.owner, `own ${r} by ${ow}: the owner must be a state relation, and ${ow} is not`);
+          this.fail(o.pos, o.owner, `own ${r} by ${ow}: there is no relation ${ow}`);
+        }
+        if (r === ow) this.fail(o.pos, o.owner, `${r} cannot own itself`);
+        const oks = keyCols(ow);
+        if (!oks) this.fail(o.pos, o.owner, `own ${r} by ${ow}: the owner needs a key (key ${ow}(...).), and own names it`);
+        const cs = o.cols.map((c) => c.name);
+        const ocs = o.ownerCols.map((c) => c.name);
+        if (!cs.length || cs.length !== ocs.length)
+          this.fail(o.pos, o.name, `own ${r}(...) by ${ow}(...): name as many columns of ${r} as of ${ow}'s key, at least one`);
+        const okNames = oks.map((k) => k.name);
+        if ([...ocs].sort().join() !== [...okNames].sort().join() || new Set(ocs).size !== ocs.length)
+          this.fail(o.pos, o.owner, `own ${r} by ${ow}(${ocs.join(", ")}): the owner's columns must be its key, ${ow}(${okNames.join(", ")})`);
+        if (new Set(cs).size !== cs.length) this.fail(o.pos, o.name, `own ${r}(${cs.join(", ")}): a column is named twice`);
+        cs.forEach((c, i) => {
+          const t = rc.find((x) => x.name.name === c)?.ty;
+          if (!t) this.fail(o.pos, o.cols[i], `own ${r}: ${r} has no column ${c}`);
+          const t2 = oc.find((x) => x.name.name === ocs[i])!.ty;
+          if (!tyEq(t, t2))
+            this.fail(o.pos, o.cols[i], `own ${r}(${c}) by ${ow}(${ocs[i]}): ${c} is a ${showTy(t)} but ${ow}.${ocs[i]} is a ${showTy(t2)}`);
+        });
+        if (!kept.some((k) => k.name.name === r) && !rebuilt.some((k) => k.name.name === r))
+          this.fail(o.pos, o.name,
+            `own ${r}: ${r} must be written with add, update, upsert and delete (and keep ${r}. or rebuild ${r}.), so its facts can go with their owner's`);
+      });
+    }
+    // the views that say which keys are updated, deleted, missing or taken
+    for (const r of rels) {
+      const at = kept.find((k) => k.name.name === r) ?? rebuilt.find((k) => k.name.name === r) ?? updates.find((u) => u.head.name.name === r)!;
+      if (!stateCols(r)) continue;
+      const add = (suffix: string, cols: [string, Ty][]) => {
+        const n = `${r}#${suffix}`;
+        const what = suffix === "missing" ? `the keys an update or delete of ${r} names that have no fact`
+          : suffix === "exists" ? `the keys an add of ${r} names that have a fact already`
+          : `the keys of ${r} ${suffix} this tick`;
+        const made = madeRel(n, "view", cols, at, what);
+        if (!this.rels.has(n)) this.rels.set(n, { name: made.name, role: "view", cols: made.cols, decl: made });
+      };
+      const ks = keyTys(r);
+      if (isUpdated(r)) add("updated", ks);
+      if (has("delete", r)) add("deleted", ks);
+      if (read.has(`${r}#missing`) && (has("update", r) || has("delete", r))) add("missing", ks);
+      if (read.has(`${r}#exists`) && has("add", r)) add("exists", ks);
+    }
+    // the key, needed for the views made of the relation: reported at its keep (the compiler's position)
+    for (const r of rels) {
+      if (!stateCols(r) || keyCols(r)) continue;
+      const needs = isUpdated(r) || has("delete", r) || (read.has(`${r}#missing`) && (has("update", r) || has("delete", r))) || (read.has(`${r}#exists`) && has("add", r));
+      if (!needs) continue;
+      const k = kept.find((x) => x.name.name === r);
+      this.attempt(() => keyOf(r, k ? k.pos : FILE_START.pos, k ? k.name : FILE_START));
+    }
+    // each update rule: the key's columns, and its head's arity
+    for (const u of updates) this.attempt(() => keyArgs(u.head.pos, u.head.name, u.head.name.name, u.head.args.length + (u.head.aggCall ? 1 : 0)));
+    for (const k of kept) this.attempt(() => keyArgs(k.pos, k.name, k.name.name, (stateCols(k.name.name) ?? []).length));
+    // O#next(k): O's key k has a fact in the next state; the owner's next rules cannot aggregate
+    for (const ow of [...new Set(owns.map((o) => o.owner.name))]) {
+      if (!stateCols(ow) || !keyCols(ow)) continue;
+      const o = owns.find((x) => x.owner.name === ow)!;
+      const n = `${ow}#next`;
+      const d = madeRel(n, "view", keyTys(ow), o, `${ow} has a fact with this key in the next state`);
+      if (!this.rels.has(n)) this.rels.set(n, { name: d.name, role: "view", cols: d.cols, decl: d });
+      for (const r of decls)
+        if (r.d === "rule" && r.next && r.head.name.name === ow && r.head.aggCall)
+          this.attempt(() => this.fail(r.head.pos, r.head.name, `${ow} is an owner (own ... by ${ow}), so its next rules cannot aggregate`));
+    }
+    // the initial facts: an owned one needs its owner's
+    const same = (a: Expr, b: Expr): boolean => {
+      if (a.k === "int" && b.k === "int") return (a.text ?? String(a.n)) === (b.text ?? String(b.n));
+      if (a.k === "str" && b.k === "str") return a.s === b.s;
+      if (a.k === "bool" && b.k === "bool") return a.b === b.b;
+      if (a.k === "unit" && b.k === "unit") return true;
+      if (a.k === "var" && b.k === "var") return a.name === b.name;
+      if (a.k === "un" && b.k === "un" && a.op === "-" && b.op === "-") return same(a.a, b.a);
+      return false;
+    };
+    for (const o of owns) {
+      const r = o.name.name;
+      const ow = o.owner.name;
+      const rcols = (stateCols(r) ?? []).map((c) => c.name.name);
+      const ocols = (stateCols(ow) ?? []).map((c) => c.name.name);
+      if (!rcols.length || !ocols.length || !keyCols(ow)) continue;
+      const inits = (n: string) => decls.flatMap((d) => (d.d === "init" && d.name.name === n ? [d] : []));
+      for (const i of inits(r)) {
+        if (i.args.length !== rcols.length) continue;
+        const arg = (names: string[], args: Expr[], c: string) => args[names.indexOf(c)];
+        const owned = inits(ow).some((j) =>
+          j.args.length === ocols.length && o.cols.every((c, k) => same(arg(rcols, i.args, c.name), arg(ocols, j.args, o.ownerCols[k].name))));
+        if (!owned) this.attempt(() => this.fail(i.pos, i.name, `this initial ${r} fact has no initial ${ow} fact to own it (own ${r} by ${ow})`));
+      }
+    }
+  }
+
+  // ---------- routes ----------
+
+  /** The compiler's expand_routes: its checks, and the views it makes (a route's requests, its #bad ones, unrouted). */
+  expandRoutes(decls: Decl[]): void {
+    const routes = decls.flatMap((d) => (d.d === "route" ? [d] : []));
+    if (!routes.length) return;
+    const declared = (n: string) => decls.some((d) => d.d === "rel" && d.name.name === n);
+    const first = routes[0];
+    for (const r of ["request", "segment"])
+      if (!declared(r))
+        this.attempt(() =>
+          this.fail(first.pos, first, `routes read ${r}: declare it, with the other HTTP relations the program uses:\n  ${PLATFORM_DECLS[r]}`));
+    const decodes = (t: Ty): boolean => {
+      if (t.t === "str" || t.t === "int") return true;
+      if (t.t === "enum" && this.nominalOf(t.name)) return decodes(this.nominalOf(t.name)!.base);
+      return false;
+    };
+    for (const r of routes) {
+      this.attempt(() => {
+        const name = r.name.name;
+        for (const n of [name, `${name}#bad`]) if (declared(n)) this.fail(r.pos, r.name, `${n} is a route's; it cannot be declared too`);
+        const params: { name: Name; ty: Ty }[] = [
+          ...r.segs.flatMap((s) => ("param" in s ? [{ name: s.param, ty: s.ty }] : [])),
+          ...r.form.map((c) => ({ name: c.name, ty: c.ty })),
+        ];
+        const seen = new Set<string>();
+        for (const x of params) {
+          if (x.name.name === "rid" || seen.has(x.name.name)) this.fail(r.pos, x.name, `route ${name} names ${x.name.name} twice (rid is the request's)`);
+          seen.add(x.name.name);
+        }
+        if (r.form.length && !declared("form")) this.fail(r.pos, r.form[0].name, `route ${name} reads form fields: declare input form(...)`);
+        for (const x of params)
+          if (!decodes(x.ty)) this.fail(r.pos, x.name, `a route decodes int, str, and newtypes and refinements of them; not ${showTy(x.ty)}`);
+        const carried = r.segs.flatMap((s) => ("param" in s && s.ty.t === "str" ? [s.param] : []));
+        const view = madeRel(name, "view", [["rid", TInt], ...params.map((x): [string, Ty] => [x.name.name, x.ty])], r, `the ${r.method.name} ${r.path} requests this route decodes`);
+        view.name = r.name;
+        view.cols.forEach((c, i) => { if (i > 0) c.name = params[i - 1].name; });
+        const badCols: [string, Ty][] = [["rid", TInt], ...carried.map((x): [string, Ty] => [x.name, TStr])];
+        const badView = madeRel(`${name}#bad`, "view", badCols, r, `requests of the route's shape whose values do not decode`);
+        if (!this.rels.has(name)) this.rels.set(name, { name: r.name, role: "view", cols: view.cols, decl: view });
+        if (!this.rels.has(`${name}#bad`)) this.rels.set(`${name}#bad`, { name: badView.name, role: "view", cols: badView.cols, decl: badView });
+      });
+    }
+    for (const n of ["unrouted", "route#any"])
+      if (declared(n)) this.attempt(() => this.fail(first.pos, first, `${n} is the routes': it cannot be declared too`));
+    for (const n of ["route#any", "unrouted"]) {
+      const d = madeRel(n, "view", [["rid", TInt]], first, n === "unrouted" ? "requests of no route's shape" : "requests of some route's shape");
+      if (!this.rels.has(n)) this.rels.set(n, { name: d.name, role: "view", cols: d.cols, decl: d });
+    }
+  }
+
+  // ---------- answers ... else ----------
+
+  /** The compiler's answers_else: its checks, the answer_T views, and the default answer's rule. */
+  answersElse(decls: Decl[]): void {
+    const defaults = decls.map(unchecked).flatMap((d) => (d.d === "answers" && d.dflt ? [d] : []));
+    if (!defaults.length) return;
+    if (defaults.length > 1) {
+      this.attempt(() => this.fail(defaults[1].pos, defaults[1], "only one answers ... else ... per program"));
+      return;
+    }
+    const d = defaults[0];
+    const dflt = d.dflt!;
+    this.attempt(() => {
+      const cols = (name: Name): Column[] => {
+        const r = decls.find((x): x is Decl & { d: "rel" } => x.d === "rel" && x.name.name === name.name);
+        if (!r) this.unknownRelation(d.pos, name, name.name);
+        return r.cols;
+      };
+      for (const t of d.targets) {
+        const v = `answer_${t.rel.name}`;
+        if (decls.some((x) => x.d === "rel" && x.name.name === v))
+          this.fail(d.pos, t.rel, `answers ... else ... names its answers view ${v}, but the program declares ${v} too`);
+      }
+      const target = d.targets.find((t) => t.rel.name === dflt.name.name);
+      if (!target) this.fail(dflt.pos, dflt.name, `the default answer must be a fact of one of the targets (${d.targets.map((t) => t.rel.name).join(", ")})`);
+      const tcols = cols(target.rel);
+      const index = tcols.findIndex((c) => c.name.name === target.col.name);
+      if (index < 0) this.fail(d.pos, target.col, `${target.rel.name} has no column ${target.col.name}`);
+      const karg = dflt.args[index];
+      if (!karg || karg.k !== "var") this.fail(dflt.pos, dflt.name, `the default answer's ${target.col.name} must be a name, like the request's`);
+      // the answer_T views, which the program's rules for T become
+      for (const t of d.targets) {
+        const v = `answer_${t.rel.name}`;
+        const r = decls.find((x): x is Decl & { d: "rel" } => x.d === "rel" && x.name.name === t.rel.name);
+        if (!r) continue;
+        const made = madeRel(v, "view", r.cols.map((c): [string, Ty] => [c.name.name, c.ty]), d, `the program's own ${t.rel.name} answers; ${t.rel.name} copies them`);
+        if (!this.rels.has(v)) this.rels.set(v, { name: made.name, role: "view", cols: made.cols, decl: made });
+      }
+      // the default: D(...) :- SRC(..., k, ...), not answer_T(...): typed like any rule
+      const scols = cols(d.src);
+      const kidx = scols.findIndex((c) => c.name.name === d.key.name);
+      if (kidx < 0) this.fail(d.pos, d.key, `${d.src.name} has no column ${d.key.name}`);
+      const at = { pos: dflt.pos, start: dflt.name.start, end: dflt.name.end };
+      const body: Literal[] = [{
+        l: "expr",
+        e: {
+          k: "call", f: { name: d.src.name, ...at }, synthetic: true, ...at,
+          args: scols.map((c): Expr => (c.name.name === d.key.name ? { k: "var", name: karg.name, ...at } : { k: "wild", ...at })),
+        },
+      }];
+      this.elabRule(false, dflt, body, at);
+    });
+  }
+
   // ---------- programs ----------
 
   program(decls: Decl[], modules: Module[] = []): void {
-    // enums first: types name them
-    for (const d of decls) {
-      if (d.d !== "enum") continue;
-      this.attempt(() => {
-        if (this.enums.has(d.name.name)) this.fail(d.pos, d.name, `enum ${d.name.name} is declared twice`);
-        d.cases.forEach((x, i) => {
-          const other = this.enumOf(x.name);
-          if (other) this.fail(d.pos, x, `${x.name} is already a case of enum ${other}`);
-          if (d.cases.slice(0, i).some((y) => y.name === x.name)) this.fail(d.pos, x, `${x.name} is named twice`);
-        });
-        this.enums.set(d.name.name, d.cases.map((x) => x.name));
-      });
-    }
+    // the program's types first: enums, enums with values, newtypes and refinements
+    for (const d of decls) if (d.d === "type") this.aliases.set(d.name.name, d.ty);
     // what [use]d modules declare (their own errors are shown where they are)
     for (const m of modules) {
       if (m.use.as) continue;
@@ -782,11 +1437,26 @@ class Checker {
       for (const [n, ri] of c.rels) if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true });
       for (const [n, fi] of c.fns) if (!this.fns.has(n)) this.fns.set(n, { ...fi, imported: true });
       for (const [n, cs] of c.enums) if (!this.enums.has(n)) this.enums.set(n, cs);
+      for (const [n, u] of c.unions) if (!this.unions.has(n)) this.unions.set(n, u);
+      for (const [n, x] of c.nominals) if (!this.nominals.has(n)) this.nominals.set(n, x);
+      for (const [n, t] of c.aliases) if (!this.aliases.has(n)) this.aliases.set(n, t);
     }
+    // a module's names for types are its users' too
+    decls = resolveTypes(decls, this.aliases);
+    this.declareTypes(decls);
     // module instances: [use FILE as m with ...]
     const instances = new Set<string>();
     const paramChecks: (() => void)[] = [];
     for (const m of modules) if (m.use.as) this.instance(m, instances, paramChecks);
+    for (const d of decls) if (d.d === "fn" || d.d === "paramConst") this.fnNames.add(d.name.name);
+    for (const d of decls) {
+      if (d.d !== "rule") continue;
+      this.attempt(() => {
+        const isRel = (f: string) => this.isFact(f);
+        const alts = alternatives(d.body, isRel, (p, sp, m) => this.fail(p, sp, m));
+        checkOneSided(alts, d.head.agg ? [...d.head.args, d.head.agg] : d.head.args, isRel, (x) => !!this.enumOf(x) || !!this.unionCase(x), (p, sp, m) => this.fail(p, sp, m));
+      });
+    }
     // instances whose module could not be read (an unsaved file, a missing module):
     // what names them is not checked here
     const loaded = new Set(modules.map((m) => m.use));
@@ -840,6 +1510,15 @@ class Checker {
     // in a module: its relation parameters are relations it reads
     const paramRels = decls.flatMap((d): (Decl & { d: "rel" })[] =>
       d.d === "param" ? [{ d: "rel", role: "input", name: d.name, cols: d.cols, pos: d.pos, start: d.start, end: d.end }] : []);
+    const declaredNames = new Set(decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : [])));
+    // update, upsert, delete, add, keep, rebuild, prefer and own: the compiler writes them out first
+    const stateCols = (r: string): Column[] | undefined => {
+      const d = decls.find((x): x is Decl & { d: "rel" } => x.d === "rel" && !x.via && x.role === "state" && x.name.name === r);
+      return d?.cols;
+    };
+    this.desugarUpdates(decls, stateCols, (n) => declaredNames.has(n));
+    // routes: the views of their requests
+    this.expandRoutes(decls);
     for (const d of [...decls, ...netRels, ...paramRels]) {
       if (d.d !== "rel") continue;
       this.attempt(() => {
@@ -864,6 +1543,19 @@ class Checker {
         this.rels.set(d.name.name, { name: d.name, role: d.role, cols: d.cols, decl: d });
       });
     }
+    // a program that reads requests (and makes no requests to the network) has the platform's tick
+    {
+      const req = this.rels.get("request");
+      const reqDecl = decls.find((d): d is Decl & { d: "rel" } => d.d === "rel" && d.name.name === "request" && d.role === "input");
+      if (req && reqDecl && !this.rels.has("tick") && !decls.some((d) => d.d === "net")) {
+        const made = madeRel("tick", "input", [["rid", TInt]], reqDecl, "the platform's tick, which the compiler adds beside request(x, ...)");
+        this.rels.set("tick", { name: made.name, role: "input", cols: made.cols, decl: made });
+      }
+    }
+    // a call of a built-in's name is the built-in, so a function of that name could never be called
+    for (const d of decls)
+      if (d.d === "fn" && BUILTIN_NAMES.includes(d.name.name))
+        this.attempt(() => this.fail(d.pos, d.name, `${d.name.name} is a built-in function; name this function differently`));
     // node, text, attr, click, submitted and field are the page's, even without a page block
     for (const pr of PAGE_RELS) {
       const ri = this.rels.get(pr.name);
@@ -872,18 +1564,73 @@ class Checker {
       if (ri.role !== pr.role || !same)
         this.attempt(() => this.fail(ri.decl.pos, ri.name, `${pr.name} is the page's relation; declare it as ${pageSignature(pr.name)}`));
     }
+    // a desktop app: the host's relations, and nothing of a server's
+    const desktops = decls.flatMap((d) => (d.d === "desktop" ? [d] : []));
+    if (desktops.length) {
+      for (const dr of DESKTOP_RELS) {
+        const ri = this.rels.get(dr.name);
+        if (!ri) continue;
+        const same = ri.cols.length === dr.tys.length && ri.cols.every((c, k) => c.ty.t === dr.tys[k]);
+        if (ri.role !== dr.role || !same)
+          this.attempt(() => this.fail(ri.decl.pos, ri.name, `${dr.name} is the desktop host's relation; declare it as ${dr.sig} (or use "std/desktop.ol")`));
+      }
+      for (const d of decls) {
+        this.attempt(() => {
+          const noServer = "a desktop app has no server: it talks to no clients and to no server";
+          const noPorts = "a desktop app has no ports (yet); run processes with pty facts";
+          if (d.d === "desktop" && desktops.length > 1) this.fail(d.pos, d, "only one desktop declaration is allowed");
+          if (d.d === "rel" && (d.via?.kind === "msg" || d.via?.kind === "shared")) this.fail(d.pos, d.name, noServer);
+          if (d.d === "serve" || d.d === "share") this.fail(d.pos, d, noServer);
+          if (d.d === "net") this.fail(d.pos, d.name, "a desktop app makes no requests to the network (yet)");
+          if (d.d === "extern") this.fail(d.pos, d.name, noPorts);
+          if (d.d === "rel" && d.port) this.fail(d.pos, d.name, noPorts);
+          if (d.d === "partition") this.fail(d.pos, d, "a desktop app runs one tick at a time: no partitions");
+        });
+      }
+    }
     // every type a declaration writes is known; enums and html are not inputs
     for (const d of [...decls, ...netRels, ...paramRels]) {
       if (d.d !== "rel") continue;
       this.attempt(() => {
         for (const c of d.cols) {
           this.checkTy(d.pos, c.name, c.ty);
-          if (d.role === "input" && hasTy(c.ty, (t) => t.t === "enum"))
+          // a newtype has no condition: any value of its base type is one
+          const hasEnum = (t: Ty): boolean => {
+            switch (t.t) {
+              case "enum": { const n = this.nominalOf(t.name); return n && !n.pred ? hasEnum(n.base) : true; }
+              case "list": case "opt": return hasEnum(t.elem);
+              case "result": return hasEnum(t.ok) || hasEnum(t.err);
+              case "pair": return hasEnum(t.a) || hasEnum(t.b);
+              case "rec": return t.fs.some(([, x]) => hasEnum(x));
+              default: return false;
+            }
+          };
+          if (d.role === "input" && hasEnum(c.ty)) {
+            const nom = c.ty.t === "enum" ? this.nominalOf(c.ty.name) : undefined;
+            const hint = nom && c.ty.t === "enum" ? ` (read it as a ${showTy(nom.base)}, and make a ${c.ty.name} of it where the condition is checked)` : "";
             this.fail(d.pos, c.name,
-              `${d.name.name} is an input, so its column ${c.name.name} cannot be an enum (${showTy(c.ty)}): inputs come from outside the program`);
+              `${d.name.name} is an input, so its column ${c.name.name} cannot be an enum (${showTy(c.ty)}): inputs come from outside the program${hint}`);
+          }
           if (d.role === "input" && hasTy(c.ty, (t) => t.t === "html"))
             this.fail(d.pos, c.name,
               `${d.name.name} is an input, so its column ${c.name.name} cannot be html: its text comes from outside, unescaped (make html of it with text(...))`);
+        }
+      });
+    }
+    // a refinement is checked only as a relation's column, not inside another type; its condition
+    // is then a property of every such column (a condition over value, of the base type)
+    for (const d of [...decls, ...[...this.rels.values()].filter((r) => r.decl.via?.kind === "made").map((r) => r.decl)]) {
+      if (d.d !== "rel" || d.role === "input") continue;
+      this.attempt(() => {
+        for (const c of d.cols) {
+          const nom = c.ty.t === "enum" ? this.nominalOf(c.ty.name) : undefined;
+          if (nom?.pred) {
+            const t = this.elab([["value", nom.base]], nom.pred);
+            if (!tyEq(t, TBool)) this.fail(nom.pred.pos, nom.pred, `a property's condition must be a bool, but this is a ${showTy(t)}`);
+            continue;
+          }
+          if (this.refinedIn(c.ty))
+            this.fail(d.pos, c.name, `column ${c.name.name} of ${d.name.name} cannot hold a refinement inside another type (${showTy(c.ty)}): only a column that is one is checked`);
         }
       });
     }
@@ -930,33 +1677,17 @@ class Checker {
         if (!owned(n.name))
           this.attempt(() => this.fail(d.pos, n, `this module exports ${n.name}, which it does not declare (a state, a view or a function)`));
     }
-    // change, delete, add and keep: the usual next rules of a state relation with a key
-    const keyCols = (r: string): Name[] | undefined => {
-      for (const d of decls.map(unchecked)) if (d.d === "key" && d.name.name === r) return d.cols;
-      return undefined;
-    };
-    const keyIndexes = (r: Name, pos: number, nargs?: number): number[] => {
-      const ri = this.rels.get(r.name);
-      if (!ri || ri.role !== "state") this.fail(pos, r, `${r.name} is not a state relation`);
-      if (nargs !== undefined && nargs !== ri.cols.length) this.fail(pos, r, `${r.name} has ${ri.cols.length} columns`);
-      const ks = keyCols(r.name);
-      if (!ks) this.fail(pos, r, `change, delete, add and keep need a key of ${r.name}: declare one (key ${r.name}(...).)`);
-      return ks.map((k) => {
-        const i = ri.cols.findIndex((c) => c.name.name === k.name);
-        if (i < 0) this.fail(pos, k, `${r.name} has no column ${k.name}`);
-        return i;
-      });
-    };
-    for (const d of decls) if (d.d === "keep") this.attempt(() => keyIndexes(d.name, d.pos));
+    // answers ... else: the default answer, and the answer_ views
+    this.answersElse(decls);
     const nowRules: RuleInfo[] = [];
     for (const d of decls) {
       if (d.d !== "rule" || ruleUnread(d)) continue;
       let only: number[] | undefined;
       if (d.update) {
-        const u = d.update;
-        const ks = this.attempt(() => keyIndexes(d.head.name, d.head.pos, d.head.args.length + (d.head.aggCall ? 1 : 0)));
-        if (!ks) continue;
-        if (u.kind === "delete") only = ks;
+        const ri = this.rels.get(d.head.name.name);
+        const ks = decls.map(unchecked).find((k): k is Decl & { d: "key" } => k.d === "key" && k.name.name === d.head.name.name)?.cols;
+        if (!ri || ri.role !== "state" || !ks) continue; // reported by desugarUpdates
+        if (d.update.kind === "delete") only = ks.map((k) => ri.cols.findIndex((c) => c.name.name === k.name)).filter((i) => i >= 0);
       }
       const info = this.attempt(() => this.elabRule(d.next, d.head, d.body, d, only));
       if (info && !d.next) nowRules.push(info);
@@ -1002,7 +1733,7 @@ class Checker {
       if (d.d !== "share") continue;
       this.attempt(() => {
         const ri = this.rels.get(d.name.name);
-        if (!ri) this.fail(d.pos, d.name, `unknown relation ${d.name.name}`);
+        if (!ri) this.unknownRelation(d.pos, d.name, d.name.name);
         if (ri.role !== "state") this.fail(d.pos, d.name, `only state can be shared; ${d.name.name} is not state`);
         for (const c of ri.cols) this.flatColumn(d.pos, c, "shared columns", d.name);
         if (!d.to) return;
@@ -1010,7 +1741,7 @@ class Checker {
         const c = ri.cols.find((x) => x.name.name === col.name);
         if (!c) this.fail(d.pos, col, `${d.name.name} has no column ${col.name}`);
         const vi = this.rels.get(viewer.name);
-        if (!vi) this.fail(d.pos, viewer, `unknown relation ${viewer.name}`);
+        if (!vi) this.unknownRelation(d.pos, viewer, viewer.name);
         if (vi.role !== "state") this.fail(d.pos, viewer, `the viewer ${viewer.name} must be state`);
         if (vi.cols.length !== 2 || vi.cols[0].ty.t !== "int" || !tyEq(vi.cols[1].ty, c.ty))
           this.fail(d.pos, viewer,
@@ -1018,6 +1749,15 @@ class Checker {
       });
     }
     for (const d of decls) if (d.d === "eventually") this.attempt(() => this.elabEventually(d));
+    // a limit is a state relation's
+    for (const d of decls) {
+      if (d.d !== "limit") continue;
+      this.attempt(() => {
+        const ri = this.rels.get(d.name.name);
+        if (!ri) this.fail(d.pos, d.name, `limit ${d.name.name}: there is no relation ${d.name.name}`);
+        if (ri.role !== "state") this.fail(d.pos, d.name, `limit ${d.name.name}: only a state relation has a limit`);
+      });
+    }
     // The compiler checks partitions last, after the proofs.
     const pe = partitionError(decls, decls.filter((d): d is RuleDecl => d.d === "rule"), this.rels, this.src);
     if (pe) this.attempt(() => this.fail(pe.pos, pe.span, pe.message));
@@ -1051,11 +1791,16 @@ class Checker {
         : d.d === "widget" ? "widgets"
         : d.d === "rel" && d.stored ? "inputs from stored tables"
         : d.d === "enum" ? "enums (declare them in the program)"
+        : d.d === "nominal" ? "newtypes and refinements (declare them in the program)"
+        : d.d === "route" ? "routes (declare them in the program)"
         : undefined;
       if (what) here(`a module used as an instance (${as.name}) cannot declare ${what}`);
     }
     const c = new Checker(m.src);
     for (const [n, cs] of this.enums) c.enums.set(n, cs);
+    for (const [n, u] of this.unions) c.unions.set(n, u);
+    for (const [n, x] of this.nominals) c.nominals.set(n, x);
+    for (const [n, t] of this.aliases) c.aliases.set(n, t);
     c.program(decls, m.modules);
     if (c.errors.length) here(c.errors[0].message);
     const params = decls.flatMap((d) => (d.d === "param" ? [d] : []));
@@ -1119,6 +1864,7 @@ class Checker {
       if (exports.has(n)) this.fns.set(q.name, { ...fi, name: q, imported: true, fixed: true });
       else this.privateNames.add(q.name);
     }
+    for (const [n, t] of c.aliases) if (!this.aliases.has(n)) this.aliases.set(n, t);
   }
 
   /** Messages and shared relations hold only ints, strings and bools. */
@@ -1135,18 +1881,84 @@ function mentions(e: Expr, p: (f: string) => boolean): boolean {
     case "call": return p(e.f.name) || e.args.some(m);
     case "bin": return m(e.a) || m(e.b);
     case "let": return m(e.a) || m(e.b);
-    case "un": case "proj": case "field": return m(e.a);
+    case "un": case "proj": case "field": case "ok": case "err": return m(e.a);
     case "tuple": case "list": return e.es.some(m);
     case "record": return e.fs.some((f) => m(f.e));
+    case "with": return m(e.a) || e.fs.some((f) => m(f.e));
     case "if": return m(e.c) || m(e.a) || m(e.b);
     case "fold": return m(e.l) || m(e.init) || m(e.body);
     case "match": return m(e.e) || m(e.none) || m(e.some);
+    case "matchCases": return m(e.e) || e.cases.some((c) => m(c.body));
     default: return false;
   }
 }
 
 function paramEnv(params: Param[]): Env {
   return params.map((p) => [p.name.name, p.ty]);
+}
+
+/**
+ * [type name = T.] across files: a module's names for types are its users' too. The
+ * parser resolves a name declared earlier in the same file; what is left (a name from
+ * a module) is resolved here, in every declaration's types and the types written in
+ * expressions (nil<T>, none<T>, ok<T>(x)).
+ */
+export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
+  if (!aliases.size) return decls;
+  const ty = (t: Ty): Ty => {
+    switch (t.t) {
+      case "enum": { const a = aliases.get(t.name); return a ? ty(a) : t; }
+      case "list": return { t: "list", elem: ty(t.elem) };
+      case "opt": return { t: "opt", elem: ty(t.elem) };
+      case "result": return { t: "result", ok: ty(t.ok), err: ty(t.err) };
+      case "pair": return { t: "pair", a: ty(t.a), b: ty(t.b) };
+      case "rec": return { t: "rec", fs: t.fs.map(([f, x]): [string, Ty] => [f, ty(x)]) };
+      default: return t;
+    }
+  };
+  const ex = (e: Expr): Expr => {
+    switch (e.k) {
+      case "call": return { ...e, args: e.args.map(ex) };
+      case "bin": return { ...e, a: ex(e.a), b: ex(e.b) };
+      case "un": case "proj": case "field": return { ...e, a: ex(e.a) };
+      case "ok": case "err": return { ...e, ty: ty(e.ty), a: ex(e.a) };
+      case "tuple": case "list": return { ...e, es: e.es.map(ex) };
+      case "nil": case "none": return { ...e, ty: ty(e.ty) };
+      case "if": return { ...e, c: ex(e.c), a: ex(e.a), b: ex(e.b) };
+      case "let": return { ...e, a: ex(e.a), b: ex(e.b) };
+      case "fold": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
+      case "record": return { ...e, fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
+      case "with": return { ...e, a: ex(e.a), fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
+      case "match": return { ...e, e: ex(e.e), none: ex(e.none), some: ex(e.some) };
+      case "matchCases": return { ...e, e: ex(e.e), cases: e.cases.map((c) => ({ ...c, body: ex(c.body) })) };
+      default: return e;
+    }
+  };
+  const lit = (l: Literal): Literal => {
+    switch (l.l) {
+      case "not": return { ...l, args: l.args.map(ex) };
+      case "bind": case "some": case "in": return { ...l, e: ex(l.e) };
+      case "expr": return { ...l, e: ex(l.e) };
+    }
+  };
+  const head = (h: Head): Head => ({ ...h, args: h.args.map(ex), agg: h.agg && ex(h.agg) });
+  const cols = (cs: Column[]): Column[] => cs.map((c) => ({ ...c, ty: ty(c.ty) }));
+  return decls.map((d): Decl => {
+    switch (d.d) {
+      case "rel": return { ...d, cols: cols(d.cols) };
+      case "rule": return { ...d, head: head(d.head), body: d.body.map(lit) };
+      case "init": return { ...d, args: d.args.map(ex) };
+      case "fn": return { ...d, params: d.params.map((p) => ({ ...p, ty: ty(p.ty) })), body: ex(d.body) };
+      case "param": return { ...d, cols: cols(d.cols) };
+      case "paramConst": return { ...d, ty: ty(d.ty), dflt: d.dflt && ex(d.dflt) };
+      case "type": return { ...d, ty: ty(d.ty) };
+      case "enum": return { ...d, cases: d.cases.map((c) => ({ ...c, fields: cols(c.fields) })) };
+      case "nominal": return { ...d, base: ty(d.base), pred: d.pred && ex(d.pred) };
+      case "route": return { ...d, segs: d.segs.map((s) => ("param" in s ? { ...s, ty: ty(s.ty) } : s)), form: cols(d.form) };
+      case "prop": return { ...d, args: d.args.map(ex), rhs: ex(d.rhs) };
+      default: return d;
+    }
+  });
 }
 
 /** Strongly connected components (Tarjan); returns a component number per node. */
@@ -1196,5 +2008,5 @@ export function check(decls: Decl[], src = "", modules: Module[] = []): CheckRes
   const c = new Checker(src);
   // a page is its rules
   c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])), modules);
-  return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes, enums: c.enums };
+  return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes, enums: c.enums, nominals: c.nominals, unions: c.unions, aliases: c.aliases };
 }
