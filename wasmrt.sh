@@ -3,7 +3,7 @@
 # wasmtime's C API and wasm-tools) with the OCaml 5.3 switch, from the repo
 # root, e.g.
 #   ./wasmrt.sh 'cd runtime && dune build bench/wasmbench.exe'
-# OL_SWITCH=default uses the image's OCaml 4.14 switch instead.
+# OL_SWITCH=4.14.2+flambda uses the image's OCaml 4.14 switch instead.
 set -euo pipefail
 cd "$(dirname "$0")"
 host_dir="$(pwd -W 2>/dev/null || pwd)"

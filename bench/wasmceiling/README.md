@@ -24,6 +24,38 @@ benchq headless 2 cores, medians of 11 samples, two runs agreeing within 10%:
 | reach-200 | 6.8 | 0.34 | 0.65 | 0.10x | 1.9x |
 | report-300x1500 | 28 | 7.2 | 7.4 | 0.25x | 1.0x |
 
+## From OCaml (runtime/wasmrt), as the server will call it
+
+The same modules through `runtime/wasmrt` (OCaml bindings to wasmtime's C API,
+the same wasmtime 37.0.3, Cranelift speed) by `runtime/bench/wasmbench.ml`:
+outputs checked against the Rust suite's FNV hashes, ticks timed with the
+same method (adaptive batch, median of 11, median of 3 runs), plus a *bare
+call* (`tick_len`, which only reads a global): the host-to-Wasm call cost,
+which the Rust host now also reports. 2026-11-07, benchq headless 2 cores,
+two alternating runs per host; the OCaml host runs in Docker (ol-dev:wasmrt,
+Linux, WSL2 VM), the Rust host natively on Windows; the machine had other
+agents' builds on it, run 2 of the OCaml host was noisier, so its run 1 is
+shown (run 2 within 10% except todo-get-1000, 24 µs median / 18.3 min).
+
+| benchmark | Rust host wasmtime µs | OCaml host wasmtime µs | Rust bare call ns | OCaml bare call ns |
+|---|---|---|---|---|
+| todo-get-10 | 0.166 / 0.180 | 0.172 | 13.2 / 13.6 | 18.3 |
+| todo-get-100 | 1.66 / 1.68 | 1.61 | 13.3 / 13.4 | 18.0 |
+| todo-get-1000 | 16.9 / 17.0 | 16.8 | 15.6 / 13.5 | 18.0 |
+| todo-post-1000 | 0.015 / 0.015 | 0.019 | 13.4 / 14.4 | 18.0 |
+| reach-200 | 0.74 / 0.63 | 0.65 | 14.0 / 13.2 | 18.1 |
+| report-300x1500 | 9.0 / 7.4 | 7.4 | 13.7 / 13.7 | 18.0 |
+
+So a call from OCaml costs about 18 ns against Rust's 13.5 (about 4.5 ns more:
+the C stub, the unchecked-call argument array, the `Some` box); tick times
+are the same within noise. For the server the per-tick call overhead is
+negligible next to any tick; what will matter is moving facts in and out
+(the codec), not the call.
+
+Run: `./wasmrt.sh 'cd runtime && dune build bench/wasmbench.exe'` then
+`benchq -Kind headless -Cores 2 -- bash -c "OL_DOCKER_FLAGS=--cpuset-cpus=3 ./wasmrt.sh './runtime/_build/default/bench/wasmbench.exe bench/wasmceiling'"`
+from the repo root (after `sh build.sh` here, in the image or with wasm-tools).
+
 Build and check: `sh build.sh && node check.mjs` (wasm-tools, node). Time:
 `cd host && cargo build --release && benchq -Kind headless -Cores 2 -- ./target/release/wasmhost.exe ..`.
 `var/` holds the WAT idiom variants measured (memory.copy vs inline stores,

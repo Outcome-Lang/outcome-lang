@@ -25,6 +25,7 @@
    calls back into OCaml; the OCaml runtime lock is held during calls (ticks
    are short). */
 
+#define CAML_NAME_SPACE
 #include <string.h>
 #include <stdint.h>
 #include <caml/mlvalues.h>
