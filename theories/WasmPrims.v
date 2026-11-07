@@ -275,16 +275,15 @@ Qed.
 
 (** ** Row comparison
 
-    A row of scalar columns is laid out inline: an integer as 8 bytes
-    (two's complement, little-endian), a boolean as 4 bytes (0 or 1), a
-    string as its pointer and its length (4 bytes each). [rowcmp(a, b) -> i64]
+    A row of scalar columns is laid out inline, each column at its offset
+    (WasmCodec's [row_layout] gives them): an integer as 8 bytes (two's
+    complement, little-endian), a boolean as 4 bytes (0 or 1), a string as
+    its pointer and its length (4 bytes each), unit as nothing. [rowcmp(a, b) -> i64]
     compares the rows at [a] and [b] column by column ([Rules.vals_cmp] on
     their values) and returns -1, 0 or 1; string columns call [f_strcmp]
     (module function [kstr]). The code is unrolled over the columns. *)
 
-Inductive fk : Type := FI | FB | FS.
-
-Definition fk_size (k : fk) : N := match k with FI => 8 | FB => 4 | FS => 8 end.
+Inductive fk : Type := FI | FB | FS | FU.
 
 (** The little-endian number of [k] bytes at [a]. *)
 Definition ld (m : mem) (a : N) (k : nat) : Z := le_Z (read_bytes (mem_bytes m) a k).
@@ -297,14 +296,16 @@ Definition fval_at (m : mem) (a : N) (k : fk) (v : value) : Prop :=
   | FS, VStr s =>
       in_bounds m a 8 = true /\ bytes_at m (ld m a 4) (list_byte_of_string s) /\
       ld m (a + 4) 4 = Z.of_nat (String.length s)
+  | FU, VUnit => True
   | _, _ => False
   end.
 
-(** The columns [ks] with values [vs], from [a]. *)
-Fixpoint row_at (m : mem) (a : N) (ks : list fk) (vs : list value) : Prop :=
-  match ks, vs with
+(** A row at [a]: column [i] of kind [fst (nth i cs)] at offset
+    [snd (nth i cs)] (the offsets of WasmCodec's [row_layout]). *)
+Fixpoint row_at (m : mem) (a : N) (cs : list (fk * N)) (vs : list value) : Prop :=
+  match cs, vs with
   | [], [] => True
-  | k :: ks', v :: vs' => fval_at m a k v /\ row_at m (a + fk_size k) ks' vs'
+  | (k, o) :: cs', v :: vs' => fval_at m (a + o) k v /\ row_at m a cs' vs'
   | _, _ => False
   end.
 
@@ -337,16 +338,17 @@ Section RowCmp.
          ILocalGet 1; ILoad I32 None o; ILocalGet 1; ILoad I32 None (o + 4)] ++
         [ICall kstr] ++
         [ILocalTee 2; IIf None [ILocalGet 2; IExtendS; IReturn] []]
+    | FU => []
     end.
 
-  Fixpoint cols_code (ks : list fk) (o : N) : list instr :=
-    match ks with
+  Fixpoint cols_code (cs : list (fk * N)) : list instr :=
+    match cs with
     | [] => []
-    | k :: ks' => col_code k o ++ cols_code ks' (o + fk_size k)
+    | (k, o) :: cs' => col_code k o ++ cols_code cs'
     end.
 
-  Definition f_rowcmp (ks : list fk) : func :=
-    mk_func [I32; I32] [I64] [I32] (cols_code ks 0 ++ [IConst I64 0]).
+  Definition f_rowcmp (cs : list (fk * N)) : func :=
+    mk_func [I32; I32] [I64] [I32] (cols_code cs ++ [IConst I64 0]).
 End RowCmp.
 
 Lemma le_Z_bound : forall bs, 0 <= le_Z bs < 2 ^ (8 * Z.of_nat (List.length bs)).
@@ -491,19 +493,19 @@ Section RowCmpProof.
     - apply col_spec_FI; assumption.
     - apply col_spec_FB; assumption.
     - apply col_spec_FS; assumption.
+    - cbn. eexists. reflexivity.
   Qed.
 
-  Lemma cols_spec : forall ks us ws o l2,
-    row_at m (Z.to_N pa + o) ks us -> row_at m (Z.to_N pb + o) ks ws -> Forall str_ok us ->
-    col_out (rows_cmp us ws) (seq (step M (exec (S F) M)) (cols_code kstr ks o) (rstate l2) []).
+  Lemma cols_spec : forall cs us ws l2,
+    row_at m (Z.to_N pa) cs us -> row_at m (Z.to_N pb) cs ws -> Forall str_ok us ->
+    col_out (rows_cmp us ws) (seq (step M (exec (S F) M)) (cols_code kstr cs) (rstate l2) []).
   Proof.
-    induction ks as [|k ks IH]; intros [|u us] [|w ws] o l2 Hu Hw Hs; cbn [row_at] in Hu, Hw;
+    induction cs as [|[k o] cs IH]; intros [|u us] [|w ws] l2 Hu Hw Hs; cbn [row_at] in Hu, Hw;
       try contradiction.
     - cbn. eexists. reflexivity.
     - destruct Hu as [Hu Hus]. destruct Hw as [Hw Hws]. inversion Hs as [|? ? Hs1 Hss]; subst.
       cbn [cols_code rows_cmp]. rewrite seq_app.
       pose proof (col_spec k o l2 u w Hu Hw Hs1) as C.
-      rewrite <- N.add_assoc in Hus, Hws.
       destruct (value_cmp u w); cbn [col_out] in C.
       + destruct C as [l2' E]. rewrite E. apply IH; assumption.
       + destruct C as [s' [E [E1 E2]]]. rewrite E. cbn. eexists. auto.
@@ -514,24 +516,23 @@ End RowCmpProof.
 
 (** Calling [f_rowcmp ks] on two rows of columns [ks] in memory returns their
     [rows_cmp] as an i64 -1, 0 or 1. *)
-Theorem rowcmp_call : forall M kstr F k ks (s : state) st pa pb us ws,
+Theorem rowcmp_call : forall M kstr F k cs (s : state) st pa pb us ws,
   nth_error (wm_funcs M) kstr = Some f_strcmp ->
-  nth_error (wm_funcs M) k = Some (f_rowcmp kstr ks) ->
+  nth_error (wm_funcs M) k = Some (f_rowcmp kstr cs) ->
   0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
-  row_at (s_mem s) (Z.to_N pa) ks us -> row_at (s_mem s) (Z.to_N pb) ks ws ->
+  row_at (s_mem s) (Z.to_N pa) cs us -> row_at (s_mem s) (Z.to_N pb) cs ws ->
   Forall (str_ok F) us ->
   step M (exec (S (S F)) M) (ICall k) s (V32 pb :: V32 pa :: st)
   = ONormal s (V64 (wrap I64 (cmp_z (rows_cmp us ws))) :: st).
 Proof.
-  intros M kstr F k ks [locs gs m] st pa pb us ws Hstr Hk Hpa Hpb Hu Hw Hs.
+  intros M kstr F k cs [locs gs m] st pa pb us ws Hstr Hk Hpa Hpb Hu Hw Hs.
   cbn [s_mem] in Hu, Hw.
   cbn [step]. rewrite Hk.
   cbn [f_rowcmp fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
        List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
   change (wrap I32 0) with 0.
   rewrite exec_S, seq_app.
-  rewrite <- (N.add_0_r (Z.to_N pa)) in Hu. rewrite <- (N.add_0_r (Z.to_N pb)) in Hw.
-  pose proof (cols_spec M kstr F Hstr pa pb m gs Hpa Hpb ks us ws 0 0 Hu Hw Hs) as C.
+  pose proof (cols_spec M kstr F Hstr pa pb m gs Hpa Hpb cs us ws 0 Hu Hw Hs) as C.
   unfold rstate in C.
   destruct (rows_cmp us ws); cbn [col_out] in C.
   - destruct C as [l2 E]. rewrite E. cbn. reflexivity.
