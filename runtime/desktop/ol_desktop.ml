@@ -54,6 +54,7 @@ external wv_return : int -> string -> int -> string -> unit = "ol_wv_return"
 external wv_set_title : int -> string -> unit = "ol_wv_set_title"
 external wv_notify : string -> string -> int -> string -> unit = "ol_wv_notify"
 external wv_run : unit -> unit = "ol_wv_run"
+external wv_host : unit -> unit = "ol_wv_host"
 external wv_pick_folder : int -> int -> string -> unit = "ol_wv_pick_folder"
 external wv_set_icon : string -> unit = "ol_wv_set_icon"
 external wv_set_frameless : bool -> unit = "ol_wv_set_frameless"
@@ -578,12 +579,26 @@ let save_scrollback () =
   try
     let d = scroll_dir () in
     mkdir_p d;
-    Array.iter (fun f -> try Sys.remove (Filename.concat d f) with Sys_error _ -> ()) (try Sys.readdir d with Sys_error _ -> [||]);
+    (* A terminal can be loaded lazily. Never remove its .term snapshot merely
+       because it has not printed or been selected in this run. Only discard
+       files belonging to processes whose tabs have actually gone. *)
+    Array.iter
+      (fun f ->
+        if List.mem (Filename.extension f) [ ".txt"; ".log"; ".term" ] then
+          match int_of_string_opt (Filename.remove_extension f) with
+          | Some id when not (Hashtbl.mem procs id) ->
+              (try Sys.remove (Filename.concat d f) with Sys_error _ -> ())
+          | _ -> ())
+      (try Sys.readdir d with Sys_error _ -> [||]);
     Hashtbl.iter
       (fun id (q, _) ->
         match Hashtbl.find_opt snapshots id with
-        | Some t -> write_file (Filename.concat d (string_of_int id ^ ".txt")) t
-        | None -> write_file (Filename.concat d (string_of_int id ^ ".log")) (String.concat "" (List.of_seq (Queue.to_seq q))))
+        | Some t ->
+            write_file (Filename.concat d (string_of_int id ^ ".txt")) t;
+            (try Sys.remove (Filename.concat d (string_of_int id ^ ".log")) with Sys_error _ -> ())
+        | None ->
+            write_file (Filename.concat d (string_of_int id ^ ".log")) (String.concat "" (List.of_seq (Queue.to_seq q)));
+            (try Sys.remove (Filename.concat d (string_of_int id ^ ".txt")) with Sys_error _ -> ()))
       hist
   with Sys_error m -> Printf.eprintf "could not save the scrollback: %s\n%!" m
 
@@ -620,6 +635,10 @@ let load_scrollback () =
   let d = scroll_dir () in
   Array.iter
     (fun f ->
+      (* .term is serialized emulator state, never terminal output. *)
+      if Filename.check_suffix f ".txt" ||
+         (Filename.check_suffix f ".log" &&
+          not (Sys.file_exists (Filename.concat d (Filename.remove_extension f ^ ".txt")))) then
       match int_of_string_opt (Filename.remove_extension f) with
       | Some id -> (
           match read_file (Filename.concat d f) with
@@ -1262,6 +1281,7 @@ type vterm = {
 
 let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
 let term_fuel = 100_000
+let restoring_term = ref false
 
 (* each terminal's state (its screen, scrollback and modes), kept across
    runs: scroll_dir/ID.term, with the program's declarations, so a state the
@@ -1277,7 +1297,7 @@ let save_terms () =
   | Some tp ->
       Hashtbl.iter
         (fun id (t : vterm) ->
-          try
+          if Hashtbl.mem procs id then try
             mkdir_p (scroll_dir ());
             write_file (term_file id)
               (Olart.to_string
@@ -1353,7 +1373,7 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
       (* what the program in it asked for: a title (the latest, at most one a
          second: flush_titles), the bell (at most one a second), progress and
          notifications, as the app's inputs *)
-      (match Hashtbl.find_opt procs id with
+      (match if !restoring_term then None else Hashtbl.find_opt procs id with
        | Some p ->
            List.iter (function [ _; C.VStr title ] -> p.title_pending <- Some title | _ -> ()) (rows_of out "title");
            if rows_of out "bell" <> [] then begin
@@ -1377,7 +1397,7 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
              (rows_of out "status")
        | None -> ());
       let bytes = List.filter_map (function [ _; C.VStr b ] -> Some b | _ -> None) (rows_of out "send" @ rows_of out "reply") in
-      if bytes <> [] then
+      if bytes <> [] && not !restoring_term then
         match Hashtbl.find_opt procs id with
         | Some p when p.alive -> pty_write p.h (String.concat "" bytes)
         | _ -> ()
@@ -1397,7 +1417,10 @@ let vterm id =
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
              a terminal saved before it had a terminal program (its text only) has that text *)
-          (if saved <> None then term_tick id t [ ("resume", []) ]
+          let was_restoring = !restoring_term in
+          restoring_term := true;
+          Fun.protect ~finally:(fun () -> restoring_term := was_restoring) (fun () ->
+          if saved <> None then term_tick id t [ ("resume", []) ]
            else
              match Hashtbl.find_opt hist id with
              | Some (q, _) when not (Queue.is_empty q) ->
@@ -1822,9 +1845,7 @@ let package out =
   Printf.printf "wrote %s
 %!" (if bundle then out else exe ^ " and " ^ base ^ ".olapp")
 
-let () =
-  (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
-  (match cli_words with Some words -> run_cli words | None -> ());
+let main () =
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
   (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
   let has sub s =
@@ -1860,7 +1881,31 @@ let () =
   if Hashtbl.length windows = 0 then guarded open_initial_windows;
   started := true;
   wv_run ();
+  (* Include the last bytes already buffered before the window closed. *)
+  flush_terms ();
+  save_state ();
   save_scrollback ();
   save_terms ();
   (* the last window closed: no process outlives the app *)
   Hashtbl.iter (fun _ p -> if p.alive then pty_kill p.h) procs
+
+(* On macOS the app runs on a thread of its own and the main thread only runs
+   the windows (wv_host, which never returns): the web view's JavaScriptCore
+   pauses the main thread to scan its stack, which it measures from the stack
+   pointer, and OCaml's own stacks are elsewhere (host_stubs.cpp). The app's
+   thread ends the process when the app is done. *)
+let () =
+  (match opt "--package" args with Some out -> package out; exit 0 | None -> ());
+  (match cli_words with Some words -> run_cli words | None -> ());
+  if os = "macos" then begin
+    let app_thread () =
+      (try main ()
+       with e ->
+         prerr_endline ("ol-desktop: " ^ Printexc.to_string e);
+         exit 2);
+      exit 0
+    in
+    ignore (Thread.create app_thread ());
+    wv_host ()
+  end
+  else main ()

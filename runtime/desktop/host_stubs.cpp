@@ -1,11 +1,14 @@
 // The desktop host's windows: native windows with the OS's own web view
 // (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), through the
 // webview library (vendor/webview.h, MIT). Each draws the app's page; the
-// app's ticks run in OCaml, on the main thread, which is the windows' thread.
+// app's ticks run in OCaml.
 //
-// OCaml runs only on the main thread. While the windows' loop runs, the
-// runtime is released (a blocking section); a call from a page, or a wake
-// from a process's reader thread (ol_wake), takes it back for the callback.
+// On Windows and Linux, OCaml runs only on the main thread, which is the
+// windows' thread. While the windows' loop runs, the runtime is released (a
+// blocking section); a call from a page, or a wake from a process's reader
+// thread (ol_wake), takes it back for the callback. On macOS, OCaml runs on
+// a thread of its own and never on the main thread (see "macOS: OCaml off
+// the main thread" below).
 // Also OS notifications, the folder dialog, and windows the user closes
 // (event 6, with the window's id), which the app hears of unless it was the
 // last: closing that one ends the loop, and the app.
@@ -14,6 +17,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -46,8 +51,10 @@ void ol_set_wake(void (*f)(void));
 extern char **environ;
 #endif
 #ifdef __APPLE__
+#include <dispatch/dispatch.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <unistd.h>
 #endif
 
 static const int EV_CLOSED = 6;
@@ -93,33 +100,151 @@ struct bind_ctx {
   std::string name;
 };
 
-// a call from a window's page: OCaml gets "WID/NAME"
+// the app's handlers, with the runtime held: a call from a window's page
+// (OCaml gets "WID/NAME"), and a wake (events wait in the queue)
+static void call_ocaml(const std::string &name, const std::string &sid, const std::string &sreq) {
+  static const value *cb = nullptr;
+  if (!cb) cb = caml_named_value("ol_wv_call");
+  if (!cb) return;
+  CAMLparam0();
+  CAMLlocal3(a, b, c);
+  a = caml_copy_string(name.c_str());
+  b = caml_copy_string(sid.c_str());
+  c = caml_copy_string(sreq.c_str());
+  value r = caml_callback3_exn(*cb, a, b, c);
+  if (Is_exception_result(r)) fprintf(stderr, "ol-desktop: a call from the page raised an exception\n");
+  CAMLdrop;
+}
+
+static void wake_ocaml() {
+  static const value *cb = nullptr;
+  if (!cb) cb = caml_named_value("ol_wv_wake");
+  if (!cb) return;
+  value r = caml_callback_exn(*cb, Val_unit);
+  if (Is_exception_result(r)) fprintf(stderr, "ol-desktop: handling an event raised an exception\n");
+}
+
+#ifdef __APPLE__
+// ---------- macOS: OCaml off the main thread ----------
+//
+// The web view's JavaScriptCore keeps a garbage collector in this process.
+// It pauses the threads that have used it (the main thread, WebKit's) and
+// copies each one's stack, measured from the stack pointer to the start of
+// the thread's stack. OCaml 5 runs OCaml code on stacks of its own,
+// allocated elsewhere: a main thread paused in OCaml code measures a
+// negative size, which wraps around to an enormous one, and JavaScriptCore
+// ends the app as out of memory. So on macOS the app's OCaml runs on a
+// thread of its own (ol_desktop.ml) and the main thread runs no OCaml at
+// all, only the windows (ol_wv_host). They pass each other work: what OCaml
+// asks of the windows goes to the main thread as jobs (on_main, later), and
+// the pages' calls and the wakes go to OCaml's thread as events (ol_wv_run).
+
+struct job {
+  std::function<void()> f;
+  bool *done; // set when it has run, for a caller that waits (nullptr: none waits)
+};
+struct host_ev {
+  bool call; // a page's call; otherwise a wake
+  std::string name, sid, req;
+};
+
+static pthread_mutex_t hl = PTHREAD_MUTEX_INITIALIZER; // everything below
+static pthread_cond_t to_main = PTHREAD_COND_INITIALIZER;  // a job, or the loop may start
+static pthread_cond_t job_done = PTHREAD_COND_INITIALIZER; // a job a caller waits for has run
+static pthread_cond_t to_app = PTHREAD_COND_INITIALIZER;   // an event, or the windows are gone
+static std::deque<job> jobs;
+static std::deque<host_ev> evs;
+static bool run_asked = false;   // OCaml's thread is in ol_wv_run: the windows' loop may start
+static bool looping = false;     // the windows' loop runs: jobs reach it through the main queue
+static bool drain_posted = false; // a drain is on the main queue: one is enough
+static bool loop_ended = false;  // jobs asked from now on are dropped
+static bool host_done = false;   // the windows are gone: ol_wv_run returns
+static bool wake_queued = false; // a wake waits in evs: one is enough
+
+// on the main thread: the jobs, oldest first
+static void drain_jobs() {
+  pthread_mutex_lock(&hl);
+  drain_posted = false;
+  while (!jobs.empty()) {
+    job j = std::move(jobs.front());
+    jobs.pop_front();
+    pthread_mutex_unlock(&hl);
+    j.f();
+    pthread_mutex_lock(&hl);
+    if (j.done) {
+      *j.done = true;
+      pthread_cond_broadcast(&job_done);
+    }
+  }
+  pthread_mutex_unlock(&hl);
+}
+
+// f on the main thread; with wait, once it has run. Returns whether it ran
+// (a job asked after the windows' loop ended is dropped). The runtime stays
+// held while waiting: the main thread never needs it, and releasing it
+// could raise (a signal's handler) while the main thread still writes to
+// this frame.
+static bool post(std::function<void()> f, bool wait) {
+  if (pthread_main_np()) { // before OCaml's thread starts (the command line)
+    f();
+    return true;
+  }
+  bool done = false, kick = false;
+  pthread_mutex_lock(&hl);
+  if (loop_ended) {
+    pthread_mutex_unlock(&hl);
+    return false;
+  }
+  jobs.push_back(job{std::move(f), wait ? &done : nullptr});
+  if (looping && !drain_posted) kick = drain_posted = true;
+  pthread_cond_signal(&to_main); // the main thread before its loop
+  pthread_mutex_unlock(&hl);
+  if (kick) dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { drain_jobs(); });
+  if (wait) {
+    pthread_mutex_lock(&hl);
+    while (!done) pthread_cond_wait(&job_done, &hl);
+    pthread_mutex_unlock(&hl);
+  }
+  return true;
+}
+
+// what OCaml asks of the windows: run on the main thread, waited for or not
+// (in order either way)
+static bool on_main(std::function<void()> f) { return post(std::move(f), true); }
+static void later(std::function<void()> f) { post(std::move(f), false); }
+
+static void push_ev(host_ev e) {
+  pthread_mutex_lock(&hl);
+  if (e.call || !wake_queued) {
+    if (!e.call) wake_queued = true;
+    evs.push_back(std::move(e));
+    pthread_cond_signal(&to_app);
+  }
+  pthread_mutex_unlock(&hl);
+}
+
+// from any thread (pty_stubs.c, the windows' loop): OCaml's thread handles the events
+static void ol_wake(void) { push_ev(host_ev{false, {}, {}, {}}); }
+#else
+// elsewhere OCaml runs on the main thread, so a job runs at once
+static bool on_main(std::function<void()> f) {
+  f();
+  return true;
+}
+static void later(std::function<void()> f) { f(); }
+
+static void wake_now() { with_runtime([] { wake_ocaml(); }); }
+#endif
+
+// a call from a window's page
 static void on_call(const char *id, const char *req, void *arg) {
   bind_ctx *ctx = (bind_ctx *)arg;
   std::string name = std::to_string(ctx->wid) + "/" + ctx->name, sid(id), sreq(req);
-  with_runtime([&] {
-    static const value *cb = nullptr;
-    if (!cb) cb = caml_named_value("ol_wv_call");
-    if (!cb) return;
-    CAMLparam0();
-    CAMLlocal3(a, b, c);
-    a = caml_copy_string(name.c_str());
-    b = caml_copy_string(sid.c_str());
-    c = caml_copy_string(sreq.c_str());
-    value r = caml_callback3_exn(*cb, a, b, c);
-    if (Is_exception_result(r)) fprintf(stderr, "ol-desktop: a call from the page raised an exception\n");
-    CAMLdrop;
-  });
-}
-
-static void wake_now() {
-  with_runtime([] {
-    static const value *cb = nullptr;
-    if (!cb) cb = caml_named_value("ol_wv_wake");
-    if (!cb) return;
-    value r = caml_callback_exn(*cb, Val_unit);
-    if (Is_exception_result(r)) fprintf(stderr, "ol-desktop: handling an event raised an exception\n");
-  });
+#ifdef __APPLE__
+  push_ev(host_ev{true, name, sid, sreq});
+#else
+  with_runtime([&] { call_ocaml(name, sid, sreq); });
+#endif
 }
 
 struct pick_req {
@@ -315,10 +440,12 @@ static void os_notify(const char *title, const char *body, int key, const char *
 #else
 // ---------- macOS and Linux ----------
 
+#ifndef __APPLE__
 static void ol_wake(void) {
   webview_t w = first_wv; // never freed off Windows
   if (w) webview_dispatch(w, [](webview_t, void *) { wake_now(); }, nullptr);
 }
+#endif
 
 // A command the host starts and does not wait for (a notification, a web
 // page) is waited for on a thread of its own: otherwise each would stay a
@@ -571,20 +698,18 @@ static void mac_menus() {
 // ---------- for OCaml ----------
 
 // a new window, with the app's id for it; one opened while the app runs (a
-// window torn off) opens at the mouse
-extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mouse) {
-  CAMLparam4(vwid, debug, title, at_mouse);
-  intnat wid = Long_val(vwid);
-  bool mouse = Bool_val(at_mouse);
+// window torn off) opens at the mouse. On the main thread; false: it could
+// not be made.
+static bool create_window(intnat wid, bool debug, const std::string &title, bool mouse) {
 #ifdef _WIN32
   ensure_msg_window();
   HWND before = GetForegroundWindow();
 #endif
-  webview_t w = webview_create(Bool_val(debug), nullptr);
-  if (!w) caml_failwith("could not create the window (on Windows, the WebView2 runtime is needed)");
+  webview_t w = webview_create(debug, nullptr);
+  if (!w) return false;
   wins[wid] = w;
   if (!first_wv) first_wv = w;
-  webview_set_title(w, String_val(title));
+  webview_set_title(w, title.c_str());
   webview_set_size(w, mouse ? 1100 : 1280, mouse ? 720 : 800, WEBVIEW_HINT_NONE);
 #ifdef _WIN32
   HWND hwnd = (HWND)webview_get_window(w);
@@ -647,21 +772,31 @@ extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mou
     gtk_window_move(GTK_WINDOW(gw), x > 150 ? x - 150 : 0, y > 18 ? y - 18 : 0);
   }
 #endif
+  return true;
+}
+
+extern "C" value ol_wv_create(value vwid, value debug, value title, value at_mouse) {
+  CAMLparam4(vwid, debug, title, at_mouse);
+  intnat wid = Long_val(vwid);
+  bool dbg = Bool_val(debug), mouse = Bool_val(at_mouse), made = true;
+  std::string t = String_val(title);
+  on_main([&] { made = create_window(wid, dbg, t, mouse); });
+  if (!made) caml_failwith("could not create the window (on Windows, the WebView2 runtime is needed)");
   CAMLreturn(Val_unit);
 }
 
 // windows without the OS's title bar, from now on
 extern "C" value ol_wv_set_frameless(value on) {
-  frameless = Bool_val(on);
+  bool f = Bool_val(on);
+  later([f] { frameless = f; });
   return Val_unit;
 }
 
 // What the page's own title bar asks of its window: "min", "max" (or back),
 // "close", or "drag" (move it with the mouse, while its button is down).
-extern "C" value ol_wv_window(value vwid, value action) {
-  webview_t w = win_of(Long_val(vwid));
-  if (!w) return Val_unit;
-  std::string a = String_val(action);
+static void window_action(intnat wid, const std::string &a) {
+  webview_t w = win_of(wid);
+  if (!w) return;
 #ifdef _WIN32
   HWND h = (HWND)webview_get_window(w);
   if (a == "min") ShowWindow(h, SW_MINIMIZE);
@@ -691,12 +826,19 @@ extern "C" value ol_wv_window(value vwid, value action) {
     gtk_window_begin_move_drag(gw, 1, x, y, GDK_CURRENT_TIME);
   }
 #endif
+}
+
+extern "C" value ol_wv_window(value vwid, value action) {
+  intnat wid = Long_val(vwid);
+  std::string a = String_val(action);
+  later([wid, a] { window_action(wid, a); });
   return Val_unit;
 }
 
 // the app's icon (a PNG), for the windows made from now on
 extern "C" value ol_wv_set_icon(value png) {
-  app_icon.assign(String_val(png), caml_string_length(png));
+  std::string p(String_val(png), caml_string_length(png));
+  later([p] { app_icon = p; });
   return Val_unit;
 }
 
@@ -729,13 +871,19 @@ extern "C" value ol_stamp_icon(value exe, value png) {
 
 // a window shows a web page (a browser window, not the app's page)
 extern "C" value ol_wv_navigate(value vwid, value url) {
-  if (webview_t w = win_of(Long_val(vwid))) webview_navigate(w, String_val(url));
+  intnat wid = Long_val(vwid);
+  std::string u = String_val(url);
+  later([wid, u] {
+    if (webview_t w = win_of(wid)) webview_navigate(w, u.c_str());
+  });
   return Val_unit;
 }
 
 // every window closes: the app ends
 extern "C" value ol_wv_quit(value unit) {
-  if (webview_t w = any_win()) webview_terminate(w);
+  later([] {
+    if (webview_t w = any_win()) webview_terminate(w);
+  });
   return unit;
 }
 
@@ -765,6 +913,19 @@ extern "C" value ol_attach_console(value unit) {
         _dup2(fd, 2);
       }
     }
+  } else if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+    // Started with no console and nothing redirected (from Explorer, the
+    // Start menu or a shortcut): descriptors 1 and 2 are invalid, so the
+    // first print would raise and end the app. Send the output to NUL.
+    FILE *f;
+    freopen_s(&f, "NUL", "w", stdout);
+    freopen_s(&f, "NUL", "w", stderr);
+    int fd = _open("NUL", _O_WRONLY);
+    if (fd >= 0) {
+      _dup2(fd, 1);
+      _dup2(fd, 2);
+      if (fd > 2) _close(fd);
+    }
   }
 #endif
   return unit;
@@ -784,13 +945,15 @@ extern "C" value ol_clipboard_text(value unit) {
     CloseClipboard();
   }
 #elif defined(__APPLE__)
-  id pb = msg<id>(cls("NSPasteboard"), "generalPasteboard");
-  id type = msg<id>(cls("NSString"), "stringWithUTF8String:", "public.utf8-plain-text");
-  id s = msg<id>(pb, "stringForType:", type);
-  if (s) {
-    const char *c = msg<const char *>(s, "UTF8String");
-    if (c) out = c;
-  }
+  on_main([&] {
+    id pb = msg<id>(cls("NSPasteboard"), "generalPasteboard");
+    id type = msg<id>(cls("NSString"), "stringWithUTF8String:", "public.utf8-plain-text");
+    id s = msg<id>(pb, "stringForType:", type);
+    if (s) {
+      const char *c = msg<const char *>(s, "UTF8String");
+      if (c) out = c;
+    }
+  });
 #else
   if (gchar *t = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD))) {
     out = t;
@@ -850,10 +1013,9 @@ extern "C" value ol_reveal(value vpath, value vdir) {
 }
 
 // closed by the app (never the last window: the host keeps that one)
-extern "C" value ol_wv_close(value vwid) {
-  intnat wid = Long_val(vwid);
+static void close_window(intnat wid) {
   webview_t w = win_of(wid);
-  if (!w || wins.size() <= 1) return Val_unit;
+  if (!w || wins.size() <= 1) return;
   wins.erase(wid);
 #ifdef _WIN32
   ShowWindow((HWND)webview_get_window(w), SW_HIDE);
@@ -863,12 +1025,17 @@ extern "C" value ol_wv_close(value vwid) {
 #else
   gtk_window_close(GTK_WINDOW(webview_get_window(w)));
 #endif
+}
+
+extern "C" value ol_wv_close(value vwid) {
+  intnat wid = Long_val(vwid);
+  later([wid] { close_window(wid); });
   return Val_unit;
 }
 
-extern "C" value ol_wv_raise(value vwid) {
-  webview_t w = win_of(Long_val(vwid));
-  if (!w) return Val_unit;
+static void raise_window(intnat wid) {
+  webview_t w = win_of(wid);
+  if (!w) return;
 #ifdef _WIN32
   raise_hwnd((HWND)webview_get_window(w));
 #elif defined(__APPLE__)
@@ -876,6 +1043,11 @@ extern "C" value ol_wv_raise(value vwid) {
 #else
   gtk_window_present(GTK_WINDOW(webview_get_window(w)));
 #endif
+}
+
+extern "C" value ol_wv_raise(value vwid) {
+  intnat wid = Long_val(vwid);
+  later([wid] { raise_window(wid); });
   return Val_unit;
 }
 
@@ -885,35 +1057,131 @@ extern "C" value ol_wv_pick_folder(value vwid, value key, value title) {
 }
 
 extern "C" value ol_wv_set_html(value vwid, value html) {
-  if (webview_t w = win_of(Long_val(vwid))) webview_set_html(w, String_val(html));
+  intnat wid = Long_val(vwid);
+  std::string h = String_val(html);
+  later([wid, h] {
+    if (webview_t w = win_of(wid)) webview_set_html(w, h.c_str());
+  });
   return Val_unit;
 }
 
 extern "C" value ol_wv_eval(value vwid, value js) {
-  if (webview_t w = win_of(Long_val(vwid))) webview_eval(w, String_val(js));
+  intnat wid = Long_val(vwid);
+  std::string s = String_val(js);
+  later([wid, s] {
+    if (webview_t w = win_of(wid)) webview_eval(w, s.c_str());
+  });
   return Val_unit;
 }
 
 extern "C" value ol_wv_bind(value vwid, value name) {
   intnat wid = Long_val(vwid);
-  if (webview_t w = win_of(wid)) webview_bind(w, String_val(name), on_call, new bind_ctx{wid, String_val(name)});
+  std::string n = String_val(name);
+  later([wid, n] {
+    if (webview_t w = win_of(wid)) webview_bind(w, n.c_str(), on_call, new bind_ctx{wid, n});
+  });
   return Val_unit;
 }
 
 extern "C" value ol_wv_return(value vwid, value id, value status, value result) {
-  if (webview_t w = win_of(Long_val(vwid))) webview_return(w, String_val(id), Int_val(status), String_val(result));
+  intnat wid = Long_val(vwid);
+  int st = Int_val(status);
+  std::string i = String_val(id), r = String_val(result);
+  later([wid, i, st, r] {
+    if (webview_t w = win_of(wid)) webview_return(w, i.c_str(), st, r.c_str());
+  });
   return Val_unit;
 }
 
 extern "C" value ol_wv_set_title(value vwid, value title) {
-  if (webview_t w = win_of(Long_val(vwid))) webview_set_title(w, String_val(title));
+  intnat wid = Long_val(vwid);
+  std::string t = String_val(title);
+  later([wid, t] {
+    if (webview_t w = win_of(wid)) webview_set_title(w, t.c_str());
+  });
   return Val_unit;
 }
 
 extern "C" value ol_wv_notify(value title, value body, value key, value app) {
-  os_notify(String_val(title), String_val(body), Int_val(key), String_val(app));
+  std::string t = String_val(title), b = String_val(body), a = String_val(app);
+  int k = Int_val(key);
+  later([t, b, k, a] { os_notify(t.c_str(), b.c_str(), k, a.c_str()); });
   return Val_unit;
 }
+
+#ifdef __APPLE__
+// The main thread, from the start (ol_desktop.ml, once OCaml's thread is
+// started): the windows' jobs and loop. It never runs OCaml again; when the
+// loop ends, OCaml's thread saves what it keeps and ends the process.
+extern "C" value ol_wv_host(value unit) {
+  caml_enter_blocking_section();
+  // Before the loop, jobs as they come, run here rather than from the main
+  // queue: the first window's web view runs a loop of its own while it
+  // starts, which must not be nested in a main-queue block.
+  pthread_mutex_lock(&hl);
+  for (;;) {
+    if (!jobs.empty()) {
+      pthread_mutex_unlock(&hl);
+      drain_jobs();
+      pthread_mutex_lock(&hl);
+    } else if (run_asked)
+      break;
+    else
+      pthread_cond_wait(&to_main, &hl);
+  }
+  // from here jobs reach the main thread through the main queue
+  looping = true;
+  pthread_mutex_unlock(&hl);
+  if (first_wv) webview_run(first_wv);
+  pthread_mutex_lock(&hl);
+  looping = false;
+  loop_ended = true;
+  pthread_mutex_unlock(&hl);
+  drain_jobs(); // those asked before the loop ended
+  for (auto &kv : wins) webview_destroy(kv.second);
+  wins.clear();
+  pthread_mutex_lock(&hl);
+  host_done = true;
+  pthread_cond_broadcast(&to_app);
+  pthread_mutex_unlock(&hl);
+  for (;;) pause();
+  return unit;
+}
+
+// OCaml's thread: the pages' calls and the wakes, in order, until the
+// windows are gone
+extern "C" value ol_wv_run(value unit) {
+  CAMLparam1(unit);
+  pthread_mutex_lock(&hl);
+  run_asked = true;
+  pthread_cond_signal(&to_main);
+  pthread_mutex_unlock(&hl);
+  // what processes printed before there was a window to wake (see below)
+  ol_wake();
+  caml_enter_blocking_section();
+  pthread_mutex_lock(&hl);
+  while (!host_done) {
+    if (evs.empty()) {
+      pthread_cond_wait(&to_app, &hl);
+      continue;
+    }
+    host_ev e = std::move(evs.front());
+    evs.pop_front();
+    if (!e.call) wake_queued = false;
+    pthread_mutex_unlock(&hl);
+    caml_leave_blocking_section();
+    if (e.call) call_ocaml(e.name, e.sid, e.req);
+    else wake_ocaml();
+    caml_enter_blocking_section();
+    pthread_mutex_lock(&hl);
+  }
+  pthread_mutex_unlock(&hl);
+  caml_leave_blocking_section();
+  CAMLreturn(Val_unit);
+}
+#else
+// OCaml stays on the main thread here (see ol_wv_run)
+extern "C" value ol_wv_host(value unit) { return unit; }
 
 // until the last window closes
 extern "C" value ol_wv_run(value unit) {
@@ -940,6 +1208,7 @@ extern "C" value ol_wv_run(value unit) {
   wins.clear();
   CAMLreturn(Val_unit);
 }
+#endif
 
 // the event queue wakes the windows' loop (pty_stubs.c)
 static int wake_registered = (ol_set_wake(ol_wake), 0);
