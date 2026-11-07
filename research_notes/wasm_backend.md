@@ -22,33 +22,32 @@ compiler is for OCaml today).
 ```
 ol program --(GirGen, proved)--> GIR program
     --(GirWasm.compile, proved against WasmSub)--> Wasm module (WasmSub AST)
-    --(WasmSub -> WasmCert AST: an injection; WasmSubAgree proves the big-step
-       semantics agrees with WasmCert's interpreter)-->
-    --(binary encoder, trusted, WasmCert's extracted printer)--> bytes
+    --(binary encoder, trusted, WasmSubEncode.v: LEB128 + opcode table)--> bytes
     --(wasmtime, trusted)--> native code; runtime/wasmrt drives it from OCaml
 ```
 
-Two proof layers, deliberately separated:
+One proof layer plus a differential check:
 
 1. **WasmSub** (`theories/WasmSub.v`): the subset of Wasm the compiler emits, as
    its own inductive AST with a *big-step, fuel-indexed, functional* semantics
    over a byte memory. Everything the compiler proves is against this
    semantics, with Print Assumptions closed. It depends only on Stdlib.
-2. **WasmSubAgree** (`theories_wasmcert/WasmSubAgree.v`, built only by
-   `build-wasmcert.sh` in the `ol-dev:wasmcert` image): an injection of WasmSub
-   into WasmCert's AST, and the theorem that when the big-step semantics says a
-   function returns a value and leaves memory `m'`, WasmCert's verified
-   interpreter (`interpreter_ctx`, soundness w.r.t. `reduce` is their theorem)
-   on the injected module computes the same result and memory. This file alone
-   carries WasmCert's axioms (classic, functional extensionality, the two
-   ClassicalDedekindReals axioms, the opaque SIMD operations), which the user
-   has accepted for this layer only. WasmCert is vendored at commit 58a3d3f
-   (MIT; src/Parray LGPL 2.1, proof-time only).
+2. **Differential validation** (`runtime/test/wasmsub_agrees.ml`, part of
+   `dune test`): that WasmSub means what the engine executes is checked, not
+   proved. Thousands of random well-formed WasmSub programs per run, covering
+   every instruction with emphasis on numeric and memory edges, are run
+   through the extracted WasmSub `exec` and, encoded to bytes by the extracted
+   encoder, through wasmtime; results, traps and final memories must agree,
+   and every emitted module must pass `wasm-tools validate`. A disagreement is
+   either a WasmSub semantics bug (fixed in WasmSub.v) or an encoder bug.
+   The trusted base is therefore WasmSub's definition (validated against the
+   engine), the encoder, and wasmtime. (A mechanised agreement with WasmCert-Coq
+   was considered and dropped: user decision, 2026-11-07.)
 
-The two layers meet only at the WasmSub AST and its semantics, so the compiler
-agent and the agreement agent work in parallel; WasmSub.v is owned by the
-compiler piece and must be committed first and kept stable (any later change
-to its syntax or semantics is announced to the coordinator the same day).
+The compiler and the validation meet only at the WasmSub AST and its
+semantics; WasmSub.v is owned by the compiler piece and must be committed
+first and kept stable (any later change to its syntax or semantics is
+announced to the coordinator the same day).
 
 ### WasmSub, the subset
 
@@ -156,9 +155,8 @@ of touched tables; proved as `GirServer`'s `owns`/reload does today.
 in a `docker/wasmrt` image on top of `ol-dev:par`), dune foreign stubs, an
 engine per process, a module per (program, kind) cached on disk beside the
 program like `ol gen code` does, instance per server, `OL_GEN_KIND=w`.
-Trusted: the bindings, the binary encoder (WasmCert's extracted
-`binary_format_printer`, checked against `wasm-tools validate` in tests),
-wasmtime.
+Trusted: the bindings, the binary encoder (WasmSubEncode.v, extracted,
+checked by `wasm-tools validate` and the differential test), wasmtime.
 
 ### Checks beyond proofs
 
@@ -173,16 +171,24 @@ wasmtime.
 
 | piece | branch | deliverable | depends on |
 |---|---|---|---|
-| infra+agree | wasm-agree | `docker/wasmcert` image (ol-dev:par + WasmCert deps + vendored WasmCert), `build-wasmcert.sh`, `theories_wasmcert/WasmSubAgree.v` | WasmSub.v (lands first from the compiler piece) |
+| validation+prims | wasm-agree | WasmSub encoder + `runtime/test/wasmsub_agrees.ml` (differential vs wasmtime, in `dune test`); then `theories/WasmPrims.v`, each primitive proved | WasmSub.v (lands first from the compiler piece); GirWasm.v's primitive spec for prims |
 | compiler | wasm-compiler | `theories/WasmSub.v` (first, within the first day), `GirWasm.v`, `GirWasmProof.v`, extraction of `compile` | — |
-| prims | wasm-prims | `theories/WasmPrims.v`, each primitive proved | WasmSub.v |
 | runtime | wasm-runtime | `runtime/wasmrt/`, `docker/wasmrt`, `theories/WasmCodec.v`, `ol gen wasm`, `OL_GEN_KIND=w` dispatch, agreement tests, benchmarks | compiler's entry-point ABI (documented in GirWasm.v); can start with a hand-written module (bench/wasmceiling) |
-| server | wasm-server | carried tables in module memory, load/dump/rollback proofs in GirServer style, Friendzi end to end | compiler, prims, runtime |
+| server | wasm-server | carried tables in module memory, load/dump/rollback proofs in GirServer style, Friendzi end to end | compiler, validation+prims, runtime |
 
-Rules for every piece: no `Admitted`; no new `Axiom`/`Parameter` outside
-`theories_wasmcert/`; `Print Assumptions` of every theorem in `theories/`
+Rules for every piece: no `Admitted`; no new `Axiom`/`Parameter`; `Print Assumptions` of every theorem in `theories/`
 closed; extraction regenerated and `oc_core.ml` committed when it changes;
 `bash build.sh -j10` and `dune test` (OCaml 5.3 and 4.14 configs, with
 `OL_INCR=0` and `OL_GEN=check`) pass before a merge request; benchmarks via
 benchq; each piece commits on its own branch in its own worktree and reports
 commit hashes to the coordinator, who verifies and merges into `wasm-backend`.
+
+## Validation and primitives piece: status
+
+Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
+
+- 2026-11-07: scope changed from a WasmCert agreement proof to differential
+  validation plus primitives. The WasmCert vendoring was dropped from the
+  branch before merge (nothing of it remains). Waiting for
+  `theories/WasmSub.v` on `wasm-backend` to start the encoder and the
+  differential test.
