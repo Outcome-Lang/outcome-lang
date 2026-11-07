@@ -50,7 +50,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
+From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
 
 Extraction Language OCaml.
 
@@ -246,6 +246,9 @@ Extract Constant retag =>
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16 grid_cell_limit.
 
+(* The Wasm backend's host codec ([WasmCodec]: facts to and from a module's
+   memory; runtime/wasmrt/wasmio.ml) is extracted as proved, with no
+   realizations of its own. *)
 Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
@@ -276,4 +279,5 @@ Extraction "runtime/core/oc_core.ml"
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  genm gst_new gst_new_with gst_set gst_tick retag_ref.
+  genm gst_new gst_new_with gst_set gst_tick retag_ref
+  encode_facts_s encode_rels_s decode_facts decode_rels row_layout.

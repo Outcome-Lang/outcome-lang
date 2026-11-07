@@ -341,6 +341,16 @@ fn row(name: &str, rust_out: &[u8], mut rust_op: impl FnMut() -> usize, mut flat
     let (rm, rmin) = med(&mut r);
     let (fm, fmin) = med(&mut f);
     let (wm, wmin) = med(&mut m);
+    // a bare call (tick_len only reads a global): the host-to-Wasm call cost,
+    // compared with runtime/bench/wasmbench.ml's OCaml host
+    let mut c = Vec::new();
+    for _ in 0..3 {
+        c.push(time_op(|| {
+            black_box(w.tick_len.call(&mut w.store, ()).expect("len"));
+        }));
+    }
+    let (cm, cmin) = med(&mut c);
+    println!("{name}: bare call {cm:.4} ({cmin:.4}) us median (min)");
     println!(
         "{name}: suite-rust {rm:.3} ({rmin:.3}) | flat-rust {fm:.3} ({fmin:.3}) | wasmtime {wm:.3} ({wmin:.3}) us median (min) | wasm/suite={:.2}x wasm/flat={:.2}x",
         wm / rm, wm / fm

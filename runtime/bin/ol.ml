@@ -11,6 +11,7 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
+     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module for FILE (scaffolding: emits nothing yet)
      ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
                                       (needs the build tree and ocamlfind)
      ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
@@ -521,6 +522,8 @@ let () =
      with OL_GEN set (Gencode) *)
   (let rec gen = function "--gen" :: f :: _ -> Some f | _ :: r -> gen r | [] -> None in
    match Array.to_list Sys.argv with _ :: "run" :: _ :: rest -> Option.iter Gencode.load (gen rest) | _ -> ());
+  (* OL_GEN=1 with OL_GEN_KIND containing w: FILE.wasm beside the program (Genwasm) *)
+  (match Array.to_list Sys.argv with _ :: "run" :: file :: _ -> Genwasm.load file | _ -> ());
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
@@ -641,6 +644,10 @@ let () =
       (* the proved generator's code for [file], as a plugin for ol run --gen *)
       let p = compile file in
       Gencode.build ~fuel:(Server.fuel ()) ~file ~out p
+  | _ :: "gen" :: "wasm" :: file :: rest ->
+      (* scaffolding: the pipeline up to the Wasm compiler, which has not landed *)
+      let p = compile file in
+      Genwasm.build ~fuel:(Server.fuel ()) ~file ~out:(match rest with o :: _ when o.[0] <> '-' -> Some o | _ -> None) p
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -813,5 +820,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2

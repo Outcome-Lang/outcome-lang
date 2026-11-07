@@ -279,6 +279,8 @@ val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val seq : int -> int -> int list
 
+val repeat : 'a1 -> int -> 'a1 list
+
 val nth : int -> 'a1 list -> 'a1 -> 'a1
 
 val firstn : int -> 'a1 list -> 'a1 list
@@ -8494,3 +8496,84 @@ val retag : ctabs -> ctabs
 val pre : gkind -> ctabs -> ctabs
 
 val gst_tick : gst -> bool -> db -> (gstep0 * db) option
+
+val wc_zeros : int -> char list
+
+val b_of : Big_int_Z.big_int -> char
+
+val b_val : char -> Big_int_Z.big_int
+
+val le_bytes : int -> Big_int_Z.big_int -> char list
+
+val le_val : char list -> Big_int_Z.big_int
+
+val enc_i64 : Big_int_Z.big_int -> char list
+
+val s64 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val enc_u32 : int -> char list
+
+val dec_u32 : char list -> int
+
+val wc_read_rev :
+  (int -> char option) -> int -> int -> char list -> char list option
+
+val wc_read : (int -> char option) -> int -> int -> char list option
+
+val wc_flat : ty -> bool
+
+val t_size : ty -> int
+
+val t_align : ty -> int
+
+val wc_up : int -> int -> int
+
+val cols_end : ty list -> int -> int
+
+val col_offs : ty list -> int -> int list
+
+val row_size : ty list -> int
+
+val row_layout : ty list -> Big_int_Z.big_int list * Big_int_Z.big_int
+
+val enc_field : ty -> value -> int -> (char list * char list) option
+
+val enc_cols :
+  ty list -> value list -> int -> int -> (char list * char list) option
+
+val enc_row : ty list -> value list -> int -> (char list * char list) option
+
+val enc_rows0 :
+  ty list -> value list list -> int -> (char list * char list) option
+
+val encode_facts :
+  ty list -> value list list -> int -> (char list * (int * int)) option
+
+val enc_hdr : (int * int) list -> char list
+
+val enc_rels_at :
+  ty list list -> value list list list -> int -> (char list * (int * int)
+  list) option
+
+val encode_rels :
+  ty list list -> value list list list -> int -> char list option
+
+val encode_facts_s :
+  ty list -> value list list -> int -> (string * (int * int)) option
+
+val encode_rels_s :
+  ty list list -> value list list list -> int -> string option
+
+val dec_field : (int -> char option) -> ty -> int -> value option
+
+val dec_cols :
+  (int -> char option) -> ty list -> int -> int -> value list option
+
+val dec_rows0 :
+  (int -> char option) -> ty list -> int -> int -> value list list option
+
+val decode_facts :
+  (int -> char option) -> ty list -> int -> int -> value list list option
+
+val decode_rels :
+  (int -> char option) -> ty list list -> int -> value list list list option

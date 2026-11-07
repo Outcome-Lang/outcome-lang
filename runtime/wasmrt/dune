@@ -26,3 +26,10 @@
  (name wasmrun)
  (modules wasmrun)
  (libraries wasmrt))
+
+; facts into and out of an instance's memory through the proved codec
+; (theories/WasmCodec.v, in oc_core)
+(library
+ (name wasmio)
+ (modules wasmio)
+ (libraries wasmrt oc_core))
