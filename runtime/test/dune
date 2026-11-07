@@ -112,3 +112,10 @@
 (rule (targets gen_s_todo.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} %{dep:gen_server.ol} %{targets} 100000)))
 (rule (targets gen_s_rooms.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/rooms.ol %{targets} 100000)))
 (rule (targets gen_s_timers.ml) (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/timers.ol %{targets} 100000)))
+
+; programs that once ran `ol check` out of memory or time
+(test
+ (name blowup_checks)
+ (modules blowup_checks)
+ (deps (glob_files blowups/*.ol))
+ (libraries oc_core zarith unix ollang olc))

@@ -941,25 +941,121 @@ Qed.
 
 Definition fm_limit : nat := 2000.
 
-Fixpoint fm_run (vars : list tm) (cs : list poly) : bool :=
-  existsb p_absurd cs ||
+(** How many constraints eliminating [t] makes, counted before making them:
+    a product of thousands of constraints is refused, not built. *)
+Definition fm_size (t : tm) (cs : list poly) : nat :=
+  List.length (filter (fun p => Z.eqb (coef t p) 0) cs) +
+  List.length (filter (fun p => Z.ltb 0 (coef t p)) cs) *
+  List.length (filter (fun q => Z.ltb (coef t q) 0) cs).
+
+(** The variable whose elimination makes the fewest constraints. *)
+Fixpoint fm_pick (cs : list poly) (vars : list tm) : option tm :=
   match vars with
-  | [] => false
+  | [] => None
   | t :: vs =>
-      let cs' := fm_elim t cs in
-      if Nat.ltb fm_limit (length cs') then false else fm_run vs cs'
+      match fm_pick cs vs with
+      | Some u => if Nat.ltb (fm_size u cs) (fm_size t cs) then Some u else Some t
+      | None => Some t
+      end
   end.
 
-Lemma fm_run_sound : forall V vars cs, Forall (pholds V) cs -> fm_run vars cs = true -> False.
+Fixpoint terms_eqb (a b : list (tm * Z)) : bool :=
+  match a, b with
+  | [], [] => true
+  | (t, k) :: a', (u, j) :: b' => tm_eqb t u && Z.eqb k j && terms_eqb a' b'
+  | _, _ => false
+  end.
+
+Definition peqb (p q : poly) : bool := terms_eqb (fst p) (fst q) && Z.eqb (snd p) (snd q).
+
+(** A constraint with no terms and a constant at least 0 says nothing. *)
+Definition p_trivial (p : poly) : bool :=
+  match fst p with [] => Z.leb 0 (snd p) | _ => false end.
+
+(** Drops repeated and trivial constraints: what is left is a part of [cs]. *)
+Fixpoint ptidy (cs : list poly) : list poly :=
+  match cs with
+  | [] => []
+  | p :: cs' => let r := ptidy cs' in if p_trivial p || existsb (peqb p) r then r else p :: r
+  end.
+
+Lemma ptidy_incl : forall cs p, In p (ptidy cs) -> In p cs.
 Proof.
-  intros V vars. induction vars as [|t vs IH]; intros cs H Hr; simpl in Hr.
+  induction cs as [|q cs IH]; simpl; intros p H; [exact H |].
+  destruct (p_trivial q || existsb (peqb q) (ptidy cs)).
+  - right. apply IH, H.
+  - destruct H as [<- | H]; [left; reflexivity | right; apply IH, H].
+Qed.
+
+Lemma Forall_incl_in : forall A (P : A -> Prop) (l m : list A),
+  (forall x, In x m -> In x l) -> Forall P l -> Forall P m.
+Proof.
+  intros A P l m Hi H. rewrite Forall_forall in *. intros x Hx. apply H, Hi, Hx.
+Qed.
+
+(** Eliminates the cheapest variable first, at most [fuel] times. *)
+Fixpoint fm_run (fuel : nat) (vars : list tm) (cs : list poly) : bool :=
+  existsb p_absurd cs ||
+  match fuel with
+  | O => false
+  | S f =>
+      match fm_pick cs vars with
+      | None => false
+      | Some t =>
+          if Nat.ltb fm_limit (fm_size t cs) then false
+          else fm_run f (filter (fun u => negb (tm_eqb t u)) vars) (ptidy (fm_elim t cs))
+      end
+  end.
+
+Lemma fm_run_sound : forall V fuel vars cs, Forall (pholds V) cs -> fm_run fuel vars cs = true -> False.
+Proof.
+  intros V fuel. induction fuel as [|f IH]; intros vars cs H Hr; simpl in Hr.
   - rewrite orb_false_r in Hr. apply existsb_exists in Hr as [p [Hp Ha]].
     rewrite Forall_forall in H. eapply p_absurd_sound; eauto.
   - apply orb_true_iff in Hr as [Hr | Hr].
     + apply existsb_exists in Hr as [p [Hp Ha]].
       rewrite Forall_forall in H. eapply p_absurd_sound; eauto.
-    + destruct (Nat.ltb fm_limit (length (fm_elim t cs))); try discriminate.
-      eapply IH; [apply fm_elim_sound; exact H | exact Hr].
+    + destruct (fm_pick cs vars) as [t|]; [| discriminate].
+      destruct (Nat.ltb fm_limit (fm_size t cs)); [discriminate |].
+      eapply IH; [| exact Hr].
+      eapply Forall_incl_in; [apply ptidy_incl | apply fm_elim_sound; exact H].
+Qed.
+
+(** The terms of a constraint, and whether it shares one with [ts]. *)
+Definition pterms (p : poly) : list tm := map fst (fst p).
+
+Definition ptouches (ts : list tm) (p : poly) : bool :=
+  existsb (fun t => existsb (tm_eqb t) ts) (pterms p).
+
+(** The terms reachable from [ts] through constraints that share a term. *)
+Fixpoint pgrow (fuel : nat) (ts : list tm) (cs : list poly) : list tm :=
+  match fuel with
+  | O => ts
+  | S f =>
+      let ts' := ts ++ flat_map pterms (filter (ptouches ts) cs) in
+      let ts' := filter (fun t => negb (existsb (tm_eqb t) ts)) ts' in
+      match ts' with [] => ts | _ => pgrow f (ts ++ ts') cs end
+  end.
+
+(** Constraints in pgroups that share no terms: a contradiction among linear
+    constraints is one within a group, and each group is solved on its own. *)
+Fixpoint pgroups (fuel : nat) (cs : list poly) : list (list poly) :=
+  match fuel, cs with
+  | O, _ => [cs]
+  | _, [] => []
+  | S f, p :: cs' =>
+      let ts := pgrow (List.length cs) (pterms p) cs in
+      filter (ptouches ts) cs :: pgroups f (filter (fun q => negb (ptouches ts q)) cs')
+  end.
+
+Lemma pgroups_incl : forall fuel cs g p, In g (pgroups fuel cs) -> In p g -> In p cs.
+Proof.
+  induction fuel as [|f IH]; intros cs g p Hg Hp.
+  - destruct Hg as [<- | []]. exact Hp.
+  - destruct cs as [|q cs']; [destruct Hg |]. cbn [pgroups] in Hg.
+    destruct Hg as [<- | Hg].
+    + apply filter_In in Hp as [Hp _]. exact Hp.
+    + right. specialize (IH _ g p Hg Hp). apply filter_In in IH as [IH _]. exact IH.
 Qed.
 
 (** Constraints from the facts: comparisons, and equalities between integer
@@ -1062,14 +1158,31 @@ Proof.
   rewrite Forall_forall in Hlen. exact (Hlen p Hp).
 Qed.
 
+Definition fm_vars (cs : list poly) : list tm := dedup (flat_map pterms cs).
+
+Definition fm_solve (cs : list poly) : bool :=
+  existsb p_absurd cs ||
+  existsb (fun g => let g := ptidy g in fm_run (List.length (fm_vars g)) (fm_vars g) g)
+          (pgroups (List.length cs) cs).
+
+Lemma fm_solve_sound : forall V cs, Forall (pholds V) cs -> fm_solve cs = true -> False.
+Proof.
+  intros V cs H Hs. unfold fm_solve in Hs. apply orb_true_iff in Hs as [Hs | Hs].
+  - apply existsb_exists in Hs as [p [Hp Ha]].
+    rewrite Forall_forall in H. eapply p_absurd_sound; eauto.
+  - apply existsb_exists in Hs as [g [Hg Hr]].
+    eapply fm_run_sound; [| exact Hr].
+    eapply Forall_incl_in; [apply ptidy_incl |].
+    eapply Forall_incl_in; [| exact H]. intros p Hp. eapply pgroups_incl; eauto.
+Qed.
+
 Definition fm_contra (G : aenv) (cls : list (list tm)) (lits : list lit) : bool :=
-  let cs := with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls)) in
-  fm_run (dedup (flat_map (fun p => map fst (fst p)) cs)) cs.
+  fm_solve (with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls))).
 
 Lemma fm_contra_sound : forall G V lits, vtyped G V ->
   Forall (lit_holds V) lits -> fm_contra G (classes lits) lits = true -> False.
 Proof.
-  intros G V lits HV H Hc. unfold fm_contra in Hc. eapply fm_run_sound; [| exact Hc].
+  intros G V lits HV H Hc. unfold fm_contra in Hc. eapply fm_solve_sound; [| exact Hc].
   apply with_lengths_ok.
   apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [q [<- Hq]].
   unfold pholds. rewrite peval_norm. apply in_app_or in Hq as [Hq | Hq].

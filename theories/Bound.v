@@ -2804,27 +2804,6 @@ Proof.
   rewrite peval_app, IH, peval_scale. unfold peval. simpl. nia.
 Qed.
 
-Fixpoint bpoly (b : bexp) : poly :=
-  match b with
-  | BC 0 => []
-  | BC k => [([], k)]
-  | BV i => [([i], 1)]
-  | BAdd p q | BMax p q => bpoly p ++ bpoly q
-  | BMul p q => pmul (bpoly p) (bpoly q)
-  | BW p => ([], 1) :: bpoly p
-  end.
-
-Lemma bpoly_le : forall b sg, beval sg b <= peval sg (bpoly b).
-Proof.
-  induction b as [c|j|p IHp q IHq|p IHp q IHq|p IHp q IHq|p IHp]; intros sg; simpl.
-  - destruct c; unfold peval; simpl; lia.
-  - unfold peval. simpl. lia.
-  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
-  - rewrite peval_mul. apply Nat.mul_le_mono; auto.
-  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
-  - specialize (IHp sg). pose proof (wds_le (beval sg p)). unfold peval in *. simpl. lia.
-Qed.
-
 Definition mono_eqb (a b : mono) : bool := if list_eq_dec Nat.eq_dec a b then true else false.
 
 Fixpoint padd1 (t : mono * nat) (p : poly) : poly :=
@@ -2854,6 +2833,31 @@ Proof.
     - rewrite IH. reflexivity. }
   rewrite F. induction p as [|t p IH]; [reflexivity |]. simpl. rewrite padd1_eval, IH.
   unfold peval. simpl. reflexivity.
+Qed.
+
+(** Like terms are combined after every step, so a bound such as a literal
+    list's length, [1 + (1 + ...)], stays one term instead of multiplying the
+    number of terms in every product it appears in. *)
+Fixpoint bpoly (b : bexp) : poly :=
+  match b with
+  | BC 0 => []
+  | BC k => [([], k)]
+  | BV i => [([i], 1)]
+  | BAdd p q | BMax p q => pnorm (bpoly p ++ bpoly q)
+  | BMul p q => pnorm (pmul (bpoly p) (bpoly q))
+  | BW p => pnorm (([], 1) :: bpoly p)
+  end.
+
+Lemma bpoly_le : forall b sg, beval sg b <= peval sg (bpoly b).
+Proof.
+  induction b as [c|j|p IHp q IHq|p IHp q IHq|p IHp q IHq|p IHp]; intros sg; simpl;
+    try rewrite pnorm_eval.
+  - destruct c; unfold peval; simpl; lia.
+  - unfold peval. simpl. lia.
+  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
+  - rewrite peval_mul. apply Nat.mul_le_mono; auto.
+  - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
+  - specialize (IHp sg). pose proof (wds_le (beval sg p)). unfold peval in *. simpl. lia.
 Qed.
 
 Definition rule_poly (r : rule) : option poly :=

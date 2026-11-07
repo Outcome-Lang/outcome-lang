@@ -2256,7 +2256,11 @@ let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [
    several checks (a key retried as more keys are proved). *)
 let timings : (string, float) Hashtbl.t = Hashtbl.create 16
 
+(* what the compiler is working on, for the message when it runs out of memory *)
+let doing = ref "reading the program"
+
 let timed label f =
+  doing := label;
   let t0 = Sys.time () in
   if trace then Printf.eprintf "[%7.1fs] %s ...\n%!" t0 label;
   let r = f () in
@@ -2281,8 +2285,55 @@ let proof_secs =
 
 let in_limit = ref false
 
+(* ---------- a memory limit ----------
+
+   One proof can also run out of memory long before its time is up: a case
+   split or an elimination that doubles at each step fills gigabytes in
+   seconds, and the system then kills the compiler with no message. So the
+   heap is checked as it grows (a sampled allocation callback, which runs in
+   the domain that allocates): over OL_CHECK_MB or --check-mb N megabytes
+   (3072 by default; 0 turns it off) it raises [Out_of_memory_limit]. Inside
+   a proof that is like running out of time: not proved, and the message says
+   which proof; anywhere else the check stops and says what it was doing. *)
+exception Out_of_memory_limit
+
+let check_mb =
+  ref (match Option.bind (Sys.getenv_opt "OL_CHECK_MB") int_of_string_opt with Some n -> n | None -> 3072)
+
+let heap_mb () = (Gc.quick_stat ()).Gc.heap_words / (1048576 / (Sys.word_size / 8))
+
+let mem_check () =
+  if !check_mb > 0 && heap_mb () > !check_mb then begin
+    (* the heap may be mostly garbage, say from a proof that gave up *)
+    Gc.full_major ();
+    if heap_mb () > !check_mb then raise Out_of_memory_limit
+  end
+
+(* [f] with the memory limit checked as it allocates *)
+let with_mem_limit (f : unit -> 'a) : 'a =
+  if !check_mb <= 0 then f ()
+  else
+    match
+      Gc.Memprof.start ~sampling_rate:1e-5 ~callstack_size:0
+        { Gc.Memprof.null_tracker with
+          alloc_minor = (fun _ -> mem_check (); None);
+          alloc_major = (fun _ -> mem_check (); None) }
+    with
+    | exception _ -> f () (* a profile is already running: it checks *)
+    | prof -> Fun.protect ~finally:(fun () -> Gc.Memprof.stop (); Gc.Memprof.discard prof) f
+
+(* the last [within] gave up for memory, not time *)
+let mem_hit = ref false
+
 let within (f : unit -> 'a) : 'a option =
-  if !in_limit || !proof_secs <= 0. then Some (f ())
+  mem_hit := false;
+  if !in_limit then Some (f ())
+  else if !proof_secs <= 0. then (
+    in_limit := true;
+    match f () with
+    | r -> in_limit := false; Some r
+    | exception Out_of_memory_limit -> in_limit := false; mem_hit := true; None
+    | exception e -> in_limit := false; raise e)
   else begin
     in_limit := true;
     let old = Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Out_of_time)) in
@@ -2292,11 +2343,16 @@ let within (f : unit -> 'a) : 'a option =
     match f () with
     | r -> stop (); Some r
     | exception Out_of_time -> stop (); None
+    | exception Out_of_memory_limit -> stop (); mem_hit := true; None
     | exception e -> stop (); raise e
   end
 
 let out_of_time what =
-  Printf.sprintf "gave up %s after %.0f s (the time limit; OL_PROOF_SECS or --proof-secs N gives it longer)" what !proof_secs
+  if !mem_hit then
+    Printf.sprintf "gave up %s: it needed more than %d MB (the memory limit; OL_CHECK_MB or --check-mb N allows more)"
+      what !check_mb
+  else
+    Printf.sprintf "gave up %s after %.0f s (the time limit; OL_PROOF_SECS or --proof-secs N gives it longer)" what !proof_secs
 
 (* A proof under the limit: running out of time means not proved. *)
 let timed_proof label (f : unit -> bool) : bool =

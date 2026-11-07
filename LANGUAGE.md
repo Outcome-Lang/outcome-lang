@@ -896,6 +896,20 @@ result anywhere. Use it in CI, with `--fresh` when the cache is not part of the 
 proof the cache remembers was proved by this build's checker, possibly with a larger
 `--check-budget`; failures are only reused under the budget they were found with.)
 
+A proof can also run out of memory long before its time is up, a case split or an
+elimination that doubles at every step. So the compiler watches its heap: over 3072 MB
+(`--check-mb N` or `OL_CHECK_MB`; 0 turns it off) a proof gives up like one out of time,
+and the message says which:
+
+```
+cannot prove this property: gave up proving it for the rule at line 180: it needed more
+  than 3072 MB (the memory limit; OL_CHECK_MB or --check-mb N allows more)
+```
+
+A rule's cost bound that would need more is left out with a warning (`working out this
+rule's cost bound needed more than 3072 MB`), and anywhere else the check stops and says
+what it was working on, instead of being killed by the system with no message.
+
 A key that fails often takes others with it: views read by many rules, and the keys of
 state, are proved assuming each other. So the compiler shows in full only the keys that
 fail even when every other declared key holds (the root causes), and lists the others
@@ -1645,6 +1659,52 @@ A client may state a key of its copy of shared state (`key todo(id).` next to
 `shared todo(...)`); it uses it like an input's key, and `ol check` makes sure the server
 proves the same key of its state. `examples/todo_live` is a todo list built this way:
 the server shares `todo`, and two open pages see each other's changes at once.
+
+#### Grids and boards
+
+A board (chess, go, a seating plan) is a few facts and two folds
+([examples/grid/board.ol](examples/grid/board.ol)):
+
+```
+refine Coord = int where value >= 1 && value <= 8.
+
+state stone(x: Coord, y: Coord, color: str) {
+  key x, y.
+  keep.
+}
+
+view stones(rid: int, all: list<(int, int, str)>)
+stones(rid, collect((x.value, y.value, c))) :- home(rid), stone(x, y, c).
+
+fn cell(all: list<(int, int, str)>, x: int, y: int) =
+  (fold all from "." with (s, acc) => if s.0 == x && s.1.0 == y then s.1.1 else acc).
+
+fn row(all: list<(int, int, str)>, y: int) =
+  join(fold [1, 2, 3, 4, 5, 6, 7, 8] from nil<str> with (x, acc) => ("<td>" ++ cell(all, x, y) ++ "</td>") :: acc).
+
+fn board(all: list<(int, int, str)>) =
+  "<table>" ++ join(fold [8, 7, 6, 5, 4, 3, 2, 1] from nil<str> with (y, acc) => ("<tr>" ++ row(all, y) ++ "</tr>") :: acc)
+  ++ "</table>".
+
+route POST "/place/{x: Coord}/{y: Coord}" {
+  add stone(x, y, "o")                                     :- not stone(x, y, _).
+  redirect(rid, "/")                                        :- not stone(x, y, _).
+  response(rid, 409, "text/plain; charset=utf-8", "taken") :- stone(x, y, _).
+  bad: response(rid, 404, "text/plain; charset=utf-8", "no such square").
+}
+```
+
+- **Coordinates as a refinement**: `Coord` makes "every stone is on the board" a fact
+  the compiler proves for every column of that type, with no `always` to write, and a
+  path value outside 1..8 goes to `bad:`.
+- **Order**: `fold` takes a list from its last element, so each cell goes in front of
+  the rest (`... :: acc`) and the board reads rank 8 at the top, file 1 at the left.
+  `acc ++ cell` would draw it mirrored.
+- **Move rules** (which squares a piece reaches, what is in between, whether a king is
+  attacked) are views over the board's facts, with `square(x, y)` facts for the squares
+  where a rule needs every square. A property such as
+  `always move(g, fx, fy, tx, ty) => tx >= 1 && tx <= 8 && ...` follows from the `square`
+  and piece facts the rule reads.
 
 ### Shared state
 
