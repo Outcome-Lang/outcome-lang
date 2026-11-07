@@ -59,6 +59,8 @@ theories/CostNext.v
 theories/CostIncr.v
 theories/CostAnalysis.v
 theories/CostCheck.v
+theories/WasmSub.v
+theories/WasmSubTests.v
 theories/Gir.v
 theories/GirFacts.v
 theories/GirGen.v
