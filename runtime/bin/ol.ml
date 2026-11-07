@@ -108,7 +108,7 @@ let cache_note = ref ""
 let rec compile ?(round = 1) file =
   Proofcache.start ~sandbox:!Elab.sandbox ~fresh file;
   try
-    let p = Elab.compile ~file (read_file file) in
+    let p = Elab.with_mem_limit (fun () -> Elab.compile ~file (read_file file)) in
     List.iter
       (fun (q, msg) -> Printf.eprintf "%s: warning: %s\n%!" (Ast.where file q) (Ast.readable msg))
       (List.rev !Ast.warnings);
@@ -118,7 +118,14 @@ let rec compile ?(round = 1) file =
       if reused = 0 && checked = 0 then ""
       else Printf.sprintf "; %d proofs reused from earlier compiles, %d checked now" reused checked;
     p
-  with Ast.Error (p, msg) ->
+  with
+  | Elab.Out_of_memory_limit | Out_of_memory ->
+      Printf.eprintf
+        "%s: ol check stopped: it needed more than %d MB while working on: %s (the memory limit; OL_CHECK_MB or --check-mb N allows more). Make that part smaller, or split it into views.
+"
+        file !Elab.check_mb !Elab.doing;
+      exit 1
+  | Ast.Error (p, msg) ->
     let own = List.filter (fun ((q : Ast.pos), _) -> Ast.file_of q = None) !Elab.fixes in
     if fix && own <> [] && round <= 20 then begin
       apply_fixes file own;
@@ -284,7 +291,19 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   if !Elab.sandbox then
     pr "sandboxed: the network only through those requests; pages may only load from and link to this server\n";
   (* cost bounds of the rules (theories/Bound.v, ebound_sound) *)
-  let bounds = List.map (fun ((r : Oc_core.rule), (pos : Ast.pos)) -> (r, pos, Bounds.rule r)) p.Elab.rules_at in
+  (* a bound that would need more than the memory limit is left out, with a warning *)
+  let bounds =
+    List.filter_map
+      (fun ((r : Oc_core.rule), (pos : Ast.pos)) ->
+        match Elab.with_mem_limit (fun () -> Bounds.rule r) with
+        | b -> Some (r, pos, b)
+        | exception (Elab.Out_of_memory_limit | Out_of_memory) ->
+            pr "warning: line %d: working out this rule's cost bound needed more than %d MB; it is left out
+" pos.line
+              !Elab.check_mb;
+            None)
+      p.Elab.rules_at
+  in
   let unbounded = List.filter_map (fun (_, pos, b) -> match b with Error f -> Some (pos, f) | Ok _ -> None) bounds in
   let degree =
     List.fold_left (fun d (_, _, b) -> match b with Ok (c, _) -> max d (Bounds.degree_of c) | Error _ -> d) 0 bounds
@@ -457,6 +476,16 @@ let () =
     | _ :: r -> secs r
     | [] -> ()
   in
+  (* --check-mb N, wherever it is *)
+  let rec mb = function
+    | "--check-mb" :: n :: _ -> (
+        match int_of_string_opt n with
+        | Some k when k >= 0 -> Elab.check_mb := k
+        | _ -> Printf.eprintf "--check-mb takes a number of megabytes (0: no limit)
+"; exit 2)
+    | _ :: r -> mb r
+    | [] -> ()
+  in
   (* the sandbox's limits, wherever they are *)
   let rec limits = function
     | ("--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") as flag :: n :: r -> (
@@ -476,6 +505,7 @@ let () =
   in
   limits (Array.to_list Sys.argv);
   secs (Array.to_list Sys.argv);
+  mb (Array.to_list Sys.argv);
   budget (Array.to_list Sys.argv);
   (* --deterministic (or OL_DETERMINISTIC=1): only step budgets, no time
      limits, so a program is proved or not whatever the machine and its load *)
@@ -715,7 +745,7 @@ let () =
       in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db import r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
         | "--import" :: f :: r -> opts port db (Some f) r
@@ -749,7 +779,7 @@ let () =
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r

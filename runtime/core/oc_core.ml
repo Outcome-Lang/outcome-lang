@@ -10136,20 +10136,6 @@ let pmul p q =
   flat_map (fun t0 ->
     map (fun u -> ((mmul (fst t0) (fst u)), (mul (snd t0) (snd u)))) q) p
 
-(** val bpoly : bexp -> poly **)
-
-let rec bpoly = function
-| BC k ->
-  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-     (fun _ -> [])
-     (fun _ -> ([], k) :: [])
-     k)
-| BV i -> ((i :: []), (Stdlib.Int.succ 0)) :: []
-| BAdd (p, q) -> app (bpoly p) (bpoly q)
-| BMul (p, q) -> pmul (bpoly p) (bpoly q)
-| BMax (p, q) -> app (bpoly p) (bpoly q)
-| BW p -> ([], (Stdlib.Int.succ 0)) :: (bpoly p)
-
 (** val mono_eqb : mono -> mono -> bool **)
 
 let mono_eqb a b =
@@ -10168,6 +10154,20 @@ let rec padd1 t0 = function
 
 let pnorm p =
   filter (fun t0 -> negb ((=) (snd t0) 0)) (fold_right padd1 [] p)
+
+(** val bpoly : bexp -> poly **)
+
+let rec bpoly = function
+| BC k ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> [])
+     (fun _ -> ([], k) :: [])
+     k)
+| BV i -> ((i :: []), (Stdlib.Int.succ 0)) :: []
+| BAdd (p, q) -> pnorm (app (bpoly p) (bpoly q))
+| BMul (p, q) -> pnorm (pmul (bpoly p) (bpoly q))
+| BMax (p, q) -> pnorm (app (bpoly p) (bpoly q))
+| BW p -> pnorm (([], (Stdlib.Int.succ 0)) :: (bpoly p))
 
 (** val rule_poly : rule -> poly option **)
 
@@ -11426,15 +11426,114 @@ let fm_limit =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
-(** val fm_run : tm list -> poly0 list -> bool **)
+(** val fm_size : tm -> poly0 list -> int **)
 
-let rec fm_run vars cs =
-  (||) (existsb p_absurd cs)
-    (match vars with
+let fm_size t0 cs =
+  add
+    (length (filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs))
+    (mul
+      (length (filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
+      (length (filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs)))
+
+(** val fm_pick : poly0 list -> tm list -> tm option **)
+
+let rec fm_pick cs = function
+| [] -> None
+| t0 :: vs ->
+  (match fm_pick cs vs with
+   | Some u ->
+     if Nat.ltb (fm_size u cs) (fm_size t0 cs) then Some u else Some t0
+   | None -> Some t0)
+
+(** val terms_eqb :
+    (tm * Big_int_Z.big_int) list -> (tm * Big_int_Z.big_int) list -> bool **)
+
+let rec terms_eqb a b =
+  match a with
+  | [] -> (match b with
+           | [] -> true
+           | _ :: _ -> false)
+  | p :: a' ->
+    let (t0, k) = p in
+    (match b with
      | [] -> false
-     | t0 :: vs ->
-       let cs' = fm_elim t0 cs in
-       if Nat.ltb fm_limit (length cs') then false else fm_run vs cs')
+     | p0 :: b' ->
+       let (u, j) = p0 in
+       (&&) ((&&) (tm_eqb t0 u) (Z.eqb k j)) (terms_eqb a' b'))
+
+(** val peqb : poly0 -> poly0 -> bool **)
+
+let peqb p q =
+  (&&) (terms_eqb (fst p) (fst q)) (Z.eqb (snd p) (snd q))
+
+(** val p_trivial : poly0 -> bool **)
+
+let p_trivial p =
+  match fst p with
+  | [] -> Z.leb Big_int_Z.zero_big_int (snd p)
+  | _ :: _ -> false
+
+(** val ptidy : poly0 list -> poly0 list **)
+
+let rec ptidy = function
+| [] -> []
+| p :: cs' ->
+  let r = ptidy cs' in
+  if (||) (p_trivial p) (existsb (peqb p) r) then r else p :: r
+
+(** val fm_run : int -> tm list -> poly0 list -> bool **)
+
+let rec fm_run fuel vars cs =
+  (||) (existsb p_absurd cs)
+    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+       (fun _ -> false)
+       (fun f ->
+       match fm_pick cs vars with
+       | Some t0 ->
+         if Nat.ltb fm_limit (fm_size t0 cs)
+         then false
+         else fm_run f (filter (fun u -> negb (tm_eqb t0 u)) vars)
+                (ptidy (fm_elim t0 cs))
+       | None -> false)
+       fuel)
+
+(** val pterms : poly0 -> tm list **)
+
+let pterms p =
+  map fst (fst p)
+
+(** val ptouches : tm list -> poly0 -> bool **)
+
+let ptouches ts p =
+  existsb (fun t0 -> existsb (tm_eqb t0) ts) (pterms p)
+
+(** val pgrow : int -> tm list -> poly0 list -> tm list **)
+
+let rec pgrow fuel ts cs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> ts)
+    (fun f ->
+    let ts' = app ts (flat_map pterms (filter (ptouches ts) cs)) in
+    let ts'0 = filter (fun t0 -> negb (existsb (tm_eqb t0) ts)) ts' in
+    (match ts'0 with
+     | [] -> ts
+     | _ :: _ -> pgrow f (app ts ts'0) cs))
+    fuel
+
+(** val pgroups : int -> poly0 list -> poly0 list list **)
+
+let rec pgroups fuel cs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> cs :: [])
+    (fun f ->
+    match cs with
+    | [] -> []
+    | p :: cs' ->
+      let ts = pgrow (length cs) (pterms p) cs in
+      (filter (ptouches ts) cs) :: (pgroups f
+                                     (filter (fun q -> negb (ptouches ts q))
+                                       cs')))
+    fuel
 
 (** val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0 **)
 
@@ -11500,14 +11599,25 @@ let with_lengths cs =
   app cs
     (flat_map (fun p -> flat_map (fun tk -> length_cons (fst tk)) (fst p)) cs)
 
+(** val fm_vars : poly0 list -> tm list **)
+
+let fm_vars cs =
+  dedup0 (flat_map pterms cs)
+
+(** val fm_solve : poly0 list -> bool **)
+
+let fm_solve cs =
+  (||) (existsb p_absurd cs)
+    (existsb (fun g ->
+      let g0 = ptidy g in fm_run (length (fm_vars g0)) (fm_vars g0) g0)
+      (pgroups (length cs) cs))
+
 (** val fm_contra : aenv -> tm list list -> lit list -> bool **)
 
 let fm_contra g cls lits =
-  let cs =
-    with_lengths
-      (map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls)))
-  in
-  fm_run (dedup0 (flat_map (fun p -> map fst (fst p)) cs)) cs
+  fm_solve
+    (with_lengths
+      (map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls))))
 
 (** val theory0 : aenv -> lit list -> bool **)
 

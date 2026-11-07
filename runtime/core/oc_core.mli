@@ -3986,13 +3986,13 @@ val mmul : mono -> mono -> mono
 
 val pmul : poly -> poly -> poly
 
-val bpoly : bexp -> poly
-
 val mono_eqb : mono -> mono -> bool
 
 val padd1 : (mono * int) -> poly -> poly
 
 val pnorm : poly -> poly
+
+val bpoly : bexp -> poly
 
 val rule_poly : rule -> poly option
 
@@ -4158,7 +4158,28 @@ val p_absurd : poly0 -> bool
 
 val fm_limit : int
 
-val fm_run : tm list -> poly0 list -> bool
+val fm_size : tm -> poly0 list -> int
+
+val fm_pick : poly0 list -> tm list -> tm option
+
+val terms_eqb :
+  (tm * Big_int_Z.big_int) list -> (tm * Big_int_Z.big_int) list -> bool
+
+val peqb : poly0 -> poly0 -> bool
+
+val p_trivial : poly0 -> bool
+
+val ptidy : poly0 list -> poly0 list
+
+val fm_run : int -> tm list -> poly0 list -> bool
+
+val pterms : poly0 -> tm list
+
+val ptouches : tm list -> poly0 -> bool
+
+val pgrow : int -> tm list -> poly0 list -> tm list
+
+val pgroups : int -> poly0 list -> poly0 list list
 
 val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0
 
@@ -4171,6 +4192,10 @@ val dedup0 : tm list -> tm list
 val length_cons : tm -> poly0 list
 
 val with_lengths : poly0 list -> poly0 list
+
+val fm_vars : poly0 list -> tm list
+
+val fm_solve : poly0 list -> bool
 
 val fm_contra : aenv -> tm list list -> lit list -> bool
 
