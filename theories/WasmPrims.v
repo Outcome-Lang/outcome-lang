@@ -481,4 +481,60 @@ Section RowCmpProof.
     unfold cmp_val. go2. cbn [value_cmp].
     destruct (str_cmp s1 s2); go2; cbn; unfold rstate; eexists; repeat split; reflexivity.
   Qed.
+
+  Lemma col_spec : forall k o l2 u w,
+    fval_at m (Z.to_N pa + o) k u -> fval_at m (Z.to_N pb + o) k w -> str_ok u ->
+    col_out (value_cmp u w) (seq (step M (exec (S F) M)) (col_code kstr k o) (rstate l2) []).
+  Proof.
+    intros k o l2 u w Hu Hw Hs.
+    destruct k, u, w; cbn [fval_at] in Hu, Hw; try contradiction.
+    - apply col_spec_FI; assumption.
+    - apply col_spec_FB; assumption.
+    - apply col_spec_FS; assumption.
+  Qed.
+
+  Lemma cols_spec : forall ks us ws o l2,
+    row_at m (Z.to_N pa + o) ks us -> row_at m (Z.to_N pb + o) ks ws -> Forall str_ok us ->
+    col_out (rows_cmp us ws) (seq (step M (exec (S F) M)) (cols_code kstr ks o) (rstate l2) []).
+  Proof.
+    induction ks as [|k ks IH]; intros [|u us] [|w ws] o l2 Hu Hw Hs; cbn [row_at] in Hu, Hw;
+      try contradiction.
+    - cbn. eexists. reflexivity.
+    - destruct Hu as [Hu Hus]. destruct Hw as [Hw Hws]. inversion Hs as [|? ? Hs1 Hss]; subst.
+      cbn [cols_code rows_cmp]. rewrite seq_app.
+      pose proof (col_spec k o l2 u w Hu Hw Hs1) as C.
+      rewrite <- N.add_assoc in Hus, Hws.
+      destruct (value_cmp u w); cbn [col_out] in C.
+      + destruct C as [l2' E]. rewrite E. apply IH; assumption.
+      + destruct C as [s' [E [E1 E2]]]. rewrite E. cbn. eexists. auto.
+      + destruct C as [s' [E [E1 E2]]]. rewrite E. cbn. eexists. auto.
+  Qed.
+
 End RowCmpProof.
+
+(** Calling [f_rowcmp ks] on two rows of columns [ks] in memory returns their
+    [rows_cmp] as an i64 -1, 0 or 1. *)
+Theorem rowcmp_call : forall M kstr F k ks (s : state) st pa pb us ws,
+  nth_error (wm_funcs M) kstr = Some f_strcmp ->
+  nth_error (wm_funcs M) k = Some (f_rowcmp kstr ks) ->
+  0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
+  row_at (s_mem s) (Z.to_N pa) ks us -> row_at (s_mem s) (Z.to_N pb) ks ws ->
+  Forall (str_ok F) us ->
+  step M (exec (S (S F)) M) (ICall k) s (V32 pb :: V32 pa :: st)
+  = ONormal s (V64 (wrap I64 (cmp_z (rows_cmp us ws))) :: st).
+Proof.
+  intros M kstr F k ks [locs gs m] st pa pb us ws Hstr Hk Hpa Hpb Hu Hw Hs.
+  cbn [s_mem] in Hu, Hw.
+  cbn [step]. rewrite Hk.
+  cbn [f_rowcmp fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
+       List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
+  change (wrap I32 0) with 0.
+  rewrite exec_S, seq_app.
+  rewrite <- (N.add_0_r (Z.to_N pa)) in Hu. rewrite <- (N.add_0_r (Z.to_N pb)) in Hw.
+  pose proof (cols_spec M kstr F Hstr pa pb m gs Hpa Hpb ks us ws 0 0 Hu Hw Hs) as C.
+  unfold rstate in C.
+  destruct (rows_cmp us ws); cbn [col_out] in C.
+  - destruct C as [l2 E]. rewrite E. cbn. reflexivity.
+  - destruct C as [[l' g' m'] [E [E1 E2]]]. rewrite E. cbn in E1, E2 |- *. subst. reflexivity.
+  - destruct C as [[l' g' m'] [E [E1 E2]]]. rewrite E. cbn in E1, E2 |- *. subst. reflexivity.
+Qed.
