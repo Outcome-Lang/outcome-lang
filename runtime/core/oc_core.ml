@@ -966,6 +966,14 @@ let rec seq start len =
     (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
     len
 
+(** val repeat : 'a1 -> int -> 'a1 list **)
+
+let rec repeat x n0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun k -> x :: (repeat x k))
+    n0
+
 (** val nth : int -> 'a1 list -> 'a1 -> 'a1 **)
 
 let rec nth n0 l0 default =
@@ -30111,3 +30119,477 @@ let gst_tick c own inputs =
          | None -> fallback ())
       | None -> fallback ())
    | None -> fallback ())
+
+(** val wc_zeros : int -> char list **)
+
+let wc_zeros n0 =
+  repeat zero n0
+
+(** val b_of : Big_int_Z.big_int -> char **)
+
+let b_of z0 =
+  ascii_of_N
+    (Z.to_N
+      (Z.modulo z0 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))))
+
+(** val b_val : char -> Big_int_Z.big_int **)
+
+let b_val c =
+  Z.of_N (n_of_ascii c)
+
+(** val le_bytes : int -> Big_int_Z.big_int -> char list **)
+
+let rec le_bytes n0 u =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun n' ->
+    (b_of u) :: (le_bytes n'
+                  (Z.div u (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    Big_int_Z.unit_big_int)))))))))))
+    n0
+
+(** val le_val : char list -> Big_int_Z.big_int **)
+
+let rec le_val = function
+| [] -> Big_int_Z.zero_big_int
+| c :: r ->
+  Z.add (b_val c)
+    (Z.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))))))) (le_val r))
+
+(** val enc_i64 : Big_int_Z.big_int -> char list **)
+
+let enc_i64 z0 =
+  le_bytes (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+    (Z.modulo z0
+      (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))))))
+
+(** val s64 : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let s64 u =
+  if Z.ltb u
+       (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))))))
+  then u
+  else Z.sub u
+         (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+           Big_int_Z.unit_big_int)))))))
+
+(** val enc_u32 : int -> char list **)
+
+let enc_u32 n0 =
+  le_bytes (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))) (Big_int_Z.big_int_of_int n0)
+
+(** val dec_u32 : char list -> int **)
+
+let dec_u32 l0 =
+  Z.to_nat (le_val l0)
+
+(** val wc_read_rev :
+    (int -> char option) -> int -> int -> char list -> char list option **)
+
+let rec wc_read_rev get a n0 acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> Some acc)
+    (fun n' ->
+    match get a with
+    | Some c -> wc_read_rev get (Stdlib.Int.succ a) n' (c :: acc)
+    | None -> None)
+    n0
+
+(** val wc_read : (int -> char option) -> int -> int -> char list option **)
+
+let wc_read get a n0 =
+  match wc_read_rev get a n0 [] with
+  | Some l0 -> Some (rev l0)
+  | None -> None
+
+(** val wc_flat : ty -> bool **)
+
+let wc_flat = function
+| TProd (_, _) -> false
+| TSum (_, _) -> false
+| TList _ -> false
+| _ -> true
+
+(** val t_size : ty -> int **)
+
+let t_size = function
+| TBool ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+| TInt ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+| TStr ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+| _ -> 0
+
+(** val t_align : ty -> int **)
+
+let t_align = function
+| TBool ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+| TInt ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+| TStr ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+| _ -> Stdlib.Int.succ 0
+
+(** val wc_up : int -> int -> int **)
+
+let wc_up k off =
+  mul (Nat.div (add off (sub k (Stdlib.Int.succ 0))) k) k
+
+(** val cols_end : ty list -> int -> int **)
+
+let rec cols_end ts off =
+  match ts with
+  | [] -> off
+  | t0 :: ts' -> cols_end ts' (add (wc_up (t_align t0) off) (t_size t0))
+
+(** val col_offs : ty list -> int -> int list **)
+
+let rec col_offs ts off =
+  match ts with
+  | [] -> []
+  | t0 :: ts' ->
+    (wc_up (t_align t0) off) :: (col_offs ts'
+                                  (add (wc_up (t_align t0) off) (t_size t0)))
+
+(** val row_size : ty list -> int **)
+
+let row_size ts =
+  wc_up (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))) (cols_end ts 0)
+
+(** val row_layout : ty list -> Big_int_Z.big_int list * Big_int_Z.big_int **)
+
+let row_layout ts =
+  ((map N.of_nat (col_offs ts 0)), (N.of_nat (row_size ts)))
+
+(** val enc_field : ty -> value -> int -> (char list * char list) option **)
+
+let enc_field t0 v sp =
+  match t0 with
+  | TUnit -> (match v with
+              | VUnit -> Some ([], [])
+              | _ -> None)
+  | TBool ->
+    (match v with
+     | VBool b -> Some ((enc_u32 (if b then Stdlib.Int.succ 0 else 0)), [])
+     | _ -> None)
+  | TInt ->
+    (match v with
+     | VInt z0 -> if in_range0 z0 then Some ((enc_i64 z0), []) else None
+     | _ -> None)
+  | TStr ->
+    (match v with
+     | VStr s ->
+       let bs = (fun s -> List.init (String.length s) (fun i -> s.[i])) s in
+       if Z.ltb (Big_int_Z.big_int_of_int (add sp (length bs)))
+            (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+              (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+       then Some ((app (enc_u32 sp) (enc_u32 (length bs))), bs)
+       else None
+     | _ -> None)
+  | _ -> None
+
+(** val enc_cols :
+    ty list -> value list -> int -> int -> (char list * char list) option **)
+
+let rec enc_cols ts vs off sp =
+  match ts with
+  | [] -> (match vs with
+           | [] -> Some ([], [])
+           | _ :: _ -> None)
+  | t0 :: ts' ->
+    (match vs with
+     | [] -> None
+     | v :: vs' ->
+       let o = wc_up (t_align t0) off in
+       (match enc_field t0 v sp with
+        | Some p ->
+          let (fb, sb) = p in
+          (match enc_cols ts' vs' (add o (t_size t0)) (add sp (length sb)) with
+           | Some p0 ->
+             let (rb, sb') = p0 in
+             Some ((app (wc_zeros (sub o off)) (app fb rb)), (app sb sb'))
+           | None -> None)
+        | None -> None))
+
+(** val enc_row :
+    ty list -> value list -> int -> (char list * char list) option **)
+
+let enc_row ts vs sp =
+  match enc_cols ts vs 0 sp with
+  | Some p ->
+    let (rb, sb) = p in
+    Some ((app rb (wc_zeros (sub (row_size ts) (length rb)))), sb)
+  | None -> None
+
+(** val enc_rows0 :
+    ty list -> value list list -> int -> (char list * char list) option **)
+
+let rec enc_rows0 ts rows0 sp =
+  match rows0 with
+  | [] -> Some ([], [])
+  | r :: rs ->
+    (match enc_row ts r sp with
+     | Some p ->
+       let (rb, sb) = p in
+       (match enc_rows0 ts rs (add sp (length sb)) with
+        | Some p0 -> let (rbs, sbs) = p0 in Some ((app rb rbs), (app sb sbs))
+        | None -> None)
+     | None -> None)
+
+(** val encode_facts :
+    ty list -> value list list -> int -> (char list * (int * int)) option **)
+
+let encode_facts ts rows0 base =
+  if forallb wc_flat ts
+  then (match enc_rows0 ts rows0 (add base (mul (length rows0) (row_size ts))) with
+        | Some p ->
+          let (rbs, sbs) = p in
+          let body0 = app rbs sbs in
+          let img =
+            app body0
+              (wc_zeros
+                (sub
+                  (wc_up (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))
+                    (length body0))
+                  (length body0)))
+          in
+          if (&&)
+               (Z.ltb (Big_int_Z.big_int_of_int (add base (length img)))
+                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+               (Z.ltb (Big_int_Z.big_int_of_int (length rows0))
+                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))))
+          then Some (img, (base, (length rows0)))
+          else None
+        | None -> None)
+  else None
+
+(** val enc_hdr : (int * int) list -> char list **)
+
+let enc_hdr hs =
+  concat (map (fun pc -> app (enc_u32 (fst pc)) (enc_u32 (snd pc))) hs)
+
+(** val enc_rels_at :
+    ty list list -> value list list list -> int -> (char list * (int * int)
+    list) option **)
+
+let rec enc_rels_at schemas facts a =
+  match schemas with
+  | [] -> (match facts with
+           | [] -> Some ([], [])
+           | _ :: _ -> None)
+  | ts :: ss ->
+    (match facts with
+     | [] -> None
+     | rows0 :: fs ->
+       (match encode_facts ts rows0 a with
+        | Some p ->
+          let (img, h) = p in
+          (match enc_rels_at ss fs (add a (length img)) with
+           | Some p0 ->
+             let (imgs, hs) = p0 in Some ((app img imgs), (h :: hs))
+           | None -> None)
+        | None -> None))
+
+(** val encode_rels :
+    ty list list -> value list list list -> int -> char list option **)
+
+let encode_rels schemas facts base =
+  match enc_rels_at schemas facts
+          (add base
+            (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) (length schemas))) with
+  | Some p -> let (imgs, hs) = p in Some (app (enc_hdr hs) imgs)
+  | None -> None
+
+(** val encode_facts_s :
+    ty list -> value list list -> int -> (string * (int * int)) option **)
+
+let encode_facts_s ts rows0 base =
+  match encode_facts ts rows0 base with
+  | Some p ->
+    let (img, h) = p in
+    Some
+    (((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+       img),
+    h)
+  | None -> None
+
+(** val encode_rels_s :
+    ty list list -> value list list list -> int -> string option **)
+
+let encode_rels_s schemas facts base =
+  match encode_rels schemas facts base with
+  | Some img ->
+    Some
+      ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+        img)
+  | None -> None
+
+(** val dec_field : (int -> char option) -> ty -> int -> value option **)
+
+let dec_field get t0 a =
+  match t0 with
+  | TUnit -> Some VUnit
+  | TBool ->
+    (match wc_read get a (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ 0)))) with
+     | Some l0 ->
+       let u = le_val l0 in
+       if Z.eqb u Big_int_Z.zero_big_int
+       then Some (VBool false)
+       else if Z.eqb u Big_int_Z.unit_big_int then Some (VBool true) else None
+     | None -> None)
+  | TInt ->
+    (match wc_read get a (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) with
+     | Some l0 ->
+       let z0 = s64 (le_val l0) in
+       if in_range0 z0 then Some (VInt z0) else None
+     | None -> None)
+  | TStr ->
+    (match wc_read get a (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ 0)))) with
+     | Some p ->
+       (match wc_read get
+                (add a (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                  (Stdlib.Int.succ 0)))))
+                (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                (Stdlib.Int.succ 0)))) with
+        | Some n0 ->
+          (match wc_read get (dec_u32 p) (dec_u32 n0) with
+           | Some bs ->
+             Some (VStr
+               ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+                 bs))
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | _ -> None
+
+(** val dec_cols :
+    (int -> char option) -> ty list -> int -> int -> value list option **)
+
+let rec dec_cols get ts a off =
+  match ts with
+  | [] -> Some []
+  | t0 :: ts' ->
+    let o = wc_up (t_align t0) off in
+    (match dec_field get t0 (add a o) with
+     | Some v ->
+       (match dec_cols get ts' a (add o (t_size t0)) with
+        | Some vs -> Some (v :: vs)
+        | None -> None)
+     | None -> None)
+
+(** val dec_rows0 :
+    (int -> char option) -> ty list -> int -> int -> value list list option **)
+
+let rec dec_rows0 get ts a n0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> Some [])
+    (fun n' ->
+    match dec_cols get ts a 0 with
+    | Some r ->
+      (match dec_rows0 get ts (add a (row_size ts)) n' with
+       | Some rs -> Some (r :: rs)
+       | None -> None)
+    | None -> None)
+    n0
+
+(** val decode_facts :
+    (int -> char option) -> ty list -> int -> int -> value list list option **)
+
+let decode_facts get ts p n0 =
+  if forallb wc_flat ts then dec_rows0 get ts p n0 else None
+
+(** val decode_rels :
+    (int -> char option) -> ty list list -> int -> value list list list option **)
+
+let rec decode_rels get schemas h =
+  match schemas with
+  | [] -> Some []
+  | ts :: ss ->
+    (match wc_read get h (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ 0)))) with
+     | Some p ->
+       (match wc_read get
+                (add h (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                  (Stdlib.Int.succ 0)))))
+                (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                (Stdlib.Int.succ 0)))) with
+        | Some c ->
+          (match decode_facts get ts (dec_u32 p) (dec_u32 c) with
+           | Some r ->
+             (match decode_rels get ss
+                      (add h (Stdlib.Int.succ (Stdlib.Int.succ
+                        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                        0))))))))) with
+              | Some rs -> Some (r :: rs)
+              | None -> None)
+           | None -> None)
+        | None -> None)
+     | None -> None)

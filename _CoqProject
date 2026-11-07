@@ -61,6 +61,7 @@ theories/CostAnalysis.v
 theories/CostCheck.v
 theories/WasmSub.v
 theories/WasmSubTests.v
+theories/WasmSubEncode.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmTests.v
@@ -73,6 +74,7 @@ theories/GirInPlace.v
 theories/GirFrame.v
 theories/GirSkip.v
 theories/GirServer.v
+theories/WasmCodec.v
 theories/Coordination.v
 theories/CoordinationImpl.v
 theories/DelegationProtocol.v
@@ -83,3 +85,4 @@ examples/ProxyProof.v
 extraction/Extract.v
 extraction/ExtractDelegation.v
 extraction/DelegationAssumptions.v
+extraction/ExtractWasmSub.v
