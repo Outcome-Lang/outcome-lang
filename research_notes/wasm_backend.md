@@ -328,5 +328,10 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   string (ptr, len: 8) columns inline at two i32 pointers; returns
   `rows_cmp` (= `Rules.vals_cmp` on the column values) as an i64 -1/0/1;
   unrolled per column, strings through `f_strcmp`. Provisional column
-  relation `fval_at`/`row_at`; to be bridged to GirWasm's `rmem` and
-  WasmCodec's `row_layout` once those are final.
+  relation `fval_at`/`row_at` over explicit column offsets (WasmCodec's
+  `row_layout` gives them); to be bridged to GirWasm's `rmem` once final.
+- `f_rbsearch krow rs` / `rbsearch_call` (PRBsearch): table `(p, n)` of
+  `rs`-byte rows, key row pointer; returns `rbs` (the same halving as
+  `Gir.gbs` with `row_below`, mid = lo + (hi - lo)/2, no wrap) as an i64,
+  calling `f_rowcmp`. Fuel: halvings + longest string + 2.
+- All three call theorems: Print Assumptions closed.

@@ -539,3 +539,190 @@ Proof.
   - destruct C as [[l' g' m'] [E [E1 E2]]]. rewrite E. cbn in E1, E2 |- *. subst. reflexivity.
   - destruct C as [[l' g' m'] [E [E1 E2]]]. rewrite E. cbn in E1, E2 |- *. subst. reflexivity.
 Qed.
+
+(** ** Binary search for a row ([PRBsearch])
+
+    [rbsearch(p, n, key) -> i64]: in the table of [n] rows of [rs] bytes at
+    [p], the result of [Gir.gbs] with [row_below]: halving [lo, hi) from
+    [0, n), going right when the middle row is below [key]. The middle is
+    [lo + (hi - lo) / 2], which is [Nat.div2 (lo + hi)] and cannot wrap.
+    Locals: 3 lo, 4 hi, 5 mid. *)
+
+Fixpoint rbs (fuel : nat) (key : list value) (t : list (list value)) (lo hi : nat) : option nat :=
+  match fuel with
+  | O => None
+  | S f =>
+      if Nat.ltb lo hi then
+        let mid := Nat.div2 (lo + hi) in
+        match nth_error t mid with
+        | Some x =>
+            match rows_cmp x key with
+            | Lt => rbs f key t (S mid) hi
+            | _ => rbs f key t lo mid
+            end
+        | None => None
+        end
+      else Some lo
+  end.
+
+Section RBsearch.
+  Variables (krow : nat) (rs : Z).
+
+  Definition rbs_pre : list instr := [
+    ILocalGet 3; ILocalGet 4; IRel I32 RLtU; IEqz I32; IBrIf 1;
+    ILocalGet 3; ILocalGet 4; ILocalGet 3; IBin I32 BSub; IConst I32 1; IBin I32 BShrU;
+    IBin I32 BAdd; ILocalSet 5;
+    ILocalGet 0; ILocalGet 5; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalGet 2].
+
+  Definition rbs_post : list instr := [
+    IConst I64 0; IRel I64 RLtS;
+    IIf None [ILocalGet 5; IConst I32 1; IBin I32 BAdd; ILocalSet 3] [ILocalGet 5; ILocalSet 4];
+    IBr 0].
+
+  Definition rbs_loop : list instr := rbs_pre ++ [ICall krow] ++ rbs_post.
+
+  Definition f_rbsearch : func :=
+    mk_func [I32; I32; I32] [I64] [I32; I32; I32]
+      [ILocalGet 1; ILocalSet 4; IBlock None [ILoop None rbs_loop]; ILocalGet 3; IExtendU].
+End RBsearch.
+
+Lemma lt_cmp : forall c,
+  (signed I64 (wrap I64 (cmp_z c)) <? signed I64 (wrap I64 0)) = match c with Lt => true | _ => false end.
+Proof. intros []; reflexivity. Qed.
+
+Lemma str_ok_mono : forall F F' v, (F <= F')%nat -> str_ok F v -> str_ok F' v.
+Proof. intros F F' [] H; cbn; auto; lia. Qed.
+
+Lemma mid_eq : forall lo hi, (lo <= hi)%nat ->
+  Z.of_nat lo + (Z.of_nat hi - Z.of_nat lo) / 2 = Z.of_nat (Nat.div2 (lo + hi)).
+Proof.
+  intros lo hi H. rewrite Nat.div2_div, Nat2Z.inj_div, Nat2Z.inj_add.
+  replace (Z.of_nat lo + Z.of_nat hi) with ((Z.of_nat hi - Z.of_nat lo) + Z.of_nat lo * 2) by lia.
+  rewrite Z.div_add by lia. cbn. lia.
+Qed.
+
+Section RBProof.
+  Variables (M : wmodule) (kstr krow : nat) (cs : list (fk * N)) (rs p pk : Z).
+  Variables (t : list (list value)) (kv : list value) (m : mem) (gs : list val) (G : nat).
+  Hypothesis Hstr : nth_error (wm_funcs M) kstr = Some f_strcmp.
+  Hypothesis Hrow : nth_error (wm_funcs M) krow = Some (f_rowcmp kstr cs).
+  Hypothesis Hp : 0 <= p.
+  Hypothesis Hrs : 0 < rs.
+  Hypothesis Hfit : p + Z.of_nat (List.length t) * rs < 2 ^ 32.
+  Hypothesis Htab : forall i r, nth_error t i = Some r ->
+    row_at m (Z.to_N (p + Z.of_nat i * rs)) cs r /\ Forall (str_ok G) r.
+  Hypothesis Hpk : 0 <= pk < 2 ^ 32.
+  Hypothesis Hkey : row_at m (Z.to_N pk) cs kv.
+
+  Definition bstate (lo hi : nat) (v5 : Z) : state :=
+    mk_state [V32 p; V32 (Z.of_nat (List.length t)); V32 pk; V32 (Z.of_nat lo); V32 (Z.of_nat hi); V32 v5] gs m.
+
+  Lemma len_small : Z.of_nat (List.length t) < 2 ^ 32.
+  Proof. nia. Qed.
+
+  Lemma wrap_nat : forall x, (x <= List.length t)%nat -> wrap I32 (Z.of_nat x) = Z.of_nat x.
+  Proof. intros x Hx. apply wrap_small. pose proof len_small. lia. Qed.
+
+  Ltac go3 := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel eval_bin bool_val set_val typeof vt_eqb
+         block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app
+         Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont Nat.eqb Nat.leb Datatypes.length firstn];
+    rewrite ?wrap_wrap, ?wrap1, ?wrap0;
+    repeat match goal with H : wrap I32 _ = _ |- _ => rewrite H end)).
+
+  Lemma rbs_loop_spec : forall f lo hi v5 F r,
+    (lo <= hi)%nat -> (hi <= List.length t)%nat ->
+    rbs f kv t lo hi = Some r -> (f + G + 2 <= F)%nat ->
+    exists hi' v5', step M (exec F M) (ILoop None (rbs_loop krow rs)) (bstate lo hi v5) [] =
+                    OBranch 0 (bstate r hi' v5') [].
+  Proof.
+    induction f as [|f IH]; intros lo hi v5 F r Hlh Hht Hr HF; [discriminate |].
+    cbn [rbs] in Hr.
+    cbn [step]. unfold rbs_loop. rewrite seq_app.
+    remember (seq (step M (exec F M)) ([ICall krow] ++ rbs_post)) as REST eqn:HREST.
+    unfold rbs_pre, bstate.
+    pose proof (wrap_nat lo ltac:(lia)) as Wl. pose proof (wrap_nat hi ltac:(lia)) as Wh.
+    go3.
+    destruct (Nat.ltb_spec lo hi) as [Llh|Llh].
+    2: { injection Hr as <-.
+         rewrite (proj2 (Z.ltb_ge (Z.of_nat lo) (Z.of_nat hi)) ltac:(lia)). go3.
+         exists hi, v5. reflexivity. }
+    rewrite (proj2 (Z.ltb_lt (Z.of_nat lo) (Z.of_nat hi)) ltac:(lia)). go3.
+    change (1 mod width I32) with 1.
+    pose proof len_small as Ls.
+    assert (Wp : wrap I32 p = p) by (apply wrap_small; nia). rewrite Wp.
+    assert (Wd : wrap I32 (Z.of_nat hi - Z.of_nat lo) = Z.of_nat hi - Z.of_nat lo) by (apply wrap_small; lia).
+    rewrite Wd, Z.shiftr_div_pow2 by lia. change (2 ^ 1) with 2.
+    assert (Wh2 : wrap I32 ((Z.of_nat hi - Z.of_nat lo) / 2) = (Z.of_nat hi - Z.of_nat lo) / 2).
+    { apply wrap_small. split; [apply Z.div_pos; lia | apply Z.div_lt_upper_bound; lia]. }
+    rewrite Wh2, mid_eq by lia. set (mid := Nat.div2 (lo + hi)) in *.
+    assert (Hmid : (lo <= mid < hi)%nat) by (unfold mid; rewrite Nat.div2_div;
+      split; [apply Nat.div_le_lower_bound | apply Nat.Div0.div_lt_upper_bound]; lia).
+    rewrite (wrap_nat mid) by lia.
+    assert (Wr : wrap I32 rs = rs) by (apply wrap_small; nia). rewrite Wr.
+    assert (Wm : wrap I32 (Z.of_nat mid * rs) = Z.of_nat mid * rs) by (apply wrap_small; nia). rewrite Wm.
+    assert (Wa : wrap I32 (p + Z.of_nat mid * rs) = p + Z.of_nat mid * rs) by (apply wrap_small; nia). rewrite Wa.
+
+    destruct (nth_error t mid) as [x|] eqn:Ex; [| discriminate].
+    destruct (Htab mid x Ex) as [Hx Hxs].
+    subst REST. unfold with_locals. cbn [seq List.app].
+    destruct F as [|[|F0]]; [lia | lia |].
+    rewrite (rowcmp_call M kstr F0 krow cs _ [] (p + Z.of_nat mid * rs) pk x kv Hstr Hrow) by
+      (cbn [s_mem]; first [nia | assumption | (eapply Forall_impl; [| exact Hxs]; intros; eapply str_ok_mono; [| eassumption]; lia)]).
+    unfold rbs_post. go3.
+    destruct (rows_cmp x kv) eqn:Ec; go3; rewrite lt_cmp; go3.
+    - (* not below: hi := mid *)
+      unfold with_locals. cbn [s_globals s_mem]. rewrite exec_S. cbn [seq].
+      destruct (IH lo mid (Z.of_nat mid) (S F0) r) as [h [v E]]; try lia; [exact Hr |].
+      unfold bstate, rbs_loop, rbs_pre, rbs_post in E. cbn [List.app] in E. rewrite E.
+      exists h, v. reflexivity.
+    - (* below: lo := mid + 1 *)
+      rewrite (wrap_nat mid) by lia.
+      assert (W1 : wrap I32 (Z.of_nat mid + 1) = Z.of_nat (S mid)) by
+        (rewrite <- (wrap_nat (S mid)) by lia; f_equal; lia).
+      rewrite W1.
+      unfold with_locals. cbn [s_globals s_mem]. rewrite exec_S. cbn [seq].
+      destruct (IH (S mid) hi (Z.of_nat mid) (S F0) r) as [h [v E]]; try lia; [exact Hr |].
+      unfold bstate, rbs_loop, rbs_pre, rbs_post in E. cbn [List.app] in E. rewrite E.
+      exists h, v. reflexivity.
+    - unfold with_locals. cbn [s_globals s_mem]. rewrite exec_S. cbn [seq].
+      destruct (IH lo mid (Z.of_nat mid) (S F0) r) as [h [v E]]; try lia; [exact Hr |].
+      unfold bstate, rbs_loop, rbs_pre, rbs_post in E. cbn [List.app] in E. rewrite E.
+      exists h, v. reflexivity.
+  Qed.
+
+  Lemma rbs_range : forall f lo hi r, (lo <= hi)%nat -> rbs f kv t lo hi = Some r -> (lo <= r <= hi)%nat.
+  Proof.
+    induction f as [|f IH]; intros lo hi r Hlh Hr; cbn [rbs] in Hr; [discriminate |].
+    destruct (Nat.ltb_spec lo hi) as [L|L]; [| injection Hr as <-; lia].
+    assert (Hmid : (lo <= Nat.div2 (lo + hi) < hi)%nat) by (rewrite Nat.div2_div;
+      split; [apply Nat.div_le_lower_bound | apply Nat.Div0.div_lt_upper_bound]; lia).
+    destruct (nth_error t (Nat.div2 (lo + hi))); [| discriminate].
+    destruct (rows_cmp l kv); apply IH in Hr; lia.
+  Qed.
+
+  (** Calling [f_rbsearch krow rs] on the table [(p, length t)] and the key
+      row at [pk] returns [rbs]'s answer, when [rbs] has one with [f]
+      halvings and the call has fuel for them and for the string
+      comparisons (strings of the table's rows shorter than [G]). *)
+  Theorem rbsearch_call : forall F krb f r (s : state) st,
+    nth_error (wm_funcs M) krb = Some (f_rbsearch krow rs) ->
+    s_mem s = m -> s_globals s = gs ->
+    rbs f kv t 0 (List.length t) = Some r -> (f + G + 2 <= F)%nat ->
+    step M (exec (S F) M) (ICall krb) s (V32 pk :: V32 (Z.of_nat (List.length t)) :: V32 p :: st)
+    = ONormal s (V64 (Z.of_nat r) :: st).
+  Proof.
+    intros F krb f r [locs gs' m'] st Hk Hm Hg Hr HF. cbn in Hm, Hg. subst m' gs'.
+    cbn [step]. rewrite Hk.
+    cbn [f_rbsearch fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
+         List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
+    rewrite wrap0, exec_S.
+    cbn [seq step exec_basic nth_error set_val typeof vt_eqb with_locals s_locals s_globals s_mem].
+    destruct (rbs_loop_spec f 0 (List.length t) 0 F r) as [h [v E]]; try lia; [exact Hr |].
+    unfold bstate in E. cbn [Z.of_nat] in E. cbn [step] in E. unfold with_locals. cbn [s_globals s_mem]. rewrite E.
+    pose proof (rbs_range f 0 (List.length t) r ltac:(lia) Hr) as Rr.
+    cbn [block_out bt_arity Nat.leb firstn List.app seq step exec_basic nth_error s_locals
+         call_out Datatypes.length Nat.eqb skipn].
+    rewrite (wrap_nat r) by lia. reflexivity.
+  Qed.
+End RBProof.
