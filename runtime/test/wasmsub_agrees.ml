@@ -19,7 +19,9 @@
    WASMSUB_ROUNDS (default 2000) programs, seed WASMSUB_SEED. A disagreement
    prints the program and exits 1. *)
 
+module Zarith_Z = Z
 open Wasmsub_core
+module Z = Zarith_Z
 
 let rounds = match Sys.getenv_opt "WASMSUB_ROUNDS" with Some n -> int_of_string n | None -> 2000
 let seed = match Sys.getenv_opt "WASMSUB_SEED" with Some s -> int_of_string s | None -> 20261107
@@ -99,16 +101,17 @@ let deeper ctx = { ctx with depth = ctx.depth + 1 }
 let addr_const ctx =
   let p = 1 + rand (ctx.maxp + 1) in
   pick_w [
-    (8, z (rand 300));
-    (5, z (p * page - 1 - rand 16));
-    (2, z (p * page + rand 4));
+    (30, z (rand 300));
+    (4, z (page - 8 - rand 16));
+    (3, z (p * page - 1 - rand 16));
+    (1, z (p * page + rand 4));
     (1, Z.pred (p2 32)); (1, Z.sub (p2 32) (z (1 + rand 8))); (1, p2 31); (1, Z.pred (p2 31));
   ]
 
 let offset () =
   pick_w [
-    (12, z 0); (6, z (rand 64)); (1, z 65535); (1, z 65536);
-    (1, Z.pred (p2 32)); (1, Z.sub (p2 32) (z (rand 8)));
+    (40, z 0); (12, z (rand 64)); (1, z 65535); (1, z 65536);
+    (1, Z.pred (p2 32)); (1, Z.sub (p2 32) (z (1 + rand 8)));
   ]
 
 (* ---------- expressions: push one value of type t ---------- *)
@@ -207,7 +210,7 @@ and stmt ctx : instr list =
   match pick_w [
       (4, `Drop); (5, `Set); (2, `GSet); (6, `Store); (2, `Fill); (2, `Copy);
       (2, `Block); (2, `If); (2, `Loop); (3, `Br); (3, `BrIf); (1, `Return);
-      (1, `Call); (1, `Nop); (1, `Unreachable); (1, `Grow);
+      (1, `Call); (1, `Nop); (1, `Unreachable); (1, `Grow); (3, `Dump);
     ] with
   | `Drop -> expr ctx (any_t ()) @ [IDrop]
   | `Set ->
@@ -257,8 +260,16 @@ and stmt ctx : instr list =
   | `Nop -> [INop]
   | `Unreachable -> if chance 20 then [IUnreachable] else [INop]
   | `Grow -> [IConst (I32, z (rand 2)); IMemGrow; IDrop]
+  | `Dump -> dump ctx
 
-and len () = pick_w [ (6, z (rand 33)); (2, z 0); (1, z 300); (1, Z.pred (p2 32)); (1, z (page + 1)) ]
+(* Store every local (and the loop counters) at 2048 + 8i, so that values
+   computed into locals are observed in the final memory. *)
+and dump ctx =
+  List.concat (List.init (ctx.counter0 + max_loops) (fun i ->
+    let t = if i < ctx.counter0 then ctx.locals.(i) else I32 in
+    [IConst (I32, z (2048 + 8 * i)); ILocalGet i; IStore (t, None, Z.zero)]))
+
+and len () = pick_w [ (14, z (rand 33)); (3, z 0); (2, z 300); (1, Z.pred (p2 32)); (1, z (page + 1)) ]
 
 and targets ctx =
   List.filteri (fun _ _ -> true) ctx.labels
@@ -289,7 +300,7 @@ let gen_module () =
       loops = 0; maxp; depth = 0;
     } in
     budget := 20 + rand 120;
-    let body = stmts ctx @ stmts ctx @ List.concat_map (expr ctx) s.results in
+    let body = stmts ctx @ stmts ctx @ dump ctx @ List.concat_map (expr ctx) s.results in
     { fn_params = s.params; fn_results = s.results;
       fn_locals = user @ List.init max_loops (fun _ -> I32); fn_body = body })
   in
@@ -497,6 +508,7 @@ let () =
             else begin
               String.iteri (fun a c -> if c <> '\000' then check a) em;
               for a = 0 to min size 600 - 1 do check a done;
+              for a = 2048 to min size 2200 - 1 do check a done;
               let p = ref page in
               while !p <= size do
                 for a = max 0 (!p - 40) to min size (!p + 8) - 1 do check a done;

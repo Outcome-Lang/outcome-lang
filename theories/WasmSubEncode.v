@@ -20,6 +20,7 @@ From OC Require Import WasmSub.
 Import ListNotations.
 
 Local Open Scope Z_scope.
+Local Open Scope bool_scope.
 
 Definition b (n : Z) : byte := byte_of_Z n.
 
@@ -55,7 +56,7 @@ Fixpoint sleb_aux (fuel : nat) (z : Z) : list byte :=
 Definition sleb (z : Z) : list byte := sleb_aux 10 z.
 
 Definition vec {A} (enc : A -> list byte) (xs : list A) : list byte :=
-  ulebn (length xs) ++ flat_map enc xs.
+  ulebn (List.length xs) ++ flat_map enc xs.
 
 Definition name (s : string) : list byte := ulebn (String.length s) ++ list_byte_of_string s.
 
@@ -195,7 +196,7 @@ Definition expr_b (is : list instr) : option (list byte) :=
 (** ** Sections *)
 
 Definition section (id : Z) (content : list byte) : list byte :=
-  b id :: ulebn (length content) ++ content.
+  b id :: ulebn (List.length content) ++ content.
 
 (** Runs of equal local types, for the code section's local declarations. *)
 Fixpoint runs (l : list vt) : list (nat * vt) :=
@@ -213,7 +214,7 @@ Definition local_decl (p : nat * vt) : list byte := ulebn (fst p) ++ [valtype (s
 Definition code_b (fn : func) : option (list byte) :=
   obind (expr_b (fn_body fn)) (fun e =>
     let c := vec local_decl (runs (fn_locals fn)) ++ e in
-    Some (ulebn (length c) ++ c)).
+    Some (ulebn (List.length c) ++ c)).
 
 Definition limits_b (min : N) (max : option N) : option (list byte) :=
   if (max_pages <? min)%N then None else
@@ -239,7 +240,7 @@ Definition export_b (e : string * export_desc) : list byte :=
 Definition data_b (d : data) : option (list byte) :=
   if Z.of_N (d_offset d) <? u32_max then
     Some (b 0 :: const_b I32 (Z.of_N (d_offset d)) ++ [end_b] ++
-          ulebn (length (d_bytes d)) ++ d_bytes d)
+          ulebn (List.length (d_bytes d)) ++ d_bytes d)
   else None.
 
 Definition header : list byte := [b 0; b 97; b 115; b 109; b 1; b 0; b 0; b 0].
@@ -250,17 +251,17 @@ Definition encode (M : wmodule) : option (list byte) :=
   obind (all_some (map data_b (wm_data M))) (fun datas =>
   Some (header ++
         section 1 (vec functype_b (wm_types M)) ++
-        section 3 (vec ulebn (List.seq 0 (length (wm_funcs M)))) ++
+        section 3 (vec ulebn (List.seq 0 (List.length (wm_funcs M)))) ++
         section 5 (ulebn 1 ++ lim) ++
         section 6 (vec global_b (wm_globals M)) ++
         section 7 (vec export_b (wm_exports M)) ++
-        section 10 (ulebn (length (wm_funcs M)) ++ codes) ++
-        section 11 (ulebn (length (wm_data M)) ++ datas))))).
+        section 10 (ulebn (List.length (wm_funcs M)) ++ codes) ++
+        section 11 (ulebn (List.length (wm_data M)) ++ datas))))).
 
 (** LEB128 edge values (the examples of the Wasm spec and the extremes). *)
 Example uleb_624485 : uleb 624485 = [b 229; b 142; b 38]. Proof. reflexivity. Qed.
 Example sleb_m123456 : sleb (-123456) = [b 192; b 187; b 120]. Proof. reflexivity. Qed.
 Example sleb_m1 : sleb (-1) = [b 127]. Proof. reflexivity. Qed.
 Example sleb_64 : sleb 64 = [b 192; b 0]. Proof. reflexivity. Qed.
-Example sleb_min64 : length (sleb (- 2 ^ 63)) = 10%nat. Proof. reflexivity. Qed.
-Example uleb_max32 : length (uleb (2 ^ 32 - 1)) = 5%nat. Proof. reflexivity. Qed.
+Example sleb_min64 : List.length (sleb (- 2 ^ 63)) = 10%nat. Proof. reflexivity. Qed.
+Example uleb_max32 : List.length (uleb (2 ^ 32 - 1)) = 5%nat. Proof. reflexivity. Qed.
