@@ -272,3 +272,213 @@ Proof.
   apply (strcmp_call M pa pb _ _ (s_mem s)); auto.
   rewrite list_byte_of_string_length. exact HF.
 Qed.
+
+(** ** Row comparison
+
+    A row of scalar columns is laid out inline: an integer as 8 bytes
+    (two's complement, little-endian), a boolean as 4 bytes (0 or 1), a
+    string as its pointer and its length (4 bytes each). [rowcmp(a, b) -> i64]
+    compares the rows at [a] and [b] column by column ([Rules.vals_cmp] on
+    their values) and returns -1, 0 or 1; string columns call [f_strcmp]
+    (module function [kstr]). The code is unrolled over the columns. *)
+
+Inductive fk : Type := FI | FB | FS.
+
+Definition fk_size (k : fk) : N := match k with FI => 8 | FB => 4 | FS => 8 end.
+
+(** The little-endian number of [k] bytes at [a]. *)
+Definition ld (m : mem) (a : N) (k : nat) : Z := le_Z (read_bytes (mem_bytes m) a k).
+
+(** A column value at [a]. *)
+Definition fval_at (m : mem) (a : N) (k : fk) (v : value) : Prop :=
+  match k, v with
+  | FI, VInt n => - 2 ^ 63 <= n < 2 ^ 63 /\ in_bounds m a 8 = true /\ ld m a 8 = wrap I64 n
+  | FB, VBool b => in_bounds m a 4 = true /\ ld m a 4 = (if b then 1 else 0)
+  | FS, VStr s =>
+      in_bounds m a 8 = true /\ bytes_at m (ld m a 4) (list_byte_of_string s) /\
+      ld m (a + 4) 4 = Z.of_nat (String.length s)
+  | _, _ => False
+  end.
+
+(** The columns [ks] with values [vs], from [a]. *)
+Fixpoint row_at (m : mem) (a : N) (ks : list fk) (vs : list value) : Prop :=
+  match ks, vs with
+  | [], [] => True
+  | k :: ks', v :: vs' => fval_at m a k v /\ row_at m (a + fk_size k) ks' vs'
+  | _, _ => False
+  end.
+
+(** Lexicographic comparison of rows ([Rules.vals_cmp]). *)
+Fixpoint rows_cmp (a b : list value) : comparison :=
+  match a, b with
+  | [], [] => Eq
+  | [], _ :: _ => Lt
+  | _ :: _, [] => Gt
+  | x :: a', y :: b' => match value_cmp x y with Eq => rows_cmp a' b' | c => c end
+  end.
+
+Section RowCmp.
+  Variable kstr : nat.
+
+  Definition col_code (k : fk) (o : N) : list instr :=
+    match k with
+    | FI =>
+        [ILocalGet 0; ILoad I64 None o; ILocalGet 1; ILoad I64 None o; IRel I64 RLtS;
+         IIf None [IConst I64 (-1); IReturn] [];
+         ILocalGet 0; ILoad I64 None o; ILocalGet 1; ILoad I64 None o; IRel I64 RGtS;
+         IIf None [IConst I64 1; IReturn] []]
+    | FB =>
+        [ILocalGet 0; ILoad I32 None o; ILocalGet 1; ILoad I32 None o; IRel I32 RLtU;
+         IIf None [IConst I64 (-1); IReturn] [];
+         ILocalGet 0; ILoad I32 None o; ILocalGet 1; ILoad I32 None o; IRel I32 RGtU;
+         IIf None [IConst I64 1; IReturn] []]
+    | FS =>
+        [ILocalGet 0; ILoad I32 None o; ILocalGet 0; ILoad I32 None (o + 4);
+         ILocalGet 1; ILoad I32 None o; ILocalGet 1; ILoad I32 None (o + 4)] ++
+        [ICall kstr] ++
+        [ILocalTee 2; IIf None [ILocalGet 2; IExtendS; IReturn] []]
+    end.
+
+  Fixpoint cols_code (ks : list fk) (o : N) : list instr :=
+    match ks with
+    | [] => []
+    | k :: ks' => col_code k o ++ cols_code ks' (o + fk_size k)
+    end.
+
+  Definition f_rowcmp (ks : list fk) : func :=
+    mk_func [I32; I32] [I64] [I32] (cols_code ks 0 ++ [IConst I64 0]).
+End RowCmp.
+
+Lemma le_Z_bound : forall bs, 0 <= le_Z bs < 2 ^ (8 * Z.of_nat (List.length bs)).
+Proof.
+  induction bs as [|b bs IH]; cbn [le_Z List.length]; [cbn; lia |].
+  unfold Z_of_byte. pose proof (byte_lt_256 b).
+  rewrite Nat2Z.inj_succ, Z.mul_succ_r, Z.pow_add_r by lia.
+  change (2 ^ 8) with 256. nia.
+Qed.
+
+Lemma read_bytes_length : forall f a k, List.length (read_bytes f a k) = k.
+Proof. intros f a k. revert a. induction k; intros a; cbn; auto. Qed.
+
+Lemma ld_bound : forall m a k, 0 <= ld m a k < 2 ^ (8 * Z.of_nat k).
+Proof.
+  intros m a k. unfold ld. pose proof (le_Z_bound (read_bytes (mem_bytes m) a k)) as H.
+  rewrite read_bytes_length in H. exact H.
+Qed.
+
+Lemma wrap_ld4 : forall m a, wrap I32 (ld m a 4) = ld m a 4.
+Proof. intros m a. apply wrap_small. pose proof (ld_bound m a 4). change (8 * Z.of_nat 4) with 32 in H. lia. Qed.
+
+Lemma wrap_le4 : forall f a, wrap I32 (le_Z (read_bytes f a 4)) = le_Z (read_bytes f a 4).
+Proof. intros f a. exact (wrap_ld4 (mk_mem f 0) a). Qed.
+
+Lemma signed_wrap64 : forall n, - 2 ^ 63 <= n < 2 ^ 63 -> signed I64 (wrap I64 n) = n.
+Proof.
+  intros n H. unfold signed, wrap, modulus, width. rewrite Z.mod_mod by lia.
+  destruct (Z.leb_spec 0 n).
+  - rewrite Z.mod_small by lia.
+    destruct (Z.ltb_spec n (2 ^ (64 - 1))); lia.
+  - assert (E : n mod 2 ^ 64 = n + 2 ^ 64) by (symmetry; apply Z.mod_unique with (-1); lia).
+    rewrite E. destruct (Z.ltb_spec (n + 2 ^ 64) (2 ^ (64 - 1))); lia.
+Qed.
+
+Lemma wrap64_wrap : forall z, wrap I64 (wrap I64 z) = wrap I64 z.
+Proof. intros z. unfold wrap. apply Z.mod_mod. cbn. lia. Qed.
+
+Lemma signed_cmp32 : forall c, signed I32 (wrap I32 (cmp_z c)) = cmp_z c.
+Proof. intros []; reflexivity. Qed.
+
+Lemma value_cmp_int : forall a b, value_cmp (VInt a) (VInt b) = Z.compare a b.
+Proof. reflexivity. Qed.
+
+Section RowCmpProof.
+  Variables (M : wmodule) (kstr : nat) (F : nat).
+  Hypothesis Hk : nth_error (wm_funcs M) kstr = Some f_strcmp.
+  Variables (pa pb : Z) (m : mem) (gs : list val).
+  Hypothesis Hpa : 0 <= pa < 2 ^ 32.
+  Hypothesis Hpb : 0 <= pb < 2 ^ 32.
+
+  Definition rstate (l2 : Z) : state := mk_state [V32 pa; V32 pb; V32 l2] gs m.
+
+  (** What running a column's code from [rstate l2] gives, by the
+      comparison of the column's values. *)
+  Definition col_out (c : comparison) (o : outcome) : Prop :=
+    match c with
+    | Eq => exists l2, o = ONormal (rstate l2) []
+    | _ => exists s', o = OReturn s' [V64 (wrap I64 (cmp_z c))] /\ s_mem s' = m /\ s_globals s' = gs
+    end.
+
+  Definition str_ok (v : value) : Prop :=
+    match v with VStr s => (String.length s < F)%nat | _ => True end.
+
+  Lemma wrap_pa' : wrap I32 pa = pa. Proof. apply wrap_small. exact Hpa. Qed.
+  Lemma wrap_pb' : wrap I32 pb = pb. Proof. apply wrap_small. exact Hpb. Qed.
+
+  Lemma Nof8 : N.of_nat 8 = 8%N. Proof. reflexivity. Qed.
+  Lemma Nof4 : N.of_nat 4 = 4%N. Proof. reflexivity. Qed.
+
+  Ltac go2 := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel bool_val set_val typeof vt_eqb
+         block_out bt_arity exec_load access_width option_map fst snd with_locals
+         mkval s_locals s_mem s_globals List.app Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont Nat.eqb Datatypes.length rstate];
+    rewrite ?Nof8, ?Nof4, ?wrap_pa', ?wrap_pb', ?wrap_wrap, ?wrap1, ?wrap0, ?wrap_ld4, ?wrap_le4;
+    repeat match goal with H : le_Z _ = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Lemma col_spec_FI : forall o l2 n1 n2,
+    fval_at m (Z.to_N pa + o) FI (VInt n1) -> fval_at m (Z.to_N pb + o) FI (VInt n2) ->
+    col_out (value_cmp (VInt n1) (VInt n2))
+      (seq (step M (exec (S F) M)) (col_code kstr FI o) (rstate l2) []).
+  Proof.
+    intros o l2 n1 n2 [R1 [B1 L1]] [R2 [B2 L2]]. unfold ld in L1, L2.
+    unfold col_code. go2.
+    rewrite !signed_wrap64 by assumption. cbn [value_cmp].
+    destruct (Z.ltb_spec n1 n2) as [Lt12|Ge12]; go2.
+    - rewrite (proj2 (Z.compare_lt_iff _ _) Lt12). cbn. eexists. auto.
+    - rewrite !signed_wrap64 by assumption.
+      destruct (Z.ltb_spec n2 n1) as [Lt21|Ge21]; go2.
+      + rewrite (proj2 (Z.compare_gt_iff _ _) Lt21). cbn. eexists. auto.
+      + replace (n1 ?= n2) with Eq by (symmetry; apply Z.compare_eq_iff; lia).
+        cbn. eexists. reflexivity.
+  Qed.
+
+  Lemma col_spec_FB : forall o l2 b1 b2,
+    fval_at m (Z.to_N pa + o) FB (VBool b1) -> fval_at m (Z.to_N pb + o) FB (VBool b2) ->
+    col_out (value_cmp (VBool b1) (VBool b2))
+      (seq (step M (exec (S F) M)) (col_code kstr FB o) (rstate l2) []).
+  Proof.
+    intros o l2 b1 b2 [B1 L1] [B2 L2]. unfold ld in L1, L2.
+    unfold col_code. go2.
+    destruct b1, b2; go2; cbn; eexists; auto.
+  Qed.
+
+  Lemma col_spec_FS : forall o l2 s1 s2,
+    fval_at m (Z.to_N pa + o) FS (VStr s1) -> fval_at m (Z.to_N pb + o) FS (VStr s2) ->
+    (String.length s1 < F)%nat ->
+    col_out (value_cmp (VStr s1) (VStr s2))
+      (seq (step M (exec (S F) M)) (col_code kstr FS o) (rstate l2) []).
+  Proof.
+    intros o l2 s1 s2 [B1 [S1 N1]] [B2 [S2 N2]] HF.
+    assert (Ba1 : in_bounds m (Z.to_N pa + o) 4 = true).
+    { unfold in_bounds in *. apply N.leb_le. apply N.leb_le in B1. lia. }
+    assert (Ba2 : in_bounds m (Z.to_N pb + o) 4 = true).
+    { unfold in_bounds in *. apply N.leb_le. apply N.leb_le in B2. lia. }
+    assert (Bb1 : in_bounds m (Z.to_N pa + (o + 4)) 4 = true).
+    { unfold in_bounds in *. apply N.leb_le. apply N.leb_le in B1. lia. }
+    assert (Bb2 : in_bounds m (Z.to_N pb + (o + 4)) 4 = true).
+    { unfold in_bounds in *. apply N.leb_le. apply N.leb_le in B2. lia. }
+    clear B1 B2.
+    rewrite <- N.add_assoc in N1, N2.
+    unfold col_code. rewrite !seq_app.
+    set (pre := [ILocalGet 0; ILoad I32 None o; ILocalGet 0; ILoad I32 None (o + 4);
+         ILocalGet 1; ILoad I32 None o; ILocalGet 1; ILoad I32 None (o + 4)]).
+    assert (Hpre : seq (step M (exec (S F) M)) pre (rstate l2) [] =
+      ONormal (rstate l2) [V32 (Z.of_nat (String.length s2)); V32 (ld m (Z.to_N pb + o) 4);
+                           V32 (Z.of_nat (String.length s1)); V32 (ld m (Z.to_N pa + o) 4)]).
+    { unfold pre. unfold ld in *. go2. reflexivity. }
+    rewrite Hpre. cbn [seq List.app].
+    rewrite (strcmp_str M F kstr (rstate l2) [] _ _ s1 s2 Hk S1 S2 HF).
+    unfold cmp_val. go2. cbn [value_cmp].
+    destruct (str_cmp s1 s2); go2; cbn; unfold rstate; eexists; repeat split; reflexivity.
+  Qed.
+End RowCmpProof.
