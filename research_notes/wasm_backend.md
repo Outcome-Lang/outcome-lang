@@ -184,3 +184,88 @@ Rules for every piece: no `Admitted`; no new `Axiom`/`Parameter`;
 `OL_INCR=0` and `OL_GEN=check`) pass before a merge request; benchmarks via
 benchq; each piece commits on its own branch in its own worktree and reports
 commit hashes to the coordinator, who verifies and merges into `wasm-backend`.
+
+## Compiler piece: status
+
+Branch `wasm-compiler`. Updated at each commit.
+
+### Done
+- `theories/WasmSub.v` (c841f94, merged a2f5c14): the subset and its big-step
+  semantics; `exec_mono`/`invoke_mono` (fuel monotonicity). Frozen except for
+  bug fixes from the differential test.
+- `theories/GirWasm.v`, first part: GIR types `gty`, the layout, the
+  representation relation, the arena, the allocator (function 0), and the
+  primitives' interface (`prim_lib`, `inst_ok`). Nothing proved about them yet.
+
+### Types (how GIR gets them)
+GIR is untyped, and the layout depends on the type, so `compile` synthesizes a
+`gty` for every expression bottom-up and refuses the program when it cannot.
+What has no type of its own gets the least one, with `YBot` where it says
+nothing: `XNil : YL YBot`, `XInl a : YSum ta YBot`, `XBail : YBot`. `YBot` holds
+no value, so a value of a type also has every type above it (`join`), with the
+same representation. Branches join; loop accumulators (`XFoldR`/`XRange`/
+`XWhile`) take the join of the initial type and the body's, iterated a few
+times by an untrusted type pass (`syn`). `compile` checks the result itself and
+refuses if the body's type is not below the accumulator's. GirGen's output
+needs no change for this (its `XFoldR .. XNil (XCons ..)` and `XWith [XNil] ..`
+forms type through the join). There is no separate trusted checker: the
+simulation theorem states the representation at the synthesized type, and the
+representation implies the typing.
+
+`YRaw tys` is the type of a fact's boxed arguments at the boundary
+(`GL (map GRaw vs)` whose `row_enc tys` succeeds). It is laid out as the
+native row it encodes to, so `PRowEnc`/`PRowDec` are no-ops at run time.
+
+### Layout
+| type | flat (stack, locals, params, results) | inline in memory (`msize`) |
+|---|---|---|
+| `YU`, `YBot` | nothing | 0 |
+| `YB` | i32 0/1 | i32, 4 |
+| `YI` | i64 | i64, 8 |
+| `YS` | i32 ptr, i32 len | ptr, len: 8 |
+| `YT ts`, `YRaw tys` | i32 ptr to the record | fields inline, in order, no padding |
+| `YSum a b` | i32 ptr to a sum block {i32 tag (0 inl, 1 inr), payload inline at +4} | the ptr, 4 |
+| `YL t` | i32 ptr to a cell {i32 next (0 = end), element inline at +4}, 0 for nil | the ptr, 4 |
+| `YA t` | i32 ptr, i32 count; elements inline, `msize t` apart | ptr, count: 8 |
+| `YRef t` | i32 ptr to the header at `tab_hdr loc` = 8 + 12·loc: {ptr, count, cap} | the ptr, 4 |
+
+Integers are little-endian two's complement. Strings, cells, records and sum
+blocks are never written after they are made. Memory: [0,8) unused (0 is no
+cell); [8, 8+12·nt) carried table headers; static data (string constants);
+then the arena, a bump allocator whose top is global 0 (`hp`, i32, exported).
+Everything a tick makes lives in the arena; the host resets `hp` between ticks.
+
+### Calling convention for primitives (for the prims piece)
+- Function 0 is `alloc (n : i32) -> i32` (`GirWasm.alloc`). It returns the old
+  `hp` and raises `hp` by `n`, growing memory as needed. It traps when the new
+  top would reach 2^32 or the memory cannot grow. It does not align.
+- The library's own functions `pl_funcs L` sit at indices 1, 2, ...
+  Instances may call them and `alloc` by those indices.
+- `pl_inst L p ats = Some (rt, f)` gives primitive `p` on argument types `ats`:
+  its result type and its function. The parameters are the arguments' flat
+  values in order (`flat_map flat ats`), and the results are `flat rt`.
+  `None` means not supported, and then the compiler refuses the program.
+- The obligation is `inst_ok alloc L p ats rt f`, quantified over every module
+  whose functions start with `alloc :: pl_funcs L`. The arguments are laid out
+  (`rflats`) below the arena top `hp`, with `arena g m hp`. Then:
+  - A normal return gives `prim_sem p args = Some v`, laid out at `rt` (`rflat`
+    of the results in order) below the new top `hp' >= hp`.
+  - Every byte below the old `hp` is kept (`same_below`).
+  - It does not run out of fuel when `prim_sem` has a value.
+  - A trap is allowed and means a bail.
+- Inline in the compiler, not through the library:
+  - `PUn ONot`/`ONeg`.
+  - `PBin` `OAdd`/`OSub`/`OMul`/`ODiv`/`OMod`/`OLt`/`OLe`/`OAnd`/`OOr`, and
+    `OEq` on `YI`/`YB`.
+  - `PArith`, and `PRowEnc`/`PRowDec` (no-ops).
+  Everything else goes to the library: `OEq` on other types, string
+  operators, `PCmp`, sorts, merges, searches, `PArr`/`PToList`/`PLen`/`PGet`,
+  `PInsRows`, `PTabEq`.
+- Not yet covered by `inst_ok`: `PInsRows` writes carried tables in place,
+  below `hp`. Its spec will get a frame over the tables region when the
+  carried-state forms are done.
+
+### Refused by `compile`
+To be completed with the compiler. So far: constants holding `GRaw`, `GRef` or
+`GA`; any expression without a type (a list mixing element types, `XProj` of a
+non-tuple, ...); any primitive the library has no instance for.

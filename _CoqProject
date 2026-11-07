@@ -62,6 +62,8 @@ theories/CostCheck.v
 theories/WasmSub.v
 theories/WasmSubTests.v
 theories/Gir.v
+theories/GirWasm.v
+theories/GirWasmTests.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
