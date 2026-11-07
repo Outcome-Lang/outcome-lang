@@ -334,4 +334,13 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   `rs`-byte rows, key row pointer; returns `rbs` (the same halving as
   `Gir.gbs` with `row_below`, mid = lo + (hi - lo)/2, no wrap) as an i64,
   calling `f_rowcmp`. Fuel: halvings + longest string + 2.
-- All three call theorems: Print Assumptions closed.
+- `f_tabeq krow rs` / `tabeq_call` (PTabEq): two `(ptr, count)` tables;
+  returns `tabs_eqv` (= `Gir.tabs_eqb` by row comparison) as an i32 0/1.
+- All four call theorems (`strcmp_str`, `rowcmp_call`, `rbsearch_call`,
+  `tabeq_call`): Print Assumptions closed. `bash build.sh -j4` passes.
+- Next, waiting on GirWasm.v's committed `alloc` spec and list-cell layout:
+  merge/minus of sorted row lists, sort rows/pairs, PInsRows, and the string
+  operators (OConcat, OEscape, OShow), which all allocate in the arena; then
+  bridge `fval_at`/`row_at` to GirWasm's `rmem`/`rflat` and state each
+  primitive as `inst_ok`. PBsearch (first-column search with `upper`) is the
+  same loop as `f_rbsearch` with a one-column compare.

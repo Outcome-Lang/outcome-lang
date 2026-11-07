@@ -726,3 +726,156 @@ Section RBProof.
     rewrite (wrap_nat r) by lia. reflexivity.
   Qed.
 End RBProof.
+
+(** ** Table equality ([PTabEq])
+
+    [tabeq(pa, na, pb, nb) -> i32]: 1 when the two tables of [rs]-byte rows
+    hold the same rows in order ([Gir.tabs_eqb] by [row_cmp]), else 0.
+    Locals: 4 the index. *)
+
+Fixpoint tabs_eqv (x y : list (list value)) : bool :=
+  match x, y with
+  | [], [] => true
+  | a :: x', b :: y' => match rows_cmp a b with Eq => tabs_eqv x' y' | _ => false end
+  | _, _ => false
+  end.
+
+Section TabEq.
+  Variables (krow : nat) (rs : Z).
+
+  Definition teq_pre : list instr := [
+    ILocalGet 4; ILocalGet 1; IRel I32 REq;
+    IIf None [IConst I32 1; IReturn] [];
+    ILocalGet 0; ILocalGet 4; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd;
+    ILocalGet 2; ILocalGet 4; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd].
+
+  Definition teq_post : list instr := [
+    IEqz I64; IEqz I32;
+    IIf None [IConst I32 0; IReturn] [];
+    ILocalGet 4; IConst I32 1; IBin I32 BAdd; ILocalSet 4;
+    IBr 0].
+
+  Definition teq_loop : list instr := teq_pre ++ [ICall krow] ++ teq_post.
+
+  Definition f_tabeq : func :=
+    mk_func [I32; I32; I32; I32] [I32] [I32]
+      [ILocalGet 1; ILocalGet 3; IRel I32 RNe; IIf None [IConst I32 0; IReturn] [];
+       ILoop None teq_loop; IUnreachable].
+End TabEq.
+
+Lemma skipn_nth_error : forall {A} (l : list A) i a, nth_error l i = Some a ->
+  skipn i l = a :: skipn (S i) l.
+Proof.
+  intros A. induction l as [|b l IH]; intros [|i] a H; cbn in *; try discriminate.
+  - injection H as <-. reflexivity.
+  - apply IH. exact H.
+Qed.
+
+Lemma skipn_len_gen : forall {A} (l : list A), skipn (List.length l) l = [].
+Proof. intros A l. apply skipn_all. Qed.
+
+Lemma eqz_cmp : forall c,
+  (wrap I32 (if wrap I32 (if wrap I64 (cmp_z c) =? 0 then 1 else 0) =? 0 then 1 else 0) =? 0)
+  = match c with Eq => true | _ => false end.
+Proof. intros []; reflexivity. Qed.
+
+Section TEProof.
+  Variables (M : wmodule) (kstr krow : nat) (cs : list (fk * N)) (rs pa pb : Z).
+  Variables (x y : list (list value)) (m : mem) (gs : list val) (G : nat).
+  Hypothesis Hstr : nth_error (wm_funcs M) kstr = Some f_strcmp.
+  Hypothesis Hrow : nth_error (wm_funcs M) krow = Some (f_rowcmp kstr cs).
+  Hypothesis Hrs : 0 < rs.
+  Hypothesis Hpa : 0 <= pa.
+  Hypothesis Hpb : 0 <= pb.
+  Hypothesis Hlen : List.length x = List.length y.
+  Hypothesis Hfa : pa + Z.of_nat (List.length x) * rs < 2 ^ 32.
+  Hypothesis Hfb : pb + Z.of_nat (List.length y) * rs < 2 ^ 32.
+  Hypothesis Hta : forall i r, nth_error x i = Some r ->
+    row_at m (Z.to_N (pa + Z.of_nat i * rs)) cs r /\ Forall (str_ok G) r.
+  Hypothesis Htb : forall i r, nth_error y i = Some r -> row_at m (Z.to_N (pb + Z.of_nat i * rs)) cs r.
+
+  Local Notation n := (Z.of_nat (List.length x)).
+
+  Definition tstate (i : nat) : state := mk_state [V32 pa; V32 n; V32 pb; V32 n; V32 (Z.of_nat i)] gs m.
+
+  Lemma te_len_small : n < 2 ^ 32.
+  Proof. nia. Qed.
+
+  Lemma te_wrap_nat : forall i, (i <= List.length x)%nat -> wrap I32 (Z.of_nat i) = Z.of_nat i.
+  Proof. intros i Hi. apply wrap_small. pose proof te_len_small. lia. Qed.
+
+  Ltac go4 := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel eval_bin bool_val set_val typeof vt_eqb
+         block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app
+         Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont Nat.eqb Nat.leb Datatypes.length firstn];
+    rewrite ?wrap_wrap, ?wrap1, ?wrap0;
+    repeat match goal with H : wrap I32 _ = _ |- _ => rewrite H end)).
+
+  Lemma teq_loop_spec : forall k i F,
+    (List.length x - i = k)%nat -> (i <= List.length x)%nat -> (k + G + 2 <= F)%nat ->
+    exists s', step M (exec F M) (ILoop None (teq_loop krow rs)) (tstate i) [] =
+               OReturn s' [V32 (if tabs_eqv (skipn i x) (skipn i y) then 1 else 0)]
+            /\ s_mem s' = m /\ s_globals s' = gs.
+  Proof.
+    induction k as [|k IH]; intros i F Hk Hi HF.
+    all: cbn [step]; unfold teq_loop; rewrite seq_app.
+    all: remember (seq (step M (exec F M)) ([ICall krow] ++ teq_post)) as REST eqn:HREST.
+    all: unfold teq_pre, tstate.
+    all: pose proof (te_wrap_nat i Hi) as Wi.
+    all: pose proof te_len_small as Ls.
+    all: assert (Wn : wrap I32 n = n) by (apply wrap_small; lia).
+    all: go4.
+    - (* the end of the tables *)
+      assert (Ei : i = List.length x) by lia. subst i. rewrite Z.eqb_refl. go4.
+      rewrite skipn_len_gen, Hlen, skipn_len_gen. cbn. eexists. auto.
+    - assert (Ez : (Z.of_nat i =? n) = false) by (apply Z.eqb_neq; lia).
+      rewrite Ez. go4.
+      assert (Wr : wrap I32 rs = rs) by (apply wrap_small; nia). rewrite Wr.
+      assert (Wma : wrap I32 (Z.of_nat i * rs) = Z.of_nat i * rs) by (apply wrap_small; nia). rewrite Wma.
+      assert (Wpa : wrap I32 pa = pa) by (apply wrap_small; nia).
+      assert (Wpb : wrap I32 pb = pb) by (apply wrap_small; nia).
+      rewrite Wpa, Wpb.
+      assert (Waa : wrap I32 (pa + Z.of_nat i * rs) = pa + Z.of_nat i * rs) by (apply wrap_small; nia).
+      assert (Wab : wrap I32 (pb + Z.of_nat i * rs) = pb + Z.of_nat i * rs) by (apply wrap_small; nia).
+      rewrite Waa, Wab.
+      destruct (nth_error x i) as [a|] eqn:Ea; [| apply nth_error_None in Ea; lia].
+      destruct (nth_error y i) as [b|] eqn:Eb; [| apply nth_error_None in Eb; lia].
+      destruct (Hta i a Ea) as [Ha Has]. pose proof (Htb i b Eb) as Hb.
+      subst REST. unfold with_locals. cbn [seq List.app s_globals s_mem].
+      destruct F as [|[|F0]]; [lia | lia |].
+      rewrite (rowcmp_call M kstr F0 krow cs _ [] (pa + Z.of_nat i * rs) (pb + Z.of_nat i * rs) a b Hstr Hrow) by
+        (cbn [s_mem]; first [nia | assumption | (eapply Forall_impl; [| exact Has]; intros; eapply str_ok_mono; [| eassumption]; lia)]).
+      unfold teq_post. go4. rewrite eqz_cmp.
+      rewrite (skipn_nth_error x i a Ea), (skipn_nth_error y i b Eb). cbn [tabs_eqv].
+      destruct (rows_cmp a b); go4.
+      + assert (W1 : wrap I32 (Z.of_nat i + 1) = Z.of_nat (S i)) by
+          (rewrite <- (te_wrap_nat (S i)) by lia; f_equal; lia).
+        rewrite W1. unfold with_locals. cbn [s_globals s_mem]. rewrite exec_S. cbn [seq].
+        destruct (IH (S i) (S F0)) as [s' [E [E1 E2]]]; try lia.
+        unfold tstate, teq_loop, teq_pre, teq_post in E. cbn [List.app] in E. rewrite E.
+        eexists. auto.
+      + cbn. eexists. auto.
+      + cbn. eexists. auto.
+  Qed.
+
+  Theorem tabeq_call : forall F kte (s : state) st,
+    nth_error (wm_funcs M) kte = Some (f_tabeq krow rs) ->
+    s_mem s = m -> s_globals s = gs -> (List.length x + G + 2 <= F)%nat ->
+    step M (exec (S F) M) (ICall kte) s
+      (V32 (Z.of_nat (List.length y)) :: V32 pb :: V32 n :: V32 pa :: st)
+    = ONormal s (V32 (if tabs_eqv x y then 1 else 0) :: st).
+  Proof.
+    intros F kte [locs gs' m'] st Hk Hm Hg HF. cbn in Hm, Hg. subst m' gs'.
+    cbn [step]. rewrite Hk.
+    cbn [f_tabeq fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
+         List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
+    rewrite wrap0, exec_S.
+    pose proof te_len_small as Ls.
+    assert (Wn : wrap I32 n = n) by (apply wrap_small; lia).
+    rewrite <- Hlen. go4. rewrite ?Z.eqb_refl. go4.
+    destruct (teq_loop_spec (List.length x) 0 F) as [s' [E [E1 E2]]]; try lia.
+    unfold tstate in E. cbn [Z.of_nat skipn] in E. cbn [step block_out bt_arity] in E.
+    unfold with_locals. cbn [s_globals s_mem]. rewrite E.
+    destruct s' as [l' g' m'']. cbn in E1, E2. subst. reflexivity.
+  Qed.
+End TEProof.
