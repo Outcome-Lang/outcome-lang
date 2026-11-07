@@ -246,6 +246,9 @@ and parse_unary s =
   let p = pos s in
   match peek s with
   | SYM "!" -> advance s; mk (EUn ("!", parse_unary s)) p
+  (* not fact(...), not (a(x), b(x)): only in rule bodies, where facts combine
+     with &&, || and parentheses (Elab.expand_formulas) *)
+  | KW "not" -> advance s; mk (EUn ("not", parse_unary s)) p
   | SYM "-" -> advance s; mk (EUn ("-", parse_unary s)) p
   | _ -> parse_postfix s
 
@@ -409,15 +412,12 @@ let parse_literal s =
   let p = pos s in
   match (peek s, peek2 s) with
   | KW "not", _ -> (
-      advance s;
-      let e = parse_primary s in
+      (* not fact(...) on its own, or not as part of a formula over facts,
+         like not a(x) || b(x) or not (a(x), b(x)) (Elab.expand_formulas) *)
+      let e = parse_expr s in
       match e.e with
-      | ECall (r, args) -> LNot (r, args, p)
-      | _ ->
-          error p
-            "not takes one fact, like not form(rid, \"title\", _); for a condition write !(...). \
-             To say one of several facts is missing, write one rule per fact, or define a view \
-             that holds when all are present and write not of that view")
+      | EUn ("not", { e = ECall (r, args); _ }) -> LNot (r, args, p)
+      | _ -> LExpr e)
   | IDENT x, SYM "=" ->
       advance s;
       advance s;
@@ -470,8 +470,11 @@ let rule_rest s p next h =
   Hashtbl.replace rule_ends (h.hpos.line, h.hpos.col) dot;
   DRule (next, h, body)
 
-(* declarations a declaration brings along (a port's [DPort]) *)
+(* declarations a declaration brings along (a port's [DPort], a block's rules) *)
 let extra : decl list ref = ref []
+
+(* the views of route blocks named after their routes, in this program *)
+let route_names : (string, unit) Hashtbl.t = Hashtbl.create 8
 
 let rec parse_decl s =
   let p = pos s in
@@ -513,6 +516,8 @@ let rec parse_decl s =
            extra := DPort (name, incoming, port, p) :: !extra
        | _ -> ());
       if peek s = SYM "." then advance s;  (* optional, like the other declarations' *)
+      (* state note(...) { key id. keep. ... }: what is true of the relation, next to its columns *)
+      if peek s = SYM "{" then extra := relation_block s name (List.map fst cols) @ !extra;
       DRel (role, name, cols, p)
   | IDENT "widget" when (match peek2 s with STRING _ -> true | _ -> false) -> (
       advance s;
@@ -647,16 +652,26 @@ let rec parse_decl s =
       let k = ident s in
       expect_sym s ")";
       expect s (KW "by");
-      let targets =
-        sep_by s
-          (fun s ->
-            let t = ident s in
-            expect_sym s "(";
-            let c = ident s in
-            expect_sym s ")";
-            (t, c))
-          ","
+      (* the targets are alternatives: by response(rid) || redirect(rid). A
+         comma between them, the older spelling, still works but reads as
+         "and" next to rule bodies, so it is a warning. *)
+      let target s =
+        let t = ident s in
+        expect_sym s "(";
+        let c = ident s in
+        expect_sym s ")";
+        (t, c)
       in
+      let rec targets acc =
+        match peek s with
+        | SYM "||" -> advance s; targets (target s :: acc)
+        | SYM "," ->
+            warn (pos s) "write the targets of answers with || between them (by a(rid) || b(rid)): a comma reads as \"and\"";
+            advance s;
+            targets (target s :: acc)
+        | _ -> List.rev acc
+      in
+      let targets = targets [ target s ] in
       if peek s = KW "else" then begin
         advance s;
         let d = parse_head s in
@@ -727,10 +742,18 @@ let rec parse_decl s =
             fs
         | _ -> []
       in
-      expect_sym s "=>";
-      let name = ident s in
-      expect_sym s ".";
-      DRoute (meth, segs, form, name, p)
+      (match peek s with
+       | SYM "=>" ->
+           advance s;
+           let name = ident s in
+           expect_sym s ".";
+           DRoute (meth, segs, form, name, p)
+       | IDENT "as" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+           advance s;
+           let name = ident s in
+           route_block s p meth path segs form name
+       | SYM "{" -> route_block s p meth path segs form (route_name meth segs)
+       | t -> error (pos s) "expected => NAME. or a block { ... } after the route, but found %s" (show_token t))
   | IDENT "foreign" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       (* foreign tag(id) references todo(id).: every tag fact of the next state
          has a todo fact with its id; an answers outcome on the next state,
@@ -1096,8 +1119,236 @@ let rec parse_decl s =
       expect_sym s ")";
       let text = end_decl s p in
       DOwn (r, cols, o, ocols, text, p)
+  | IDENT "on" when (match peek2 s with IDENT _ -> true | _ -> false) -> (
+      (* on say(rid, conn, room, text) { rules }: each rule with the fact first
+         in its body (research_notes/blocks.md) *)
+      advance s;
+      let q = pos s in
+      let a = parse_primary s in
+      let last = snd s.toks.(s.i - 1) in
+      (match a.e with
+       | ECall (_, args) ->
+           List.iter
+             (fun (x : expr) ->
+               match x.e with
+               | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> ()
+               | _ -> error x.pos "the fact of an on block takes names, _ or constants; put conditions in its rules")
+             args
+       | _ -> error q "on takes one fact, like on say(rid, conn, room, text) { ... }");
+      match block_rules s ("the block on " ^ s.slice q last) (LExpr a) (fun _ -> ()) with
+      | [] -> error p "this on block has no rules"
+      | d :: ds -> extra := List.rev_append ds !extra; d)
+  | IDENT "otherwise" when peek2 s = SYM "{" -> (
+      (* otherwise { rules }: for requests of no route's shape, unrouted(rid) *)
+      advance s;
+      let rid = LExpr { e = ECall ("unrouted", [ { e = EVar "rid"; pos = p } ]); pos = p } in
+      match block_rules s "otherwise" rid (fun _ -> ()) with
+      | [] -> error p "this otherwise block has no rules"
+      | d :: ds -> extra := List.rev_append ds !extra; d)
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
+
+(* ---------- blocks (research_notes/blocks.md) ----------
+
+   Blocks are written out here, so nothing after the parser sees them: an
+   event block's rules get its fact first in their bodies, a route block is
+   the route and rules that read its view, its #bad view or unrouted, and a
+   relation block's lines are the declarations they stand for. *)
+
+(* One rule of a block, [prefix] first in its body. *)
+and block_rule s (where : string) (prefix : literal) : decl =
+  let q = pos s in
+  (match (peek s, peek2 s) with
+   | IDENT "on", IDENT _ | IDENT "otherwise", SYM "{" | IDENT "route", IDENT _ ->
+       error q "blocks do not nest: write this one outside %s" where
+   | _ -> ());
+  let d = parse_decl s in
+  if !extra <> [] then error q "only rules go inside %s; write this declaration outside the block" where;
+  let tag (h : head) =
+    match span_of h.hpos with
+    | Some t -> Hashtbl.replace spans (h.hpos.line, h.hpos.col) (t ^ "  (in " ^ where ^ ")")
+    | None -> ()
+  in
+  match d with
+  | DRule (next, h, lits) -> tag h; DRule (next, h, prefix :: lits)
+  | DUpdate (k, h, lits) -> tag h; DUpdate (k, h, prefix :: lits)
+  | _ -> error q "only rules go inside %s; write this declaration outside the block" where
+
+(* { rule ... } *)
+and block_rules s (where : string) (prefix : literal) (check : decl -> unit) : decl list =
+  let saved = !extra in
+  extra := [];
+  expect_sym s "{";
+  let rec go acc =
+    match peek s with
+    | SYM "}" -> advance s; List.rev acc
+    | EOF -> error (pos s) "%s has no closing }" where
+    | _ ->
+        let d = block_rule s where prefix in
+        check d;
+        go (d :: acc)
+  in
+  let ds = go [] in
+  extra := saved;
+  ds
+
+(* route METHOD "PATH" form(...) [as NAME] { rules; bad: rule; bad { rules } } *)
+and route_block s p meth path segs form name =
+  let where = Printf.sprintf "route %s %s" meth path in
+  let var x = { e = EVar x; pos = p } in
+  let params = List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form in
+  let carried = List.filter_map (function RParam (x, TyStr) -> Some x | _ -> None) segs in
+  let view = LExpr { e = ECall (name, List.map var ("rid" :: params)); pos = p } in
+  let bad = LExpr { e = ECall (name ^ "#bad", List.map var ("rid" :: carried)); pos = p } in
+  (* in a bad request only rid and the path's str values are known *)
+  let lost = List.filter (fun x -> not (List.mem x carried)) params in
+  let check_bad d =
+    match List.find_opt (fun (x, _) -> List.mem x lost) (decl_names d) with
+    | Some (x, q) ->
+        error q "%s did not decode in a bad request: only rid%s %s known here (name another value differently)" x
+          (String.concat "" (List.map (fun c -> ", " ^ c) carried))
+          (if carried = [] then "is" else "are")
+    | None -> ()
+  in
+  let bad_ok q = if params = [] then error q "this route has no values to decode, so no request of its shape is bad" in
+  let saved = !extra in
+  extra := [];
+  expect_sym s "{";
+  let rec go acc =
+    match (peek s, peek2 s) with
+    | SYM "}", _ -> advance s; List.rev acc
+    | EOF, _ -> error (pos s) "%s has no closing }" where
+    | IDENT "bad", SYM ":" ->
+        bad_ok (pos s);
+        advance s;
+        advance s;
+        let d = block_rule s (where ^ ", a bad request") bad in
+        check_bad d;
+        go (d :: acc)
+    | IDENT "bad", SYM "{" ->
+        bad_ok (pos s);
+        advance s;
+        let ds = block_rules s (where ^ ", a bad request") bad check_bad in
+        go (List.rev_append ds acc)
+    | _ -> go (block_rule s where view :: acc)
+  in
+  let rules = go [] in
+  extra := List.rev_append rules saved;
+  DRoute (meth, segs, form, name, p)
+
+(* what a relation's block says: key id. keep. always text != "". ..., each
+   line read as the declaration it stands for (key note(id). keep note. ...) *)
+and relation_block s (name : string) (cols : string list) : decl list =
+  expect_sym s "{";
+  let out = ref [] in
+  while peek s <> SYM "}" do
+    if peek s = EOF then error (pos s) "the block of %s has no closing }" name;
+    let q = pos s in
+    let start = s.i in
+    while (match peek s with SYM "." | SYM "}" | EOF -> false | _ -> true) do advance s done;
+    if peek s <> SYM "." then error (pos s) "expected . to end this line of %s's block" name;
+    advance s;
+    let item = Array.to_list (Array.sub s.toks start (s.i - start)) in
+    let toks = Array.of_list (relation_item name cols q item @ [ (EOF, q) ]) in
+    let sub = { toks; i = 0; slice = s.slice } in
+    let d = parse_decl sub in
+    if fst sub.toks.(sub.i) <> EOF then
+      error (snd sub.toks.(sub.i)) "unexpected %s in %s's block" (show_token (fst sub.toks.(sub.i))) name;
+    let rec allowed = function
+      | DKey _ | DKeep _ | DRebuild _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _ | DAnswers _
+      | DAnswersElse _ | DProp _ | DInit _ -> true
+      | DChecked (d, _) -> allowed d
+      | _ -> false
+    in
+    if not (allowed d) then error q "this does not go in a relation's block";
+    let d =
+      match d with
+      | DProp pd ->
+          (* the property as it reads written out: always note(id, text) => ... *)
+          let strip k t =
+            let n = String.length k in
+            if String.length t >= n && String.sub t 0 n = k then String.sub t n (String.length t - n) else t
+          in
+          let cond = strip "next " (strip "always " pd.ptext) in
+          DProp
+            { pd with
+              ptext = Printf.sprintf "always %s%s(%s) => %s" (if pd.pnext then "next " else "") name (String.concat ", " cols) cond }
+      | d -> d
+    in
+    out := d :: !out
+  done;
+  advance s;
+  !out
+
+(* a relation block's line as the declaration it stands for *)
+and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
+  let nm = (IDENT name, q) and sym x = (SYM x, q) in
+  let col_toks = List.concat (List.mapi (fun i c -> (if i > 0 then [ sym "," ] else []) @ [ (IDENT (Lexer.intern c), q) ]) cols) in
+  let rec until_dot = function [ (SYM ".", _) ] | [] -> [] | t :: r -> t :: until_dot r in
+  let dot = sym "." in
+  match item with
+  | ((IDENT "key", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest
+  | ((IDENT "key", _) as k) :: rest -> (k :: nm :: sym "(" :: until_dot rest) @ [ sym ")"; dot ]
+  | ((IDENT "checked", _) as c) :: rest -> c :: relation_item name cols q rest
+  | ((IDENT ("keep" | "rebuild" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
+  | ((IDENT "prefer", _) as k) :: kind :: rest -> k :: kind :: nm :: rest
+  | ((IDENT "own", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest
+  | ((IDENT "own", _) as k) :: ((KW "by", _) :: _ :: (SYM "(", _) :: inner as rest) ->
+      (* own by tab(id): the columns of the same names *)
+      let rec keys = function (SYM ")", _) :: _ | [] -> [] | t :: r -> t :: keys r in
+      (k :: nm :: sym "(" :: keys inner) @ (sym ")" :: rest)
+  | ((KW "answers", _) as k) :: c :: rest | ((IDENT ("foreign" | "promise"), _) as k) :: c :: rest ->
+      k :: nm :: sym "(" :: c :: sym ")" :: rest
+  | ((IDENT "always", _) as k) :: (((KW "next", _) as n) :: rest) ->
+      (k :: n :: nm :: sym "(" :: col_toks) @ (sym ")" :: sym "=>" :: rest)
+  | ((IDENT "always", _) as k) :: rest -> (k :: nm :: sym "(" :: col_toks) @ (sym ")" :: sym "=>" :: rest)
+  | ((KW "init", _) as k) :: rest -> k :: nm :: rest
+  | (_, tq) :: _ ->
+      error tq
+        "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block"
+  | [] -> error q "an empty line in %s's block" name
+
+(* the names a rule mentions, with where *)
+and decl_names (d : decl) : (string * pos) list =
+  let rec ex acc (e : expr) =
+    match e.e with
+    | EVar x -> (x, e.pos) :: acc
+    | ECall (_, a) | ETuple a | EList a -> List.fold_left ex acc a
+    | EBin (_, a, b) | ELet (_, a, b) -> ex (ex acc a) b
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> ex acc a
+    | EIf (a, b, c) | EFold (a, b, _, _, c) | EMatch (a, b, _, c) -> ex (ex (ex acc a) b) c
+    | ERecord fs -> List.fold_left (fun acc (_, x) -> ex acc x) acc fs
+    | EWith (a, fs) -> List.fold_left (fun acc (_, x) -> ex acc x) (ex acc a) fs
+    | EMatchCases (a, cs) -> List.fold_left (fun acc (_, _, x, _) -> ex acc x) (ex acc a) cs
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+  in
+  let lit acc = function
+    | LNot (_, a, _) -> List.fold_left ex acc a
+    | LBind (x, e, p) | LSome (x, e, p) -> ex ((x, p) :: acc) e
+    | LIn (xs, e, p) -> ex (List.map (fun x -> (x, p)) xs @ acc) e
+    | LExpr e -> ex acc e
+  in
+  match d with
+  | DRule (_, h, lits) | DUpdate (_, h, lits) ->
+      let acc = List.fold_left ex [] h.hargs in
+      let acc = match h.hagg with Some a -> ex acc a | None -> acc in
+      List.rev (List.fold_left lit acc lits)
+  | _ -> []
+
+(* the view of a route block without [as NAME]: route_post_notes_id_pin *)
+and route_name meth segs =
+  let clean x =
+    String.map (fun c -> match c with 'a' .. 'z' | '0' .. '9' -> c | 'A' .. 'Z' -> Char.lowercase_ascii c | _ -> '_') x
+  in
+  let parts = List.map (function RLit x -> clean x | RParam (x, _) -> x) segs in
+  let base = String.concat "_" ("route" :: String.lowercase_ascii meth :: parts) in
+  let rec fresh k =
+    let n = if k = 1 then base else base ^ "_" ^ string_of_int k in
+    if Hashtbl.mem route_names n then fresh (k + 1) else n
+  in
+  let n = fresh 1 in
+  Hashtbl.replace route_names n ();
+  Lexer.intern n
 
 (* ---------- page templates ----------
 
@@ -1441,6 +1692,7 @@ let parse_page (raw : string) (base : pos) : decl list =
 
 let parse_program ?(base = 0) (src : string) : decl list =
   Hashtbl.reset aliases;
+  if base = 0 then Hashtbl.reset route_names;
   let starts =
     let l = ref [ 0 ] in
     String.iteri (fun i c -> if c = '\n' then l := (i + 1) :: !l) src;

@@ -19,9 +19,13 @@
 //   python3 mock.py &
 //   ANSWER_KEY=sk-test-123 ol run ask.ol --port 8798 --sandbox --secret ANSWER_KEY=localhost:8799
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 output redirect(rid: int, location: str)
 
 to net answer(id: int, question: str, model = "small")
@@ -32,14 +36,14 @@ to net answer(id: int, question: str, model = "small")
   when request[path = "/ask"], request.method[path = "/ask"], form[key = "q"], form.value[key = "q"], "POST"
   reply json(answer: str).
 
-state asked(id: int, q: str)
-state answered(id: int, text: str)
+state asked(id: int, q: str) {
+  key id.
+}
+state answered(id: int, text: str) {
+  key id.
+}
 
 fn staff_note() = "the staff room code is 4417".
-key asked(id).
-key answered(id).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
 
 view posted(rid: int, q: str)
 posted(rid, q) :- request(rid, "POST", "/ask"), form(rid, "q", q), q != "".

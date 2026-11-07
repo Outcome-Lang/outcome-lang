@@ -47,42 +47,58 @@ items(rid, collect((id, (done, row(id, title, done))))) :-
   request(rid, "GET", "/"), todo(id, title, done).
 ```
 
+`||` reads as "or", `&&` is another way to write the comma, and `not` says facts are
+absent: `pinned(id) || starred(id)`, `not (owns(p, t), banned(t))` (LANGUAGE.md,
+"Combining facts").
+
 For a `GET /` request, `items` collects every todo's row. A rule like
 `response(rid, 200, ..., page(rows)) :- request(rid, "GET", "/"), items(rid, rows).` then
 turns it into the page. `fn` declares functions (`row`, `page`), and `text(title)`
 escapes a title for HTML. Forgetting it is a type error, because `body` is `html`.
 
-**The next state** is made by `add`, `update`, `delete` and `keep`:
+**The next state** is made by `add`, `update` and `delete`:
 
 ```
 add todo(rid, t, false) :-
   request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
 update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
 delete todo(id, _, _) :- target("delete", id).
-prefer delete todo.
-keep todo.
 ```
 
-A new todo is named by the id of the request that made it (`rid`, unique forever). A
-todo that no rule updates or deletes is kept: `keep todo.` says so, and the compiler
-proves its rule does it. A relation written this way has to say that (or `rebuild
-todo.`, which drops them), so forgetting it is a compile error, not todos that vanish.
-`prefer delete todo.` says what happens when one tick both updates and deletes a todo.
+A new todo is named by the id of the request that made it (`rid`, unique forever).
 
-**What the program says of itself** is proved when it compiles:
+**What the program says of itself** is written in a block after each relation, and
+proved when it compiles:
 
 ```
-key todo(id).                                         // one todo per id
-answers request(rid) by response(rid), redirect(rid). // every request gets exactly one reply
-always todo(id, title, done) => title != "" && len(title) <= 200.
-always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).   // every request gets exactly one reply
+}
+
+state  todo(id: int, title: str, done: bool) {
+  key id.                                          // one todo per id
+  always title != "" && len(title) <= 200.
+  always next todo(id, title, _) || form(id, "title", title).
+  keep.
+  prefer delete.
+  init (1, "Formalize the core calculus in Rocq", true).
+  ...
+}
 ```
 
 `key` says there is at most one fact per key. `answers` says every request gets exactly
-one reply. `always` states a property of every fact a relation can ever hold. `always
-next` relates the next state to the tick that made it: here, a todo's title is the one
-it had, or the one submitted by the request it is named after. These are proved for
-every run, before the server starts. A program that could break one does not start.
+one reply. `always` states a property of every fact a relation can ever hold, with the
+relation's columns (`id`, `title`, `done`) as its names. `always next` relates the next
+state to the tick that made it: here, a todo's title is the one it had, or the one
+submitted by the request it is named after. These are proved for every run, before the
+server starts. A program that could break one does not start.
+
+A todo that no rule updates or deletes is kept: `keep.` says so, and the compiler proves
+its rule does it. A relation written with `add`, `update` and `delete` has to say that
+(or `rebuild.`, which drops them), so forgetting it is a compile error, not todos that
+vanish. `prefer delete.` says what happens when one tick both updates and deletes a
+todo. Each line of a block is a declaration about the relation (`key id.` is `key
+todo(id).`, `keep.` is `keep todo.`), and writing those at the top level means the same.
 
 ## Changing it
 
@@ -100,16 +116,17 @@ and run `bash ol.sh check examples/todo/todo.ol`. It fails, and says why:
 ```
 cannot prove this property:
     always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
-  The rule at line 104 produces todo facts:
+  The rule at line 108 produces todo facts:
     update todo(id, t, d) :- request(rid, "POST", _), segment(rid, 0, "rename"), ...
   Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
     request(2, "POST", "")
+    tick(2)
     segment(2, 0, "rename")
     segment(2, 1, "1")
     form(2, "title", "a")
     todo(1, "b", false)
     todo#updated(1)
-  the rule at line 104 makes todo(1, "a", false), which breaks it
+  the rule at line 108 makes todo(1, "a", false), which breaks it
 ```
 
 The program said a title never changes, and renaming changes one. The example is a
@@ -117,18 +134,18 @@ real tick that does it. Here the property is what has to change: a title is now 
 one, or one that some request submitted:
 
 ```
-always next todo(id, title, done) => todo(id, title, _) || form(_, "title", title).
+  always next todo(id, title, _) || form(_, "title", title).
 ```
 
 Check again. Now the key fails:
 
 ```
 cannot prove key todo(id): two todo facts could agree on it and still differ.
-  One made by line 103: update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
-  and one by line 104: update todo(id, t, d) :- ...
+  One made by line 107: update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+  and one by line 108: update todo(id, t, d) :- ...
   ...
   Suggested fix (with it, the checker proves these two rules agree on the key; `ol check --fix` applies it):
-    line 104: add `not target("toggle", id)`
+    line 108: add `not target("toggle", id)`
 ```
 
 Could one request both toggle a todo and rename it? Not really, since a path is
@@ -154,6 +171,11 @@ example tells you whether the rule or the claim is wrong.
 
 In [LANGUAGE.md](LANGUAGE.md):
 
+- **Writing a server: start here:** routes, whose blocks hold each endpoint's rules
+  (`route POST "/notes/{id: int}/pin" { ... }`), in `examples/notes/server.ol`. The todo
+  app above matches paths by hand instead.
+- **Rules:** `||`, `&&` and `not` over facts, and blocks: `on say(...) { ... }` for a
+  message's rules, and a relation's block for what is true of it.
 - **Expressions and types:** records, enums, `option`, `html`, lists, `fold`, and
   aggregates (`count()`, `sum(...)`).
 - **Properties:** what the checker can prove, and its cost.

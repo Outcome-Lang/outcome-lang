@@ -15,15 +15,17 @@ input widget(rid: int, kind: str, key: int, name: str, value: str)
 always stroke(rid, p) => p != "" && len(p) <= 4000.
 
 // all strokes, oldest first, separated by "|"
-view all(ps: list<(int, str)>)
+view all(ps: list<(int, str)>) {
+  key ().
+}
 all(collect((id, p))) :- line(id, p).
-key all().
 fn joined(ps: list<(int, str)>) =
   fold ps from "" with (x, acc) => if acc == "" then x.1 else x.1 ++ "|" ++ acc.
-view strokes(s: str)
+view strokes(s: str) {
+  key ().
+}
 strokes(joined(ps)) :- all(ps).
 strokes("") :- not all(_).
-key strokes().
 
 page {
   <main>

@@ -179,7 +179,7 @@ output refused(rid: int, why: str)
 accepted(rid, item, qty) :- order(rid, item, qty), qty >= 1, qty <= 10.
 refused(rid, "between 1 and 10, please") :- order(rid, _, qty), qty > 10.
 
-answers order(rid) by accepted(rid), refused(rid).
+answers order(rid) by accepted(rid) || refused(rid).
 </script>
   </figure>
   <p>One more rule, for quantities below 1, and every order is answered:</p>
@@ -193,7 +193,7 @@ accepted(rid, item, qty) :- order(rid, item, qty), qty >= 1, qty <= 10.
 refused(rid, "between 1 and 10, please") :- order(rid, _, qty), qty > 10.
 refused(rid, "at least one, please") :- order(rid, _, qty), qty < 1.
 
-answers order(rid) by accepted(rid), refused(rid).
+answers order(rid) by accepted(rid) || refused(rid).
 </script>
 <script type="text/x-ticks">
 order("tea", 0)
@@ -265,7 +265,11 @@ OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 
     <tr><td><code>d = 10 - age % 10</code></td><td>binds a new name to a value</td></tr>
     <tr><td><code>some(n) = int(s)</code></td><td>holds only when the right side is <code>some(v)</code>, binding <code>n</code></td></tr>
     <tr><td><code>age &gt;= 18</code></td><td>a condition</td></tr>
+    <tr><td><code>person(who, _, "london") || person(who, _, "paris")</code></td><td>either holds. <code>&amp;&amp;</code> is the comma, and binds tighter than <code>||</code>; each side must bind the names the rest of the rule uses</td></tr>
+    <tr><td><code>not (person(o, b, c), b &gt; a)</code></td><td>no values make the group hold (names bound earlier are fixed, here <code>c</code> and <code>a</code>; the others range over anything)</td></tr>
   </table>
+  <p>The compiler turns a body with <code>||</code> into one rule per alternative, and a <code>not</code> of a group into a view it reads, before anything is checked.</p>
+  <p>An <code>on</code> block holds the rules for one kind of fact, such as a message: in <code>on say(rid, c, room, t) { ... }</code>, each rule inside gets <code>say(rid, c, room, t)</code> first in its body, so those names are known in all of them. The rules of a block do not run in order: they hold together with every other rule, in each tick.</p>
   <figure class="ol" data-name="rules">
 <script type="text/x-ol">
 input  ask(rid: int, who: str)
@@ -282,6 +286,9 @@ answer(rid, who ++ " is " ++ show(age) ++ ", a round number") :-
   ask(rid, who), person(who, age, _), age % 10 == 0.
 // negation: there is no such fact
 answer(rid, "who is " ++ who ++ "?") :- ask(rid, who), not person(who, _, _).
+// either fact, and not of a group: nobody older lives in the same city
+answer(rid, who ++ " lives in England") :- ask(rid, who), person(who, _, "london") || person(who, _, "wilmslow").
+answer(rid, who ++ " is the eldest in " ++ c) :- ask(rid, who), person(who, a, c), not (person(o, b, c), b > a).
 
 // state is only what next rules make: keep everyone
 next person(n, a, c) :- person(n, a, c).
@@ -382,23 +389,24 @@ s("hello wide world")
     <tr><td><code>rebuild R.</code></td><td>carries over nothing</td></tr>
     <tr><td><code>prefer delete R.</code></td><td>which wins when an update and a delete meet on one key</td></tr>
   </table>
+  <p>Those three, and a relation's key, properties and initial facts, can go in a block after its declaration, with its name left out: <code>keep.</code> in <code>todo</code>'s block is <code>keep todo.</code>, and <code>always title != "".</code> is <code>always todo(id, title, done) =&gt; title != "".</code></p>
   <figure class="ol" data-name="todos">
 <script type="text/x-ol">
 from client add_todo(title: str).
 from client toggle(id: int).
 from client remove(id: int).
-state todo(id: int, title: str, done: bool)
-init todo(1, "learn OL", false).
+state todo(id: int, title: str, done: bool) {
+  key id.
+  always title != "".
+  keep.
+  prefer delete.
+  init (1, "learn OL", false).
+}
 
-key todo(id).
 // a new todo is named by the id of the tick that made it
 add todo(rid, t, false) :- add_todo(rid, _, t), t != "".
 update todo(id, t, !d) :- toggle(_, _, id), todo(id, t, d).
 delete todo(id, _, _) :- remove(_, _, id).
-prefer delete todo.
-keep todo.
-
-always todo(id, title, done) => title != "".
 </script>
 <script type="text/x-ticks">
 add_todo(1, "write the docs")
@@ -406,7 +414,7 @@ toggle(1, 1)
 toggle(1, 101)
 remove(1, 1)
 </script>
-    <figcaption>The first number in each message line is the connection. Delete <code>keep todo.</code> and the compiler asks what should happen to the todos a tick does not touch.</figcaption>
+    <figcaption>The first number in each message line is the connection. Delete <code>keep.</code> and the compiler asks what should happen to the todos a tick does not touch.</figcaption>
   </figure>
   <p>These expand into ordinary rules, so the key is proved from their shape. A program can also read what was accepted: <code>todo#updated(id)</code>, <code>todo#deleted(id)</code>, and <code>todo#missing(id)</code> for an update or delete of a key with no fact.</p>
 </section>
@@ -664,42 +672,50 @@ time(6500); clock()
 
 <section id="http">
   <h3>HTTP routes</h3>
-  <p>On a server, each HTTP request is a tick. A <code>route</code> decodes a request into a view of its values, plus a <code>#bad</code> view for one whose values do not decode, plus <code>unrouted</code> for the rest. The compiler proves each of them gets exactly one reply. In the ticks below, a line like <code>POST /notes text=hi</code> is a request, which the runner turns into <code>request</code>, <code>segment</code> and <code>form</code> facts as the platform does.</p>
+  <p>On a server, each HTTP request is a tick. A <code>route</code> decodes a request into its values, and its block holds the rules for those requests: <code>rid</code>, the path's <code>{name: type}</code> values and the form's fields are known in each of them. <code>bad:</code> is for a request of the route's shape whose values do not decode, and <code>otherwise</code> for a request of no route's shape. The compiler proves each request gets exactly one reply. In the ticks below, a line like <code>POST /notes text=hi</code> is a request, which the runner turns into <code>request</code>, <code>segment</code> and <code>form</code> facts as the platform does.</p>
   <figure class="ol" data-name="a notes server">
 <script type="text/x-ol">
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: html)
+output response(rid: int, status: int, ctype: str, body: html) { key rid. }
 output redirect(rid: int, location: str)
-key response(rid).
 
 refine Text = str where length(value) > 0 && length(value) <= 280.
-state note(id: int, text: Text, pinned: bool)
-key note(id). keep note.
-
-route GET "/" => home.
-route POST "/notes" form(text: Text) => create.
-route POST "/notes/{id: int}/pin" => pin.
+state note(id: int, text: Text, pinned: bool) { key id. keep. }
 
 fn page(rows: list<(int, html)>) =
   "<!doctype html><ul>" ++ join(fold rows from nil<html> with (r, acc) => r.1 :: acc) ++ "</ul>".
 
+// The rows of the home page, one per note. home(rid) is the view of GET / requests,
+// named by `as home` on the route below.
 view rows(rid: int, rows: list<(int, html)>)
 rows(rid, collect((id, "<li>" ++ text(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
   home(rid), note(id, t, p).
-response(rid, 200, "text/html", page(rs)) :- home(rid), rows(rid, rs).
-response(rid, 200, "text/html", page(nil<(int, html)>)) :- home(rid), not rows(rid, _).
 
-add note(rid, t, false) :- create(rid, t).
-redirect(rid, "/") :- create(rid, _).
-response(rid, 400, "text/plain", "a note is 1 to 280 characters") :- create#bad(rid).
+// GET /: a collect has no fact when there is nothing to collect, so the empty page
+// is its own rule.
+route GET "/" as home {
+  response(rid, 200, "text/html", page(rs))               :- rows(rid, rs).
+  response(rid, 200, "text/html", page(nil<(int, html)>)) :- not rows(rid, _).
+}
 
-update note(id, t, !p) :- pin(_, id), note(id, t, p).
-redirect(rid, "/") :- pin(rid, id), note(id, _, _).
-response(rid, 404, "text/plain", "no such note") :- pin(rid, id), not note(id, _, _).
-response(rid, 404, "text/plain", "no such note") :- pin#bad(rid).
-response(rid, 404, "text/plain", "not found") :- unrouted(rid).
+route POST "/notes" form(text: Text) {
+  add note(rid, text, false).
+  redirect(rid, "/").
+  bad: response(rid, 400, "text/plain", "a note is 1 to 280 characters").
+}
+
+route POST "/notes/{id: int}/pin" {
+  update note(id, t, !p) :- note(id, t, p).
+  redirect(rid, "/")                               :- note(id, _, _).
+  response(rid, 404, "text/plain", "no such note") :- not note(id, _, _).
+  bad: response(rid, 404, "text/plain", "no such note").
+}
+
+otherwise {
+  response(rid, 404, "text/plain", "not found").
+}
 </script>
 <script type="text/x-ticks">
 GET /
@@ -709,7 +725,7 @@ POST /notes/102/pin
 GET /
 GET /nowhere
 </script>
-    <figcaption>Delete the <code>create#bad</code> rule: the compiler shows a request it would leave unanswered. Change <code>text(t.value)</code> to <code>t.value</code> and the <code>html</code> type refuses the unescaped text.</figcaption>
+    <figcaption>Delete the <code>bad:</code> rule of <code>POST /notes</code>: the compiler shows a request it would leave unanswered. Change <code>text(t.value)</code> to <code>t.value</code> and the <code>html</code> type refuses the unescaped text.</figcaption>
   </figure>
 </section>
 

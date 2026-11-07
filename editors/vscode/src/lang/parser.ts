@@ -250,6 +250,12 @@ class Parser {
       const a = this.parseUnary();
       return this.mk({ k: "un", op: t.text, a }, t.start, t.start);
     }
+    if (this.isKw("not")) {
+      // not fact(...), not (a(x), b(x)): only in rule bodies (formulas.ts)
+      this.advance();
+      const a = this.parseUnary();
+      return this.mk({ k: "un", op: "not", a }, t.start, t.start);
+    }
     return this.parsePostfix();
   };
 
@@ -371,10 +377,10 @@ class Parser {
     const t = this.peek();
     const p = t.start;
     if (this.isKw("not")) {
-      this.advance();
-      const e = this.parsePrimary();
-      if (e.k === "call") return { l: "not", rel: e.f, args: e.args, pos: p, start: p, end: e.end };
-      throw new ParseError(p, e.end, "expected a relation after 'not'");
+      // not fact(...) on its own, or not as part of a formula over facts (formulas.ts)
+      const e = this.parseExpr();
+      if (e.k === "un" && e.op === "not" && e.a.k === "call") return { l: "not", rel: e.a.f, args: e.a.args, pos: p, start: p, end: e.a.end };
+      return { l: "expr", e };
     }
     if (t.kind === "ident" && this.isSym("=", this.peek2())) {
       this.advance();
@@ -403,6 +409,109 @@ class Parser {
   endDecl(start: number): string {
     const dot = this.expectSym(".");
     return this.src.slice(start, dot.end).split(/[ \n\r\t]+/).filter((s) => s !== "").join(" ");
+  }
+
+  /**
+   * A declaration, or a block's declarations (research_notes/blocks.md): on A { rules } and
+   * otherwise { rules } are their rules with A (or unrouted(rid)) first in each body, and
+   * R(cols) { outcomes } is R's declaration and the outcomes its lines stand for.
+   */
+  parseDecls(): Decl[] {
+    const t = this.peek();
+    if (t.kind === "ident" && t.text === "on" && this.peek2().kind === "ident") {
+      this.advance();
+      const a = this.parsePrimary();
+      if (a.k !== "call") throw new ParseError(a.pos, Math.max(a.end, a.pos + 1), "on takes one fact, like on say(rid, conn, room, text) { ... }");
+      for (const x of a.args)
+        if (!(x.k === "var" || x.k === "wild" || x.k === "int" || x.k === "str" || x.k === "bool" || x.k === "unit" ||
+              (x.k === "un" && x.op === "-" && x.a.k === "int")))
+          throw new ParseError(x.pos, Math.max(x.end, x.pos + 1), "the fact of an on block takes names, _ or constants; put conditions in its rules");
+      const rules = this.blockRules(`the block on ${this.src.slice(a.start, a.end)}`, a);
+      if (!rules.length) this.fail("this on block has no rules", t);
+      return rules;
+    }
+    if (t.kind === "ident" && t.text === "otherwise" && this.isSym("{", this.peek2())) {
+      this.advance();
+      const at = { pos: t.start, start: t.start, end: t.end };
+      const rid: Expr = { k: "call", f: { name: "unrouted", start: t.start, end: t.end }, args: [{ k: "var", name: "rid", ...at }], ...at };
+      const rules = this.blockRules("otherwise", rid);
+      if (!rules.length) this.fail("this otherwise block has no rules", t);
+      return rules;
+    }
+    const d = this.parseDecl();
+    if (d.d === "rel" && this.isSym("{")) return [d, ...this.relationBlock(d.name, d.cols.map((c) => c.name))];
+    return [d];
+  }
+
+  /** { rule ... }, each rule with [atom] first in its body */
+  blockRules(where: string, atom: Expr): Decl[] {
+    this.expectSym("{");
+    const out: Decl[] = [];
+    while (!this.isSym("}")) {
+      const t = this.peek();
+      if (t.kind === "eof") this.fail(`${where} has no closing }`, t);
+      if (t.kind === "ident" && ((t.text === "on" && this.peek2().kind === "ident") || (t.text === "otherwise" && this.isSym("{", this.peek2())) ||
+          (t.text === "route" && this.peek2().kind === "ident")))
+        this.fail(`blocks do not nest: write this one outside ${where}`, t);
+      const d = this.parseDecl();
+      if (d.d !== "rule") this.fail(`only rules go inside ${where}; write this declaration outside the block`, t);
+      out.push({ ...d, body: [{ l: "expr", e: atom }, ...d.body] });
+    }
+    this.advance();
+    return out;
+  }
+
+  /**
+   * key id. keep. always text != "". ...: each line read as the declaration it stands for
+   * (key note(id). keep note. always note(id, text) => ...). The relation's name and columns
+   * written into a line take their places in the declaration, so a rename finds each once.
+   */
+  relationBlock(name: Name, cols: Name[]): Decl[] {
+    this.expectSym("{");
+    const out: Decl[] = [];
+    while (!this.isSym("}")) {
+      const first = this.peek();
+      if (first.kind === "eof") this.fail(`the block of ${name.name} has no closing }`, first);
+      const item: Token[] = [];
+      while (!(this.isSym(".") || this.isSym("}") || this.peek().kind === "eof")) item.push(this.advance());
+      if (!this.isSym(".")) this.fail(`expected . to end this line of ${name.name}'s block`);
+      item.push(this.advance());
+      const toks = this.relationItem(name, cols, first, item);
+      const sub = new Parser([...toks, { kind: "eof", text: "", start: first.start, end: first.start }], this.src);
+      const d = sub.parseDecl();
+      if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
+      const allowed = (x: Decl): boolean =>
+        ["key", "keep", "share", "partition", "answers", "prop", "init"].includes(x.d) || (x.d === "checked" && allowed(x.inner));
+      if (!allowed(d)) this.fail("this does not go in a relation's block", first);
+      out.push(d);
+    }
+    this.advance();
+    return out;
+  }
+
+  relationItem(name: Name, cols: Name[], first: Token, item: Token[]): Token[] {
+    const nm: Token = { kind: "ident", text: name.name, start: name.start, end: name.end };
+    const sym = (text: string): Token => ({ kind: "sym", text, start: first.start, end: first.start });
+    const colToks = cols.flatMap((c, i): Token[] => [...(i > 0 ? [sym(",")] : []), { kind: "ident", text: c.name, start: c.start, end: c.end }]);
+    const [k, ...rest] = item;
+    const is = (t: Token | undefined, kind: string, ...texts: string[]) => !!t && t.kind === kind && texts.includes(t.text);
+    if (is(k, "ident", "key")) {
+      if (is(rest[0], "sym", "(")) return [k, nm, ...rest];
+      return [k, nm, sym("("), ...rest.slice(0, -1), sym(")"), rest[rest.length - 1]];
+    }
+    if (is(k, "ident", "checked")) return [k, ...this.relationItem(name, cols, first, rest)];
+    if (is(k, "ident", "keep", "rebuild", "limit", "share", "partition")) return [k, nm, ...rest];
+    if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
+    if ((is(k, "kw", "answers") || is(k, "ident", "foreign", "promise")) && rest.length)
+      return [k, nm, sym("("), rest[0], sym(")"), ...rest.slice(1)];
+    if (is(k, "ident", "always")) {
+      const next = is(rest[0], "kw", "next") ? [rest[0]] : [];
+      return [k, ...next, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest.slice(next.length)];
+    }
+    if (is(k, "kw", "init")) return [k, nm, ...rest];
+    this.fail(
+      "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
+      k);
   }
 
   parseDecl(): Decl {
@@ -623,13 +732,19 @@ class Parser {
       const key = this.ident();
       this.expectSym(")");
       this.expectKw("by");
-      const targets = this.sepBy(() => {
+      // the targets are alternatives: by response(rid) || redirect(rid) (a comma, the older spelling, too)
+      const target = () => {
         const rel = this.ident();
         this.expectSym("(");
         const col = this.ident();
         this.expectSym(")");
         return { rel, col };
-      }, ",");
+      };
+      const targets = [target()];
+      while (this.isSym("||") || this.isSym(",")) {
+        this.advance();
+        targets.push(target());
+      }
       this.expectSym(".");
       return done({ d: "answers", src, key, targets });
     }
@@ -876,7 +991,7 @@ class Parser {
           const { rules, elements } = page;
           const end = Math.min(raw.end + 1, this.src.length);
           decls.push({ d: "page", kw: { start: t.start, end: t.end }, rules, elements, pos: t.start, start: t.start, end });
-        } else decls.push(this.parseDecl());
+        } else decls.push(...this.parseDecls());
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         errors.push({ start: e.start, end: e.end, message: e.message });

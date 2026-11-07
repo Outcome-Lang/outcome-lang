@@ -47,7 +47,13 @@ class Resolver {
   apps: Application[] = [];
   constructor(private rels: Set<string>, private fns: Set<string>, private cases: Set<string> = new Set()) {}
 
+  /** occurrences already recorded: a relation block's lines name the relation once, in its header */
+  private seen = new Set<string>();
+
   add(kind: OccKind, n: Name, target: string | undefined, isDef: boolean): void {
+    const key = `${kind}:${n.start}:${n.end}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
     this.occ.push({ kind, name: n.name, start: n.start, end: n.end, target, isDef });
     if (isDef && target && !this.defs.has(target)) this.defs.set(target, { start: n.start, end: n.end });
   }
@@ -135,8 +141,30 @@ class Resolver {
         this.expr(scope, l.e);
         scope = this.bindVar(scope, l.x);
       } else if (l.e.k === "call" && this.rels.has(l.e.f.name)) scope = this.atom(scope, l.e.f, l.e.args, false);
-      else this.expr(scope, l.e);
+      else scope = this.formula(scope, l.e);
     }
+    return scope;
+  }
+
+  /**
+   * Facts combined with &&, || and not (formulas.ts): each side of || binds from the
+   * scope before it (a name bound on both sides refers to the first); what a not binds
+   * is its own.
+   */
+  formula(scope: Scope, e: Expr): Scope {
+    if (e.k === "call" && this.rels.has(e.f.name)) return this.atom(scope, e.f, e.args, false);
+    if (e.k === "bin" && e.op === "&&") return this.formula(this.formula(scope, e.a), e.b);
+    if (e.k === "bin" && e.op === "||") {
+      const a = this.formula(scope, e.a);
+      const b = this.formula(scope, e.b);
+      return [...b.filter((v) => !a.some((w) => w.name === v.name)), ...a];
+    }
+    if (e.k === "tuple") return e.es.reduce((sc, x) => this.formula(sc, x), scope);
+    if (e.k === "un" && e.op === "not") {
+      this.formula(scope, e.a);
+      return scope;
+    }
+    this.expr(scope, e);
     return scope;
   }
 

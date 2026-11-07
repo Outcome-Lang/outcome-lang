@@ -10,7 +10,7 @@ state option(oid: int, pid: int, label: str, votes: int)
 key poll(id).
 key option(oid).
 key response(rid).
-answers request(rid) by response(rid), redirect(rid).
+answers request(rid) by response(rid) || redirect(rid).
 
 always poll(id, q) => q != "" && len(q) <= 200.
 always option(oid, pid, l, v) => l != "" && len(l) <= 50 && v >= 0.

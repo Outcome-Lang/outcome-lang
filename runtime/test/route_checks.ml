@@ -42,9 +42,9 @@ let () =
   let p = try Elab.compile ~file:"routes.ol" src with Ast.Error (pos, m) -> fail "%s: %s" (Ast.show_pos pos) m in
   List.iter
     (fun want -> if not (List.mem want p.Elab.keys_report) then fail "not proved: %s" want)
-    [ "proved: key response(rid)"; "proved: answers toggle(rid) by response(rid), redirect(rid)";
-      "proved: answers toggle#bad(rid) by response(rid), redirect(rid)"; "proved: answers add#bad(rid) by response(rid), redirect(rid)";
-      "proved: answers unrouted(rid) by response(rid), redirect(rid)" ];
+    [ "proved: key response(rid)"; "proved: answers toggle(rid) by response(rid) || redirect(rid)";
+      "proved: answers toggle#bad(rid) by response(rid) || redirect(rid)"; "proved: answers add#bad(rid) by response(rid) || redirect(rid)";
+      "proved: answers unrouted(rid) by response(rid) || redirect(rid)" ];
   if p.Elab.keys <> [] || p.Elab.answers <> [] then fail "an outcome is left to run time";
   (* a request: its facts, as the platform makes them *)
   let req rid meth path form =

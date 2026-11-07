@@ -26,7 +26,7 @@ view got(rid: int)
 got(rid) :- request(rid, "GET", _).
 response(rid, 200, "text/plain", "ok") :- request(rid, "GET", _).
 checked answers posted(rid) by response(rid).
-checked answers request(rid) by got(rid), seen(rid).
+checked answers request(rid) by got(rid) || seen(rid).
 
 next seen(rid) :- request(rid, "PUT", _).
 next seen(r) :- seen(r).

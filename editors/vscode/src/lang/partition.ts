@@ -6,6 +6,7 @@
 // constants, and every other expression is bound to a fresh variable first
 // (shown as "an expression"). The rules here are made the same way.
 
+import { BodyLit, alternatives } from "./formulas";
 import { Decl, Expr, RuleDecl, Span, showTy } from "./ast";
 import type { RelInfo } from "./check";
 
@@ -56,6 +57,16 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
   const out: CoreRule[] = [];
   for (const d of rules) {
     if (!rels.has(d.head.name.name)) continue;
+    // a body with || is one rule per alternative, as the compiler makes them (formulas.ts);
+    // a not of a group is read here as its facts, negated
+    const isRel = (f: string) => rels.has(f);
+    let alts: BodyLit[][];
+    try {
+      alts = alternatives(d.body, isRel, () => { throw new Error("not a formula the compiler accepts"); });
+    } catch {
+      alts = [d.body];
+    }
+    for (const alt of alts) {
     const body: Atom[] = [];
     const atom = (rel: string, args: Expr[], neg: boolean) => {
       const pats = args.map((a): Pat => {
@@ -71,10 +82,14 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
       });
       body.push({ rel, pats, neg });
     };
-    for (const l of d.body) {
-      if (l.l === "not") atom(l.rel.name, l.args, true);
-      else if (l.l === "expr" && l.e.k === "call" && rels.has(l.e.f.name)) atom(l.e.f.name, l.e.args, false);
-    }
+    const walk = (lits: BodyLit[], neg: boolean): void => {
+      for (const l of lits) {
+        if (l.l === "notall") l.alts.forEach((a) => walk(a, true));
+        else if (l.l === "not") atom(l.rel.name, l.args, true);
+        else if (l.l === "expr" && l.e.k === "call" && isRel(l.e.f.name)) atom(l.e.f.name, l.e.args, neg);
+      }
+    };
+    walk(alt, false);
     out.push({
       head: d.head.name.name,
       headVars: d.head.args.map((a) => (a.k === "var" ? a.name : undefined)),
@@ -83,6 +98,7 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
       body,
       decl: d,
     });
+    }
   }
   return out;
 }

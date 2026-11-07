@@ -164,6 +164,10 @@
           "name": "storage.modifier.next.ol"
         },
         {
+          "match": "^\\s*\\b(on)(?=\\s+[A-Za-z_])|^\\s*\\b(otherwise)(?=\\s*\\{)|^\\s*\\b(bad)(?=\\s*[:{])|\\b(as)(?=\\s+[A-Za-z_]\\w*\\s*\\{)",
+          "name": "keyword.control.block.ol"
+        },
+        {
           "match": "\\b(reply)\\s+(json)\\b",
           "captures": {
             "1": {

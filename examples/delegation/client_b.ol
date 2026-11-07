@@ -1,9 +1,13 @@
 // Client B reserves one unit, then waits for a separate /commit form.
 // Reservation references are ordinary strings; the coordinator checks owner
 // and current grant ancestry again before committing the protected effect.
-input request(rid: int, method: str, path: str)
+input request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
 input form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 
 to net reserve(request_id: str, audience = "coordinator", scope = "append",
                resource = "urn:outcome:resource:ledger", amount = 1)
@@ -42,8 +46,6 @@ line(rid, k ++ "|" ++ id ++ "|" ++ s ++ "|" ++ ref ++ "|" ++ receipt ++ "\n") :-
   request(rid, "GET", "/"), observed(k, id, s, ref, receipt).
 view page(rid: int, lines: list<str>)
 page(rid, collect(text)) :- line(rid, text).
-key response(rid).
-answers request(rid) by response(rid).
 response(rid, 200, "text/plain", join(lines)) :- request(rid, "GET", "/"), page(rid, lines).
 response(rid, 200, "text/plain", "") :- request(rid, "GET", "/"), not page(rid, _).
 response(rid, 202, "text/plain", "queued") :- request(rid, "POST", "/reserve").

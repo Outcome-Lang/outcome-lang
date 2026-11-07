@@ -3,24 +3,31 @@
 // POST /epoch records a benchmark result (times in nanoseconds per request).
 // GET / shows the history; GET /status is a one-line summary for scripts.
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  form(rid: int, key: str, value: str)
 input  segment(rid: int, pos: int, seg: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 output redirect(rid: int, location: str)
 
-state  epoch(n: int, label: str, get10: int, get100: int, get1000: int, post1000: int)
+state  epoch(n: int, label: str, get10: int, get100: int, get1000: int, post1000: int) {
+  key n.
+  keep.
+}
 
 // The suite (several apps, each against hand-written Rust): the geometric mean
 // of the ol/Rust slowdowns in hundredths, and each benchmark's times in ns.
-state  score(n: int, geo: int)
-state  result(n: int, bench: str, ol: int, rust: int)
-
-key epoch(n).
-key score(n).
-key result(n, bench).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
+state  score(n: int, geo: int) {
+  key n.
+  keep.
+}
+state  result(n: int, bench: str, ol: int, rust: int) {
+  key n, bench.
+  keep.
+}
 
 // Hand-written Rust on the same benchmark (ns per request), for the gap column.
 fn rust10() = 270.
@@ -44,7 +51,6 @@ new_epoch(n, l, a, b, c, d) :-
   some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd).
 
 upsert epoch(n, l, a, b, c, d) :- new_epoch(n, l, a, b, c, d).
-keep epoch.
 
 // POST /score/<n>/<geo> and POST /result/<n>/<bench>/<ol>/<rust>
 view new_score(n: int, geo: int)
@@ -52,7 +58,6 @@ new_score(n, g) :-
   request(rid, "POST", _), segment(rid, 0, "score"), segment(rid, 1, sn), segment(rid, 2, sg),
   some(n) = int(sn), some(g) = int(sg).
 upsert score(n, g) :- new_score(n, g).
-keep score.
 
 view new_result(n: int, bench: str, ol: int, rust: int)
 new_result(n, b, o, r) :-
@@ -60,7 +65,6 @@ new_result(n, b, o, r) :-
   segment(rid, 3, so), segment(rid, 4, sr),
   some(n) = int(sn), some(o) = int(so), some(r) = int(sr).
 upsert result(n, b, o, r) :- new_result(n, b, o, r).
-keep result.
 
 redirect(rid, "/") :- request(rid, "POST", _).
 
@@ -268,10 +272,12 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 // POST /llm-epoch (n, label) and POST /llm-result (n, model, solve, score, proved, turns,
 // cost, secs): rates in permille, median turns to a proved program in tenths, mean cost
 // per run in thousandths of a dollar, median seconds per run.
-state llm_epoch(n: int, label: str)
-state llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int)
-key llm_epoch(n).
-key llm_result(n, model).
+state llm_epoch(n: int, label: str) {
+  key n.
+}
+state llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int) {
+  key n, model.
+}
 
 view new_llm_epoch(n: int, label: str)
 new_llm_epoch(n, l) :-

@@ -10,28 +10,30 @@
 
 use "std/money.ol".
 
-input  request(rid: int, method: str, path: str)
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
 
-state  line(id: int, item: str, price: int)
+state  line(id: int, item: str, price: int) {
+  key id.
+  always price >= 0 && item != "".
+  keep.
+}
 
-key line(id).
-key response(rid).
-answers request(rid) by response(rid).
-
-always line(id, item, price) => price >= 0 && item != "".
-
-view quote(rid: int, sub: int, tax: int, total: int)
+view quote(rid: int, sub: int, tax: int, total: int) {
+  // the total is what was added up, whatever the amounts
+  always total == sub + tax.
+}
 quote(rid, sub, tax, sub + tax) :-
   request(rid, "GET", "/quote"),
   form(rid, "price", ps), form(rid, "qty", qs), form(rid, "tax", ts),
   some(price) = cents(ps), some(qty) = int(qs), some(bp) = int(ts),
   price >= 0, qty >= 1, qty <= 1000, bp >= 0, bp <= 10000,
   sub = times(price, qty), tax = percent(sub, bp).
-
-// the total is what was added up, whatever the amounts
-always quote(rid, sub, tax, total) => total == sub + tax.
 
 response(rid, 200, "text/plain; charset=utf-8", money(sub) ++ " + " ++ money(tax) ++ " tax = " ++ money(total) ++ "\n") :-
   request(rid, "GET", "/quote"), quote(rid, sub, tax, total).
@@ -48,7 +50,6 @@ adding(rid, item, price) :-
   request(rid, "POST", "/add"), form(rid, "item", item), form(rid, "price", ps),
   some(price) = cents(ps), price >= 0, item != "".
 add line(rid, item, price) :- adding(rid, item, price).
-keep line.
 
 // every line counts, also two of the same price
 view total(rid: int, t: int)

@@ -14,7 +14,7 @@ state  todo(id: int, title: str, done: bool)
 // Outcomes, checked on every tick by the verified monitors.
 key todo(id).
 key response(rid).
-answers request(rid) by response(rid), redirect(rid).
+answers request(rid) by response(rid) || redirect(rid).
 
 // Properties, proved by the compiler for every run.
 always todo(id, title, done) => title != "" && len(title) <= 200.

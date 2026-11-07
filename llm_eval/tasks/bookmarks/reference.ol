@@ -8,7 +8,7 @@ state bookmark(id: int, title: str, url: str, starred: bool)
 
 key bookmark(id).
 key response(rid).
-answers request(rid) by response(rid), redirect(rid).
+answers request(rid) by response(rid) || redirect(rid).
 
 fn ok_url(u: str) = (starts_with(u, "http://") || starts_with(u, "https://")) && len(u) <= 500.
 
