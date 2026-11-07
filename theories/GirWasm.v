@@ -125,6 +125,32 @@ Fixpoint tys_eqb (a b : list ty) : bool :=
   | _, _ => false
   end.
 
+(** Pointwise, by [j]. *)
+Fixpoint join_list (j : gty -> gty -> option gty) (xs ys : list gty) : option (list gty) :=
+  match xs, ys with
+  | [], [] => Some []
+  | x :: xs', y :: ys' =>
+      match j x y, join_list j xs' ys' with Some z, Some zs => Some (z :: zs) | _, _ => None end
+  | _, _ => None
+  end.
+
+Fixpoint eqb_list (e : gty -> gty -> bool) (xs ys : list gty) : bool :=
+  match xs, ys with
+  | [], [] => true
+  | x :: xs', y :: ys' => e x y && eqb_list e xs' ys'
+  | _, _ => false
+  end.
+
+Fixpoint gty_eqb (a b : gty) {struct a} : bool :=
+  match a, b with
+  | YBot, YBot | YU, YU | YB, YB | YI, YI | YS, YS => true
+  | YT xs, YT ys => eqb_list gty_eqb xs ys
+  | YSum a1 b1, YSum a2 b2 => gty_eqb a1 a2 && gty_eqb b1 b2
+  | YL x, YL y | YA x, YA y | YRef x, YRef y => gty_eqb x y
+  | YRaw x, YRaw y => tys_eqb x y
+  | _, _ => false
+  end.
+
 (** The least type above both, if any. *)
 Fixpoint join (a b : gty) {struct a} : option gty :=
   match a, b with
@@ -134,40 +160,14 @@ Fixpoint join (a b : gty) {struct a} : option gty :=
   | YB, YB => Some YB
   | YI, YI => Some YI
   | YS, YS => Some YS
-  | YT xs, YT ys =>
-      match (fix go (xs ys : list gty) : option (list gty) :=
-               match xs, ys with
-               | [], [] => Some []
-               | x :: xs', y :: ys' =>
-                   match join x y, go xs' ys' with Some z, Some zs => Some (z :: zs) | _, _ => None end
-               | _, _ => None
-               end) xs ys with
-      | Some zs => Some (YT zs)
-      | None => None
-      end
+  | YT xs, YT ys => option_map YT (join_list join xs ys)
   | YSum a1 b1, YSum a2 b2 =>
       match join a1 a2, join b1 b2 with Some x, Some y => Some (YSum x y) | _, _ => None end
   | YL x, YL y => option_map YL (join x y)
   | YA x, YA y => option_map YA (join x y)
-  | YRef x, YRef y => option_map YRef (join x y)
+  | YRef x, YRef y => if gty_eqb x y then Some a else None
   | YRaw x, YRaw y => if tys_eqb x y then Some a else None
   | _, _ => None
-  end.
-
-Fixpoint gty_eqb (a b : gty) {struct a} : bool :=
-  match a, b with
-  | YBot, YBot | YU, YU | YB, YB | YI, YI | YS, YS => true
-  | YT xs, YT ys =>
-      (fix go (xs ys : list gty) : bool :=
-         match xs, ys with
-         | [], [] => true
-         | x :: xs', y :: ys' => gty_eqb x y && go xs' ys'
-         | _, _ => false
-         end) xs ys
-  | YSum a1 b1, YSum a2 b2 => gty_eqb a1 a2 && gty_eqb b1 b2
-  | YL x, YL y | YA x, YA y | YRef x, YRef y => gty_eqb x y
-  | YRaw x, YRaw y => tys_eqb x y
-  | _, _ => false
   end.
 
 (** [a] is below [b]. *)

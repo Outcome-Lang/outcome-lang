@@ -64,6 +64,7 @@ theories/WasmSubTests.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmTests.v
+theories/GirWasmProof.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
