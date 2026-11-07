@@ -62,6 +62,7 @@ theories/CostCheck.v
 theories/WasmSub.v
 theories/WasmSubTests.v
 theories/WasmSubEncode.v
+theories/WasmPrims.v
 theories/Gir.v
 theories/GirFacts.v
 theories/GirGen.v

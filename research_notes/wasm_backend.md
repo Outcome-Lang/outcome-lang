@@ -201,3 +201,12 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   importable; to be switched to runtime/wasmrt's bindings when they land);
   `wasm-tools validate` when on PATH; each part skipped with a notice when its
   tool is missing.
+- 15,000 random programs (3 seeds x 5,000) agree with wasmtime 37 and pass
+  `wasm-tools validate`; deliberate mutations of the semantics (shr_s, load
+  sign extension) and of the encoder (extend_s opcode) are each caught.
+  Corner raised: memory.grow may fail in a real engine at any time; WasmSub
+  stays deterministic and no theorem may depend on a grow succeeding.
+- `theories/WasmPrims.v`: `f_strcmp` (byte loop), `strcmp_call`/`strcmp_str`:
+  calling it on two strings in memory returns `Order.str_cmp` as -1/0/1;
+  Print Assumptions closed. Convention used: `(ptr, len)` i32 pairs,
+  `bytes_at m p bs` (in bounds, ending below 2^32).
