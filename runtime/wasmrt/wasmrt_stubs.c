@@ -1,0 +1,421 @@
+/* C stubs binding the part of wasmtime's C API the Wasm backend's runtime
+   uses (TRUSTED: listed in research_notes/wasm_backend.md, "Trusted
+   surface"). Built against $WASMTIME_DIR (/opt/wasmtime in docker/wasmrt)
+   when dune sees that variable; otherwise every stub reports wasmtime
+   unavailable and nothing else here is compiled.
+
+   Objects:
+   - one engine per process (Cranelift, opt-level speed), made on first use
+     and never freed;
+   - a module: a custom block holding a wasmtime_module_t*, freed by its
+     finalizer;
+   - an instance: a custom block holding its own store (one store per
+     instance), the instance, and its exported memory "memory" if any; the
+     finalizer deletes the store (and with it the instance);
+   - a function: a custom block holding a wasmtime_func_t and its checked
+     signature (only i32/i64 parameters, at most one i32/i64 result). It is
+     only valid in its instance's store: the OCaml side (wasmrt.ml) keeps
+     the instance beside it and passes both.
+
+   Calls use wasmtime_func_call_unchecked, which is only sound when the
+   arguments match the function's type: ol_wasm_func checks the type once
+   (wasmtime_func_type) and records it, and ol_wasm_call writes exactly the
+   recorded kinds. A trap or any error returns None (a bail); the message is
+   kept for ol_wasm_last_error. Modules have no imports, so Wasm code never
+   calls back into OCaml; the OCaml runtime lock is held during calls (ticks
+   are short). */
+
+#include <string.h>
+#include <stdint.h>
+#include <caml/mlvalues.h>
+#include <caml/memory.h>
+#include <caml/alloc.h>
+#include <caml/custom.h>
+#include <caml/fail.h>
+
+#ifndef Val_none
+#define Val_none Val_int(0)
+#endif
+
+static char last_error[512] = "";
+
+/* last_error := what ^ msg (truncated) */
+static void set_error(const char *what, const char *msg, size_t len)
+{
+  size_t w = strlen(what);
+  if (w > 200) w = 200;
+  memcpy(last_error, what, w);
+  size_t room = sizeof(last_error) - 1 - w;
+  if (len > room) len = room;
+  memcpy(last_error + w, msg, len);
+  last_error[w + len] = 0;
+}
+
+/* a one-field block with tag [tag] holding v: Ok v (0), Error v (1), Some v (0) */
+static value block1(int tag, value v)
+{
+  CAMLparam1(v);
+  CAMLlocal1(r);
+  r = caml_alloc_small(1, tag);
+  Field(r, 0) = v;
+  CAMLreturn(r);
+}
+
+/* Error last_error */
+static value result_error_msg(void)
+{
+  CAMLparam0();
+  CAMLlocal1(s);
+  s = caml_copy_string(last_error);
+  CAMLreturn(block1(1, s));
+}
+
+/* unit -> string: the message of the last failed call */
+CAMLprim value ol_wasm_last_error(value unit)
+{
+  return caml_copy_string(last_error);
+}
+
+#ifdef HAVE_WASMTIME
+
+#include <wasmtime.h>
+
+/* the process's engine, made on first use */
+static wasm_engine_t *engine = NULL;
+
+static wasm_engine_t *get_engine(void)
+{
+  if (engine == NULL) {
+    wasm_config_t *cfg = wasm_config_new();
+    wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
+    engine = wasm_engine_new_with_config(cfg); /* takes cfg */
+  }
+  return engine;
+}
+
+/* records a wasmtime error's message, and frees the error */
+static void take_error(const char *what, wasmtime_error_t *err)
+{
+  wasm_byte_vec_t m;
+  wasmtime_error_message(err, &m);
+  set_error(what, m.data, m.size);
+  wasm_byte_vec_delete(&m);
+  wasmtime_error_delete(err);
+}
+
+/* records a trap's message, and frees the trap */
+static void take_trap(const char *what, wasm_trap_t *trap)
+{
+  wasm_byte_vec_t m;
+  wasm_trap_message(trap, &m);
+  set_error(what, m.data, m.size);
+  wasm_byte_vec_delete(&m);
+  wasm_trap_delete(trap);
+}
+
+/* ---- modules ---- */
+
+#define Module_val(v) (*((wasmtime_module_t **) Data_custom_val(v)))
+
+static void module_finalize(value v)
+{
+  if (Module_val(v) != NULL) { wasmtime_module_delete(Module_val(v)); Module_val(v) = NULL; }
+}
+
+static struct custom_operations module_ops = {
+  "ol.wasmrt.module", module_finalize, custom_compare_default, custom_hash_default,
+  custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default
+};
+
+static value alloc_module(wasmtime_module_t *m)
+{
+  value v = caml_alloc_custom(&module_ops, sizeof(wasmtime_module_t *), 0, 1);
+  Module_val(v) = m;
+  return v;
+}
+
+/* unit -> bool: built against wasmtime */
+CAMLprim value ol_wasm_available(value unit) { return Val_true; }
+
+/* unit -> string: wasmtime's version */
+CAMLprim value ol_wasm_version(value unit) { return caml_copy_string(WASMTIME_VERSION); }
+
+/* string (a Wasm binary) -> (module, string) result: validates and compiles */
+CAMLprim value ol_wasm_module_new(value bytes)
+{
+  CAMLparam1(bytes);
+  CAMLlocal1(m);
+  wasmtime_module_t *mod = NULL;
+  wasmtime_error_t *err =
+    wasmtime_module_new(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
+  if (err != NULL) { take_error("compile: ", err); CAMLreturn(result_error_msg()); }
+  m = alloc_module(mod);
+  CAMLreturn(block1(0, m));
+}
+
+/* module -> string option: the module's precompiled native artifact */
+CAMLprim value ol_wasm_module_serialize(value m)
+{
+  CAMLparam1(m);
+  CAMLlocal1(s);
+  wasm_byte_vec_t out;
+  wasmtime_error_t *err = wasmtime_module_serialize(Module_val(m), &out);
+  if (err != NULL) { take_error("serialize: ", err); CAMLreturn(Val_none); }
+  s = caml_alloc_initialized_string(out.size, out.data);
+  wasm_byte_vec_delete(&out);
+  CAMLreturn(block1(0, s));
+}
+
+/* string (an artifact ol_wasm_module_serialize made) -> (module, string)
+   result. wasmtime checks the artifact was made by this version with a
+   compatible configuration; it does not check the code itself, so the
+   cache's files are trusted (wasmrt.ml keys them by a digest of the Wasm
+   bytes and only reads what it wrote, see there). */
+CAMLprim value ol_wasm_module_deserialize(value bytes)
+{
+  CAMLparam1(bytes);
+  CAMLlocal1(m);
+  wasmtime_module_t *mod = NULL;
+  wasmtime_error_t *err =
+    wasmtime_module_deserialize(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
+  if (err != NULL) { take_error("deserialize: ", err); CAMLreturn(result_error_msg()); }
+  m = alloc_module(mod);
+  CAMLreturn(block1(0, m));
+}
+
+/* ---- instances ---- */
+
+typedef struct {
+  wasmtime_store_t *store;
+  wasmtime_context_t *ctx;
+  wasmtime_instance_t inst;
+  wasmtime_memory_t mem;
+  int has_mem;
+} inst_t;
+
+#define Inst_val(v) ((inst_t *) Data_custom_val(v))
+
+static void inst_finalize(value v)
+{
+  inst_t *i = Inst_val(v);
+  if (i->store != NULL) { wasmtime_store_delete(i->store); i->store = NULL; }
+}
+
+static struct custom_operations inst_ops = {
+  "ol.wasmrt.instance", inst_finalize, custom_compare_default, custom_hash_default,
+  custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default
+};
+
+/* module -> (instance, string) result: a new store, the module instantiated
+   in it with no imports, and its export "memory" if it has one */
+CAMLprim value ol_wasm_instantiate(value m)
+{
+  CAMLparam1(m);
+  CAMLlocal1(v);
+  wasmtime_store_t *store = wasmtime_store_new(get_engine(), NULL, NULL);
+  wasmtime_context_t *ctx = wasmtime_store_context(store);
+  wasmtime_instance_t inst;
+  wasm_trap_t *trap = NULL;
+  wasmtime_error_t *err = wasmtime_instance_new(ctx, Module_val(m), NULL, 0, &inst, &trap);
+  if (err != NULL) { take_error("instantiate: ", err); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
+  if (trap != NULL) { take_trap("instantiate (start trapped): ", trap); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
+  v = caml_alloc_custom(&inst_ops, sizeof(inst_t), 0, 1);
+  inst_t *i = Inst_val(v);
+  i->store = store;
+  i->ctx = ctx;
+  i->inst = inst;
+  i->has_mem = 0;
+  wasmtime_extern_t item;
+  if (wasmtime_instance_export_get(ctx, &inst, "memory", 6, &item)) {
+    if (item.kind == WASMTIME_EXTERN_MEMORY) { i->mem = item.of.memory; i->has_mem = 1; }
+    else wasmtime_extern_delete(&item);
+  }
+  CAMLreturn(block1(0, v));
+}
+
+/* ---- functions ---- */
+
+#define MAXP 8
+typedef struct {
+  wasmtime_func_t f;
+  int np, nr;
+  char pk[MAXP]; /* 'i' (i32) or 'I' (i64) per parameter */
+  char rk;       /* the result's kind, if nr = 1 */
+} fn_t;
+
+#define Fn_val(v) ((fn_t *) Data_custom_val(v))
+
+static struct custom_operations fn_ops = {
+  "ol.wasmrt.func", custom_finalize_default, custom_compare_default, custom_hash_default,
+  custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default
+};
+
+static int kind_char(const wasm_valtype_t *t)
+{
+  switch (wasm_valtype_kind(t)) {
+  case WASM_I32: return 'i';
+  case WASM_I64: return 'I';
+  default: return 0;
+  }
+}
+
+/* instance -> name -> signature -> (func, string) result. The signature is
+   the parameter kinds, a colon, and the result kind (at most one): 'i' for
+   i32 and 'I' for i64, e.g. "i:" for setup(i32), ":i" for tick() -> i32.
+   The export must be a function of exactly that type. */
+CAMLprim value ol_wasm_func(value vi, value name, value sig)
+{
+  CAMLparam3(vi, name, sig);
+  CAMLlocal1(v);
+  inst_t *i = Inst_val(vi);
+  wasmtime_extern_t item;
+  if (i->store == NULL) { set_error("func: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
+  if (!wasmtime_instance_export_get(i->ctx, &i->inst, String_val(name), caml_string_length(name), &item)) {
+    set_error("func: no export ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  if (item.kind != WASMTIME_EXTERN_FUNC) {
+    wasmtime_extern_delete(&item);
+    set_error("func: not a function: ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  wasm_functype_t *ty = wasmtime_func_type(i->ctx, &item.of.func);
+  const wasm_valtype_vec_t *ps = wasm_functype_params(ty);
+  const wasm_valtype_vec_t *rs = wasm_functype_results(ty);
+  char want[2 * MAXP + 4], got[2 * MAXP + 4];
+  size_t n = 0;
+  int ok = ps->size <= MAXP && rs->size <= 1;
+  for (size_t k = 0; ok && k < ps->size; k++) { int c = kind_char(ps->data[k]); if (!c) ok = 0; else got[n++] = (char) c; }
+  got[n++] = ':';
+  for (size_t k = 0; ok && k < rs->size; k++) { int c = kind_char(rs->data[k]); if (!c) ok = 0; else got[n++] = (char) c; }
+  got[n] = 0;
+  size_t sl = caml_string_length(sig);
+  if (sl >= sizeof(want)) ok = 0; else { memcpy(want, String_val(sig), sl); want[sl] = 0; }
+  if (!ok || strcmp(want, got) != 0) {
+    wasm_functype_delete(ty);
+    set_error("func: signature differs: ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  v = caml_alloc_custom(&fn_ops, sizeof(fn_t), 0, 1);
+  fn_t *f = Fn_val(v);
+  f->f = item.of.func;
+  f->np = (int) ps->size;
+  f->nr = (int) rs->size;
+  for (int k = 0; k < f->np; k++) f->pk[k] = got[k];
+  f->rk = f->nr ? got[f->np + 1] : 0;
+  wasm_functype_delete(ty);
+  CAMLreturn(block1(0, v));
+}
+
+/* instance -> func -> int array -> int option: calls the function (of that
+   instance) with the arguments, as many as it has parameters (an i32
+   parameter gets the argument's low 32 bits). Some result (Some 0 when it
+   has none; an i64 result outside OCaml's int range is None), or None when
+   it trapped or failed. */
+CAMLprim value ol_wasm_call(value vi, value vf, value args)
+{
+  inst_t *i = Inst_val(vi);
+  fn_t *f = Fn_val(vf);
+  wasmtime_val_raw_t raw[MAXP];
+  if (i->store == NULL || (int) Wosize_val(args) != f->np) { set_error("call: ", "bad arguments", 13); return Val_none; }
+  for (int k = 0; k < MAXP; k++) raw[k].i64 = 0;
+  for (int k = 0; k < f->np; k++) {
+    if (f->pk[k] == 'i') raw[k].i32 = (int32_t) Long_val(Field(args, k));
+    else raw[k].i64 = (int64_t) Long_val(Field(args, k));
+  }
+  wasm_trap_t *trap = NULL;
+  wasmtime_error_t *err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, MAXP, &trap);
+  if (err != NULL) { take_error("call: ", err); return Val_none; }
+  if (trap != NULL) { take_trap("trap: ", trap); return Val_none; }
+  intnat r = 0;
+  if (f->nr == 1) {
+    if (f->rk == 'i') r = (intnat) raw[0].i32;
+    else {
+      int64_t x = raw[0].i64;
+      if (x < (int64_t) Min_long || x > (int64_t) Max_long) { set_error("call: ", "i64 result out of range", 23); return Val_none; }
+      r = (intnat) x;
+    }
+  }
+  return block1(0, Val_long(r));
+}
+
+/* ---- memory ---- */
+
+/* the instance's memory and its size in bytes (NULL and 0 without one) */
+static uint8_t *mem_data(inst_t *i, size_t *size)
+{
+  if (i->store == NULL || !i->has_mem) { *size = 0; return NULL; }
+  *size = wasmtime_memory_data_size(i->ctx, &i->mem);
+  return wasmtime_memory_data(i->ctx, &i->mem);
+}
+
+/* instance -> int: the memory's size in bytes (0 without one) */
+CAMLprim value ol_wasm_mem_size(value vi)
+{
+  size_t n;
+  mem_data(Inst_val(vi), &n);
+  return Val_long(n);
+}
+
+/* instance -> int -> int: the byte at an address, or -1 outside memory */
+CAMLprim value ol_wasm_mem_get(value vi, value va)
+{
+  size_t n;
+  uint8_t *d = mem_data(Inst_val(vi), &n);
+  intnat a = Long_val(va);
+  if (d == NULL || a < 0 || (uintnat) a >= n) return Val_long(-1);
+  return Val_long(d[a]);
+}
+
+/* instance -> pos -> len -> string option: a copy of [pos, pos+len), None if
+   any of it is outside memory */
+CAMLprim value ol_wasm_mem_read(value vi, value vp, value vl)
+{
+  CAMLparam3(vi, vp, vl);
+  CAMLlocal1(s);
+  size_t n;
+  uint8_t *d = mem_data(Inst_val(vi), &n);
+  intnat p = Long_val(vp), l = Long_val(vl);
+  if (d == NULL || p < 0 || l < 0 || (uintnat) p > n || (uintnat) l > n - (uintnat) p) CAMLreturn(Val_none);
+  s = caml_alloc_string(l);
+  d = mem_data(Inst_val(vi), &n); /* the OCaml allocation does not move it; read again anyway */
+  memcpy(Bytes_val(s), d + p, l);
+  CAMLreturn(block1(0, s));
+}
+
+/* instance -> pos -> string -> bool: writes the bytes at pos; false (and
+   nothing written) if any of them would fall outside memory */
+CAMLprim value ol_wasm_mem_write(value vi, value vp, value s)
+{
+  size_t n;
+  uint8_t *d = mem_data(Inst_val(vi), &n);
+  intnat p = Long_val(vp);
+  size_t l = caml_string_length(s);
+  if (d == NULL || p < 0 || (uintnat) p > n || l > n - (uintnat) p) return Val_false;
+  memcpy(d + p, String_val(s), l);
+  return Val_true;
+}
+
+#else /* no wasmtime: every entry point says so */
+
+static value unavailable_error(void)
+{
+  static const char m[] = "wasmtime unavailable (built without WASMTIME_DIR; use the ol-dev:wasmrt image)";
+  set_error("", m, sizeof(m) - 1);
+  return result_error_msg();
+}
+
+CAMLprim value ol_wasm_available(value unit) { return Val_false; }
+CAMLprim value ol_wasm_version(value unit) { return caml_copy_string("none"); }
+CAMLprim value ol_wasm_module_new(value b) { return unavailable_error(); }
+CAMLprim value ol_wasm_module_serialize(value m) { return Val_none; }
+CAMLprim value ol_wasm_module_deserialize(value b) { return unavailable_error(); }
+CAMLprim value ol_wasm_instantiate(value m) { return unavailable_error(); }
+CAMLprim value ol_wasm_func(value i, value n, value s) { return unavailable_error(); }
+CAMLprim value ol_wasm_call(value i, value f, value a) { return Val_none; }
+CAMLprim value ol_wasm_mem_size(value i) { return Val_long(0); }
+CAMLprim value ol_wasm_mem_get(value i, value a) { return Val_long(-1); }
+CAMLprim value ol_wasm_mem_read(value i, value p, value l) { return Val_none; }
+CAMLprim value ol_wasm_mem_write(value i, value p, value s) { return Val_false; }
+
+#endif

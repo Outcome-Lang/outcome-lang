@@ -1,0 +1,65 @@
+(* OCaml side of the wasmtime bindings (TRUSTED; see wasmrt.mli and
+   research_notes/wasm_backend.md, "Trusted surface"). The C stubs are in
+   wasmrt_stubs.c; this file adds only the on-disk cache of compiled
+   modules and keeps each function beside its instance. *)
+
+type modl
+type inst
+type fn
+type func = { i : inst; f : fn }
+
+external available_ : unit -> bool = "ol_wasm_available"
+external version_ : unit -> string = "ol_wasm_version"
+external last_error : unit -> string = "ol_wasm_last_error"
+external module_new : string -> (modl, string) result = "ol_wasm_module_new"
+external module_serialize : modl -> string option = "ol_wasm_module_serialize"
+external module_deserialize : string -> (modl, string) result = "ol_wasm_module_deserialize"
+external instantiate : modl -> (inst, string) result = "ol_wasm_instantiate"
+external func_ : inst -> string -> string -> (fn, string) result = "ol_wasm_func"
+external call_ : inst -> fn -> int array -> int option = "ol_wasm_call"
+external mem_size : inst -> int = "ol_wasm_mem_size"
+external get_byte : inst -> int -> int = "ol_wasm_mem_get" [@@noalloc]
+external read : inst -> int -> int -> string option = "ol_wasm_mem_read"
+external write : inst -> int -> string -> bool = "ol_wasm_mem_write" [@@noalloc]
+
+let available = available_ ()
+let version = version_ ()
+
+let read_file f =
+  let ic = open_in_bin f in
+  Fun.protect ~finally:(fun () -> close_in ic) (fun () -> really_input_string ic (in_channel_length ic))
+
+(* writes [s] to [f] through a temporary file and a rename, so a reader never
+   sees a partial file *)
+let write_file_atomic f s =
+  let tmp = Printf.sprintf "%s.%d.tmp" f (Unix.getpid ()) in
+  let oc = open_out_bin tmp in
+  output_string oc s;
+  close_out oc;
+  Unix.rename tmp f
+
+let compile ?cache_dir bytes =
+  match cache_dir with
+  | None -> module_new bytes
+  | Some dir ->
+      let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed\n" ^ bytes)) in
+      let path = Filename.concat dir (key ^ ".cwasm") in
+      let cached = if Sys.file_exists path then (match module_deserialize (read_file path) with Ok m -> Some m | Error _ -> None) else None in
+      (match cached with
+       | Some m -> Ok m
+       | None -> (
+           match module_new bytes with
+           | Error e -> Error e
+           | Ok m ->
+               (match module_serialize m with
+                | Some art -> (
+                    try
+                      (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+                      write_file_atomic path art
+                    with Sys_error _ | Unix.Unix_error _ -> () (* no cache, same module *))
+                | None -> ());
+               Ok m))
+
+let func i name sg = match func_ i name sg with Ok f -> Ok { i; f } | Error e -> Error e
+
+let call { i; f } args = call_ i f args
