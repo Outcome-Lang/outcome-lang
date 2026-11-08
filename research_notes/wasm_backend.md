@@ -560,11 +560,38 @@ So the boundary around todo-post's step went from about 1.8 µs to about
 writing the 136-byte image (~100 ns: seven relations, zeroing, three
 facts), decoding the results into OCaml values (~85 ns: allocation the
 proved consumer needs), two global accesses (~30 ns), the guard and the
-hook's own work. What would go further, each needing a change outside the
-host: the step setting global 0 itself (a second i32 parameter, the
-image's length: ABI change in `compile_carried`, saves the global
-write); a lazy delta in `cst_after` (theories); a value constructor for a
-byte slice (the page without its copy).
+hook's own work. The server piece stops here; what would go further needs
+a change outside the host, written up as proposals:
+
+- **P1, the step sets global 0 (compiler, Entry ABI).** `step(inputs,
+  len)`: a second i32 parameter, the image's length; the prologue sets
+  global 0 := `inputs + len` (with `alloc`'s check against the memory's
+  size and growth), so the host writes no global before the call (~15
+  ns). Together with exporting global 1 as "ctop" from `compile_carried`
+  itself (today appended by the host), the host's only module accesses per
+  step are the image write, the call and one read of global 1. Proof
+  impact: none on the proved tick; `compile_carried` is unproved.
+- **P2, a lazy delta in `cst_after` (theories: Carried, GirServer).**
+  Today the step's adds and dels are `db`s that `cst_after` consumes at
+  once (`ist_after`/`ix_upd`, `tick_views`, `tick_kok`), so the host must
+  decode them into OCaml values inside the step hook. A delta abstraction
+  (a record of the delta's relations with an accessor per relation, its
+  meaning `rows_of r adds`) would let the commit path read only the
+  relations it touches (the index update and the views of the relations
+  that changed; SQLite persistence later), and the host hand over a view
+  valid until the next step (the lifetime rule already stated). The
+  theorems (`cst_after_spec`, `gst_tick_spec`) would be restated over the
+  accessor; the decode would then cost what is read.
+- **P3, a byte-slice value (theories: the value type).** A `VStr` holds an
+  OCaml string, so a 70 KB page is copied out of the memory (and
+  allocated in the major heap) before the socket write. A value
+  constructor for an immutable byte slice (equal to `VStr` of its bytes in
+  every semantics) would let the response body stay in the instance's
+  memory until written, under the same lifetime rule (it must be written
+  or copied before the next step). Every primitive on strings would need a
+  case for it, or a normalisation at the boundary of the proved code; the
+  cheapest form is a server-only response path that recognises the slice
+  and is otherwise invisible to the semantics.
 
 After these changes (b2e174f), same loaded machine. Module-only step
 (`OL_WASM_PROF=1`) and the suite's timed tick, benchq headless 2 cores,
