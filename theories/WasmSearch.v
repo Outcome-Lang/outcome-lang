@@ -452,3 +452,114 @@ Section KCmp.
         cbn; reflexivity.
   Qed.
 End KCmp.
+
+(** ** The row tests *)
+
+Ltac gk0 := repeat (progress (
+  cbn [seq step exec_basic as_t eval_rel eval_bin bool_val set_val typeof vt_eqb
+       block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app Nat.eqb Nat.leb
+       Datatypes.length firstn];
+  repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+  repeat match goal with H : nth_error _ _ = Some _ |- _ => rewrite H end)).
+
+(** Row [mid]'s address into local [kx]. *)
+Definition raddr_set (rs : Z) (kmid kx : nat) : list instr :=
+  [ILocalGet 0; ILocalGet kmid; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalSet kx].
+
+Lemma raddr_spec : forall M G L gs m p rs mid kmid kx x0,
+  nth_error L 0 = Some (V32 p) -> nth_error L kmid = Some (V32 (Z.of_nat mid)) -> nth_error L kx = Some (V32 x0) ->
+  0 <= p -> 0 <= rs -> Z.of_nat mid < 2 ^ 32 -> p + Z.of_nat mid * rs + rs < 2 ^ 32 ->
+  seq (step M (exec G M)) (raddr_set rs kmid kx) (mk_state L gs m) [] =
+  ONormal (mk_state (upd L kx (V32 (p + Z.of_nat mid * rs))) gs m) [].
+Proof.
+  intros M G L gs m p rs mid kmid kx x0 H0 Hm Hx Hp Hrs Hmid Hfit.
+  assert (W0 : wrap I32 p = p) by (apply wrap_small; nia).
+  assert (W4 : wrap I32 (Z.of_nat mid) = Z.of_nat mid) by (apply wrap_small; lia).
+  assert (W1 : wrap I32 rs = rs) by (apply wrap_small; nia).
+  assert (W2 : wrap I32 (Z.of_nat mid * rs) = Z.of_nat mid * rs) by (apply wrap_small; nia).
+  assert (W3 : wrap I32 (p + Z.of_nat mid * rs) = p + Z.of_nat mid * rs) by (apply wrap_small; nia).
+  unfold raddr_set. gk0.
+  rewrite (set_val_upd L kx _ (V32 x0) Hx) by reflexivity. gk0. reflexivity.
+Qed.
+
+Lemma rel_le_c : forall c, eval_rel I64 RLeS (wrap I64 (cmp_int c)) (wrap I64 0) = match c with Gt => false | _ => true end.
+Proof. intros []; reflexivity. Qed.
+
+Definition rbs_test (np : nat) (ts : list gty) : list instr :=
+  raddr_set (Z.of_N (msize (YT ts))) (np + 2) (np + 3) ++ [cmpb 1 (np + 3) 2 (np + 4) ts; IConst I64 0; IRel I64 RLtS].
+
+Definition pbs_test (np : nat) (t0 : gty) (rs : Z) (upper : bool) : list instr :=
+  raddr_set rs (np + 2) (np + 3) ++
+  [kcmpb 1 (np + 3) 2 (np + 4) t0 (up (galign t0) 0); IConst I64 0; IRel I64 (if upper then RLeS else RLtS)].
+
+Lemma rbs_hb : forall M F L gs m hp p pk mid a z np ts xs y,
+  nth_error (wm_funcs M) 1 = Some f_strcmp -> forallb flat_col ts = true ->
+  (hp <= mem_size m)%N -> (hp < 2 ^ 32)%N -> (N.to_nat hp + 3 <= F)%nat -> (3 <= np)%nat ->
+  nth_error L 0 = Some (V32 p) -> nth_error L 2 = Some (V32 pk) ->
+  nth_error L (np + 2) = Some (V32 (Z.of_nat mid)) ->
+  nth_error L (np + 3) = Some (V32 a) -> nth_error L (np + 4) = Some (V32 z) ->
+  0 <= p -> p + Z.of_nat mid * Z.of_N (msize (YT ts)) + Z.of_N (msize (YT ts)) <= Z.of_N hp ->
+  0 <= pk < 2 ^ 32 ->
+  flds (rmem (mem_bytes m) hp) ts (Z.to_N (p + Z.of_nat mid * Z.of_N (msize (YT ts)))) 0 xs ->
+  flds (rmem (mem_bytes m) hp) ts (Z.to_N pk) 0 y ->
+  exists a' z', seq (step M (exec F M)) (rbs_test np ts) (mk_state L gs m) [] =
+    ONormal (mk_state (upd (upd L (np + 3) (V32 a')) (np + 4) (V32 z')) gs m)
+      [V32 (if row_below (GT y) (GT xs) then 1 else 0)].
+Proof.
+  intros M F L gs m hp p pk mid a z np ts xs y Hstr Hts Hlim H32 HF Hnp H0 H2 Hm Ha Hz Hp Hfit Hpk Fx Fy.
+  set (rs := Z.of_N (msize (YT ts))) in *.
+  set (pa := p + Z.of_nat mid * rs) in *.
+  unfold rbs_test. rewrite seq_app.
+  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp ltac:(unfold rs; lia) ltac:(lia)).
+  fold pa. cbn [seq].
+  destruct F as [|F1]; [lia |].
+  assert (Hlok : lok (np + 3) 2 (np + 4) pa pk (upd L (np + 3) (V32 pa))).
+  { split; [eapply nth_upd_eq; exact Ha |]. split; [rewrite nth_upd_ne by lia; exact H2 |].
+    exists z. rewrite nth_upd_ne by lia. exact Hz. }
+  destruct (cmpb_spec M 1 (np + 3) 2 (np + 4) F1 Hstr ltac:(lia) ltac:(lia) pa pk m gs hp
+              ltac:(unfold pa, rs in *; nia) Hpk Hlim H32 ltac:(lia) ts _ xs y [] Hlok Hts Fx Fy)
+    as [u [w [z' [Du [Dw E]]]]].
+  rewrite E. exists pa, z'.
+  cbn [seq step exec_basic mkval as_t bool_val].
+  unfold row_below. rewrite (row_cmp_decs xs y u w Du Dw).
+  rewrite rel_lt_c. destruct (vals_cmp u w); reflexivity.
+Qed.
+
+Lemma rflat_key_len : forall m lim t ws k, flat_key t = true -> rflat m lim t ws k -> List.length ws = nflat t.
+Proof.
+  intros m lim t ws k Ht H. destruct t; try discriminate;
+    destruct ws as [|[] [|[] [|]]]; destruct k; cbn [rflat] in H; try contradiction; reflexivity.
+Qed.
+
+Lemma pbs_hb : forall M F L gs m hp p mid a z np t0 rs upper ws k x0 xs,
+  nth_error (wm_funcs M) 1 = Some f_strcmp -> flat_key t0 = true ->
+  (hp <= mem_size m)%N -> (hp < 2 ^ 32)%N -> (N.to_nat hp + 3 <= F)%nat ->
+  nth_error L 0 = Some (V32 p) -> nth_error L (np + 2) = Some (V32 (Z.of_nat mid)) ->
+  nth_error L (np + 3) = Some (V32 a) -> nth_error L (np + 4) = Some (V32 z) ->
+  (forall i w, nth_error ws i = Some w -> nth_error L (2 + i) = Some w) -> (2 + List.length ws <= np)%nat ->
+  0 <= p -> 0 <= rs -> p + Z.of_nat mid * rs + rs <= Z.of_N hp ->
+  rmem (mem_bytes m) hp t0 (Z.to_N (p + Z.of_nat mid * rs) + up (galign t0) 0) x0 ->
+  rflat (mem_bytes m) hp t0 ws k ->
+  exists a' z', seq (step M (exec F M)) (pbs_test np t0 rs upper) (mk_state L gs m) [] =
+    ONormal (mk_state (upd (upd L (np + 3) (V32 a')) (np + 4) (V32 z')) gs m)
+      [V32 (if first_below upper k (GT (x0 :: xs)) then 1 else 0)].
+Proof.
+  intros M F L gs m hp p mid a z np t0 rs upper ws k x0 xs Hstr Ht Hlim H32 HF H0 Hm Ha Hz Hk Hnp Hp Hrs Hfit Hx Hkey.
+  set (pa := p + Z.of_nat mid * rs) in *.
+  unfold pbs_test. rewrite seq_app.
+  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp Hrs ltac:(lia)).
+  fold pa. cbn [seq].
+  destruct F as [|F1]; [lia |].
+  assert (Hpa : 0 <= pa < 2 ^ 32) by (unfold pa in *; nia).
+  destruct (kcmpb_spec M 1 (np + 3) 2 (np + 4) F1 Hstr pa m gs hp Hpa Hlim H32 ltac:(lia) t0 _
+              (upd L (np + 3) (V32 pa)) x0 ws k [] Ht ltac:(eapply nth_upd_eq; exact Ha)
+              ltac:(exists z; rewrite nth_upd_ne by lia; exact Hz)
+              ltac:(intros i w Ew; rewrite nth_upd_ne;
+                    [apply Hk; exact Ew | assert (i < List.length ws)%nat by (apply nth_error_Some; congruence); lia])
+              Hx Hkey)
+    as [u [w [z' [Du [Dw E]]]]].
+  rewrite E. exists pa, z'.
+  cbn [seq step exec_basic mkval as_t bool_val first_below].
+  rewrite Du, Dw.
+  destruct upper; [rewrite rel_le_c | rewrite rel_lt_c]; destruct (value_cmp u w); reflexivity.
+Qed.
