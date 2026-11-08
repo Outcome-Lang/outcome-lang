@@ -2067,6 +2067,36 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 4 (`codex-wasm-carried`), ownership checkpoint:
+  - `GirWasmCarriedOwn.v` adds `cown sts rows m lim` and `cinv_owned`.
+    The old `cinv` and all frozen simulation statements are unchanged.
+    `cown` includes `cfoot`, every reserved capacity avoiding the header
+    region, pairwise-disjoint reserved capacities, and each other table's
+    `ctabF` excluding the entire writable capacity. Shared read-only string
+    payloads are allowed. The inserting table's own payload exclusion is
+    still the separate `ins_payloads_out` premise of `pins_pre`.
+  - Closed: `ctab_header_bound`, `ctab_buffer_bound`, `cbuf_same`,
+    `cend_same`, `cown_mono`, `cinv_owned_write`, `cinv_owned_reset`,
+    `cinv_owned_keep_all`, `ctabF_union_write`, `tab_ty_yfree`,
+    `pins_post_other_table`, `cown_counts`, `cinv_owned_counts`.
+    All 13 `Print Assumptions` reports say "Closed under the global
+    context". `pins_post_other_table` takes the named `pins_post` effect,
+    `cown` at old hp, flat schemas, and distinct valid indices; it produces
+    the same other-table rows at the post-call arena bound. It does NOT
+    assert ownership of the newly inserted table or saved output views.
+  - `cinv_owned_keep_all` preserves ownership supplied at hp when global 1
+    becomes hp. It does not manufacture disjointness from old `cinv`.
+    Generic `cload` can install a duplicated array result in two headers;
+    `load_sound_foot` establishes the header footprint only. Establishing
+    `cown` for the particular `genh` load still requires allocation/view
+    provenance for its separate `PArr` results. This is an open subitem of
+    (a), not a claimed load-ownership theorem.
+  - Next: finish/check the string scan, then mutation-aware tuple simulation
+    and value-preserving epilogue. Items (c)-(e) remain open: no
+    `step_sound`, carried Wasm gst kind, or Wasm tick composition yet.
+    The insertion instance remains a named obligation, not an axiom.
+    No compiler, runtime, default, frozen theorem, or other agent's proof
+    file changed; shared edits are `_CoqProject` and these notes.
 - Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
   - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
     `_CoqProject` and checked it. `counts_pro_wp` is an exact operational

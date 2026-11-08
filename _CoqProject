@@ -146,6 +146,7 @@ theories/GirWasmCarriedLoad.v
 theories/GirWasmCarriedGen.v
 theories/GirWasmCarriedLib.v
 theories/GirWasmCarriedIns.v
+theories/GirWasmCarriedOwn.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
