@@ -9148,6 +9148,10 @@ val put_bytes : int -> Big_int_Z.big_int list -> instr list
 
 val escape_fn : func
 
+val lower_fn : func
+
+val chars_fn : func
+
 val join_fn : func
 
 val strlen_fn : func

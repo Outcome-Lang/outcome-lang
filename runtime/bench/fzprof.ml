@@ -29,6 +29,16 @@ let int_of = function VInt n -> Zint.int_of_z n | _ -> -1
 let str_of = function VStr s -> s | _ -> ""
 let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None) (Server.db_of st)
 
+(* OL_GEN_KIND=w: the events whose Wasm step trapped (a bail, the tick
+   falls back), by kind *)
+let wasm_traps : (string, int) Hashtbl.t = Hashtbl.create 8
+let () =
+  at_exit (fun () ->
+    if Hashtbl.length wasm_traps > 0 then
+      Printf.printf "wasm steps trapped: %s
+"
+        (String.concat ", " (Hashtbl.fold (fun k n a -> Printf.sprintf "%s %d" k n :: a) wasm_traps [])))
+
 (* time spent per step, by kind of event *)
 let acc : (string, float array) Hashtbl.t = Hashtbl.create 8
 let parts = [| "tick"; "violations"; "persist+share"; "deliver" |]
@@ -291,7 +301,10 @@ let () =
      | None -> ());
     let g0 = Gc.quick_stat () in
     let t0 = Unix.gettimeofday () in
+    let traps0 = !Girwasm.traps in
     let r = run_tick kind inputs in
+    if !Girwasm.traps > traps0 then
+      Hashtbl.replace wasm_traps kind (1 + Option.value ~default:0 (Hashtbl.find_opt wasm_traps kind));
     let t0' = Unix.gettimeofday () in
     gc_add kind g0 (Gc.quick_stat ());
     verify kind inputs r;

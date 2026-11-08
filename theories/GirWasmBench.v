@@ -522,6 +522,42 @@ Definition escape_fn : func :=
          get i; i32 1; add32; set i; IBr 0])];
       get p; get n], c)).
 
+(** [Expr.lower]: ASCII A-Z to a-z, every other byte kept, into a new
+    string of the same length. *)
+Definition lower_fn : func :=
+  mkfn [I32; I32] [I32; I32] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (ch, c) := fresh_vt I32 c in
+    let (p, c) := fresh_vt I32 c in
+    ([get 1; ICall 0; set p; i32 0; set i;
+      IBlock None [ILoop None
+        [get i; get 1; IRel I32 RGeU; IBrIf 1;
+         get 0; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set ch;
+         get ch; i32 65; sub32; i32 26; IRel I32 RLtU;
+         IIf None [get ch; i32 32; add32; set ch] [];
+         get p; get i; add32; get ch; IStore I32 (Some P8) 0;
+         get i; i32 1; add32; set i; IBr 0]];
+      get p; get 1], c)).
+
+(** [OChars] ([Expr.chars_val]): the string's bytes, each a one-byte
+    string (pointing into the string itself, whose bytes are never
+    written), as a list built from the end. *)
+Definition chars_fn : func :=
+  mkfn [I32; I32] [I32] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    ([i32 0; set q; get 1; set i;
+      IBlock None [ILoop None
+        [get i; IEqz I32; IBrIf 1;
+         get i; i32 1; sub32; set i;
+         i32 (Z.of_N payload + 8); ICall 0; set k;
+         get k; get q; st32 0;
+         get k; get 0; get i; add32; st32 payload;
+         get k; i32 1; st32 (payload + 4);
+         get k; set q; IBr 0]];
+      get q], c)).
+
 (** [join] of a list of strings. *)
 Definition join_fn : func :=
   mkfn [I32] [I32; I32] (fun c =>
@@ -552,6 +588,8 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
              | (PMergeRows _ | PMinusRows _), [YV a; YV b] => option_map YL (join a b)
              | (PMergeRows _ | PMinusRows _), [YV a; YL b] => option_map YL (join a b)
              | (PMergeRows _ | PMinusRows _), [YL a; YV b] => option_map YL (join a b)
+             (* lists of joinable element types (e.g. one of them empty) *)
+             | PBin OEq, [YL a; YL b] => option_map (fun _ => YB) (join a b)
              | _, _ => prim_rt p ats
              end in
   do 'rt <- rt0;
@@ -573,6 +611,7 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PRowCmp _, [YT a; YT b] => if gty_eqb (YT a) (YT b) then Some (rt, cmp2_fn (YT a) false) else None
   | PRowEq, [YT a; YT b] => if gty_eqb (YT a) (YT b) then Some (rt, cmp2_fn (YT a) true) else None
   | PCmp, [a; _] => Some (rt, cmp2_fn a false)
+  | PBin OEq, [YL a; YL b] => do 't <- join a b; Some (rt, cmp2_fn (YL t) true)
   | PBin OEq, [a; _] => Some (rt, cmp2_fn a true)
   | PBin OConcat, [YS; YS] => Some (rt, concat_fn)
   | PUn OShow, [YI] => Some (rt, show_fn)
@@ -581,6 +620,8 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PToList, [YA te] => Some (YV te, arr_id_fn)
   | PInsRows _, [YRef r; (YL _ | YV _) as tl] => Some (YRef r, ins_fn tl r)
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
+  | PUn OLower, [YS] => Some (rt, lower_fn)
+  | PUn OChars, [YS] => Some (rt, chars_fn)
   | _, _ => None
   end.
 

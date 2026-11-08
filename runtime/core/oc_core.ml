@@ -38462,6 +38462,72 @@ let escape_fn =
         0) :: []))))))))))))) :: []))) :: ((get p) :: ((get n0) :: []))))))))))))))),
     c4))
 
+(** val lower_fn : func **)
+
+let lower_fn =
+  mkfn (I32 :: (I32 :: [])) (I32 :: (I32 :: [])) (fun c ->
+    let (i, c0) = fresh_vt I32 c in
+    let (ch, c1) = fresh_vt I32 c0 in
+    let (p, c2) = fresh_vt I32 c1 in
+    (((get (Stdlib.Int.succ 0)) :: ((ICall
+    0) :: ((set p) :: ((i32 Big_int_Z.zero_big_int) :: ((set i) :: ((IBlock
+    (None, ((ILoop (None, ((get i) :: ((get (Stdlib.Int.succ 0)) :: ((IRel
+    (I32, RGeU)) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((get 0) :: ((get i) :: (add32 :: ((ILoad (I32, (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: ((set ch) :: ((get ch) :: ((i32
+                                                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             Big_int_Z.unit_big_int))))))) :: (sub32 :: (
+    (i32 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: ((IRel
+    (I32, RLtU)) :: ((IIf0 (None,
+    ((get ch) :: ((i32 (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: (add32 :: (
+    (set ch) :: [])))),
+    [])) :: ((get p) :: ((get i) :: (add32 :: ((get ch) :: ((IStore (I32,
+    (Some P8),
+    Big_int_Z.zero_big_int)) :: ((get i) :: ((i32 Big_int_Z.unit_big_int) :: (add32 :: (
+    (set i) :: ((IBr
+    0) :: []))))))))))))))))))))))))))) :: []))) :: ((get p) :: ((get
+                                                                   (Stdlib.Int.succ
+                                                                   0)) :: [])))))))),
+    c2))
+
+(** val chars_fn : func **)
+
+let chars_fn =
+  mkfn (I32 :: (I32 :: [])) (I32 :: []) (fun c ->
+    let (i, c0) = fresh_vt I32 c in
+    let (q, c1) = fresh_vt I32 c0 in
+    let (k, c2) = fresh_vt I32 c1 in
+    (((i32 Big_int_Z.zero_big_int) :: ((set q) :: ((get (Stdlib.Int.succ 0)) :: (
+    (set i) :: ((IBlock (None, ((ILoop (None, ((get i) :: ((IEqz
+    I32) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((get i) :: ((i32 Big_int_Z.unit_big_int) :: (sub32 :: ((set i) :: (
+    (i32
+      (Z.add (Z.of_N payload) (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))) :: ((ICall
+    0) :: ((set k) :: ((get k) :: ((get q) :: ((st32 Big_int_Z.zero_big_int) :: (
+    (get k) :: ((get 0) :: ((get i) :: (add32 :: ((st32 payload) :: (
+    (get k) :: ((i32 Big_int_Z.unit_big_int) :: ((st32
+                                                   (N.add payload
+                                                     (Big_int_Z.mult_int_big_int 2
+                                                     (Big_int_Z.mult_int_big_int 2
+                                                     Big_int_Z.unit_big_int)))) :: (
+    (get k) :: ((set q) :: ((IBr
+    0) :: [])))))))))))))))))))))))))) :: []))) :: ((get q) :: [])))))), c2))
+
 (** val join_fn : func **)
 
 let join_fn =
@@ -38516,6 +38582,25 @@ let arr_id_fn =
 let bench_inst p ats =
   let rt0 =
     match p with
+    | PBin o ->
+      (match o with
+       | OEq ->
+         (match ats with
+          | [] -> prim_rt p ats
+          | g :: l0 ->
+            (match g with
+             | YL a ->
+               (match l0 with
+                | [] -> prim_rt p ats
+                | g0 :: l1 ->
+                  (match g0 with
+                   | YL b0 ->
+                     (match l1 with
+                      | [] -> option_map (fun _ -> YB) (join1 a b0)
+                      | _ :: _ -> prim_rt p ats)
+                   | _ -> prim_rt p ats))
+             | _ -> prim_rt p ats))
+       | _ -> prim_rt p ats)
     | PMergeRows _ ->
       (match ats with
        | [] -> prim_rt p ats
@@ -38630,6 +38715,26 @@ let bench_inst p ats =
                      | _ :: _ -> None)
                   | _ -> None)
                | _ -> None))
+         | OChars ->
+           (match ats with
+            | [] -> None
+            | g :: l0 ->
+              (match g with
+               | YS ->
+                 (match l0 with
+                  | [] -> Some (rt, chars_fn)
+                  | _ :: _ -> None)
+               | _ -> None))
+         | OLower ->
+           (match ats with
+            | [] -> None
+            | g :: l0 ->
+              (match g with
+               | YS ->
+                 (match l0 with
+                  | [] -> Some (rt, lower_fn)
+                  | _ :: _ -> None)
+               | _ -> None))
          | _ -> None)
       | PBin o ->
         (match o with
@@ -38637,12 +38742,30 @@ let bench_inst p ats =
            (match ats with
             | [] -> None
             | a :: l0 ->
-              (match l0 with
-               | [] -> None
-               | _ :: l1 ->
-                 (match l1 with
-                  | [] -> Some (rt, (cmp2_fn a true))
-                  | _ :: _ -> None)))
+              (match a with
+               | YL a0 ->
+                 (match l0 with
+                  | [] -> None
+                  | g :: l1 ->
+                    (match g with
+                     | YL b0 ->
+                       (match l1 with
+                        | [] ->
+                          (match join1 a0 b0 with
+                           | Some t0 -> Some (rt, (cmp2_fn (YL t0) true))
+                           | None -> None)
+                        | _ :: _ -> None)
+                     | _ ->
+                       (match l1 with
+                        | [] -> Some (rt, (cmp2_fn a true))
+                        | _ :: _ -> None)))
+               | _ ->
+                 (match l0 with
+                  | [] -> None
+                  | _ :: l1 ->
+                    (match l1 with
+                     | [] -> Some (rt, (cmp2_fn a true))
+                     | _ :: _ -> None))))
          | OConcat ->
            (match ats with
             | [] -> None
