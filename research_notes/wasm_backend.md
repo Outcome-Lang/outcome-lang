@@ -2563,9 +2563,87 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   `OL_GEN=check OL_GEN_KIND=w FZ_INCR=check`): with `OL_WASM_FUSE=0` and
   `=1`, 438 ticks each, all through the generated code, all equal to
   `tick`. Suite: every benchmark agrees, both settings, reload and chained.
-- **Next (handoff)**: rewrites 1-2 with `sfact`, then 3-4, then 7 with
-  `PGroupFold` (this piece names and owns it; check the primitives piece's
-  hash-grouping section on wasm-backend first). How to continue:
+- **Stage 1b: the page's seed (done: proved, closed, full tree builds).**
+  The fused page was still `"<ul>" ++ loop ++ "</ul>"`: the loop's text
+  copied twice more. `GirFuse.seed_rw`: a chain whose pieces start with a
+  constant `p` and then a loop that appends to an accumulator started at
+  `""` (`abody`: the body binds a value computed without the accumulator,
+  then `PAppend`s to it, reading it nowhere else) becomes the loop started
+  at `p`, with the rest of the chain appended by one `PAppend`
+  (`seed_rw_ok`, a refinement like the rest; `abody_eq`: such a body's
+  text does not depend on the accumulator; `seed_go` by induction on the
+  rounds). Gain within the noise of a loaded machine (two copies of 70 KB,
+  a few µs). Checked: every suite benchmark agrees with `OL_WASM_FUSE=0`
+  and `=1` (`check.sh`, the Rust suite's hashes, reload and chained), and
+  Friendzi's 438 ticks, both settings, all through the generated code and
+  all equal to `tick` (`fz.sh`).
+- **Rewrites 1-2 measured before proving them: no gain.**
+  `OL_WASM_FUSE_EXP` (girwasm.ml, measurement only, unsafe) strips, after
+  the pass, every `PSortPairs [x]`/`PSortRows [x]` (`s`) and every
+  `PMergeRows [PToList [XGlob _]; x]` (`m`): the most rewrites 1 and 2
+  could remove. todo-get-1000 agrees under `OL_GEN=check` with either, and
+  takes the same time (benchq headless 2 cores, two Rocq builds of other
+  agents running, µs, rounds interleaved): on 152/139/166, `s`
+  182/141/166, `m` 206/209/156, `sm` 195/156/153. The sorted check of the
+  1000 pairs is a monomorphic compare a pair and the merges are of one row
+  (items and response have one row per request); what the collect costs
+  is building the pairs, `group_code`'s tuples and cells, the per-row
+  strings and the view's lists, which only 3-4 remove. So 1-2 were not
+  built: their value is as the sortedness facts that 3 needs, and those
+  can be checks instead (below).
+- **Kill bar 1: not met.** After 6 (with the seed) the step is 0.72 of
+  the unfused one (7 interleaved rounds, medians: off 249, on 180 µs,
+  same load as above), about 132 µs against the quiet machine's 183; 1-2
+  would not change it (above). Per the design: stop and report.
+- **Upper bound of 3-4, measured: about 35-37 µs quiet.**
+  `OL_WASM_FUSE_EXP=fd` replaces app's step definitions by hand with the
+  design's target shape (`exp_app` in girwasm.ml, app-specific, indices
+  hard-coded): `response` as one scan of the requests that, for each GET
+  "/" request, writes the page in one loop over the todos
+  (`XRange 0 (PLen T_todo) "<ul>"` with `PAppend` of the row's pieces,
+  then `"</ul>"`), and `items` dead (`PArr [XNil]`); no tick lookup.
+  `OL_GEN=check` agrees (todo-get-10 and -1000, `exp1.sh`). Same 7
+  rounds: medians off 249, on 180, `fd` 47.6 µs; per-round `fd`/off
+  0.11-0.26, median 0.20: about 37 µs quiet. So rewrites 3-4 would take
+  todo-get-1000 from ~132 to ~37 µs (3.6x), but by themselves not under
+  the second bar (30 µs); the design's 20-25 µs assumed the per-row cost
+  of the fused loop at the handwritten module's level. What remains is
+  the loop itself (the rest of the step is 0.2 µs, "Measured split"):
+  per row the checked `PGet`, two checked subtractions for the index, the
+  `PAppend` call (reserve, the end-of-arena test, pieces, digits, escape).
+  The profiling variants (`fde` title unescaped, `fdn` no number, `fdg`
+  no index arithmetic) were inside the noise (two Rocq builds running);
+  they need a quiet machine. The scan compile case (proposal below) and
+  `PAppend` inline in `cprim0` are the two items the design names for the
+  rest.
+- **Rewrite 7 / `PGroupFold`**: the primitives piece's hash grouping has
+  not landed on wasm-backend (`PSortPairs` still "no" in its table);
+  not started, being after the kill bar.
+- **Next (handoff)**: a decision for the coordinator/user: the first bar
+  failed, and 3-4's measured bound (~37 µs, 3.6x on todo-get-1000) is
+  above the second bar without the compile-side items. If 3-4 go ahead,
+  the plan below is the cheaper proof; then 7 with `PGroupFold` (this
+  piece names and owns it). How to continue:
+  - 3-4 with run-time checks instead of `facts_ok`: the fused definition
+    is `XIf check fast orig`, `check` a loop of integer compares that the
+    inner scan's key column is strictly increasing over its table and the
+    outer scan's group key strictly increasing over its passing rows
+    (O(rows), ~0.5 ns a row). Then no hypothesis is added to
+    `gen_run_spec`/`genh_inplace_spec`, no facts are threaded per global
+    and `Static.reach_keys` is not needed; the proof is `check = true ->
+    fast` refines `orig`. Its pieces: (i) a syntactic class `prep k e`
+    (with the accumulator at local `k`, `e` returns its emissions in front
+    of the accumulator, independent of it: `XVar k`, `XCons h t`, `XIf`,
+    `XLet`, `XWith` passing local `k` through, `XRange lo hi (XVar k) b`
+    with `prep 1 b`), so a scan's emissions are the concatenation of each
+    round's in index order (the `abody_eq`/`seed_go` pattern of stage 1b
+    generalized from strings to lists); (ii) under `check`, the pairs are
+    strictly `pair_cmp`-sorted, so `sort_dedup` is the identity and
+    `GirProof.gfold_spec` gives one group per passing outer row; (iii) the
+    view's two readers (the `items` scan and the anti-join `not items`)
+    merged by `gmerge` of two sorted lists with disjoint keys equal the
+    fused scan in request order; (iv) the dead definition: `items` in the
+    total fragment.
   - Where: `theories/GirFuse.v`. `fz` applies `rw` at each primitive node
     bottom-up; new rewrites go in `rw` (or in a pass before `fz` that
     needs the globals' facts, for 1-2: `fuse_prog` then threads a list of
@@ -2583,3 +2661,50 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `eq_refl`, not `E`).
   - Tools: `bench/fusionvar/check.sh` (agreement), `ab.sh` (A/B timing),
     `fz.sh` (Friendzi), `prof.sh` (the split).
+
+### The scan compile case (proposal for the compiler piece, agent A)
+
+Not built: `cexp` is the compiler piece's. Every scan GirGen makes, and
+every loop the fusion pass makes, reads a table row by row with an inline
+`PGet` (GirWasm.v, `cprim0`'s `PGet, [YA te; YI]` case) that checks
+`0 <= i < count` on every row, and the fused loops compute the index
+`count - 1 - k` with two checked subtractions (`int_op OSub`: a range check
+each). Inside such a loop the index is in range by construction, so the
+checks can go to the loop's head.
+
+**Shape** (all three occur: GirGen's `cg_plan` scans, `GirFuse.join_loop`,
+the design's fused response):
+```
+XRange lo hi i (XLet (XPrim PGet [t; idx]) b)
+  t   = XGlob g, or XVar (S (S j)) where the range's own environment has the
+        table at XVar j (join_loop: the array bound just outside, XVar 2
+        in the body)
+  hi  = XPrim PLen [t0]                 (t0 = t seen from outside the range)
+      | XLet k (XPrim (PBsearch n u) [t0; XVar 0])   (cand_range's bounds)
+  lo  = XConst (GI z) with 0 <= z       | the same PBsearch form
+  idx = XVar 0                                              (forward scan)
+      | PBin OSub [PBin OSub [XPrim PLen [t]; XConst (GI 1)]; XVar 0]
+                                                            (backward scan)
+  b   contains no PInsRows (the table is not updated in place in the loop)
+```
+**Code.** Before the loop: evaluate `t0` once into (ptr, count) (`coerce`
+for a carried table, as `view_args` does), evaluate `lo` and `hi` as
+today, and test `0 <= lo && hi <= count` (`hi = PLen t0` needs only the
+first test, a constant `lo` neither). If the test holds, run the loop
+with the body's `PGet` compiled as `ptr + idx * msize te` and a load
+(`load_at`), with `idx` as `k` or `count - 1 - k` in plain i64 arithmetic;
+otherwise run the loop as it is compiled today (the general case: it bails
+where the GIR does). Code size: the body twice; restricting the fast form
+to bodies under a size bound keeps that small.
+
+**Proof (sim case).** The loop invariant adds `lo <= k < hi <= count <=
+2^31` to the general case's: so `idx` is in `[0, count)`, `nth_error`
+of the table at `idx` exists (`get_psim`'s value), and `count - 1 - k` is
+in range, so `int_op OSub`'s two checks never fail (`in_range` of a value
+in `[0, 2^31)`) and equal the plain subtraction. `gbs`'s result is at most
+the table's length (both `PBsearch` forms), which gives `hi <= count`.
+The general branch is today's code with today's proof.
+
+**Expected gain**: two compares, a branch and two range checks a row,
+about 1-3 ns: 1-3 µs of todo-get-1000's fused loop (1000 rows), more on
+GirGen's nested scans (each inner row of every scan).

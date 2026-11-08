@@ -6,7 +6,7 @@
 cd /work
 S=runtime/_build/default/bench/suite.exe
 B=${ABX_BENCH:-todo-get-1000}
-for r in 1 2 3; do
+for r in $(seq 1 ${ABX_ROUNDS:-3}); do
   for f in 0 1; do
     printf "%s fuse=%s r%s: " $B $f $r
     OL_WASM_FUSE=$f OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w OL_WASM_PROF=1 timeout 300 $S bench $B 2>&1 | grep "wasm prof" | sed 's/.*steps, //'
