@@ -11,7 +11,9 @@
 //
 // and this file makes the DOM match them. It turns a click on a button, link,
 // checkbox or [data-click] element into click(kind, key) (a link with an href
-// is followed instead, unless it has data-click), and a form's submission into
+// is followed instead, unless it has data-click: in place when it leads to
+// this page with other query parameters or to a sibling instance's page, see
+// inPage below, else by the browser), and a form's submission into
 // submitted(kind, key) plus field(name, value) for each named field. A form with data-native is
 // left to the browser (a plain upload).
 // An element drawn with autofocus takes the focus when it appears.
@@ -395,7 +397,7 @@
     const t = e.target.closest("button, a, input[type=checkbox], input[type=radio], [data-click]");
     if (!t || !t._ol || !app.contains(t)) return;
     if (t.tagName === "A") {
-      if (t.hasAttribute("href") && !t.hasAttribute("data-click")) return; // a link: the browser follows it
+      if (t.hasAttribute("href") && !t.hasAttribute("data-click")) { if (inPage(t, e)) e.preventDefault(); return; } // a link: followed
       e.preventDefault();
     }
     if (t.tagName === "BUTTON" && t.form && t.type === "submit") return; // its form's submission follows
@@ -458,17 +460,61 @@
 
   // Where the program's files are: the root, or <meta name="ol-base" content="./"> for a
   // page served below it (an instance on Cloudflare: /i/NAME/).
-  const BASE = new URL((document.querySelector('meta[name="ol-base"]') || {}).content || "/", location.href);
+  const META = (document.querySelector('meta[name="ol-base"]') || {}).content || "";
+  const META_REL = META !== "" && localUrl(META) && !/^[\\/]/.test(META); // "./": the page's own directory
+  let BASE = new URL(META || "/", location.href);
+  const rebase = () => { const b = new URL(META || "/", location.href); const moved = b.href !== BASE.href; BASE = b; return moved; };
   const at = p => new URL(p.replace(/^\//, ""), BASE).href;
+  let navigated = false; // the page was followed in place to another instance, not yet connected
   function connect() {
-    ws = new WebSocket(at("ws").replace(/^http/, "ws"));
-    ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
-    ws.onmessage = e => {
+    const s = ws = new WebSocket(at("ws").replace(/^http/, "ws"));
+    let opened = false;
+    s.onopen = () => { opened = true; navigated = false; prog.reset(); act({ connected: [[]] }); };
+    s.onmessage = e => {
       if (dev && typeof e.data === "string" && e.data.startsWith(DEV)) { devMessage(JSON.parse(e.data.slice(DEV.length))); return; }
       handle(prog.receive(e.data, env()));
     };
-    ws.onclose = () => setTimeout(connect, 1000);
+    // a page followed in place that is not this program's: the browser loads it instead
+    s.onclose = () => { if (navigated && !opened) location.reload(); else setTimeout(connect, 1000); };
   }
+  // A link to this page with other query parameters is followed in place: the
+  // URL changes, the program sees its new param facts, and nothing loads
+  // again. So is one to a sibling instance's page (/i/X/ to /i/Y/, when
+  // ol-base is relative): the program starts afresh, connected to that
+  // instance. Any other link, one opened with a modifier key or in another
+  // target, a download or an anchor in this page is the browser's.
+  function inPage(a, e) {
+    if (HOST || !prog || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.defaultPrevented) return false;
+    if ((a.target && a.target !== "_self") || a.hasAttribute("download")) return false;
+    let u;
+    try { u = new URL(a.getAttribute("href"), location.href); } catch (_) { return false; }
+    if (u.origin !== location.origin) return false;
+    if (u.pathname === location.pathname) {
+      if (u.hash && u.search === location.search) return false;
+      go(u.href, false);
+      return true;
+    }
+    const dir = p => p.replace(/[^/]*\/$/, "");
+    if (!META_REL || !u.pathname.endsWith("/") || dir(u.pathname) !== dir(BASE.pathname)) return false;
+    go(u.href, true);
+    return true;
+  }
+  function go(href, other) {
+    if (href !== location.href) history.pushState(null, "", href);
+    window.scrollTo(0, 0);
+    if (other) { rebase(); switchInstance(); } else act({});
+  }
+  // another instance's page: the program starts afresh, on a connection to it
+  function switchInstance() {
+    if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); ws = null; }
+    if (editEl) dropPending(editEl);
+    prog = prog.fresh();
+    navigated = true;
+    act({});
+    connect();
+  }
+  // back and forward between pages followed in place
+  window.addEventListener("popstate", () => { if (HOST || !prog) return; if (rebase()) switchInstance(); else act({}); });
   if (HOST) {
     // a desktop app: compiled and proved by `ol build`; its widgets came with the page
     prog = HOST;

@@ -88,8 +88,7 @@ let make ?(first_rid = 0) ?plan (a : Olart.t) =
      building them again. *)
   let state_keys = List.filter_map (fun (r, ks) -> if is_state r then Some (Olart.intern r, ks) else None) a.Olart.keys in
   let s0 = C.add_facts a.Olart.init [] in
-  let cur =
-    ref
+  let cur0 =
       (match plan with
        | Some (p : Olart.plan) ->
            let cp = Olart.cplan_of_ip p.Olart.p_iplan in
@@ -101,6 +100,11 @@ let make ?(first_rid = 0) ?plan (a : Olart.t) =
              gs_mode = None; gs_tabs = None }
        | None -> C.gst_new_with true fuel prog [] state_keys s0 None)
   in
+  (* an instance of the program: its state from the initial one, and its own
+     copies of the server's state; prog.fresh() is another, for another
+     instance's page (the plans are shared, so it costs nothing to make) *)
+  let rec instance first_rid =
+  let cur = ref cur0 in
   let state_db () = C.cst_db !cur.C.gs_c in
   let rid = ref first_rid in
   (* the copies of shared server state *)
@@ -270,7 +274,10 @@ let make ?(first_rid = 0) ?plan (a : Olart.t) =
                 Js.array (Array.of_list (List.map (fun (n, _) -> Js.string n) a.Olart.inputs)))));
        ("report",
          Js.Unsafe.inject
-           (Js.wrap_callback (fun () -> Js.array (Array.of_list (List.map Js.string a.Olart.report))))) |]
+           (Js.wrap_callback (fun () -> Js.array (Array.of_list (List.map Js.string a.Olart.report)))));
+       ("fresh", Js.Unsafe.inject (Js.wrap_callback (fun () -> instance !rid))) |]
+  in
+  instance first_rid
 
 (* OL.load(text) builds the program's plans from client.olc's text;
    OL.load(text, hash, bytes), with client.plan's first line and the bytes of

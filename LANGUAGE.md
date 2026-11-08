@@ -1763,6 +1763,12 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
+A link the program draws to its own page with other query parameters (`<a href="?screen=settings">`) is
+followed in place: the URL changes, the program sees its new `param` facts, and nothing loads again. So
+is a link to a sibling instance's page (`../other/`, when the page's `ol-base` is relative, as on
+Cloudflare): the program starts afresh, connected to that instance. Back and forward do the same. Any
+other link is the browser's, as is one opened with a modifier key, in another target, or a download.
+
 A field with `data-submit` submits its form when it changes (a `<select>` that filters a
 list needs no button). An `<iframe>` shows an `http(s)` page or a path on this server,
 always sandboxed by ol-dom (the program cannot set `sandbox` or `srcdoc`).
