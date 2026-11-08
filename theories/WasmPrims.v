@@ -80,8 +80,21 @@ Definition strcmp_loop : list instr := [
   ILocalGet 4; IConst I32 1; IBin I32 BAdd; ILocalSet 4;
   IBr 0].
 
+(** Word at a time first: while both strings have 8 more bytes from the
+    index and the two 8-byte words there are equal, skip them (loads need
+    no alignment); then the byte loop from the index. *)
+Definition word_loop : list instr := [
+  ILocalGet 1; ILocalGet 4; IBin I32 BSub; IConst I32 8; IRel I32 RLtU; IBrIf 1;
+  ILocalGet 3; ILocalGet 4; IBin I32 BSub; IConst I32 8; IRel I32 RLtU; IBrIf 1;
+  ILocalGet 0; ILocalGet 4; IBin I32 BAdd; ILoad I64 None 0;
+  ILocalGet 2; ILocalGet 4; IBin I32 BAdd; ILoad I64 None 0;
+  IRel I64 RNe; IBrIf 1;
+  ILocalGet 4; IConst I32 8; IBin I32 BAdd; ILocalSet 4;
+  IBr 0].
+
 Definition f_strcmp : func :=
-  mk_func [I32; I32; I32; I32] [I32] [I32; I32; I32] [ILoop None strcmp_loop; IUnreachable].
+  mk_func [I32; I32; I32; I32] [I32] [I32; I32; I32]
+    [IBlock None [ILoop None word_loop]; ILoop None strcmp_loop; IUnreachable].
 
 (** A comparison as [-1], [0], [1] (Gir.cmp_int). *)
 Definition cmp_z (c : comparison) : Z := match c with Lt => -1 | Eq => 0 | Gt => 1 end.
@@ -95,6 +108,39 @@ Lemma byte_lt_256 : forall b, 0 <= Z.of_N (Byte.to_N b) < 256.
 Proof.
   intros b. pose proof (Byte.to_N_bounded b). lia.
 Qed.
+
+Lemma le_Z_rng : forall bs, 0 <= le_Z bs < 2 ^ (8 * Z.of_nat (List.length bs)).
+Proof.
+  induction bs as [|b bs IH]; [cbn; lia |]. cbn [le_Z List.length]. unfold Z_of_byte.
+  pose proof (byte_lt_256 b). rewrite Nat2Z.inj_succ, Z.mul_succ_r, Z.pow_add_r by lia. lia.
+Qed.
+
+Lemma le_Z_inj : forall a b, List.length a = List.length b -> le_Z a = le_Z b -> a = b.
+Proof.
+  induction a as [|x a IH]; intros [|y b] L E; cbn [List.length] in L; try discriminate; [reflexivity |].
+  cbn [le_Z] in E. unfold Z_of_byte in E.
+  pose proof (byte_lt_256 x). pose proof (byte_lt_256 y). pose proof (le_Z_rng a). pose proof (le_Z_rng b).
+  assert (Ex : Z.of_N (Byte.to_N x) = Z.of_N (Byte.to_N y) /\ le_Z a = le_Z b) by lia.
+  destruct Ex as [Ex Er]. f_equal; [| apply IH; [lia | exact Er]].
+  apply N2Z.inj in Ex. pose proof (Byte.of_to_N x) as Hx. pose proof (Byte.of_to_N y) as Hy.
+  rewrite Ex, Hy in Hx. injection Hx as Hx. symmetry. exact Hx.
+Qed.
+
+Lemma bytes_cmp_app : forall l a b, bytes_cmp (l ++ a) (l ++ b) = bytes_cmp a b.
+Proof. induction l as [|x l IH]; intros a b; [reflexivity |]. cbn [List.app bytes_cmp]. rewrite N.compare_refl. apply IH. Qed.
+
+Lemma firstn_plus : forall {X} i k (l : list X), firstn (i + k) l = firstn i l ++ firstn k (skipn i l).
+Proof.
+  induction i as [|i IH]; intros k l; [reflexivity |].
+  destruct l as [|x l]; [cbn; rewrite firstn_nil; reflexivity |]. cbn [Nat.add firstn skipn List.app]. f_equal. apply IH.
+Qed.
+
+Lemma step_block0 : forall M run bt body s st,
+  step M run (IBlock bt body) s st = block_out (bt_arity bt) st (seq (step M run) body s []).
+Proof. reflexivity. Qed.
+
+Lemma seq_one0 : forall e i s st, seq e [i] s st = e i s st.
+Proof. intros e i s st. cbn [seq]. destruct (e i s st); reflexivity. Qed.
 
 Section StrCmp.
   Variable M : wmodule.
@@ -230,6 +276,80 @@ Section StrCmp.
           rewrite L1. go. rewrite L2. go. eexists. split; [reflexivity | auto].
   Qed.
 
+  (** The 8 bytes of [bs] at [p] from index [j]. *)
+  Lemma read_skip : forall p bs, bytes_at m p bs -> forall k j, (j + k <= List.length bs)%nat ->
+    read_bytes (mem_bytes m) (Z.to_N p + N.of_nat j)%N k = firstn k (skipn j bs).
+  Proof.
+    intros p bs Hb. induction k as [|k IH]; intros j Hj; [reflexivity |].
+    cbn [read_bytes]. destruct Hb as [_ [_ [_ H3]]].
+    rewrite (skipn_nth bs j) by lia. cbn [firstn]. rewrite H3 by lia. f_equal.
+    replace (N.succ (Z.to_N p + N.of_nat j)) with (Z.to_N p + N.of_nat (S j))%N by lia.
+    apply IH. lia.
+  Qed.
+
+  Ltac go2 := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel eval_bin bool_val set_val typeof vt_eqb
+         block_out bt_arity exec_load access_width option_map fst snd with_locals with_mem
+         mkval s_locals s_mem s_globals List.app Z.eqb Nat.eqb Datatypes.length];
+    rewrite ?wrap_la, ?wrap_lb, ?wrap_pa, ?wrap_pb, ?wrap_wrap, ?wrap1, ?wrap0;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : (_ <? _) = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Lemma word_at : forall p bs i, bytes_at m p bs -> (i + 8 <= List.length bs)%nat ->
+    wrap I32 (p + Z.of_nat i) = p + Z.of_nat i /\
+    in_bounds m (Z.to_N (p + Z.of_nat i) + 0)%N (N.of_nat 8) = true /\
+    wrap I64 (le_Z (read_bytes (mem_bytes m) (Z.to_N (p + Z.of_nat i) + 0)%N 8)) = le_Z (firstn 8 (skipn i bs)).
+  Proof.
+    intros p bs i Hb Hi. pose proof Hb as [H0 [H1 [H2 _]]].
+    split; [apply wrap_small; lia |]. split; [unfold in_bounds; apply N.leb_le; cbn [N.of_nat Pos.of_succ_nat]; lia |].
+    replace (Z.to_N (p + Z.of_nat i) + 0)%N with (Z.to_N p + N.of_nat i)%N by lia.
+    rewrite (read_skip p bs Hb 8 i Hi). unfold wrap, modulus, width. apply Z.mod_small.
+    pose proof (le_Z_rng (firstn 8 (skipn i bs))) as R.
+    rewrite length_firstn, length_skipn in R. replace (Nat.min 8 (List.length bs - i)) with 8%nat in R by lia. exact R.
+  Qed.
+
+  Lemma word_loop_spec : forall n i F gs x y,
+    (i <= List.length A)%nat -> (i <= List.length B)%nat -> firstn i A = firstn i B ->
+    (List.length A - i <= 8 * n)%nat -> (n < F)%nat ->
+    exists i', step M (exec F M) (ILoop None word_loop) (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 (Z.of_nat i); x; y] gs m) [] =
+      OBranch 0 (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 (Z.of_nat i'); x; y] gs m) [] /\
+      (i' <= List.length A)%nat /\ (i' <= List.length B)%nat /\ firstn i' A = firstn i' B.
+  Proof.
+    induction n as [|n IH]; intros i F gs x y HiA HiB Hpre Hn HF;
+      pose proof (wrap_idx i HiA) as Hwi;
+      (assert (W8 : wrap I32 8 = 8) by reflexivity);
+      (assert (Wa : wrap I32 (la - Z.of_nat i) = la - Z.of_nat i) by (apply wrap_small; destruct HA as [? [? [? _]]]; lia));
+      (assert (Wb : wrap I32 (lb - Z.of_nat i) = lb - Z.of_nat i) by (apply wrap_small; destruct HB as [? [? [? _]]]; lia));
+      (destruct (Z.ltb_spec (la - Z.of_nat i) 8) as [La | La];
+       [ assert (La' : (la - Z.of_nat i <? 8) = true) by (apply Z.ltb_lt; exact La);
+         exists i; cbn [step]; unfold word_loop; go2; split; [reflexivity | repeat split; assumption] |
+         assert (La' : (la - Z.of_nat i <? 8) = false) by (apply Z.ltb_ge; exact La) ]).
+    - lia.
+    - destruct (Z.ltb_spec (lb - Z.of_nat i) 8) as [Lb | Lb].
+      { assert (Lb' : (lb - Z.of_nat i <? 8) = true) by (apply Z.ltb_lt; exact Lb).
+        exists i; cbn [step]; unfold word_loop; go2; split; [reflexivity | repeat split; assumption]. }
+      assert (Lb' : (lb - Z.of_nat i <? 8) = false) by (apply Z.ltb_ge; exact Lb).
+      destruct (word_at pa A i HA ltac:(lia)) as [Wpa [Ia Ra]].
+      destruct (word_at pb B i HB ltac:(lia)) as [Wpb [Ib Rb]].
+      assert (WA : wrap I64 (le_Z (firstn 8 (skipn i A))) = le_Z (firstn 8 (skipn i A))) by (rewrite <- Ra; apply wrap_wrap).
+      assert (WB : wrap I64 (le_Z (firstn 8 (skipn i B))) = le_Z (firstn 8 (skipn i B))) by (rewrite <- Rb; apply wrap_wrap).
+      cbn [step]. unfold word_loop. go2.
+      destruct (Z.eqb_spec (le_Z (firstn 8 (skipn i A))) (le_Z (firstn 8 (skipn i B)))) as [Eq | Ne].
+      + try rewrite Eq; try rewrite Z.eqb_refl. cbn [negb]. go2.
+        assert (Ew : firstn 8 (skipn i A) = firstn 8 (skipn i B)).
+        { apply le_Z_inj; [rewrite !length_firstn, !length_skipn; lia | exact Eq]. }
+        assert (Wi8 : wrap I32 (Z.of_nat i + 8) = Z.of_nat (i + 8)) by (rewrite <- (wrap_idx (i + 8)) by lia; f_equal; lia).
+        rewrite Wi8.
+        destruct F as [|F]; [lia |]. rewrite exec_S. cbn [seq].
+        destruct (IH (i + 8)%nat F gs x y ltac:(lia) ltac:(lia)
+                    ltac:(rewrite !firstn_plus, Hpre, Ew; reflexivity) ltac:(lia) ltac:(lia))
+          as [i' [E R]].
+        unfold word_loop in E. unfold with_locals. cbn [s_globals s_mem]. rewrite E. exists i'. split; [reflexivity | exact R].
+      + assert (Nb : (le_Z (firstn 8 (skipn i A)) =? le_Z (firstn 8 (skipn i B))) = false) by (apply Z.eqb_neq; exact Ne).
+        try rewrite WA; try rewrite WB; try rewrite Nb. cbn [negb]. go2. exists i. split; [reflexivity | repeat split; assumption].
+  Qed.
+
   (** Calling [f_strcmp] on [(pa, la, pb, lb)]. *)
   Theorem strcmp_call : forall F k (s : state) st,
     nth_error (wm_funcs M) k = Some f_strcmp -> s_mem s = m ->
@@ -242,10 +362,16 @@ Section StrCmp.
     cbn [f_strcmp fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
          List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval].
     rewrite wrap0. rewrite exec_S. cbn [seq s_globals s_mem].
-    destruct (strcmp_loop_spec (List.length A) 0 F
-                (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 (Z.of_nat 0); V32 0; V32 0] gs m)
+    destruct (word_loop_spec (List.length A) 0 F gs (V32 0) (V32 0) ltac:(lia) ltac:(lia) eq_refl ltac:(lia) ltac:(lia))
+      as [i' [E0 [Hi1 [Hi2 Hp]]]].
+    cbn [Z.of_nat] in E0. rewrite step_block0, seq_one0, E0.
+    cbn [block_out bt_arity Nat.leb Datatypes.length firstn List.app seq].
+    destruct (strcmp_loop_spec (List.length A - i') i' F
+                (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 (Z.of_nat i'); V32 0; V32 0] gs m)
                 (V32 0) (V32 0)) as [s' [E1 [E2 E3]]]; auto; try lia.
-    cbn [Z.of_nat] in E1. rewrite E1.
+    assert (Hab : bytes_cmp A B = bytes_cmp (skipn i' A) (skipn i' B)).
+    { rewrite <- (firstn_skipn i' A) at 1. rewrite <- (firstn_skipn i' B) at 1. rewrite Hp, bytes_cmp_app. reflexivity. }
+    rewrite Hab, E1.
     cbn [call_out Datatypes.length Nat.leb firstn List.app skipn].
     destruct s' as [l' g' m']. cbn in E2, E3. subst. reflexivity.
   Qed.

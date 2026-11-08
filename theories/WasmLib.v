@@ -17,8 +17,8 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV.
-From OC Require GirWasmProof.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs.
+From OC Require GirWasmProof GirWasmBench.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -204,9 +204,12 @@ Proof.
   - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
 
-(** String equality: [f_strcmp], then whether it is 0. *)
+(** String equality: 0 at once when the lengths differ, else [f_strcmp]
+    (word at a time), then whether it is 0. *)
+Definition streq_pre : list instr := [ILocalGet 1; ILocalGet 3; IRel I32 RNe; IIf None [IConst I32 0; IReturn] []].
+
 Definition f_streq : func :=
-  mk_func [I32; I32; I32; I32] [I32] [] [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32].
+  mk_func [I32; I32; I32; I32] [I32] [] (streq_pre ++ [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32]).
 
 Theorem streq_inst : forall L, nth_error (pl_funcs L) 0 = Some f_strcmp ->
   inst_ok GirWasm.alloc L (PBin OEq) [YS; YS] YB f_streq.
@@ -230,7 +233,23 @@ Proof.
       (V32 (if value_eqb (VStr a) (VStr b) then 1 else 0) :: st)).
   { intros F HF. destruct F as [|[|F]]; try lia.
     destruct s as [locs gs m]. cbn [s_globals s_mem s_locals] in *.
-    unfold f_streq in Hk. enter_call Hk.
+    assert (Wla : wrap I32 (Z.of_nat (String.length a)) = Z.of_nat (String.length a)) by (destruct Ha as [? [? [? _]]]; rewrite list_byte_of_string_length in *; apply wrap_small; lia).
+    assert (Wlb : wrap I32 (Z.of_nat (String.length b)) = Z.of_nat (String.length b)) by (destruct Hb as [? [? [? _]]]; rewrite list_byte_of_string_length in *; apply wrap_small; lia).
+    unfold f_streq in Hk. enter_call Hk. rewrite seq_app.
+    destruct (Nat.eq_dec (String.length a) (String.length b)) as [Lab | Lab].
+    2: { assert (Nl : (Z.of_nat (String.length a) =? Z.of_nat (String.length b)) = false) by (apply Z.eqb_neq; lia).
+         unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
+         rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.leb firstn List.app call_out s_locals s_globals s_mem].
+         replace (value_eqb (VStr a) (VStr b)) with false; [reflexivity |].
+         symmetry. apply Bool.not_true_iff_false. intros Q. apply value_eqb_eq in Q. injection Q as ->. lia. }
+    assert (Nl : (Z.of_nat (String.length a) =? Z.of_nat (String.length b)) = true) by (apply Z.eqb_eq; lia).
+    assert (P : seq (step M (exec (S F) M)) streq_pre
+                  (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] =
+                ONormal (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) []).
+    { unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
+      rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.eqb List.app].
+      change (wrap I32 0) with 0. reflexivity. }
+    rewrite P. cbv beta iota.
     change (seq ?e [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32] ?s ?t)
       with (seq e ([ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3] ++ [ICall 1; IEqz I32]) s t).
     rewrite seq_app.
@@ -482,6 +501,12 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PMinusRows _, [YV (YT a); YV (YT b)] =>
       if flat_row a b && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 32)%N
       then Some (YV (YT a), f_mergev true a) else None
+  | PSortRows _, [YL (YT a)] =>
+      if forallb flat_col a && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 31)%N
+      then Some (YV (YT a), f_sortrows a) else None
+  | PSortPairs _ _, [YL (YT [YT a; v])] =>
+      if forallb flat_col a && flat_col v && (0 <? msize (YT [YT a; v]))%N && (msize (YT [YT a; v]) <? 2 ^ 31)%N
+      then Some (YV (YT [YT a; v]), f_sortpairs a v) else None
   | PRBsearch _, [YA (YT a); YT b] => if flat_row a b && (0 <? msize (YT a))%N then Some (YI, f_rbs a) else None
   | PBsearch _ upper, [YA (YT (t0 :: rest)); kt] =>
       if gty_eqb t0 kt && flat_key t0 && (0 <? msize (YT (t0 :: rest)))%N
@@ -515,7 +540,20 @@ Proof.
         | apply rbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply (mergev_inst _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
-        | apply (mergev_inst _ true); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] ].
+        | apply (mergev_inst _ true); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] 
+        | apply sortrows_inst; [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] 
+        | apply sortpairs_inst; [reflexivity | assumption | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] ].
 Qed.
 
 Print Assumptions proved_lib_ok.
+
+(** ** The library the runtime can use: proved instances first
+
+    [mixed_lib] answers each instance [proved_lib] has with the proved
+    function, and the others with [GirWasmBench]'s unproved ones (which
+    call only [alloc], so the extra library function [f_strcmp] does not
+    disturb them). Opt-in in the runtime (OL_WASM_LIB=proved). It is not
+    [lib_ok]: the bench entries are not proved. *)
+Definition mixed_lib : prim_lib :=
+  mk_prim_lib proved_funcs (fun p ats =>
+    match proved_inst p ats with Some r => Some r | None => GirWasmBench.bench_inst p ats end).
