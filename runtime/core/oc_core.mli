@@ -8838,6 +8838,8 @@ val gty_eqb : gty -> gty -> bool
 
 val join1 : gty -> gty -> gty option
 
+val jc : gty -> gty -> gty option
+
 val sub0 : gty -> gty -> bool
 
 val up : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
@@ -8883,11 +8885,15 @@ val set_vars : int -> int -> instr list
 
 val nflat : gty -> int
 
+val coerce : gty -> gty -> int -> instr list
+
 val load_at : int -> Big_int_Z.big_int -> gty -> instr list
 
 val store_at : int -> Big_int_Z.big_int -> gty -> int -> instr list
 
 val alloc_into : Big_int_Z.big_int -> int -> instr list
+
+val alloc_dyn : int -> int -> instr list
 
 val range_check : int -> instr list
 
@@ -8932,8 +8938,27 @@ val all_int : gty list -> bool
 val lib_call :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
 
+val cprim0 :
+  prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
+
+val concat_code : int list -> int -> int -> int -> int -> instr list
+
+val is_ref : gty -> bool
+
+val as_arr : gty -> gty
+
+val view_args : gty list -> cst0 -> instr list * cst0
+
+val reads_tables : prim -> bool
+
 val cprim :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
+
+val uses : int -> ge -> bool
+
+val map_code :
+  gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
+  -> instr list
 
 val max_iter : int
 
@@ -8959,13 +8984,38 @@ val out_code :
   Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
 
 val outs_code :
-  int -> int -> int -> int -> int -> int -> int -> int -> int ->
+  int -> int -> int -> int -> int -> int -> int -> int -> int -> gty list ->
   Big_int_Z.big_int list -> ty list list -> instr list
 
 val out_ok : (gty * ty list) -> bool
 
 val ctick :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
+  (func * cst0) option
+
+val tab_globals :
+  int -> ty list list -> cst0 -> ((gty * int) list * instr list) * cst0
+
+val tab_out :
+  int -> int -> int -> gty -> Big_int_Z.big_int -> instr list option
+
+val tabs_out :
+  int -> int -> int -> gty list -> Big_int_Z.big_int list -> instr list option
+
+val rows_epi :
+  int -> gty list -> ty list list -> cst0 -> ((instr list * int) * cst0)
+  option
+
+val cstep0 :
+  prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
+  ty list list -> cst0 -> (func * cst0) option
+
+val cload :
+  prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> cst0 ->
+  (func * cst0) option
+
+val cdump :
+  prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> cst0 ->
   (func * cst0) option
 
 val tick_name : string
@@ -8988,6 +9038,22 @@ val compile_tick :
 val entry_index : wmodule -> int
 
 val compile_value : prim_lib -> gprog -> (wmodule * gty) option
+
+val clear_func : Big_int_Z.big_int -> func
+
+val reset_carried : func
+
+val load_name : string
+
+val step_name : string
+
+val dump_name : string
+
+val clear_name : string
+
+val compile_carried :
+  prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
+  list list -> wmodule option
 
 val mkfn : vt list -> vt list -> (cst0 -> instr list * cst0) -> func
 
@@ -9025,15 +9091,21 @@ val spill : gty -> int -> cst0 -> (instr list * int) * cst0
 
 val count_cells : int -> int -> int -> instr list
 
-val emit : Big_int_Z.big_int -> int -> int -> int -> int -> instr list
+val sort_gen : bool -> gty -> func
 
-val sort_fn : gty -> func
+val cur_end : gty -> int -> instr list
 
-val merge_fn : bool -> gty -> func
+val cur_elem : gty -> int -> instr list
+
+val cur_next : gty -> gty -> int -> instr list
+
+val cur_len : gty -> int -> int -> int -> instr list
+
+val merge_arr_fn : bool -> gty -> gty -> gty -> func
+
+val ins_fn : gty -> gty -> func
 
 val arr_fn : gty -> func
-
-val tolist_fn : gty -> func
 
 val get_fn : gty -> func
 

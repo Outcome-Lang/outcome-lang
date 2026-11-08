@@ -67,6 +67,10 @@ theories/WasmPrimsSearch.v
 theories/WasmArena.v
 theories/WasmShow.v
 theories/WasmArenaAlloc.v
+theories/WasmBridge.v
+theories/WasmRows.v
+theories/WasmMerge.v
+theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmAlloc.v

@@ -140,7 +140,7 @@ Section Show.
       step M (exec F M) (ILoop None show_loop) (sstate pos n neg mm) [] = ONormal (sstate pos' 0 neg mm') [] /\
       buf_at mm' (Z.to_N (q + pos')) (map byte_of_ascii (dec_digits (S k) n acc)) /\
       pos' + Z.of_nat (List.length (dec_digits (S k) n acc)) = pos + Z.of_nat (List.length acc) /\
-      0 <= pos' /\ agree_below (Z.to_N (q + pos')) mm mm' /\
+      0 <= pos' /\ agree_below (Z.to_N (q + pos')) mm mm' /\ mem_pages mm' = mem_pages mm /\
       (forall a, (Z.to_N (q + pos) + N.of_nat (List.length acc) <= a)%N -> mem_bytes mm' a = mem_bytes mm a).
   Proof.
     induction k as [|k IH]; intros n pos acc neg mm F Hn Hn63 Hpos Hacc Hsz Hbuf HF.
@@ -195,6 +195,7 @@ Section Show.
       split; [cbn [List.length]; lia |];
       split; [lia |];
       split; [exact Ag1 |];
+      split; [reflexivity |];
       intros a Ha; apply Above1; lia.
     - (* k = 0 and n >= 10: impossible *)
       exfalso. cbn in Hn. lia.
@@ -203,7 +204,7 @@ Section Show.
       rewrite Z0. gos.
       destruct F as [|F']; [lia |].
       unfold with_locals, with_mem. cbn [s_globals s_mem s_locals]. rewrite exec_S. cbn [seq].
-      destruct (IH (n / 10) (pos - 1) (dg :: acc) neg mm1 F') as [pos'' [mm'' [E [B [L [P [Ag Ab]]]]]]].
+      destruct (IH (n / 10) (pos - 1) (dg :: acc) neg mm1 F') as [pos'' [mm'' [E [B [L [P [Ag [Pg Ab]]]]]]]].
       + split; [apply Z.div_pos; lia |]. apply Z.div_lt_upper_bound; [lia |].
         rewrite Nat2Z.inj_succ in Hn. rewrite Z.pow_succ_r in Hn by lia. lia.
       + apply Z.lt_le_trans with n; [apply Z.div_lt; lia | lia].
@@ -222,7 +223,8 @@ Section Show.
         * apply agree_below_trans with mm1; [| exact Ag].
           apply agree_below_mono with (Z.to_N (q + (pos - 1))); [| exact Ag1].
           pose proof (dec_digits_length k (n / 10) (dg :: acc)). cbn [List.length] in *. lia.
-        * intros a Ha. rewrite Ab by (cbn [List.length]; lia). apply Above1. lia.
+        * split; [rewrite Pg; reflexivity |].
+          intros a Ha. rewrite Ab by (cbn [List.length]; lia). apply Above1. lia.
   Qed.
 End Show.
 
@@ -257,8 +259,8 @@ Section ShowCall.
     exists q hp' m', o = ONormal (mk_state (s_locals s) (V32 hp' :: g') m')
         (V32 (Z.of_nat (List.length (list_byte_of_string (show_int z)))) :: V32 q :: st) /\
       bytes_at m' q (list_byte_of_string (show_int z)) /\ hp <= q /\
-      q + Z.of_nat (List.length (list_byte_of_string (show_int z))) <= hp' /\ hp' < 2 ^ 32 /\
-      agree_below (Z.to_N hp) (s_mem s) m'.
+      q + Z.of_nat (List.length (list_byte_of_string (show_int z))) <= hp' /\ hp' <= Z.of_N (mem_size m') /\ hp' < 2 ^ 32 /\
+      (mem_pages m' <= max_pages)%N /\ agree_below (Z.to_N hp) (s_mem s) m'.
   Proof.
     intros F [locs gs m] st z hp g' Hg Har Hhp Hz HF o. subst o. cbn [s_globals s_mem s_locals] in *. subst gs.
     cbn [step]. rewrite Hks.
@@ -273,7 +275,7 @@ Section ShowCall.
     pose proof (Halloc F' (mk_state [V64 (wrap I64 z); V32 0; V32 0; V64 (wrap I64 0); V32 0] (V32 hp :: g') m)
                 [] 20 hp g' eq_refl Har Hhp ltac:(lia)) as Hal.
     unfold alloc_res in Hal.
-    destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Ag Sz]]]]]]]]]].
+    destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Pg [Ag Sz]]]]]]]]]]].
     { left. rewrite Et. reflexivity. }
     rewrite Ea. cbn [s_locals].
     rewrite seq_app.
@@ -299,7 +301,7 @@ Section ShowCall.
            let ng := eval cbn in (match s_locals s0 with [_; _; _; _; V32 g] => g | _ => 0 end) in
            assert (Hn0 : n0 = Z.abs z) by (first [lia | rewrite Z.abs_eq by lia; apply wrap_small64; lia]);
            destruct (show_loop_spec M z q (V32 hp' :: g') ltac:(lia) ltac:(lia) 18 n0 20 [] ng m' (S F'))
-             as [pos' [mm' [E [B [L [P [Ag' Ab]]]]]]] end.
+             as [pos' [mm' [E [B [L [P [Ag' [Pg' Ab]]]]]]]] end.
     all: assert (P19 : 2 ^ 63 <= 10 ^ Z.of_nat 19) by (apply Z.leb_le; reflexivity).
     all: try (rewrite Hn0; lia).
     all: try (cbn; lia).
@@ -327,7 +329,7 @@ Section ShowCall.
       { rewrite Hbytes. cbn [List.length]. rewrite length_map. lia. }
       right. exists (q + (pos' - 1)), hp', mf. rewrite Hlen.
       split; [reflexivity |].
-      split; [| split; [lia | split; [lia | split; [lia |]]]].
+      split; [| split; [lia | split; [lia | split; [unfold mf, mem_size in *; cbn [mem_pages]; lia | split; [lia | split; [unfold mf; cbn [mem_pages]; rewrite Pg'; exact Pg |]]]]]].
       + rewrite Hbytes. repeat split; try lia.
         * cbn [List.length]. rewrite length_map. unfold mf, mem_size in *. cbn [mem_pages]. lia.
         * cbn [List.length]. rewrite length_map. lia.
@@ -355,7 +357,7 @@ Section ShowCall.
       { rewrite Hbytes. rewrite length_map. lia. }
       right. exists (q + pos'), hp', mm'. rewrite Hlen.
       split; [reflexivity |].
-      split; [| split; [lia | split; [lia | split; [lia |]]]].
+      split; [| split; [lia | split; [lia | split; [unfold mem_size in *; lia | split; [lia | split; [rewrite Pg'; exact Pg |]]]]]].
       + rewrite Hbytes. repeat split; try lia.
         * rewrite length_map. unfold mem_size in *. lia.
         * rewrite length_map. lia.

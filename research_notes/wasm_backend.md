@@ -520,8 +520,55 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
   the program. Input relations may have any columns, but the host can pass a
   non-flat one only empty (as a relation of no columns). Views are among
   `gc_rels` and are always empty.
-- Carried state (`load(inputs) -> i32`, `step(inputs) -> i32`, `dump() -> i32`,
-  tables persisting in module memory) is not implemented yet.
+- Carried state (`GirWasm.compile_carried`, from `GirGen.genh`'s step, load and
+  dump programs). The globals are global 0, the arena top ("hp"), and
+  global 1, the carried region's top. Table `j`'s header {ptr, count,
+  capacity} is at `tab_hdr j` = 8 + 16·j. Its rows lie below global 1, where
+  `reset` cannot reach them.
+  - Exports:
+    - `clear() -> i32`: empties both regions and returns the base.
+    - `reset() -> i32`: puts the arena back to global 1 and returns it.
+    - `alloc`.
+    - `load(inputs) -> i32`: from the state relations' facts (a header like
+      `tick`'s), builds the tables and writes their headers. It keeps
+      everything it allocated (global 1 := global 0) and returns 0.
+    - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
+      returns the header of the row results: outputs, then each state
+      relation's added rows, then its removed rows. The carried tables are
+      globals `nr ..` of the step program, each the constant address of its
+      header (type `YRef`).
+    - `dump() -> i32`: the state relations' facts, as a header.
+  - How `step` leaves each next table `j`, by its kind:
+    - The carried table itself (`PInsRows` in place): its header address
+      must be `tab_hdr j`, else trap.
+    - A new array: its (ptr, count, count) goes into the header.
+
+    When any table's rows end up above global 1 (a new table, or an insertion
+    that outgrew its capacity), the step keeps everything it allocated
+    (global 1 := global 0).
+  - Memory reclaim: garbage below global 1 grows only on such steps. The host
+    reclaims it by dump + clear + load, and does the same to roll back after
+    a trap, since a trapped step leaves the tables undefined.
+  - Host sequences (`runtime/wasmrt/girwasm.ml`):
+    - load: `clear`, write the state facts, `alloc(len)`, `load`.
+    - step: `reset`, write the inputs, `alloc(len)`, `step`, `decode_rels`.
+    - dump: `reset`, `dump`, `decode_rels`.
+  - Carried tables can also be read as arrays. A branch join of a carried
+    table and an array (`jc`) gives an array view: ptr and count from the
+    header. The read-only table primitives (`PToList`, `PLen`, `PGet`, the
+    searches, `PTabEq`) receive views, and `rmem`/`rflat` at `YA` accept
+    `GRef` values. Only `PInsRows` takes the table itself.
+  - Measured, module only, on the bench library (benchq headless, 2 cores,
+    2 runs):
+    - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
+      new row is appended in place.
+    - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
+    - OCaml genh, whole path: 0.5 µs and 221–279 µs.
+  - Caveat for the suite harness: its `OL_INCR=genh` loop reuses the first
+    tick's tables (immutable OCaml arrays). The module's tables are the
+    state, so for reach and report, whose state relations have no next rule,
+    the second step sees the emptied state and their timed responses differ.
+    The first tick of each agrees with the interpreter.
 
 ### Calling convention for primitives
 - The compiler takes a `prim_lib`, with these function indices:
@@ -537,14 +584,21 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     results are `flat rt`.
   - `None` means the compiler refuses the program.
   Instances are found by primitive and argument types, not by name.
-- The obligation is `inst_ok alloc L p ats rt f`, stated with `invoke`: the
-  arguments are laid out (`rflats`) below `hp`. A normal return gives
-  `prim_sem p args = Some v`, laid out at `rt` below a top `hp' >= hp`, with
-  every byte below `hp` kept. When `prim_sem` has a value, it does not run out
-  of fuel.
-  WasmPrims states its theorems on `step M (exec F M) (ICall k)` from any
-  caller state, which is more general; `inst_ok` can be restated in that form
-  when bridging.
+- The obligation is `inst_ok alloc L p ats rt f`, stated as WasmPrims states
+  its theorems. In any module whose functions start with `alloc` and
+  `pl_funcs L`, take `f` as function `k`. Call it with
+  `step M (exec F M) (ICall k) s (rev ws ++ st)` from any state `s` whose
+  arena top is `hp`, with the arguments `ws` laid out (`rflats`) below `hp`
+  for the values `vs`. Then the outcome satisfies `call_spec`; a normal return
+  must:
+  - leave `rev res ++ st` on the stack;
+  - keep the caller's locals and every global but global 0;
+  - raise the arena to `hp' >= hp`;
+  - keep every byte below `hp`;
+  - lay out `prim_sem p vs = Some v` at `rt` below `hp'` (`rflat ... res v`).
+
+  It may also trap or run out of fuel. When `prim_sem p vs` has a value, some
+  fuel makes it not run out.
 - Compiled inline, not through the library:
   - `PUn ONot`/`ONeg`;
   - `PBin` `OAdd`/`OSub`/`OMul`/`ODiv`/`OMod`/`OLt`/`OLe`/`OAnd`/`OOr`, and
@@ -560,6 +614,53 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
   `OConcat`, `OShow`, `OEscape`, `OJoin` (also on `YL YBot`).
 - `PInsRows` writes carried tables in place, below `hp`; its spec needs a
   frame over the tables region (not yet in `inst_ok`).
+
+### Performance study (2026-11-07, module-only tick, OL_WASM_TICK_ONLY)
+Variants are cumulative, measured with benchq (headless, 2 cores, docker
+pinned to core 3, other agents active), 2 interleaved runs each, mean in µs:
+
+| variant | todo-get-1000 | report-300x1500 | reach-200 | kind |
+|---|---|---|---|---|
+| base (17632dc) | 383 | 317 | 111 | |
+| + inline arena bump (`alloc_into`), library allocs inline | 357 | 312 | 112 | compiler (+ library) |
+| + fused concat chains, inline `PLen`/`PGet`, sorted-input fast path in sort | 274 | 281 | 104 | compiler (+ library) |
+| + maps into arrays (`XFoldR`/`XRange` cons-only bodies give `YV`; outputs need no copy) | 229 | 263 | ~110 (noisy) | compiler |
+| + sort/merge/minus into arrays, `PToList` = identity (library) | 274 | 264 | 99 | library: worse on already-sorted input (copies) |
+
+For comparison, bench/wasmceiling is 16.7 (todo-get-1000) and 7.4 (report).
+The compiler-level changes are adopted (d90078f): inline bump, concat
+fusion, inline `PLen`/`PGet`, maps into arrays.
+
+Where the remaining gap is: not in per-operation code quality but in the
+shape of the GIR the full tick runs.
+- The tick recomputes and copies every state relation: on each tick the
+  `next` rules re-derive the state, and the rows are sorted (checked sorted),
+  merged and turned into an array again. todo-post-1000, which renders
+  nothing, costs about 160 µs per tick, about half of todo-get-1000. The
+  carried in-place form (`genh`: load/step/dump, tables kept in module memory)
+  removes this; it is the next compiler entry point.
+- Rendering goes through many passes over the rows, each allocating, before
+  the response string exists: a string per row (show, escape, concatenation),
+  the collect pairs, a sort check, `group_code`'s tuples and cells,
+  `rows_of_groups`, a fold to a list of strings, and finally the join. The
+  ceiling writes each row once into the output buffer. Closing this needs
+  either GIR-level fusion in GirGen (collect/group/fold/join) or a string
+  calling convention in which a concat chain or join measures its operands
+  and the string primitives write straight into the destination (`escape`
+  and `show` as length + write-into pairs). Both are design decisions above
+  the instruction level.
+
+Library-quality items (for the primitives piece):
+- allocate inline (bump global 0, call `alloc` only past the memory's end);
+- `sort_dedup`: check strict sortedness first and return the input unchanged
+  (cells), and do not copy into an array then;
+- merge/minus: write the output in one pass; array outputs pay off only when
+  the consumer is `PArr`;
+- `show`/`escape`: write digits and escapes straight into the final buffer
+  (two-phase measure + write);
+- monomorphic comparisons per row type (the bench library already generates
+  them per type); string equality through memcmp-style word compares;
+- `join`: one length pass and one copy pass (already the case).
 
 ### The benchmark library (UNPROVED)
 `theories/GirWasmBench.v` (`bench_lib`) provides WasmSub code for the
@@ -640,9 +741,61 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   `f_concat 0` and `f_show 0` have the bench library's signatures
   (`concat_fn`, `show_fn`: alloc at function 0, same params and results), so
   they can replace those entries directly.
-- Bridged to `inst_ok`: none yet. Next: state each proved function as
-  `inst_ok` on `rflat`/`str_at`/`rmem` (string relation: `bytes_at` <->
-  `str_at`; result arena from alloc_spec's arena), starting with OConcat and
-  OShow, then rowcmp/PRBsearch/PTabEq/PBsearch with GirWasm's field offsets
-  (`fld_offs`) and list cells (element at +8). Still to write: merge/minus,
-  sort, PInsRows, OEscape.
+- `theories/WasmLib.v` (branch wasm-prims): the proved library
+  `proved_lib` (`pl_funcs = [f_strcmp]`, so `f_strcmp` is module function
+  1) and `proved_lib_ok : lib_ok GirWasm.alloc proved_lib`, Print
+  Assumptions closed. Instances not listed as bridged below answer `None`.
+  Bridging lemmas: `call_spec_fuel` (a `call_spec` from some fuel on holds
+  for all fuel, by `step_mono`), `str_at_bytes`/`bytes_str_at`
+  (`GirWasm.str_at` <-> `WasmPrims.bytes_at`), `rflats1`/`rflats2`,
+  `rflat_YS`/`rflat_YI` (argument shapes), `arena_after`.
+  `WasmArena.alloc_res` (and `concat_call`/`show_call`) now also give
+  `hp' <= mem_size m'` and `mem_pages m' <= max_pages`, which the result's
+  `arena` needs.
+- Instances calling helpers: an instance cannot call another instance (its
+  index depends on the program), so a helper must be in `pl_funcs` (fixed,
+  type-independent) or inline. Row comparisons depend on the row type, so
+  they are inlined into each instance that needs them (search, table
+  equality, merge, sort); only `f_strcmp` is a library function.
+
+Per primitive (proved = against the value spec; bridged = `inst_ok` in
+`proved_lib`; replaces = the `bench_inst` entry can be dropped for these
+argument types):
+
+| primitive | argument types | proved | bridged | replaces bench |
+|---|---|---|---|---|
+| `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes (same signature; still calls `alloc` instead of the inline bump) |
+| `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes (same; digit loop not yet split from the allocation) |
+| `PBin OEq` | `YS; YS` | yes (`f_streq`: `f_strcmp` = 0) | yes (`streq_inst`) | yes for `YS` (byte loop, not word-at-a-time) |
+| `PRowCmp` | `YT ts; YT ts`, flat `ts` | yes (`WasmRows.cmpb_spec`, inline block) | yes (`rowcmp_inst`) | yes for flat rows |
+| `PRowEq` | `YT ts; YT ts`, flat `ts` | yes (`cmpb` then eqz) | yes (`roweq_inst`) | yes for flat rows |
+| `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
+| `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
+| `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
+| `PRBsearch`, `PBsearch` | flat rows / int, bool, str key | yes on values (`rbsearch_call`, `pbsearch_*`) | **blocked**: see below | no |
+| `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
+| `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
+| others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
+
+Blocked: `PBsearch`/`PRBsearch` cannot meet `inst_ok`. `prim_sem` is
+`bs_result (gbs bs_fuel ...)` and `Gir.bs_fuel` is closed with `Qed`, so
+no proof can know it is at least 33. Whenever `gbs bs_fuel` runs out
+(`None`), `prim_sem` is `None` and `call_spec` then forbids a normal
+return, which the Wasm search (that always finds the answer for tables
+below 2^32 rows) cannot avoid. Proposed change in `Gir.v` (not made here):
+`Definition bs_fuel : nat := 64.` followed by `Global Opaque bs_fuel.` and
+`Lemma bs_fuel_eq : bs_fuel = 64. Proof. Transparent bs_fuel. reflexivity. Qed.`
+(the `Opaque` keeps `cbn`/`simpl` from unfolding it, which is why it was
+closed with `Qed`); then `gbs 64` succeeds on any table of fewer than 2^32
+rows and the existing search proofs bridge as `rowcmp` did, after
+`f_rbsearch`/`f_bsearch_gen` are rewritten with `cmpb` inline (an instance
+cannot call another instance).
+
+Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
+(exact: returns the old top, top + n after); copying a flat row keeps its
+representation (`WasmMerge.row_reloc`, footprint = the fields' bytes,
+strings below the old top); row comparison is `WasmRows.cmpb` on any three
+locals. The coordinator's performance requirements (inline bump with
+`alloc` only past the memory end, sort returning a sorted input unchanged,
+one-pass merge/minus into `YV`, separate digit/class-table loops, join in
+two passes) are not met yet by any proved entry except where noted.
