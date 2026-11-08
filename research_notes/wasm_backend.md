@@ -1697,6 +1697,33 @@ Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
   the arena, a used-slot list, the distinct keys sorted with
   `WasmSortV`'s generic passes); not written yet. `PSortPairs` is proved
   meanwhile as a plain sort (`WasmPairs`).
+- Checks (2026-11-08, `OL_WASM_LIB=proved`, every tick compared with the
+  interpreter): the suite (todo-get-10/1000, todo-post-1000, reach-200,
+  report-300x1500, carried kind) agrees, and Friendzi
+  (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check FZ_INCR=check`) runs its 438
+  ticks through the generated code, all equal to `tick`.
+- Handoff (primitives piece, after the fifth holder), in order:
+  1. `copy_row` -> `WasmCopy.copy_words` (no `memory.copy` per row) in
+     `WasmMergeV.mv_body` and `WasmSortV.mvg`, and `ph2_body`'s copy:
+     restate `iter`/`iterg`/`push_row`/`pre_snoc` for a memory `m'` with
+     `forall x, mem_bytes m' x = copy_bytes ...` (the invariants are
+     pointwise, so an extensionality lemma per predicate suffices), and
+     prove `msize (YT ts) mod 8 = 0` (`msize` is `up 8 _`).
+  2. Drop `ph1_body`'s count check (`n = 2^32 - 1` traps) when the list
+     length bound lands on wasm-backend.
+  3. `WasmGroup.GroupCore` (reserved name) and `PSortPairs` through it.
+  4. Flip `blib`'s default in `girwasm.ml` to the proved library once the
+     timings agree; then OEscape, OJoin, PGet, PToList, PArr on YL, PCmp,
+     PTabEq (value proof in WasmPrims, needs the inline `cmpb`).
+  Proof pitfalls met this round: `cbn` never unfolds `with_locals`;
+  `try unfold a, b` does nothing when `b` is absent (unfold them
+  separately); `destruct (Z.eqb_spec x y)` already replaces `x =? y` in
+  the goal; `N.of_nat 8` in a `cbn` list becomes a `Pos.succ` chain that no
+  hypothesis matches; a section `Let sz` blocks `rewrite` with lemmas
+  stated on its body (`change (Z.of_N (msize te)) with sz in H`);
+  `comparison` destructs as Eq, Lt, Gt; keep `left`/`right` until the
+  inductive hypothesis has said trap or not; never name a variable `S`.
+
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
