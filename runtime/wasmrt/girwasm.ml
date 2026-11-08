@@ -236,3 +236,97 @@ let () =
                in
                if c > 0 then Printf.eprintf "count: f%d %s: %d calls, %d instrs
 " k name c (List.length f.C.fn_body)) m.C.wm_funcs)
+
+(* ---- carried state (GirGen.genh): load, step, dump ---- *)
+
+(* the module of a gcodec's three programs *)
+let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
+  match schemas p k.C.gk_rels, schemas p k.C.gk_states, schemas p k.C.gk_outs with
+  | Some ins, Some sts, Some outs -> (
+      let rows = outs @ sts @ sts in
+      match C.compile_carried C.bench_lib k.C.gk_step k.C.gk_load k.C.gk_dump ins sts rows with
+      | None -> Error "the Wasm compiler refuses this program's carried-state code"
+      | Some m -> (
+          match C.encode0 (variants m) with
+          | Some bytes -> Ok (string_of_chars bytes, ins, sts, rows)
+          | None -> Error "the encoder refuses the module"))
+  | _ -> Error "a relation without declared columns"
+
+(* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
+   tables live in the instance; the host holds one marker per table. A
+   trapped step leaves the tables in an unknown state: every later step and
+   dump fails until the next load. *)
+let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
+  let* bytes, ins, sts, rows = carried_module p k in
+  let* m = Wasmrt.compile bytes in
+  let* i = Wasmrt.instantiate m in
+  let* reset = Wasmrt.func i "reset" ":i" in
+  let* clear = Wasmrt.func i "clear" ":i" in
+  let* alloc = Wasmrt.func i "alloc" "i:i" in
+  let* load = Wasmrt.func i "load" "i:i" in
+  let* step = Wasmrt.func i "step" "i:i" in
+  let* dump = Wasmrt.func i "dump" ":i" in
+  let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
+  let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
+  let valid = ref false in
+  let marks = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr j)) sts in
+  let decode schemas h =
+    match Wasmrt.read i 0 (Wasmrt.mem_size i) with
+    | None -> None
+    | Some mem ->
+        let n = String.length mem in
+        C.decode_rels (fun a -> if a >= 0 && a < n then Some (String.unsafe_get mem a) else None) schemas (h land 0xffffffff)
+  in
+  let write_in base schemas facts =
+    match Wasmio.write_rels i schemas facts base with
+    | None -> false
+    | Some len -> Wasmrt.call alloc [| len |] <> None
+  in
+  let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
+  let t_step = ref 0. and n_step = ref 0 in
+  if prof then at_exit (fun () ->
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only)\n" !n_step (!t_step /. float !n_step *. 1e6));
+  let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
+  let last_rows = ref None in
+  Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
+    let facts : C.value list list list = Obj.obj x in
+    valid := false;
+    Obj.repr
+      (match Wasmrt.call clear [||] with
+       | Some base when write_in base sts facts -> (
+           match Wasmrt.call load [| base |] with
+           | Some _ -> valid := true; Some marks
+           | None -> None)
+       | _ -> None));
+  Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
+    let (facts, _tabs) : C.value list list list * Obj.t list = Obj.obj x in
+    Obj.repr
+      (if not !valid then None
+       else
+         match Wasmrt.call reset [||] with
+         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts
+                          && write_in base enc_ins facts -> (
+             let t0 = Unix.gettimeofday () in
+             let r = Wasmrt.call step [| base |] in
+             if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
+             match r with
+             | None -> if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+             | Some h ->
+                 let out = match (if tick_only then !last_rows else None) with
+                   | Some o -> o
+                   | None ->
+                       let o = decode rows h in
+                       if prof && o = None then
+                         Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
+%!" (h land 0xffffffff) (Wasmrt.mem_size i);
+                       last_rows := Some o; o in
+                 Option.map (fun rs -> (rs, marks)) out)
+         | _ -> None));
+  Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun _ ->
+    Obj.repr
+      (if not !valid then None
+       else
+         match Wasmrt.call reset [||] with
+         | None -> None
+         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode sts h | None -> None)));
+  Ok ()
