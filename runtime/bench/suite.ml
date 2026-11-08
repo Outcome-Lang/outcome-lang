@@ -101,12 +101,16 @@ let run name file state inputs =
          each later tick runs on the state as it is, with a new request id
          (so todo-post adds a new item every tick, as a server would). *)
       let n = ref 0 in
-      if wasm_kind && Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1" then begin
+      if wasm_kind && Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1"
+         && String.length name > 5 && String.sub name 0 5 = "todo-" then begin
         (* OL_WASM_NORELOAD=1: the timed ticks chain on the module's tables
            without reloading (todo-post inserts a row in place every tick),
            each response checked; with OL_GEN=check each tick is also
            compared with ist_tick on the chained state (outputs, adds, dels,
-           and the tables' dump) *)
+           and the tables' dump). The todo benchmarks only: they keep their
+           state (next todo), so every chained tick has the same response;
+           reach and report have no next rules (their state is gone after
+           one tick), so they reload as below. *)
         let tabs = ref (match C.genc_load k state with Some t -> t | None -> failwith "Wasm load bailed") in
         let ist = ref (C.ist_new fuel p.Elab.prog state) in
         fun () ->
@@ -116,17 +120,17 @@ let run name file state inputs =
           match C.genc_tick k !tabs ins with
           | None -> failwith "Wasm step bailed"
           | Some (((t', a), d), o) ->
-              (match List.assoc_opt name expected, body_of o with
-               | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
-               | None, _ -> ()
-               | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
               if gen_check then begin
                 match C.ist_tick !ist ins with
                 | Some (((i', a'), d'), o')
                   when C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
                        && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) -> ist := i'
-                | _ -> failwith ("suite " ^ name ^ ": a chained Wasm tick differs from ist_tick")
+                | _ -> failwith (Printf.sprintf "suite %s: chained Wasm tick %d differs from ist_tick" name !n)
               end;
+              (match List.assoc_opt name expected, body_of o with
+               | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
+               | None, _ -> ()
+               | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
               tabs := t';
               Some o
       end
