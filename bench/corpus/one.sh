@@ -18,7 +18,9 @@ mkdir -p "$out"
 rec="$out/$name.rec"; rm -f "$rec"
 port=$((8700 + RANDOM % 200))
 dir=$(dirname "$app")
-( cd "$dir" && OL_GEN=0 timeout 600 $ol run "$(basename "$app")" --dev --port $port --record "$rec" > "$out/$name.server" 2>&1 ) &
+# exec: $srv is the server itself (through timeout), so killing it stops the
+# recording (a program with timers or ports would otherwise keep adding events)
+( cd "$dir" && exec env OL_GEN=0 timeout 600 $ol run "$(basename "$app")" --dev --port $port --record "$rec" > "$out/$name.server" 2>&1 ) &
 srv=$!
 up=0
 for i in $(seq 1 600); do
@@ -35,7 +37,7 @@ if [ $up = 1 ]; then
 else
   echo "server did not start" > "$out/$name.drive"
 fi
-pkill -f -- "--record $rec" 2>/dev/null; sleep 0.5; kill $srv 2>/dev/null; wait $srv 2>/dev/null
+kill $srv 2>/dev/null; wait $srv 2>/dev/null
 : > "$out/$name.agree"; : > "$out/$name.diag"
 if [ ! -s "$rec" ]; then echo "corpus $app: no recording ($(tail -3 "$out/$name.server" | tr '\n' ' '))" >> "$out/$name.agree"; exit 0; fi
 run() { # label, then env assignments

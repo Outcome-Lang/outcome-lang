@@ -56,7 +56,7 @@ done
 if [ -d ../friendzi-ol ] && { [ -z "${CORPUS_ONLY:-}" ] || echo " $CORPUS_ONLY " | grep -q " friendzi "; }; then
   fz="$(cd ../friendzi-ol && (pwd -W 2>/dev/null || pwd))"
   OL_DOCKER_FLAGS_EXTRA="-v $fz:/fz" dock "cd /fz && fz=/work/runtime/_build/default/bench/fzprof.exe; ol=/work/runtime/_build/default/bin/ol.exe;
-    (OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=1 FZ_INCR=check FZ_TRAPS=1 timeout 1800 \$fz friendzi.ol 20 6 2 2>&1 | tail -12) > /out/friendzi.agree;
+    (OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=1 FZ_INCR=check FZ_TRAPS=1 timeout 1800 \$fz friendzi.ol 20 6 2 2>&1 | grep -v '^ \|^[a-z_()]* *[0-9][0-9]* ') > /out/friendzi.agree;
     timeout 900 \$ol gen code friendzi.ol /out/friendzi.cmxs > /out/friendzi.gen 2>&1 || true"
   $lock benchq -Kind headless -Cores 2 -Name corpus-friendzi -- bash -c "OL_DOCKER_FLAGS='-v $outw:/out -v $fz:/fz' ./wasmrt.sh 'cd /fz && fz=/work/runtime/_build/default/bench/fzprof.exe; : > /out/friendzi.time; for r in 1 2 3; do
       echo \"default \$r\" >> /out/friendzi.time; FZ_INCR=1 timeout 900 \$fz friendzi.ol 20 6 2 2>&1 | tail -20 >> /out/friendzi.time;
