@@ -789,6 +789,44 @@ are no-ops at run time.
     `not` and `fop`'s operators (inline `PLen`/`PGet`, `int_op`, `PArith`,
     library calls). Adding a construct = proving its `sime` lemma and a
     case in `sim_all_ok`.
+  - `GirWasmPrim` (agent A): `range_check_wp` (on `wrap I64 z`, `z` a
+    signed 64-bit number: a trap unless `in_range z`, else the value; the
+    elision of the check for a statically bounded template is exactly its
+    continuation with `in_range z` discharged), `neg_psim`, `int_psim`
+    (`OAdd`/`OSub`/`OMul`; the product by dividing back, `quot_back`),
+    `cprim_psim` for `prim_ok` primitives (inline or `lib_call_psim`),
+    `prim_gen` (any `p <> OConcat` whose `cprim` code is a `psim`),
+    `prim_sim`; `okA` covers `XPrim p es` for `prim_ok p`. Left in item 3:
+    `view_args` (table reads: `PLen`/`PGet`/`PToList`/searches on carried
+    tables; `coerce_ok` does one argument), inline `PLen`/`PGet`, `ODiv`/
+    `OMod` (quot/rem with the sign fix-up: bit-level `BXor` sign facts),
+    `PArith` (`tmpl_code` = `int_op` chains: needs `ODiv`/`OMod`), the row
+    conversions (`PRowEnc`/`PRowDec` no-ops: `flds_ty` vs `flds` of
+    `map ty_gty`), and concat (`alloc_dyn` needs an `alloc_into_wp`
+    twin; the operand chain needs an induction predicate stronger than
+    `sime`: `sime e /\ chain e`'s locals hold the strings).
+  - Elisions (the user's performance target; nothing elided yet):
+    - range checks: `range_check_wp`'s continuation is the obligation (see
+      above); `in_range_bounds`/`in_range_iff` give the arithmetic.
+    - bounds checks of `PGet` inside a loop over the same array: B's loop
+      invariants (`wp_up_loop`, `wp_down_loop`) carry the index `j < n` and
+      `elems_nth`/`wp_elem_addr` give the element at `p + j * sz`; an
+      unchecked `PGet` lemma would take `0 <= i < n` from that invariant.
+    - one allocation per loop: `alloc_into_wp` is stated for any size `n`
+      (`< 2^32`): the arena's `hp + n` with `same_below hp`, so a loop can
+      allocate `n * sz` once and store into slots (what `map_code` does),
+      given the footprint argument below.
+  - Requested by the primitives side, not done: a length bound on `YL`
+    lists (`length l < 2^32`) so a proved sort need not check counts per
+    cell. A bare bound in `rmem`/`rflat` at `YL` is not maintainable by
+    `XCons`/`mk_cell` (the tail may already have length `2^32 - 1`: `cells`
+    allows a cyclic chain of any length). What is maintainable: the cell
+    addresses are distinct (`NoDup` of the chain's addresses; `mk_cell`
+    puts the new cell at the old top, above every tail cell), from which
+    `length l <= 2^32 / 8` follows (each cell has `inb lim p 8`, `lim <
+    2^32`). That changes `cells` (and so `cells_mono`, `join_rmem`,
+    `rmem_bytes`, `rmem_reloc`, B's `GirWasmFoldL` pointer stack, the
+    library's `call_spec` results); it needs a coordinated change.
   - Next (agent A, in order): the footprint companion for `map_code`
     (see "Footprint plan" below), item 3 (concat, `PLen`/`PGet`,
     `int_op`/`range_check`, `PArith`; library calls are `lib_call_psim`),
