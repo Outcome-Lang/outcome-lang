@@ -1018,3 +1018,143 @@ Print Assumptions wp_guarded_loop.
 Print Assumptions wpx_guarded_loop_total.
 Print Assumptions wpx_fuel_mono.
 Print Assumptions foldr_go_skipn.
+
+(** ** Locals a piece of code does not write
+
+    [post] keeps the locals below the compiler's counter at the start
+    ([frame]); a loop also needs the locals at or above the counter at the
+    end kept: [cexp] sets the loop's own locals (bounds, counters, the
+    accumulator) right after an operand's code and before the next
+    operand's, which was compiled earlier, so those locals lie above the
+    next operand's locals. Code whose local writes ([local.set],
+    [local.tee]) are all below [n] keeps every local from [n] on, at any
+    fuel (callees have locals of their own). *)
+
+Fixpoint wbelow (n : nat) (i : instr) : bool :=
+  match i with
+  | ILocalSet k | ILocalTee k => Nat.ltb k n
+  | IBlock _ b | ILoop _ b => forallb (wbelow n) b
+  | IIf _ a b => forallb (wbelow n) a && forallb (wbelow n) b
+  | _ => true
+  end.
+
+Definition above (n : nat) (s s' : state) : Prop :=
+  forall k, (n <= k)%nat -> nth_error (s_locals s') k = nth_error (s_locals s) k.
+
+Definition oabove (n : nat) (s : state) (o : outcome) : Prop :=
+  match o with
+  | ONormal s' _ | OBranch _ s' _ | OReturn s' _ => above n s s'
+  | _ => True
+  end.
+
+Definition keeps (n : nat) (run : list instr -> state -> list val -> outcome) : Prop :=
+  forall code s st, forallb (wbelow n) code = true -> oabove n s (run code s st).
+
+Lemma above_refl : forall n s, above n s s.
+Proof. intros n s k _. reflexivity. Qed.
+
+Lemma above_trans : forall n s1 s2 s3, above n s1 s2 -> above n s2 s3 -> above n s1 s3.
+Proof. intros n s1 s2 s3 A B k Hk. rewrite B, A; auto. Qed.
+
+Lemma above_mono : forall n m s s', (n <= m)%nat -> above n s s' -> above m s s'.
+Proof. intros n m s s' L A k Hk. apply A. lia. Qed.
+
+Lemma set_val_other : forall l k v l' i, set_val l k v = Some l' -> i <> k -> nth_error l' i = nth_error l i.
+Proof.
+  induction l as [|x l IH]; intros [|k] v l' i E D; cbn in E; try discriminate.
+  - destruct (vt_eqb (typeof x) (typeof v)); [| discriminate]. injection E as <-. destruct i; [congruence | reflexivity].
+  - destruct (set_val l k v) as [r|] eqn:Er; [| discriminate]. injection E as <-.
+    destruct i as [|i]; [reflexivity |]. cbn. apply (IH k v r i Er). congruence.
+Qed.
+
+Lemma oabove_block : forall n s k st o, oabove n s o -> oabove n s (block_out k st o).
+Proof.
+  intros n s k st o H. destruct o as [s1 st1 | [|j] s1 st1 | s1 st1 | |]; cbn in *; auto;
+    repeat match goal with |- context [if ?c then _ else _] => destruct c end; cbn; auto.
+Qed.
+
+Lemma seq_keeps : forall M run n l,
+  Forall (fun i => forall s st, wbelow n i = true -> oabove n s (step M run i s st)) l ->
+  forall s st, forallb (wbelow n) l = true -> oabove n s (seq (step M run) l s st).
+Proof.
+  intros M run n l Hl. induction Hl as [|i r Hi Hr IH]; intros s st Hw; [apply above_refl |].
+  cbn [forallb] in Hw. apply andb_true_iff in Hw as [H1 H2]. cbn [seq].
+  specialize (Hi s st H1). destruct (step M run i s st) as [s1 st1 | j s1 st1 | s1 st1 | |]; cbn in Hi |- *; auto.
+  specialize (IH s1 st1 H2). destruct (seq (step M run) r s1 st1); cbn in IH |- *; auto; eapply above_trans; eauto.
+Qed.
+
+Lemma step_keeps : forall M run n, keeps n run ->
+  forall i s st, wbelow n i = true -> oabove n s (step M run i s st).
+Proof.
+  intros M run n Hrun i. induction i as [bt body IH | bt body IH | bt a b IHa IHb | i Hn1 Hn2 Hn3] using instr_ind';
+    intros s st Hw.
+  - cbn [step wbelow] in *. apply oabove_block. apply seq_keeps; assumption.
+  - cbn [step wbelow] in *. pose proof (seq_keeps M run n body IH s [] Hw) as Hs.
+    destruct (seq (step M run) body s []) as [s1 st1 | [|j] s1 st1 | s1 st1 | |] eqn:E; cbn in Hs |- *;
+      auto.
+    all: try (specialize (Hrun [ILoop bt body] s1 st ltac:(cbn; rewrite Hw; reflexivity));
+              destruct (run [ILoop bt body] s1 st); cbn in Hrun |- *; auto; eapply above_trans; eauto; fail).
+    all: repeat match goal with |- context [if ?c then _ else _] => destruct c end; cbn; auto.
+  - cbn [wbelow] in Hw. apply andb_true_iff in Hw as [Ha Hb]. cbn [step].
+    destruct st as [|[c|c] st]; cbn; auto. destruct (wrap I32 c =? 0); apply oabove_block; apply seq_keeps; assumption.
+  - destruct i; try (exfalso; eapply Hn1; reflexivity); try (exfalso; eapply Hn2; reflexivity);
+      try (exfalso; eapply Hn3; reflexivity).
+    all: cbn [step exec_basic wbelow] in *.
+    all: try (match goal with |- context [nth_error (wm_funcs ?Mx) ?k] => destruct (nth_error (wm_funcs Mx) k) as [fn|] end; cbn; auto;
+              repeat match goal with |- context [if ?c then _ else _] => destruct c end; cbn; auto;
+              destruct (run _ _ _) as [? ? | [|?] ? ? | ? ? | |]; cbn;
+              repeat match goal with |- context [if ?c then _ else _] => destruct c end; cbn; auto;
+              apply above_refl).
+    all: unfold exec_load, exec_store;
+      repeat match goal with
+      | |- oabove _ _ (match ?x with _ => _ end) => destruct x eqn:?
+      | |- oabove _ _ (if ?x then _ else _) => destruct x eqn:?
+      end; cbn; auto; try apply above_refl.
+    all: try (intros k _; reflexivity).
+    all: try (unfold call_out; destruct (run _ _ _) as [? ? | [|?] ? ? | ? ? | |]; cbn;
+              repeat match goal with |- context [if ?c then _ else _] => destruct c end; cbn; auto;
+              intros k _; reflexivity).
+    all: intros k Hk; cbn;
+      match goal with H : set_val _ _ _ = Some _ |- _ => apply (set_val_other _ _ _ _ _ H) end;
+      apply Nat.ltb_lt in Hw; lia.
+Qed.
+
+Lemma exec_keeps : forall M F n, keeps n (exec F M).
+Proof.
+  intros M F n. induction F as [|F IH]; intros code s st Hw; [exact I |].
+  rewrite exec_S. apply seq_keeps; [| exact Hw].
+  apply Forall_forall. intros i _ s0 st0 Hi. apply step_keeps; assumption.
+Qed.
+
+(** Reading code whose writes are below [n]: the locals from [n] on are
+    kept. *)
+Lemma wp_above : forall M F n code s st (P : state -> list val -> Prop),
+  forallb (wbelow n) code = true -> wp M (exec F M) code s st P ->
+  wp M (exec F M) code s st (fun s' st' => P s' st' /\ above n s s').
+Proof.
+  intros M F n code s st P Hw H. unfold wp in *.
+  assert (HF : Forall (fun i => forall s0 st0, wbelow n i = true -> oabove n s0 (step M (exec F M) i s0 st0)) code)
+    by (apply Forall_forall; intros i _ s0 st0 Hi; apply step_keeps; [apply exec_keeps | exact Hi]).
+  pose proof (seq_keeps M (exec F M) n code HF s st Hw) as K.
+  destruct (seq (step M (exec F M)) code s st); cbn in K; auto.
+Qed.
+
+Lemma wbelow_mono : forall n m i, (n <= m)%nat -> wbelow n i = true -> wbelow m i = true.
+Proof.
+  intros n m i L. induction i as [bt body IH | bt body IH | bt a b IHa IHb | i Hn1 Hn2 Hn3] using instr_ind'; intros H.
+  - cbn [wbelow] in *. rewrite forallb_forall in *. rewrite Forall_forall in IH. intros x Hx. apply IH; auto.
+  - cbn [wbelow] in *. rewrite forallb_forall in *. rewrite Forall_forall in IH. intros x Hx. apply IH; auto.
+  - cbn [wbelow] in *. apply andb_true_iff in H as [Ha Hb]. rewrite forallb_forall in *.
+    rewrite Forall_forall in IHa, IHb. apply andb_true_iff. split; rewrite forallb_forall; intros x Hx; auto.
+  - destruct i; try (exfalso; eapply Hn1; reflexivity); try (exfalso; eapply Hn2; reflexivity);
+      try (exfalso; eapply Hn3; reflexivity); cbn in *; auto; apply Nat.ltb_lt in H; apply Nat.ltb_lt; lia.
+Qed.
+
+Lemma wbelows_mono : forall n m l, (n <= m)%nat -> forallb (wbelow n) l = true -> forallb (wbelow m) l = true.
+Proof.
+  intros n m l L H. rewrite forallb_forall in *. intros x Hx. eapply wbelow_mono; eauto.
+Qed.
+
+Print Assumptions exec_keeps.
+Print Assumptions wp_above.
+Print Assumptions wbelows_mono.

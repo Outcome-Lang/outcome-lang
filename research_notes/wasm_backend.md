@@ -654,12 +654,87 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
     the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
     from `k + 1`), `foldr_go_all`.
-- Not yet (needs agent A's generalized `post`): the `cexp` cases
-  themselves (`map_code` for `XFoldR` over `YV` and for `XRange`, `XFoldR`
-  over `YL` with its pointer-stack loop and `alloc_into`, general `XRange`,
-  `XWhile`), which instantiate `A` with the environment, arena and
-  accumulator representation and discharge `body_rest` from the body's
-  induction hypothesis.
+- Locals above the counter (`GirWasmLoop.v`, last section): `wbelow n i`
+  (every `local.set`/`local.tee` in `i`, nested, targets a local below
+  `n`), `above n s s'` (the locals from `n` on are equal), `exec_keeps`
+  (at any fuel, code whose writes are below `n` keeps the locals from `n`
+  on in every normal, branch or return outcome; callees have their own
+  locals), `wp_above` (adds `above n s s'` to a `wp` postcondition at
+  `run := exec F M`), `wbelow_mono`, `set_val_other`.
+- Locals a loop sets between operands (`clo ++ [ILocalSet klo] ++ chi`,
+  `cl ++ [ILocalSet kn; ILocalSet kp] ++ ci`, `cn ++ [ILocalSet kn] ++
+  cs`): `sim` keeps only the locals below the counter at the start, so the
+  later operand is also asked to write only below its own final counter.
+  `theories/GirWasmWrites.v`: `cexp_wbelow : cexp L db Gs Rs e c = Some (t,
+  code, c') -> length (c_locals c) <= length (c_locals c') /\ forallb
+  (wbelow (length (c_locals c'))) code = true`, by induction over every
+  construct (any library). `wp_above` then adds `above` to the operand's
+  `mpost`.
+- `theories/GirWasmLoopSim.v` (closed): the loops as `sim` statements over
+  the pieces `cexp` produces (the sub-expressions' `sim`, the operands'
+  `wbelow`, the locals' layout, the `sub` checks):
+  - `range_gen_sim`: `XRange`'s general loop (`wp_range_loop`; invariant:
+    `range_go ... j = Some acc`, locals typed, `grown` from the start, the
+    accumulator's `gloc` at `ka`; the body's environment `(YI, kk) :: (ta,
+    ka) :: Rs` built by `minv_cons`).
+  - `while_gen_sim`: `XWhile` (`wp_while_loop`; invariant: GIR's remaining
+    `while_go (N - j) acc` equals the whole loop's `while_go N s0`; the
+    condition false at round `j` gives the value; the bound running out is
+    the trap).
+  - `foldv_gen_sim`: `XFoldR` over an input array (`wp_down_loop`; element
+    `k = n - (j+1)` by `wp_elem_addr` and `wp_load_at`; invariant:
+    `foldr_go ... (skipn (n - j) xs) = Some acc`, the array's `rflat`
+    carried at the growing top, `kp` kept).
+  - Helpers: `sim_run0`/`sim_run` (run an operand, with `above`),
+    `wp_store_acc` (pop into fresh locals, as `gloc`), `wp_get_end`,
+    `minv_cons`, `loc_at`/`slice_at` (local types from the compiler's
+    state), `grown_then_setl`/`grown_then_locals`, `gloc_frame`/`gloc_after`,
+    `rflat_sub`, `wp_load_at` (`load_at` on every type: the pushed values
+    are `rflat` of an inline `rmem`), `wp_elem_addr`, `elems_nth`.
+- `theories/GirWasmLoopCases.v` (closed): the same, from `cexp`'s result,
+  in the shape of `sim_ok`'s cases, with `sim_all L db e` (= `forall Gs Rs
+  c t code c', cexp ... e c = Some (t, code, c') -> sim ...`) for each
+  sub-expression: `while_sim` (complete), `range_sim_nomap` and
+  `foldv_sim_nomap` (every body but the map shape `XNil`/`XCons h (XVar
+  1)`, `map_shape`), `foldr_bot_sim` (a `YBot` list). To plug into
+  `sim_ok`: weaken the IH `forall db Gs Rs c ..., ok e = true -> ...` to
+  `sim_all` with `ok e = true`.
+- Open in the representation, found here (for agent A / GirWasm.v):
+  - `count_ok te`: an array's count `c` (the `V32 c` of a `YV`/`YA`) is
+    not bounded by `arr` when elements have size 0 (`YU`, `YT []`): the
+    loops compare it as an i32, so a count of 2^32 or more would wrap.
+    `count_ok_pos` gives it for `msize te > 0`; `foldv_sim_nomap` takes it
+    as a hypothesis. Fix: `arr` (or `rflat` of `YV`/`YA`) with `0 <= c <
+    2^32`.
+  - `map_code` cannot be proved from the body's `sim` as it stands: it
+    allocates the whole array first, then for each element runs the body
+    and stores into slot `j`, a region below the current top. `mpost`
+    says the body's value is laid out somewhere below the new top, so it
+    may be read from bytes in the unwritten slots `j ..` (nothing says
+    otherwise), and the store of slot `j` would break it. Every other
+    write `cexp` emits is into memory allocated just before with nothing
+    computed in between (`mk_record`, `mk_sum`, `mk_cell`, the pointer
+    stack of `XFoldR` over `YL`). Two ways out: (a) a footprint in the
+    representation (a value laid out below `hp` reads only bytes outside
+    the regions allocated after some mark), or (b) change `map_code` to
+    compute every element first (e.g. into the pointer-stack scheme of the
+    `YL` fold, or a scratch region allocated after each element) and copy
+    into the array allocated last. The map paths of `XRange` and `XFoldR`
+    stay unproved until then.
+- Not yet: `XFoldR` over a `YL` list (its first loop allocates the pointer
+  stack with `alloc_into 4`): waits for agent A's `alloc_into_wp` and the
+  `alloc_into` change (sizes of 2^32 or more trap) in GirWasmMem.v, to
+  build on the same lemma; then a `wp_up_loop`-like loop for the stack
+  pushes (`wp_loop_count`) and `wp_down_loop` for the fold.
+- Termination (plan): fuel is depth, not length: `exec (S F)` runs a
+  sequence with `exec F` for loop re-entries and calls, so sequential code
+  takes the max of its parts and a loop of `N` rounds the body's fuel plus
+  `N` (`wpx_*_total`: a body total from `K` on gives the loop total from
+  `K + N` on). A total `sim` (`wpt` from some `K`) needs `K` from the GIR
+  run: a cost `gcost G rho e : option nat` along `geval` (max over the
+  operands, `max_j (body's cost at round j) + N` for a loop, `alloc`'s 1
+  for allocations, the library's own bound for calls), proved for every
+  construct by the same induction as `sim_ok`.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
