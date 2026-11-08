@@ -272,31 +272,33 @@ let make ?(first_rid = 0) ?plan (a : Olart.t) =
          Js.Unsafe.inject
            (Js.wrap_callback (fun () -> Js.array (Array.of_list (List.map Js.string a.Olart.report))))) |]
 
-(* OL.load(text) builds the program's plans; OL.load(text, hash, bytes), with
-   client.plan's first line and the bytes of the rest, uses the plans the
-   compiler shipped when they are this text's *)
-let load (text : Js.js_string Js.t) (hash : Js.Unsafe.any Js.Optdef.t) (bytes : Js.Unsafe.any Js.Optdef.t) =
-  let text = Js.to_string text in
+(* OL.load(text) builds the program's plans from client.olc's text;
+   OL.load(text, hash, bytes), with client.plan's first line and the bytes of
+   the rest, uses the plans the compiler shipped when they are this text's;
+   OL.load(undefined, hash, bytes) loads from the plan alone (it holds the
+   program), and fails when it cannot be read *)
+let load (text : Js.Unsafe.any Js.Optdef.t) (hash : Js.Unsafe.any Js.Optdef.t) (bytes : Js.Unsafe.any Js.Optdef.t) =
+  let text = Option.map (fun t -> Js.to_string (Js.Unsafe.coerce t)) (Js.Optdef.to_option text) in
   let plan =
     match (Js.Optdef.to_option hash, Js.Optdef.to_option bytes) with
     | Some h, Some b -> (
         match
-          try Olart.plan_read text (Js.to_string (Js.Unsafe.coerce h)) (Typed_array.String.of_uint8Array (Js.Unsafe.coerce b))
+          try Olart.plan_read ?olc:text (Js.to_string (Js.Unsafe.coerce h)) (Typed_array.String.of_uint8Array (Js.Unsafe.coerce b))
           with e -> Error ("it could not be read: " ^ Printexc.to_string e)
         with
         | Ok p -> Some p
         | Error why ->
             ignore (Js.Unsafe.fun_call (Js.Unsafe.js_expr "console.warn") [| Js.Unsafe.inject (Js.string ("client.plan ignored, the plans are built here: " ^ why)) |]);
             None)
-    | Some _, None | None, Some _ -> None
     | _ -> None
   in
-  match plan with
-  | Some p -> make ~plan:p p.Olart.p_art
-  | None -> (
+  match (plan, text) with
+  | Some p, _ -> make ~plan:p p.Olart.p_art
+  | None, Some text -> (
       match Olart.decode text with
       | a -> make a
       | exception Olart.Bad msg -> fail ("not a compiled client program: " ^ msg))
+  | None, None -> fail "client.plan could not be read and there is no client.olc text"
 
 let () =
   Js.export "OL"
@@ -304,4 +306,4 @@ let () =
        [| ("load",
            Js.Unsafe.inject
              (Js.Unsafe.callback_with_arguments (fun args ->
-                  load (Js.Unsafe.coerce (Js.Unsafe.get args 0)) (Js.Unsafe.get args 1) (Js.Unsafe.get args 2)))) |])
+                  load (Js.Unsafe.get args 0) (Js.Unsafe.get args 1) (Js.Unsafe.get args 2)))) |])

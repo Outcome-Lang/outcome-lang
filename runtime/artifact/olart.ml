@@ -405,10 +405,13 @@ let plan_blob (olc : string) (a : t) : string =
   let p = { p_art = a; p_iplan = C.iplan_of a.prog; p_wf = C.wf_prog a.prog } in
   plan_hash olc ^ "\n" ^ base64 (bin_write (Obj.repr p))
 
-(* the plan in client.plan's bytes (its base64 decoded), if it is the one of [olc]; else why not *)
-let plan_read (olc : string) (hash : string) (bytes : string) : (plan, string) result =
-  if hash <> plan_hash olc then Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
-  else
+(* the plan in client.plan's bytes (its base64 decoded), if it is the one of
+   [olc] when that text is at hand (the plan holds the program itself, so a
+   page may load from it alone); else why not *)
+let plan_read ?olc (hash : string) (bytes : string) : (plan, string) result =
+  match olc with
+  | Some olc when hash <> plan_hash olc -> Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
+  | _ ->
     match (Obj.obj (bin_read bytes) : plan) with
     | p -> Ok p
     | exception e -> Error ("it could not be read: " ^ Printexc.to_string e)
