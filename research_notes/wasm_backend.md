@@ -2150,6 +2150,49 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     `pinsrows_frame` and `pinsrows_frameF` for its insertion-capable library
     (the bench entry selects `ins_fn tl (tab_ty tys)`); only the first
     contract was specified in round 3. No bench primitive proof is claimed.
+  - Suffix checkpoint: `GirWasmCarriedTail.cgh_next_tail` proves that
+    cgh_next appends exactly one state expression per state slot; each is
+    an `XGlob` or `PInsRows` of two globals. `genh_step_parts` and
+    `genh_checked_step_parts` expose `XTup (outputs ++ adds ++ dels ++
+    tables)`, with `length tables = length gk_states` and equal-length
+    adds/dels. `call_no_escape` rules out escaping branch/return outcomes
+    of ICall. `pins_call_wp` is the mutation-aware ICall rule: the named
+    `pinsrows_frame L`, actual selected instance/module function,
+    arena, and `pins_pre` imply a continuation over the same returned
+    handle and `pins_post`, without ordinary `grown`/`mpost`. All five
+    print closed. This is syntax plus a call rule, NOT a compiled tuple
+    simulation or a claim that its prefix is memory-independent.
+  - Exact round-4 remaining state: (a) ownership definition and
+    reset/write/counts/fallback preservation done, load establishing it
+    OPEN; (b) the field fold and all keep_tab execution branches DONE as
+    invariant rules, semantic all-table/output epilogue OPEN; (c) suffix
+    shape and insertion-call rule DONE, ordinary-prefix simulation and
+    mutation-aware compiled tuple OPEN; (d) `step_sound` OPEN;
+    (e) Wasm gst load/step/dump/tick composition OPEN; (f) exact primitive
+    value/frame AND footprint obligations SPECIFIED, ins_fn proof OPEN.
+    The new countermodel requires the footprint companion (or equivalent
+    stronger source-provenance facts about ins_fn) before claiming
+    ownership re-establishment from the named primitive abstraction.
+  - Next proof work: specialize allocation/view provenance to genh load;
+    prove absence of PInsRows in generated definitions and output/add/del
+    expressions; transfer their compilation from the ordinary library to
+    the insertion-capable library so `sime_f_all` applies there; prove
+    saved output and insertion-source views survive each earlier
+    insertion; use `pins_call_wp` on the suffix and instantiate the scan's
+    K with table/output values and ownership. The generic `lib_ok` on an
+    insertion-capable library remains inappropriate (see the existing
+    `call_spec_ref_length` theorem). Also still connect cstep's state
+    result types to sts; its length check alone does not supply that.
+  - Validation/handoff: whole Rocq tree green after merging wasm-backend
+    before each checkpoint. All 42 new printed theorem/lemma reports are
+    "Closed under the global context". No Admitted/Axiom/Parameter,
+    GirWasm.v/WasmSub.v/frozen statement edits, runtime edits, benchmark,
+    default-path changes, or edits to another agent's proof file.
+    New files: CarriedOwn, CarriedScan, CarriedTab, CarriedInsFoot,
+    CarriedTail (all prefixed `GirWasm`); shared `_CoqProject` and this
+    document only. Target builds used container-side timeout 1200 and
+    every build used the shared two-slot lock. No runtime tests were
+    needed for these proof-only additions. Stop at a clean commit boundary.
 - Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
   - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
     `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
