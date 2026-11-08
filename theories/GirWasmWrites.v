@@ -449,6 +449,8 @@ Fixpoint chainf (e : ge) (c : cst) {struct e} : option (list nat * list instr * 
       do '(t, code, c1) <- cexp L db Gs Rs e c;
       if gty_eqb t YS then
         let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+      else if gty_eqb t YBot then
+        let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2)
       else None
   end.
 
@@ -462,11 +464,13 @@ Variable db : N.
 Lemma cexp_concat : forall Gs Rs a b c, cexp L db Gs Rs (XPrim (PBin OConcat) [a; b]) c =
   (do '(ks, codes, c1) <- chainf L db Gs Rs a c;
    do '(ks', codes', c2) <- chainf L db Gs Rs b c1;
+   if (N.of_nat (length (ks ++ ks')) <? 2 ^ 32)%N then
    let (kt, c3) := fresh_vt I64 c2 in
    let (kn, c4) := fresh_vt I32 c3 in
    let (kp, c5) := fresh_vt I32 c4 in
    let (kd, c6) := fresh_vt I32 c5 in
-   Some (YS, codes ++ codes' ++ concat_code (ks ++ ks') kt kn kp kd, c6)).
+   Some (YS, codes ++ codes' ++ concat_code (ks ++ ks') kt kn kp kd, c6)
+   else None).
 Proof. intros. reflexivity. Qed.
 
 Lemma chainf_concat : forall Gs Rs x y c, chainf L db Gs Rs (XPrim (PBin OConcat) [x; y]) c =
@@ -478,7 +482,8 @@ Proof. intros. reflexivity. Qed.
 Lemma chainf_other : forall Gs Rs e c, (forall x y, e <> XPrim (PBin OConcat) [x; y]) ->
   chainf L db Gs Rs e c =
   (do '(t, code, c1) <- cexp L db Gs Rs e c;
-   if gty_eqb t YS then let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2) else None).
+   if gty_eqb t YS then let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+   else if gty_eqb t YBot then let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2) else None).
 Proof.
   intros Gs Rs e c H. destruct e; try reflexivity. destruct p; try reflexivity. destruct o; try reflexivity.
   destruct es as [|x [|y [|z r]]]; try reflexivity. exfalso. eapply H. reflexivity.
@@ -495,8 +500,9 @@ Lemma Pch_of : forall e, Pc L db e -> (forall x y, e <> XPrim (PBin OConcat) [x;
 Proof.
   intros e HP Hne Gs Rs c ks code c' H. rewrite chainf_other in H by exact Hne.
   destruct (cexp L db Gs Rs e c) as [[[t0 code0] c1]|] eqn:E; [| discriminate].
-  destruct (gty_eqb t0 YS); [| discriminate]. unfold fresh in H. cbn beta iota zeta in H.
-  injection H as <- <- <-. destruct (HP _ _ _ _ _ _ E). simp. wbt.
+  destruct (gty_eqb t0 YS); [| destruct (gty_eqb t0 YBot); [| discriminate]];
+    unfold fresh in H; cbn beta iota zeta in H;
+    injection H as <- <- <-; destruct (HP _ _ _ _ _ _ E); simp; wbt.
 Qed.
 
 Ltac use_ih :=

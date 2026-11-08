@@ -709,6 +709,176 @@ Definition append_fn (ps : list rpiece) (ats : list gty) : option func :=
        [get d; IGlobalSet 0; get base; get d; get base; sub32], c)))
   else None.
 
+(** ** String primitives the corpus needs (research_notes/wasm_backend.md,
+    "Corpus"); UNPROVED like everything here, checked only by
+    [OL_GEN=check] agreement. Strings are (ptr, len); a result may point
+    into an argument's bytes (strings are never written in place). A
+    tuple argument is a pointer to its fields ([msize] layout). *)
+
+Definition ld8 : instr := ILoad I32 (Some (P8, SX_U)) 0.
+Definition max62 : Z := 2 ^ 62 - 1.
+
+(** [OParseInt] ([Expr.parse_int]): an optional '-', then the leading
+    decimal digits; 0 if none. Traps (a bail) when the value would leave
+    [0, 2^62 - 1] before its sign (GIR's range). *)
+Definition parse_int_fn : func :=
+  mkfn [I32; I32] [I64] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (ng, c) := fresh_vt I32 c in
+    let (ch, c) := fresh_vt I32 c in
+    let (d, c) := fresh_vt I64 c in
+    let (acc, c) := fresh_vt I64 c in
+    ([i32 0; set i; i32 0; set ng; i64 0; set acc;
+      get 1; IEqz I32;
+      IIf None [] [get 0; ld8; i32 45; IRel I32 REq; IIf None [i32 1; set ng; i32 1; set i] []];
+      IBlock None [ILoop None
+        [get i; get 1; IRel I32 RGeU; IBrIf 1;
+         get 0; get i; add32; ld8; i32 48; sub32; set ch;
+         get ch; i32 10; IRel I32 RGeU; IBrIf 1;
+         get ch; IExtendU; set d;
+         get acc; i64 max62; get d; IBin I64 BSub; i64 10; IBin I64 BDivS; IRel I64 RGtS;
+         IIf None [IUnreachable] [];
+         get acc; i64 10; IBin I64 BMul; get d; IBin I64 BAdd; set acc;
+         get i; i32 1; add32; set i; IBr 0]];
+      get ng; IIf (Some I64) [i64 0; get acc; IBin I64 BSub] [get acc]], c)).
+
+(** [OCharLen] ([Expr.char_count]): the bytes that do not continue a
+    UTF-8 character (not 10xxxxxx). *)
+Definition char_len_fn : func :=
+  mkfn [I32; I32] [I64] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (n, c) := fresh_vt I32 c in
+    ([i32 0; set i; i32 0; set n;
+      IBlock None [ILoop None
+        [get i; get 1; IRel I32 RGeU; IBrIf 1;
+         get 0; get i; add32; ld8; i32 192; IBin I32 BAnd; i32 128; IRel I32 RNe;
+         get n; add32; set n;
+         get i; i32 1; add32; set i; IBr 0]];
+      get n; IExtendU], c)).
+
+(** Whether the [n] bytes at [a] and [b] are equal; locals [a b n] read,
+    [k] scratch; pushes an i32 0 or 1. *)
+Definition bytes_eq (a b n k : nat) : list instr :=
+  [i32 0; set k;
+   IBlock (Some I32) [ILoop None
+     [get k; get n; IRel I32 RGeU; IIf None [i32 1; IBr 2] [];
+      get a; get k; add32; ld8; get b; get k; add32; ld8; IRel I32 RNe; IIf None [i32 0; IBr 2] [];
+      get k; i32 1; add32; set k; IBr 0];
+    IUnreachable]].
+
+(** [OPrefix] ([String.prefix a b]): [a] is a prefix of [b]. *)
+Definition prefix_fn : func :=
+  mkfn [I32; I32; I32; I32] [I32] (fun c =>
+    let (k, c) := fresh_vt I32 c in
+    ([get 1; get 3; IRel I32 RGtU; IIf (Some I32) [i32 0] (bytes_eq 0 2 1 k)], c)).
+
+(** [OByte] ([Expr.str_byte]): the byte at a position, or -1. *)
+Definition byte_fn : func :=
+  mkfn [I32; I32; I64] [I64] (fun c =>
+    ([get 2; i64 0; IRel I64 RLtS; get 2; get 1; IExtendU; IRel I64 RGeS; IBin I32 BOr;
+      IIf (Some I64) [i64 (-1)] [get 0; get 2; IWrap; add32; ld8; IExtendU]], c)).
+
+(** [OSlice] ([Expr.str_slice] s (i, n)): the bytes at positions from
+    max i 0 to min (i + n) len, a view of [s]'s bytes. *)
+Definition slice_fn : func :=
+  mkfn [I32; I32; I32] [I32; I32] (fun c =>
+    let (a, c) := fresh_vt I64 c in
+    let (e, c) := fresh_vt I64 c in
+    ([get 2; ILoad I64 None 0; set a; get 2; ILoad I64 None 0; get 2; ILoad I64 None 8; IBin I64 BAdd; set e;
+      get a; i64 0; IRel I64 RLtS; IIf None [i64 0; set a] [];
+      get e; get 1; IExtendU; IRel I64 RGtS; IIf None [get 1; IExtendU; set e] [];
+      get e; get a; IRel I64 RLeS;
+      IIf None [get 0; i32 0; IReturn] [];
+      get 0; get a; IWrap; add32; get e; get a; IBin I64 BSub; IWrap], c)).
+
+(** [OFind] ([Expr.str_find] s (sub, from)): the first position k >= from
+    (and >= 0) where [sub] occurs, or -1. *)
+Definition find_fn : func :=
+  mkfn [I32; I32; I32] [I64] (fun c =>
+    let (sp, c) := fresh_vt I32 c in
+    let (sl, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    let (frm, c) := fresh_vt I64 c in
+    let (q, c) := fresh_vt I32 c in
+    let (j, c) := fresh_vt I32 c in
+    ([get 2; ld32 0; set sp; get 2; ld32 4; set sl; get 2; ILoad I64 None 8; set frm;
+      get frm; get 1; IExtendU; IRel I64 RGtS; IIf None [i64 (-1); IReturn] [];
+      get frm; i64 0; IRel I64 RLtS; IIf (Some I32) [i32 0] [get frm; IWrap]; set k;
+      IBlock None [ILoop None
+        ([get k; get sl; add32; get 1; IRel I32 RGtU; IBrIf 1;
+          get 0; get k; add32; set q] ++ bytes_eq q sp sl j ++
+         [IIf None [get k; IExtendU; IReturn] [];
+          get k; i32 1; add32; set k; IBr 0])];
+      i64 (-1)], c)).
+
+(** [ORepeat] ([Expr.str_repeat] s n): [s], n times (empty for n <= 0);
+    traps past 2^31 bytes. *)
+Definition repeat_fn : func :=
+  mkfn [I32; I32; I64] [I32; I32] (fun c =>
+    let (tot, c) := fresh_vt I64 c in
+    let (q, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I64 c in
+    ([get 2; i64 0; IRel I64 RLeS; IIf None [get 0; i32 0; IReturn] [];
+      get 2; i64 (2 ^ 31); IRel I64 RGtS; IIf None [IUnreachable] [];
+      get 1; IExtendU; get 2; IBin I64 BMul; set tot;
+      get tot; i64 (2 ^ 31); IRel I64 RGtS; IIf None [IUnreachable] [];
+      get tot; IWrap; ICall 0; set q; i64 0; set k;
+      IBlock None [ILoop None
+        [get k; get 2; IRel I64 RGeS; IBrIf 1;
+         get q; get k; get 1; IExtendU; IBin I64 BMul; IWrap; add32; get 0; get 1; IMemCopy;
+         get k; i64 1; IBin I64 BAdd; set k; IBr 0]];
+      get q; get tot; IWrap], c)).
+
+(** A list cell for the string (ptr, len) in locals [p n], linked after
+    the cell in local [tl] (or as the head [hd] when [tl] is 0); [k]
+    scratch. *)
+Definition emit_str (p n hd tl k : nat) : list instr :=
+  [i32 (Z.of_N payload + 8); ICall 0; set k;
+   get k; i32 0; st32 0; get k; get p; st32 payload; get k; get n; st32 (payload + 4);
+   get tl; IEqz I32; IIf None [get k; set hd] [get tl; get k; st32 0];
+   get k; set tl].
+
+(** [OSplit] ([Expr.str_splits] s sep): the pieces between the
+    occurrences of [sep], left to right, not overlapping; [s] itself for an
+    empty separator. The pieces are views of [s]'s bytes. *)
+Definition split_fn : func :=
+  mkfn [I32; I32; I32; I32] [I32] (fun c =>
+    let (hd, c) := fresh_vt I32 c in
+    let (tl, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    let (st, c) := fresh_vt I32 c in
+    let (i, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (n, c) := fresh_vt I32 c in
+    let (j, c) := fresh_vt I32 c in
+    ([i32 0; set hd; i32 0; set tl; i32 0; set st; i32 0; set i;
+      get 3; IEqz I32;
+      IIf None [] [
+        IBlock None [ILoop None
+          ([get i; get 3; add32; get 1; IRel I32 RGtU; IBrIf 1;
+            get 0; get i; add32; set q] ++ bytes_eq q 2 3 j ++
+           [IIf None
+              ([get 0; get st; add32; set q; get i; get st; sub32; set n] ++ emit_str q n hd tl k ++
+               [get i; get 3; add32; set i; get i; set st])
+              [get i; i32 1; add32; set i];
+            IBr 0])]];
+      get 0; get st; add32; set q; get 1; get st; sub32; set n] ++ emit_str q n hd tl k ++ [get hd], c)).
+
+(** [ORev] on a list of [te]: new cells, the elements copied. *)
+Definition rev_fn (te : gty) : func :=
+  mkfn [I32] [I32] (fun c =>
+    let (acc, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    let es := Z.of_N (msize te) in
+    ([i32 0; set acc;
+      IBlock None [ILoop None
+        [get 0; IEqz I32; IBrIf 1;
+         i32 (Z.of_N payload + es); ICall 0; set k;
+         get k; get acc; st32 0;
+         get k; i32 (Z.of_N payload); add32; get 0; i32 (Z.of_N payload); add32; i32 es; IMemCopy;
+         get k; set acc; get 0; ld32 0; set 0; IBr 0]];
+      get acc], c)).
+
 Definition strlen_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
 Definition len_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
 Definition arr_id_fn : func := mkfn [I32; I32] [I32; I32] (fun c => ([get 0; get 1], c)).
@@ -756,6 +926,15 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
   | PUn OLower, [YS] => Some (rt, lower_fn)
   | PUn OChars, [YS] => Some (rt, chars_fn)
+  | PUn OParseInt, [YS] => Some (rt, parse_int_fn)
+  | PUn OCharLen, [YS] => Some (rt, char_len_fn)
+  | PUn ORev, [YL te] => Some (rt, rev_fn te)
+  | PBin OPrefix, [YS; YS] => Some (rt, prefix_fn)
+  | PBin OByte, [YS; YI] => Some (rt, byte_fn)
+  | PBin OSlice, [YS; YT [YI; YI]] => Some (rt, slice_fn)
+  | PBin OFind, [YS; YT [YS; YI]] => Some (rt, find_fn)
+  | PBin ORepeat, [YS; YI] => Some (rt, repeat_fn)
+  | PBin OSplit, [YS; YS] => Some (rt, split_fn)
   | PAppend ps, YS :: ats' => do 'f <- append_fn ps ats'; Some (YS, f)
   | _, _ => None
   end.

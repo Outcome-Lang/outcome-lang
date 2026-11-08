@@ -9216,6 +9216,32 @@ val esc_into : int -> int -> int -> int -> instr list
 
 val append_fn : rpiece list -> gty list -> func option
 
+val ld8 : instr
+
+val max62 : Big_int_Z.big_int
+
+val parse_int_fn : func
+
+val char_len_fn : func
+
+val bytes_eq : int -> int -> int -> int -> instr list
+
+val prefix_fn : func
+
+val byte_fn : func
+
+val slice_fn : func
+
+val find_fn : func
+
+val repeat_fn : func
+
+val emit_str : int -> int -> int -> int -> int -> instr list
+
+val split_fn : func
+
+val rev_fn : gty -> func
+
 val strlen_fn : func
 
 val len_fn : func

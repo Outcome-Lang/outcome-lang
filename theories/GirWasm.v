@@ -1306,15 +1306,22 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
             do '(t, code, c1) <- cexp Gs Rs e c;
             if gty_eqb t YS then
               let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+            else if gty_eqb t YBot then
+              (* an operand that never has a value: the chain never runs on *)
+              let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2)
             else None
         end in
       do '(ks, codes, c1) <- chain a c;
       do '(ks', codes', c2) <- chain b c1;
+      (* fewer than 2^32 operands, each shorter than 2^32: the i64 sum of
+         their lengths cannot wrap *)
+      if (N.of_nat (length (ks ++ ks')) <? 2 ^ 32)%N then
       let (kt, c3) := fresh_vt I64 c2 in
       let (kn, c4) := fresh_vt I32 c3 in
       let (kp, c5) := fresh_vt I32 c4 in
       let (kd, c6) := fresh_vt I32 c5 in
       Some (YS, codes ++ codes' ++ concat_code (ks ++ ks') kt kn kp kd, c6)
+      else None
   | XPrim p es =>
       do '(ats, codes, c1) <- cexps es c;
       do '(rt, cp, c2) <- cprim p ats c1;

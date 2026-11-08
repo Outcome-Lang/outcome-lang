@@ -1242,35 +1242,78 @@ are no-ops at run time.
       `XCons h _`, `sime h`) through the induction; `okA` no longer
       excludes the map shapes.
   - `theories/GirWasmTab.v`: `len_psim`, `get_psim` (inline `PLen` on
-    `YA te`, `PGet` on `[YA te; YI]` with its bounds check). Not yet in
-    `okA`: `cprim` sends `PLen`/`PGet` with a `YRef` argument through
-    `view_args`, which is not proved (next: a `psim` for `view_args ++
-    cprim0 p (map as_arr ats)` from `cprim0`'s, by `set_all_ok` and
-    `coerce` on each argument; then `prim_ok` can admit `PLen`/`PGet`,
-    and the library reads `PToList`/searches through the same lemma).
-  - Remaining of item (d), in order: `view_args` (above), `ODiv`/`OMod`
-    (sign of `r xor y`: `Z.testbit _ 63`, `Z.lxor_spec`; for a signed
-    64-bit `z`, `signed (wrap z) < 0 <-> Z.testbit z 63`), the row no-ops
-    (`flds_ty`/`rmem_ty` vs `flds (rmem)`/`map ty_gty`: `talign t =
-    galign (ty_gty t)`, `msize_ty t = msize (ty_gty t)`, `rmem_ty t <->
-    rmem (ty_gty t)` by induction on `ty`; `PRowDec` also needs `row_enc`
-    after `row_dec` on values that satisfy `rmem`), `PArith`'s checked
-    `tmpl_code` (needs `ODiv`/`OMod`; the modular `mod_form` path is
-    proved on wasm-backend in `GirWasmArith.v` as `tsim ks t c code c'`
-    via `tmpl_code_mod`: the remaining cases, `CVar` and the checked
-    `int_op` path, and the `PArith` psim are to be proved in that `tsim`
-    shape), concat. Performance item for after the tick and carried
-    theorems: `cexp`'s `XPrim (PArith t) xs` passes every leaf as an
-    argument, so a modulus is never a compile-time constant and `mul_mod`
-    costs ~1750 instructions per product (bit loop); substituting
-    `XConst (GI n)` arguments into the template as `CConst` leaves would
-    let it become four 32x32 partial products plus Barrett with a
-    compiler-computed constant (~40 instructions), replacing only
-    `mul_mod_ok`. Then item (e): the tick
+    `YA te`, `PGet` on `[YA te; YI]` with its bounds check); `view_args`
+    (agent A, fifth holder): `coerce_ref_ok`/`coerce_view` (a `YRef`
+    argument becomes its (ptr, count) view from the header), `view_push`
+    (each argument from its locals, as its view, only locals from the
+    view's counter change), `fresh_many_types`, `view_psim` (`view_args`
+    then any `psim` of `cprim0` on `map as_arr ats`), `cprim0_reads_psim`.
+  - `theories/GirWasmIntOp.v` (fifth holder): `div_fix`/`mod_fix`
+    (`Z.div`/`Z.modulo` from `quot`/`rem`: one less, or `r + y`, when
+    `r <> 0` and the signs differ), `xor_sign` (the sign bit of `wrap r
+    xor wrap y` by `Z.testbit _ 63`, `Z.lxor_spec`,
+    `Z.mod_pow2_bits_low`), `int_op_ok` (every `int_op` operator in
+    `chg` shape: only its four scratch locals change; `x / 0 = 0`, `x mod
+    0 = x`), `int_op_psim`, `tmpl_code_tsim` (`PArith`'s template in
+    `GirWasmArith`'s `tsim` shape: `CVar`, the checked `int_op` node, the
+    `mod_form` node), `parith_psim` (`set_all` then the template;
+    `args_of_menv`).
+  - `theories/GirWasmRow.v` (fifth holder): `talign_eq`, `msize_eq`,
+    `rmem_ty_iff`, `flds_ty_iff`, `rmem_ty_dec`/`flds_ty_dec` (`row_enc`
+    after `row_dec` on laid-out values), `row_enc_psim`, `row_dec_psim`.
+  - `theories/GirWasmPrimAll.v`: `prim_okA` (every primitive but `PBin
+    OConcat`), `cprim_psimA`, `prim_simA`.
+  - `theories/GirWasmConcat.v` (fifth holder): `cchain` (the chain as a
+    function of its own, in a Section so that `cexp_concat` is
+    `reflexivity`), `chain_sim`/`chain_ok` (the induction predicate: the
+    operands' strings in their locals below the new top, the chain's
+    value their `sconcat`), `chain_leaf`, `chain_node`, `sum_ok`,
+    `copy_ok`, `concat_code_ok`, `concat_sim`. Compiler change
+    (GirWasm.v, proof-driven): `cexp`'s concatenation refuses a chain of
+    `2^32` operands or more (`N.of_nat (length (ks ++ ks')) <? 2 ^ 32`),
+    so the i64 sum of the lengths (each `< 2^32`) cannot wrap.
+    Second change (corpus: examples/epochs): an operand of type `YBot`
+    joins the chain as `code ++ [IUnreachable]` (it never has a value),
+    instead of refusing the program; `chain_leaf` covers it (vacuous).
+    `GirWasmSimAll.sim_all_ok3` carries `chain_ok` through the induction
+    (`mk3`, `weak_ih`); `okA` admits `XPrim (PBin OConcat) [a; b]`.
+    `okA` now covers every construct and every primitive (a concatenation
+    of other arity than two is not admitted; `cexp` never inlines it).
+  - Remaining: performance item: `cexp`'s `XPrim (PArith t) xs` passes
+    every leaf as an argument, so a modulus is never a compile-time
+    constant and `mul_mod` costs ~1750 instructions per product (bit
+    loop); substituting `XConst (GI n)` arguments into the template as
+    `CConst` leaves would let it become four 32x32 partial products plus
+    Barrett with a compiler-computed constant (~40 instructions),
+    replacing only `mul_mod_ok` (`tmpl_code_tsim`'s `CVar` case then gets
+    a `CConst` sibling). Then item (e): the tick
     theorem (inputs: `in_globals` loads each relation's (ptr, count) from
     the header: `rflat (YV (YRaw tys))` from `WasmCodec.encode_rels`;
     outputs: `out_code`, two loops over the result list (count, then copy
     rows into an array allocated by `call 0`), and the header).
+  - Queue for agent A (sixth holder), in order, each a commit with a whole-tree
+    build: (6) the PArith constant-leaf change (above; also measure Friendzi's
+    start/host events before/after through benchq); (7) the scan compile case
+    (fusion section "The scan compile case": one check `0 <= lo && hi <= count`
+    before the loop, the body's `PGet` unchecked, the current loop as fallback;
+    invariant `lo <= k < hi <= count`) with its sim case; (8) the representation
+    round: (a) `fsafe`/footprint so `map_code` is emitted for non-scalar elements
+    again, (b) the YL list bound via distinct cell addresses (sort's per-cell
+    count check goes); announce new statements here before touching other
+    agents' files, never touch the tick agent's files. Fifth holder's state:
+    (6)-(8) not started.
+  - Pitfalls added by the fifth holder: weakening an induction hypothesis
+    with `apply lemma in IH` or closing goals by `assumption`/`auto` when
+    hypotheses mention `sime`/`chain_ok` can make Rocq unfold `cexp` and run
+    out of memory (9-14 GB); use explicit `proj1 (IH Hq)` terms
+    (`GirWasmSimAll.weak_ih`). Python string literals: `/\` at a line end is a
+    line continuation (write Coq text with Write/Edit or files). `destruct x
+    eqn:E` does not rewrite hypotheses holding beta-redexes: `cbn beta in H`
+    first. `Set Default Timeout 20.` before a slow proof finds the slow sentence.
+  - Infrastructure note: the shared `ol_build_lock.sh` dies when a slot's
+    owner line holds a multi-line command (`awk '{print $2}'` prints two
+    lines into `$(( ))`); `scratchpad/wasm-simA5/lock.sh` is a copy that
+    reads only the first line (same slots, same protocol).
   - Elisions (the user's performance target; nothing elided yet):
     - range checks: `range_check_wp`'s continuation is the obligation (see
       above); `in_range_bounds`/`in_range_iff` give the arithmetic.
@@ -1938,6 +1981,15 @@ argument types):
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
 | `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
+| `PUn OParseInt` (server piece, corpus) | `YS` | no | no | no (bench only: `parse_int_fn`; traps past [0, 2^62 - 1] before the sign) |
+| `PUn OCharLen` (server piece, corpus) | `YS` | no | no | no (bench only: `char_len_fn`) |
+| `PUn ORev` (server piece, corpus) | `YL te` | no | no | no (bench only: `rev_fn te`, new cells, elements copied) |
+| `PBin OPrefix` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `prefix_fn`) |
+| `PBin OByte` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `byte_fn`) |
+| `PBin OSlice` (server piece, corpus) | `YS; YT [YI; YI]` | no | no | no (bench only: `slice_fn`, a view of the argument's bytes) |
+| `PBin OFind` (server piece, corpus) | `YS; YT [YS; YI]` | no | no | no (bench only: `find_fn`) |
+| `PBin ORepeat` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `repeat_fn`; traps past 2^31 bytes) |
+| `PBin OSplit` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `split_fn`, pieces are views of the argument's bytes) |
 | `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
 
 Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
@@ -3087,5 +3139,60 @@ the missing primitives typed by `prim_rt`). textproc needs the most:
 seven string primitives, the byte-level string library of std/text.ol.
 
 Priority for the primitives piece, by programs unblocked: `parse_int`
-(with its refusal of a non-number, as `Gir.prim_sem` defines it), then
+(`Expr.parse_int`: an optional '-', the leading digits, 0 if none), then
 `prefix`, then `char_len`, then textproc's six.
+
+
+### Corpus after the bench-library entries (2026-11-08)
+
+The nine missing instances are now in `GirWasmBench.bench_inst`
+(unproved, benchmark only, rows in the per-primitive table):
+`parse_int_fn`, `char_len_fn`, `rev_fn`, `prefix_fn`, `byte_fn`,
+`slice_fn`, `find_fn`, `repeat_fn`, `split_fn` (results of slice and split
+are views of the argument's bytes; parse_int traps outside GIR's range,
+repeat past 2^31 bytes; a trap is a bail). `OL_WASM_DIAG` now continues
+past a step definition refused only for missing primitives (typing them by
+`prim_rt`) and says when a definition is refused for a construct.
+
+Rerun (same method; Friendzi not rerun, unchanged above):
+
+| program | events | Wasm compiles | check h | check w (fuse 0, 1) | trapped | default µs | genh µs | w µs |
+|---|---|---|---|---|---|---|---|---|
+| examples/todo | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 11 | 6 | 4 |
+| examples/guestbook | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 63 | 54 | 54 |
+| examples/notes (notes.ol) | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 22 | 19 | 20 |
+| examples/notes (server.ol) | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 59 | 52 | 52 |
+| examples/pad | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 9 | 8 | 7 |
+| examples/shop | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 14 | 14 | 17 |
+| examples/arena | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 8 | 9 | 10 |
+| examples/textproc | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 4 | 2 | 3 |
+| examples/epochs | 41 | no | agree 41/41 | refused | - | 48 | 52 | (falls back) |
+| examples/ports | 60 | yes | agree 60/60 | agree 60/60, 60/60 | 0 | 10 | 6 | 7 |
+| examples/grid | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 31 | 28 | 28 |
+| examples/todo_live | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 5 | 4 | 3 |
+| examples/voxel | 28 | yes | agree 28/28 | agree 28/28, 28/28 | 0 | 7 | 9 | 15 |
+| llm_eval bookmarks | 22 | **yes** (was no) | agree 22/22 | agree 22/22, 22/22 | 0 | 15 | 10 | 6 |
+| llm_eval inventory | 32 | **yes** (was no) | agree 32/32 | agree 32/32, 32/32 | 0 | 81 | 77 | 79 |
+| llm_eval polls | 27 | **yes** (was no) | agree 27/27 | agree 27/27, 27/27 | 0 | 52 | 49 | 56 |
+| llm_eval reservations | 31 | **yes** (was no) | agree 31/31 | agree 31/31, 31/31 | 0 | 85 | 82 | 81 |
+| llm_eval tickets | 28 | **yes** (was no) | agree 28/28 | agree 28/28, 28/28 | 0 | 72 | 66 | 62 |
+
+**17 of 18 web programs (and Friendzi) now compile for the Wasm kind, and
+every tick of every sequence agrees** (`OL_GEN=check`, outputs equal to the
+default kind's), with no trap. A caveat on coverage: agreement holds for
+the requests that ran; a crawled sequence need not reach every rule (for
+instance textproc's split and repeat run only for the requests that use
+them), so the new instances are checked only as far as the corpus reaches
+them.
+
+**epochs**, the one left, needs a compiler change, not a primitive: its
+step definition 40 (the next rows of a state relation) contains
+`concat(concat(concat(const, show(...)), const), escape(let(proj0/2(..),
+proj1/2(..))))` where the `let` types as `YBot` (the value comes from a
+source the compiler types as empty, so the code can never run), `escape`
+passes `YBot` through, and `PBin OConcat [YS; YBot]` has no `prim_rt`
+type, so the whole definition is refused even with every primitive typed
+by `prim_rt`. Proposal for the compiler piece: type a primitive applied to
+a `YBot` argument as `YBot` (or as `prim_rt` of its other arguments) and
+compile it to `unreachable`, since bottom-typed code cannot be reached;
+that is sound for `cexp`'s typing and needs no instance.
