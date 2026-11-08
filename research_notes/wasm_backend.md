@@ -36,11 +36,12 @@ and can be deleted or reused.
   hypothesis) and the composition into GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
-  (`GirWasmFootSim/Cons/Match.v`), the range loop (`GirWasmFootLoop.v`),
+  (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
+  (`GirWasmFootLoop/FootFoldL/FootMap/FootCases.v`),
   XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
   library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
-  `foot_lib` = proved_lib minus the four row primitives. NOT done: while/
-  foldv/foldl/map loop mirrors, `sime_f_all`, `lib_okF` for `proved_lib`.
+  `foot_lib` = proved_lib minus the four row primitives. NOT done:
+  `sime_f_all`, `lib_okF` for `proved_lib`.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -1632,6 +1633,43 @@ are no-ops at run time.
   - The `do '` notation is `Local` to each file.
 
 ### Footprint companion: status
+**F1 round 3 (2026-11-08, branch `codex-wasm-footA`, worktree
+`outcome-lang-codex-footA`):**
+
+- Item 1: the five generator companions are proved and individually
+  checked: `while_gen_simF`/`foldv_gen_simF` in `GirWasmFootLoop.v`,
+  `foldl_gen_simF` in `GirWasmFootFoldL.v`, and
+  `range_map_genF`/`foldv_map_genF` in `GirWasmFootMap.v`. Like the
+  earlier range companion, they take the original `sim` hypotheses
+  (for compilation extensions) plus `simFull` hypotheses, and conclude
+  `simFull`. New helpers: `wp_load_atF`, `elems_scalar_aboveF`, `gfl_YU`,
+  `map_loopF`. Each new theorem's `Print Assumptions` is closed.
+- `GirWasmFootCases.v` contains the compiler-case wrappers:
+  `while_simF` and `range_simF` conclude `sime_f`;
+  `foldv_simF`, `foldl_simF`, and `foldr_bot_simF` conclude `simFull`
+  for the appropriate compiled input type (`YV`, `YL`, `YBot`).
+  `hd_simF` retains the head's `sime_f` for the optimized map shape.
+  All wrappers and generator companions are closed under the global
+  context. Item 1 is complete. After `git merge wasm-backend` (up to date),
+  the whole Rocq tree passed the locked Docker `build.sh -j4` check.
+- Item 2 next: `sime_f_all`, with `hd_okF` and a genuine `chain_okF`
+  carrying `fsY` of the strings in the chain's locals. Use
+  `prim_simF L Hlib HlibF db p es` and `concat_sime_f`; project the
+  ordinary chain simulation for the latter. Use explicit projections of
+  induction hypotheses, never proof-search weakening of `sime_f`.
+- Item 3 (union footprint and strengthened output invariant) not started.
+- Pitfalls: the scalar helper's final `split` needs parentheses under
+  the constructor-distributing semicolons. The map mirror must import
+  `GirWasmPrim` for `in_range_bounds`/`in_range_iff`. The wrappers' large
+  constructor-dispatch sentences and large `Qed` checks need `Timeout 180`;
+  other new sentences retain `Set Default Timeout 20`, with the file build
+  capped at 1200s.
+  The list pointer stack uses the original fresh-allocation frame; the
+  scalar map's result gets its footprint from `elems_scalar_aboveF`.
+
+Earlier F1/F2 handoffs (the current F1 state above supersedes their pending
+loop and induction items):
+
 Agent F1 (constructs), branch `wasm-footA` (worktree
 `../outcome-lang-wasm-footA`); agent F2 (primitives, `call_spec`) in
 `wasm-footB`. Shared definitions in `theories/GirWasmFoot.v`:
