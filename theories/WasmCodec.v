@@ -729,3 +729,48 @@ Proof.
   destruct (encode_rels schemas facts base) as [img|]; [| discriminate]. injection H as <-.
   exists img. split; [reflexivity | apply list_ascii_of_string_of_list_ascii].
 Qed.
+
+(** ** What the host calls
+
+    The host (runtime/wasmrt/wasmio.ml) calls these two. They are the
+    definitions above, so every theorem about [encode_rels_s] and
+    [decode_rels] holds of them; extraction/Extract.v realizes them as
+    native loops over bytes (TRUSTED, linear, no character lists), and
+    runtime/test/wasm_codec_agrees.ml checks the realizations against the
+    extracted definitions on random facts and memories. *)
+Definition encode_rels_n (schemas : list (list ty)) (facts : list (list (list value))) (base : nat) : option string :=
+  encode_rels_s schemas facts base.
+
+(** The host's memory reader gives a byte as a number (no option to
+    allocate per byte): below 256 the byte, 256 or more outside memory. *)
+Definition byte_get (getb : nat -> nat) (a : nat) : option ascii :=
+  let v := getb a in if Nat.ltb v 256 then Some (ascii_of_nat v) else None.
+
+(** [getw] and [gets] read the same memory in bigger pieces: [getw a] the
+    little-endian u32 at [a] (2^32 or more if any of its 4 bytes is outside
+    memory), [gets a n] the [n] bytes from [a] as a string ([None] if any is
+    outside; called only with [n > 0]). The definition does not use them;
+    the realization reads with them, which gives the definition's result
+    when they agree with [getb] (the host builds all three from one view of
+    the memory: runtime/wasmrt/wasmio.ml). *)
+Definition decode_rels_n (getb getw : nat -> nat) (gets : nat -> nat -> option string)
+  (schemas : list (list ty)) (h : nat) : option (list (list (list value))) :=
+  decode_rels (byte_get getb) schemas h.
+
+Theorem decode_rels_n_encode : forall getb getw gets schemas facts base s,
+  encode_rels_n schemas facts base = Some s -> wc_agrees (byte_get getb) base (list_ascii_of_string s) ->
+  decode_rels_n getb getw gets schemas base = Some facts.
+Proof.
+  intros getb getw gets schemas facts base s H Hm. unfold encode_rels_n, decode_rels_n in *.
+  destruct (encode_rels_s_spec _ _ _ _ H) as (img & He & Hs). rewrite Hs in Hm.
+  exact (decode_rels_encode _ schemas facts base img He Hm).
+Qed.
+
+(** A reader that gives each byte of the image as its code agrees with it. *)
+Lemma byte_get_agrees : forall getb a l,
+  (forall i, i < length l -> exists c, nth_error l i = Some c /\ getb (a + i) = nat_of_ascii c) ->
+  wc_agrees (byte_get getb) a l.
+Proof.
+  intros getb a l H i Hi. destruct (H i Hi) as (c & Hc & Hg). rewrite Hc. unfold byte_get. rewrite Hg.
+  pose proof (nat_ascii_bounded c) as Hb. apply Nat.ltb_lt in Hb. rewrite Hb, ascii_nat_embedding. reflexivity.
+Qed.

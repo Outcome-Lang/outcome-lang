@@ -8612,6 +8612,13 @@ val decode_facts :
 val decode_rels :
   (int -> char option) -> ty list list -> int -> value list list list option
 
+val encode_rels_n :
+  ty list list -> value list list list -> int -> string option
+
+val decode_rels_n :
+  (int -> int) -> (int -> int) -> (int -> int -> string option) -> ty list
+  list -> int -> value list list list option
+
 type vt =
 | I32
 | I64

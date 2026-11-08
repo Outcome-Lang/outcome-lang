@@ -79,17 +79,11 @@ let tick_fn (i : Wasmrt.inst) (ins : C.ty list list) (outs : C.ty list list) : (
                   match timed t_tick (fun () -> Wasmrt.call tick [| base |]) with
                   | None -> None
                   | Some h -> timed t_dec (fun () ->
-                      (* the codec reads the memory as one copy, not byte by byte through the bindings *)
                       match (if tick_only then !last else None) with
                       | Some r -> r
                       | None ->
-                      let r = Wasmrt.read i 0 (Wasmrt.mem_size i) in
-                      let res = match r with
-                      | None -> None
-                      | Some mem ->
-                          let n = String.length mem in
-                          C.decode_rels (fun a -> if a >= 0 && a < n then Some (String.unsafe_get mem a) else None) outs
-                            (h land 0xffffffff) in
+                      (* in place: a view of the memory, no copy *)
+                      let res = Wasmio.read_rels i outs (h land 0xffffffff) in
                       last := Some res; res)))))
 
 (* Compiles [g]'s tick, instantiates it, and registers it for [GirGen.ir_exec]

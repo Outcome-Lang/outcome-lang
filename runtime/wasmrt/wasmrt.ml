@@ -14,7 +14,10 @@ external last_error : unit -> string = "ol_wasm_last_error"
 external module_new : string -> (modl, string) result = "ol_wasm_module_new"
 external module_serialize : modl -> string option = "ol_wasm_module_serialize"
 external module_deserialize : string -> (modl, string) result = "ol_wasm_module_deserialize"
-external instantiate : modl -> (inst, string) result = "ol_wasm_instantiate"
+external instantiate_ : modl -> int -> int -> (inst, string) result = "ol_wasm_instantiate"
+external set_timeout : inst -> int -> unit = "ol_wasm_set_timeout"
+type view = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
+external view : inst -> view = "ol_wasm_mem_view"
 external func_ : inst -> string -> string -> (fn, string) result = "ol_wasm_func"
 external call_ : inst -> fn -> int array -> int option = "ol_wasm_call"
 external mem_size : inst -> int = "ol_wasm_mem_size"
@@ -23,6 +26,16 @@ external read : inst -> int -> int -> string option = "ol_wasm_mem_read"
 external write : inst -> int -> string -> bool = "ol_wasm_mem_write" [@@noalloc]
 
 let available = available_ ()
+
+let env_int name default =
+  match Sys.getenv_opt name with Some s -> (match int_of_string_opt s with Some n -> n | None -> default) | None -> default
+
+(* defaults: OL_WASM_MAX_MEMORY bytes (1 GiB), OL_WASM_TIMEOUT_MS (5000) *)
+let default_max_memory = env_int "OL_WASM_MAX_MEMORY" (1 lsl 30)
+let default_timeout_ms = env_int "OL_WASM_TIMEOUT_MS" 5000
+
+let instantiate ?(max_memory = default_max_memory) ?(timeout_ms = default_timeout_ms) m =
+  instantiate_ m max_memory timeout_ms
 let version = version_ ()
 
 let read_file f =
@@ -42,7 +55,7 @@ let compile ?cache_dir bytes =
   match cache_dir with
   | None -> module_new bytes
   | Some dir ->
-      let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed\n" ^ bytes)) in
+      let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed epoch\n" ^ bytes)) in
       let path = Filename.concat dir (key ^ ".cwasm") in
       let cached = if Sys.file_exists path then (match module_deserialize (read_file path) with Ok m -> Some m | Error _ -> None) else None in
       (match cached with

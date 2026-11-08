@@ -11,7 +11,7 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
-     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module for FILE (scaffolding: emits nothing yet)
+     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 OL_GEN_KIND=w ol run FILE runs it)
      ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
                                       (needs the build tree and ocamlfind)
      ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
@@ -522,8 +522,6 @@ let () =
      with OL_GEN set (Gencode) *)
   (let rec gen = function "--gen" :: f :: _ -> Some f | _ :: r -> gen r | [] -> None in
    match Array.to_list Sys.argv with _ :: "run" :: _ :: rest -> Option.iter Gencode.load (gen rest) | _ -> ());
-  (* OL_GEN=1 with OL_GEN_KIND containing w: FILE.wasm beside the program (Genwasm) *)
-  (match Array.to_list Sys.argv with _ :: "run" :: file :: _ -> Genwasm.load file | _ -> ());
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
@@ -764,8 +762,8 @@ let () =
       let port, db_path, import = opts 8080 None None rest in
       Printf.printf "dev mode: running %s unproved (keys, answers and properties are checked on every tick until it is proved)\n%!" file;
       (try
-         Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
-           ~dev:{ Server.files; main = file; recompile = quick; reprove }
+         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+           ~dev:{ Server.files; main = file; recompile = quick; reprove })
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
@@ -812,10 +810,10 @@ let () =
           (arg "--standby" rest)
       in
       (try
-         Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
+         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
            ~remote_workers:(match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [])
            ~port ~db_path ~import ~client
-           ?record:(record_opt rest) ~dir:(Filename.dirname file)
+           ?record:(record_opt rest) ~dir:(Filename.dirname file))
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)

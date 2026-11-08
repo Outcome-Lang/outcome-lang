@@ -90,11 +90,8 @@ let dump (p : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
   | Native_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> Obj.repr None)
   | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference ())
 
-(* OL_GEN_KIND=w, a placeholder until the proved Wasm compiler
-   (theories/GirWasm.v, research_notes/wasm_backend.md) lands: [ol run]
-   loads the module FILE.wasm beside the program (runtime/bin/genwasm.ml)
-   and keeps its instance here, as (path, Wasmrt.inst). Nothing calls it
-   yet: Server.gen_mode skips 'w', so ticks run exactly as without it. *)
+(* OL_GEN_KIND=w: the Wasm backend (research_notes/wasm_backend.md). Its
+   tick registers here as an [Exec] function (runtime/wasmrt/girwasm.ml);
+   ol run then runs full ticks through it (Server.wasm_full,
+   runtime/bin/genwasm.ml). *)
 let wasm_wanted = match Sys.getenv_opt "OL_GEN_KIND" with Some s -> String.contains s 'w' | None -> false
-
-let wasm : (string * Obj.t) option ref = ref None

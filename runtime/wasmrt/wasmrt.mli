@@ -30,8 +30,23 @@ val compile : ?cache_dir:string -> string -> (modl, string) result
     the bytes, and reused by later calls with the same bytes (a file that
     fails to load is compiled again and replaced). *)
 
-val instantiate : modl -> (inst, string) result
-(** A new instance of the module (no imports). *)
+val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) result
+(** A new instance of the module (no imports), in a store whose linear
+    memory may grow to at most [max_memory] bytes (memory.grow past it
+    returns -1; default OL_WASM_MAX_MEMORY, else 1 GiB; <= 0: unlimited),
+    and whose calls trap (a bail: [None]) after about [timeout_ms]
+    milliseconds (epoch interruption, 10 ms granularity; default
+    OL_WASM_TIMEOUT_MS, else 5000; <= 0: no limit). *)
+
+val set_timeout : inst -> int -> unit
+(** Changes the instance's per-call time limit (milliseconds, <= 0: none). *)
+
+type view = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
+
+val view : inst -> view
+(** The instance's memory itself, not a copy (empty without a memory).
+    Valid only until the next call into the instance (memory.grow may move
+    it) and while the instance lives: read it at once. *)
 
 val func : inst -> string -> string -> (func, string) result
 (** [func i name sig]: the export [name], which must be a function of type
