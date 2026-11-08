@@ -1215,35 +1215,56 @@ are no-ops at run time.
       `XCons h _`, `sime h`) through the induction; `okA` no longer
       excludes the map shapes.
   - `theories/GirWasmTab.v`: `len_psim`, `get_psim` (inline `PLen` on
-    `YA te`, `PGet` on `[YA te; YI]` with its bounds check). Not yet in
-    `okA`: `cprim` sends `PLen`/`PGet` with a `YRef` argument through
-    `view_args`, which is not proved (next: a `psim` for `view_args ++
-    cprim0 p (map as_arr ats)` from `cprim0`'s, by `set_all_ok` and
-    `coerce` on each argument; then `prim_ok` can admit `PLen`/`PGet`,
-    and the library reads `PToList`/searches through the same lemma).
-  - Remaining of item (d), in order: `view_args` (above), `ODiv`/`OMod`
-    (sign of `r xor y`: `Z.testbit _ 63`, `Z.lxor_spec`; for a signed
-    64-bit `z`, `signed (wrap z) < 0 <-> Z.testbit z 63`), the row no-ops
-    (`flds_ty`/`rmem_ty` vs `flds (rmem)`/`map ty_gty`: `talign t =
-    galign (ty_gty t)`, `msize_ty t = msize (ty_gty t)`, `rmem_ty t <->
-    rmem (ty_gty t)` by induction on `ty`; `PRowDec` also needs `row_enc`
-    after `row_dec` on values that satisfy `rmem`), `PArith`'s checked
-    `tmpl_code` (needs `ODiv`/`OMod`; the modular `mod_form` path is
-    proved on wasm-backend in `GirWasmArith.v` as `tsim ks t c code c'`
-    via `tmpl_code_mod`: the remaining cases, `CVar` and the checked
-    `int_op` path, and the `PArith` psim are to be proved in that `tsim`
-    shape), concat. Performance item for after the tick and carried
-    theorems: `cexp`'s `XPrim (PArith t) xs` passes every leaf as an
-    argument, so a modulus is never a compile-time constant and `mul_mod`
-    costs ~1750 instructions per product (bit loop); substituting
-    `XConst (GI n)` arguments into the template as `CConst` leaves would
-    let it become four 32x32 partial products plus Barrett with a
-    compiler-computed constant (~40 instructions), replacing only
-    `mul_mod_ok`. Then item (e): the tick
+    `YA te`, `PGet` on `[YA te; YI]` with its bounds check); `view_args`
+    (agent A, fifth holder): `coerce_ref_ok`/`coerce_view` (a `YRef`
+    argument becomes its (ptr, count) view from the header), `view_push`
+    (each argument from its locals, as its view, only locals from the
+    view's counter change), `fresh_many_types`, `view_psim` (`view_args`
+    then any `psim` of `cprim0` on `map as_arr ats`), `cprim0_reads_psim`.
+  - `theories/GirWasmIntOp.v` (fifth holder): `div_fix`/`mod_fix`
+    (`Z.div`/`Z.modulo` from `quot`/`rem`: one less, or `r + y`, when
+    `r <> 0` and the signs differ), `xor_sign` (the sign bit of `wrap r
+    xor wrap y` by `Z.testbit _ 63`, `Z.lxor_spec`,
+    `Z.mod_pow2_bits_low`), `int_op_ok` (every `int_op` operator in
+    `chg` shape: only its four scratch locals change; `x / 0 = 0`, `x mod
+    0 = x`), `int_op_psim`, `tmpl_code_tsim` (`PArith`'s template in
+    `GirWasmArith`'s `tsim` shape: `CVar`, the checked `int_op` node, the
+    `mod_form` node), `parith_psim` (`set_all` then the template;
+    `args_of_menv`).
+  - `theories/GirWasmRow.v` (fifth holder): `talign_eq`, `msize_eq`,
+    `rmem_ty_iff`, `flds_ty_iff`, `rmem_ty_dec`/`flds_ty_dec` (`row_enc`
+    after `row_dec` on laid-out values), `row_enc_psim`, `row_dec_psim`.
+  - `theories/GirWasmPrimAll.v`: `prim_okA` (every primitive but `PBin
+    OConcat`), `cprim_psimA`, `prim_simA`.
+  - `theories/GirWasmConcat.v` (fifth holder): `cchain` (the chain as a
+    function of its own, in a Section so that `cexp_concat` is
+    `reflexivity`), `chain_sim`/`chain_ok` (the induction predicate: the
+    operands' strings in their locals below the new top, the chain's
+    value their `sconcat`), `chain_leaf`, `chain_node`, `sum_ok`,
+    `copy_ok`, `concat_code_ok`, `concat_sim`. Compiler change
+    (GirWasm.v, proof-driven): `cexp`'s concatenation refuses a chain of
+    `2^32` operands or more (`N.of_nat (length (ks ++ ks')) <? 2 ^ 32`),
+    so the i64 sum of the lengths (each `< 2^32`) cannot wrap.
+    `GirWasmSimAll.sim_all_ok3` carries `chain_ok` through the induction
+    (`mk3`, `weak_ih`); `okA` admits `XPrim (PBin OConcat) [a; b]`.
+    `okA` now covers every construct and every primitive (a concatenation
+    of other arity than two is not admitted; `cexp` never inlines it).
+  - Remaining: performance item: `cexp`'s `XPrim (PArith t) xs` passes
+    every leaf as an argument, so a modulus is never a compile-time
+    constant and `mul_mod` costs ~1750 instructions per product (bit
+    loop); substituting `XConst (GI n)` arguments into the template as
+    `CConst` leaves would let it become four 32x32 partial products plus
+    Barrett with a compiler-computed constant (~40 instructions),
+    replacing only `mul_mod_ok` (`tmpl_code_tsim`'s `CVar` case then gets
+    a `CConst` sibling). Then item (e): the tick
     theorem (inputs: `in_globals` loads each relation's (ptr, count) from
     the header: `rflat (YV (YRaw tys))` from `WasmCodec.encode_rels`;
     outputs: `out_code`, two loops over the result list (count, then copy
     rows into an array allocated by `call 0`), and the header).
+  - Infrastructure note: the shared `ol_build_lock.sh` dies when a slot's
+    owner line holds a multi-line command (`awk '{print $2}'` prints two
+    lines into `$(( ))`); `scratchpad/wasm-simA5/lock.sh` is a copy that
+    reads only the first line (same slots, same protocol).
   - Elisions (the user's performance target; nothing elided yet):
     - range checks: `range_check_wp`'s continuation is the obligation (see
       above); `in_range_bounds`/`in_range_iff` give the arithmetic.

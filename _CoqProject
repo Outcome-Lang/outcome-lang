@@ -99,6 +99,7 @@ theories/GirWasmMap.v
 theories/GirWasmTab.v
 theories/GirWasmIntOp.v
 theories/GirWasmRow.v
+theories/GirWasmConcat.v
 theories/GirWasmPrimAll.v
 theories/GirWasmSimAll.v
 theories/GirFacts.v

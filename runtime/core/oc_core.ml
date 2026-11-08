@@ -36807,15 +36807,25 @@ let rec cexp0 l0 db0 gs rs e c =
                         | Some p2 ->
                           let (p3, c2) = p2 in
                           let (ks', codes') = p3 in
-                          let (kt, c3) = fresh_vt I64 c2 in
-                          let (kn, c4) = fresh_vt I32 c3 in
-                          let (kp, c5) = fresh_vt I32 c4 in
-                          let (kd, c6) = fresh_vt I32 c5 in
-                          Some ((YS,
-                          (app codes
-                            (app codes'
-                              (concat_code (app ks ks') kt kn kp kd)))),
-                          c6)
+                          if N.ltb (N.of_nat (length (app ks ks')))
+                               (N.pow (Big_int_Z.mult_int_big_int 2
+                                 Big_int_Z.unit_big_int)
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 Big_int_Z.unit_big_int))))))
+                          then let (kt, c3) = fresh_vt I64 c2 in
+                               let (kn, c4) = fresh_vt I32 c3 in
+                               let (kp, c5) = fresh_vt I32 c4 in
+                               let (kd, c6) = fresh_vt I32 c5 in
+                               Some ((YS,
+                               (app codes
+                                 (app codes'
+                                   (concat_code (app ks ks') kt kn kp kd)))),
+                               c6)
+                          else None
                         | None -> None)
                      | None -> None)
                   | _ :: _ ->

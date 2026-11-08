@@ -462,11 +462,13 @@ Variable db : N.
 Lemma cexp_concat : forall Gs Rs a b c, cexp L db Gs Rs (XPrim (PBin OConcat) [a; b]) c =
   (do '(ks, codes, c1) <- chainf L db Gs Rs a c;
    do '(ks', codes', c2) <- chainf L db Gs Rs b c1;
+   if (N.of_nat (length (ks ++ ks')) <? 2 ^ 32)%N then
    let (kt, c3) := fresh_vt I64 c2 in
    let (kn, c4) := fresh_vt I32 c3 in
    let (kp, c5) := fresh_vt I32 c4 in
    let (kd, c6) := fresh_vt I32 c5 in
-   Some (YS, codes ++ codes' ++ concat_code (ks ++ ks') kt kn kp kd, c6)).
+   Some (YS, codes ++ codes' ++ concat_code (ks ++ ks') kt kn kp kd, c6)
+   else None).
 Proof. intros. reflexivity. Qed.
 
 Lemma chainf_concat : forall Gs Rs x y c, chainf L db Gs Rs (XPrim (PBin OConcat) [x; y]) c =
