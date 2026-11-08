@@ -436,6 +436,21 @@ Runs: 1000/0%: w 3515, 3589, 3210; genh 3180, 3291, 3251. 100/0%: w
 10624, 8132, 6625 (the widest spread of the table). At 1000 todos the
 module is at or above genh; at 100 todos within noise of it.
 
+Again after `move_tab` (e93a2f9, same method; the machine was busier, the
+default column 15% lower than above):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 906 (16.2 ms) | 2942 (5.1 ms) | 2332 (6.5 ms) | 2894 (5.1 ms) |
+| 1000 | 10% | 758 (20.0 ms) | 1743 (8.6 ms) | 1573 (9.7 ms) | 1687 (8.8 ms) |
+| 100 | 0% | 5715 (2.1 ms) | 9237 (1.2 ms) | 5790 (1.2 ms) | 8017 (1.2 ms) |
+| 100 | 10% | 1447 (10.4 ms) | 2241 (6.7 ms) | 2279 (6.7 ms) | 2348 (6.5 ms) |
+
+Runs: 1000/0%: w 3232, 2894, 2406; genh 2933, 3127, 2942. 100/0%: w
+10517, 5008, 8017; genh 10408, 4795, 9237. `w` and genh are within each
+other's spread in every cell; `move_tab` changes nothing on this program
+(its table is only inserted into, in place).
+
 Friendzi (`fzprof friendzi.ol 50 8 2`, benchq headless 2 cores, medians of
 3 runs, tick ms per event; `incr`, `m` and `w` alternating, `h` in a
 separate block of 3 right after; `m` and `h` through `ol gen code`'s
