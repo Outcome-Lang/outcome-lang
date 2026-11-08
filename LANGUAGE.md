@@ -783,7 +783,22 @@ A required fact must be one the rule reads. The reasoning is a decision procedur
 `&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`, and
 `f(a, b) == f(c, d)` when `a == c` and `b == d`, by congruence closure:
 `Props.theory_cc_sound`) and linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
-is complete only over the rationals. Lists, pairs and folds are opaque to it.
+is complete only over the rationals.
+
+An expression it cannot take apart (a `fold`, a `match`, a list, a function that uses
+them) is an opaque term to it: the expression, applied to the values of its variables.
+It knows two things about one:
+
+- the same expression of equal values is equal. That holds across a rule and a property,
+  though the compiler names an inlined function's variables differently in each
+  (`Props.anorm`: bound variables are compared by position);
+- once its values are known constants, it is computed.
+
+So a rule with the condition `visible(n) > 0` (`std/text.ol`: how many characters are
+not white space) proves `always visible(name) > 0` of the facts it makes, and that
+property rules out `name == ""`, since `visible("")` is `0`. What it does not know is
+how two different expressions relate: that `squash(s) != ""` implies `visible(s) > 0`
+needs a condition that says so.
 
 The compiler also checks the `init` facts directly. When the server opens an existing
 database, it checks the stored state against the properties as well. That state may
@@ -980,7 +995,9 @@ What keeps proofs cheap, in practice:
   turn these off. Neither is trusted: the checker proves the program they produce.
 - **Bind computed values** (`nm = squash(n)`) and put conditions on the name: the checker
   knows two bindings of the same expression to equal variables are equal, even when it
-  cannot see into the expression.
+  cannot see into the expression. A condition on the expression itself works too
+  (`visible(basename(x)) > 0` with `basename(x)` a column): the compiler names the
+  column, and the checker knows the expression is equal to itself.
 - **Declare keys of small views** (`key gmode().`, `key mstate(mid).`): a rule that reads a
   view with a key gets equal facts for free instead of a case split over the view's
   lemma.
