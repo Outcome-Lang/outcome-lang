@@ -2688,8 +2688,11 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   `PAppend` inline in `cprim0` are the two items the design names for the
   rest.
 - **Rewrite 7 / `PGroupFold`**: the primitives piece's hash grouping has
-  not landed on wasm-backend (`PSortPairs` still "no" in its table);
-  not started, being after the kill bar.
+  not landed on wasm-backend: its core is reserved as
+  `theories/WasmGroup.v`, section `GroupCore` (key hash, linear probing,
+  used-slot list, sorted keys), meant to be instantiated by `PGroupFold`
+  too; `PSortPairs` is proved as a plain sort (`WasmPairs`). Not started
+  here, being after the kill bar.
 - **Next (handoff)**: a decision for the coordinator/user: the first bar
   failed, and 3-4's measured bound (~37 µs, 3.6x on todo-get-1000) is
   above the second bar without the compile-side items. If 3-4 go ahead,
