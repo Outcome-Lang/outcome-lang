@@ -543,6 +543,22 @@ are no-ops at run time.
   - Pattern variables named `tt` or `Gt` clash with constructors.
   - The `do '` notation is `Local` to each file.
 
+### Proof B: status
+Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
+loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
+- `theories/GirWasmTerm.v` (closed under the global context):
+  - `frag_straight`, `cdefs_straight`: the fragment's code (any `Gs`, `Rs`)
+    is `forallb straight` (no loop, no call; `cprim nolib` gives `IUnreachable`
+    or one inline instruction on the fragment's operators, at any argument
+    types).
+  - `compile_value_entry`: how `invoke (S F)` runs the entry of
+    `compile_value nolib p` (a `call_out` of the body `cd ++ cm` from default
+    locals).
+  - `compile_value_frag_fuel`: with any nonzero fuel the entry `ends`
+    (returns normally or traps; never out of fuel, a branch or a return).
+  - `compile_value_frag_correct`: with `run_prog p [] = Some v` and fuel
+    `F <> 0`, `invoke` is `OTrap` or `ONormal s st` with `sval rt (rev st) v`.
+
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
 bools and strings 4-aligned, unit takes no space, and records are padded to 8.
