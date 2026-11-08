@@ -33,7 +33,8 @@ and can be deleted or reused.
   keep_tab/counts_pro; the union frame and strengthened output invariant
   are now in `GirWasmFootUnion.v`/`GirWasmFootOut.v`, still to be integrated;
   also needs `lib_okF`, a stronger carried layout invariant, and a named
-  PInsRows frame hypothesis) and the composition into GirServer's gst form.
+  PInsRows frame and footprint hypotheses) and the composition into
+  GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
   (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
@@ -2058,6 +2059,132 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 4 (`codex-wasm-carried`), ownership checkpoint:
+  - `GirWasmCarriedOwn.v` adds `cown sts rows m lim` and `cinv_owned`.
+    The old `cinv` and all frozen simulation statements are unchanged.
+    `cown` includes `cfoot`, every reserved capacity avoiding the header
+    region, pairwise-disjoint reserved capacities, and each other table's
+    `ctabF` excluding the entire writable capacity. Shared read-only string
+    payloads are allowed. The inserting table's own payload exclusion is
+    still the separate `ins_payloads_out` premise of `pins_pre`.
+  - Closed: `ctab_header_bound`, `ctab_buffer_bound`, `cbuf_same`,
+    `cend_same`, `cown_mono`, `cinv_owned_write`, `cinv_owned_reset`,
+    `cinv_owned_keep_all`, `ctabF_union_write`, `tab_ty_yfree`,
+    `pins_post_other_table`, `cown_counts`, `cinv_owned_counts`.
+    All 13 `Print Assumptions` reports say "Closed under the global
+    context". `pins_post_other_table` takes the named `pins_post` effect,
+    `cown` at old hp, flat schemas, and distinct valid indices; it produces
+    the same other-table rows at the post-call arena bound. It does NOT
+    assert ownership of the newly inserted table or saved output views.
+  - `cinv_owned_keep_all` preserves ownership supplied at hp when global 1
+    becomes hp. It does not manufacture disjointness from old `cinv`.
+    Generic `cload` can install a duplicated array result in two headers;
+    `load_sound_foot` establishes the header footprint only. Establishing
+    `cown` for the particular `genh` load still requires allocation/view
+    provenance for its separate `PArr` results. This is an open subitem of
+    (a), not a claimed load-ownership theorem.
+  - Next: mutation-aware tuple simulation
+    and value-preserving epilogue. Items (c)-(e) remain open: no
+    `step_sound`, carried Wasm gst kind, or Wasm tick composition yet.
+    The insertion instance remains a named obligation, not an axiom.
+    No compiler, runtime, default, frozen theorem, or other agent's proof
+    file changed; shared edits are `_CoqProject` and these notes.
+  - String-scan checkpoint: `GirWasmCarriedScan.v` proves
+    `keep_fields_wp` for the exact recursive `keep_fields_state` and
+    `keep_scan_wp` for the pointer loop from any low-water index to count.
+    `keep_str_ctrl`/`keep_fields_ctrl` preserve the input base, current row,
+    end pointer, global 1, scratch-local types, and the cursor bound
+    `0 <= kd <= input_base`; globals/pages are unchanged. `str_offs_bound`
+    proves every string field's offset+8 fits the padded row size.
+    `GirWasmCarriedTab.v.keep_tab_wp` covers the active scan including its
+    exact pointer/end initialization; `keep_tab_skip_wp` and
+    `keep_tab_nostr_wp` cover the other branches. All 15 printed results
+    across these two files are closed under the global context.
+  - The loop theorem is an invariant rule, not yet the semantic epilogue:
+    its client supplies `K i s`, end-of-buffer memory bounds, and
+    preservation of K by `keep_row_state` (the explicit string-copy fold
+    followed by the row-pointer increment). It concludes K at count.
+    No hypothesis assumes execution of the loop itself. Next for (b)/(d):
+    instantiate K with all carried table values, saved output values,
+    ownership, and the low-water prefix's strings below global 1. Use
+    `str_patch_string` for the changed field and union frames for disjoint
+    reads. The rules assume a nonzero u32 row size in the active branch;
+    `str_offs_bound` proves positivity whenever the offset list is nonempty.
+    There is no semantic `keep_tabs` preservation or `step_sound` claim.
+  - Scan pitfalls: preserve `NoDup` folded; `NoDup_remove_1` removes ke
+    for `keep_str_wp`. Rewrite `wrap_wrap` before reducing wrapped sums
+    and products; attempting the outer `wrap32_small` first leaves an
+    unprovable arithmetic side condition. Explicitly instantiate lo/count
+    when applying the scan rule. No `nia` or unbounded tactics added.
+  - Insertion-contract checkpoint: `GirWasmCarriedInsFoot.v` proves
+    `pins_post_need_footprint`, a concrete countermodel of the round-3
+    contract. Table 0 has one string row, value `"("`, with header at 8,
+    capacity-one buffer at 40, and payload at 64. Initial `cown` and
+    `pins_pre` hold, with low-water 1 and no inserted rows. A post-memory
+    changes only the string pointer at 40 to 8 and low-water at 20 to 0.
+    The header's first byte is also `"("`, so ALL of `pins_post` holds
+    (including the sorted merge, count, capacity, and prefix frame), but
+    `cfoot` fails. `alias_keep_tab_no_repair` checks a NORMAL execution of
+    the actual `keep_tab` with distinct typed locals: the bad pointer is
+    skipped because 8 < global 1, and memory remains that post-memory.
+    All nine printed lemmas in this file are closed. This is a contract
+    countermodel, NOT a demonstrated bug in `GirWasmBench.ins_fn`.
+  - Therefore the requested ownership-preserving step proof cannot use
+    the round-3 `pins_post` alone as its primitive abstraction. The old
+    `pinsrows_frame` is unchanged. New Prop definitions `pins_foot_post`
+    and `pinsrows_frameF` state the missing companion precisely: any
+    interval below old hp avoided by the old reserved buffer, old table
+    reads, and inserted-row reads is still avoided by the result table;
+    the result's own string payloads also avoid its header/new capacity.
+    The latter re-establishes the next call's `ins_payloads_out` premise.
+    These definitions are specifications, not assumptions/axioms or proved
+    instances. Item (f): the primitives piece must prove BOTH
+    `pinsrows_frame` and `pinsrows_frameF` for its insertion-capable library
+    (the bench entry selects `ins_fn tl (tab_ty tys)`); only the first
+    contract was specified in round 3. No bench primitive proof is claimed.
+  - Suffix checkpoint: `GirWasmCarriedTail.cgh_next_tail` proves that
+    cgh_next appends exactly one state expression per state slot; each is
+    an `XGlob` or `PInsRows` of two globals. `genh_step_parts` and
+    `genh_checked_step_parts` expose `XTup (outputs ++ adds ++ dels ++
+    tables)`, with `length tables = length gk_states` and equal-length
+    adds/dels. `call_no_escape` rules out escaping branch/return outcomes
+    of ICall. `pins_call_wp` is the mutation-aware ICall rule: the named
+    `pinsrows_frame L`, actual selected instance/module function,
+    arena, and `pins_pre` imply a continuation over the same returned
+    handle and `pins_post`, without ordinary `grown`/`mpost`. All five
+    print closed. This is syntax plus a call rule, NOT a compiled tuple
+    simulation or a claim that its prefix is memory-independent.
+  - Exact round-4 remaining state: (a) ownership definition and
+    reset/write/counts/fallback preservation done, load establishing it
+    OPEN; (b) the field fold and all keep_tab execution branches DONE as
+    invariant rules, semantic all-table/output epilogue OPEN; (c) suffix
+    shape and insertion-call rule DONE, ordinary-prefix simulation and
+    mutation-aware compiled tuple OPEN; (d) `step_sound` OPEN;
+    (e) Wasm gst load/step/dump/tick composition OPEN; (f) exact primitive
+    value/frame AND footprint obligations SPECIFIED, ins_fn proof OPEN.
+    The new countermodel requires the footprint companion (or equivalent
+    stronger source-provenance facts about ins_fn) before claiming
+    ownership re-establishment from the named primitive abstraction.
+  - Next proof work: specialize allocation/view provenance to genh load;
+    prove absence of PInsRows in generated definitions and output/add/del
+    expressions; transfer their compilation from the ordinary library to
+    the insertion-capable library so `sime_f_all` applies there; prove
+    saved output and insertion-source views survive each earlier
+    insertion; use `pins_call_wp` on the suffix and instantiate the scan's
+    K with table/output values and ownership. The generic `lib_ok` on an
+    insertion-capable library remains inappropriate (see the existing
+    `call_spec_ref_length` theorem). Also still connect cstep's state
+    result types to sts; its length check alone does not supply that.
+  - Validation/handoff: whole Rocq tree green after merging wasm-backend
+    before each checkpoint. All 42 new printed theorem/lemma reports are
+    "Closed under the global context". No Admitted/Axiom/Parameter,
+    GirWasm.v/WasmSub.v/frozen statement edits, runtime edits, benchmark,
+    default-path changes, or edits to another agent's proof file.
+    New files: CarriedOwn, CarriedScan, CarriedTab, CarriedInsFoot,
+    CarriedTail (all prefixed `GirWasm`); shared `_CoqProject` and this
+    document only. Target builds used container-side timeout 1200 and
+    every build used the shared two-slot lock. No runtime tests were
+    needed for these proof-only additions. Stop at a clean commit boundary.
 - Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
   - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
     `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
@@ -3141,8 +3268,85 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   `prim_sem`, including integer bounds, all 256 bytes, random strings,
   and prefix lengths across word boundaries. All six suite cases agree
   reload/chained. Friendzi again agrees on 438/438 checked/generated ticks
-  with the documented `FZ_NOPROVE=1` caveat. Logs: `scratch/prims-agree.log`
+  with the documented `FZ_NOPROVE=1` caveat. Logs: `scratch/round9-text-agree.log`
   and `scratch/round9-text-assumptions.log`. Corpus results are below.
+- Item 2 committed as `4fd5016`. Corpus rerun: 17/18 programs accepted,
+  633/633 generated/checked events in each fusion setting, no traps and
+  matching outputs. Epochs reaches module validation but fails an i32/i64
+  check; the bench-only library reproduces it. The Corpus section records
+  the exact result, including fallback coverage and loaded-machine times.
+- Item 3 is **partial**, in the new `theories/WasmInsRows.v` (in the
+  project after `GirWasmCarriedInsFoot.v`). No runtime insertion code changed:
+  - `ins_fn_empty_l_normal` / `ins_fn_empty_v_normal`: any normal call of
+    the actual bench `ins_fn` with an empty list/vector returns the original
+    state and table handle, for arbitrary row type and scratch locals.
+  - `pins_post_nil`, `pinsrows_empty_l`, `pinsrows_empty_v`,
+    `pinsrows_empty`: the exact `pins_pre`/`pins_post` contract for empty
+    insertion. `bench_ins_fn_selected` / `mixed_ins_fn_selected` identify
+    the runtime's instance; `mixed_pinsrows_empty` has the shape of
+    `pinsrows_frame mixed_lib` specialized to `ins = []`.
+  - `ins_frame_union`: `same_below_except hp (ins_write m j tys) m m'`
+    iff agreement outside the two original header/capacity regions.
+    `pins_inputs_frame`: from `pins_pre` and that frame, the inserted
+    rows retain `fsY2` in `m'` at `hp`; no interval hull is used.
+    `ty_gty_yfree` and `tab_ty_yfree` supply the union lemma's type premise.
+  - `pins_pre_good_rows` (using `elems_rows_good`): both row lists are
+    `Forall good_row`. `pins_result_sorted` proves strict sortedness of
+    `gmerge row_cmp old ins`. `pins_pre_apart` proves no cross-input Eq
+    comparison from `prim_sem`'s membership guard, and
+    `pins_result_length` gives `length (gmerge ...) = length old + length
+    ins` (generic helper `gmerge_length_apart`).
+  - Merged the carried update through `001a803` while finishing this item.
+    It adds `pinsrows_frameF`: `pins_post` alone does not retain pointer
+    provenance (checked countermodel in `GirWasmCarriedInsFoot.v`).
+    `pinsrows_empty_state` exposes the exact state equality of the actual
+    empty-input call, and `mixed_pinsrows_emptyF` discharges this new
+    companion for `ins = []`, including `ins_payloads_out` at the result.
+    All 21 declarations in `WasmInsRows.v`
+    print `Closed under the global context`; no admitted obligations.
+- **Next for item 3:** neither `pinsrows_frame` nor `pinsrows_frameF` for
+  nonempty insertion is proved. Keep both contracts unchanged. First prove the row-address array
+  setup: `A[j]` is an original inserted-row address; initial allocations
+  preserve every byte below the original `hp`. Then the backward loop's
+  invariant should retain `w = i + j`, untouched old rows below `i`, and
+  the merged suffix above `w`. At `j = 0`, set low-water to
+  `min old_low w`; `pins_result_length` justifies the final `n + k`
+  count. The growing branch needs the forward merged-prefix invariant,
+  preservation of the entire old capacity, fresh result pointer, and
+  unchanged low-water. `pins_inputs_frame` protects inserted rows across
+  all allowed writes; `ins_payloads_out` protects old string payloads.
+  Retain source-row witnesses through each copy for `pinsrows_frameF`:
+  value equality alone is insufficient. In particular, preserve every
+  protected interval requested by `pins_foot_post` and exclude both the
+  result header and its new capacity from every resulting string payload.
+  The bench `cmp_code` still needs its flat-row correctness proof (or
+  replace insertion's comparison with proved `WasmRows.cmpb` and prove
+  the replacement instance). Do not claim `lib_ok mixed_lib`: ordinary
+  `call_spec` cannot describe this effect (`call_spec_ref_length`).
+- Useful local indices for continuing the actual `ins_fn` proof:
+  YV parameters are `(header, pointer, count)`; `n,k,A,q,i,j,w,P,x,y`
+  are locals 3..12. YL parameters are `(header, cells)` and those locals
+  are 2..11. The empty proofs abstract `cmp_code`'s result pair, then
+  destruct only the needed prefix of `map default_val (skipn np locals)`;
+  remember to normalize `skipn` in its equation before rewriting. This
+  avoids expanding the generic comparator. Reduce `wrap I32 0/1`
+  explicitly; keep `with_locals` in the simplification list.
+- Item 4 (other accessors/comparisons and inline bump allocation) was not
+  started. No direct edits to `GirWasm.v`, `WasmSub.v`, or another agent's
+  proof files; the recovered merge brought their existing changes in.
+  Shared files directly edited: `_CoqProject`, this design document, and
+  regenerated `runtime/core/oc_core.ml` / `.mli`. The backend and fusion
+  remain opt-in.
+- Final boundary: whole Rocq tree green after merging through `001a803`
+  and adding `WasmInsRows.v`; all 21 of its assumption prints are closed.
+  Runtime build and `OL_GEN=check dune test -j1` passed again (cached
+  successes; the insertion additions are proof-only). All six suite
+  cases were rerun in reload/chained modes and agreed. Friendzi was rerun
+  with the same documented profiling caveat: 438/438 checked/generated
+  ticks, all equal. Final runtime log: `scratch/prims-agree.log`.
+  Finish nonempty `pinsrows_frame` **and** `pinsrows_frameF` next; neither
+  is discharged by the empty-input theorems. The epoch validation issue
+  and item 4 remain as recorded above.
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
@@ -3159,6 +3363,18 @@ size (all-unit records; count not bounded by memory) and `YRef` table
 arguments (the compiler passes carried tables as `YA` views).
 
 ### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Round-4 correction: value correctness plus the round-3 write frame is NOT
+enough to preserve carried ownership. The closed counterexample
+`GirWasmCarriedInsFoot.pins_post_need_footprint` starts with `cown` and
+`pins_pre`, satisfies `pins_post`, and loses the header footprint by
+redirecting an equal-valued string to its own header.
+`alias_keep_tab_no_repair` checks that the actual scan returns normally
+without fixing it. The primitive piece additionally needs the named
+`pinsrows_frameF` companion in that file: preserve every protected
+interval footprint (`pins_foot_post`), and establish `ins_payloads_out`
+for the merged rows and new buffer. The original `pinsrows_frame` remains
+unchanged; neither predicate has a proved `ins_fn` instance yet.
 
 Round-3 carried handoff: the precise obligation is now the checked Prop
 `GirWasmCarriedIns.pinsrows_frame L` (theories/GirWasmCarriedIns.v). This is
