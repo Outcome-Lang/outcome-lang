@@ -969,6 +969,271 @@ Proof.
   unfold e in S |- *. rewrite concat_strv, <- S. rewrite append_assoc. reflexivity.
 Qed.
 
+(** ** Emitting in front of an accumulator: foldr/build (rewrites 3-4, part (i))
+
+    The code GirGen makes for a rule's body puts the rule's rows in front
+    of an accumulator: each round of a scan conses its rows onto what the
+    rounds after it made ([XRange] evaluates its body from the last index
+    down). [bsub c k e] checks that [e], with the accumulator at local [k],
+    has that shape: [XVar k], [XCons h (XVar k)], [XIf], [XLet], [XWith]
+    passing local [k] through at one position, [XRange lo hi (XVar k) b]
+    with [b] of the shape at local 1, reading the accumulator nowhere else.
+    And it replaces each emission [XCons h (XVar k)] by the step [c] of a
+    right fold over the emitted rows, [c] seeing exactly the row as local 0
+    and the accumulator as local 1. [bsub_ok]: [e] puts a list [E] of rows
+    in front of any list, the same [E] whatever the list, and the
+    substituted expression is the right fold of [c] over [E] ([foldc]).
+    [bfuse_ok]: so a right fold over [XWith [XNil] e] (how GirGen wraps a
+    rule's rows) is [e] with the fold's step in place of its emissions (the
+    foldr/build fusion: no list is built). *)
+
+(** All the locals [e] reads are below [n]. *)
+Fixpoint fvl (n : nat) (e : ge) {struct e} : bool :=
+  match e with
+  | XVar i => Nat.ltb i n
+  | XGlob _ | XConst _ | XNil | XBail => true
+  | XLet a b => fvl n a && fvl (S n) b
+  | XWith es _ => forallb (fvl n) es
+  | XIf a b c => fvl n a && fvl n b && fvl n c
+  | XTup es | XPrim _ es => forallb (fvl n) es
+  | XProj _ _ a | XInl a | XInr a => fvl n a
+  | XCase a l r => fvl n a && fvl (S n) l && fvl (S n) r
+  | XCons a b | XGLet a b => fvl n a && fvl n b
+  | XFoldR l i b => fvl n l && fvl n i && fvl (S (S n)) b
+  | XRange lo hi i b => fvl n lo && fvl n hi && fvl n i && fvl (S (S n)) b
+  | XWhile m s c b => fvl n m && fvl n s && fvl (S n) c && fvl (S n) b
+  | XMatchL l m c => fvl n l && fvl n m && fvl (S (S n)) c
+  end.
+
+Lemma fvl_list : forall es n i, Forall (fun e => forall n i, fvl n e = true -> n <= i -> uses i e = false) es ->
+  forallb (fvl n) es = true -> n <= i -> existsb (uses i) es = false.
+Proof.
+  intros es n i F. induction F as [|e es He F IH]; intros H L; [reflexivity |].
+  cbn [forallb existsb] in H |- *. apply andb_true_iff in H as [H1 H2].
+  rewrite (He n i H1 L). exact (IH H2 L).
+Qed.
+
+Lemma fvl_uses : forall e n i, fvl n e = true -> n <= i -> uses i e = false.
+Proof.
+  induction e as [ j | j | c | a b IHa IHb | es b IHes IHb | c a b IHc IHa IHb | es IHes | m j a IHa | a IHa | a IHa
+                 | a l r IHa IHl IHr | | h t IHh IHt | l i0 b IHl IHi IHb | lo hi i0 b IHlo IHhi IHi IHb
+                 | m s c b IHm IHs IHc IHb | a b IHa IHb | l m c IHl IHm IHc | p es IHes | ] using fge_ind;
+    intros n i H L; cbn [fvl uses] in H |- *; try reflexivity;
+    repeat match goal with Hx : _ && _ = true |- _ => apply andb_true_iff in Hx as [? ?] end;
+    try (apply fvl_list with n; assumption);
+    repeat match goal with
+    | IH : forall n i, fvl n ?x = true -> _ -> uses i ?x = false, Hx : fvl ?m ?x = true |- context [uses ?j ?x] =>
+        rewrite (IH m j Hx) by lia
+    end; try reflexivity.
+  apply Nat.ltb_lt in H. apply Nat.eqb_neq. lia.
+Qed.
+
+Lemma nth_mid : forall (pre post : list gv) a, nth_error (pre ++ a :: post) (length pre) = Some a.
+Proof. induction pre as [|x pre IH]; intros; [reflexivity | exact (IH post a)]. Qed.
+
+Lemma nth_upd : forall (pre post : list gv) a b i, i <> length pre ->
+  nth_error (pre ++ a :: post) i = nth_error (pre ++ b :: post) i.
+Proof.
+  induction pre as [|x pre IH]; intros post a b i H.
+  - destruct i; [cbn in H; lia | reflexivity].
+  - destruct i; [reflexivity |]. cbn [app nth_error]. apply IH. cbn in H. lia.
+Qed.
+
+(** An expression that does not read local [length pre] does not see what is there. *)
+Lemma geval_upd : forall G e pre post a b, uses (length pre) e = false ->
+  geval G (pre ++ a :: post) e = geval G (pre ++ b :: post) e.
+Proof.
+  intros G e pre post a b U. apply geval_irrel. intros i Hi. symmetry. apply nth_upd.
+  intros ->. rewrite U in Hi. discriminate.
+Qed.
+
+Lemma gevals_upd : forall G es pre post a b, existsb (uses (length pre)) es = false ->
+  gevals G (pre ++ a :: post) es = gevals G (pre ++ b :: post) es.
+Proof.
+  intros G es pre post a b U. apply gevals_irrel. intros i Hi. symmetry. apply nth_upd.
+  intros ->. rewrite U in Hi. discriminate.
+Qed.
+
+(** The one position of [es] that passes local [k] through (no other reads it). *)
+Fixpoint wpos (k : nat) (es : list ge) : option nat :=
+  match es with
+  | [] => None
+  | e :: r =>
+      if uses k e then
+        match e with
+        | XVar i => if Nat.eqb i k && negb (existsb (uses k) r) then Some 0 else None
+        | _ => None
+        end
+      else option_map S (wpos k r)
+  end.
+
+Lemma wpos_evals : forall G k es j pre post a vs, wpos k es = Some j -> length pre = k ->
+  gevals G (pre ++ a :: post) es = Some vs ->
+  exists pre' post', length pre' = j /\ forall b, gevals G (pre ++ b :: post) es = Some (pre' ++ b :: post').
+Proof.
+  intros G k es. induction es as [|e r IH]; intros j pre post a vs W L H; cbn [wpos] in W; [discriminate |].
+  cbn [gevals] in H. destruct (uses k e) eqn:U.
+  - destruct e; try discriminate. destruct (Nat.eqb i k && negb (existsb (uses k) r)) eqn:C; [| discriminate].
+    injection W as <-. apply andb_true_iff in C as [C1 C2]. apply Nat.eqb_eq in C1. subst i.
+    apply negb_true_iff in C2. rewrite <- L in C2.
+    destruct (gevals G (pre ++ a :: post) r) as [vr|] eqn:Er; [| destruct (geval _ _ _); discriminate].
+    exists [], vr. split; [reflexivity |]. intros b. cbn [gevals geval app]. rewrite <- L, nth_mid.
+    rewrite (gevals_upd G r pre post b a C2), Er. reflexivity.
+  - destruct (wpos k r) as [j'|] eqn:W'; [| discriminate]. injection W as <-.
+    destruct (geval G (pre ++ a :: post) e) as [ve|] eqn:Ee; [| discriminate].
+    destruct (gevals G (pre ++ a :: post) r) as [vr|] eqn:Er; [| discriminate].
+    destruct (IH j' pre post a vr eq_refl L Er) as [p' [q' [Lp Hb]]].
+    exists (ve :: p'), q'. split; [cbn; lia |]. intros b. cbn [gevals]. rewrite <- L in U.
+    rewrite (geval_upd G e pre post b a U), Ee, Hb. reflexivity.
+Qed.
+
+(** The check of the shape, and the substitution of [c] for the emissions. *)
+Fixpoint bsub (c : ge) (k : nat) (e : ge) {struct e} : option ge :=
+  match e with
+  | XVar i => if Nat.eqb i k then Some (XVar k) else None
+  | XCons h (XVar i) => if Nat.eqb i k && negb (uses k h) then Some (XWith [h; XVar k] c) else None
+  | XIf a b d =>
+      if uses k a then None else
+      match bsub c k b, bsub c k d with Some b', Some d' => Some (XIf a b' d') | _, _ => None end
+  | XLet a b => if uses k a then None else match bsub c (S k) b with Some b' => Some (XLet a b') | None => None end
+  | XWith es b =>
+      match wpos k es with
+      | Some j => match bsub c j b with Some b' => Some (XWith es b') | None => None end
+      | None => None
+      end
+  | XRange lo hi (XVar i) b =>
+      if Nat.eqb i k && negb (uses k lo) && negb (uses k hi) && negb (uses (S (S k)) b) then
+        match bsub c 1 b with Some b' => Some (XRange lo hi (XVar k) b') | None => None end
+      else None
+  | _ => None
+  end.
+
+(** The right fold of the step [c] over [E], from [a]. *)
+Fixpoint foldc (G : list gv) (c : ge) (E : list gv) (a : gv) : option gv :=
+  match E with
+  | [] => Some a
+  | x :: E' => match foldc G c E' a with Some acc => geval G [x; acc] c | None => None end
+  end.
+
+Lemma foldc_app : forall G c E1 E2 a,
+  foldc G c (E1 ++ E2) a = match foldc G c E2 a with Some x => foldc G c E1 x | None => None end.
+Proof.
+  intros G c E1 E2 a. induction E1 as [|x E1 IH]; cbn [app foldc].
+  - destruct (foldc G c E2 a); reflexivity.
+  - rewrite IH. destruct (foldc G c E2 a); reflexivity.
+Qed.
+
+Theorem bsub_ok : forall c e k e', bsub c k e = Some e' ->
+  forall G pre post a r, length pre = k -> geval G (pre ++ a :: post) e' = Some r ->
+  exists E, (forall l, geval G (pre ++ GL l :: post) e = Some (GL (E ++ l))) /\ foldc G c E a = Some r.
+Proof.
+  intros c e.
+  induction e as [ i | i | cc | a0 b IHa IHb | es b IHes IHb | cd a0 b IHc IHa IHb | es IHes | n i a0 IHa | a0 IHa | a0 IHa
+                 | a0 l0 r0 IHa IHl IHr | | h t IHh IHt | l0 i0 b IHl IHi IHb | lo hi i0 b IHlo IHhi IHi IHb
+                 | n s cw b IHn IHs IHc IHb | a0 b IHa IHb | l0 n cm IHl IHn IHc | p es IHes | ] using fge_ind;
+    intros k e' B G pre post acc r L H; cbn [bsub] in B; try discriminate.
+  - (* the accumulator: nothing emitted *)
+    destruct (Nat.eqb i k) eqn:Ei; [| discriminate]. apply Nat.eqb_eq in Ei. subst i. injection B as <-.
+    cbn [geval] in H. rewrite <- L, nth_mid in H. injection H as <-. exists []. split; [| reflexivity].
+    intros l. cbn [geval app]. rewrite <- L, nth_mid. reflexivity.
+  - (* XLet *)
+    destruct (uses k a0) eqn:Ua; [discriminate |]. destruct (bsub c (S k) b) as [b'|] eqn:Eb; [| discriminate].
+    injection B as <-. rewrite <- L in Ua.
+    destruct (geval G (pre ++ acc :: post) a0) as [va|] eqn:Ea; [| rewrite (let_none _ _ _ _ Ea) in H; discriminate].
+    rewrite (let_some _ _ _ _ _ Ea) in H.
+    destruct (IHb (S k) b' Eb G (va :: pre) post acc r (f_equal S L) H) as [E [HE HF]].
+    exists E. split; [| exact HF]. intros l.
+    rewrite (let_some G _ a0 b va); [exact (HE l) |]. rewrite (geval_upd G a0 pre post (GL l) acc Ua). exact Ea.
+  - (* XWith *)
+    destruct (wpos k es) as [j|] eqn:W; [| discriminate]. destruct (bsub c j b) as [b'|] eqn:Eb; [| discriminate].
+    injection B as <-. rewrite geval_with in H.
+    destruct (gevals G (pre ++ acc :: post) es) as [vs|] eqn:Es; [| discriminate].
+    destruct (wpos_evals G k es j pre post acc vs W L Es) as [pre' [post' [Lp Hb]]].
+    rewrite (Hb acc) in Es. injection Es as <-.
+    destruct (IHb j b' Eb G pre' post' acc r Lp H) as [E [HE HF]]. exists E. split; [| exact HF].
+    intros l. rewrite geval_with, (Hb (GL l)). exact (HE l).
+  - (* XIf *)
+    destruct (uses k cd) eqn:Uc; [discriminate |]. destruct (bsub c k a0) as [a'|] eqn:Ea; [| discriminate].
+    destruct (bsub c k b) as [b'|] eqn:Eb; [| discriminate]. injection B as <-. rewrite <- L in Uc.
+    cbn [geval] in H. destruct (geval G (pre ++ acc :: post) cd) as [vc|] eqn:Ec; [| discriminate].
+    assert (Ec' : forall l, geval G (pre ++ GL l :: post) cd = Some vc)
+      by (intros l; rewrite (geval_upd G cd pre post (GL l) acc Uc); exact Ec).
+    destruct vc as [| [] | | | | | | | | |]; try discriminate.
+    + destruct (IHa k a' Ea G pre post acc r L H) as [E [HE HF]]. exists E. split; [| exact HF].
+      intros l. cbn [geval]. rewrite Ec'. exact (HE l).
+    + destruct (IHb k b' Eb G pre post acc r L H) as [E [HE HF]]. exists E. split; [| exact HF].
+      intros l. cbn [geval]. rewrite Ec'. exact (HE l).
+  - (* an emission *)
+    destruct t; try discriminate. destruct (Nat.eqb i k && negb (uses k h)) eqn:C; [| discriminate].
+    injection B as <-. apply andb_true_iff in C as [C1 C2]. apply Nat.eqb_eq in C1. subst i.
+    apply negb_true_iff in C2. rewrite <- L in C2.
+    rewrite geval_with in H. cbn [gevals] in H.
+    destruct (geval G (pre ++ acc :: post) h) as [vh|] eqn:Eh; [| discriminate].
+    cbn [geval] in H. rewrite <- L, nth_mid in H. exists [vh]. split.
+    + intros l. cbn [geval]. rewrite (geval_upd G h pre post (GL l) acc C2), Eh, <- L, nth_mid. reflexivity.
+    + cbn [foldc]. exact H.
+  - (* a scan *)
+    destruct i0 as [iv | | | | | | | | | | | | | | | | | | | ]; try discriminate.
+    destruct (Nat.eqb iv k && negb (uses k lo) && negb (uses k hi) && negb (uses (S (S k)) b)) eqn:C; [| discriminate].
+    destruct (bsub c 1 b) as [b'|] eqn:Eb; [| discriminate]. injection B as <-.
+    repeat rewrite andb_true_iff in C. destruct C as [[[C1 C2] C3] C4].
+    apply Nat.eqb_eq in C1. subst iv. apply negb_true_iff in C2, C3, C4. rewrite <- L in C2, C3, C4.
+    rewrite geval_range in H. cbn [geval] in H. rewrite <- L, nth_mid in H.
+    destruct (geval G (pre ++ acc :: post) lo) as [[| | nl | | | | | | | |]|] eqn:Elo; try discriminate.
+    destruct (geval G (pre ++ acc :: post) hi) as [[| | nh | | | | | | | |]|] eqn:Ehi; try discriminate.
+    assert (RG : forall m r0, range_go G (pre ++ acc :: post) b' nh acc m = Some r0 ->
+      exists E, (forall l, range_go G (pre ++ GL l :: post) b nh (GL l) m = Some (GL (E ++ l))) /\
+        foldc G c E acc = Some r0).
+    { induction m as [|m IHm]; intros r0 Hm.
+      - cbn in Hm. injection Hm as <-. exists []. split; [intros l; reflexivity | reflexivity].
+      - cbn [range_go] in Hm |- *.
+        destruct (range_go G (pre ++ acc :: post) b' nh acc m) as [x|] eqn:Ex; [| discriminate].
+        destruct (IHm x eq_refl) as [E1 [HE1 HF1]].
+        destruct (IHb 1 b' Eb G [GI (nh - Z.of_nat (S m))] (pre ++ acc :: post) x r0 eq_refl Hm) as [E2 [HE2 HF2]].
+        exists (E2 ++ E1). split.
+        + intros l. rewrite (HE1 l). rewrite <- app_assoc.
+          pose proof (geval_upd G b (GI (nh - Z.of_nat (S m)) :: GL (E1 ++ l) :: pre) post (GL l) acc C4) as U.
+          cbn [app] in U. rewrite U. exact (HE2 (E1 ++ l)).
+        + rewrite foldc_app, HF1. exact HF2. }
+    destruct (RG _ _ H) as [E [HE HF]]. exists E. split; [| exact HF].
+    intros l. rewrite geval_range. cbn [geval].
+    rewrite (geval_upd G lo pre post (GL l) acc C2), Elo, (geval_upd G hi pre post (GL l) acc C3), Ehi, <- L, nth_mid.
+    exact (HE l).
+Qed.
+
+Lemma foldc_foldr : forall G rho c a E, fvl 2 c = true -> foldr_go G rho c a E = foldc G c E a.
+Proof.
+  intros G rho c a E Fc. induction E as [|x E IH]; [reflexivity |]. cbn [foldr_go foldc]. rewrite IH.
+  destruct (foldc G c E a) as [acc|]; [| reflexivity]. apply geval_irrel.
+  intros [|[|i]] Hi; try reflexivity. rewrite (fvl_uses c 2 (S (S i)) Fc) in Hi by lia. discriminate.
+Qed.
+
+(** foldr/build: a right fold over the rows a rule's code emits, as the
+    rule's code with the fold's step in place of its emissions. *)
+Definition bfuse (l z c : ge) : option ge :=
+  match l with
+  | XWith [XNil] e => if fvl 2 c then match bsub c 0 e with Some e' => Some (XWith [z] e') | None => None end else None
+  | _ => None
+  end.
+
+Theorem bfuse_ok : forall l z c e', bfuse l z c = Some e' ->
+  forall G rho v, geval G rho e' = Some v -> geval G rho (XFoldR l z c) = Some v.
+Proof.
+  intros l z c e' B G rho v H. unfold bfuse in B.
+  destruct l; try discriminate. destruct es as [|x [|? ?]]; try discriminate; [| destruct x; discriminate].
+  destruct x; try discriminate.
+  destruct (fvl 2 c) eqn:Fc; [| discriminate]. destruct (bsub c 0 l) as [e0|] eqn:Eb; [| discriminate].
+  injection B as <-. rewrite geval_with in H. cbn [gevals] in H.
+  destruct (geval G rho z) as [vz|] eqn:Ez; [| discriminate].
+  destruct (bsub_ok c l 0 e0 Eb G [] [] vz v eq_refl H) as [E [HE HF]].
+  specialize (HE []). rewrite app_nil_r in HE.
+  rewrite geval_foldr, geval_with. cbn [gevals geval app] in HE |- *. rewrite HE, Ez.
+  rewrite foldc_foldr by exact Fc. exact HF.
+Qed.
+
+Print Assumptions bsub_ok.
+Print Assumptions bfuse_ok.
+
 (** ** The pass *)
 
 (** At a primitive whose arguments are fused: a [join] of a map, or a chain
