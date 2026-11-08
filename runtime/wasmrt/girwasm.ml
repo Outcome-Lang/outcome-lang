@@ -364,6 +364,13 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
   match schemas p k.C.gk_rels, schemas p k.C.gk_states, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
       let rows = outs @ sts @ sts in
+      if Sys.getenv_opt "OL_WASM_DIAG" = Some "2" then begin
+        (* the step program's shape: each definition and the main, shallowly *)
+        List.iteri (fun i d -> Printf.eprintf "diag step def %d: %s
+" i (ge_str 5 d)) k.C.gk_step.C.gp_defs;
+        Printf.eprintf "diag step main: %s
+%!" (ge_str 6 k.C.gk_step.C.gp_main)
+      end;
       match C.compile_carried C.bench_lib k.C.gk_step k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
@@ -385,6 +392,10 @@ let reclaims = ref 0
 
 (* steps that trapped (a bail: the tables are undefined until the next load) *)
 let traps = ref 0
+
+(* of those, with OL_WASM_FAULT=after_insert, steps whose tables had grown
+   (an in-place insertion) when they trapped or were failed *)
+let traps_after_insert = ref 0
 let t_reclaim = ref 0.
 
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
@@ -397,7 +408,7 @@ let t_reclaim = ref 0.
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
    them as genh's step does). *)
-let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
+let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, string) result =
   let* bytes, ins, sts, rows = carried_module p k in
   let* m = Wasmrt.compile bytes in
   let* i = Wasmrt.instantiate m in
@@ -443,6 +454,7 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
     Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
+  let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   let last_rows = ref None in
   (* clear, then the tables built from [facts]; the carried region's size
      after it is the live size *)
@@ -498,11 +510,23 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
            match write_in ~gap base enc_ins facts with
            | None -> None
            | Some at ->
+             (* OL_WASM_FAULT=after_insert (tests): the tables' counts
+                before the step (header j at 8 + 16 j, count at +4); every
+                other step that returns with a table grown in place is
+                then treated as a trap, as a trap in the epilogue (after
+                PInsRows: an allocation past the memory limit, the time
+                limit) would be *)
+             let counts () = List.mapi (fun j _ -> match Wasmrt.read i (8 + 16 * j + 4) 4 with
+               | Some b -> Int32.to_int (String.get_int32_le b 0) | None -> -1) sts in
+             let c0 = if fault then counts () else [] in
+             let grew () = fault && List.exists2 (fun a b -> b > a) c0 (counts ()) in
              let t0 = Unix.gettimeofday () in
              let r = Wasmrt.call step [| at |] in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              match r with
-             | None -> incr traps; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+             | Some _ when grew () && (incr fault_n; !fault_n mod 2 = 0) ->
+                 incr traps; incr traps_after_insert; valid := false; None
+             | None -> incr traps; if grew () then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
              | Some h ->
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
@@ -529,7 +553,7 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
 
 (* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
    and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
-let register_server (p : C.prog) (fuel : int) : (unit, string) result =
+let register_server ?fault (p : C.prog) (fuel : int) : (unit, string) result =
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"
-  | Some k -> register_carried p k
+  | Some k -> register_carried ?fault p k
