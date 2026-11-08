@@ -937,24 +937,29 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   result (`sim_all` hypotheses, the list's type `YL te`). With
   `foldv_sim_nomap` and `foldr_bot_sim`, `XFoldR` is covered except the map
   shape over `YV`.
-- Termination (decision needed): fuel is depth, not length: `exec (S F)`
-  runs a sequence with `exec F` for loop re-entries and calls, so
-  sequential code takes the max of its parts and a loop of `N` rounds the
-  body's fuel plus `N` (`wpx_*_total`: a body total from `K` on gives the
-  loop total from `K + N` on). A cost function `gcost G rho e : option nat`
-  along `geval` works for every construct but library calls: `inst_ok`'s
-  clause is `forall v, prim_sem p vs = Some v -> exists F, step ... (ICall
-  k) s ... <> OOutOfFuel`, an `exists F` per call state, not a bound from
-  `vs`, so `gcost` cannot name the call's cost. Either (a) `inst_ok` gives
-  a bound function (`pl_fuel : prim -> list gv -> nat` in `prim_lib`, the
-  clause at `F >= pl_fuel p vs`), then `gcost` is a function and the total
-  `sim` is `F >= gcost G rho e -> wpt ...`; or (b) the total `sim` is
-  existential per run (`exists K, forall F, K <= F -> wpt ...`), composed
-  with `exec_mono`/`step_mono` (the outcome at enough fuel is fixed, so a
-  loop's rounds can each pick their own `K` by induction on the rounds
-  left, and the loop takes the max plus `N`); that needs a loop lemma whose
-  body premise is per reachable state rather than the uniform `K` of
-  `wpx_*_total`. (a) is simpler to prove against and states a real bound.
+- Termination: decided (coordinator, 2026-11-07), deferred. Option (a):
+  `prim_lib` gets `pl_fuel : prim -> list gv -> nat`, and `inst_ok`'s
+  fuel clause becomes "does not run out of fuel at `F >= pl_fuel p vs`".
+  Then `gcost G rho e : option nat` is a function along `geval`: the max
+  of the operands' costs for sequential code, `max_j (body at round j) + N`
+  for a loop of `N` rounds (fuel is depth: `exec (S F)` runs a sequence
+  with `exec F` for loop re-entries and calls), 1 for an allocation
+  (`alloc_fuel`), `pl_fuel p vs` for a library call. The total `sim` is
+  `F >= gcost G rho e -> wpt M (exec F M) code s st (mpost ...)`, proved
+  by the same induction as `sim_ok`. The loop cases reuse
+  `wpx_range_loop_total`, `wpx_down_loop_total`, `wpx_up_loop_total` and
+  `wpx_while_loop_total` (a body total from `K` on gives the loop total
+  from `K + N` on), with the invariants of `range_gen_sim`,
+  `while_gen_sim`, `foldv_gen_sim`, `foldl_gen_sim` (and `wp_push_loop`
+  through `wpx_loop_total_count`). Why deferred: soundness is what the
+  server's correctness rests on (a trap or a timeout falls back);
+  termination only rules out spurious timeouts. It comes after
+  `compile_tick`/`compile_carried` soundness, when the primitives' bridged
+  proofs can supply their `pl_fuel` bounds in the same pass.
+- Handoff (agent B stopped here, d7c4eb8 merged): open for a later agent:
+  termination as above; the map paths of `XRange` and `XFoldR` over `YV`
+  (`map_code`) after agent A's footprint work (`rfoot`) or the
+  fold-to-cells plus list-to-array fallback.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
