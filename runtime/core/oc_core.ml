@@ -35197,6 +35197,163 @@ let int_op o c =
        c4)
    | _ -> None)
 
+(** val ring_tmpl : ctree -> bool **)
+
+let rec ring_tmpl = function
+| CVar _ -> true
+| CBin (o, a, b0) ->
+  (match o with
+   | OAdd -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | OSub -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | OMul -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | _ -> false)
+| _ -> false
+
+(** val has_mul : ctree -> bool **)
+
+let rec has_mul = function
+| CBin (o, a, b0) ->
+  (match o with
+   | OMul -> true
+   | _ -> (||) (has_mul a) (has_mul b0))
+| _ -> false
+
+(** val mod_form : binop -> ctree -> ctree -> int option **)
+
+let mod_form o a b0 =
+  match o with
+  | OMod ->
+    (match b0 with
+     | CVar j -> if (&&) (ring_tmpl a) (has_mul a) then Some j else None
+     | _ -> None)
+  | _ -> None
+
+(** val add_fix : int -> int -> instr list **)
+
+let add_fix kt km =
+  (ILocalTee kt) :: ((ILocalGet km) :: ((IBin (I64, BSub)) :: ((ILocalGet
+    kt) :: ((ILocalGet kt) :: ((ILocalGet km) :: ((IRel (I64,
+    RGeU)) :: (ISelect :: [])))))))
+
+(** val neg_fix : int -> int -> instr list **)
+
+let neg_fix kt km =
+  (ILocalTee kt) :: ((ILocalGet km) :: ((IBin (I64, BAdd0)) :: ((ILocalGet
+    kt) :: ((ILocalGet kt) :: ((IConst (I64,
+    Big_int_Z.zero_big_int)) :: ((IRel (I64, RLtS)) :: (ISelect :: [])))))))
+
+(** val mul_round :
+    int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list **)
+
+let mul_round kx ky kr kt km j =
+  app ((ILocalGet kr) :: ((ILocalGet kr) :: ((IBin (I64, BAdd0)) :: [])))
+    (app (add_fix kt km)
+      (app ((ILocalGet kx) :: ((ILocalGet ky) :: ((IConst (I64, j)) :: ((IBin
+        (I64, BShrU)) :: ((IConst (I64, Big_int_Z.unit_big_int)) :: ((IBin
+        (I64, BAnd)) :: ((IBin (I64, BMul0)) :: ((IBin (I64,
+        BAdd0)) :: [])))))))) (app (add_fix kt km) ((ILocalSet kr) :: []))))
+
+(** val mul_rounds : int -> int -> int -> int -> int -> int -> instr list **)
+
+let rec mul_rounds kx ky kr kt km n0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun n' ->
+    app (mul_round kx ky kr kt km (Big_int_Z.big_int_of_int n'))
+      (mul_rounds kx ky kr kt km n'))
+    n0
+
+(** val mul_mod : int -> int -> int -> int -> int -> instr list **)
+
+let mul_mod kx ky kr kt km =
+  (ILocalSet ky) :: ((ILocalSet kx) :: ((ILocalGet kx) :: ((IConst (I64,
+    (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))) :: ((IRel
+    (I64, RLtU)) :: ((ILocalGet ky) :: ((IConst (I64,
+    (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))) :: ((IRel
+    (I64, RLtU)) :: ((IBin (I32, BAnd)) :: ((IIf0 (None, ((ILocalGet
+    kx) :: ((ILocalGet ky) :: ((IBin (I64, BMul0)) :: ((ILocalGet
+    km) :: ((IBin (I64, BRemU)) :: ((ILocalSet kr) :: [])))))),
+    (app ((IConst (I64, Big_int_Z.zero_big_int)) :: ((ILocalSet kr) :: []))
+      (mul_rounds kx ky kr kt km (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) :: ((ILocalGet
+    kr) :: []))))))))))
+
+(** val mod_code :
+    int list -> int -> int -> int -> int -> int -> ctree -> instr list option **)
+
+let rec mod_code ks km kt kx ky kr = function
+| CVar i ->
+  (match nth_error ks i with
+   | Some k ->
+     Some
+       (app ((ILocalGet k) :: ((ILocalGet km) :: ((IBin (I64,
+         BRemS)) :: []))) (neg_fix kt km))
+   | None -> None)
+| CBin (o, a, b0) ->
+  (match mod_code ks km kt kx ky kr a with
+   | Some ca ->
+     (match mod_code ks km kt kx ky kr b0 with
+      | Some cb ->
+        (match o with
+         | OAdd ->
+           Some
+             (app ca
+               (app cb (app ((IBin (I64, BAdd0)) :: []) (add_fix kt km))))
+         | OSub ->
+           Some
+             (app ca
+               (app cb (app ((IBin (I64, BSub)) :: []) (neg_fix kt km))))
+         | OMul -> Some (app ca (app cb (mul_mod kx ky kr kt km)))
+         | _ -> None)
+      | None -> None)
+   | None -> None)
+| _ -> None
+
+(** val mod_tmpl :
+    int list -> ctree -> int -> cst0 -> (instr list * cst0) option **)
+
+let mod_tmpl ks a j c =
+  match nth_error ks j with
+  | Some km ->
+    let (kt, c1) = fresh_vt I64 c in
+    let (kx, c2) = fresh_vt I64 c1 in
+    let (ky, c3) = fresh_vt I64 c2 in
+    let (kr, c4) = fresh_vt I64 c3 in
+    (match mod_code ks km kt kx ky kr a with
+     | Some code0 ->
+       Some
+         ((app ((ILocalGet km) :: ((IConst (I64,
+            Big_int_Z.zero_big_int)) :: ((IRel (I64, RLeS)) :: ((IIf0 (None,
+            (IUnreachable :: []), [])) :: [])))) code0),
+         c4)
+     | None -> None)
+  | None -> None
+
 (** val tmpl_code :
     int list -> ctree -> cst0 -> (instr list * cst0) option **)
 
@@ -35207,17 +35364,21 @@ let rec tmpl_code ks t0 c =
      | Some k -> Some (((ILocalGet k) :: []), c)
      | None -> None)
   | CBin (o, a, b0) ->
-    (match tmpl_code ks a c with
-     | Some p ->
-       let (ca, c1) = p in
-       (match tmpl_code ks b0 c1 with
-        | Some p0 ->
-          let (cb, c2) = p0 in
-          (match int_op o c2 with
-           | Some p1 -> let (co, c3) = p1 in Some ((app ca (app cb co)), c3)
+    (match mod_form o a b0 with
+     | Some j -> mod_tmpl ks a j c
+     | None ->
+       (match tmpl_code ks a c with
+        | Some p ->
+          let (ca, c1) = p in
+          (match tmpl_code ks b0 c1 with
+           | Some p0 ->
+             let (cb, c2) = p0 in
+             (match int_op o c2 with
+              | Some p1 ->
+                let (co, c3) = p1 in Some ((app ca (app cb co)), c3)
+              | None -> None)
            | None -> None)
-        | None -> None)
-     | None -> None)
+        | None -> None))
   | _ -> None
 
 (** val all_int : gty list -> bool **)

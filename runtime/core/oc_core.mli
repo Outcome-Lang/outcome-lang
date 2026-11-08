@@ -8933,6 +8933,28 @@ val add_inst : func -> cst0 -> cst0
 
 val int_op : binop -> cst0 -> (instr list * cst0) option
 
+val ring_tmpl : ctree -> bool
+
+val has_mul : ctree -> bool
+
+val mod_form : binop -> ctree -> ctree -> int option
+
+val add_fix : int -> int -> instr list
+
+val neg_fix : int -> int -> instr list
+
+val mul_round :
+  int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list
+
+val mul_rounds : int -> int -> int -> int -> int -> int -> instr list
+
+val mul_mod : int -> int -> int -> int -> int -> instr list
+
+val mod_code :
+  int list -> int -> int -> int -> int -> int -> ctree -> instr list option
+
+val mod_tmpl : int list -> ctree -> int -> cst0 -> (instr list * cst0) option
+
 val tmpl_code : int list -> ctree -> cst0 -> (instr list * cst0) option
 
 val all_int : gty list -> bool
