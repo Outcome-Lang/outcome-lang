@@ -1875,7 +1875,99 @@ Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commi
   minutes): keep the `NoDup` folded and prove disequalities with `dk`
   (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
   (and `le_bytes_length`): qualify after importing both.
-- Carried state (`GirWasmCarried.v`): not started. Handoff:
+- Carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
+  stopped at the 2026-11-08 wrap-up). All files below are closed (no
+  Admitted/Axiom) unless said otherwise:
+  - `theories/GirWasmCarried.v` (merged to wasm-backend as 63cf334):
+    `cinv M sts rows g m` (globals `V32 hp :: V32 g1 :: _`, `arena` at hp,
+    `heap_base nt <= g1 <= hp`, the module's data below g1, and each table
+    `j` is `ctab m g1 j tys l` = `rflat m g1 (YRef (tab_ty tys)) [V32
+    (tab_hdr j)] (GRef j l)`, i.e. header at `tab_hdr j`, rows and their
+    string bytes below g1); `cinv_write` (any write at or above g1 and any
+    new arena top >= g1 keep it: the host's input writes), `cinv_reset`
+    (`reset_carried` gives global 0 := g1, memory unchanged, cinv kept);
+    `tab_globals_static/_wp` (the dump/step prologue), `compile_carried_inv`
+    (the three entries, funcs, data, export indices), `cdump_inv`, and
+    **`dump_sound`** (under `sime` of the dump program: a normal return of
+    the "dump" export gives `run_prog dump (tagged rows) = Some v`,
+    `tick_rows v = Some res`, the header decodes to `res` (as the tick's,
+    up to `wc_oks`), and `cinv` still holds). Sortedness is not in `cinv`:
+    it comes from `crep` on the GIR side (`genh_load_spec`/`genh_inplace_spec`).
+  - `theories/GirWasmCarriedFoot.v`: uses F1's `fsY`/`fenv`/`simF`/`sime_f`
+    (GirWasmFoot.v). `cdefs_fc` (the definitions' values are `fsY`, from
+    `sime_f` of each definition; the `cdefs` analogue F1 may also want),
+    `fenv_after`, `arena_top`/`grown_top`, `rY_agree_row` / `elems_impl` /
+    `tab_ty_row` (rows of flat columns read by `rY` survive any write inside
+    the region: the frame for header writes; F1's planned `fsY_write`
+    would subsume it).
+  - `theories/GirWasmCarriedHdr.v`: `tabs_out_wp` (the header writes of
+    `tabs_out`: memory changed only in headers `[tab_hdr j, tab_hdr (j+n))`,
+    each header as `tabs_eff` says: an array's (ptr, count, count) from its
+    record slot, a carried table's slot checked equal to its own header,
+    which is unchanged), with `tab_out_arr_wp`, `tab_out_ref_wp`,
+    `wp_copy4`, `wp_flag'`, `tabs_eff_base`, `lset_twice`.
+  - `theories/GirWasmCarriedImg.v`: `enc_rels_fsY` (the host's input image
+    at b is, besides `rflat`, `fsY a bb` for any region with `bb <= b`;
+    positional proof over the codec's encoding: `enc_field_O`,
+    `enc_cols_O`, `enc_rows_O`, `encode_facts_fsY`). Needed by load and by
+    step (the gap is below the inputs).
+  - `theories/GirWasmCarriedLoad.v`: `cload_inv`, `cdump_grows` (dump's
+    compile state extends load's: `mod_ok` for load's cE), `data_ok_prefix`,
+    `outs_side`, `tabs_eff_nth`, `ctab_arr` / `ctab_ref` (an `fsY` record
+    field written into header j, or the carried table checked at header j,
+    gives `ctab` in the final memory). **`load_sound` is written but NOT
+    type-checked**: it is at the end of the file inside a comment (DRAFT).
+    Statement: under `sime_f` for the load and dump programs (any fragment
+    `P`), `load_types` (the load's result types are `YA (tab_ty tys)` or
+    `YRef (tab_ty tys)`: `cload` does not check this; either add the check
+    to `cload` as a proof-driven change, after confirming with
+    `./wasmrt.sh wasm_carried` that genh's loads pass, or prove it for
+    genh's load program), the image at `b >= heap_base nt`, data below hp;
+    a normal return of "load" gives `run_prog load (map raw_rel facts) =
+    Some (GT tabs)`, result `[V32 0]`, and `cinv M sts (map rows_of tabs)`
+    with global 1 = global 0 = the arena top after the main. Next: uncomment,
+    compile, fix (expect the usual small tactic fixes; structure follows
+    `compile_tick_sound` + `dump_sound`), then compose with
+    `GirInPlace.genh_load_spec` (crep gives GA tables, `map GA (map rows_of
+    tabs) = tabs`).
+  - Not started: `step_sound` and the composition with
+    `genh_inplace_spec`/`GirServer`. What step needs:
+    - from F1: `sime_f` for the step program; but the step writes BOTH the
+      header region `[tab_base, heap_base nt)` (`tabs_out`, `move_tab`,
+      `counts_pro`'s fourth word, `keep_tab`) AND the gap `[g1, b)`
+      (`keep_str`, `move_tab`), and `keep_str` also patches string pointers
+      inside table row buffers (below g1, rows at or above the fourth word).
+      `fsY` for one interval at a time does not compose to the union (a
+      value positional for each interval separately is positional for the
+      union only if `rY` is: it is, since `outs` is per byte, so `fsY a b`
+      and `fsY c d` should give `outs` for both; check: a lemma `fsY_union`
+      from two `fsY` to "every read outside both" would do, and the frame
+      then needs the agreement outside both intervals).
+    - from F2: `lib_okF` (`inst_okF`, WasmLibFoot.v) for library calls in
+      the step; plus the PInsRows in-place frame (design section "PInsRows
+      in place"): today `call_spec` keeps every byte below hp, so a
+      `lib_ok` PInsRows on a `YRef` cannot change the header; the in-place
+      step needs a generalized `call_spec` with a write footprint and the
+      "no live view of table loc across the call" obligation. State
+      `step_sound` against a named hypothesis for it.
+    - the epilogue helpers, each to prove on its own against `cinv`:
+      `counts_pro` (fourth word := count), `rows_epi` (reuse
+      `outs_code_wp`; but the copied outputs' strings must survive the later
+      gap/header writes, so `oinv`'s "every memory that keeps its bytes"
+      must be strengthened with `fsY` of the outputs), `tabs_out`
+      (`tabs_out_wp`, done), `move_tab` (memory.copy of rows into the gap,
+      header ptr := kd, word 4 := 0), `keep_str`/`keep_tab` (loop over rows
+      from word 4: copy string bytes at or above g1 into the gap, patch the
+      ptr), the `kf` fallback (global 1 := global 0 keeps every byte).
+  - Pitfalls found: `cbn` unfolds `set` variables (use `remember`, or keep
+    terms explicit and rewrite with `mem_with`/`pages_with`); `cbn in H`
+    on compiled code unfolds `tab_hdr` into binary arithmetic (use `cbv
+    beta iota zeta delta [tab_out]`); `cbv delta [c_locals]` turns
+    projections of a variable into matches (use `cbv delta [fresh_vt]` then
+    `cbn [c_locals ..]`); a binder named `step` shadows `WasmSub.step` in
+    `cbn [step]`; `inst_base L` is unfolded by `cbn [step]` (keep the
+    export index opaque, `injection Hk as Ek'`).
+  - Earlier handoff (kept):
   - `dump` is within reach of the tick proof: its prologue is
     `tab_globals` (each table's header address, `rflat (YRef te)`, i.e.
     `hdr` at `tab_hdr j`), its epilogue `rows_epi` is the tick's
