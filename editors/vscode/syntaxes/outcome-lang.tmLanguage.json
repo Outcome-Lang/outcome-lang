@@ -10,6 +10,9 @@
       "include": "#page"
     },
     {
+      "include": "#part"
+    },
+    {
       "include": "#declaration"
     },
     {
@@ -415,12 +418,27 @@
           "name": "keyword.operator.assignment.ol"
         },
         {
+          "match": "(?<=[(,])\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(:)(?![:-])",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.column.ol"
+            },
+            "2": {
+              "name": "punctuation.separator.column.ol"
+            }
+          }
+        },
+        {
           "match": "\\b([A-Za-z_][A-Za-z0-9_]*(?:#[A-Za-z_][A-Za-z0-9_]*)?)(?=\\s*\\()",
           "name": "entity.name.function.call.ol"
         },
         {
           "match": "[A-Za-z_][A-Za-z0-9_]*(?:#[A-Za-z_][A-Za-z0-9_]*)?",
           "name": "variable.other.ol"
+        },
+        {
+          "match": "\\.\\.(?=\\s*\\))",
+          "name": "keyword.operator.rest.ol"
         },
         {
           "match": "\\.",
@@ -468,7 +486,7 @@
       ]
     },
     "template-close": {
-      "match": "(\\{)\\s*(/)(for|if)\\s*(\\})",
+      "match": "(\\{)\\s*(/)(for|if|with)\\s*(\\})",
       "captures": {
         "1": {
           "name": "punctuation.section.embedded.begin.ol"
@@ -500,7 +518,7 @@
       "name": "meta.embedded.expression.ol",
       "patterns": [
         {
-          "match": "\\G\\s*(for)\\b",
+          "match": "\\G\\s*(for|with)\\b",
           "captures": {
             "1": {
               "name": "keyword.control.ol"
@@ -612,6 +630,78 @@
     "template-entity": {
       "match": "&(#[0-9]+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);",
       "name": "constant.character.entity.html"
+    },
+    "part": {
+      "begin": "\\b(part)\\s+([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)(?=\\s*\\()",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.part.ol"
+        },
+        "2": {
+          "name": "entity.name.tag.part.ol"
+        }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "\\(",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.begin.ol"
+            }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.ol"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\b(int|str|bool|unit|list|option|result|html)\\b",
+              "name": "support.type.ol"
+            },
+            {
+              "include": "#expression"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.page.begin.ol"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.page.end.ol"
+            }
+          },
+          "contentName": "meta.page.ol text.html.ol",
+          "patterns": [
+            {
+              "include": "#template-close"
+            },
+            {
+              "include": "#template-block"
+            },
+            {
+              "include": "#template-tag-close"
+            },
+            {
+              "include": "#template-tag"
+            },
+            {
+              "include": "#template-entity"
+            }
+          ]
+        }
+      ]
     }
   }
 }

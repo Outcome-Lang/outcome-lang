@@ -71,6 +71,10 @@ export type ExprDesc =
   | { k: "unit" }
   | { k: "var"; name: string }
   | { k: "wild" }
+  /** [automation(id: a, ..)]: an atom's argument for the column [col]; gone once the checker puts it in place */
+  | { k: "named"; col: Name; e: Expr }
+  /** [..]: an atom's remaining columns, each _ */
+  | { k: "rest" }
   | { k: "call"; f: Name; args: Expr[]; /** made by the parser for a block's rules: not written */ synthetic?: boolean }
   | { k: "bin"; op: string; a: Expr; b: Expr }
   | { k: "un"; op: string; a: Expr }
@@ -127,6 +131,8 @@ export interface Head {
   /** The collect(...), count(), sum(...), min(...) or max(...) call, when there is one. */
   aggCall?: Expr;
   aggKind?: AggKind;
+  /** [n: count()]: the column the aggregate is written for, by name (the last one). */
+  aggCol?: Name;
   pos: number;
 }
 
@@ -256,8 +262,19 @@ export type Decl =
       start: number;
       end: number;
     }
-  /** [page { ... }]: the rules for the page's node, attr and text facts. */
-  | { d: "page"; kw: Span; rules: RuleDecl[]; elements: PageElement[]; pos: number; start: number; end: number }
+  /**
+   * [page { ... }]: the template's tree, and the rules for the page's node, attr and text facts
+   * once the program's parts are known ([rules] and [errors] are filled by page.expandPages).
+   */
+  | {
+      d: "page"; kw: Span; /** where the template starts (after its brace) */ base: number; items: TItem[]; elements: PageElement[]; rules: RuleDecl[]; errors: PageError[];
+      pos: number; start: number; end: number;
+    }
+  /** [part changes-tab(p: int) { ... }]: a piece of a page, drawn by <changes-tab p={...}/> */
+  | {
+      d: "part"; kw: Span; name: Name; params: Param[]; base: number; items: TItem[]; elements: PageElement[]; errors: PageError[];
+      pos: number; start: number; end: number;
+    }
   /**
    * [checked key ...] / [checked answers ...]: may stay a run-time check. Also what
    * [promise R(c) => next T(d).] and [foreign S(c) references T(d).] stand for (checked answers).
@@ -313,6 +330,43 @@ export type RelVia =
 
 export type RuleDecl = Decl & { d: "rule" };
 
+/** An error found when a page is written out into rules (positions in its file). */
+export interface PageError {
+  pos: number;
+  start: number;
+  end: number;
+  message: string;
+}
+
+// A page template's tree (page.parseTemplate). It becomes rules once the
+// program's parts are known (page.templateRules).
+export type TAttr = { k: "str"; s: string } | { k: "expr"; e: Expr } | { k: "flag" };
+
+export type TItem =
+  | { k: "elem"; el: TElem }
+  | { k: "text"; s: string }
+  | { k: "textExpr"; e: Expr }
+  /** {for literals} ... {/for}: once per solution */
+  | { k: "for"; lits: Literal[]; body: TItem[] }
+  /** {with literals} ... {/with}: at most once */
+  | { k: "with"; lits: Literal[]; body: TItem[] }
+  /** {if cond} ... {/if}: at most once */
+  | { k: "if"; e: Expr; body: TItem[] };
+
+export interface TElem {
+  tag: string;
+  tagSpan: Span;
+  kind?: Name;
+  key?: Expr;
+  /** Each attribute's name (with where it is written) and value. */
+  attrs: [Name, TAttr][];
+  kids: TItem[];
+  /** Offset of its "<". */
+  pos: number;
+  /** Where the opening tag ends (after its ">"). */
+  end: number;
+}
+
 /** An element of a page template, for the editor. */
 export interface PageElement {
   /** The tag name in the opening tag. */
@@ -340,6 +394,7 @@ export function childExprs(e: Expr): Expr[] {
     case "tuple": case "list": return e.es;
     case "bin": return [e.a, e.b];
     case "un": case "proj": case "field": case "ok": case "err": return [e.a];
+    case "named": return [e.e];
     case "if": return [e.c, e.a, e.b];
     case "let": return [e.a, e.b];
     case "fold": return [e.l, e.init, e.body];

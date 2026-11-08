@@ -8,7 +8,7 @@ import {
   TStr, TUnit, Ty, UpdateKind,
 } from "./ast";
 import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
-import { SubParser, pageRelDecls, parsePage } from "./page";
+import { SubParser, pageRelDecls, parseTemplate } from "./page";
 import { ParseError } from "./parseError";
 
 export interface SyntaxError {
@@ -409,7 +409,7 @@ class Parser {
           this.advance();
           this.advance();
           this.advance();
-          const args = this.listUntil(() => this.parseExpr(), ")");
+          const args = this.listUntil(() => this.parseArg(), ")");
           this.expectSym(")");
           return this.mk({ k: "call", f: { name: `${t.text}.${f2.text}`, start: t.start, end: f2.end }, args }, p, p);
         }
@@ -417,7 +417,7 @@ class Parser {
         if (t.text === "_") return this.mk({ k: "wild" }, p, p);
         if (this.isSym("(")) {
           this.advance();
-          const args = this.listUntil(() => this.parseExpr(), ")");
+          const args = this.listUntil(() => this.parseArg(), ")");
           this.expectSym(")");
           return this.mk({ k: "call", f: { name: t.text, start: t.start, end: t.end }, args }, p, p);
         }
@@ -456,21 +456,47 @@ class Parser {
     this.fail(`unexpected ${showToken(t)} in an expression`);
   }
 
+  /**
+   * An argument of a call: an expression, [col: e] (the column [col] of a relation) or
+   * [..] (its other columns); the checker puts them in place (check.ts, resolveNamed).
+   */
+  parseArg(): Expr {
+    const t = this.peek();
+    const p = t.start;
+    if (t.kind === "ident" && this.isSym(":", this.peek2())) {
+      this.advance();
+      this.advance();
+      const e = this.parseExpr();
+      return { k: "named", col: nameOf(t), e, pos: p, start: p, end: e.end };
+    }
+    if (this.isSym(".") && this.isSym(".", this.peek2())) {
+      const q = this.peek2();
+      if (q.start !== t.end) this.fail("write the other columns as .. (two dots together)");
+      this.advance();
+      this.advance();
+      return { k: "rest", pos: p, start: p, end: q.end };
+    }
+    return this.parseExpr();
+  }
+
   parseHead(): Head {
     const p = this.peek().start;
     const name = this.ident();
     this.expectSym("(");
-    const args = this.listUntil(() => this.parseExpr(), ")");
+    const args = this.listUntil(() => this.parseArg(), ")");
     this.expectSym(")");
-    const last = args[args.length - 1];
-    if (last && last.k === "call" && last.f.name === "collect" && last.args.length === 1) {
-      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, aggKind: "collect", pos: p };
-    }
+    // [n: count()]: the aggregate, named (the checker checks the name)
+    const lastArg = args[args.length - 1];
+    const named = lastArg?.k === "named" ? lastArg : undefined;
+    const last = named ? named.e : lastArg;
+    const agg = (h: Omit<Head, "name" | "args" | "pos">): Head => ({ name, args: args.slice(0, -1), ...h, aggCol: named?.col, pos: p });
+    if (last && last.k === "call" && last.f.name === "collect" && last.args.length === 1)
+      return agg({ agg: last.args[0], aggCall: last, aggKind: "collect" });
     // count(), sum(e), min(e), max(e): aggregates over the body's solutions
     if (last && last.k === "call" && last.f.name === "count" && last.args.length === 0)
-      return { name, args: args.slice(0, -1), aggCall: last, aggKind: "count", pos: p };
+      return agg({ aggCall: last, aggKind: "count" });
     if (last && last.k === "call" && ["sum", "min", "max"].includes(last.f.name) && last.args.length === 1)
-      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, aggKind: last.f.name as "sum" | "min" | "max", pos: p };
+      return agg({ agg: last.args[0], aggCall: last, aggKind: last.f.name as "sum" | "min" | "max" });
     return { name, args, pos: p };
   }
 
@@ -565,10 +591,13 @@ class Parser {
       this.advance();
       const a = this.parsePrimary();
       if (a.k !== "call") throw new ParseError(a.pos, Math.max(a.end, a.pos + 1), "on takes one fact, like on say(rid, conn, room, text) { ... }");
-      for (const x of a.args)
-        if (!(x.k === "var" || x.k === "wild" || x.k === "int" || x.k === "str" || x.k === "bool" || x.k === "unit" ||
+      const simple = (x: Expr): void => {
+        if (x.k === "named") return simple(x.e);
+        if (!(x.k === "var" || x.k === "wild" || x.k === "int" || x.k === "str" || x.k === "bool" || x.k === "unit" || x.k === "rest" ||
               (x.k === "un" && x.op === "-" && x.a.k === "int")))
           throw new ParseError(x.pos, Math.max(x.end, x.pos + 1), "the fact of an on block takes names, _ or constants; put conditions in its rules");
+      };
+      a.args.forEach(simple);
       const rules = this.blockRules(`the block on ${collapse(this.src.slice(a.start, a.end))}`, a, () => {});
       if (!rules.length) this.fail("this on block has no rules", t);
       return rules;
@@ -885,7 +914,7 @@ class Parser {
       this.advance();
       const name = this.ident();
       this.expectSym("(");
-      const args = this.listUntil(() => this.parseExpr(), ")");
+      const args = this.listUntil(() => this.parseArg(), ")");
       this.expectSym(")");
       this.expectDot("init");
       return done({ d: "init", name, args });
@@ -1201,7 +1230,7 @@ class Parser {
       this.advance();
       const rel = this.ident();
       this.expectSym("(");
-      const args = this.listUntil(() => this.parseExpr(), ")");
+      const args = this.listUntil(() => this.parseArg(), ")");
       this.expectSym(")");
       const conds: Expr[] = [];
       while (this.isSym(",")) {
@@ -1213,7 +1242,7 @@ class Parser {
       for (;;) {
         const g = this.ident();
         this.expectSym("(");
-        const gargs = this.listUntil(() => this.parseExpr(), ")");
+        const gargs = this.listUntil(() => this.parseArg(), ")");
         this.expectSym(")");
         goals.push({ rel: g, args: gargs });
         if (!this.isSym("||")) break;
@@ -1236,7 +1265,7 @@ class Parser {
       if (next) this.advance();
       const rel = this.ident();
       this.expectSym("(");
-      const args = this.listUntil(() => this.parseExpr(), ")");
+      const args = this.listUntil(() => this.parseArg(), ")");
       this.expectSym(")");
       this.expectSym("=>");
       const rhs = this.parseExpr();
@@ -1419,17 +1448,33 @@ class Parser {
         if (this.isIdent("page") && this.peek2().kind === "template") {
           pageKw = this.advance();
           const raw = this.advance();
-          let page: ReturnType<typeof parsePage> = { rules: [], elements: [] };
-          try {
-            page = parsePage(raw.text, raw.start, this.src, (text, at) => this.sub(text, at));
-          } catch (e) {
-            // the rest of the file is still read: the template ends at its brace
-            if (!(e instanceof ParseError)) throw e;
-            errors.push({ start: e.start, end: e.end, message: e.message });
-          }
-          const { rules, elements } = page;
+          const { items, elements } = this.template(raw, errors);
           const end = Math.min(raw.end + 1, this.src.length);
-          decls.push({ d: "page", kw: { start: t.start, end: t.end }, rules, elements, pos: t.start, start: t.start, end });
+          decls.push({ d: "page", kw: { start: t.start, end: t.end }, base: raw.start, items, elements, rules: [], errors: [], pos: t.start, start: t.start, end });
+        } else if (this.isIdent("part") && this.peek2().kind === "ident") {
+          // [part changes-tab(p: int) { ... }]: a piece of a page, used as <changes-tab p={...}/>
+          const kw = this.advance();
+          let name = this.ident();
+          while (this.isSym("-")) {
+            this.advance();
+            const more = this.ident();
+            name = { name: `${name.name}-${more.name}`, start: name.start, end: more.end };
+          }
+          if (!name.name.includes("-"))
+            throw new ParseError(kw.start, name.end,
+              `a part's name has a - in it (like changes-tab), so it is never taken for an HTML tag: ${name.name}`);
+          this.expectSym("(");
+          const params = this.listUntil((): Param => {
+            const x = this.typedName("parameter");
+            return { name: x, ty: this.parseType() };
+          }, ")");
+          this.expectSym(")");
+          const raw = this.peek();
+          if (raw.kind !== "template") this.fail(`expected { ... } (the part's elements) but found ${showToken(raw)}`);
+          this.advance();
+          const { items, elements } = this.template(raw, errors);
+          const end = Math.min(raw.end + 1, this.src.length);
+          decls.push({ d: "part", kw: { start: kw.start, end: kw.end }, name, params, base: raw.start, items, elements, errors: [], pos: kw.start, start: kw.start, end });
         } else decls.push(...this.parseDecls());
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
@@ -1441,6 +1486,17 @@ class Parser {
     if (!pageKw) return decls;
     const declared = new Set(decls.flatMap((d) => (d.d === "rel" && !d.via ? [d.name.name] : [])));
     return [...pageRelDecls({ start: pageKw.start, end: pageKw.end }, declared), ...decls];
+  }
+
+  /** The tree of a page's or part's template: its error is recorded, and the rest of the file is still read. */
+  template(raw: Token, errors: SyntaxError[]): ReturnType<typeof parseTemplate> {
+    try {
+      return parseTemplate(raw.text, raw.start, (text, at) => this.sub(text, at));
+    } catch (e) {
+      if (!(e instanceof ParseError)) throw e;
+      errors.push({ start: e.start, end: e.end, message: e.message });
+      return { items: [], elements: [] };
+    }
   }
 
   /** A parser for a piece of a page template that starts at offset [at]. */
@@ -1493,6 +1549,7 @@ export function declNames(d: Decl): Name[] {
       case "call": case "tuple": case "list": (e.k === "call" ? e.args : e.es).forEach(ex); return;
       case "bin": case "let": ex(e.a); ex(e.b); return;
       case "un": case "proj": case "field": case "ok": case "err": ex(e.a); return;
+      case "named": ex(e.e); return;
       case "if": ex(e.c); ex(e.a); ex(e.b); return;
       case "fold": ex(e.l); ex(e.init); ex(e.body); return;
       case "match": ex(e.e); ex(e.none); ex(e.some); return;

@@ -5,7 +5,8 @@
 //   npm test -- --parity     also compare against `ol check` (needs Docker and a built runtime)
 
 import { spawn } from "child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { Hover } from "vscode-languageserver/node";
@@ -13,6 +14,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import * as onig from "vscode-oniguruma";
 import * as tm from "vscode-textmate";
 import * as F from "../src/features";
+import { Expr } from "../src/lang/ast";
 import { analyze, showTyShort } from "../src/lang/analysis";
 import { CompilerResult, offsetOf, runCompiler } from "../src/olcheck";
 
@@ -871,6 +873,408 @@ function features(): void {
   ok(ue.col === 20 && offsetOf(u, 2, 24) === u.indexOf("=="), `utf-16 vs byte columns: ${JSON.stringify(ue)}`);
 }
 
+// ---------- columns by name, {with}, parts (runtime/test/named_checks.ml, part_checks.ml) ----------
+
+/** The errors of [src] (as a file at [file]): syntax first, as firstError has them. */
+const errorsOf = (src: string, file?: string): string[] => {
+  const a = analyze(src, file);
+  return [...a.syntaxErrors, ...a.check.errors].map((e) => e.message);
+};
+
+function namedColumns(): void {
+  const decls = [
+    "input ev(rid: int, k: int, t: str)",
+    "input clock(ms: int)",
+    "input request(rid: int, method: str, path: str)",
+    "input segment(rid: int, pos: int, seg: str)",
+    "output response(rid: int, status: int, ctype: str, body: str)",
+    "key response(rid).",
+    "state automation(id: int, name: str, trigger: str, prio: str, on: bool)",
+    "key automation(id).",
+    "keep automation.",
+    "view new_tab(i: int, title: str, url: str, pinned: bool)",
+    "view auto_go(a: int)",
+    "state pending(i: int, prio: str, ms: int)",
+    "key pending(i, prio).",
+    "keep pending.",
+    "output o(rid: int, n: int)",
+    "route GET \"/a/{id: int}\" => show_a.",
+    "response(rid, 404, \"text/plain\", \"\") :- unrouted(rid).",
+    "response(rid, 400, \"text/plain\", \"\") :- show_a#bad(rid).",
+    "response(rid, 404, \"text/plain\", \"\") :- show_a(rid, id), not automation(id, _, _, _, _).",
+    "",
+  ].join("\n");
+  const positional = decls + [
+    "init automation(1, \"a\", \"t\", \"hi\", true).",
+    "new_tab(k, \"x\", \"u\", false) :- ev(_, k, _).",
+    "auto_go(a) :- automation(a, _, _, _, _), ev(_, _, \"go\").",
+    "add pending(i, pr, ms) :- new_tab(i, _, _, _), auto_go(a), automation(a, _, _, pr, _), clock(ms), pr != \"\".",
+    "o(rid, count()) :- ev(rid, _, _), not automation(_, _, _, _, false).",
+    "response(rid, 200, \"text/plain\", n) :- show_a(rid, id), automation(id, n, _, _, _).",
+    "always automation(_, _, _, p, _) => p != \"x\".",
+    "",
+  ].join("\n");
+  const named = decls + [
+    "init automation(id: 1, name: \"a\", trigger: \"t\", prio: \"hi\", on: true).",
+    "new_tab(i: k, url: \"u\", title: \"x\", pinned: false) :- ev(_, k, _).",
+    "auto_go(a) :- automation(a, ..), ev(t: \"go\", ..).",
+    "add pending(i, pr, ms) :- new_tab(i, ..), auto_go(a), automation(id: a, prio: pr, ..), clock(ms), pr != \"\".",
+    "o(rid, n: count()) :- ev(rid, ..), not automation(on: false, ..).",
+    "response(rid, status: 200, ctype: \"text/plain\", body: n) :- show_a(id: id, rid: rid), automation(id, name: n, ..).",
+    "always automation(prio: p, ..) => p != \"x\".",
+    "",
+  ].join("\n");
+  ok(errorsOf(positional).length === 0, `named columns: the positional program checks: ${errorsOf(positional)}`);
+  ok(errorsOf(named).length === 0, `named columns: the named program checks: ${errorsOf(named)}`);
+  // each argument goes to its column: a value of the wrong type is reported as the column's
+  ok(errorsOf(named.replace("prio: pr, ..)", "prio: 3, ..)"))[0]?.startsWith("expected str here but this has type int"),
+    `named columns: a named argument is checked against its column: ${errorsOf(named.replace("prio: pr, ..)", "prio: 3, ..)"))[0]}`);
+  ok(errorsOf(named.replace("pr != \"\"", "pr > 1"))[0]?.includes("str"), "named columns: a variable bound by name has its column's type");
+  // a delete names only the key, and an on block's fact may name its columns; upsert in an on block
+  const base = "input ev(rid: int, k: int, t: str)\nstate s(k: int, t: str, n: int)\nchecked key s(k).\nkeep s.\nprefer delete s.\noutput o(rid: int, k: int)\n";
+  const nd = base + "upsert s(n: 0, k: k, t: t) :- ev(_, k, t).\ndelete s(k: k, ..) :- ev(k: k, t: \"x\", ..).\non ev(rid, k: k, ..) {\n  o(rid, k).\n  upsert s(k, \"on\", 1).\n}\n";
+  ok(errorsOf(nd).length === 0, `named columns: delete with .., on blocks: ${errorsOf(nd)}`);
+  const rejects = (what: string, extra: string, needle: string) => {
+    const e = errorsOf(decls + extra)[0] ?? "";
+    ok(e.includes(needle), `named columns: ${what}: ${e}`);
+  };
+  rejects("an unknown column", "auto_go(a) :- automation(id: a, prioo: \"x\", ..).\n", "did you mean prio?");
+  rejects("a column given twice", "auto_go(a) :- automation(a, id: a, ..).\n", "given twice (it is column 1");
+  rejects("a missing column", "auto_go(a) :- automation(id: a, prio: \"x\").\n", "missing the columns name, trigger, on (end with ..");
+  rejects(".. in a head", "new_tab(i: k, ..) :- ev(_, k, _).\n", "needs every column");
+  rejects("a missing column in a head", "new_tab(i: k, title: \"\") :- ev(_, k, _).\n", "missing the columns url, pinned");
+  rejects("a positional argument after a named one", "auto_go(a) :- automation(id: a, _, ..).\n", "comes after a named one");
+  rejects(".. before a named column", "auto_go(a) :- automation(.., id: a).\n", ".. comes last");
+  rejects("a name for a function's argument", "fn f(x: int) = x + 1.\nauto_go(a) :- ev(_, k, _), a = f(x: k).\n", "f has no declared columns");
+  rejects(".. in an expression", "auto_go(a) :- ev(_, a, _), a == (..).\n", "unexpected");
+  rejects("a named aggregate in the wrong column", "o(n: rid, rid: count()) :- ev(rid, ..).\n", "aggregate of o makes its last column, n:");
+  rejects("too many positional arguments", "auto_go(a) :- automation(a, \"\", \"\", \"\", true, false, ..).\n", "has 5 columns but is given 6");
+  rejects("a named column in init", "init automation(id: 2, name: \"b\", ..).\n", "needs every column");
+  // the editor: a named column is the column (hover, definition, references), and completion offers them
+  const doc = TextDocument.create("file:///n.ol", "outcome-lang", 1, named);
+  const a = analyze(named);
+  const at0 = at(named, "prio: pr", 0, 1);
+  ok(hoverText(F.hover(doc, a, at0)).includes("prio: str"), `hover on a named column: ${hoverText(F.hover(doc, a, at0))}`);
+  const def = F.definition(doc, a, at0);
+  ok(!!def && doc.offsetAt(def.range.start) === at(named, "prio: str"), "definition of a named column: its declaration");
+  ok(F.references(doc, a, at(named, "prio: str"), true).length === 4, `references of a column reach its names: ${F.references(doc, a, at(named, "prio: str"), true).length}`);
+  const sig = F.signatureHelp(a, at(named, "prio: pr", 0, 6));
+  ok(sig?.activeParameter === 3, `signature help: a named argument is its column's: ${sig?.activeParameter}`);
+  const csrc = named + "auto_go(a) :- automation(a, ";
+  const cdoc = TextDocument.create("file:///c.ol", "outcome-lang", 1, csrc);
+  const cl = F.completion(cdoc, analyze(csrc), csrc.length).map((i) => i.label);
+  ok(cl.includes("name:") && cl.includes("..") && cl.includes("automation"), `completion offers the atom's columns by name: ${cl.slice(0, 8).join(" ")}`);
+  ok(!F.inlayHints(doc, a, { start: { line: 0, character: 0 }, end: doc.positionAt(named.length) }, "all").some((h) => doc.offsetAt(h.position) === at(named, "prio: pr")),
+    "no inlay hints in an atom with named columns");
+}
+
+/** Blocks and write statements as terminol writes them. */
+function blocks(): void {
+  const src = [
+    "input request(rid: int, method: str, path: str)",
+    "input segment(rid: int, pos: int, seg: str)",
+    "input ev(rid: int, k: int, t: str)",
+    "output response(rid: int, status: int, ctype: str, body: str) { key rid. }",
+    "state win(id: int) {",
+    "  key id.",
+    "  keep.",
+    "  init (1). init (2).",
+    "}",
+    "state todo(id: int, w: int, title: str, done: bool) {",
+    "  key id.",
+    "  keep.",
+    "  prefer delete.",
+    "  own (w) by win(id).",
+    "  always len(title) >= 0.",
+    "  init (1, 1, \"a\", false).",
+    "}",
+    "state note(id: int, text: str) {",
+    "  key id.",
+    "  keep.",
+    "  own by todo(id).",
+    "}",
+    "view one(n: int) { key (). }",
+    "one(1) :- ev(_, _, _).",
+    "on ev(rid, k, t) {",
+    "  add todo(k, 1, t, false).",
+    "  upsert note(k, t).",
+    "  update todo(id, w, t2, !d) :- todo(id: id, w: w, title: t2, done: d), id == k.",
+    "}",
+    "delete todo(id: k, ..) :- ev(k: k, t: \"x\", ..).",
+    "delete note(k, _) :- ev(_, k, \"x\").",
+    "route GET \"/todo/{id: int}\" {",
+    "  response(rid, 200, \"text/plain\", t) :- todo(id, title: t, ..).",
+    "  response(rid, 404, \"text/plain\", \"no\") :- not todo(id, ..).",
+    "  bad: response(rid, 400, \"text/plain\", \"bad id\").",
+    "}",
+    "otherwise {",
+    "  response(rid, 404, \"text/plain\", \"nothing here\").",
+    "}",
+    "",
+  ].join("\n");
+  ok(errorsOf(src).length === 0, `blocks, on, route, otherwise, add/update/upsert/delete: ${errorsOf(src)}`);
+  const ks = analyze(src).check.rels;
+  ok(ks.has("todo#updated") && ks.has("todo#deleted") && ks.has("win#next"), "the views update, delete and own make");
+}
+
+function pageWith(): void {
+  const base = [
+    "input ev(rid: int)",
+    "state lst(id: int, name: str) { key id. }",
+    "state current(id: int) { key (). }",
+    "",
+  ].join("\n");
+  const w = base + "page {\n  <main #main>\n    {with current(c), lst(c, t)}<p #current class=\"cur\">{t}</p>{/with}\n  </main>\n}\n";
+  ok(errorsOf(w).length === 0, `{with} keeps the key from above: ${errorsOf(w)}`);
+  ok(errorsOf(w.replace("{with", "{for").replace("{/with}", "{/for}"))[0]?.startsWith("<p> is repeated by {for ...}: give it a key"), "{for} under the same element needs a key");
+  ok(errorsOf(w.replace("{/with}", "{/for}"))[0] === "{/for} does not close anything here", `{with} is closed by {/with}: ${errorsOf(w.replace("{/with}", "{/for}"))[0]}`);
+  const wa = analyze(w);
+  ok(wa.occurrences.some((o) => o.name === "t" && o.kind === "var" && !o.isDef && o.target), "a {with}'s names are known inside it");
+}
+
+const PARTS_BASE = [
+  "input ev(rid: int)",
+  "state lst(id: int, name: str) { key id. }",
+  "state item(id: int, list: int, t: str, k: int) { key id. }",
+  "init lst(1, \"home\"). init lst(2, \"work\").",
+  "init item(1, 1, \"milk\", 2). init item(2, 1, \"eggs\", 1). init item(3, 2, \"mail\", 3).",
+  "state current(id: int) { key (). }",
+  "init current(2).",
+  "",
+].join("\n");
+
+function parts(): void {
+  const withParts = PARTS_BASE + [
+    "part item-row(i: int) {",
+    "  {for item(i, _, t, k)}",
+    "    <li #row[i] class={if k > 1 then \"many\" else \"one\"}>{t} ({show(k)})</li>",
+    "  {/for}",
+    "}",
+    "part list-box(l: int) {",
+    "  <section #box[l]>",
+    "    {for lst(l, k)}<h2 #title[l]>{k}</h2>{/for}",
+    "    <ul #rows[l]>",
+    "      {for item(i, l, _, _)}<item-row i={i}/>{/for}",
+    "    </ul>",
+    "  </section>",
+    "}",
+    "page {",
+    "  <main #main>",
+    "    {for lst(k, t)}<list-box l={k}/>{/for}",
+    "    {with current(c), lst(c, t)}<p #current class=\"cur\">{t}</p>{/with}",
+    "  </main>",
+    "}",
+    "",
+  ].join("\n");
+  const byHand = PARTS_BASE + [
+    "page {",
+    "  <main #main>",
+    "    {for lst(l, _)}",
+    "      <section #box[l]>",
+    "        {for lst(l, k)}<h2 #title[l]>{k}</h2>{/for}",
+    "        <ul #rows[l]>",
+    "          {for item(i, l, _, _)}",
+    "            {for item(i, _, t, k)}",
+    "              <li #row[i] class={if k > 1 then \"many\" else \"one\"}>{t} ({show(k)})</li>",
+    "            {/for}",
+    "          {/for}",
+    "        </ul>",
+    "      </section>",
+    "    {/for}",
+    "    {for current(c), lst(c, t)}<p #current[0] class=\"cur\">{t}</p>{/for}",
+    "  </main>",
+    "}",
+    "",
+  ].join("\n");
+  const pa = analyze(withParts);
+  const ha = analyze(byHand);
+  ok(errorsOf(withParts).length === 0 && errorsOf(byHand).length === 0, `parts: the page with parts checks, as written out: ${errorsOf(withParts)} ${errorsOf(byHand)}`);
+  // the same rules: each element, attribute and text, under the same parents
+  const shape = (a: ReturnType<typeof analyze>) =>
+    a.decls.flatMap((d) => (d.d === "page" ? d.rules : [])).map((r) => {
+      const h = r.head;
+      const s = (e: Expr) => (e.k === "str" ? e.s : e.k === "var" ? "x" : e.k);
+      return `${h.name.name}(${h.args.map(s).join(",")})/${r.body.length}`;
+    }).join(" ");
+  ok(shape(pa).replace(/\/\d+/g, "") === shape(ha).replace(/\/\d+/g, ""),
+    `parts: the rules of the page with parts are the page's written out:\n${shape(pa)}\n${shape(ha)}`);
+  // a part's variables are its own: renamed apart for each use
+  const kVars = pa.decls.flatMap((d) => (d.d === "page" ? d.rules : [])).flatMap((r) => r.body.flatMap((l) => (l.l === "bind" ? [l.x.name] : [])));
+  ok(kVars.includes("l'1") && kVars.includes("i'2"), `parts: each use's names are its own: ${kVars.join(" ")}`);
+  const rejected = (what: string, src: string, needle: string) => {
+    const e = errorsOf(src)[0] ?? "";
+    ok(e.includes(needle), `parts: ${what}: ${e}`);
+  };
+  rejected("an unknown part", PARTS_BASE + "page { <main #main><no-such/></main> }\n", "no part <no-such>: declare it with part no-such(...) { ... }");
+  rejected("an unknown part among others", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><no-such/></main> }\n", "no part <no-such> (the parts: a-b)");
+  rejected("a part that uses itself", PARTS_BASE + "part a-b(i: int) { <b-a i={i}/> }\npart b-a(i: int) { <a-b i={i}/> }\npage { <main #main><a-b i={1}/></main> }\n",
+    "the part <a-b> uses itself (a-b -> b-a -> a-b): parts cannot recurse");
+  rejected("a missing parameter", PARTS_BASE + "part a-b(i: int, j: int) { <p #x[i]>{show(j)}</p> }\npage { <main #main><a-b i={1}/></main> }\n", "<a-b> needs its parameter j");
+  rejected("an unknown parameter", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1} z={2}/></main> }\n", "the part <a-b> has no parameter z (its parameters: i)");
+  rejected("contents in a part's tag", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1}>text</a-b></main> }\n", "takes its parameters, not contents");
+  rejected("a name on a part's tag", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b #y i={1}/></main> }\n", "<a-b> is a part: its elements have names (#...), the tag has none");
+  rejected("a part named like an HTML tag", PARTS_BASE + "part box(i: int) { <p #x[i]>x</p> }\npage { <main #main></main> }\n", "a part's name has a - in it (like changes-tab), so it is never taken for an HTML tag: box");
+  rejected("two parts with one name", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npart a-b(i: int) { <p #y[i]>y</p> }\npage { <main #main><a-b i={1}/></main> }\n", "there is already a part called a-b");
+  rejected("a flag for a parameter", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i/></main> }\n", "the parameter i of <a-b> needs a value: i={...}");
+  rejected("a parameter's type", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i=\"one\"/></main> }\n", "");
+  ok((errorsOf(PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i=\"one\"/></main> }\n")[0] ?? "").includes("str"), "parts: a parameter has its type");
+  rejected("an error inside a part", PARTS_BASE + "part a-b(i: int) { {for nope(i)}<p #x[i]>x</p>{/for} }\npage { <main #main><a-b i={1}/></main> }\n", "nope");
+  // with a widget, a tag with a - that names no part is one of its custom elements
+  ok(errorsOf(PARTS_BASE + "widget \"w.js\".\npart a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1}/><w-canvas #c data-n=\"1\"></w-canvas></main> }\n").length === 0,
+    "parts: a widget's element beside a part");
+  // an unused part is not checked (as in the compiler)
+  ok(errorsOf(PARTS_BASE + "part a-b(i: int) { {for nope(i)}<p #x[i]>x</p>{/for} }\n").length === 0, "parts: a part no page uses is not written out");
+
+  // the editor, in one file
+  const doc = TextDocument.create("file:///p.ol", "outcome-lang", 1, withParts);
+  const tagAt = at(withParts, "<item-row i", 0, 3);
+  const def = F.definition(doc, pa, tagAt);
+  ok(!!def && doc.offsetAt(def.range.start) === at(withParts, "item-row(i: int)"), "definition of a part's tag: its declaration");
+  ok(hoverText(F.hover(doc, pa, tagAt)).includes("part item-row(i: int)"), `hover on a part's tag: ${hoverText(F.hover(doc, pa, tagAt))}`);
+  const pdef = F.definition(doc, pa, at(withParts, "i={i}/>", 0, 0));
+  ok(!!pdef && doc.offsetAt(pdef.range.start) === at(withParts, "item-row(i: int)", 0, 9), "definition of a part's parameter on its tag");
+  ok(hoverText(F.hover(doc, pa, at(withParts, "i={i}/>"))).includes("i: int"), "hover on a part's parameter");
+  const ldef = F.definition(doc, pa, at(withParts, "lst(l, k)", 0, 4));
+  ok(!!ldef && doc.offsetAt(ldef.range.start) === at(withParts, "list-box(l: int)", 0, 9), "a parameter used in its part goes to the part's parameter");
+  ok(F.references(doc, pa, at(withParts, "part list-box", 0, 6), true).length === 2, "references of a part: its declaration and its tags");
+  ok(F.highlights(doc, pa, tagAt).length === 2, "highlights of a part");
+  const syms = F.symbols(doc, pa);
+  ok(syms.some((s) => s.name === "list-box" && s.detail === "part(l: int)" && s.children?.some((c) => c.name === "#box")), `parts in the outline: ${syms.map((s) => s.name).join(" ")}`);
+  const toks = F.semanticTokens(doc, pa);
+  ok(toks.length === pa.occurrences.length * 5 && pa.occurrences.some((o) => o.kind === "part" && !o.isDef), "a part's tag is a semantic token");
+  ok(pa.occurrences.filter((o) => o.name === "t" && o.kind === "var").every((o) => !!o.target), "a part's names resolve inside it");
+  // completion: after <, the parts; in a part's tag, its parameters
+  const c1 = withParts.replace("<list-box l={k}/>", "<li");
+  const c1a = analyze(c1);
+  const c1d = TextDocument.create("file:///c1.ol", "outcome-lang", 1, c1);
+  const items = F.completion(c1d, c1a, at(c1, "<li", 1, 3));
+  ok(items.some((i) => i.label === "list-box") && items.some((i) => i.label === "item-row"), `completion after <: the parts: ${items.map((i) => i.label).join(" ")}`);
+  const c2 = PARTS_BASE + "part a-b(i: int, j: int) { <p #x[i]>{show(j)}</p> }\npage { <main #main><a-b i={1} /></main> }\n";
+  const c2d = TextDocument.create("file:///c2.ol", "outcome-lang", 1, c2);
+  const c2i = F.completion(c2d, analyze(c2), at(c2, "i={1} ", 0, 6)).map((i) => i.label);
+  ok(c2i.join() === "j", `completion in a part's tag: the parameters not given: ${c2i.join()}`);
+  const ps = F.signatureHelp(analyze(c2), at(c2, "i={1} ", 0, 6));
+  ok(ps?.signatures[0].label === "part a-b(i: int, j: int)", `signature help in a part's tag: ${ps?.signatures[0].label}`);
+}
+
+/** A part declared in a file the program uses, and a module opened on its own. */
+function partsAcrossFiles(): void {
+  const dir = mkdtempSync(path.join(tmpdir(), "ol-parts-"));
+  try {
+    const lib = [
+      "// one row of the list",
+      "part item-row(i: int) {",
+      "  {for item(id: i, t: t, ..)}<li #row[i]>{t}</li>{/for}",
+      "}",
+      "view shown(i: int)",
+      "shown(i) :- item(i, ..), lst(i, _).",
+      "",
+    ].join("\n");
+    const main = PARTS_BASE + [
+      "use \"lib.ol\".",
+      "page {",
+      "  <ul #main>",
+      "    {for item(i, ..)}<item-row i={i}/>{/for}",
+      "  </ul>",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(path.join(dir, "lib.ol"), lib);
+    writeFileSync(path.join(dir, "main.ol"), main);
+    const mf = path.join(dir, "main.ol");
+    const lf = path.join(dir, "lib.ol");
+    const ma = analyze(main, mf);
+    ok(errorsOf(main, mf).length === 0, `a part from a used module: ${errorsOf(main, mf)}`);
+    const doc = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, main);
+    const tagAt = at(main, "<item-row", 0, 2);
+    const def = F.definition(doc, ma, tagAt);
+    ok(def?.uri === pathToFileURL(lf).toString() && def.range.start.line === 1 && def.range.start.character === 5,
+      `definition of a part in another file: ${JSON.stringify(def)}`);
+    const h = hoverText(F.hover(doc, ma, tagAt));
+    ok(h.includes("part item-row(i: int)") && h.includes("lib.ol"), `hover on a part from another file: ${h}`);
+    const pdef = F.definition(doc, ma, at(main, "i={i}"));
+    ok(pdef?.uri === pathToFileURL(lf).toString() && pdef.range.start.character === 14, `definition of a parameter in another file: ${JSON.stringify(pdef)}`);
+    const refs = F.references(doc, ma, tagAt, true);
+    ok(refs.length === 2 && refs.some((r) => r.uri === pathToFileURL(lf).toString()), `references of a part reach its declaration in another file: ${JSON.stringify(refs)}`);
+    // a relation and its column declared in a used module
+    const m2 = main + "view seen(i: int)\nseen(i) :- shown(i: i).\n";
+    const m2a = analyze(m2, mf);
+    const m2d = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, m2);
+    const cdef = F.definition(m2d, m2a, at(m2, "shown(i: i)", 0, 7));
+    ok(cdef?.uri === pathToFileURL(lf).toString() && cdef.range.start.line === 4, `definition of a named column of another file's relation: ${JSON.stringify(cdef)}`);
+    const rdef = F.definition(m2d, m2a, at(m2, "shown(i: i)", 0, 1));
+    ok(rdef?.uri === pathToFileURL(lf).toString(), "definition of another file's relation");
+    // completion after < lists the parts of every file of the program
+    const m3 = main.replace("<item-row i={i}/>", "<it");
+    const m3d = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, m3);
+    ok(F.completion(m3d, analyze(m3, mf), at(m3, "<it", 0, 3)).some((i) => i.label === "item-row"), "completion lists a part from another file");
+    // an error inside the part is shown at the tag that uses it
+    const bad = lib.replace("t: t, ..", "t: t, nope: 1, ..");
+    writeFileSync(lf, bad);
+    const be = analyze(main, mf).check.errors[0];
+    ok(be?.message.startsWith("item has no column nope") && be.start === at(main, "item-row"), `an error in a part from another file is shown at its tag: ${JSON.stringify(be)}`);
+    writeFileSync(lf, lib);
+    // the module on its own: checked as part of the program that uses it
+    const la = analyze(lib, lf);
+    ok(la.syntaxErrors.length === 0 && la.check.errors.length === 0, `a module opened on its own knows its program's names: ${JSON.stringify(la.check.errors)}`);
+    const ld = TextDocument.create(pathToFileURL(lf).toString(), "outcome-lang", 1, lib);
+    ok(F.symbols(ld, la).some((s) => s.name === "item-row"), "a module's parts are in its outline");
+    const lrefs = F.references(ld, la, at(lib, "item-row"), false);
+    ok(lrefs.length === 1 && lrefs[0].uri === pathToFileURL(mf).toString(), `references of a part reach the program's tags: ${JSON.stringify(lrefs)}`);
+    const lh = hoverText(F.hover(ld, la, at(lib, "item(id", 0, 1)));
+    ok(lh.includes("state item("), `a module's hover on its program's relation: ${lh}`);
+    ok(analyze(lib.replace("lst(i, _)", "lst(i)"), lf).check.errors[0]?.message === "lst has 2 columns but 1 argument was given", "a module's own errors are still reported");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** terminol (another checkout, read only): every file checks with no built-in errors. */
+// ---------- a case with values as a pattern (runtime/test/case_checks.ml) ----------
+
+function casePatterns(): void {
+  const base = [
+    "enum screen = Home | Project(id: int) | Pair(a: int, b: str).",
+    "input ev(rid: int)",
+    "state win(id: int, shows: screen)",
+    "key win(id).",
+    "output home(rid: int, w: int)",
+    "output proj(rid: int, w: int, p: int)",
+    "output pair(rid: int, w: int, b: str)",
+    "",
+  ].join("\n");
+  const good = base + [
+    "home(rid, w) :- ev(rid), win(w, Home).",
+    "proj(rid, w, p) :- ev(rid), win(w, Project(p)).",
+    "proj(rid, w, 0) :- ev(rid), win(w, Project(_)).",
+    "pair(rid, w, b) :- ev(rid), win(w, Pair(4, b)).",
+    "proj(rid, w, p) :- ev(rid), p = 7, win(w, Project(p)).",
+    "",
+  ].join("\n");
+  ok(errorsOf(good).length === 0, `case patterns: the program checks: ${errorsOf(good)}`);
+  // a valueless case is a constant, not a new name: its type must fit the column
+  ok(errorsOf(base + "output n(rid: int, w: int)\nn(rid, w) :- ev(rid), win(w, Home), w > 0.\n").length === 0, "a valueless case in an atom is a constant");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")[0]?.startsWith("Pair has 2 values but 1 is given"),
+    `a case with too few values: ${errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")}`);
+  ok(errorsOf(base + "home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).\n")[0]?.startsWith("under 'not', a case gives every value"),
+    "a pattern under not");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(\"x\", b)).\n")[0]?.startsWith("expected int here but this has type str"),
+    "a pattern's constant has its field's type");
+}
+
+function terminol(): void {
+  const t = process.env.TERMINOL ?? path.resolve(repo, "../../repos/terminol");
+  if (!existsSync(path.join(t, "terminol.ol"))) {
+    console.log(`(terminol not found at ${t}: skipped)`);
+    return;
+  }
+  for (const f of [path.join(t, "terminol.ol"), ...olFiles(path.join(t, "app")), ...olFiles(path.join(t, "lib"))]) {
+    const a = analyze(readFileSync(f, "utf8"), f, repo);
+    const e = [...a.syntaxErrors, ...a.check.errors].map((x) => x.message);
+    ok(!e.length, `terminol: ${path.relative(t, f)} has no built-in errors: ${e.slice(0, 3).join(" | ")}`);
+  }
+}
+
 // ---------- the server over LSP ----------
 
 async function lsp(withCompiler: boolean): Promise<void> {
@@ -1039,6 +1443,21 @@ async function grammar(): Promise<void> {
   has(s3, "reply", "keyword.other.reply");
   has(s3, "count", "support.function.builtin");
   has(s, "/", "keyword.control");
+  const s4 = scopes([
+    "part changes-tab(p: int) {",
+    "  {with group(p, label: l, ..)}<p #x[p]>{l}</p>{/with}",
+    "}",
+    "later(x) :- r(x, ..).",
+  ].join("\n"));
+  has(s4, "part", "keyword.other.part");
+  has(s4, "changes-tab", "entity.name.tag.part");
+  has(s4, "int", "support.type");
+  has(s4, "with", "keyword.control");
+  has(s4, "label", "variable.other.property.column");
+  has(s4, "x", "entity.other.attribute-name.id.kind");
+  has(s4, "..", "keyword.operator.rest");
+  has(s4, "later", "entity.name.function.call");
+  ok(!(s4.get("later") ?? []).some((x) => x.startsWith("meta.page")), "grammar: a part ends at its closing brace");
   has(s, "after", "entity.name.function.call"); // the page ended at its brace
   ok(!(s.get("after") ?? []).some((x) => x.startsWith("meta.page")), "grammar: the page ends at its closing brace");
   // Every example file: nothing is left inside a page or a string at the end.
@@ -1057,6 +1476,13 @@ async function grammar(): Promise<void> {
     ok(!e, `${path.relative(repo, f)} has no built-in errors: ${JSON.stringify(e)}`);
   }
   features();
+  namedColumns();
+  blocks();
+  pageWith();
+  parts();
+  partsAcrossFiles();
+  casePatterns();
+  terminol();
   await grammar();
   await lsp(process.argv.includes("--parity"));
   if (process.argv.includes("--parity")) await parity();

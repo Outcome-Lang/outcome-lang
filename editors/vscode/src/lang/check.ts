@@ -7,7 +7,8 @@
 // the verified checker itself are not ported: those come from running the real
 // compiler (see olcheck.ts).
 
-import { PAGE_RELS, pageSignature } from "./page";
+import { PAGE_RELS, PartUse, pageSignature, templateRules } from "./page";
+import { namedColumns, resolveNamed } from "./named";
 import { partitionError } from "./partition";
 import { BodyLit, alternatives, checkOneSided } from "./formulas";
 import {
@@ -30,6 +31,19 @@ export interface RelInfo {
   decl: Decl & { d: "rel" };
   /** Declared by a [use]d module (its positions are in that file). */
   imported?: boolean;
+  /** The module's file, when it is known. */
+  from?: Source;
+}
+
+/** A file of the program: its path (when it has one) and text. */
+export interface Source {
+  file?: string;
+  src: string;
+}
+
+/** A part of a page ([part changes-tab(p: int) { ... }]), and the file it is written in. */
+export interface PartInfo extends Source {
+  decl: Decl & { d: "part" };
 }
 
 export interface FnInfo {
@@ -41,6 +55,8 @@ export interface FnInfo {
   ret?: Ty;
   /** Declared by a [use]d module (its positions are in that file). */
   imported?: boolean;
+  /** The module's file, when it is known. */
+  from?: Source;
   /** Its result type is [ret], without looking at the body: a module's parameter, or a function of a module instance. */
   fixed?: boolean;
 }
@@ -74,6 +90,10 @@ export interface CheckResult {
   unions: Map<string, UnionInfo>;
   /** [type name = T.], in the program and its modules. */
   aliases: Map<string, Ty>;
+  /** The parts of the program's pages, in its files and the modules it uses. */
+  parts: Map<string, PartInfo>;
+  /** The program has a widget (widget "x.js"): a tag with a - that names no part is one of its elements. */
+  widgets: boolean;
 }
 
 class Fail extends Error {
@@ -283,6 +303,8 @@ class Checker {
   private seen = new Set<string>();
   /** Fresh variables of the compiler's own, numbered as it numbers them. */
   private fresh = 0;
+  /** What every file of the whole program declares (see declContext). */
+  context?: Context;
 
   constructor(private src: string) {}
 
@@ -417,6 +439,7 @@ class Checker {
         return t;
       }
       case "wild": this.fail(e.pos, e, "_ can only be an argument of a relation");
+      case "named": case "rest": this.fail(e.pos, e, "col: e and .. are only arguments of an atom of a declared relation");
       case "record": {
         const fs = e.fs.map((f): [string, Ty] => [f.name.name, this.elab(env, f.e)]);
         return { t: "rec", fs };
@@ -777,7 +800,7 @@ class Checker {
         switch (a.k) {
           case "wild": return;
           case "var": {
-            if (this.enumOf(a.name)) {
+            if (this.enumOf(a.name) || this.unionCase(a.name)) {
               this.constant(a, t);
               return;
             }
@@ -801,6 +824,38 @@ class Checker {
           default: {
             if (a.k === "un" && a.op === "-" && a.a.k === "int") {
               this.constant(a, t);
+              return;
+            }
+            // A case with values as a pattern (win(w, Project(p))): only facts with
+            // that case; its values bound, or compared when bound already or constant
+            const uc = a.k === "call" && t.t === "enum" ? this.unionCase(a.f.name) : undefined;
+            if (a.k === "call" && uc && t.t === "enum" && uc.union.name.name === t.name && uc.fields.length > 0 &&
+                a.args.some((x) => x.k === "wild" || (x.k === "var" && !this.enumOf(x.name) && !this.unionCase(x.name) && !lookup(env, x.name)))) {
+              const k = a.f.name, nf = uc.fields.length, ns = a.args.length;
+              if (nf !== ns)
+                this.fail(a.pos, a, `${k} has ${nf} value${nf === 1 ? "" : "s"} but ${ns} ${ns === 1 ? "is" : "are"} given`);
+              if (negated)
+                this.fail(a.pos, a,
+                  `under 'not', a case gives every value, each bound already (not ${rel.name}(..., ${k}(x), ...) with x bound): to say no fact has the case at all, use a view`);
+              a.args.forEach((x, j) => {
+                const ft = uc.fields[j].ty;
+                if (x.k === "wild") return;
+                if (x.k === "var" && !this.enumOf(x.name) && !this.unionCase(x.name)) {
+                  const bound = lookup(env, x.name);
+                  if (bound) {
+                    if (!tyEq(bound, ft)) this.fail(x.pos, x, `${x.name} is a ${showTy(bound)} but is compared with a ${showTy(ft)}`);
+                    this.varTypes.set(x.start, bound);
+                  } else {
+                    this.notACase(x.pos, x, x.name);
+                    env = [[x.name, ft], ...env];
+                    this.varTypes.set(x.start, ft);
+                  }
+                  return;
+                }
+                const tx = this.elab(env, x);
+                if (!fits(x, tx, ft)) this.fail(x.pos, x, `expected ${showTy(ft)} here but this has type ${showTy(tx)}`);
+              });
+              binds = true;
               return;
             }
             // An expression argument: computed first, then joined on.
@@ -1134,16 +1189,25 @@ class Checker {
 
   // ---------- update, upsert, delete, add, keep, rebuild, prefer and own ----------
 
-  /** The compiler's desugar_updates: its checks, and the views it makes (R#updated, R#deleted, R#missing, R#exists, O#next). */
-  desugarUpdates(decls: Decl[], stateCols: (r: string) => Column[] | undefined, declared: (n: string) => boolean): void {
+  /**
+   * The compiler's desugar_updates: its checks, and the views it makes (R#updated, R#deleted,
+   * R#missing, R#exists, O#next). [others]: the declarations of the program's other files
+   * (a relation may be kept in one file and updated in another); only this file's are checked.
+   */
+  desugarUpdates(decls: Decl[], stateCols: (r: string) => Column[] | undefined, declared: (n: string) => boolean, others: Decl[] = []): void {
     const updates = decls.flatMap((d) => (d.d === "rule" && d.update ? [d] : []));
     const kept = decls.flatMap((d) => (d.d === "keep" ? [d] : []));
     const rebuilt = decls.flatMap((d) => (d.d === "rebuild" ? [d] : []));
     const prefers = decls.flatMap((d) => (d.d === "prefer" ? [d] : []));
     const owns = decls.flatMap((d) => (d.d === "own" ? [d] : []));
     if (!updates.length && !kept.length && !rebuilt.length && !prefers.length && !owns.length) return;
+    // the whole program's, to look things up in
+    const all = [...decls, ...others];
+    const updatesAll = all.flatMap((d) => (d.d === "rule" && d.update ? [d] : []));
+    const keptAll = all.flatMap((d) => (d.d === "keep" ? [d] : []));
+    const rebuiltAll = all.flatMap((d) => (d.d === "rebuild" ? [d] : []));
     const keyCols = (r: string): Name[] | undefined => {
-      for (const d of decls.map(unchecked)) if (d.d === "key" && d.name.name === r) return d.cols;
+      for (const d of all.map(unchecked)) if (d.d === "key" && d.name.name === r) return d.cols;
       return undefined;
     };
     const keyOf = (r: string, pos: number, span: Span): Name[] => {
@@ -1166,7 +1230,7 @@ class Checker {
       const cols = stateCols(r) ?? [];
       return (keyCols(r) ?? []).map((k): [string, Ty] => [k.name, cols.find((c) => c.name.name === k.name)?.ty ?? TInt]);
     };
-    const has = (kind: string, r: string) => updates.some((u) => u.update!.kind === kind && u.head.name.name === r);
+    const has = (kind: string, r: string) => updatesAll.some((u) => u.update!.kind === kind && u.head.name.name === r);
     const isUpdated = (r: string) => has("update", r) || has("upsert", r);
     // the names the program's rules read
     const read = new Set<string>();
@@ -1176,7 +1240,7 @@ class Checker {
         x.args.forEach(readExpr);
       }
     };
-    for (const d of decls)
+    for (const d of all)
       if (d.d === "rule")
         for (const l of d.body) {
           if (l.l === "expr") readExpr(l.e);
@@ -1190,8 +1254,8 @@ class Checker {
         const pos = at ? at.pos : FILE_START.pos;
         const span = at ? at.name : FILE_START;
         colsOr(pos, span, r);
-        const nk = kept.filter((k) => k.name.name === r).length;
-        const nr = rebuilt.filter((k) => k.name.name === r).length;
+        const nk = keptAll.filter((k) => k.name.name === r).length;
+        const nr = rebuiltAll.filter((k) => k.name.name === r).length;
         if (nk + nr === 0) {
           const u = updates.find((x) => x.head.name.name === r);
           this.fail(u ? u.head.pos : pos, u ? u.head.name : span,
@@ -1242,14 +1306,15 @@ class Checker {
           if (!tyEq(t, t2))
             this.fail(o.pos, o.cols[i], `own ${r}(${c}) by ${ow}(${ocs[i]}): ${c} is a ${showTy(t)} but ${ow}.${ocs[i]} is a ${showTy(t2)}`);
         });
-        if (!kept.some((k) => k.name.name === r) && !rebuilt.some((k) => k.name.name === r))
+        if (!keptAll.some((k) => k.name.name === r) && !rebuiltAll.some((k) => k.name.name === r))
           this.fail(o.pos, o.name,
             `own ${r}: ${r} must be written with add, update, upsert and delete (and keep ${r}. or rebuild ${r}.), so its facts can go with their owner's`);
       });
     }
     // the views that say which keys are updated, deleted, missing or taken
     for (const r of rels) {
-      const at = kept.find((k) => k.name.name === r) ?? rebuilt.find((k) => k.name.name === r) ?? updates.find((u) => u.head.name.name === r)!;
+      const at = kept.find((k) => k.name.name === r) ?? rebuilt.find((k) => k.name.name === r) ?? updates.find((u) => u.head.name.name === r) ??
+        prefers.find((k) => k.name.name === r)!;
       if (!stateCols(r)) continue;
       const add = (suffix: string, cols: [string, Ty][]) => {
         const n = `${r}#${suffix}`;
@@ -1421,21 +1486,32 @@ class Checker {
 
   // ---------- programs ----------
 
-  program(decls: Decl[], modules: Module[] = []): void {
+  /** [declOnly]: only what the program declares, for the other files of the program it is in (declContext). */
+  program(decls: Decl[], modules: Module[] = [], declOnly = false): void {
+    const self = decls;
+    // a page is its rules (written out by expandPages, with the errors found doing so);
+    // a part is in the pages whose tags use it
+    for (const d of decls)
+      if (d.d === "page" || d.d === "part") for (const e of d.errors) this.attempt(() => this.fail(e.pos, e, e.message));
+    decls = decls.flatMap((d) => (d.d === "page" ? d.rules : d.d === "part" ? [] : [d]));
     // the program's types first: enums, enums with values, newtypes and refinements
     for (const d of decls) if (d.d === "type") this.aliases.set(d.name.name, d.ty);
+    // the names the other files of the program declare: the compiler merges a program's files
+    if (this.context) this.seed(self);
     // what [use]d modules declare (their own errors are shown where they are)
     for (const m of modules) {
       if (m.use.as) continue;
       const c = new Checker(m.src);
-      c.program(m.decls.flatMap((d) => (d.d === "page" ? d.rules : [d])), m.modules);
+      c.context = this.context;
+      c.program(m.decls, m.modules);
       if (c.errors.length)
         this.attempt(() => this.fail(m.use.pos, m.use.fileSpan, `${m.use.file}: ${c.errors[0].message}`));
       if (m.decls.some((d) => d.d === "param" || d.d === "paramConst" || d.d === "export"))
         this.attempt(() =>
           this.fail(m.use.pos, m.use.fileSpan, `${m.use.file} has parameters: use it as an instance (use ${JSON.stringify(m.use.file)} as NAME with ...)`));
-      for (const [n, ri] of c.rels) if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true });
-      for (const [n, fi] of c.fns) if (!this.fns.has(n)) this.fns.set(n, { ...fi, imported: true });
+      const from = { file: m.file, src: m.src };
+      for (const [n, ri] of c.rels) if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true, from: ri.from ?? from });
+      for (const [n, fi] of c.fns) if (!this.fns.has(n)) this.fns.set(n, { ...fi, imported: true, from: fi.from ?? from });
       for (const [n, cs] of c.enums) if (!this.enums.has(n)) this.enums.set(n, cs);
       for (const [n, u] of c.unions) if (!this.unions.has(n)) this.unions.set(n, u);
       for (const [n, x] of c.nominals) if (!this.nominals.has(n)) this.nominals.set(n, x);
@@ -1448,8 +1524,16 @@ class Checker {
     const instances = new Set<string>();
     const paramChecks: (() => void)[] = [];
     for (const m of modules) if (m.use.as) this.instance(m, instances, paramChecks);
+    // columns by name: each atom put back in column order (a declaration with a mistake in them is left out)
+    if (!declOnly) {
+      const cols = namedColumns(decls, [...this.rels].map(([n, ri]): [string, string[]] => [n, ri.cols.map((c) => c.name.name)]));
+      decls = decls.flatMap((d) => {
+        const r = this.attempt(() => resolveNamed(d, cols, (pos, span, msg) => this.fail(pos, span, msg)));
+        return r ? [r] : [];
+      });
+    }
     for (const d of decls) if (d.d === "fn" || d.d === "paramConst") this.fnNames.add(d.name.name);
-    for (const d of decls) {
+    for (const d of declOnly ? [] : decls) {
       if (d.d !== "rule") continue;
       this.attempt(() => {
         const isRel = (f: string) => this.isFact(f);
@@ -1510,13 +1594,16 @@ class Checker {
     // in a module: its relation parameters are relations it reads
     const paramRels = decls.flatMap((d): (Decl & { d: "rel" })[] =>
       d.d === "param" ? [{ d: "rel", role: "input", name: d.name, cols: d.cols, pos: d.pos, start: d.start, end: d.end }] : []);
-    const declaredNames = new Set(decls.flatMap((d) => (d.d === "rel" ? [d.name.name] : [])));
+    // the program's other files (see declContext)
+    const others = this.context ? this.context.files.filter((f) => f.decls !== self).flatMap((f) => f.decls) : [];
+    const declaredNames = new Set([...decls, ...others].flatMap((d) => (d.d === "rel" ? [d.name.name] : [])));
     // update, upsert, delete, add, keep, rebuild, prefer and own: the compiler writes them out first
     const stateCols = (r: string): Column[] | undefined => {
-      const d = decls.find((x): x is Decl & { d: "rel" } => x.d === "rel" && !x.via && x.role === "state" && x.name.name === r);
-      return d?.cols;
+      const d = [...decls, ...others].find((x): x is Decl & { d: "rel" } => x.d === "rel" && !x.via && x.role === "state" && x.name.name === r);
+      // a column's type may be a name another file gives a type
+      return d && (resolveTypes([d], this.aliases)[0] as Decl & { d: "rel" }).cols;
     };
-    this.desugarUpdates(decls, stateCols, (n) => declaredNames.has(n));
+    this.desugarUpdates(decls, stateCols, (n) => declaredNames.has(n), others);
     // routes: the views of their requests
     this.expandRoutes(decls);
     for (const d of [...decls, ...netRels, ...paramRels]) {
@@ -1659,6 +1746,7 @@ class Checker {
         if (d.dflt) this.want(d.ty, this.elab([], d.dflt), d.dflt);
       });
     }
+    if (declOnly) return;
     for (const d of decls) {
       if (d.d !== "fn") continue;
       for (const p of d.params) this.varTypes.set(p.name.start, p.ty);
@@ -1781,6 +1869,7 @@ class Checker {
     });
     instances.add(as.name);
     const decls = m.decls.flatMap((d) => (d.d === "page" ? d.rules : [d]));
+    const from = { file: m.file, src: m.src };
     for (const d of decls) {
       const what =
         d.d === "rel" && d.via?.kind === "msg" ? "messages"
@@ -1801,7 +1890,7 @@ class Checker {
     for (const [n, u] of this.unions) c.unions.set(n, u);
     for (const [n, x] of this.nominals) c.nominals.set(n, x);
     for (const [n, t] of this.aliases) c.aliases.set(n, t);
-    c.program(decls, m.modules);
+    c.program(m.decls, m.modules);
     if (c.errors.length) here(c.errors[0].message);
     const params = decls.flatMap((d) => (d.d === "param" ? [d] : []));
     const consts = decls.flatMap((d) => (d.d === "paramConst" ? [d] : []));
@@ -1854,17 +1943,30 @@ class Checker {
       if (paramNames.includes(n)) continue;
       if (ri.role === "state" || ri.role === "view") {
         const q = qualified(ri.name);
-        if (exports.has(n)) this.rels.set(q.name, { ...ri, name: q, imported: true });
+        if (exports.has(n)) this.rels.set(q.name, { ...ri, name: q, imported: true, from: ri.from ?? from });
         else this.privateNames.add(q.name);
-      } else if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true });
+      } else if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true, from: ri.from ?? from });
     }
     for (const [n, fi] of c.fns) {
       if (paramNames.includes(n)) continue;
       const q = qualified(fi.name);
-      if (exports.has(n)) this.fns.set(q.name, { ...fi, name: q, imported: true, fixed: true });
+      if (exports.has(n)) this.fns.set(q.name, { ...fi, name: q, imported: true, fixed: true, from: fi.from ?? from });
       else this.privateNames.add(q.name);
     }
     for (const [n, t] of c.aliases) if (!this.aliases.has(n)) this.aliases.set(n, t);
+  }
+
+  /** What the program's other files declare, as if the program used them ([self]: this file's declarations). */
+  seed(self: Decl[]): void {
+    for (const f of this.context!.files) {
+      if (f.decls === self) continue;
+      for (const [n, ri] of f.c.rels) if (!this.rels.has(n)) this.rels.set(n, { ...ri, imported: true, from: ri.from ?? f.from });
+      for (const [n, fi] of f.c.fns) if (!this.fns.has(n)) this.fns.set(n, { ...fi, imported: true, from: fi.from ?? f.from });
+      for (const [n, cs] of f.c.enums) if (!this.enums.has(n)) this.enums.set(n, cs);
+      for (const [n, u] of f.c.unions) if (!this.unions.has(n)) this.unions.set(n, u);
+      for (const [n, x] of f.c.nominals) if (!this.nominals.has(n)) this.nominals.set(n, x);
+      for (const [n, t] of f.c.aliases) if (!this.aliases.has(n)) this.aliases.set(n, t);
+    }
   }
 
   /** Messages and shared relations hold only ints, strings and bools. */
@@ -1921,6 +2023,7 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
       case "call": return { ...e, args: e.args.map(ex) };
       case "bin": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "un": case "proj": case "field": return { ...e, a: ex(e.a) };
+      case "named": return { ...e, e: ex(e.e) };
       case "ok": case "err": return { ...e, ty: ty(e.ty), a: ex(e.a) };
       case "tuple": case "list": return { ...e, es: e.es.map(ex) };
       case "nil": case "none": return { ...e, ty: ty(e.ty) };
@@ -1999,14 +2102,99 @@ function scc(n: number, edges: { a: number; b: number }[]): number[] {
 /** A [use]d module, parsed: its declarations and the modules it uses in turn. */
 export interface Module {
   use: Decl & { d: "use" };
+  /** Where it is, when it was read from a file. */
+  file?: string;
   src: string;
   decls: Decl[];
   modules: Module[];
 }
 
-export function check(decls: Decl[], src = "", modules: Module[] = []): CheckResult {
+/**
+ * The pages of a program and of the modules it uses, written out into rules (each page's
+ * [rules] and [errors]), each part a tag names in its place: the compiler's expand_pages,
+ * which runs once modules are merged, so a part may be declared in any file the program
+ * uses. Returns the program's parts.
+ */
+export function expandPages(decls: Decl[], src: string, modules: Module[], file?: string): { parts: Map<string, PartInfo>; widgets: boolean } {
+  // the program as the compiler merges it: a module's declarations where it is used
+  const all: { d: Decl; from: Source }[] = [];
+  const visit = (ds: Decl[], from: Source, ms: Module[]) => {
+    for (const d of ds) {
+      const m = d.d === "use" ? ms.find((x) => x.use === d) : undefined;
+      if (m) visit(m.decls, { file: m.file, src: m.src }, m.modules);
+      else all.push({ d, from });
+    }
+  };
+  visit(decls, { file, src }, modules);
+  const parts = new Map<string, PartInfo>();
+  for (const { d, from } of all) {
+    if (d.d !== "part") continue;
+    if (parts.has(d.name.name)) d.errors = [{ pos: d.pos, start: d.name.start, end: d.name.end, message: `there is already a part called ${d.name.name}` }];
+    else parts.set(d.name.name, { decl: d, ...from });
+  }
+  // the names in a part that are not its variables: enum cases and constants
+  const globals = new Set(all.flatMap(({ d }) => (d.d === "enum" ? d.cases.map((c) => c.name.name) : d.d === "paramConst" ? [d.name.name] : [])));
+  const widgets = all.some(({ d }) => d.d === "widget");
+  for (const { d, from } of all) {
+    if (d.d !== "page") continue;
+    const uses = new Map<string, PartUse>(
+      [...parts].map(([n, p]): [string, PartUse] => [n, { params: p.decl.params.map((x) => x.name.name), items: p.decl.items, foreign: p.src !== from.src || p.file !== from.file }]));
+    const r = templateRules(d.items, d.base, from.src, { parts: uses, widgets, isVar: (x) => x !== "_" && !globals.has(x) });
+    d.rules = r.rules;
+    d.errors = r.errors;
+  }
+  return { parts, widgets };
+}
+
+/**
+ * What each file of a program declares. The compiler merges the files a program uses
+ * into one program, so a module may name what another file of it declares (a relation
+ * of the program, or of a module the program uses); each file is checked with these.
+ */
+interface Context {
+  files: { decls: Decl[]; from: Source; c: Checker }[];
+}
+
+function declContext(prog: Program): Context {
+  const files: Context["files"] = [];
+  const add = (decls: Decl[], from: Source) => {
+    const c = new Checker(from.src);
+    c.program(decls, [], true);
+    files.push({ decls, from, c });
+  };
+  add(prog.decls, { file: prog.file, src: prog.src });
+  const visit = (ms: Module[]) => {
+    for (const m of ms) {
+      // an instance's names are its own (m.NAME)
+      if (m.use.as) continue;
+      add(m.decls, { file: m.file, src: m.src });
+      visit(m.modules);
+    }
+  };
+  visit(prog.modules);
+  return { files };
+}
+
+/** A program: its declarations, text, file and the modules it uses. */
+export interface Program {
+  decls: Decl[];
+  src: string;
+  file?: string;
+  modules: Module[];
+}
+
+/**
+ * Checks [decls]. [user]: the program this file is a module of (whose modules include
+ * it), so what the program's other files declare is known here, as the compiler knows it.
+ */
+export function check(decls: Decl[], src = "", modules: Module[] = [], file?: string, user?: Program): CheckResult {
+  const prog = user ?? { decls, src, file, modules };
+  const { parts, widgets } = expandPages(prog.decls, prog.src, prog.modules, prog.file);
   const c = new Checker(src);
-  // a page is its rules
-  c.program(decls.flatMap((d) => (d.d === "page" ? d.rules : [d])), modules);
-  return { errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes, enums: c.enums, nominals: c.nominals, unions: c.unions, aliases: c.aliases };
+  if (prog.modules.length) c.context = declContext(prog);
+  c.program(decls, modules);
+  return {
+    errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes, enums: c.enums, nominals: c.nominals, unions: c.unions, aliases: c.aliases,
+    parts, widgets,
+  };
 }
