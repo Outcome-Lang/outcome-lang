@@ -468,3 +468,107 @@ Proof.
                   | eapply cells_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hp]
                   | eapply hdr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hp] ]).
 Qed.
+
+(** ** Building a block: a sum block or a list cell *)
+
+Lemma arena_pages : forall g m m' hp, arena g m hp -> mem_pages m' = mem_pages m -> arena g m' hp.
+Proof. intros g m m' hp [g' [E [L [H8 [H32 P]]]]] Ep. exists g'. unfold mem_size in *. rewrite Ep. auto. Qed.
+
+Lemma store_at_cont : forall M run kp off t k s st ws v hp p lim (Q : state -> list val -> Prop),
+  nth_error (s_locals s) kp = Some (V32 (Z.of_N p)) ->
+  lslice (s_locals s) k (nflat t) = ws -> rflat (mem_bytes (s_mem s)) hp t ws v ->
+  (p + off + msize t <= lim)%N -> (lim <= mem_size (s_mem s))%N -> (lim < 2 ^ 32)%N ->
+  (forall m', mem_pages m' = mem_pages (s_mem s) ->
+     (forall x, (x < p + off \/ p + off + msize t <= x)%N -> mem_bytes m' x = mem_bytes (s_mem s) x) ->
+     read_bytes (mem_bytes m') (p + off) (N.to_nat (msize t)) = fbytes (mem_bytes (s_mem s)) t ws ->
+     Q (with_mem s m') st) ->
+  wp M run (store_at kp off t k) s st Q.
+Proof.
+  intros M run kp off t k s st ws v hp p lim Q Hkp Hws Hr Hb Hm H32 HQ.
+  eapply wp_mono; [| eapply store_at_wp; eauto].
+  intros [ls' g' m'] st' [-> [Hl [Hg [Hp [Ho Hrd]]]]]. destruct s as [ls g m]. cbn in *. subst. apply HQ; auto.
+Qed.
+
+(** [i] pushes the block's first word [z] (the sum's tag, the cell's
+    next); the payload of type [t] is in locals [k ..]; the block is at
+    [hp], just allocated. *)
+Lemma blk_ok : forall M run kp k t i z s st ws v hp (Q : state -> list val -> Prop),
+  nth_error (s_locals s) kp = Some (V32 (Z.of_N hp)) ->
+  step M run i s (V32 (Z.of_N hp) :: st) = ONormal s (V32 z :: V32 (Z.of_N hp) :: st) -> 0 <= z < 2 ^ 32 ->
+  lslice (s_locals s) k (nflat t) = ws -> rflat (mem_bytes (s_mem s)) hp t ws v ->
+  arena (s_globals s) (s_mem s) (hp + (payload + msize t)) ->
+  (forall m', mem_pages m' = mem_pages (s_mem s) -> (forall x, (x < hp)%N -> mem_bytes m' x = mem_bytes (s_mem s) x) ->
+     ld (mem_bytes m') hp 4 = z -> rmem (mem_bytes m') (hp + (payload + msize t)) t (hp + payload) v ->
+     Q (with_mem s m') (V32 (Z.of_N hp) :: st)) ->
+  wp M run ([ILocalGet kp; i; IStore I32 None 0] ++ store_at kp payload t k ++ [ILocalGet kp]) s st Q.
+Proof.
+  intros M run kp k t i z [ls g m] st ws v hp Q Hkp Hi Hz Hws Hr A HQ. cbn [s_locals s_globals s_mem] in *.
+  pose proof A as [g' [Eg [Hle [H8 [H32 Hpg]]]]]. unfold payload in *.
+  cbn [app]. apply wp_lget with (w := V32 (Z.of_N hp)); [exact Hkp |].
+  apply wp_cons. rewrite Hi.
+  apply wp_store32; [lia | cbn [s_mem]; rewrite N2Z.id; lia |]. rewrite N2Z.id, N.add_0_r.
+  set (m1 := mk_mem (write_bytes (mem_bytes m) hp (le_bytes 4 (wrap I32 z))) (mem_pages m)).
+  assert (S1 : forall x, (x < hp)%N -> mem_bytes m1 x = mem_bytes m x)
+    by (intros x Hx; apply write_bytes_out; left; exact Hx).
+  rewrite <- app_nil_r with (l := store_at kp 8 t k ++ [ILocalGet kp]), <- app_assoc. cbn [app].
+  apply wp_app.
+  eapply store_at_cont with (p := hp) (lim := (hp + (8 + msize t))%N) (hp := hp) (v := v) (ws := ws).
+  - exact Hkp.
+  - exact Hws.
+  - eapply rflat_mono; [| exact Hr]. split; [intros x Hx; apply S1, Hx | lia].
+  - lia.
+  - cbn [with_mem s_mem]. unfold m1, mem_size in *. cbn [mem_pages]. lia.
+  - exact H32.
+  - intros m' Hp' Ho Hrd. cbn [with_mem s_mem s_locals] in *.
+    apply wp_lget with (w := V32 (Z.of_N hp)); [exact Hkp |]. apply wp_nil.
+    replace (with_mem (with_mem (mk_state ls g m) m1) m') with (with_mem (mk_state ls g m) m') by reflexivity.
+    apply HQ.
+    + rewrite Hp'. reflexivity.
+    + intros x Hx. rewrite Ho by lia. apply S1, Hx.
+    + rewrite (ld_ext _ (mem_bytes m1)) by (intros j Hj; apply Ho; lia).
+      unfold m1. cbn [mem_bytes]. rewrite ld_write. rewrite (wrap_small I32 z) by (rewrite modulus32; lia).
+      apply Z.mod_small. cbn. lia.
+    + eapply rmem_bytes with (hp := hp); [| | | | | exact Hrd].
+      * eapply rflat_mono; [| exact Hr]. split; [intros x Hx; apply S1, Hx | lia].
+      * intros x Hx. apply Ho. lia.
+      * lia.
+      * lia.
+      * lia.
+Qed.
+
+(** ** Loads *)
+
+Lemma rmem_ty_anywhere : forall t m lim a v, rmem_ty m lim t a v -> (lim <= a)%N -> forall a', rmem_ty m lim t a' v.
+Proof.
+  induction t as [| | | | ta IHa tb IHb | ta IHa tb IHb | te IHe]; intros m lim a v H L a';
+    destruct v; cbn [rmem_ty] in *; try contradiction; try exact I; unfold inb in *.
+  - destruct H as [Hb _]. lia.
+  - destruct H as [_ [Hb _]]. lia.
+  - destruct H as [Hb _]. lia.
+  - destruct l as [|x [|y [|z l]]]; try contradiction. destruct H as [Hx Hy].
+    split; [eapply IHa; [exact Hx | lia] | eapply IHb; [exact Hy | lia]].
+  - destruct H as [Hb _]. lia.
+  - destruct H as [Hb _]. lia.
+  - destruct H as [Hb _]. lia.
+Qed.
+
+Lemma flds_ty_anywhere : forall tys m lim a off l, flds_ty m lim tys a off l -> (lim <= a)%N -> forall a', flds_ty m lim tys a' off l.
+Proof.
+  induction tys as [|t tys IH]; intros m lim a off l H L a'; destruct l as [|x l]; cbn [flds_ty] in *; auto.
+  destruct H as [Hx Hl]. split; [eapply rmem_ty_anywhere; [exact Hx | lia] | eapply IH; eauto].
+Qed.
+
+(** A value stored at or above the bound reads no byte, so it is at any
+    address. *)
+Lemma rmem_anywhere : forall t m lim a v, rmem m lim t a v -> (lim <= a)%N -> forall a', rmem m lim t a' v.
+Proof.
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
+    intros m lim a v H L a'; destruct v; cbn [rmem] in *; try contradiction; try exact I; unfold inb in *;
+    try (destruct H as [Hb _]; lia); try (destruct H as [_ [Hb _]]; lia).
+  - assert (G : forall off l, flds (rmem m lim) ts a off l -> flds (rmem m lim) ts a' off l).
+    { clear H. induction IHts as [|t ts Ht Hts IH]; intros off l1 H1; destruct l1 as [|x l1]; cbn [flds] in *; auto.
+      destruct H1 as [Hx Hl]. split; [eapply Ht; [exact Hx | lia] | apply IH, Hl]. }
+    apply G, H.
+  - destruct H as [gs [Hr Hf]]. exists gs. split; [exact Hr | eapply flds_ty_anywhere; [exact Hf | lia]].
+Qed.
+
