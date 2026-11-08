@@ -586,6 +586,48 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     (`R j s` after `j` iterations, `br 0` to `R (S j)` only when `j < N`;
     fuel `K + (N - j)`). These are the forms for GIR's loops (iterations
     done for `XRange`/`XWhile`, suffix left for `XFoldR`).
+  - Guarded loops (every loop `cexp` emits): body `guard ++ IBrIf 1 :: mid
+    ++ [IBr 0]`, the guard leaving one i32 (`gpost Q cont`: zero runs `mid`
+    to the next index, nonzero leaves with `Q`). `wp_guarded_loop`,
+    `wpx_guarded_loop_total`. `wpt` = `wpx False` with no branch out;
+    `wpt_app`, `wpt_wp`, `wpx_wpt_app`, `wpx_fuel_mono`/`wpt_fuel_mono`
+    (more fuel keeps a total result, by `step_mono`).
+  - Locals: `lv s k v` (local `k` holds `v`), `setl s k v`, `lv_setl_same`,
+    `lv_setl_other`; `wrap_wrap`, `wrap_sub_l/r`, `wrap_add_l/r`,
+    `in_range_between`. Instruction groups: `wp_le64` (`kk <= klo` on GIR
+    integers), `wp_dec64`, `wp_dec32`, `wp_inc32`, `wp_eqz32`, `wp_eq32`,
+    `wp_pos64` (`XWhile`'s bound check: trap unless positive).
+  - The four counter loops of `cexp`, each partial (`wp_*`, any fuel) and
+    total (`wpx_*_total`, fuel `K + rounds`), with the program-dependent part
+    of the body as `body_rest` under a hypothesis on states and an invariant
+    `A j s` after `j` rounds chosen by the caller:
+    - `wp_range_loop`: `XRange`'s general loop, `kk` from `h` down to `l`;
+      round `j` runs `body_rest` from `setl s kk (h - (j+1))` (GIR's
+      `go (S j)` index); exit with `A (Z.to_nat (h - l))`.
+    - `wp_down_loop`: `XFoldR`'s loops over a `YV` array and over the
+      pointer stack of a `YL` list: `kn` (i32) from `n` down to 0; round `j`
+      from `setl s kn (n - (j+1))`; exit with `A n`.
+    - `wp_up_loop`: `map_code`'s loop, `ki` from 0 up to `n` (`kn`); the
+      body's post gives `A (S j)` of the state after `ki := j + 1`.
+    - `wp_while_loop`: `XWhile`, `kn` (i64) = `Kb - j` rounds left, the
+      bound check, the condition `cc` (leaving a bool and, when false,
+      `E j s`), `body_rest`, the decrement; exit with some `E j` (`j <
+      Z.to_nat Kb`).
+    The loop bodies are stated as `cexp` emits them except for list
+    association: `cb ++ set_vars ka .. ++ [IBr 0]` in `cexp` is
+    `body_rest ++ [IBr 0]` here with `body_rest := cb ++ set_vars ka ..`
+    after `rewrite <- app_assoc` (and the fixed instructions before
+    `body_rest` are one literal list, as in `cexp`).
+  - GIR's loops named: `foldr_go`, `range_go`, `while_go` with
+    `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
+    the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
+    from `k + 1`), `foldr_go_all`.
+- Not yet (needs agent A's generalized `post`): the `cexp` cases
+  themselves (`map_code` for `XFoldR` over `YV` and for `XRange`, `XFoldR`
+  over `YL` with its pointer-stack loop and `alloc_into`, general `XRange`,
+  `XWhile`), which instantiate `A` with the environment, arena and
+  accumulator representation and discharge `body_rest` from the body's
+  induction hypothesis.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
