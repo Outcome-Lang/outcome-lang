@@ -1488,6 +1488,42 @@ are no-ops at run time.
   - Python on Windows writes CRLF: open files with `newline=''`.
   - The `do '` notation is `Local` to each file.
 
+### Footprint companion: status
+Agent F1 (constructs), branch `wasm-footA` (worktree
+`../outcome-lang-wasm-footA`); agent F2 (primitives, `call_spec`) in
+`wasm-footB`. Shared definitions in `theories/GirWasmFoot.v`:
+
+- Decision: `fsY` is POSITIONAL, not the semantic `fsafe` the 8a note
+  proposed for YRef-free types. Reason: a semantic frame ("`rmem` holds in
+  every memory agreeing outside `[a, b)`") cannot be pushed through a load:
+  it does not say the loaded words lie outside `[a, b)` (a zero-length
+  string's pointer, or a pointer that happens to land on another valid
+  list, satisfy it), so projections, case payloads, list and array
+  elements would have no footprint. `rY a b m lim t p v` is `rmem` with
+  `outs a b p k` ("the k bytes from p are outside `[a, b)`", vacuous for
+  k = 0) added at every direct read: scalars, a string's descriptor and
+  bytes, a sum's pointer and tag, a list's pointer and cell links
+  (`cellsO`), array descriptors (elements by their own `rY`), record
+  fields by theirs, `YRaw` rows by `rtyO`/`fldstyO`. `fsY` is `rflat` with
+  `rY` for `rmem` and the same `outs` on its direct reads.
+- The header exemption: a table header (`hdr`, at `YRef`, at ANY depth) is
+  read without `outs`; the rows it points to are `rY`. So no type is
+  refused (`YRef` under `YSum`/`YL`/`YA` is fine), and at `YRef te` what
+  `fsY` says is the note's "rows view at `YA te`", read through the
+  header in the current memory.
+- `fenv a b m lim ls Es vs`: every entry `fsY` (`Forall2`, as `menv`).
+- `simF L db Gs Rs e c t code c'`: as the note, with ONE added
+  hypothesis: `outs a b db (length (c_data cE))` (constants are read from
+  the data segment; in the tick, data starts at `heap_base nt`, above the
+  headers and below the gap). Post: `forall hp' v ws, grown .. hp s hp' s'
+  -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v ->
+  fsY a b (mem s') hp' t ws v`. `sime_f e := sime e /\ forall .., cexp ..
+  = Some .. -> simF ..`. `wp_and` conjoins it with `sim`.
+- Proved: `fsY_rflat` (fsY implies rflat, every type), `fsY_mono`,
+  `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`, `outs_below/above/sub`.
+- Next: `fsY_below` (laid out below `a`: every type), `fsY_fsafe` and
+  `fsY_write` (yfree types), `join` lemmas, then the construct cases.
+
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
 loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
