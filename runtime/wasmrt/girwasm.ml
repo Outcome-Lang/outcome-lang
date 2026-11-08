@@ -498,6 +498,12 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
                           Printf.eprintf "wasm prof: %6.2f%% %14d  %s\n" (100. *. float c /. float (max 1 !total)) c nm) l);
                   count_instrs m' step_ix slots (Array.length names)
           in
+          (* global 1 (the carried region's top) exported as "ctop", so the
+             host reads it instead of calling [reset] (the reclaim check,
+             the step's base). An export changes no code: the module
+             computes the same. Host-side until compile_carried exports it
+             itself (proposed to the compiler piece). *)
+          let m' = { m' with C.wm_exports = m'.C.wm_exports @ [ ("ctop", C.EGlobal 1) ] } in
           match C.encode0 m' with
           | Some bytes ->
               let b = string_of_chars bytes in
@@ -540,6 +546,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let* step = Wasmrt.func i "step" "i:i" in
   let* dump = Wasmrt.func i "dump" ":i" in
   let* hp = Wasmrt.global i "hp" in
+  let* ctop = Wasmrt.global i "ctop" in
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
   (* the codec's layouts, once *)
@@ -611,10 +618,14 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      tables again from their dump, compact; any failure leaves no valid
      tables (the next tick reloads) *)
   let maybe_reclaim () =
-    match Wasmrt.call reset [||] with
-    | Some top when top - !bottom > threshold () ->
+    (* the carried region's top, read from the global (no call) *)
+    match Wasmrt.global_get i ctop with
+    | -1 -> valid := false
+    | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in
         let ok =
+          (* the arena emptied first, as [reset] would *)
+          Wasmrt.global_set i hp top &&
           match Wasmrt.call dump [||] with
           | Some h -> (match decode c_sts h with Some facts -> load_facts facts | None -> false)
           | None -> false
@@ -622,8 +633,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
         incr reclaims;
         t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
         if not ok then valid := false
-    | Some _ -> ()
-    | None -> valid := false
+    | _ -> ()
   in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
     let facts : C.value list list list = Obj.obj x in
@@ -670,7 +680,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                | Some b -> Int32.to_int (String.get_int32_le b 0) | None -> -1) sts in
              let c0 = if fault then counts () else [] in
              let grew () = fault && List.exists2 (fun a b -> b > a) c0 (counts ()) in
-             let t0 = Unix.gettimeofday () in
+             let t0 = if prof then Unix.gettimeofday () else 0. in
              let r = tm 2 (fun () -> Wasmrt.call step [| at |]) in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              match r with
