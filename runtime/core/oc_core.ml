@@ -11830,11 +11830,12 @@ let apply_all src rs acc =
 (** val reads_own : rule list -> bool **)
 
 let reads_own rs =
+  let hs = heads rs in
   existsb (fun r ->
     existsb (fun l0 ->
       match l0 with
-      | LPos (x, _) -> mem0 x (heads rs)
-      | LNeg (x, _) -> mem0 x (heads rs)
+      | LPos (x, _) -> mem0 x hs
+      | LNeg (x, _) -> mem0 x hs
       | _ -> false) r.body)
     rs
 
