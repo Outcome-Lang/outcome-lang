@@ -461,3 +461,72 @@ Proof. intros []; reflexivity. Qed.
 
 Lemma row_cmp_decs : forall xs ys u w, decs xs = Some u -> decs ys = Some w -> row_cmp (GT xs) (GT ys) = vals_cmp u w.
 Proof. intros xs ys u w Du Dw. unfold row_cmp. rewrite Du, Dw. reflexivity. Qed.
+
+Ltac gm2 := repeat (progress (
+  cbn [seq step exec_basic nth_error as_t eval_bin bool_val set_val typeof vt_eqb
+       block_out bt_arity exec_load exec_store access_width option_map fst snd with_locals with_mem
+       mkval s_locals s_mem s_globals Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont
+       Nat.eqb Nat.leb Datatypes.length firstn mst upd List.app];
+  rewrite ?Nof4, ?wrap_wrap, ?wrap1, ?wrap0, ?rel_lt_c, ?eqz_c;
+  repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+  repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+Section Pass1.
+  Variables (M : wmodule) (ts : list gty) (minus : bool).
+  Hypothesis Hf : nth_error (wm_funcs M) 0 = Some GirWasm.alloc.
+  Hypothesis Hstr : nth_error (wm_funcs M) 1 = Some f_strcmp.
+  Hypothesis Hts : forallb flat_col ts = true.
+  Variables (m0 : mem) (hp buf : N) (g' : list val) (acc c : Z).
+  Hypothesis Hbuf : (hp <= buf)%N.
+
+  Definition buf_ok (Srcs : list Z) (P : list gv) (m : mem) (t : N) : Prop :=
+    arena (V32 (Z.of_N t) :: g') m t /\ t = (buf + 4 * N.of_nat (List.length Srcs))%N /\
+    List.length Srcs = List.length P /\
+    (forall i, (i < List.length Srcs)%nat -> GirWasm.ld (mem_bytes m) (buf + 4 * N.of_nat i) 4 = nth i Srcs 0) /\
+    (forall i, (i < List.length P)%nat ->
+       0 <= nth i Srcs 0 < 2 ^ 32 /\ rmem (mem_bytes m0) hp (YT ts) (Z.to_N (nth i Srcs 0)) (nth i P GU)) /\
+    same_below hp (mem_bytes m0) (mem_bytes m).
+
+  Definition inv1 (A B : list gv) (pa pb : Z) (Srcs : list Z) (P : list gv) (m : mem) (t : N) : Prop :=
+    0 <= pa < 2 ^ 32 /\ 0 <= pb < 2 ^ 32 /\
+    cells (rmem (mem_bytes m0) hp (YT ts)) (mem_bytes m0) hp (Z.to_N pa) A /\
+    cells (rmem (mem_bytes m0) hp (YT ts)) (mem_bytes m0) hp (Z.to_N pb) B /\
+    buf_ok Srcs P m t.
+
+  Definition exit_ok (A B : list gv) (Srcs : list Z) (P : list gv) (o : outcome) : Prop :=
+    exists rest' R x y kt r m t pa pb,
+      o = OBranch 1 (mst pa pb (Z.of_N buf) (Z.of_nat (List.length Srcs)) x y kt rest' r acc c (V32 (Z.of_N t) :: g') m) [] /\
+      buf_ok Srcs P m t /\ R = gm minus A B /\ 0 <= rest' < 2 ^ 32 /\
+      cells (rmem (mem_bytes m0) hp (YT ts)) (mem_bytes m0) hp (Z.to_N rest') R.
+
+  Lemma cells_nil : forall R m lim p, cells R m lim (Z.to_N p) [] -> 0 <= p -> p = 0.
+  Proof. intros R m lim p H Hp. cbn [cells] in H. lia. Qed.
+
+  (** A list ended: the rest of the result is a tail of an input, or nil. *)
+  Lemma exit_spec : forall F A B pa pb Srcs P m t x y kt rest r, inv1 A B pa pb Srcs P m t -> (A = [] \/ B = []) ->
+    exit_ok A B Srcs P (seq (step M (exec F M)) (body1 minus ts)
+      (mst pa pb (Z.of_N buf) (Z.of_nat (List.length Srcs)) x y kt rest r acc c (V32 (Z.of_N t) :: g') m) []).
+  Proof.
+    intros F A B pa pb Srcs P m t x y kt rest r [Pa [Pb [Ca [Cb Hb]]]] HAB.
+    unfold exit_ok, body1. rewrite seq_app. unfold pre1.
+    destruct A as [|xa A'].
+    - pose proof (cells_nil _ _ _ _ Ca ltac:(lia)) as ->.
+      destruct minus; gm2.
+      + exists 0, [], x, y, kt, r, m, t, 0, pb.
+        split; [reflexivity |]. split; [exact Hb |]. split; [reflexivity |].
+        split; [lia |]. reflexivity.
+      + assert (Wb : wrap I32 pb = pb) by (apply wrap_small; lia). gm2.
+        exists pb, B, x, y, kt, r, m, t, 0, pb.
+        split; [reflexivity |]. split; [exact Hb |]. split; [reflexivity |].
+        split; [lia |]. exact Cb.
+    - destruct HAB as [HA | ->]; [discriminate |].
+      pose proof (cells_nil _ _ _ _ Cb ltac:(lia)) as ->.
+      assert (Wa : wrap I32 pa = pa) by (apply wrap_small; lia).
+      destruct Ca as [Na Ca'].
+      assert (E0 : (pa =? 0) = false) by (apply Z.eqb_neq; lia).
+      gm2. rewrite E0. gm2.
+      exists pa, (xa :: A'), x, y, kt, r, m, t, pa, 0.
+      split; [reflexivity |]. split; [exact Hb |]. split; [rewrite gm_nil_r; reflexivity |].
+      split; [lia |]. split; [exact Na | exact Ca'].
+  Qed.
+End Pass1.
