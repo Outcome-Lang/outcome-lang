@@ -2166,9 +2166,25 @@ A key is followed only when the object has it exactly once, an index only when t
 array is that long, and the value found must be of the declared type: otherwise there is
 no `ask_data` fact, as for a flat field. A plain field `f` is the path `f`
 (`Json.json_get_at_flat`: read that way, it is the flat decoder). The body itself must
-still be an object. What a path finds is proved as for flat fields (`json_get_at_typed`,
-`json_get_at_spec`). Arrays as values (a list of findings) are not yet a column: name
-each element by its index.
+still be an object.
+
+An array becomes a list: `FIELD: list<T> from PATH[]`, each element the `T` itself, or
+`from PATH[] (p, q, ...)` with each element a tuple of what the paths `p`, `q`, ... find
+in it, `T` the tuple of their types (as written: `(str, int, bool)` is `(str, (int,
+bool))`, so the parts go along its right spine):
+
+```
+  reply json(
+    findings: list<(str, int, str)> from result.findings[] (category, message_id, rationale),
+    tags: list<str> from labels[]).
+```
+
+Every element must read, at its type, or the field gives nothing (and so no data fact);
+an empty array is the empty list. What a list field is, is proved too
+(`Json.shape_list_spec`: the array's elements in order, each the tuple its parts find),
+and the data fact's columns have their declared types (`json_get_at_typed`,
+`json_get_at_spec`). A program takes the list apart with `fold`, or `x in e` for one
+element per solution.
 
 The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
 except the fields from the contract alone:
@@ -2748,7 +2764,7 @@ a slower start.
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
-| JSON reply decoder (`json_get`, and `json_get_at` for fields read by path, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields or what their paths find, decodes every canonical encoding; plain paths are the flat decoder); `json_agrees.ml` compares both with Python's `json` on 20k random documents each, the second set nested |
+| JSON reply decoder (`json_get`, and `json_get_at` for fields read by path, scalars and lists of tuples, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields or what their paths find, each list the array's elements in order, decodes every canonical encoding; plain paths are the flat decoder); `json_agrees.ml` compares both with Python's `json` on 20k random documents per shape (flat, nested, lists) |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |

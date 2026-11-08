@@ -17500,6 +17500,10 @@ type jstep =
 
 type jpath = jstep list
 
+type jshape =
+| JScalar of ty
+| JList of (jpath * ty) list
+
 (** val jget : jpath -> json -> json option **)
 
 let rec jget p j =
@@ -17526,16 +17530,86 @@ let rec jget p j =
            | None -> None)
         | _ -> None))
 
-(** val json_paths : (jpath * ty) list -> json -> value list option **)
+(** val tuple_ty : ty list -> ty **)
+
+let rec tuple_ty = function
+| [] -> TUnit
+| t0 :: r -> (match r with
+              | [] -> t0
+              | _ :: _ -> TProd (t0, (tuple_ty r)))
+
+(** val tuple_val : value list -> value **)
+
+let rec tuple_val = function
+| [] -> VUnit
+| v :: r -> (match r with
+             | [] -> v
+             | _ :: _ -> VPair (v, (tuple_val r)))
+
+(** val shape_ty : jshape -> ty **)
+
+let shape_ty = function
+| JScalar t0 -> t0
+| JList parts -> TList (tuple_ty (map snd parts))
+
+(** val parts_val : (jpath * ty) list -> json -> value list option **)
+
+let rec parts_val parts e =
+  match parts with
+  | [] -> Some []
+  | p0 :: r ->
+    let (p, t0) = p0 in
+    (match jget p e with
+     | Some j' ->
+       (match jval t0 j' with
+        | Some v ->
+          (match parts_val r e with
+           | Some vs -> Some (v :: vs)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+
+(** val elems_val : (jpath * ty) list -> json list -> value list option **)
+
+let rec elems_val parts = function
+| [] -> Some []
+| e :: r ->
+  (match parts_val parts e with
+   | Some vs ->
+     (match elems_val parts r with
+      | Some ws0 -> Some ((tuple_val vs) :: ws0)
+      | None -> None)
+   | None -> None)
+
+(** val list_val : value list -> value **)
+
+let rec list_val = function
+| [] -> VNil
+| v :: r -> VCons (v, (list_val r))
+
+(** val shape_val : jshape -> json -> value option **)
+
+let shape_val sh j =
+  match sh with
+  | JScalar t0 -> jval t0 j
+  | JList parts ->
+    (match j with
+     | JArr l0 ->
+       (match elems_val parts l0 with
+        | Some vs -> Some (list_val vs)
+        | None -> None)
+     | _ -> None)
+
+(** val json_paths : (jpath * jshape) list -> json -> value list option **)
 
 let rec json_paths fs j =
   match fs with
   | [] -> Some []
   | p0 :: fs' ->
-    let (p, t0) = p0 in
+    let (p, sh) = p0 in
     (match jget p j with
      | Some j' ->
-       (match jval t0 j' with
+       (match shape_val sh j' with
         | Some v ->
           (match json_paths fs' j with
            | Some vs -> Some (v :: vs)
@@ -17543,7 +17617,7 @@ let rec json_paths fs j =
         | None -> None)
      | None -> None)
 
-(** val json_get_at : (jpath * ty) list -> string -> value list option **)
+(** val json_get_at : (jpath * jshape) list -> string -> value list option **)
 
 let json_get_at fs s =
   match jparse s with
@@ -18163,7 +18237,7 @@ let message_facts s rid c text =
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (jpath * ty) list)) list }
+                jsons : (string * (string * (jpath * jshape) list)) list }
 
 (** val last2 : value list -> ((value list * value) * value) option **)
 
@@ -18187,7 +18261,7 @@ let rec last2 = function
          | None -> None)))
 
 (** val json_facts :
-    (string * (string * (jpath * ty) list)) list -> string ->
+    (string * (string * (jpath * jshape) list)) list -> string ->
     Big_int_Z.big_int -> value list -> db **)
 
 let json_facts j name rid vs =
@@ -18235,8 +18309,8 @@ let json_facts j name rid vs =
   | None -> []
 
 (** val ext_facts :
-    (string * ty list) list -> (string * (string * (jpath * ty) list)) list
-    -> Big_int_Z.big_int -> string -> db **)
+    (string * ty list) list -> (string * (string * (jpath * jshape) list))
+    list -> Big_int_Z.big_int -> string -> db **)
 
 let ext_facts x j rid text =
   match decode x text with

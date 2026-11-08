@@ -4727,11 +4727,29 @@ type jstep =
 
 type jpath = jstep list
 
+type jshape =
+| JScalar of ty
+| JList of (jpath * ty) list
+
 val jget : jpath -> json -> json option
 
-val json_paths : (jpath * ty) list -> json -> value list option
+val tuple_ty : ty list -> ty
 
-val json_get_at : (jpath * ty) list -> string -> value list option
+val tuple_val : value list -> value
+
+val shape_ty : jshape -> ty
+
+val parts_val : (jpath * ty) list -> json -> value list option
+
+val elems_val : (jpath * ty) list -> json list -> value list option
+
+val list_val : value list -> value
+
+val shape_val : jshape -> json -> value option
+
+val json_paths : (jpath * jshape) list -> json -> value list option
+
+val json_get_at : (jpath * jshape) list -> string -> value list option
 
 val hexd : int -> char
 
@@ -4803,17 +4821,17 @@ val message_facts :
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (jpath * ty) list)) list }
+                jsons : (string * (string * (jpath * jshape) list)) list }
 
 val last2 : value list -> ((value list * value) * value) option
 
 val json_facts :
-  (string * (string * (jpath * ty) list)) list -> string -> Big_int_Z.big_int
-  -> value list -> db
+  (string * (string * (jpath * jshape) list)) list -> string ->
+  Big_int_Z.big_int -> value list -> db
 
 val ext_facts :
-  (string * ty list) list -> (string * (string * (jpath * ty) list)) list ->
-  Big_int_Z.big_int -> string -> db
+  (string * ty list) list -> (string * (string * (jpath * jshape) list)) list
+  -> Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
 

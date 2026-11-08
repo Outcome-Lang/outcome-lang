@@ -199,12 +199,17 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
-  nreply : ((string * sty * jstep list) list * pos) option;
-      (* [reply json(text: str, n: int from usage.total)]: a 2xx reply's JSON body
-         has these fields, each read at a path in the body (a plain field [f] at
-         [f]), which come in as NAME_data (theories/Json.v) *)
+  nreply : (jfield list * pos) option;
+      (* [reply json(text: str, n: int from usage.total, tags: list<str> from labels[])]:
+         a 2xx reply's JSON body has these fields, which come in as NAME_data
+         (theories/Json.v) *)
   npos : pos;
 }
+
+(* a field of a reply's JSON body: read at a path (a plain field [f] at [f]);
+   a list field reads an array there, each element by [jparts], paths into the
+   element ([[ [] ]]: the element itself), one per part of the element type *)
+and jfield = { jname : string; jty : sty; jpath : jstep list; jparts : jstep list list option }
 
 (* one step of a path into a JSON body: an object's key, or an array's index *)
 and jstep = JSKey of string | JSIdx of int

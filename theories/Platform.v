@@ -181,12 +181,12 @@ Definition message_facts (S : list (string * list ty)) (rid c : Z) (text : strin
     relations, about their own columns), and the replies to outbound
     requests whose bodies are JSON of a declared shape ([jsons]: the reply's
     relation, the relation of its data, and the data's fields, each the path
-    in the body it is read from and its type, [Json.jpath]). *)
+    in the body it is read from and its shape, [Json.jpath], [Json.jshape]). *)
 Record schema := {
   msgs : list (string * list ty);
   exts : list (string * list ty);
   contract : props;
-  jsons : list (string * (string * list (jpath * ty)))
+  jsons : list (string * (string * list (jpath * jshape)))
 }.
 
 (** A reply [name(rid, fields..., status, body)] whose status is 2xx and
@@ -200,7 +200,7 @@ Fixpoint last2 (vs : list value) : option (list value * value * value) :=
   | [] => None
   end.
 
-Definition json_facts (J : list (string * (string * list (jpath * ty)))) (name : string) (rid : Z) (vs : list value) : db :=
+Definition json_facts (J : list (string * (string * list (jpath * jshape)))) (name : string) (rid : Z) (vs : list value) : db :=
   match lookup J name, last2 vs with
   | Some (data, fs), Some (pre, VInt st, VStr body) =>
       if mem data platform_names || String.eqb data name || negb ((200 <=? st)%Z && (st <? 300)%Z) then []
@@ -210,7 +210,7 @@ Definition json_facts (J : list (string * (string * list (jpath * ty)))) (name :
 
 (** A port's message, decoded like a client's, as [name(rid, fields...)];
     a reply with JSON data, also the data ([json_facts]). *)
-Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (jpath * ty)))) (rid : Z) (text : string) : db :=
+Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (jpath * jshape)))) (rid : Z) (text : string) : db :=
   match decode X text with
   | Some (name, vs) => if mem name platform_names then [] else (name, VInt rid :: vs) :: json_facts J name rid vs
   | None => []

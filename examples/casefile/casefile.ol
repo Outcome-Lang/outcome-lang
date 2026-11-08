@@ -9,10 +9,11 @@
 // Cloudflare Access, checked by the Worker: the header x-ol-user.
 //
 // Lines of text extracted from a file (by a processor outside the program,
-// which posts them) can be sent to a model for a classification, which
-// comes back as a finding that a human accepts or rejects. The contract of
-// the request says what may leave (the posted text and nothing else), and a
-// property says when: never a line of a file marked sensitive.
+// which posts them) can be sent to a model, whose reply is a list of
+// findings (read from an array in its JSON body), each for a human to
+// accept or reject. The contract of the request says what may leave (the
+// posted text and nothing else), and a property says when: never a line of
+// a file marked sensitive.
 //
 //   ol build cloudflare examples/casefile/casefile.ol deploy/ --instances
 //
@@ -46,7 +47,7 @@ to net classify(id: int, file: str, text: str)
     form.value[key = "file"], form.value[key = "id"], form.value[key = "n"], form.value[key = "text"],
     header.name, header.value, request.method[path = "/classify"], request.method[path = "/mark"],
     request.method[path = "/ocr"], "POST", "x-ol-user"
-  reply json(category: str from result.labels[0].name).
+  reply json(findings: list<(str, int)> from result.findings[] (category, line)).
 
 // who is asking: the signed-in account, verified by the Worker
 view viewer(rid: int, user: str) {
@@ -100,9 +101,12 @@ next asked(rid, f, n) :- ask(rid, f, n, _).
 next asked(id, f, n) :- asked(id, f, n), not ask(id, _, _, _).
 response(rid, 200, "text/plain", "asked") :- ask(rid, _, _, _).
 
-// the reply: a finding the model proposes, for a human to decide
-next finding(id, f, n, c, "proposed", "model") :-
-  classify_data(_, id, _, _, c), asked(id, f, n), not finding(id, _, _, _, _, _).
+// the reply: the findings the model proposes (a list, one per element of the
+// body's array), each for a human to decide; a finding is named by the
+// request and its position in the list
+next finding(id * 100 + k, f, n, c, "proposed", "model") :-
+  classify_data(_, id, _, _, fs), asked(id, f, _), (k, c, n) in enumerate(fs), k >= 0, k < 100,
+  not finding(id * 100 + k, _, _, _, _, _).
 
 // POST /finding/ID/accepted or /finding/ID/rejected, by a viewer
 view decide(rid: int, id: int, status: str) {

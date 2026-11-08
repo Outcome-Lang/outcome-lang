@@ -1053,7 +1053,23 @@ let rec parse_decl s =
                   expect_sym s ":";
                   let t = parse_type s in
                   let p = if peek s = KW "from" then (advance s; path s) else [ JSKey f ] in
-                  (f, t, p))
+                  (* PATH[]: a list, each element itself; PATH[] (p, q): each
+                     element a tuple of what the paths find in it *)
+                  let parts =
+                    if peek s = SYM "[]" || (peek s = SYM "[" && peek2 s = SYM "]") then begin
+                      if peek s = SYM "[]" then advance s else (advance s; advance s);
+                      if peek s = SYM "(" then begin
+                        advance s;
+                        let ps = list_until s path ")" in
+                        expect_sym s ")";
+                        if ps = [] then error (pos s) "a list field's element paths: (key, key.key, ...)";
+                        Some ps
+                      end
+                      else Some [ [] ]
+                    end
+                    else None
+                  in
+                  { jname = f; jty = t; jpath = p; jparts = parts })
                 ")"
             in
             expect_sym s ")";

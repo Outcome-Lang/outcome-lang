@@ -86,7 +86,7 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
-  jsons : (string * (string * (C.jpath * C.ty) list)) list;
+  jsons : (string * (string * (C.jpath * C.jshape) list)) list;
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
@@ -3706,7 +3706,14 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
            Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
              (String.concat ", "
                 (List.map
-                   (fun (f, t, p) -> f ^ ": " ^ show_sty t ^ (if p = [ JSKey f ] then "" else " from " ^ show_jpath p))
+                   (fun jf ->
+                     jf.jname ^ ": " ^ show_sty jf.jty
+                     ^
+                     match jf.jparts with
+                     | None -> if jf.jpath = [ JSKey jf.jname ] then "" else " from " ^ show_jpath jf.jpath
+                     | Some ps ->
+                         " from " ^ show_jpath jf.jpath ^ "[]"
+                         ^ (match ps with [ [] ] -> "" | _ -> " (" ^ String.concat ", " (List.map show_jpath ps) ^ ")"))
                    fs))
              s)
   in
@@ -5271,7 +5278,7 @@ let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
           let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
           add nd.nname ("rid" :: free);
           add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
-          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun (f, _, _) -> f) fs)) nd.nreply
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun jf -> jf.jname) fs)) nd.nreply
       | DRoute (_, segs, form, n, _) ->
           add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
       | _ -> ())
@@ -5470,19 +5477,36 @@ let compile ?(file = "") (src : string) : program =
             @ (match n.nreply with
             | None -> []
             | Some (fs, rp) ->
-                let names = List.map (fun (f, _, _) -> f) fs in
+                let names = List.map (fun jf -> jf.jname) fs in
+                let scalar = function TyInt | TyStr | TyBool -> true | _ -> false in
+                (* the parts of an element type: along the right spine of its
+                   tuple, as (a, b, c) is (a, (b, c)) (Json.tuple_ty) *)
+                let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
                 List.iter
-                  (fun (f, t, _) ->
+                  (fun jf ->
+                    let f = jf.jname and t = jf.jty in
                     if f = "rid" || List.mem_assoc f free then
                       error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
-                    match t with
-                    | TyInt | TyStr | TyBool -> ()
-                    | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
+                    match (t, jf.jparts) with
+                    | (TyInt | TyStr | TyBool), None -> ()
+                    | (TyInt | TyStr | TyBool), Some _ ->
+                        error rp "%s is a %s, not a list: it is read at a path, not from an array ([])" f (show_sty t)
+                    | TyList _, None ->
+                        error rp "%s is a list: say which array it is read from, %s: %s from PATH[] (or PATH[] (key, key) for each element's parts)" f f (show_sty t)
+                    | TyList el, Some ps ->
+                        let parts = spine el in
+                        if not (List.for_all scalar parts) then
+                          error rp "a list field's elements are int, str, bool or tuples of them; %s is a %s" f (show_sty t);
+                        if List.length ps <> List.length parts then
+                          error rp "%s's elements are %s, %d part%s, but %d path%s into each element %s given" f (show_sty el)
+                            (List.length parts) (if List.length parts = 1 then "" else "s")
+                            (List.length ps) (if List.length ps = 1 then "" else "s") (if List.length ps = 1 then "is" else "are")
+                    | _ -> error rp "a reply's JSON fields are int, str, bool or lists of them; %s is a %s" f (show_sty t))
                   fs;
                 List.iteri
                   (fun i f -> if List.mem f (List.filteri (fun j _ -> j < i) names) then error rp "the reply names %s twice" f)
                   names;
-                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun (f, t, _) -> (f, t)) fs; rpos = rp }) ])
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun jf -> (jf.jname, jf.jty)) fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -5694,11 +5718,19 @@ let compile ?(file = "") (src : string) : program =
       (fun n ->
         match n.nreply with
         | Some (fs, _) ->
+            let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i) p in
+            let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
             Some
               ( n.nname ^ "_reply",
                 ( n.nname ^ "_data",
                   List.map
-                    (fun (_, t, p) -> (List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i) p, core_ty t))
+                    (fun jf ->
+                      ( core_path jf.jpath,
+                        match jf.jparts with
+                        | None -> C.JScalar (core_ty jf.jty)
+                        | Some ps ->
+                            let el = match jf.jty with TyList t -> t | t -> t in
+                            C.JList (List.map2 (fun p t -> (core_path p, core_ty t)) ps (spine el)) ))
                     fs ) )
         | None -> None)
       net_decls
