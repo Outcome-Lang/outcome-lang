@@ -750,3 +750,127 @@ Section MergeG.
     rewrite E2. exists mk2, pa1, pb1, kt1, r1. auto.
   Qed.
 End MergeG.
+
+Lemma elems_split : forall (R : N -> gv -> Prop) sz l1 l2 p, elems R sz p (l1 ++ l2) ->
+  elems R sz p l1 /\ elems R sz (p + N.of_nat (List.length l1) * sz)%N l2.
+Proof.
+  intros R sz. induction l1 as [|y l IH]; intros l2 p H; cbn [elems List.app List.length] in *.
+  - rewrite N.add_0_r. split; [exact I | exact H].
+  - destruct H as [Hy H]. destruct (IH l2 _ H) as [H1 H2]. split; [split; assumption |].
+    replace (p + N.of_nat (S (List.length l)) * sz)%N with (p + sz + N.of_nat (List.length l) * sz)%N by lia. exact H2.
+Qed.
+
+Definition SL (pa p pb n X d ea eb kt r tot Y eX sg c u : Z) : list val :=
+  [V32 pa; V32 p; V32 pb; V32 n; V32 X; V32 d; V32 ea; V32 eb; V32 kt; V64 r; V64 tot;
+   V32 Y; V32 eX; V32 sg; V32 c; V32 u].
+
+Lemma lt_eqz_c : forall c, (bool_val (eval_rel I64 RLtS (wrap I64 (cmp_int c)) (wrap I64 0))) =
+  V32 (match c with Lt => 1 | _ => 0 end).
+Proof. intros []; reflexivity. Qed.
+
+Section SortG.
+  Variables (M : wmodule) (te : gty) (cmpi : instr) (cmp : gv -> gv -> comparison).
+  Let szN := msize te.
+  Let sz := Z.of_N szN.
+  Hypothesis Hsz : (0 < szN)%N.
+  Hypothesis Hszb : (szN < 2 ^ 31)%N.
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+    0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
+    nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
+    rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
+    exists z, step M (exec F M) cmpi (mk_state L gs m) st =
+      ONormal (mk_state (upd L 8 (V32 z)) gs m) (V64 (wrap I64 (cmp_int (cmp x y))) :: st).
+  Hypothesis Hreloc : forall m0 m1 hp lim1 src dst v, same_below hp m0 m1 -> (hp <= lim1)%N ->
+    rmem m0 hp te src v -> (forall j, (j < szN)%N -> (src + j < hp)%N -> m1 (dst + j)%N = m0 (src + j)%N) ->
+    (dst + szN <= lim1)%N -> rmem m1 lim1 te dst v.
+  Variables (m0 : N -> byte) (hp0 : N) (gs : list val) (pg T : N).
+  Hypothesis HT : (T <= pg * page_size)%N.
+  Hypothesis HT32 : (T < 2 ^ 32)%N.
+  Hypothesis Hh0T : (hp0 <= T)%N.
+
+  Let G mk := good te m0 hp0 mk.
+
+  (** Two adjacent rows of X compared by the block, from locals 0 and 2. *)
+  Lemma cmp_adj : forall F mk X pre x y rest L,
+    elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: y :: rest) -> same_below hp0 m0 (mem_bytes mk) ->
+    mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: y :: rest)) * sz <= Z.of_N T ->
+    (N.to_nat T < F)%nat ->
+    nth_error L 0 = Some (V32 (X + Z.of_nat (List.length pre) * sz)) ->
+    nth_error L 2 = Some (V32 (X + Z.of_nat (S (List.length pre)) * sz)) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
+    exists z, step M (exec F M) cmpi (mk_state L gs mk) [] =
+      ONormal (mk_state (upd L 8 (V32 z)) gs mk) [V64 (wrap I64 (cmp_int (cmp x y)))].
+  Proof.
+    intros F mk X pre x y rest L He Sb Pg HX Ht HF L0 L2 L8.
+    rewrite length_app in Ht. cbn [List.length] in Ht.
+    destruct (elems_split _ _ pre (x :: y :: rest) _ He) as [_ [Rx [Ry _]]].
+    assert (Hpre : (0 <= Z.of_nat (List.length pre) * sz)) by (unfold sz; nia).
+    apply (Hcmp F mk T L gs [] (X + Z.of_nat (List.length pre) * sz) (X + Z.of_nat (S (List.length pre)) * sz) x y HF ltac:(unfold mem_size; rewrite Pg; exact HT) HT32
+             ltac:(unfold sz in *; nia) ltac:(unfold sz in *; nia) L0 L2 L8).
+    - apply (good_rmem te Hreloc m0 hp0); [exact Sb | | exact Hh0T | unfold sz in *; nia].
+      replace (Z.to_N (X + Z.of_nat (List.length pre) * sz)) with (Z.to_N X + N.of_nat (List.length pre) * szN)%N
+        by (unfold sz in *; nia). exact Rx.
+    - apply (good_rmem te Hreloc m0 hp0); [exact Sb | | exact Hh0T | unfold sz in *; nia].
+      replace (Z.to_N (X + Z.of_nat (S (List.length pre)) * sz)) with (Z.to_N X + N.of_nat (List.length pre) * szN + szN)%N
+        by (unfold sz in *; nia). exact Ry.
+  Qed.
+
+  Ltac gs6 := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_bin bool_val set_val typeof vt_eqb
+         block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app Z.eqb upd andb with_mem
+         Nat.eqb Nat.leb Datatypes.length firstn mem_bytes mem_pages];
+    try unfold with_locals, with_mem; cbn [s_locals s_globals s_mem mem_bytes mem_pages];
+    rewrite ?wrap_wrap, ?wrap1, ?wrap0, ?lt_eqz_c, ?rel_lt_c, ?rel_eq;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : (_ =? _) = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  (** The run scan, cursor in local 6. *)
+  Lemma scan6_loop : forall rr F mk pre x X pa p pb n d eb kt r tot Y sg c u,
+    elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: rr) -> same_below hp0 m0 (mem_bytes mk) ->
+    mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: rr)) * sz <= Z.of_N T ->
+    (List.length rr + N.to_nat T < F)%nat ->
+    exists pa' pb' kt',
+      step M (exec F M) (ILoop None (scan sz cmpi 6))
+        (mk_state (SL pa p pb n X d (X + Z.of_nat (S (List.length pre)) * sz) eb kt r tot Y
+                     (X + Z.of_nat (List.length (pre ++ x :: rr)) * sz) sg c u) gs mk) [] =
+      OBranch 0 (mk_state (SL pa' p pb' n X d (X + Z.of_nat (S (List.length pre) + runlen cmp x rr) * sz) eb kt' r tot Y
+                     (X + Z.of_nat (List.length (pre ++ x :: rr)) * sz) sg c u) gs mk) [].
+  Proof.
+    induction rr as [|y rr IH]; intros F mk pre x X pa p pb n d eb kt r tot Y sg c u He Sb Pg HX Ht HF.
+    - set (q := X + Z.of_nat (S (List.length pre)) * sz).
+      assert (Eqe : X + Z.of_nat (List.length (pre ++ [x])) * sz = q)
+        by (unfold q; rewrite length_app; cbn [List.length]; f_equal; f_equal; lia).
+      rewrite Eqe. cbn [runlen]. rewrite Nat.add_0_r. fold q.
+      assert (Wq : wrap I32 q = q) by (apply wrap_small; unfold q, sz in *; rewrite Eqe in Ht; nia).
+      assert (Qq : (q =? q) = true) by (apply Z.eqb_refl).
+      exists pa, pb, kt. unfold SL. cbn [step]. unfold scan. gs6. reflexivity.
+    - set (q := X + Z.of_nat (S (List.length pre)) * sz) in *.
+      set (eX := X + Z.of_nat (List.length (pre ++ x :: y :: rr)) * sz) in *.
+      assert (Lq : q + sz <= eX) by (unfold q, eX; rewrite length_app; cbn [List.length]; unfold sz in *; nia).
+      assert (Hq0 : Z.of_N hp0 + sz <= q) by (unfold q; unfold sz in *; nia).
+      assert (Wq : wrap I32 q = q) by (apply wrap_small; unfold sz in *; lia).
+      assert (WeX : wrap I32 eX = eX) by (apply wrap_small; unfold sz in *; lia).
+      assert (Wsz : wrap I32 sz = sz) by (apply wrap_small; unfold sz in *; lia).
+      assert (Wq1 : wrap I32 (q - sz) = q - sz) by (apply wrap_small; unfold sz in *; lia).
+      assert (Wq2 : wrap I32 (q + sz) = q + sz) by (apply wrap_small; unfold sz in *; lia).
+      assert (Nq : (q =? eX) = false) by (apply Z.eqb_neq; unfold sz in *; lia).
+      destruct (cmp_adj F mk X pre x y rr (SL (q - sz) p q n X d q eb kt r tot Y eX sg c u) He Sb Pg HX Ht ltac:(lia)
+                  ltac:(cbn; f_equal; f_equal; unfold q; lia) eq_refl ltac:(eexists; reflexivity)) as [z E].
+      unfold SL in E |- *. cbn [upd] in E.
+      cbn [step]. unfold scan. gs6. unfold with_locals; cbn [s_locals s_globals s_mem]. rewrite E. gs6.
+      destruct (cmp x y) eqn:Ec; gs6.
+      + cbn [runlen]. rewrite Ec. rewrite Nat.add_0_r. eexists _, _, _. reflexivity.
+      + destruct F as [|F0]; [lia |]. rewrite exec_S. cbn [seq].
+        destruct (IH F0 mk (pre ++ [x]) y X (q - sz) p q n d eb z r tot Y sg c u
+                    ltac:(rewrite <- app_assoc; exact He) Sb Pg HX ltac:(rewrite <- app_assoc; exact Ht) ltac:(cbn [List.length] in HF; lia))
+          as [pa' [pb' [kt' E2]]].
+        rewrite <- app_assoc in E2. cbn [List.app] in E2. unfold SL in E2.
+        replace (X + Z.of_nat (S (List.length (pre ++ [x]))) * sz) with (q + sz) in E2
+          by (unfold q; rewrite length_app; cbn [List.length]; lia).
+        fold eX in E2. unfold scan in E2. rewrite E2. cbn [runlen]. rewrite Ec.
+        replace (S (List.length pre) + S (runlen cmp y rr))%nat with (S (List.length (pre ++ [x])) + runlen cmp y rr)%nat
+          by (rewrite length_app; cbn [List.length]; lia).
+        eexists _, _, _. reflexivity.
+      + cbn [runlen]. rewrite Ec. rewrite Nat.add_0_r. eexists _, _, _. reflexivity.
+  Qed.
+End SortG.
