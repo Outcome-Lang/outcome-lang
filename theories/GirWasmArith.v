@@ -426,7 +426,7 @@ Proof.
     D1 D2 D3 D4 D5 D6 D7 D8 D9 D10 Hks Ht Hx Hy Hr Hm Rm Ha HP; cbn [mod_code] in Hc; try discriminate.
   - destruct (nth_error ks i) as [k|] eqn:Ek; [| discriminate]. injection Hc as <-.
     destruct (Ha i k Ek) as [x [Ev [Rx Hk]]]. destruct Ht as [zt Ht0].
-    cbn [app]. apply leaf_ok with (zt := zt) (x := x); try assumption.
+    cbn [app]. apply leaf_ok with (zt := zt) (x := x) (m := m); try assumption.
     apply HP; [| cbn [teval]; exact Ev].
     eapply chg_setl; [left; reflexivity | exact Ht0 | reflexivity].
   - destruct (mod_code ks km kt kx ky kr t1) as [ca|] eqn:E1; [| discriminate].
@@ -457,13 +457,13 @@ Proof.
       * cbn [teval]. rewrite Ea, Eb. reflexivity.
     + (* - *)
       cbn [app]. eapply wp_bin64; [cbn [eval_bin]; reflexivity |].
-      rewrite (wrap64_small (ra mod m)), (wrap64_small (rb mod m)) by lia.
+      rewrite (wrap64_small (ra mod m)), (wrap64_small (rb mod m)), wrap_wrap by lia.
       apply neg_fix_ok with (zt := zt) (m := m); try assumption; [lia |].
       rewrite <- Zminus_mod. apply HP.
       * apply chg_trans with (s2 := s2); [exact C2 |]. eapply chg_setl; [left; reflexivity | exact Ht2 | reflexivity].
       * cbn [teval]. rewrite Ea, Eb. reflexivity.
     + (* * *)
-      apply mul_mod_ok; try assumption.
+      apply mul_mod_ok with (m := m); try assumption.
       * exists zt. exact Ht2.
       * exact (chg_is64 _ _ _ _ C2 Hx).
       * exact (chg_is64 _ _ _ _ C2 Hy).
@@ -494,7 +494,7 @@ Proof.
 Qed.
 
 Lemma nth_fresh4 : forall (L x : list vt) i, (i < 4)%nat ->
-  nth_error ((((L ++ [I64]) ++ [I64]) ++ [I64]) ++ [I64] ++ x) (length L + i) = Some I64.
+  nth_error (((((L ++ [I64]) ++ [I64]) ++ [I64]) ++ [I64]) ++ x) (length L + i) = Some I64.
 Proof.
   intros L x i H. rewrite <- !app_assoc. rewrite nth_error_app2 by lia.
   replace (length L + i - length L)%nat with i by lia. destruct i as [|[|[|[|i]]]]; try reflexivity; lia.
@@ -511,8 +511,9 @@ Proof.
   { split; [exists [I64; I64; I64; I64]; cbn [c_locals]; rewrite <- !app_assoc; reflexivity |].
     split; exists []; cbn; rewrite app_nil_r; reflexivity. }
   intros M run s st vs cE [[x Ex] _] Ht Hks Ha. cbn [c_locals] in Ex.
-  assert (H64 : forall i, (i < 4)%nat -> is64 s (n + i)).
-  { intros i Hi. apply is64_of. rewrite Ht, Ex. apply nth_fresh4. exact Hi. }
+  assert (H64 : forall k, (n <= k < n + 4)%nat -> is64 s k).
+  { intros k Hk. replace k with (n + (k - n))%nat by lia.
+    apply is64_of. rewrite Ht, Ex. apply nth_fresh4. lia. }
   rewrite Forall_forall in Hks.
   assert (Hkm : (km < n)%nat) by (apply Hks; eapply nth_error_In; exact Ej).
   destruct (Ha j km Ej) as [m [Ev [Rm Hm]]].
@@ -526,11 +527,8 @@ Proof.
   rewrite (wrap64_small m) in Hm by lia.
   rewrite <- (app_nil_r code0).
   apply (mod_code_ok _ _ _ _ _ _ _ _ E M run s st vs m); try lia; try assumption.
+  all: try (match goal with H : forall k, _ -> is64 _ k |- is64 _ _ => apply H; lia end).
   - intros k Hk. specialize (Hks k Hk). cbn. lia.
-  - replace n with (n + 0)%nat by lia. apply H64. lia.
-  - apply H64. lia.
-  - replace (S (n + 1)) with (n + 2)%nat by lia. apply H64. lia.
-  - replace (S (S (n + 1))) with (n + 3)%nat by lia. apply H64. lia.
   - intros s' r C Er. apply wp_nil.
     destruct C as [T [G [Mm L]]].
     split; [exact T | split; [exact G | split; [exact Mm |]]].
@@ -547,7 +545,11 @@ Lemma tmpl_code_mod : forall ks o a b j c code c', mod_form o a b = Some j ->
   tmpl_code ks (CBin o a b) c = Some (code, c') -> tsim ks (CBin o a b) c code c'.
 Proof.
   intros ks o a b j c code c' Hf H. cbn [tmpl_code] in H. rewrite Hf in H.
-  destruct o; try discriminate. destruct b; try discriminate. unfold mod_form in Hf.
+  unfold mod_form in Hf. destruct o; try discriminate. destruct b; try discriminate.
   destruct (ring_tmpl a && has_mul a); [injection Hf as <- | discriminate].
   exact (mod_tmpl_tsim _ _ _ _ _ _ H).
 Qed.
+
+Print Assumptions mod_code_ok.
+Print Assumptions mod_tmpl_tsim.
+Print Assumptions tmpl_code_mod.
