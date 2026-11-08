@@ -54,6 +54,8 @@ for n in names:
         r = a.get(lbl, [None])[0]
         if r is None:
             return "exit %s" % a.get(lbl + "_exit", ["?"])[0]
+        if lbl.startswith("w") and r["compiled"] != "yes":
+            return "- (refused)"
         ok = r["digest"] == d["digest"] and lbl + "_exit" not in a
         return f"{'agree' if ok else 'DIFFER'} ({r['gen']}/{r['events']} gen, {r['checked']} checked)"
 
@@ -95,5 +97,7 @@ if refusals:
         if os.path.exists(dp):
             txt = open(dp, encoding="utf-8", errors="replace").read()
             sec = txt.split("== " + lbl)[1].split("\n== ")[0] if ("== " + lbl) in txt else ""
-            for l in [x for x in sec.splitlines() if x.startswith("diag")][:8]:
+            keep = [x for x in sec.splitlines()
+                    if x.startswith("diag") and ("MISSING" in x or "smallest refused" in x or "refused:" in x or "REFUSED" in x or "part " in x)]
+            for l in keep[:12]:
                 print("    " + l[:300])
