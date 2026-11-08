@@ -70,3 +70,39 @@ val read : inst -> int -> int -> string option
 
 val write : inst -> int -> string -> bool
 (** [write i pos s]: writes [s] at [pos]; false (nothing written) if it would not fit. *)
+
+(** {2 The carried step's fast path (no OCaml allocation)} *)
+
+val call1_i32 : func -> int -> int
+(** [call1_i32 f x] for a function of type (i32) -> i32 (any other gives
+    -1): its result as an unsigned 32-bit value, or -1 if it trapped or
+    failed (a bail, as [call]'s [None]). *)
+
+type glob
+(** An exported mutable i32 global of an instance. *)
+
+val global : inst -> string -> (glob, string) result
+(** The export [name], which must be a mutable i32 global. *)
+
+val global_get : inst -> glob -> int
+(** Its value, unsigned (0 .. 2^32-1); -1 if the instance was freed. *)
+
+val global_set : inst -> glob -> int -> bool
+(** Sets it to the int's low 32 bits; false if that failed. *)
+
+val mem_reserve : inst -> int -> bool
+(** [mem_reserve i top]: the memory holds at least [top] bytes, grown by
+    whole pages if needed (as the modules' [alloc] grows it); false if
+    [top] is 2^32 or more or the memory cannot grow that far. *)
+
+val view_ok : inst -> view -> bool
+(** The view still is the memory (no memory.grow since it was taken): it
+    may be used again instead of a new [view]. *)
+
+val view_blit : view -> int -> string -> bool
+(** [view_blit v pos s]: writes [s] at [pos] of any byte view; false
+    (nothing written) if it would not fit. *)
+
+val view_sub : view -> int -> int -> string
+(** [view_sub v pos len]: a copy of [pos, pos+len) of a byte view (""
+    when out of range: callers check the range first). *)
