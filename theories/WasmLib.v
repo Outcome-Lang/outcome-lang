@@ -17,132 +17,11 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows.
+From OC Require GirWasmProof.
 Import ListNotations.
 
 Local Open Scope Z_scope.
-
-(** ** Generic facts *)
-
-(** A [call_spec] that holds from some fuel on holds for every fuel: below
-    it the call either runs out of fuel or has the same outcome. *)
-Lemma call_spec_fuel : forall M k s st0 st hp rt r N,
-  (forall F, (N <= F)%nat -> call_spec (step M (exec F M) (ICall k) s st0) s st hp rt r) ->
-  forall F, call_spec (step M (exec F M) (ICall k) s st0) s st hp rt r.
-Proof.
-  intros M k s st0 st hp rt r N H F.
-  destruct (Nat.le_gt_cases N F) as [L|L]; [apply H; exact L |].
-  destruct (step M (exec F M) (ICall k) s st0) eqn:E; try exact I;
-    rewrite <- E, <- (step_mono F N) by (lia || (rewrite E; discriminate)); apply H; lia.
-Qed.
-
-Lemma lib_prefix_alloc : forall L M, lib_prefix GirWasm.alloc L M -> nth_error (wm_funcs M) 0 = Some GirWasm.alloc.
-Proof. intros L M [r E]. rewrite E. reflexivity. Qed.
-
-Lemma lib_prefix_funcs : forall L M i f, lib_prefix GirWasm.alloc L M ->
-  nth_error (pl_funcs L) i = Some f -> nth_error (wm_funcs M) (S i) = Some f.
-Proof.
-  intros L M i f [r E] H. rewrite E. cbn [nth_error]. rewrite nth_error_app1; [exact H |].
-  apply nth_error_Some. congruence.
-Qed.
-
-Lemma read_bytes_spec : forall f bs a,
-  (forall j, (j < List.length bs)%nat -> f (a + N.of_nat j)%N = nth j bs x00) ->
-  read_bytes f a (List.length bs) = bs.
-Proof.
-  induction bs as [|b bs IH]; intros a H; cbn [List.length read_bytes]; [reflexivity |].
-  f_equal.
-  - specialize (H 0%nat ltac:(cbn; lia)). rewrite N.add_0_r in H. exact H.
-  - apply IH. intros j Hj. change (nth j bs x00) with (nth (S j) (b :: bs) x00). rewrite <- H by (cbn; lia). f_equal. lia.
-Qed.
-
-Lemma read_bytes_nth : forall f bs a j, read_bytes f a (List.length bs) = bs ->
-  (j < List.length bs)%nat -> f (a + N.of_nat j)%N = nth j bs x00.
-Proof.
-  induction bs as [|b bs IH]; intros a j H Hj; cbn [List.length read_bytes] in *; [lia |].
-  injection H as H1 H2. destruct j as [|j].
-  - rewrite N.add_0_r. exact H1.
-  - replace (a + N.of_nat (S j))%N with (N.succ a + N.of_nat j)%N by lia.
-    cbn [nth]. apply IH; [exact H2 | lia].
-Qed.
-
-Lemma str_bytes_lbs : forall s, str_bytes s = list_byte_of_string s.
-Proof. reflexivity. Qed.
-
-(** A string laid out below the arena top is at [bytes_at]. *)
-Lemma str_at_bytes : forall m lim p s, (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
-  str_at (mem_bytes m) lim p s -> bytes_at m (Z.of_N p) (list_byte_of_string s).
-Proof.
-  intros m lim p s Hl H32 [Hin Hr]. unfold inb in Hin.
-  pose proof (list_byte_of_string_length s) as E.
-  unfold bytes_at. rewrite E. repeat split; try lia.
-  intros j Hj. rewrite N2Z.id. apply read_bytes_nth; [| lia].
-  rewrite E. exact Hr.
-Qed.
-
-Lemma bytes_str_at : forall m p s lim, bytes_at m p (list_byte_of_string s) ->
-  p + Z.of_nat (String.length s) <= Z.of_N lim ->
-  str_at (mem_bytes m) lim (Z.to_N p) s.
-Proof.
-  intros m p s lim [H0 [H1 [H2 H3]]] Hl.
-  pose proof (list_byte_of_string_length s) as E.
-  split.
-  - unfold inb. lia.
-  - rewrite <- E. apply read_bytes_spec. exact H3.
-Qed.
-
-(** The arena after a primitive that returns with top [hp']. *)
-Lemma arena_after : forall hp hp' g' m', 8 <= hp -> hp <= hp' -> hp' <= Z.of_N (mem_size m') -> hp' < 2 ^ 32 ->
-  (mem_pages m' <= max_pages)%N -> arena (V32 hp' :: g') m' (Z.to_N hp').
-Proof.
-  intros hp hp' g' m' H8 Hle Hsz H32 Hpg. exists g'. rewrite Z2N.id by lia.
-  repeat split; try lia; exact Hpg.
-Qed.
-
-Lemma same_below_agree : forall hp m m', agree_below (Z.to_N (Z.of_N hp)) m m' ->
-  same_below hp (mem_bytes m) (mem_bytes m').
-Proof. intros hp m m' [A _] x Hx. rewrite N2Z.id in A. apply A. exact Hx. Qed.
-
-Lemma length_append : forall a b, String.length (a ++ b) = (String.length a + String.length b)%nat.
-Proof. induction a as [|c a IH]; intros b; cbn; [reflexivity | rewrite IH; reflexivity]. Qed.
-
-(** Arguments by their types. *)
-Lemma rflats1 : forall m lim t ws vs, rflats m lim [t] ws vs ->
-  exists v, vs = [v] /\ rflat m lim t ws v.
-Proof.
-  intros m lim t ws [|v [|v' vs]]; cbn [rflats]; try tauto.
-  intros [A B]. exists v. split; [reflexivity |].
-  rewrite <- (firstn_skipn (List.length (flat t)) ws), B, app_nil_r. exact A.
-Qed.
-
-Lemma rflats2 : forall m lim t1 t2 ws vs, rflats m lim [t1; t2] ws vs ->
-  exists w1 w2 v1 v2, ws = w1 ++ w2 /\ vs = [v1; v2] /\ rflat m lim t1 w1 v1 /\ rflat m lim t2 w2 v2.
-Proof.
-  intros m lim t1 t2 ws [|v1 [|v2 [|v3 vs]]]; cbn [rflats]; try tauto.
-  intros [A [B C]]. do 4 eexists. split; [| split; [reflexivity | split; [exact A | exact B]]].
-  rewrite <- (firstn_skipn (List.length (flat t1)) ws) at 1. f_equal.
-  rewrite <- (firstn_skipn (List.length (flat t2)) (skipn _ ws)) at 1. rewrite C, app_nil_r. reflexivity.
-Qed.
-
-Lemma rflat_YS : forall m lim ws v, rflat m lim YS ws v ->
-  exists p s, ws = [V32 p; V32 (Z.of_nat (String.length s))] /\ v = GS s /\ 0 <= p < 2 ^ 32 /\ str_at m lim (Z.to_N p) s.
-Proof.
-  intros m lim [|[p|] [|[n|] [|]]] [] H; cbn [rflat] in H; try contradiction.
-  destruct H as [P [-> S]]. exists p, s. auto.
-Qed.
-
-Lemma rflat_YI : forall m lim ws v, rflat m lim YI ws v ->
-  exists n, ws = [V64 (wrap I64 n)] /\ v = GI n /\ in_range n = true.
-Proof.
-  intros m lim ws v H. destruct ws as [|[z0|z] [|]]; destruct v; cbn [rflat] in H; try contradiction.
-  destruct H as [R E]. subst. eexists. eauto.
-Qed.
-
-Lemma in_range_62 : forall z, in_range z = true -> - 2 ^ 62 <= z < 2 ^ 62.
-Proof.
-  intros z Rz. unfold in_range, int_min, int_max in Rz. apply andb_true_iff in Rz as [R1 R2].
-  apply Z.leb_le in R1, R2. lia.
-Qed.
 
 (** ** String concatenation ([PBin OConcat] on [YS], [YS]) *)
 
@@ -223,27 +102,193 @@ Proof.
       [rewrite Et | rewrite Eo]; discriminate.
 Qed.
 
+(** ** Row comparison and equality ([PRowCmp], [PRowEq]) on records of flat
+    fields, and string equality ([PBin OEq] on [YS]) *)
+
+Ltac enter_call Hk :=
+  cbn [step]; rewrite Hk;
+  cbn [fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
+       List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem];
+  change (wrap I32 0) with 0; rewrite ?exec_S.
+
+Ltac call_done :=
+  cbn [seq call_out Datatypes.length Nat.eqb List.app skipn s_locals s_globals s_mem]; reflexivity.
+
+(** The flat values of the result, the arena unchanged. *)
+Lemma call_spec_same : forall s st hp rt v res,
+  arena (s_globals s) (s_mem s) hp -> rflat (mem_bytes (s_mem s)) hp rt res v ->
+  call_spec (ONormal (mk_state (s_locals s) (s_globals s) (s_mem s)) (rev res ++ st)) s st hp rt (Some v).
+Proof.
+  intros s st hp rt v res Har Hr. cbn [call_spec]. exists v, hp, res.
+  cbn [s_locals s_globals s_mem].
+  split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+  split; [exact Har |]. split; [lia |]. split; [intros x _; reflexivity | exact Hr].
+Qed.
+
+Definition f_rowcmp_g (ts : list gty) : func := mk_func [I32; I32] [I64] [I32] [cmpb 1 0 1 2 ts].
+Definition f_roweq_g (ts : list gty) : func := mk_func [I32; I32] [I32] [I32] [cmpb 1 0 1 2 ts; IEqz I64].
+
+Section RowCall.
+  Variables (L : prim_lib) (ts : list gty).
+  Hypothesis Hl : nth_error (pl_funcs L) 0 = Some f_strcmp.
+  Hypothesis Hts : forallb flat_col ts = true.
+
+  (** Calling either function on two records below the arena top. *)
+  Lemma row_call : forall (iseq : bool) M k s st hp pa pb x y,
+    lib_prefix GirWasm.alloc L M ->
+    nth_error (wm_funcs M) k = Some (if iseq then f_roweq_g ts else f_rowcmp_g ts) ->
+    arena (s_globals s) (s_mem s) hp ->
+    0 <= pa < 2 ^ 32 -> flds (rmem (mem_bytes (s_mem s)) hp) ts (Z.to_N pa) 0 x ->
+    0 <= pb < 2 ^ 32 -> flds (rmem (mem_bytes (s_mem s)) hp) ts (Z.to_N pb) 0 y ->
+    exists u w, decs x = Some u /\ decs y = Some w /\
+      forall F, (N.to_nat hp + 3 <= F)%nat ->
+      step M (exec F M) (ICall k) s (V32 pb :: V32 pa :: st) =
+      ONormal (mk_state (s_locals s) (s_globals s) (s_mem s))
+        ((if iseq then V32 (if vals_eqb u w then 1 else 0) else V64 (wrap I64 (cmp_int (vals_cmp u w)))) :: st).
+  Proof.
+    intros iseq M k s st hp pa pb x y Hpre Hk Har Pa Fx Pb Fy.
+    pose proof (lib_prefix_funcs L M 0 f_strcmp Hpre Hl) as Hstr.
+    pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+    destruct s as [locs gs m]. cbn [s_globals s_mem s_locals] in *.
+    assert (Hlok : lok 0 1 2 pa pb [V32 pa; V32 pb; V32 0])
+      by (split; [reflexivity | split; [reflexivity | eexists; reflexivity]]).
+    destruct (cmpb_spec M 1 0 1 2 (N.to_nat hp + 1) Hstr ltac:(lia) ltac:(lia) pa pb m gs hp Pa Pb Hle H32
+                ltac:(lia) ts _ x y [] Hlok Hts Fx Fy) as [u [w [z0 [Du [Dw _]]]]].
+    exists u, w. split; [exact Du | split; [exact Dw |]].
+    intros F HF. destruct F as [|[|F]]; try lia.
+    destruct (cmpb_spec M 1 0 1 2 F Hstr ltac:(lia) ltac:(lia) pa pb m gs hp Pa Pb Hle H32
+                ltac:(lia) ts _ x y [] Hlok Hts Fx Fy) as [u' [w' [z [Du' [Dw' E]]]]].
+    rewrite Du in Du'. rewrite Dw in Dw'. injection Du' as <-. injection Dw' as <-.
+    destruct iseq; unfold f_roweq_g, f_rowcmp_g in Hk; enter_call Hk; cbn [seq]; rewrite E.
+    - cbn [seq step exec_basic as_t]. rewrite vals_eqb_cmp.
+      destruct (vals_cmp u w); call_done.
+    - call_done.
+  Qed.
+End RowCall.
+
+Theorem rowcmp_inst : forall L ts n, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb flat_col ts = true ->
+  inst_ok GirWasm.alloc L (PRowCmp n) [YT ts; YT ts] YI (f_rowcmp_g ts).
+Proof.
+  intros L ts n Hl Hts. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
+  destruct (rflat_YT _ _ _ _ _ A1) as [pa [x [-> [-> [Pa Fx]]]]].
+  destruct (rflat_YT _ _ _ _ _ A2) as [pb [y [-> [-> [Pb Fy]]]]].
+  destruct (row_call L ts Hl Hts false M k s st hp pa pb x y Hpre Hk Har Pa Fx Pb Fy) as [u [w [Du [Dw E]]]].
+  cbn [rev List.app].
+  change (prim_sem (PRowCmp n) [GT x; GT y])
+    with (match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end).
+  rewrite Du, Dw. split.
+  - apply call_spec_fuel with (N := (N.to_nat hp + 3)%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (cmp_int (vals_cmp u w)))] Har).
+    cbn [rflat]. split; [apply cmp_int_range | reflexivity].
+  - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
+Qed.
+
+Theorem roweq_inst : forall L ts, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb flat_col ts = true ->
+  inst_ok GirWasm.alloc L PRowEq [YT ts; YT ts] YB (f_roweq_g ts).
+Proof.
+  intros L ts Hl Hts. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
+  destruct (rflat_YT _ _ _ _ _ A1) as [pa [x [-> [-> [Pa Fx]]]]].
+  destruct (rflat_YT _ _ _ _ _ A2) as [pb [y [-> [-> [Pb Fy]]]]].
+  destruct (row_call L ts Hl Hts true M k s st hp pa pb x y Hpre Hk Har Pa Fx Pb Fy) as [u [w [Du [Dw E]]]].
+  cbn [rev List.app].
+  change (prim_sem PRowEq [GT x; GT y])
+    with (match decs x, decs y with Some u, Some w => Some (GB (vals_eqb u w)) | _, _ => None end).
+  rewrite Du, Dw. split.
+  - apply call_spec_fuel with (N := (N.to_nat hp + 3)%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YB _ [V32 (if vals_eqb u w then 1 else 0)] Har).
+    cbn [rflat]. reflexivity.
+  - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
+Qed.
+
+(** String equality: [f_strcmp], then whether it is 0. *)
+Definition f_streq : func :=
+  mk_func [I32; I32; I32; I32] [I32] [] [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32].
+
+Theorem streq_inst : forall L, nth_error (pl_funcs L) 0 = Some f_strcmp ->
+  inst_ok GirWasm.alloc L (PBin OEq) [YS; YS] YB f_streq.
+Proof.
+  intros L Hl. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  pose proof (lib_prefix_funcs L M 0 f_strcmp Hpre Hl) as Hstr.
+  destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
+  destruct (rflat_YS _ _ _ _ A1) as [pa [a [-> [-> [Pa Sa]]]]].
+  destruct (rflat_YS _ _ _ _ A2) as [pb [b [-> [-> [Pb Sb]]]]].
+  pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Ha : bytes_at (s_mem s) pa (list_byte_of_string a)).
+  { rewrite <- (Z2N.id pa) by lia. apply (str_at_bytes _ hp); assumption. }
+  assert (Hb : bytes_at (s_mem s) pb (list_byte_of_string b)).
+  { rewrite <- (Z2N.id pb) by lia. apply (str_at_bytes _ hp); assumption. }
+  assert (La : (String.length a <= N.to_nat hp)%nat) by (destruct Sa as [I _]; unfold inb in I; lia).
+  assert (E : forall F, (N.to_nat hp + 3 <= F)%nat ->
+    step M (exec F M) (ICall k) s (rev ([V32 pa; V32 (Z.of_nat (String.length a))] ++
+                                      [V32 pb; V32 (Z.of_nat (String.length b))]) ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s))
+      (V32 (if value_eqb (VStr a) (VStr b) then 1 else 0) :: st)).
+  { intros F HF. destruct F as [|[|F]]; try lia.
+    destruct s as [locs gs m]. cbn [s_globals s_mem s_locals] in *.
+    unfold f_streq in Hk. enter_call Hk.
+    change (seq ?e [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32] ?s ?t)
+      with (seq e ([ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3] ++ [ICall 1; IEqz I32]) s t).
+    rewrite seq_app.
+    match goal with |- context [seq ?e (ICall ?k :: ?r)] => remember (seq e (ICall k :: r)) as REST eqn:HR end.
+    cbn [seq step exec_basic nth_error s_locals]. subst REST. cbn [seq].
+    rewrite (strcmp_str M F 1 (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] pa pb a b Hstr Ha Hb ltac:(lia)).
+    cbn [seq step exec_basic as_t]. unfold cmp_val.
+    replace (value_eqb (VStr a) (VStr b)) with (match str_cmp a b with Eq => true | _ => false end).
+    - destruct (str_cmp a b); call_done.
+    - destruct (str_cmp a b) eqn:C.
+      + apply str_cmp_eq in C. subst b. symmetry. unfold value_eqb. destruct (value_eq_dec (VStr a) (VStr a)); congruence.
+      + symmetry. apply Bool.not_true_iff_false. intros Q. apply value_eqb_eq in Q. injection Q as ->.
+        rewrite str_cmp_refl in C. discriminate.
+      + symmetry. apply Bool.not_true_iff_false. intros Q. apply value_eqb_eq in Q. injection Q as ->.
+        rewrite str_cmp_refl in C. discriminate. }
+  change (prim_sem (PBin OEq) [GS a; GS b]) with (Some (GB (value_eqb (VStr a) (VStr b)))).
+  split.
+  - apply call_spec_fuel with (N := (N.to_nat hp + 3)%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YB _ [V32 (if value_eqb (VStr a) (VStr b) then 1 else 0)] Har).
+    cbn [rflat]. reflexivity.
+  - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
+Qed.
+
 (** ** The library *)
 
 Definition proved_funcs : list func := [f_strcmp].
+
+Definition flat_row (a b : list gty) : bool := gty_eqb (YT a) (YT b) && forallb flat_col a.
 
 Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   match p, ats with
   | PBin OConcat, [YS; YS] => Some (YS, f_concat 0)
   | PUn OShow, [YI] => Some (YS, f_show 0)
+  | PBin OEq, [YS; YS] => Some (YB, f_streq)
+  | PRowCmp _, [YT a; YT b] => if flat_row a b then Some (YI, f_rowcmp_g a) else None
+  | PRowEq, [YT a; YT b] => if flat_row a b then Some (YB, f_roweq_g a) else None
   | _, _ => None
   end.
 
 Definition proved_lib : prim_lib := mk_prim_lib proved_funcs proved_inst.
 
+Lemma flat_row_eq : forall a b, flat_row a b = true -> b = a /\ forallb flat_col a = true.
+Proof.
+  intros a b H. unfold flat_row in H. apply andb_true_iff in H as [E F].
+  apply GirWasmProof.gty_eqb_eq in E. injection E as <-. auto.
+Qed.
+
 Theorem proved_lib_ok : lib_ok GirWasm.alloc proved_lib.
 Proof.
   intros p ats rt f H. cbn [pl_inst proved_lib] in H. unfold proved_inst in H.
   repeat match type of H with
-  | match ?x with _ => _ end = Some _ => destruct x; try discriminate H
+  | match ?x with _ => _ end = Some _ => let E := fresh "E" in destruct x eqn:E; try discriminate H
   end;
   injection H as <- <-;
-  first [apply concat_inst | apply show_inst].
+  repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
+  first [ apply concat_inst | apply show_inst | apply streq_inst; reflexivity
+        | apply rowcmp_inst; [reflexivity | assumption]
+        | apply roweq_inst; [reflexivity | assumption] ].
 Qed.
 
 Print Assumptions proved_lib_ok.
