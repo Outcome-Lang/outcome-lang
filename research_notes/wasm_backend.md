@@ -2693,11 +2693,17 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   used-slot list, sorted keys), meant to be instantiated by `PGroupFold`
   too; `PSortPairs` is proved as a plain sort (`WasmPairs`). Not started
   here, being after the kill bar.
-- **Next (handoff)**: a decision for the coordinator/user: the first bar
-  failed, and 3-4's measured bound (~37 µs, 3.6x on todo-get-1000) is
-  above the second bar without the compile-side items. If 3-4 go ahead,
-  the plan below is the cheaper proof; then 7 with `PGroupFold` (this
-  piece names and owns it). How to continue:
+- **Decision (coordinator, 2026-11-08)**: proceed with 3-4 despite bar 1,
+  because the hand-built target measured 3.6x; by the plan below (run-time
+  checks, `XIf check fast orig`, no facts threaded, no new hypotheses on
+  `gen_run_spec`/`genh_inplace_spec`), each part shipped as proved with
+  its agreement check and A/B. Then 7 with `PGroupFold` on the primitives
+  piece's `WasmGroup.GroupCore` (or a minimal grouping of this piece's,
+  swapped later). Rewrites 1-2 stay unbuilt (measured reason above). The
+  scan compile case and `PAppend` inlining go to the compiler piece's
+  queue.
+- **Next (handoff)**: rewrite 3 is not started (the second holder stopped
+  at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
     is `XIf check fast orig`, `check` a loop of integer compares that the
     inner scan's key column is strictly increasing over its table and the
