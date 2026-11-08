@@ -2603,7 +2603,7 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   with `OL_WASM_FUSE=1`.
 - **Measured** (`bench/fusionvar/ab.sh`: module-only step, `OL_WASM_FUSE`
   0 against 1 interleaved, benchq headless 2 cores; the machine was loaded,
-  so absolute times are 1.3-2x the quiet ones; ratios are the result), µs:
+  so absolute times are 1.3-2x the quiet ones; ratios are the result), Âµs:
 
   | benchmark | run 1 off/on | run 2 off/on | run 3 off/on | on/off |
   |---|---|---|---|---|
@@ -2612,10 +2612,10 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   | report-300x1500 | 370 / 375 | 414 / 305 | 449 / 435 | ~1 (noise) |
 
   So stage 1 takes about a quarter off todo-get (on a quiet machine about
-  183 -> ~135 µs), not the expected 70-80 µs: **the kill criterion's first
-  bar (under 90 µs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
+  183 -> ~135 Âµs), not the expected 70-80 Âµs: **the kill criterion's first
+  bar (under 90 Âµs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
   in yet (they need the `sfact` analysis); the measured split says what is
-  left: the collect pass (pairs, sorted check, `group_code`, ~55 µs) is
+  left: the collect pass (pairs, sorted check, `group_code`, ~55 Âµs) is
   untouched, and `PAppend`'s bench instance still does the per-byte work
   the old primitives did (literals byte by byte, escape by a compare chain:
   the rendering's cost was mostly per byte, not the temporaries). report
@@ -2625,7 +2625,7 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   8/4/2/1-byte stores of constants (`put_lit`), escape with a one-compare
   fast path for bytes at or above 64 and a 64-bit mask for the rest, the
   entities as word stores. Re-measured (same script, benchq headless 2
-  cores, another agent's dune build running alongside), off / on µs:
+  cores, another agent's dune build running alongside), off / on Âµs:
   todo-get-1000 234/175, 247/174, 230/153 (on/off 0.67-0.75);
   todo-get-100 24.8/18.9, 21.3/18.0, 31.8/20.6; report 289/349, 423/377,
   339/309 (noise). A further few percent on todo-get; the rest of the gap
