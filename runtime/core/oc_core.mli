@@ -8204,6 +8204,17 @@ val bs_result : int option -> gv option
 
 val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
 
+type rpiece =
+| RLit of string
+| RStr of int
+| RShow of int
+| REsc of int
+| RIf0 of int * string * string
+
+val piece : gv list -> rpiece -> string option
+
+val render : gv list -> rpiece list -> string option
+
 type prim =
 | PUn of unop
 | PBin of binop
@@ -8225,6 +8236,7 @@ type prim =
 | PRBsearch of ty list
 | PTabEq of ty list
 | PArith of ctree
+| PAppend of rpiece list
 
 val raws : gv list -> value list option
 
@@ -8933,6 +8945,28 @@ val add_inst : func -> cst0 -> cst0
 
 val int_op : binop -> cst0 -> (instr list * cst0) option
 
+val ring_tmpl : ctree -> bool
+
+val has_mul : ctree -> bool
+
+val mod_form : binop -> ctree -> ctree -> int option
+
+val add_fix : int -> int -> instr list
+
+val neg_fix : int -> int -> instr list
+
+val mul_round :
+  int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list
+
+val mul_rounds : int -> int -> int -> int -> int -> int -> instr list
+
+val mul_mod : int -> int -> int -> int -> int -> instr list
+
+val mod_code :
+  int list -> int -> int -> int -> int -> int -> ctree -> instr list option
+
+val mod_tmpl : int list -> ctree -> int -> cst0 -> (instr list * cst0) option
+
 val tmpl_code : int list -> ctree -> cst0 -> (instr list * cst0) option
 
 val all_int : gty list -> bool
@@ -9155,6 +9189,20 @@ val chars_fn : func
 
 val join_fn : func
 
+val str_zs : string -> Big_int_Z.big_int list
+
+val arg_offs : int -> gty list -> int list
+
+val piece_ty : gty list -> rpiece -> bool
+
+val lit_max : rpiece -> Big_int_Z.big_int
+
+val show_into : int -> int -> int -> int -> int -> int -> instr list
+
+val esc_into : int -> int -> int -> int -> instr list
+
+val append_fn : rpiece list -> gty list -> func option
+
 val strlen_fn : func
 
 val len_fn : func
@@ -9164,3 +9212,43 @@ val arr_id_fn : func
 val bench_inst : prim -> gty list -> (gty * func) option
 
 val bench_lib : prim_lib
+
+val uses0 : int -> ge -> bool
+
+val up0 : (int -> int) -> int -> int
+
+val ren : (int -> int) -> ge -> ge
+
+val pok : int -> rpiece -> bool
+
+val shiftp : int -> rpiece -> rpiece
+
+val lit1 : ge -> string option
+
+val app_parts : ge -> (rpiece list * ge list) option
+
+val join_parts : ge -> (ge * ge) option
+
+val pc : int -> ge -> rpiece list * ge list
+
+val writes : rpiece -> bool
+
+val chain_rw : ge -> ge
+
+val jf : int -> int
+
+val jbody : ge -> ge
+
+val len_minus_1_minus : ge -> ge -> ge
+
+val jstep : ge -> ge
+
+val join_loop : ge -> ge -> ge
+
+val join_rw : ge -> ge
+
+val rw : ge -> ge
+
+val fz : ge -> ge
+
+val fuse_prog : gprog -> gprog

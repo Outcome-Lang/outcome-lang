@@ -19873,15 +19873,15 @@ let rec covered g hs m ps qs =
     aenv -> hf list -> sfact list -> spat list -> tmap -> literal list -> int
     list -> bool **)
 
-let rec body_ok g hs kn ab m ls uses0 =
+let rec body_ok g hs kn ab m ls uses1 =
   match ls with
-  | [] -> (match uses0 with
+  | [] -> (match uses1 with
            | [] -> true
            | _ :: _ -> false)
   | l0 :: ls' ->
     (match l0 with
      | LPos (x, ps) ->
-       (match uses0 with
+       (match uses1 with
         | [] -> false
         | u :: us ->
           (match nth_error kn u with
@@ -19900,18 +19900,18 @@ let rec body_ok g hs kn ab m ls uses0 =
              ((fun (a : string) b -> a == b || String.equal a b) x (fst a))
              (covered g hs m ps (snd a)))
            ab)
-         (body_ok g hs kn ab m ls' uses0)
+         (body_ok g hs kn ab m ls' uses1)
      | LBind (x, e) ->
        (match m x with
         | Some tx ->
           (match trc m e with
            | Some te ->
-             (&&) (eq_entailed g hs tx te) (body_ok g hs kn ab m ls' uses0)
+             (&&) (eq_entailed g hs tx te) (body_ok g hs kn ab m ls' uses1)
            | None -> false)
         | None -> false)
      | LGuard e ->
        (match trc m e with
-        | Some te -> (&&) (entails g hs te) (body_ok g hs kn ab m ls' uses0)
+        | Some te -> (&&) (entails g hs te) (body_ok g hs kn ab m ls' uses1)
         | None -> false)
      | LIn (_, _) -> false)
 
@@ -20133,7 +20133,7 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
           (lcheck d i nows nexts goals no ats kn kn' (app ab ((r, ps) :: []))
             hs)
       | None -> false)
-   | LDerive (here, ri, inst, uses0, k) ->
+   | LDerive (here, ri, inst, uses1, k) ->
      (match nth_error (if here then nows else nexts) ri with
       | Some ru ->
         let m = fun x -> lookup inst x in
@@ -20148,7 +20148,7 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
                     (forallb (fun xt ->
                       (&&) (tm_bnd n0 (snd xt)) (typed g (snd xt))) inst)
                     (forallb (fun t0 -> (&&) (tm_bnd n0 t0) (typed g t0)) ts))
-                  (body_ok g hs kn ab m ru.body uses0))
+                  (body_ok g hs kn ab m ru.body uses1))
                 (if here
                  then lcheck d i nows nexts goals k ats
                         (app kn ((ru.head, ts) :: [])) kn' ab hs
@@ -30070,6 +30070,54 @@ let gmem cmp x l0 =
                     | Eq -> true
                     | _ -> false) l0
 
+type rpiece =
+| RLit of string
+| RStr of int
+| RShow of int
+| REsc of int
+| RIf0 of int * string * string
+
+(** val piece : gv list -> rpiece -> string option **)
+
+let piece args = function
+| RLit s -> Some s
+| RStr a ->
+  (match nth_error args a with
+   | Some g -> (match g with
+                | GS s -> Some s
+                | _ -> None)
+   | None -> None)
+| RShow a ->
+  (match nth_error args a with
+   | Some g -> (match g with
+                | GI n0 -> Some (show_int n0)
+                | _ -> None)
+   | None -> None)
+| REsc a ->
+  (match nth_error args a with
+   | Some g -> (match g with
+                | GS s -> Some (escape s)
+                | _ -> None)
+   | None -> None)
+| RIf0 (a, t0, e) ->
+  (match nth_error args a with
+   | Some g -> (match g with
+                | GB b0 -> Some (if b0 then t0 else e)
+                | _ -> None)
+   | None -> None)
+
+(** val render : gv list -> rpiece list -> string option **)
+
+let rec render args = function
+| [] -> Some ""
+| p :: r ->
+  (match piece args p with
+   | Some x ->
+     (match render args r with
+      | Some y -> Some ((^) x y)
+      | None -> None)
+   | None -> None)
+
 type prim =
 | PUn of unop
 | PBin of binop
@@ -30091,6 +30139,7 @@ type prim =
 | PRBsearch of ty list
 | PTabEq of ty list
 | PArith of ctree
+| PAppend of rpiece list
 
 (** val raws : gv list -> value list option **)
 
@@ -30434,6 +30483,16 @@ let prim_sem p vs =
                     | Some r -> enc r
                     | None -> None)
      | None -> None)
+  | PAppend ps ->
+    (match vs with
+     | [] -> None
+     | g :: args ->
+       (match g with
+        | GS acc ->
+          (match render args ps with
+           | Some s -> Some (GS ((^) acc s))
+           | None -> None)
+        | _ -> None))
 
 type ge =
 | XVar of int
@@ -30996,11 +31055,11 @@ let cg_rule c r =
                  obind (cg_ce ns (fun x -> Stdlib.Int.succ x) (cexp cx e))
                    (fun v -> Some (XCons ((XTup ((XTup ks) :: (v :: []))),
                    (XVar 0)))))))
-             (fun pc -> Some (XFoldR
+             (fun pc0 -> Some (XFoldR
              ((rows_of_groups nk
                 (group_code (XPrim ((PSortPairs ((firstn nk ts),
                   (elem_ty (last ts TUnit)))), ((XWith ((XNil :: []),
-                  pc)) :: []))))),
+                  pc0)) :: []))))),
              (XVar 0), (XCons ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
     | None ->
       if negb ((=) (length r.head_args) (length ts))
@@ -32697,7 +32756,7 @@ let encode_facts ts rows0 base =
 (** val enc_hdr : (int * int) list -> char list **)
 
 let enc_hdr hs =
-  concat (map (fun pc -> app (enc_u32 (fst pc)) (enc_u32 (snd pc))) hs)
+  concat (map (fun pc0 -> app (enc_u32 (fst pc0)) (enc_u32 (snd pc0))) hs)
 
 (** val enc_rels_at :
     ty list list -> value list list list -> int -> (char list * (int * int)
@@ -34720,6 +34779,12 @@ let prim_rt p ats =
               | None -> None)
            | _ :: _ -> None)))
   | PArith _ -> if forallb (gty_eqb YI) ats then Some YI else None
+  | PAppend _ ->
+    (match ats with
+     | [] -> None
+     | g :: _ -> (match g with
+                  | YS -> Some YS
+                  | _ -> None))
   | _ ->
     (match ats with
      | [] -> None
@@ -35197,6 +35262,163 @@ let int_op o c =
        c4)
    | _ -> None)
 
+(** val ring_tmpl : ctree -> bool **)
+
+let rec ring_tmpl = function
+| CVar _ -> true
+| CBin (o, a, b0) ->
+  (match o with
+   | OAdd -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | OSub -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | OMul -> (&&) (ring_tmpl a) (ring_tmpl b0)
+   | _ -> false)
+| _ -> false
+
+(** val has_mul : ctree -> bool **)
+
+let rec has_mul = function
+| CBin (o, a, b0) ->
+  (match o with
+   | OMul -> true
+   | _ -> (||) (has_mul a) (has_mul b0))
+| _ -> false
+
+(** val mod_form : binop -> ctree -> ctree -> int option **)
+
+let mod_form o a b0 =
+  match o with
+  | OMod ->
+    (match b0 with
+     | CVar j -> if (&&) (ring_tmpl a) (has_mul a) then Some j else None
+     | _ -> None)
+  | _ -> None
+
+(** val add_fix : int -> int -> instr list **)
+
+let add_fix kt km =
+  (ILocalTee kt) :: ((ILocalGet km) :: ((IBin (I64, BSub)) :: ((ILocalGet
+    kt) :: ((ILocalGet kt) :: ((ILocalGet km) :: ((IRel (I64,
+    RGeU)) :: (ISelect :: [])))))))
+
+(** val neg_fix : int -> int -> instr list **)
+
+let neg_fix kt km =
+  (ILocalTee kt) :: ((ILocalGet km) :: ((IBin (I64, BAdd0)) :: ((ILocalGet
+    kt) :: ((ILocalGet kt) :: ((IConst (I64,
+    Big_int_Z.zero_big_int)) :: ((IRel (I64, RLtS)) :: (ISelect :: [])))))))
+
+(** val mul_round :
+    int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list **)
+
+let mul_round kx ky kr kt km j =
+  app ((ILocalGet kr) :: ((ILocalGet kr) :: ((IBin (I64, BAdd0)) :: [])))
+    (app (add_fix kt km)
+      (app ((ILocalGet kx) :: ((ILocalGet ky) :: ((IConst (I64, j)) :: ((IBin
+        (I64, BShrU)) :: ((IConst (I64, Big_int_Z.unit_big_int)) :: ((IBin
+        (I64, BAnd)) :: ((IBin (I64, BMul0)) :: ((IBin (I64,
+        BAdd0)) :: [])))))))) (app (add_fix kt km) ((ILocalSet kr) :: []))))
+
+(** val mul_rounds : int -> int -> int -> int -> int -> int -> instr list **)
+
+let rec mul_rounds kx ky kr kt km n0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> [])
+    (fun n' ->
+    app (mul_round kx ky kr kt km (Big_int_Z.big_int_of_int n'))
+      (mul_rounds kx ky kr kt km n'))
+    n0
+
+(** val mul_mod : int -> int -> int -> int -> int -> instr list **)
+
+let mul_mod kx ky kr kt km =
+  (ILocalSet ky) :: ((ILocalSet kx) :: ((ILocalGet kx) :: ((IConst (I64,
+    (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))) :: ((IRel
+    (I64, RLtU)) :: ((ILocalGet ky) :: ((IConst (I64,
+    (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))))) :: ((IRel
+    (I64, RLtU)) :: ((IBin (I32, BAnd)) :: ((IIf0 (None, ((ILocalGet
+    kx) :: ((ILocalGet ky) :: ((IBin (I64, BMul0)) :: ((ILocalGet
+    km) :: ((IBin (I64, BRemU)) :: ((ILocalSet kr) :: [])))))),
+    (app ((IConst (I64, Big_int_Z.zero_big_int)) :: ((ILocalSet kr) :: []))
+      (mul_rounds kx ky kr kt km (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) :: ((ILocalGet
+    kr) :: []))))))))))
+
+(** val mod_code :
+    int list -> int -> int -> int -> int -> int -> ctree -> instr list option **)
+
+let rec mod_code ks km kt kx ky kr = function
+| CVar i ->
+  (match nth_error ks i with
+   | Some k ->
+     Some
+       (app ((ILocalGet k) :: ((ILocalGet km) :: ((IBin (I64,
+         BRemS)) :: []))) (neg_fix kt km))
+   | None -> None)
+| CBin (o, a, b0) ->
+  (match mod_code ks km kt kx ky kr a with
+   | Some ca ->
+     (match mod_code ks km kt kx ky kr b0 with
+      | Some cb ->
+        (match o with
+         | OAdd ->
+           Some
+             (app ca
+               (app cb (app ((IBin (I64, BAdd0)) :: []) (add_fix kt km))))
+         | OSub ->
+           Some
+             (app ca
+               (app cb (app ((IBin (I64, BSub)) :: []) (neg_fix kt km))))
+         | OMul -> Some (app ca (app cb (mul_mod kx ky kr kt km)))
+         | _ -> None)
+      | None -> None)
+   | None -> None)
+| _ -> None
+
+(** val mod_tmpl :
+    int list -> ctree -> int -> cst0 -> (instr list * cst0) option **)
+
+let mod_tmpl ks a j c =
+  match nth_error ks j with
+  | Some km ->
+    let (kt, c1) = fresh_vt I64 c in
+    let (kx, c2) = fresh_vt I64 c1 in
+    let (ky, c3) = fresh_vt I64 c2 in
+    let (kr, c4) = fresh_vt I64 c3 in
+    (match mod_code ks km kt kx ky kr a with
+     | Some code0 ->
+       Some
+         ((app ((ILocalGet km) :: ((IConst (I64,
+            Big_int_Z.zero_big_int)) :: ((IRel (I64, RLeS)) :: ((IIf0 (None,
+            (IUnreachable :: []), [])) :: [])))) code0),
+         c4)
+     | None -> None)
+  | None -> None
+
 (** val tmpl_code :
     int list -> ctree -> cst0 -> (instr list * cst0) option **)
 
@@ -35207,17 +35429,21 @@ let rec tmpl_code ks t0 c =
      | Some k -> Some (((ILocalGet k) :: []), c)
      | None -> None)
   | CBin (o, a, b0) ->
-    (match tmpl_code ks a c with
-     | Some p ->
-       let (ca, c1) = p in
-       (match tmpl_code ks b0 c1 with
-        | Some p0 ->
-          let (cb, c2) = p0 in
-          (match int_op o c2 with
-           | Some p1 -> let (co, c3) = p1 in Some ((app ca (app cb co)), c3)
+    (match mod_form o a b0 with
+     | Some j -> mod_tmpl ks a j c
+     | None ->
+       (match tmpl_code ks a c with
+        | Some p ->
+          let (ca, c1) = p in
+          (match tmpl_code ks b0 c1 with
+           | Some p0 ->
+             let (cb, c2) = p0 in
+             (match int_op o c2 with
+              | Some p1 ->
+                let (co, c3) = p1 in Some ((app ca (app cb co)), c3)
+              | None -> None)
            | None -> None)
-        | None -> None)
-     | None -> None)
+        | None -> None))
   | _ -> None
 
 (** val all_int : gty list -> bool **)
@@ -38630,6 +38856,359 @@ let join_fn =
     0) :: []))))))))))))))))))))) :: []))) :: ((get p) :: ((get n0) :: []))))))))))))))),
     c4))
 
+(** val str_zs : string -> Big_int_Z.big_int list **)
+
+let str_zs s =
+  map (fun ch -> Big_int_Z.big_int_of_int (nat_of_ascii ch))
+    ((fun s -> List.init (String.length s) (fun i -> s.[i])) s)
+
+(** val arg_offs : int -> gty list -> int list **)
+
+let rec arg_offs k = function
+| [] -> []
+| t0 :: r -> k :: (arg_offs (add k (nflat t0)) r)
+
+(** val piece_ty : gty list -> rpiece -> bool **)
+
+let piece_ty ats = function
+| RLit _ -> true
+| RStr a ->
+  (match nth_error ats a with
+   | Some g -> (match g with
+                | YS -> true
+                | _ -> false)
+   | None -> false)
+| RShow a ->
+  (match nth_error ats a with
+   | Some g -> (match g with
+                | YI -> true
+                | _ -> false)
+   | None -> false)
+| REsc a ->
+  (match nth_error ats a with
+   | Some g -> (match g with
+                | YS -> true
+                | _ -> false)
+   | None -> false)
+| RIf0 (a, _, _) ->
+  (match nth_error ats a with
+   | Some g -> (match g with
+                | YB -> true
+                | _ -> false)
+   | None -> false)
+
+(** val lit_max : rpiece -> Big_int_Z.big_int **)
+
+let lit_max = function
+| RLit s -> Big_int_Z.big_int_of_int (String.length s)
+| RShow _ ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))
+| RIf0 (_, t0, e) ->
+  Z.max (Big_int_Z.big_int_of_int (String.length t0))
+    (Big_int_Z.big_int_of_int (String.length e))
+| _ -> Big_int_Z.zero_big_int
+
+(** val show_into : int -> int -> int -> int -> int -> int -> instr list **)
+
+let show_into px d x t0 cnt q =
+  (get px) :: ((set x) :: ((get x) :: ((i64 Big_int_Z.zero_big_int) :: ((IRel
+    (I64, RLtS)) :: ((IIf0 (None,
+    ((get d) :: ((i32
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((IStore
+    (I32, (Some P8),
+    Big_int_Z.zero_big_int)) :: ((get d) :: ((i32 Big_int_Z.unit_big_int) :: (add32 :: (
+    (set d) :: ((i64 Big_int_Z.zero_big_int) :: ((get x) :: ((IBin (I64,
+    BSub)) :: ((set x) :: []))))))))))),
+    [])) :: ((i32 Big_int_Z.unit_big_int) :: ((set cnt) :: ((get x) :: (
+    (i64 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))) :: ((IBin
+    (I64, BDivU)) :: ((set t0) :: ((IBlock (None, ((ILoop (None,
+    ((get t0) :: ((IEqz I64) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((get cnt) :: ((i32 Big_int_Z.unit_big_int) :: (add32 :: (
+    (set cnt) :: ((get t0) :: ((i64 (Big_int_Z.mult_int_big_int 2
+                                 ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                 (Big_int_Z.mult_int_big_int 2
+                                 Big_int_Z.unit_big_int)))) :: ((IBin
+    (I64, BDivU)) :: ((set t0) :: ((IBr
+    0) :: [])))))))))))))) :: []))) :: ((get d) :: ((get cnt) :: (add32 :: (
+    (set q) :: ((IBlock (None, ((ILoop (None,
+    ((get q) :: ((i32 Big_int_Z.unit_big_int) :: (sub32 :: ((set q) :: (
+    (get q) :: ((get x) :: ((i64 (Big_int_Z.mult_int_big_int 2
+                              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                              (Big_int_Z.mult_int_big_int 2
+                              Big_int_Z.unit_big_int)))) :: ((IBin
+    (I64,
+    BRemU)) :: (IWrap :: ((i32 (Big_int_Z.mult_int_big_int 2
+                            (Big_int_Z.mult_int_big_int 2
+                            (Big_int_Z.mult_int_big_int 2
+                            (Big_int_Z.mult_int_big_int 2
+                            ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                            Big_int_Z.unit_big_int)))))) :: (add32 :: ((IStore
+    (I32, (Some P8),
+    Big_int_Z.zero_big_int)) :: ((get x) :: ((i64
+                                               (Big_int_Z.mult_int_big_int 2
+                                               ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                               (Big_int_Z.mult_int_big_int 2
+                                               Big_int_Z.unit_big_int)))) :: ((IBin
+    (I64, BDivU)) :: ((set x) :: ((get x) :: ((IEqz I64) :: ((IBrIf
+    (Stdlib.Int.succ 0)) :: ((IBr
+    0) :: [])))))))))))))))))))))) :: []))) :: ((get d) :: ((get cnt) :: (add32 :: (
+    (set d) :: [])))))))))))))))))))))
+
+(** val esc_into : int -> int -> int -> int -> instr list **)
+
+let esc_into pp d i ch =
+  (i32 Big_int_Z.zero_big_int) :: ((set i) :: ((IBlock (None, ((ILoop (None,
+    ((get i) :: ((get (Stdlib.Int.succ pp)) :: ((IRel (I32, RGeU)) :: ((IBrIf
+    (Stdlib.Int.succ 0)) :: ((get pp) :: ((get i) :: (add32 :: ((ILoad (I32,
+    (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: ((set ch) :: ((get ch) :: ((i32
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             (Big_int_Z.mult_int_big_int 2
+                                                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                             Big_int_Z.unit_big_int)))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None,
+    (put_bytes d ((Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: ((Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: ((Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: []))))),
+    ((get ch) :: ((i32 (Big_int_Z.mult_int_big_int 2
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    Big_int_Z.unit_big_int)))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None,
+    (put_bytes d ((Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: ((Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: []))))),
+    ((get ch) :: ((i32 (Big_int_Z.mult_int_big_int 2
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None,
+    (put_bytes d ((Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: ((Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: [])))))),
+    ((get ch) :: ((i32 (Big_int_Z.mult_int_big_int 2
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None,
+    (put_bytes d ((Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: ((Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: []))))))),
+    ((get ch) :: ((i32
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    (Big_int_Z.mult_int_big_int 2
+                    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None,
+    (put_bytes d ((Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int))))) :: [])))))),
+    ((get d) :: ((get ch) :: ((IStore (I32, (Some P8),
+    Big_int_Z.zero_big_int)) :: ((get d) :: ((i32 Big_int_Z.unit_big_int) :: (add32 :: (
+    (set d) :: []))))))))) :: [])))))) :: [])))))) :: [])))))) :: [])))))) :: (
+    (get i) :: ((i32 Big_int_Z.unit_big_int) :: (add32 :: ((set i) :: ((IBr
+    0) :: [])))))))))))))))))))) :: []))) :: []))
+
+(** val append_fn : rpiece list -> gty list -> func option **)
+
+let append_fn ps ats =
+  if forallb (piece_ty ats) ps
+  then let offs = arg_offs (Stdlib.Int.succ (Stdlib.Int.succ 0)) ats in
+       let pa = fun a -> nth a offs 0 in
+       Some
+       (mkfn (app (I32 :: (I32 :: [])) (flat_map flat0 ats))
+         (I32 :: (I32 :: [])) (fun c ->
+         let (w, c0) = fresh_vt I64 c in
+         let (base, c1) = fresh_vt I32 c0 in
+         let (d, c2) = fresh_vt I32 c1 in
+         let (x, c3) = fresh_vt I64 c2 in
+         let (t0, c4) = fresh_vt I64 c3 in
+         let (cnt, c5) = fresh_vt I32 c4 in
+         let (q, c6) = fresh_vt I32 c5 in
+         let (i, c7) = fresh_vt I32 c6 in
+         let (ch, c8) = fresh_vt I32 c7 in
+         let dyn =
+           flat_map (fun p ->
+             match p with
+             | RLit _ -> []
+             | RStr a ->
+               (get (Stdlib.Int.succ (pa a))) :: (IExtendU :: ((IBin (I64,
+                 BAdd0)) :: []))
+             | REsc a ->
+               (get (Stdlib.Int.succ (pa a))) :: (IExtendU :: ((i64
+                                                                 (Big_int_Z.mult_int_big_int 2
+                                                                 ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                                 Big_int_Z.unit_big_int))) :: ((IBin
+                 (I64, BMul0)) :: ((IBin (I64, BAdd0)) :: []))))
+             | _ -> []) ps
+         in
+         let code0 = fun p ->
+           match p with
+           | RLit s -> put_bytes d (str_zs s)
+           | RStr a ->
+             (get d) :: ((get (pa a)) :: ((get (Stdlib.Int.succ (pa a))) :: (IMemCopy :: (
+               (get d) :: ((get (Stdlib.Int.succ (pa a))) :: (add32 :: (
+               (set d) :: [])))))))
+           | RShow a -> show_into (pa a) d x t0 cnt q
+           | REsc a -> esc_into (pa a) d i ch
+           | RIf0 (a, s1, s2) ->
+             (get (pa a)) :: ((IIf0 (None, (put_bytes d (str_zs s1)),
+               (put_bytes d (str_zs s2)))) :: [])
+         in
+         ((app
+            ((i64 (fold_right Z.add Big_int_Z.zero_big_int (map lit_max ps))) :: [])
+            (app dyn
+              (app
+                ((set w) :: ((get w) :: ((get (Stdlib.Int.succ 0)) :: (IExtendU :: ((IBin
+                (I64,
+                BAdd0)) :: ((i64
+                              (Z.pow (Big_int_Z.mult_int_big_int 2
+                                Big_int_Z.unit_big_int)
+                                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                Big_int_Z.unit_big_int)))))) :: ((IRel
+                (I64, RGeU)) :: ((IIf0 (None, (IUnreachable :: []),
+                [])) :: ((get 0) :: ((get (Stdlib.Int.succ 0)) :: (add32 :: ((IGlobalGet
+                0) :: ((IRel (I32, REq)) :: ((IIf0 (None,
+                ((get w) :: (IWrap :: ((ICall
+                0) :: ((set d) :: ((get 0) :: ((set base) :: [])))))),
+                ((get (Stdlib.Int.succ 0)) :: (IExtendU :: ((get w) :: ((IBin
+                (I64, BAdd0)) :: (IWrap :: ((ICall
+                0) :: ((set base) :: ((get base) :: ((get 0) :: ((get
+                                                                   (Stdlib.Int.succ
+                                                                   0)) :: (IMemCopy :: (
+                (get base) :: ((get (Stdlib.Int.succ 0)) :: (add32 :: (
+                (set d) :: []))))))))))))))))) :: []))))))))))))))
+                (app (flat_map code0 ps) ((get d) :: ((IGlobalSet
+                  0) :: ((get base) :: ((get d) :: ((get base) :: (sub32 :: [])))))))))),
+         c8)))
+  else None
+
 (** val strlen_fn : func **)
 
 let strlen_fn =
@@ -39105,6 +39684,16 @@ let bench_inst p ats =
                      | _ :: _ -> None)
                   | _ -> None))
             | _ -> None))
+      | PAppend ps ->
+        (match ats with
+         | [] -> None
+         | g :: ats' ->
+           (match g with
+            | YS ->
+              (match append_fn ps ats' with
+               | Some f -> Some (YS, f)
+               | None -> None)
+            | _ -> None))
       | _ -> None)
    | None -> None)
 
@@ -39112,3 +39701,332 @@ let bench_inst p ats =
 
 let bench_lib =
   { pl_funcs = []; pl_inst = bench_inst }
+
+(** val uses0 : int -> ge -> bool **)
+
+let rec uses0 k = function
+| XVar i -> (=) i k
+| XLet0 (a, b0) -> (||) (uses0 k a) (uses0 (Stdlib.Int.succ k) b0)
+| XWith (es, _) -> existsb (uses0 k) es
+| XIf0 (a, b0, c) -> (||) ((||) (uses0 k a) (uses0 k b0)) (uses0 k c)
+| XTup es -> existsb (uses0 k) es
+| XProj (_, _, a) -> uses0 k a
+| XInl a -> uses0 k a
+| XInr a -> uses0 k a
+| XCase (a, l0, r) ->
+  (||) ((||) (uses0 k a) (uses0 (Stdlib.Int.succ k) l0))
+    (uses0 (Stdlib.Int.succ k) r)
+| XCons (a, b0) -> (||) (uses0 k a) (uses0 k b0)
+| XFoldR (l0, i, b0) ->
+  (||) ((||) (uses0 k l0) (uses0 k i))
+    (uses0 (Stdlib.Int.succ (Stdlib.Int.succ k)) b0)
+| XRange (lo, hi, i, b0) ->
+  (||) ((||) ((||) (uses0 k lo) (uses0 k hi)) (uses0 k i))
+    (uses0 (Stdlib.Int.succ (Stdlib.Int.succ k)) b0)
+| XWhile (n0, s, c, b0) ->
+  (||) ((||) ((||) (uses0 k n0) (uses0 k s)) (uses0 (Stdlib.Int.succ k) c))
+    (uses0 (Stdlib.Int.succ k) b0)
+| XGLet (a, b0) -> (||) (uses0 k a) (uses0 k b0)
+| XMatchL (l0, n0, c) ->
+  (||) ((||) (uses0 k l0) (uses0 k n0))
+    (uses0 (Stdlib.Int.succ (Stdlib.Int.succ k)) c)
+| XPrim (_, es) -> existsb (uses0 k) es
+| _ -> false
+
+(** val up0 : (int -> int) -> int -> int **)
+
+let up0 f i =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> 0)
+    (fun j -> Stdlib.Int.succ (f j))
+    i
+
+(** val ren : (int -> int) -> ge -> ge **)
+
+let rec ren f e = match e with
+| XVar i -> XVar (f i)
+| XLet0 (a, b0) -> XLet0 ((ren f a), (ren (up0 f) b0))
+| XWith (es, b0) -> XWith ((map (ren f) es), b0)
+| XIf0 (a, b0, c) -> XIf0 ((ren f a), (ren f b0), (ren f c))
+| XTup es -> XTup (map (ren f) es)
+| XProj (n0, i, a) -> XProj (n0, i, (ren f a))
+| XInl a -> XInl (ren f a)
+| XInr a -> XInr (ren f a)
+| XCase (a, l0, r) -> XCase ((ren f a), (ren (up0 f) l0), (ren (up0 f) r))
+| XCons (a, b0) -> XCons ((ren f a), (ren f b0))
+| XFoldR (l0, i, b0) -> XFoldR ((ren f l0), (ren f i), (ren (up0 (up0 f)) b0))
+| XRange (lo, hi, i, b0) ->
+  XRange ((ren f lo), (ren f hi), (ren f i), (ren (up0 (up0 f)) b0))
+| XWhile (n0, s, c, b0) ->
+  XWhile ((ren f n0), (ren f s), (ren (up0 f) c), (ren (up0 f) b0))
+| XGLet (a, b0) -> XGLet ((ren f a), (ren f b0))
+| XMatchL (l0, n0, c) ->
+  XMatchL ((ren f l0), (ren f n0), (ren (up0 (up0 f)) c))
+| XPrim (p, es) -> XPrim (p, (map (ren f) es))
+| _ -> e
+
+(** val pok : int -> rpiece -> bool **)
+
+let pok n0 = function
+| RLit _ -> true
+| RStr a -> Nat.ltb a n0
+| RShow a -> Nat.ltb a n0
+| REsc a -> Nat.ltb a n0
+| RIf0 (a, _, _) -> Nat.ltb a n0
+
+(** val shiftp : int -> rpiece -> rpiece **)
+
+let shiftp k = function
+| RLit s -> RLit s
+| RStr a -> RStr (add k a)
+| RShow a -> RShow (add k a)
+| REsc a -> REsc (add k a)
+| RIf0 (a, t0, e) -> RIf0 ((add k a), t0, e)
+
+(** val lit1 : ge -> string option **)
+
+let lit1 = function
+| XConst c -> (match c with
+               | GS s -> Some s
+               | _ -> None)
+| _ -> None
+
+(** val app_parts : ge -> (rpiece list * ge list) option **)
+
+let app_parts = function
+| XPrim (p, es) ->
+  (match p with
+   | PAppend ps ->
+     (match es with
+      | [] -> None
+      | g :: args ->
+        (match g with
+         | XConst c ->
+           (match c with
+            | GS s ->
+              ((* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+                 (fun _ -> Some (ps, args))
+                 (fun _ _ -> None)
+                 s)
+            | _ -> None)
+         | _ -> None))
+   | _ -> None)
+| _ -> None
+
+(** val join_parts : ge -> (ge * ge) option **)
+
+let join_parts = function
+| XPrim (p, es) ->
+  (match p with
+   | PUn o ->
+     (match o with
+      | OJoin ->
+        (match es with
+         | [] -> None
+         | g :: l0 ->
+           (match g with
+            | XFoldR (l1, i, b0) ->
+              (match i with
+               | XNil ->
+                 (match b0 with
+                  | XCons (h, t0) ->
+                    (match t0 with
+                     | XVar i0 ->
+                       ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                          (fun _ -> None)
+                          (fun n0 ->
+                          (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                            (fun _ ->
+                            match l0 with
+                            | [] -> Some (l1, h)
+                            | _ :: _ -> None)
+                            (fun _ -> None)
+                            n0)
+                          i0)
+                     | _ -> None)
+                  | _ -> None)
+               | _ -> None)
+            | _ -> None))
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val pc : int -> ge -> rpiece list * ge list **)
+
+let rec pc k e = match e with
+| XConst c ->
+  (match c with
+   | GS s -> (((RLit s) :: []), [])
+   | _ -> (((RStr k) :: []), (e :: [])))
+| XIf0 (c, a, b0) ->
+  (match lit1 a with
+   | Some s ->
+     (match lit1 b0 with
+      | Some t0 -> (((RIf0 (k, s, t0)) :: []), (c :: []))
+      | None -> (((RStr k) :: []), (e :: [])))
+   | None -> (((RStr k) :: []), (e :: [])))
+| XPrim (p, es) ->
+  (match p with
+   | PUn o ->
+     (match o with
+      | OShow ->
+        (match es with
+         | [] -> (((RStr k) :: []), (e :: []))
+         | x :: l0 ->
+           (match l0 with
+            | [] -> (((RShow k) :: []), (x :: []))
+            | _ :: _ -> (((RStr k) :: []), (e :: []))))
+      | OEscape ->
+        (match es with
+         | [] -> (((RStr k) :: []), (e :: []))
+         | x :: l0 ->
+           (match l0 with
+            | [] -> (((REsc k) :: []), (x :: []))
+            | _ :: _ -> (((RStr k) :: []), (e :: []))))
+      | _ -> (((RStr k) :: []), (e :: [])))
+   | PBin o ->
+     (match o with
+      | OConcat ->
+        (match es with
+         | [] -> (((RStr k) :: []), (e :: []))
+         | x :: l0 ->
+           (match l0 with
+            | [] -> (((RStr k) :: []), (e :: []))
+            | y :: l1 ->
+              (match l1 with
+               | [] ->
+                 let (p1, a1) = pc k x in
+                 let (p2, a2) = pc (add k (length a1)) y in
+                 ((app p1 p2), (app a1 a2))
+               | _ :: _ -> (((RStr k) :: []), (e :: [])))))
+      | _ -> (((RStr k) :: []), (e :: [])))
+   | PAppend _ ->
+     (match app_parts e with
+      | Some p0 ->
+        let (ps, args) = p0 in
+        if forallb (pok (length args)) ps
+        then ((map (shiftp k) ps), args)
+        else (((RStr k) :: []), (e :: []))
+      | None -> (((RStr k) :: []), (e :: [])))
+   | _ -> (((RStr k) :: []), (e :: [])))
+| _ -> (((RStr k) :: []), (e :: []))
+
+(** val writes : rpiece -> bool **)
+
+let writes = function
+| RLit _ -> false
+| RStr _ -> false
+| _ -> true
+
+(** val chain_rw : ge -> ge **)
+
+let chain_rw e =
+  let (ps, args) = pc 0 e in
+  if existsb writes ps
+  then XPrim ((PAppend ps), ((XConst (GS "")) :: args))
+  else e
+
+(** val jf : int -> int **)
+
+let jf i =
+  if Nat.ltb i (Stdlib.Int.succ (Stdlib.Int.succ 0))
+  then i
+  else add i (Stdlib.Int.succ (Stdlib.Int.succ 0))
+
+(** val jbody : ge -> ge **)
+
+let jbody h =
+  match app_parts h with
+  | Some p ->
+    let (ps, args) = p in
+    if forallb (pok (length args)) ps
+    then XPrim ((PAppend ps), ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+           0))) :: (map (ren jf) args)))
+    else XPrim ((PAppend ((RStr 0) :: [])), ((XVar (Stdlib.Int.succ
+           (Stdlib.Int.succ 0))) :: ((ren jf h) :: [])))
+  | None ->
+    XPrim ((PAppend ((RStr 0) :: [])), ((XVar (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))) :: ((ren jf h) :: [])))
+
+(** val len_minus_1_minus : ge -> ge -> ge **)
+
+let len_minus_1_minus arr k =
+  XPrim ((PBin OSub), ((XPrim ((PBin OSub), ((XPrim (PLen,
+    (arr :: []))) :: ((XConst (GI
+    Big_int_Z.unit_big_int)) :: [])))) :: (k :: [])))
+
+(** val jstep : ge -> ge **)
+
+let jstep h =
+  XLet0 ((XPrim (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((len_minus_1_minus (XVar (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+               (XVar 0)) :: [])))),
+    (jbody h))
+
+(** val join_loop : ge -> ge -> ge **)
+
+let join_loop l0 h =
+  XLet0 ((XPrim (PArr, (l0 :: []))), (XRange ((XConst (GI
+    Big_int_Z.zero_big_int)), (XPrim (PLen, ((XVar 0) :: []))), (XConst (GS
+    "")), (jstep h))))
+
+(** val join_rw : ge -> ge **)
+
+let join_rw e =
+  match join_parts e with
+  | Some p ->
+    let (l0, h) = p in
+    if uses0 (Stdlib.Int.succ 0) h then e else join_loop l0 h
+  | None -> e
+
+(** val rw : ge -> ge **)
+
+let rw e = match e with
+| XPrim (p, es) ->
+  (match p with
+   | PUn o -> (match o with
+               | OJoin -> join_rw e
+               | _ -> e)
+   | PBin o ->
+     (match o with
+      | OConcat ->
+        (match es with
+         | [] -> e
+         | _ :: l0 ->
+           (match l0 with
+            | [] -> e
+            | _ :: l1 -> (match l1 with
+                          | [] -> chain_rw e
+                          | _ :: _ -> e)))
+      | _ -> e)
+   | _ -> e)
+| _ -> e
+
+(** val fz : ge -> ge **)
+
+let rec fz e = match e with
+| XLet0 (a, b0) -> XLet0 ((fz a), (fz b0))
+| XWith (es, b0) -> XWith ((map fz es), (fz b0))
+| XIf0 (c, a, b0) -> XIf0 ((fz c), (fz a), (fz b0))
+| XTup es -> XTup (map fz es)
+| XProj (n0, i, a) -> XProj (n0, i, (fz a))
+| XInl a -> XInl (fz a)
+| XInr a -> XInr (fz a)
+| XCase (a, l0, r) -> XCase ((fz a), (fz l0), (fz r))
+| XCons (h, t0) -> XCons ((fz h), (fz t0))
+| XFoldR (l0, i, b0) -> XFoldR ((fz l0), (fz i), (fz b0))
+| XRange (lo, hi, i, b0) -> XRange ((fz lo), (fz hi), (fz i), (fz b0))
+| XWhile (n0, s, c, b0) -> XWhile ((fz n0), (fz s), (fz c), (fz b0))
+| XGLet (a, b0) -> XGLet ((fz a), (fz b0))
+| XMatchL (l0, n0, c) -> XMatchL ((fz l0), (fz n0), (fz c))
+| XPrim (p, es) -> rw (XPrim (p, (map fz es)))
+| _ -> e
+
+(** val fuse_prog : gprog -> gprog **)
+
+let fuse_prog p =
+  { gp_defs = (map fz p.gp_defs); gp_main = (fz p.gp_main) }

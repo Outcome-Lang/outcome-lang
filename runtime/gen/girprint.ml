@@ -173,6 +173,16 @@ let prim (p : C.prim) (args : string list) : string =
         Printf.sprintf "(try %s with Rt.Bail -> Rt.arith_z %s [%s])" (arith_native xs t) (arith_value t)
           (String.concat "; " (List.map (fun x -> "Rt.v_of_int " ^ x) xs))
     | C.PRBsearch ts, [ t; k ] -> Printf.sprintf "Rt.bsearch (fun r -> %s r %s < 0) %s" (cmp_row ts) k t
+    | C.PAppend ps, acc :: rest ->
+        let arg a = List.nth rest a in
+        let piece = function
+          | C.RLit s -> Printf.sprintf "%S" s
+          | C.RStr a -> arg a
+          | C.RShow a -> "string_of_int " ^ arg a
+          | C.REsc a -> "Rt.escape " ^ arg a
+          | C.RIf0 (a, t, e) -> Printf.sprintf "(if %s then %S else %S)" (arg a) t e
+        in
+        Printf.sprintf "String.concat \"\" [%s]" (String.concat "; " (acc :: List.map piece ps))
     | C.PArr, [ l ] -> "Rt.vec_of_list " ^ l
     | C.PToList, [ a ] -> "Rt.vto_list " ^ a
     | C.PLen, [ a ] -> "Rt.vlen " ^ a

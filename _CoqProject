@@ -87,6 +87,7 @@ theories/GirWasmSim.v
 theories/GirWasmCons.v
 theories/GirWasmPrim.v
 theories/GirWasmWrites.v
+theories/GirWasmArith.v
 theories/GirWasmBench.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
@@ -100,6 +101,7 @@ theories/GirProof.v
 theories/GirCarried.v
 theories/GirInPlace.v
 theories/GirFrame.v
+theories/GirFuse.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v
