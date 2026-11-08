@@ -2091,12 +2091,39 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     `cown` for the particular `genh` load still requires allocation/view
     provenance for its separate `PArr` results. This is an open subitem of
     (a), not a claimed load-ownership theorem.
-  - Next: finish/check the string scan, then mutation-aware tuple simulation
+  - Next: mutation-aware tuple simulation
     and value-preserving epilogue. Items (c)-(e) remain open: no
     `step_sound`, carried Wasm gst kind, or Wasm tick composition yet.
     The insertion instance remains a named obligation, not an axiom.
     No compiler, runtime, default, frozen theorem, or other agent's proof
     file changed; shared edits are `_CoqProject` and these notes.
+  - String-scan checkpoint: `GirWasmCarriedScan.v` proves
+    `keep_fields_wp` for the exact recursive `keep_fields_state` and
+    `keep_scan_wp` for the pointer loop from any low-water index to count.
+    `keep_str_ctrl`/`keep_fields_ctrl` preserve the input base, current row,
+    end pointer, global 1, scratch-local types, and the cursor bound
+    `0 <= kd <= input_base`; globals/pages are unchanged. `str_offs_bound`
+    proves every string field's offset+8 fits the padded row size.
+    `GirWasmCarriedTab.v.keep_tab_wp` covers the active scan including its
+    exact pointer/end initialization; `keep_tab_skip_wp` and
+    `keep_tab_nostr_wp` cover the other branches. All 15 printed results
+    across these two files are closed under the global context.
+  - The loop theorem is an invariant rule, not yet the semantic epilogue:
+    its client supplies `K i s`, end-of-buffer memory bounds, and
+    preservation of K by `keep_row_state` (the explicit string-copy fold
+    followed by the row-pointer increment). It concludes K at count.
+    No hypothesis assumes execution of the loop itself. Next for (b)/(d):
+    instantiate K with all carried table values, saved output values,
+    ownership, and the low-water prefix's strings below global 1. Use
+    `str_patch_string` for the changed field and union frames for disjoint
+    reads. The rules assume a nonzero u32 row size in the active branch;
+    `str_offs_bound` proves positivity whenever the offset list is nonempty.
+    There is no semantic `keep_tabs` preservation or `step_sound` claim.
+  - Scan pitfalls: preserve `NoDup` folded; `NoDup_remove_1` removes ke
+    for `keep_str_wp`. Rewrite `wrap_wrap` before reducing wrapped sums
+    and products; attempting the outer `wrap32_small` first leaves an
+    unprovable arithmetic side condition. Explicitly instantiate lo/count
+    when applying the scan rule. No `nia` or unbounded tactics added.
 - Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
   - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
     `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
