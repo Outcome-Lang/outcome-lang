@@ -15,7 +15,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmCopy.
 From OC Require GirWasmProof.
 Import ListNotations.
 
@@ -24,8 +24,7 @@ Local Open Scope Z_scope.
 (** ** The code *)
 
 Definition copy_row (sz : Z) (src : nat) : list instr :=
-  [ILocalGet 5; ILocalGet src; IConst I32 sz; IMemCopy;
-   ILocalGet 5; IConst I32 sz; IBin I32 BAdd; ILocalSet 5].
+  copy_row_w sz 5 src 0 ++ [ILocalGet 5; IConst I32 sz; IBin I32 BAdd; ILocalSet 5].
 
 Definition adv (sz : Z) (k : nat) : list instr := [ILocalGet k; IConst I32 sz; IBin I32 BAdd; ILocalSet k].
 
@@ -182,6 +181,19 @@ Proof.
     symmetry. apply andb_false_iff. left. apply N.leb_gt. lia.
 Qed.
 
+(** The same, for a memory equal to that copy pointwise ([copy_words]). *)
+Lemma pre_snoc_w : forall m0 hp ts mk mk' outN pre src v, rmem m0 hp (YT ts) src v -> (src + msize (YT ts) <= hp)%N ->
+  same_below hp m0 mk -> (hp <= outN)%N ->
+  elems (crow m0 hp ts mk) (msize (YT ts)) outN pre ->
+  (forall x, mk' x = copy_bytes mk (outN + N.of_nat (List.length pre) * msize (YT ts)) src (msize (YT ts)) x) ->
+  elems (crow m0 hp ts mk') (msize (YT ts)) outN (pre ++ [v]) /\ same_below hp m0 mk'.
+Proof.
+  intros m0 hp ts mk mk' outN pre src v Hr Hb Hs Ho He Hx.
+  destruct (pre_snoc m0 hp ts mk outN pre src v Hr Hb Hs Ho He) as [A B]. split.
+  - apply (crow_frame m0 hp ts _ mk' _ _ A). intros x _. apply Hx.
+  - intros x Hl. rewrite Hx. apply B. exact Hl.
+Qed.
+
 Lemma tail_copy : forall m0 hp ts mk outN pre src l,
   elems (crow m0 hp ts mk) (msize (YT ts)) outN pre ->
   elems (rmem m0 hp (YT ts)) (msize (YT ts)) src l ->
@@ -251,6 +263,23 @@ Section Pass.
     replace (Z.to_N d) with (Z.to_N out + N.of_nat (List.length pre) * szN)%N by (unfold d, sz; lia);
     replace (Z.to_N sz) with szN by (unfold sz; lia); reflexivity.
 
+  Lemma sz_mod8 : sz mod 8 = 0. Proof. exact (msize_YT_mod8_Z ts). Qed.
+
+  (** A row copied by [copy_row]'s words is the [memory.copy] of it. *)
+  Lemma cw_eq : forall mk (pre : list gv) src, 0 <= src -> src + sz <= Z.of_N hp ->
+    forall x, mem_bytes (cwm mk (Z.to_N out + N.of_nat (List.length pre) * szN) (Z.to_N src) (Z.to_nat (sz / 8)) 0) x =
+              copy_bytes (mem_bytes mk) (Z.to_N out + N.of_nat (List.length pre) * szN) (Z.to_N src) (msize (YT ts)) x.
+  Proof.
+    intros mk pre src H0 H1 x. rewrite cwm_row; [| unfold sz; lia | exact sz_mod8 | unfold sz in *; right; nia].
+    f_equal; unfold sz; lia.
+  Qed.
+
+  Ltac cpy srcl dv sv :=
+    rewrite ?seq_app; try unfold with_locals; try unfold with_mem; cbn [s_locals s_globals s_mem];
+    rewrite (copy_row_w_eq M _ 5 srcl sz 0 _ gs _ [] dv sv)
+      by (first [reflexivity | exact sz_mod8 | unfold sz in *; lia | unfold dv, sz in *; nia]);
+    rewrite ?N.add_0_r; gv.
+
   Lemma iter : forall mk x ar y br pre pa pb kt r F,
     INV mk (x :: ar) (y :: br) pre pa pb -> (N.to_nat hp + 2 <= F)%nat ->
     exists mk' ar' br' pre' pa' pb' kt' r',
@@ -279,6 +308,10 @@ Section Pass.
     assert (Ia : in_bounds mk (Z.to_N pa) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
     assert (Ib : in_bounds mk (Z.to_N pb) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
     assert (Id : in_bounds mk (Z.to_N d) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz, d in *; nia]).
+    assert (Bd : (Z.to_N d + Z.to_N sz <= mem_size mk)%N) by (apply N.leb_le; exact Id).
+    assert (Ba : (Z.to_N pa + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ia).
+    assert (Bb : (Z.to_N pb + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ib).
+    assert (Rd : 0 <= d < 2 ^ 32) by (unfold d in *; nia).
     destruct x as [| | | | xs | | | | | |]; cbn [rmem] in Rx; try contradiction.
     destruct y as [| | | | ys | | | | | |]; cbn [rmem] in Ry; try contradiction.
     assert (Mo : GirWasmProof.mono m0 (mem_bytes mk) hp hp) by (split; [exact Sb | lia]).
@@ -305,8 +338,9 @@ Section Pass.
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [lia |]. auto.
       + gv.
-        destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
-                    Sb ltac:(lia) Rp) as [Rp2 Sb2].
+        cpy 0%nat d pa.
+        destruct (pre_snoc_w m0 hp ts (mem_bytes mk) _ (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
+                    Sb ltac:(lia) Rp (cw_eq mk pre pa ltac:(lia) ltac:(nia))) as [Rp2 Sb2].
         eexists _, ar, br, (pre ++ [GT xs]), (pa + sz), (pb + sz), z, (wrap I64 (cmp_int Eq)).
         split; [fin_copy d pre (GT xs) |].
         split; [| cbn [List.length]; lia].
@@ -315,11 +349,12 @@ Section Pass.
         split; [lia |]. split; [lia |].
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-        split; [rewrite length_app; cbn [List.length]; lia |]. split; [exact Sb2 | exact Pg].
+        split; [rewrite length_app; cbn [List.length]; lia |]. split; [exact Sb2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)].
     - (* less *)
       gv.
-      destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
-                  Sb ltac:(lia) Rp) as [Rp2 Sb2].
+      cpy 0%nat d pa.
+      destruct (pre_snoc_w m0 hp ts (mem_bytes mk) _ (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
+                  Sb ltac:(lia) Rp (cw_eq mk pre pa ltac:(lia) ltac:(nia))) as [Rp2 Sb2].
       eexists _, ar, (GT ys :: br), (pre ++ [GT xs]), (pa + sz), pb, z, (wrap I64 (cmp_int Lt)).
       split; [fin_copy d pre (GT xs) |].
       split; [| cbn [List.length]; lia].
@@ -328,7 +363,7 @@ Section Pass.
       split; [exact Pb |]. split; [cbn [List.length]; lia |].
       split; [cbn [elems]; split; [exact Ry | exact Rb] |].
       split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-      split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact Pg].
+      split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)].
     - (* greater *)
       gv. rewrite eqz_c. gv.
       destruct minus eqn:Em; gv.
@@ -340,8 +375,9 @@ Section Pass.
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [cbn [List.length] in *; lia |]. auto.
       + gv.
-        destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pb) (GT ys) Ry ltac:(fold szN; nia)
-                    Sb ltac:(lia) Rp) as [Rp2 Sb2].
+        cpy 2%nat d pb.
+        destruct (pre_snoc_w m0 hp ts (mem_bytes mk) _ (Z.to_N out) pre (Z.to_N pb) (GT ys) Ry ltac:(fold szN; nia)
+                    Sb ltac:(lia) Rp (cw_eq mk pre pb ltac:(lia) ltac:(nia))) as [Rp2 Sb2].
         eexists _, (GT xs :: ar), br, (pre ++ [GT ys]), pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
         split; [fin_copy d pre (GT ys) |].
         split; [| cbn [List.length]; lia].
@@ -350,7 +386,7 @@ Section Pass.
         split; [lia |]. split; [lia |].
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-        split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact Pg].
+        split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)].
   Qed.
 
   Lemma exit_a : forall F mk br pre pa pb kt r, INV mk [] br pre pa pb ->

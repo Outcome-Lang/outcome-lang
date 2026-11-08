@@ -51,7 +51,7 @@
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
 From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
-From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse.
+From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup WasmLib.
 
 Extraction Language OCaml.
 
@@ -399,4 +399,4 @@ Extraction "runtime/core/oc_core.ml"
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm gst_new gst_new_with gst_set gst_tick retag_ref
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
-  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog.
+  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all WasmLib.mixed_lib.

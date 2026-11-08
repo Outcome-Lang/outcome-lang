@@ -63,6 +63,7 @@ theories/WasmSub.v
 theories/WasmSubTests.v
 theories/WasmSubEncode.v
 theories/WasmPrims.v
+theories/WasmCopy.v
 theories/WasmPrimsSearch.v
 theories/WasmArena.v
 theories/WasmShow.v
@@ -73,6 +74,9 @@ theories/WasmMerge.v
 theories/WasmSearch.v
 theories/WasmMergeV.v
 theories/WasmSortV.v
+theories/WasmSortCall.v
+theories/WasmPairs.v
+theories/WasmGroup.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
@@ -94,6 +98,10 @@ theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v
 theories/GirWasmMap.v
 theories/GirWasmTab.v
+theories/GirWasmIntOp.v
+theories/GirWasmRow.v
+theories/GirWasmConcat.v
+theories/GirWasmPrimAll.v
 theories/GirWasmSimAll.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
@@ -105,6 +113,7 @@ theories/GirCarried.v
 theories/GirInPlace.v
 theories/GirFrame.v
 theories/GirFuse.v
+theories/GirFuseGroup.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v

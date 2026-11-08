@@ -143,5 +143,173 @@ Proof.
       destruct Hv as [-> | [loc ->]]; cbn [prim_sem]; replace (0 <=? i) with true by (symmetry; apply Z.leb_le; lia); exact Hx.
 Qed.
 
+(** ** [view_args]: carried tables read as array views *)
+
+Lemma coerce_ref_ok : forall M run x k s st ws v hp (Q : state -> list val -> Prop),
+  rflat (mem_bytes (s_mem s)) hp (YRef x) ws v -> arena (s_globals s) (s_mem s) hp ->
+  nth_error (map typeof (s_locals s)) k = Some I32 ->
+  (forall ls' ws', map typeof ls' = map typeof (s_locals s) -> (forall i, i <> k -> nth_error ls' i = nth_error (s_locals s) i) ->
+     rflat (mem_bytes (s_mem s)) hp (YA x) ws' v -> Q (with_locals s ls') (rev ws' ++ st)) ->
+  wp M run (coerce (YRef x) (YA x) k) s (rev ws ++ st) Q.
+Proof.
+  intros M run x k s st ws v hp Q H A Ek HQ.
+  rewrite nth_error_map in Ek. destruct (nth_error (s_locals s) k) as [w0|] eqn:E0; [| discriminate].
+  injection Ek as T0.
+  destruct ws as [|[p|p] [|]]; destruct v; cbn [rflat] in H; try contradiction.
+  destruct H as [Hp [Eh [Hb [_ [_ Ha]]]]].
+  destruct A as [g' [Eg [Hle [H8 [H32 Hpg]]]]]. unfold inb in Hb.
+  assert (Hk' : (k < length (s_locals s))%nat) by (apply nth_error_Some; congruence).
+  cbn [rev app coerce].
+  apply wp_lset with (w := w0); [exact E0 | exact T0 |].
+  apply wp_lget with (w := V32 p); [cbn; apply nth_error_lset1_same, Hk' |].
+  apply wp_load32; [exact Hp | cbn; lia |].
+  apply wp_lget with (w := V32 p); [cbn; apply nth_error_lset1_same, Hk' |].
+  apply wp_load32; [exact Hp | cbn; lia |].
+  unfold wp. cbn [seq].
+  apply (HQ _ [V32 (ld (mem_bytes (s_mem s)) (Z.to_N p + 0) 4); V32 (ld (mem_bytes (s_mem s)) (Z.to_N p + 4) 4)]).
+  - apply (typeof_lset _ _ _ w0 E0). rewrite T0. reflexivity.
+  - intros i Hi. apply nth_error_lset1_other; [exact Hk' | exact Hi].
+  - cbn [rflat]. split; [apply ld4_range |]. split; [apply ld4_range |]. rewrite N.add_0_r. unfold ldN in Ha. exact Ha.
+Qed.
+
+Lemma lslice_hd_type : forall ls k n a r, map typeof (lslice ls k (S n)) = a :: r -> nth_error (map typeof ls) k = Some a.
+Proof.
+  intros ls k n a r E. assert (E0 := f_equal (fun l => nth_error l 0) E). cbn beta in E0.
+  rewrite nth_error_map, lslice_nth in E0. cbn in E0. rewrite Nat.add_0_r in E0. rewrite nth_error_map. exact E0.
+Qed.
+
+(** One argument: a table becomes its array view, any other value stays. *)
+Lemma coerce_view : forall M run t k s st ws v hp (Q : state -> list val -> Prop),
+  rflat (mem_bytes (s_mem s)) hp t ws v -> arena (s_globals s) (s_mem s) hp ->
+  map typeof (lslice (s_locals s) k (nflat (as_arr t))) = flat (as_arr t) ->
+  (forall ls' ws', map typeof ls' = map typeof (s_locals s) -> (forall i, i <> k -> nth_error ls' i = nth_error (s_locals s) i) ->
+     rflat (mem_bytes (s_mem s)) hp (as_arr t) ws' v -> Q (with_locals s ls') (rev ws' ++ st)) ->
+  wp M run (coerce t (as_arr t) k) s (rev ws ++ st) Q.
+Proof.
+  intros M run t k s st ws v hp Q H A Ht HQ.
+  destruct t; try (cbn [as_arr coerce]; destruct s as [ls g m]; apply wp_nil; apply (HQ ls ws); auto; fail).
+  eapply coerce_ref_ok; [exact H | exact A | | exact HQ].
+  cbn [as_arr nflat flat length] in Ht. exact (lslice_hd_type _ _ _ _ _ Ht).
+Qed.
+
+Definition view_one (x : gty * (nat * nat)) : list instr :=
+  let '(t, (k, k')) := x in get_vars k (nflat t) ++ coerce t (as_arr t) k'.
+
+(** Each argument from its locals, as its view: the views' flat values on
+    the stack; only locals from [n] change. *)
+Lemma view_push : forall M run hp n ats ks ks' s st vs (P : state -> list val -> Prop),
+  arena (s_globals s) (s_mem s) hp -> length ks = length ats -> length ks' = length ats ->
+  menv (mem_bytes (s_mem s)) hp (s_locals s) (combine ats ks) vs -> mbound n (combine ats ks) ->
+  Forall (fun e => (n <= snd e)%nat /\ map typeof (lslice (s_locals s) (snd e) (nflat (fst e))) = flat (fst e))
+    (combine (map as_arr ats) ks') ->
+  (forall ls' ws, map typeof ls' = map typeof (s_locals s) -> frame n (s_locals s) ls' ->
+     rflats (mem_bytes (s_mem s)) hp (map as_arr ats) ws vs -> P (with_locals s ls') (rev ws ++ st)) ->
+  wp M run (flat_map view_one (combine ats (combine ks ks'))) s st P.
+Proof.
+  intros M run hp n ats. induction ats as [|t ats IH]; intros ks ks' s st vs P A Lk Lk' Me B Fk HP.
+  - cbn in Me. inversion Me; subst. cbn [combine flat_map]. destruct s as [ls g m]. apply wp_nil.
+    exact (HP ls [] eq_refl (fun _ _ => eq_refl) eq_refl).
+  - destruct ks as [|k ks]; [discriminate |]. destruct ks' as [|k' ks']; [discriminate |].
+    injection Lk as Lk. injection Lk' as Lk'.
+    cbn [combine map flat_map] in *. destruct vs as [|v vs]; [inversion Me |].
+    apply Forall2_cons_inv in Me as [He Me]. unfold gloc in He. cbn [fst snd] in He.
+    inversion B as [|? ? Bt B']; subst. cbn [fst snd] in Bt.
+    inversion Fk as [|? ? [Hn Tk] Fk']; subst. cbn [fst snd] in Hn, Tk.
+    cbn [view_one]. rewrite <- !app_assoc.
+    apply wp_get_slice; [rewrite (rflat_length _ _ _ _ _ He); reflexivity |].
+    apply wp_app. eapply coerce_view; [exact He | exact A | exact Tk |].
+    intros ls1 ws1 T1 O1 R1.
+    assert (F1 : frame n (s_locals s) ls1) by (intros i Hi; apply O1; lia).
+    apply (IH ks ks' (with_locals s ls1) (rev ws1 ++ st) vs); cbn [s_locals s_mem s_globals with_locals].
+    + exact A.
+    + exact Lk.
+    + exact Lk'.
+    + eapply menv_after; [exact Me | exact B' | exact F1 | apply mono_refl].
+    + exact B'.
+    + eapply Forall_impl; [| exact Fk']. intros e [H1 H2]. split; [exact H1 |].
+      rewrite (typeof_lslice _ (s_locals s) _ _ T1). exact H2.
+    + intros ls2 ws2 T2 F2 R2.
+      change (with_locals (with_locals s ls1) ls2) with (with_locals s ls2).
+      rewrite app_assoc, <- rev_app_distr.
+      apply HP.
+      * rewrite T2. exact T1.
+      * eapply frame_trans; [exact F1 | exact F2].
+      * cbn [rflats map]. pose proof (rflat_length _ _ _ _ _ R1) as L1. unfold nflat in L1. rewrite <- L1.
+        rewrite firstn_app_exact, skipn_app_exact. split; [exact R1 | exact R2].
+Qed.
+
+Lemma fresh_many_types : forall ts c ks c1 cE ls, fresh_many ts c = (ks, c1) -> ext c1 cE -> map typeof ls = c_locals cE ->
+  Forall (fun e => map typeof (lslice ls (snd e) (nflat (fst e))) = flat (fst e)) (combine ts ks).
+Proof.
+  induction ts as [|t ts IH]; intros c ks c1 cE ls H He Hm; cbn in H.
+  - injection H as <- <-. constructor.
+  - destruct (fresh_many ts (mk_cst (c_locals c ++ flat t) (c_data c) (c_insts c))) as [ks' c2] eqn:E.
+    injection H as <- <-. cbn [combine]. constructor.
+    + cbn [fst snd]. destruct (fresh_many_ext _ _ _ _ E) as [X _].
+      exact (proj2 (fresh_at ls c (flat t) cE Hm (ext_trans _ _ _ X He))).
+    + exact (IH _ _ _ _ _ E He Hm).
+Qed.
+
+(** [view_args] then the code of the primitive on the views. *)
+Lemma view_psim : forall L p ats c vc c1 rt cp c2, view_args ats c = (vc, c1) ->
+  psim L p (map as_arr ats) c1 rt cp c2 -> psim L p ats c rt (vc ++ cp) c2.
+Proof.
+  intros L p ats c vc c1 rt cp c2 Hv [X2 W2].
+  unfold view_args in Hv.
+  destruct (fresh_many ats c) as [ks ca] eqn:Ef1.
+  destruct (fresh_many (map as_arr ats) ca) as [ks' cb] eqn:Ef2.
+  injection Hv as <- <-.
+  destruct (fresh_many_ext _ _ _ _ Ef1) as [Xa [Lks Fa]].
+  destruct (fresh_many_ext _ _ _ _ Ef2) as [Xb [Lks' Fb]]. rewrite length_map in Lks'.
+  pose proof (ext_length _ _ Xa) as La. pose proof (ext_length _ _ Xb) as Lb.
+  split; [eapply ext_trans; [exact Xa | eapply ext_trans; [exact Xb | exact X2]] |].
+  intros M F s st hp cE ws vs Hlib He Hmo Ht A Ha.
+  assert (HeB : ext cb cE) by (eapply ext_trans; [exact X2 | exact He]).
+  rewrite <- app_assoc. apply wp_app.
+  eapply (set_all_ok M (exec F M) ats c ks ca cE s ws vs st (mem_bytes (s_mem s)) hp);
+    [exact Ef1 | eapply ext_trans; [exact Xb | exact HeB] | exact Ht | exact Ha |].
+  intros ls1 T1 O1 Me1.
+  apply wp_app.
+  apply (view_push M (exec F M) hp (length (c_locals ca)) ats ks ks' (with_locals s ls1) st vs);
+    cbn [s_locals s_mem s_globals with_locals].
+  - exact A.
+  - exact Lks.
+  - exact Lks'.
+  - exact Me1.
+  - eapply Forall_impl; [| exact Fa]. intros e [_ H2]. exact H2.
+  - pose proof (fresh_many_types _ _ _ _ cE ls1 Ef2 HeB ltac:(rewrite T1; exact Ht)) as Ty.
+    rewrite Forall_forall in Fb, Ty |- *. intros e Hin. split; [| exact (Ty e Hin)].
+    destruct (Fb e Hin) as [H1 _]. exact H1.
+  - intros ls2 ws2 T2 F2 R2.
+    change (with_locals (with_locals s ls1) ls2) with (with_locals s ls2).
+    assert (Fr : frame (length (c_locals c)) (s_locals s) ls2).
+    { intros i Hi. rewrite F2 by lia. apply O1. lia. }
+    eapply wp_mono; [| apply (W2 M F (with_locals s ls2) st hp cE ws2 vs Hlib He Hmo); cbn [s_locals s_mem s_globals with_locals]].
+    + intros s' st' [Ht' [hp' [Gr' Rest]]]. split; [exact Ht' |]. exists hp'. split; [| exact Rest].
+      eapply grown_trans; [| apply grown_locals; [exact A | exact Fr] | exact Gr']. lia.
+    + rewrite T2, T1. exact Ht.
+    + exact A.
+    + exact R2.
+Qed.
+
+(** [cprim0] of a table read: inline [PLen]/[PGet] on arrays, else the
+    library. *)
+Lemma cprim0_reads_psim : forall L p ats c rt cp c', reads_tables p = true ->
+  cprim0 L p ats c = Some (rt, cp, c') -> psim L p ats c rt cp c'.
+Proof.
+  intros L p ats c rt cp c' Hr Hc. pose proof Hc as Hc0.
+  unfold cprim0 in Hc. destruct (existsb (gty_eqb YBot) ats) eqn:EB.
+  { injection Hc as <- <- <-. split; [apply ext_refl |]. intros. apply wp_trap. }
+  destruct p; cbn in Hr; try discriminate.
+  all: destruct ats as [|ta [|tb [|x r]]]; try (apply lib_call_psim; exact Hc).
+  all: destruct ta; try (apply lib_call_psim; exact Hc).
+  all: try (apply len_psim; exact Hc0).
+  all: try (destruct tb; try (apply lib_call_psim; exact Hc)).
+  all: apply get_psim; exact Hc0.
+Qed.
+
+Print Assumptions view_psim.
+Print Assumptions cprim0_reads_psim.
+
 Print Assumptions len_psim.
 Print Assumptions get_psim.

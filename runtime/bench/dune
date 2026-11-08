@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm))
 
@@ -12,6 +12,15 @@
  (ocamlopt_flags (:standard -O3))
  (link_flags (-linkall))
  (libraries ollang olc unix girrt gir_hook dynlink girwasm))
+
+; bench/corpus.sh: a recording (ol run --record) replayed through the
+; server's tick path in one kind; CORPUS_GEN=PLUGIN.cmxs loads printed code
+(executable
+ (name corpus)
+ (modules corpus)
+ (ocamlopt_flags (:standard -O3))
+ (link_flags (-linkall))
+ (libraries ollang olc unix girrt gir_hook dynlink girwasm wasmrt))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)
