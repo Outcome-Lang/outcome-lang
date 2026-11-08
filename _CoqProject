@@ -72,6 +72,7 @@ theories/WasmRows.v
 theories/WasmMerge.v
 theories/WasmSearch.v
 theories/WasmMergeV.v
+theories/WasmSortV.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
