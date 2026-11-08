@@ -39,8 +39,9 @@ and can be deleted or reused.
   (`GirWasmFootSim/Cons/Match.v`), the range loop (`GirWasmFootLoop.v`),
   XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
   library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
-  `foot_lib` = proved_lib minus the four row primitives. NOT done: while/
-  foldv/foldl/map loop mirrors, `sime_f_all`, `lib_okF` for `proved_lib`.
+  the whole `proved_lib` (`WasmLibFoot.proved_lib_okF`, primitives round 8;
+  `foot_lib` is now an alias). NOT done here: while/foldv/foldl/map loop
+  mirrors and `sime_f_all`.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -95,9 +96,8 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
 
 1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
    loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
-   status"); add the row primitives' extra conclusion (result strings at or
-   above b, or the arguments' own bytes) to mergev_inst/sortrows_inst/
-   sortpairs_inst and prove `lib_okF proved_lib` (F2 handoff); then
+   status"); `lib_okF proved_lib` and the separate row/string provenance
+   companions are closed (primitives round 8, F2 request); then
    `load_sound` and `step_sound` (carried handoff in "Tick and carried
    theorems: status"), then compose into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
@@ -1782,6 +1782,16 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
     and length are the argument row's, whose bytes `rY` puts outside
     `[a, b)` and which lie below `hp`, unchanged).
 
+Round 8 update to F2's request (codex-wasm-prims):
+`WasmLibFoot.proved_lib_okF : lib_okF GirWasm.alloc proved_lib` is closed,
+and `foot_lib` is a compatibility alias of `proved_lib`. The separate
+`WasmMergeOrigin` / `WasmRowOrigin` companions retain argument provenance;
+`WasmRowFoot.rY_inline_reloc` uses equality of all source bytes below `hp`,
+which includes every field read. Full equality including list-row padding
+requires an extra row-bounds premise (`WasmOrigin.good_full_copy`), since
+`cells` itself does not bound that padding. See the eighth primitives
+holder's handoff for exact lemmas and validation.
+
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
 loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
@@ -2800,12 +2810,29 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, eighth holder):
   Runtime image `ol-dev:wasmrt` lacks `digestif` required by the merged
   crypto code: `opam install --switch=5.3.0+flambda -y digestif` in the
   temporary container supplies it. No runtime default has changed.
-- Next item: install the `escape_instF`, `join_instF`, `mergev_instF`,
-  `sortrows_instF`, and `sortpairs_instF` bridges in `WasmLibFoot.v`, then
-  `proved_lib_okF` and make `foot_lib` an alias. The draft was checked in
-  isolation (all closed); it is not yet part of item 1's library.
-  Items 3 and 4 remain unchanged, including `WasmParse.v.wip` outside the
-  project. No corpus rerun or performance measurement in this item.
+- Item 1 committed as `54e32f3` (whole tree green, checks above).
+- Item 2: `WasmLibFoot.escape_instF`, `join_instF`, `mergev_instF`,
+  `sortrows_instF`, `sortpairs_instF`, and
+  `proved_lib_okF : lib_okF GirWasm.alloc proved_lib` are closed.
+  `foot_lib := proved_lib`; compatibility names `foot_ready` (always
+  true), `foot_inst`, `foot_lib_ok`, and `foot_lib_okF` remain.
+  Merge/sort instantiate the ghost source predicate with the argument's
+  `rY`; `copied_array_fsY` gives the result. No `GirWasm.v` or `WasmSub.v`
+  changes. Whole tree passed again. The second agreement pass also passed:
+  `OL_GEN=check dune test --force` (including `gen_server`), all six suite
+  cases reload/chained, and Friendzi 438/438 checked and generated ticks
+  with the same documented `FZ_NOPROVE=1` caveat. Commands are in this
+  worktree's `scratch/prims_agree.sh`; log `scratch/prims-agree.log`.
+  Every command ran through the shared build lock. These are agreement
+  runs on a machine also building other pieces, not benchmark results.
+- Next: item 3 is unchanged: `WasmParse.v.wip` is still outside the
+  project; finish its byte/ascii lemma by bit destruction as in the
+  seventh handoff, then `parse_inst`, `OPrefix`, `OCharLen`. Its draft
+  conservatively traps on `int_min` (magnitude exceeds `int_max`), so
+  decide whether to retain that documented fallback or extend the bound.
+  These three new primitives return scalars, so `inst_okF_scalar` already
+  covers their footprint side when they enter `proved_inst`.
+  Item 4 is untouched. No corpus rerun or performance measurement.
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
