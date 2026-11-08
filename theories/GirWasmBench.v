@@ -581,6 +581,100 @@ Definition join_fn : func :=
                                get q; ld32 0; set q; IBr 0]];
       get p; get n], c)).
 
+(** [PAppend] (the fusion pass's string builder): the accumulator (params
+    0, 1), then the arguments. It reserves the worst case (literals, 20 per
+    number, 6 per escaped byte), extends the accumulator in place when it
+    ends at the arena top (else copies it first), writes the pieces, and
+    puts the arena top back at the end written. *)
+Definition str_zs (s : String.string) : list Z :=
+  map (fun ch => Z.of_nat (Ascii.nat_of_ascii ch)) (String.list_ascii_of_string s).
+
+Fixpoint arg_offs (k : nat) (ts : list gty) : list nat :=
+  match ts with [] => [] | t :: r => k :: arg_offs (k + nflat t) r end.
+
+Definition piece_ty (ats : list gty) (p : rpiece) : bool :=
+  match p with
+  | RLit _ => true
+  | RStr a | REsc a => match nth_error ats a with Some YS => true | _ => false end
+  | RShow a => match nth_error ats a with Some YI => true | _ => false end
+  | RIf a _ _ => match nth_error ats a with Some YB => true | _ => false end
+  end.
+
+Definition lit_max (p : rpiece) : Z :=
+  match p with
+  | RLit s => Z.of_nat (String.length s)
+  | RShow _ => 20
+  | RIf _ t e => Z.max (Z.of_nat (String.length t)) (Z.of_nat (String.length e))
+  | _ => 0
+  end.
+
+(** The decimal of the i64 in local [px] at [d]: sign, digit count, digits backwards. *)
+Definition show_into (px d x t cnt q : nat) : list instr :=
+  [get px; set x; get x; i64 0; IRel I64 RLtS;
+   IIf None [get d; i32 45; IStore I32 (Some P8) 0; get d; i32 1; add32; set d; i64 0; get x; IBin I64 BSub; set x] [];
+   i32 1; set cnt; get x; i64 10; IBin I64 BDivU; set t;
+   IBlock None [ILoop None [get t; IEqz I64; IBrIf 1; get cnt; i32 1; add32; set cnt;
+                            get t; i64 10; IBin I64 BDivU; set t; IBr 0]];
+   get d; get cnt; add32; set q;
+   IBlock None [ILoop None [get q; i32 1; sub32; set q;
+                            get q; get x; i64 10; IBin I64 BRemU; IWrap; i32 48; add32; IStore I32 (Some P8) 0;
+                            get x; i64 10; IBin I64 BDivU; set x; get x; IEqz I64; IBrIf 1; IBr 0]];
+   get d; get cnt; add32; set d].
+
+(** The escape of the string in locals [pp], [S pp] at [d]. *)
+Definition esc_into (pp d i ch : nat) : list instr :=
+  [i32 0; set i;
+   IBlock None [ILoop None (
+     [get i; get (S pp); IRel I32 RGeU; IBrIf 1;
+      get pp; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set ch;
+      get ch; i32 60; IRel I32 REq;
+      IIf None (put_bytes d [38; 108; 116; 59])
+       [get ch; i32 62; IRel I32 REq;
+        IIf None (put_bytes d [38; 103; 116; 59])
+         [get ch; i32 38; IRel I32 REq;
+          IIf None (put_bytes d [38; 97; 109; 112; 59])
+           [get ch; i32 34; IRel I32 REq;
+            IIf None (put_bytes d [38; 113; 117; 111; 116; 59])
+             [get ch; i32 39; IRel I32 REq;
+              IIf None (put_bytes d [38; 35; 51; 57; 59])
+               [get d; get ch; IStore I32 (Some P8) 0; get d; i32 1; add32; set d]]]]];
+      get i; i32 1; add32; set i; IBr 0])]].
+
+Definition append_fn (ps : list rpiece) (ats : list gty) : option func :=
+  if forallb (piece_ty ats) ps then
+    let offs := arg_offs 2 ats in
+    let pa := fun a => nth a offs O in
+    Some (mkfn ([I32; I32] ++ flat_map flat ats) [I32; I32] (fun c =>
+      let (w, c) := fresh_vt I64 c in
+      let (base, c) := fresh_vt I32 c in
+      let (d, c) := fresh_vt I32 c in
+      let (x, c) := fresh_vt I64 c in
+      let (t, c) := fresh_vt I64 c in
+      let (cnt, c) := fresh_vt I32 c in
+      let (q, c) := fresh_vt I32 c in
+      let (i, c) := fresh_vt I32 c in
+      let (ch, c) := fresh_vt I32 c in
+      let dyn := flat_map (fun p => match p with
+                   | RStr a => [get (S (pa a)); IExtendU; IBin I64 BAdd]
+                   | REsc a => [get (S (pa a)); IExtendU; i64 6; IBin I64 BMul; IBin I64 BAdd]
+                   | _ => [] end) ps in
+      let code := fun p => match p with
+        | RLit s => put_bytes d (str_zs s)
+        | RStr a => [get d; get (pa a); get (S (pa a)); IMemCopy; get d; get (S (pa a)); add32; set d]
+        | RIf a s1 s2 => [get (pa a); IIf None (put_bytes d (str_zs s1)) (put_bytes d (str_zs s2))]
+        | RShow a => show_into (pa a) d x t cnt q
+        | REsc a => esc_into (pa a) d i ch
+        end in
+      ([i64 (fold_right Z.add 0 (map lit_max ps))] ++ dyn ++
+       [set w; get w; get 1; IExtendU; IBin I64 BAdd; i64 (2 ^ 31); IRel I64 RGeU; IIf None [IUnreachable] [];
+        get 0; get 1; add32; IGlobalGet 0; IRel I32 REq;
+        IIf None [get w; IWrap; ICall 0; set d; get 0; set base]
+                 [get 1; IExtendU; get w; IBin I64 BAdd; IWrap; ICall 0; set base;
+                  get base; get 0; get 1; IMemCopy; get base; get 1; add32; set d]] ++
+       flat_map code ps ++
+       [get d; IGlobalSet 0; get base; get d; get base; sub32], c)))
+  else None.
+
 Definition strlen_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
 Definition len_fn : func := mkfn [I32; I32] [I64] (fun c => ([get 1; IExtendU], c)).
 Definition arr_id_fn : func := mkfn [I32; I32] [I32; I32] (fun c => ([get 0; get 1], c)).
@@ -628,6 +722,7 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
   | PUn OLower, [YS] => Some (rt, lower_fn)
   | PUn OChars, [YS] => Some (rt, chars_fn)
+  | PAppend ps, YS :: ats' => do 'f <- append_fn ps ats'; Some (YS, f)
   | _, _ => None
   end.
 

@@ -282,6 +282,37 @@ Definition gmem (cmp : gv -> gv -> comparison) (x : gv) (l : list gv) : bool :=
 
 (** ** Primitives *)
 
+(** A piece of text [PAppend] writes, over its arguments (after the
+    accumulator): a constant, a string argument, the decimal of an integer
+    argument, the HTML escape of a string argument, or one of two constants
+    by a boolean argument. *)
+Inductive rpiece : Type :=
+| RLit (s : string)
+| RStr (a : nat)
+| RShow (a : nat)
+| REsc (a : nat)
+| RIf (a : nat) (t e : string).
+
+Definition piece (args : list gv) (p : rpiece) : option string :=
+  match p with
+  | RLit s => Some s
+  | RStr a => match nth_error args a with Some (GS s) => Some s | _ => None end
+  | RShow a => match nth_error args a with Some (GI n) => Some (show_int n) | _ => None end
+  | REsc a => match nth_error args a with Some (GS s) => Some (escape s) | _ => None end
+  | RIf a t e => match nth_error args a with Some (GB b) => Some (if b then t else e) | _ => None end
+  end.
+
+(** The pieces' text, in order. *)
+Fixpoint render (args : list gv) (ps : list rpiece) : option string :=
+  match ps with
+  | [] => Some EmptyString
+  | p :: r =>
+      match piece args p, render args r with
+      | Some x, Some y => Some (String.append x y)
+      | _, _ => None
+      end
+  end.
+
 Inductive prim : Type :=
 | PUn (o : unop)            (* the evaluator's operator, on native values *)
 | PBin (o : binop)
@@ -306,9 +337,12 @@ Inductive prim : Type :=
                                below a key ([gbs], [first_below]) *)
 | PRBsearch (ts : list ty)  (* in a sorted table of rows, the number below a row ([gbs], [row_below]) *)
 | PTabEq (ts : list ty)     (* whether two tables hold the same rows ([tabs_eqb]) *)
-| PArith (t : ctree).       (* an expression of the evaluator over the decoded arguments
+| PArith (t : ctree)        (* an expression of the evaluator over the decoded arguments
                                ([CVar i]: argument [i]), only its result encoded: integer
                                arithmetic whose intermediate values may leave the native range *)
+| PAppend (ps : list rpiece).
+                            (* a string, then the pieces over the other arguments ([render]):
+                               the string builder of the fusion pass (GirFuse) *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -366,6 +400,8 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match tab_rows tg with Some t => bs_result (gbs bs_fuel (row_below k) t 0 (length t)) | None => None end
   | PRowDec ts, [GT gs] =>
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
+  | PAppend ps, GS acc :: args =>
+      match render args ps with Some s => Some (GS (String.append acc s)) | None => None end
   | _, _ => None
   end.
 

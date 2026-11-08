@@ -4,6 +4,14 @@
 adds one. `c/bench.c`, `rust/src/main.rs` and `runtime/bench/native.ml` implement the same
 app by hand. All four produce byte-identical HTML (same FNV-1a hash at every size).
 
+Keys (2026-11-07): `app.ol` declares `key todo(id).` and `suite/report.ol` declares
+`key customer(cid).` and `key order(oid).`. They are true of the benchmark data, and the C,
+Rust and hand-written Wasm versions already assume them (one row per id, one total per
+customer id). The checker proves them; for `todo` the add rule now also says
+`not todo(rid, _, _)` (a POST whose id is taken adds nothing), which no benchmark request
+meets, so every response is unchanged. The Wasm fusion pass (research_notes/wasm_backend.md,
+"Fusion pass") uses proved keys to drop sorts and deduplication statically.
+
 Only the request handler is timed (no HTTP). Each number is the median of 11 samples of
 an adaptive batch, one pinned core in Docker, queued through `benchq`. Run with:
 
