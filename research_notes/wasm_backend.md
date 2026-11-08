@@ -1560,6 +1560,69 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
   `apply Ht` on an induction hypothesis over `a b` leaves evars (use the
   term `Ht _ _ _ _ _ _ Hx` or `eapply`); after `destruct t` the `YRaw`
   goal is LAST; `cbn` before `lia` unfolds `ld` (use plain `lia`).
+- F2 (primitives and library, branch `wasm-footB`):
+  - `theories/GirWasmLibFoot.v` (closed): the library obligation beside
+    `inst_ok` (no `GirWasm.v` change): `inst_okF alloc L p ats rt f` = a
+    call with `fsYs a b` arguments (`b <= hp`) has, on a normal return, an
+    `fsY a b` result at the new top (`call_specF`); `lib_okF`. Generic:
+    `inst_okF_scalar` (any instance with a `YU`/`YB`/`YI` result),
+    `fsY_str_fresh` (a string at or above `b`), `call_specF_same` (the
+    arguments' own words, state untouched), `call_specF_fuel`,
+    `inst_ok_funcs`/`inst_okF_funcs`. `fsYs` is F1's
+    (`GirWasmFootCons`, imported).
+  - `theories/WasmLibFoot.v` (closed): `concat_instF`, `show_instF` (fresh
+    strings at or above the old top), `arr_id_instF`, scalar instances;
+    `foot_lib` = `proved_lib` without `PMergeRows`, `PMinusRows`,
+    `PSortRows`, `PSortPairs`; `foot_lib_ok`, `foot_lib_okF`.
+  - `theories/GirWasmPrimFoot.v` (closed): `psimF` (the companion of
+    `psim`; post: `forall hp' v res, arena s' hp' -> st' = rev res ++ st ->
+    prim_sem p vs = Some v -> rflat .. -> fsY ..`, no `grown`, so it
+    composes), `psimF_scalar` (from `psim`), `psimF_trap`,
+    `lib_call_psimF` (from `lib_okF`), `rY_ty`/`rY_flds_ty` (`rY` at
+    `ty_gty t` is `rmem_ty` with `rtyO`), `row_enc_psimF`, `row_dec_psimF`.
+  - `theories/GirWasmTabFoot.v` (closed): `fenv_frame`, `coerce_refF`,
+    `coerce_viewF`, `view_pushF`, `view_psimF` (a carried table's view:
+    header exempt, rows `rY`), `get_psimF` (by `load_at_wpF`),
+    `cprim0_reads_psimF`, `cprim_psimF` (every `prim_okA` primitive), and
+    THE `XPrim` CASE: `prim_simF : lib_ok alloc L -> lib_okF alloc L ->
+    prim_okA p = true -> Forall (sime_f L db) es -> sime_f L db (XPrim p
+    es)` (from `cexps_simF` and `cprim_psimF`).
+  - `theories/GirWasmConcatFoot.v` (closed): `concat_simF`,
+    `concat_sime_f : chain_ok x -> chain_ok y -> sime_f (XPrim (PBin
+    OConcat) [x; y])` (the result is a fresh string at the old top whatever
+    the operands; `GirWasmConcat.concat_code_ok` now also gives its result
+    words `[V32 hp; V32 n]`, `concat_sim` adjusted).
+  - For `sime_f_all`: `prim_simF` needs `lib_okF` of the library; proved
+    for `WasmLibFoot.foot_lib` (`foot_lib_ok`, `foot_lib_okF`), not yet
+    for `proved_lib`/`mixed_lib` (the row primitives below).
+  - Handoff (F2 stopped at cba11ec, whole tree builds, all closed). Next,
+    in order: (1) once `wasm-prims` adds the extra conclusion below, prove
+    `inst_okF` for `mergev`/`sortrows`/`sortpairs` in `WasmLibFoot.v`
+    (`rY` of each copied row: inline fields by `outs_above`, string
+    fields from the argument row's `rY` via `same_below`) and
+    `lib_okF GirWasm.alloc proved_lib` (then `mixed_lib` is moot: it is
+    not `lib_ok`); (2) `sime_f_all` (F1's next holder) uses `prim_simF`
+    for `XPrim p es` (`prim_okA p`) and `concat_sime_f` for concatenation
+    (it needs `chain_ok` operands, as `sim_all_ok3` builds them).
+  - REQUEST to the primitives side (`wasm-prims`): the four row primitives
+    are out of `foot_lib` because their call theorems
+    (`WasmMergeV.mergev_inst`'s run, `WasmSortCall.sortv_run`,
+    `WasmPairs` via `sortv_run`) conclude only `rflat (mem m') hp' (YV
+    (YT ts)) [V32 p; V32 cnt] (GL l')`, which does not say where a result
+    row's string field points (`fsY` needs its bytes outside `[a, b)`).
+    Extra conclusion needed, on the normal return with result `[V32 p;
+    V32 cnt]` (rows of size `sz`, `l'` the result rows), input memory `m`,
+    old top `hp`:
+    (1) `hp <= Z.to_N p` (mergev already has `p = hp`);
+    (2) every result row is a byte copy of an argument row: `forall j x,
+    nth_error l' j = Some x -> exists src, (src is the address of an
+    element of an argument holding x: an array element `pa + i * sz` with
+    `nth_error a i = Some x`, or a list cell's payload) /\ forall i, i <
+    sz -> m' (Z.to_N p + j * sz + i) = m (src + i)`.
+    From (1), (2), `same_below hp m m'` and the arguments' `rY`, F2 gets
+    the result's `fsY` (inline fields above `b`; a string field's pointer
+    and length are the argument row's, whose bytes `rY` puts outside
+    `[a, b)` and which lie below `hp`, unchanged).
 
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and

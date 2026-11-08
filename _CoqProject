@@ -85,6 +85,11 @@ theories/GirWasmAlloc.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v
 theories/GirWasmFoot.v
+theories/GirWasmLibFoot.v
+theories/WasmLibFoot.v
+theories/GirWasmPrimFoot.v
+theories/GirWasmConcatFoot.v
+theories/GirWasmTabFoot.v
 theories/GirWasmFrag.v
 theories/GirWasmTerm.v
 theories/GirWasmLoop.v
