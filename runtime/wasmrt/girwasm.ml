@@ -554,7 +554,12 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   (* a relation with a column the codec cannot carry may be passed only
      empty; when every input relation is flat there is nothing to check *)
   let all_flat = List.for_all (List.for_all flat_ty) ins in
-  let passable facts = all_flat || List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts in
+  let nonflat = List.map (fun ts -> not (List.for_all flat_ty ts)) ins in
+  let passable facts = all_flat || List.for_all2 (fun nf rows -> not nf || rows = []) nonflat facts in
+  (* global 1 as the last step left it (read once, after the step, by the
+     reclaim check, and used as the next step's base); -1: read it again
+     (after a load, a reclaim, a trap) *)
+  let next_base = ref (-1) in
   let valid = ref false in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
@@ -617,7 +622,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
         match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
-            | Some top -> bottom := base; live := top - base; true
+            | Some top -> bottom := base; live := top - base; next_base := -1; true
             | None -> false)
         | _ -> false)
     | None -> false
@@ -627,6 +632,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      tables (the next tick reloads) *)
   let maybe_reclaim () =
     (* the carried region's top, read from the global (no call) *)
+    next_base := -1;
     match Wasmrt.global_get i ctop with
     | -1 -> valid := false
     | top when top - !bottom > threshold () ->
@@ -641,7 +647,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
         incr reclaims;
         t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
         if not ok then valid := false
-    | _ -> ()
+    | top -> next_base := top
   in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
     let facts : C.value list list list = Obj.obj x in
@@ -740,7 +746,8 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
             then alloc did) *)
          let t = ph_t () in
          if prof2 then incr ph_n;
-         let base = Wasmrt.global_get i ctop in
+         let base = if !next_base >= 0 then !next_base else Wasmrt.global_get i ctop in
+         next_base := -1;
          ph_add 0 t;
          if base < 0 || not (passable facts) then None
          else begin
