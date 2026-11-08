@@ -107,6 +107,8 @@ theories/GirWasmSimAll.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
 theories/GirWasmTickGen.v
+theories/GirWasmCarried.v
+theories/GirWasmCarriedFoot.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

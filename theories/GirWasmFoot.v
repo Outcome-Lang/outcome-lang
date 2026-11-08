@@ -14,7 +14,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmProof.
+From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem GirWasmSim.
 Import ListNotations.
 
 Local Open Scope N_scope.
@@ -64,3 +64,417 @@ Proof. intros a b lim m1 m2 m3 A B x Hx Ho. rewrite (B x Hx Ho). apply A; assump
 
 Print Assumptions fsafe_mono.
 Print Assumptions fsafe_write.
+
+(** ** The typed footprint [fsY] and the companion statement [simF]
+
+    Choice made here (recorded in the design doc, "Footprint companion:
+    status"): [fsY] is POSITIONAL, not the semantic [fsafe] the note
+    proposed for YRef-free types. A semantic frame cannot be pushed through
+    a load: from "[rmem] holds in every memory agreeing outside [[a, b)]"
+    one cannot tell that the loaded words themselves lie outside [[a, b)],
+    so a projection, a case payload or a list element would have no
+    footprint. [fsY] is therefore [rflat] with every [rmem] replaced by
+    [rY], which is [rmem] plus "the bytes this read takes are outside
+    [[a, b)]" ([outs]) at each direct read: scalars, a string's descriptor
+    and bytes, a sum's pointer and tag, a list's cell pointers and next
+    links, array descriptors (elements by their own [rY]), record fields
+    by theirs. The one exemption is a table header ([hdr] at [YRef], at any
+    depth): its 12 bytes are read without [outs], the rows it points to by
+    [rY]. So [YRef] is allowed anywhere (nothing is refused), and:
+    - [fsY_rflat]: [fsY] implies [rflat] (every type);
+    - [fsY_mono]: [fsY] survives [mono] growth (every type);
+    - [fsY_below]: a value laid out below [a] is [fsY] (every type);
+    - [fsY_fsafe], [fsY_write] (for [yfree] types, no [YRef] inside): it is
+      [fsafe], and it survives any write inside [[a, b)] or above the
+      bound. At [YRef] the header region is exempt, so a write to the
+      headers may change the rows view; what [fsY] at [YRef te] gives is
+      that the rows view read through the header in [m] is [rY] at [te]
+      (the note's "rows view [fsafe] at [YA te]"). *)
+
+(** The [k] bytes from [p] are outside [[a, b)]. Zero bytes are outside
+    anything. *)
+Definition outs (a b p k : N) : Prop := forall x, p <= x -> x < p + k -> x < a \/ b <= x.
+
+(** A list's cells from [p]: each cell's next link (4 bytes at the cell)
+    outside [[a, b)], each element by [R]. The element predicate is
+    passed so that the type fixpoints below can use it nested. *)
+Fixpoint cellsO (R : N -> gv -> Prop) (a b : N) (m : N -> byte) (p : N) (l : list gv) : Prop :=
+  match l with
+  | [] => True
+  | x :: r => outs a b p 4 /\ R (p + payload) x /\ cellsO R a b m (ldN m p) r
+  end.
+
+(** The reads of an ol value laid out by [rmem_ty] (the raw rows of
+    [YRaw]) are outside [[a, b)]; shape mismatches are [rmem_ty]'s
+    business, so they are [True] here. *)
+Fixpoint rtyO (a b : N) (m : N -> byte) (t : ty) (p : N) (v : gv) {struct t} : Prop :=
+  match t, v with
+  | TUnit, _ => True
+  | TBool, _ => outs a b p 4
+  | TInt, _ => outs a b p 8
+  | TStr, GS s => outs a b p 8 /\ outs a b (ldN m p) (N.of_nat (String.length s))
+  | TStr, _ => True
+  | TProd ta tb, GT [x; y] => rtyO a b m ta p x /\ rtyO a b m tb (p + up (talign tb) (msize_ty ta)) y
+  | TProd _ _, _ => True
+  | TSum ta tb, GInl x => outs a b p 4 /\ outs a b (ldN m p) 4 /\ rtyO a b m ta (ldN m p + payload) x
+  | TSum ta tb, GInr x => outs a b p 4 /\ outs a b (ldN m p) 4 /\ rtyO a b m tb (ldN m p + payload) x
+  | TSum _ _, _ => True
+  | TList te, GL l => outs a b p 4 /\ cellsO (rtyO a b m te) a b m (ldN m p) l
+  | TList _, _ => True
+  end.
+
+Fixpoint fldstyO (a b : N) (m : N -> byte) (tys : list ty) (base off : N) (l : list gv) : Prop :=
+  match tys, l with
+  | t :: ts', x :: l' => rtyO a b m t (base + up (talign t) off) x /\ fldstyO a b m ts' base (up (talign t) off + msize_ty t) l'
+  | _, _ => True
+  end.
+
+(** [rmem] with its reads outside [[a, b)], table headers exempt. *)
+Fixpoint rY (a b : N) (m : N -> byte) (lim : N) (t : gty) (p : N) (v : gv) {struct t} : Prop :=
+  match t, v with
+  | YU, GU => True
+  | YB, GB bb => (inb lim p 4 /\ ld m p 4 = (if bb then 1 else 0)%Z) /\ outs a b p 4
+  | YI, GI n => (in_range n = true /\ inb lim p 8 /\ ld m p 8 = wrap I64 n) /\ outs a b p 8
+  | YS, GS s => (inb lim p 8 /\ str_at m lim (ldN m p) s /\ ld m (p + 4) 4 = Z.of_nat (String.length s)) /\
+                outs a b p 8 /\ outs a b (ldN m p) (N.of_nat (String.length s))
+  | YT ts, GT l => flds (rY a b m lim) ts p 0 l
+  | YRaw tys, GL l => exists gs, raw_row tys l gs /\ flds_ty m lim tys p 0 gs /\ fldstyO a b m tys p 0 gs
+  | YSum ta tb, (GInl _ | GInr _) =>
+      (inb lim p 4 /\ sumb (rY a b m lim ta) (rY a b m lim tb) m lim (ldN m p) v) /\ outs a b p 4 /\ outs a b (ldN m p) 4
+  | YL te, GL l =>
+      (inb lim p 4 /\ cells (rY a b m lim te) m lim (ldN m p) l) /\ outs a b p 4 /\
+      cellsO (fun _ _ => True) a b m (ldN m p) l
+  | YA te, (GA l | GRef _ l) => (inb lim p 8 /\ arr (rY a b m lim te) (msize te) lim (ldN m p) (ld m (p + 4) 4) l) /\ outs a b p 8
+  | YV te, GL l => (inb lim p 8 /\ arr (rY a b m lim te) (msize te) lim (ldN m p) (ld m (p + 4) 4) l) /\ outs a b p 8
+  | YRef te, GRef _ _ => (inb lim p 4 /\ hdr (rY a b m lim te) (msize te) m lim (ldN m p) v) /\ outs a b p 4
+  | _, _ => False
+  end.
+
+(** [rflat] with [rY] for [rmem], and the direct reads outside [[a, b)]. *)
+Definition fsY (a b : N) (m : N -> byte) (lim : N) (t : gty) (ws : list val) (v : gv) : Prop :=
+  match t, ws, v with
+  | YU, [], GU => True
+  | YB, [V32 z], GB bb => z = (if bb then 1 else 0)%Z
+  | YI, [V64 z], GI n => in_range n = true /\ z = wrap I64 n
+  | YS, [V32 p; V32 n], GS s =>
+      ((0 <= p < 2 ^ 32)%Z /\ n = Z.of_nat (String.length s) /\ str_at m lim (Z.to_N p) s) /\
+      outs a b (Z.to_N p) (N.of_nat (String.length s))
+  | YT ts, [V32 p], GT l => (0 <= p < 2 ^ 32)%Z /\ flds (rY a b m lim) ts (Z.to_N p) 0 l
+  | YRaw tys, [V32 p], GL l =>
+      (0 <= p < 2 ^ 32)%Z /\ exists gs, raw_row tys l gs /\ flds_ty m lim tys (Z.to_N p) 0 gs /\ fldstyO a b m tys (Z.to_N p) 0 gs
+  | YSum ta tb, [V32 p], (GInl _ | GInr _) =>
+      ((0 <= p < 2 ^ 32)%Z /\ sumb (rY a b m lim ta) (rY a b m lim tb) m lim (Z.to_N p) v) /\ outs a b (Z.to_N p) 4
+  | YL te, [V32 p], GL l =>
+      ((0 <= p < 2 ^ 32)%Z /\ cells (rY a b m lim te) m lim (Z.to_N p) l) /\ cellsO (fun _ _ => True) a b m (Z.to_N p) l
+  | YA te, [V32 p; V32 c], (GA l | GRef _ l) =>
+      (0 <= p < 2 ^ 32)%Z /\ (0 <= c < 2 ^ 32)%Z /\ arr (rY a b m lim te) (msize te) lim (Z.to_N p) c l
+  | YV te, [V32 p; V32 c], GL l =>
+      (0 <= p < 2 ^ 32)%Z /\ (0 <= c < 2 ^ 32)%Z /\ arr (rY a b m lim te) (msize te) lim (Z.to_N p) c l
+  | YRef te, [V32 p], GRef _ _ => (0 <= p < 2 ^ 32)%Z /\ hdr (rY a b m lim te) (msize te) m lim (Z.to_N p) v
+  | _, _, _ => False
+  end.
+
+(** No table inside. *)
+Fixpoint yfree (t : gty) : bool :=
+  match t with
+  | YRef _ => false
+  | YT ts => forallb yfree ts
+  | YSum x y => yfree x && yfree y
+  | YL x | YA x | YV x => yfree x
+  | _ => true
+  end.
+
+(** The environment's entries are [fsY]. *)
+Definition fenv (a b : N) (m : N -> byte) (lim : N) (ls : list val) (Es : list (gty * nat)) (vs : list gv) : Prop :=
+  Forall2 (fun e v => fsY a b m lim (fst e) (lslice ls (snd e) (nflat (fst e))) v) Es vs.
+
+(** The companion of [sim]: from [minv], a region [[a, b)] below the top
+    that the static data avoids, and an environment of [fsY] entries, the
+    run's result (the one [sim] describes: [grown] fixes [hp'], the stack
+    fixes [ws]) is [fsY]. Stated apart from [sim] (which is unchanged) and
+    combined with it by [wp_and]: [wp] describes one deterministic run. The
+    data hypothesis is the one addition to the note's statement: constants
+    live in the data segment, so their bytes must be outside [[a, b)] (in
+    the tick, data starts at [heap_base nt], above the headers and below
+    the gap). *)
+Definition simF (L : prim_lib) (db : N) (Gs Rs : list (gty * nat)) (e : ge) (c : cst) (t : gty) (code : list instr)
+    (c' : cst) : Prop :=
+  forall M F G rho s st hp cE a b, ext c' cE -> minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+    b <= hp -> outs a b db (N.of_nat (length (c_data cE))) ->
+    fenv a b (mem_bytes (s_mem s)) hp (s_locals s) Gs G -> fenv a b (mem_bytes (s_mem s)) hp (s_locals s) Rs rho ->
+    wp M (exec F M) code s st (fun s' st' => forall hp' v ws,
+      grown (length (c_locals c)) hp s hp' s' -> st' = rev ws ++ st -> geval G rho e = Some v ->
+      rflat (mem_bytes (s_mem s')) hp' t ws v -> fsY a b (mem_bytes (s_mem s')) hp' t ws v).
+
+Definition sime_f (L : prim_lib) (db : N) (e : ge) : Prop :=
+  sime L db e /\
+  forall Gs Rs c t code c', cexp L db Gs Rs e c = Some (t, code, c') -> simF L db Gs Rs e c t code c'.
+
+(** [wp] is a statement about one run: two of them conjoin. *)
+Lemma wp_and : forall M run code s st (P Q : state -> list val -> Prop),
+  wp M run code s st P -> wp M run code s st Q -> wp M run code s st (fun s' st' => P s' st' /\ Q s' st').
+Proof.
+  intros M run code s st P Q HP HQ. unfold wp in *.
+  destruct (seq (step M run) code s st); auto; contradiction.
+Qed.
+
+(** ** The frame lemmas of [fsY] *)
+
+Lemma mono_ldN : forall m m' lim lim' p, mono m m' lim lim' -> p + 4 <= lim -> ldN m' p = ldN m p.
+Proof. intros m m' lim lim' p Hm H. unfold ldN. rewrite (mono_ld m m' lim lim' p 4 Hm) by (cbn; lia). reflexivity. Qed.
+
+Lemma outs_below : forall a b p k lim, inb lim p k -> lim <= a -> outs a b p k.
+Proof. unfold inb, outs. intros. left. lia. Qed.
+
+Lemma outs_above : forall a b p k, b <= p -> outs a b p k.
+Proof. unfold outs. intros. right. lia. Qed.
+
+Lemma outs_sub : forall a b p k p' k', p <= p' -> p' + k' <= p + k -> outs a b p k -> outs a b p' k'.
+Proof. unfold outs. intros a b p k p' k' L1 L2 H x H1 H2. apply H; lia. Qed.
+
+Lemma cellsO_mono : forall (R R' : N -> gv -> Prop) a b m m' lim lim', mono m m' lim lim' ->
+  (forall q x, R q x -> R' q x) ->
+  forall (Rc : N -> gv -> Prop) l p, cells Rc m lim p l -> cellsO R a b m p l -> cellsO R' a b m' p l.
+Proof.
+  intros R R' a b m m' lim lim' Hm HR Rc l. induction l as [|x r IH]; intros p Hc H; cbn [cells cellsO] in *; [exact I |].
+  destruct H as [Ho [Hx Hr]]. destruct Hc as [_ [Hb [_ Hc]]]. split; [exact Ho |]. split; [apply HR, Hx |].
+  rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb, payload in *; lia).
+  eapply IH; eauto.
+Qed.
+
+Lemma rtyO_mono : forall t a b m m' lim lim' p v, mono m m' lim lim' -> rmem_ty m lim t p v ->
+  rtyO a b m t p v -> rtyO a b m' t p v.
+Proof.
+  induction t as [| | | | ta IHa tb IHb | ta IHa tb IHb | te IHe]; intros a b m m' lim lim' p v Hm Hr H;
+    destruct v; cbn [rtyO rmem_ty] in *; try contradiction; try exact I; try exact H.
+  - destruct Hr as [Hb _]. destruct H as [H1 H2]. split; [exact H1 |].
+    rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia). exact H2.
+  - destruct l as [|x [|y [|z l]]]; try contradiction; try exact I. destruct Hr as [Hx Hy]. destruct H as [H1 H2].
+    split; [eapply IHa | eapply IHb]; eauto.
+  - destruct Hr as [Hb [Hi Hs]]. destruct H as [H1 [H2 H3]].
+    rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [exact H1 |]. split; [exact H2 |]. destruct Hs as [E Hx]. eapply IHa; eauto.
+  - destruct Hr as [Hb [Hi Hs]]. destruct H as [H1 [H2 H3]].
+    rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [exact H1 |]. split; [exact H2 |]. destruct Hs as [E Hx]. eapply IHb; eauto.
+  - destruct Hr as [Hb Hc]. destruct H as [H1 H2]. split; [exact H1 |].
+    rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    revert Hc H2. generalize (ldN m p). induction l as [|x r IHl]; intros q Hc H2; [exact I |].
+    destruct Hc as [_ [Hb' [Hx Hc]]]. destruct H2 as [O1 [O2 O3]]. split; [exact O1 |].
+    split; [eapply IHe; eauto |]. rewrite (mono_ldN m m' lim lim' q Hm) by (unfold inb, payload in *; lia).
+    apply IHl; assumption.
+Qed.
+
+Lemma fldstyO_mono : forall tys a b m m' lim lim' base off l, mono m m' lim lim' -> flds_ty m lim tys base off l ->
+  fldstyO a b m tys base off l -> fldstyO a b m' tys base off l.
+Proof.
+  induction tys as [|t tys IH]; intros a b m m' lim lim' base off l Hm Hf H; destruct l as [|x l];
+    cbn [fldstyO flds_ty] in *; auto.
+  destruct Hf as [Hx Hl]. destruct H as [H1 H2]. split; [eapply rtyO_mono; eauto | eapply IH; eauto].
+Qed.
+
+Lemma rY_rmem : forall t a b m lim p v, rY a b m lim t p v -> rmem m lim t p v.
+Proof.
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
+    intros a b m lim p v H; destruct v; cbn [rY rmem] in *; try contradiction; try exact I.
+  - destruct H as [H _]; exact H.
+  - destruct H as [H _]; exact H.
+  - destruct H as [H _]; exact H.
+  - eapply flds_mono; [| exact H]. eapply Forall_impl; [| exact IHts]. intros t Ht p' x Hx. exact (Ht _ _ _ _ _ _ Hx).
+  - destruct H as [[Hb Hs] _]. split; [exact Hb |].
+    eapply sumb_mono; [apply mono_refl | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+  - destruct H as [[Hb Hs] _]. split; [exact Hb |].
+    eapply sumb_mono; [apply mono_refl | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+  - destruct H as [[Hb Hc] _]. split; [exact Hb |]. eapply cells_mono; [apply mono_refl | intros; eapply IHe; eauto | exact Hc].
+  - destruct H as [[Hb Hc] _]. split; [exact Hb |]. eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc].
+  - destruct H as [[Hb Hc] _]. split; [exact Hb |]. eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc].
+  - destruct H as [[Hb Hc] _]. split; [exact Hb |]. eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc].
+  - destruct H as [[Hb Hc] _]. split; [exact Hb |]. eapply hdr_mono; [apply mono_refl | intros; eapply IHe; eauto | exact Hc].
+  - destruct H as [gs [Hr [Hf _]]]. exists gs. split; assumption.
+Qed.
+
+Lemma fsY_rflat : forall a b m lim t ws v, fsY a b m lim t ws v -> rflat m lim t ws v.
+Proof.
+  intros a b m lim t ws v H. destruct t; cbn [fsY rflat] in *;
+    repeat match goal with
+    | H : match ?x with _ => _ end |- _ => destruct x; try contradiction
+    end; auto.
+  - destruct H as [H _]; exact H.
+  - destruct H as [Hp Hf]. split; [exact Hp |]. eapply flds_mono; [| exact Hf].
+    apply Forall_forall. intros t _ p' x Hx. exact (rY_rmem _ _ _ _ _ _ _ Hx).
+  - destruct H as [[Hp Hs] _]. split; [exact Hp |].
+    eapply sumb_mono; [apply mono_refl | intros; eapply rY_rmem; eauto | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [[Hp Hs] _]. split; [exact Hp |].
+    eapply sumb_mono; [apply mono_refl | intros; eapply rY_rmem; eauto | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [[Hp Hs] _]. split; [exact Hp |].
+    eapply cells_mono; [apply mono_refl | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [Hp Hs]. split; [exact Hp |].
+    eapply hdr_mono; [apply mono_refl | intros; eapply rY_rmem; eauto | exact Hs].
+  - destruct H as [Hp [gs [Hr [Hf _]]]]. split; [exact Hp |]. exists gs. split; assumption.
+Qed.
+
+Lemma rY_mono : forall t a b m m' lim lim' p v, mono m m' lim lim' -> rY a b m lim t p v -> rY a b m' lim' t p v.
+Proof.
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
+    intros a b m m' lim lim' p v Hm H; destruct v; cbn [rY] in *; try contradiction; try exact I.
+  - destruct H as [[Hb E] O]. split; [| exact O]. split; [eapply mono_inb; eauto |].
+    rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb in *; lia). exact E.
+  - destruct H as [[Hr [Hb E]] O]. split; [| exact O]. split; [exact Hr |]. split; [eapply mono_inb; eauto |].
+    rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb in *; lia). exact E.
+  - destruct H as [[Hb [Hs E]] [O1 O2]].
+    rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    rewrite (mono_ld m m' lim lim' (p + 4) 4 Hm) by (unfold inb in *; lia).
+    split; [| split; assumption]. split; [eapply mono_inb; eauto |]. split; [eapply str_at_mono; eauto | exact E].
+  - eapply flds_mono; [| exact H]. eapply Forall_impl; [| exact IHts]. intros t Ht p' x. apply Ht. exact Hm.
+  - destruct H as [[Hb Hs] [O1 O2]]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [| split; assumption]. split; [eapply mono_inb; eauto |].
+    eapply sumb_mono; [exact Hm | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+  - destruct H as [[Hb Hs] [O1 O2]]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [| split; assumption]. split; [eapply mono_inb; eauto |].
+    eapply sumb_mono; [exact Hm | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+  - destruct H as [[Hb Hc] [O1 O2]]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [split; [eapply mono_inb; eauto | eapply cells_mono; [exact Hm | intros; eapply IHe; eauto | exact Hc]] |].
+    split; [exact O1 |]. eapply cellsO_mono; [exact Hm | | exact Hc | exact O2]. intros; exact I.
+  - destruct H as [[Hb Hc] O]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    rewrite (mono_ld m m' lim lim' (p + 4) 4 Hm) by (unfold inb in *; lia).
+    split; [| exact O]. split; [eapply mono_inb; eauto | eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hc]].
+  - destruct H as [[Hb Hc] O]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    rewrite (mono_ld m m' lim lim' (p + 4) 4 Hm) by (unfold inb in *; lia).
+    split; [| exact O]. split; [eapply mono_inb; eauto | eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hc]].
+  - destruct H as [[Hb Hc] O]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    rewrite (mono_ld m m' lim lim' (p + 4) 4 Hm) by (unfold inb in *; lia).
+    split; [| exact O]. split; [eapply mono_inb; eauto | eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hc]].
+  - destruct H as [[Hb Hc] O]. rewrite (mono_ldN m m' lim lim' p Hm) by (unfold inb in *; lia).
+    split; [| exact O]. split; [eapply mono_inb; eauto | eapply hdr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hc]].
+  - destruct H as [gs [Hr [Hf Ho]]]. exists gs. split; [exact Hr |].
+    split; [eapply flds_ty_mono; eauto | eapply fldstyO_mono; eauto].
+Qed.
+
+Lemma fsY_mono : forall a b m m' lim lim' t ws v, mono m m' lim lim' -> fsY a b m lim t ws v -> fsY a b m' lim' t ws v.
+Proof.
+  intros a b m m' lim lim' t ws v Hm H. pose proof (fsY_rflat _ _ _ _ _ _ _ H) as Hr.
+  destruct t; cbn [fsY rflat] in *;
+    repeat match goal with
+    | H : match ?x with _ => _ end |- _ => destruct x; try contradiction
+    end; auto.
+  - destruct H as [[Hp [Hn Hs]] O]. split; [| exact O]. split; [exact Hp |]. split; [exact Hn | eapply str_at_mono; eauto].
+  - destruct H as [Hp Hf]. split; [exact Hp |]. eapply flds_mono; [| exact Hf].
+    apply Forall_forall. intros t _ p' x. apply rY_mono. exact Hm.
+  - destruct H as [[Hp Hs] O]. split; [| exact O]. split; [exact Hp |].
+    eapply sumb_mono; [exact Hm | intros; eapply rY_mono; eauto | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [[Hp Hs] O]. split; [| exact O]. split; [exact Hp |].
+    eapply sumb_mono; [exact Hm | intros; eapply rY_mono; eauto | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [[Hp Hs] O]. split; [split; [exact Hp |] |].
+    + eapply cells_mono; [exact Hm | intros; eapply rY_mono; eauto | exact Hs].
+    + eapply cellsO_mono; [exact Hm | | exact Hs | exact O]. intros; exact I.
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply arr_mono; [exact Hm | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply arr_mono; [exact Hm | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply arr_mono; [exact Hm | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [Hp Hs]. split; [exact Hp |].
+    eapply hdr_mono; [exact Hm | intros; eapply rY_mono; eauto | exact Hs].
+  - destruct H as [Hp [gs [Hr' [Hf Ho]]]]. split; [exact Hp |]. exists gs. split; [exact Hr' |].
+    split; [eapply flds_ty_mono; eauto | eapply fldstyO_mono; eauto].
+Qed.
+
+Lemma fenv_mono : forall a b m m' lim lim' ls Es vs, mono m m' lim lim' ->
+  fenv a b m lim ls Es vs -> fenv a b m' lim' ls Es vs.
+Proof.
+  intros a b m m' lim lim' ls Es vs Hm H. eapply Forall2_impl; [| exact H]. intros e v He. eapply fsY_mono; eauto.
+Qed.
+
+(** ** A value laid out below [a] reads nothing of [[a, b)] *)
+
+Ltac ob := match goal with Lh : (?lim <= ?a)%N |- outs ?a _ ?p ?k =>
+  apply (outs_below _ _ p k lim); [unfold inb, payload in *; lia | exact Lh] end.
+
+Lemma cellsO_below : forall (R : N -> gv -> Prop) a b m lim l p, lim <= a -> cells R m lim p l ->
+  cellsO (fun _ _ => True) a b m p l.
+Proof.
+  intros R a b m lim l. induction l as [|x r IH]; intros p L H; cbn [cells cellsO] in *; [exact I |].
+  destruct H as [_ [Hb [_ Hc]]]. split; [ob |]. split; [exact I | eapply IH; eauto].
+Qed.
+
+Lemma rtyO_below : forall t a b m lim p v, lim <= a -> rmem_ty m lim t p v -> rtyO a b m t p v.
+Proof.
+  induction t as [| | | | ta IHa tb IHb | ta IHa tb IHb | te IHe]; intros a b m lim p v L H;
+    destruct v; cbn [rtyO rmem_ty] in *; try contradiction; try exact I.
+  - destruct H as [Hb _]. ob.
+  - destruct H as [_ [Hb _]]. ob.
+  - destruct H as [Hb [[Hs _] _]]. split; ob.
+  - destruct l as [|x [|y [|z l]]]; try contradiction; try exact I. destruct H as [Hx Hy]. split; eauto.
+  - destruct H as [Hb [Hi [_ Hx]]]. split; [ob |]. split; [ob | eauto].
+  - destruct H as [Hb [Hi [_ Hx]]]. split; [ob |]. split; [ob | eauto].
+  - destruct H as [Hb Hc]. split; [ob |]. revert Hc. generalize (ldN m p). induction l as [|x r IHl]; intros q Hc; [exact I |].
+    destruct Hc as [_ [Hq [Hx Hc]]]. split; [ob |]. split; [eauto | apply IHl; exact Hc].
+Qed.
+
+Lemma fldstyO_below : forall tys a b m lim base off l, lim <= a -> flds_ty m lim tys base off l -> fldstyO a b m tys base off l.
+Proof.
+  induction tys as [|t tys IH]; intros a b m lim base off l L H; destruct l as [|x l]; cbn [fldstyO flds_ty] in *; auto.
+  destruct H as [Hx Hl]. split; [eapply rtyO_below; eauto | eapply IH; eauto].
+Qed.
+
+Lemma rmem_rY_below : forall t a b m lim p v, lim <= a -> rmem m lim t p v -> rY a b m lim t p v.
+Proof.
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
+    intros a b m lim p v L H; destruct v; cbn [rY rmem] in *; try contradiction; try exact I.
+  - split; [exact H | destruct H as [Hb _]; ob].
+  - split; [exact H | destruct H as [_ [Hb _]]; ob].
+  - split; [exact H |]. destruct H as [Hb [[Hs _] _]]. split; ob.
+  - eapply flds_mono; [| exact H]. eapply Forall_impl; [| exact IHts]. intros t Ht p' x. apply Ht. exact L.
+  - destruct H as [Hb Hs]. split; [split; [exact Hb |] |].
+    + eapply sumb_mono; [apply mono_refl | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+    + destruct Hs as [Hi _]. split; ob.
+  - destruct H as [Hb Hs]. split; [split; [exact Hb |] |].
+    + eapply sumb_mono; [apply mono_refl | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
+    + destruct Hs as [Hi _]. split; ob.
+  - destruct H as [Hb Hc]. split; [split; [exact Hb | eapply cells_mono; [apply mono_refl | intros; eapply IHe; eauto | exact Hc]] |].
+    split; [ob | eapply cellsO_below; eauto].
+  - destruct H as [Hb Hc]. split; [split; [exact Hb | eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc]] | ob].
+  - destruct H as [Hb Hc]. split; [split; [exact Hb | eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc]] | ob].
+  - destruct H as [Hb Hc]. split; [split; [exact Hb | eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply IHe; eauto | exact Hc]] | ob].
+  - destruct H as [Hb Hc]. split; [split; [exact Hb | eapply hdr_mono; [apply mono_refl | intros; eapply IHe; eauto | exact Hc]] | ob].
+  - destruct H as [gs [Hr Hf]]. exists gs. split; [exact Hr |]. split; [exact Hf | eapply fldstyO_below; eauto].
+Qed.
+
+Lemma fsY_below : forall a b m lim t ws v, lim <= a -> rflat m lim t ws v -> fsY a b m lim t ws v.
+Proof.
+  intros a b m lim t ws v L H. destruct t; cbn [fsY rflat] in *;
+    repeat match goal with
+    | H : match ?x with _ => _ end |- _ => destruct x; try contradiction
+    end; auto.
+  - split; [exact H |]. destruct H as [_ [_ [Hb _]]]. ob.
+  - destruct H as [Hp Hf]. split; [exact Hp |]. eapply flds_mono; [| exact Hf].
+    apply Forall_forall. intros t _ p' x. apply rmem_rY_below. exact L.
+  - destruct H as [Hp Hs]. split; [split; [exact Hp |] |].
+    + eapply sumb_mono; [apply mono_refl | intros; eapply rmem_rY_below; eauto | intros; eapply rmem_rY_below; eauto | exact Hs].
+    + destruct Hs as [Hi _]. ob.
+  - destruct H as [Hp Hs]. split; [split; [exact Hp |] |].
+    + eapply sumb_mono; [apply mono_refl | intros; eapply rmem_rY_below; eauto | intros; eapply rmem_rY_below; eauto | exact Hs].
+    + destruct Hs as [Hi _]. ob.
+  - destruct H as [Hp Hs]. split; [split; [exact Hp |] |].
+    + eapply cells_mono; [apply mono_refl | intros; eapply rmem_rY_below; eauto | exact Hs].
+    + eapply cellsO_below; eauto.
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rmem_rY_below; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rmem_rY_below; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | intros; eapply rmem_rY_below; eauto | exact Hs].
+  - destruct H as [Hp Hs]. split; [exact Hp |].
+    eapply hdr_mono; [apply mono_refl | intros; eapply rmem_rY_below; eauto | exact Hs].
+  - destruct H as [Hp [gs [Hr Hf]]]. split; [exact Hp |]. exists gs. split; [exact Hr |].
+    split; [exact Hf | eapply fldstyO_below; eauto].
+Qed.
+
+Print Assumptions fsY_mono.
+Print Assumptions fsY_below.

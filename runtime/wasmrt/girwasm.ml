@@ -82,7 +82,14 @@ let fuse0 (p : C.gprog) : C.gprog =
   (* =1: the whole pass ([GirFuseGroup.fuse_all]: GirFuse's rewrites, then
      the group points, proved the same way); =s1: GirFuse's alone (A/B) *)
   match Sys.getenv_opt "OL_WASM_FUSE" with
-  | Some "1" -> C.fuse_all p
+  | Some "1" ->
+      (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
+         pass, the others from GirFuse's alone *)
+      (match Option.bind (Sys.getenv_opt "OL_WASM_FUSE_ONLY") int_of_string_opt with
+       | None -> C.fuse_all p
+       | Some n ->
+           let a = C.fuse_all p and b = C.fuse_prog p in
+           { b with C.gp_defs = List.mapi (fun i d -> if i = n then List.nth a.C.gp_defs i else d) b.C.gp_defs })
   | Some "s1" -> C.fuse_prog p
   | _ -> p
 
