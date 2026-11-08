@@ -497,7 +497,7 @@ Lemma rflat_YV' : forall m lim te ws v, rflat m lim (YV te) ws v ->
   exists p c l, ws = [V32 p; V32 c] /\ v = GL l /\ 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
 Proof.
   intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
-  destruct H as [P A]. exists p, c, l. auto.
+  destruct H as [P [_ A]]. exists p, c, l. auto.
 Qed.
 
 Ltac gw := repeat (progress (
@@ -634,7 +634,7 @@ Proof.
         split; [apply (arena_pages _ m'); [exact Har' | exact P2'] |].
         split; [unfold hp'; lia |].
         split; [exact S2 |].
-        cbn [rflat]. split; [lia |].
+        cbn [rflat]. split; [lia |]. split; [assert (Mg0 : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); nia |].
         split; [reflexivity |]. split; [unfold inb, hp'; assert (Mg : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); unfold sz in Mg; lia |].
         apply (crow_final (mem_bytes m) hp ts (mem_bytes mk2) hp' _ (Z.to_N (Z.of_N hp)) Hts); [| exact S2 | unfold hp'; lia |].
         * exact R2.
