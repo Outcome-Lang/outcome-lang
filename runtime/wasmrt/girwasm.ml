@@ -67,13 +67,19 @@ let variants (m : C.wmodule) : C.wmodule =
 (* the last module compiled, and the instances asked of the library *)
 let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
 
+(* OL_WASM_FUSE=1: compile the fused program ([GirFuse.fuse_prog], proved:
+   when it returns, the original returns the same) instead of the program
+   itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
+   pass"). *)
+let fuse (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
   match schemas p g.C.gc_rels, schemas p (g.C.gc_outs @ g.C.gc_states) with
   | Some ins, Some outs -> (
       let logged = ref [] in
       let lib = { C.bench_lib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } in
-      match C.compile_tick lib 0 g.C.gc_prog ins outs with
+      match C.compile_tick lib 0 (fuse g.C.gc_prog) ins outs with
       | None -> Error "the Wasm compiler refuses this program (a type it cannot lay out, or a primitive the library lacks)"
       | Some m -> (
           last_module := Some (m, !logged);
@@ -167,7 +173,7 @@ let prim_str (p : C.prim) : string =
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
-  | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith"
+  | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
 
 let rec ge_str (d : int) (e : C.ge) : string =
   let s = ge_str (d - 1) in
@@ -458,7 +464,7 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
       let logged = ref [] in
       let lib = if variant 'p' then { C.bench_lib with C.pl_inst = (fun pr ats ->
         if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } else C.bench_lib in
-      match C.compile_carried lib k.C.gk_step k.C.gk_load k.C.gk_dump ins sts rows with
+      match C.compile_carried lib (fuse k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"

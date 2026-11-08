@@ -2,7 +2,9 @@
 input  request(rid: int, method: str, path: str)
 output response(rid: int, status: int, ctype: str, body: str)
 state  customer(cid: int, name: str)
+key customer(cid).
 state  order(oid: int, cid: int, amount: int)
+key order(oid).
 
 view spent(cid: int, amounts: list<(int, int)>)
 spent(c, collect((o, a))) :- request(_, "GET", "/report"), order(o, c, a).

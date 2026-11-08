@@ -512,6 +512,7 @@ Definition prim_rt (p : prim) (ats : list gty) : option gty :=
   | (PBsearch _ _ | PRBsearch _), [t; _] => option_map (fun _ => YI) (is_tab t)
   | PTabEq _, [a; b] => match is_tab a, is_tab b with Some _, Some _ => Some YB | _, _ => None end
   | PArith _, _ => if forallb (gty_eqb YI) ats then Some YI else None
+  | PAppend _, YS :: _ => Some YS
   | _, _ => None
   end.
 

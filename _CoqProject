@@ -99,6 +99,7 @@ theories/GirProof.v
 theories/GirCarried.v
 theories/GirInPlace.v
 theories/GirFrame.v
+theories/GirFuse.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v

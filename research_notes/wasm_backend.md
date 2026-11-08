@@ -2188,3 +2188,94 @@ response scan ~55 Âµs; the fold to strings, `join` and the page copy ~32
 0.2 Âµs. Hence the order of work: `PAppend` with rewrite 6 first (expected
 ~210 -> 70-80 Âµs: the rendering becomes ~10-15 ns a row and the join goes),
 then 2-4 (-> 20-25 Âµs), then the bounds-check case and inlining (-> 17-19).
+
+### Implementation status (fusion piece)
+
+Decisions after review (coordinator, 2026-11-07): keys added to the bench
+programs; `fuse` takes the checker's proved key list; names `PAppend` and
+`PGroupFold kcols t z` (this piece owns `PGroupFold`); order of work 1, 2
+and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
+
+- **Keys in the bench programs.** `key todo(id).` needed one change to
+  check: the add rule `next todo(rid, t, false) :- request(rid, "POST",
+  "/add"), form(rid, "title", t)` could make a second fact for an id that
+  exists; with `not todo(rid, _, _)` added (the checker's own suggested
+  fix) `ol check` proves `key todo(id)` (and `key items(rid)`).
+  `key customer(cid).` and `key order(oid).` check as they are. No
+  benchmark request meets the guard, so the responses are unchanged
+  (bench/README.md says so).
+- **Where `facts_ok` comes from, for a checked program.** Sortedness of the
+  tables: `crep` (the hypothesis of `GirFrame.genh_inplace_spec`) for the
+  carried tables, `StronglySorted flt` of the database for the row inputs
+  (the hypothesis of `GirProof.gen_run_spec`). Keys of state relations:
+  `Static.reach_keys`, first conjunct (every state reachable by
+  `reach_ev` from a checked initial state has the keys `Ks`), given the
+  checker's `derived_keys_ok` and `state_keys_ok` (which the verified checker
+  computes; `ol check` prints them as "proved: key ..."); per tick,
+  `Static.tick_keys`. Keys of input relations: `reach_keys`' hypothesis on
+  `KI`. The step itself needs no fact for rewrites 6 and the chains, which
+  are proved for every program.
+- **Stage 1 (done: proved, Print Assumptions closed, full tree builds):**
+  - `theories/Gir.v`: `rpiece` (`RLit s | RStr a | RShow a | REsc a | RIf a t
+    e`, over the arguments after the accumulator; no field access, and
+    `RIf` chooses between two constants, simpler than the design's
+    sketch), `piece`, `render`, `PAppend ps` with
+    `prim_sem (PAppend ps) (GS acc :: args) = GS (acc ++ s)` when
+    `render args ps = Some s`.
+  - `theories/GirFuse.v`: `uses`, renaming `ren` with `geval_ren`
+    (environments that agree on what an expression reads); `pc` (a chain's
+    operands as pieces, flattening nested chains and earlier `PAppend`s)
+    with `pc_ok`; `chain_rw` and `chain_eq` (an *equation*: a chain that
+    writes a number, an escape or a choice becomes one `PAppend` from `""`);
+    `join_rw` and `join_ok` (`join` of a map becomes `join_loop`: the list
+    as an array, an `XRange` whose body reads element `len - 1 - k`, so the
+    elements are appended in increasing order, `jbody` merging the element's
+    chain into the accumulator's `PAppend`); `fz` (bottom-up) and
+    `fuse_prog`, `fuse_prog_ok`, `fuse_exec_ok`, `fuse_step_ok`.
+    The program statement is a refinement, `run_prog (fuse_prog p) ins =
+    Some v -> run_prog p ins = Some v`, because the loop's `PLen` bails on
+    a list of 2^62 elements where `join` of the fold does not; that is all
+    `gen_run_spec`/`genh_inplace_spec` need (they assume the generated code
+    returned). The chain rewrite alone is an equation.
+  - `theories/GirFrame.v`: `prim_sem_erase`'s new case (`render_erase`).
+  - `theories/GirWasm.v`: one `prim_rt` line. `theories/GirWasmBench.v`:
+    `append_fn` (reserve the worst case, extend in place when the
+    accumulator ends at the arena top, else copy it; literals byte by byte
+    for now, digits backwards, escape by the compare chain; the top set back
+    to the end written), registered for `PAppend ps` on `YS :: ats`.
+  - `runtime/wasmrt/girwasm.ml`: `OL_WASM_FUSE=1` compiles `fuse_prog` of
+    the tick or step program; `runtime/gen/girprint.ml` prints `PAppend`
+    (the printed OCaml kinds do not run the pass yet: `olgen` would have to
+    print the fused code under the original program's key).
+- **Checked**: every suite benchmark agrees through the default path (the
+  Rust suite's hashes, with the key declarations) and through the Wasm
+  carried kind with `OL_WASM_FUSE=0` and `=1`, both under `OL_GEN=check`,
+  reload and chained (`bench/fusionvar/check.sh`). The printed OCaml
+  kinds: not run through the pass yet (see above). Friendzi: not yet run
+  with `OL_WASM_FUSE=1`.
+- **Measured** (`bench/fusionvar/ab.sh`: module-only step, `OL_WASM_FUSE`
+  0 against 1 interleaved, benchq headless 2 cores; the machine was loaded,
+  so absolute times are 1.3-2x the quiet ones; ratios are the result), µs:
+
+  | benchmark | run 1 off/on | run 2 off/on | run 3 off/on | on/off |
+  |---|---|---|---|---|
+  | todo-get-1000 | 244 / 179 | 417 / 326 | 310 / 223 | 0.72-0.78 |
+  | todo-get-100 | 39.4 / 24.9 | 28.3 / 19.9 | 28.2 / 19.8 | 0.63-0.70 |
+  | report-300x1500 | 370 / 375 | 414 / 305 | 449 / 435 | ~1 (noise) |
+
+  So stage 1 takes about a quarter off todo-get (on a quiet machine about
+  183 -> ~135 µs), not the expected 70-80 µs: **the kill criterion's first
+  bar (under 90 µs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
+  in yet (they need the `sfact` analysis); the measured split says what is
+  left: the collect pass (pairs, sorted check, `group_code`, ~55 µs) is
+  untouched, and `PAppend`'s bench instance still does the per-byte work
+  the old primitives did (literals byte by byte, escape by a compare chain:
+  the rendering's cost was mostly per byte, not the temporaries). report
+  does not change: its join is over 300 short lines; its cost is the
+  sort and grouping (rewrite 7, `PGroupFold`).
+- **Next, in order of measured effect**: the `PAppend` instance's idioms
+  (word stores for literals, a 256-byte class table for escape: library
+  only, no proof change); then 1-2 with `sfact` and 3-4 (the collect pass),
+  which is where todo-get's remaining ~55 µs and the pair records are; then
+  7. The question for the coordinator is whether to continue to 3-4 given
+  the first bar was missed for the reason above.
