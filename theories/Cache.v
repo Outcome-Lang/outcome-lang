@@ -15,7 +15,26 @@
     The cached checks ([*_c]) take that memory as an oracle and are proved to
     imply the original checks, assuming only that the oracle never says an
     obligation holds when it does not ([cache_ok]). The main theorems are
-    unchanged: they still take [props_ok p I = true] and so on. *)
+    unchanged: they still take [props_ok p I = true] and so on.
+
+    Two gaps between [cache_ok] and what the compiler does:
+    - The decision procedure's step budget. Here [Props.refute_fuel] is one
+      constant, so [ob_ok] is a fixed function. The extracted code reads it
+      from a mutable budget instead ([Ol_budget.fuel ()], see
+      [extraction/Extract.v]), which [ol --check-budget N] sets, and which the
+      compiler varies within a compile (for inferred lemmas) and which can
+      differ between compiles. So a remembered [true] may have been computed
+      at another budget than the one [ob_ok] names: the compiler's cache
+      satisfies "the obligation holds at some budget", not [cache_ok] as
+      stated. This is harmless: [ob_ok] at any budget is sound (every
+      soundness lemma, [refute_sound] first, holds for all fuel), so what a
+      cached [true] promises is still true. Stating it in Rocq would need
+      [refute_fuel] as a parameter of the checks, which lives in [Props.v].
+    - The file. Between compiles the cache is read back from
+      [.ol-cache/FILE.proofs] with no integrity check: it is trusted like
+      the compiler itself, and anyone who can write it can make the compiler
+      accept an obligation that does not hold. Delete the directory (or use
+      [ol check --fresh]) to check everything again. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static Answers.
@@ -66,6 +85,9 @@ Proof. intros G G' lits H. unfold theory0. cbv zeta. rewrite (fm_contra_ext G G'
 Lemma theory_ext : forall G G' lits, aenv_eq G G' -> theory G lits = theory G' lits.
 Proof. intros G G' lits H. unfold theory. rewrite !(theory0_ext G G' _ H). reflexivity. Qed.
 
+Lemma theory_full_ext : forall G G' lits, aenv_eq G G' -> theory_full G lits = theory_full G' lits.
+Proof. intros G G' lits H. unfold theory_full. rewrite (theory_ext G G' _ H). reflexivity. Qed.
+
 Lemma prune_ext : forall G G' lits h, aenv_eq G G' -> prune G lits h = prune G' lits h.
 Proof.
   intros G G' lits h H. induction h as [| | l | a IHa b IHb | a IHa b IHb]; cbn [prune]; try reflexivity.
@@ -78,7 +100,7 @@ Lemma refute_go_ext : forall fuel budget G G' lits todo, aenv_eq G G' ->
 Proof.
   intros fuel. induction fuel as [|n IH]; intros budget G G' lits todo H; [reflexivity |].
   destruct budget as [|k]; [reflexivity |].
-  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_ext G G' _ H); reflexivity |].
+  cbn [refute_go]. destruct todo as [|h rest]; [rewrite (theory_full_ext G G' _ H); reflexivity |].
   destruct h as [| | l | a b | a b].
   - apply IH; exact H.
   - reflexivity.
@@ -86,9 +108,14 @@ Proof.
   - apply IH; exact H.
   - destruct (existsb (fun x => negb (is_or x)) rest); [apply IH; exact H |].
     rewrite (theory_ext G G' _ H). destruct (theory G' lits); [reflexivity |].
+    rewrite (new_bounds_ext G G' lits (HO a b :: rest) H).
+    destruct (new_bounds G' lits (HO a b :: rest)) as [| bl bs]; [| apply IH; exact H].
     rewrite (map_ext (prune G lits) (prune G' lits)) by (intros; apply prune_ext; exact H).
     destruct (existsb is_hf _); [reflexivity |].
     destruct (existsb (fun x => negb (is_or x)) _); [apply IH; exact H |].
+    destruct (split_comp lits _) as [[[cl ct] rt]|].
+    { rewrite (IH k G G' cl ct H). destruct (refute_go n k G' cl ct) as [[w|] k']; [| reflexivity].
+      rewrite (IH k' G G' lits rt H). reflexivity. }
     destruct (pick_small _) as [|h' rest']; [reflexivity |].
     destruct h' as [| | l | a' b' | a' b']; try reflexivity.
     rewrite (IH k G G' lits (a' :: rest') H).
@@ -118,7 +145,7 @@ Definition reads (ls : list literal) : list rel := map fst (insts ls).
 Lemma reads_lit_rels : forall ls r, In r (reads ls) -> In r (lit_rels ls).
 Proof.
   unfold reads. induction ls as [|l ls IH]; intros r H; [contradiction |].
-  destruct l as [x ps|x ps|x e|e]; simpl in *; auto.
+  destruct l as [x ps|x ps|x e|e | x e]; simpl in *; auto.
   destruct H as [<- | H]; auto.
 Qed.
 
@@ -128,13 +155,15 @@ Proof.
   intros D D' G ls. revert G. induction ls as [|l ls IH]; intros G HD; [reflexivity |].
   assert (HD' : cols_agree (lit_rels ls) D D').
   { intros r Hr. apply HD. destruct l; simpl; auto. }
-  destruct l as [r ps|r ps|x e|e]; cbn [check_body].
+  destruct l as [r ps|r ps|x e|e | x e]; cbn [check_body].
   - rewrite (HD r) by (simpl; auto). destruct (cols D' r); [| reflexivity].
     destruct (check_pats G ps l); [apply IH; exact HD' | reflexivity].
   - rewrite (HD r) by (simpl; auto). destruct (cols D' r); [| reflexivity].
     destruct (check_neg_pats G ps l); [apply IH; exact HD' | reflexivity].
   - destruct (lookup G x); [reflexivity |]. destruct (typeof G e); [apply IH; exact HD' | reflexivity].
   - destruct (typeof G e) as [[]|]; try reflexivity. apply IH; exact HD'.
+  - destruct (lookup G x); [reflexivity |].
+    destruct (typeof G e) as [[| | | | ? ? | ? ? | t]|]; try reflexivity. apply IH; exact HD'.
 Qed.
 
 Lemma body_hyps_agree : forall I I' j ls, props_agree (reads ls) I I' -> body_hyps I j ls = body_hyps I' j ls.
@@ -142,11 +171,12 @@ Proof.
   intros I I' j ls. revert j. induction ls as [|l ls IH]; intros j HI; [reflexivity |].
   assert (HI' : props_agree (reads ls) I I').
   { intros r Hr. apply HI. unfold reads in *. destruct l; simpl; auto. }
-  destruct l as [r ps|r ps|x e|e]; cbn [body_hyps].
+  destruct l as [r ps|r ps|x e|e | x e]; cbn [body_hyps].
   - unfold inst_hyps. rewrite (HI r) by (unfold reads; simpl; auto). rewrite (IH (S j) HI'). reflexivity.
   - apply IH; exact HI'.
   - destruct (tr rule_map e); rewrite (IH j HI'); reflexivity.
   - rewrite (IH j HI'). reflexivity.
+  - apply IH; exact HI'.
 Qed.
 
 Lemma body_hyps_n_agree : forall mkv I I' j ls, props_agree (reads ls) I I' ->
@@ -155,11 +185,12 @@ Proof.
   intros mkv I I' j ls. revert j. induction ls as [|l ls IH]; intros j HI; [reflexivity |].
   assert (HI' : props_agree (reads ls) I I').
   { intros r Hr. apply HI. unfold reads in *. destruct l; simpl; auto. }
-  destruct l as [r ps|r ps|x e|e]; cbn [body_hyps_n].
+  destruct l as [r ps|r ps|x e|e | x e]; cbn [body_hyps_n].
   - unfold inst_hyps_n. rewrite (HI r) by (unfold reads; simpl; auto). rewrite (IH (S j) HI'). reflexivity.
   - apply IH; exact HI'.
   - destruct (tr (nmap mkv) e); rewrite (IH j HI'); reflexivity.
   - destruct (tr (nmap mkv) e); rewrite (IH j HI'); reflexivity.
+  - apply IH; exact HI'.
 Qed.
 
 Lemma rule_aenv_agree : forall D D' G is h, cols_agree (h :: map fst is) D D' ->
@@ -229,7 +260,7 @@ Proof.
   intros [j [r ps]] Hin. cbv beta iota. unfold restrict_defs. apply flat_map_filter.
   intros rq _ Hp. unfold closure_entry, closure_of.
   destruct (ragg rq); [reflexivity |]. destruct (body rq) as [|l rest]; [reflexivity |].
-  destruct l as [s ps'|s ps'|x e|e]; try reflexivity.
+  destruct l as [s ps'|s ps'|x e|e | x e]; try reflexivity.
   destruct (guards_of rest); [| reflexivity].
   destruct (String.eqb s r) eqn:E; [| reflexivity].
   apply String.eqb_eq in E. subst s. exfalso.
@@ -249,14 +280,14 @@ Proof.
   - rewrite (HD h); [reflexivity | left; reflexivity].
 Qed.
 
-Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
+Theorem key_pair0_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   let all := insts (body r1) ++ insts (body r2) in
   cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
   props_agree (map fst all) I I' -> keys_agree (map fst all) K K' ->
   closures defs all = closures defs' all ->
-  key_pair D I K defs ks r1 r2 = key_pair D' I' K' defs' ks r1 r2.
+  key_pair0 D I K defs ks r1 r2 = key_pair0 D' I' K' defs' ks r1 r2.
 Proof.
-  intros D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair.
+  intros D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair0.
   rewrite (check_body_agree D D' [] (body r1)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
   rewrite (check_body_agree D D' [] (body r2)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
   rewrite (HD (head r1)) by (left; reflexivity).
@@ -296,12 +327,27 @@ Proof.
     rewrite IH. cbn [fires]. rewrite Hf. reflexivity.
 Qed.
 
+(** The relations an answers check reads: the request's, and those the
+    target rules name (their facts' columns are the witnesses'). *)
+Definition ans_rels (src : rel) (targets : list (rel * nat)) (defs : list rule) : list rel :=
+  src :: flat_map (fun r => lit_rels (body r)) (filter (targeted targets) defs).
+
 Theorem answer_ok_agree : forall D D' I I' src kr targets defs,
-  cols D src = cols D' src -> props_of I src = props_of I' src ->
+  cols_agree (ans_rels src targets defs) D D' -> props_of I src = props_of I' src ->
   answer_ok D I src kr targets defs = answer_ok D' I' src kr targets (filter (targeted targets) defs).
 Proof.
   intros D D' I I' src kr targets defs HD HI. unfold answer_ok.
-  rewrite HD, HI, fires_restrict. reflexivity.
+  rewrite (HD src (or_introl eq_refl)), HI, fires_restrict.
+  destruct (cols D' src) as [ts|]; [| reflexivity].
+  destruct (fires src kr targets defs []) as [fs Qs] eqn:Hf.
+  rewrite (map_ext_in (fun q : query => cols D (fst q)) (fun q : query => cols D' (fst q)) Qs); [reflexivity |].
+  intros q Hq. apply HD. right.
+  destruct (fires_rels _ _ _ _ _ _ _ Hf q Hq) as [[] | [ra [l [Hra [[t [Ht Htr]] [Hl Hrl]]]]]].
+  apply in_flat_map. exists ra. split.
+  - apply filter_In. split; [exact Hra |]. unfold targeted. apply existsb_exists. exists t.
+    split; [exact Ht | apply String.eqb_eq; exact Htr].
+  - unfold lit_rels. apply in_flat_map. exists l. split; [exact Hl |].
+    destruct l as [x ps | x ps | y e | e | y e]; simpl in Hrl; try discriminate; injection Hrl as ->; left; reflexivity.
 Qed.
 
 (** ** Slices *)
@@ -371,12 +417,14 @@ Definition prop_ob (D : list reldecl) (I : props) (r : rule) (pr : prop) : oblig
 Definition pair_ob (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : oblig :=
   let S := reads (body r1) ++ reads (body r2) in
+  (* only the rules the check uses (Static.closure_rules): the obligation,
+     and so its key in the cache, stays small with many rules *)
   OPair (restrict_D (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D) (restrict_I S I) (restrict_K S K)
-        (restrict_defs S defs) ks r1 r2.
+        (restrict_defs S (closure_rules (body r1) (body r2) defs)) ks r1 r2.
 
 Definition ans_ob (D : list reldecl) (I : props) (src : rel) (kr : nat) (targets : list (rel * nat))
     (defs : list rule) : oblig :=
-  OAns (restrict_D [src] D) (restrict_I [src] I) src kr targets (filter (targeted targets) defs).
+  OAns (restrict_D (ans_rels src targets defs) D) (restrict_I [src] I) src kr targets (filter (targeted targets) defs).
 
 Theorem prop_ob_ok : forall D I r pr,
   ob_ok (prop_ob D I r pr) =
@@ -394,6 +442,36 @@ Proof.
   - apply props_restrict.
 Qed.
 
+Lemma filter_idem : forall {A} (f : A -> bool) l, filter f (filter f l) = filter f l.
+Proof.
+  intros A f l. induction l as [|x l IH]; [reflexivity |]. cbn [filter].
+  destruct (f x) eqn:E; cbn [filter]; rewrite ?E, IH; reflexivity.
+Qed.
+
+Lemma filter_comm : forall {A} (f g : A -> bool) l, filter f (filter g l) = filter g (filter f l).
+Proof.
+  intros A f g l. induction l as [|x l IH]; [reflexivity |]. cbn [filter].
+  destruct (g x) eqn:Eg; destruct (f x) eqn:Ef; cbn [filter]; rewrite ?Eg, ?Ef, IH; reflexivity.
+Qed.
+
+(** A pair's slice keeps only the rules its closures may use: those writing
+    a relation one of the two rules negates ([closure_rules]) whose first
+    literal reads what the two rules read ([restrict_defs]). So a change to
+    any other rule leaves the obligation, and its cache entry, as it was. *)
+Lemma closure_rules_restrict : forall b1 b2 S defs,
+  closure_rules b1 b2 (restrict_defs S (closure_rules b1 b2 defs)) = restrict_defs S (closure_rules b1 b2 defs).
+Proof.
+  intros b1 b2 S defs. unfold restrict_defs, closure_rules. rewrite filter_comm. f_equal. apply filter_idem.
+Qed.
+
+Theorem key_pair_agree : forall D D' I I' K K' defs defs' ks r1 r2,
+  let all := insts (body r1) ++ insts (body r2) in
+  cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
+  props_agree (map fst all) I I' -> keys_agree (map fst all) K K' ->
+  closures (closure_rules (body r1) (body r2) defs) all = closures (closure_rules (body r1) (body r2) defs') all ->
+  key_pair D I K defs ks r1 r2 = key_pair D' I' K' defs' ks r1 r2.
+Proof. intros. unfold key_pair. apply key_pair0_agree; assumption. Qed.
+
 Theorem pair_ob_ok : forall D I K defs ks r1 r2,
   ob_ok (pair_ob D I K defs ks r1 r2) = match key_pair D I K defs ks r1 r2 with None => true | Some _ => false end.
 Proof.
@@ -404,7 +482,10 @@ Proof.
   - apply cols_restrict.
   - rewrite Hall. apply props_restrict.
   - rewrite Hall. apply keys_restrict.
-  - apply closures_restrict. rewrite Hall. auto.
+  - unfold closure_rules, restrict_defs. rewrite filter_comm, filter_idem.
+    fold (restrict_defs (reads (body r1) ++ reads (body r2))
+            (filter (fun rq => existsb (String.eqb (head rq)) (neg_rels (body r1) ++ neg_rels (body r2))) defs)).
+    apply closures_restrict. rewrite Hall. auto.
 Qed.
 
 Theorem ans_ob_ok : forall D I src kr targets defs,
@@ -412,7 +493,7 @@ Theorem ans_ob_ok : forall D I src kr targets defs,
 Proof.
   intros D I src kr targets defs. unfold ans_ob. cbn [ob_ok].
   rewrite <- (answer_ok_agree D _ I _ src kr targets defs); [reflexivity | |].
-  - symmetry. apply cols_restrict. left. reflexivity.
+  - intros r Hr. symmetry. apply cols_restrict. exact Hr.
   - symmetry. apply props_restrict. left. reflexivity.
 Qed.
 
@@ -442,11 +523,13 @@ Definition props_ok_c (c : cache) (p : prog) (I : props) : bool :=
   forallb (prop_wf (decls p)) I
   && forallb (fun r =>
        match check_body (decls p) [] (body r) with
-       | Some _ => forallb (fun pr => cached c (prop_ob (decls p) I r pr)) (props_of I (head r))
+       | Some _ =>
+           (* an aggregate's sum or count is not a cached obligation: Props.alt_ok *)
+           forallb (fun pr => cached c (prop_ob (decls p) I r pr) || alt_ok (decls p) I r pr) (props_of I (head r))
        | None => false
        end) (concat (strata p) ++ next_rules p).
 
-Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+Lemma prop_obs_sound0 : forall c D I r prs, cache_ok c ->
   match check_body D [] (body r) with
   | Some _ => forallb (fun pr => cached c (prop_ob D I r pr)) prs
   | None => false
@@ -459,6 +542,24 @@ Proof.
   intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
   rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
   apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H. exact H.
+Qed.
+
+Lemma prop_obs_sound : forall c D I r prs, cache_ok c ->
+  match check_body D [] (body r) with
+  | Some _ => forallb (fun pr => cached c (prop_ob D I r pr) || alt_ok D I r pr) prs
+  | None => false
+  end = true ->
+  match check_body D [] (body r) with
+  | Some G => forallb (fun pr => match prove_prop D I r G pr with None => true | Some _ => alt_ok D I r pr end) prs
+  | None => false
+  end = true.
+Proof.
+  intros c D I r prs Hc H. destruct (check_body D [] (body r)) as [G|] eqn:E; [| discriminate].
+  rewrite forallb_forall in *. intros pr Hpr. specialize (H pr Hpr).
+  apply orb_true_iff in H as [H | H].
+  - apply (cached_ok c _ Hc) in H. rewrite prop_ob_ok, E in H.
+    destruct (prove_prop D I r G pr); [discriminate | reflexivity].
+  - destruct (prove_prop D I r G pr); [exact H | reflexivity].
 Qed.
 
 Theorem props_ok_c_sound : forall c p I, cache_ok c -> props_ok_c c p I = true -> props_ok p I = true.
@@ -480,31 +581,30 @@ Theorem next_ok_c_sound : forall c p I N, cache_ok c -> next_ok_c c p I N = true
 Proof.
   intros c p I N Hc H. unfold next_ok_c in H. apply andb_true_iff in H as [Hwf Hr].
   unfold next_ok. rewrite Hwf. simpl. rewrite forallb_forall in *. intros r Hin.
-  exact (prop_obs_sound c _ I r _ Hc (Hr r Hin)).
+  exact (prop_obs_sound0 c _ I r _ Hc (Hr r Hin)).
 Qed.
 
 Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (rel * list nat))
     (defs : list rule) (R : rel) (ks : list nat) (rs : list rule) : bool :=
   agg_key_ok R ks rs
-  || forallb (fun r1 =>
-       forallb (fun r2 =>
-         negb (String.eqb (head r1) R && String.eqb (head r2) R)
-         || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-             && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2))))
-       rs) rs.
+  || tri_ok (fun r1 r2 =>
+       negb (String.eqb (head r1) R && String.eqb (head r2) R)
+       || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
+           && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2)))) rs.
 
+(** Only the pairs of rules writing [R] are looked at (not every pair of
+    the program's rules, most of which write something else). *)
 Theorem key_rules_ok_c_sound : forall c D I K defs R ks rs, cache_ok c ->
   key_rules_ok_c c D I K defs R ks rs = true -> key_rules_ok D I K defs R ks rs = true.
 Proof.
   intros c D I K defs R ks rs Hc H. unfold key_rules_ok_c in H. unfold key_rules_ok.
   apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
   apply orb_true_iff. right. unfold key_rules_pairs_ok.
-  rewrite forallb_forall in *. intros r1 H1. specialize (H r1 H1).
-  rewrite forallb_forall in *. intros r2 H2. specialize (H r2 H2).
-  apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
-  apply orb_true_iff. right. apply andb_true_iff in H as [Ha H]. rewrite Ha. simpl.
-  apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
-  apply (cached_ok c _ Hc) in H. rewrite pair_ob_ok in H. rewrite H. apply orb_true_r.
+  eapply tri_ok_mono; [| exact H]. intros r1 r2 H'. unfold key_pair_ok.
+  apply orb_true_iff in H' as [H' | H']; [rewrite H'; reflexivity |].
+  apply orb_true_iff. right. apply andb_true_iff in H' as [Ha H']. rewrite Ha. simpl.
+  apply orb_true_iff in H' as [H' | H']; [rewrite H'; reflexivity |].
+  apply (cached_ok c _ Hc) in H'. rewrite pair_ob_ok in H'. rewrite H'. apply orb_true_r.
 Qed.
 
 Fixpoint derived_keys_ok_c (c : cache) (p : prog) (I : props) (K0 Kd : list (rel * list nat)) : bool :=
@@ -512,7 +612,8 @@ Fixpoint derived_keys_ok_c (c : cache) (p : prog) (I : props) (K0 Kd : list (rel
   | [] => true
   | (R, ks) :: rest =>
       match role_of (decls p) R with Some Derived | Some Output => true | _ => false end
-      && key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+      && (key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (concat (strata p))
+          || key_rules_ok_c c (decls p) I K0 (concat (strata p)) R ks (unfolded p))
       && derived_keys_ok_c c p I (K0 ++ [(R, ks)]) rest
   end.
 
@@ -522,7 +623,8 @@ Proof.
   intros c p I K0 Kd Hc. revert K0. induction Kd as [|[R ks] Kd IH]; intros K0 H; [reflexivity |].
   cbn [derived_keys_ok_c] in H. cbn [derived_keys_ok].
   apply andb_true_iff in H as [H Hrest]. apply andb_true_iff in H as [Hrole Hk].
-  rewrite Hrole, (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk), (IH _ Hrest). reflexivity.
+  rewrite Hrole, (IH _ Hrest). apply orb_true_iff in Hk as [Hk | Hk];
+    rewrite (key_rules_ok_c_sound c _ _ _ _ _ _ _ Hc Hk); [reflexivity | rewrite orb_true_r; reflexivity].
 Qed.
 
 Definition state_keys_ok_c (c : cache) (p : prog) (I : props) (K Ks : list (rel * list nat)) : bool :=

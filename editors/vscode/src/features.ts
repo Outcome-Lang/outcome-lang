@@ -10,6 +10,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { Decl, Expr, Span, showTy, unchecked } from "./lang/ast";
 import { Analysis, Occurrence, declAt, docComment, occurrenceAt, relSignature, showTyShort } from "./lang/analysis";
 import { BUILTINS } from "./lang/check";
+import { bodyAtoms } from "./lang/formulas";
 import { KEYWORDS, Token } from "./lang/lexer";
 
 export const range = (doc: TextDocument, s: Span): Range => ({ start: doc.positionAt(s.start), end: doc.positionAt(s.end) });
@@ -45,8 +46,40 @@ function describe(a: Analysis, o: Occurrence): string[] | undefined {
             `In rules it is the relation ${asRel}: \`rid\` is the tick${via.peerClient ? ", `conn` the connection" : ""}.`);
       else if (via?.kind === "shared") out.push("A copy of the server's shared state, kept exactly in sync.");
       else if (via?.kind === "page") out.push("Declared by the page block: the page's elements, their attributes and text, and what the user does.");
+      else if (via?.kind === "made") out.push(`A view the compiler makes: ${via.what}.`);
       out.push(`${roleBlurb(ri.role)} Written by ${plural(writers, "rule")}, read by ${plural(readers, "rule")}.`);
       return out;
+    }
+    case "type": {
+      const nom = a.check.nominals.get(o.name);
+      if (nom) {
+        const out = [code(`${nom.decl.kw.name} ${o.name} = ${showTyShort(nom.base)}${nom.pred ? " where " + a.src.slice(nom.pred.start, nom.pred.end) : ""}`)];
+        const doc = docComment(a, nom.decl.start);
+        if (doc) out.push(doc);
+        out.push(nom.pred
+          ? `A refinement of ${showTyShort(nom.base)}: \`${o.name}(x)\` only where the condition of \`x\` is proved, and the condition is proved of every column of type \`${o.name}\`. \`v.value\` is the ${showTyShort(nom.base)} again.`
+          : `A newtype: a ${showTyShort(nom.base)} kept apart from other ${showTyShort(nom.base)}s. \`${o.name}(x)\` makes one, \`v.value\` is the ${showTyShort(nom.base)} again.`);
+        return out;
+      }
+      const u = a.check.unions.get(o.name);
+      if (u) {
+        const cases = u.cases.map((c) => (c.fields.length ? `${c.name.name}(${c.fields.map((f) => `${f.name.name}: ${showTyShort(f.ty)}`).join(", ")})` : c.name.name));
+        const out = [code(`enum ${o.name} = ${cases.join(" | ")}`)];
+        const doc = docComment(a, u.decl.start);
+        if (doc) out.push(doc);
+        out.push("An enum whose cases carry values; a `match` on it names every case.");
+        return out;
+      }
+      const cases = a.check.enums.get(o.name);
+      if (cases) return [code(`enum ${o.name} = ${cases.join(" | ")}`)];
+      const alias = a.check.aliases.get(o.name);
+      if (alias) return [code(`type ${o.name} = ${showTyShort(alias)}`), "A name for a type, in this file (and the files that use it)."];
+      const uc = [...a.check.unions.values()].find((x) => x.cases.some((c) => c.name.name === o.name));
+      if (uc) {
+        const c = uc.cases.find((x) => x.name.name === o.name)!;
+        return [code(`${o.name}(${c.fields.map((f) => `${f.name.name}: ${showTyShort(f.ty)}`).join(", ")})`), `A case of \`enum ${uc.name.name}\`.`];
+      }
+      return [code(o.name), "Not a declared type."];
     }
     case "col": {
       const rel = o.target?.slice(4).split(".")[0];
@@ -90,14 +123,29 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function outcomesOf(a: Analysis, rel: string): string[] {
   const out: string[] = [];
-  for (const d of a.decls.map(unchecked)) {
-    if (d.d === "key" && d.name.name === rel) out.push(`key ${rel}(${d.cols.map((c) => c.name).join(", ")}).`);
-    if (d.d === "answers" && (d.src.name === rel || d.targets.some((t) => t.rel.name === rel)))
-      out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
-    if (d.d === "prop" && d.rel.name === rel) out.push(d.text);
-    if (d.d === "share" && d.name.name === rel) out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
-    if (d.d === "eventually" && d.rel.name === rel) out.push(d.text);
-    if (d.d === "partition" && d.rels.some((r) => r.name === rel)) out.push(a.src.slice(d.start, d.end).replace(/\s+/g, " "));
+  // written out as the flat declarations (a relation block's lines leave the name out)
+  const answers = (d: Decl & { d: "answers" }) =>
+    `answers ${d.src.name}(${d.key.name}) by ${d.targets.map((t) => `${t.rel.name}(${t.col.name})`).join(" || ")}${
+      d.dflt ? ` else ${a.src.slice(d.dflt.name.start, d.end).replace(/\s+/g, " ").replace(/\.$/, "")}` : ""}.`;
+  for (const d of a.decls) {
+    const u = unchecked(d);
+    const checked = d.d === "checked" && !d.form ? "checked " : "";
+    if (u.d === "key" && u.name.name === rel) out.push(`${checked}key ${rel}(${u.cols.map((c) => c.name).join(", ")}).`);
+    if (u.d === "answers" && (u.src.name === rel || u.targets.some((t) => t.rel.name === rel))) {
+      const t = u.targets[0];
+      if (d.d === "checked" && d.form === "promise") out.push(`promise ${u.src.name}(${u.key.name}) => next ${t.rel.name}(${t.col.name}).`);
+      else if (d.d === "checked" && d.form === "foreign") out.push(`foreign ${u.src.name}(${u.key.name}) references ${t.rel.name}(${t.col.name}).`);
+      else out.push(checked + answers(u));
+    }
+    if (u.d === "prop" && u.rel.name === rel) out.push(u.text);
+    if (u.d === "share" && u.name.name === rel) out.push(`share ${rel}${u.to ? ` to ${u.to.viewer.name} by ${u.to.col.name}` : ""}.`);
+    if (u.d === "eventually" && u.rel.name === rel) out.push(u.text);
+    if (u.d === "partition" && u.rels.some((r) => r.name === rel)) out.push(`partition ${u.rels.map((r) => r.name).join(", ")} by ${u.col.name}.`);
+    if ((u.d === "keep" || u.d === "rebuild") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
+    if (u.d === "limit" && u.name.name === rel) out.push(`limit ${rel} ${u.n}.`);
+    if (u.d === "prefer" && u.name.name === rel) out.push(`prefer ${u.kind.name} ${rel}.`);
+    if (u.d === "own" && (u.name.name === rel || u.owner.name === rel))
+      out.push(`own ${u.name.name}(${u.cols.map((c) => c.name).join(", ")}) by ${u.owner.name}(${u.ownerCols.map((c) => c.name).join(", ")}).`);
   }
   return out;
 }
@@ -108,8 +156,7 @@ function usage(a: Analysis, rel: string): { writers: number; readers: number } {
   for (const d of a.decls.flatMap((d) => (d.d === "page" ? d.rules : [d]))) {
     if (d.d !== "rule") continue;
     if (d.head.name.name === rel) writers++;
-    if (d.body.some((l) => (l.l === "not" ? l.rel.name === rel : l.l === "expr" && l.e.k === "call" && l.e.f.name === rel)))
-      readers++;
+    if (bodyAtoms(d.body, (f) => f === rel).some((a) => a.rel.f.name === rel)) readers++;
   }
   return { writers, readers };
 }
@@ -177,7 +224,45 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
       case "fn":
         return { name: d.name.name, detail: "fn", kind: SymbolKind.Function, range: full, selectionRange: range(doc, d.name) };
       case "rule":
-        return { name: text, detail: d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
+        return { name: text, detail: d.update ? d.update.kind : d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
+      case "keep":
+      case "rebuild":
+      case "limit":
+      case "prefer":
+        return { name: text, detail: d.d, kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };
+      case "own":
+        return { name: text, detail: "own", kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.name) };
+      case "enum":
+        return {
+          name: d.name.name, detail: "enum", kind: SymbolKind.Enum, range: full, selectionRange: range(doc, d.name),
+          children: d.cases.map((c) => ({
+            name: c.name.name, detail: c.fields.length ? `(${c.fields.map((f) => `${f.name.name}: ${showTyShort(f.ty)}`).join(", ")})` : undefined,
+            kind: SymbolKind.EnumMember, range: range(doc, c.name), selectionRange: range(doc, c.name),
+          })),
+        };
+      case "type":
+        return { name: d.name.name, detail: `type = ${showTyShort(d.ty)}`, kind: SymbolKind.TypeParameter, range: full, selectionRange: range(doc, d.name) };
+      case "nominal":
+        return { name: d.name.name, detail: `${d.kw.name} = ${showTyShort(d.base)}`, kind: SymbolKind.Class, range: full, selectionRange: range(doc, d.name) };
+      case "route":
+        return {
+          name: `${d.method.name} ${d.path}`, detail: d.named ? d.name.name : "route", kind: SymbolKind.Struct, range: full,
+          selectionRange: range(doc, d.named ? d.name : d.pathSpan),
+          children: [
+            ...d.segs.flatMap((s) => ("param" in s ? [{ name: s.param.name, detail: showTyShort(s.ty), kind: SymbolKind.Field, range: range(doc, s.param), selectionRange: range(doc, s.param) }] : [])),
+            ...d.form.map((c) => ({ name: c.name.name, detail: `form ${showTyShort(c.ty)}`, kind: SymbolKind.Field, range: range(doc, c.name), selectionRange: range(doc, c.name) })),
+          ],
+        };
+      case "desktop":
+        return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.shellSpan) };
+      case "terminal":
+        return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.fileSpan) };
+      case "param":
+        return { name: d.name.name, detail: "param", kind: SymbolKind.Struct, range: full, selectionRange: range(doc, d.name) };
+      case "paramConst":
+        return { name: d.name.name, detail: `param: ${showTyShort(d.ty)}`, kind: SymbolKind.Constant, range: full, selectionRange: range(doc, d.name) };
+      case "export":
+        return { name: text, kind: SymbolKind.Namespace, range: full, selectionRange: range(doc, d.names[0] ?? d) };
       case "init":
         return { name: text, kind: SymbolKind.Constant, range: full, selectionRange: range(doc, d.name) };
       case "key":
@@ -201,7 +286,7 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
       case "eventually":
         return { name: text, kind: SymbolKind.Boolean, range: full, selectionRange: range(doc, d.rel) };
       case "checked":
-        return { name: text, kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.kw) };
+        return { name: text, kind: d.form ? SymbolKind.Boolean : SymbolKind.Key, range: full, selectionRange: range(doc, d.kw) };
       case "page":
         return {
           name: "page", detail: `${d.elements.length} elements`, kind: SymbolKind.Module, range: full, selectionRange: range(doc, d.kw),
@@ -247,7 +332,7 @@ export function folding(doc: TextDocument, a: Analysis): FoldingRange[] {
 
 // ---------- semantic tokens ----------
 
-export const tokenTypes = ["relation", "function", "variable", "parameter", "property"];
+export const tokenTypes = ["relation", "function", "variable", "parameter", "property", "type"];
 export const tokenModifiers = ["declaration", "defaultLibrary", "input", "state", "view", "output"];
 
 export function semanticTokens(doc: TextDocument, a: Analysis): number[] {
@@ -269,6 +354,7 @@ export function semanticTokens(doc: TextDocument, a: Analysis): number[] {
       case "var": type = 2; break;
       case "param": type = 3; break;
       case "col": type = 4; break;
+      case "type": type = 5; break;
     }
     const p = doc.positionAt(o.start);
     data.push(p.line - line, p.line === line ? p.character - char : p.character, o.end - o.start, type, mods);
@@ -363,7 +449,7 @@ function signatureFor(a: Analysis, name: string, active: number): SignatureHelp 
 
 // ---------- completion ----------
 
-const TYPES = ["int", "str", "bool", "unit", "list"];
+const TYPES = ["int", "str", "bool", "unit", "list", "option", "result", "html"];
 const DECL_SNIPPETS: [string, string, string][] = [
   ["input", "input ${1:name}(${2:rid}: ${3:int})", "an input relation, filled by the platform"],
   ["state", "state ${1:name}(${2:id}: ${3:int})", "a state relation, carried between ticks"],
@@ -387,12 +473,42 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["share", "share ${1:state}.", "replicate a state relation to clients"],
   ["partition", "partition ${1:state} by ${2:col}.", "ticks of different partitions run in parallel"],
   ["shared", "shared ${1:name}(${2:x}: ${3:int})", "a client's copy of the server's shared state"],
+  ["enum", "enum ${1:name} = ${2:A} | ${0:B}.", "a type with these cases"],
+  ["enum with values", "enum ${1:shape} = ${2:Circle}(${3:r}: ${4:int}) | ${0:Empty}.", "a type whose cases carry values"],
+  ["type", "type ${1:name} = (${2:x}: ${3:int}).", "a name for a type, in this file"],
+  ["newtype", "newtype ${1:UserId} = ${2:int}.", "a type kept apart from its base type"],
+  ["refine", "refine ${1:Title} = ${2:str} where ${0:len(value) > 0}.", "a base type and a condition on its value, proved of every column"],
+  ["route", "route ${1|GET,POST,PUT,PATCH,DELETE|} \"/${2:path}\" {\n  ${0}\n}", "the rules for the requests of one endpoint, its values decoded"],
+  ["route form", "route POST \"/${1:path}\" form(${2:field}: ${3:str}) {\n  ${4}\n  bad: ${0}\n}", "a route with form fields, and a reply for a request that does not decode"],
+  ["otherwise", "otherwise {\n  ${0}\n}", "the rules for a request of no route's shape"],
+  ["on", "on ${1:event}(${2:rid}) {\n  ${0}\n}", "the rules for each fact of an event, its names known in all of them"],
+  ["update", "update ${1:state}(${2}) :- ${0}.", "replace the fact of a key that has one (a keyed state relation)"],
+  ["upsert", "upsert ${1:state}(${2}) :- ${0}.", "replace the fact of a key, or make it (a keyed state relation)"],
+  ["add", "add ${1:state}(${2}) :- ${0}.", "add a fact for a key no fact has (a keyed state relation)"],
+  ["delete", "delete ${1:state}(${2}) :- ${0}.", "remove the fact with this key (a keyed state relation)"],
+  ["keep", "keep ${1:state}.", "carry over the facts no update or delete touches"],
+  ["rebuild", "rebuild ${1:state}.", "carry nothing over: the next state is only what the rules make"],
+  ["prefer", "prefer ${1|delete,update|} ${2:state}.", "which wins when an update and a delete meet on a key"],
+  ["limit", "limit ${1:state} ${2:1000}.", "at most this many facts in the state"],
+  ["own", "own ${1:state}(${2:id}) by ${3:owner}(${4:id}).", "a fact that goes when its owner's does"],
+  ["promise", "promise ${1:request}(${2:rid}) => next ${3:state}(${4:id}).", "every fact of a tick makes the fact it names in the next state"],
+  ["foreign", "foreign ${1:state}(${2:col}) references ${3:state}(${4:id}).", "every fact of the next state has the one it names"],
+  ["desktop", "desktop \"${1:name}\" page \"${2:shell.html}\".", "a desktop app, run by the native host"],
+  ["use", "use \"${1:std/text.ol}\".", "the declarations of another file"],
+  ["use as", "use \"${1:std/ratelimit.ol}\" as ${2:name} with ${0}.", "an instance of a module, its names qualified (name.x)"],
 ];
 const EXPR_KEYWORDS: [string, string][] = [
   ["if", "if ${1:c} then ${2:a} else ${0:b}"],
   ["let", "let ${1:x} = ${2:e} in ${0}"],
   ["fold", "fold ${1:list} from ${2:init} with (${3:x}, ${4:acc}) => ${0}"],
   ["nil", "nil<${1:int}>"],
+  ["none", "none<${1:int}>"],
+  ["match", "match ${1:e} with none => ${2:a} | some(${3:x}) => ${0:b}"],
+  ["match cases", "match ${1:e} with ${2:A} => ${3:a} | _ => ${0:b}"],
+  ["match result", "match ${1:e} with ok(${2:x}) => ${3:a} | err(${4:e}) => ${0:b}"],
+  ["with", "with (${1:field}: ${0:value})"],
+  ["ok", "ok<${1:str}>(${0:x})"],
+  ["err", "err<${1:int}>(${0:e})"],
   ["not", "not "],
   ["true", "true"],
   ["false", "false"],
@@ -412,7 +528,8 @@ export function completion(doc: TextDocument, a: Analysis, offset: number): Comp
   const isSym = (t: Token | undefined, s: string) => t?.kind === "sym" && t.text === s;
   const typePosition =
     (isSym(prev, ":") && isTypeContext(toks, prevIdx)) ||
-    (isSym(prev, "<") && (prev2?.text === "list" || prev2?.text === "nil"));
+    (isSym(prev, "<") && ["list", "nil", "option", "none", "result", "ok", "err"].includes(prev2?.text ?? "")) ||
+    (isSym(prev, "=") && ["type", "newtype", "refine"].includes(toks[prevIdx - 2]?.text ?? "") && prev2?.kind === "ident");
   if (typePosition) return TYPES.map((t) => ({ label: t, kind: CompletionItemKind.TypeParameter }));
 
   const items: CompletionItem[] = [];
@@ -421,7 +538,7 @@ export function completion(doc: TextDocument, a: Analysis, offset: number): Comp
   const lineBefore = doc.getText().slice(doc.getText().lastIndexOf("\n", wordStart - 1) + 1, wordStart);
   // A new line after a finished declaration (relation declarations end at their ")").
   const atDeclStart =
-    lineBefore.trim() === "" && (!prev || isSym(prev, ".") || isSym(prev, ")") || isSym(prev, ">")) &&
+    lineBefore.trim() === "" && (!prev || isSym(prev, ".") || isSym(prev, ")") || isSym(prev, ">") || isSym(prev, "}")) &&
     !insideParens(toks, prevIdx);
 
   if (atDeclStart)
@@ -474,11 +591,11 @@ function isTypeContext(toks: Token[], idx: number): boolean {
   for (let k = idx; k >= 0; k--) {
     const t = toks[k];
     if (t.kind === "sym" && t.text === ".") return false;
-    if (t.kind === "kw" && ["input", "state", "view", "output", "fn"].includes(t.text)) return true;
+    if (t.kind === "kw" && ["input", "state", "view", "output", "fn", "enum"].includes(t.text)) return true;
+    if (t.kind === "ident" && ["param", "form", "shared"].includes(t.text)) return true;
     // message and shared-copy declarations: [from client m(x: ...)], [shared r(x: ...)]
     const next = toks[k + 1];
     if (["from", "to"].includes(t.text) && (next?.text === "client" || next?.text === "server")) return true;
-    if (t.kind === "ident" && t.text === "shared" && next?.kind === "ident") return true;
   }
   return false;
 }

@@ -3,7 +3,10 @@
 // The OCaml parser stops at the first error. This one records it and skips to
 // the next declaration, so the rest of the file can still be navigated.
 
-import { Column, Decl, Expr, ExprDesc, Head, Literal, Name, Param, Role, TBool, TInt, TStr, TUnit, Ty } from "./ast";
+import {
+  Column, Decl, EnumCase, Expr, ExprDesc, Head, Literal, MatchCase, Name, Param, Role, RouteSeg, TBool, THtml, TInt,
+  TStr, TUnit, Ty, UpdateKind,
+} from "./ast";
 import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
 import { SubParser, pageRelDecls, parsePage } from "./page";
 import { ParseError } from "./parseError";
@@ -14,29 +17,45 @@ export interface SyntaxError {
   message: string;
 }
 
-
 export interface ParseResult {
   decls: Decl[];
   tokens: Token[];
   comments: Comment[];
   errors: SyntaxError[];
+  /** The program means what it says, but says it in a way that is discouraged. */
+  warnings: SyntaxError[];
+  /** Where the program names its own types in type positions (a column's, a parameter's). */
+  typeRefs: Name[];
 }
 
 type WithoutSpan<T> = T extends unknown ? Omit<T, "pos" | "start" | "end"> : never;
 
-const DECL_KWS = new Set(["input", "state", "view", "output", "init", "fn", "answers", "next", "from"]);
+const DECL_KWS = new Set(["input", "state", "view", "output", "init", "fn", "answers", "next", "from", "enum"]);
+
+/** What a program parses with, shared by the parsers of its pieces (templates, a relation block's lines). */
+interface Shared {
+  /** [type name = T.]: names for types, each from its declaration to the end of its file. */
+  aliases: Map<string, Ty>;
+  /** The views of route blocks named after their routes, in this program. */
+  routeNames: Set<string>;
+  warnings: SyntaxError[];
+  /** Where the program names its own types (enums, newtypes, names for types) in type positions. */
+  typeRefs: Name[];
+}
 
 class Parser {
   i = 0;
-  constructor(private toks: Token[], private src: string) {}
+  constructor(private toks: Token[], private src: string, private shared: Shared) {}
 
   peek(): Token { return this.toks[this.i]; }
   peek2(): Token { return this.toks[Math.min(this.i + 1, this.toks.length - 1)]; }
+  peekAt(k: number): Token { return this.toks[Math.min(this.i + k, this.toks.length - 1)]; }
   advance(): Token { const t = this.toks[this.i]; if (t.kind !== "eof") this.i++; return t; }
   prevEnd(): number { return this.i > 0 ? this.toks[this.i - 1].end : 0; }
 
   isSym(s: string, t = this.peek()): boolean { return t.kind === "sym" && t.text === s; }
   isKw(s: string, t = this.peek()): boolean { return t.kind === "kw" && t.text === s; }
+  isIdent(s: string, t = this.peek()): boolean { return t.kind === "ident" && t.text === s; }
 
   fail(msg: string, t = this.peek()): never {
     throw new ParseError(t.start, Math.max(t.end, t.start + 1), msg);
@@ -52,6 +71,12 @@ class Parser {
     this.fail(`expected ${s} but found ${showToken(this.peek())}`);
   }
 
+  /** The "." that ends a rule, fn, init, key or property. */
+  expectDot(what: string): Token {
+    if (this.isSym(".")) return this.advance();
+    this.fail(`expected . to end the ${what}, but found ${showToken(this.peek())} (rules, fn, init, key, answers and always end with .)`);
+  }
+
   ident(): Name {
     const t = this.peek();
     if (t.kind === "ident") {
@@ -59,6 +84,15 @@ class Parser {
       return { name: t.text, start: t.start, end: t.end };
     }
     this.fail(`expected a name but found ${showToken(t)}`);
+  }
+
+  /** A column or parameter's name, up to its type: [name:]. */
+  typedName(what: string): Name {
+    const x = this.ident();
+    if (this.isSym(":")) this.advance();
+    else if (this.isSym(",") || this.isSym(")")) this.fail(`the ${what} ${x.name} needs a type, like ${x.name}: int or ${x.name}: str`);
+    else this.fail(`expected : and a type after ${x.name} but found ${showToken(this.peek())}`);
+    return x;
   }
 
   sepBy<T>(f: () => T, sep: string): T[] {
@@ -74,6 +108,35 @@ class Parser {
     return this.isSym(close) ? [] : this.sepBy(f, ",");
   }
 
+  /** At "(", the parts that follow are named ("(id: ..."): a record. */
+  namedParts(at = this.i): boolean {
+    const a = this.toks[at + 1];
+    const b = this.toks[at + 2];
+    return !!a && !!b && a.kind === "ident" && b.kind === "sym" && b.text === ":";
+  }
+
+  recordNames(at: Token, fs: string[]): void {
+    fs.forEach((f, i) => {
+      if (fs.slice(0, i).includes(f)) this.fail(`the record names ${f} twice`, at);
+    });
+  }
+
+  /** [ok<T>(], [err<T>(]: a result constructor, not a comparison ok < x. */
+  resultCtor(): boolean {
+    const save = this.i;
+    try {
+      this.advance();
+      this.advance();
+      this.parseType();
+      return this.isSym(">") && this.isSym("(", this.peek2());
+    } catch (e) {
+      if (e instanceof ParseError) return false;
+      throw e;
+    } finally {
+      this.i = save;
+    }
+  }
+
   parseType(): Ty {
     const t = this.peek();
     if (t.kind === "ident") {
@@ -82,19 +145,46 @@ class Parser {
         case "str": this.advance(); return TStr;
         case "bool": this.advance(); return TBool;
         case "unit": this.advance(); return TUnit;
-        case "list": {
+        case "html": this.advance(); return THtml;
+        case "list":
+        case "option": {
           this.advance();
           this.expectSym("<");
           const elem = this.parseType();
           this.expectSym(">");
-          return { t: "list", elem };
+          return { t: t.text === "list" ? "list" : "opt", elem };
         }
+        case "result":
+          if (this.isSym("<", this.peek2())) {
+            this.advance();
+            this.expectSym("<");
+            const ok = this.parseType();
+            this.expectSym(",");
+            const err = this.parseType();
+            this.expectSym(">");
+            return { t: "result", ok, err };
+          }
       }
-    } else if (this.isSym("(")) {
+      // a declared enum, or a name for a type
+      this.advance();
+      this.shared.typeRefs.push({ name: t.text, start: t.start, end: t.end });
+      return this.shared.aliases.get(t.text) ?? { t: "enum", name: t.text };
+    } else if (this.isSym("(") && !this.namedParts()) {
       this.advance();
       const ts = this.listUntil(() => this.parseType(), ")");
       this.expectSym(")");
       return nest(ts);
+    } else if (this.isSym("(")) {
+      // (id: int, title: str): a record
+      this.advance();
+      const fs = this.listUntil((): [string, Ty] => {
+        const f = this.ident();
+        this.expectSym(":");
+        return [f.name, this.parseType()];
+      }, ")");
+      this.expectSym(")");
+      this.recordNames(t, fs.map(([f]) => f));
+      return { t: "rec", fs };
     }
     this.fail(`expected a type but found ${showToken(t)}`);
   }
@@ -123,6 +213,44 @@ class Parser {
       this.expectKw("in");
       const b = this.parseExpr();
       return this.mk({ k: "let", x, a, b }, p, p);
+    }
+    if (this.isKw("match")) {
+      // match e with none => a | some(x) => b   (either case first), and by
+      // cases: Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d
+      this.advance();
+      const e = this.parseExpr();
+      this.expectKw("with");
+      const kase = (): MatchCase => {
+        const c = this.peek();
+        let name: Name;
+        if (this.isKw("none")) {
+          this.advance();
+          name = { name: "none", start: c.start, end: c.end };
+        } else if (c.kind === "ident") name = this.ident();
+        else this.fail(`expected a case (a name, Name(x, ...), none, some(x), ok(x), err(e) or _) but found ${showToken(c)}`);
+        let vars: Name[] = [];
+        if (this.isSym("(")) {
+          this.advance();
+          vars = this.listUntil(() => this.ident(), ")");
+          this.expectSym(")");
+        }
+        this.expectSym("=>");
+        return { name, vars, body: this.parseExpr() };
+      };
+      const cases = [kase()];
+      while (this.isSym("|")) {
+        this.advance();
+        cases.push(kase());
+      }
+      if (cases.length === 2) {
+        const [c1, c2] = cases;
+        const isNone = (c: MatchCase) => c.name.name === "none" && c.vars.length === 0;
+        const isSome = (c: MatchCase) => c.name.name === "some" && c.vars.length === 1;
+        const n = isNone(c1) && isSome(c2) ? c1 : isSome(c1) && isNone(c2) ? c2 : undefined;
+        const s = n === c1 ? c2 : n === c2 ? c1 : undefined;
+        if (n && s) return this.mk({ k: "match", e, none: n.body, x: s.vars[0], some: s.body }, p, p);
+      }
+      return this.mk({ k: "matchCases", e, cases }, p, p);
     }
     if (this.isKw("fold")) {
       this.advance();
@@ -190,6 +318,12 @@ class Parser {
       const a = this.parseUnary();
       return this.mk({ k: "un", op: t.text, a }, t.start, t.start);
     }
+    if (this.isKw("not")) {
+      // not fact(...), not (a(x), b(x)): only in rule bodies (formulas.ts)
+      this.advance();
+      const a = this.parseUnary();
+      return this.mk({ k: "un", op: "not", a }, t.start, t.start);
+    }
     return this.parsePostfix();
   };
 
@@ -197,9 +331,31 @@ class Parser {
     let a = this.parsePrimary();
     for (;;) {
       const t = this.peek();
-      if (t.kind !== "proj") return a;
-      this.advance();
-      a = this.mk({ k: "proj", a, n: t.num! }, t.start, a.start);
+      if (t.kind === "field") {
+        this.advance();
+        a = this.mk({ k: "field", a, f: { name: t.text, start: t.start + 1, end: t.end } }, t.start, a.start);
+        continue;
+      }
+      if (t.kind === "proj") {
+        this.advance();
+        a = this.mk({ k: "proj", a, n: t.num! }, t.start, a.start);
+        continue;
+      }
+      if (this.isKw("with") && this.isSym("(", this.peek2()) && this.namedParts(this.i + 1)) {
+        // r with (title: "y"): a record with some of its fields changed
+        this.advance();
+        this.advance();
+        const fs = this.sepBy(() => {
+          const name = this.ident();
+          this.expectSym(":");
+          return { name, e: this.parseExpr() };
+        }, ",");
+        this.expectSym(")");
+        this.recordNames(t, fs.map((f) => f.name.name));
+        a = this.mk({ k: "with", a, fs }, t.start, a.start);
+        continue;
+      }
+      return a;
     }
   }
 
@@ -207,7 +363,7 @@ class Parser {
     const t = this.peek();
     const p = t.start;
     switch (t.kind) {
-      case "int": this.advance(); return this.mk({ k: "int", n: t.num! }, p, p);
+      case "int": this.advance(); return this.mk({ k: "int", n: t.num!, text: t.text }, p, p);
       case "string": this.advance(); return this.mk({ k: "str", s: t.text }, p, p);
       case "kw":
         if (t.text === "true" || t.text === "false") {
@@ -216,13 +372,47 @@ class Parser {
         }
         if (t.text === "nil") {
           this.advance();
+          if (!this.isSym("<")) this.fail("write an empty list with its element type, like nil<str> or nil<(int, str)>");
           this.expectSym("<");
           const ty = this.parseType();
           this.expectSym(">");
           return this.mk({ k: "nil", ty }, p, p);
         }
+        if (t.text === "none") {
+          this.advance();
+          this.expectSym("<");
+          const ty = this.parseType();
+          this.expectSym(">");
+          return this.mk({ k: "none", ty }, p, p);
+        }
+        if (t.text === "if" || t.text === "let" || t.text === "fold")
+          this.fail(`${t.text} inside a larger expression needs parentheses: write (${t.text} ...)${
+            t.text === "if" ? ', e.g. "a" ++ (if c then "x" else "y") ++ "b"' : ""}`);
+        if (t.text === "not") this.fail("not is for rule bodies (not fact(...)); in an expression write !(condition)");
         break;
       case "ident": {
+        if ((t.text === "ok" || t.text === "err") && this.isSym("<", this.peek2()) && this.resultCtor()) {
+          // ok<E>(x), err<T>(e): the other side's type is written, as for none<T>
+          this.advance();
+          this.expectSym("<");
+          const ty = this.parseType();
+          this.expectSym(">");
+          this.expectSym("(");
+          const a = this.parseExpr();
+          this.expectSym(")");
+          return this.mk({ k: t.text === "ok" ? "ok" : "err", ty, a }, p, p);
+        }
+        const f2 = this.peek2();
+        const paren = this.toks[this.i + 2];
+        if (t.text !== "_" && f2.kind === "field" && paren && paren.kind === "sym" && paren.text === "(") {
+          // [login.allowed(rid, k)]: a relation or function of a module instance
+          this.advance();
+          this.advance();
+          this.advance();
+          const args = this.listUntil(() => this.parseExpr(), ")");
+          this.expectSym(")");
+          return this.mk({ k: "call", f: { name: `${t.text}.${f2.text}`, start: t.start, end: f2.end }, args }, p, p);
+        }
         this.advance();
         if (t.text === "_") return this.mk({ k: "wild" }, p, p);
         if (this.isSym("(")) {
@@ -234,6 +424,18 @@ class Parser {
         return this.mk({ k: "var", name: t.text }, p, p);
       }
       case "sym":
+        if (t.text === "(" && this.namedParts()) {
+          // (id: 1, title: "x"): a record
+          this.advance();
+          const fs = this.listUntil(() => {
+            const name = this.ident();
+            this.expectSym(":");
+            return { name, e: this.parseExpr() };
+          }, ")");
+          this.expectSym(")");
+          this.recordNames(t, fs.map((f) => f.name.name));
+          return this.mk({ k: "record", fs }, p, p);
+        }
         if (t.text === "(") {
           this.advance();
           const es = this.listUntil(() => this.parseExpr(), ")");
@@ -258,23 +460,40 @@ class Parser {
     const p = this.peek().start;
     const name = this.ident();
     this.expectSym("(");
-    let args = this.listUntil(() => this.parseExpr(), ")");
+    const args = this.listUntil(() => this.parseExpr(), ")");
     this.expectSym(")");
     const last = args[args.length - 1];
     if (last && last.k === "call" && last.f.name === "collect" && last.args.length === 1) {
-      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, pos: p };
+      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, aggKind: "collect", pos: p };
     }
+    // count(), sum(e), min(e), max(e): aggregates over the body's solutions
+    if (last && last.k === "call" && last.f.name === "count" && last.args.length === 0)
+      return { name, args: args.slice(0, -1), aggCall: last, aggKind: "count", pos: p };
+    if (last && last.k === "call" && ["sum", "min", "max"].includes(last.f.name) && last.args.length === 1)
+      return { name, args: args.slice(0, -1), agg: last.args[0], aggCall: last, aggKind: last.f.name as "sum" | "min" | "max", pos: p };
     return { name, args, pos: p };
+  }
+
+  /** At "(": a list of names, ")" and "in" follow ([(k, x) in e]). */
+  namesIn(): boolean {
+    for (let k = 1; ; k += 2) {
+      const a = this.toks[this.i + k];
+      const b = this.toks[this.i + k + 1];
+      if (!a || a.kind !== "ident" || !b || b.kind !== "sym") return false;
+      if (b.text === ",") continue;
+      if (b.text === ")") return this.isKw("in", this.peekAt(k + 2));
+      return false;
+    }
   }
 
   parseLiteral(): Literal {
     const t = this.peek();
     const p = t.start;
     if (this.isKw("not")) {
-      this.advance();
-      const e = this.parsePrimary();
-      if (e.k === "call") return { l: "not", rel: e.f, args: e.args, pos: p, start: p, end: e.end };
-      throw new ParseError(p, e.end, "expected a relation after 'not'");
+      // not fact(...) on its own, or not as part of a formula over facts (formulas.ts)
+      const e = this.parseExpr();
+      if (e.k === "un" && e.op === "not" && e.a.k === "call") return { l: "not", rel: e.a.f, args: e.a.args, pos: p, start: p, end: e.a.end };
+      return { l: "expr", e };
     }
     if (t.kind === "ident" && this.isSym("=", this.peek2())) {
       this.advance();
@@ -282,48 +501,376 @@ class Parser {
       const e = this.parseExpr();
       return { l: "bind", x: { name: t.text, start: t.start, end: t.end }, e, pos: p, start: p, end: e.end };
     }
+    const at = (k: number) => this.toks[this.i + k];
+    if (
+      t.kind === "ident" && t.text === "some" && this.isSym("(", this.peek2()) && at(4) &&
+      at(2).kind === "ident" && this.isSym(")", at(3)) && this.isSym("=", at(4))
+    ) {
+      // some(x) = e
+      this.advance();
+      this.advance();
+      const x = this.ident();
+      this.advance();
+      this.advance();
+      const e = this.parseExpr();
+      return { l: "some", x, e, pos: p, start: p, end: e.end };
+    }
+    if (t.kind === "ident" && this.isKw("in", this.peek2())) {
+      // x in e: one solution per element of the list e
+      const x = this.ident();
+      this.advance();
+      const e = this.parseExpr();
+      return { l: "in", xs: [x], e, pos: p, start: p, end: e.end };
+    }
+    if (this.isSym("(") && this.peek2().kind === "ident" && this.namesIn()) {
+      // (k, x) in e: the parts of each element
+      this.advance();
+      const xs = this.sepBy(() => this.ident(), ",");
+      this.expectSym(")");
+      this.expectKw("in");
+      const e = this.parseExpr();
+      return { l: "in", xs, e, pos: p, start: p, end: e.end };
+    }
     return { l: "expr", e: this.parseExpr() };
   }
 
   /** The declaration's text from [start] to its final ".", white space collapsed. */
   endDecl(start: number): string {
     const dot = this.expectSym(".");
-    return this.src.slice(start, dot.end).split(/[ \n\r\t]+/).filter((s) => s !== "").join(" ");
+    return collapse(this.src.slice(start, dot.end));
+  }
+
+  /** The body and the "." of a rule, after its head. */
+  ruleRest(p: number, next: boolean, head: Head, update?: { kind: UpdateKind; kw: Name }): Decl {
+    let body: Literal[] = [];
+    if (this.isSym(":-")) {
+      this.advance();
+      body = this.sepBy(() => this.parseLiteral(), ",");
+    }
+    if (!this.isSym(".")) this.fail(`expected . to end the rule, but found ${showToken(this.peek())} (a rule is head :- literal, literal, ... .)`);
+    this.advance();
+    return { d: "rule", next, head, body, update, pos: p, start: p, end: this.prevEnd() };
+  }
+
+  /**
+   * A declaration, or a block's declarations (research_notes/blocks.md): on A { rules } and
+   * otherwise { rules } are their rules with A (or unrouted(rid)) first in each body, a route
+   * block is the route and its rules reading the route's view, and R(cols) { outcomes } is R's
+   * declaration and the outcomes its lines stand for.
+   */
+  parseDecls(): Decl[] {
+    const t = this.peek();
+    if (this.isIdent("on") && this.peek2().kind === "ident") {
+      // on say(rid, conn, room, text) { rules }: each rule with the fact first in its body
+      this.advance();
+      const a = this.parsePrimary();
+      if (a.k !== "call") throw new ParseError(a.pos, Math.max(a.end, a.pos + 1), "on takes one fact, like on say(rid, conn, room, text) { ... }");
+      for (const x of a.args)
+        if (!(x.k === "var" || x.k === "wild" || x.k === "int" || x.k === "str" || x.k === "bool" || x.k === "unit" ||
+              (x.k === "un" && x.op === "-" && x.a.k === "int")))
+          throw new ParseError(x.pos, Math.max(x.end, x.pos + 1), "the fact of an on block takes names, _ or constants; put conditions in its rules");
+      const rules = this.blockRules(`the block on ${collapse(this.src.slice(a.start, a.end))}`, a, () => {});
+      if (!rules.length) this.fail("this on block has no rules", t);
+      return rules;
+    }
+    if (this.isIdent("otherwise") && this.isSym("{", this.peek2())) {
+      // otherwise { rules }: for requests of no route's shape, unrouted(rid)
+      this.advance();
+      const at = { pos: t.start, start: t.start, end: t.end };
+      const rid: Expr = {
+        k: "call", f: { name: "unrouted", start: t.start, end: t.end }, args: [{ k: "var", name: "rid", ...at }], synthetic: true, ...at,
+      };
+      const rules = this.blockRules("otherwise", rid, () => {});
+      if (!rules.length) this.fail("this otherwise block has no rules", t);
+      return rules;
+    }
+    if (this.isIdent("route") && this.peek2().kind === "ident") return this.parseRoute();
+    const d = this.parseDecl();
+    if (d.d === "rel" && this.isSym("{")) return [d, ...this.relationBlock(d.name, d.cols.map((c) => c.name))];
+    return [d];
+  }
+
+  /** One rule of a block, [atom] first in its body. */
+  blockRule(where: string, atom: Expr): Decl {
+    const t = this.peek();
+    if ((this.isIdent("on") && this.peek2().kind === "ident") || (this.isIdent("otherwise") && this.isSym("{", this.peek2())) ||
+        (this.isIdent("route") && this.peek2().kind === "ident"))
+      this.fail(`blocks do not nest: write this one outside ${where}`, t);
+    const d = this.parseDecl();
+    if (d.d === "rel" && this.isSym("{")) this.fail(`only rules go inside ${where}; write this declaration outside the block`, t);
+    if (d.d !== "rule") this.fail(`only rules go inside ${where}; write this declaration outside the block`, t);
+    return { ...d, body: [{ l: "expr", e: atom }, ...d.body], block: where };
+  }
+
+  /** { rule ... }, each rule with [atom] first in its body */
+  blockRules(where: string, atom: Expr, check: (d: Decl) => void): Decl[] {
+    this.expectSym("{");
+    const out: Decl[] = [];
+    while (!this.isSym("}")) {
+      const t = this.peek();
+      if (t.kind === "eof") this.fail(`${where} has no closing }`, t);
+      const d = this.blockRule(where, atom);
+      check(d);
+      out.push(d);
+    }
+    this.advance();
+    return out;
+  }
+
+  /** route METHOD "PATH" [form(...)] (=> NAME. | [as NAME] { rules; bad: rule; bad { rules } }) */
+  parseRoute(): Decl[] {
+    const p = this.peek().start;
+    this.advance();
+    const method = this.ident();
+    const q = this.peek();
+    if (q.kind !== "string") this.fail(`expected the route's path, a string, but found ${showToken(q)}`, q);
+    this.advance();
+    const path = q.text;
+    if (path.length === 0 || path[0] !== "/") this.fail("a route's path starts with /", q);
+    // where each segment's text is in the file (the path has no escapes, or the offsets are only close)
+    let at = q.start + 1;
+    const segs: RouteSeg[] = [];
+    for (const seg of path.split("/")) {
+      const segStart = at;
+      at += seg.length + 1;
+      if (seg === "") continue;
+      const n = seg.length;
+      if (n >= 2 && seg[0] === "{" && seg[n - 1] === "}") {
+        const colon = seg.indexOf(":");
+        if (colon < 0) this.fail("a path value is written {name: type}", q);
+        const rawName = seg.slice(1, colon);
+        const name = rawName.trim();
+        const tyText = seg.slice(colon + 1, n - 1).trim();
+        let ty: Ty;
+        try {
+          const lex = tokenize(tyText);
+          if (lex.errors.length) throw new ParseError(0, 0, lex.errors[0].message);
+          const sub = new Parser(lex.tokens, tyText, this.shared);
+          ty = sub.parseType();
+        } catch (e) {
+          if (!(e instanceof ParseError)) throw e;
+          this.fail(`${tyText} is not a type`, q);
+        }
+        const ns = segStart + 1 + (rawName.length - rawName.trimStart().length);
+        segs.push({ param: { name, start: ns, end: ns + name.length }, ty });
+      } else if (seg.includes("{") || seg.includes("}")) this.fail("a path segment is all text or one {name: type}", q);
+      else segs.push({ lit: seg });
+    }
+    let form: Column[] = [];
+    if (this.isIdent("form") && this.isSym("(", this.peek2())) {
+      this.advance();
+      this.expectSym("(");
+      form = this.listUntil((): Column => {
+        const f = this.ident();
+        this.expectSym(":");
+        return { name: f, ty: this.parseType() };
+      }, ")");
+      this.expectSym(")");
+    }
+    const route = (name: Name, named: boolean, block: boolean): Decl & { d: "route" } => ({
+      d: "route", method, path, pathSpan: { start: q.start, end: q.end }, segs, form, name, named, block, pos: p, start: p, end: this.prevEnd(),
+    });
+    if (this.isSym("=>")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym(".");
+      return [route(name, true, false)];
+    }
+    if (this.isIdent("as") && this.peek2().kind === "ident") {
+      this.advance();
+      const name = this.ident();
+      return this.routeBlock(route(name, true, true));
+    }
+    if (this.isSym("{")) {
+      const name = this.routeName(method.name, segs);
+      return this.routeBlock(route({ name, start: p, end: p + "route".length }, false, true));
+    }
+    this.fail(`expected => NAME. or a block { ... } after the route, but found ${showToken(this.peek())}`);
+  }
+
+  /** The view of a route block without [as NAME]: route_post_notes_id_pin. */
+  routeName(method: string, segs: RouteSeg[]): string {
+    const clean = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "_");
+    const parts = segs.map((s) => ("lit" in s ? clean(s.lit) : s.param.name));
+    const base = ["route", method.toLowerCase(), ...parts].join("_");
+    for (let k = 1; ; k++) {
+      const n = k === 1 ? base : `${base}_${k}`;
+      if (!this.shared.routeNames.has(n)) {
+        this.shared.routeNames.add(n);
+        return n;
+      }
+    }
+  }
+
+  /** The rules of a route block: each reads the route's view, or (bad: / bad { }) its #bad view. */
+  routeBlock(r: Decl & { d: "route" }): Decl[] {
+    const where = `route ${r.method.name} ${r.path}`;
+    const nameAt = r.name;
+    const v = (n: Name): Expr => ({ k: "var", name: n.name, pos: n.start, start: n.start, end: n.end });
+    const rid: Name = { name: "rid", start: nameAt.start, end: nameAt.end };
+    const params: Name[] = [...r.segs.flatMap((s) => ("param" in s ? [s.param] : [])), ...r.form.map((c) => c.name)];
+    const carried: Name[] = r.segs.flatMap((s) => ("param" in s && s.ty.t === "str" ? [s.param] : []));
+    const atom = (name: string, args: Name[]): Expr => ({
+      k: "call", f: { name, start: nameAt.start, end: nameAt.end }, args: args.map(v), synthetic: true,
+      pos: nameAt.start, start: nameAt.start, end: nameAt.end,
+    });
+    const view = atom(r.name.name, [rid, ...params]);
+    const bad = atom(`${r.name.name}#bad`, [rid, ...carried]);
+    // in a bad request only rid and the path's str values are known
+    const lost = params.filter((x) => !carried.some((c) => c.name === x.name));
+    const checkBad = (d: Decl) => {
+      const hit = declNames(d).find((x) => lost.some((l) => l.name === x.name));
+      if (hit)
+        throw new ParseError(hit.start, Math.max(hit.end, hit.start + 1),
+          `${hit.name} did not decode in a bad request: only rid${carried.map((c) => `, ${c.name}`).join("")} ${carried.length ? "are" : "is"} known here (name another value differently)`);
+    };
+    const badOk = (t: Token) => {
+      if (!params.length) this.fail("this route has no values to decode, so no request of its shape is bad", t);
+    };
+    this.expectSym("{");
+    const rules: Decl[] = [];
+    for (;;) {
+      const t = this.peek();
+      if (this.isSym("}")) { this.advance(); break; }
+      if (t.kind === "eof") this.fail(`${where} has no closing }`, t);
+      if (this.isIdent("bad") && this.isSym(":", this.peek2())) {
+        badOk(t);
+        this.advance();
+        this.advance();
+        const d = this.blockRule(`${where}, a bad request`, bad);
+        checkBad(d);
+        rules.push(d);
+      } else if (this.isIdent("bad") && this.isSym("{", this.peek2())) {
+        badOk(t);
+        this.advance();
+        rules.push(...this.blockRules(`${where}, a bad request`, bad, checkBad));
+      } else rules.push(this.blockRule(where, view));
+    }
+    return [{ ...r, end: this.prevEnd() }, ...rules];
+  }
+
+  /**
+   * key id. keep. always text != "". ...: each line read as the declaration it stands for
+   * (key note(id). keep note. always note(id, text) => ...). The relation's name and columns
+   * written into a line take their places in the declaration, so a rename finds each once.
+   */
+  relationBlock(name: Name, cols: Name[]): Decl[] {
+    this.expectSym("{");
+    const out: Decl[] = [];
+    while (!this.isSym("}")) {
+      const first = this.peek();
+      if (first.kind === "eof") this.fail(`the block of ${name.name} has no closing }`, first);
+      const item: Token[] = [];
+      while (!(this.isSym(".") || this.isSym("}") || this.peek().kind === "eof")) item.push(this.advance());
+      if (!this.isSym(".")) this.fail(`expected . to end this line of ${name.name}'s block`);
+      item.push(this.advance());
+      const toks = this.relationItem(name, cols, first, item);
+      const sub = new Parser([...toks, { kind: "eof", text: "", start: first.start, end: first.start }], this.src, this.shared);
+      let d = sub.parseDecl();
+      if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
+      const allowed = (x: Decl): boolean =>
+        ["key", "keep", "rebuild", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
+        (x.d === "checked" && allowed(x.inner));
+      if (!allowed(d)) this.fail("this does not go in a relation's block", first);
+      if (d.d === "prop") {
+        // the property as it reads written out: always note(id, text) => ...
+        const cond = d.text.replace(/^always /, "").replace(/^next /, "");
+        d = { ...d, text: `always ${d.next ? "next " : ""}${name.name}(${cols.map((c) => c.name).join(", ")}) => ${cond}` };
+      }
+      out.push(d);
+    }
+    this.advance();
+    return out;
+  }
+
+  /** A relation block's line as the declaration it stands for. */
+  relationItem(name: Name, cols: Name[], first: Token, item: Token[]): Token[] {
+    const nm: Token = { kind: "ident", text: name.name, start: name.start, end: name.end };
+    const sym = (text: string): Token => ({ kind: "sym", text, start: first.start, end: first.start });
+    const colToks = cols.flatMap((c, i): Token[] => [...(i > 0 ? [sym(",")] : []), { kind: "ident", text: c.name, start: c.start, end: c.end }]);
+    const [k, ...rest] = item;
+    const is = (t: Token | undefined, kind: string, ...texts: string[]) => !!t && t.kind === kind && texts.includes(t.text);
+    const untilDot = (ts: Token[]) => (ts.length && is(ts[ts.length - 1], "sym", ".") ? ts.slice(0, -1) : ts);
+    const dot = sym(".");
+    if (is(k, "ident", "key")) {
+      if (is(rest[0], "sym", "(")) return [k, nm, ...rest];
+      return [k, nm, sym("("), ...untilDot(rest), sym(")"), dot];
+    }
+    if (is(k, "ident", "checked")) return [k, ...this.relationItem(name, cols, first, rest)];
+    if (is(k, "ident", "keep", "rebuild", "limit", "share", "partition")) return [k, nm, ...rest];
+    if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
+    if (is(k, "ident", "own") && is(rest[0], "sym", "(")) return [k, nm, ...rest];
+    if (is(k, "ident", "own") && is(rest[0], "kw", "by") && is(rest[2], "sym", "(")) {
+      // own by tab(id): the columns of the same names
+      const inner = rest.slice(3);
+      const close = inner.findIndex((t) => is(t, "sym", ")"));
+      const keys = close < 0 ? inner : inner.slice(0, close);
+      return [k, nm, sym("("), ...keys, sym(")"), ...rest];
+    }
+    if ((is(k, "kw", "answers") || is(k, "ident", "foreign", "promise")) && rest.length)
+      return [k, nm, sym("("), rest[0], sym(")"), ...rest.slice(1)];
+    if (is(k, "ident", "always")) {
+      const next = is(rest[0], "kw", "next") ? [rest[0]] : [];
+      return [k, ...next, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest.slice(next.length)];
+    }
+    if (is(k, "kw", "init")) return [k, nm, ...rest];
+    if (!k) this.fail(`an empty line in ${name.name}'s block`, first);
+    this.fail(
+      "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
+      k);
   }
 
   parseDecl(): Decl {
     const t = this.peek();
     const p = t.start;
     const done = (d: WithoutSpan<Decl>): Decl => ({ ...d, pos: p, start: p, end: this.prevEnd() }) as Decl;
+    const peek2Ident = this.peek2().kind === "ident";
+    const word2 = peek2Ident ? this.peek2().text : undefined;
+    const columns = (what: string): Column[] =>
+      this.listUntil((): Column => {
+        const c = this.typedName(what);
+        return { name: c, ty: this.parseType() };
+      }, ")");
+    const plainColumns = (): Column[] =>
+      this.listUntil((): Column => {
+        const c = this.ident();
+        this.expectSym(":");
+        return { name: c, ty: this.parseType() };
+      }, ")");
 
     if (t.kind === "kw" && (t.text === "input" || t.text === "state" || t.text === "view" || t.text === "output")) {
       this.advance();
       const name = this.ident();
       this.expectSym("(");
-      const cols = this.listUntil((): Column => {
-        const c = this.ident();
-        this.expectSym(":");
-        return { name: c, ty: this.parseType() };
-      }, ")");
+      const cols = columns("column");
       this.expectSym(")");
       // a port: [input r(...) from media], [output r(...) to media]
       const w2 = this.peek2();
       const portName = w2.kind === "ident" && !["client", "server", "net"].includes(w2.text);
-      if (portName && (this.isKw("from") || (this.peek().kind === "ident" && this.peek().text === "to"))) {
+      let rel: Decl & { d: "rel" };
+      if (this.isKw("from") && w2.kind === "ident" && w2.text === "stored") {
+        // [input old_todo(...) from stored todo]: a stored table, read in its old shape when the database is migrated
+        this.advance();
+        const kw = nameOf(this.advance());
+        const table = this.ident();
+        if (t.text !== "input") this.fail("only an input reads a stored table", t);
+        rel = done({ d: "rel", role: "input", name, cols, stored: { kw, table } }) as Decl & { d: "rel" };
+      } else if (portName && (this.isKw("from") || this.isIdent("to"))) {
         const kw = nameOf(this.advance());
         const port = this.ident();
-        return done({ d: "rel", role: t.text as Role, name, cols, port: { incoming: kw.name === "from", kw, name: port } });
-      }
-      return done({ d: "rel", role: t.text as Role, name, cols });
+        rel = done({ d: "rel", role: t.text as Role, name, cols, port: { incoming: kw.name === "from", kw, name: port } }) as Decl & { d: "rel" };
+      } else rel = done({ d: "rel", role: t.text as Role, name, cols }) as Decl & { d: "rel" };
+      if (this.isSym(".")) this.advance(); // optional, like the other declarations'
+      return { ...rel, end: this.prevEnd() };
     }
-    if (t.kind === "ident" && (t.text === "use" || t.text === "widget") && this.peek2().kind === "string") {
-      // [use "std/ws.ol".], [widget "pad.js".]
+    if (this.isIdent("widget") && this.peek2().kind === "string") {
+      // [widget "pad.js".]
       this.advance();
       const f = this.advance();
       this.endDecl(p);
-      return done({ d: t.text === "use" ? "use" : "widget", file: f.text, fileSpan: { start: f.start, end: f.end } });
+      return done({ d: "widget", file: f.text, fileSpan: { start: f.start, end: f.end } });
     }
-    if (t.kind === "ident" && t.text === "extern" && this.peek2().kind === "ident") {
+    if (this.isIdent("extern") && peek2Ident) {
       // [extern media = "node media.js".]
       this.advance();
       const name = this.ident();
@@ -334,8 +881,322 @@ class Parser {
       this.endDecl(p);
       return done({ d: "extern", name, cmd: c.text });
     }
-    if (t.kind === "ident" && t.text === "to" && this.peek2().kind === "ident" && this.peek2().text === "net") return this.parseNet(p, done);
-    if (t.kind === "ident" && t.text === "eventually" && this.peek2().kind === "ident") {
+    if (this.isKw("init")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const args = this.listUntil(() => this.parseExpr(), ")");
+      this.expectSym(")");
+      this.expectDot("init");
+      return done({ d: "init", name, args });
+    }
+    if (this.isIdent("type") && peek2Ident && this.isSym("=", this.peekAt(2))) {
+      // type point = (x: int, y: int).
+      this.advance();
+      const name = this.ident();
+      this.expectSym("=");
+      const ty = this.parseType();
+      this.expectSym(".");
+      if (this.shared.aliases.has(name.name)) this.fail(`the type ${name.name} is named twice`, t);
+      this.shared.aliases.set(name.name, ty);
+      return done({ d: "type", name, ty });
+    }
+    if (this.isKw("enum")) {
+      // enum action = Toggle | Delete | Clear.
+      // enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.  (cases with values)
+      this.advance();
+      const name = this.ident();
+      this.expectSym("=");
+      const cases: EnumCase[] = [];
+      for (;;) {
+        const q = this.peek();
+        const c = this.ident();
+        if (!(c.name[0] >= "A" && c.name[0] <= "Z"))
+          this.fail(`the cases of an enum start with a capital letter (${capitalize(c.name)}), so they never look like variables`, q);
+        let fields: Column[] = [];
+        if (this.isSym("(")) {
+          this.advance();
+          fields = plainColumns();
+          this.expectSym(")");
+          if (!fields.length) this.fail(`${c.name}() has no values: write it ${c.name}`, q);
+        }
+        cases.push({ name: c, fields });
+        if (!this.isSym("|")) break;
+        this.advance();
+      }
+      this.expectSym(".");
+      return done({ d: "enum", name, cases });
+    }
+    if ((this.isIdent("newtype") || this.isIdent("refine")) && peek2Ident) {
+      // newtype UserId = int.   refine Title = str where len(value) > 0 && len(value) <= 200.
+      const kw = nameOf(this.advance());
+      const q = this.peek();
+      const name = this.ident();
+      if (!(name.name[0] >= "A" && name.name[0] <= "Z"))
+        this.fail(`a ${kw.name}'s name starts with a capital letter (${capitalize(name.name)}), like a type of its own`, q);
+      this.expectSym("=");
+      const base = this.parseType();
+      let pred: Expr | undefined;
+      if (kw.name === "refine") {
+        if (this.isIdent("where")) this.advance();
+        else this.fail(`expected where (the condition its values meet) but found ${showToken(this.peek())}`);
+        pred = this.parseExpr();
+      }
+      this.expectSym(".");
+      return done({ d: "nominal", kw, name, base, pred });
+    }
+    if (this.isKw("fn")) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const params = this.listUntil((): Param => {
+        const x = this.typedName("parameter");
+        return { name: x, ty: this.parseType() };
+      }, ")");
+      this.expectSym(")");
+      this.expectSym("=");
+      const body = this.parseExpr();
+      this.expectDot("fn");
+      return done({ d: "fn", name, params, body });
+    }
+    if (this.isIdent("checked") && (this.isIdent("key", this.peek2()) || this.isKw("answers", this.peek2()))) {
+      // an outcome allowed to stay a run-time check when the compiler cannot prove it
+      const kw = this.advance();
+      const inner = this.parseDecl();
+      return done({ d: "checked", kw: nameOf(kw), inner });
+    }
+    if (this.isIdent("key") && peek2Ident) {
+      // "key" is only a keyword at the start of a declaration
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = this.listUntil(() => this.ident(), ")");
+      this.expectSym(")");
+      this.expectDot("key");
+      return done({ d: "key", name, cols });
+    }
+    if (this.isIdent("limit") && peek2Ident) {
+      // like "key", only a keyword at the start of a declaration
+      this.advance();
+      const name = this.ident();
+      const k = this.peek();
+      if (k.kind !== "int" || !(BigInt(k.text) <= 4611686018427387903n))
+        this.fail(`a limit is a nonnegative machine-sized number of facts, not ${showToken(k)}`);
+      this.advance();
+      this.expectSym(".");
+      return done({ d: "limit", name, n: k.num! });
+    }
+    if (this.isKw("answers")) {
+      this.advance();
+      const src = this.ident();
+      this.expectSym("(");
+      const key = this.ident();
+      this.expectSym(")");
+      this.expectKw("by");
+      // the targets are alternatives: by response(rid) || redirect(rid). A comma between
+      // them, the older spelling, still works but reads as "and" next to rule bodies, so it is a warning.
+      const target = () => {
+        const rel = this.ident();
+        this.expectSym("(");
+        const col = this.ident();
+        this.expectSym(")");
+        return { rel, col };
+      };
+      const targets = [target()];
+      while (this.isSym("||") || this.isSym(",")) {
+        const sep = this.advance();
+        if (sep.text === ",")
+          this.shared.warnings.push({ start: sep.start, end: sep.end, message: 'write the targets of answers with || between them (by a(rid) || b(rid)): a comma reads as "and"' });
+        targets.push(target());
+      }
+      if (this.isKw("else")) {
+        this.advance();
+        const dflt = this.parseHead();
+        if (dflt.aggCall) throw new ParseError(dflt.pos, dflt.name.end, "the default answer is one fact, without collect");
+        this.expectDot("answers");
+        return done({ d: "answers", src, key, targets, dflt });
+      }
+      this.expectDot("answers");
+      return done({ d: "answers", src, key, targets });
+    }
+    if (this.isIdent("promise") && peek2Ident) {
+      // promise created(rid) => next todo(rid).: every created fact of a tick has a todo
+      // fact with its rid in the next state (checked on every tick)
+      const kw = nameOf(this.advance());
+      const src = this.ident();
+      this.expectSym("(");
+      const key = this.ident();
+      this.expectSym(")");
+      this.expectSym("=>");
+      this.expectKw("next");
+      const rel = this.ident();
+      this.expectSym("(");
+      const col = this.ident();
+      this.expectSym(")");
+      this.expectSym(".");
+      const inner = done({ d: "answers", src, key, targets: [{ rel, col }] });
+      return done({ d: "checked", kw, inner, form: "promise" });
+    }
+    if (this.isIdent("foreign") && peek2Ident) {
+      // foreign tag(id) references todo(id).: every tag fact of the next state has a todo fact with its id
+      const kw = nameOf(this.advance());
+      const src = this.ident();
+      this.expectSym("(");
+      const key = this.ident();
+      this.expectSym(")");
+      if (this.isIdent("references")) this.advance();
+      else this.fail(`expected references but found ${showToken(this.peek())}`);
+      const rel = this.ident();
+      this.expectSym("(");
+      const col = this.ident();
+      this.expectSym(")");
+      this.expectSym(".");
+      const inner = done({ d: "answers", src, key, targets: [{ rel, col }] });
+      return done({ d: "checked", kw, inner, form: "foreign" });
+    }
+    if (this.isIdent("share") && peek2Ident) {
+      this.advance();
+      const name = this.ident();
+      let to: { viewer: Name; col: Name } | undefined;
+      if (this.isIdent("to")) {
+        // [share player to viewer by lobby.]: each connection sees the lobbies it views
+        this.advance();
+        const viewer = this.ident();
+        this.expectKw("by");
+        to = { viewer, col: this.ident() };
+      }
+      this.endDecl(p);
+      return done({ d: "share", name, to });
+    }
+    if (this.isIdent("partition") && peek2Ident) {
+      // like "share", only a keyword at the start of a declaration
+      this.advance();
+      const rels = this.sepBy(() => this.ident(), ",");
+      this.expectKw("by");
+      const col = this.ident();
+      this.endDecl(p);
+      return done({ d: "partition", rels, col });
+    }
+    if (this.isIdent("shared") && peek2Ident) {
+      const kw = this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = columns("column");
+      this.expectSym(")");
+      if (this.isSym(".")) this.advance();
+      return done({ d: "rel", role: "input", name, cols, via: { kind: "shared", kw: nameOf(kw) } });
+    }
+    if (this.isIdent("use") && this.peek2().kind === "string") {
+      this.advance();
+      const f = this.advance();
+      if (this.isIdent("as")) {
+        // [use "std/ratelimit.ol" as login with attempt = tries, limit = 5.]: an instance of a module
+        this.advance();
+        const as = this.ident();
+        let args: { name: Name; e: Expr }[] = [];
+        if (this.isKw("with")) {
+          this.advance();
+          args = this.sepBy(() => {
+            const name = this.ident();
+            this.expectSym("=");
+            return { name, e: this.parseExpr() };
+          }, ",");
+        }
+        this.endDecl(p);
+        return done({ d: "use", file: f.text, fileSpan: { start: f.start, end: f.end }, as, args });
+      }
+      // [use "std/ws.ol".]
+      this.endDecl(p);
+      return done({ d: "use", file: f.text, fileSpan: { start: f.start, end: f.end } });
+    }
+    if (this.isIdent("desktop") && this.peek2().kind === "string") {
+      // [desktop "name" page "shell.html".]
+      this.advance();
+      const name = this.advance();
+      if (this.isIdent("page")) this.advance();
+      else this.fail(`expected page "FILE.html" (the app's page shell) but found ${showToken(this.peek())}`);
+      const f = this.peek();
+      if (f.kind !== "string") this.fail(`expected the page shell's file name (a string) but found ${showToken(f)}`);
+      this.advance();
+      let icon: string | undefined;
+      if (this.isIdent("icon")) {
+        // optionally its icon: icon "FILE.png"
+        this.advance();
+        const i = this.peek();
+        if (i.kind !== "string") this.fail(`expected the icon's file name (a PNG, a string) but found ${showToken(i)}`);
+        this.advance();
+        icon = i.text;
+      }
+      this.endDecl(p);
+      return done({ d: "desktop", name: name.text, shell: f.text, shellSpan: { start: f.start, end: f.end }, icon });
+    }
+    if (this.isIdent("terminal") && this.peek2().kind === "string") {
+      // [terminal "std/term.ol".]
+      this.advance();
+      const f = this.advance();
+      this.endDecl(p);
+      return done({ d: "terminal", file: f.text, fileSpan: { start: f.start, end: f.end } });
+    }
+    if (this.isIdent("param") && peek2Ident) {
+      this.advance();
+      const name = this.ident();
+      if (this.isSym("(")) {
+        // [param attempt(rid: int, key: str).]
+        this.advance();
+        const cols = plainColumns();
+        this.expectSym(")");
+        this.endDecl(p);
+        return done({ d: "param", name, cols });
+      }
+      // [param limit: int = 5.]
+      this.expectSym(":");
+      const ty = this.parseType();
+      let dflt: Expr | undefined;
+      if (this.isSym("=")) {
+        this.advance();
+        dflt = this.parseExpr();
+      }
+      this.endDecl(p);
+      return done({ d: "paramConst", name, ty, dflt });
+    }
+    if (this.isIdent("export") && peek2Ident) {
+      this.advance();
+      const names = this.sepBy(() => this.ident(), ",");
+      this.endDecl(p);
+      return done({ d: "export", names });
+    }
+    if (this.isIdent("serve") && word2 === "client") {
+      this.advance();
+      this.advance();
+      const f = this.peek();
+      if (f.kind !== "string") this.fail(`expected the client program's file name (a string) but found ${showToken(f)}`);
+      this.advance();
+      this.endDecl(p);
+      return done({ d: "serve", file: f.text, fileSpan: { start: f.start, end: f.end } });
+    }
+    if (this.isIdent("to") && word2 === "net") return this.parseNet(p, done);
+    if ((this.isKw("from") || this.isIdent("to")) && (word2 === "client" || word2 === "server")) {
+      // [from client m(x: int, ...)], [to server m(...)], ...: a typed message
+      const dir = this.advance();
+      const peer = this.ident();
+      const name = this.ident();
+      this.expectSym("(");
+      const fields = columns("column");
+      this.expectSym(")");
+      this.endDecl(p);
+      const incoming = dir.text === "from";
+      const peerClient = peer.name === "client";
+      // A message is a relation: the tick (rid), on a server the connection (conn), then its fields.
+      const implicit = (c: string): Column => ({ name: { name: c, start: name.start, end: name.end }, ty: TInt, implicit: true });
+      const cols = [implicit("rid"), ...(peerClient ? [implicit("conn")] : []), ...fields];
+      return done({
+        d: "rel", role: incoming ? "input" : "output", name, cols,
+        via: { kind: "msg", incoming, peerClient, dir: nameOf(dir), peer },
+      });
+    }
+    if (this.isIdent("assume") && peek2Ident)
+      this.fail("there is no assume: what is known about inputs is what the platform proves (ol check lists it)");
+    if (this.isIdent("eventually") && peek2Ident) {
       // [eventually R(xs), conds => G1(...) || G2(...) by deadline [on clock].]
       this.advance();
       const rel = this.ident();
@@ -361,140 +1222,14 @@ class Parser {
       this.expectKw("by");
       const deadline = this.parseExpr();
       let trig: Name | undefined;
-      if (this.peek().kind === "ident" && this.peek().text === "on") {
+      if (this.isIdent("on")) {
         this.advance();
         trig = this.ident();
       }
       const text = this.endDecl(p);
       return done({ d: "eventually", rel, args, conds, goals, deadline, trig, text });
     }
-    if (this.isKw("init")) {
-      this.advance();
-      const name = this.ident();
-      this.expectSym("(");
-      const args = this.listUntil(() => this.parseExpr(), ")");
-      this.expectSym(")");
-      this.expectSym(".");
-      return done({ d: "init", name, args });
-    }
-    if (this.isKw("fn")) {
-      this.advance();
-      const name = this.ident();
-      this.expectSym("(");
-      const params = this.listUntil((): Param => {
-        const x = this.ident();
-        this.expectSym(":");
-        return { name: x, ty: this.parseType() };
-      }, ")");
-      this.expectSym(")");
-      this.expectSym("=");
-      const body = this.parseExpr();
-      this.expectSym(".");
-      return done({ d: "fn", name, params, body });
-    }
-    if (t.kind === "ident" && t.text === "checked" && (this.peek2().text === "key" && this.peek2().kind === "ident" || this.isKw("answers", this.peek2()))) {
-      // an outcome allowed to stay a run-time check when the compiler cannot prove it
-      const kw = this.advance();
-      const inner = this.parseDecl();
-      return done({ d: "checked", kw: nameOf(kw), inner });
-    }
-    if (t.kind === "ident" && t.text === "key" && this.peek2().kind === "ident") {
-      // "key" is only a keyword at the start of a declaration
-      this.advance();
-      const name = this.ident();
-      this.expectSym("(");
-      const cols = this.listUntil(() => this.ident(), ")");
-      this.expectSym(")");
-      this.expectSym(".");
-      return done({ d: "key", name, cols });
-    }
-    if (this.isKw("answers")) {
-      this.advance();
-      const src = this.ident();
-      this.expectSym("(");
-      const key = this.ident();
-      this.expectSym(")");
-      this.expectKw("by");
-      const targets = this.sepBy(() => {
-        const rel = this.ident();
-        this.expectSym("(");
-        const col = this.ident();
-        this.expectSym(")");
-        return { rel, col };
-      }, ",");
-      this.expectSym(".");
-      return done({ d: "answers", src, key, targets });
-    }
-    const peek2Ident = this.peek2().kind === "ident";
-    const word2 = peek2Ident ? this.peek2().text : undefined;
-    const columns = (): Column[] =>
-      this.listUntil((): Column => {
-        const c = this.ident();
-        this.expectSym(":");
-        return { name: c, ty: this.parseType() };
-      }, ")");
-    if (t.kind === "ident" && t.text === "share" && peek2Ident) {
-      this.advance();
-      const name = this.ident();
-      let to: { viewer: Name; col: Name } | undefined;
-      if (this.peek().kind === "ident" && this.peek().text === "to") {
-        // [share player to viewer by lobby.]: each connection sees the lobbies it views
-        this.advance();
-        const viewer = this.ident();
-        this.expectKw("by");
-        to = { viewer, col: this.ident() };
-      }
-      this.endDecl(p);
-      return done({ d: "share", name, to });
-    }
-    if (t.kind === "ident" && t.text === "partition" && peek2Ident) {
-      // like "share", only a keyword at the start of a declaration
-      this.advance();
-      const rels = this.sepBy(() => this.ident(), ",");
-      this.expectKw("by");
-      const col = this.ident();
-      this.endDecl(p);
-      return done({ d: "partition", rels, col });
-    }
-    if (t.kind === "ident" && t.text === "shared" && peek2Ident) {
-      const kw = this.advance();
-      const name = this.ident();
-      this.expectSym("(");
-      const cols = columns();
-      this.expectSym(")");
-      return done({ d: "rel", role: "input", name, cols, via: { kind: "shared", kw: nameOf(kw) } });
-    }
-    if (t.kind === "ident" && t.text === "serve" && word2 === "client") {
-      this.advance();
-      this.advance();
-      const f = this.peek();
-      if (f.kind !== "string") this.fail(`expected the client program's file name (a string) but found ${showToken(f)}`);
-      this.advance();
-      this.endDecl(p);
-      return done({ d: "serve", file: f.text, fileSpan: { start: f.start, end: f.end } });
-    }
-    if ((this.isKw("from") || (t.kind === "ident" && t.text === "to")) && (word2 === "client" || word2 === "server")) {
-      // [from client m(x: int, ...)], [to server m(...)], ...: a typed message
-      const dir = this.advance();
-      const peer = this.ident();
-      const name = this.ident();
-      this.expectSym("(");
-      const fields = columns();
-      this.expectSym(")");
-      this.endDecl(p);
-      const incoming = dir.text === "from";
-      const peerClient = peer.name === "client";
-      // A message is a relation: the tick (rid), on a server the connection (conn), then its fields.
-      const implicit = (c: string): Column => ({ name: { name: c, start: name.start, end: name.end }, ty: TInt, implicit: true });
-      const cols = [implicit("rid"), ...(peerClient ? [implicit("conn")] : []), ...fields];
-      return done({
-        d: "rel", role: incoming ? "input" : "output", name, cols,
-        via: { kind: "msg", incoming, peerClient, dir: nameOf(dir), peer },
-      });
-    }
-    if (t.kind === "ident" && t.text === "assume" && peek2Ident)
-      this.fail("there is no assume: what is known about inputs is what the platform proves (ol check lists it)");
-    if (t.kind === "ident" && t.text === "always" && (peek2Ident || this.isKw("next", this.peek2()))) {
+    if (this.isIdent("always") && (peek2Ident || this.isKw("next", this.peek2()))) {
       // like "key", only a keyword at the start of a declaration
       this.advance();
       const next = this.isKw("next");
@@ -508,18 +1243,46 @@ class Parser {
       const text = this.endDecl(p);
       return done({ d: "prop", next, rel, args, rhs, text });
     }
-    if (this.isKw("next") || t.kind === "ident") {
-      const next = this.isKw("next");
-      if (next) this.advance();
-      const head = this.parseHead();
-      let body: Literal[] = [];
-      if (this.isSym(":-")) {
-        this.advance();
-        body = this.sepBy(() => this.parseLiteral(), ",");
-      }
-      this.endDecl(p);
-      return done({ d: "rule", next, head, body });
+    if (this.isKw("next")) {
+      this.advance();
+      return this.ruleRest(p, true, this.parseHead());
     }
+    // update R(...) :- ..., upsert ..., delete ..., add ..., keep R., rebuild R., prefer delete R.
+    if (this.isIdent("change") && peek2Ident)
+      this.fail("change is now update (the key must have a fact: an update of a missing key does nothing, and R#missing says so) or upsert (makes the fact if the key has none)");
+    if (t.kind === "ident" && ["update", "upsert", "delete", "add"].includes(t.text) && peek2Ident) {
+      const kw = nameOf(this.advance());
+      return this.ruleRest(p, true, this.parseHead(), { kind: t.text as UpdateKind, kw });
+    }
+    if ((this.isIdent("keep") || this.isIdent("rebuild")) && peek2Ident) {
+      this.advance();
+      const name = this.ident();
+      this.expectSym(".");
+      return done({ d: t.text === "keep" ? "keep" : "rebuild", name });
+    }
+    if (this.isIdent("prefer") && (word2 === "delete" || word2 === "update")) {
+      this.advance();
+      const kind = this.ident();
+      const name = this.ident();
+      this.expectSym(".");
+      return done({ d: "prefer", kind, name });
+    }
+    if (this.isIdent("own") && peek2Ident) {
+      // own agent(id) by tab(id).
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = this.listUntil(() => this.ident(), ")");
+      this.expectSym(")");
+      this.expectKw("by");
+      const owner = this.ident();
+      this.expectSym("(");
+      const ownerCols = this.listUntil(() => this.ident(), ")");
+      this.expectSym(")");
+      const text = this.endDecl(p);
+      return done({ d: "own", name, cols, owner, ownerCols, text });
+    }
+    if (t.kind === "ident") return this.ruleRest(p, false, this.parseHead());
     this.fail(`expected a declaration or a rule but found ${showToken(t)}`);
   }
 
@@ -557,7 +1320,11 @@ class Parser {
       // [rel.col] only when written together: "when chat." ends the declaration
       const dot = this.peek();
       const c = this.peek2();
-      if (this.isSym(".") && dot.start === rel.end && c.kind === "ident" && c.start === dot.end) {
+      if (dot.kind === "field") {
+        this.advance();
+        const col = { name: dot.text, start: dot.start + 1, end: dot.end };
+        sources.push({ rel, col, elem: elem() });
+      } else if (this.isSym(".") && dot.start === rel.end && c.kind === "ident" && c.start === dot.end) {
         this.advance();
         const col = this.ident();
         sources.push({ rel, col, elem: elem() });
@@ -566,25 +1333,44 @@ class Parser {
     const part = (): void => {
       const t = this.peek();
       if (t.kind === "string") this.advance();
-      else if (t.kind === "ident" && t.text === "secret") { this.advance(); this.ident(); }
+      else if (this.isIdent("secret")) { this.advance(); this.ident(); }
       else this.fail(`expected a string or secret NAME but found ${showToken(t)}`);
     };
     let meth = false;
+    let when = false;
+    let reply: { fields: { name: Name; ty: Ty }[]; pos: number } | undefined;
     for (;;) {
       const t = this.peek();
       const t2 = this.peek2();
       if (this.isSym(".")) break;
+      if (this.isIdent("reply") && this.isIdent("json", t2)) {
+        // [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields
+        if (reply) this.fail(`${name.name} has one reply clause`);
+        this.advance();
+        this.advance();
+        this.expectSym("(");
+        const fields = this.listUntil(() => {
+          const f = this.ident();
+          this.expectSym(":");
+          return { name: f, ty: this.parseType() };
+        }, ")");
+        this.expectSym(")");
+        reply = { fields, pos: t.start };
+        continue;
+      }
       if (t.kind === "ident" && ["get", "post", "put", "patch", "delete"].includes(t.text) && t2.kind === "string") {
         if (meth) this.fail(`${name.name} has one method and URL`);
         meth = true;
         this.advance();
         this.advance();
-      } else if (t.kind === "ident" && t.text === "header" && t2.kind === "string") {
+      } else if (this.isIdent("header") && t2.kind === "string") {
         this.advance();
         this.advance();
         this.expectSym("=");
         this.sepBy(part, "++");
-      } else if (t.kind === "ident" && t.text === "when") {
+      } else if (this.isIdent("when")) {
+        if (when) this.fail(`${name.name} has one when clause`);
+        when = true;
         this.advance();
         this.sepBy(source, ",");
       } else if (t.kind === "ident" && this.isKw("from", t2)) {
@@ -592,11 +1378,11 @@ class Parser {
         this.advance();
         this.sepBy(source, ",");
       } else
-        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., FIELD from ..., when ..., or the end (.) but found ${showToken(t)}`);
+        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found ${showToken(t)}`);
     }
     this.endDecl(p);
     if (!meth) throw new ParseError(p, name.end, `${name.name} needs a method and URL, like post "https://..."`);
-    return done({ d: "net", name, fields, sources });
+    return done({ d: "net", name, fields, sources, reply });
   }
 
   atLineStart(t: Token): boolean {
@@ -617,8 +1403,7 @@ class Parser {
         this.advance();
         return;
       }
-      const startsDecl =
-        (t.kind === "kw" && DECL_KWS.has(t.text)) || t.kind === "ident";
+      const startsDecl = (t.kind === "kw" && DECL_KWS.has(t.text)) || t.kind === "ident";
       if (startsDecl && this.atLineStart(t)) return;
       this.advance();
     }
@@ -631,7 +1416,7 @@ class Parser {
       const from = this.i;
       try {
         const t = this.peek();
-        if (t.kind === "ident" && t.text === "page" && this.peek2().kind === "template") {
+        if (this.isIdent("page") && this.peek2().kind === "template") {
           pageKw = this.advance();
           const raw = this.advance();
           let page: ReturnType<typeof parsePage> = { rules: [], elements: [] };
@@ -645,7 +1430,7 @@ class Parser {
           const { rules, elements } = page;
           const end = Math.min(raw.end + 1, this.src.length);
           decls.push({ d: "page", kw: { start: t.start, end: t.end }, rules, elements, pos: t.start, start: t.start, end });
-        } else decls.push(this.parseDecl());
+        } else decls.push(...this.parseDecls());
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         errors.push({ start: e.start, end: e.end, message: e.message });
@@ -666,7 +1451,7 @@ class Parser {
       throw new ParseError(e.start + at, e.end + at, e.message);
     }
     const toks = lex.tokens.map((t) => ({ ...t, start: t.start + at, end: t.end + at }));
-    const p = new Parser(toks, this.src);
+    const p = new Parser(toks, this.src, this.shared);
     return {
       parseExpr: () => p.parseExpr(),
       parseLiteral: () => p.parseLiteral(),
@@ -675,12 +1460,23 @@ class Parser {
       atEnd: (what) => {
         if (p.peek().kind !== "eof") p.fail(`unexpected ${showToken(p.peek())} in ${what}`);
       },
-      hasThen: () => toks.some((t) => t.kind === "kw" && t.text === "then"),
+      ifBlock: () => {
+        // {if cond} ends after the condition; {if c then a else b} is an expression
+        // (the condition may itself hold an if-expression, so look past it)
+        const q = new Parser(toks, this.src, this.shared);
+        q.advance();
+        q.parseExpr();
+        return q.peek().kind === "eof";
+      },
     };
   }
 }
 
 const nameOf = (t: Token): Name => ({ name: t.text, start: t.start, end: t.end });
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+const collapse = (s: string) => s.split(/[ \n\r\t]+/).filter((x) => x !== "").join(" ");
 
 function nest(ts: Ty[]): Ty {
   if (ts.length === 0) return TUnit;
@@ -688,11 +1484,42 @@ function nest(ts: Ty[]): Ty {
   return { t: "pair", a: ts[0], b: nest(ts.slice(1)) };
 }
 
+/** The names a rule mentions, with where, in order (the compiler's decl_names). */
+export function declNames(d: Decl): Name[] {
+  const acc: Name[] = [];
+  const ex = (e: Expr): void => {
+    switch (e.k) {
+      case "var": acc.push({ name: e.name, start: e.start, end: e.end }); return;
+      case "call": case "tuple": case "list": (e.k === "call" ? e.args : e.es).forEach(ex); return;
+      case "bin": case "let": ex(e.a); ex(e.b); return;
+      case "un": case "proj": case "field": case "ok": case "err": ex(e.a); return;
+      case "if": ex(e.c); ex(e.a); ex(e.b); return;
+      case "fold": ex(e.l); ex(e.init); ex(e.body); return;
+      case "match": ex(e.e); ex(e.none); ex(e.some); return;
+      case "record": e.fs.forEach((f) => ex(f.e)); return;
+      case "with": ex(e.a); e.fs.forEach((f) => ex(f.e)); return;
+      case "matchCases": ex(e.e); e.cases.forEach((c) => ex(c.body)); return;
+      default: return;
+    }
+  };
+  if (d.d !== "rule") return [];
+  d.head.args.forEach(ex);
+  if (d.head.agg) ex(d.head.agg);
+  for (const l of d.body) {
+    if (l.l === "not") l.args.forEach(ex);
+    else if (l.l === "bind" || l.l === "some") { acc.push(l.x); ex(l.e); }
+    else if (l.l === "in") { acc.push(...l.xs); ex(l.e); }
+    else ex(l.e);
+  }
+  return acc;
+}
+
 export function parseProgram(src: string): ParseResult {
   const lex = tokenize(src);
   const errors: SyntaxError[] = lex.errors.map((e: LexError) => ({ ...e }));
-  const parser = new Parser(lex.tokens, src);
+  const shared: Shared = { aliases: new Map(), routeNames: new Set(), warnings: [], typeRefs: [] };
+  const parser = new Parser(lex.tokens, src, shared);
   // Lexer errors first: the compiler tokenizes the whole file before parsing.
   const decls = parser.program(errors);
-  return { decls, tokens: lex.tokens, comments: lex.comments, errors };
+  return { decls, tokens: lex.tokens, comments: lex.comments, errors, warnings: shared.warnings, typeRefs: shared.typeRefs };
 }

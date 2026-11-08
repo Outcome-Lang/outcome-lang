@@ -1,0 +1,24 @@
+; the playground: the whole compiler (parser, checker, proofs) and the
+; verified core in one page, with no server. Built to WebAssembly (and to
+; JavaScript, for browsers without Wasm GC); see docs/build.sh.
+(copy_files
+ (files ../web/olweb.ml))
+
+(executable
+ (name olplay)
+ ; only when asked for (docs/build.sh sets OL_PLAYGROUND=1, in ol-dev:wasm):
+ ; wasm_of_ocaml is not in ol-dev:par, where a plain `dune build` skips this
+ (enabled_if (= %{env:OL_PLAYGROUND=} 1))
+ (modes js wasm)
+ (modules olweb olplay)
+ (libraries ollang olart oc_core zarith js_of_ocaml zarith_stubs_js)
+ (js_of_ocaml
+  (compilation_mode whole_program)
+  (sourcemap no)
+  (flags (--opt 3)))
+ (wasm_of_ocaml
+  (javascript_files zarith_wasm.js)
+  (wasm_files zarith_wasm.wat)
+  (compilation_mode whole_program)
+  (sourcemap no)))
+

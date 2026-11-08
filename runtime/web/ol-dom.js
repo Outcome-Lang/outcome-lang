@@ -13,6 +13,7 @@
 // checkbox or [data-click] element into click(kind, key) (a link with an href
 // is followed instead, unless it has data-click), and a form's submission into
 // submitted(kind, key) plus field(name, value) for each named field.
+// An element drawn with autofocus takes the focus when it appears.
 //
 // Text fields, keys and files, for editors:
 //
@@ -41,6 +42,11 @@
 //   stored(key, value)   what it saved in this browser, with output
 //                        store(key, value) (an empty value forgets the key)
 //
+// Run by a native host instead (runtime/desktop, which defines window.olhost
+// before this file runs), ticks go to the host, which runs the program on the
+// native core and calls olhost.handle with each result; the host supplies the
+// clock and its own inputs, and there is no server to fetch from or talk to.
+//
 // Trusted, like the server's HTTP code, and kept small: it holds no
 // application logic. Text is always text (it never parses HTML); it refuses
 // event-handler attributes, javascript: URLs and script-like elements; and it
@@ -50,13 +56,18 @@
 (function () {
   "use strict";
   const ROOT = "root";
-  const BLOCKED = new Set(["script", "iframe", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
+  const BLOCKED = new Set(["script", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
+  // An iframe shows a web page (http or https only, never srcdoc), always
+  // sandboxed by this file with FRAME_SANDBOX (the program cannot set it); a
+  // sandboxed server (OL_SANDBOX) draws none. With data-load, its page
+  // having loaded is widget(kind, key, "load", src).
+  const FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads";
   const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
     "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
   const SANDBOX = typeof OL_SANDBOX !== "undefined" && OL_SANDBOX === true;
+  const HOST = typeof window.olhost === "object" && window.olhost ? window.olhost : null;
   const app = document.getElementById("app");
   const ident = (kind, key) => kind + "\u0000" + key;
-  const els = new Map(); // ident -> element
   let prog = null;
   let ws = null;
 
@@ -67,8 +78,10 @@
     return !/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[\\/][\\/]/.test(u);
   }
 
-  function attrAllowed(name, value) {
+  function attrAllowed(name, value, tag) {
     const n = name.toLowerCase();
+    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^\s*https?:\/\//i.test(value))))
+      return false;
     if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
     if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
     if (SANDBOX && URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !localUrl(value)))
@@ -76,12 +89,18 @@
     return /^[a-z][a-z0-9_:.-]*$/i.test(name);
   }
 
+  // A renderer keeps the elements drawn under one root: the page's (#app),
+  // or an element another program draws into (a desktop host's terminals:
+  // olhost.renderInto). An element that holds another program's page
+  // (el._olSub) keeps its children: its own renderer owns them.
+  function renderer(root) {
+  const els = new Map(); // ident -> element
   function render(out) {
     // what the facts ask for
     const want = new Map();
     for (const [kind, key, parent, pkey, pos, tag] of out.node || []) {
       const t = String(tag).toLowerCase();
-      if (!/^[a-z][a-z0-9-]*$/.test(t) || BLOCKED.has(t)) { console.warn("ol-dom: refused element", tag); continue; }
+      if (!/^[a-z][a-z0-9-]*$/.test(t) || BLOCKED.has(t) || (t === "iframe" && SANDBOX)) { console.warn("ol-dom: refused element", tag); continue; }
       want.set(ident(kind, key),
         { kind, key, parent: parent === ROOT ? ROOT : ident(parent, pkey), pos, tag: t, text: null, attrs: new Map() });
     }
@@ -92,7 +111,7 @@
     for (const [kind, key, name, value] of out.attr || []) {
       const w = want.get(ident(kind, key));
       if (!w) continue;
-      if (attrAllowed(String(name), String(value))) w.attrs.set(String(name), String(value));
+      if (attrAllowed(String(name), String(value), w.tag)) w.attrs.set(String(name), String(value));
       else console.warn("ol-dom: refused attribute", name);
     }
     // only elements whose parents lead to the root: no orphans, no cycles
@@ -115,11 +134,15 @@
       if (!w || !reach.get(i) || w.tag !== el.tagName.toLowerCase()) { el.remove(); els.delete(i); }
     }
     // create the new ones; bring text and attributes up to date
+    const fresh = [];
     for (const [i, w] of want) {
       if (!reach.get(i)) continue;
       let el = els.get(i);
-      if (!el) { el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); }
-      for (const a of [...el.attributes]) if (!w.attrs.has(a.name)) el.removeAttribute(a.name);
+      if (!el) {
+        el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
+        if (w.tag === "iframe") el.setAttribute("sandbox", FRAME_SANDBOX); // before it has a src
+      }
+      for (const a of [...el.attributes]) if (!w.attrs.has(a.name) && !(w.tag === "iframe" && a.name === "sandbox")) el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
         else if (n === "checked" && "checked" in el) el.checked = v !== "false";
@@ -139,7 +162,8 @@
     }
     const order = (a, b) => {
       const x = want.get(a), y = want.get(b);
-      return x.pos - y.pos || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : x.key - y.key);
+      // keys may be numbers or BigInts (beyond 2^53): compare, do not subtract
+      return (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0) || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
     };
     const place = (parentEl, pid) => {
       const list = (children.get(pid) || []).sort(order);
@@ -151,17 +175,32 @@
         if (parentEl.childNodes[at] !== k) parentEl.insertBefore(k, parentEl.childNodes[at] || null);
         at++;
       }
-      while (parentEl.childNodes.length > at) parentEl.removeChild(parentEl.lastChild);
+      if (!parentEl._olSub) while (parentEl.childNodes.length > at) parentEl.removeChild(parentEl.lastChild);
       for (const i of list) place(els.get(i), i);
     };
-    place(app, ROOT);
+    place(root, ROOT);
+    // a new element drawn with autofocus takes the focus (the browser only
+    // does that for the page it loads)
+    const af = fresh.find(el => el.hasAttribute("autofocus"));
+    if (af) af.focus();
   }
+  return { render, els };
+  }
+  const main = renderer(app);
+  const render = main.render;
+  const els = main.els;
+  // another program's page, drawn inside el (which then keeps its children)
+  if (HOST) HOST.renderInto = (el, out) => {
+    if (!el._olSub) { el._olSub = renderer(el); }
+    el._olSub.render(out || {});
+  };
 
   // what the browser tells every tick, for the inputs the program declares
   let declared = new Set();
   const PREFIX = "ol:";
   function env() {
     const e = {};
+    if (HOST) return e; // the host knows the time, and has no URL or storage of the page
     if (declared.has("now")) e.now = [[Date.now()]];
     if (declared.has("param")) e.param = [...new Map([...new URLSearchParams(location.search)].reverse())].reverse(); // first value of each
     if (declared.has("random")) {
@@ -195,6 +234,7 @@
       return;
     }
     render(r.out || {});
+    if (HOST && HOST.rendered) HOST.rendered();
     for (const row of (r.out && r.out.set_text) || []) setText(row);
     // the program's own state changed in this tick (a toggle, a selection):
     // draw what it now shows at once, rather than at the next event
@@ -205,6 +245,7 @@
   const act = inputs => {
     if (!prog) return;
     if (!inputs.edited) flushEdit(); // the program never acts on stale text
+    if (HOST) { HOST.tick(inputs); return; } // the result comes back through olhost.handle
     handle(prog.tick(Object.assign(env(), inputs)));
   };
 
@@ -353,14 +394,22 @@
     if (!t || !t._ol || !e.detail) return;
     act({ widget: [[t._ol[0], t._ol[1], String(e.detail.name), String(e.detail.value)]] });
   });
+  // a frame drawn with data-load: its page loaded (load does not bubble: caught going down)
+  app.addEventListener("load", e => {
+    const t = e.target;
+    if (!t || t.tagName !== "IFRAME" || !t._ol || !t.hasAttribute("data-load")) return;
+    act({ widget: [[t._ol[0], t._ol[1], "load", String(t.getAttribute("src") || "")]] });
+  }, true);
   app.addEventListener("submit", e => {
     const f = e.target;
     e.preventDefault();
     if (!f._ol) return;
-    const fields = [];
+    const fields = [], named = new Set(); // the first value of each name, as for a server's form
     for (const el of f.elements)
-      if (el.name && !el.disabled && ((el.type !== "checkbox" && el.type !== "radio") || el.checked))
+      if (el.name && !el.disabled && !named.has(el.name) && ((el.type !== "checkbox" && el.type !== "radio") || el.checked)) {
+        named.add(el.name);
         fields.push([el.name, String(el.value)]);
+      }
     act({ submitted: [[f._ol[0], f._ol[1]]], field: fields });
     f.reset();
   });
@@ -398,6 +447,16 @@
       handle(prog.receive(e.data, env()));
     };
     ws.onclose = () => setTimeout(connect, 1000);
+  }
+  if (HOST) {
+    // a desktop app: compiled and proved by `ol build`; its widgets came with the page
+    prog = HOST;
+    declared = new Set(HOST.inputs());
+    HOST.handle = handle;
+    HOST.act = act;
+    if (declared.has("now")) setInterval(() => act({}), 1000);
+    act({});
+    return;
   }
   // compiled, and its properties proved, by ol before the server started: here it only runs
   fetch("/client.olc").then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {

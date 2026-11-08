@@ -1,12 +1,22 @@
-# Egress contracts: what is left
+# Egress contracts: follow-up status
 
-Work on branch `egress-contracts` (uncommitted). Done: `to net` contracts proved by
-`theories/Flow.v`, per-element sources, `--sandbox`, and six of the seven review
-findings. Two items remain.
+Updated 2026-10-30 on `codex/future-work-20261030`. Both implementation gaps
+below are closed. The net port checks secret grants before reading the environment,
+and sandboxed client feedback must cover all client-visible sources, checked by
+the verified flow checker as well as the compiler's dependency diagnostics.
+
+Regression coverage: `net_port_checks.py`, `egress_checks.ml` and
+`sandbox_platform.ml` cover grant denial, ports, malformed URLs, redirects,
+client feedback, DNS headers, WebSocket Origin and exact SQLite integers.
+The runtime suite and all five HTTP acceptance references pass. LANGUAGE.md
+documents the policies. Browser-engine policy enforcement has not been rerun
+interactively, and this worktree has not been merged into main.
+
+The original task descriptions follow for context.
 
 ## 1. Net port: check secret grants itself
 
-`runtime/ports/olnet.py`, marked `#SECURITY_BLOCKED` above `secret()`.
+`runtime/ports/olnet.py` (implemented in `secret()` and `parse_grants()`).
 
 In a sandbox the runtime already passes the operator's grants (`--secret NAME=HOST`) to
 the port as JSON in `argv[2]` (see `net_command` in `runtime/src/server.ml`). The port

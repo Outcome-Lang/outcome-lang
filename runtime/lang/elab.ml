@@ -39,11 +39,27 @@ let url_host (url : string) =
   let auth = match String.rindex_opt auth '@' with Some j -> String.sub auth (j + 1) (String.length auth - j - 1) | None -> auth in
   String.lowercase_ascii auth
 
+(* What the verified checkers were handed, exactly as the compiler translated
+   it (`ol check --show-core` prints it): the compiler is untrusted, so this
+   is what was proved, whatever the source says. Each entry says where it
+   came from. Without proving (dev mode), it has no inferred lemmas, proved
+   keys, answers or eventually statements. *)
+type core_spec = {
+  cs_props : (string * (C.rel * C.prop)) list; (* every property props_ok checks or assumes *)
+  cs_next : (string * (C.rel * C.prop)) list; (* always next (next_ok) *)
+  cs_input_keys : (string * int list) list; (* keys of inputs and of copies, assumed (platform_keys_hold) *)
+  cs_keys : (string * int list) list; (* keys proved: of state, then of views and outputs *)
+  cs_answers : ((string * int) * (string * int) list) list; (* answers proved (answers_ok) *)
+  cs_lives : (string * C.live) list; (* eventually, with its checked certificates *)
+}
+
 type program = {
   prog : C.prog;
+  core_spec : core_spec;
   init : C.db;
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
+  caps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
@@ -54,6 +70,7 @@ type program = {
   inferred : string list; (* what was inferred of views, and proved *)
   next_report : (prop_decl * int) list; (* [always next] properties, and how many rules prove each *)
   keys_report : string list; (* what was proved about keys, and what is left to run time *)
+  div_report : string list; (* divisions whose divisor is not shown to be nonzero (Elab.div_warnings) *)
   msgs_in : (string * C.ty list) list; (* messages received: name, field types *)
   msgs_out : (string * C.ty list) list; (* messages sent *)
   side : string; (* "server" (talks to clients), "client" (talks to a server), or "" *)
@@ -69,25 +86,101 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
+  jsons : (string * (string * (string * C.ty) list)) list;
+      (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
+  desktop : (string * string * string option) option;
+  terminal : string option; (* the program a desktop app's terminals run, as written *)
+      (* [desktop "name" page "shell.html" icon "icon.png".]: a desktop app (the icon optional) *)
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
   nets : net_info list; (* outbound requests *)
+  enums : (string * string list) list; (* each enum and its cases *)
+  nominal_tys : (string * sty) list; (* newtypes and refinements, and their base types *)
+  union_tys : (string * (string * (string * sty) list) list) list; (* enums with values: cases and fields *)
+  stored : (string * string) list;
+      (* inputs that read a stored table when the database is migrated: input, table *)
+  stored_keys : (string * int list) list; (* their keys: checked on the stored facts *)
   egress_report : string list; (* each request's contract, proved *)
   pspec : (string * int) list; (* partitioned relations and their partition columns (Partition.v) *)
   part_report : string list; (* what runs in parallel *)
+  requirements : (bool * string) list;
+      (* what the program says of each state relation and request, and what it leaves
+         unsaid (true: undeclared); `ol check --report` (Elab.requirements_report) *)
 }
 
+(* The program's own types beyond enums, set by [compile] before it
+   elaborates anything (and kept in the program record for storage and
+   clients): newtypes and refinements, with their base type and the
+   refinement's condition on [value]; and enums whose cases carry values. *)
+let nominals : (string * (sty * expr option)) list ref = ref []
+let unions : (string * (string * (string * sty) list) list) list ref = ref []
+
+let nominal_of n = List.assoc_opt n !nominals
+let union_of n = List.assoc_opt n !unions
+
+(* the union and the position of a case of it *)
+let union_case x =
+  List.find_map
+    (fun (n, cs) ->
+      let rec go i = function [] -> None | (c, fs) :: r -> if c = x then Some (n, i, fs, cs) else go (i + 1) r in
+      go 0 cs)
+    !unions
+
 let rec core_ty = function
+  (* a newtype or refinement is its base type in the core: the distinction is
+     the compiler's (and every column of a refinement is proved to meet it) *)
+  | TyEnum n when nominal_of n <> None -> core_ty (fst (Option.get (nominal_of n)))
+  (* a case with values: inl of the first case's values, inr of the rest *)
+  | TyEnum n when union_of n <> None -> sum_ty (List.map (fun (_, fs) -> core_ty (TyRec fs)) (Option.get (union_of n)))
+  | TyResult (a, b) -> C.TSum (core_ty a, core_ty b)
   | TyInt -> C.TInt
   | TyStr -> C.TStr
   | TyBool -> C.TBool
   | TyUnit -> C.TUnit
   | TyList t -> C.TList (core_ty t)
   | TyPair (a, b) -> C.TProd (core_ty a, core_ty b)
+  (* a record nests like the tuple of its parts *)
+  | TyRec fs ->
+      let rec nest = function [] -> C.TUnit | [ (_, t) ] -> core_ty t | (_, t) :: r -> C.TProd (core_ty t, nest r) in
+      nest fs
+  (* an enum's value is its case's name *)
+  | TyEnum _ -> C.TStr
+  (* none is inl (), some(x) is inr x *)
+  | TyOpt t -> C.TSum (C.TUnit, core_ty t)
+  (* html is a string whose making the compiler watched *)
+  | TyHtml -> C.TStr
+
+and sum_ty = function [] -> C.TUnit | [ t ] -> t | t :: r -> C.TSum (t, sum_ty r)
+
+(* [e], of type [have], can stand where [want] is expected: the same type, or
+   text made only of string literals (joined, or chosen by if) where html is:
+   that is the program's own text, so it
+   is trusted as HTML (what came from elsewhere goes through text(s), which
+   escapes it, or raw(s), which says it is trusted) *)
+let rec literal_text (e : expr) =
+  match e.e with
+  | EStr _ -> true
+  | EIf (_, a, b) -> literal_text a && literal_text b
+  | EBin ("++", a, b) -> literal_text a && literal_text b
+  | _ -> false
+
+let fits (e : expr) have want = have = want || (want = TyHtml && have = TyStr && literal_text e)
+
+(* what to say when a str stands where html is expected *)
+let html_hint want have =
+  if want = TyHtml && have = TyStr then
+    ": write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust"
+  else
+    match (want, have) with
+    | _, TyEnum n when (match nominal_of n with Some (b, _) -> b = want | None -> false) ->
+        Printf.sprintf ": a %s is not a %s; write x.value for the %s it holds" n (show_sty want) (show_sty want)
+    | TyEnum n, _ when (match nominal_of n with Some (b, _) -> b = have | None -> false) ->
+        Printf.sprintf ": write %s(x) to make a %s from a %s" n n (show_sty have)
+    | _ -> ""
 
 let core_role = function
   | RInput -> C.Input
@@ -99,6 +192,7 @@ type ctx = {
   rels : (string * rel_info) list;
   shared_names : string list; (* a client's copies of server state *)
   fns : (string * ((string * sty) list * expr * pos)) list;
+  enums : (string * string list) list; (* each enum and its cases *)
   mutable fresh : int;
   mutable calling : string list; (* functions being expanded, to reject recursion *)
 }
@@ -107,33 +201,363 @@ let fresh c base =
   c.fresh <- c.fresh + 1;
   Printf.sprintf "%%%s%d" base c.fresh
 
+(* Names an expression binds (let, fold, a function's parameters) are
+   renamed [%.x], apart from every rule variable. The checkers count every
+   name an expression mentions as one it reads, bound or not
+   (Static.restrict), so a rule variable named like a binder inside a
+   function would make "the same expression of equal variables is equal"
+   (Static.same_bind_hyps) assume what it has to prove. The renaming is
+   deterministic, so the same call in two rules is still the same
+   expression. The compiler's own binders (%x, from a sum's expansion) are
+   apart from rule variables already, and lemmas guessed about them name
+   them as they are: they stay. *)
+let bound_name x = if String.length x > 0 && x.[0] = '%' then x else "%." ^ x
+
+(* [x] free in [e] as [x'] ([e]'s own binders are already renamed, so every
+   [EVar x] left in it is free) *)
+let rec rename_free x x' (e : C.expr) : C.expr =
+  let r = rename_free x x' in
+  match e with
+  | C.EVar y -> if y = x then C.EVar x' else e
+  | C.EConst _ | C.ENil _ -> e
+  | C.EUn (o, a) -> C.EUn (o, r a)
+  | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+  | C.EPair (a, b) -> C.EPair (r a, r b)
+  | C.EFst a -> C.EFst (r a)
+  | C.ESnd a -> C.ESnd (r a)
+  | C.EInl (t, a) -> C.EInl (t, r a)
+  | C.EInr (t, a) -> C.EInr (t, r a)
+  | C.ECase (a, y, l, z, rr) -> C.ECase (r a, y, (if y = x then l else r l), z, if z = x then rr else r rr)
+  | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+  | C.ELet (y, a, b) -> C.ELet (y, r a, if y = x then b else r b)
+  | C.ECons (a, b) -> C.ECons (r a, r b)
+  | C.EFold (l, i, y, acc, b) -> C.EFold (r l, r i, y, acc, if y = x || acc = x then b else r b)
+
+(* [let x = a in b], with x renamed apart *)
+let bind_let x a b = let x' = bound_name x in C.ELet (x', a, rename_free x x' b)
+
+(* int(s): some(n) when s is n's decimal text, none otherwise *)
+let int_of_str s =
+  let n = C.EUn (C.OParseInt, s) in
+  C.EIf (C.EBin (C.OEq, C.EUn (C.OShow, n), s), C.EInr (C.TUnit, n), C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)))
+
+(* A value of each type, for the branch of some(x) = e that its guard rules out. *)
+let rec default_value c = function
+  | TyInt -> C.VInt (Zint.z_of_int 0)
+  | TyStr | TyHtml -> C.VStr ""
+  | TyBool -> C.VBool false
+  | TyUnit -> C.VUnit
+  | TyList _ -> C.VNil
+  | TyPair (a, b) -> C.VPair (default_value c a, default_value c b)
+  | TyRec fs ->
+      let rec go = function [] -> C.VUnit | [ (_, t) ] -> default_value c t | (_, t) :: r -> C.VPair (default_value c t, go r) in
+      go fs
+  | TyEnum n when nominal_of n <> None -> default_value c (fst (Option.get (nominal_of n)))
+  | TyEnum n when union_of n <> None -> (
+      match Option.get (union_of n) with
+      | (_, fs) :: rest -> if rest = [] then default_value c (TyRec fs) else C.VInl (default_value c (TyRec fs))
+      | [] -> C.VUnit)
+  | TyEnum n -> C.VStr (match List.assoc_opt n c.enums with Some (x :: _) -> x | _ -> "")
+  | TyOpt _ -> C.VInl C.VUnit
+  | TyResult (a, _) -> C.VInl (default_value c a)
+
+(* the enum a case belongs to *)
+let enum_of c x = List.find_map (fun (n, cs) -> if List.mem x cs then Some n else None) c.enums
+
+(* Capitalized names are enum cases, never variables, so a mistyped case
+   is an error rather than a new variable that matches anything. *)
+let not_a_case c p x =
+  if x <> "" && x.[0] >= 'A' && x.[0] <= 'Z' && enum_of c x = None && union_case x = None then
+    error p "%s is not a case of any enum%s (names that start with a capital letter are enum cases; variables start lower-case)" x
+      (match List.find_opt (fun (_, cs) -> List.exists (fun y -> String.lowercase_ascii y = String.lowercase_ascii x) cs) c.enums with
+       | Some (n, cs) -> Printf.sprintf "; %s has %s" n (String.concat ", " cs)
+       | None -> "")
+
+(* A type a program writes: its enums must be declared. *)
+let rec check_sty c p = function
+  | TyEnum n when not (List.mem_assoc n c.enums) && nominal_of n = None && union_of n = None ->
+      error p "unknown type %s (declare it: enum %s = A | B., or newtype %s = int.)" n n n
+  | TyList t | TyOpt t -> check_sty c p t
+  | TyResult (a, b) -> check_sty c p a; check_sty c p b
+  | TyPair (a, b) -> check_sty c p a; check_sty c p b
+  | TyRec fs -> List.iter (fun (_, t) -> check_sty c p t) fs
+  | _ -> ()
+
+(* [.f] of a record, as the projections of its nest of pairs *)
+let field_proj fs f ce =
+  let n = List.length fs in
+  let rec index i = function [] -> None | (g, _) :: r -> if g = f then Some i else index (i + 1) r in
+  match index 0 fs with
+  | None -> None
+  | Some i ->
+      let rec snds k e = if k = 0 then e else snds (k - 1) (C.ESnd e) in
+      Some ((if i = n - 1 then snds i ce else C.EFst (snds i ce)), snd (List.nth fs i), i)
+
+(* ---------- cases: constructors and matches ----------
+
+   Built twice, for the core ([elab]) and for the surface tree of the
+   verified translation ([surf]), from one plan: [mk] says how to write each
+   form in either. *)
+
+type 'e mk = {
+  mvar : string -> 'e;
+  mlet : string -> 'e -> 'e -> 'e;
+  mif : 'e -> 'e -> 'e -> 'e;
+  meq_str : 'e -> string -> 'e;
+  mcase : 'e -> string -> 'e -> string -> 'e -> 'e;
+  mfst : 'e -> 'e;
+  msnd : 'e -> 'e;
+  minl : C.ty -> 'e -> 'e;
+  minr : C.ty -> 'e -> 'e;
+  mpair : 'e -> 'e -> 'e;
+  munit : 'e;
+}
+
+let core_mk =
+  { mvar = (fun x -> C.EVar x); mlet = (fun x a b -> C.ELet (x, a, b)); mif = (fun a b d -> C.EIf (a, b, d));
+    meq_str = (fun a s -> C.EBin (C.OEq, a, C.EConst (C.VStr s, C.TStr)));
+    mcase = (fun a x l y r -> C.ECase (a, x, l, y, r)); mfst = (fun a -> C.EFst a); msnd = (fun a -> C.ESnd a);
+    minl = (fun t a -> C.EInl (t, a)); minr = (fun t a -> C.EInr (t, a)); mpair = (fun a b -> C.EPair (a, b));
+    munit = C.EConst (C.VUnit, C.TUnit) }
+
+let surf_mk =
+  { mvar = (fun x -> C.SVar x); mlet = (fun x a b -> C.SLet (x, a, b)); mif = (fun a b d -> C.SIf (a, b, d));
+    meq_str = (fun a s -> C.SBin (C.SEq, a, C.SConst (C.VStr s, C.TStr)));
+    mcase = (fun a x l y r -> C.SCase (a, x, l, y, r)); mfst = (fun a -> C.SFst a); msnd = (fun a -> C.SSnd a);
+    minl = (fun t a -> C.SInl (t, a)); minr = (fun t a -> C.SInr (t, a)); mpair = (fun a b -> C.SPair (a, b));
+    munit = C.SConst (C.VUnit, C.TUnit) }
+
+(* the values of a case, nested like a record's parts *)
+let rec nest_parts mk = function [] -> mk.munit | [ a ] -> a | a :: r -> mk.mpair a (nest_parts mk r)
+
+(* part [j] of [k], nested like a record's parts *)
+let part mk k j e =
+  let rec snds i e = if i = 0 then e else snds (i - 1) (mk.msnd e) in
+  if j = k - 1 then snds j e else mk.mfst (snds j e)
+
+(* case [i] of the cases [cs] with its values [parts] *)
+let build_ctor mk (cs : (string * (string * sty) list) list) i parts =
+  let tys = List.map (fun (_, fs) -> core_ty (TyRec fs)) cs in
+  let rec inj tys i v =
+    match tys with
+    | [] | [ _ ] -> v
+    | t :: rest -> if i = 0 then mk.minl (sum_ty rest) v else mk.minr t (inj rest (i - 1) v)
+  in
+  inj tys i (nest_parts mk parts)
+
+(* What a match does, case by case, in the type's order: every case of the
+   type gets its branch (the names it binds, with their types, and the
+   body), the one written for it or the [_] one. *)
+type plan =
+  | PEnum of (string * ((string * sty) list * expr)) list
+  | PUnion of (string * (string * sty) list * (string * string list * ((string * sty) list * expr))) list
+      (* case, its fields, and the branch: the names bound to its values *)
+  | PResult of string * string * ((string * sty) list * expr) * ((string * sty) list * expr) (* ok(x), err(e) *)
+  | POpt of string * ((string * sty) list * expr) * ((string * sty) list * expr) (* none, some(x) *)
+
+let plan_branches = function
+  | PEnum l -> List.map snd l
+  | PUnion l -> List.map (fun (_, _, (_, _, b)) -> b) l
+  | PResult (_, _, a, b) | POpt (_, a, b) -> [ a; b ]
+
+let match_plan c p (tx : sty) (cases : (string * string list * expr * pos) list) : plan =
+  let what, names =
+    match tx with
+    | TyEnum n when List.mem_assoc n c.enums -> ("enum " ^ n, List.assoc n c.enums)
+    | TyEnum n when union_of n <> None -> ("enum " ^ n, List.map fst (Option.get (union_of n)))
+    | TyResult _ -> ("result", [ "ok"; "err" ])
+    | TyOpt _ -> ("option", [ "none"; "some" ])
+    | t -> error p "match by cases needs an enum, an option or a result, but this is a %s" (show_sty t)
+  in
+  (* every case once, nothing after _, and _ only for cases not written *)
+  let seen = Hashtbl.create 8 in
+  let rec check = function
+    | [] -> ()
+    | ("_", vs, _, q) :: rest ->
+        if vs <> [] then error q "_ takes no values";
+        if rest <> [] then (let _, _, _, q' = List.hd rest in error q' "this case is never reached: _ before it matches everything");
+        if List.for_all (Hashtbl.mem seen) names then error q "_ is never reached: every case of %s is matched before it" what
+    | (x, _, _, q) :: rest ->
+        if not (List.mem x names) then
+          error q "%s is not a case of %s (its cases: %s)" x what (String.concat ", " names);
+        if Hashtbl.mem seen x then error q "%s is matched twice" x;
+        Hashtbl.add seen x ();
+        check rest
+  in
+  check cases;
+  let wild = List.find_map (fun (x, _, b, _) -> if x = "_" then Some b else None) cases in
+  let missing = List.filter (fun x -> not (Hashtbl.mem seen x)) names in
+  if missing <> [] && wild = None then
+    error p "this match on %s misses %s: match every case (or say what the rest do with _ => ...)" what
+      (String.concat ", " missing);
+  let branch x = List.find_map (fun (y, vs, b, q) -> if y = x then Some (vs, b, q) else None) cases in
+  (* the names a case binds, with their types *)
+  let bind x q vs tys =
+    if List.length vs <> List.length tys then
+      error q "%s has %d value%s, but %d name%s given" x (List.length tys) (if List.length tys = 1 then "" else "s")
+        (List.length vs) (if List.length vs = 1 then " is" else "s are");
+    List.filter (fun (v, _) -> v <> "_") (List.combine vs tys)
+  in
+  let pick x tys =
+    match branch x with
+    | Some (vs, b, q) -> (vs, (bind x q vs tys, b))
+    | None -> (List.map (fun _ -> "_") tys, ([], Option.get wild))
+  in
+  match tx with
+  | TyEnum n when List.mem_assoc n c.enums ->
+      PEnum (List.map (fun x -> (x, snd (pick x []))) names)
+  | TyEnum n ->
+      PUnion (List.map (fun (x, fs) -> let vs, b = pick x (List.map snd fs) in (x, fs, (x, vs, b))) (Option.get (union_of n)))
+  | TyResult (a, e) ->
+      let xs, okb = pick "ok" [ a ] and es, errb = pick "err" [ e ] in
+      PResult (List.hd xs, List.hd es, okb, errb)
+  | TyOpt t ->
+      let _, nb = pick "none" [] and xs, sb = pick "some" [ t ] in
+      POpt (List.hd xs, nb, sb)
+  | _ -> assert false
+
+(* the match, given the scrutinee and each branch already built *)
+let build_match mk c (scrut : 'e) (plan : plan) (bodies : 'e list) : 'e =
+  let m = fresh c "m" in
+  let sv = mk.mvar m in
+  let name x = if x = "_" then fresh c "u" else x in
+  let body =
+    match plan with
+    | PEnum l ->
+        let rec chain = function
+          | [ (_, b) ] -> b
+          | (x, b) :: rest -> mk.mif (mk.meq_str sv x) b (chain rest)
+          | [] -> mk.munit
+        in
+        chain (List.combine (List.map fst l) bodies)
+    | PUnion l ->
+        (* the values of a case: its names bound to the parts *)
+        let bind_parts e (fs, vs) b =
+          let k = List.length fs in
+          List.fold_right
+            (fun (j, v) acc -> if v = "_" then acc else mk.mlet v (part mk k j e) acc)
+            (List.mapi (fun j v -> (j, v)) vs) b
+        in
+        let rec go e = function
+          | [ ((_, fs, (_, vs, _)), b) ] -> bind_parts e (fs, vs) b
+          | ((_, fs, (_, vs, _)), b) :: rest ->
+              let px = fresh c "p" and py = fresh c "q" in
+              mk.mcase e px (bind_parts (mk.mvar px) (fs, vs) b) py (go (mk.mvar py) rest)
+          | [] -> mk.munit
+        in
+        go sv (List.combine l bodies)
+    | PResult (x, e, _, _) -> (
+        match bodies with [ a; b ] -> mk.mcase sv (name x) a (name e) b | _ -> assert false)
+    | POpt (x, _, _) -> ( match bodies with [ a; b ] -> mk.mcase sv (fresh c "u") a (name x) b | _ -> assert false)
+  in
+  mk.mlet m scrut body
+
 (* ---------- expressions ---------- *)
+
+(* r with (f: e, ...), r of record type [t]: the record whose fields are r's,
+   except those given (r is evaluated once) *)
+let with_record p (t : sty) (a : expr) (ups : (string * expr) list) : expr =
+  match t with
+  | TyRec fs ->
+      List.iter
+        (fun (f, _) ->
+          if not (List.mem_assoc f fs) then
+            error p "%s has no field %s (its fields: %s)" (show_sty t) f (String.concat ", " (List.map fst fs)))
+        ups;
+      let w = { e = EVar "%with"; pos = p } in
+      let field (f, _) = (f, match List.assoc_opt f ups with Some u -> u | None -> { e = EField (w, f); pos = p }) in
+      { e = ELet ("%with", a, { e = ERecord (List.map field fs); pos = p }); pos = p }
+  | _ -> error p "only a record can be changed with `with`, but this is a %s" (show_sty t)
 
 let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   let p = e.pos in
   let want t (ce, t') (what : expr) =
-    if t' <> t then
-      error what.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
+    if not (fits what t' t) then
+      error what.pos "expected %s here but this has type %s%s" (show_sty t) (show_sty t') (html_hint t t');
     ce
   in
   match e.e with
-  | EInt n -> (C.EConst (C.VInt (Zint.z_of_int n), C.TInt), TyInt)
+  | EInt n -> (C.EConst (C.VInt n, C.TInt), TyInt)
   | EStr s -> (C.EConst (C.VStr s, C.TStr), TyStr)
   | EBool b -> (C.EConst (C.VBool b, C.TBool), TyBool)
   | EUnit -> (C.EConst (C.VUnit, C.TUnit), TyUnit)
+  | EVar x when enum_of c x <> None -> (C.EConst (C.VStr x, C.TStr), TyEnum (Option.get (enum_of c x)))
+  | EVar x when union_case x <> None -> elab c env { e with e = ECall (x, []) }
   | EVar x -> (
       match List.assoc_opt x env with
       | Some t -> (C.EVar x, t)
-      | None -> error p "unbound variable %s" x)
+      | None ->
+          not_a_case c p x;
+          error p "unbound variable %s: in a rule, a name is bound by a fact (rel(..., %s, ...)) or by %s = expr \
+                   before it is used in a condition, a not, or the head; in a fn, only its parameters and let \
+                   names are bound" x x x)
   | EWild -> error p "_ can only be an argument of a relation"
+  | ERecord fs ->
+      let parts = List.map (fun (f, a) -> (f, elab c env a)) fs in
+      let rec go = function
+        | [ (_, (ca, _)) ] -> ca
+        | (_, (ca, _)) :: r -> C.EPair (ca, go r)
+        | [] -> C.EConst (C.VUnit, C.TUnit)
+      in
+      (go parts, TyRec (List.map (fun (f, (_, t)) -> (f, t)) parts))
+  | EWith (a, ups) -> elab c env (with_record p (snd (elab c env a)) a ups)
+  | EField (a, "value") when (match snd (elab c env a) with TyEnum n -> nominal_of n <> None | _ -> false) -> (
+      (* n.value: a newtype's or refinement's value, as its base type *)
+      let ca, ta = elab c env a in
+      match ta with TyEnum n -> (ca, fst (Option.get (nominal_of n))) | _ -> assert false)
+  | EField (a, f) -> (
+      let ca, ta = elab c env a in
+      match ta with
+      | TyRec fs -> (
+          match field_proj fs f ca with
+          | Some (ce, t, _) -> (ce, t)
+          | None -> error p "%s has no field %s (its fields: %s)" (show_sty ta) f (String.concat ", " (List.map fst fs)))
+      | _ -> error p "only records have fields, but this is a %s" (show_sty ta))
+  | ENone t ->
+      check_sty c p t;
+      (C.EInl (core_ty t, C.EConst (C.VUnit, C.TUnit)), TyOpt t)
+  | EMatch (x, a, y, b) -> (
+      let cx, tx = elab c env x in
+      match tx with
+      | TyOpt t ->
+          let ca, ta = elab c env a in
+          let cb, tb = elab c ((y, t) :: env) b in
+          if ta <> tb then error b.pos "the cases of a match must have one type, but none gives %s and some gives %s" (show_sty ta) (show_sty tb);
+          (C.ECase (cx, "_", ca, y, cb), ta)
+      | _ -> error x.pos "match needs an option, but this is a %s" (show_sty tx))
+  | EOk (te, a) ->
+      check_sty c p te;
+      let ca, ta = elab c env a in
+      (C.EInl (core_ty te, ca), TyResult (ta, te))
+  | EErr (tt, a) ->
+      check_sty c p tt;
+      let ca, ta = elab c env a in
+      (C.EInr (core_ty tt, ca), TyResult (tt, ta))
+  | EMatchCases (x, cases) ->
+      let cx, tx = elab c env x in
+      let plan = match_plan c x.pos tx cases in
+      (* the branches have one type (a literal branch beside an html one is html) *)
+      let branches = List.map (fun (vs, body) -> (body, elab c (vs @ env) body)) (plan_branches plan) in
+      let t =
+        List.fold_left (fun t (b, (_, tb)) -> if fits b tb t then t else tb) (snd (snd (List.hd branches))) branches
+      in
+      List.iter
+        (fun ((b : expr), (_, tb)) ->
+          if not (fits b tb t) then error b.pos "the cases of a match must have one type, but this one is a %s and another a %s" (show_sty tb) (show_sty t))
+        branches;
+      (build_match core_mk c cx plan (List.map (fun (_, (cb, _)) -> cb) branches), t)
   | EUn ("!", a) -> (C.EUn (C.ONot, want TyBool (elab c env a) a), TyBool)
   | EUn ("-", a) -> (C.EUn (C.ONeg, want TyInt (elab c env a) a), TyInt)
+  | EUn ("not", _) ->
+      error p "not is for facts in a rule body (not fact(...), or not (a(x), b(x))); in an expression write !(condition)"
   | EUn (op, _) -> error p "unknown operator %s" op
   | EBin (op, a, b) -> (
       let ((ca, ta) as ra) = elab c env a and ((cb, tb) as rb) = elab c env b in
       let both t = (want t ra a, want t rb b) in
       match op with
       | "+" | "-" | "*" | "/" | "%" ->
+          if op = "+" && (ta = TyStr || tb = TyStr) then
+            error p "+ adds numbers; join strings with ++ (and turn a number into a string with show(n))";
           let ca, cb = both TyInt in
           let o =
             match op with
@@ -144,6 +568,17 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
             | _ -> C.OMod
           in
           (C.EBin (o, ca, cb), TyInt)
+      | "++" when ta = TyHtml || tb = TyHtml ->
+          (* html ++ html is html; a literal joins html as html; anything
+             else must be made html first, with text(s) or raw(s) *)
+          let side (ce, t) (x : expr) =
+            if not (fits x t TyHtml) then
+              error x.pos
+                "this is a %s, joined to html: write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust"
+                (show_sty t);
+            ce
+          in
+          (C.EBin (C.OConcat, side ra a, side rb b), TyHtml)
       | "++" ->
           let ca, cb = both TyStr in
           (C.EBin (C.OConcat, ca, cb), TyStr)
@@ -202,12 +637,16 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   | EIf (cnd, a, b) ->
       let cc = want TyBool (elab c env cnd) cnd in
       let ca, ta = elab c env a in
-      let cb = want ta (elab c env b) b in
-      (C.EIf (cc, ca, cb), ta)
+      let cb, tb = elab c env b in
+      (* the branches have one type; a literal branch beside an html one is html *)
+      let t = if fits b tb ta then ta else if fits a ta tb then tb else ta in
+      ignore (want t (cb, tb) b);
+      ignore (want t (ca, ta) a);
+      (C.EIf (cc, ca, cb), t)
   | ELet (x, a, b) ->
       let ca, ta = elab c env a in
       let cb, tb = elab c ((x, ta) :: env) b in
-      (C.ELet (x, ca, cb), tb)
+      (bind_let x ca cb, tb)
   | EFold (l, i, x, acc, b) ->
       let cl, tl = elab c env l in
       let te =
@@ -217,8 +656,10 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       in
       let ci, ti = elab c env i in
       let cb = want ti (elab c ((x, te) :: (acc, ti) :: env) b) b in
-      (C.EFold (cl, ci, x, acc, cb), ti)
+      let x' = bound_name x and acc' = bound_name acc in
+      (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
+  | ENamed _ | ERest -> error p "col: e and .. are only arguments of an atom of a declared relation"
 
 and elab_call c env p f args =
   let arity n =
@@ -229,15 +670,45 @@ and elab_call c env p f args =
   let arg i t =
     let a = List.nth args i in
     let ca, ta = elab c env a in
-    if ta <> t then error a.pos "%s expects a %s here but this is a %s" f (show_sty t) (show_sty ta);
+    if not (fits a ta t) then error a.pos "%s expects a %s here but this is a %s%s" f (show_sty t) (show_sty ta) (html_hint t ta);
     ca
   in
   match f with
+  | _ when union_case f <> None ->
+      (* Rect(2, 3): a case with its values *)
+      let n, i, fs, cs = Option.get (union_case f) in
+      if List.length args <> List.length fs then
+        error p "%s has %d value%s (%s) but %d %s given" f (List.length fs) (if List.length fs = 1 then "" else "s")
+          (String.concat ", " (List.map fst fs)) (List.length args) (if List.length args = 1 then "was" else "were");
+      let parts = List.mapi (fun j (_, t) -> arg j t) fs in
+      (build_ctor core_mk cs i parts, TyEnum n)
+  | _ when nominal_of f <> None ->
+      (* UserId(5), Title(t): a value of the base type, as the newtype; a
+         refinement's condition is proved of every column that holds one *)
+      arity 1;
+      let base = fst (Option.get (nominal_of f)) in
+      (arg 0 base, TyEnum f)
   | "show" -> arity 1; (C.EUn (C.OShow, arg 0 TyInt), TyStr)
   | "escape" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyStr)
   | "len" -> arity 1; (C.EUn (C.OStrLen, arg 0 TyStr), TyInt)
-  | "join" -> arity 1; (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr)
-  | "int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
+  | "join" -> (
+      arity 1;
+      (* a list of html joins into html *)
+      match snd (elab c env (List.hd args)) with
+      | TyList TyHtml -> (C.EUn (C.OJoin, arg 0 (TyList TyHtml)), TyHtml)
+      | _ -> (C.EUn (C.OJoin, arg 0 (TyList TyStr)), TyStr))
+  | "text" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyHtml)
+  | "raw" -> arity 1; (arg 0 TyStr, TyHtml)
+  | "int" ->
+      (* some(n) only for n's own decimal text (show(n) == s): "12x", "007",
+         "-0" and "" are none, not a number made up from part of them *)
+      arity 1;
+      let s = arg 0 TyStr in
+      (int_of_str s, TyOpt TyInt)
+  | "some" ->
+      arity 1;
+      let ca, ta = elab c env (List.hd args) in
+      (C.EInr (C.TUnit, ca), TyOpt ta)
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
@@ -250,16 +721,99 @@ and elab_call c env p f args =
       arity 2;
       let pw = arg 0 TyStr in
       (C.EBin (C.OPwHash, pw, arg 1 TyStr), TyStr)
+  | "length" -> arity 1; (C.EUn (C.OCharLen, arg 0 TyStr), TyInt)
+  | "%parse_int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
+  | ("safe_div" | "safe_mod") as f ->
+      (* none for a divisor of 0, which x / d and x % d give a value for (0, and x) *)
+      arity 2;
+      let a = arg 0 TyInt and d = arg 1 TyInt in
+      let zero = C.EConst (C.VInt (Zint.z_of_int 0), C.TInt) in
+      ( C.EIf
+          ( C.EBin (C.OEq, d, zero),
+            C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)),
+            C.EInr (C.TUnit, C.EBin ((if f = "safe_div" then C.ODiv else C.OMod), a, d)) ),
+        TyOpt TyInt )
   | "starts_with" ->
       arity 2;
       let s = arg 0 TyStr in
       (C.EBin (C.OPrefix, arg 1 TyStr, s), TyBool)
+  (* byte strings: positions count bytes from 0 (Expr.v, "Byte strings") *)
+  | "slice" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSlice, s, C.EPair (i, n)), TyStr)
+  | "slice_chars" ->
+      arity 3;
+      let s = arg 0 TyStr in
+      let i = arg 1 TyInt in
+      let n = arg 2 TyInt in
+      (C.EBin (C.OSliceChars, s, C.EPair (i, n)), TyStr)
+  | "byte" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OByte, s, arg 1 TyInt), TyInt)
+  | "from_byte" -> arity 1; (C.EUn (C.OFromByte, arg 0 TyInt), TyStr)
+  | "find" ->
+      (* find(s, sub) is find(s, sub, 0) *)
+      if List.length args <> 2 && List.length args <> 3 then
+        error p "find takes 2 or 3 arguments but %d were given" (List.length args);
+      let s = arg 0 TyStr in
+      let sub = arg 1 TyStr in
+      let from = if List.length args = 3 then arg 2 TyInt else C.EConst (C.VInt (Z.of_int 0), C.TInt) in
+      (C.EBin (C.OFind, s, C.EPair (sub, from)), TyInt)
+  | "split" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.OSplit, s, arg 1 TyStr), TyList TyStr)
+  | "repeat" ->
+      arity 2;
+      let s = arg 0 TyStr in
+      (C.EBin (C.ORepeat, s, arg 1 TyInt), TyStr)
+  | "rev" -> (
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList _ -> (C.EUn (C.ORev, cl), tl)
+      | _ -> error p "rev takes a list, but this is a %s" (show_sty tl))
   | "collect" -> error p "collect(...) can only be the last argument of a rule head"
+  | "enumerate" -> (
+      (* enumerate(l): l's elements with their positions from 0, [(0, a), (1, b)],
+         as two folds (fold takes a list from its last element). The key
+         checker knows this shape (Static.enum_shape: positions are unique,
+         so a position determines its element). Its names are always the
+         same, so enumerate of the same list in two rules is the same
+         expression; none of them can capture a name of the list's
+         expression (user names and fresh ones never are these, and an
+         inner enumerate binds its own). *)
+      arity 1;
+      let cl, tl = elab c env (List.hd args) in
+      match tl with
+      | TyList te ->
+          let n = "%en" and x = "%ex" and a = "%ea" in
+          let int k = C.EConst (C.VInt (Z.of_int k), C.TInt) in
+          let count = C.EFold (cl, int 0, x, a, C.EBin (C.OAdd, C.EVar a, int 1)) in
+          let pairs =
+            C.EFold
+              ( cl,
+                C.EPair (C.EBin (C.OSub, C.EVar n, int 1), C.ENil (C.TProd (C.TInt, core_ty te))),
+                x,
+                a,
+                C.EPair
+                  ( C.EBin (C.OSub, C.EFst (C.EVar a), int 1),
+                    C.ECons (C.EPair (C.EFst (C.EVar a), C.EVar x), C.ESnd (C.EVar a)) ) )
+          in
+          (C.ELet (n, count, C.ESnd pairs), TyList (TyPair (TyInt, te)))
+      | _ -> error p "enumerate takes a list, but this is a %s" (show_sty tl))
   | _ -> (
       if List.mem_assoc f c.rels then
         error p "%s is a relation; relations can only appear as literals in a rule body" f;
       match List.assoc_opt f c.fns with
-      | None -> error p "unknown function %s" f
+      | None ->
+          error p "unknown function %s: no fn, builtin or declared relation has this name \
+                   (a relation must be declared, e.g. view %s(rid: int, x: str), and is used only as a \
+                   literal in a rule body, never inside an expression)" f f
       | Some (params, body, _) ->
           if List.mem f c.calling then error p "function %s calls itself; functions cannot recurse" f;
           arity (List.length params);
@@ -269,34 +823,166 @@ and elab_call c env p f args =
           c.calling <- f :: c.calling;
           let cbody, tbody = elab c params body in
           c.calling <- List.tl c.calling;
-          (* Arguments that are constants, or variables not named like any
-             parameter, can be bound to the parameters directly: no earlier
-             binding can capture them. Otherwise go through fresh names. *)
-          let simple = function
-            | C.EConst _ -> true
-            | C.EVar y -> not (List.mem_assoc y params)
-            | _ -> false
-          in
-          if List.for_all simple cargs then
-            (List.fold_right2 (fun (x, _) ca acc -> C.ELet (x, ca, acc)) params cargs cbody, tbody)
-          else
-            let tmps = List.map (fun _ -> fresh c "a") params in
-            let inner =
-              List.fold_right2 (fun (x, _) tmp acc -> C.ELet (x, C.EVar tmp, acc)) params tmps cbody
-            in
-            (List.fold_right2 (fun tmp ca acc -> C.ELet (tmp, ca, acc)) tmps cargs inner, tbody))
+          (* The parameters, renamed [%.f.x], are bound to the arguments. An
+             argument mentions no free name of that form (the function
+             cannot call itself, and a call of it inside an argument binds
+             its own), so no parameter bound before it can capture one. *)
+          let pname x = "%." ^ f ^ "." ^ x in
+          let body = List.fold_left (fun b (x, _) -> rename_free x (pname x) b) cbody params in
+          (List.fold_right2 (fun (x, _) ca acc -> C.ELet (pname x, ca, acc)) params cargs body, tbody))
+
+
 
 let constant_value c (e : expr) (t : sty) : C.value =
   let ce, t' = elab c [] e in
-  if t' <> t then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
+  if not (fits e t' t) then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
   match C.eval [] ce with Some v -> v | None -> error e.pos "this constant does not evaluate"
 
+(* ---------- the surface tree, for the verified translation ----------
+
+   A property's conditions go to the checkers through Surface.sxtr, proved to
+   mean what the surface language says (Surface.tr_eval): [surf] only copies
+   the program's tree, with the operators as written and calls not inlined.
+   [elab] has type-checked the expression already; types are only needed for
+   the annotations of constants and empty lists (which the verified checker
+   checks again, with the rest). *)
+let surf_bin = function
+  | "+" -> C.SAdd | "-" -> C.SSub | "*" -> C.SMul | "/" -> C.SDiv | "%" -> C.SMod
+  | "<" -> C.SLt | "<=" -> C.SLe | ">" -> C.SGt | ">=" -> C.SGe | "==" -> C.SEq | "!=" -> C.SNe
+  | "&&" -> C.SAnd | "||" -> C.SOr | "++" -> C.SConcat
+  | op -> failwith ("surf: operator " ^ op)
+
+(* the names [elab_call] takes as built-ins, before the program's functions *)
+let builtin_names =
+  [ "show"; "escape"; "len"; "join"; "text"; "raw"; "int"; "some"; "chars"; "lower"; "upper"; "length";
+    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
+
+let builtin_un = function
+  | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
+  | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper | "length" -> Some C.OCharLen
+  | "from_byte" -> Some C.OFromByte | "rev" -> Some C.ORev
+  | _ -> None
+
+let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
+  let s = surf c env in
+  match e.e with
+  | EInt n -> C.SConst (C.VInt n, C.TInt)
+  | EStr x -> C.SConst (C.VStr x, C.TStr)
+  | EBool b -> C.SConst (C.VBool b, C.TBool)
+  | EUnit -> C.SConst (C.VUnit, C.TUnit)
+  | EVar x when enum_of c x <> None -> C.SConst (C.VStr x, C.TStr)
+  | EVar x when union_case x <> None -> s { e with e = ECall (x, []) }
+  | EVar x -> C.SVar x
+  | ERecord fs ->
+      let rec go = function [ (_, a) ] -> s a | (_, a) :: r -> C.SPair (s a, go r) | [] -> C.SConst (C.VUnit, C.TUnit) in
+      go fs
+  | EWith (a, ups) -> s (with_record e.pos (snd (elab c env a)) a ups)
+  | ECall (f, args) when union_case f <> None ->
+      let _, i, _, cs = Option.get (union_case f) in
+      build_ctor surf_mk cs i (List.map s args)
+  | ECall (f, [ a ]) when nominal_of f <> None -> s a
+  | EField (a, "value") when (match snd (elab c env a) with TyEnum n -> nominal_of n <> None | _ -> false) -> s a
+  | EOk (te, a) -> C.SInl (core_ty te, s a)
+  | EErr (tt, a) -> C.SInr (core_ty tt, s a)
+  | EMatchCases (x, cases) ->
+      let _, tx = elab c env x in
+      let plan = match_plan c x.pos tx cases in
+      build_match surf_mk c (s x) plan (List.map (fun (vs, body) -> surf c (vs @ env) body) (plan_branches plan))
+  | EField (a, f) -> (
+      match snd (elab c env a) with
+      | TyRec fs ->
+          let n = List.length fs in
+          let i = let rec go k = function (g, _) :: r -> if g = f then k else go (k + 1) r | [] -> assert false in go 0 fs in
+          let rec snds k e = if k = 0 then e else snds (k - 1) (C.SSnd e) in
+          if i = n - 1 then snds i (s a) else C.SFst (snds i (s a))
+      | _ -> assert false)
+  | ENone t -> C.SInl (core_ty t, C.SConst (C.VUnit, C.TUnit))
+  | EMatch (x, a, y, b) -> (
+      match snd (elab c env x) with
+      | TyOpt t -> C.SCase (s x, "_", s a, y, surf c ((y, t) :: env) b)
+      | _ -> assert false)
+  | ECall ("int", [ a ]) ->
+      let n = C.SUn (C.OParseInt, s a) in
+      C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), s a), C.SInr (C.TUnit, n), C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)))
+  | ECall ("some", [ a ]) -> C.SInr (C.TUnit, s a)
+  | ECall ("text", [ a ]) -> C.SUn (C.OEscape, s a)
+  | ECall ("raw", [ a ]) -> s a
+  | EUn ("!", a) -> C.SUn (C.ONot, s a)
+  | EUn (_, a) -> C.SUn (C.ONeg, s a)
+  | EBin ("::", a, b) -> C.SCons (s a, s b)
+  | EBin (op, a, b) -> C.SBin (surf_bin op, s a, s b)
+  | ETuple es ->
+      let rec go = function [ a ] -> s a | a :: r -> C.SPair (s a, go r) | [] -> assert false in
+      go es
+  | EProj (a, 0) -> C.SFst (s a)
+  | EProj (a, _) -> C.SSnd (s a)
+  | EList es ->
+      let t = core_ty (snd (elab c env (List.hd es))) in
+      List.fold_right (fun a acc -> C.SCons (s a, acc)) es (C.SNil t)
+  | ENil t -> C.SNil (core_ty t)
+  | EIf (x, a, b) -> C.SIf (s x, s a, s b)
+  | ELet (x, a, b) ->
+      let _, ta = elab c env a in
+      C.SLet (x, s a, surf c ((x, ta) :: env) b)
+  | EFold (l, i, x, acc, b) ->
+      let _, tl = elab c env l and _, ti = elab c env i in
+      let te = match tl with TyList te -> te | _ -> assert false in
+      C.SFold (s l, s i, x, acc, surf c ((x, te) :: (acc, ti) :: env) b)
+  | ECall ("starts_with", [ a; p ]) -> C.SStarts (s a, s p)
+  | ECall ("slice", [ a; i; n ]) -> C.SBin (C.SOp C.OSlice, s a, C.SPair (s i, s n))
+  | ECall ("slice_chars", [ a; i; n ]) -> C.SBin (C.SOp C.OSliceChars, s a, C.SPair (s i, s n))
+  | ECall ("byte", [ a; i ]) -> C.SBin (C.SOp C.OByte, s a, s i)
+  | ECall ("find", [ a; b ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, C.SConst (C.VInt (Zint.z_of_int 0), C.TInt)))
+  | ECall ("find", [ a; b; f ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, s f))
+  | ECall ("split", [ a; b ]) -> C.SBin (C.SOp C.OSplit, s a, s b)
+  | ECall ("repeat", [ a; n ]) -> C.SBin (C.SOp C.ORepeat, s a, s n)
+  | ECall ((("safe_div" | "safe_mod") as f), [ a; d ]) ->
+      let zero = C.SConst (C.VInt (Zint.z_of_int 0), C.TInt) in
+      C.SIf
+        ( C.SBin (C.SEq, s d, zero),
+          C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)),
+          C.SInr (C.TUnit, C.SBin ((if f = "safe_div" then C.SDiv else C.SMod), s a, s d)) )
+  | ECall (f, [ a ]) when builtin_un f <> None -> C.SUn (Option.get (builtin_un f), s a)
+  | ECall (f, args) -> C.SCall (f, List.fold_right (fun a acc -> C.SACons (s a, acc)) args C.SANil)
+  | EWild | ENamed _ | ERest -> assert false
+
+(* the program's functions, as the surface language has them *)
+let surf_fns (c : ctx) : C.sfns =
+  List.map (fun (f, (params, body, _)) -> (f, (List.map fst params, surf c params body))) c.fns
+
+(* fuel for the verified translation: it spends one unit per node of the
+   inlined tree, and is never short with this much (max_int where ints are
+   narrower: 2^30 does not fit WebAssembly's 31-bit ints) *)
+let surf_fuel = if Sys.int_size > 31 then 1 lsl 30 else max_int
+
 (* ---------- rule bodies ---------- *)
+
+(* the HTTP platform's relations, as a program declares them (LANGUAGE.md, The HTTP platform) *)
+let platform_decls =
+  [ ("request", "input  request(rid: int, method: str, path: str)");
+    ("segment", "input  segment(rid: int, pos: int, seg: str)");
+    ("form", "input  form(rid: int, key: str, value: str)");
+    ("header", "input  header(rid: int, name: str, value: str)");
+    ("cookie", "input  cookie(rid: int, name: str, value: str)");
+    ("random", "input  random(rid: int, hex: str)");
+    ("tick", "input  tick(rid: int)");
+    ("response", "output response(rid: int, status: int, ctype: str, body: str)");
+    ("redirect", "output redirect(rid: int, location: str)");
+    ("response_header", "output response_header(rid: int, name: str, value: str)") ]
+
+let unknown_relation p name =
+  match List.assoc_opt name platform_decls with
+  | Some d -> error p "unknown relation %s: the platform's relations are used only when the program declares them; add\n  %s" name d
+  | None -> error p "unknown relation %s: declare it first, e.g. view %s(rid: int, x: str)" name name
 
 let rel_info c name p =
   match List.assoc_opt name c.rels with
   | Some ri -> ri
-  | None -> error p "unknown relation %s" name
+  | None ->
+      if List.mem_assoc name c.fns then
+        error p "%s is a fn, not a relation: use it as a condition, %s(x), or negate it with !%s(x) \
+                 (not is only for relations)" name name name
+      else unknown_relation p name
 
 let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
   let env = ref [] and out = ref [] in
@@ -313,6 +999,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
       (fun (cname, t) (a : expr) ->
         match a.e with
         | EWild -> C.PWild
+        | EVar x when enum_of c x <> None -> C.PConst (constant_value c a t)
         | EVar x -> (
             match List.assoc_opt x !env with
             | Some t' ->
@@ -321,19 +1008,20 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                     name (show_sty t);
                 C.PVar x
             | None ->
+                not_a_case c a.pos x;
                 if negated then
                   error a.pos
                     "%s must be bound by an earlier literal before it is used under 'not' (use _ for \"any value\")"
                     x;
                 env := (x, t) :: !env;
                 C.PVar x)
-        | EInt _ | EStr _ | EBool _ | EUnit -> C.PConst (constant_value c a t)
+        | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> C.PConst (constant_value c a t)
         | _ ->
             (* An expression argument: compute it first, then join on it. *)
             let ca, ta = elab c env0 a in
-            if ta <> t then
-              error a.pos "column %s of %s is a %s, but this is a %s" cname name (show_sty t)
-                (show_sty ta);
+            if not (fits a ta t) then
+              error a.pos "column %s of %s is a %s, but this is a %s%s" cname name (show_sty t)
+                (show_sty ta) (html_hint t ta);
             let v = fresh c "arg" in
             emit (C.LBind (v, ca));
             env := (v, t) :: !env;
@@ -352,8 +1040,79 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
               if t <> t' then error p "%s is a %s but is compared with a %s" x (show_sty t') (show_sty t);
               emit (C.LGuard (C.EBin (C.OEq, C.EVar x, ce)))
           | None ->
+              not_a_case c p x;
               emit (C.LBind (x, ce));
               env := (x, t) :: !env)
+      | LSome (x, ({ e = ECall ("int", [ a ]); _ } as e), p) when not (List.mem_assoc x !env) && (match elab c !env e with _, TyOpt TyInt -> true | _ -> false) ->
+          not_a_case c p x;
+          (* some(x) = int(s): bound as the route decoder does, x = %parse_int(s) and
+             show(x) == s (the same solutions), so x is a function of s and two rules
+             reading one s read one x; the option form hides that from the checkers *)
+          let cx, _ = elab c !env { e with e = ECall ("%parse_int", [ a ]) } in
+          let ca, _ = elab c !env a in
+          emit (C.LBind (x, cx));
+          emit (C.LGuard (C.EBin (C.OEq, C.EUn (C.OShow, C.EVar x), ca)));
+          env := (x, TyInt) :: !env
+      | LSome (x, e, p) -> (
+          not_a_case c p x;
+          (* some(x) = e: no solution when e is none *)
+          let ce, t = elab c !env e in
+          match t with
+          | TyOpt t' ->
+              if List.mem_assoc x !env then error p "%s is already bound; some(x) = e names a new variable" x;
+              let o = fresh c "o" and y = fresh c "v" in
+              let fls = C.EConst (C.VBool false, C.TBool) and tru = C.EConst (C.VBool true, C.TBool) in
+              emit (C.LBind (o, ce));
+              emit (C.LGuard (C.ECase (C.EVar o, "_", fls, "_", tru)));
+              emit (C.LBind (x, C.ECase (C.EVar o, "_", C.EConst (default_value c t', core_ty t'), y, C.EVar y)));
+              (* some(n) = int(s) says s is n written out: say it in a form the
+                 checker reasons with (it cannot see into the option) *)
+              (match e.e with
+               | ECall ("int", [ a ]) ->
+                   let ca, _ = elab c !env a in
+                   emit (C.LGuard (C.EBin (C.OEq, C.EUn (C.OShow, C.EVar x), ca)))
+               | _ -> ());
+              env := (x, t') :: !env
+          | _ -> error p "some(x) = e needs an option, but this is a %s" (show_sty t))
+      | LIn (xs, e, p) -> (
+          (* one solution per element of a list (Rules.LIn): not recursion,
+             so there is nothing to prove about stopping, a list being
+             finite; a rule with it makes values, so it is not recursive *)
+          let ce, t = elab c !env e in
+          let fresh_name x =
+            not_a_case c p x;
+            if List.mem_assoc x !env then error p "%s is already bound; x in e names a new variable" x
+          in
+          match (t, xs) with
+          | TyList te, [ x ] ->
+              fresh_name x;
+              emit (C.LIn (x, ce));
+              env := (x, te) :: !env
+          | TyList te, _ ->
+              List.iter fresh_name xs;
+              (* the parts of a tuple (or record), which nest to the right *)
+              let rec parts t = function
+                | [ _ ] -> [ t ]
+                | _ :: rest -> (
+                    match t with
+                    | TyPair (a, b) -> a :: parts b rest
+                    | TyRec ((_, a) :: (_ :: _ as fs)) -> a :: parts (match fs with [ (_, b) ] -> b | _ -> TyRec fs) rest
+                    | _ -> error p "%s has %d parts, but the elements are %s" (String.concat ", " xs) (List.length xs) (show_sty te))
+                | [] -> []
+              in
+              let ts = parts te xs in
+              let v = fresh c "el" in
+              emit (C.LIn (v, ce));
+              let rec bind path = function
+                | [ x ], [ tx ] -> emit (C.LBind (x, path)); env := (x, tx) :: !env
+                | x :: xs, tx :: txs ->
+                    emit (C.LBind (x, C.EFst path));
+                    env := (x, tx) :: !env;
+                    bind (C.ESnd path) (xs, txs)
+                | _ -> ()
+              in
+              bind (C.EVar v) (xs, ts)
+          | _ -> error p "x in e needs a list, but this is a %s" (show_sty t))
       | LExpr ({ e = ECall (r, args); pos } : expr) when List.mem_assoc r c.rels ->
           let pats = atom_args r args pos ~negated:false in
           emit (C.LPos (r, pats))
@@ -363,6 +1122,51 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
           emit (C.LGuard ce))
     lits;
   (List.rev !out, !env)
+
+(* [e] with every occurrence of [t] replaced by [EVar v] *)
+let rec replace_sub (t : C.expr) v (e : C.expr) : C.expr =
+  if e = t then C.EVar v
+  else
+    let r = replace_sub t v in
+    match e with
+    | C.EVar _ | C.EConst _ | C.ENil _ -> e
+    | C.EUn (o, a) -> C.EUn (o, r a)
+    | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+    | C.EPair (a, b) -> C.EPair (r a, r b)
+    | C.EFst a -> C.EFst (r a)
+    | C.ESnd a -> C.ESnd (r a)
+    | C.EInl (ty, a) -> C.EInl (ty, r a)
+    | C.EInr (ty, a) -> C.EInr (ty, r a)
+    | C.ECase (a, x, l, y, rr) -> C.ECase (r a, x, r l, y, r rr)
+    | C.EIf (a, b, d) -> C.EIf (r a, r b, r d)
+    | C.ELet (x, a, b) -> C.ELet (x, r a, r b)
+    | C.ECons (a, b) -> C.ECons (r a, r b)
+    | C.EFold (l, i, x, acc, b) -> C.EFold (r l, r i, x, acc, r b)
+
+let has_sub (t : C.expr) (e : C.expr) = replace_sub t "%" e <> e
+
+(* A head column computed by an expression that a condition of the rule also
+   tests ([p(f(x)) :- ..., f(x) != ""]) is bound once, before that condition,
+   and both use the name: the checkers then know the column meets the
+   condition even when [f] is opaque to them (an opaque expression is a new
+   unknown each time it appears, a name the same one). *)
+let share_head_exprs c (body : C.literal list) (args : C.expr list) : C.literal list * C.expr list =
+  List.fold_left
+    (fun (body, args) a ->
+      match a with
+      | C.EVar _ | C.EConst _ | C.ENil _ -> (body, args)
+      | _ when List.exists (function C.LGuard g -> has_sub a g | _ -> false) body ->
+          let v = fresh c "h" in
+          let rec go seen = function
+            | C.LGuard g :: rest when not seen && has_sub a g ->
+                C.LBind (v, a) :: C.LGuard (replace_sub a v g) :: go true rest
+            | C.LGuard g :: rest when seen -> C.LGuard (replace_sub a v g) :: go seen rest
+            | l :: rest -> l :: go seen rest
+            | [] -> []
+          in
+          (go false body, List.map (replace_sub a v) args)
+      | _ -> (body, args))
+    (body, args) args
 
 let elab_rule c next (h : head) lits : C.rule =
   let ri = rel_info c h.hname h.hpos in
@@ -378,9 +1182,9 @@ let elab_rule c next (h : head) lits : C.rule =
     List.map2
       (fun (cname, t) (a : expr) ->
         let ca, ta = elab c env a in
-        if ta <> t then
-          error a.pos "column %s of %s is a %s, but this is a %s" cname h.hname (show_sty t)
-            (show_sty ta);
+        if not (fits a ta t) then
+          error a.pos "column %s of %s is a %s, but this is a %s%s" cname h.hname (show_sty t)
+            (show_sty ta) (html_hint t ta);
         ca)
       cols hargs
   in
@@ -389,7 +1193,9 @@ let elab_rule c next (h : head) lits : C.rule =
   | None ->
       if List.length h.hargs <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols (List.length h.hargs);
-      { C.head = h.hname; head_args = args ri.cols h.hargs; rwhen; body; ragg = None }
+      let body, head_args = share_head_exprs c body (args ri.cols h.hargs) in
+      { C.head = h.hname; head_args; rwhen; body; ragg = None }
+
   | Some ae ->
       if List.length h.hargs + 1 <> ncols then
         error h.hpos "%s has %d columns but the head gives %d" h.hname ncols
@@ -559,6 +1365,7 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
               (fun (cn, t) (a : expr) ->
                 match a.e with
                 | EWild -> C.PWild
+                | EVar x when enum_of c x <> None -> C.PConst (constant_value c a t)
                 | EVar x -> (
                     match List.assoc_opt x env with
                     | Some t' ->
@@ -567,7 +1374,7 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
                             (show_sty t);
                         C.PVar x
                     | None -> error a.pos "%s is not a column of %s here; use _ for any value" x d.prel)
-                | EInt _ | EStr _ | EBool _ | EUnit -> C.PConst (constant_value c a t)
+                | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> C.PConst (constant_value c a t)
                 | _ ->
                     error a.pos
                       "the arguments of a required fact are columns of the property, constants or _")
@@ -585,7 +1392,33 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
   if ri.role = RState && (not d.pnext) && mentions_rel c d.prhs then
     error d.ppos
       "a property of state can only constrain its own columns: state carries over to the next tick, the other facts of this tick do not";
-  (d.prel, { C.pvars0 = names; pbody = to_pf d.prhs })
+  (* [to_pf] checks the property and says what is wrong with it; what the
+     checkers get is the verified translation of its surface tree
+     (Surface.tr_sprop_ok: it holds of a fact exactly when the property as
+     written does) *)
+  ignore (to_pf d.prhs);
+  let rec to_spf (e : expr) : C.spf =
+    match e.e with
+    | EBin ("&&", a, b) when mentions_rel c e -> C.SPAnd (to_spf a, to_spf b)
+    | EBin ("||", a, b) when mentions_rel c e -> C.SPOr (to_spf a, to_spf b)
+    | ECall (r, args) when List.mem_assoc r c.rels ->
+        let ri' = rel_info c r e.pos in
+        C.SPAtom
+          ( r,
+            List.map2
+              (fun (_, t) (a : expr) ->
+                match a.e with
+                | EWild -> C.SAWild
+                | EVar x when enum_of c x <> None -> C.SAConst (constant_value c a t)
+                | EVar x -> C.SAVar x
+                | _ -> C.SAConst (constant_value c a t))
+              ri'.cols args )
+    | _ -> C.SPGuard (surf c env e)
+  in
+  let cols = List.map (fun (a : expr) -> match a.e with EVar x -> Some x | _ -> None) d.pargs in
+  match C.tr_sprop (surf_fns c) surf_fuel (cols, to_spf d.prhs) with
+  | Some pr -> (d.prel, pr)
+  | None -> error d.ppos "internal compiler error: the verified translation (Surface.v) refuses this property"
 
 (* ---------- explaining a property the checker could not prove ---------- *)
 
@@ -620,6 +1453,8 @@ let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
   | C.OConcat -> "++" | C.OPrefix -> "starts_with" | C.OHmac -> "hmac_sha256" | C.OPwHash -> "password_hash"
+  | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
+  | C.OSliceChars -> "slice_chars"
 
 let rec show_tm name (t : C.tm) : string =
   let call f a = f ^ "(" ^ show_tm name a ^ ")" in
@@ -637,8 +1472,13 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
   | C.TUn (C.OSha256, a) -> call "sha256" a
-  | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
   | C.TBin ((C.OHmac | C.OPwHash) as o, a, b) -> binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
+  | C.TUn (C.OCharLen, a) -> call "length" a
+  | C.TUn (C.OFromByte, a) -> call "from_byte" a
+  | C.TUn (C.ORev, a) -> call "rev" a
+  | C.TBin (C.OPrefix, a, b) -> "starts_with(" ^ show_tm name b ^ ", " ^ show_tm name a ^ ")"
+  | C.TBin ((C.OSlice | C.OSliceChars | C.OByte | C.OFind | C.OSplit | C.ORepeat) as o, a, b) ->
+      binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
@@ -879,6 +1719,31 @@ let rec simp (env : (string * C.expr) list) (e : C.expr) : C.expr =
    reads, translated through their patterns; a view's candidate is the
    disjunction over its rules. These are only candidates: [settle] keeps the
    ones the verified checker proves. *)
+(* An enum column holds one of its cases: a guess for each enum column of a
+   state relation, view or output (for state, by induction over ticks), so
+   the checker can split on the cases. Like every
+   guess it is kept only if the verified checker proves it. *)
+let enum_candidates (rels : (string * rel_info) list) (enums : (string * string list) list) : (string * C.prop) list =
+  List.concat_map
+    (fun (h, ri) ->
+      if ri.role = RInput then []
+      else
+        let ps = List.mapi (fun i _ -> Printf.sprintf "%%%s.%d" h i) ri.cols in
+        List.concat
+          (List.mapi
+             (fun i (_, t) ->
+               match t with
+               | TyEnum n -> (
+                   match List.assoc_opt n enums with
+                   | Some (x :: xs) ->
+                       let is y = C.EBin (C.OEq, C.EVar (List.nth ps i), C.EConst (C.VStr y, C.TStr)) in
+                       let body = List.fold_left (fun acc y -> C.EBin (C.OOr, acc, is y)) (is x) xs in
+                       [ (h, { C.pvars0 = ps; pbody = C.PfGuard body }) ]
+                   | _ -> [])
+               | _ -> [])
+             ri.cols))
+    rels
+
 let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list list)
     (known : (string * C.prop) list) : (string * C.prop) list =
   let inferred = ref [] in
@@ -989,7 +1854,13 @@ let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list lis
    can only be held to these) *)
 let pure_props (props : C.props) = List.filter (fun (_, (pr : C.prop)) -> C.pf_pure pr.C.pbody) props
 
-let prove_prop_c ?(need_lits = false) cdecls props (r : C.rule) g pr =
+(* ... or, for an aggregate's sum or count, the verified Props.alt_ok *)
+let rec prove_prop_c ?(need_lits = false) cdecls props (r : C.rule) g pr =
+  match prove_prop_c0 ~need_lits cdecls props r g pr with
+  | Some _ when C.alt_ok cdecls props r pr -> None
+  | res -> res
+
+and prove_prop_c0 ?(need_lits = false) cdecls props (r : C.rule) g pr =
   let o = C.prop_ob cdecls props r pr in
   if Proofcache.known_true o then None
   else
@@ -1069,8 +1940,14 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OSha256, a) -> "sha256(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OFromByte, a) -> "from_byte(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.ORev, a) -> "rev(" ^ pp_expr env a ^ ")"
+  | C.EBin (((C.OSlice | C.OSliceChars | C.OFind) as o), a, C.EPair (b, c)) ->
+      binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ", " ^ pp_expr env c ^ ")"
+  | C.EBin (((C.OByte | C.OSplit | C.ORepeat) as o), a, b) -> binop_str o ^ "(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
@@ -1109,6 +1986,7 @@ let show_literal = function
   | C.LNeg (r, ps) -> "not " ^ r ^ "(" ^ String.concat ", " (List.map show_pat ps) ^ ")"
   | C.LGuard e -> pp_expr [] e
   | C.LBind (x, e) -> clean x ^ " = " ^ pp_expr [] e
+  | C.LIn (x, e) -> clean x ^ " in " ^ pp_expr [] e
 
 (* Records a fix for the rule at [rp] and says what it is. *)
 let fix_text (rp : pos) (lits : C.literal list) (why : string) : string =
@@ -1167,7 +2045,7 @@ let key_fix_candidates (defs : C.rule list) (ks : int list) (x : C.rule) (y : C.
     List.concat_map
       (function
         | C.LPos (_, ps) | C.LNeg (_, ps) -> List.filter_map (function C.PVar v -> Some v | _ -> None) ps
-        | C.LBind (v, _) -> [ v ]
+        | C.LBind (v, _) | C.LIn (v, _) -> [ v ]
         | C.LGuard _ -> [])
       y.C.body
   in
@@ -1316,11 +2194,76 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
 (* What the browser runtime gives a client program, by construction (ol.js
    and ol-dom.js, trusted like the server's I/O): each tick has one id, at
    most one click, one form submission, one clock reading, one connection
-   event and one batch of random bits, one value per URL parameter and per
-   stored key, and at most one edited field, key press and file. *)
+   event and one batch of random bits, one value per URL parameter, per
+   stored key and per form field (the first, as for a server's form), and at
+   most one edited field, key press and file. *)
 let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+
+(* ---------- desktop apps ---------- *)
+
+(* A desktop app ([desktop "name" page "shell.html".]) is a page drawn from
+   facts, like a client program, run by the native host (runtime/desktop)
+   instead of a browser and a server. Besides the page's inputs, the host
+   gives it processes in pseudo-terminals, OS notifications and the window.
+   [pty], [window] and [window_title] are drawn like the page: they say what
+   should be running and shown now, so they have no tick id. *)
+let desktop_rels : (string * (role * sty list) * string) list =
+  [ ("pty", (ROutput, [ TyInt; TyStr; TyStr ]), "output pty(id: int, cmd: str, cwd: str)");
+    ("pty_write", (ROutput, [ TyInt; TyInt; TyStr ]), "output pty_write(rid: int, id: int, text: str)");
+    ("pty_output", (RInput, [ TyInt; TyInt ]), "input pty_output(rid: int, id: int)");
+    ("pty_exit", (RInput, [ TyInt; TyInt; TyInt ]), "input pty_exit(rid: int, id: int, code: int)");
+    ("pty_stopped", (RInput, [ TyInt; TyInt ]), "input pty_stopped(rid: int, id: int)");
+    ("pty_status", (RInput, [ TyInt; TyInt; TyStr; TyStr; TyStr; TyStr ]),
+     "input pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)");
+    ("pty_title", (RInput, [ TyInt; TyInt; TyStr ]), "input pty_title(rid: int, id: int, title: str)");
+    ("pty_bell", (RInput, [ TyInt; TyInt ]), "input pty_bell(rid: int, id: int)");
+    ("pty_notify", (RInput, [ TyInt; TyInt; TyStr; TyStr ]), "input pty_notify(rid: int, id: int, title: str, body: str)");
+    ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
+    ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
+    ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
+    ("exec_input", (ROutput, [ TyInt; TyInt; TyStr; TyStr; TyStr ]), "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)");
+    ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
+    ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
+    ("open_url", (ROutput, [ TyInt; TyStr ]), "output open_url(rid: int, url: str)");
+    ("reveal", (ROutput, [ TyInt; TyStr ]), "output reveal(rid: int, path: str)");
+    ("browser", (ROutput, [ TyInt; TyStr ]), "output browser(id: int, url: str)");
+    ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
+    ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
+    ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
+    ("read_file", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_file(rid: int, id: int, path: str)");
+    ("file_read", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input file_read(rid: int, id: int, code: int, text: str)");
+    ("cli", (RInput, [ TyInt; TyInt; TyStr ]), "input cli(rid: int, conn: int, words: str)");
+    ("cli_reply", (ROutput, [ TyInt; TyInt; TyStr ]), "output cli_reply(rid: int, conn: int, text: str)");
+    ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
+    ("write_text", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output write_text(rid: int, id: int, path: str, text: str)");
+    ("text_written", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input text_written(rid: int, id: int, code: int, msg: str)");
+    ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
+    ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
+    ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
+    ("notice_clicked", (RInput, [ TyInt; TyInt ]), "input notice_clicked(rid: int, key: int)");
+    ("focused", (RInput, [ TyInt; TyBool ]), "input focused(rid: int, on: bool)");
+    ("host", (RInput, [ TyInt; TyStr; TyStr; TyStr ]), "input host(rid: int, os: str, home: str, shell: str)");
+    ("boot", (RInput, [ TyInt ]), "input boot(rid: int)");
+    ("window_title", (ROutput, [ TyStr ]), "output window_title(title: str)");
+    ("window", (ROutput, [ TyInt; TyStr ]), "output window(id: int, title: str)");
+    ("window_closed", (RInput, [ TyInt; TyInt ]), "input window_closed(rid: int, id: int)");
+    ("viewer", (RInput, [ TyInt; TyInt ]), "input viewer(rid: int, id: int)");
+    ("raise_window", (ROutput, [ TyInt; TyInt ]), "output raise_window(rid: int, id: int)");
+    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)");
+    ("dropped", (RInput, [ TyInt; TyStr; TyInt; TyStr; TyInt; TyStr ]), "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)") ]
+
+(* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
+   like ol-dom.js): one event per tick, so at most one fact of each of these,
+   and one host fact. *)
+let desktop_keys =
+  [ ("pty_output", []); ("pty_exit", []); ("pty_stopped", []); ("pty_status", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
+    ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
+    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
+
+(* required, like the page's: one process per id, one title per window *)
+let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]
 
 (* ---------- the cost of proving ---------- *)
 
@@ -1328,7 +2271,11 @@ let browser_keys =
    several checks (a key retried as more keys are proved). *)
 let timings : (string, float) Hashtbl.t = Hashtbl.create 16
 
+(* what the compiler is working on, for the message when it runs out of memory *)
+let doing = ref "reading the program"
+
 let timed label f =
+  doing := label;
   let t0 = Sys.time () in
   if trace then Printf.eprintf "[%7.1fs] %s ...\n%!" t0 label;
   let r = f () in
@@ -1353,8 +2300,55 @@ let proof_secs =
 
 let in_limit = ref false
 
+(* ---------- a memory limit ----------
+
+   One proof can also run out of memory long before its time is up: a case
+   split or an elimination that doubles at each step fills gigabytes in
+   seconds, and the system then kills the compiler with no message. So the
+   heap is checked as it grows (a sampled allocation callback, which runs in
+   the domain that allocates): over OL_CHECK_MB or --check-mb N megabytes
+   (3072 by default; 0 turns it off) it raises [Out_of_memory_limit]. Inside
+   a proof that is like running out of time: not proved, and the message says
+   which proof; anywhere else the check stops and says what it was doing. *)
+exception Out_of_memory_limit
+
+let check_mb =
+  ref (match Option.bind (Sys.getenv_opt "OL_CHECK_MB") int_of_string_opt with Some n -> n | None -> 3072)
+
+let heap_mb () = (Gc.quick_stat ()).Gc.heap_words / (1048576 / (Sys.word_size / 8))
+
+let mem_check () =
+  if !check_mb > 0 && heap_mb () > !check_mb then begin
+    (* the heap may be mostly garbage, say from a proof that gave up *)
+    Gc.full_major ();
+    if heap_mb () > !check_mb then raise Out_of_memory_limit
+  end
+
+(* [f] with the memory limit checked as it allocates *)
+let with_mem_limit (f : unit -> 'a) : 'a =
+  if !check_mb <= 0 then f ()
+  else
+    match
+      Gc.Memprof.start ~sampling_rate:1e-5 ~callstack_size:0
+        { Gc.Memprof.null_tracker with
+          alloc_minor = (fun _ -> mem_check (); None);
+          alloc_major = (fun _ -> mem_check (); None) }
+    with
+    | exception _ -> f () (* a profile is already running: it checks *)
+    | prof -> Fun.protect ~finally:(fun () -> Gc.Memprof.stop (); Gc.Memprof.discard prof) f
+
+(* the last [within] gave up for memory, not time *)
+let mem_hit = ref false
+
 let within (f : unit -> 'a) : 'a option =
-  if !in_limit || !proof_secs <= 0. then Some (f ())
+  mem_hit := false;
+  if !in_limit then Some (f ())
+  else if !proof_secs <= 0. then (
+    in_limit := true;
+    match f () with
+    | r -> in_limit := false; Some r
+    | exception Out_of_memory_limit -> in_limit := false; mem_hit := true; None
+    | exception e -> in_limit := false; raise e)
   else begin
     in_limit := true;
     let old = Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Out_of_time)) in
@@ -1364,11 +2358,16 @@ let within (f : unit -> 'a) : 'a option =
     match f () with
     | r -> stop (); Some r
     | exception Out_of_time -> stop (); None
+    | exception Out_of_memory_limit -> stop (); mem_hit := true; None
     | exception e -> stop (); raise e
   end
 
 let out_of_time what =
-  Printf.sprintf "gave up %s after %.0f s (the time limit; OL_PROOF_SECS or --proof-secs N gives it longer)" what !proof_secs
+  if !mem_hit then
+    Printf.sprintf "gave up %s: it needed more than %d MB (the memory limit; OL_CHECK_MB or --check-mb N allows more)"
+      what !check_mb
+  else
+    Printf.sprintf "gave up %s after %.0f s (the time limit; OL_PROOF_SECS or --proof-secs N gives it longer)" what !proof_secs
 
 (* A proof under the limit: running out of time means not proved. *)
 let timed_proof label (f : unit -> bool) : bool =
@@ -1404,6 +2403,218 @@ let blowup_sources (all_rules : (C.rule * pos) list) (props : C.props) (rs : C.r
   in
   many @ disj @ if negs >= 3 then [ Printf.sprintf "%d not literals" negs ] else []
 
+(* ---------- predicting what a proof costs ----------
+
+   Before any proof runs, each one's case split is estimated from the
+   program's shape, the things [blowup_sources] names after a proof gave
+   up: a rule weighs (1 + its [not] literals) times the number of
+   alternatives (|| cases) of the properties of each relation it reads; a key
+   proof takes every pair of the rules that write the relation, so it costs
+   the sum, over those pairs, of the product of their weights; a property
+   proof, each writer's weight times the property's own alternatives. Steps
+   also get slow when a rule is large (big page templates, inlined
+   functions), so the size of each rule, in expression nodes, is counted
+   too. This only predicts: nothing proved depends on it. *)
+
+type estimate = {
+  e_label : string; (* as Elab.check_times labels the proof *)
+  e_secs : float; (* the predicted CPU time *)
+  e_cases : float;
+  e_nodes : int; (* the largest rule's size *)
+  e_why : string list;
+  e_pos : pos;
+}
+
+(* || in a guard is a case split too *)
+let rec guard_alts = function
+  | C.EBin (C.OOr, a, b) -> guard_alts a +. guard_alts b
+  | C.EBin (C.OAnd, a, b) -> guard_alts a *. guard_alts b
+  | _ -> 1.
+
+let rec pf_alts = function
+  | C.PfOr (a, b) -> pf_alts a +. pf_alts b
+  | C.PfAnd (a, b) -> pf_alts a *. pf_alts b
+  | C.PfGuard e -> guard_alts e
+  | _ -> 1.
+
+(* Alternatives that are all comparisons ([x == 1 || x == 2], [x < 0 || x >
+   9], [y == z || y == z + 2]) cost the checker little: it takes in the
+   bounds they imply, of a value or of a difference of two, before splitting
+   (Props.new_bounds), which usually settles the arithmetic without a
+   split. The others still split. *)
+let rec bound_leaf = function
+  | C.EBin ((C.OEq | C.OLe | C.OLt), _, _) -> true
+  | C.EUn (C.ONot, a) -> bound_leaf a
+  | _ -> false
+
+let rec all_bounds = function C.EBin ((C.OOr | C.OAnd), a, b) -> all_bounds a && all_bounds b | e -> bound_leaf e
+
+let rec pf_all_bounds = function
+  | C.PfOr (a, b) | C.PfAnd (a, b) -> pf_all_bounds a && pf_all_bounds b
+  | C.PfGuard e -> all_bounds e
+  | _ -> false
+
+let hard_alts p = if pf_all_bounds p then 1. else pf_alts p
+
+let rec expr_nodes = function
+  | C.EVar _ | C.EConst _ | C.ENil _ -> 1
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> 1 + expr_nodes a
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> 1 + expr_nodes a + expr_nodes b
+  | C.EIf (a, b, c) | C.ECase (a, _, b, _, c) -> 1 + expr_nodes a + expr_nodes b + expr_nodes c
+  | C.EFold (l, i, _, _, b) -> 1 + expr_nodes l + expr_nodes i + expr_nodes b
+
+let rule_nodes (r : C.rule) =
+  List.fold_left (fun n e -> n + expr_nodes e) 0 r.C.head_args
+  + (match r.C.ragg with Some e -> expr_nodes e | None -> 0)
+  + List.fold_left
+      (fun n l -> n + match l with C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_nodes e | C.LPos (_, ps) | C.LNeg (_, ps) -> List.length ps)
+      0 r.C.body
+
+let cap x = Float.min x 1e15
+
+let rec expr_vars = function
+  | C.EVar x -> [ x ]
+  | C.EConst _ | C.ENil _ -> []
+  | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> expr_vars a
+  | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> expr_vars a @ expr_vars b
+  | C.EIf (a, b, c) | C.ECase (a, _, b, _, c) -> expr_vars a @ expr_vars b @ expr_vars c
+  | C.EFold (l, i, _, _, b) -> expr_vars l @ expr_vars i @ expr_vars b
+
+(* The arithmetic of a rule: one expression (a head argument, a condition)
+   that ties together w variables, each read from a relation whose
+   properties have || the checker must split (a alternatives), makes it
+   search the combinations, at a cost measured (on programs made to grow
+   it) as about the product of the alternatives times w. A rule's score is
+   its costliest expression's. *)
+let arith_score (alts : string -> float) (r : C.rule) : float * int =
+  let from_atom = Hashtbl.create 16 in
+  List.iter
+    (function
+      | C.LPos (x, ps) ->
+          List.iter (function C.PVar v -> Hashtbl.replace from_atom v (Float.max (alts x) (Option.value ~default:1. (Hashtbl.find_opt from_atom v))) | _ -> ()) ps
+      | _ -> ())
+    r.C.body;
+  let binds = List.filter_map (function C.LBind (x, e) -> Some (x, e) | _ -> None) r.C.body in
+  (* a bound variable stands for the variables of its expression *)
+  let rec base seen v =
+    if List.mem v seen then []
+    else match List.assoc_opt v binds with Some e -> List.concat_map (base (v :: seen)) (expr_vars e) | None -> [ v ]
+  in
+  let exprs =
+    r.C.head_args @ Option.to_list r.C.ragg
+    @ List.filter_map (function C.LGuard e | C.LBind (_, e) -> Some e | _ -> None) r.C.body
+  in
+  List.fold_left
+    (fun (best, bw) e ->
+      let vs = List.sort_uniq compare (List.concat_map (base []) (expr_vars e)) in
+      let branching = List.filter_map (fun v -> match Hashtbl.find_opt from_atom v with Some a when a > 1. -> Some a | _ -> None) vs in
+      let w = List.length branching in
+      let s = cap (List.fold_left ( *. ) 1. branching *. float w) in
+      if s > best then (s, w) else (best, bw))
+    (1., 0) exprs
+
+(* measured costs, per case of a split and per unit of [arith_score] *)
+let secs_per_case = 5e-7
+let secs_per_pair = 2.6e-5
+let secs_per_arith = 2.5e-4
+
+let estimate_costs ~(label : string * int list -> string) ~(rules : (C.rule * pos) list) ~(props : C.props)
+    ~(keys : (string * int list) list) ~(stated : (prop_decl * (string * C.prop)) list)
+    ~(answers : (string * int * (string * int) list) list) : estimate list =
+  let alts rel =
+    List.fold_left (fun a (r, (pr : C.prop)) -> if r = rel then a *. pf_alts pr.C.pbody else a) 1. props
+  in
+  let hard rel =
+    List.fold_left (fun a (r, (pr : C.prop)) -> if r = rel then a *. hard_alts pr.C.pbody else a) 1. props
+  in
+  let negs (r : C.rule) = List.length (List.filter (function C.LNeg _ -> true | _ -> false) r.C.body) in
+  let weight (r : C.rule) =
+    cap
+      (float (1 + negs r)
+      *. List.fold_left (fun a l -> match l with C.LPos (x, _) -> a *. alts x | _ -> a) 1. r.C.body)
+  in
+  let writers rel = List.filter (fun ((r : C.rule), _) -> r.C.head = rel) rules in
+  let why (rs : (C.rule * pos) list) =
+    let heads = List.sort_uniq compare (List.map (fun ((r : C.rule), _) -> r.C.head) rs) in
+    let many =
+      List.filter_map
+        (fun h -> let n = List.length (writers h) in if n >= 4 then Some (Printf.sprintf "%d rules write %s" n h) else None)
+        heads
+    in
+    let read = List.sort_uniq compare (List.concat_map (fun ((r : C.rule), _) -> List.filter_map (function C.LPos (x, _) -> Some x | _ -> None) r.C.body) rs) in
+    let disj =
+      List.filter_map (fun x -> let a = alts x in if a > 1. then Some (Printf.sprintf "properties of %s with %.0f cases (||)" x a) else None) read
+    in
+    let n = List.fold_left (fun a (r, _) -> a + negs r) 0 rs in
+    let big =
+      List.filter_map
+        (fun ((r : C.rule), rp) -> let k = rule_nodes r in if k >= 2000 then Some (Printf.sprintf "a rule of %d expression nodes (line %d)" k rp.line) else None)
+        rs
+    in
+    let arith =
+      List.filter_map
+        (fun ((r : C.rule), rp) ->
+          let _, w = arith_score hard r in
+          if w >= 3 then Some (Printf.sprintf "arithmetic over %d values with || properties (line %d)" w rp.line) else None)
+        rs
+    in
+    many @ disj @ (if n >= 6 then [ Printf.sprintf "%d not literals" n ] else []) @ arith @ big
+  in
+  let arith r = fst (arith_score hard r) in
+  let nodes rs = List.fold_left (fun a ((r : C.rule), _) -> max a (rule_nodes r)) 0 rs in
+  let first_pos rs = match rs with (_, p) :: _ -> p | [] -> { line = 1; col = 1 } in
+  let mk ?(per = secs_per_case) label cases ar rs pos =
+    { e_label = label; e_secs = (per *. cases) +. (secs_per_arith *. ar); e_cases = cases; e_nodes = nodes rs;
+      e_why = why rs; e_pos = pos }
+  in
+  let key_est ((rel, _) as k) =
+    let ws = writers rel in
+    (* a key proof compares two heads: it splits on their [not]s, and on the
+       properties of what they read only as far as the heads need, so (as
+       measured) the pairs of rules count, not the || of what they read *)
+    let w = Array.of_list (List.map (fun ((r : C.rule), _) -> float (1 + negs r)) ws) in
+    let s = ref 0. in
+    Array.iteri (fun i a -> for j = i to Array.length w - 1 do s := cap (!s +. (a *. w.(j))) done) w;
+    mk ~per:secs_per_pair (label k) !s 0. ws (first_pos ws)
+  in
+  let prop_ests =
+    List.concat_map
+      (fun ((d : prop_decl), (rel, (pr : C.prop))) ->
+        List.map
+          (fun ((r, rp) as w) ->
+            mk (Printf.sprintf "property at line %d (rule at line %d)" d.ppos.line rp.line)
+              (cap (weight r *. pf_alts pr.C.pbody)) (cap (arith r *. hard_alts pr.C.pbody)) [ w ] d.ppos)
+          (writers rel))
+      stated
+  in
+  let ans_ests =
+    List.map
+      (fun (src, _, targets) ->
+        let ws = List.concat_map (fun (t, _) -> writers t) targets in
+        mk (Printf.sprintf "answers for %s" src)
+          (List.fold_left (fun a (r, _) -> cap (a +. weight r)) 0. ws)
+          (List.fold_left (fun a (r, _) -> cap (a +. arith r)) 0. ws)
+          ws (first_pos ws))
+      answers
+  in
+  List.sort (fun a b -> compare b.e_secs a.e_secs) (List.map key_est keys @ prop_ests @ ans_ests)
+
+(* the last compile's estimates (ol check --estimate prints them) *)
+let last_estimates : estimate list ref = ref []
+
+(* a proof predicted to take this many seconds, or with a rule this large, is
+   warned about before it runs (OL_WARN_SECS, OL_WARN_NODES) *)
+let env_num name dflt = match Option.bind (Sys.getenv_opt name) float_of_string_opt with Some x -> x | None -> dflt
+let warn_secs = ref (env_num "OL_WARN_SECS" 2.)
+let warn_nodes = ref (int_of_float (env_num "OL_WARN_NODES" 5000.))
+
+let show_secs x =
+  if x >= 1e9 then "far longer than any limit"
+  else if x >= 3600. then Printf.sprintf "%.0f h" (x /. 3600.)
+  else if x >= 10. then Printf.sprintf "%.0f s" x
+  else if x >= 0.01 then Printf.sprintf "%.2f s" x
+  else "< 0.01 s"
+
 let gave_up_msg what sources =
   Printf.sprintf
     "gave up proving %s after %d steps: the case split grew too large%s.\n  Raise the budget with --check-budget N, or make the proof smaller: split the relation, or state narrower properties of what it reads."
@@ -1417,15 +2628,20 @@ let proving = ref true
 
 (* ---------- modules ---------- *)
 
-(* The standard modules: OL_STD, or std/ in the outcome-lang checkout the
-   compiler was built in. *)
+(* The standard modules: OL_STD, or std/ beside a released ol (bin/../std),
+   or std/ in the outcome-lang checkout the compiler was built in; [std_path]
+   when set (the browser playground, whose std/ is in memory) comes first. *)
+let std_path : string option ref = ref None
+
 let std_dir () =
-  match Sys.getenv_opt "OL_STD" with
-  | Some d -> d
-  | None ->
+  match (!std_path, Sys.getenv_opt "OL_STD") with
+  | Some d, _ | None, Some d -> d
+  | None, None ->
       let exe = Sys.executable_name in
       let up d = Filename.dirname d in
-      Filename.concat (up (up (up (up (up exe))))) "std"
+      let release = Filename.concat (up (up exe)) "std" in
+      if Sys.file_exists (Filename.concat release "lists.ol") then release
+      else Filename.concat (up (up (up (up (up exe))))) "std"
 
 (* module files by path, numbered (their positions are offset by the number) *)
 let module_index : (string, int) Hashtbl.t = Hashtbl.create 8
@@ -1439,41 +2655,305 @@ let read_text f =
   close_in ic;
   s
 
+(* ---------- module instances ---------- *)
+
+(* Every relation and function name in a declaration, through [f]. *)
+let rec rename_expr f (e : expr) : expr =
+  let r = rename_expr f in
+  let d =
+    match e.e with
+    | ECall (n, args) -> ECall (f n, List.map r args)
+    | EBin (o, a, b) -> EBin (o, r a, r b)
+    | EUn (o, a) -> EUn (o, r a)
+    | ENamed (k, a) -> ENamed (k, r a)
+    | ETuple es -> ETuple (List.map r es)
+    | EProj (a, i) -> EProj (r a, i)
+    | EList es -> EList (List.map r es)
+    | EIf (a, b, c) -> EIf (r a, r b, r c)
+    | ELet (x, a, b) -> ELet (x, r a, r b)
+    | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
+    | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
+    | EField (a, k) -> EField (r a, k)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
+    | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
+    | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
+    | EOk (t, a) -> EOk (t, r a)
+    | EErr (t, a) -> EErr (t, r a)
+    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _) as x -> x
+  in
+  { e with e = d }
+
+let rename_lit f = function
+  | LNot (n, args, p) -> LNot (f n, List.map (rename_expr f) args, p)
+  | LBind (x, e, p) -> LBind (x, rename_expr f e, p)
+  | LSome (x, e, p) -> LSome (x, rename_expr f e, p)
+  | LIn (xs, e, p) -> LIn (xs, rename_expr f e, p)
+  | LExpr e -> LExpr (rename_expr f e)
+
+let rename_head f h =
+  { h with hname = f h.hname; hargs = List.map (rename_expr f) h.hargs; hagg = Option.map (rename_expr f) h.hagg }
+
+let rec rename_decl f (d : decl) : decl =
+  (* todo#missing is one of todo's views: it follows todo's name *)
+  let f n = match String.index_opt n '#' with Some i -> f (String.sub n 0 i) ^ String.sub n i (String.length n - i) | None -> f n in
+  let r = rename_expr f in
+  match d with
+  | DRel (role, n, cols, p) -> DRel (role, f n, cols, p)
+  | DRule (nx, h, lits) -> DRule (nx, rename_head f h, List.map (rename_lit f) lits)
+  | DUpdate (k, h, lits) -> DUpdate (k, rename_head f h, List.map (rename_lit f) lits)
+  | DInit (n, es, p) -> DInit (f n, List.map r es, p)
+  | DFn (n, ps, body, p) -> DFn (f n, ps, r body, p)
+  | DKeep (n, p) -> DKeep (f n, p)
+  | DRebuild (n, p) -> DRebuild (f n, p)
+  | DPrefer (k, n, p) -> DPrefer (k, f n, p)
+  | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
+  | DKey (n, cols, p) -> DKey (f n, cols, p)
+  | DLimit (n, k, p) -> DLimit (f n, k, p)
+  | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
+  | DChecked (d, p) -> DChecked (rename_decl f d, p)
+  | DProp pd -> DProp { pd with prel = f pd.prel; pargs = List.map r pd.pargs; prhs = r pd.prhs }
+  | DPartition (ns, c, p) -> DPartition (List.map (fun (n, q) -> (f n, q)) ns, c, p)
+  | DEventually ld ->
+      DEventually
+        { ld with
+          lrel = f ld.lrel;
+          largs = List.map r ld.largs;
+          lconds = List.map r ld.lconds;
+          lgoals = List.map (fun (g, es, q) -> (f g, List.map r es, q)) ld.lgoals;
+          ldeadline = r ld.ldeadline;
+          ltrig = f ld.ltrig }
+  | DParam (n, cols, p) -> DParam (f n, cols, p)
+  | d -> d
+
+let decl_pos = function
+  | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
+  | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
+  | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
+  | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
+  | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
+  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DDesktop (_, _, _, p)
+  | DTerminal (_, p) | DOwn (_, _, _, _, _, p) ->
+      p
+  | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
+  | DProp pd -> pd.ppos
+  | DEventually ld -> ld.lpos
+  | DNet n -> n.npos
+
+(* An instance [m] of a module: its state, views and functions are named
+   [m.NAME] (so two instances are two copies, and neither clashes with the
+   program's own names); its relation parameters become the relations the
+   user gives, and its constant parameters functions [m.NAME()] of the
+   values given; its inputs and outputs keep their names (they are the
+   program's, from the platform or to it). Returns the declarations, and the
+   qualified names the module does not export. *)
+let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : decl list * string list =
+  List.iter
+    (fun d ->
+      let no what = error (decl_pos d) "a module used as an instance (%s) cannot declare %s" m what in
+      match d with
+      | DMsg _ -> no "messages"
+      | DServeClient _ -> no "a client"
+      | DShare _ | DShared _ -> no "shared state"
+      | DNet _ -> no "requests to the network"
+      | DExtern _ | DPort _ -> no "ports"
+      | DWidget _ -> no "widgets"
+      | DStored _ -> no "inputs from stored tables"
+      | DEnum _ | DUnion _ -> no "enums (declare them in the program)"
+      | DNominal _ -> no "newtypes and refinements (declare them in the program)"
+      | DRoute _ -> no "routes (declare them in the program)"
+      | _ -> ())
+    mdecls;
+  let params = List.filter_map (function DParam (n, _, _) -> Some n | _ -> None) mdecls in
+  let consts = List.filter_map (function DParamConst (n, t, dflt, q) -> Some (n, (t, dflt, q)) | _ -> None) mdecls in
+  let owned =
+    List.filter_map
+      (function DRel ((RState | RView), n, _, _) -> Some n | DFn (n, _, _, _) -> Some n | _ -> None)
+      mdecls
+    @ List.map fst consts
+  in
+  List.iter
+    (fun (n, _, q) ->
+      if not (List.mem n params || List.mem_assoc n consts) then
+        error q "module %s has no parameter %s (its parameters: %s)" m n
+          (match params @ List.map fst consts with [] -> "none" | ps -> String.concat ", " ps))
+    args;
+  let given n = List.find_map (fun (n', e, q) -> if n' = n then Some (e, q) else None) args in
+  let rels =
+    List.map
+      (fun n ->
+        match given n with
+        | Some ({ e = EVar r; _ }, _) -> (n, r)
+        | Some (_, q) -> error q "parameter %s of %s is a relation: give its name" n m
+        | None -> error p "%s needs %s = RELATION (a relation of the program with the columns of param %s)" m n n)
+      params
+  in
+  let const_fns =
+    List.map
+      (fun (n, (_, dflt, q)) ->
+        match (given n, dflt) with
+        | Some (e, _), _ | None, Some e -> DFn (m ^ "." ^ n, [], e, q)
+        | None, None -> error p "%s needs %s = VALUE (param %s has no default)" m n n)
+      consts
+  in
+  let exports = List.concat_map (function DExport (ns, _) -> ns | _ -> []) mdecls in
+  List.iter
+    (fun d ->
+      match d with
+      | DExport (ns, q) ->
+          List.iter (fun n -> if not (List.mem n owned) then error q "%s exports %s, which it does not declare (a state, a view or a function)" m n) ns
+      | _ -> ())
+    mdecls;
+  let f n = match List.assoc_opt n rels with Some r -> r | None -> if List.mem n owned then m ^ "." ^ n else n in
+  let decls =
+    List.filter_map
+      (function DExport _ | DParamConst _ -> None | d -> Some (rename_decl f d))
+      mdecls
+  in
+  (decls @ const_fns, List.filter_map (fun n -> if List.mem n exports then None else Some (m ^ "." ^ n)) owned)
+
 (* The declarations of a program with its [use]d modules in their place
    (each once). A module may declare a relation or function the program also
-   declares, if exactly the same. *)
+   declares, if exactly the same. An instance ([use ... as m]) is a copy of
+   its module each time, named [m.NAME]. *)
+(* [type name = T.] across files: a module's names for types are its users'
+   too. The parser resolves a name declared earlier in the same file; what
+   is left (a name from a module) is resolved here, in every declaration's
+   types and the types written in expressions (nil<T>, none<T>). *)
+let resolve_types (decls : decl list) : decl list =
+  let aliases = List.filter_map (function DType (n, t, _) -> Some (n, t) | _ -> None) decls in
+  if aliases = [] then decls
+  else
+    let rec ty t =
+      match t with
+      | TyEnum n -> (match List.assoc_opt n aliases with Some t' -> ty t' | None -> t)
+      | TyList t -> TyList (ty t)
+      | TyOpt t -> TyOpt (ty t)
+      | TyResult (a, b) -> TyResult (ty a, ty b)
+      | TyPair (a, b) -> TyPair (ty a, ty b)
+      | TyRec fs -> TyRec (List.map (fun (f, t) -> (f, ty t)) fs)
+      | t -> t
+    in
+    let rec ex (e : expr) : expr =
+      let d =
+        match e.e with
+        | ECall (n, args) -> ECall (n, List.map ex args)
+        | EBin (o, a, b) -> EBin (o, ex a, ex b)
+        | EUn (o, a) -> EUn (o, ex a)
+        | ENamed (f, a) -> ENamed (f, ex a)
+        | ETuple es -> ETuple (List.map ex es)
+        | EProj (a, i) -> EProj (ex a, i)
+        | EList es -> EList (List.map ex es)
+        | ENil t -> ENil (ty t)
+        | ENone t -> ENone (ty t)
+        | EIf (a, b, c) -> EIf (ex a, ex b, ex c)
+        | ELet (x, a, b) -> ELet (x, ex a, ex b)
+        | EFold (l, i, x, acc, b) -> EFold (ex l, ex i, x, acc, ex b)
+        | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, ex v)) fs)
+        | EWith (a, fs) -> EWith (ex a, List.map (fun (k, v) -> (k, ex v)) fs)
+        | EField (a, k) -> EField (ex a, k)
+        | EMatch (a, b, x, c) -> EMatch (ex a, ex b, x, ex c)
+        | EMatchCases (a, cs) -> EMatchCases (ex a, List.map (fun (k, xs, b, p) -> (k, xs, ex b, p)) cs)
+        | EOk (t, a) -> EOk (ty t, ex a)
+        | EErr (t, a) -> EErr (ty t, ex a)
+        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest) as x -> x
+      in
+      { e with e = d }
+    in
+    let lit = function
+      | LNot (n, args, p) -> LNot (n, List.map ex args, p)
+      | LBind (x, e, p) -> LBind (x, ex e, p)
+      | LSome (x, e, p) -> LSome (x, ex e, p)
+      | LIn (xs, e, p) -> LIn (xs, ex e, p)
+      | LExpr e -> LExpr (ex e)
+    in
+    let head h = { h with hargs = List.map ex h.hargs; hagg = Option.map ex h.hagg } in
+    let cols = List.map (fun (n, t) -> (n, ty t)) in
+    List.map
+      (function
+        | DRel (r, n, cs, p) -> DRel (r, n, cols cs, p)
+        | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
+        | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
+        | DInit (n, es, p) -> DInit (n, List.map ex es, p)
+        | DFn (n, ps, e, p) -> DFn (n, cols ps, ex e, p)
+        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols cs, p)
+        | DShared (n, cs, p) -> DShared (n, cols cs, p)
+        | DParam (n, cs, p) -> DParam (n, cols cs, p)
+        | DParamConst (n, t, e, p) -> DParamConst (n, ty t, Option.map ex e, p)
+        | DType (n, t, p) -> DType (n, ty t, p)
+        | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols fs)) cs, p)
+        | DNominal (n, t, w, p) -> DNominal (n, ty t, Option.map ex w, p)
+        | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols fs, v, p)
+        | d -> d)
+      decls
+
 let expand_uses (file : string) (decls : decl list) : decl list =
   let seen = Hashtbl.create 8 in
-  let rec go dir decls =
-    List.concat_map
-      (function
-        | DUse (path, p) ->
-            let full =
-              if String.length path > 4 && String.sub path 0 4 = "std/" then
-                Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
-              else if Filename.is_relative path then Filename.concat dir path
-              else path
-            in
-            if Hashtbl.mem seen full then []
-            else begin
-              Hashtbl.replace seen full ();
-              if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
-              if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
-              let k =
-                match Hashtbl.find_opt module_index full with
-                | Some k -> k
-                | None ->
-                    let k = Hashtbl.length module_index + 1 in
-                    Hashtbl.replace module_index full k;
-                    k
-              in
-              Hashtbl.replace files k path;
-              go (Filename.dirname full) (Parser.parse_program ~base:(k * module_lines) (read_text full))
-            end
-        | d -> [ d ])
-      decls
+  let instances = Hashtbl.create 8 in
+  let rec go dir ~top decls =
+    let locate path p =
+      let full =
+        if String.length path > 4 && String.sub path 0 4 = "std/" then
+          Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
+        else if Filename.is_relative path then Filename.concat dir path
+        else path
+      in
+      if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
+      if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
+      let k =
+        match Hashtbl.find_opt module_index full with
+        | Some k -> k
+        | None ->
+            let k = Hashtbl.length module_index + 1 in
+            Hashtbl.replace module_index full k;
+            k
+      in
+      Hashtbl.replace files k path;
+      (full, k)
+    in
+    let hidden = ref [] in
+    let out =
+      List.concat_map
+        (function
+          | DUse (path, p) ->
+              let full, k = locate path p in
+              if Hashtbl.mem seen full then []
+              else begin
+                Hashtbl.replace seen full ();
+                let ds = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+                if List.exists (function DParam _ | DParamConst _ | DExport _ -> true | _ -> false) ds then
+                  error p "%s has parameters: use it as an instance (use %S as NAME with ...)" path path;
+                ds
+              end
+          | DUseAs (path, m, args, p) ->
+              if Hashtbl.mem instances m then error p "there is already an instance called %s" m;
+              Hashtbl.replace instances m ();
+              let full, k = locate path p in
+              let mdecls = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+              let ds, priv = instantiate m args p mdecls in
+              hidden := !hidden @ priv;
+              ds
+          | (DParam (_, _, p) | DParamConst (_, _, _, p) | DExport (_, p)) when top ->
+              error p "param and export belong in a module, which a program uses as an instance (use \"FILE\" as NAME)"
+          | d -> [ d ])
+        decls
+    in
+    (* what a module does not export, only the module itself names *)
+    List.iter
+      (fun d ->
+        match d with
+        | DUse _ | DUseAs _ -> ()
+        | d ->
+            ignore
+              (rename_decl
+                 (fun n ->
+                   if List.mem n !hidden then
+                     error (decl_pos d) "%s is private to its module (it exports only what it lists in export ...)" n;
+                   n)
+                 d))
+      decls;
+    out
   in
-  let all = go (Filename.dirname file) decls in
+  let all = go (Filename.dirname file) ~top:true decls in
   (* identical repeats of a relation or function are the same declaration *)
   let same a b =
     match (a, b) with
@@ -1487,6 +2967,392 @@ let expand_uses (file : string) (decls : decl list) : decl list =
     | d :: rest -> dedup (d :: acc) rest
   in
   dedup [] all
+
+(* [answers SRC(k) by T1(c1), ... else D(...).] as ordinary declarations. Every rule
+   for a target T makes a fact of the view answer_T instead, T copies answer_T, and the
+   default D holds for a SRC fact that no answer_T has. Then [answers] holds by
+   construction (each request has an answer or the default), and a declared
+   [key T(...)] reduces to the same key of answer_T, which is declared too: what is left
+   to prove is that no two of the program's own rules answer one request differently.
+   Nothing here is trusted: the verified checker proves the outcomes of the result. *)
+let answers_else (decls : decl list) : decl list =
+  let defaults =
+    List.filter_map
+      (function
+        | DAnswersElse (src, k, ts, d, p) | DChecked (DAnswersElse (src, k, ts, d, p), _) -> Some (src, k, ts, d, p)
+        | _ -> None)
+      decls
+  in
+  match defaults with
+  | [] -> decls
+  | _ :: (_, _, _, _, p) :: _ -> error p "only one answers ... else ... per program"
+  | [ (src, k, targets, d, p) ] ->
+      let cols name =
+        match List.find_map (function DRel (_, n, c, _) when n = name -> Some c | _ -> None) decls with
+        | Some c -> c
+        | None -> unknown_relation p name
+      in
+      let view t = "answer_" ^ t in
+      List.iter
+        (fun (t, _) ->
+          if List.exists (function DRel (_, n, _, _) -> n = view t | _ -> false) decls then
+            error p "answers ... else ... names its answers view %s, but the program declares %s too" (view t) (view t))
+        targets;
+      if not (List.mem_assoc d.hname targets) then
+        error d.hpos "the default answer must be a fact of one of the targets (%s)" (String.concat ", " (List.map fst targets));
+      let index name c =
+        let rec go i = function [] -> error p "%s has no column %s" name c | (n, _) :: r -> if n = c then i else go (i + 1) r in
+        go 0 (cols name)
+      in
+      (* the request's key, as the default answer names it *)
+      let kvar =
+        match List.nth_opt d.hargs (index d.hname (List.assoc d.hname targets)) with
+        | Some { e = EVar x; _ } -> x
+        | _ -> error d.hpos "the default answer's %s must be a name, like the request's" (List.assoc d.hname targets)
+      in
+      let var x pos = { e = EVar x; pos } in
+      let wild pos = { e = EWild; pos } in
+      let rewritten =
+        List.concat_map
+          (function
+            | DRule (false, h, body) when List.mem_assoc h.hname targets -> [ DRule (false, { h with hname = view h.hname }, body) ]
+            | DRel (role, n, c, rp) when List.mem_assoc n targets ->
+                [ DRel (role, n, c, rp); DRel (RView, view n, c, rp) ]
+            | DKey (n, kc, kp) when List.mem_assoc n targets -> [ DKey (n, kc, kp); DKey (view n, kc, kp) ]
+            | DChecked (DKey (n, kc, kp), cp) when List.mem_assoc n targets ->
+                [ DChecked (DKey (n, kc, kp), cp); DChecked (DKey (view n, kc, kp), cp) ]
+            (* other answers by these targets (a route's, say) are answered by the program's
+               own rules, now the answer_ views: ask that, which is stronger (each answer_
+               fact is copied to its target) and what the checker can see *)
+            | DAnswers (s, kk, ts, ap) when List.exists (fun (t, _) -> List.mem_assoc t targets) ts ->
+                [ DAnswers (s, kk, List.map (fun (t, c) -> if List.mem_assoc t targets then (view t, c) else (t, c)) ts, ap) ]
+            | DChecked (DAnswers (s, kk, ts, ap), cp) when List.exists (fun (t, _) -> List.mem_assoc t targets) ts ->
+                [ DChecked (DAnswers (s, kk, List.map (fun (t, c) -> if List.mem_assoc t targets then (view t, c) else (t, c)) ts, ap), cp) ]
+            | DAnswersElse (s, kk, ts, _, ap) -> [ DAnswers (s, kk, ts, ap) ]
+            | DChecked (DAnswersElse (s, kk, ts, _, ap), cp) -> [ DChecked (DAnswers (s, kk, ts, ap), cp) ]
+            | dd -> [ dd ])
+          decls
+      in
+      let copies =
+        List.map
+          (fun (t, _) ->
+            let names = List.mapi (fun i _ -> Printf.sprintf "a%d" i) (cols t) in
+            let args = List.map (fun x -> var x p) names in
+            DRule (false, { hname = t; hargs = args; hagg = None; hpos = p }, [ LExpr { e = ECall (view t, args); pos = p } ]))
+          targets
+      in
+      let default =
+        let src_args = List.map (fun (c, _) -> if c = k then var kvar d.hpos else wild d.hpos) (cols src) in
+        let nots =
+          List.map
+            (fun (t, tk) -> LNot (view t, List.map (fun (c, _) -> if c = tk then var kvar d.hpos else wild d.hpos) (cols t), d.hpos))
+            targets
+        in
+        DRule (false, d, LExpr { e = ECall (src, src_args); pos = d.hpos } :: nots)
+      in
+      (* what messages show for the rules made here, which have no text of their own *)
+      let say (q : pos) text = if span_of q = None then Hashtbl.replace spans (q.line, q.col) text in
+      say p
+        (Printf.sprintf "%s :- answer_%s(...)  (made by answers ... else: your %s rules are the answer_%s rules, so look at those)"
+           (String.concat ", " (List.map (fun (t, _) -> t ^ "(...)") targets)) (fst (List.hd targets))
+           (String.concat " and " (List.map fst targets)) (fst (List.hd targets)));
+      say d.hpos (Printf.sprintf "the default answer of answers ... else, for a %s no rule answers" src);
+      rewritten @ copies @ [ default ]
+
+(* Views made of one rule, unfolded where a rule reads them. A rule that reads a view
+   sees only the view's columns, so a reply rule that reads [adding(rid)] does not know
+   that the request was a POST to /notes, and cannot be told apart from a rule for GET /.
+   Unfolding puts the view's body in its place: [adding(rid), not add(rid, _)] becomes
+   [request(rid, "POST", "/notes"), not add(rid, _)], which says the same thing (the
+   view holds exactly when its one body does) in a form the checker sees through.
+
+   Only a view with exactly one rule, without collect, whose head arguments are distinct
+   names, that does not read itself, is unfolded; and only where it is read positively,
+   with names or _ as arguments. The view stays declared and computed, for [not v(...)]
+   and every other use. The body's own names are renamed apart (name~N cannot clash with
+   a name in the source). Nothing here is trusted: the checker proves the result. *)
+let unfold_views (decls : decl list) : decl list =
+  let counter = ref 0 in
+  (* a view whose body uses records, matches, results or [some(x) = e] / [x in e] is
+     not unfolded (renaming their bound names apart is not written yet) *)
+  let exception Unsupported in
+  let rec expr_names acc (e : expr) =
+    match e.e with
+    | EVar x -> x :: acc
+    | ECall (_, a) | ETuple a | EList a -> List.fold_left expr_names acc a
+    | EBin (_, a, b) -> expr_names (expr_names acc a) b
+    | EUn (_, a) | EProj (a, _) -> expr_names acc a
+    | EIf (a, b, c) -> expr_names (expr_names (expr_names acc a) b) c
+    | ELet (x, a, b) -> expr_names (expr_names (x :: acc) a) b
+    | EFold (a, b, x, y, c) -> expr_names (expr_names (expr_names (x :: y :: acc) a) b) c
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ -> acc
+    | _ -> raise Unsupported
+  in
+  let rec rename m (e : expr) =
+    let r = rename m in
+    let n x = match List.assoc_opt x m with Some y -> y | None -> x in
+    let d =
+      match e.e with
+      | EVar x -> EVar (n x)
+      | ECall (f, a) -> ECall (f, List.map r a)
+      | ETuple a -> ETuple (List.map r a)
+      | EList a -> EList (List.map r a)
+      | EBin (o, a, b) -> EBin (o, r a, r b)
+      | EUn (o, a) -> EUn (o, r a)
+      | EProj (a, i) -> EProj (r a, i)
+      | EIf (a, b, c) -> EIf (r a, r b, r c)
+      | ELet (x, a, b) -> ELet (n x, r a, r b)
+      | EFold (a, b, x, y, c) -> EFold (r a, r b, n x, n y, r c)
+      | (EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _) as d -> d
+      | _ -> raise Unsupported
+    in
+    { e with e = d }
+  in
+  let lit_names acc = function
+    | LNot (_, a, _) -> List.fold_left expr_names acc a
+    | LBind (x, e, _) -> expr_names (x :: acc) e
+    | LExpr e -> expr_names acc e
+    | LSome _ | LIn _ -> raise Unsupported
+  in
+  let rename_lit m = function
+    | LNot (r, a, p) -> LNot (r, List.map (rename m) a, p)
+    | LBind (x, e, p) -> LBind ((match List.assoc_opt x m with Some y -> y | None -> x), rename m e, p)
+    | LExpr e -> LExpr (rename m e)
+    | LSome _ | LIn _ -> raise Unsupported
+  in
+  let mentions v body =
+    List.exists
+      (function
+        | LNot (r, _, _) -> r = v
+        | LExpr { e = ECall (r, _); _ } -> r = v
+        | _ -> false)
+      body
+  in
+  let candidates decls =
+    let views = List.filter_map (function DRel (RView, n, _, _) -> Some n | _ -> None) decls in
+    List.filter_map
+      (fun v ->
+        match List.filter_map (function DRule (_, h, b) when h.hname = v -> Some (h, b) | _ -> None) decls with
+        | [ (h, body) ]
+          when h.hagg = None
+               && List.for_all (function { e = EVar _; _ } -> true | _ -> false) h.hargs
+               && (let xs = List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs in
+                   List.length (List.sort_uniq compare xs) = List.length xs)
+               && not (mentions v body)
+               && (try ignore (List.fold_left lit_names [] body); true with Unsupported -> false) ->
+            Some (v, (List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs, body))
+        | _ -> None)
+      views
+  in
+  let unfold_body cands body =
+    List.concat_map
+      (function
+        | LExpr { e = ECall (v, args); _ } as lit when List.mem_assoc v cands ->
+            if List.for_all (function { e = EVar _ | EWild; _ } -> true | _ -> false) args then begin
+              let hvars, vbody = List.assoc v cands in
+              incr counter;
+              let fresh x = Printf.sprintf "%s~%d" x !counter in
+              let own = List.sort_uniq compare (List.fold_left lit_names [] vbody) in
+              (* enum cases (capitalized) are constants, not names to rename *)
+              let own = List.filter (fun x -> x <> "" && Char.lowercase_ascii x.[0] = x.[0]) own in
+              let m =
+                List.map
+                  (fun x ->
+                    match List.find_index (( = ) x) hvars with
+                    | Some i -> (match (List.nth args i).e with EVar y -> (x, y) | _ -> (x, fresh x))
+                    | None -> (x, fresh x))
+                  own
+              in
+              List.map (rename_lit m) vbody
+            end
+            else [ lit ]
+        | lit -> [ lit ])
+      body
+  in
+  (* The checker relates [v(x)] in one rule and [not v(x)] in another by the view's name
+     (that is how a keep rule and a change rule are told apart), so a view read under
+     [not] anywhere is left alone; so are the bodies of other views, whose links to the
+     views they read the checker uses the same way. What is unfolded is a view read by
+     replies (outputs and the answers views of answers ... else) and next rules. *)
+  (* views read under [not], or named by a property or an [eventually] (which speak of
+     the view's facts, so the rules that make them must still read them) *)
+  let negated decls =
+    let rec calls acc (e : expr) =
+      match e.e with
+      | ECall (f, a) -> List.fold_left calls (f :: acc) a
+      | ETuple a | EList a -> List.fold_left calls acc a
+      | EBin (_, a, b) -> calls (calls acc a) b
+      | EUn (_, a) | EProj (a, _) -> calls acc a
+      | EIf (a, b, c) -> calls (calls (calls acc a) b) c
+      | ELet (_, a, b) -> calls (calls acc a) b
+      | EFold (a, b, _, _, c) -> calls (calls (calls acc a) b) c
+      | _ -> acc
+    in
+    List.concat_map
+      (function
+        | DRule (_, _, b) -> List.filter_map (function LNot (r, _, _) -> Some r | _ -> None) b
+        | DProp pd -> pd.prel :: calls [] pd.prhs
+        (* views that are themselves a key's or an answers' subject (routes declare
+           these for their command views): the obligation is about the view's facts *)
+        | DKey (r, _, _) | DChecked (DKey (r, _, _), _) -> [ r ]
+        | DAnswers (src, _, ts, _) | DChecked (DAnswers (src, _, ts, _), _) -> src :: List.map fst ts
+        | DEventually ld -> ld.lrel :: ld.ltrig :: List.map (fun (g, _, _) -> g) ld.lgoals @ List.fold_left calls [] ld.lconds
+        | _ -> [])
+      decls
+  in
+  let views decls = List.filter_map (function DRel (RView, n, _, _) -> Some n | _ -> None) decls in
+  let is_answers_view n = String.length n > 7 && String.sub n 0 7 = "answer_" in
+  let pass decls =
+    let neg = negated decls and vs = views decls in
+    let cands = List.filter (fun (v, _) -> not (List.mem v neg)) (candidates decls) in
+    if cands = [] then decls
+    else
+      List.map
+        (function
+          | DRule (nx, h, body) when nx || not (List.mem h.hname vs) || is_answers_view h.hname ->
+              DRule (nx, h, unfold_body cands body)
+          | d -> d)
+        decls
+  in
+  (* views that read views: a few passes unfold them too *)
+  let rec go n decls = if n = 0 then decls else let d' = pass decls in if d' = decls then d' else go (n - 1) d' in
+  go 4 decls
+
+(* Names bound with = in the rules that answer requests, written in where they are used.
+   The answer checker (Answers.v, fire) cannot use a target rule that binds a name with =,
+   and replies often do ([nq = q + k], [page = render(rows)]). Expressions are pure and
+   total, so [x = e, ... x ...] says what [... e ...] says; the bind is dropped and [e]
+   written in each place [x] was (a relation's argument becomes an expression argument,
+   computed and then joined on). Only a bind that names a new name (not used before it)
+   is written in, and none whose name or whose expression's names a let, fold or match
+   inside the rule binds again. Nothing here is trusted: the checker proves the result. *)
+let inline_binds (decls : decl list) : decl list =
+  let outputs = List.filter_map (function DRel (ROutput, n, _, _) -> Some n | _ -> None) decls in
+  let is_target n = List.mem n outputs || (String.length n > 7 && String.sub n 0 7 = "answer_") in
+  let exception Skip in
+  let rec names acc (e : expr) =
+    match e.e with
+    | EVar y -> y :: acc
+    | ECall (_, a) | ETuple a | EList a -> List.fold_left names acc a
+    | EBin (_, a, b) -> names (names acc a) b
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> names acc a
+    | EIf (a, b, c) -> names (names (names acc a) b) c
+    | ELet (y, a, b) -> names (names (y :: acc) a) b
+    | EFold (a, b, y, z, c) -> names (names (names (y :: z :: acc) a) b) c
+    | ERecord fs -> List.fold_left (fun acc (_, v) -> names acc v) acc fs
+    | EWith (a, fs) -> List.fold_left (fun acc (_, v) -> names acc v) (names acc a) fs
+    | EMatch (a, b, y, c) -> names (names (names (y :: acc) a) b) c
+    | EMatchCases (a, cs) -> List.fold_left (fun acc (_, vs, b, _) -> names (vs @ acc) b) (names acc a) cs
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
+  in
+  (* [by] in place of [x]; Skip where a binder inside would capture or shadow *)
+  let subst x (by : expr) =
+    let fv = names [] by in
+    let binder y = if y = x || List.mem y fv then raise Skip in
+    let rec s (e : expr) =
+      let d =
+        match e.e with
+        | EVar y when y = x -> by.e
+        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
+        | ECall (f, a) -> ECall (f, List.map s a)
+        | EBin (o, a, b) -> EBin (o, s a, s b)
+        | EUn (o, a) -> EUn (o, s a)
+        | ENamed (f, a) -> ENamed (f, s a)
+        | ETuple a -> ETuple (List.map s a)
+        | EProj (a, i) -> EProj (s a, i)
+        | EList a -> EList (List.map s a)
+        | EIf (a, b, c) -> EIf (s a, s b, s c)
+        | ELet (y, a, b) -> binder y; ELet (y, s a, s b)
+        | EFold (a, b, y, z, c) -> binder y; binder z; EFold (s a, s b, y, z, s c)
+        | ERecord fs -> ERecord (List.map (fun (n, v) -> (n, s v)) fs)
+        | EField (a, f) -> EField (s a, f)
+        | EMatch (a, b, y, c) -> binder y; EMatch (s a, s b, y, s c)
+        | EMatchCases (a, cs) ->
+            List.iter (fun (_, vs, _, _) -> List.iter binder vs) cs;
+            EMatchCases (s a, List.map (fun (n, vs, b, p) -> (n, vs, s b, p)) cs)
+        | EOk (t, a) -> EOk (t, s a)
+        | EErr (t, a) -> EErr (t, s a)
+        | EWith (a, fs) -> EWith (s a, List.map (fun (n, v) -> (n, s v)) fs)
+      in
+      { e with e = d }
+    in
+    s
+  in
+  let lit_names acc = function
+    | LNot (_, a, _) -> List.fold_left names acc a
+    | LBind (y, e, _) -> names (y :: acc) e
+    | LSome (y, e, _) -> names (y :: acc) e
+    | LIn (ys, e, _) -> names (ys @ acc) e
+    | LExpr e -> names acc e
+  in
+  let subst_lit x by = function
+    | LNot (r, a, p) -> LNot (r, List.map (subst x by) a, p)
+    | LBind (y, e, p) -> if y = x then raise Skip else LBind (y, subst x by e, p)
+    | LSome (y, e, p) -> if y = x then raise Skip else LSome (y, subst x by e, p)
+    | LIn (ys, e, p) -> if List.mem x ys then raise Skip else LIn (ys, subst x by e, p)
+    | LExpr e -> LExpr (subst x by e)
+  in
+  (* write in the first bind that can be, then the rest *)
+  let rec inline (h : head) body =
+    let rec go before = function
+      | [] -> None
+      | (LBind (x, by, _) as l) :: after when not (List.mem x (List.fold_left lit_names [] (List.rev before))) -> (
+          try
+            let after' = List.map (subst_lit x by) after in
+            let h' = { h with hargs = List.map (subst x by) h.hargs; hagg = Option.map (subst x by) h.hagg } in
+            Some (h', List.rev before @ after')
+          with Skip -> go (l :: before) after)
+      | l :: after -> go (l :: before) after
+    in
+    match go [] body with Some (h', body') -> inline h' body' | None -> (h, body)
+  in
+  List.map
+    (function
+      | DRule (false, h, body) when is_target h.hname && List.exists (function LBind _ -> true | _ -> false) body ->
+          let h', body' = inline h body in
+          DRule (false, h', body')
+      | d -> d)
+    decls
+
+(* One request per tick, said where the checker can use it. The platform makes
+   [request], [segment] and [form] facts with the event's id, the same id [tick] gets
+   (Platform.expand_event, ev_rid), and [tick] has one fact per tick (a proved platform
+   key). So next to a literal [request(x, ...)], [segment(x, ...)] or [form(x, ...)],
+   [tick(x)] holds and adding it changes nothing; but with it, two rules that read
+   requests are known to read the same one, which keys of views and state need
+   ([key newq(n)] for two requests that would change one item). [tick] is declared
+   if the program reads requests and does not declare it. *)
+let tie_ticks (decls : decl list) : decl list =
+  let reads_requests = List.exists (function DRel (RInput, "request", _, _) -> true | _ -> false) decls in
+  let tick_decl = List.find_map (function DRel (_, "tick", c, _) -> Some c | _ -> None) decls in
+  (* A program with [to net] contracts is left as written: its contracts list what each
+     request may depend on, and a tick literal would be one more thing. *)
+  let has_net = List.exists (function DNet _ -> true | _ -> false) decls in
+  match tick_decl with
+  | Some c when List.map snd c <> [ TyInt ] -> decls
+  | _ when not reads_requests || has_net -> decls
+  | _ ->
+      let platform = [ "request"; "segment"; "form" ] in
+      let tie body =
+        let tied = ref [] in
+        List.concat_map
+          (function
+            | LExpr { e = ECall (r, { e = EVar x; pos } :: _); _ } as lit when List.mem r platform && not (List.mem x !tied) ->
+                tied := x :: !tied;
+                [ lit; LExpr { e = ECall ("tick", [ { e = EVar x; pos } ]); pos } ]
+            | lit -> [ lit ])
+          body
+      in
+      (* not in rules for outputs: the answers checker uses those only when they read
+         nothing beyond the request *)
+      let outputs = List.filter_map (function DRel (ROutput, n, _, _) -> Some n | _ -> None) decls in
+      let decls =
+        List.map (function DRule (nx, h, b) when not (List.mem h.hname outputs) -> DRule (nx, h, tie b) | d -> d) decls
+      in
+      if tick_decl = None then
+        let p = List.find_map (function DRel (RInput, "request", _, p) -> Some p | _ -> None) decls in
+        DRel (RInput, "tick", [ ("rid", TyInt) ], Option.get p) :: decls
+      else decls
 
 (* ---------- outbound requests ---------- *)
 
@@ -1512,7 +3378,7 @@ let rule_mentions s (r : C.rule) =
   || List.exists
        (function
          | C.LPos (_, ps) | C.LNeg (_, ps) -> List.exists (function C.PConst v -> value_mentions s v | _ -> false) ps
-         | C.LBind (_, e) | C.LGuard e -> expr_mentions s e)
+         | C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> expr_mentions s e)
        r.C.body
 
 (* Inputs that bundle many elements: requests to different paths, a form's fields,
@@ -1564,14 +3430,14 @@ let net_elems c rels (net_decls : net_decl list) : Egress.elems =
    on compared with what the contract allows (with the sources to add, if
    they need more), then the verified checker's verdict for the request's
    existence, each field, and the whole request. *)
-let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (n : net_decl) : net_info * string =
+let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) (n : net_decl) : net_info * string =
   let module S = Egress.S in
   let s = n.nname in
   let input r p =
     match List.assoc_opt r rels with
     | Some ri when ri.role = RInput -> ri
     | Some _ -> error p "a contract's sources are inputs, what comes into the program; %s is not an input" r
-    | None -> error p "unknown relation %s" r
+    | None -> unknown_relation p r
   in
   let col_name r i = match List.assoc_opt r rels with Some ri -> fst (List.nth ri.cols i) | None -> string_of_int i in
   let elem r p = function
@@ -1756,7 +3622,22 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     String.concat ", " (List.map syntax (List.filter (function Egress.Lit l -> not (List.mem l names) | _ -> true) srcs))
   in
   let problems = ref [] in
-  let extra = S.diff (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0)) (Egress.allowed deps wset) in
+  (* A client can echo any data the server shows it, in either the contents
+     or the presence of a message. Declaring that message as a source does
+     not make the server's data fresh user input. Require the dependencies
+     of all client-visible relations too, and verify those sinks below. *)
+  let has_client_source a =
+    S.exists (function Egress.Row (r, _) | Egress.Col (r, _, _) -> List.mem r client_inputs | _ -> false) a
+  in
+  let client_deps =
+    List.fold_left
+      (fun acc (r, arity) ->
+        List.fold_left S.union (S.union acc (Egress.row_deps deps r))
+          (List.init arity (Egress.col_deps deps r)))
+      S.empty client_visible
+  in
+  let feedback a = if has_client_source a then client_deps else S.empty in
+  let extra = S.diff (S.union (feedback wset) (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0))) (Egress.allowed deps wset) in
   if not (S.is_empty extra) then
     problems :=
       Printf.sprintf "whether a request is sent can depend on %s\n    (to allow that: when %s)"
@@ -1766,7 +3647,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   List.iteri
     (fun j (f, _) ->
       let allowed = S.of_list (from_of f) in
-      let extra = S.diff (Egress.col_deps deps s (j + 1)) (Egress.allowed deps (S.union wset allowed)) in
+      let a = S.union wset allowed in
+      let extra = S.diff (S.union (feedback a) (Egress.col_deps deps s (j + 1))) (Egress.allowed deps a) in
       if not (S.is_empty extra) then
         problems :=
           Printf.sprintf "%s can depend on %s\n    (to allow that: %s from %s)" f
@@ -1782,6 +3664,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
         :: !problems)
     (List.rev !unnamed_reads);
   if !problems <> [] then begin
+    if has_client_source (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free))) then
+      problems := "a client message may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
       "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
@@ -1796,7 +3680,13 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   List.iter
     (fun (a, js) ->
       if not (Egress.verified prog init deps a s js) then
-        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s)
+        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s;
+      if has_client_source a then
+        List.iter
+          (fun (r, arity) ->
+            if not (Egress.verified prog init deps a r (List.init arity Fun.id)) then
+              error n.npos "the verified checker cannot cover client-visible %s with the sources of %s" r s)
+          client_visible)
     (((wset, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), [ 0; j + 1 ])) free)
      @ [ (all_from, List.init (1 + List.length free) Fun.id) ]);
   let srcs l = match l with [] -> "nothing" | _ -> String.concat ", " (List.map syntax l) in
@@ -1804,12 +3694,17 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     h ^ " = " ^ String.concat " ++ " (List.map (function NLit t -> Printf.sprintf "%S" t | NSecret k -> "secret " ^ k) parts)
   in
   let report =
-    Printf.sprintf "%s: %s %s; %s; sent when %s%s" s n.nmethod n.nurl
+    Printf.sprintf "%s: %s %s; %s; sent when %s%s%s" s n.nmethod n.nurl
       (String.concat "; "
          (List.map (fun (f, _) -> f ^ " from " ^ srcs (from_of f)) free
           @ List.map (fun (f, v) -> f ^ " = " ^ Zint.show_value v) fixed))
       (srcs w)
       (match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      (match n.nreply with
+       | None -> ""
+       | Some (fs, _) ->
+           Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
+             (String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs)) s)
   in
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
    report)
@@ -1886,32 +3781,42 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
     : (string * int) list * string list =
   match List.filter_map (function DPartition (rs, col, p) -> Some (rs, col, p) | _ -> None) decls with
   | [] -> ([], [])
-  | _ :: (_, _, p) :: _ -> error p "only one partition declaration is allowed: list every partitioned relation in it"
-  | [ (names, col, _) ] ->
-      let ty = ref None in
+  | parts ->
+      (* Several declarations partition independent groups of relations
+         (lobbies by lobby, players by player). They share one spec: a fact's
+         partition is its partition column's value, whichever group it is in,
+         so a lobby and a player with equal ids count as one partition. That
+         only costs parallelism (their ticks take turns), never correctness:
+         the verified checks decide on the spec as it is. *)
+      let all_names = List.concat_map (fun (names, _, _) -> names) parts in
       let named =
-        List.map
-          (fun (n, q) ->
-            if List.length (List.filter (fun (m, _) -> m = n) names) > 1 then error q "%s is named twice" n;
-            match List.assoc_opt n rels with
-            | None -> error q "unknown relation %s" n
-            | Some ri when ri.role <> RState ->
-                error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
-            | Some ri ->
-                let rec idx i = function
-                  | [] -> error q "%s has no column %s to partition it by" n col
-                  | (cn, t) :: rest -> if cn = col then (i, t) else idx (i + 1) rest
-                in
-                let i, t = idx 0 ri.cols in
-                (match !ty with
-                 | None -> ty := Some (n, t)
-                 | Some (m, t0) when t0 <> t ->
-                     error q "%s's column %s is %s, but %s's is %s: a partition column has one type" n col (show_sty t)
-                       m (show_sty t0)
-                 | Some _ -> ());
-                (n, i))
-          names
+        List.concat_map
+          (fun (names, col, _) ->
+            let ty = ref None in
+            List.map
+              (fun (n, q) ->
+                if List.length (List.filter (fun (m, _) -> m = n) all_names) > 1 then error q "%s is named twice (in partition declarations)" n;
+                match List.assoc_opt n rels with
+                | None -> unknown_relation q n
+                | Some ri when ri.role <> RState ->
+                    error q "only state relations are partitioned; %s is not state (views and outputs follow from their rules)" n
+                | Some ri ->
+                    let rec idx i = function
+                      | [] -> error q "%s has no column %s to partition it by" n col
+                      | (cn, t) :: rest -> if cn = col then (i, t) else idx (i + 1) rest
+                    in
+                    let i, t = idx 0 ri.cols in
+                    (match !ty with
+                     | None -> ty := Some (n, t)
+                     | Some (m, t0) when t0 <> t ->
+                         error q "%s's column %s is %s, but %s's is %s: the relations of one partition declaration have one partition type" n col (show_sty t)
+                           m (show_sty t0)
+                     | Some _ -> ());
+                    (n, i))
+              names)
+          parts
       in
+      let col = String.concat " / " (List.map (fun (_, c, _) -> c) parts) in
       (* views and outputs that follow the partitioned relations *)
       let spec = ref named in
       let derived = List.filter_map (fun (n, ri) -> if ri.role = RView || ri.role = ROutput then Some n else None) rels in
@@ -1995,20 +3900,1528 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
           events
       in
       let followers = List.length spec - List.length named in
+      let groups =
+        String.concat " and "
+          (List.map
+             (fun (names, c, _) -> Printf.sprintf "%s by %s" (String.concat ", " (List.map fst names)) c)
+             parts)
+      in
       let report =
-        [ Printf.sprintf "partitioned by %s (theories/Partition.v): %d state relation%s, and %d view%s and outputs that follow them"
-            col (List.length named) (if List.length named = 1 then "" else "s") followers (if followers = 1 then "" else "s") ]
+        [ Printf.sprintf "partitioned (theories/Partition.v): %s; %d view%s and outputs follow them"
+            groups followers (if followers = 1 then "" else "s") ]
         @ (if parallel <> [] then [ "  ticks of different partitions run in parallel: " ^ String.concat ", " parallel ] else [])
         @ (if alone <> [] then [ "  ticks that read across partitions, and run alone: " ^ String.concat ", " alone ] else [])
         @ if parallel = [] then [ "WARNING: no kind of tick can run in parallel with another" ] else []
       in
       (spec, report)
 
+(* update, upsert, delete, add, keep and rebuild: the usual next rules of a
+   state relation with a key, written as what they do. For R with key
+   columns K:
+
+     update R(args) :- body.   R#updated(K) :- body, R(K, _ ...).
+                               next R(args) :- body, R(K, _ ...), R#updated(K).
+     upsert R(args) :- body.   R#updated(K) :- body.
+                               next R(args) :- body, R#updated(K).
+     delete R(args) :- body.   R#deleted(K) :- body.
+     add R(args) :- body.      next R(args) :- body, not R(K, _ ...), not R#updated(K).
+     keep R.                   next R(xs) :- R(xs), not R#updated(K xs), not R#deleted(K xs).
+     rebuild R.                (nothing: R's next state is only what its rules make)
+
+   A relation written this way must say what happens to the facts nothing
+   touches: [keep R.] carries them over (proved: Keep.tick_keeps, found in
+   the compiled program by the verified Keep.keep_rule), [rebuild R.] drops
+   them. It may not also have [next R] rules of its own, except a
+   migration's (from an input [from stored R], when [keep] carries over
+   only while that input is empty).
+
+   An update and a delete of one key in one tick must not both apply: the
+   compiler proves they cannot, as the key of a view [R#op(K, o)] made from
+   both bodies, unless the program says which wins ([prefer delete R.]: the
+   update does not apply; [prefer update R.]: the delete does not).
+
+   The program may read what was accepted, and what was not, for its
+   answers: [R#updated(K)], [R#deleted(K)], [R#missing(K)] (an update or a
+   delete of a key with no fact), [R#exists(K)] (an add of a key that has
+   one). The last two are made only when the program reads them.
+
+   So no fact is both carried over and changed, an added fact has a new key,
+   and the key's proof follows from the rules' shape: only two updates of
+   one key, or two adds, can still clash. The expansion is ordinary rules,
+   proved like any. *)
+(* [keep R.] of the last program desugared: R and the relations its rule's
+   [not] literals are on, for Keep.keep_rule *)
+let last_kept : (string * string list) list ref = ref []
+
+(* [own R(...) by O(...).] of the last program desugared, by position: O, and
+   the positions of R's columns that hold O's key (for the fix a failed proof
+   suggests) *)
+let last_owned : ((int * int) * (string * int list)) list ref = ref []
+
+let desugar_updates (decls : decl list) : decl list =
+  last_kept := [];
+  last_owned := [];
+  let uses = List.filter_map (function DUpdate (k, h, _) -> Some (k, h.hname) | _ -> None) decls in
+  let kept = List.filter_map (function DKeep (r, p) -> Some (r, p) | _ -> None) decls in
+  let rebuilt = List.filter_map (function DRebuild (r, p) -> Some (r, p) | _ -> None) decls in
+  let prefers = List.filter_map (function DPrefer (k, r, p) -> Some (r, (k, p)) | _ -> None) decls in
+  let owns = List.filter_map (function DOwn (r, cs, o, ocs, t, p) -> Some (r, cs, o, ocs, t, p) | _ -> None) decls in
+  if uses = [] && kept = [] && rebuilt = [] && prefers = [] && owns = [] then decls
+  else
+    let cols_of r = List.find_map (function DRel (RState, n, cols, _) when n = r -> Some cols | _ -> None) decls in
+    let key_of r p =
+      match List.find_map (function DKey (n, ks, _) | DChecked (DKey (n, ks, _), _) when n = r -> Some ks | _ -> None) decls with
+      | Some ks -> ks
+      | None -> error p "update, upsert, delete, add and keep need a key of %s: declare one (key %s(...).)" r r
+    in
+    let cols_or p r = match cols_of r with Some c -> c | None -> error p "%s is not a state relation" r in
+    let key_args p r (args : expr list) =
+      let cols = cols_or p r in
+      if List.length args <> List.length cols then error p "%s has %d columns" r (List.length cols);
+      let ks = key_of r p in
+      List.map
+        (fun k ->
+          let rec find i = function
+            | [] -> error p "%s has no column %s" r k
+            | (c, _) :: rest -> if c = k then List.nth args i else find (i + 1) rest
+          in
+          find 0 cols)
+        ks
+    in
+    let key_tys p r = let cols = cols_or p r in List.map (fun k -> (k, List.assoc k cols)) (key_of r p) in
+    let has kind r = List.mem (kind, r) uses in
+    let updates r = has "update" r || has "upsert" r in
+    let wild p = { e = EWild; pos = p } in
+    (* R(K args, _ ...): the key has a fact *)
+    let key_atom p r (args : expr list) =
+      let ks = key_of r p in
+      let cols = cols_or p r in
+      List.map2 (fun (c, _) a -> if List.mem c ks then a else wild p) cols args
+    in
+    (* the names the program's rules read *)
+    let read = Hashtbl.create 16 in
+    let rec read_expr (x : expr) =
+      match x.e with
+      | ECall (n, args) -> Hashtbl.replace read n (); List.iter read_expr args
+      | _ -> ()
+    in
+    List.iter
+      (function
+        | DRule (_, _, lits) | DUpdate (_, _, lits) ->
+            List.iter (function LExpr x -> read_expr x | LNot (n, _, _) -> Hashtbl.replace read n () | _ -> ()) lits
+        | _ -> ())
+      decls;
+    let reads n = Hashtbl.mem read n in
+    let rels = List.sort_uniq compare (List.map snd uses @ List.map fst kept @ List.map fst rebuilt @ List.map fst prefers) in
+    (* each relation written this way says what happens to untouched facts, once *)
+    List.iter
+      (fun r ->
+        let pos = match List.assoc_opt r kept with Some p -> Some p | None -> List.assoc_opt r rebuilt in
+        let p = match pos with Some p -> p | None -> { line = 1; col = 1 } in
+        ignore (cols_or p r);
+        (match (List.filter (fun (r', _) -> r' = r) kept, List.filter (fun (r', _) -> r' = r) rebuilt) with
+         | [ _ ], [] | [], [ _ ] -> ()
+         | [], [] ->
+             let p =
+               List.find_map (function DUpdate (_, h, _) when h.hname = r -> Some h.hpos | _ -> None) decls
+               |> Option.value ~default:p
+             in
+             error p
+               "say what happens to the %s facts nothing updates or deletes: `keep %s.` carries them over, `rebuild %s.` drops them"
+               r r r
+         | _ -> error p "%s says what happens to its untouched facts more than once (keep or rebuild, once)" r);
+        (* no next rules of its own beside these, except a migration's *)
+        List.iter
+          (function
+            | DRule (true, h, lits) when h.hname = r ->
+                let migration =
+                  List.exists
+                    (function
+                      | LExpr { e = ECall (n, _); _ } ->
+                          List.exists (function DStored (n', t, _) -> n' = n && t = r | _ -> false) decls
+                      | _ -> false)
+                    lits
+                in
+                if not migration then
+                  error h.hpos
+                    "%s is written with update, upsert, delete and add, so it cannot also have `next %s` rules: use those (or drop them for next rules only)"
+                    r r
+            | _ -> ())
+          decls;
+        match List.assoc_opt r prefers with
+        | Some (_, p) when not (updates r && has "delete" r) ->
+            error p "prefer is for a relation with both an update (or upsert) and a delete; %s does not have both" r
+        | _ -> ())
+      rels;
+    let prefer r = Option.map fst (List.assoc_opt r prefers) in
+    (* [own R(cs) by O(ks).]: R's columns cs name a key of O, column by column *)
+    let has_key r = List.exists (function DKey (n, _, _) | DChecked (DKey (n, _, _), _) -> n = r | _ -> false) decls in
+    List.iter
+      (fun (r, cs, o, ocs, _, p) ->
+        let rc = match cols_of r with Some c -> c | None -> error p "own %s: %s is not a state relation (only state is owned)" r r in
+        let oc =
+          match cols_of o with
+          | Some c -> c
+          | None ->
+              if List.exists (function DRel (_, n, _, _) -> n = o | _ -> false) decls then
+                error p "own %s by %s: the owner must be a state relation, and %s is not" r o o
+              else error p "own %s by %s: there is no relation %s" r o o
+        in
+        if r = o then error p "%s cannot own itself" r;
+        if not (has_key o) then error p "own %s by %s: the owner needs a key (key %s(...).), and own names it" r o o;
+        let oks = key_of o p in
+        if cs = [] || List.length cs <> List.length ocs then
+          error p "own %s(...) by %s(...): name as many columns of %s as of %s's key, at least one" r o r o;
+        if List.sort compare ocs <> List.sort compare oks || List.length (List.sort_uniq compare ocs) <> List.length ocs then
+          error p "own %s by %s(%s): the owner's columns must be its key, %s(%s)" r o (String.concat ", " ocs) o (String.concat ", " oks);
+        if List.length (List.sort_uniq compare cs) <> List.length cs then error p "own %s(%s): a column is named twice" r (String.concat ", " cs);
+        List.iter2
+          (fun c k ->
+            let t = match List.assoc_opt c rc with Some t -> t | None -> error p "own %s: %s has no column %s" r r c in
+            let t' = List.assoc k oc in
+            if t <> t' then
+              error p "own %s(%s) by %s(%s): %s is a %s but %s.%s is a %s" r c o k c (show_sty t) o k (show_sty t'))
+          cs ocs;
+        if not (List.mem_assoc r kept || List.mem_assoc r rebuilt) then
+          error p
+            "own %s: %s must be written with add, update, upsert and delete (and keep %s. or rebuild %s.), so its facts can go with their owner's"
+            r r r r)
+      owns;
+    (* the owners of R, each as the columns of R that hold O's key, in the key's order *)
+    let owners r =
+      List.filter_map
+        (fun (r', cs, o, ocs, _, p) ->
+          if r' <> r then None else Some (o, List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p)))
+        owns
+    in
+    (* O#next(K): O's key K has a fact in the next state (the bodies of O's next rules) *)
+    let owner_lits p r (args : expr list) =
+      let cols = cols_or p r in
+      List.map
+        (fun (o, cs) ->
+          LExpr
+            { e = ECall (o ^ "#next", List.map (fun c -> List.assoc c (List.combine (List.map fst cols) args)) cs); pos = p })
+        (owners r)
+    in
+    let pos_of r = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
+    let extra =
+      (* the views that say which keys are updated, deleted, missing or taken *)
+      List.concat_map
+        (fun r ->
+          let p = pos_of r in
+          (if updates r then [ DRel (RView, r ^ "#updated", key_tys p r, p) ] else [])
+          @ (if has "delete" r then [ DRel (RView, r ^ "#deleted", key_tys p r, p) ] else [])
+          @ (if reads (r ^ "#missing") && (has "update" r || has "delete" r) then [ DRel (RView, r ^ "#missing", key_tys p r, p) ] else [])
+          @ (if reads (r ^ "#exists") && has "add" r then [ DRel (RView, r ^ "#exists", key_tys p r, p) ] else [])
+          @
+          (* an update and a delete of one key: proved not to meet, as a key *)
+          if updates r && has "delete" r && prefer r = None then
+            [ DRel (RView, r ^ "#op", key_tys p r @ [ ("op", TyInt) ], p); DKey (r ^ "#op", key_of r p, p) ]
+          else [])
+        rels
+    in
+    let not_lit p n ks = LNot (n, ks, p) in
+    let pos_lit p n args = LExpr { e = ECall (n, args); pos = p } in
+    let op_rule p r ks body o =
+      DRule (false, { hname = r ^ "#op"; hargs = ks @ [ { e = EInt (Z.of_int o); pos = p } ]; hagg = None; hpos = p }, body)
+    in
+    let conflict r = updates r && has "delete" r && prefer r = None in
+    let expand = function
+      | DUpdate ((("update" | "upsert") as kind), h, body) ->
+          let p = h.hpos in
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
+          (* an update of an owned fact applies only while its owner stays: it goes with the owner *)
+          let body = if kind = "update" then body @ owner_lits p r h.hargs else body in
+          let body =
+            (if kind = "update" then body @ [ pos_lit p r (key_atom p r h.hargs) ] else body)
+            @ if prefer r = Some "delete" then [ not_lit p (r ^ "#deleted") ks ] else []
+          in
+          [ DRule (true, h, body @ [ pos_lit p (r ^ "#updated") ks ]);
+            DRule (false, { h with hname = r ^ "#updated"; hargs = ks; hagg = None }, body) ]
+          @ (if kind = "update" && reads (r ^ "#missing") then
+               [ DRule
+                   ( false,
+                     { h with hname = r ^ "#missing"; hargs = ks; hagg = None },
+                     List.filter (function LExpr { e = ECall (n, _); _ } when n = r -> false | _ -> true) body
+                     @ [ LNot (r, key_atom p r h.hargs, p) ] ) ]
+             else [])
+          @ if conflict r then [ op_rule p r ks body 1 ] else []
+      | DUpdate ("delete", h, body) ->
+          let p = h.hpos in
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
+          let body' = body @ if prefer r = Some "update" then [ not_lit p (r ^ "#updated") ks ] else [] in
+          [ DRule (false, { h with hname = r ^ "#deleted"; hargs = ks; hagg = None }, body') ]
+          @ (if reads (r ^ "#missing") then
+               [ DRule (false, { h with hname = r ^ "#missing"; hargs = ks; hagg = None }, body @ [ LNot (r, key_atom p r h.hargs, p) ]) ]
+             else [])
+          @ if conflict r then [ op_rule p r ks body 2 ] else []
+      | DUpdate (_, h, body) ->
+          (* add: only for a key no fact has *)
+          let p = h.hpos in
+          let r = h.hname in
+          let ks = key_args p r h.hargs in
+          [ DRule
+              ( true,
+                h,
+                body @ [ LNot (r, key_atom p r h.hargs, p) ]
+                @ if updates r then [ not_lit p (r ^ "#updated") ks ] else [] ) ]
+          @
+          if reads (r ^ "#exists") then
+            [ DRule (false, { h with hname = r ^ "#exists"; hargs = ks; hagg = None }, body @ [ pos_lit p r (key_atom p r h.hargs) ]) ]
+          else []
+      | DKeep (r, p) ->
+          let cols = cols_or p r in
+          let xs = List.map (fun (c, _) -> { e = EVar ("%k" ^ c); pos = p }) cols in
+          let keys = key_args p r xs in
+          let head = { hname = r; hargs = xs; hagg = None; hpos = p } in
+          (* while a migration's input of R's old facts has any, the old facts make R *)
+          let migrations =
+            List.filter_map
+              (function
+                | DStored (n, t, _) when t = r ->
+                    let ncols =
+                      List.find_map (function DRel (RInput, n', c, _) when n' = n -> Some (List.length c) | _ -> None) decls
+                    in
+                    Option.map (fun k -> LNot (n, List.init k (fun _ -> wild p), p)) ncols
+                | _ -> None)
+              decls
+          in
+          let negs =
+            (if updates r then [ not_lit p (r ^ "#updated") keys ] else [])
+            @ (if has "delete" r then [ not_lit p (r ^ "#deleted") keys ] else [])
+            @ migrations
+          in
+          (* an owned fact is carried over only while its owner is: it goes with it *)
+          if owners r = [] then begin
+            last_kept := (r, List.map (function LNot (n, _, _) -> n | _ -> "") negs) :: !last_kept;
+            [ DRule (true, head, pos_lit p r xs :: negs) ]
+          end
+          else [ DRule (true, head, (pos_lit p r xs :: negs) @ owner_lits p r xs) ]
+      | DRebuild _ | DPrefer _ | DOwn _ -> []
+      | d -> [ d ]
+    in
+    let expanded = List.concat_map expand decls @ extra in
+    if owns = [] then expanded
+    else
+      (* O#next: one rule for each of O's next rules, with its body, that names the key it makes *)
+      let owner_rels = List.sort_uniq compare (List.map (fun (_, _, o, _, _, _) -> o) owns) in
+      let next_views =
+        List.concat_map
+          (fun o ->
+            let p = List.find_map (fun (_, _, o', _, _, p) -> if o' = o then Some p else None) owns |> Option.get in
+            DRel (RView, o ^ "#next", key_tys p o, p)
+            :: List.filter_map
+                 (function
+                   | DRule (true, h, body) when h.hname = o ->
+                       if h.hagg <> None then
+                         error h.hpos "%s is an owner (own ... by %s), so its next rules cannot aggregate" o o;
+                       Some (DRule (false, { h with hname = o ^ "#next"; hargs = key_args h.hpos o h.hargs }, body))
+                   | _ -> None)
+                 expanded)
+          owner_rels
+      in
+      (* what is proved: every new fact of R has its owner in the new state *)
+      let cases = List.concat_map (function DEnum (_, cs, _) -> cs | DUnion (_, cs, _) -> List.map fst cs | _ -> []) decls in
+      let props =
+        List.map
+          (fun (r, cs, o, ocs, text, p) ->
+            let vn c = if List.mem c cases then c ^ "_" else c in
+            let v c = { e = EVar (vn c); pos = p } in
+            let ks = List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p) in
+            let names = List.map fst (cols_or p r) in
+            let index c = let rec go i = function [] -> 0 | x :: rest -> if x = c then i else go (i + 1) rest in go 0 names in
+            last_owned := ((p.line, p.col), (o, List.map index ks)) :: !last_owned;
+            DProp
+              { pnext = true;
+                prel = r;
+                pargs = List.map (fun (c, _) -> v c) (cols_or p r);
+                prhs = { e = ECall (o ^ "#next", List.map v ks); pos = p };
+                ppos = p;
+                ptext =
+                  Printf.sprintf "%s  [every new %s fact has its %s after the tick: always next %s(%s) => %s#next(%s)]" text r o r
+                    (String.concat ", " (List.map (fun (c, _) -> vn c) (cols_or p r))) o
+                    (String.concat ", " (List.map vn ks)) })
+          owns
+      in
+      (* the initial facts: an owned one needs its owner's *)
+      let inits r = List.filter_map (function DInit (n, es, p) when n = r -> Some (es, p) | _ -> None) decls in
+      let rec same (a : expr) (b : expr) =
+        match (a.e, b.e) with
+        | EInt x, EInt y -> Z.equal x y
+        | EStr x, EStr y -> x = y
+        | EBool x, EBool y -> x = y
+        | EUnit, EUnit -> true
+        | EVar x, EVar y -> x = y
+        | EUn ("-", x), EUn ("-", y) -> same x y
+        | _ -> false
+      in
+      List.iter
+        (fun (r, cs, o, ocs, _, _) ->
+          let rcols = List.map fst (cols_or { line = 1; col = 1 } r) and ocols = List.map fst (cols_or { line = 1; col = 1 } o) in
+          List.iter
+            (fun (es, p) ->
+              if List.length es = List.length rcols then
+                let arg names args c = List.assoc c (List.combine names args) in
+                if
+                  not
+                    (List.exists
+                       (fun (oes, _) ->
+                         List.length oes = List.length ocols
+                         && List.for_all2 (fun c k -> same (arg rcols es c) (arg ocols oes k)) cs ocs)
+                       (inits o))
+                then error p "this initial %s fact has no initial %s fact to own it (own %s by %s)" r o r o)
+            (inits r))
+        owns;
+      expanded @ next_views @ props
+
+(* Divisions whose divisor may be 0. In ol x / 0 is 0 and x % 0 is x (so
+   every division has a value, as in Lean), which can quietly make a
+   number the program did not mean. Each division is proved to have a
+   nonzero divisor where it can be: a constant, or on every path to it (the
+   ifs, lets and match cases around it, with the function calls inlined) by
+   the verified prover, from the rule's body, as the property [v != 0] of a
+   rule [%div(d where the path leads to it, 1 elsewhere) :- body] made up for
+   the purpose. The others are
+   reported (and --strict rejects them); safe_div(x, d) and safe_mod(x, d)
+   say what 0 gives (none). *)
+let div_warnings cdecls (props : C.props) (rules : (C.rule * pos) list) : string list =
+  let one = C.EConst (C.VInt (Zint.z_of_int 1), C.TInt) in
+  let zero = C.EConst (C.VInt (Zint.z_of_int 0), C.TInt) in
+  let decls' = cdecls @ [ { C.rname = "%div"; rcols = [ C.TInt ]; rrole = C.Derived } ] in
+  let goal = { C.pvars0 = [ "v" ]; pbody = C.PfGuard (C.EUn (C.ONot, C.EBin (C.OEq, C.EVar "v", zero))) } in
+  (* [e] as a variable under projections: the variable, and the path (false: .0) *)
+  let rec chain (e : C.expr) =
+    match e with
+    | C.EVar v -> Some (v, [])
+    | C.EFst a -> Option.map (fun (v, p) -> (v, p @ [ false ])) (chain a)
+    | C.ESnd a -> Option.map (fun (v, p) -> (v, p @ [ true ])) (chain a)
+    | _ -> None
+  in
+  let rec ty_path (t : C.ty) path =
+    match (path, t) with
+    | [], t -> Some t
+    | false :: p, C.TProd (a, _) -> ty_path a p
+    | true :: p, C.TProd (_, b) -> ty_path b p
+    | _ -> None
+  in
+  let part_name v path = "%" ^ v ^ "." ^ String.concat "" (List.map (fun b -> if b then "1" else "0") path) in
+  (* what the checker reads: arithmetic, comparisons, ifs and lets, over
+     variables and the parts of the values [bs] stands for *)
+  let rec simple bs (e : C.expr) =
+    match e with
+    | C.EVar _ | C.EConst _ -> true
+    | C.EUn (_, a) -> simple bs a
+    | C.EBin (_, a, b) -> simple bs a && simple bs b
+    | C.EIf (c, a, b) -> simple bs c && simple bs a && simple bs b
+    | C.ELet (_, a, b) -> simple bs a && simple bs b
+    | C.EFst _ | C.ESnd _ -> ( match chain e with Some (v, _ :: _) -> List.mem_assoc v bs | _ -> false)
+    | _ -> false
+  in
+  List.concat_map
+    (fun ((r : C.rule), (p : pos)) ->
+      (* Each division's obligation: the divisor where the path to it leads
+         (1 elsewhere), and the names [bs] that can be any value: a fold's
+         element and accumulator, a let or a case the checker cannot read.
+         Leaving out what the checker cannot read only weakens what is
+         assumed. ([None]: the walk lost a type, or a name is bound twice.) *)
+      let obs = ref [] in
+      let renames = ref 0 in
+      (* [x] as [y] in [e], up to where [e] binds [x] again *)
+      let rec rename x y (e : C.expr) : C.expr =
+        let r = rename x y in
+        match e with
+        | C.EVar v -> if v = x then C.EVar y else e
+        | C.ELet (v, a, b) -> C.ELet (v, r a, if v = x then b else r b)
+        | C.ECase (a, v1, l, v2, rr) -> C.ECase (r a, v1, (if v1 = x then l else r l), v2, if v2 = x then rr else r rr)
+        | C.EFold (l, i, v1, v2, b) -> C.EFold (r l, r i, v1, v2, if v1 = x || v2 = x then b else r b)
+        | C.EUn (o, a) -> C.EUn (o, r a)
+        | C.EBin (o, a, b) -> C.EBin (o, r a, r b)
+        | C.EPair (a, b) -> C.EPair (r a, r b)
+        | C.EFst a -> C.EFst (r a)
+        | C.ESnd a -> C.ESnd (r a)
+        | C.EInl (t, a) -> C.EInl (t, r a)
+        | C.EInr (t, a) -> C.EInr (t, r a)
+        | C.EIf (c, a, b) -> C.EIf (r c, r a, r b)
+        | C.ECons (a, b) -> C.ECons (r a, r b)
+        | C.EConst _ | C.ENil _ -> e
+      in
+      let rec walk st (e : C.expr) =
+        let ty a = Option.bind st (fun (_, ctx, _) -> C.typeof ctx a) in
+        let fresh_in x = match st with Some (_, ctx, bs) -> not (List.mem_assoc x ctx || List.mem_assoc x bs) | None -> false in
+        (* a name not bound yet on this path for [x], and [b] with it *)
+        let unique x b =
+          if fresh_in x then (x, b)
+          else (incr renames; let y = Printf.sprintf "%%r%d" !renames in (y, rename x y b))
+        in
+        let free x t = match (st, t) with Some (w, ctx, bs), Some t -> Some (w, (x, t) :: ctx, bs @ [ (x, t) ]) | _ -> None in
+        match e with
+        | C.EBin (((C.ODiv | C.OMod) as o), a, d) ->
+            (match d with
+             | C.EConst (C.VInt z, _) when not (Z.equal z Z.zero) -> ()
+             | _ -> obs := (o, Option.map (fun (w, _, bs) -> (w d, bs)) st) :: !obs);
+            walk st a; walk st d
+        | C.EIf (cnd, a, b) ->
+            walk st cnd;
+            let side f = Option.map (fun (w, ctx, bs) -> ((if simple bs cnd then f w else w), ctx, bs)) st in
+            walk (side (fun w x -> w (C.EIf (cnd, x, one)))) a;
+            walk (side (fun w x -> w (C.EIf (cnd, one, x)))) b
+        | C.ELet (x, a, b) ->
+            walk st a;
+            let x, b = unique x b in
+            let st' =
+              match st with
+              | Some (w, ctx, bs) -> (
+                  match C.typeof ctx a with
+                  | Some t when simple bs a -> Some ((fun z -> w (C.ELet (x, a, z))), (x, t) :: ctx, bs)
+                  | t -> free x t)
+              | None -> None
+            in
+            walk st' b
+        | C.ECase (a, x, l, y, rr) -> (
+            walk st a;
+            match ty a with
+            | Some (C.TSum (tl, tr)) ->
+                let x, l = unique x l in
+                walk (free x (Some tl)) l;
+                let y, rr = unique y rr in
+                walk (free y (Some tr)) rr
+            | _ -> walk None l; walk None rr)
+        | C.EFold (l, i, x, acc, b) -> (
+            walk st l;
+            walk st i;
+            match (ty l, ty i) with
+            | Some (C.TList te), Some ta when x <> acc -> (
+                let x, b = unique x b in
+                match free x (Some te) with
+                | Some (w, ctx, bs) ->
+                    let acc, b =
+                      if List.mem_assoc acc ctx || List.mem_assoc acc bs then (
+                        incr renames;
+                        let y = Printf.sprintf "%%r%d" !renames in
+                        (y, rename acc y b))
+                      else (acc, b)
+                    in
+                    walk (Some (w, (acc, ta) :: ctx, bs @ [ (acc, ta) ])) b
+                | None -> walk None b)
+            | _ -> walk None b)
+        | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> walk st a
+        | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) -> walk st a; walk st b
+        | C.EVar _ | C.EConst _ | C.ENil _ -> ()
+      in
+      let top = Option.map (fun ctx -> ((fun x -> x), ctx, [])) (C.check_body cdecls [] r.C.body) in
+      List.iter (function C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> walk top e | _ -> ()) r.C.body;
+      List.iter (walk top) r.C.head_args;
+      Option.iter (walk top) r.C.ragg;
+      let proved = function
+        | None -> false
+        | Some (g, bs) ->
+            (* the parts of the names in [bs], as names of their own *)
+            let parts = ref [] in
+            let rec sub (e : C.expr) : C.expr =
+              match chain e with
+              | Some (v, (_ :: _ as path)) when List.mem_assoc v bs -> (
+                  match ty_path (List.assoc v bs) path with
+                  | Some t ->
+                      let n = part_name v path in
+                      if not (List.mem_assoc n !parts) then parts := !parts @ [ (n, t) ];
+                      C.EVar n
+                  | None -> e)
+              | _ -> (
+                  match e with
+                  | C.EUn (o, a) -> C.EUn (o, sub a)
+                  | C.EBin (o, a, b) -> C.EBin (o, sub a, sub b)
+                  | C.EIf (c, a, b) -> C.EIf (sub c, sub a, sub b)
+                  | C.ELet (x, a, b) -> C.ELet (x, sub a, sub b)
+                  | e -> e)
+            in
+            let g = sub g in
+            let binders = bs @ !parts in
+            let decls'', body =
+              if binders = [] then (decls', r.C.body)
+              else
+                ( decls' @ [ { C.rname = "%any"; rcols = List.map snd binders; rrole = C.Input } ],
+                  r.C.body @ [ C.LPos ("%any", List.map (fun (x, _) -> C.PVar x) binders) ] )
+            in
+            let r' = { C.head = "%div"; head_args = [ g ]; rwhen = C.Now; ragg = None; body } in
+            let ok =
+              match C.check_body decls'' [] body with
+              | Some ctx -> C.prove_prop decls'' props r' ctx goal = None
+              | None -> false
+            in
+            if (not ok) && Sys.getenv_opt "OL_DIV_DEBUG" <> None then prerr_endline ("div: not proved: " ^ Coreshow.expr g);
+            ok
+      in
+      List.filter_map
+        (fun (o, g) ->
+          if proved g then None
+          else
+            Some
+              (Printf.sprintf "line %d: a %s whose divisor may be 0 (x / 0 is 0 and x %% 0 is x in ol): add a condition that it is not, or write %s, which is none for 0"
+                 p.line (if o = C.ODiv then "division" else "remainder") (if o = C.ODiv then "safe_div(x, d)" else "safe_mod(x, d)")))
+        (List.rev !obs))
+    rules
+
+(* The sums and counts the last expansion made: the aggregate view, its
+   number of columns, the relation the total goes to and its number of
+   columns, and the term each solution adds (1, or its value). For each, two
+   lemmas are guessed (agg_candidates): the view's list adds up to at least 0
+   (Props.agg_fold_ok), and so does the total (Props.fold_rule_ok). *)
+let last_sums : (string * int * string * int * C.expr) list ref = ref []
+
+let agg_candidates () : C.props =
+  List.concat_map
+    (fun (aux, na, total, nt, t) ->
+      let ps r k = List.init k (fun i -> Printf.sprintf "%%%s.%d" r i) in
+      let zero = C.EConst (C.VInt (Zint.z_of_int 0), C.TInt) in
+      let pa = ps aux na and pt = ps total nt in
+      let fold = C.EFold (C.EVar (List.nth pa (na - 1)), zero, "%x", "%a", C.EBin (C.OAdd, C.EVar "%a", t)) in
+      [ (aux, { C.pvars0 = pa; pbody = C.PfGuard (C.EBin (C.OLe, zero, fold)) });
+        (total, { C.pvars0 = pt; pbody = C.PfGuard (C.EBin (C.OLe, zero, C.EVar (List.nth pt (nt - 1)))) }) ])
+    !last_sums
+
+(* count(), sum(e), min(e) and max(e) in a rule head count each solution of
+   the body once, so equal values from different facts all count (collect
+   gathers a set: collect(p) over two orders of the same price has one p).
+   They become the verified collect, over one tuple per solution:
+
+     total(o, sum(p)) :- line(o, item, p).
+   is
+     view total#agg1(o: int, xs: list<(int, (int, (int, int)))>)
+     total#agg1(o, collect((p, (item, (o, p))))) :- line(o, item, p).
+     total(%g0, fold %xs from 0 with (%x, %a) => %a + %x.0) :- total#agg1(%g0, %xs).
+
+   The tuple is the value, then every variable of the body (a wildcard in a
+   positive atom is a variable here too): two solutions differ in some
+   variable, so they are two elements. Without group columns, count and sum
+   are also 0 when nothing matches. *)
+let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl list =
+  let n = ref 0 in
+  let added = ref [] in
+  last_sums := [];
+  let expand = function
+    | DRule (next, ({ hagg = Some { e = ECall (k, args); pos = ap }; _ } as h), lits)
+      when List.mem k [ "%count"; "%sum"; "%min"; "%max" ] ->
+        incr n;
+        let p = h.hpos in
+        let v x = { e = EVar x; pos = ap } in
+        let wild = ref 0 in
+        let lits =
+          List.map
+            (function
+              | LExpr ({ e = ECall (r, xs); _ } as a) when List.mem_assoc r c.rels ->
+                  LExpr
+                    { a with
+                      e =
+                        ECall
+                          ( r,
+                            List.map
+                              (fun (x : expr) ->
+                                match x.e with
+                                | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
+                                | _ -> x)
+                              xs ) }
+              | l -> l)
+            lits
+        in
+        let _, env = elab_body c lits in
+        let ri = rel_info c h.hname p in
+        let ncols = List.length ri.cols in
+        if List.length h.hargs + 1 <> ncols then
+          error p "%s has %d columns but the head gives %d" h.hname ncols (List.length h.hargs + 1);
+        let lname, lty = List.nth ri.cols (ncols - 1) in
+        let what = String.sub k 1 (String.length k - 1) in
+        if lty <> TyInt then
+          error ap "%s(...) gives an int, but column %s of %s is a %s" what lname h.hname (show_sty lty);
+        (match args with
+         | [ a ] ->
+             let _, ta = elab c env a in
+             if ta <> TyInt then error a.pos "%s(...) adds up or compares ints, but this is a %s" what (show_sty ta)
+         | _ -> ());
+        let vars = List.sort_uniq compare (List.map fst env) in
+        let tuple = { e = (match args @ List.map v vars with [] -> EUnit | [ a ] -> a.e | es -> ETuple es); pos = ap } in
+        let _, tt = elab c env tuple in
+        let aux = h.hname ^ "#agg" ^ string_of_int !n in
+        let groups = List.filteri (fun i _ -> i < ncols - 1) ri.cols in
+        added := !added @ [ (aux, { role = RView; cols = groups @ [ ("xs", TyList tt) ]; rpos = p }) ];
+        let gs = List.mapi (fun i _ -> v ("%g" ^ string_of_int i)) groups in
+        (* the value of a solution's tuple: its first part, when there is more *)
+        let value = if List.length args + List.length vars > 1 then { e = EProj (v "%x", 0); pos = ap } else v "%x" in
+        let int i = { e = EInt (Z.of_int i); pos = ap } in
+        let bin o a b = { e = EBin (o, a, b); pos = ap } in
+        let fold init body = { e = EFold (v "%xs", init, "%x", "%a", body); pos = ap } in
+        (if what = "count" || what = "sum" then
+           let t =
+             if what = "count" then C.EConst (C.VInt (Zint.z_of_int 1), C.TInt)
+             else if List.length args + List.length vars > 1 then C.EFst (C.EVar "%x")
+             else C.EVar "%x"
+           in
+           last_sums := (aux, List.length groups + 1, h.hname, ncols, t) :: !last_sums);
+        let result =
+          match what with
+          | "count" -> fold (int 0) (bin "+" (v "%a") (int 1))
+          | "sum" -> fold (int 0) (bin "+" (v "%a") value)
+          | _ ->
+              (* (seen one yet, the least or greatest so far): a group's list is never empty *)
+              let better = bin (if what = "min" then "<" else ">") value { e = EProj (v "%a", 1); pos = ap } in
+              let first = { e = EUn ("!", { e = EProj (v "%a", 0); pos = ap }); pos = ap } in
+              let pick = { e = EIf (bin "||" first better, value, { e = EProj (v "%a", 1); pos = ap }); pos = ap } in
+              { e = EProj (fold { e = ETuple [ { e = EBool false; pos = ap }; int 0 ]; pos = ap } { e = ETuple [ { e = EBool true; pos = ap }; pick ]; pos = ap }, 1); pos = ap }
+        in
+        [ DRule (false, { hname = aux; hargs = h.hargs; hagg = Some tuple; hpos = p }, lits);
+          DRule (next, { h with hargs = gs @ [ result ]; hagg = None }, [ LExpr { e = ECall (aux, gs @ [ v "%xs" ]); pos = p } ]) ]
+        @ (if groups = [] && (what = "count" || what = "sum") then
+             [ DRule (next, { h with hargs = [ int 0 ]; hagg = None }, [ LNot (aux, [ { e = EWild; pos = p } ], p) ]) ]
+           else [])
+    | d -> [ d ]
+  in
+  let expanded = List.concat_map expand decls in
+  (* a relation only an aggregate writes has its group columns as a key, as
+     collect's has, unless the program says otherwise *)
+  let keys =
+    List.filter_map
+      (function
+        | DRule (false, ({ hagg = Some { e = ECall (k, _); _ }; _ } as h), _)
+          when List.mem k [ "%count"; "%sum"; "%min"; "%max" ]
+               && List.for_all
+                    (function
+                      | DRule (_, h', _) | DUpdate (_, h', _) -> h'.hname <> h.hname || h' == h
+                      | DKey (r, _, _) | DChecked (DKey (r, _, _), _) -> r <> h.hname
+                      | _ -> true)
+                    decls ->
+            let ri = rel_info c h.hname h.hpos in
+            Some (DKey (h.hname, List.map fst (List.filteri (fun i _ -> i < List.length ri.cols - 1) ri.cols), h.hpos))
+        | _ -> None)
+      decls
+  in
+  (!added, expanded @ keys)
+
+(* newtype, refine and enums with values: registered for the elaborator
+   ([nominals], [unions]), checked, and each refinement made a property of
+   every column that holds one:
+
+     refine Title = str where len(value) > 0.
+     state todo(id: int, title: Title)
+   adds
+     always todo(id, title) => let value = title.value in len(value) > 0.
+
+   proved like any property: a rule that could store a title that is not a
+   Title is a compile error. A refinement inside another type (a list of
+   them, an option) is not checked, so a relation's column cannot be one. *)
+let rec declare_types (decls : decl list) : decl list =
+  nominals := [];
+  unions := [];
+  let taken = Hashtbl.create 16 in
+  let name_once p what n =
+    if Hashtbl.mem taken n then error p "%s %s is declared twice (or is already a type or case)" what n;
+    Hashtbl.add taken n ()
+  in
+  List.iter
+    (function
+      | DEnum (n, cs, p) -> name_once p "type" n; List.iter (name_once p "case") cs
+      | DUnion (n, cs, p) ->
+          name_once p "type" n;
+          List.iter
+            (fun (x, fs) ->
+              name_once p "case" x;
+              let seen = Hashtbl.create 4 in
+              List.iter (fun (f, _) -> if Hashtbl.mem seen f then error p "%s has two values named %s" x f; Hashtbl.add seen f ()) fs)
+            cs;
+          unions := !unions @ [ (n, cs) ]
+      | DNominal (n, b, pr, p) ->
+          name_once p "type" n;
+          (match b with
+           | TyEnum m when m = n -> error p "%s cannot be defined as itself" n
+           | TyHtml -> error p "%s: html cannot be a newtype's base (html is checked as it is made)" n
+           | _ -> ());
+          nominals := !nominals @ [ (n, (b, pr)) ]
+      | _ -> ())
+    decls;
+  List.iter
+    (function
+      | DUnion (n, cs, p) ->
+          List.iter
+            (fun (x, fs) ->
+              List.iter (fun (f, t) -> if refined_in t then error p "%s's value %s of enum %s cannot be a refinement (%s): only a relation's column is checked" x f n (show_sty t)) fs)
+            cs
+      | _ -> ())
+    decls;
+  decls
+
+(* a type with a refinement in it *)
+and refined_in = function
+  | TyEnum n -> (match nominal_of n with Some (_, Some _) -> true | Some (b, None) -> refined_in b | None -> false)
+  | TyList t | TyOpt t -> refined_in t
+  | TyPair (a, b) | TyResult (a, b) -> refined_in a || refined_in b
+  | TyRec fs -> List.exists (fun (_, t) -> refined_in t) fs
+  | _ -> false
+
+(* each refinement, as a property of every column that holds one (after the
+   routes are expanded, so a route's decoded values have them too) *)
+let refinement_props (decls : decl list) : decl list =
+  let props =
+    List.concat_map
+      (function
+        | DRel (role, name, cols, p) when role <> RInput ->
+            (* the columns' own names (the verified translation takes only names a program can write) *)
+            let xs = List.map (fun (cn, _) -> { e = EVar cn; pos = p }) cols in
+            List.concat_map
+              (fun (cn, t) ->
+                match t with
+                | TyEnum n when (match nominal_of n with Some (_, Some _) -> true | _ -> false) ->
+                    let pred = Option.get (snd (Option.get (nominal_of n))) in
+                    let v = { e = EField ({ e = EVar cn; pos = p }, "value"); pos = p } in
+                    [ DProp
+                        { pnext = false; prel = name; pargs = xs; ppos = p;
+                          prhs = { e = ELet ("value", v, pred); pos = pred.pos };
+                          ptext = Printf.sprintf "every %s's %s is a %s (refine %s)" name cn n n } ]
+                | _ ->
+                    if refined_in t then
+                      error p "column %s of %s cannot hold a refinement inside another type (%s): only a column that is one is checked" cn name
+                        (show_sty t);
+                    [])
+              cols
+        | _ -> [])
+      decls
+  in
+  decls @ props
+
+(* route METHOD "/toggle/{id: TodoId}" form(note: str) => toggle.
+
+   The requests a route decodes, as ordinary views and rules:
+
+     toggle#shape(rid)       the request has the route's method, its written
+                             segments, and as many segments as it has
+     toggle(rid, id, note)   ... and every value decodes: an int from its
+                             decimal text, a newtype from its base, a
+                             refinement only when its condition holds
+     toggle#bad(rid, ...)    the shape, but a value that does not decode; with
+                             the route's str path values, which always do, so a
+                             reply can look up what the request names
+                             (route POST "/items/{name: str}/add/{n: int}" => add:
+                             add#bad(rid, name) when n is not an int)
+     unrouted(rid)           a request of no route's shape
+
+   with [key toggle(rid)], and outcomes the program must prove: every
+   decoded command and every malformed one is answered (by a response or a
+   redirect, those the program declares), and so is every request no route
+   matches. So a command reaches the rules only well typed, and none goes
+   unanswered. *)
+let expand_routes (decls : decl list) : decl list =
+  let routes = List.filter_map (function DRoute (m, segs, form, name, p) -> Some (m, segs, form, name, p) | _ -> None) decls in
+  if routes = [] then decls
+  else
+    let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
+    let p0 = match routes with (_, _, _, _, p) :: _ -> p | [] -> { line = 1; col = 1 } in
+    List.iter (fun r -> if not (declared r) then error p0 "routes read %s: declare it, with the other HTTP relations the program uses:\n  %s" r (List.assoc r platform_decls)) [ "request"; "segment" ];
+    let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect" ] in
+    let v p x = { e = EVar x; pos = p } in
+    let lit p s = { e = EStr s; pos = p } in
+    let int p n = { e = EInt (Z.of_int n); pos = p } in
+    let wild p = { e = EWild; pos = p } in
+    let atom p r args = LExpr { e = ECall (r, args); pos = p } in
+    let rule p name args body = DRule (false, { hname = name; hargs = args; hagg = None; hpos = p }, body) in
+    (* the literals that decode the str [raw] as a [t], into [x] *)
+    let rec decode p t raw x =
+      match t with
+      | TyStr -> [ LBind (x, v p raw, p) ]
+      | TyInt ->
+          (* the int whose decimal text it is (as int(s), but without the
+             option, so the checkers read it: a parse and a comparison) *)
+          [ LBind (x, { e = ECall ("%parse_int", [ v p raw ]); pos = p }, p);
+            LExpr { e = EBin ("==", { e = ECall ("show", [ v p x ]); pos = p }, v p raw); pos = p } ]
+      | TyEnum n when nominal_of n <> None ->
+          let base, pred = Option.get (nominal_of n) in
+          let b = x ^ "#base" in
+          decode p base raw b
+          @ (match pred with Some pr -> [ LExpr { e = ELet ("value", v p b, pr); pos = p } ] | None -> [])
+          @ [ LBind (x, { e = ECall (n, [ v p b ]); pos = p }, p) ]
+      | t -> error p "a route decodes int, str, and newtypes and refinements of them; not %s" (show_sty t)
+    in
+    let expand (meth, segs, form, name, p) =
+      List.iter (fun n -> if declared n then error p "%s is a route's; it cannot be declared too" n) [ name; name ^ "#bad" ];
+      let params = List.filter_map (function RParam (x, t) -> Some (x, t) | RLit _ -> None) segs @ form in
+      (* what a #bad fact carries: the str path values, which decode from any segment *)
+      let carried = List.filter_map (function RParam (x, TyStr) -> Some (x, TyStr) | _ -> None) segs in
+      let seen = Hashtbl.create 8 in
+      List.iter
+        (fun (x, _) ->
+          if x = "rid" || Hashtbl.mem seen x then error p "route %s names %s twice (rid is the request's)" name x;
+          Hashtbl.add seen x ())
+        params;
+      if form <> [] && not (declared "form") then error p "route %s reads form fields: declare input form(...)" name;
+      let rid = v p "rid" in
+      let n = List.length segs in
+      let shape =
+        (atom p "request" [ rid; lit p meth; wild p ]
+         :: List.mapi (fun i sg -> atom p "segment" [ rid; int p i; (match sg with RLit s -> lit p s | RParam _ -> wild p) ]) segs)
+        @ [ LNot ("segment", [ rid; int p n; wild p ], p) ]
+      in
+      let raw x = "%raw#" ^ x and dec x = "%v#" ^ x in
+      (* the shape, with each path value's text named *)
+      let bound_shape =
+        (atom p "route#any" [ rid ] :: atom p "request" [ rid; lit p meth; wild p ]
+         :: List.mapi (fun i sg -> atom p "segment" [ rid; int p i; (match sg with RLit s -> lit p s | RParam (x, _) -> v p (raw x)) ]) segs)
+        @ [ LNot ("segment", [ rid; int p n; wild p ], p) ]
+      in
+      let read_form f = atom p "form" [ rid; lit p f; v p (raw f) ] in
+      let decodes = List.concat_map (fun (x, t) -> decode p t (raw x) (dec x)) params in
+      (* the ways a value fails to decode, each a list of literals: an int
+         that is not its own decimal text, a refinement's condition false *)
+      let rec failures t r x =
+        match t with
+        | TyStr -> []
+        | TyInt -> [ [ LExpr { e = EBin ("!=", { e = ECall ("show", [ { e = ECall ("%parse_int", [ v p r ]); pos = p } ]); pos = p }, v p r); pos = p } ] ]
+        | TyEnum nm when nominal_of nm <> None -> (
+            let base, pred = Option.get (nominal_of nm) in
+            let b = x ^ "#base" in
+            failures base r b
+            @
+            match pred with
+            | Some pr -> [ decode p base r b @ [ LExpr { e = EUn ("!", { e = ELet ("value", v p b, pr); pos = p }); pos = p } ] ]
+            | None -> [])
+        | _ -> []
+      in
+      let bad_bodies =
+        List.concat_map
+          (fun (x, t) ->
+            let read = if List.mem_assoc x form then [ read_form x ] else [] in
+            List.map (fun fl -> bound_shape @ read @ fl) (failures t (raw x) (dec x))
+            @ if List.mem_assoc x form then [ bound_shape @ [ LNot ("form", [ rid; lit p x; wild p ], p) ] ] else [])
+          params
+      in
+      (* what each of the route's facts says of its request (proved from the
+         rules, one from the next), so the checkers can tell routes apart *)
+      let shape_text = String.concat "/" (List.map (function RLit s -> s | RParam (x, _) -> "{" ^ x ^ "}") segs) in
+      let says rel cols =
+        let conj =
+          List.fold_left
+            (fun acc l -> { e = EBin ("&&", acc, l); pos = p })
+            { e = ECall ("request", [ rid; lit p meth; wild p ]); pos = p }
+            (List.concat (List.mapi (fun i sg -> match sg with RLit s -> [ { e = ECall ("segment", [ rid; int p i; lit p s ]); pos = p } ] | RParam _ -> []) segs))
+        in
+        DProp
+          { pnext = false; prel = rel; pargs = rid :: List.map (fun c -> v p c) cols; ppos = p; prhs = conj;
+            ptext = Printf.sprintf "every %s fact is a %s /%s request (route %s)" rel meth shape_text name }
+      in
+      [ says name (List.map fst params);
+        says (name ^ "#bad") (List.map fst carried);
+        (* a request of some route's shape (so unrouted is not, and every
+           route's facts say so: they read it) *)
+        rule p "route#any" [ rid ] shape;
+        DRel (RView, name, ("rid", TyInt) :: params, p);
+        rule p name (rid :: List.map (fun (x, _) -> v p (dec x)) params) (bound_shape @ List.map (fun (f, _) -> read_form f) form @ decodes);
+        DKey (name, [ "rid" ], p);
+        (* and at most one per tick (a tick has one request), so rules that read a
+           route's values (update R(k, v) :- add(_, k, n), ...) are proved one per tick *)
+        DKey (name, [], p);
+        DRel (RView, name ^ "#bad", ("rid", TyInt) :: carried, p) ]
+      (* the shape, and a value that does not decode: one rule for each way it can fail *)
+      @ List.map (fun body -> rule p (name ^ "#bad") (rid :: List.map (fun (x, _) -> v p (raw x)) carried) body) bad_bodies
+      @
+      if answer_by = [] then []
+      else
+        [ DAnswers (name, "rid", List.map (fun t -> (t, "rid")) answer_by, p)
+          (* a route with nothing to decode never makes a #bad fact *) ]
+        @ if bad_bodies = [] then [] else [ DAnswers (name ^ "#bad", "rid", List.map (fun t -> (t, "rid")) answer_by, p) ]
+    in
+    List.iter (fun n -> if declared n then error p0 "%s is the routes': it cannot be declared too" n) [ "unrouted"; "route#any" ];
+    let unrouted =
+      [ DRel (RView, "route#any", [ ("rid", TyInt) ], p0);
+        DRel (RView, "unrouted", [ ("rid", TyInt) ], p0);
+        rule p0 "unrouted" [ v p0 "rid" ] [ atom p0 "request" [ v p0 "rid"; wild p0; wild p0 ]; LNot ("route#any", [ v p0 "rid" ], p0) ] ]
+      @ if answer_by = [] then [] else [ DAnswers ("unrouted", "rid", List.map (fun t -> (t, "rid")) answer_by, p0) ]
+    in
+    List.concat_map (function DRoute _ -> [] | d -> [ d ]) decls @ List.concat_map expand routes @ unrouted
+
+(* Routes that cannot both match, said where the checkers can use it. A request
+   has one shape, so two routes whose shapes differ (another method, another
+   number of segments, another word at one position) never both decode it, and a
+   route's view and its #bad view never both hold for it; a tick has one request
+   (Platform.expand_event), so they never hold together in one tick either. The
+   checkers do not know that of views they do not see into (a route's view is the
+   subject of its own answers, so it stays a view), and an update read from one
+   route and another from a second route, or a reply from a route and its #bad,
+   are then two facts that could clash. So a rule that reads a route's view also
+   reads that the other routes' views (and its own #bad) do not hold, where it
+   does not name the request (an update from a route's values). On the ticks
+   the platform runs these say nothing new; the checker proves the result. *)
+let route_exclusions (written : decl list) (decls : decl list) : decl list =
+  let routes = List.filter_map (function DRoute (m, segs, form, name, _) -> Some (m, segs, form, name) | _ -> None) written in
+  if routes = [] then decls
+  else
+    let disjoint (m1, s1, _, _) (m2, s2, _, _) =
+      m1 <> m2 || List.length s1 <> List.length s2
+      || List.exists2 (fun a b -> match (a, b) with RLit x, RLit y -> x <> y | _ -> false) s1 s2
+    in
+    let nparams (_, segs, form, _) = List.length (List.filter (function RParam _ -> true | RLit _ -> false) segs) + List.length form in
+    let ncarried (_, segs, _, _) = List.length (List.filter (function RParam (_, TyStr) -> true | _ -> false) segs) in
+    let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
+    (* each route's views and their arities *)
+    let views ((_, _, _, name) as r) =
+      (name, 1 + nparams r) :: (if declared (name ^ "#bad") then [ (name ^ "#bad", 1 + ncarried r) ] else [])
+    in
+    let route_of v = List.find_opt (fun r -> List.mem_assoc v (views r)) routes in
+    let own = List.concat_map (fun r -> List.map fst (views r)) routes @ [ "unrouted"; "route#any" ] in
+    let extra p body =
+      List.concat_map
+        (function
+          (* only where the rule does not name the request (an update from a route's
+             values): a reply that names it is answered for its own route, and the
+             answers checker would have to show the others do not hold *)
+          | LExpr { e = ECall (v, { e = EWild; _ } :: _); _ } -> (
+              match route_of v with
+              | None -> []
+              | Some r ->
+                  let rid' = { e = EWild; pos = p } in
+                  let wild = { e = EWild; pos = p } in
+                  let others =
+                    List.concat_map (fun s -> if s == r then [] else if disjoint r s then views s else []) routes
+                    @ List.filter (fun (n, _) -> n <> v) (views r)
+                  in
+                  List.map (fun (n, ar) -> LNot (n, rid' :: List.init (ar - 1) (fun _ -> wild), p)) others)
+          | _ -> [])
+        body
+    in
+    let has body l = List.exists (fun l' -> l' = l) body in
+    List.map
+      (function
+        | DRule (nx, h, body) when not (List.mem h.hname own) ->
+            let add = List.fold_left (fun acc l -> if has body l || has acc l then acc else acc @ [ l ]) [] (extra h.hpos body) in
+            if add = [] then DRule (nx, h, body) else DRule (nx, h, body @ add)
+        | d -> d)
+      decls
+
+(* The requirements report: for each state relation, what keeps its facts
+   across ticks, what wins when an update and a delete meet, its key, and the
+   properties about it; for requests and routes, whether each is answered and
+   the properties about who may run it; and the keys of outputs. Each is
+   proved, checked on every tick (monitored), or not declared at all: the
+   undeclared ones are flagged (true), since nothing checks what was never
+   said. Authorization is whatever the program states as properties: the
+   report lists them, and says when there are none. *)
+let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answers ~proved_answers ~answer_text ~prop_report
+    ~next_report =
+  let role r = Option.map (fun ri -> ri.role) (List.assoc_opt r rels) in
+  let status_key k = if List.mem k proved_keys then "proved" else "checked on every tick" in
+  let key_of r =
+    match List.find_opt (fun (n, _) -> n = r) keys with
+    | Some k -> Printf.sprintf "key %s: %s" (key_text k) (status_key k)
+    | None -> "no key"
+  in
+  let props_on ~next r =
+    let ds = List.filter (fun ((d : prop_decl), _) -> d.prel = r) (if next then next_report else prop_report) in
+    (* the compiler's own (a route's shape, a refinement) say nothing of who may *)
+    let ds =
+      List.filter
+        (fun ((d : prop_decl), _) ->
+          let t = d.ptext and sub = " request (route " in
+          let n = String.length sub in
+          let rec has_at i = i + n <= String.length t && (String.sub t i n = sub || has_at (i + 1)) in
+          not (has_at 0))
+        ds
+    in
+    List.map (fun ((d : prop_decl), _) -> Printf.sprintf "line %d, proved: %s" d.ppos.line d.ptext) ds
+  in
+  let answered src =
+    match List.filter (fun (s, _, _) -> s = src) answers with
+    | [] -> (true, "NOT DECLARED: nothing says it gets a reply")
+    | l ->
+        ( false,
+          String.concat "; "
+            (List.map
+               (fun a -> answer_text a ^ ": " ^ if List.mem a proved_answers then "proved" else "checked on every tick")
+               l) )
+  in
+  let states = List.filter_map (fun (n, ri) -> if ri.role = RState && not (String.contains n '#') then Some n else None) rels in
+  let has f = List.exists f written in
+  let state_line r =
+    let next_rules = List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && ru.C.rwhen = C.Next) rules in
+    let kept = has (function DKeep (n, _) -> n = r | _ -> false) in
+    let rebuilt = has (function DRebuild (n, _) -> n = r | _ -> false) in
+    let owners = List.filter_map (function DOwn (n, _, o, _, _, _) when n = r -> Some o | _ -> None) written in
+    let undeclared, retention =
+      if kept && owners <> [] then
+        ( false,
+          Printf.sprintf "keep while its owner%s stay%s (own: every fact is carried over while no update or delete accepted takes it and %s; proved: every new fact has its owner in the new state)"
+            (if List.length owners = 1 then "" else "s")
+            (if List.length owners = 1 then "s" else "")
+            (String.concat " and " (List.map (fun o -> o ^ "#next has its key") owners)) )
+      else if kept then (false, "keep (proved: every fact no update or delete accepted is carried over, Keep.tick_keeps)")
+      else if rebuilt then (false, "rebuild (only what its rules make each tick)")
+      else if next_rules = [] then (true, "NONE: no rule carries its facts over, so it is empty after every tick")
+      else
+        ( false,
+          Printf.sprintf "%d next rule%s written by hand (what survives a tick is what they make; no keep R. to prove it)"
+            (List.length next_rules)
+            (if List.length next_rules = 1 then "" else "s") )
+    in
+    let ops k = has (function DUpdate (k', h, _) -> k' = k && h.hname = r | _ -> false) in
+    let conflicts =
+      match List.find_map (function DPrefer (k, n, _) when n = r -> Some k | _ -> None) written with
+      | Some k -> [ "an update and a delete of one key: prefer " ^ k ]
+      | None when (ops "update" || ops "upsert") && ops "delete" -> [ "an update and a delete of one key: proved never to meet" ]
+      | None -> []
+    in
+    let across = props_on ~next:true r and always = props_on ~next:false r in
+    ( undeclared,
+      Printf.sprintf "state %s: retention: %s; %s%s; properties: %s" r retention (key_of r)
+        (String.concat "" (List.map (fun c -> "; " ^ c) conflicts))
+        (match always @ across with [] -> "none stated" | l -> String.concat "; " l) )
+  in
+  let routes = List.filter_map (function DRoute (m, segs, form, name, _) -> Some (m, segs, form, name) | _ -> None) written in
+  let route_line (m, segs, form, name) =
+    let path = "/" ^ String.concat "/" (List.map (function RLit s -> s | RParam (x, t) -> "{" ^ x ^ ": " ^ show_sty t ^ "}") segs) in
+    let form = if form = [] then "" else " form(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) form) ^ ")" in
+    let u1, a = answered name in
+    let bad = if List.exists (fun (s, _, _) -> s = name ^ "#bad") answers then [ "malformed: " ^ snd (answered (name ^ "#bad")) ] else [] in
+    let who = props_on ~next:false name in
+    ( u1,
+      Printf.sprintf "route %s %s%s => %s: %s%s; who may run it: %s" m path form name a
+        (String.concat "" (List.map (fun b -> "; " ^ b) bad))
+        (match who with [] -> "no property stated (anyone who sends the request)" | l -> String.concat "; " l) )
+  in
+  let requests =
+    if role "request" <> Some RInput then []
+    else if routes = [] then [ (let u, a = answered "request" in (u, "requests: " ^ a)) ]
+    else List.map route_line routes @ [ (let u, a = answered "unrouted" in (u, "requests of no route's shape: " ^ a)) ]
+  in
+  let outputs =
+    List.filter_map
+      (fun (n, ri) -> if ri.role = ROutput && List.mem_assoc n keys then Some (false, "output " ^ n ^ ": " ^ key_of n) else None)
+      rels
+  in
+  List.map state_line states @ requests @ outputs
+
+(* ---------- formulas over facts in rule bodies ----------
+
+   A body literal may combine facts, and conditions, with &&, ||, not and
+   parentheses:
+
+     ok(x) :- a(x) || b(x), c(x).          ok(x) :- a(x), c(x).   ok(x) :- b(x), c(x).
+     ok(x) :- req(x), not (a(x), b(x)).    ok(x) :- req(x), not ok#not1(x).   ok#not1(x) :- a(x), b(x).
+
+   This pass turns such bodies into ordinary rules right after parsing, so every
+   later pass, every checker and the proved core see only rules one could have
+   written by hand. Nothing here is trusted: what it makes is checked like any
+   other rule.
+
+   - The literal is put in disjunctive normal form: && binds tighter than ||,
+     the comma between literals is looser than both, and each alternative keeps
+     the order things were written in (so a variable is bound left to right as
+     before). The rule becomes one rule per alternative of its body (an update,
+     one update each). A part with no facts in it, like [x > 1 || y > 2], stays
+     one condition.
+   - not of a fact is the usual negated literal; not (A || B) is not A, not B.
+   - not of anything else reads a view [ROOT#notN] that holds when the group
+     does. Its columns are the group's variables bound before the not. When
+     some alternative of the group does not bind them itself, the view's rules
+     start with the literals before the not.
+   - A head with collect or an aggregate must make one group fact, so its
+     alternatives go into a view [ROOT#orN] whose columns are the variables
+     every alternative binds, and the head reads that view.
+
+   ROOT is the head relation of the rule written. The views' column types are
+   inferred once relations are known ([formula_view_types]). *)
+
+(* the views made here, inner ones first: each one's types can be inferred
+   from its first rule once the views it reads have theirs *)
+let formula_views : string list ref = ref []
+
+let max_alternatives = 64
+
+let expand_formulas (decls : decl list) : decl list =
+  formula_views := [];
+  let counter = ref 0 in
+  let fn_names =
+    builtin_names @ [ "ok"; "err"; "safe_div"; "safe_mod" ]
+    @ List.concat_map
+        (function
+          | DFn (n, _, _, _) | DNominal (n, _, _, _) -> [ n ]
+          | DUnion (_, cs, _) -> List.map fst cs
+          | _ -> [])
+        decls
+  in
+  let cases = List.concat_map (function DEnum (_, cs, _) -> cs | DUnion (_, cs, _) -> List.map fst cs | _ -> []) decls in
+  let is_rel f = not (List.mem f fn_names) && not (String.length f > 0 && f.[0] = '%') in
+  let rec has_atom (e : expr) =
+    match e.e with
+    | ECall (f, args) -> is_rel f || List.exists has_atom args
+    | EUn ("not", _) -> true
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> has_atom a
+    | EBin (_, a, b) | ELet (_, a, b) -> has_atom a || has_atom b
+    | ETuple es | EList es -> List.exists has_atom es
+    | EIf (a, b, d) | EFold (a, b, _, _, d) | EMatch (a, b, _, d) -> has_atom a || has_atom b || has_atom d
+    | ERecord fs -> List.exists (fun (_, x) -> has_atom x) fs
+    | EWith (a, fs) -> has_atom a || List.exists (fun (_, x) -> has_atom x) fs
+    | EMatchCases (a, cs) -> has_atom a || List.exists (fun (_, _, x, _) -> has_atom x) cs
+    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _ -> false
+  in
+  (* a literal that is a formula: facts combined, rather than one fact or a condition *)
+  let is_formula (e : expr) = has_atom e && (match e.e with ECall (r, _) -> not (is_rel r) | _ -> true) in
+  (* the variables an expression reads, first occurrence first, with where *)
+  let vars_of (e : expr) : (string * pos) list =
+    let acc = ref [] in
+    let rec go bound (e : expr) =
+      let g = go bound in
+      match e.e with
+      | EVar x ->
+          if not (List.mem x bound || List.mem x cases || List.mem_assoc x !acc) then acc := (x, e.pos) :: !acc
+      | ECall (_, a) | ETuple a | EList a -> List.iter g a
+      | EBin (_, a, b) -> g a; g b
+      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> g a
+      | EIf (a, b, d) -> g a; g b; g d
+      | ELet (x, a, b) -> g a; go (x :: bound) b
+      | EFold (a, b, x, y, d) -> g a; g b; go (x :: y :: bound) d
+      | EMatch (a, b, x, d) -> g a; g b; go (x :: bound) d
+      | EMatchCases (a, cs) -> g a; List.iter (fun (_, xs, x, _) -> go (xs @ bound) x) cs
+      | ERecord fs -> List.iter (fun (_, x) -> g x) fs
+      | EWith (a, fs) -> g a; List.iter (fun (_, x) -> g x) fs
+      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> ()
+    in
+    go [] e;
+    List.rev !acc
+  in
+  let plain_var (a : expr) = match a.e with EVar x when not (List.mem x cases) -> Some x | _ -> None in
+  (* what a literal binds, given what is bound before it *)
+  let binds bound = function
+    | LExpr { e = ECall (r, args); _ } when is_rel r ->
+        List.sort_uniq compare
+          (List.filter_map (fun a -> match plain_var a with Some x when not (List.mem x bound) -> Some x | _ -> None) args)
+    | LBind (x, _, _) | LSome (x, _, _) when not (List.mem x bound) -> [ x ]
+    | LIn (xs, _, _) -> xs
+    | _ -> []
+  in
+  let binds_all lits = List.fold_left (fun bound l -> bound @ binds bound l) [] lits in
+  (* what a literal reads, which must be bound before it *)
+  let uses = function
+    | LExpr { e = ECall (r, args); _ } when is_rel r ->
+        List.concat_map (fun a -> match plain_var a with Some _ -> [] | None -> vars_of a) args
+    | LNot (_, args, _) -> List.concat_map vars_of args
+    | LBind (_, e, _) | LSome (_, e, _) | LIn (_, e, _) | LExpr e -> vars_of e
+  in
+  let product p xs ys =
+    let r = List.concat_map (fun x -> List.map (fun y -> x @ y) ys) xs in
+    if List.length r > max_alternatives then
+      error p "this body has more than %d alternatives (each || multiplies them); name parts of it as views" max_alternatives;
+    r
+  in
+  (* a formula's alternatives, each a list of literals; [not] of a group is
+     left as [LExpr (not g)] to be made a view where its context is known *)
+  let rec dnf (e : expr) : literal list list =
+    if not (has_atom e) then [ [ LExpr e ] ]
+    else
+      match e.e with
+      | EBin ("||", a, b) ->
+          let r = dnf a @ dnf b in
+          if List.length r > max_alternatives then
+            error e.pos "this body has more than %d alternatives; name parts of it as views" max_alternatives;
+          r
+      | EBin ("&&", a, b) -> product e.pos (dnf a) (dnf b)
+      | ETuple es -> List.fold_left (fun acc x -> product e.pos acc (dnf x)) [ [] ] es
+      | ECall (r, args) when is_rel r -> (
+          match List.find_opt has_atom args with
+          | Some a -> error a.pos "a fact's arguments are values; a fact (or not) cannot be one"
+          | None -> [ [ LExpr e ] ])
+      | EUn ("not", g) when not (has_atom g) ->
+          error e.pos "not takes facts, like not form(rid, \"title\", _) or not (a(x), b(x)); for a condition write !(...)"
+      | EUn ("not", g) -> neg e.pos g
+      | EUn ("!", _) -> error e.pos "! is for conditions; to say that facts are absent write not, like not a(x) or not (a(x), b(x))"
+      | _ ->
+          error e.pos
+            "facts combine only with &&, || and not (and parentheses); this one is inside another expression"
+  and neg p (g : expr) : literal list list =
+    match g.e with
+    | ECall (r, args) when is_rel r -> (
+        match List.find_opt has_atom args with
+        | Some a -> error a.pos "a fact's arguments are values; a fact (or not) cannot be one"
+        | None -> [ [ LNot (r, args, p) ] ])
+    | EBin ("||", a, b) ->
+        (* not (a || b) is not a, not b *)
+        let part x = if has_atom x then neg p x else [ [ LExpr { e = EUn ("!", x); pos = x.pos } ] ] in
+        product p (part a) (part b)
+    | _ -> [ [ LExpr { e = EUn ("not", g); pos = p } ] ]
+  in
+  let extra = ref [] in
+  let var p x = { e = EVar x; pos = p } in
+  let view name cols p rules =
+    formula_views := !formula_views @ [ name ];
+    extra := !extra @ (DRel (RView, name, List.map (fun v -> (v, TyUnit)) cols, p) :: rules)
+  in
+  (* the rules a rule written [mk h lits] stands for *)
+  let rec expand ~root (mk : head -> literal list -> decl) (h : head) (lits : literal list) : decl list =
+    if not (List.exists (function LExpr e -> is_formula e | _ -> false) lits) then [ mk h lits ]
+    else begin
+      let alts = List.map (function LExpr e when is_formula e -> dnf e | l -> [ [ l ] ]) lits in
+      let ds = List.fold_left (fun acc a -> product h.hpos acc a) [ [] ] alts in
+      (* each not of a group, as a view, given what comes before it *)
+      let resolve (d : literal list) : literal list =
+        let rec go bound before = function
+          | [] -> List.rev before
+          | LExpr { e = EUn ("not", g); pos } :: rest ->
+              let vs = List.filter_map (fun (x, _) -> if List.mem x bound then Some x else None) (vars_of g) in
+              let self = List.for_all (fun b -> let bb = binds_all b in List.for_all (fun v -> List.mem v bb) vs) (dnf g) in
+              incr counter;
+              let name = root ^ "#not" ^ string_of_int !counter in
+              let hh = { hname = name; hargs = List.map (var pos) vs; hagg = None; hpos = pos } in
+              let body = (if self then [] else List.rev before) @ [ LExpr g ] in
+              let rules = expand ~root (fun h b -> DRule (false, h, b)) hh body in
+              view name vs pos rules;
+              go bound (LNot (name, List.map (var pos) vs, pos) :: before) rest
+          | l :: rest -> go (bound @ binds bound l) (l :: before) rest
+        in
+        go [] [] d
+      in
+      let ds = List.map resolve ds in
+      (* a variable the rest of the rule reads must be bound on every side of an || *)
+      (if List.length ds > 1 then
+         let somewhere = List.concat_map binds_all ds in
+         List.iter
+           (fun d ->
+             let bound = ref [] in
+             let check xs =
+               List.iter
+                 (fun (x, q) ->
+                   if (not (List.mem x !bound)) && List.mem x somewhere then
+                     error q
+                       "%s is bound on one side of || but not on another: each alternative must bind the variables the \
+                        rest of the rule uses (bind %s on every side, or before the ||)"
+                       x x)
+                 xs
+             in
+             List.iter (fun l -> check (uses l); bound := !bound @ binds !bound l) d;
+             check (List.concat_map vars_of h.hargs @ match h.hagg with Some a -> vars_of a | None -> []))
+           ds);
+      match (h.hagg, ds) with
+      | _, [ d ] -> [ mk h d ]
+      | None, _ -> List.map (mk h) ds
+      | Some _, d0 :: _ ->
+          (* one group fact: the alternatives go into a view, which the head reads *)
+          let all = List.map binds_all ds in
+          let common = List.filter (fun x -> List.for_all (List.mem x) all) (binds_all d0) in
+          incr counter;
+          let name = root ^ "#or" ^ string_of_int !counter in
+          let p = h.hpos in
+          let hh = { hname = name; hargs = List.map (var p) common; hagg = None; hpos = p } in
+          view name common p (List.map (fun d -> DRule (false, hh, d)) ds);
+          [ mk h [ LExpr { e = ECall (name, List.map (var p) common); pos = p } ] ]
+      | Some _, [] -> [ mk h [] ]
+    end
+  in
+  let out =
+    List.concat_map
+      (function
+        | DRule (next, h, lits) -> expand ~root:h.hname (fun h b -> DRule (next, h, b)) h lits
+        | DUpdate (kind, h, lits) -> expand ~root:h.hname (fun h b -> DUpdate (kind, h, b)) h lits
+        | d -> [ d ])
+      decls
+  in
+  out @ !extra
+
+(* the column types of the views [expand_formulas] made, from their first rules *)
+let formula_view_types (c0 : ctx) (decls : decl list) : (string * rel_info) list =
+  List.fold_left
+    (fun rels name ->
+      let c = { c0 with rels; fresh = 0; calling = [] } in
+      match List.find_map (function DRule (_, h, b) when h.hname = name -> Some (h, b) | _ -> None) decls with
+      | None -> rels
+      | Some (h, body) ->
+          let _, env = elab_body c body in
+          let cols =
+            match List.assoc_opt name rels with
+            | Some ri -> List.map2 (fun (cn, _) a -> (cn, snd (elab c env a))) ri.cols h.hargs
+            | None -> []
+          in
+          List.map (fun (n, ri) -> if n = name then (n, { ri with cols }) else (n, ri)) rels)
+    c0.rels !formula_views
+
+(* ---------- named columns: [automation(id: a, prio: p, ..)] ---------- *)
+
+(* The edit distance of two names (for "did you mean"). *)
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let d = Array.make_matrix (la + 1) (lb + 1) 0 in
+  for i = 0 to la do d.(i).(0) <- i done;
+  for j = 0 to lb do d.(0).(j) <- j done;
+  for i = 1 to la do
+    for j = 1 to lb do
+      let c = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+      d.(i).(j) <- min (min (d.(i - 1).(j) + 1) (d.(i).(j - 1) + 1)) (d.(i - 1).(j - 1) + c)
+    done
+  done;
+  d.(la).(lb)
+
+(* The columns of every relation a program declares, by name: declared relations,
+   messages, shared copies, module parameters, outbound requests (and their replies)
+   and the views of routes. *)
+let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
+  let t = Hashtbl.create 64 in
+  let add n cols = if not (Hashtbl.mem t n) then Hashtbl.replace t n cols in
+  List.iter
+    (function
+      | DRel (_, n, cols, _) | DShared (n, cols, _) | DParam (n, cols, _) -> add n (List.map fst cols)
+      | DMsg (_, peer_client, n, fields, _) ->
+          add n (("rid" :: (if peer_client then [ "conn" ] else [])) @ List.map fst fields)
+      | DNet nd ->
+          let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
+          add nd.nname ("rid" :: free);
+          add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map fst fs)) nd.nreply
+      | DRoute (_, segs, form, n, _) ->
+          add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
+      | _ -> ())
+    decls;
+  t
+
+let has_named (args : expr list) = List.exists (fun (a : expr) -> match a.e with ENamed _ | ERest -> true | _ -> false) args
+
+(* [args] of an atom of [rel] in column order: positional arguments first, then
+   [col: e] for any column, then [..] for every column not given yet ([_]). [head]:
+   the atom makes facts, so it gives every column and [..] is an error. [agg]: the
+   head's aggregate, which is its last column. *)
+let place_named cols_of ~head ?agg (rel : string) (p : pos) (args : expr list) : expr list * expr option =
+  let named_agg = match agg with Some { e = ENamed _; _ } -> true | _ -> false in
+  if not (has_named args || named_agg) then (args, agg)
+  else
+    let cols =
+      match Hashtbl.find_opt cols_of rel with
+      | Some cols -> cols
+      | None ->
+          error p "%s has no declared columns to name: named columns (col: e) and .. are for relations the program declares"
+            rel
+    in
+    let agg =
+      match agg with
+      | Some ({ e = ENamed (f, g); _ } as a) ->
+          let last = List.nth cols (List.length cols - 1) in
+          if f <> last then error a.pos "the aggregate of %s makes its last column, %s: write %s: ..." rel last last;
+          Some g
+      | a -> a
+    in
+    let ncols = List.length cols - if agg <> None then 1 else 0 in
+    let cols = List.filteri (fun i _ -> i < ncols) cols in
+    let rec split acc = function
+      | ({ e = ENamed _ | ERest; _ } :: _) as rest -> (List.rev acc, rest)
+      | a :: rest -> split (a :: acc) rest
+      | [] -> (List.rev acc, [])
+    in
+    let positional, rest = split [] args in
+    let npos = List.length positional in
+    if npos > ncols then error p "%s has %d columns but is given %d before its named ones" rel ncols npos;
+    let given = Hashtbl.create 8 in
+    List.iteri (fun i a -> Hashtbl.replace given (List.nth cols i) a) positional;
+    let rec walk saw_rest = function
+      | [] -> saw_rest
+      | ({ e = ERest; _ } as a) :: more ->
+          if head then error a.pos "a fact of %s that a rule makes needs every column: .. is for atoms a rule reads" rel;
+          if more <> [] then error a.pos ".. comes last: it stands for the columns not given before it";
+          walk true more
+      | ({ e = ENamed (f, v); _ } as a) :: more ->
+          if not (List.mem f cols) then begin
+            let close = List.filter (fun c -> edit_distance c f <= max 1 (String.length f / 3)) cols in
+            error a.pos "%s has no column %s%s (its columns: %s)" rel f
+              (match close with c :: _ -> Printf.sprintf "; did you mean %s?" c | [] -> "")
+              (String.concat ", " cols)
+          end;
+          if Hashtbl.mem given f then begin
+            let rec index i = function [] -> None | c :: cs -> if c = f then Some i else index (i + 1) cs in
+            error a.pos "the column %s of %s is given twice%s" f rel
+              (match index 0 cols with
+              | Some i when i < npos -> Printf.sprintf " (it is column %d, given by position)" (i + 1)
+              | _ -> "")
+          end;
+          Hashtbl.replace given f v;
+          walk saw_rest more
+      | (a : expr) :: _ ->
+          error a.pos "a positional argument of %s comes after a named one: name it (col: e) or move it first" rel
+    in
+    let saw_rest = walk false rest in
+    let missing = List.filter (fun c -> not (Hashtbl.mem given c)) cols in
+    if missing <> [] && not saw_rest then
+      error p "%s is missing the column%s %s%s" rel
+        (if List.length missing > 1 then "s" else "")
+        (String.concat ", " missing)
+        (if head then "" else " (end with .. to match any value in the columns not named)");
+    (List.map (fun c -> match Hashtbl.find_opt given c with Some v -> v | None -> { e = EWild; pos = p }) cols, agg)
+
+(* Every atom with named columns or [..] as the plain atom it stands for, in column
+   order with [_] for the columns [..] leaves out. Only notation: nothing after this
+   sees a name. *)
+let resolve_named (decls : decl list) : decl list =
+  let cols_of = named_columns decls in
+  let atom ?(head = false) rel p args = fst (place_named cols_of ~head rel p args) in
+  let rec ex (e : expr) : expr =
+    let r = ex in
+    let d =
+      match e.e with
+      | ECall (n, args) -> ECall (n, List.map r (atom n e.pos args))
+      | ENamed (f, _) -> error e.pos "%s: ... names a column of a relation: it is only an argument of an atom" f
+      | ERest -> error e.pos ".. stands for a relation's other columns: it only ends an atom's arguments"
+      | EBin (o, a, b) -> EBin (o, r a, r b)
+      | EUn (o, a) -> EUn (o, r a)
+      | ETuple es -> ETuple (List.map r es)
+      | EProj (a, i) -> EProj (r a, i)
+      | EList es -> EList (List.map r es)
+      | EIf (a, b, c) -> EIf (r a, r b, r c)
+      | ELet (x, a, b) -> ELet (x, r a, r b)
+      | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
+      | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
+      | EField (a, k) -> EField (r a, k)
+      | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
+      | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
+      | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
+      | EOk (t, a) -> EOk (t, r a)
+      | EErr (t, a) -> EErr (t, r a)
+      | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+    in
+    { e with e = d }
+  in
+  let lit = function
+    | LNot (n, args, p) -> LNot (n, List.map ex (atom n p args), p)
+    | LBind (x, e, p) -> LBind (x, ex e, p)
+    | LSome (x, e, p) -> LSome (x, ex e, p)
+    | LIn (xs, e, p) -> LIn (xs, ex e, p)
+    | LExpr e -> LExpr (ex e)
+  in
+  let head ?(rest_ok = false) h =
+    let args, agg = place_named cols_of ~head:(not rest_ok) ?agg:h.hagg h.hname h.hpos h.hargs in
+    { h with hargs = List.map ex args; hagg = Option.map ex agg }
+  in
+  let rec decl = function
+    | DRule (nx, h, lits) -> DRule (nx, head h, List.map lit lits)
+    | DUpdate (k, h, lits) ->
+        (* [delete R(k, _)]: a delete names only the key, so it may end with .. *)
+        DUpdate (k, head ~rest_ok:(k = "delete") h, List.map lit lits)
+    | DInit (n, es, p) -> DInit (n, List.map ex (atom ~head:true n p es), p)
+    | DFn (n, ps, body, p) -> DFn (n, ps, ex body, p)
+    | DChecked (d, p) -> DChecked (decl d, p)
+    | DAnswersElse (s, k, ts, h, p) -> DAnswersElse (s, k, ts, head h, p)
+    | DProp pd -> DProp { pd with pargs = List.map ex (atom pd.prel pd.ppos pd.pargs); prhs = ex pd.prhs }
+    | DEventually ld ->
+        DEventually
+          { ld with
+            largs = List.map ex (atom ld.lrel ld.lpos ld.largs);
+            lconds = List.map ex ld.lconds;
+            lgoals = List.map (fun (g, es, q) -> (g, List.map ex (atom g q es), q)) ld.lgoals;
+            ldeadline = ex ld.ldeadline }
+    | d -> d
+  in
+  List.map decl decls
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
+  Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let decls = expand_uses file (Parser.parse_program src) in
+  let written = expand_formulas (resolve_types (resolve_named (expand_uses file (Parser.parse_program src)))) in
+  let decls = desugar_updates written in
+  let decls = expand_routes (declare_types decls) in
+  let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
+  let decls = answers_else (refinement_props decls) in
+  let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
+  let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
+  let decls = if Sys.getenv_opt "OL_NO_INLINE" = None then inline_binds decls else decls in
   let rels =
     List.fold_left
       (fun acc -> function
@@ -2030,10 +5443,10 @@ let compile ?(file = "") (src : string) : program =
             (* an outbound request is an output: the tick, then the fields the
                program fills in; its reply comes back on a later tick as the
                input NAME_reply: the tick, the same fields, the status and body *)
-            let reply = n.nname ^ "_reply" in
+            let reply = n.nname ^ "_reply" and data = n.nname ^ "_data" in
             List.iter
               (fun r -> if List.mem_assoc r acc then error n.npos "%s is declared twice" r)
-              [ n.nname; reply ];
+              ([ n.nname; reply ] @ if n.nreply <> None then [ data ] else []);
             let free =
               List.filter_map
                 (fun (f, nf, fp) ->
@@ -2048,6 +5461,23 @@ let compile ?(file = "") (src : string) : program =
             acc
             @ [ (n.nname, { role = ROutput; cols = ("rid", TyInt) :: free; rpos = n.npos });
                 (reply, { role = RInput; cols = (("rid", TyInt) :: free) @ [ ("status", TyInt); ("body", TyStr) ]; rpos = n.npos }) ]
+            (* the reply's JSON data, when it has the declared fields: the tick,
+               the request's fields, then the reply's *)
+            @ (match n.nreply with
+            | None -> []
+            | Some (fs, rp) ->
+                List.iter
+                  (fun (f, t) ->
+                    if f = "rid" || List.mem_assoc f free then
+                      error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
+                    match t with
+                    | TyInt | TyStr | TyBool -> ()
+                    | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
+                  fs;
+                List.iteri
+                  (fun i (f, _) -> if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error rp "the reply names %s twice" f)
+                  fs;
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -2074,6 +5504,11 @@ let compile ?(file = "") (src : string) : program =
       (function DFn (name, params, body, p) -> Some (name, (params, body, p)) | _ -> None)
       decls
   in
+  (* a call of a built-in's name is the built-in, so a function of that name
+     could never be called *)
+  List.iter
+    (fun (n, (_, _, p)) -> if List.mem n builtin_names then error p "%s is a built-in function; name this function differently" n)
+    fns;
   let shared_names = List.filter_map (function DShared (n, _, _) -> Some n | _ -> None) decls in
   List.iter
     (fun (n, (role, tys)) ->
@@ -2082,9 +5517,115 @@ let compile ?(file = "") (src : string) : program =
           error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
       | _ -> ())
     dom_rels;
-  let c = { rels; shared_names; fns; fresh = 0; calling = [] } in
+  let desktop = List.find_map (function DDesktop (n, f, i, _) -> Some (n, f, i) | _ -> None) decls in
+  let terminal = List.find_map (function DTerminal (f, _) -> Some f | _ -> None) decls in
+  if desktop <> None then begin
+    List.iter
+      (fun (n, (role, tys), sg) ->
+        match List.assoc_opt n rels with
+        | Some ri when ri.role <> role || List.map snd ri.cols <> tys ->
+            error ri.rpos "%s is the desktop host's relation; declare it as %s (or use \"std/desktop.ol\")" n sg
+        | _ -> ())
+      desktop_rels;
+    List.iter
+      (function
+        | DDesktop (_, _, _, p) when List.length (List.filter (function DDesktop _ -> true | _ -> false) decls) > 1 ->
+            error p "only one desktop declaration is allowed"
+        | DMsg (_, _, _, _, p) | DShared (_, _, p) | DServeClient (_, p) | DShare (_, _, p) ->
+            error p "a desktop app has no server: it talks to no clients and to no server"
+        | DNet n -> error n.npos "a desktop app makes no requests to the network (yet)"
+        | DExtern (_, _, p) | DPort (_, _, _, p) -> error p "a desktop app has no ports (yet); run processes with pty facts"
+        | DPartition (_, _, p) -> error p "a desktop app runs one tick at a time: no partitions"
+        | _ -> ())
+      decls
+  end;
+  let enums =
+    List.fold_left
+      (fun acc d ->
+        match d with
+        | DEnum (n, cs, p) ->
+            if List.mem_assoc n acc then error p "enum %s is declared twice" n;
+            List.iter
+              (fun x ->
+                match List.find_opt (fun (_, cs') -> List.mem x cs') acc with
+                | Some (m, _) -> error p "%s is already a case of enum %s" x m
+                | None -> ())
+              cs;
+            List.iteri (fun i x -> if List.mem x (List.filteri (fun j _ -> j < i) cs) then error p "%s is named twice" x) cs;
+            acc @ [ (n, cs) ]
+        | _ -> acc)
+      [] decls
+  in
+  let c = { rels; shared_names; fns; enums; fresh = 0; calling = [] } in
+  let rels = formula_view_types c decls in
+  let c = { c with rels } in
+  (* every type a declaration writes is known; enums are not inputs: a
+     decoder could hand the program any string as one *)
+  List.iter
+    (fun (n, ri) ->
+      List.iter
+        (fun (cn, t) ->
+          check_sty c ri.rpos t;
+          let rec has_enum = function
+            (* a newtype has no condition: any value of its base type is one *)
+            | TyEnum n when (match nominal_of n with Some (_, None) -> true | _ -> false) ->
+                has_enum (fst (Option.get (nominal_of n)))
+            | TyEnum _ -> true
+            | TyList t | TyOpt t -> has_enum t
+            | TyResult (a, b) -> has_enum a || has_enum b
+            | TyPair (a, b) -> has_enum a || has_enum b
+            | TyRec fs -> List.exists (fun (_, t) -> has_enum t) fs
+            | _ -> false
+          in
+          if ri.role = RInput && has_enum t then
+            error ri.rpos "%s is an input, so its column %s cannot be an enum (%s): inputs come from outside the program%s" n cn
+              (show_sty t)
+              (match t with
+               | TyEnum m when nominal_of m <> None ->
+                   Printf.sprintf " (read it as a %s, and make a %s of it where the condition is checked)"
+                     (show_sty (fst (Option.get (nominal_of m)))) m
+               | _ -> "");
+          let rec has_html = function
+            | TyHtml -> true
+            | TyList t | TyOpt t -> has_html t
+            | TyPair (a, b) -> has_html a || has_html b
+            | TyRec fs -> List.exists (fun (_, t) -> has_html t) fs
+            | _ -> false
+          in
+          if ri.role = RInput && has_html t then
+            error ri.rpos "%s is an input, so its column %s cannot be html: its text comes from outside, unescaped (make html of it with text(...))" n cn)
+        ri.cols)
+    rels;
+  List.iter (fun (_, (params, _, p)) -> List.iter (fun (_, t) -> check_sty c p t) params) fns;
+  (* a module instance's relation parameters: relations of the program with
+     the columns the module expects *)
+  List.iter
+    (function
+      | DParam (r, cols, p) -> (
+          let want = String.concat ", " (List.map (fun (c, t) -> c ^ ": " ^ show_sty t) cols) in
+          match List.assoc_opt r rels with
+          | None -> error p "the module's parameter is %s, which the program does not declare (it needs %s(%s))" r r want
+          | Some ri ->
+              if List.map snd ri.cols <> List.map snd cols then
+                error p "the module's parameter %s must have the columns (%s), but it has (%s)" r want
+                  (String.concat ", " (List.map (fun (c, t) -> c ^ ": " ^ show_sty t) ri.cols)))
+      | _ -> ())
+    decls;
+  (* an input that reads a stored table, when the database is migrated *)
+  List.iter
+    (function
+      | DStored (r, t, p) ->
+          if List.exists (function DStored (r', t', _) -> r' <> r && t' = t | _ -> false) decls then
+            error p "two inputs read the stored table %s" t;
+          if List.exists (function DPort (r', _, _, _) -> r' = r | _ -> false) decls then
+            error p "%s reads a stored table, so it is not also a port's" r
+      | _ -> ())
+    decls;
   (* Type-check every function body once, even if unused. *)
   List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
+  let aggs, decls = expand_aggregates c decls in
+  let rels = rels @ aggs in
+  let c = { c with rels } in
   let rules =
     List.filter_map
       (function
@@ -2135,13 +5676,21 @@ let compile ?(file = "") (src : string) : program =
                   | _ -> error p "a port's columns are int, str or bool; %s is a %s" cn (show_sty t))
                 rest
           | _ -> error p "the first column of %s must be the tick (rid: int)" r)
-      | None -> error p "unknown relation %s" r)
+      | None -> unknown_relation p r)
     ports;
   let exts =
     List.filter_map
       (fun (r, inc, _, _) ->
         if inc then Some (r, List.map (fun (_, t) -> core_ty t) (List.tl (List.assoc r rels).cols)) else None)
       ports
+  in
+  let jsons =
+    List.filter_map
+      (fun n ->
+        match n.nreply with
+        | Some (fs, _) -> Some (n.nname ^ "_reply", (n.nname ^ "_data", List.map (fun (f, t) -> (f, core_ty t)) fs))
+        | None -> None)
+      net_decls
   in
   let now_rules = List.filter (fun ((r : C.rule), _) -> r.C.rwhen = C.Now) rules in
   let next_rules =
@@ -2161,6 +5710,26 @@ let compile ?(file = "") (src : string) : program =
     | (_, p) :: _ -> error p "internal compiler error: the verified checker rejects this rule"
     | [] -> error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the strata"
   end;
+  (* a sandbox needs a bound on what every rule costs (Bound.prog_bounded,
+     rule_bound_sound): no fold may grow its accumulator by more than a fixed
+     amount per step *)
+  if !sandbox && not (C.prog_bounded prog) then
+    List.iter
+      (fun ((r : C.rule), p) ->
+        match Bounds.rule r with
+        | Ok _ -> ()
+        | Error f ->
+            let why =
+              match f.Bounds.acc with
+              | Some a ->
+                  let a = Bounds.visible a in
+                  Printf.sprintf
+                    "a fold can make its accumulator %s more than a fixed amount bigger at each step (as %s * %s or %s ++ %s would), so its cost can grow exponentially with the length of its list"
+                    a a a a a
+              | None -> "the analysis cannot bound one of its expressions"
+            in
+            error p "a sandboxed program needs a bound on what each rule costs, and this one has none: %s" why)
+      rules;
   let init_at =
     List.filter_map
       (function
@@ -2182,16 +5751,38 @@ let compile ?(file = "") (src : string) : program =
     if net_decls = [] then ([], [])
     else
       let deps = Egress.infer prog init input_cols (net_elems c rels net_decls) in
-      List.split (List.map (net_contract c rels rules prog init deps) net_decls)
+      let client_inputs, client_visible =
+        if not !sandbox then ([], [])
+        else
+          let incoming =
+            List.filter_map (function DMsg (true, true, r, _, _) -> Some r | _ -> None) decls
+            @ [ "ws_msg"; "ws_arg" ]
+          in
+          let visible =
+            List.concat_map
+              (function
+                | DMsg (false, true, r, _, _) -> [ r ]
+                | DShare (r, scope, _) -> r :: (match scope with Some (v, _) -> [ v ] | None -> [])
+                | _ -> []) decls
+            @ [ "ws_send"; "response"; "response_header"; "redirect" ]
+          in
+          (incoming, List.filter_map
+             (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))
+             (List.sort_uniq compare visible))
+      in
+      List.split (List.map (net_contract c rels rules prog init deps (client_inputs, client_visible)) net_decls)
   in
-  let col_index name col p =
+  (* the columns named, by the verified Surface.tr_cols (tr_key_ok: each is
+     the column of that name); a name no column has is an error *)
+  let col_indexes name cols p =
     let ri = rel_info c name p in
-    let rec go i = function
-      | [] -> error p "%s has no column %s" name col
-      | (cn, _) :: rest -> if cn = col then i else go (i + 1) rest
-    in
-    go 0 ri.cols
+    match C.tr_cols (List.map fst ri.cols) cols with
+    | Some is -> is
+    | None ->
+        let missing = List.find (fun col -> not (List.mem_assoc col ri.cols)) cols in
+        error p "%s has no column %s" name missing
   in
+  let col_index name col p = List.hd (col_indexes name [ col ] p) in
   (* outcomes, each with whether it may stay a run-time check ([checked ...]) and its position *)
   let outcome_decls =
     List.filter_map
@@ -2207,7 +5798,7 @@ let compile ?(file = "") (src : string) : program =
   let keys_c =
     List.filter_map
       (function
-        | DKey (name, cols, p), chk -> Some ((name, List.map (fun cn -> col_index name cn p) cols), chk, p)
+        | DKey (name, cols, p), chk -> Some ((name, col_indexes name cols p), chk, p)
         | _ -> None)
       outcome_decls
   in
@@ -2229,15 +5820,19 @@ let compile ?(file = "") (src : string) : program =
           match List.assoc_opt n rels with
           | Some ri when not (List.exists (fun ((r, _), _, _) -> r = n) keys_c) -> Some ((n, ks), false, ri.rpos)
           | _ -> None)
-        dom_keys
+        (dom_keys @ if desktop <> None then desktop_required_keys else [])
   in
   let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
-  let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names)) keys_c in
+  (* keys of the inputs that read stored tables: assumed, and checked on the
+     stored facts when the database is migrated (no other tick has such facts) *)
+  let stored_names = List.filter_map (function DStored (r, _, _) -> Some r | _ -> None) decls in
+  let stored_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r stored_names then Some (r, ks) else None) keys_c in
+  let keys_c = List.filter (fun ((r, _), _, _) -> not (List.mem r shared_names) && not (List.mem r stored_names)) keys_c in
   let keys = List.map (fun (k, _, _) -> k) keys_c in
   let answers = List.map (fun (a, _, _) -> a) answers_c in
   (* Properties: proved here, by the verified checker, or the program is rejected. *)
   let elaborated =
-    let contracts = List.filter_map (function DPort (r, true, _, _) -> Some r | _ -> None) decls in
+    let contracts = List.filter_map (function DPort (r, true, _, _) | DStored (r, _, _) -> Some r | _ -> None) decls in
     List.filter_map (function DProp d -> Some (d, elab_prop ~contracts c d) | _ -> None) decls
   in
   (* What the platform proves about its input facts (Platform.v), for the
@@ -2248,7 +5843,11 @@ let compile ?(file = "") (src : string) : program =
   (* a property of what a port sends is its contract: checked on entry
      (Platform.inputs_of drops a message that breaks it), so it holds *)
   let contract_decls, elaborated =
-    List.partition (fun (d, _) -> List.exists (fun (r, inc, _, _) -> inc && r = d.prel) ports) elaborated
+    List.partition
+      (fun (d, _) ->
+        List.exists (fun (r, inc, _, _) -> inc && r = d.prel) ports
+        || List.exists (function DStored (r, _, _) -> r = d.prel | _ -> false) decls)
+      elaborated
   in
   List.iter
     (fun (d, (_, (pr : C.prop))) ->
@@ -2259,6 +5858,27 @@ let compile ?(file = "") (src : string) : program =
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ contracts @ List.map snd imports @ List.map snd elaborated in
+  (* what each proof will cost, before any runs (estimate_costs) *)
+  let estimates =
+    let key_label (r, ks) =
+      let cols = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+      if ks = [] then Printf.sprintf "at most one %s per tick" r
+      else
+        Printf.sprintf "key %s(%s)" r
+          (String.concat ", " (List.map (fun i -> match List.nth_opt cols i with Some c -> c | None -> string_of_int i) ks))
+    in
+    estimate_costs ~label:key_label ~rules ~props:base ~keys ~stated:elaborated ~answers
+  in
+  last_estimates := estimates;
+  if !proving then
+    List.iter
+      (fun e ->
+        if e.e_secs >= !warn_secs || e.e_nodes >= !warn_nodes then
+          Printf.printf "WARNING: %s: %s (%s), predicted %s of CPU%s\n%!"
+            (if e.e_secs >= !proof_secs then "likely to give up" else "likely slow to prove")
+            e.e_label (show_pos e.e_pos) (show_secs e.e_secs)
+            (match e.e_why with [] -> "" | l -> "; from " ^ String.concat "; " l))
+      estimates;
   (* Guessed lemmas are optional (dropping one is always safe), so their proofs
      get a smaller budget than stated properties: a guess that needs a large
      case split is usually too weak to be worth it. OL_INFER_BUDGET changes it. *)
@@ -2269,7 +5889,7 @@ let compile ?(file = "") (src : string) : program =
     infer_budget := min full small;
     Ol_budget.steps := !infer_budget;
     Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
-      timed "inferring lemmas about views" (fun () -> let cands = infer_candidates rels strata base in
+      timed "inferring lemmas about views" (fun () -> let cands = infer_candidates rels strata base @ enum_candidates rels c.enums @ agg_candidates () in
         if trace then Printf.eprintf "      %d candidate lemmas
 %!" (List.length cands);
         let kept = settle cdecls rules base cands in
@@ -2283,6 +5903,15 @@ let compile ?(file = "") (src : string) : program =
         kept))
   in
   let props = platform @ contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
+  let src (d : prop_decl) = Printf.sprintf "line %d: %s" d.ppos.line d.ptext in
+  let cs_props =
+    List.map (fun p -> ("a platform theorem (Platform.v)", p)) platform
+    @ List.map (fun (d, p) -> (src d ^ "  [a port's contract: checked on entry]", p)) contract_decls
+    @ List.map (fun (d, p) -> (src d ^ "  [of a copy: proved from the server's properties]", p)) imports
+    @ List.map (fun p -> ("inferred lemma", p)) inferred
+    @ List.map (fun (d, p) -> (src d, p)) elaborated
+  in
+  let cs_next = List.map (fun (d, p) -> (src d, p)) nexts in
   if not (C.no_input_props cdecls (List.map snd elaborated)) then
     error { line = 1; col = 1 } "internal compiler error: a property of an input relation";
   List.iter
@@ -2290,6 +5919,17 @@ let compile ?(file = "") (src : string) : program =
       if not (C.prop_wf cdecls rp) then
         error d.ppos "internal compiler error: the verified checker rejects the form of this property")
     elaborated;
+  (* every rule's proof of every property, in parallel first (Par): the
+     proofs below then find them known *)
+  if !proving then
+    Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+      (List.concat_map
+         (fun (_, (rel, pr)) ->
+           List.filter_map
+             (fun ((r : C.rule), _) ->
+               if r.C.head = rel && C.check_body cdecls [] r.C.body <> None then Some (fun () -> C.prop_ob cdecls props r pr) else None)
+             rules)
+         elaborated);
   let prop_report =
     List.map
       (fun (d, (rel, pr)) ->
@@ -2349,6 +5989,26 @@ let compile ?(file = "") (src : string) : program =
                 | Some lits when gave_up lits ->
                     error d.ppos "%s" (gave_up_msg ("this property for the rule at line " ^ string_of_int rp.line)
                                          (blowup_sources rules props [ r ]))
+                | Some lits when List.mem_assoc (d.ppos.line, d.ppos.col) !last_owned ->
+                    (* own R by O: the rule must read O#next of the key it gives its fact (a
+                       view, which a running example does not have, so none is shown) *)
+                    let o, idxs = List.assoc (d.ppos.line, d.ppos.col) !last_owned in
+                    let pats =
+                      List.map
+                        (fun i ->
+                          match List.nth_opt r.C.head_args i with
+                          | Some (C.EVar x) -> Some (C.PVar x)
+                          | Some (C.EConst (v, _)) -> Some (C.PConst v)
+                          | _ -> None)
+                        idxs
+                    in
+                    let why = Printf.sprintf "%s#next(...) holds when the %s has this key after the tick: it stays, or this tick makes it" o o in
+                    let fix =
+                      if List.for_all Option.is_some pats then
+                        fix_text rp [ C.LPos (o ^ "#next", List.map Option.get pats) ] why
+                      else Printf.sprintf "  Read %s#next(...) of the fact's owner key in the rule's body (%s).\n" o why
+                    in
+                    explain_failure ~fix c d r rp lits
                 | Some lits ->
                     let example =
                       Option.value ~default:""
@@ -2386,9 +6046,10 @@ let compile ?(file = "") (src : string) : program =
   in
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
-      (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts }
-       @ if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
-    @ imported_keys
+      (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
+       @ (if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ if desktop <> None then browser_keys @ desktop_keys else [])
+    @ imported_keys @ stored_keys
   in
   if trace then
     Printf.eprintf "      keys of inputs: %s
@@ -2412,7 +6073,8 @@ let compile ?(file = "") (src : string) : program =
     @ List.filter (fun k -> not (List.mem k declared_derived)) agg_keys
     @ List.filter_map
         (fun (n, ri) ->
-          if ri.role = RView && not (List.mem_assoc n declared_derived) then Some (n, []) else None)
+          if ri.role = RView && not (List.mem_assoc n declared_derived) && not (List.mem (n, []) agg_keys) then Some (n, [])
+          else None)
         rels
   in
   let key_label (r, ks) =
@@ -2466,6 +6128,9 @@ let compile ?(file = "") (src : string) : program =
 %!" t a b) top
   in
   let hopeless = Hashtbl.create 16 in
+  (* each rule read through a view it reads (Static.unfold_rules), as
+     Static.derived_keys_ok proves keys of views and outputs from them *)
+  let udefs = List.concat_map (C.unfold_rules cdecls defs) defs in
   let prove_derived k0 =
     let attempt proven ((r, ks) as k) =
       let guess = not (List.mem k declared_derived || List.mem k agg_keys) in
@@ -2474,7 +6139,22 @@ let compile ?(file = "") (src : string) : program =
       if guess then Ol_budget.steps := min full (!infer_budget / 5);
       Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
           let t0 = Sys.time () in
-          let ok = timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks defs) in
+          (* from the rules as written, or (a declared key) from them read
+             through the views they read, as Static.derived_keys_ok tries *)
+          let with_rules rs =
+            (* the key's pairs of rules, in parallel first (Par) *)
+            let writers = List.filter (fun (ru : C.rule) -> ru.C.head = r && ru.C.ragg = None) rs in
+            (* each unordered pair once, as Static.tri_ok checks them *)
+            let rec tails = function [] -> [] | r1 :: rest -> List.map (fun r2 -> (r1, r2)) (r1 :: rest) @ tails rest in
+            Proofcache.prefetch ~deadline:(Unix.gettimeofday () +. !proof_secs)
+              (List.filter_map
+                 (fun (r1, r2) ->
+                   if C.const_clash ks r1 r2 then None
+                   else Some (fun () -> C.pair_ob cdecls props (k0 @ proven) defs ks r1 r2))
+                 (tails writers));
+            timed_proof (key_label (r, ks)) (fun () -> C.key_rules_ok_c Proofcache.oracle cdecls props (k0 @ proven) defs r ks rs)
+          in
+          let ok = with_rules defs || ((not guess) && with_rules udefs) in
           if trace && Sys.time () -. t0 > 5. then slow_pairs r ks (k0 @ proven);
           ok)
     in
@@ -2564,16 +6244,39 @@ let compile ?(file = "") (src : string) : program =
     | Some (_, p) -> p.line
     | None -> ( match List.find_opt (fun ((x : C.rule), _) -> x = ru) rules with Some (_, p) -> p.line | None -> 0)
   in
+  (* whether key [k] would be proved if the keys [kctx] held: no two rules
+     that make its facts could share it *)
+  (* a view's or output's writers, read through what they read (Static.unfold_rules) *)
+  let unfold_writers state writers =
+    if state then writers else List.concat_map (fun ((ru : C.rule), p) -> List.map (fun r -> (r, p)) (C.unfold_rules cdecls defs ru)) writers
+  in
+  let provable_assuming kctx (r, ks) =
+    let state = role_of_rel r = Some RState in
+    let writers =
+      unfold_writers state (List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules)
+    in
+    List.for_all (fun ((ru : C.rule), _) -> ru.C.ragg = None) writers
+    && List.for_all
+         (fun (((r1 : C.rule), _), ((r2 : C.rule), _)) ->
+           C.const_clash ks r1 r2 || C.key_pair cdecls props kctx defs ks r1 r2 = None)
+         (List.concat_map (fun a -> List.map (fun b -> (a, b)) writers) writers)
+  in
   (* why a key is not proved: two rules whose facts could share it *)
   let key_why kctx ((r, ks) as k) =
     let state = role_of_rel r = Some RState in
     let writers =
-      List.filter
-        (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state)
-        rules
+      unfold_writers state (List.filter (fun ((ru : C.rule), _) -> ru.C.head = r && (ru.C.rwhen = C.Next) = state) rules)
     in
-    let text = Printf.sprintf "cannot prove key %s" (key_text k) in
-    let fix = Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) in
+    let text, fix =
+      match String.index_opt r '#' with
+      | Some i when String.sub r i (String.length r - i) = "#op" ->
+          let base = String.sub r 0 i in
+          ( Printf.sprintf "an update and a delete of %s could both apply to one key in one tick" base,
+            Printf.sprintf "  Make their conditions exclusive, or say which wins: `prefer delete %s.` or `prefer update %s.`" base base )
+      | _ ->
+          ( Printf.sprintf "cannot prove key %s" (key_text k),
+            Printf.sprintf "  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead." (key_text k) )
+    in
     let line_text rp = Printf.sprintf "line %d: %s" rp.line (match span_of rp with Some t -> t | None -> "(rule)") in
     match List.find_opt (fun ((ru : C.rule), _) -> ru.C.ragg <> None) writers with
     | Some (_, rp) -> Printf.sprintf "%s: the rule at %s aggregates, and keys of aggregates are not proved.\n%s" text (line_text rp) fix
@@ -2697,6 +6400,8 @@ let compile ?(file = "") (src : string) : program =
             let case =
               case
               ^
+              if String.ends_with ~suffix:"#op" r then ""
+              else
               match key_fix cdecls props kctx defs ks r1 r2 with
               | Some (y, lit) -> (
                   match List.find_opt (fun ((x : C.rule), _) -> x == y) rules with
@@ -2719,11 +6424,19 @@ let compile ?(file = "") (src : string) : program =
     @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k) runtime_keys
   in
   (* answers: proved at compile time (Answers.v) where possible *)
+  (* An answer about state means the next state (a foreign key, a promise):
+     that is what the run-time check reads (Server.violations_gen), while the
+     static checker reads the tick's facts, the old state's. So those are
+     checked on every tick, never proved here. *)
+  let about_state (src, _, targets) =
+    role_of_rel src = Some RState || List.exists (fun (t, _) -> role_of_rel t = Some RState) targets
+  in
   let proved_answers, runtime_answers =
     if not !proving then ([], answers) else
     List.partition
-      (fun (src, k, targets) ->
-        timed_proof (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
+      (fun ((src, k, targets) as a) ->
+        (not (about_state a))
+        && timed_proof (Printf.sprintf "answers for %s" src) (fun () -> Proofcache.holds (C.ans_ob cdecls props src k targets defs)))
       answers
   in
   if not (C.answers_ok_c Proofcache.oracle prog props (List.map (fun (s, k, t) -> ((s, k), t)) proved_answers)) then
@@ -2735,7 +6448,7 @@ let compile ?(file = "") (src : string) : program =
       | None -> string_of_int i
     in
     Printf.sprintf "answers %s(%s) by %s" src (col src k)
-      (String.concat ", " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
+      (String.concat " || " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
   in
   let answer_example =
     Cex.answer_example ~decls:cdecls ~strata
@@ -2745,7 +6458,10 @@ let compile ?(file = "") (src : string) : program =
         List.for_all (fun (x, xs) -> C.key_check d' x xs) (ki @ ks_state @ kd) && C.inv_check (pure_props props) d' d)
   in
   (* why an answer is not proved: a case of the request no rule answers *)
-  let answer_why (src, k, targets) =
+  let answer_why ((src, k, targets) as a) =
+    if about_state a then
+      " (about the next state: checked on every tick, as `foreign`, `promise` and `checked answers` say; an unmarked one is an error)"
+    else
     match C.answer_case cdecls props src k targets defs with
     | None -> ""
     | Some (lits, _) when gave_up lits ->
@@ -2758,6 +6474,13 @@ let compile ?(file = "") (src : string) : program =
         let cols = match List.assoc_opt src rels with Some ri -> List.map fst ri.cols | None -> [] in
         let rec name = function
           | C.AF (0, i) -> (match List.nth_opt cols i with Some c -> c | None -> string_of_int i)
+          | C.AF (j, i) -> (
+              (* a column of the fact query j - 1 found (Answers.v: its witness) *)
+              match List.nth_opt qs (j - 1) with
+              | Some (r, _) ->
+                  let rc = match List.assoc_opt r rels with Some ri -> List.map fst ri.cols | None -> [] in
+                  Printf.sprintf "%s.%s" r (match List.nth_opt rc i with Some c -> c | None -> string_of_int i)
+              | None -> "?")
           | C.AE j -> (
               match List.nth_opt qs j with
               | Some (r, args) ->
@@ -2791,11 +6514,17 @@ let compile ?(file = "") (src : string) : program =
   (* what the answer checker cannot see into: target rules it cannot use at
      all, and nonlinear arithmetic in the case *)
   let answer_parts (src, k, targets) =
+    (* a rule that reads another obligation's request (another route's view, its
+       #bad, unrouted) answers that one, not this: not worth naming *)
+    let others = List.filter_map (fun ((s, _, _), _, _) -> if s <> src then Some s else None) answers_c in
+    let reads_other (ra : C.rule) =
+      List.exists (function C.LPos (r, _) -> List.mem r others | _ -> false) ra.C.body
+    in
     let unusable =
       List.filter_map
         (fun ((ra : C.rule), (rp : pos)) ->
           match List.assoc_opt ra.C.head targets with
-          | Some ko when ra.C.rwhen = C.Now && C.fire src k ko ra [] = None ->
+          | Some ko when ra.C.rwhen = C.Now && not (reads_other ra) && C.fire src k ko ra [] = None ->
               let why =
                 if ra.C.ragg <> None then "it aggregates"
                 else if List.exists (function C.LBind _ -> true | _ -> false) ra.C.body then "it binds a variable with ="
@@ -2806,22 +6535,81 @@ let compile ?(file = "") (src : string) : program =
         rules
     in
     let lits = match C.answer_case cdecls props src k targets defs with Some (l, _) -> l | None -> [] in
-    unusable @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
+    let collect_hints =
+      if not (List.exists (function DRoute (_, _, _, name, _) -> name = src | _ -> false) written) then []
+      else
+        List.filter_map
+          (fun ((ra : C.rule), (rp : pos)) ->
+            if not (List.mem_assoc ra.C.head targets) || reads_other ra
+               || List.exists (function C.LPos (r, _) -> r = src | _ -> false) ra.C.body then None
+            else
+              List.find_map
+                (function
+                  | C.LPos (r, _) when List.exists (fun ((a : C.rule), _) -> a.C.head = r && a.C.ragg <> None) rules ->
+                      Some (Printf.sprintf
+                        "the rule at line %d reads collect view %s without route view %s; add %s(...) to its body and handle an empty collection's missing group"
+                        rp.line r src src)
+                  | _ -> None)
+                ra.C.body)
+          rules
+    in
+    unusable @ collect_hints @ opaque_parts ~col:(fun _ i -> string_of_int i) [] lits
+  in
+  let div_report = if !proving then div_warnings cdecls props rules else [] in
+  (* keep R.: the compiled program has the copy rule Keep.tick_keeps is about *)
+  let keep_report =
+    List.rev_map
+      (fun (r, negs) ->
+        if not (C.keep_rule prog r negs) then
+          error { line = 1; col = 1 } "internal: keep %s did not compile to a rule that carries %s over" r r;
+        Printf.sprintf "proved: keep %s: every %s fact whose key no update or delete accepted is carried over (Keep.tick_keeps)" r r)
+      !last_kept
+  in
+  (* the view R#op is the compiler's: an update and a delete of one key *)
+  let op_text l =
+    match String.index_opt l '#' with
+    | Some i when String.length l > i + 3 && String.sub l i 4 = "#op(" ->
+        let start = String.rindex_from l i ' ' + 1 in
+        let r = String.sub l start (i - start) in
+        if String.length l >= 7 && String.sub l 0 7 = "proved:" then
+          Printf.sprintf "proved: no update and delete of %s apply to one key in one tick" r
+        else Printf.sprintf "%s (an update and a delete of %s in one tick)" l r
+    | _ -> l
   in
   let keys_report =
-    keys_report
+    keep_report
+    @ List.map op_text keys_report
     @ List.map (fun a -> "proved: " ^ answer_text a) proved_answers
     @ List.map
         (fun a -> "not proved, checked on every tick instead: " ^ answer_text a ^ if !proving then answer_why a else "")
         runtime_answers
   in
+  let requirements = requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answers ~proved_answers ~answer_text ~prop_report ~next_report in
   (* an outcome not marked [checked] must be proved, like a property *)
   let proved_k = ki @ ks_state @ kd in
+  (* Keys are proved assuming each other, so one that fails can take others
+     with it. The root causes are those that fail even if every other declared
+     key held; the others would be proved if those were, and are listed after
+     them, briefly. *)
+  let failed_keys = if not !proving then [] else List.filter (fun (k, chk, _) -> not chk && not (List.mem k proved_keys)) keys_c in
+  let declared_keys = List.map (fun (k, _, _) -> k) keys_c in
+  let dependent =
+    if List.length failed_keys < 2 then []
+    else
+      List.filter_map
+        (fun (k, _, _) ->
+          match within (fun () -> provable_assuming (proved_k @ List.filter (fun x -> x <> k) declared_keys) k) with
+          | Some true -> Some k
+          | _ -> None)
+        failed_keys
+  in
+  (* if every failure depends on another, show them all: it is a cycle *)
+  let dependent = if List.length dependent = List.length failed_keys then [] else dependent in
   let unproved =
     if not !proving then [] else
     List.filter_map
-      (fun (k, chk, p) ->
-        if chk || List.mem k proved_keys then None
+      (fun (k, _, p) ->
+        if List.mem k dependent then None
         else
           Some
             ( p,
@@ -2830,7 +6618,15 @@ let compile ?(file = "") (src : string) : program =
               | None ->
                   Printf.sprintf "cannot prove key %s: %s.\n  Fix the rules, state a property, or write `checked key %s.` to check it on every tick instead."
                     (key_text k) (out_of_time "looking for an example of why") (key_text k) ))
-      keys_c
+      failed_keys
+    @ (match dependent with
+       | [] -> []
+       | ks ->
+           [ ( (match failed_keys with (_, _, p) :: _ -> p | [] -> { line = 1; col = 1 }),
+               Printf.sprintf "and %d more key%s that would be proved if the one%s above were: %s" (List.length ks)
+                 (if List.length ks = 1 then "" else "s")
+                 (if List.length failed_keys - List.length ks = 1 then "" else "s")
+                 (String.concat ", " (List.map key_text ks)) ) ])
     @ List.filter_map
         (fun (a, chk, p) ->
           if chk || List.mem a proved_answers then None
@@ -2844,15 +6640,20 @@ let compile ?(file = "") (src : string) : program =
                 let why = answer_why a in
                 (* a confirmed example (it ends a line) already says what the case is *)
                 let confirmed = String.length why > 0 && why.[String.length why - 1] = '\n' in
-                Printf.sprintf "cannot prove %s%s%s" (answer_text a) why
+                Printf.sprintf "cannot prove %s%s%s%s" (answer_text a) why
                   (if gave || (confirmed && answer_parts a = []) then ""
-                   else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ()) ))
+                   else hint ~outcome:(answer_text a) (answer_parts a) ^ inference_note ())
+                  (if src = "request" && List.exists (function DRoute _ -> true | _ -> false) written then
+                     "\nWith routes, this line is not needed: each route's view, its #bad view and unrouted get an \
+                      answers of their own, proved, and together they cover every request. Drop it."
+                   else "") ))
         answers_c
   in
   (match unproved with
    | [] -> ()
    | (p, _) :: _ -> error p "%s" (String.concat "\n\n" (List.map snd unproved)));
   (* eventually: what must happen, proved with certificates (theories/Live.v) *)
+  let cs_lives = ref [] in
   let live_report =
     let lives = List.filter_map (function DEventually l -> Some l | _ -> None) decls in
     let lives = if !proving then lives else [] in
@@ -2927,6 +6728,9 @@ let compile ?(file = "") (src : string) : program =
         in
         let trig_ok r = match List.assoc_opt r rels with Some { role = RInput; cols = [ (_, TyInt) ]; _ } -> true | _ -> false in
         if not (trig_ok "tick") then error ld.lpos "eventually needs the platform's tick: declare input tick(rid: int)";
+        (match List.assoc_opt "time" rels with
+         | Some { role = RInput; cols = [ (_, TyInt); (_, TyInt) ]; _ } -> ()
+         | _ -> error ld.lpos "eventually needs the platform's time (a deadline is a time): declare input time(rid: int, ms: int)");
         if not (trig_ok ld.ltrig) then error ld.lpos "%s must be an input with one column, the tick (rid: int)" ld.ltrig;
         let lv0 =
           { C.lv_src = ld.lrel; lv_vars = names; lv_conds = conds; lv_deadline = dl; lv_trig = ld.ltrig; lv_goals = goals;
@@ -2935,7 +6739,7 @@ let compile ?(file = "") (src : string) : program =
         let conds_t = match C.trcs_all m conds with Some ts -> ts | None -> error ld.lpos "the checker cannot reason about these conditions" in
         let dl_t = match C.trc m dl with Some t -> t | None -> error ld.ldeadline.pos "the checker cannot reason about this deadline" in
         let derived r = List.exists (fun (ru : C.rule) -> ru.C.head = r) defs in
-        let start kn hs = Liveness.mk ~ats:[ ld.lrel; "tick" ] ~kn ~kn':[] ~ab:[] ~hs in
+        let start kn hs = Liveness.mk ~ats:[ ld.lrel; "tick"; "time" ] ~kn ~kn':[] ~ab:[] ~hs in
         let hs0 = List.map (fun t -> C.HL (C.LTrue t)) conds_t in
         let colname rel i =
           match List.assoc_opt rel rels with
@@ -2948,7 +6752,8 @@ let compile ?(file = "") (src : string) : program =
           | Some st ->
               let name = function
                 | C.AF (0, i) -> (match List.nth_opt names i with Some x -> clean x | None -> "?")
-                | C.AF (1, 0) -> "now"
+                | C.AF (2, 1) -> "now"
+                | C.AF (1, 0) -> "rid"
                 | C.AF (j, i) -> (match List.nth_opt st.Liveness.ats j with Some r -> Printf.sprintf "%s#%d.%s" r j (colname r i) | None -> "?")
                 | _ -> "?"
               in
@@ -2968,13 +6773,14 @@ let compile ?(file = "") (src : string) : program =
         let due, dfail =
           prove goals
             (start (C.start_kn lv0 @ [ (ld.ltrig, [ C.TA (C.AF (1, 0)) ]) ])
-               (hs0 @ [ C.HL (C.LTrue (C.TBin (C.OLe, dl_t, C.TA (C.AF (1, 0))))) ]))
+               (hs0 @ [ C.HL (C.LTrue (C.TBin (C.OLe, dl_t, C.TA (C.AF (2, 1))))) ]))
         in
         match (persist, due) with
         | Some pc, Some dc ->
             let lv = { lv0 with C.lv_persist = pc; lv_due = dc } in
             if not (timed ("eventually at line " ^ string_of_int ld.lpos.line) (fun () -> C.live_ok cdecls props prog lv)) then
               error ld.lpos "internal compiler error: the verified checker rejects the certificate for this";
+            cs_lives := (Printf.sprintf "line %d: %s" ld.lpos.line ld.ltext, lv) :: !cs_lives;
             "proved: " ^ ld.ltext
         | None, _ ->
             error ld.lpos "cannot prove this:\n    %s%s\n  (a tick before the deadline must keep %s(...) or make %s)" ld.ltext
@@ -2995,7 +6801,7 @@ let compile ?(file = "") (src : string) : program =
   let peers = List.filter_map (function DMsg (_, pc, _, _, p) -> Some (pc, p) | _ -> None) decls in
   let side =
     match peers with
-    | [] -> ""
+    | [] -> if desktop <> None then "desktop" else ""
     | (pc, _) :: _ ->
         (match List.find_opt (fun (pc', _) -> pc' <> pc) peers with
          | Some (_, p) -> error p "a program talks either to clients (it is a server) or to a server, not both"
@@ -3022,7 +6828,7 @@ let compile ?(file = "") (src : string) : program =
                   ri.cols;
                 Some (n, List.map (fun (_, t) -> core_ty t) ri.cols)
             | Some _ -> error p "only state can be shared; %s is not state" n
-            | None -> error p "unknown relation %s" n)
+            | None -> unknown_relation p n)
         | _ -> None)
       decls
   in
@@ -3045,7 +6851,7 @@ let compile ?(file = "") (src : string) : program =
                     error p "the viewer %s must have the columns (conn: int, %s: %s), naming a connection and what it sees"
                       v col (show_sty t))
             | Some _ -> error p "the viewer %s must be state" v
-            | None -> error p "unknown relation %s" v);
+            | None -> unknown_relation p v);
             Some (n, (v, i))
         | _ -> None)
       decls
@@ -3056,19 +6862,38 @@ let compile ?(file = "") (src : string) : program =
       decls
   in
   let pspec, part_report = partitioning decls rels rules prog in
-  { prog; init; pspec; part_report; rels; keys = runtime_keys; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report;
+  let core_spec =
+    { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
+      cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
+  in
+  let caps =
+    List.filter_map
+      (function
+        | DLimit (r, n, p) -> (
+            match List.assoc_opt r rels with
+            | Some { role = RState; _ } -> Some (r, n)
+            | Some _ -> error p "limit %s: only a state relation has a limit" r
+            | None -> error p "limit %s: there is no relation %s" r r)
+        | _ -> None)
+      decls
+  in
+  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
     externs = List.map (fun (n, (cmd, _)) -> (n, cmd)) externs;
     ports_out = List.filter_map (fun (r, inc, port, _) -> if inc then None else Some (r, port)) ports;
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
-    exts; contracts; contract_report = List.map fst contract_decls;
+    exts; jsons; contracts; contract_report = List.map fst contract_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
+    desktop;
+    terminal;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
-    nets; egress_report }
+    nets; egress_report; enums = c.enums;
+    nominal_tys = List.map (fun (n, (b, _)) -> (n, b)) !nominals; union_tys = !unions;
+    stored = List.filter_map (function DStored (r, t, _) -> Some (r, t) | _ -> None) decls; stored_keys }
 
 (* A server and the client program it serves must agree on every message:
    what one sends, the other receives, with the same field types. *)

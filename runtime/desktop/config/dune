@@ -1,0 +1,4 @@
+(executable
+ (name discover)
+ (enabled_if (= %{env:OL_DESKTOP=0} 1))
+ (libraries unix))

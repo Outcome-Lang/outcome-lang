@@ -19,7 +19,23 @@
       columns, are the same in both runs.
 
     Termination-insensitive, as usual: the theorems are about ticks that
-    finish ([Termination.tick_terminates] says they do, given enough fuel). *)
+    finish ([Termination.tick_terminates] says they do, given enough fuel).
+
+    What the theorems do not cover:
+    - Ticks that do not commit. [run] is a run in which every tick succeeds
+      and its next state is kept. Outside [--sandbox], the runtime rolls a
+      tick back (keeps the old state, sends nothing) when a checked outcome
+      fails, when it runs out of fuel, or on a storage error; whether that
+      happens can depend on secrets, and so can every later tick, which then
+      starts from a different state. The guarantee is for [--sandbox], where
+      fuel is unlimited and checked outcomes and ports are banned, and where
+      a tick that cannot be stored stops the server instead of being dropped:
+      every tick it answers commits. (Whether and when a sandboxed server
+      stops is outside the theorem, as is how long a tick takes.)
+    - Other starting states. [flow_check_sound] starts both runs from the
+      program's initial facts. A state carried over from an earlier program,
+      or from before a change of contract, is not covered: facts it holds
+      may have been computed under other labels. *)
 
 From Stdlib Require Import String List Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics.
@@ -161,6 +177,7 @@ Definition lit_rel_l (ok : string -> bool) (l1 l2 : literal) : bool :=
   | LNeg x ps, LNeg y qs => String.eqb x y && pats_rel ok ps qs
   | LBind x e, LBind y e' => String.eqb x y && expr_rel ok e e'
   | LGuard e, LGuard e' => expr_rel ok e e'
+  | LIn x e, LIn y e' => String.eqb x y && expr_rel ok e e'
   | _, _ => false
   end.
 
@@ -296,6 +313,9 @@ Fixpoint body_flow (ok : string -> bool) (L : labeling) (Lv : list (string * boo
           if lrow lx && neg_flow ok (lcols lx) Lv ps then body_flow ok L Lv ls' else None
       | LBind x e => body_flow ok L ((x, low_e ok Lv e) :: Lv) ls'
       | LGuard e => if low_e ok Lv e then body_flow ok L Lv ls' else None
+      (* how many solutions there are, and their values, come from the list:
+         like a guard's condition, it must be public *)
+      | LIn x e => if low_e ok Lv e then body_flow ok L ((x, true) :: Lv) ls' else None
       end
   end.
 
@@ -573,7 +593,7 @@ Proof.
   intros ok L ls1. induction ls1 as [|l ls IH]; intros ls2 Lv H; destruct ls2 as [|l2 ls2]; simpl in *;
     try discriminate; auto.
   apply andb_true_iff in H as [Hl Hls].
-  destruct l as [x ps | x ps | x e | e], l2 as [y qs | y qs | y e' | e']; simpl in *; try discriminate.
+  destruct l as [x ps | x ps | x e | e | x e], l2 as [y qs | y qs | y e' | e' | y e']; simpl in *; try discriminate.
   - apply andb_true_iff in Hl as [Hx Hp]. apply String.eqb_eq in Hx. subst y.
     rewrite (pats_flow_rel ok ps qs), (atom_lab_rel ok (plab_of L x) ps qs) by auto.
     destruct (lrow (atom_lab ok (plab_of L x) qs)); auto.
@@ -584,6 +604,8 @@ Proof.
   - apply andb_true_iff in Hl as [Hx He]. apply String.eqb_eq in Hx. subst y.
     rewrite (low_e_rel ok e e') by auto. auto.
   - rewrite (low_e_rel ok e e') by auto. destruct (low_e ok Lv e'); auto.
+  - apply andb_true_iff in Hl as [Hx He]. apply String.eqb_eq in Hx. subst y.
+    rewrite (low_e_rel ok e e') by auto. destruct (low_e ok Lv e'); auto.
 Qed.
 
 Lemma args_flow_rel : forall ok es1 es2 cs Lv,
@@ -921,7 +943,7 @@ Proof.
       by (intros x ps H; apply (Hpos x ps); right; exact H).
     assert (Hneg' : forall x ps, In (LNeg x ps) ls -> vsub_on L x (in_db d2) (in_db d1))
       by (intros x ps H; apply (Hneg x ps); right; exact H).
-    destruct l as [x ps | x ps | x e | e]; destruct l2 as [y qs | y qs | y e' | e'];
+    destruct l as [x ps | x ps | x e | e | x e]; destruct l2 as [y qs | y qs | y e' | e' | y e'];
       simpl in Hl; try discriminate.
     + (* a positive atom: the matching fact of the second run is of the same
          element, so it agrees on what the atom reads *)
@@ -1009,6 +1031,26 @@ Proof.
       destruct (IH ls2 G G' Lv Lv' d1 d2 E1 E2 E1' Hc Hr Hf Hwf Hd1 HE Hd HA HD1 HD2 Hpos' Hneg' Hin)
         as [E2' [Hin2 Hrest]].
       exists E2'. split; auto. simpl. rewrite <- Hev. exact Hin2.
+    + (* an element of a list: the list is public, so it is the same in both
+         runs, and so is each element *)
+      apply andb_true_iff in Hl as [Hxy He]. apply String.eqb_eq in Hxy; subst y.
+      simpl in Hc, Hf, Hin.
+      destruct (lookup G x) eqn:HGx; try discriminate.
+      destruct (typeof G e') as [t0|] eqn:Ht; try discriminate.
+      destruct t0 as [| | | | ? ? | ? ? | t]; try discriminate.
+      destruct (low_e ok Lv e) eqn:Hlow; try discriminate.
+      pose proof (low_eval ok e e' Lv E1 E2 Hlow He HA) as Hev.
+      destruct (eval E1 e) as [lv|] eqn:Hv1; [| contradiction].
+      apply in_flat_map in Hin as [v [Hvin Hin]].
+      destruct (eval_sound e' G E2 (TList t) Ht HE) as [lv2 [Hv2 Hvt]].
+      assert (Hl2 : lv2 = lv) by congruence. subst lv2.
+      destruct (IH ls2 ((x, t) :: G) G' ((x, true) :: Lv) Lv' d1 d2 ((x, v) :: E1)
+                 ((x, v) :: E2) E1' Hc Hr Hf Hwf Hd1) as [E2' [Hin2 Hrest]]; auto.
+      * apply env_ok_cons; auto. eapply elems_typed; eauto.
+      * apply agreeL_cons; auto.
+      * apply domL_cons; auto.
+      * apply domL_cons; auto.
+      * exists E2'. split; auto. simpl. rewrite Hv2. apply in_flat_map. exists v. split; auto.
 Qed.
 
 Lemma args_ni : forall ok es1 es2 cs Lv E1 E2 vs1 vs2,
@@ -1446,7 +1488,7 @@ Proof.
   unfold prog_rel in Hrel. apply andb_true_iff in Hrel as [Hrel Hnr].
   apply andb_true_iff in Hrel as [_ Hsr].
   unfold flow_ok in Hflow. apply andb_true_iff in Hflow as [Hfs Hfn]. apply andb_true_iff in Hfs as [Hwf Hfs].
-  unfold tick in Ht1, Ht2.
+  rewrite tick_eq in Ht1, Ht2.
   destruct (run_strata fuel1 (strata p1) (add_facts inp1 st1)) as [m1|] eqn:Hr1; try discriminate.
   destruct (run_strata fuel2 (strata p2) (add_facts inp2 st2)) as [m2|] eqn:Hr2; try discriminate.
   inversion Ht1; inversion Ht2; subst; clear Ht1 Ht2.

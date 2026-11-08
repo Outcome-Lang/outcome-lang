@@ -1,8 +1,17 @@
 (executables
- (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof)
- (modules :standard \ parload parcpu parcheck)
+ (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
+ (modules :standard \ parload parcpu parcheck fzprof tbench)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix digestif.c))
+ (libraries ollang olc unix girrt gir_hook digestif.c))
+
+; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
+; generated code for it (linked whole, so a plugin finds what it uses)
+(executable
+ (name fzprof)
+ (modules fzprof)
+ (ocamlopt_flags (:standard -O3))
+ (link_flags (-linkall))
+ (libraries ollang olc unix girrt gir_hook dynlink))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)
@@ -11,4 +20,28 @@
  (modules parload parcpu parcheck)
  (enabled_if (>= %{ocaml_version} 5.0))
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix digestif.c))
+ (libraries ollang olc unix girrt gir_hook digestif.c))
+
+; The suite programs' generated modules (research_notes/codegen.md), printed
+; with the runtime pasted in (olgen --rt: inlinable under dune's dev profile),
+; by olgen from the proved generator's output. The .ol files are outside the
+; dune project, so they are read by path (relative to _build/default/bench).
+(rule
+ (targets gen_app.ml)
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/app.ol %{targets})))
+
+(rule
+ (targets gen_reach.ml)
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/reach.ol %{targets})))
+
+(rule
+ (targets gen_report.ml)
+ (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/report.ol %{targets})))
+
+; terminol's ticks as ol-desktop runs them (tbench.ml), with a high-resolution clock
+(executable
+ (name tbench)
+ (modules tbench)
+ (foreign_stubs (language c) (names tbench_clock))
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc olart unix))

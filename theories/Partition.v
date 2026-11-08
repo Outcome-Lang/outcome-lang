@@ -440,7 +440,7 @@ Lemma lit_transfer : forall sp pi P Q s l,
   (forall x ps vs, l = LNeg x ps -> kept sp pi (x, vs) -> Q (x, vs) -> P (x, vs)) ->
   holds P s l -> holds Q s l.
 Proof.
-  intros sp pi P Q s l Hk Hpos Hneg H. destruct l as [x ps | x ps | y e | e]; simpl in *; auto.
+  intros sp pi P Q s l Hk Hpos Hneg H. destruct l as [x ps | x ps | y e | e | y e]; simpl in *; auto.
   - destruct H as [ws [Hw Hm]]. exists ws. split; [| exact Hm].
     eapply Hpos; [reflexivity | eapply Hk; [reflexivity | exact Hm] | exact Hw].
   - intros [ws [Hw Hm]]. apply H. exists ws. split; [| exact Hm].
@@ -693,7 +693,7 @@ Theorem tick_part : forall sp pi fuel p inp st1 st2 st1' out1 st2' out2,
   (forall f, kept sp pi f -> proj_head sp p (fst f) = false -> (In f out1 <-> In f out2)).
 Proof.
   intros sp pi fuel p inp st1 st2 st1' out1 st2' out2 Hwf Hloc Hs1 Hs2 Hst Ht1 Ht2.
-  unfold tick in Ht1, Ht2.
+  rewrite tick_eq in Ht1, Ht2.
   destruct (run_strata fuel (strata p) (add_facts inp st1)) as [d1|] eqn:Hr1; [| discriminate].
   destruct (run_strata fuel (strata p) (add_facts inp st2)) as [d2|] eqn:Hr2; [| discriminate].
   inversion Ht1; subst. inversion Ht2; subst.
@@ -848,7 +848,7 @@ Lemma check_body_ext : forall D ls G G', check_body D G ls = Some G' -> ctx_ext 
 Proof.
   intros D. induction ls as [|l ls IH]; intros G G' H; simpl in H.
   - inversion H; subst. intros x t Hx. exact Hx.
-  - destruct l as [r ps | r ps | x e | e].
+  - destruct l as [r ps | r ps | x e | e | x e].
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_pats G ps ts) as [G1|] eqn:Hp; [| discriminate].
       destruct (check_pats_ext _ _ _ _ Hp) as [He _]. intros y t Hy. apply (IH G1 G' H), He, Hy.
@@ -858,6 +858,10 @@ Proof.
       intros y ty Hy. apply (IH _ G' H). simpl. destruct (String.eqb y x) eqn:E; [| exact Hy].
       apply String.eqb_eq in E. subst. congruence.
     + destruct (typeof G e) as [[]|]; try discriminate. apply (IH G G' H).
+    + destruct (lookup G x) eqn:Hx; [discriminate |].
+      destruct (typeof G e) as [[| | | | ? ? | ? ? | t]|]; try discriminate.
+      intros y ty Hy. apply (IH _ G' H). simpl. destruct (String.eqb y x) eqn:E; [| exact Hy].
+      apply String.eqb_eq in E. subst. congruence.
 Qed.
 
 Lemma check_body_bound : forall D ls G G', check_body D G ls = Some G' ->
@@ -865,7 +869,7 @@ Lemma check_body_bound : forall D ls G G', check_body D G ls = Some G' ->
 Proof.
   intros D. induction ls as [|l0 ls IH]; intros G G' H l y ps Hl Ha x Hx; [destruct Hl |]. simpl in H.
   destruct Hl as [<- | Hl].
-  - destruct l0 as [r qs | r qs | z e | e]; simpl in Ha; inversion Ha; subst.
+  - destruct l0 as [r qs | r qs | z e | e | z e]; simpl in Ha; inversion Ha; subst.
     + destruct (cols D y) as [ts|]; [| discriminate].
       destruct (check_pats G ps ts) as [G1|] eqn:Hp; [| discriminate].
       destruct (check_pats_ext _ _ _ _ Hp) as [_ Hv]. specialize (Hv x Hx).
@@ -876,13 +880,15 @@ Proof.
       pose proof (check_neg_bound _ _ _ Hn x Hx) as Hb.
       destruct (lookup G x) as [t|] eqn:Hlx; [| contradiction].
       rewrite (check_body_ext _ _ _ _ H x t Hlx). discriminate.
-  - destruct l0 as [r qs | r qs | z e | e].
+  - destruct l0 as [r qs | r qs | z e | e | z e].
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_pats G qs ts) as [G1|]; [| discriminate]. eapply IH; eauto.
     + destruct (cols D r) as [ts|]; [| discriminate].
       destruct (check_neg_pats G qs ts); [| discriminate]. eapply IH; eauto.
     + destruct (lookup G z); [discriminate |]. destruct (typeof G e); [| discriminate]. eapply IH; eauto.
     + destruct (typeof G e) as [[]|]; try discriminate. eapply IH; eauto.
+    + destruct (lookup G z); [discriminate |].
+      destruct (typeof G e) as [[| | | | ? ? | ? ? | ?]|]; try discriminate. eapply IH; eauto.
 Qed.
 
 Lemma body_var_occurs : forall sp ls x, body_var sp ls = Some (Some x) ->
@@ -962,7 +968,7 @@ Definition tick_d (fuel : nat) (p : prog) (st inp : db) : option (db * (db * db)
   end.
 
 Lemma tick_tick_d : forall fuel p st inp, tick fuel p st inp = option_map snd (tick_d fuel p st inp).
-Proof. intros. unfold tick, tick_d. destruct (run_strata fuel (strata p) (add_facts inp st)); reflexivity. Qed.
+Proof. intros. rewrite tick_eq. unfold tick_d. destruct (run_strata fuel (strata p) (add_facts inp st)); reflexivity. Qed.
 
 Definition step_d (ok : db -> db -> db -> bool) (fuel : nat) (p : prog) (st inp : db) : option db * option (db * db) :=
   match tick_d fuel p st inp with
@@ -1118,7 +1124,7 @@ Qed.
 Lemma tick_out_sorted : forall fuel p st inp st' out, StronglySorted flt st ->
   tick fuel p st inp = Some (st', out) -> StronglySorted flt out.
 Proof.
-  unfold tick. intros fuel p st inp st' out Hst Ht.
+  intros fuel p st inp st' out Hst Ht. rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) (add_facts inp st)) as [d|] eqn:Hr; [| discriminate].
   inversion Ht; subst. rewrite outputs_eq. apply ssorted_filter.
   eapply run_strata_sorted; [apply add_facts_sorted, Hst | exact Hr].

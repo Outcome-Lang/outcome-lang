@@ -6,6 +6,7 @@
 // constants, and every other expression is bound to a fresh variable first
 // (shown as "an expression"). The rules here are made the same way.
 
+import { BodyLit, alternatives } from "./formulas";
 import { Decl, Expr, RuleDecl, Span, showTy } from "./ast";
 import type { RelInfo } from "./check";
 
@@ -56,13 +57,23 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
   const out: CoreRule[] = [];
   for (const d of rules) {
     if (!rels.has(d.head.name.name)) continue;
+    // a body with || is one rule per alternative, as the compiler makes them (formulas.ts);
+    // a not of a group is read here as its facts, negated
+    const isRel = (f: string) => rels.has(f);
+    let alts: BodyLit[][];
+    try {
+      alts = alternatives(d.body, isRel, () => { throw new Error("not a formula the compiler accepts"); });
+    } catch {
+      alts = [d.body];
+    }
+    for (const alt of alts) {
     const body: Atom[] = [];
     const atom = (rel: string, args: Expr[], neg: boolean) => {
       const pats = args.map((a): Pat => {
         switch (a.k) {
           case "wild": return { k: "wild" };
           case "var": return { k: "var", x: a.name };
-          case "int": return { k: "const", shown: String(a.n) };
+          case "int": return { k: "const", shown: a.text ?? String(a.n) };
           case "bool": return { k: "const", shown: String(a.b) };
           case "unit": return { k: "const", shown: "()" };
           case "str": return { k: "const", shown: ocamlString(a.s) };
@@ -71,10 +82,14 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
       });
       body.push({ rel, pats, neg });
     };
-    for (const l of d.body) {
-      if (l.l === "not") atom(l.rel.name, l.args, true);
-      else if (l.l === "expr" && l.e.k === "call" && rels.has(l.e.f.name)) atom(l.e.f.name, l.e.args, false);
-    }
+    const walk = (lits: BodyLit[], neg: boolean): void => {
+      for (const l of lits) {
+        if (l.l === "notall") l.alts.forEach((a) => walk(a, true));
+        else if (l.l === "not") atom(l.rel.name, l.args, true);
+        else if (l.l === "expr" && l.e.k === "call" && isRel(l.e.f.name)) atom(l.e.f.name, l.e.args, neg);
+      }
+    };
+    walk(alt, false);
     out.push({
       head: d.head.name.name,
       headVars: d.head.args.map((a) => (a.k === "var" ? a.name : undefined)),
@@ -83,6 +98,7 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
       body,
       decl: d,
     });
+    }
   }
   return out;
 }
@@ -150,29 +166,29 @@ function crossReason(spec: Spec, rels: Map<string, RelInfo>, r: CoreRule): strin
 export function partitionError(decls: Decl[], rules: RuleDecl[], rels: Map<string, RelInfo>, src: string): PartError | undefined {
   const parts = decls.filter((d): d is Decl & { d: "partition" } => d.d === "partition");
   if (parts.length === 0) return undefined;
-  if (parts.length > 1)
-    return {
-      pos: parts[1].pos, span: { start: parts[1].start, end: parts[1].start + "partition".length },
-      message: "only one partition declaration is allowed: list every partitioned relation in it",
-    };
-  const { rels: names, col } = parts[0];
+  // Several declarations partition independent groups of relations (lobbies by
+  // lobby, players by player); they share one spec.
+  const allNames = parts.flatMap((p) => p.rels);
   const spec: Spec = new Map();
-  let first: { rel: string; ty: RelInfo["cols"][number]["ty"] } | undefined;
-  for (const q of names) {
-    const n = q.name;
-    const err = (message: string): PartError => ({ pos: q.start, span: q, message });
-    if (names.filter((m) => m.name === n).length > 1) return err(`${n} is named twice`);
-    const ri = rels.get(n);
-    if (!ri) return err(`unknown relation ${n}`);
-    if (ri.role !== "state") return err(`only state relations are partitioned; ${n} is not state (views and outputs follow from their rules)`);
-    const i = ri.cols.findIndex((c) => c.name.name === col.name);
-    if (i < 0) return err(`${n} has no column ${col.name} to partition it by`);
-    const t = ri.cols[i].ty;
-    if (!first) first = { rel: n, ty: t };
-    else if (showTy(t) !== showTy(first.ty))
-      return err(`${n}'s column ${col.name} is ${showTy(t)}, but ${first.rel}'s is ${showTy(first.ty)}: a partition column has one type`);
-    spec.set(n, i);
+  for (const { rels: names, col } of parts) {
+    let first: { rel: string; ty: RelInfo["cols"][number]["ty"] } | undefined;
+    for (const q of names) {
+      const n = q.name;
+      const err = (message: string): PartError => ({ pos: q.start, span: q, message });
+      if (allNames.filter((m) => m.name === n).length > 1) return err(`${n} is named twice (in partition declarations)`);
+      const ri = rels.get(n);
+      if (!ri) return err(`unknown relation ${n}: declare it first, e.g. view ${n}(rid: int, x: str)`);
+      if (ri.role !== "state") return err(`only state relations are partitioned; ${n} is not state (views and outputs follow from their rules)`);
+      const i = ri.cols.findIndex((c) => c.name.name === col.name);
+      if (i < 0) return err(`${n} has no column ${col.name} to partition it by`);
+      const t = ri.cols[i].ty;
+      if (!first) first = { rel: n, ty: t };
+      else if (showTy(t) !== showTy(first.ty))
+        return err(`${n}'s column ${col.name} is ${showTy(t)}, but ${first.rel}'s is ${showTy(first.ty)}: the relations of one partition declaration have one partition type`);
+      spec.set(n, i);
+    }
   }
+  const col = { name: parts.map((p) => p.col.name).join(" / ") };
   const core = coreRules(rules, rels);
   // views and outputs that follow the partitioned relations
   const derived = [...rels.values()].filter((ri) => ri.role === "view" || ri.role === "output").map((ri) => ri.name.name);

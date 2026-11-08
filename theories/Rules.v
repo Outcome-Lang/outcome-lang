@@ -18,7 +18,18 @@ Inductive literal : Type :=
 | LPos (r : rel) (ps : list pat)     (* R(p1, ..., pn): joins and binds *)
 | LNeg (r : rel) (ps : list pat)     (* not R(p1, ..., pn) *)
 | LBind (x : string) (e : expr)      (* x = e *)
-| LGuard (e : expr).                 (* guard e *)
+| LGuard (e : expr)                  (* guard e *)
+| LIn (x : string) (e : expr).       (* x in e: one solution per element of the list e *)
+
+(** The elements of a list value, in order. *)
+Fixpoint elems (v : value) : list value :=
+  match v with VCons h t => h :: elems t | _ => [] end.
+
+Lemma elems_typed : forall l t v, check_value l (TList t) = true -> In v (elems l) -> check_value v t = true.
+Proof.
+  induction l as [| | | | | | | | h IHh tl IHtl]; intros t v Hl Hin; simpl in *; try contradiction; try discriminate.
+  apply andb_true_iff in Hl as [Hh Ht]. destruct Hin as [<- | Hin]; [exact Hh | eapply IHtl; eauto].
+Qed.
 
 Inductive when : Type := Now | Next.
 
@@ -141,6 +152,11 @@ Fixpoint check_body (D : list reldecl) (G : ctx) (ls : list literal) : option ct
           | Some TBool => check_body D G ls'
           | _ => None
           end
+      | LIn x e =>
+          match lookup G x, typeof G e with
+          | None, Some (TList t) => check_body D ((x, t) :: G) ls'
+          | _, _ => None
+          end
       end
   end.
 
@@ -207,7 +223,7 @@ Definition copy_arg (e : expr) : bool :=
   match e with EVar _ | EConst _ _ => true | _ => false end.
 
 Definition is_bind (l : literal) : bool :=
-  match l with LBind _ _ => true | _ => false end.
+  match l with LBind _ _ | LIn _ _ => true | _ => false end.
 
 (** Aggregating rules count as value-creating: like negation, they need their
     whole input to be final, so they may only read earlier strata. *)
@@ -288,6 +304,11 @@ Fixpoint eval_body (d : db) (ls : list literal) (E : env) : list env :=
           | Some (VBool true) => eval_body d ls' E
           | _ => []
           end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body d ls' ((x, v) :: E)) (elems l)
+          | None => []
+          end
       end
   end.
 
@@ -301,27 +322,51 @@ Fixpoint eval_exprs (E : env) (es : list expr) : option (list value) :=
       end
   end.
 
-(** ** First-column join indexes
+(** Filtering facts by relation (and a per-fact test [q]). Facts of one
+    relation sit next to each other in a database, so the test on the relation
+    is redone only when the relation name changes ([Safety.filter_rel_eq]
+    shows this is plain [filter]). *)
+Fixpoint filter_rel_go (p : rel -> bool) (q : fact -> bool) (last : rel) (b : bool) (d : db) : db :=
+  match d with
+  | [] => []
+  | f :: d' =>
+      let b' := if String.eqb (fst f) last then b else p (fst f) in
+      if b' && q f then f :: filter_rel_go p q (fst f) b' d' else filter_rel_go p q (fst f) b' d'
+  end.
 
-    A positive literal whose first argument is already bound only needs the
-    facts with that first value: they are looked up in a verified AVL map
-    instead of scanning the database. [Safety.sols_iff] shows the solutions
-    are exactly the same. *)
+Definition filter_rel (p : rel -> bool) (q : fact -> bool) (d : db) : db :=
+  match d with
+  | [] => []
+  | f :: _ => filter_rel_go p q (fst f) (p (fst f)) d
+  end.
+
+(** ** Join indexes
+
+    A positive or negated literal whose first argument is already bound only
+    needs the facts of its relation with that first value; one with nothing
+    bound only needs the facts of its relation. Both are looked up in
+    verified search trees instead of scanning the whole database.
+    [Safety.sols_iff] shows the solutions are exactly the same. *)
 
 Definition first_key (f : fact) : value :=
   VPair (VStr (fst f)) (match snd f with v :: _ => v | [] => VUnit end).
 
+(** The key of a fact's relation slice. *)
+Definition rel_key (f : fact) : value := VStr (fst f).
+
 Definition getl (o : option (list fact)) : list fact :=
   match o with Some l => l | None => [] end.
 
-(** ** Join indexes
+(** *** Keyed indexes
 
-    An index maps a key (relation, first argument) to the facts with that key.
-    Databases are sorted, so facts with one key sit together and keys come in
-    increasing order: the index is built in one pass by cutting the facts into
-    runs of equal keys and laying the runs out as a balanced search tree.
-    Unsorted input (never produced by the evaluator, but allowed) falls back to
-    a plain list of runs. [Safety.build_index_spec] gives the meaning. *)
+    A keyed index maps a key (computed from each fact by a key function) to
+    the facts with that key. Databases are sorted (by relation first), so for
+    both keys used here, [first_key] and [rel_key], facts with one key sit
+    together and keys come in increasing order: the index is built in one
+    pass by cutting the facts into runs of equal keys and laying the runs out
+    as a balanced search tree. Unsorted input (never produced by the
+    evaluator, but allowed) falls back to a plain list of runs.
+    [Safety.build_kindex_spec] gives the meaning. *)
 
 Inductive ixt : Type :=
 | IxLeaf
@@ -350,7 +395,7 @@ Fixpoint ixt_mk (fuel n : nat) (l : list (value * list fact)) : ixt * list (valu
       match n with
       | O => (IxLeaf, l)
       | S _ =>
-          let nl := Nat.div n 2 in
+          let nl := Nat.div2 n in
           let (lt, rest) := ixt_mk f nl l in
           match rest with
           | [] => (lt, [])
@@ -361,17 +406,17 @@ Fixpoint ixt_mk (fuel n : nat) (l : list (value * list fact)) : ixt * list (valu
   end.
 
 (** Runs of adjacent facts with equal keys. *)
-Fixpoint key_runs (d : db) : list (value * list fact) :=
+Fixpoint key_runs (key : fact -> value) (d : db) : list (value * list fact) :=
   match d with
   | [] => []
   | f :: d' =>
-      match key_runs d' with
+      match key_runs key d' with
       | (k, fs) :: rs =>
-          match value_cmp (first_key f) k with
+          match value_cmp (key f) k with
           | Eq => (k, f :: fs) :: rs
-          | _ => (first_key f, [f]) :: (k, fs) :: rs
+          | _ => (key f, [f]) :: (k, fs) :: rs
           end
-      | [] => [(first_key f, [f])]
+      | [] => [(key f, [f])]
       end
   end.
 
@@ -382,22 +427,178 @@ Fixpoint keys_sorted (l : list (value * list fact)) : bool :=
   | _ => true
   end.
 
-Inductive index : Type :=
+Inductive kindex : Type :=
 | IxTree (t : ixt) (rest : list (value * list fact))
-| IxRuns (l : list (value * list fact)).
+| IxRuns (l : list (value * list fact))
+(* a first-key index, and indexes keyed by other columns ([cols_key]) *)
+| IxCols (base : kindex) (more : list (list nat * kindex)).
 
-Definition build_index (d : db) : index :=
-  let rs := key_runs d in
+Definition build_kindex (key : fact -> value) (d : db) : kindex :=
+  let rs := key_runs key d in
   if keys_sorted rs then
     let n := length rs in
     let (t, rest) := ixt_mk n n rs in IxTree t rest
   else IxRuns rs.
 
-Definition ix_find (k : value) (ix : index) : list fact :=
+Fixpoint kix_find (k : value) (ix : kindex) : list fact :=
   match ix with
   | IxTree t rest => ixt_find k t ++ runs_find k rest
   | IxRuns l => runs_find k l
+  | IxCols b _ => kix_find k b
   end.
+
+(** *** Indexes by columns
+
+    A fact's values at some positions, with its relation, as one key. A
+    lookup whose pattern has those positions bound finds just the facts
+    with those values (a fact's first value alone is the first key, which
+    every index has). *)
+
+Definition cols_key (cs : list nat) (f : fact) : value :=
+  VPair (VStr (fst f)) (list_to_value (map (fun i => nth i (snd f) VUnit) cs)).
+
+Fixpoint cols_assoc (cs : list nat) (l : list (list nat * kindex)) : option kindex :=
+  match l with
+  | [] => None
+  | (cs', t) :: l' => if list_eq_dec Nat.eq_dec cs cs' then Some t else cols_assoc cs l'
+  end.
+
+Definition kix_cols (cs : list nat) (ix : kindex) : option kindex :=
+  match ix with IxCols _ more => cols_assoc cs more | _ => None end.
+
+(** The facts cut into runs of one key at [cs]. Indexes are by the first
+    columns ([0; 1; ...]), so a relation's facts, sorted, have their keys in
+    order and the runs make a search tree in one pass (any columns would
+    do, more slowly: [build_kindex] then keeps a list of runs). *)
+Definition build_cols (cs : list nat) (fs : list fact) : kindex := build_kindex (cols_key cs) fs.
+
+(** How many of the positions [is] are [i], [i + 1], ... in order. *)
+Fixpoint prefix_len (is : list nat) (i : nat) : nat :=
+  match is with
+  | j :: is' => if Nat.eqb j i then S (prefix_len is' (S i)) else 0
+  | [] => 0
+  end.
+
+Definition add_cols (cs : list nat) (t : kindex) (ix : kindex) : kindex :=
+  match ix with
+  | IxCols b more => IxCols b ((cs, t) :: more)
+  | _ => IxCols ix [(cs, t)]
+  end.
+
+(** *** Relation maps
+
+    A relation map takes each relation [r] (as the key [VStr r], in a verified
+    AVL map ordered by [Order.rk_cmp]: names by length first, so most
+    comparisons in a lookup do not read the names' characters) to its facts
+    and, once some rule needs it, their first-key index. *)
+
+Definition rentry : Type := (list fact * option kindex)%type.
+Definition rmap : Type := RMap.t rentry.
+
+Definition rm_get (m : rmap) (k : value) : list fact :=
+  match RMap.find k m with Some e => fst e | None => [] end.
+
+(** The facts with first key [k]: through the relation's first-key index
+    when it has one, else by a scan of its facts. *)
+Definition rm_first (m : rmap) (k : value) : list fact :=
+  match k with
+  | VPair rk _ =>
+      match RMap.find rk m with
+      | Some (_, Some ki) => kix_find k ki
+      | Some (fs, None) => filter (fun f => value_eqb (first_key f) k) fs
+      | None => []
+      end
+  | _ => []
+  end.
+
+(** Adds a run of facts under a key (no copy when the key is new). *)
+Definition rm_put (m : rmap) (kr : value * list fact) : rmap :=
+  RMap.add (fst kr) (match rm_get m (fst kr) with [] => snd kr | old => snd kr ++ old end, None) m.
+
+Definition build_rmap (d : db) : rmap := fold_left rm_put (key_runs rel_key d) (RMap.empty rentry).
+
+(** Builds the first-key index of relation [r] if it has none yet. *)
+Definition rm_index1 (m : rmap) (r : rel) : rmap :=
+  match RMap.find (VStr r) m with
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (build_kindex first_key fs)) m
+  | _ => m
+  end.
+
+Definition rm_index (rels : list rel) (m : rmap) : rmap := fold_left rm_index1 rels m.
+
+(** An index of relation [r] by columns [cs] (with its first-key index). *)
+Fixpoint ixt_size (t : ixt) : nat :=
+  match t with IxLeaf => 0 | IxNode l _ _ r => S (ixt_size l + ixt_size r) end.
+
+(** How many runs a first-key index has. *)
+Fixpoint kix_runs (ix : kindex) : nat :=
+  match ix with
+  | IxTree t rest => ixt_size t + length rest
+  | IxRuns l => length l
+  | IxCols b _ => kix_runs b
+  end.
+
+(** An index by more columns pays when the first key's runs are long (more
+    than ten facts each, on average). It is decided when the first-key index
+    is built ([rm_index_cols1] on a relation without one): counting then adds
+    a pass to one that builds the index anyway, and an index built already
+    is left as it is. (renderer-ivm had six, and decided again on every
+    stratum: a server whose relations change every tick paid for the
+    counting on every stratum and the building on every change, Friendzi's
+    ticks about 30% slower. Measured on olr and Friendzi: six costs Friendzi
+    about 15%, ten about 1%, sixteen about 1% but olr gains less.) *)
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (10 * kix_runs ix) (length fs).
+
+(** A relation's index, with its index by [cs] when that pays. *)
+Definition cols_entry (cs : list nat) (fs : list fact) (ix : kindex) : kindex :=
+  if cols_pay fs ix then add_cols cs (build_cols cs fs) ix else ix.
+
+Definition rm_index_cols1 (m : rmap) (rc : rel * list nat) : rmap :=
+  let (r, cs) := rc in
+  match RMap.find (VStr r) m with
+  | Some (fs, None) => RMap.add (VStr r) (fs, Some (cols_entry cs fs (build_kindex first_key fs))) m
+  | Some (_, Some _) => m
+  | None => m
+  end.
+
+Definition rm_index_cols (rcs : list (rel * list nat)) (m : rmap) : rmap := fold_left rm_index_cols1 rcs m.
+
+(** The facts of [r] whose values at [cs] are [vs]: through an index by
+    those columns when there is one, else by a scan. *)
+Definition rm_cols (m : rmap) (r : rel) (cs : list nat) (vs : list value) : list fact :=
+  let k := VPair (VStr r) (list_to_value vs) in
+  match RMap.find (VStr r) m with
+  | Some (fs, Some ix) =>
+      match kix_cols cs ix with
+      | Some t => kix_find k t
+      | None => filter (fun f => value_eqb (cols_key cs f) k) fs
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (cols_key cs f) k) fs
+  | None => []
+  end.
+
+(** Whether [r] has an index by [cs]. *)
+Definition rm_has_cols (m : rmap) (r : rel) (cs : list nat) : bool :=
+  match RMap.find (VStr r) m with
+  | Some (_, Some ix) => match kix_cols cs ix with Some _ => true | None => false end
+  | _ => false
+  end.
+
+(** *** The index of a rule or a stratum
+
+    A relation map, and the relations [ix_srels] it is right about. *)
+
+Record index : Type := mk_index {
+  ix_map : rmap;
+  ix_srels : list rel
+}.
+
+Definition build_index (rels srels : list rel) (d : db) : index :=
+  mk_index (rm_index rels (build_rmap (filter_rel (fun x => mem x srels) (fun _ => true) d))) srels.
+
+Definition ix_find (k : value) (ix : index) : list fact := rm_first (ix_map ix) k.
+
+Definition rel_find (r : rel) (ix : index) : list fact := rm_get (ix_map ix) (VStr r).
 
 Definition bound_val (E : env) (p : pat) : option value :=
   match p with PVar x => lookup E x | PConst c => Some c | PWild => None end.
@@ -409,85 +610,147 @@ Fixpoint pat_vars (ps : list pat) : list string :=
   | _ :: ps' => pat_vars ps'
   end.
 
-(** Relations worth indexing: those of positive literals whose first argument
-    is bound when they are reached. This only affects speed, not results. *)
+(** Relations worth indexing by first key: those of positive and negated
+    literals whose first argument is bound when they are reached. This only
+    affects speed, not results. *)
+Definition first_bound (bound : list string) (ps : list pat) : bool :=
+  match ps with
+  | PVar x :: _ => existsb (String.eqb x) bound
+  | PConst _ :: _ => true
+  | _ => false
+  end.
+
 Fixpoint ix_rels (bound : list string) (ls : list literal) : list rel :=
   match ls with
   | [] => []
   | LPos r ps :: ls' =>
-      let here := match ps with
-                  | PVar x :: _ => if existsb (String.eqb x) bound then [r] else []
-                  | PConst _ :: _ => [r]
-                  | _ => []
-                  end in
-      here ++ ix_rels (pat_vars ps ++ bound) ls'
+      (if first_bound bound ps then [r] else []) ++ ix_rels (pat_vars ps ++ bound) ls'
+  | LNeg r ps :: ls' =>
+      (if first_bound bound ps then [r] else []) ++ ix_rels bound ls'
   | LBind x _ :: ls' => ix_rels (x :: bound) ls'
+  | LIn x _ :: ls' => ix_rels (x :: bound) ls'
   | _ :: ls' => ix_rels bound ls'
   end.
 
-Fixpoint eval_body_ix (rels : list rel) (ix : index) (d : db)
+(** The relations a body reads (positively or negatively). *)
+Fixpoint body_rels (ls : list literal) : list rel :=
+  match ls with
+  | [] => []
+  | LPos r _ :: ls' => r :: body_rels ls'
+  | LNeg r _ :: ls' => r :: body_rels ls'
+  | _ :: ls' => body_rels ls'
+  end.
+
+(** The facts a literal on [r] with patterns [ps] has to look at: through
+    the first-key index when its first argument is bound, else the
+    relation's slice, else the whole database. *)
+(** The facts of [r] with first value [v0], from its entry: when the
+    second value is known too ([o1]) and the entry has an index by both
+    first columns, just the facts with both. *)
+(** The columns of a two-column index (a constant, built once). *)
+Definition c01 : list nat := [0; 1].
+
+Definition first2_e (e : option rentry) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  let k0 := VPair (VStr r) v0 in
+  match e with
+  | Some (_, Some ix) =>
+      match o1 with
+      | Some v1 =>
+          match kix_cols c01 ix with
+          | Some t => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find k0 ix
+          end
+      | None => kix_find k0 ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) k0) fs
+  | None => []
+  end.
+
+Definition first2 (m : rmap) (r : rel) (v0 : value) (o1 : option value) : list fact :=
+  first2_e (RMap.find (VStr r) m) r v0 o1.
+
+(** The second pattern's value, when bound. *)
+Definition second_val (E : env) (ps : list pat) : option value :=
+  match ps with _ :: p1 :: _ => bound_val E p1 | _ => None end.
+
+(** [first2_e] with the second value read only when there is an index by
+    two columns to use it ([first2_E_eq]). *)
+Definition first2_E (e : option rentry) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  match e with
+  | Some (_, Some ix) =>
+      match kix_cols c01 ix with
+      | Some t =>
+          match second_val E ps with
+          | Some v1 => kix_find (VPair (VStr r) (list_to_value [v0; v1])) t
+          | None => kix_find (VPair (VStr r) v0) ix
+          end
+      | None => kix_find (VPair (VStr r) v0) ix
+      end
+  | Some (fs, None) => filter (fun f => value_eqb (first_key f) (VPair (VStr r) v0)) fs
+  | None => []
+  end.
+
+Lemma first2_E_eq : forall e r v0 E ps, first2_E e r v0 E ps = first2_e e r v0 (second_val E ps).
+Proof.
+  intros e r v0 E ps. unfold first2_E, first2_e.
+  destruct e as [[fs [ix|]]|]; try reflexivity. destruct (kix_cols c01 ix), (second_val E ps); reflexivity.
+Qed.
+
+Definition first2M (m : rmap) (r : rel) (v0 : value) (E : env) (ps : list pat) : list fact :=
+  first2_E (RMap.find (VStr r) m) r v0 E ps.
+
+Lemma first2M_eq : forall m r v0 E ps, first2M m r v0 E ps = first2 m r v0 (second_val E ps).
+Proof. intros. unfold first2M, first2. apply first2_E_eq. Qed.
+
+Definition cands (rels srels : list rel) (ix : index) (d : db) (E : env)
+    (r : rel) (ps : list pat) : list fact :=
+  match (if mem r rels then match ps with p0 :: _ => bound_val E p0 | [] => None end else None) with
+  | Some v => first2M (ix_map ix) r v E ps
+  | None => if mem r srels then rel_find r ix else d
+  end.
+
+Fixpoint eval_body_ix (rels srels : list rel) (ix : index) (d : db)
     (ls : list literal) (E : env) : list env :=
   match ls with
   | [] => [E]
   | l :: ls' =>
       match l with
       | LPos r ps =>
-          let cands :=
-            if mem r rels then
-              match ps with
-              | p0 :: _ =>
-                  match bound_val E p0 with
-                  | Some v => ix_find (VPair (VStr r) v) ix
-                  | None => d
-                  end
-              | [] => d
-              end
-            else d in
           flat_map (fun f =>
             if String.eqb (fst f) r then
               match match_pats E ps (snd f) with
-              | Some E' => eval_body_ix rels ix d ls' E'
+              | Some E' => eval_body_ix rels srels ix d ls' E'
               | None => []
               end
-            else []) cands
+            else []) (cands rels srels ix d E r ps)
       | LNeg r ps =>
-          if existsb (matches E r ps) d then [] else eval_body_ix rels ix d ls' E
+          if existsb (matches E r ps) (cands rels srels ix d E r ps) then []
+          else eval_body_ix rels srels ix d ls' E
       | LBind x e =>
           match eval E e with
-          | Some v => eval_body_ix rels ix d ls' ((x, v) :: E)
+          | Some v => eval_body_ix rels srels ix d ls' ((x, v) :: E)
           | None => []
           end
       | LGuard e =>
           match eval E e with
-          | Some (VBool true) => eval_body_ix rels ix d ls' E
+          | Some (VBool true) => eval_body_ix rels srels ix d ls' E
           | _ => []
+          end
+      | LIn x e =>
+          match eval E e with
+          | Some l => flat_map (fun v => eval_body_ix rels srels ix d ls' ((x, v) :: E)) (elems l)
+          | None => []
           end
       end
   end.
 
-(** Filtering facts by relation (and a per-fact test [q]). Facts of one
-    relation sit next to each other in a database, so the test on the relation
-    is redone only when the relation name changes ([Safety.filter_rel_eq]
-    shows this is plain [filter]). *)
-Fixpoint filter_rel_go (p : rel -> bool) (q : fact -> bool) (last : rel) (b : bool) (d : db) : db :=
-  match d with
-  | [] => []
-  | f :: d' =>
-      let b' := if String.eqb (fst f) last then b else p (fst f) in
-      if b' && q f then f :: filter_rel_go p q (fst f) b' d' else filter_rel_go p q (fst f) b' d'
-  end.
-
-Definition filter_rel (p : rel -> bool) (q : fact -> bool) (d : db) : db :=
-  match d with
-  | [] => []
-  | f :: _ => filter_rel_go p q (fst f) (p (fst f)) d
-  end.
-
 (** The solutions of a rule's body, through an index when it has joins. *)
 Definition sols (d : db) (r : rule) : list env :=
-  match ix_rels [] (body r) with
+  match body_rels (body r) with
   | [] => eval_body d (body r) []
-  | rels => eval_body_ix rels (build_index (filter_rel (fun x => mem x rels) (fun _ => true) d)) d (body r) []
+  | srels =>
+      let rels := ix_rels [] (body r) in
+      eval_body_ix rels srels (build_index rels srels d) d (body r) []
   end.
 
 Definition apply_plain (d : db) (r : rule) : db :=
@@ -526,21 +789,60 @@ Proof.
 Qed.
 
 (** Grouping for aggregation: sort the (key, value) pairs by key with the
-    standard library's verified merge sort, then cut the result into runs of
+    merge sort below ([ksort]), then cut the result into runs of
     equal keys. *)
 Module KeyOrder <: Orders.TotalLeBool'.
   Definition t := (list value * value)%type.
-  (* compares the key lists directly: no value is built per comparison *)
+  (* compares the key lists directly: no value is built per comparison; a
+     key of one integer (the common case) is compared as an integer *)
   Definition leb (a b : t) : bool :=
-    match vals_cmp (fst a) (fst b) with Gt => false | _ => true end.
+    match fst a, fst b with
+    | [VInt x], [VInt y] => Z.leb x y
+    | ka, kb => match vals_cmp ka kb with Gt => false | _ => true end
+    end.
+  Lemma leb_spec : forall a b, leb a b = match vals_cmp (fst a) (fst b) with Gt => false | _ => true end.
+  Proof.
+    intros [ka va] [kb vb]. unfold leb. cbn [fst].
+    destruct ka as [|u ka]; [reflexivity |]. destruct u as [| | x | | | | | |]; try reflexivity. destruct ka; [| reflexivity].
+    destruct kb as [|w kb]; [reflexivity |]. destruct w as [| | y | | | | | |]; try reflexivity. destruct kb; [| reflexivity].
+    cbn [vals_cmp value_cmp]. unfold Z.leb. destruct (Z.compare x y); reflexivity.
+  Qed.
   Theorem leb_total : forall a b, leb a b = true \/ leb b a = true.
   Proof.
-    intros a b. unfold leb. rewrite !vals_cmp_enc. rewrite (value_cmp_antisym (list_to_value (fst a))).
+    intros a b. rewrite !leb_spec. rewrite !vals_cmp_enc. rewrite (value_cmp_antisym (list_to_value (fst a))).
     destruct (value_cmp (list_to_value (fst a)) (list_to_value (fst b))); auto.
   Qed.
 End KeyOrder.
 
-Module KeySort := Sort KeyOrder.
+
+(** A merge sort of (key, value) pairs by key, written out (no functor, so
+    each comparison is a direct call): passes merge neighbouring runs until
+    one is left. [Safety.ksort_perm] and [Safety.ksort_sorted] give what
+    grouping needs. *)
+Fixpoint kmerge (l1 l2 : list (list value * value)) : list (list value * value) :=
+  let fix kmerge_aux (l2 : list (list value * value)) : list (list value * value) :=
+    match l1, l2 with
+    | [], _ => l2
+    | _, [] => l1
+    | a :: l1', b :: l2' => if KeyOrder.leb a b then a :: kmerge l1' l2 else b :: kmerge_aux l2'
+    end
+  in kmerge_aux l2.
+
+Fixpoint kpairs (ls : list (list (list value * value))) : list (list (list value * value)) :=
+  match ls with
+  | a :: b :: rest => kmerge a b :: kpairs rest
+  | _ => ls
+  end.
+
+Fixpoint kall (fuel : nat) (ls : list (list (list value * value))) : list (list value * value) :=
+  match ls with
+  | [] => []
+  | [a] => a
+  | _ => match fuel with O => concat ls | S f => kall f (kpairs ls) end
+  end.
+
+Definition ksort (l : list (list value * value)) : list (list value * value) :=
+  kall (length l) (map (fun x => [x]) l).
 
 Fixpoint runs (ps : list (list value * value)) : list (list value * list value) :=
   match ps with
@@ -560,7 +862,7 @@ Definition apply_agg_ps (h : rel) (ps : list (list value * value)) : db :=
       if forallb (fun kv => vals_eqb (fst kv) k0) ps
       then [(h, k0 ++ [list_to_value (canon (map snd ps))])]
       else map (fun kvs => (h, fst kvs ++ [list_to_value (canon (snd kvs))]))
-               (runs (KeySort.sort ps))
+               (runs (ksort ps))
   end.
 
 Definition apply_agg (d : db) (r : rule) (e : expr) : db := apply_agg_ps (head r) (agg_pairs d r e).
@@ -583,15 +885,20 @@ Definition fact_eqb (a b : fact) : bool := if fact_eq_dec a b then true else fal
     already sorted (like a rule that carries a relation over unchanged) need
     no sorting at all. *)
 
-Definition fact_cmp (f g : fact) : comparison :=
+Definition fact_cmp_def (f g : fact) : comparison :=
   match str_cmp (fst f) (fst g) with Eq => vals_cmp (snd f) (snd g) | c => c end.
+
+(** [fact_cmp] is [fact_cmp_def]; the extracted code first answers [Eq]
+    for one fact compared with itself (the same object: [fact_cmp_refl]),
+    which incremental ticks do for every fact a stratum kept. *)
+Definition fact_cmp (f g : fact) : comparison := fact_cmp_def f g.
 
 (** A fact as one value; [fact_cmp] is [value_cmp] on encodings. *)
 Definition enc (f : fact) : value := VPair (VStr (fst f)) (list_to_value (snd f)).
 
 
 Lemma fact_cmp_enc : forall f g, fact_cmp f g = value_cmp (enc f) (enc g).
-Proof. intros [r a] [r' b]. unfold fact_cmp, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
+Proof. intros [r a] [r' b]. unfold fact_cmp, fact_cmp_def, enc. simpl. rewrite vals_cmp_enc. reflexivity. Qed.
 
 Lemma list_to_value_inj : forall a b, list_to_value a = list_to_value b -> a = b.
 Proof.
@@ -798,6 +1105,10 @@ Definition body_frozen (rs : list rule) (r : rule) : bool :=
 Definition stratum_ix_rels (rs : list rule) : list rel :=
   filter (frozen_rel rs) (flat_map (fun r => ix_rels [] (body r)) rs).
 
+(** The frozen relations a stratum reads: their slices are indexed. *)
+Definition stratum_rd_rels (rs : list rule) : list rel :=
+  filter (frozen_rel rs) (flat_map (fun r => body_rels (body r)) rs).
+
 (** A rule's output, from a given list of body solutions. *)
 Definition plain_of (sl : list env) (r : rule) : db :=
   flat_map (fun E =>
@@ -817,14 +1128,20 @@ Definition rule_of (sl : list env) (r : rule) : db :=
   end.
 
 Definition sols_c (rels : list rel) (ix : index) (d : db) (r : rule) : list env :=
-  match filter (fun x => mem x rels) (ix_rels [] (body r)) with
-  | [] => eval_body d (body r) []
-  | rels' => eval_body_ix rels' ix d (body r) []
+  match filter (fun x => mem x rels) (ix_rels [] (body r)),
+        filter (fun x => mem x (ix_srels ix)) (body_rels (body r)) with
+  | [], [] => eval_body d (body r) []
+  | rels', srels' => eval_body_ix rels' srels' ix d (body r) []
   end.
+
+(** A copy rule's output from the relation's slice when the index has it. *)
+Definition copy_out_ix (ix : index) (src : db) (x : rel) (n : nat) : db :=
+  if mem x (ix_srels ix) then filter (fun f => Nat.eqb (length (snd f)) n) (rel_find x ix)
+  else copy_out src x n.
 
 Definition fast_out (rels : list rel) (ix : index) (src : db) (r : rule) : db :=
   match copy_of r with
-  | Some (x, n) => copy_out src x n
+  | Some (x, n) => copy_out_ix ix src x n
   | None => rule_of (sols_c rels ix src r) r
   end.
 
@@ -906,7 +1223,7 @@ Fixpoint sat_split (fuel : nat) (rels : list rel) (ix : index) (rs : list rule)
 
 Definition saturate (fuel : nat) (rs : list rule) (d : db) : option db :=
   let rels := stratum_ix_rels rs in
-  let ix := build_index (filter_rel (fun x => mem x rels) (fun _ => true) d) in
+  let ix := build_index rels (stratum_rd_rels rs) d in
   if reads_own rs then
     (* Only recursive strata run more than one round and need the frozen facts. *)
     if sorted_b d then
@@ -925,6 +1242,86 @@ Fixpoint run_strata (fuel : nat) (ss : list (list rule)) (d : db) : option db :=
       end
   end.
 
+(** ** Strata over a relation map
+
+    Most strata read no relation they define: one round of their rules
+    reaches the fixpoint, and every relation they read is final. Such strata
+    are evaluated against a relation map of the whole database, kept up to
+    date by adding each stratum's new facts, instead of an index rebuilt from
+    the whole database for every stratum. Their new facts are kept aside and
+    merged into the database once, after the last stratum (or before a
+    recursive stratum, which runs through [saturate]).
+    [Safety.run_strata_p_spec] shows this computes exactly [run_strata]. *)
+
+(** Adds a sorted run of facts under a key, merged with the facts already there. *)
+Definition rm_merge (m : rmap) (kr : value * list fact) : rmap :=
+  RMap.add (fst kr) (fst (merge (snd kr) (rm_get m (fst kr))), None) m.
+
+Definition rm_add (fs : db) (m : rmap) : rmap := fold_left rm_merge (key_runs rel_key (norm fs)) m.
+
+(** A rule's output from a relation map that has every relation the rule
+    reads (and the first-key indexes it uses): copy rules take their
+    relation's facts, other rules are evaluated through the map only.
+    [Safety.flat_out_iff] shows this is [rule_out]. *)
+Definition flat_out (m : rmap) (r : rule) : db :=
+  match copy_of r with
+  | Some (x, n) => filter (fun f => Nat.eqb (length (snd f)) n) (rm_get m (VStr x))
+  | None => rule_of (eval_body_ix (ix_rels [] (body r)) (body_rels (body r)) (mk_index m []) [] (body r) []) r
+  end.
+
+Definition rules_ix_rels (rs : list rule) : list rel := flat_map (fun r => ix_rels [] (body r)) rs.
+
+(** [d0] plus [pend] is the database; [m] maps it. *)
+Fixpoint run_strata_p (fuel : nat) (ss : list (list rule)) (d0 pend : db) (m : rmap)
+    : option (db * rmap) :=
+  match ss with
+  | [] => Some (fst (merge (norm pend) d0), m)
+  | s :: ss' =>
+      if reads_own s then
+        match saturate fuel s (fst (merge (norm pend) d0)) with
+        | Some d' => run_strata_p fuel ss' d' [] (rm_add (filter_rel (fun x => mem x (heads s)) (fun _ => true) d') m)
+        | None => None
+        end
+      else
+        match fuel with
+        | O => None
+        | S _ =>
+            let m1 := rm_index (rules_ix_rels s) m in
+            let out := flat_map (flat_out m1) s in
+            run_strata_p fuel ss' d0 (out ++ pend) (rm_add out m1)
+        end
+  end.
+
+(** All strata, and a relation map of the result. The pending facts are
+    merged in order, so this needs a sorted database (which ticks always
+    have); otherwise it falls back to [run_strata]. *)
+Definition strata_m (fuel : nat) (ss : list (list rule)) (d0 : db) : option (db * rmap) :=
+  if sorted_b d0 then run_strata_p fuel ss d0 [] (build_rmap d0)
+  else match run_strata fuel ss d0 with Some d => Some (d, build_rmap d) | None => None end.
+
+(** Rules by head relation, last relation first: merging their outputs into
+    a sorted database one rule at a time then mostly adds in front. *)
+Module RuleOrder <: Orders.TotalLeBool'.
+  Definition t := rule.
+  Definition leb (a b : rule) : bool := match str_cmp (head b) (head a) with Gt => false | _ => true end.
+  Theorem leb_total : forall a b, leb a b = true \/ leb b a = true.
+  Proof.
+    intros a b. unfold leb. rewrite (str_cmp_antisym (head a) (head b)).
+    destruct (str_cmp (head a) (head b)); auto.
+  Qed.
+End RuleOrder.
+
+Module RuleSort := Sort RuleOrder.
+
+(** The next state: every [next] rule applied to the final database,
+    through [m], a relation map of it. [Safety.next_state_m_eq] shows this
+    is [apply_all]. *)
+Definition next_state_m (rs : list rule) (m : rmap) : db :=
+  let m1 := rm_index (rules_ix_rels rs) m in
+  fst (fold_left (fun (st : db * bool) r =>
+    let (l, ch) := st in
+    let (l', ch') := merge (norm (flat_out m1 r)) l in (l', orb ch ch')) (RuleSort.sort rs) ([], false)).
+
 Definition has_role (D : list reldecl) (ro : role) (f : fact) : bool :=
   match find_decl D (fst f) with
   | Some dcl => role_eqb (rrole dcl) ro
@@ -940,10 +1337,10 @@ Definition outputs (D : list reldecl) (d : db) : db :=
     States produced by [tick] are strictly sorted
     ([Termination.tick_state_sorted]), which keeps adding the inputs linear. *)
 Definition tick (fuel : nat) (p : prog) (state inputs : db) : option (db * db) :=
-  match run_strata fuel (strata p) (add_facts inputs state) with
-  | Some d =>
+  match strata_m fuel (strata p) (add_facts inputs state) with
+  | Some (d, m) =>
       let outs := outputs (decls p) d in
-      let state' := fst (apply_all d (next_rules p) []) in
+      let state' := next_state_m (next_rules p) m in
       Some (state', outs)
   | None => None
   end.

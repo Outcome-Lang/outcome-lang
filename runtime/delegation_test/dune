@@ -1,0 +1,14 @@
+(test
+ (name coordination_checks)
+ (modules coordination_checks)
+ (libraries delegation_core zarith))
+
+(test
+ (name grant_checks)
+ (modules grant_checks)
+ (libraries delegation_core zarith))
+
+(test
+ (name impl_checks)
+ (modules impl_checks)
+ (libraries delegation_core zarith))

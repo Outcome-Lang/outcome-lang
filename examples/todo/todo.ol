@@ -1,75 +1,84 @@
 // A todo list, written as outcomes.
 //
 // Every HTTP request is one tick. The rules below say what must be true of the
-// response and of the next state; the verified core works out how.
+// response and of the next state; the verified core works out how. What is true
+// of a relation (its key, its properties, how long its facts last) is written in
+// a block after it.
 
-input  request(rid: int, method: str, path: str)
+// Every request gets a reply, proved.
+input  request(rid: int, method: str, path: str) {
+  answers rid by response(rid) || redirect(rid).
+}
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str)
-output redirect(rid: int, location: str)
+// The page is html: built from the program's own text, text(s) (escaped) and
+// raw(s) (trusted), so a title can only reach it escaped. Forgetting text(...)
+// around one is a type error.
+output response(rid: int, status: int, ctype: str, body: html) {
+  key rid.
+  always status == 200 || status == 404 || status == 405.
+}
+output redirect(rid: int, location: str) {
+  always location == "/".
+}
 
-state  todo(id: int, title: str, done: bool)
-
-// Outcomes, proved by the compiler like the properties below.
-key todo(id).
-key response(rid).
-answers request(rid) by response(rid), redirect(rid).
-
-// Properties, proved by the compiler for every run.
-always todo(id, title, done) => title != "" && len(title) <= 200.
-always response(rid, status, ctype, body) => status == 200 || status == 404 || status == 405.
-always redirect(rid, location) => location == "/".
-
-// Across ticks: a todo's title never changes, and a new todo's title is
-// exactly what was submitted, by the request that names it.
-always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
-
-init todo(1, "Formalize the core calculus in Rocq", true).
-init todo(2, "Prove that every tick terminates", true).
-init todo(3, "Prove the server answers every request exactly once", true).
-init todo(4, "Spin up a web app", false).
+state  todo(id: int, title: str, done: bool) {
+  key id.
+  always title != "" && len(title) <= 200.
+  // Across ticks: a todo's title never changes, and a new todo's title is
+  // exactly what was submitted, by the request that names it.
+  always next todo(id, title, _) || form(id, "title", title).
+  // A todo stays until a rule deletes it. When one tick both updates and
+  // deletes a todo (the checker cannot see that a toggle and a clear never
+  // come in one tick), the delete wins.
+  keep.
+  prefer delete.
+  init (1, "Formalize the core calculus in Rocq", true).
+  init (2, "Prove that every tick terminates", true).
+  init (3, "Prove the server answers every request exactly once", true).
+  init (4, "Spin up a web app", false).
+}
 
 // ---------- reading ----------
 
 fn row(id: int, title: str, done: bool) =
   "<li class=\"" ++ (if done then "done" else "open") ++ "\">"
-  ++ "<form method=\"post\" action=\"/toggle/" ++ show(id) ++ "\">"
+  ++ "<form method=\"post\" action=\"/toggle/" ++ text(show(id)) ++ "\">"
   ++ "<button class=\"check\" aria-label=\"Toggle\">" ++ (if done then "✓" else "") ++ "</button></form>"
-  ++ "<span class=\"title\">" ++ escape(title) ++ "</span>"
-  ++ "<form method=\"post\" action=\"/delete/" ++ show(id) ++ "\">"
+  ++ "<span class=\"title\">" ++ text(title) ++ "</span>"
+  ++ "<form method=\"post\" action=\"/delete/" ++ text(show(id)) ++ "\">"
   ++ "<button class=\"del\" aria-label=\"Delete\">×</button></form></li>".
 
 // Each row carries (id, (done, html)); collect sorts rows by id.
-view items(rid: int, rows: list<(int, (bool, str))>)
+view items(rid: int, rows: list<(int, (bool, html))>)
 items(rid, collect((id, (done, row(id, title, done))))) :-
   request(rid, "GET", "/"), todo(id, title, done).
 
-fn count_open(rows: list<(int, (bool, str))>) =
+fn count_open(rows: list<(int, (bool, html))>) =
   fold rows from 0 with (r, n) => if r.1.0 then n else n + 1.
 
-fn render(rows: list<(int, (bool, str))>) =
-  join(fold rows from nil<str> with (r, acc) => r.1.1 :: acc).
+fn render(rows: list<(int, (bool, html))>) =
+  join(fold rows from nil<html> with (r, acc) => r.1.1 :: acc).
 
-fn page(rows: list<(int, (bool, str))>) =
+fn page(rows: list<(int, (bool, html))>) =
   let open_n = count_open(rows) in
   let total = fold rows from 0 with (r, n) => n + 1 in
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-  ++ "<title>todo · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
+  ++ "<title>todo · outcome-lang</title><style>" ++ raw(css()) ++ "</style></head><body><main>"
   ++ "<header><h1>todo</h1><p class=\"sub\">written as outcomes, running on a verified core</p></header>"
   ++ "<form class=\"add\" method=\"post\" action=\"/add\">"
   ++ "<input name=\"title\" placeholder=\"What needs doing?\" autofocus autocomplete=\"off\" maxlength=\"200\">"
   ++ "<button>Add</button></form>"
   ++ "<ul>" ++ render(rows) ++ "</ul>"
-  ++ "<footer><span>" ++ show(open_n) ++ " open · " ++ show(total - open_n) ++ " done</span>"
+  ++ "<footer><span>" ++ text(show(open_n)) ++ " open · " ++ text(show(total - open_n)) ++ " done</span>"
   ++ "<form method=\"post\" action=\"/clear\"><button class=\"link\">Clear done</button></form></footer>"
   ++ "</main></body></html>".
 
 response(rid, 200, "text/html; charset=utf-8", page(rows)) :- request(rid, "GET", "/"), items(rid, rows).
 
 // No todos at all: there is no group to collect, so render the empty page.
-response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, str))>)) :-
+response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, html))>)) :-
   request(rid, "GET", "/"), not items(rid, _).
 
 response(rid, 404, "text/plain; charset=utf-8", "not found") :-
@@ -80,10 +89,10 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 
 // ---------- writing ----------
 
-// A new todo is named by the id of the request that created it (unless a
-// todo already has that id).
-next todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200, not todo(rid, _, _).
+// A new todo is named by the id of the request that created it (add: only
+// if no todo has that id).
+add todo(rid, t, false) :-
+  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
 
 // POST /toggle/<id> and POST /delete/<id>
 view target(action: str, id: int)
@@ -94,13 +103,10 @@ target(a, id) :-
 view cleared(id: int)
 cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
 
-view touched(id: int)
-touched(id) :- target(_, id).
-touched(id) :- cleared(id).
-
-// Untouched todos carry over; toggled ones flip; deleted and cleared ones don't.
-next todo(id, t, d) :- todo(id, t, d), not touched(id).
-next todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+// Toggled todos flip, and deleted and cleared ones go (todo's block keeps the rest).
+update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
+delete todo(id, _, _) :- target("delete", id).
+delete todo(id, _, _) :- cleared(id).
 
 redirect(rid, "/") :- request(rid, "POST", _).
 

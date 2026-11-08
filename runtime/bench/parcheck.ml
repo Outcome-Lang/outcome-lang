@@ -27,6 +27,8 @@ let () =
   Printf.printf "%s: %d messages, partitioned: %s\n%!" file (List.length msgs)
     (if p.Elab.pspec = [] then "no" else String.concat ", " (List.map fst p.Elab.pspec));
   let pl = Pool.create 4 in
+  (* OL_REMOTE=host:port,...: the parallel runs also use remote workers (Remote) *)
+  (match Sys.getenv_opt "OL_REMOTE" with Some l -> Remote.connect p (String.split_on_char ',' l) | None -> ());
   let fresh () =
     let st = Server.load_state p ~db_path:None ~import:None in
     st.Server.last_rid <- 10_000_000_000_000;
@@ -49,7 +51,7 @@ let () =
         | VPair (a, b) -> add_v a; add_v b
         | _ -> ()
       in
-      List.iter (fun (_, vs) -> List.iter add_v vs) s1.Server.db;
+      List.iter (fun (_, vs) -> List.iter add_v vs) (Server.db_of s1);
       let pick l = List.nth l (Random.int (List.length l)) in
       let codes = List.filter (fun s -> String.length s = 5) !strs in
       let strs = Array.of_list !strs and ints = Array.of_list !ints in
@@ -98,9 +100,9 @@ let () =
                 let z = Zint.z_of_int in
                 let ev =
                   match e with
-                  | `Clock -> EvClock (z rid)
-                  | `Close c -> EvWsClose (z rid, z c)
-                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z c, encode name vs)
+                  | `Clock -> EvClock (z rid, z rid)
+                  | `Close c -> EvWsClose (z rid, z rid, z c)
+                  | `Msg (c, name, vs) -> EvWsMsg (z rid, z rid, z c, encode name vs)
                   | `Idle -> assert false
                 in
                 Server.enqueue st ~what:"" ~rid ev (fun res ->
@@ -124,13 +126,16 @@ let () =
       Server.pool := None
     done;
     total := !total + List.length !out1;
-    if !out1 <> !out2 || not (db_eqb s1.Server.db s2.Server.db) then begin
-      Printf.printf "run %d: parallel differs from serial%s\n" run (if db_eqb s1.Server.db s2.Server.db then "" else " (final state too)");
+    if !out1 <> !out2 || not (db_eqb (Server.db_of s1) (Server.db_of s2)) then begin
+      Printf.printf "run %d: parallel differs from serial%s\n" run (if db_eqb (Server.db_of s1) (Server.db_of s2) then "" else " (final state too)");
       List.iter2
         (fun (r1, a) (r2, b) -> if (r1, a) <> (r2, b) then Printf.printf "  rid %d: %s\n  vs rid %d: %s\n" r1 (String.concat " " a) r2 (String.concat " " b))
         (List.rev !out1) (List.rev !out2);
       exit 1
     end
   done;
-  Printf.printf "%d runs, %d ticks: parallel agrees with serial (outputs and final state); %d ticks brought up to date on the partitions that changed, %d run again\n%!"
+  Printf.printf "%d runs, %d ticks: parallel agrees with serial (outputs and final state); %d ticks brought up to date on the partitions that changed, %d run again%s\n%!"
     runs !total !patched !rerun
+    (match !Remote.workers with
+     | [] -> ""
+     | ws -> Printf.sprintf "; remote workers %s" (String.concat ", " (List.map (fun w -> w.Remote.name ^ if w.Remote.alive then "" else " (lost)") ws)))

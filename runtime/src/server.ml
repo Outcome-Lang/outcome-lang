@@ -9,6 +9,133 @@
 
 open Oc_core
 
+(* Waiting on many descriptors (ol_ioset.c, epoll): a descriptor's interest
+   (1 readable, 2 writable) is set when it changes, and a wait returns only
+   the ready ones. What changes a descriptor's interest [touch]es it, and the
+   main loop sets the touched ones before it waits; once a second it sets
+   every descriptor's again, so a change the bookkeeping missed costs at most
+   a second. *)
+module Io = struct
+  external create : unit -> Unix.file_descr = "ol_ioset_create"
+  external set_ : Unix.file_descr -> Unix.file_descr -> int -> unit = "ol_ioset_set"
+  external wait_ : Unix.file_descr -> int -> int -> int array = "ol_ioset_wait"
+
+  let ep = lazy (create ())
+  let cur : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 64
+  let dirty : (Unix.file_descr, unit) Hashtbl.t = Hashtbl.create 64
+  let touch fd = Hashtbl.replace dirty fd ()
+
+  let set ?(force = false) fd want =
+    let old = Option.value ~default:0 (Hashtbl.find_opt cur fd) in
+    if force || old <> want then begin
+      set_ (Lazy.force ep) fd want;
+      if want = 0 then Hashtbl.remove cur fd else Hashtbl.replace cur fd want
+    end
+
+  (* before closing [fd]: the kernel drops it from the set, and so must [cur],
+     since the number comes back as another descriptor *)
+  let forget fd =
+    (try set_ (Lazy.force ep) fd 0 with _ -> ());
+    Hashtbl.remove cur fd;
+    Hashtbl.remove dirty fd
+
+  (* the ready descriptors; a file_descr is an int on Unix, as the stub has it *)
+  let wait ~max timeout_ms : (Unix.file_descr * int) list =
+    let a = wait_ (Lazy.force ep) max timeout_ms in
+    List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
+end
+
+(* ---------- what the server is doing: metrics and logs ----------
+
+   With ol run --metrics, GET /_ol/metrics answers, to clients on this
+   machine only, the server's counters in Prometheus's text format: ticks by
+   kind and outcome, how long they took (a histogram), replies by status
+   class, commits and the time they took, ticks run again or brought up to
+   date, open connections, the state's size. OL_LOG=json writes one JSON
+   object per tick instead of a line of text. *)
+module Metrics = struct
+  let enabled = ref false
+  let json = Sys.getenv_opt "OL_LOG" = Some "json"
+  let started = Unix.gettimeofday ()
+  let buckets = [| 0.5; 1.; 2.; 5.; 10.; 25.; 50.; 100.; 250.; 500.; 1000. |]
+  let hist = Array.make (Array.length buckets + 1) 0
+  let ms_sum = ref 0.
+  let ticks : (string * string, int) Hashtbl.t = Hashtbl.create 8 (* kind, outcome *)
+  let replies : (string, int) Hashtbl.t = Hashtbl.create 8 (* status class *)
+  let commits = ref 0
+  let commit_secs = ref 0.
+
+  let bump t k = Hashtbl.replace t k (1 + Option.value ~default:0 (Hashtbl.find_opt t k))
+
+  let tick ~kind ~ok ms =
+    bump ticks (kind, if ok then "committed" else "failed");
+    ms_sum := !ms_sum +. ms;
+    let rec slot i = if i >= Array.length buckets || ms <= buckets.(i) then i else slot (i + 1) in
+    let i = slot 0 in
+    hist.(i) <- hist.(i) + 1
+
+  let reply status = bump replies (Printf.sprintf "%dxx" (status / 100))
+
+  let commit secs =
+    incr commits;
+    commit_secs := !commit_secs +. secs
+
+  let esc s =
+    let b = Buffer.create (String.length s + 2) in
+    String.iter
+      (function
+        | '"' -> Buffer.add_string b "\\\""
+        | '\\' -> Buffer.add_string b "\\\\"
+        | '\n' -> Buffer.add_string b "\\n"
+        | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+        | c -> Buffer.add_char b c)
+      s;
+    Buffer.contents b
+
+  (* one tick, as the log has it *)
+  let log ~n ~kind ~what ?status ~ms ~facts ~stored ?failed () =
+    if json then
+      Printf.printf "{\"tick\":%d,\"kind\":\"%s\",\"what\":\"%s\",%s\"ms\":%.3f,\"state_facts\":%d,\"stored\":\"%s\"%s}\n%!" n kind
+        (esc what)
+        (match status with Some s -> Printf.sprintf "\"status\":%d," s | None -> "")
+        ms facts (esc stored)
+        (match failed with Some m -> Printf.sprintf ",\"failed\":\"%s\"" (esc m) | None -> "")
+    else
+      match failed with
+      | Some m -> Printf.printf "[tick %d] %s -> failed: %s\n%!" n what m
+      | None ->
+          Printf.printf "[tick %d] %s%s  (%d state facts%s, %.1f ms)\n%!" n what
+            (match status with Some s -> Printf.sprintf " -> %d" s | None -> "")
+            facts stored ms
+
+  let render ~gauges =
+    let b = Buffer.create 2048 in
+    let line fmt = Printf.bprintf b (fmt ^^ "\n") in
+    line "# TYPE ol_ticks_total counter";
+    Hashtbl.iter (fun (k, o) n -> line "ol_ticks_total{kind=\"%s\",outcome=\"%s\"} %d" k o n) ticks;
+    line "# TYPE ol_tick_ms histogram";
+    let acc = ref 0 in
+    Array.iteri
+      (fun i le ->
+        acc := !acc + hist.(i);
+        line "ol_tick_ms_bucket{le=\"%g\"} %d" le !acc)
+      buckets;
+    acc := !acc + hist.(Array.length buckets);
+    line "ol_tick_ms_bucket{le=\"+Inf\"} %d" !acc;
+    line "ol_tick_ms_sum %.3f" !ms_sum;
+    line "ol_tick_ms_count %d" !acc;
+    line "# TYPE ol_replies_total counter";
+    Hashtbl.iter (fun c n -> line "ol_replies_total{status=\"%s\"} %d" c n) replies;
+    line "# TYPE ol_commits_total counter";
+    line "ol_commits_total %d" !commits;
+    line "# TYPE ol_commit_seconds_total counter";
+    line "ol_commit_seconds_total %.6f" !commit_secs;
+    List.iter (fun (name, typ, v) -> line "# TYPE %s %s" name typ; line "%s %g" name v) gauges;
+    line "# TYPE ol_uptime_seconds gauge";
+    line "ol_uptime_seconds %.1f" (Unix.gettimeofday () -. started);
+    Buffer.contents b
+end
+
 let platform_rels =
   let open Ast in
   [
@@ -19,6 +146,11 @@ let platform_rels =
       (ROutput, [ TyInt; TyInt; TyStr; TyStr ]),
       "response(rid: int, status: int, ctype: str, body: str)" );
     ("redirect", (ROutput, [ TyInt; TyStr ]), "redirect(rid: int, location: str)");
+    ("header", (RInput, [ TyInt; TyStr; TyStr ]), "header(rid: int, name: str, value: str)");
+    ("cookie", (RInput, [ TyInt; TyStr; TyStr ]), "cookie(rid: int, name: str, value: str)");
+    ("response_header", (ROutput, [ TyInt; TyStr; TyStr ]), "response_header(rid: int, name: str, value: str)");
+    ("random", (RInput, [ TyInt; TyStr ]), "random(rid: int, hex: str)");
+    ("time", (RInput, [ TyInt; TyInt ]), "time(rid: int, ms: int)");
     ("tick", (RInput, [ TyInt ]), "tick(rid: int)");
     ("boot", (RInput, [ TyInt ]), "boot(rid: int)");
     ("clock", (RInput, [ TyInt ]), "clock(rid: int)");
@@ -36,7 +168,9 @@ let check_platform (p : Elab.program) =
     (fun (name, (role, tys), sig_) ->
       match List.assoc_opt name p.Elab.rels with
       | Some ri ->
-          if ri.Elab.role <> role || List.map snd ri.Elab.cols <> tys then
+          (* an output's str column may be html: the platform sends it as text *)
+          let as_str t = if role = Ast.ROutput && t = Ast.TyHtml then Ast.TyStr else t in
+          if ri.Elab.role <> role || List.map (fun (_, t) -> as_str t) ri.Elab.cols <> tys then
             Ast.error ri.Elab.rpos "the web platform defines %s %s"
               (match role with Ast.RInput -> "input" | Ast.ROutput -> "output" | _ -> "")
               sig_
@@ -107,9 +241,111 @@ let read_request fd : request option =
               Some { meth; target; headers; body = Buffer.sub body 0 (min len (Buffer.length body)) }
           | _ -> None))
 
+(* ---------- HTTP connections ----------
+
+   The main loop never waits on one client: a connection's bytes are read as
+   they come (non-blocking) into its buffer, and its request is handled once
+   the head and the body are all there (its version says whether it keeps the
+   connection), and its reply is queued and written as the
+   socket takes it. A connection stays open for the next request (keep-alive)
+   unless the request or the reply says close. Limits: the head is at most
+   64 KiB (431), the body OL_MAX_BODY bytes (8 MiB by default; 413), a request
+   arrives within 10 s of its first byte (408), an idle connection lasts 30 s,
+   a reply is written within 30 s, and at most OL_MAX_CONNS (10000)
+   connections are open; past that, new ones are closed at once. *)
+
+let max_head = 65536
+
+let max_body = match Option.bind (Sys.getenv_opt "OL_MAX_BODY") int_of_string_opt with Some n when n >= 0 -> n | _ -> 8 lsl 20
+
+let max_conns = match Option.bind (Sys.getenv_opt "OL_MAX_CONNS") int_of_string_opt with Some n when n > 0 -> n | _ -> 10000
+
+(* A request at the start of [s]: the request and how many bytes it took,
+   [`Need] if more must come, or an error status to answer and close with. *)
+let parse_request (s : string) : [ `Need | `Bad of int * string | `Req of request * string * int ] =
+  match find_sub s "\r\n\r\n" with
+  | None -> if String.length s > max_head then `Bad (431, "the request's head is too large\n") else `Need
+  | Some i when i > max_head -> `Bad (431, "the request's head is too large\n")
+  | Some i -> (
+      let head = String.sub s 0 i in
+      match String.split_on_char '\n' head with
+      | [] -> `Bad (400, "bad request\n")
+      | first :: rest -> (
+          match String.split_on_char ' ' (String.trim first) with
+          | meth :: target :: version ->
+              let headers =
+                List.filter_map
+                  (fun l ->
+                    match String.index_opt l ':' with
+                    | Some j ->
+                        Some
+                          ( String.lowercase_ascii (String.trim (String.sub l 0 j)),
+                            String.trim (String.sub l (j + 1) (String.length l - j - 1)) )
+                    | None -> None)
+                  rest
+              in
+              let len = match List.assoc_opt "content-length" headers with Some v -> int_of_string_opt (String.trim v) | None -> Some 0 in
+              (match len with
+               | None -> `Bad (400, "bad Content-Length\n")
+               | Some n when n < 0 -> `Bad (400, "bad Content-Length\n")
+               | Some n when n > max_body -> `Bad (413, Printf.sprintf "the body is larger than %d bytes\n" max_body)
+               | Some n when List.mem_assoc "transfer-encoding" headers && n = 0 ->
+                   `Bad (411, "send the body with a Content-Length\n")
+               | Some n ->
+                   if String.length s < i + 4 + n then `Need
+                   else
+                     let body = String.sub s (i + 4) n in
+
+                     `Req ({ meth; target; headers; body }, (match version with v :: _ -> String.trim v | [] -> "HTTP/1.0"), i + 4 + n))
+          | _ -> `Bad (400, "bad request\n")))
+
+(* Whether a connection stays open after this request's reply: HTTP/1.1
+   unless it says close; HTTP/1.0 only if it asks to. *)
+let keeps_alive (req : request) (first_line_version : string) =
+  let c = String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "connection" req.headers)) in
+  if first_line_version = "HTTP/1.0" then c = "keep-alive" else c <> "close"
+
+type hconn = {
+  hfd : Unix.file_descr;
+  inb : Buffer.t; (* bytes read that are not a request yet *)
+  mutable outq : string; (* reply bytes not written yet *)
+  mutable keep : bool; (* stay open once the reply is written *)
+  mutable phase : [ `Reading | `Busy | `Writing ];
+  mutable since : float; (* when the phase began (or the first byte of a request came) *)
+  local : bool; (* the client is on this machine (loopback) *)
+}
+
+let hconns : (Unix.file_descr, hconn) Hashtbl.t = Hashtbl.create 64
+
+let hconn_close (h : hconn) =
+  Hashtbl.remove hconns h.hfd;
+  Io.forget h.hfd;
+  try Unix.close h.hfd with _ -> ()
+
+(* writes what the socket takes now; then, once the reply is out, the
+   connection reads the next request or closes *)
+let hconn_flush (h : hconn) =
+  let b = Bytes.unsafe_of_string h.outq in
+  let n = Bytes.length b in
+  let rec go off =
+    if off >= n then off
+    else match Unix.single_write h.hfd b off (n - off) with
+      | k -> go (off + k)
+      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> off
+  in
+  match go 0 with
+  | exception Unix.Unix_error _ -> hconn_close h
+  | off ->
+      h.outq <- String.sub h.outq off (n - off);
+      Io.touch h.hfd;
+      if h.outq = "" && h.phase = `Writing then
+        if h.keep then (h.phase <- `Reading; h.since <- Unix.gettimeofday ()) else hconn_close h
+
 let reason = function
   | 200 -> "OK" | 201 -> "Created" | 204 -> "No Content" | 303 -> "See Other" | 304 -> "Not Modified"
   | 400 -> "Bad Request" | 403 -> "Forbidden" | 404 -> "Not Found" | 405 -> "Method Not Allowed"
+  | 408 -> "Request Timeout" | 411 -> "Length Required" | 413 -> "Content Too Large"
+  | 431 -> "Request Header Fields Too Large"
   | 500 -> "Internal Server Error" | _ -> "Status"
 
 let write_all fd s =
@@ -162,6 +398,19 @@ let local_url u =
    must be one line: a CR or LF in it would start headers of its own. *)
 let header_safe v = not (String.exists (fun c -> Char.code c < 32 || Char.code c = 127) v)
 
+(* Browser Origin is a serialized HTTP(S) origin, not an arbitrary URL.
+   A native client may omit it; multiple origins or hosts are ambiguous. *)
+let websocket_origin_ok headers =
+  let values name = List.filter_map (fun (n, v) -> if n = name then Some v else None) headers in
+  match values "origin", values "host" with
+  | [], _ -> true
+  | [ o ], [ h ] ->
+      let o = String.lowercase_ascii o and h = String.lowercase_ascii (String.trim h) in
+      h <> "" && header_safe o && header_safe h
+      && not (String.exists (fun c -> List.mem c [ '/'; '\\'; '?'; '#'; '@'; ' ' ]) h)
+      && (o = "http://" ^ h || o = "https://" ^ h)
+  | _ -> false
+
 let send fd status headers body =
   (* the platform's own headers first, and no value that could start another *)
   let headers = List.filter (fun (_, v) -> header_safe v) headers in
@@ -172,41 +421,217 @@ let send fd status headers body =
       @ headers
     else headers
   in
+  let conn = Hashtbl.find_opt hconns fd in
+  (* an error reply closes the connection: what follows it in the stream may
+     not be a request *)
+  (match conn with Some h when status >= 400 && status <> 404 && status <> 405 -> h.keep <- false | _ -> ());
+  let keep = match conn with Some h -> h.keep | None -> false in
   let hs =
-    (("Content-Length", string_of_int (String.length body)) :: ("Connection", "close") :: headers)
+    (("Content-Length", string_of_int (String.length body)) :: ("Connection", if keep then "keep-alive" else "close") :: headers)
     |> List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n")
     |> String.concat ""
   in
-  write_all fd (Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n%s" status (reason status) hs body)
+  let bytes = Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n%s" status (reason status) hs body in
+  match conn with
+  | Some h -> h.outq <- h.outq ^ bytes; Io.touch fd
+  | None -> write_all fd bytes
+
+(* Done with a request on [fd]: its queued reply goes out, then the
+   connection reads the next request or closes. A connection that is not one
+   of [hconns] just closes. *)
+let release fd =
+  match Hashtbl.find_opt hconns fd with
+  | Some h ->
+      h.phase <- `Writing;
+      h.since <- Unix.gettimeofday ();
+      hconn_flush h
+  | None -> ( try Unix.close fd with _ -> ())
 
 (* ---------- ticks ---------- *)
 
+(* The current state, with what the server carries from one tick to the
+   next: a [Carried.cst] (what incremental ticks carry, and each viewer
+   relation's facts both ways), abstract outside this module, so that it is
+   only ever built by the three functions [Carried.cst_built] covers; and
+   each committed change as a [Carried.cstep], built only by [cst_tick] and
+   [cst_set], so always right ([Carried.step_built_ok]: its facts added and
+   removed are the difference of its two states).
+
+   With generated code (OL_GEN, and a compiled module registered for the
+   program: [GirServer]), the carried state is a [GirServer.gst]: a [cst]
+   and the generated code's carried tables. Ticks run through the
+   generated code when it can, else through [cst_tick]; either way the
+   step is [tick]'s and right ([GirServer.gst_tick_spec],
+   [GirServer.gstep_built_ok]). Code that updates the tables in place
+   ([genh_checked]) changes them under the state a tick started from
+   ([GirServer.gst_tick_frame]: only the tick's new state holds them
+   after); so a state hands its tables to at most one tick ([owns],
+   below), and a state that ticked again (its tick was rolled back, or a
+   group commit put it back) reloads them from its facts, proved the same
+   ([GirServer.gst_tick_spec] holds whatever the caller says of [own]).
+   TRUSTED (research_notes/codegen.md): [owns] is true only while no
+   in-place tick has been given the state's tables. *)
+module Cur : sig
+  type t
+  type step
+  val make : ?gen:gkind option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
+    (* [gst_new]: [cst_new], with the viewer relations and keys, and the code ([KH]: in place) *)
+  val set : t -> db -> step (* [cst_set]: any new state *)
+  val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
+  val prev : step -> t (* the step's state before ([sp_old]) *)
+  val next : step -> t (* and after ([sp_new]) *)
+  val adds : step -> db (* the facts it gained *)
+  val dels : step -> db (* and lost *)
+  (* [Carried.share_step]: the open relations' messages, and further
+     messages per connection *)
+  val share : rel list -> ((rel * rel) * int) list -> int list -> step -> string list * (int * string list) list
+  val snap : t -> rel -> (rel * int) option -> int -> string list (* [Carried.snap_step] *)
+  val rows : t -> rel -> db (* [Carried.cst_rows]: one relation's facts *)
+  val key_ok : step -> rel -> int list -> bool (* [Carried.key_step]: a key on the step's new state *)
+  val answers : step -> db -> rel -> int list -> rel -> int list -> bool (* [Carried.answers_rows] on the new state *)
+  val db : t -> db
+  val prog : t -> prog
+  val fuel : t -> int
+  val carried : t -> bool (* holds a [pstate] *)
+  val fast : t -> db -> bool (* [CostIncr.fast_path]: the tick is incremental *)
+  val gen : t -> gkind option (* the generated code it ticks through ([KH]: in place, [KM]: skipping strata) *)
+  val gen_ticks : int ref (* ticks the generated code ran (no fallback) *)
+  val gen_reloads : int ref (* in-place ticks from a state that no longer owned its tables *)
+  val same : t -> t -> bool
+end = struct
+  type t = { g : gst; mutable owns : bool (* its tables were given to no in-place tick *) }
+  type step = { gs : gstep0; old : t; nw : t }
+  let wrap g = { g; owns = true }
+  let make ?(gen = None) f p vs keys s = wrap (gst_new_with !Ol_budget.ids_on f p vs keys s gen)
+  let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
+  let gen_ticks = ref 0
+  let gen_reloads = ref 0
+  let tick t inputs =
+    let own = t.owns in
+    (match t.g.gs_mode with
+     | Some (_, KH) -> if not own then incr gen_reloads; t.owns <- false
+     | _ -> ());
+    match gst_tick t.g own inputs with
+    | Some (gs, out) ->
+        if gs.gp_new.gs_tabs <> None then incr gen_ticks;
+        Some ({ gs; old = t; nw = wrap gs.gp_new }, out)
+    | None -> None
+  let prev s = s.old
+  let next s = s.nw
+  let adds s = s.gs.gp_step.sp_adds
+  let dels s = s.gs.gp_step.sp_dels
+  let share opens scs cs s =
+    let texts, per = share_step opens scs (List.map Zint.z_of_int cs) s.gs.gp_step in
+    (texts, List.map (fun (c, ts) -> (Zint.int_of_z c, ts)) per)
+  let snap t r sc conn = snap_step t.g.gs_c r sc (Zint.z_of_int conn)
+  let rows t = cst_rows t.g.gs_c
+  let key_ok s = key_step s.gs.gp_step
+  let answers s = answers_rows s.gs.gp_step.sp_new
+  let db t = cst_db t.g.gs_c
+  let prog t = cst_prog t.g.gs_c
+  let fuel t = cst_fuel t.g.gs_c
+  let carried t = cst_carried t.g.gs_c
+  let fast t inputs = fast_path t.g.gs_c.cs_ist inputs
+  let gen t = Option.map snd t.g.gs_mode
+  let same a b = a == b
+end
+
 type state = {
   mutable program : Elab.program; (* changes only in dev mode, when the source does *)
-  mutable db : db;
+  mutable cur : Cur.t;
   mutable last_rid : int;
   mutable ticks : int;
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
   mutable store : Storage.t option;
+  mutable nfacts : int; (* how many facts the state has (for the log) *)
 }
+
+(* the current state *)
+let db_of st = Cur.db st.cur
+
+(* the viewer relations of the program's scoped shares *)
+let viewers (p : Elab.program) = List.map Lexer.intern (List.sort_uniq compare (List.map (fun (_, (v, _)) -> v) p.Elab.scopes))
+
+let is_state (p : Elab.program) r =
+  match List.assoc_opt r p.Elab.rels with Some { Elab.role = Ast.RState; _ } -> true | _ -> false
+
+(* the keys checked at run time on state relations: [Carried] keeps which
+   hold, and checks them from each tick's delta *)
+let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state p r then Some (Lexer.intern r, ks) else None) p.Elab.keys
+
+(* The generated code to run [p]'s ticks through at fuel [f], if any: with
+   OL_GEN set, the carried-state code a linked module was printed from
+   ([GirGen.genh_checked], in place; [GirSkip.genm], skipping strata whose
+   relations did not change; [GirGen.genc]), the first of OL_GEN_KIND's
+   letters (h, m, c; default hmc) that one was printed for. Which code runs
+   only decides speed: every tick is [tick] ([GirServer.gst_tick_spec]). *)
+let gen_choice : (prog * int * gkind option) option ref = ref None
+
+(* false: no generated code, whatever is linked (for tests) *)
+let gen_on = ref true
+
+let gen_mode f (p : prog) : gkind option =
+  if not !gen_on then None else
+  match !gen_choice with
+  | Some (q, g, m) when q == p && g = f -> m
+  | _ ->
+      let has k = Gir_hook.find Gir_hook.Step (Obj.repr k.gk_step) <> None in
+      let m =
+        if not Gir_hook.enabled then None
+        else
+          let order = Option.value (Sys.getenv_opt "OL_GEN_KIND") ~default:"hmc" in
+          let code = function
+            | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
+            | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
+            | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
+            | _ -> None
+          in
+          List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)
+            (List.init (String.length order) (String.get order))
+      in
+      gen_choice := Some (p, f, m);
+      m
+
+(* a carried state for [db] *)
+let new_cur f (p : Elab.program) db = Cur.make ~gen:(gen_mode f p.Elab.prog) f p.Elab.prog (viewers p) (state_keys p) db
+
+(* makes [s] the current state (with nothing carried for incremental ticks) *)
+let set_db st s =
+  st.cur <- Cur.next (Cur.set st.cur s);
+  st.nfacts <- List.length s
 
 (* `ol run --dev`: the program runs before it is proved, so its properties
    are checked on every tick too (the ones about a fact's own columns). *)
 let dev_mode = ref false
 
-(* Writes the tick's state change; the response is only sent after this. *)
-let persist st state' =
+(* Writes a step's state change (its delta, [Carried.step_ok]: exactly the
+   difference of its two states); the response is only sent after this. *)
+let persist st (sp : Cur.step) =
   match st.store with
-  | Some s -> st.written <- Storage.write s ~old_state:st.db ~new_state:state' ~last_rid:st.last_rid
+  | Some s ->
+      let c0 = Unix.gettimeofday () in
+      st.written <- Storage.write_delta s ~dels:(Cur.dels sp) ~adds:(Cur.adds sp) ~last_rid:st.last_rid;
+      (* a commit of its own (group commits are counted by Server.in_group) *)
+      if (not !Storage.in_group) && st.written <> (0, 0) then Metrics.commit (Unix.gettimeofday () -. c0)
   | None -> st.written <- (0, 0)
 
-(* Request ids must be unique forever (programs name new entities by them),
-   so they come from the clock and only ever increase. *)
+(* Tick ids must be unique forever (programs name new entities by them), so
+   they count up, from where the stored state left off. They are not the time
+   (Platform.ev_time is): a burst of ticks does not move time forward, and an
+   id does not say when what it names was made. *)
 let next_rid st =
-  let now = int_of_float (Unix.gettimeofday () *. 1000.) in
-  let rid = max now (st.last_rid + 1) in
+  let rid = st.last_rid + 1 in
   st.last_rid <- rid;
   rid
+
+(* Where a new state's ids start: the clock when the state was made, in
+   milliseconds, so they never meet the small ids a program's init facts use
+   for their own entities. After that they count up by one. *)
+let first_rid () = int_of_float (Unix.gettimeofday () *. 1000.)
+
+(* The time of an event: the clock, in milliseconds (time(rid, ms)). *)
+let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
+let now_z () = Zint.z_of_int (now_ms ())
 
 (* Rounds a stratum may take before the tick fails. Every tick of a checked
    program finishes (Termination.tick_terminates); in a sandbox a tick must
@@ -214,20 +639,230 @@ let next_rid st =
    program may not reveal, so it gets as much as it needs. *)
 let fuel () = if !Elab.sandbox then max_int else 100_000
 
+(* A sandboxed server limits each tick's inputs (how many facts) and its
+   state (how many facts), the size of every value in them, and the
+   magnitude of every integer in their integer columns. When it
+   starts, it computes from those limits a bound on what a tick costs
+   (CostCheck: [sandbox_symbols], checked by [sandbox_ok]; the bound
+   [sandbox_W]) and refuses to run if that is more than [tick_limit]. Ticks
+   then run on the ordinary incremental evaluator: per tick, the inputs are
+   checked ([inputs_okb]), the tick must take the incremental path
+   ([fast_path]), and what it commits is checked ([commit_okb]);
+   [CostCheck.sandbox_tick]: such a tick costs at most the bound, and leaves
+   a state the next tick's bound again holds for. The limits are set by
+   [ol run --sandbox] ([sandbox_limits]); width and name are unused (the
+   analysis takes them from the program). *)
+type limits = { in_facts : int; st_facts : int; width : int; vsize : int; int_max : int; name : int }
+
+let limits : limits option ref = ref None
+
+(* the sandbox's plan, its symbols, and its bound *)
+type sbox = {
+  sb_cp : cplan;
+  sb_keys : (rel * int list) list;
+  sb_lims : ((rel * int) * int) list;
+  sb_caps : (rel * int) list;
+  sb_sg : int -> Big_int_Z.big_int;
+  sb_w : Big_int_Z.big_int;
+}
+
+let sbox : sbox option ref = ref None
+
+(* the program's caps ([limit r n.]), as the bound takes them *)
+let caps_of (p : Elab.program) = List.map (fun (r, n) -> (Lexer.intern r, n)) p.Elab.caps
+
+(* the state's quota: [n], or less when every state relation has a cap (the
+   caps' sum: the state can hold no more) *)
+let state_quota (p : Elab.program) n =
+  let states = List.filter_map (fun (r, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some r else None) p.Elab.rels in
+  if states <> [] && List.for_all (fun r -> List.mem_assoc r p.Elab.caps) states then
+    List.fold_left (fun a r -> let k = List.assoc r p.Elab.caps in if k >= n - a then n else a + k) 0 states
+  else n
+
+(* The column limits the bound may use: column [k] of a state relation whose
+   proved property says [len(x) <= n] (or [== n], [< n]) of its [k]-th variable, at the top of
+   its conjunctions, as a limit on the value's size. Like the keys, they are
+   checked on what each tick commits (CostCheck.commit_okb), so the bound
+   does not rest on how they were found. *)
+let column_limits (p : Elab.program) : ((rel * int) * int) list =
+  let rec conj = function EBin (OAnd, a, b) -> conj a @ conj b | e -> [ e ] in
+  let rec guards = function PfAnd (a, b) -> guards a @ guards b | PfGuard e -> conj e | _ -> [] in
+  (* Bound.v: vsize (VStr s) = 1 + String.length s. Do not allocate a
+     string whose length is an untrusted source-level constant. *)
+  let size_of_len n = n + 1 in
+  List.sort_uniq compare
+    (List.concat_map
+       (fun (r, (pr : prop)) ->
+         if not (is_state p r) then []
+         else
+           List.filter_map
+             (function
+               | EBin ((OLe | OEq), EUn (OStrLen, EVar x), EConst (VInt z, _))
+               | EBin (OEq, EConst (VInt z, _), EUn (OStrLen, EVar x))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0
+                      && Big_int_Z.lt_big_int z (Big_int_Z.big_int_of_int max_int) -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z))
+                   | None -> None)
+               | EBin (OLt, EUn (OStrLen, EVar x), EConst (VInt z, _))
+                 when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z > 0 -> (
+                   match List.find_index (( = ) x) pr.pvars0 with
+                   | Some k -> Some ((Lexer.intern r, k), size_of_len (Big_int_Z.int_of_big_int z - 1))
+                   | None -> None)
+               | _ -> None)
+             (guards pr.pbody))
+       p.Elab.props)
+
+(* what [ol run --sandbox] asks for; the width and name come from the
+   program's declarations *)
+let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 10_000; width = 0; vsize = 65_536; int_max = max_int; name = 0 })
+
+(* [--tick-limit]: the largest tick bound a sandbox accepts *)
+let tick_limit = ref 1_000_000_000_000
+
+(* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
+   (each stratum's bound, each state relation's next step), and what the
+   program could change to lower it. The pieces are terms of the proved
+   bound ([CostAnalysis.an_W]); what they do not cover is the work around
+   them (the inputs, the state's checks, the outputs). *)
+let tick_report (p : Elab.program) (l : limits) =
+  let cp = cplan_of p.Elab.prog in
+  let keys = List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys in
+  let lims = column_limits p in
+  if not (an_ok cp keys lims) then
+    print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
+  else begin
+    let n = Big_int_Z.big_int_of_int and f = Big_int_Z.float_of_big_int in
+    let caps = caps_of p in
+    let l = { l with st_facts = state_quota p l.st_facts } in
+    let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+    let ev b = bevalN sg b in
+    let w = sandbox_W cp keys lims sg in
+    let fw = f w in
+    let e x = Printf.sprintf "%.2g" (f x) in
+    let pct x = 100. *. f x /. fw in
+    let secs a = let t = fw *. a *. 1e-9 in if t < 1. then Printf.sprintf "%.0f ms" (t *. 1000.) else Printf.sprintf "%.1f s" t in
+    Printf.printf "tick bound (CostCheck.sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n" (e w) (secs 0.3) (secs 0.6);
+    Printf.printf "  for %d input facts, %d state facts, values of size %d (--input-facts, --state-facts, --value-size)\n"
+      l.in_facts l.st_facts l.vsize;
+    let strata =
+      List.mapi
+        (fun j ((sp, _), b) -> (ev b, Printf.sprintf "stratum %d (%s)" j (String.concat ", " sp.sp_heads), Some sp))
+        (List.combine cp.cp_strata (an_scbs cp keys lims))
+    in
+    let nexts =
+      List.map
+        (fun np ->
+          let (((c, na), nr), fz) = an_nb cp keys lims np in
+          (ev c, Printf.sprintf "next step of %s (adds at most %s facts, removes %s, of at most %s bytes)" np.np_rel (e (ev na))
+             (e (ev nr)) (e (ev fz)), None))
+        cp.cp_ip.ip_next
+    in
+    let pieces = List.sort (fun (a, _, _) (b, _, _) -> Big_int_Z.compare_big_int b a) (strata @ nexts) in
+    let covered = List.fold_left (fun acc (b, _, _) -> Big_int_Z.add_big_int acc b) Big_int_Z.zero_big_int pieces in
+    let hints = ref [] in
+    let hint h = if not (List.mem h !hints) then hints := h :: !hints in
+    let inputs_wide = ref false in
+    print_string "where it goes:\n";
+    List.iteri
+      (fun i (b, what, sp) ->
+        if i < 8 && pct b >= 0.5 then begin
+          Printf.printf "  %5.1f%%  %s  %s\n" (pct b) (e b) what;
+          match sp with
+          | Some sp when pct b >= 5. ->
+              List.iter
+                (fun (r : rule) ->
+                  let ((c, k), z) = an_rb cp keys lims r in
+                  if pct (ev c) >= 1. then
+                    begin
+                      Printf.printf "            rule %s: costs %s, makes %s facts of at most %s bytes\n" r.head (e (ev c)) (e (ev k)) (e (ev z));
+                      (* a big relation read before a small one sharing a variable with it:
+                         reading the small one first would make the big one a lookup *)
+                      let pos = List.filter_map (function LPos (x, ps) -> Some (x, ps) | _ -> None) r.body in
+                      let vars ps = List.filter_map (function PVar v -> Some v | _ -> None) ps in
+                      match pos with
+                      | (x, ps) :: rest ->
+                          let cx = ev (an_ct cp x) in
+                          List.iter
+                            (fun (y, qs) ->
+                              let cy = ev (an_ct cp y) in
+                              if y <> x && Big_int_Z.lt_big_int (Big_int_Z.mult_int_big_int 10 cy) cx
+                                 && List.exists (fun v -> List.mem v (vars ps)) (vars qs) then
+                                hint (Printf.sprintf "rule %s reads %s (up to %s facts) before %s (up to %s): reading %s first makes %s a lookup"
+                                        r.head x (e cx) y (e cy) y x))
+                            rest
+                      | [] -> ()
+                    end)
+                sp.sp_rules
+          | _ -> ()
+        end)
+      pieces;
+    Printf.printf "  %5.1f%%  %s  the rest (the inputs, the state's checks, the outputs)\n"
+      (pct (Big_int_Z.sub_big_int w covered)) (e (Big_int_Z.sub_big_int w covered));
+    (* what the program could change *)
+
+    List.iter
+      (fun (r, (ri : Elab.rel_info)) ->
+        let rr = Lexer.intern r in
+        let base = ri.Elab.role = Ast.RState || ri.Elab.role = Ast.RInput in
+        if base && List.mem rr (an_R cp) then begin
+          List.iteri
+            (fun k (c, t) ->
+              if t = Ast.TyStr && an_cs cp keys lims rr k = SL (BV 0) then
+                if ri.Elab.role = Ast.RState then
+                  hint (Printf.sprintf "%s.%s: strings of up to %d bytes; a proved `always %s(...) => len(%s) <= N` limits them"
+                          r c l.vsize r c)
+                else inputs_wide := true)
+            ri.Elab.cols;
+          if ri.Elab.role = Ast.RState && not (List.mem_assoc r p.Elab.caps) then
+            hint (Printf.sprintf "%s: up to %s facts (the state quota); `limit %s N.` caps it" r (e (ev (an_ct cp rr))) r)
+        end)
+      p.Elab.rels;
+    if !inputs_wide then
+      hint (Printf.sprintf "the inputs' strings: up to %d bytes; a guard `len(x) <= N` in a rule narrows x for what follows it" l.vsize);
+    if !hints <> [] then begin
+      print_string "what would lower it:\n";
+      List.iter (fun h -> Printf.printf "  %s\n" h) (List.rev !hints)
+    end
+  end
+
 let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
 
-let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : string list =
-  let role_db name =
-    match List.assoc_opt name p.Elab.rels with
-    | Some { Elab.role = Ast.RState; _ } -> state'
-    | _ -> out
+(* [key name ks] and [answered f src k t kt] check a key and an answer on
+   the next state for state relations, and [state_rows r] gives its facts of
+   [r]; [state']: the next state, as a list only if some check reads it (dev
+   mode's properties). Keys and answers of other relations are checked
+   against the tick's facts of them, as their proved forms say
+   ([Static.tick_keys], [Answers.tick_answers]): its inputs, its outputs,
+   and its views, which the tick does not keep, so they are computed again
+   from the state [before] it ([Partition.tick_d]), only when a check is
+   about a view. *)
+let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~answered ~state_rows (state' : db Lazy.t)
+    (out : db) : string list =
+  let state_rel name = is_state p name in
+  let state' = if !dev_mode then Lazy.force state' else [] in
+  let derived =
+    lazy (match tick_d (fuel ()) p.Elab.prog (Lazy.force before) inputs with Some (d, _) -> Some d | None -> None)
   in
+  (* the tick's facts of a relation that is not state ([None]: they could
+     not be computed again) *)
+  let tick_db name =
+    match List.assoc_opt name p.Elab.rels with
+    | Some { Elab.role = Ast.RInput; _ } -> Some inputs
+    | Some { Elab.role = Ast.ROutput; _ } -> Some out
+    | _ -> Lazy.force derived
+  in
+  let lost = "the tick's facts could not be computed again to check it" in
   let key_errs =
     List.filter_map
       (fun (name, ks) ->
-        if key_check (role_db name) name ks then None
+        let ok =
+          if state_rel name then Some (key name ks) else Option.map (fun d -> key_check d name ks) (tick_db name)
+        in
+        if ok = None then Some (Printf.sprintf "key %s: %s" name lost)
+        else if ok = Some true then None
         else
           let cols = match List.assoc_opt name p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
           let col k = match List.nth_opt cols k with Some (c, _) -> c | None -> string_of_int k in
@@ -238,13 +873,25 @@ let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : strin
   let answer_errs =
     List.concat_map
       (fun (src, k, targets) ->
-        List.filter_map
-          (fun ((r, _) as f) ->
-            if r <> src then None
-            else if List.exists (fun (t, kt) -> answers_check [ f ] (role_db t) src [ k ] t [ kt ]) targets
-            then None
-            else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
-          inputs)
+        let srcs = if state_rel src then Some (state_rows src) else tick_db src in
+        let targets =
+          List.map (fun (t, kt) -> (t, kt, if state_rel t then Some [] else tick_db t)) targets
+        in
+        match srcs with
+        | Some srcs when List.for_all (fun (_, _, d) -> d <> None) targets ->
+            List.filter_map
+              (fun ((r, _) as f) ->
+                if r <> src then None
+                else if
+                  List.exists
+                    (fun (t, kt, d) ->
+                      if state_rel t then answered f src k t kt
+                      else match d with Some d -> answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
+                    targets
+                then None
+                else Some (Printf.sprintf "%s is not answered" (Zint.show_fact f)))
+              srcs
+        | _ -> [ Printf.sprintf "answers %s: %s" src lost ])
       p.Elab.answers
   in
   let prop_errs =
@@ -255,13 +902,49 @@ let violations (p : Elab.program) (inputs : db) (state' : db) (out : db) : strin
         (fun f -> if inv_check pure [] [ f ] then None else Some (Printf.sprintf "%s breaks a property" (Zint.show_fact f)))
         (state' @ out)
   in
-  key_errs @ answer_errs @ prop_errs
+  let cap_errs =
+    List.filter_map
+      (fun (r, n) ->
+        let k = List.length (state_rows r) in
+        if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+      p.Elab.caps
+  in
+  key_errs @ answer_errs @ cap_errs @ prop_errs
+
+(* on the next state as a list, of a tick from [before] *)
+let violations p ~before inputs (state' : db) out =
+  violations_gen p ~before:(Lazy.from_val before) inputs
+    ~key:(fun name ks -> key_check state' name ks)
+    ~answered:(fun f src k t kt -> answers_check [ f ] state' src [ k ] t [ kt ])
+    ~state_rows:(fun r -> List.filter (fun (r', _) -> r' = r) state')
+    (Lazy.from_val state') out
+
+(* on a step's new state, from its delta: [Carried.key_step_correct] (the
+   same as [key_check] on the new state) and [Carried.answers_rows_correct]
+   (the same as [answers_check] on it) *)
+let violations_step p inputs (sp : Cur.step) out =
+  violations_gen p ~before:(lazy (Cur.db (Cur.prev sp))) inputs
+    ~key:(fun name ks -> Cur.key_ok sp name ks)
+    ~answered:(fun f src k t kt -> Cur.answers sp [ f ] src [ k ] t [ kt ])
+    ~state_rows:(fun r -> Cur.rows (Cur.next sp) r)
+    (lazy (Cur.db (Cur.next sp))) out
+
+(* a step's caps broken ([limit r n.]): outside a sandbox a tick past one is
+   rolled back like one that breaks a [checked] key; in a sandbox, where
+   whether a tick fails must not depend on data, it is past the quota
+   ([commit_okb] checks the caps), which stops the server *)
+let cap_violations (p : Elab.program) (sp : Cur.step) =
+  List.filter_map
+    (fun (r, n) ->
+      let k = List.length (Cur.rows (Cur.next sp) r) in
+      if k <= n then None else Some (Printf.sprintf "limit %s %d: the state would hold %d %s facts" r n k r))
+    p.Elab.caps
 
 type outcome = Committed of db | Failed of string
 
 (* What the platform knows of the program (Platform.schema): its clients'
    messages, its ports' messages, and their contracts. *)
-let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; contract = p.Elab.contracts }
+let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; contract = p.Elab.contracts; jsons = p.Elab.jsons }
 
 (* The input facts of one event, as the verified core defines them
    ([Platform.inputs_of]); names are interned so that the evaluator's name
@@ -272,27 +955,32 @@ let event_inputs st ev =
 
 (* One tick of the verified core: check the declared outcomes, store the state
    change, and only then make it current. *)
-(* Called after every committed tick with the old and the new state: sends
-   the changes to shared state to the connected clients (below). *)
-let after_commit : (db -> db -> unit) ref = ref (fun _ _ -> ())
+(* Called after every committed step: sends the changes to shared state to
+   the connected clients (below). *)
+let after_commit : (Cur.step -> unit) ref = ref (fun _ -> ())
 
 (* Called with the output facts of every committed tick: sends a port's
    facts to its handler (below). *)
 let to_ports : (db -> unit) ref = ref (fun _ -> ())
 
-(* Makes a tick's result current: stores the state change, then hands the
-   outputs on. With [unchanged] (the new state is known to equal the old one:
-   [Parallel.commit_count] compared them), there is nothing to store or to
-   send to replicas. *)
-let commit ?(unchanged = false) st (state', out) : outcome =
-  if unchanged then begin
-    st.written <- (0, 0);
-    st.ticks <- st.ticks + 1;
-    !to_ports out;
-    Committed out
-  end
-  else
-  match persist st state' with
+(* Group commit: while [drain] runs a batch in one storage transaction
+   (Storage.begin_group), what committed ticks send (replica updates, port
+   messages, replies) waits in [deferred], and goes out once the batch's
+   writes are synced; if that commit fails, every tick of the batch is
+   rolled back instead and answered as failed. Outside a batch, effects run
+   at once. *)
+type pending = Send of (unit -> unit) | Reply of (outcome -> unit) * outcome * (int * int)
+
+let deferred : pending Queue.t option ref = ref None
+
+let later f = match !deferred with Some q -> Queue.add (Send f) q | None -> f ()
+
+(* Makes a step current: stores its state change, then hands the outputs
+   on. The step must start from the current state (it is the next state
+   with what it carries, and the delta from the current one). *)
+let commit_step st (sp : Cur.step) out : outcome =
+  if not (Cur.same (Cur.prev sp) st.cur) then invalid_arg "Server.commit_step: a step from another state";
+  match persist st sp with
   | exception e when !Elab.sandbox ->
       (* a sandboxed server never drops a tick quietly: whether it did could
          depend on what the program may not reveal *)
@@ -304,35 +992,152 @@ let commit ?(unchanged = false) st (state', out) : outcome =
       Printf.printf "  storage failed: %s (tick rolled back)\n" e;
       Failed "storage failed, so this tick was rolled back\n"
   | () ->
-      let old = st.db in
-      st.db <- state';
+      st.cur <- Cur.next sp;
+      st.nfacts <- st.nfacts + List.length (Cur.adds sp) - List.length (Cur.dels sp);
       st.ticks <- st.ticks + 1;
-      !after_commit old state';
-      !to_ports out;
+      later (fun () -> !after_commit sp; !to_ports out);
       Committed out
+
+(* Commits the next state [state'] (a parallel tick's), with nothing carried
+   for incremental ticks. With [unchanged] (the new state is known to equal
+   the old one: [Parallel.commit_count] compared them), there is nothing to
+   store or to send to replicas, and the current state (with what it
+   carries) stays. *)
+let commit ?(unchanged = false) st (state', out) : outcome =
+  if unchanged then begin
+    st.written <- (0, 0);
+    st.ticks <- st.ticks + 1;
+    later (fun () -> !to_ports out);
+    Committed out
+  end
+  else commit_step st (Cur.set st.cur state') out
 
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
+
+(* OL_PLOCAL=1: serial ticks run on the partitions they may touch
+   ([Plocal]: proved, [PLocal.pl_tick_correct], given its cache); OL_PLOCAL=check: also the
+   full tick, and stop if they differ. *)
+let plocal_mode : [ `Off | `On | `Check ] ref =
+  ref (match Sys.getenv_opt "OL_PLOCAL" with Some "check" -> `Check | Some ("1" | "on") -> `On | _ -> `Off)
+
+let plocal : Plocal.t option ref = ref None
+let plocal_checked = ref 0
+
+let serial_tick st inputs =
+  let full () = tick (fuel ()) st.program.Elab.prog (db_of st) inputs in
+  if !plocal_mode = `Off || st.program.Elab.pspec = [] then full ()
+  else begin
+    let pl =
+      match !plocal with
+      | Some pl when pl.Plocal.prog == st.program -> pl
+      | _ ->
+          let pl = Plocal.create st.program (db_of st) in
+          plocal := Some pl;
+          pl
+    in
+    let r = Plocal.tick pl (db_of st) inputs in
+    incr plocal_checked;
+    if !plocal_mode = `Check then begin
+      match (full (), r) with
+      | Some (s1, o1), Some (s2, o2) when db_eqb s1 s2 && db_eqb o1 o2 -> ()
+      | None, None -> ()
+      | _ ->
+          Printf.printf "Plocal: the tick on the partitions it may touch differs from the full tick\n%!";
+          exit 3
+    end;
+    r
+  end
+
+(* By default (OL_INCR=0 turns it off; so does OL_PLOCAL, as the two are not
+   proved together), serial ticks run incrementally ([IncrState.ist_tick], proved to
+   compute [tick] on the current state by [IncrState.ist_tick_built]): the
+   state's relation map, its first-key indexes and the previous tick's
+   derived facts carry over in [st.cur], strata whose relations did not
+   change are not run again, and the next state is computed as a delta. What
+   a tick carries is part of the state it commits ([commit_step]), so a
+   rolled-back tick leaves the current one as it was, and a state made
+   current some other way (a parallel batch, a restore, a reload) carries
+   nothing until its next incremental tick builds it. *)
+let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
+
+(* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
+   only ever made for the current ones, but if the program or the fuel were
+   changed without it, start again for them *)
+let sandbox_cur st =
+  let p = st.program.Elab.prog and f = fuel () in
+  if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
+  st.cur
+
+let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick (sandbox_cur st) inputs
+
+(* OL_GEN=check: every tick through generated code is compared with
+   [ist_tick] on the same state (the reference does not touch the carried
+   state), and the server stops if they differ. *)
+let gen_checking = Sys.getenv_opt "OL_GEN" = Some "check"
+let gen_checked = ref 0
+
+let gen_check st inputs (r : (Cur.step * db) option) =
+  if gen_checking && Cur.gen st.cur <> None then begin
+    let p = Cur.prog st.cur and f = Cur.fuel st.cur in
+    let reference = ist_tick (ist_new f p (db_of st)) inputs in
+    incr gen_checked;
+    match (r, reference) with
+    | Some (sp, o1), Some ((((i', _), _), o2)) when db_eqb (Cur.db (Cur.next sp)) i'.ist_db && db_eqb o1 o2 -> ()
+    | None, None -> ()
+    | _ ->
+        Printf.printf "OL_GEN=check: a tick through generated code differs from ist_tick\n%!";
+        exit 3
+  end;
+  r
+
+let gen_report () =
+  if Gir_hook.enabled then
+  Printf.printf "generated code: %d ticks ran through it%s\n%!" !Cur.gen_ticks
+    (if gen_checking then Printf.sprintf ", %d checked against ist_tick" !gen_checked else "")
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
       let rid = match inputs with (_, VInt z :: _) :: _ -> Zint.int_of_z z | _ -> 0 in
-      let r = { Devtools.n = st.ticks + 1; rid; what; inputs; before = st.db; result = "ok" } in
+      let r = { Devtools.n = st.ticks + 1; rid; what; inputs; before = (db_of st); result = "ok" } in
       Devtools.add r;
       Some r
     end
     else None
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
-  match tick (fuel ()) st.program.Elab.prog st.db inputs with
+  let next () =
+    if !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
+    else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
+  in
+  let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_caps b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  match !sbox with
+  | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) ->
+      failed "This request is bigger than the sandbox allows, so it was not run\n"
+  | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
+      failed "This request would take the full evaluator, which a sandbox does not run\n"
+  | _ ->
+  match next () with
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
-  | Some (state', out) -> (
-      match violations st.program inputs state' out with
+  | Some (sp, _) when !sbox = None && cap_violations st.program sp <> [] ->
+      let errs = cap_violations st.program sp in
+      if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
+      failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
+  | Some (sp, _) when (match !sbox with Some b -> over_quota b sp | None -> false) ->
+      (* whether the state would grow past its quota can depend on what the
+         program may not reveal: a sandboxed server stops rather than roll
+         the tick back *)
+      let l = Option.get !limits in
+      Printf.printf "  the state would grow past its quota (%d facts%s, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
+        l.st_facts (if st.program.Elab.caps = [] then "" else ", and its limits") l.vsize l.int_max;
+      exit 1
+  | Some (sp, out) -> (
+      match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> ( match commit st (state', out) with Failed msg -> failed msg | res -> res))
+      | [] -> ( match commit_step st sp out with Failed msg -> failed msg | res -> res))
 
 (* ---------- parallel ticks ----------
 
@@ -384,10 +1189,11 @@ let local_memo : (string list, bool) Hashtbl.t = Hashtbl.create 16
 let local_prog : prog option ref = ref None
 
 let local_tick (p : Elab.program) inputs =
-  if !local_prog != Some p.Elab.prog then begin
-    Hashtbl.reset local_memo;
-    local_prog := Some p.Elab.prog
-  end;
+  (match !local_prog with
+   | Some q when q == p.Elab.prog -> ()
+   | _ ->
+       Hashtbl.reset local_memo;
+       local_prog := Some p.Elab.prog);
   let names = List.sort_uniq compare (List.map fst inputs) in
   match Hashtbl.find_opt local_memo names with
   | Some b -> b
@@ -423,29 +1229,87 @@ let adapt maxw ~ran ~wasted =
     end
   end
 
-let drain st =
+(* a committed tick's outcome is handed on once its group is stored *)
+let reply st (it : item) res =
+  match !deferred with Some q -> Queue.add (Reply (it.finish, res, st.written)) q | None -> it.finish res
+
+let fail_later (it : item) e = later (fun () -> it.abort e)
+
+(* how many ticks share one storage commit, at most: enough that a burst of
+   writes costs one sync, few enough that the first reply does not wait long *)
+let group_limit = 64
+
+(* OL_GROUP_COMMIT=0: a transaction (and a sync) per tick, as before *)
+let grouping = Sys.getenv_opt "OL_GROUP_COMMIT" <> Some "0"
+
+(* Runs [f] (some ticks) with its storage writes in one transaction, and
+   hands on what the ticks send only once that is committed. *)
+let in_group st f =
+  match st.store with
+  | Some s when grouping && !deferred = None ->
+      let q = Queue.create () and before = st.cur and ticks = st.ticks and nfacts = st.nfacts in
+      let flush () =
+        Queue.iter (function Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res) q
+      in
+      Storage.begin_group s;
+      deferred := Some q;
+      (match f () with
+       | () -> deferred := None
+       | exception e ->
+           deferred := None;
+           (try Storage.end_group s with _ -> ());
+           flush ();
+           raise e);
+      let c0 = Unix.gettimeofday () in
+      (match Storage.end_group s with
+       | () -> if st.ticks > ticks then Metrics.commit (Unix.gettimeofday () -. c0); flush ()
+       | exception Storage.Error e ->
+           if !Elab.sandbox then begin
+             Printf.printf "  storing a batch of ticks failed: %s; a sandboxed server stops rather than drop them\n%!" e;
+             exit 1
+           end;
+           Printf.printf "  storage failed: %s (the %d ticks of the batch rolled back)\n%!" e (st.ticks - ticks);
+           st.cur <- before;
+           st.ticks <- ticks;
+           st.nfacts <- nfacts;
+           Queue.iter
+             (function
+               | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
+               | Send _ -> ())
+             q)
+  | _ -> f ()
+
+let drain_some st =
   match !pool with
   | None ->
-      while not (Queue.is_empty waiting) do
+      let k = ref 0 in
+      while not (Queue.is_empty waiting) && !k < group_limit do
         let it = Queue.pop waiting in
+        incr k;
         incr committed_n;
         match run_tick ~what:it.what st it.inputs with
-        | res -> it.finish res
-        | exception e -> it.abort e
+        | res -> reply st it res
+        | exception e -> fail_later it e
       done
   | Some pl ->
-      while not (Queue.is_empty waiting) do
+      let start = !committed_n in
+      while not (Queue.is_empty waiting) && !committed_n - start < group_limit do
         if !width = 0 then width := Pool.size pl;
-        let n = min !width (Queue.length waiting) in
+        (* this machine's domains take [local] ticks, remote workers the rest *)
+        let n = min (!width + Remote.capacity ()) (Queue.length waiting) in
+        let local = min n !width in
         let batch = Array.init n (fun _ -> Queue.pop waiting) in
-        let s = st.db and p = st.program in
-        let ok inputs state' out = violations p inputs state' out = [] in
+        let s = (db_of st) and p = st.program in
+        (* the outcomes of a tick on state [before] *)
+        let ok before inputs state' out = violations p ~before inputs state' out = [] in
         (* [Some (d, r)]: [Partition.step_d]'s result (the tick's derived
            facts, and [Parallel.step]'s result: [Partition.step_d_step]);
            [None]: it raised, so it runs alone below *)
         let results = Array.make n None in
         let t0 = Unix.gettimeofday () in
-        Pool.run pl n (fun i -> results.(i) <- (try Some (step_d ok (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        let jobs = if n > local then Remote.dispatch s (Array.map (fun it -> it.inputs) batch) local else [] in
+        Pool.run pl local (fun i -> results.(i) <- (try Some (step_d (ok s) (fuel ()) p.Elab.prog s batch.(i).inputs) with _ -> None));
+        Remote.collect jobs results Fun.id;
         let ran = Unix.gettimeofday () -. t0 in
         let fixing = ref 0. in
         (* the results before the first that raised *)
@@ -460,8 +1324,8 @@ let drain st =
           let it = batch.(i) in
           incr committed_n;
           match (match r with Some r -> commit ~unchanged st r | None -> run_tick ~what:it.what st it.inputs) with
-          | res -> it.finish res
-          | exception e -> it.abort e
+          | res -> reply st it res
+          | exception e -> fail_later it e
         in
         let k =
           if Array.length rs = 0 then begin
@@ -477,7 +1341,7 @@ let drain st =
                 let r = rs.(i) in
                 commit_item i r ~unchanged:(i < k - 1 || (match r with Some (st', _) -> db_eqb st' s | None -> true));
                 (* a tick taken as read-only must have left the state as it was *)
-                if i < k - 1 && st.db != s && not (db_eqb st.db s) then i + 1 else go (i + 1)
+                if i < k - 1 && (db_of st) != s && not (db_eqb (db_of st) s) then i + 1 else go (i + 1)
               end
             in
             go 0
@@ -486,10 +1350,10 @@ let drain st =
             let rec go i =
               if i >= Array.length rs then i
               else begin
-                let it = batch.(i) and cur = st.db in
+                let it = batch.(i) and cur = (db_of st) in
                 let loc = cur != s && local_tick p it.inputs in
                 let t1 = Unix.gettimeofday () in
-                let res = resolve ok (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
+                let res = resolve (ok cur) (fuel ()) p.Elab.prog p.Elab.pspec loc s cur it.inputs (fst rds.(i)) rs.(i) in
                 if cur != s then fixing := !fixing +. (Unix.gettimeofday () -. t1);
                 match res with
                 | None -> i
@@ -512,6 +1376,9 @@ let drain st =
         end
       done
 
+(* Runs every waiting tick, up to [group_limit] of them per storage commit. *)
+let drain st = while not (Queue.is_empty waiting) do in_group st (fun () -> drain_some st) done
+
 (* The output facts of one tick (their first column is the tick's id). *)
 let mine rid out = List.filter (fun (_, vs) -> match vs with VInt z :: _ -> Zint.int_of_z z = rid | _ -> false) out
 
@@ -521,6 +1388,33 @@ let stored_note st =
   if dels + adds > 0 then Printf.sprintf ", stored +%d -%d" adds dels else ""
 
 (* The reply to request [rid], from its tick's outcome. *)
+(* A header a program adds to its reply: a token name and a one-line value,
+   not one the platform sets (the reply's framing, type and location, and the
+   sandbox's policy). A sandboxed program may only add headers that cannot
+   send anything anywhere else: cookies for this server, caching, and the like
+   (no CORS, no refresh, no links to preload). *)
+let platform_headers =
+  [ "content-length"; "content-type"; "connection"; "transfer-encoding"; "location"; "upgrade";
+    "content-security-policy"; "x-content-type-options"; "content-encoding"; "x-dns-prefetch-control" ]
+
+let sandbox_headers =
+  [ "set-cookie"; "cache-control"; "expires"; "vary"; "content-language"; "content-disposition"; "last-modified";
+    "x-frame-options"; "permissions-policy"; "etag" ]
+
+let program_header name value : (string * string, string) result =
+  let n = String.lowercase_ascii name in
+  let token c =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '.' | '^' | '_' | '`' | '|' | '~' -> true
+    | _ -> false
+  in
+  if name = "" || not (String.for_all token name) then Error (Printf.sprintf "%S is not a header name" name)
+  else if not (header_safe value) then Error (Printf.sprintf "the value of header %s is one line" name)
+  else if List.mem n platform_headers then Error (Printf.sprintf "the platform sets %s itself" name)
+  else if !Elab.sandbox && not (List.mem n sandbox_headers) then
+    Error (Printf.sprintf "a sandboxed program cannot set %s (only %s)" name (String.concat ", " sandbox_headers))
+  else Ok (name, value)
+
 let respond rid res : int * (string * string) list * string =
     match res with
     | Failed msg -> (500, [ ("Content-Type", "text/plain; charset=utf-8") ], msg)
@@ -545,8 +1439,23 @@ let respond rid res : int * (string * string) list * string =
               | _ -> None)
             mine
         in
+        (* response_header(rid, name, value): headers the program adds to its
+           reply (several of one name, such as Set-Cookie, are sent as several
+           lines); those the platform sets itself are refused *)
+        let extra, bad =
+          List.fold_left
+            (fun (ok, bad) (r, vs) ->
+              match (r, vs) with
+              | "response_header", [ _; VStr n; VStr v ] -> (
+                  match program_header n v with
+                  | Ok h -> (ok @ [ h ], bad)
+                  | Error why -> (ok, bad @ [ why ]))
+              | _ -> (ok, bad))
+            ([], []) mine
+        in
         match responses with
-        | [ r ] -> r
+        | _ when bad <> [] -> (500, [ ("Content-Type", "text/plain") ], String.concat "\n" bad ^ "\n")
+        | [ (s, hs, b) ] -> (s, hs @ extra, b)
         | [] -> (500, [ ("Content-Type", "text/plain") ], "the program produced no response for this request\n")
         | _ ->
             ( 500,
@@ -554,20 +1463,39 @@ let respond rid res : int * (string * string) list * string =
               "the program produced several responses for this request:\n"
               ^ String.concat "\n" (List.map Zint.show_fact mine) ^ "\n" ))
 
+(* 128 bits from the operating system's random source, as hex: an HTTP
+   request's random(rid, hex) fact, for session tokens. Part of the event, so
+   a recording replays the same bits. *)
+let urandom = lazy (open_in_bin "/dev/urandom")
+
+let random_hex () =
+  let b = really_input_string (Lazy.force urandom) 16 in
+  String.concat "" (List.init 16 (fun i -> Printf.sprintf "%02x" (Char.code b.[i])))
+
 (* An HTTP request is one tick; its reply is sent once the tick is committed. *)
 let handle st fd (req : request) =
   let t0 = Unix.gettimeofday () in
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
-  let inputs = event_inputs st (EvHttp (Zint.z_of_int rid, req.meth, req.target, ctype, req.body)) in
-  let close () = try Unix.close fd with _ -> () in
+  let ev = EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, random_hex ()) in
+  let close () = release fd in
+  (* a program only gets UTF-8 text (Platform.text_ok): a request whose path,
+     fields or headers are not is answered here *)
+  if List.exists (fun (_, vs) -> not (List.for_all text_ok vs)) (expand_event (schema st.program) ev) then begin
+    send fd 400 [ ("Content-Type", "text/plain; charset=utf-8") ] "the request's text is not UTF-8\n";
+    close ()
+  end
+  else
+  let inputs = event_inputs st ev in
   enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())
     (fun res ->
       let status, headers, body = respond rid res in
-      Printf.printf "[tick %d] %s %s -> %d  (%d input facts, %d state facts%s, %.1f ms)\n%!" st.ticks req.meth
-        req.target status (List.length inputs) (List.length st.db) (stored_note st)
-        ((Unix.gettimeofday () -. t0) *. 1000.);
+      let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+      Metrics.tick ~kind:"http" ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
+      Metrics.reply status;
+      Metrics.log ~n:st.ticks ~kind:"http" ~what:(req.meth ^ " " ^ req.target) ~status ~ms ~facts:st.nfacts
+        ~stored:(stored_note st) ();
       (try send fd status headers body with e -> log_error e);
       close ())
 
@@ -590,10 +1518,15 @@ type ws = {
 let conns : (int, ws) Hashtbl.t = Hashtbl.create 16
 let closed : int Queue.t = Queue.create ()
 
+(* each connection's descriptor, for the main loop to find it by *)
+let ws_by_fd : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 16
+
 let drop c =
   match Hashtbl.find_opt conns c with
   | Some w ->
       Hashtbl.remove conns c;
+      Hashtbl.remove ws_by_fd w.fd;
+      Io.forget w.fd;
       (try Unix.close w.fd with _ -> ());
       Queue.add c closed
   | None -> ()
@@ -622,11 +1555,16 @@ let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
   enqueue st ~what ~rid ev (fun res ->
       (match res with Committed out -> deliver st rid out | Failed _ -> ());
       let note = stored_note st in
+      let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+      let kind =
+        match ev with
+        | EvClock _ -> "clock" | EvBoot _ -> "boot" | EvExtern _ -> "port" | EvWsOpen _ -> "ws_open"
+        | EvWsClose _ -> "ws_close" | EvWsMsg _ -> "ws_msg" | EvHttp _ -> "http"
+      in
+      Metrics.tick ~kind ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
       (match res with
-       | Failed msg -> Printf.printf "[tick %d] %s -> failed: %s\n%!" st.ticks what msg
-       | Committed _ when note <> "" || not quiet ->
-           Printf.printf "[tick %d] %s  (%d state facts%s, %.1f ms)\n%!" st.ticks what (List.length st.db) note
-             ((Unix.gettimeofday () -. t0) *. 1000.)
+       | Failed msg -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:st.nfacts ~stored:note ~failed:msg ()
+       | Committed _ when note <> "" || not quiet -> Metrics.log ~n:st.ticks ~kind ~what ~ms ~facts:st.nfacts ~stored:note ()
        | Committed _ -> ());
       and_then ())
 
@@ -634,12 +1572,12 @@ let ws_message st c text =
   let rid = next_rid st in
   let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
   ws_tick st ~what:(Printf.sprintf "ws #%d %s" c shown) ~quiet:true rid
-    (EvWsMsg (Zint.z_of_int rid, Zint.z_of_int c, text))
+    (EvWsMsg (Zint.z_of_int rid, now_z (), Zint.z_of_int c, text))
 
 let ws_closed st c =
   let rid = next_rid st in
   ws_tick st ~what:(Printf.sprintf "ws #%d closed" c) ~quiet:false rid
-    (EvWsClose (Zint.z_of_int rid, Zint.z_of_int c))
+    (EvWsClose (Zint.z_of_int rid, now_z (), Zint.z_of_int c))
 
 (* What connection [c] sees of a shared relation: all of it, or its scope. *)
 let view_of st r c db =
@@ -651,7 +1589,9 @@ let ws_open ?(and_then = ignore) st fd key =
   write_all fd (Websocket.handshake_response key);
   let c = next_rid st in
   Hashtbl.replace conns c { fd; buf = ""; frag = Buffer.create 64; frag_op = 1; synced = false };
-  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, Zint.z_of_int c))
+  Hashtbl.replace ws_by_fd fd c;
+  Io.touch fd;
+  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
     ~and_then:(fun () ->
       (* Shared state (Replica.v): every fact right after this tick, then the
          changes of each later tick (sent by [after_commit] to synced
@@ -659,32 +1599,82 @@ let ws_open ?(and_then = ignore) st fd key =
       (match Hashtbl.find_opt conns c with
        | Some w ->
            List.iter
-             (fun (r, _) -> List.iter (send_ws c) (snapshot_texts (Lexer.intern r) (view_of st r c st.db)))
+             (fun (r, _) ->
+               (* [Carried.snap_step_correct]: [snapshot_texts r (view_of st r c (db_of st))] *)
+               let sc = match List.assoc_opt r st.program.Elab.scopes with Some (v, i) -> Some (Lexer.intern v, i) | None -> None in
+               List.iter (send_ws c) (Cur.snap st.cur (Lexer.intern r) sc c))
              st.program.Elab.shares;
            w.synced <- true
        | None -> ());
       and_then c)
 
-let install_sharing st =
+(* What each connection in [cs] is sent after a tick from [old_st] to
+   [new_st]: the changes of every shared relation (the open ones, then the
+   scoped ones, each in [shares] order) restricted to its view (Replica.sync_correct,
+   Replica.scoped_correct). [share_texts st] interns the relation names once;
+   apply it to the states for each tick.
+
+   The computation is Share.share_all, proved (Share.share_all_correct, for
+   all states, sorted or not) to give each connection exactly the
+   definition's messages, [sync_texts r (scoped r v i c old) (scoped r v i c new)]
+   per scoped relation after the open relations' [sync_texts r old new], in
+   order, while sharing the work between connections (one diff per relation,
+   routed by each connection's scope; relations that can send nothing
+   skipped). Here only names are interned and connection numbers converted:
+   share_all returns one entry per connection of [cs], in order, whose
+   connection is that one (share_all_correct), so pairing the results with
+   [cs] keeps the native numbers. *)
+let share_texts st =
   let open_rels, scoped_rels =
     List.partition (fun (r, _) -> not (List.mem_assoc r st.program.Elab.scopes)) st.program.Elab.shares
   in
-  if st.program.Elab.shares <> [] then
+  let open_rs = List.map (fun (r, _) -> Lexer.intern r) open_rels in
+  let scoped_rs =
+    List.map
+      (fun (r, _) ->
+        let v, i = List.assoc r st.program.Elab.scopes in
+        ((Lexer.intern r, Lexer.intern v), i))
+      scoped_rels
+  in
+  fun old_st new_st cs ->
+    List.map2 (fun c (_, ts) -> (c, ts)) cs (share_all open_rs scoped_rs old_st new_st (List.map Zint.z_of_int cs))
+
+(* The same messages for a committed step, from its delta:
+   [Carried.share_step], proved ([Carried.share_step_correct], for a step
+   [Carried.step_ok] holds of, which is every step [Cur] makes) to give
+   every connection [c] of [cs] exactly [Share.share_def]'s messages as the
+   open relations' messages followed by the [ts] of each [(c, ts)] in
+   order ([Carried.msgs_for]). Only the connections whose view changed cost
+   more than the changed facts they see. *)
+let step_texts st =
+  let open_rels, scoped_rels =
+    List.partition (fun (r, _) -> not (List.mem_assoc r st.program.Elab.scopes)) st.program.Elab.shares
+  in
+  let open_rs = List.map (fun (r, _) -> Lexer.intern r) open_rels in
+  let scoped_rs =
+    List.map
+      (fun (r, _) ->
+        let v, i = List.assoc r st.program.Elab.scopes in
+        ((Lexer.intern r, Lexer.intern v), i))
+      scoped_rels
+  in
+  fun sp cs -> Cur.share open_rs scoped_rs cs sp
+
+let synced c = match Hashtbl.find_opt conns c with Some w -> w.synced | None -> false
+
+let install_sharing st =
+  if st.program.Elab.shares <> [] then begin
+    let texts = step_texts st in
     after_commit :=
-      fun old_st new_st ->
-        let texts = List.concat_map (fun (r, _) -> sync_texts (Lexer.intern r) old_st new_st) open_rels in
-        Hashtbl.iter
-          (fun c w ->
-            if w.synced then begin
-              List.iter (send_ws c) texts;
-              (* each connection's view (Replica.scoped_correct) *)
-              List.iter
-                (fun (r, _) ->
-                  List.iter (send_ws c)
-                    (sync_texts (Lexer.intern r) (view_of st r c old_st) (view_of st r c new_st)))
-                scoped_rels
-            end)
-          conns
+      fun sp ->
+        let cs = Hashtbl.fold (fun c w acc -> if w.synced then c :: acc else acc) conns [] in
+        if cs <> [] then begin
+          let opens, per = texts sp cs in
+          (* each synced connection: the open relations' messages, then its own, in order *)
+          if opens <> [] then List.iter (fun c -> List.iter (send_ws c) opens) cs;
+          List.iter (fun (c, ts) -> if synced c then List.iter (send_ws c) ts) per
+        end
+  end
 
 (* New bytes from a connection: one tick per complete text message. *)
 let ws_read st c w =
@@ -717,10 +1707,65 @@ let ws_read st c w =
       in
       try frames () with Websocket.Protocol _ -> drop c)
 
+(* A database written for another shape of the state (Storage.migration):
+   one tick, from the state relations that did not change, with the old facts
+   of the others as inputs ([input old_todo(...) from stored todo]); the
+   program's next rules make the new state. Its properties are proved for
+   those rules like for any (given what the program says of the old facts,
+   which is checked here first), and load_state checks the result as it checks
+   any stored state. *)
+let migrate (p : Elab.program) path =
+  match Storage.migration path p with
+  | None -> ()
+  | Some m ->
+      let decls = p.Elab.prog.decls in
+      let bad = List.filter (fun f -> not (db_okb decls [ f ] && inv_check p.Elab.contracts (norm m.Storage.old) [ f ])) m.Storage.old in
+      if bad <> [] then begin
+        Printf.eprintf "%s: the stored facts break what the program says of them (always ... of the inputs that read them); %d fact%s, e.g.:\n"
+          path (List.length bad) (if List.length bad = 1 then "" else "s");
+        List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) bad;
+        exit 1
+      end;
+      List.iter
+        (fun (r, ks) ->
+          if not (key_check (norm m.Storage.old) r ks) then begin
+            Printf.eprintf "%s: the stored facts break key %s, which the program says they meet: two facts share it\n" path r;
+            exit 1
+          end)
+        p.Elab.stored_keys;
+      let rid = m.Storage.last_rid + 1 in
+      let z = Zint.z_of_int rid in
+      let declared r = List.mem_assoc r p.Elab.rels in
+      let inputs =
+        m.Storage.old
+        @ (if declared "tick" then [ ("tick", [ VInt z ]) ] else [])
+        @ if declared "time" then [ ("time", [ VInt z; VInt (Zint.z_of_int (int_of_float (Unix.gettimeofday () *. 1000.))) ]) ] else []
+      in
+      match tick 100_000 p.Elab.prog (add_facts m.Storage.kept []) (add_facts inputs []) with
+      | None ->
+          Printf.eprintf "%s: migrating it did not reach a fixpoint\n" path;
+          exit 1
+      | Some (state', _) ->
+          m.Storage.commit state' rid;
+          let count r db = List.length (List.filter (fun (r', _) -> r' = r) db) in
+          Printf.printf "%s: migrated %s (%d old facts read; now %s)\n%!" path (String.concat ", " m.Storage.changed)
+            (List.length m.Storage.old)
+            (String.concat ", " (List.map (fun t -> Printf.sprintf "%d %s" (count t state') t) m.Storage.changed))
+
 (* [tick] works on a strictly sorted state and keeps it so
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
 let load_state (p : Elab.program) ~db_path ~import =
   let mk db last_rid store =
+    (* The proofs cover runs that start from a state of state facts only
+       (Static.reach_keys, Live: as the compiler checks of init facts); a
+       stored or imported state has to be one too. *)
+    let not_state = List.filter (fun f -> not (has_role p.Elab.prog.decls State f)) db in
+    if not_state <> [] then begin
+      Printf.eprintf "the stored state has facts of relations that are not state in this program; %d fact%s, e.g.:\n"
+        (List.length not_state) (if List.length not_state = 1 then "" else "s");
+      List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) not_state;
+      exit 1
+    end;
     (* The proofs cover runs that start from a state meeting the properties;
        a stored state (perhaps written by an earlier version of the program)
        has to meet them too. *)
@@ -742,11 +1787,14 @@ let load_state (p : Elab.program) ~db_path ~import =
           exit 1
         end)
       p.Elab.state_keys;
-    { program = p; db = add_facts db []; last_rid; ticks = 0; written = (0, 0); store }
+    let db = add_facts db [] in
+    { program = p; cur = new_cur (fuel ()) p db; last_rid; ticks = 0; written = (0, 0); store;
+      nfacts = List.length db }
   in
   match db_path with
-  | None -> mk p.Elab.init 0 None
+  | None -> mk p.Elab.init (first_rid ()) None
   | Some path ->
+      migrate p path;
       let store, stored, last_rid, fresh = Storage.open_db path p in
       if fresh then begin
         (* A new database starts from the program's init facts, or from an
@@ -759,11 +1807,11 @@ let load_state (p : Elab.program) ~db_path ~import =
               close_in ic;
               Printf.printf "imported %d state facts from %s\n" (List.length db) f;
               (db, last_rid)
-          | None -> (p.Elab.init, 0)
+          | None -> (p.Elab.init, first_rid ())
         in
         let st = mk facts last_rid (Some store) in
-        Storage.write_all store st.db ~last_rid;
-        Printf.printf "created %s (%d state facts)\n" path (List.length st.db);
+        Storage.write_all store (db_of st) ~last_rid;
+        Printf.printf "created %s (%d state facts)\n" path (List.length (db_of st));
         st
       end
       else begin
@@ -794,7 +1842,7 @@ let client_artifact (c : Elab.program) : Olart.t =
         c.Elab.imports
   in
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
-    msgs_out = c.Elab.msgs_out; report }
+    msgs_out = c.Elab.msgs_out; report; keys = c.Elab.keys; answers = c.Elab.answers }
 
 (* A server program as another host gets it (Olart.server): compiled and
    proved here, once; the host only runs it (runtime/cloudflare). *)
@@ -819,7 +1867,7 @@ let server_artifact (p : Elab.program) : Olart.server =
                 n.Elab.net_headers;
             nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields })
         p.Elab.nets;
-    sreport = report }
+    sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in }
 
 (* ---------- ports ----------
 
@@ -891,6 +1939,16 @@ let net_command (p : Elab.program) =
   "python3 " ^ Filename.quote (Filename.concat dir "olnet.py") ^ " " ^ Filename.quote ("{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}") ^ grants
 
 let start_ports (p : Elab.program) ~dir =
+  (* the platform's other ports ("%blobs", "%access") are provided by the
+     Cloudflare host (runtime/cloudflare); ol run has none of them yet *)
+  List.iter
+    (fun (name, cmd) ->
+      if cmd <> "%net" && String.length cmd > 0 && cmd.[0] = '%' then begin
+        Printf.eprintf "port %s: %s is a port of the Cloudflare host (ol build cloudflare); ol run does not provide it
+" name cmd;
+        exit 1
+      end)
+    p.Elab.externs;
   ports :=
     List.map
       (fun (name, cmd) ->
@@ -992,7 +2050,7 @@ let swap st ~db_path (p : Elab.program) =
           (fun ((r, _) as f) ->
             is_state p r && List.assoc_opt r old.Elab.rels = List.assoc_opt r p.Elab.rels
             && db_okb p.Elab.prog.decls [ f ])
-          st.db
+          (db_of st)
   in
   let fresh_init = List.filter (fun (r, _) -> not (List.mem_assoc r old.Elab.rels)) p.Elab.init in
   let db = add_facts (kept @ fresh_init) [] in
@@ -1002,9 +2060,19 @@ let swap st ~db_path (p : Elab.program) =
     Printf.printf "dev: %d stored fact%s break the new properties, e.g. %s\n%!" (List.length bad)
       (if List.length bad = 1 then "" else "s") (Zint.show_fact (List.hd bad));
   st.program <- p;
-  st.db <- db
+  st.cur <- new_cur (fuel ()) p db;
+  st.nfacts <- List.length db
 
-let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_path ~import ~client =
+(* A remote worker (Remote): computes the ticks of a server's batches. *)
+let serve_worker (p : Elab.program) ~port ~workers =
+  Gcconf.apply ();
+  let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
+  (* the outcomes of a tick on state [before] *)
+  let ok before inputs state' out = violations p ~before inputs state' out = [] in
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
+
+let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -1012,11 +2080,64 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (* a standby keeps the primary's state until the primary is gone, then
+     serves from it (Replication) *)
+  (match standby with
+   | Some sport ->
+       let db, rid = Replication.serve_standby p ~port:sport ~store:st.store (db_of st) st.last_rid in
+       set_db st db;
+       st.last_rid <- rid
+   | None -> ());
+  (match replicate_to with Some target -> Replication.connect p target (db_of st) st.last_rid | None -> ());
+  (match !sandbox_limits with
+   | Some l when !Elab.sandbox ->
+       let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
+       (* the bound is for incremental ticks with non-recursive strata
+          recomputed ([IvmTick.ivm_enabled] false) *)
+       if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
+       if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
+       (* the bound covers ticks on names through [cst_tick]: no generated
+          code, and no state carried on ids ([IncrState.ist_ids], from
+          [Ol_budget.ids_on] when the state is made) *)
+       gen_on := false;
+       Ol_budget.ids_on := false;
+       st.cur <- new_cur (fuel ()) p (db_of st);
+       let cp = cplan_of p.Elab.prog in
+       (* the keys the bound may use: the state's (proved or not), checked
+          on what each tick commits, and the platform's inputs', checked on
+          each tick's inputs *)
+       let keys =
+         List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
+       in
+       let lims = column_limits p in
+       let caps = caps_of p in
+       let l = { l with st_facts = state_quota p l.st_facts } in
+       if not (an_ok cp keys lims) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
+       let n = Big_int_Z.big_int_of_int in
+       let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+       if not (sandbox_ok cp keys lims caps sg) then refuse "the bound's symbols do not meet its constraints";
+       let w = sandbox_W cp keys lims sg in
+       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
+         (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
+       if Big_int_Z.gt_big_int w (n !tick_limit) then
+         refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
+       if not (state_okb cp keys lims caps sg (db_of st)) then
+         refuse (Printf.sprintf "the stored state is bigger than its quota (%d facts, values of at most %d, integers of at most %d)" l.st_facts l.vsize l.int_max);
+       limits := Some l;
+       sbox := Some { sb_cp = cp; sb_keys = keys; sb_lims = lims; sb_caps = caps; sb_sg = sg; sb_w = w }
+   | _ -> ());
   (* Parallel ticks (Parallel.v); dev mode keeps one tick at a time, since its
-     tick history records each tick with the state before it. *)
-  if workers > 1 && dev = None then begin
+     tick history records each tick with the state before it. A sandbox runs
+     its ticks one at a time, so that each is checked against its quota. *)
+  (* generated code runs on the serial path (parallel batches run full
+     ticks), which it outruns: with it, ticks run one at a time *)
+  if Cur.gen st.cur <> None && (workers > 1 || remote_workers <> []) then
+    Printf.printf "generated code: ticks run one at a time (not in parallel batches)
+%!";
+  if (workers > 1 || remote_workers <> []) && dev = None && !limits = None && Cur.gen st.cur = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
+      Remote.connect p remote_workers;
       Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers
         (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial");
       Sys.set_signal Sys.sigterm
@@ -1025,23 +2146,27 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
              Printf.printf
                "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
                !batches_n !committed_n !patched_n !rerun_n;
+             gen_report ();
              exit 0))
     end
     else Printf.printf "parallel ticks need OCaml 5; running one tick at a time\n%!"
   end;
+  if Cur.gen st.cur <> None && !pool = None then
+    Sys.set_signal Sys.sigterm (Sys.Signal_handle (fun _ -> gen_report (); exit 0));
   install_sharing st;
   start_ports st.program ~dir;
+  List.iter (fun ph -> Io.touch ph.from_h) !ports;
   to_ports := (fun out -> send_ports st.program out);
   (match record with
    | Some path ->
-       Devtools.start_recording path st.db st.last_rid;
+       Devtools.start_recording path (db_of st) st.last_rid;
        Printf.printf "recording every event to %s (replay it with: ol replay FILE %s)\n%!" path path
    | None -> ());
   (* No connection survives a restart: a program can clear what it kept about
      them on boot(rid), the first tick after startup. *)
   if declared st "boot" then begin
     let rid = next_rid st in
-    ws_tick st ~what:"boot" ~quiet:false rid (EvBoot (Zint.z_of_int rid))
+    ws_tick st ~what:"boot" ~quiet:false rid (EvBoot (Zint.z_of_int rid, now_z ()))
   end;
   (* A served client program comes with ol.js, the verified core compiled to
      JavaScript (built next to this executable). The platform serves both;
@@ -1093,13 +2218,33 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
   Unix.listen sock 64;
   Unix.set_nonblock sock;
   Printf.printf "listening on http://localhost:%d\n%!" port;
+  (match Cur.gen st.cur with
+   | Some kd ->
+       Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
+         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KC -> "carried tables")
+         (if gen_checking then ", each checked against ist_tick" else "")
+   | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
-  (* Accepted sockets wait here until their request arrives, so a browser's
-     speculative idle connection never blocks the loop. *)
-  let pending = ref [] in
-  let http fd =
+  (* A request read whole from its connection (hconns): answered here, or as
+     a tick, whose reply goes out once it is committed. *)
+  let http fd (req : request option) =
     try
-      match read_request fd with
+      match req with
+      | Some req
+        when !Metrics.enabled && req.target = "/_ol/metrics"
+             && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
+          let gauges =
+            [ ("ol_state_facts", "gauge", float st.nfacts);
+              ("ol_http_connections", "gauge", float (Hashtbl.length hconns));
+              ("ol_ws_connections", "gauge", float (Hashtbl.length conns));
+              ("ol_batches_total", "counter", float !batches_n);
+              ("ol_ticks_committed_total", "counter", float !committed_n);
+              ("ol_ticks_run_again_total", "counter", float !rerun_n);
+              ("ol_ticks_brought_up_to_date_total", "counter", float !patched_n);
+              ("ol_last_rid", "gauge", float st.last_rid) ]
+          in
+          send fd 200 [ ("Content-Type", "text/plain; version=0.0.4"); ("Cache-Control", "no-store") ] (Metrics.render ~gauges);
+          release fd
       | Some req when List.mem_assoc req.target !assets ->
           let ctype, body, gz, etag = List.assoc req.target !assets in
           let accepts_gzip =
@@ -1120,7 +2265,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
               ([ ("Content-Type", ctype); ("Cache-Control", "no-cache"); ("ETag", etag); ("Vary", "Accept-Encoding") ]
                @ extra @ if dev <> None then [ ("X-OL-Dev", "1") ] else [])
               body;
-          Unix.close fd
+          release fd
       | Some req when dev <> None && String.length req.target >= 5 && String.sub req.target 0 5 = "/_ol/" ->
           drain st;
           let path, query =
@@ -1140,7 +2285,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
           let json body = send fd 200 [ ("Content-Type", "application/json"); ("Cache-Control", "no-store") ] body in
           (match path with
            | "/_ol/debug" -> send fd 200 [ ("Content-Type", "text/html; charset=utf-8") ] Devtools.page
-           | "/_ol/ticks" -> json (Devtools.summary st.program st.db)
+           | "/_ol/ticks" -> json (Devtools.summary st.program (db_of st))
            | "/_ol/tick" -> (
                match tick_n () with Some r -> json (Devtools.detail st.program r) | None -> send fd 404 [] "no such tick\n")
            | "/_ol/why" -> (
@@ -1151,16 +2296,17 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                match tick_n () with
                | Some r ->
                    (* time travel: the live state becomes the state before tick n *)
-                   let old = st.db in
-                   persist st r.Devtools.before;
-                   st.db <- r.Devtools.before;
-                   !after_commit old st.db;
-                   Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length st.db);
+                   let sp = Cur.set st.cur r.Devtools.before in
+                   persist st sp;
+                   st.cur <- Cur.next sp;
+                   st.nfacts <- List.length r.Devtools.before;
+                   !after_commit sp;
+                   Printf.printf "dev: state restored to before tick %d (%d facts)\n%!" r.Devtools.n (List.length (db_of st));
                    dev_broadcast "{\"kind\":\"reload\"}";
                    send fd 200 [ ("Content-Type", "text/plain") ] (Printf.sprintf "restored the state before tick %d\n" r.Devtools.n)
                | None -> send fd 404 [] "no such tick\n")
            | _ -> send fd 404 [] "unknown dev path\n");
-          Unix.close fd
+          release fd
       | Some req
         when (declared st "ws_msg" || st.program.Elab.msgs_in <> [])
              && String.lowercase_ascii (Option.value ~default:"" (List.assoc_opt "upgrade" req.headers))
@@ -1168,27 +2314,80 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
           (* in a sandbox, only the server's own pages may connect: a browser on
              another site sends its own Origin. (Clients that are not browsers
              send none.) *)
-          let same_origin =
-            match (List.assoc_opt "origin" req.headers, List.assoc_opt "host" req.headers) with
-            | None, _ -> true
-            | Some o, Some h -> Elab.url_host o = String.lowercase_ascii (String.trim h)
-            | Some _, None -> false
-          in
-          if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; Unix.close fd)
+          let same_origin = websocket_origin_ok req.headers in
+          if !Elab.sandbox && not same_origin then (send fd 403 [] "a sandboxed server takes connections only from its own pages\n"; release fd)
           else
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
+              (* the connection is a WebSocket's from now on: blocking, as
+                 the WebSocket code reads and writes it *)
+              Hashtbl.remove hconns fd;
+              (try Unix.clear_nonblock fd with _ -> ());
               ws_open st fd key ~and_then:(fun c ->
                   if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
-          | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; Unix.close fd)
+          | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; release fd)
       | Some req -> handle st fd req
-      | None -> send fd 400 [] "bad request\n"; Unix.close fd
+      | None -> send fd 400 [] "bad request\n"; release fd
     with e ->
       Printf.printf "error: %s\n%!" (Printexc.to_string e);
-      (try Unix.close fd with _ -> ())
+      (match Hashtbl.find_opt hconns fd with Some h -> hconn_close h | None -> (try Unix.close fd with _ -> ()))
   in
-  (* A program that declares clock(rid) gets a tick every second; its rid,
-     like every rid, is the time in milliseconds (never behind the clock). *)
+  (* bytes have come on an HTTP connection: read them all, and handle a
+     request once it is whole (one at a time per connection) *)
+  let rec hconn_read (h : hconn) =
+    let chunk = Bytes.create 16384 in
+    let rec go () =
+      match Unix.read h.hfd chunk 0 16384 with
+      | 0 -> `Eof
+      | k -> Buffer.add_subbytes h.inb chunk 0 k; if Buffer.length h.inb > max_head + max_body then `More else go ()
+      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> `More
+      | exception Unix.Unix_error _ -> `Eof
+    in
+    let was_empty = Buffer.length h.inb = 0 in
+    match go () with
+    | `Eof -> hconn_close h
+    | `More ->
+        if was_empty && Buffer.length h.inb > 0 then h.since <- Unix.gettimeofday ();
+        hconn_try h
+  (* a whole request in the buffer: handle it *)
+  and hconn_try (h : hconn) =
+    if h.phase = `Reading && Buffer.length h.inb > 0 then
+      match parse_request (Buffer.contents h.inb) with
+      | `Need -> ()
+      | `Bad (status, msg) ->
+          h.keep <- false;
+          h.phase <- `Busy;
+          Io.touch h.hfd;
+          send h.hfd status [ ("Content-Type", "text/plain") ] msg;
+          release h.hfd
+      | `Req (req, version, used) ->
+          let rest = Buffer.sub h.inb used (Buffer.length h.inb - used) in
+          Buffer.clear h.inb;
+          Buffer.add_string h.inb rest;
+          h.keep <- keeps_alive req version;
+          h.phase <- `Busy;
+          Io.touch h.hfd;
+          h.since <- Unix.gettimeofday ();
+          http h.hfd (Some req)
+  in
+  (* what has waited too long goes: a request that has not come whole in
+     10 s (408), an idle connection after 30 s, a reply not taken in 30 s *)
+  let hconn_sweep now =
+    Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
+    |> List.iter (fun h ->
+           match h.phase with
+           | `Reading when Buffer.length h.inb > 0 && now -. h.since > 10. ->
+               h.keep <- false;
+               h.phase <- `Busy;
+               Io.touch h.hfd;
+               send h.hfd 408 [ ("Content-Type", "text/plain") ] "the request did not arrive in time\n";
+               release h.hfd
+           | `Reading when Buffer.length h.inb = 0 && now -. h.since > 30. -> hconn_close h
+           | `Writing when now -. h.since > 30. -> hconn_close h
+           | _ -> ())
+  in
+  (* A program that declares clock(rid) gets a tick every second, and every
+     tick has its time (time(rid, ms)). *)
   let clock () = declared st "clock" in
   let next_clock = ref (Unix.gettimeofday () +. 1.) in
   (* dev mode: watch the sources; on a change, run the new version at once
@@ -1204,16 +2403,19 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
          | Some (pid, fd, _) ->
              (try Unix.kill pid Sys.sigkill with _ -> ());
              (try ignore (Unix.waitpid [] pid) with _ -> ());
+             Io.forget fd;
              Unix.close fd
          | None -> ());
         let r, w = Unix.pipe ~cloexec:true () in
         let pid = Unix.create_process Sys.executable_name [| Sys.executable_name; "check"; d.main |] Unix.stdin w w in
         Unix.close w;
         prover := Some (pid, r, Buffer.create 4096);
+        Io.touch r;
         Printf.printf "dev: proving in the background...\n%!";
         set_status "proving" ""
   in
   let finish_prover pid fd buf =
+    Io.forget fd;
     Unix.close fd;
     prover := None;
     let code = match Unix.waitpid [] pid with _, Unix.WEXITED c -> c | _ -> 1 | exception _ -> 1 in
@@ -1247,7 +2449,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                 swap st ~db_path p';
                 install_sharing st;
                 assets := make_assets c';
-                Printf.printf "dev: reloaded (%d state facts kept)\n%!" (List.length st.db);
+                Printf.printf "dev: reloaded (%d state facts kept)\n%!" (List.length (db_of st));
                 dev_broadcast "{\"kind\":\"reload\"}";
                 start_prover ()
               with
@@ -1259,49 +2461,105 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
     dev_mode := true;
     start_prover ()
   end;
+  (* the descriptors the loop waits on, and what each wants *)
+  let kind_of fd =
+    if fd = sock then `Sock
+    else match Hashtbl.find_opt hconns fd with
+      | Some h -> `Http h
+      | None -> (
+          match Hashtbl.find_opt ws_by_fd fd with
+          | Some c -> `Ws c
+          | None -> (
+              match List.find_opt (fun ph -> ph.from_h = fd) !ports with
+              | Some ph -> `Port ph
+              | None -> ( match !prover with Some (_, pfd, _) when pfd = fd -> `Prover | _ -> `None)))
+  in
+  let wants fd =
+    match kind_of fd with
+    | `Http h -> (if h.phase = `Reading then 1 else 0) lor if h.outq <> "" then 2 else 0
+    | `None -> 0
+    | _ -> 1
+  in
+  let all_fds () =
+    (sock :: (match !prover with Some (_, fd, _) -> [ fd ] | None -> []))
+    @ List.map (fun ph -> ph.from_h) !ports
+    @ Hashtbl.fold (fun fd _ acc -> fd :: acc) ws_by_fd []
+    @ Hashtbl.fold (fun fd _ acc -> fd :: acc) hconns []
+  in
+  let again = ref [] and next_full = ref 0. in
+  Io.touch sock;
   while true do
     dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
     if clock () && Unix.gettimeofday () >= !next_clock then begin
       next_clock := Float.max (!next_clock +. 1.) (Unix.gettimeofday () +. 0.5);
       let rid = next_rid st in
-      ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid))
+      ws_tick st ~what:"clock" ~quiet:true rid (EvClock (Zint.z_of_int rid, now_z ()))
     end;
+    (* requests already whole in their buffers (pipelined, or read before
+       the reply went out) *)
+    let retry = !again in
+    again := [];
+    List.iter (fun fd -> match Hashtbl.find_opt hconns fd with Some h -> hconn_try h | None -> ()) retry;
     (* every tick waiting so far, before waiting for more *)
     drain st;
-    let ws_fds = Hashtbl.fold (fun c w acc -> (w.fd, c) :: acc) conns [] in
-    let prover_fd = match !prover with Some (_, fd, _) -> [ fd ] | None -> [] in
-    let port_fds = List.map (fun h -> h.from_h) !ports in
-    let fds = (sock :: !pending) @ List.map fst ws_fds @ prover_fd @ port_fds in
-    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
-    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
-    let ready, _, _ = try Unix.select fds [] [] timeout with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
+    (* what changed sets its interest; once a second, every descriptor's
+       does, and connections that waited too long go *)
+    let now = Unix.gettimeofday () in
+    if now >= !next_full then begin
+      next_full := now +. 1.;
+      hconn_sweep now;
+      let known = Hashtbl.create (Hashtbl.length Io.cur + 16) in
+      List.iter (fun fd -> Hashtbl.replace known fd ()) (all_fds ());
+      List.iter (fun fd -> Io.set ~force:true fd (wants fd)) (all_fds ());
+      List.iter (fun fd -> if not (Hashtbl.mem known fd) then Io.set fd 0)
+        (Hashtbl.fold (fun fd _ acc -> fd :: acc) Io.cur [])
+    end;
+    let touched = Hashtbl.fold (fun fd () acc -> fd :: acc) Io.dirty [] in
+    Hashtbl.reset Io.dirty;
     List.iter
       (fun fd ->
-        if fd = sock then begin
+        Io.set fd (wants fd);
+        match Hashtbl.find_opt hconns fd with
+        | Some h when h.phase = `Reading && Buffer.length h.inb > 0 -> again := fd :: !again
+        | _ -> ())
+      touched;
+    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
+    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
+    let timeout = let f = Float.max 0. (!next_full -. Unix.gettimeofday ()) in if timeout < 0. then f else Float.min timeout f in
+    let timeout = if !again <> [] then 0. else timeout in
+    let ready = Io.wait ~max:1024 (int_of_float (Float.ceil (timeout *. 1000.))) in
+    List.iter
+      (fun (fd, flags) ->
+        match kind_of fd with
+        | `Sock ->
           (* every connection waiting, so that their requests can be ticks
              of one batch *)
           let rec accept_all () =
-            match Unix.accept sock with
-            | c, _ ->
-                (try
-                   Unix.clear_nonblock c;
-                   Unix.setsockopt_float c Unix.SO_RCVTIMEO 5.;
-                   Unix.setsockopt_float c Unix.SO_SNDTIMEO 5.
-                 with _ -> ());
-                pending := c :: !pending;
+            match Unix.accept ~cloexec:true sock with
+            | c, addr ->
+                if Hashtbl.length hconns >= max_conns then (try Unix.close c with _ -> ())
+                else begin
+                  (try Unix.set_nonblock c with _ -> ());
+                  Hashtbl.replace hconns c
+                    { hfd = c; inb = Buffer.create 1024; outq = ""; keep = true; phase = `Reading; since = Unix.gettimeofday ();
+                      local = (match addr with Unix.ADDR_INET (a, _) -> a = Unix.inet_addr_loopback || a = Unix.inet6_addr_loopback | Unix.ADDR_UNIX _ -> true) };
+                  Io.touch c
+                end;
                 accept_all ()
             | exception Unix.Unix_error _ -> ()
           in
           accept_all ()
-        end
-        else if List.mem fd port_fds then begin
-          match List.find_opt (fun h -> h.from_h = fd) !ports with
-          | Some h -> (
+        | `None -> Io.set fd 0
+        | `Http h ->
+            if flags land 2 <> 0 && Hashtbl.mem hconns h.hfd && h.outq <> "" then hconn_flush h;
+            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && h.phase = `Reading then hconn_read h
+        | `Port h -> (
               let chunk = Bytes.create 65536 in
               match Unix.read fd chunk 0 65536 with
               | 0 | (exception _) ->
                   Printf.printf "port %s: its handler exited\n%!" h.pname;
+                  Io.forget h.from_h;
                   (try Unix.close h.from_h; Unix.close h.to_h with _ -> ());
                   ports := List.filter (fun x -> x != h) !ports
               | k ->
@@ -1310,31 +2568,21 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) (p : Elab.program) ~port ~db_
                     (fun text ->
                       let rid = next_rid st in
                       let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
-                      let ev = EvExtern (Zint.z_of_int rid, text) in
+                      let ev = EvExtern (Zint.z_of_int rid, now_z (), text) in
                       if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
                                 (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
                       then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname shown;
                       ws_tick st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
-                        (EvExtern (Zint.z_of_int rid, text)))
+                        (EvExtern (Zint.z_of_int rid, now_z (), text)))
                     (take_frames h))
-          | None -> ()
-        end
-        else if prover_fd = [ fd ] then begin
+        | `Prover -> (
           match !prover with
-          | Some (pid, pfd, buf) -> (
+          | Some (pid, pfd, buf) when pfd = fd -> (
               let chunk = Bytes.create 65536 in
               match Unix.read pfd chunk 0 65536 with
               | 0 | (exception _) -> finish_prover pid pfd buf
               | k -> Buffer.add_subbytes buf chunk 0 k)
-          | None -> ()
-        end
-        else if List.mem fd !pending then begin
-          pending := List.filter (fun x -> x <> fd) !pending;
-          http fd
-        end
-        else
-          match List.assoc_opt fd ws_fds with
-          | Some c -> ( match Hashtbl.find_opt conns c with Some w -> ws_read st c w | None -> ())
-          | None -> ())
+          | _ -> ())
+        | `Ws c -> ( match Hashtbl.find_opt conns c with Some w when w.fd = fd -> ws_read st c w | _ -> ()))
       ready
   done

@@ -1,0 +1,202 @@
+(* The runtime of printed GIR programs (TRUSTED; listed in
+   research_notes/codegen.md). Each function computes what the primitive
+   it prints for computes in [Gir.prim_sem], on the native values the
+   printer uses (OCaml [int] for GIR integers, which stay within OCaml's
+   63-bit range: every integer result outside it raises [Bail]), or raises
+   [Bail] where [prim_sem] is [None]. runtime/test/gen_agrees.ml checks
+   the printed programs that call them against the extracted GIR
+   semantics. *)
+
+exception Bail
+
+(* OL_GEN_TRACE=1: say where a printed program bailed (with OCAMLRUNPARAM=b,
+   and the module compiled with -g); for finding why generated code falls
+   back, never changes a result *)
+let trace = Sys.getenv_opt "OL_GEN_TRACE" <> None
+let traced (e : exn) = if trace then prerr_endline ("generated code bailed: " ^ Printexc.to_string e ^ "\n" ^ Printexc.get_backtrace ())
+
+let z = Big_int_Z.big_int_of_int
+let ofz x = if Big_int_Z.is_int_big_int x then Big_int_Z.int_of_big_int x else raise Bail
+
+(* integers: [Z] operations, [Bail] when the result does not fit *)
+let[@inline] add (a : int) b = let s = a + b in if (a >= 0) = (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
+let[@inline] sub (a : int) b = let s = a - b in if (a >= 0) <> (b >= 0) && (s >= 0) <> (a >= 0) then raise Bail else s
+let[@inline] mul (a : int) b =
+  if a = 0 || b = 0 then 0
+  else if (a = min_int && b = -1) || (b = min_int && a = -1) then raise Bail
+  else let p = a * b in if p / b <> a then raise Bail else p
+let[@inline] neg (a : int) = if a = min_int then raise Bail else - a
+(* Z.div rounds down, and x / 0 = 0 *)
+let[@inline] div (a : int) b =
+  if b = 0 then 0
+  else if a = min_int && b = -1 then raise Bail
+  else let q = a / b in if a mod b <> 0 && (a < 0) <> (b < 0) then q - 1 else q
+(* Z.modulo has the divisor's sign, and x mod 0 = x *)
+let[@inline] md (a : int) b =
+  if b = 0 then a else if b = -1 then 0
+  else let r = a mod b in if r <> 0 && (r < 0) <> (b < 0) then r + b else r
+let[@inline] lt (a : int) b = a < b
+let[@inline] le (a : int) b = a <= b
+let[@inline] sign (c : int) = if c < 0 then -1 else if c > 0 then 1 else 0
+
+(* strings, through the core's own realizations where it has one *)
+let parse_int s = ofz (Oc_core.parse_int s)
+
+(* [Oc_core.escape] ([esc_char] on every character) in two passes: the
+   result's length, then the characters written once; a string with nothing
+   to escape is its own result *)
+let escape (s : string) : string =
+  let n = String.length s in
+  let extra = ref 0 in
+  for i = 0 to n - 1 do
+    match String.unsafe_get s i with
+    | '<' | '>' -> extra := !extra + 3
+    | '&' | '\'' -> extra := !extra + 4
+    | '"' -> extra := !extra + 5
+    | _ -> ()
+  done;
+  if !extra = 0 then s
+  else begin
+    let b = Bytes.create (n + !extra) in
+    let j = ref 0 in
+    let put t = Bytes.blit_string t 0 b !j (String.length t); j := !j + String.length t in
+    for i = 0 to n - 1 do
+      match String.unsafe_get s i with
+      | '<' -> put "&lt;"
+      | '>' -> put "&gt;"
+      | '&' -> put "&amp;"
+      | '"' -> put "&quot;"
+      | '\'' -> put "&#39;"
+      | c -> Bytes.unsafe_set b !j c; incr j
+    done;
+    Bytes.unsafe_to_string b
+  end
+let chars s = List.init (String.length s) (fun i -> String.make 1 s.[i])
+let from_byte n = Oc_core.str_of_byte (z n)
+let prefix s1 s2 = let l1 = String.length s1 and l2 = String.length s2 in l1 <= l2 && String.sub s2 0 l1 = s1
+let slice s (i, n) = Oc_core.str_slice s (z i) (z n)
+let slice_chars s (i, n) = Oc_core.str_slice_chars s (z i) (z n)
+let byte s i = ofz (Oc_core.str_byte s (z i))
+let find s (sub, from) = ofz (Oc_core.str_find s sub (z from))
+let split s sep = Oc_core.str_splits s sep
+let repeat s n = Oc_core.str_repeat s (z n)
+
+(* arrays, never mutated *)
+let[@inline] get (a : 'a array) i = if i < 0 || i >= Array.length a then raise Bail else Array.unsafe_get a i
+
+(* tables ([Gir.GA]): vectors whose first [len] slots of [data] are the
+   table's rows. Only carried tables grow (vec_insert, at a commit); every
+   other table is built once (vec_of_list) and never changed. *)
+type 'a vec = { mutable data : 'a array; mutable len : int }
+
+let vec_of_list (l : 'a list) : 'a vec = let a = Array.of_list l in { data = a; len = Array.length a }
+let[@inline] vlen (v : 'a vec) = v.len
+let[@inline] vget (v : 'a vec) i = if i < 0 || i >= v.len then raise Bail else Array.unsafe_get v.data i
+
+(* [Gir.gbs] from 0 to the length (at most 64 halvings, then [Bail]), for
+   [Gir.PBsearch] and [Gir.PRBsearch]: the printer gives [below] *)
+let[@inline] bsearch (below : 'a -> bool) (v : 'a vec) : int =
+  let rec go fuel lo hi =
+    if fuel = 0 then raise Bail
+    else if lo < hi then begin
+      let m = (lo + hi) lsr 1 in
+      if below (Array.unsafe_get v.data m) then go (fuel - 1) (m + 1) hi else go (fuel - 1) lo m
+    end
+    else lo
+  in
+  go 64 0 v.len
+
+(* [Gir.PTabEq]: the same rows ([Gir.tabs_eqb]); a vector is equal to
+   itself ([row_cmp] is reflexive) *)
+let vec_equal (cmp : 'a -> 'a -> int) (a : 'a vec) (b : 'a vec) : bool =
+  a == b
+  || (a.len = b.len
+     && let rec go i = i >= a.len || (cmp (Array.unsafe_get a.data i) (Array.unsafe_get b.data i) = 0 && go (i + 1)) in
+        go 0)
+
+let vto_list (v : 'a vec) : 'a list =
+  let rec go i acc = if i < 0 then acc else go (i - 1) (Array.unsafe_get v.data i :: acc) in
+  go (v.len - 1) []
+
+(* [Gir.PInsRows]: rows [ins], strictly sorted and none of them in [v], merged
+   into [v] in place ([Gir.gmerge]); anything else bails before [v] changes.
+   Membership is by binary search, which is [Gir.gmem] on a strictly sorted
+   table (carried tables are). The merge runs from the back, so rows that go
+   after the last one (new keys, usually) cost no moves. *)
+let vec_insert (cmp : 'a -> 'a -> int) (v : 'a vec) (ins : 'a list) : 'a vec =
+  let rec sorted_ok = function x :: (y :: _ as t) -> cmp x y < 0 && sorted_ok t | _ -> true in
+  let mem x =
+    let rec go lo hi =
+      if lo >= hi then false
+      else
+        let mid = (lo + hi) lsr 1 in
+        let c = cmp (Array.unsafe_get v.data mid) x in
+        if c = 0 then true else if c < 0 then go (mid + 1) hi else go lo mid
+    in
+    go 0 v.len
+  in
+  if not (sorted_ok ins) || List.exists mem ins then raise Bail;
+  match ins with
+  | [] -> v
+  | x0 :: _ ->
+      let k = List.length ins and n = v.len in
+      if n + k > Array.length v.data then begin
+        let d = Array.make (max (n + k) (2 * Array.length v.data)) x0 in
+        Array.blit v.data 0 d 0 n;
+        v.data <- d
+      end;
+      let rec go i j = function
+        | [] -> ()
+        | x :: rest as l ->
+            if i >= 0 && cmp (Array.unsafe_get v.data i) x > 0 then begin
+              Array.unsafe_set v.data j (Array.unsafe_get v.data i);
+              go (i - 1) (j - 1) l
+            end
+            else begin
+              Array.unsafe_set v.data j x;
+              go i (j - 1) rest
+            end
+      in
+      go (n - 1) (n + k - 1) (List.rev ins);
+      v.len <- n + k;
+      v
+
+(* the strictly sorted, duplicate-free list of the elements ([Gir.sort_dedup]):
+   as is when already strictly sorted *)
+let rec sorted cmp = function x :: (y :: _ as t) -> cmp x y < 0 && sorted cmp t | _ -> true
+let sort_dedup cmp l = if sorted cmp l then l else List.sort_uniq cmp l
+
+(* [Gir.gmerge] and [Gir.gminus], word for word *)
+let rec merge cmp a b =
+  match a, b with
+  | [], b -> b
+  | _, [] -> a
+  | x :: a', y :: b' -> let c = cmp x y in if c < 0 then x :: merge cmp a' b else if c = 0 then x :: merge cmp a' b' else y :: merge cmp a b'
+let rec minus cmp a b =
+  match a, b with
+  | [], _ -> []
+  | _, [] -> a
+  | x :: a', y :: b' -> let c = cmp x y in if c < 0 then x :: minus cmp a' b else if c = 0 then minus cmp a' b' else minus cmp a b'
+
+(* comparisons of lists and sums, as [value_cmp] orders them *)
+let rec list_cmp c a b =
+  match a, b with
+  | [], [] -> 0 | [], _ -> -1 | _, [] -> 1
+  | x :: a', y :: b' -> let k = c x y in if k <> 0 then k else list_cmp c a' b'
+let either_cmp ca cb a b =
+  match a, b with
+  | Either.Left x, Either.Left y -> ca x y
+  | Either.Right x, Either.Right y -> cb x y
+  | Either.Left _, Either.Right _ -> -1
+  | Either.Right _, Either.Left _ -> 1
+
+(* boxed values and native ones ([Gir.enc_ty], [Gir.dec_ty]) *)
+let int_of_v = function Oc_core.VInt n -> ofz n | _ -> raise Bail
+let v_of_int n = Oc_core.VInt (z n)
+(* [Gir.PArith] when the native operations leave the range: the evaluator's
+   own [teval] on the boxed arguments, its result back in range or [Bail] *)
+let arith_z (t : Oc_core.ctree) (vs : Oc_core.value list) : int =
+  match Oc_core.teval vs t with Some (Oc_core.VInt z) -> ofz z | _ -> raise Bail
+
+let rec list_of f = function Oc_core.VNil -> [] | Oc_core.VCons (h, t) -> let x = f h in x :: list_of f t | _ -> raise Bail
+let rec list_to f = function [] -> Oc_core.VNil | h :: t -> Oc_core.VCons (f h, list_to f t)

@@ -13,7 +13,8 @@
    equivalent), in this run or an earlier run of the same build. Failures are
    remembered too, with the step budget they failed under: a remembered
    failure can only make the compiler try less, never accept more.
-   `--fresh` (or OL_NO_CACHE=1) proves everything again. *)
+   `--fresh` (or OL_NO_CACHE=1) proves everything again. Sandboxed compiles
+   never read or write proof files, which may come from the untrusted program. *)
 
 module C = Oc_core
 
@@ -52,10 +53,31 @@ let known (o : C.oblig) : (Digest.t * res option) =
   | Some (Fails (b, gave)) when b >= !Ol_budget.steps || not gave -> note k; (k, Some (Fails (b, gave)))
   | _ -> (k, None)
 
+(* OL_CACHE_TRACE=FILE: one line per obligation asked of the oracle, hit or
+   miss, with a short hash of each part of its slice (to see which part of a
+   missed obligation changed between two compiles) *)
+let trace_oc = match Sys.getenv_opt "OL_CACHE_TRACE" with Some f -> Some (open_out f) | None -> None
+let h x = String.sub (Digest.to_hex (Digest.string (Marshal.to_string x [ Marshal.No_sharing ]))) 0 8
+let trace (o : C.oblig) hit =
+  match trace_oc with
+  | None -> ()
+  | Some oc -> (
+      match o with
+      | C.OPair (d, i, k, defs, ks, r1, r2) ->
+          Printf.fprintf oc "%s pair %s %s r1=%s r2=%s D=%s I=%s K=%s defs=%s(%d) ks=%s\n%!"
+            (if hit then "hit" else "miss") r1.C.head
+            (h (r1, r2)) (h r1) (h r2) (h d) (h i) (h k) (h defs) (List.length defs) (h ks)
+      | C.OProp (d, i, r, pr) ->
+          Printf.fprintf oc "%s prop %s %s r=%s D=%s I=%s pr=%s\n%!" (if hit then "hit" else "miss") r.C.head
+            (h (r, pr)) (h r) (h d) (h i) (h pr)
+      | C.OAns _ -> Printf.fprintf oc "%s ans %s\n%!" (if hit then "hit" else "miss") (h o))
+
 (* The oracle: what an obligation comes out to, checking it with the
    verified checker unless it is known. *)
 let oracle (o : C.oblig) : bool option =
-  match known o with
+  let kn = known o in
+  if trace_oc <> None then trace o (snd kn <> None);
+  match kn with
   | _, Some Holds -> Some true
   | _, Some (Fails _) -> Some false
   | k, None ->
@@ -64,6 +86,39 @@ let oracle (o : C.oblig) : bool option =
       Some b
 
 let holds o = oracle o = Some true
+
+(* Proves the obligations not known yet, in parallel (Par.map), and
+   remembers what the verified checker said of each, so the compiler's own
+   checks, one after another, then find them known. Building each
+   obligation and its key is parallel too; only the cache is touched on the
+   calling domain. An obligation not computed before [deadline] is left
+   unknown (checked later, as before). *)
+let prefetch ?deadline (os : (unit -> C.oblig) list) =
+  let arr = Array.of_list os in
+  if Array.length arr > 1 then begin
+    let built = Par.map ?deadline (fun mk -> let o = mk () in (key o, o)) arr in
+    let seen = Hashtbl.create 64 in
+    let todo =
+      Array.of_list
+        (List.filter_map
+           (function
+             | Some (k, o) when not (Hashtbl.mem seen k) -> (
+                 Hashtbl.replace seen k ();
+                 match Hashtbl.find_opt memo k with
+                 | Some Holds -> None
+                 | Some (Fails (b, gave)) when b >= !Ol_budget.steps || not gave -> None
+                 | _ -> Some (k, o))
+             | _ -> None)
+           (Array.to_list built))
+    in
+    let res = Par.map ?deadline (fun (_, o) -> C.ob_ok o) todo in
+    Array.iteri
+      (fun i (k, _) ->
+        match res.(i) with
+        | Some b -> remember k (if b then Holds else Fails (!Ol_budget.steps, true))
+        | None -> ())
+      todo
+  end
 
 (* Known to hold, without checking it. *)
 let known_true (o : C.oblig) = snd (known o) = Some Holds
@@ -79,13 +134,16 @@ let record (o : C.oblig) (r : res) = remember (key o) r
 let header () = "ol proof cache 2 " ^ Lazy.force build_id
 
 (* Starts the cache for the program in [file]: [fresh] skips what earlier
-   compiles found. *)
-let start ~fresh (file : string) =
+   compiles found on disk. [sandbox] also discards in-memory results from
+   earlier compiles (which may have come from disk) and disables proof files.
+   Only proofs checked during this compile may then be reused. *)
+let start ?(sandbox = false) ~fresh (file : string) =
+  if sandbox then Hashtbl.reset memo;
   Hashtbl.reset used;
   Hashtbl.reset from_disk;
   hits := 0;
   proved := 0;
-  if disabled then path := None
+  if disabled || sandbox then path := None
   else begin
     let dir = Filename.concat (Filename.dirname file) ".ol-cache" in
     let p = Filename.concat dir (Filename.basename file ^ ".proofs") in

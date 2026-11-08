@@ -113,7 +113,7 @@ Proof.
   induction ls as [|l ls IH]; intros d E E' Hnb HE Hin x v Hx; simpl in *.
   - destruct Hin as [<- | []]. eauto.
   - apply orb_false_iff in Hnb as [Hl Hnb].
-    destruct l as [r ps | r ps | y e | e]; simpl in Hl; try discriminate.
+    destruct l as [r ps | r ps | y e | e | y e]; simpl in Hl; try discriminate.
     + apply in_flat_map in Hin as [f [Hf Hin]].
       destruct (String.eqb (fst f) r); [|contradiction].
       destruct (match_pats E ps (snd f)) as [E1|] eqn:Hm; [|contradiction].
@@ -324,7 +324,7 @@ Qed.
 Theorem tick_fuel_mono : forall n m p st inp r,
   tick n p st inp = Some r -> n <= m -> tick m p st inp = Some r.
 Proof.
-  unfold tick. intros n m p st inp r Ht Hle.
+  intros n m p st inp r Ht Hle. rewrite tick_eq in *.
   destruct (run_strata n (strata p) _) as [d|] eqn:Hr; try discriminate.
   rewrite (run_strata_mono _ _ _ _ _ Hr Hle). auto.
 Qed.
@@ -334,7 +334,7 @@ Qed.
 Theorem tick_state_sorted : forall fuel p st inp st' out,
   tick fuel p st inp = Some (st', out) -> StronglySorted flt st'.
 Proof.
-  unfold tick. intros fuel p st inp st' out Ht.
+  intros fuel p st inp st' out Ht. rewrite tick_eq in Ht.
   destruct (run_strata fuel (strata p) _) as [d|]; try discriminate.
   inversion Ht; subst. apply (proj1 (proj2 (proj2 (apply_all_spec d (next_rules p) [])))).
   constructor.
@@ -351,7 +351,7 @@ Proof.
   intros p st inp Hwf Hst.
   assert (Hnd : StronglySorted flt (add_facts inp st)) by (apply add_facts_sorted; auto).
   destruct (run_strata_terminates _ _ _ (wf_strata_term_ok p Hwf) Hnd) as [n [M Hr]].
-  unfold tick. exists n.
-  eexists. eexists. intros m Hle.
+  exists n.
+  eexists. eexists. intros m Hle. rewrite tick_eq.
   rewrite (run_strata_mono _ _ _ _ _ Hr Hle). reflexivity.
 Qed.

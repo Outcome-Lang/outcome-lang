@@ -5,29 +5,33 @@ open Ast
 type token =
   | IDENT of string
   | KW of string
-  | INT of int
+  | INT of Z.t (* exact, so a literal means the same where machine ints are narrower (the browser) *)
   | STRING of string
   | PROJ of int (* ".0", ".1" *)
+  | FIELD of string (* ".title", written right after what it is a field of *)
   | SYM of string (* punctuation and operators *)
   | TEMPLATE of string (* the raw text of [page { ... }], parsed by Parser.parse_page *)
   | EOF
 
+let max_literal = Z.of_string "4611686018427387903"
+
 let keywords =
   [ "input"; "state"; "view"; "output"; "init"; "next"; "not"; "if"; "then"; "else";
     "let"; "in"; "fold"; "from"; "with"; "true"; "false"; "fn"; "answers"; "by";
-    "nil" ]
+    "nil"; "none"; "match"; "enum" ]
 
 (* Longest first, so that "==" wins over "=". *)
 let symbols =
   [ ":-"; "::"; "=="; "!="; "<="; ">="; "=>"; "++"; "&&"; "||"; "("; ")"; "["; "]"; ",";
-    "."; ":"; "="; "<"; ">"; "+"; "-"; "*"; "/"; "%"; "!" ]
+    "."; ":"; "="; "<"; ">"; "+"; "-"; "*"; "/"; "%"; "!"; "|" ]
 
 let show_token = function
   | IDENT s -> s
   | KW s -> s
-  | INT n -> string_of_int n
+  | INT n -> Z.to_string n
   | STRING s -> Printf.sprintf "%S" s
   | PROJ n -> "." ^ string_of_int n
+  | FIELD f -> "." ^ f
   | SYM s -> s
   | TEMPLATE _ -> "a page template"
   | EOF -> "end of file"
@@ -62,14 +66,20 @@ let tokenize (src : string) : (token * pos) array =
       let start = !i in
       while !i < n && is_digit src.[!i] do incr i done;
       let digits = String.sub src start (!i - start) in
-      match int_of_string_opt digits with
-      | Some v -> emit (INT v) p
-      | None -> error p "the number %s is too large to write here; compute it (for example 4611686018427387903 * 4)" digits
+      (* the same limit everywhere: a native OCaml int's (2^62 - 1) *)
+      match Z.of_string digits with
+      | v when Z.leq v max_literal -> emit (INT v) p
+      | _ -> error p "the number %s is too large to write here; compute it (for example 4611686018427387903 * 4)" digits
     end
     else if is_ident_start c then begin
       let p = pos_at !i in
       let start = !i in
       while !i < n && is_ident src.[!i] do incr i done;
+      (* todo#missing: a view the compiler makes for todo (Elab.desugar_updates) *)
+      if !i + 1 < n && src.[!i] = '#' && is_ident_start src.[!i + 1] then begin
+        incr i;
+        while !i < n && is_ident src.[!i] do incr i done
+      end;
       let s = String.sub src start (!i - start) in
       emit (if List.mem s keywords then KW s else IDENT (intern s)) p
     end
@@ -86,19 +96,25 @@ let tokenize (src : string) : (token * pos) array =
       emit (STRING (String.sub src start (!i - start))) p;
       i := !i + 3
     end
-    else if c = '"' then begin
+    else if c = '"' || c = '\'' then begin
+      (* "..." or '...': the same string either way, so HTML can be written
+         '<a href="/x">' without escaping its quotes *)
+      let q = c in
       let p = pos_at !i in
       let b = Buffer.create 16 in
       incr i;
-      while !i < n && src.[!i] <> '"' do
+      while !i < n && src.[!i] <> q do
         let ch = src.[!i] in
         if ch = '\\' && !i + 1 < n then begin
           (match src.[!i + 1] with
            | 'n' -> Buffer.add_char b '\n'
            | 't' -> Buffer.add_char b '\t'
+           | 'r' -> Buffer.add_char b '\r'
+           | 'e' -> Buffer.add_char b '\027' (* escape, for terminal sequences *)
            | '"' -> Buffer.add_char b '"'
+           | '\'' -> Buffer.add_char b '\''
            | '\\' -> Buffer.add_char b '\\'
-           | other -> error (pos_at !i) "unknown escape \\%c" other);
+           | other -> error (pos_at !i) "unknown escape \\%c (the escapes are \\n \\t \\r \\e \\\" \\' \\\\)" other);
           i := !i + 2
         end
         else begin
@@ -144,6 +160,16 @@ let tokenize (src : string) : (token * pos) array =
       while !i < n && is_digit src.[!i] do incr i done;
       emit (PROJ (int_of_string (String.sub src start (!i - start)))) p
     end
+    else if c = '.' && !i > 0 && !i + 1 < n && is_ident_start src.[!i + 1]
+            && (is_ident src.[!i - 1] || src.[!i - 1] = ')') then begin
+      (* r.title: a field, written right after what it is a field of (a "."
+         that ends a declaration is followed by a space or a line break) *)
+      let p = pos_at !i in
+      incr i;
+      let start = !i in
+      while !i < n && is_ident src.[!i] do incr i done;
+      emit (FIELD (intern (String.sub src start (!i - start)))) p
+    end
     else begin
       let p = pos_at !i in
       match
@@ -156,7 +182,17 @@ let tokenize (src : string) : (token * pos) array =
       | Some s ->
           i := !i + String.length s;
           emit (SYM s) p
-      | None -> error p "unexpected character %C" c
+      | None ->
+          if c = '\\' then
+            error p "a backslash outside a string: the string before it probably ended early. \
+                     Inside \"...\" write \\\" for a quote, or use single quotes: '<a href=\"/x\">'"
+          else if c = '{' || c = '}' then begin
+            (* blocks: on a(x) { ... }, route ... { ... }, state r(...) { ... }
+               (research_notes/blocks.md) *)
+            incr i;
+            emit (SYM (String.make 1 c)) p
+          end
+          else error p "unexpected character %C" c
     end
   done;
   emit EOF (pos_at !i);

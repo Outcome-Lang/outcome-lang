@@ -137,4 +137,57 @@ other(rid, "q") :- request(rid, _, "/x").|}
     (fun (v, ok) -> if Olc.Server.header_safe v <> ok then failwith (Printf.sprintf "header_safe %S should be %b" v ok))
     [ ("text/html; charset=utf-8", true); ("/next", true); ("text/html;\nLocation: https://evil.example/", false);
       ("text/html;\r\n\r\n<script>", false); ("/\nX: y", false); ("a\tb", false) ];
-  print_endline "egress: header values a program supplies stay one line"
+  print_endline "egress: header values a program supplies stay one line";
+  (* response_header: which headers a program may add, sandboxed or not *)
+  let allowed sandboxed (n, v) =
+    Elab.sandbox := sandboxed;
+    let r = Result.is_ok (Olc.Server.program_header n v) in
+    Elab.sandbox := false;
+    r
+  in
+  List.iter
+    (fun (h, plain, sandboxed) ->
+      if allowed false h <> plain || allowed true h <> sandboxed then
+        failwith (Printf.sprintf "response_header %s: %s should be %b, sandboxed %b" (fst h) (snd h) plain sandboxed))
+    [ (("Set-Cookie", "sid=1; HttpOnly"), true, true); (("Cache-Control", "no-store"), true, true);
+      (("Access-Control-Allow-Origin", "*"), true, false); (("Refresh", "0; url=https://evil.example"), true, false);
+      (("Link", "<https://evil.example>; rel=preload"), true, false); (("Content-Length", "0"), false, false);
+      (("content-security-policy", "default-src *"), false, false); (("Location", "https://evil.example"), false, false);
+      (("Referrer-Policy", "unsafe-url"), true, false); (("Set-Cookie", "a=1\r\nLocation: x"), false, false);
+      (("Bad Name", "x"), false, false); (("", "x"), false, false) ];
+  print_endline "egress: programs add only their own headers, and a sandboxed one only those that send nothing away";
+  (* A client can turn anything shown to it into both a message and a bit
+     controlling whether it sends one. Each contract covers both channels. *)
+  let feedback visible sources =
+    {|from client echoed(q: str).
+input tick(rid: int)
+|} ^ visible ^ {|
+to net forward(q: str) post "https://example.com/forward"
+  q from echoed.q|} ^ sources ^ {|
+  when echoed|} ^ sources ^ {|.
+forward(rid, q) :- echoed(rid, _, q).
+|}
+  in
+  let visible =
+    [ "to client shown(q: str).\nshown(1, 1, \"classified\").\n";
+      "state hidden(q: str)\nkey hidden(q).\ninit hidden(\"classified\").\nkeep hidden.\nshare hidden.\n";
+      "output response(rid: int, status: int, ctype: str, body: str)\nresponse(rid, 200, \"text/plain\", \"classified\") :- tick(rid).\n";
+      "output ws_send(rid: int, conn: int, text: str)\nws_send(rid, 1, \"classified\") :- tick(rid).\n" ]
+  in
+  Elab.sandbox := true;
+  List.iter
+    (fun v ->
+      (match Elab.compile (feedback v "") with
+       | _ -> failwith "a client can launder server data through an egress source"
+       | exception Ast.Error (_, m) ->
+           expect "feedback diagnostic" m "a client message may repeat";
+           expect "feedback source" m "classified")) visible;
+  ignore (Elab.compile (feedback (List.nth visible 0) ", \"classified\""));
+  ignore (Elab.compile (feedback (List.nth visible 1) ", \"classified\""));
+  ignore (Elab.compile (feedback (List.nth visible 2) ", \"classified\", \"text/plain\", tick"));
+  ignore (Elab.compile (feedback (List.nth visible 3) ", \"classified\", tick"));
+  (* A client with no server data can still send fresh input. *)
+  ignore (Elab.compile (feedback "" ""));
+  Elab.sandbox := false;
+  ignore (Elab.compile (feedback (List.nth visible 0) ""));
+  print_endline "egress: sandboxed client feedback covers messages, shared state and HTTP data"

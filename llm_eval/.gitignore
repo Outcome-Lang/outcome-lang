@@ -1,0 +1,7 @@
+.build/
+.refs/
+.fix/
+__pycache__/
+.smoke/
+.epoch*.log
+.src/

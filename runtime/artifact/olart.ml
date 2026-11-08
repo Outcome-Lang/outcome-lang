@@ -21,6 +21,10 @@ type t = {
   msgs_in : (string * C.ty list) list; (* messages from the server *)
   msgs_out : (string * C.ty list) list; (* messages to the server *)
   report : string list; (* what was proved, as text *)
+  (* the [checked] outcomes the compiler could not prove: ol.js checks them
+     on every tick, as the server does, and refuses a tick that breaks one *)
+  keys : (string * int list) list;
+  answers : (string * int * (string * int) list) list;
 }
 
 (* Names are interned, so the evaluator's name comparisons usually succeed on
@@ -150,11 +154,14 @@ let rec sx_value = function
 
 let unops = [ (C.ONot, "not"); (C.ONeg, "neg"); (C.OStrLen, "len"); (C.OShow, "show"); (C.OEscape, "escape");
               (C.OJoin, "join"); (C.OParseInt, "int"); (C.OChars, "chars"); (C.OLower, "lower"); (C.OUpper, "upper");
+              (C.OCharLen, "length"); (C.OFromByte, "from_byte"); (C.ORev, "rev");
               (C.OSha256, "sha256") ]
 
 let binops = [ (C.OAdd, "+"); (C.OSub, "-"); (C.OMul, "*"); (C.ODiv, "/"); (C.OMod, "%"); (C.OLt, "<");
                (C.OLe, "<="); (C.OEq, "=="); (C.OAnd, "&&"); (C.OOr, "||"); (C.OConcat, "++");
-               (C.OPrefix, "prefix"); (C.OHmac, "hmac"); (C.OPwHash, "pwhash") ]
+               (C.OPrefix, "prefix"); (C.OSlice, "slice"); (C.OByte, "byte"); (C.OFind, "find");
+               (C.OSplit, "split"); (C.ORepeat, "repeat"); (C.OSliceChars, "slice_chars");
+               (C.OHmac, "hmac"); (C.OPwHash, "pwhash") ]
 
 let rassoc x l = match List.find_opt (fun (_, y) -> y = x) l with Some (o, _) -> o | None -> bad "an operator"
 let name s = S s
@@ -203,12 +210,14 @@ let literal_sx = function
   | C.LNeg (r, ps) -> L (A "neg" :: name r :: List.map pat_sx ps)
   | C.LBind (x, e) -> L [ A "bind"; name x; expr_sx e ]
   | C.LGuard e -> L [ A "guard"; expr_sx e ]
+  | C.LIn (x, e) -> L [ A "in"; name x; expr_sx e ]
 
 let sx_literal = function
   | L (A "pos" :: r :: ps) -> C.LPos (sx_name r, List.map sx_pat ps)
   | L (A "neg" :: r :: ps) -> C.LNeg (sx_name r, List.map sx_pat ps)
   | L [ A "bind"; x; e ] -> C.LBind (sx_name x, sx_expr e)
   | L [ A "guard"; e ] -> C.LGuard (sx_expr e)
+  | L [ A "in"; x; e ] -> C.LIn (sx_name x, sx_expr e)
   | _ -> bad "a literal"
 
 let rule_sx (r : C.rule) =
@@ -237,27 +246,109 @@ let sx_rels = function L l -> List.map (function L [ n; L ts ] -> (sx_name n, Li
 let fact_sx ((r, vs) : C.fact) = L (name r :: List.map value_sx vs)
 let sx_fact = function L (r :: vs) -> (sx_name r, List.map sx_value vs) | _ -> bad "a fact"
 
-let encode (a : t) : string =
-  to_string
-    (L [ A "ol-client-1";
-         L (List.map decl_sx a.prog.C.decls);
-         L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
-         L (List.map rule_sx a.prog.C.next_rules);
-         L (List.map fact_sx a.init);
-         rels_sx a.inputs; rels_sx a.shared; rels_sx a.msgs_in; rels_sx a.msgs_out;
-         L (List.map (fun s -> S s) a.report) ])
+let client_sx (a : t) : sx =
+  L [ A "ol-client-2";
+      L (List.map decl_sx a.prog.C.decls);
+      L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
+      L (List.map rule_sx a.prog.C.next_rules);
+      L (List.map fact_sx a.init);
+      rels_sx a.inputs; rels_sx a.shared; rels_sx a.msgs_in; rels_sx a.msgs_out;
+      L (List.map (fun s -> S s) a.report);
+      L (List.map (fun (r, ks) -> L [ name r; L (List.map (fun k -> A (string_of_int k)) ks) ]) a.keys);
+      L (List.map (fun (src, k, ts) ->
+             L [ name src; A (string_of_int k); L (List.map (fun (t, kt) -> L [ name t; A (string_of_int kt) ]) ts) ])
+           a.answers) ]
 
-let decode (src : string) : t =
-  match of_string src with
-  | L [ A "ol-client-1"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report ] ->
+let sx_client = function
+  | L [ A "ol-client-2"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report; L keys; L answers ] ->
+      let num = function A a -> (match int_of_string_opt a with Some k -> k | None -> bad "a column") | _ -> bad "a column" in
       { prog =
           { C.decls = List.map sx_decl decls;
             C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
             C.next_rules = List.map sx_rule next };
         init = List.map sx_fact init;
         inputs = sx_rels inputs; shared = sx_rels shared; msgs_in = sx_rels msgs_in; msgs_out = sx_rels msgs_out;
-        report = List.map (function S s -> s | _ -> bad "a report line") report }
-  | _ -> raise (Bad "not a compiled client program (ol-client-1)")
+        report = List.map (function S s -> s | _ -> bad "a report line") report;
+        keys = List.map (function L [ r; L ks ] -> (sx_name r, List.map num ks) | _ -> bad "a key") keys;
+        answers =
+          List.map
+            (function
+              | L [ src; k; L ts ] ->
+                  (sx_name src, num k, List.map (function L [ t; kt ] -> (sx_name t, num kt) | _ -> bad "a target") ts)
+              | _ -> bad "an answers outcome")
+            answers }
+  | _ -> raise (Bad "not a compiled client program (ol-client-2)")
+
+let encode (a : t) : string = to_string (client_sx a)
+let decode (src : string) : t = sx_client (of_string src)
+
+(* ---------- desktop apps ----------
+
+   A desktop app ([desktop "name" page "shell.html".]) is compiled and proved
+   by `ol build`, into one file the native host (runtime/desktop) runs: the
+   compiled program, as for a browser, the files its page needs (the page
+   shell, then each widget script in the order the program names them), and
+   its icon (a PNG, optional; at the end, so older files still load), and the
+   program its terminals run ([terminal "std/term.ol".], compiled and proved
+   the same way; optional, after the icon). *)
+
+type app = {
+  app_name : string;
+  client : t;
+  page : string; (* the page shell (HTML) *)
+  icon : string; (* the app's icon, a PNG ("": none) *)
+  widgets : (string * string) list; (* widget scripts: name as written, contents *)
+  state_props : C.props; (* the properties of state relations: a saved state must meet them *)
+  state_keys : (string * int list) list; (* and the keys of state *)
+  terminal : t option; (* the program each terminal runs, one instance per terminal *)
+}
+
+let rec pf_sx = function
+  | C.PfGuard e -> L [ A "guard"; expr_sx e ]
+  | C.PfAtom (r, ps) -> L (A "atom" :: name r :: List.map pat_sx ps)
+  | C.PfAnd (a, b) -> L [ A "and"; pf_sx a; pf_sx b ]
+  | C.PfOr (a, b) -> L [ A "or"; pf_sx a; pf_sx b ]
+
+let rec sx_pf = function
+  | L [ A "guard"; e ] -> C.PfGuard (sx_expr e)
+  | L (A "atom" :: r :: ps) -> C.PfAtom (sx_name r, List.map sx_pat ps)
+  | L [ A "and"; a; b ] -> C.PfAnd (sx_pf a, sx_pf b)
+  | L [ A "or"; a; b ] -> C.PfOr (sx_pf a, sx_pf b)
+  | _ -> bad "a property"
+
+let prop_sx ((r, p) : C.rel * C.prop) = L [ name r; L (List.map name p.C.pvars0); pf_sx p.C.pbody ]
+
+let sx_prop = function
+  | L [ r; L vs; b ] -> (sx_name r, { C.pvars0 = List.map sx_name vs; C.pbody = sx_pf b })
+  | _ -> bad "a property"
+
+let encode_app (a : app) : string =
+  to_string
+    (L ([ A "ol-desktop-1"; S a.app_name; S a.page;
+         L (List.map (fun (n, c) -> L [ S n; S c ]) a.widgets);
+         L (List.map prop_sx a.state_props);
+         L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.state_keys);
+         client_sx a.client; S a.icon ]
+       @ match a.terminal with Some t -> [ client_sx t ] | None -> []))
+
+let decode_app (src : string) : app =
+  match of_string src with
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client ] as l)
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _ ] as l)
+  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _; _ ] as l) ->
+      let icon = match List.nth_opt l 7 with Some (S b) -> b | _ -> "" in
+      let terminal = match List.nth_opt l 8 with Some t -> Some (sx_client t) | None -> None in
+      { app_name; page; icon; terminal;
+        widgets = List.map (function L [ S n; S c ] -> (n, c) | _ -> bad "a widget") widgets;
+        state_props = List.map sx_prop props;
+        state_keys =
+          List.map
+            (function
+              | L (r :: ks) -> (sx_name r, List.map (function A k -> int_of_string k | _ -> bad "a column") ks)
+              | _ -> bad "a key")
+            keys;
+        client = sx_client client }
+  | _ -> raise (Bad "not a compiled desktop app (ol-desktop-1)")
 
 (* ---------- a compiled server program ----------
 
@@ -292,32 +383,14 @@ type server = {
   sprops : C.props; (* and these *)
   snets : net list;
   sreport : string list;
+  sjsons : (string * (string * (string * C.ty) list)) list; (* replies with JSON data: reply, data relation, fields *)
+  scaps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
+  sports_out : (string * string) list; (* output relation, its port *)
+  sports_in : (string * string) list; (* input relation, its port *)
 }
 
-let rec pf_sx = function
-  | C.PfGuard e -> L [ A "g"; expr_sx e ]
-  | C.PfAtom (r, ps) -> L (A "a" :: name r :: List.map pat_sx ps)
-  | C.PfAnd (a, b) -> L [ A "&"; pf_sx a; pf_sx b ]
-  | C.PfOr (a, b) -> L [ A "|"; pf_sx a; pf_sx b ]
-
-let rec sx_pf = function
-  | L [ A "g"; e ] -> C.PfGuard (sx_expr e)
-  | L (A "a" :: r :: ps) -> C.PfAtom (sx_name r, List.map sx_pat ps)
-  | L [ A "&"; a; b ] -> C.PfAnd (sx_pf a, sx_pf b)
-  | L [ A "|"; a; b ] -> C.PfOr (sx_pf a, sx_pf b)
-  | _ -> bad "a property"
-
-let props_sx (ps : C.props) =
-  L (List.map (fun (r, (p : C.prop)) -> L [ name r; L (List.map name p.C.pvars0); pf_sx p.C.pbody ]) ps)
-
-let sx_props = function
-  | L l ->
-      List.map
-        (function
-          | L [ r; L vs; b ] -> (sx_name r, { C.pvars0 = List.map sx_name vs; C.pbody = sx_pf b })
-          | _ -> bad "a property")
-        l
-  | _ -> bad "properties"
+let props_sx (ps : C.props) = L (List.map prop_sx ps)
+let sx_props = function L l -> List.map sx_prop l | _ -> bad "properties"
 
 let int_sx n = A (string_of_int n)
 let sx_int = function A n -> int_of_string n | _ -> bad "a number"
@@ -345,7 +418,7 @@ let sx_net = function
 
 let encode_server (a : server) : string =
   to_string
-    (L [ A "ol-server-1";
+    (L [ A "ol-server-2";
          L (List.map decl_sx a.sprog.C.decls);
          L (List.map (fun s -> L (List.map rule_sx s)) a.sprog.C.strata);
          L (List.map rule_sx a.sprog.C.next_rules);
@@ -357,12 +430,16 @@ let encode_server (a : server) : string =
          L (List.map (fun (s, k, ts) -> L [ name s; int_sx k; L (List.map (fun (t, kt) -> L [ name t; int_sx kt ]) ts) ]) a.sanswers);
          keys_sx a.sstate_keys; props_sx a.sprops;
          L (List.map net_sx a.snets);
-         L (List.map (fun s -> S s) a.sreport) ])
+         L (List.map (fun s -> S s) a.sreport);
+         L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (f, t) -> L [ S f; ty_sx t ]) fs) ]) a.sjsons);
+         L (List.map (fun (r, n) -> L [ name r; int_sx n ]) a.scaps);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_out);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in) ])
 
 let decode_server (src : string) : server =
   match of_string src with
-  | L [ A "ol-server-1"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
-        keys; L answers; state_keys; props; L nets; L report ] ->
+  | L [ A "ol-server-2"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
+        keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in ] ->
       { sprog =
           { C.decls = List.map sx_decl decls;
             C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
@@ -380,5 +457,14 @@ let decode_server (src : string) : server =
             answers;
         sstate_keys = sx_keys state_keys; sprops = sx_props props;
         snets = List.map sx_net nets;
-        sreport = List.map (function S s -> s | _ -> bad "a report line") report }
-  | _ -> raise (Bad "not a compiled server program (ol-server-1)")
+        sreport = List.map (function S s -> s | _ -> bad "a report line") report;
+        sjsons =
+          List.map
+            (function
+              | L [ r; d; L fs ] -> (sx_name r, (sx_name d, List.map (function L [ S f; t ] -> (f, sx_ty t) | _ -> bad "a field") fs))
+              | _ -> bad "a JSON reply")
+            jsons;
+        scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;
+        sports_out = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_out;
+        sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in }
+  | _ -> raise (Bad "not a compiled server program (ol-server-2)")

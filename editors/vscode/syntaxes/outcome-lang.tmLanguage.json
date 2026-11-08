@@ -134,6 +134,112 @@
           "name": "keyword.other.use.ol"
         },
         {
+          "match": "(?<=\")\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.use.ol"
+            },
+            "2": {
+              "name": "entity.name.namespace.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(param|export)(?=\\s+[A-Za-z_])",
+          "name": "keyword.other.module.ol"
+        },
+        {
+          "match": "^\\s*\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.enum.ol"
+            },
+            "2": {
+              "name": "entity.name.type.enum.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(newtype|refine|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.enum.ol"
+            },
+            "2": {
+              "name": "entity.name.type.enum.ol"
+            }
+          }
+        },
+        {
+          "match": "\\b(where)\\b",
+          "name": "keyword.other.enum.ol"
+        },
+        {
+          "match": "^\\s*\\b(update|upsert|delete|add|keep|rebuild)(?=\\s+[A-Za-z_])|^\\s*\\b(prefer)\\s+(delete|update)\\b",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.next.ol"
+            },
+            "2": {
+              "name": "storage.modifier.next.ol"
+            },
+            "3": {
+              "name": "storage.modifier.next.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(route)\\s+([A-Z]+)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.block.ol"
+            },
+            "2": {
+              "name": "storage.modifier.method.ol"
+            }
+          }
+        },
+        {
+          "match": "\\b(form)(?=\\s*\\()",
+          "name": "keyword.other.route.ol"
+        },
+        {
+          "match": "^\\s*\\b(on)(?=\\s+[A-Za-z_])|^\\s*\\b(otherwise)(?=\\s*\\{)|^\\s*\\b(bad)(?=\\s*[:{])|(?<=\\)|\\\")\\s*\\b(as)(?=\\s+[A-Za-z_]\\w*\\s*\\{)",
+          "name": "keyword.control.block.ol"
+        },
+        {
+          "match": "\\b(reply)\\s+(json)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.reply.ol"
+            },
+            "2": {
+              "name": "storage.modifier.peer.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(desktop)\\s+(\"[^\"]*\")\\s+(page)\\b|\\b(icon)(?=\\s+\")",
+          "captures": {
+            "1": {
+              "name": "keyword.other.desktop.ol"
+            },
+            "2": {
+              "name": "string.quoted.double.ol"
+            },
+            "3": {
+              "name": "keyword.other.desktop.ol"
+            },
+            "4": {
+              "name": "keyword.other.desktop.ol"
+            }
+          }
+        },
+        {
+          "match": "^\\s*\\b(terminal)(?=\\s+\")",
+          "name": "keyword.other.desktop.ol"
+        },
+        {
           "match": "^\\s*\\b(widget)(?=\\s+\")",
           "name": "keyword.other.widget.ol"
         },
@@ -175,12 +281,19 @@
           }
         },
         {
-          "match": "^\\s*\\b(key|always)(?=\\s+[A-Za-z_])",
+          "match": "^\\s*\\b(key|always|limit|own|promise|foreign)(?=\\s+[A-Za-z_])|\\b(references)\\b",
           "name": "keyword.other.outcome.ol"
         },
         {
-          "match": "\\b(answers|by)\\b",
-          "name": "keyword.other.outcome.ol"
+          "match": "\\b(answers|by)\\b|(?<=\\))\\s*\\b(else)(?=\\s+[A-Za-z_]\\w*\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.other.outcome.ol"
+            },
+            "2": {
+              "name": "keyword.other.outcome.ol"
+            }
+          }
         },
         {
           "match": "\\binit\\b",
@@ -205,7 +318,22 @@
           "name": "string.quoted.double.ol",
           "patterns": [
             {
-              "match": "\\\\[nt\"\\\\]",
+              "match": "\\\\[ntre\"'\\\\]",
+              "name": "constant.character.escape.ol"
+            },
+            {
+              "match": "\\\\.",
+              "name": "invalid.illegal.escape.ol"
+            }
+          ]
+        },
+        {
+          "begin": "'",
+          "end": "'",
+          "name": "string.quoted.single.ol",
+          "patterns": [
+            {
+              "match": "\\\\[ntre\"'\\\\]",
               "name": "constant.character.escape.ol"
             },
             {
@@ -219,7 +347,7 @@
     "expression": {
       "patterns": [
         {
-          "match": "\\b(if|then|else|let|in|fold|from|with)\\b",
+          "match": "\\b(if|then|else|let|in|fold|from|with|match)\\b",
           "name": "keyword.control.ol"
         },
         {
@@ -231,15 +359,19 @@
           "name": "constant.language.boolean.ol"
         },
         {
-          "match": "\\bnil\\b",
+          "match": "\\b(nil|none)\\b",
           "name": "constant.language.nil.ol"
         },
         {
-          "match": "\\b(show|escape|len|join|int|starts_with|collect)(?=\\s*\\()",
+          "match": "\\b(ok|err)(?=\\s*<)",
           "name": "support.function.builtin.ol"
         },
         {
-          "match": "\\b(int|str|bool|unit|list)\\b",
+          "match": "\\b(show|escape|len|length|join|int|starts_with|chars|lower|upper|slice|slice_chars|byte|from_byte|find|split|repeat|rev|enumerate|safe_div|safe_mod|text|raw|some|collect|count|sum|min|max)(?=\\s*\\()",
+          "name": "support.function.builtin.ol"
+        },
+        {
+          "match": "\\b(int|str|bool|unit|list|option|result|html)\\b",
           "name": "support.type.ol"
         },
         {
@@ -283,16 +415,20 @@
           "name": "keyword.operator.assignment.ol"
         },
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*(?:#[A-Za-z_][A-Za-z0-9_]*)?)(?=\\s*\\()",
           "name": "entity.name.function.call.ol"
         },
         {
-          "match": "[A-Za-z_][A-Za-z0-9_]*",
+          "match": "[A-Za-z_][A-Za-z0-9_]*(?:#[A-Za-z_][A-Za-z0-9_]*)?",
           "name": "variable.other.ol"
         },
         {
           "match": "\\.",
           "name": "punctuation.terminator.ol"
+        },
+        {
+          "match": "[{}]",
+          "name": "punctuation.section.block.ol"
         }
       ]
     },

@@ -13,7 +13,56 @@ Inductive unop : Type :=
 | OChars    (* str -> list str: the string's characters (bytes), each as a string *)
 | OLower    (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
 | OUpper    (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
-| OSha256.  (* str -> str: SHA-256 of the bytes, 64 lower-case hex digits (Crypto.v) *)
+| OSha256   (* str -> str: SHA-256 of the bytes, 64 lower-case hex digits (Crypto.v) *)
+| OCharLen  (* str -> int: the characters (code points) of UTF-8 text: bytes that do not continue one *)
+| OFromByte (* int -> str: the one-byte string of a byte 0..255, "" for any other number *)
+| ORev.     (* list t -> list t: the list reversed *)
+
+(** ** UTF-8
+
+    A string is bytes; text is UTF-8. [utf8_valid] is RFC 3629's definition
+    (Table 3-7 of the Unicode standard): no overlong forms, no surrogates,
+    nothing above U+10FFFF. [char_count] counts the bytes that begin a
+    character, so on valid text it is the number of code points. Extraction
+    runs both as OCaml's own functions; [runtime/test/platform_agrees.ml]
+    checks them against these definitions. *)
+Definition in_range (lo hi n : nat) : bool := Nat.leb lo n && Nat.leb n hi.
+
+Definition cont (c : ascii) : bool := in_range 128 191 (nat_of_ascii c).
+
+Fixpoint utf8_bytes (l : list ascii) : bool :=
+  match l with
+  | [] => true
+  | c :: r =>
+      let b := nat_of_ascii c in
+      if Nat.ltb b 128 then utf8_bytes r
+      else if in_range 194 223 b then
+        match r with c1 :: r' => cont c1 && utf8_bytes r' | [] => false end
+      else if in_range 224 239 b then
+        match r with
+        | c1 :: c2 :: r' =>
+            let n1 := nat_of_ascii c1 in
+            (if Nat.eqb b 224 then in_range 160 191 n1 else if Nat.eqb b 237 then in_range 128 159 n1 else cont c1)
+            && cont c2 && utf8_bytes r'
+        | _ => false
+        end
+      else if in_range 240 244 b then
+        match r with
+        | c1 :: c2 :: c3 :: r' =>
+            let n1 := nat_of_ascii c1 in
+            (if Nat.eqb b 240 then in_range 144 191 n1 else if Nat.eqb b 244 then in_range 128 143 n1 else cont c1)
+            && cont c2 && cont c3 && utf8_bytes r'
+        | _ => false
+        end
+      else false
+  end.
+
+Definition utf8_valid (s : string) : bool := utf8_bytes (list_ascii_of_string s).
+
+Fixpoint char_count_l (l : list ascii) : nat :=
+  match l with [] => 0 | c :: r => (if cont c then 0 else 1) + char_count_l r end.
+
+Definition char_count (s : string) : nat := char_count_l (list_ascii_of_string s).
 
 (** Decimal printing. Integers are binary ([positive]), so the decimal digits
     are built by "double and add" over the bits, using only [nat] addition and
@@ -61,29 +110,31 @@ Definition z_4 : Z := 4.  Definition z_5 : Z := 5.  Definition z_6 : Z := 6.
 Definition z_7 : Z := 7.  Definition z_8 : Z := 8.  Definition z_9 : Z := 9.
 Definition z_ten : Z := 10.
 
-(* A digit by binary search: about three comparisons. *)
+(* A digit by equality tests: [Z.eqb] is cheaper than an ordered comparison
+   on native big integers, so this beats a binary search on [Z.ltb]. *)
 Definition digit_char_z (d : Z) : ascii :=
-  if Z.ltb d z_5 then
-    if Z.ltb d z_2 then (if Z.ltb d z_1 then "0" else "1")
-    else if Z.ltb d z_3 then "2" else if Z.ltb d z_4 then "3" else "4"
-  else
-    if Z.ltb d z_7 then (if Z.ltb d z_6 then "5" else "6")
-    else if Z.ltb d z_8 then "7" else if Z.ltb d z_9 then "8" else "9".
+  if Z.eqb d 0 then "0" else if Z.eqb d z_1 then "1" else if Z.eqb d z_2 then "2"
+  else if Z.eqb d z_3 then "3" else if Z.eqb d z_4 then "4" else if Z.eqb d z_5 then "5"
+  else if Z.eqb d z_6 then "6" else if Z.eqb d z_7 then "7" else if Z.eqb d z_8 then "8"
+  else "9".
 
-Fixpoint dec_str (fuel : nat) (n : Z) (acc : string) : string :=
+(* The digits as a character list, turned into a string once at the end
+   ([string_of_list_ascii], native after extraction): one allocation instead
+   of two per digit. *)
+Fixpoint dec_digits (fuel : nat) (n : Z) (acc : list ascii) : list ascii :=
   match fuel with
   | O => acc
   | S f =>
       (* quotient and remainder from one division *)
       let qr := Z.div_eucl n z_ten in
-      let acc' := String (digit_char_z (snd qr)) acc in
-      if Z.ltb n z_ten then acc' else dec_str f (fst qr) acc'
+      let acc' := digit_char_z (snd qr) :: acc in
+      if Z.ltb n z_ten then acc' else dec_digits f (fst qr) acc'
   end.
 
 Definition dec_bound : Z := 10000000000000000000.
 
 Definition show_pos (p : positive) : string :=
-  if Z.ltb (Zpos p) dec_bound then dec_str 19 (Zpos p) EmptyString
+  if Z.ltb (Zpos p) dec_bound then string_of_list_ascii (dec_digits 19 (Zpos p) [])
   else digits_str (pos_digits p).
 
 Definition show_int (z : Z) : string :=
@@ -178,11 +229,12 @@ Proof.
     split; [apply cd_cons; [lia | exact C] |]. cbn [lval]. rewrite L. lia.
 Qed.
 
-Lemma dec_str_fold : forall fuel n acc,
-  dec_str fuel n acc = fold_left (fun acc d => String (digit_char_z d) acc) (zdig fuel n) acc.
+Lemma dec_digits_fold : forall fuel n acc,
+  string_of_list_ascii (dec_digits fuel n acc) =
+  fold_left (fun acc d => String (digit_char_z d) acc) (zdig fuel n) (string_of_list_ascii acc).
 Proof.
   induction fuel as [|f IH]; intros n acc; [reflexivity |].
-  cbn [dec_str zdig]. unfold z_ten.
+  cbn [dec_digits zdig]. unfold z_ten.
   change (snd (Z.div_eucl n 10)) with (Z.modulo n 10). change (fst (Z.div_eucl n 10)) with (Z.div n 10).
   destruct (Z.ltb n 10); [reflexivity |]. simpl. apply IH.
 Qed.
@@ -205,7 +257,7 @@ Proof.
   assert (Hb : dec_bound = 10 ^ Z.of_nat 19) by reflexivity. rewrite Hb in B.
   destruct (zdig_ok 19 (Zpos p) (conj (eq_refl : 0 < Zpos p) B)) as [Cz Lz].
   destruct (pos_digits_ok p) as [Cp Lp].
-  rewrite dec_str_fold, (canon_d_unique _ _ Cz Cp (eq_trans Lz (eq_sym Lp))).
+  rewrite dec_digits_fold, (canon_d_unique _ _ Cz Cp (eq_trans Lz (eq_sym Lp))).
   unfold digits_str. apply fold_digits, canon_d_digits, Cp.
 Qed.
 
@@ -277,15 +329,42 @@ Fixpoint chars_val (l : list ascii) : value :=
   | c :: r => VCons (VStr (String c EmptyString)) (chars_val r)
   end.
 
-Definition low_char (c : ascii) : option string :=
+Definition low_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 65 n && Nat.leb n 90)%bool then Some (String (ascii_of_nat (n + 32)) EmptyString) else None.
 
-Definition lower (s : string) : string := str_rewrite low_char s.
-
-Definition up_char (c : ascii) : option string :=
+Definition up_char_ref (c : ascii) : option string :=
   let n := nat_of_ascii c in
   if (Nat.leb 97 n && Nat.leb n 122)%bool then Some (String (ascii_of_nat (n - 32)) EmptyString) else None.
+
+(** The same on the character's bits (no conversion through [nat]): a letter
+    has bits 7, 6, 5 = 0, 1, x and a low five bits from 1 to 26; changing
+    case flips bit 5. [low_char_eq] and [up_char_eq] show these are the
+    definitions above. *)
+Definition letter_bits (b0 b1 b2 b3 b4 b6 b7 : bool) : bool :=
+  negb b7 && b6 && (b0 || b1 || b2 || b3 || b4) && negb (b4 && b3 && (b2 || (b1 && b0))).
+
+Definition low_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && negb b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 true b6 b7) EmptyString) else None
+  end.
+
+Definition up_char (c : ascii) : option string :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if letter_bits b0 b1 b2 b3 b4 b6 b7 && b5
+      then Some (String (Ascii b0 b1 b2 b3 b4 false b6 b7) EmptyString) else None
+  end.
+
+Lemma low_char_eq : forall c, low_char c = low_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Lemma up_char_eq : forall c, up_char c = up_char_ref c.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Definition lower (s : string) : string := str_rewrite low_char s.
 
 Definition upper (s : string) : string := str_rewrite up_char s.
 
@@ -311,6 +390,237 @@ Proof.
   subst c. discriminate E1.
 Qed.
 
+(** ** Byte strings: slices, single bytes, search, splitting, repetition
+
+    Each operation is defined on the string's list of bytes (the [_l]
+    functions, plain structural recursion), and the core's operation
+    ([str_slice], [str_byte], [str_of_byte], [str_find], [str_splits],
+    [str_repeat]) is that definition applied to the string. Extraction runs
+    the core's operations as OCaml's own string functions ([String.sub], a
+    search loop, [Bytes.blit_string]) instead of building lists;
+    [runtime/test/bytes_agrees.ml] checks each realization against its [_l]
+    definition on random strings and edge cases. All are total. Positions
+    count bytes from 0. *)
+
+(** [slice_l l i n]: the bytes at the positions [p] with [i <= p < i + n]
+    that the list has: the window [[i, i + n)] cut down to the string. A
+    window outside the string, or [n <= 0], gives no bytes. *)
+Fixpoint slice_l (l : list ascii) (i n : Z) : list ascii :=
+  match l with
+  | [] => []
+  | c :: r =>
+      if (Z.leb i 0 && Z.ltb 0 (i + n))%bool then c :: slice_l r (i - 1) n
+      else slice_l r (i - 1) n
+  end.
+
+Definition str_slice (s : string) (i n : Z) : string :=
+  string_of_list_ascii (slice_l (list_ascii_of_string s) i n).
+
+(** [cslice_l l k i n]: the same, counted in characters, as [char_count]
+    counts them: a character is a byte that does not continue one ([cont])
+    with the continuation bytes after it. [k] is the number of the character
+    the byte before [l] belongs to (-1 at the start: continuation bytes
+    before any character belong to none and are never taken). The result is
+    the bytes of characters [i] to [i + n - 1], of those the string has; on
+    valid UTF-8 it never cuts a character in half. *)
+Fixpoint cslice_l (l : list ascii) (k i n : Z) : list ascii :=
+  match l with
+  | [] => []
+  | c :: r =>
+      let k' := if cont c then k else (k + 1)%Z in
+      if (Z.leb 0 k' && Z.leb i k' && Z.ltb k' (i + n))%bool then c :: cslice_l r k' i n
+      else cslice_l r k' i n
+  end.
+
+Definition str_slice_chars (s : string) (i n : Z) : string :=
+  string_of_list_ascii (cslice_l (list_ascii_of_string s) (-1) i n).
+
+(** [byte_l l i]: the byte at position [i], as a number from 0 to 255, or
+    -1 if there is none (a negative [i], or [i] at or past the end). *)
+Fixpoint byte_l (l : list ascii) (i : Z) : Z :=
+  match l with
+  | [] => (-1)%Z
+  | c :: r => if Z.eqb i 0 then Z.of_nat (nat_of_ascii c) else byte_l r (i - 1)
+  end.
+
+Definition str_byte (s : string) (i : Z) : Z := byte_l (list_ascii_of_string s) i.
+
+(** [of_byte_l n]: the byte [n], for [n] from 0 to 255; nothing otherwise. *)
+Definition of_byte_l (n : Z) : list ascii :=
+  if (Z.leb 0 n && Z.leb n 255)%bool then [ascii_of_N (Z.to_N n)] else [].
+
+Definition str_of_byte (n : Z) : string := string_of_list_ascii (of_byte_l n).
+
+(** [pre_l p l]: [p] is a prefix of [l]. *)
+Fixpoint pre_l (p l : list ascii) : bool :=
+  match p, l with
+  | [], _ => true
+  | c :: p', d :: l' => Ascii.eqb c d && pre_l p' l'
+  | _ :: _, [] => false
+  end.
+
+(** [find_l l sub from k], where [l] is the string from position [k] on: the
+    first position [p], with [p >= from] and [p >= k], at which [sub]
+    occurs, or -1. The empty string occurs at every position from 0 to the
+    length (the end included), so [str_find s "" from] is [max from 0] when
+    that is at most [len s]. A negative [from] searches from 0. *)
+Fixpoint find_l (l sub : list ascii) (from k : Z) : Z :=
+  if (Z.leb from k && pre_l sub l)%bool then k
+  else match l with [] => (-1)%Z | _ :: r => find_l r sub from (k + 1) end.
+
+Definition str_find (s sub : string) (from : Z) : Z :=
+  find_l (list_ascii_of_string s) (list_ascii_of_string sub) from 0.
+
+(** [split_go sep l skip cur]: [cur] is the piece read so far, last byte
+    first; the first [skip] bytes of [l] are the rest of a separator just
+    found. Occurrences of [sep] are taken from left to right, without
+    overlapping. *)
+Fixpoint split_go (sep l : list ascii) (skip : nat) (cur : list ascii) : list (list ascii) :=
+  match l with
+  | [] => [rev cur]
+  | c :: r =>
+      match skip with
+      | S k => split_go sep r k cur
+      | O =>
+          if pre_l sep l then rev cur :: split_go sep r (pred (length sep)) []
+          else split_go sep r O (c :: cur)
+      end
+  end.
+
+(** The pieces of [l] between the occurrences of [sep]: one more piece than
+    there are occurrences, so splitting [""] gives one empty piece, and a
+    separator at either end gives an empty piece there. An empty separator
+    does not split: the one piece is [l]. *)
+Definition split_l (sep l : list ascii) : list (list ascii) :=
+  match sep with [] => [l] | _ :: _ => split_go sep l O [] end.
+
+Definition str_splits (s sep : string) : list string :=
+  map string_of_list_ascii (split_l (list_ascii_of_string sep) (list_ascii_of_string s)).
+
+(** [repeat_l k l]: [l], [k] times. *)
+Fixpoint repeat_l (k : nat) (l : list ascii) : list ascii :=
+  match k with O => [] | S k' => l ++ repeat_l k' l end.
+
+(** [s], [n] times; the empty string for [n <= 0]. *)
+Definition str_repeat (s : string) (n : Z) : string :=
+  string_of_list_ascii (repeat_l (Z.to_nat n) (list_ascii_of_string s)).
+
+(** A list of strings as a list value. *)
+Fixpoint strs_val (l : list string) : value :=
+  match l with [] => VNil | s :: r => VCons (VStr s) (strs_val r) end.
+
+(** A list value reversed onto [acc] (tail recursive, so linear once
+    extracted). *)
+Fixpoint rev_val (v acc : value) : option value :=
+  match v with
+  | VNil => Some acc
+  | VCons h t => rev_val t (VCons h acc)
+  | _ => None
+  end.
+
+(** *** What the definitions say
+
+    Facts about the operations, for a reader (the property checker treats
+    the operations as opaque, apart from evaluating them on constants). *)
+
+(** A byte is from 0 to 255, or -1. *)
+Lemma byte_l_range : forall l i, (-1 <= byte_l l i <= 255)%Z.
+Proof.
+  induction l as [| c r IH]; intros i; simpl; [lia |].
+  destruct (Z.eqb i 0); [| apply IH]. pose proof (nat_ascii_bounded c). lia.
+Qed.
+
+(** A slice has only bytes of the window that lie in the string; so at most
+    [n] of them. *)
+Lemma slice_l_length : forall l i n,
+  (Z.of_nat (length (slice_l l i n)) <= Z.max 0 (Z.min (i + n) (Z.of_nat (length l)) - Z.max i 0))%Z.
+Proof.
+  induction l as [| c r IH]; intros i n; simpl; [lia |].
+  specialize (IH (i - 1)%Z n).
+  destruct (Z.leb i 0) eqn:E1; destruct (Z.ltb 0 (i + n)) eqn:E2; simpl;
+    try apply Z.leb_le in E1; try apply Z.leb_gt in E1; try apply Z.ltb_lt in E2; try apply Z.ltb_ge in E2;
+    simpl length in *; lia.
+Qed.
+
+Corollary slice_l_le : forall l i n, (Z.of_nat (length (slice_l l i n)) <= Z.max 0 n)%Z.
+Proof. intros l i n. pose proof (slice_l_length l i n). lia. Qed.
+
+(** A position [find_l] gives is at or after [from], and [sub] occurs there. *)
+Lemma find_l_sound : forall l sub from k,
+  find_l l sub from k = (-1)%Z \/
+  ((from <= find_l l sub from k)%Z /\ (k <= find_l l sub from k)%Z /\
+   pre_l sub (skipn (Z.to_nat (find_l l sub from k - k)) l) = true).
+Proof.
+  induction l as [| c r IH]; intros sub from k; simpl.
+  - destruct (Z.leb from k && pre_l sub [])%bool eqn:E; [| auto].
+    apply andb_true_iff in E as [E1 E2]. apply Z.leb_le in E1.
+    right. rewrite Z.sub_diag. simpl. split; [lia | split; [lia | exact E2]].
+  - destruct (Z.leb from k && pre_l sub (c :: r))%bool eqn:E.
+    + apply andb_true_iff in E as [E1 E2]. apply Z.leb_le in E1.
+      right. rewrite Z.sub_diag. simpl. split; [lia | split; [lia | exact E2]].
+    + destruct (IH sub from (k + 1)%Z) as [H | [H1 [H2 H3]]]; [left; exact H | right].
+      split; [lia | split; [lia |]].
+      replace (Z.to_nat (find_l r sub from (k + 1) - k)) with (S (Z.to_nat (find_l r sub from (k + 1) - (k + 1)))) by lia.
+      exact H3.
+Qed.
+
+(** Joining the pieces with the separator gives back the string. *)
+Fixpoint join_l (sep : list ascii) (ps : list (list ascii)) : list ascii :=
+  match ps with
+  | [] => []
+  | p :: r => match r with [] => p | _ :: _ => p ++ sep ++ join_l sep r end
+  end.
+
+Lemma pre_l_app : forall p l, pre_l p l = true -> l = p ++ skipn (length p) l.
+Proof.
+  induction p as [| a p IH]; intros l H; [reflexivity |].
+  destruct l as [| b l]; simpl in H; [discriminate |].
+  apply andb_true_iff in H as [H1 H2]. apply Ascii.eqb_eq in H1. subst b.
+  simpl. f_equal. apply IH. exact H2.
+Qed.
+
+Lemma split_go_cons : forall sep l skip cur, exists p r, split_go sep l skip cur = p :: r.
+Proof.
+  intros sep l. induction l as [| c l IH]; intros skip cur; simpl; [eauto |].
+  destruct skip; [destruct (pre_l sep (c :: l)) |]; eauto.
+Qed.
+
+Lemma split_go_join : forall sep, sep <> [] -> forall l skip cur,
+  join_l sep (split_go sep l skip cur) = rev cur ++ skipn skip l.
+Proof.
+  intros sep Hs l. induction l as [| c l IH]; intros skip cur.
+  - simpl. rewrite skipn_nil, app_nil_r. reflexivity.
+  - simpl. destruct skip as [| k]; [| apply IH].
+    destruct (pre_l sep (c :: l)) eqn:P.
+    + destruct (split_go_cons sep l (pred (length sep)) []) as [p [r Q]].
+      cbn [join_l]. rewrite Q. rewrite <- Q, IH. simpl. f_equal.
+      pose proof (pre_l_app sep (c :: l) P) as E. rewrite E.
+      destruct sep as [| a sep']; [congruence |]. reflexivity.
+    + rewrite IH. simpl. rewrite <- app_assoc. reflexivity.
+Qed.
+
+Theorem split_l_join : forall sep l, join_l sep (split_l sep l) = l.
+Proof.
+  intros [| a sep] l; [reflexivity |].
+  unfold split_l. rewrite split_go_join by discriminate. reflexivity.
+Qed.
+
+(** [repeat_l k l] has [k] times the bytes of [l]. *)
+Lemma repeat_l_length : forall k l, length (repeat_l k l) = k * length l.
+Proof. induction k as [| k IH]; intros l; simpl; [reflexivity |]. rewrite length_app, IH. reflexivity. Qed.
+
+Lemma strs_val_ok : forall l, check_value (strs_val l) (TList TStr) = true.
+Proof. induction l as [| s r IH]; simpl; [reflexivity | exact IH]. Qed.
+
+Lemma rev_val_ok : forall v acc t, check_value v (TList t) = true -> check_value acc (TList t) = true ->
+  exists r, rev_val v acc = Some r /\ check_value r (TList t) = true.
+Proof.
+  induction v; intros acc t Hv Ha; simpl in Hv; try discriminate.
+  - exists acc. split; [reflexivity | exact Ha].
+  - apply andb_true_iff in Hv as [Hh Ht]. simpl. apply IHv2; [exact Ht |].
+    simpl. rewrite Hh, Ha. reflexivity.
+Qed.
+
 Inductive binop : Type :=
 | OAdd | OSub | OMul | ODiv | OMod   (* int -> int -> int; x / 0 = 0 as in Z *)
 | OLt | OLe                          (* int -> int -> bool *)
@@ -319,7 +629,13 @@ Inductive binop : Type :=
 | OConcat                            (* str -> str -> str *)
 | OPrefix                            (* str -> str -> bool: is a a prefix of b *)
 | OHmac                              (* str -> str -> str: HMAC-SHA256 with key a of message b, hex *)
-| OPwHash.                           (* str -> str -> str: PBKDF2-HMAC-SHA256 of password a with salt b, hex *)
+| OPwHash                            (* str -> str -> str: PBKDF2-HMAC-SHA256 of password a with salt b, hex *)
+| OSlice                             (* str -> (int * int) -> str: s, (i, n): the bytes i .. i+n-1 that s has *)
+| OByte                              (* str -> int -> int: the byte at a position, 0..255, or -1 *)
+| OFind                              (* str -> (str * int) -> int: s, (sub, from): first position >= from of sub, or -1 *)
+| OSplit                             (* str -> str -> list str: the pieces between occurrences of a separator *)
+| ORepeat                            (* str -> int -> str: s, n times *)
+| OSliceChars.                       (* str -> (int * int) -> str: OSlice counted in characters *)
 
 (** Constants, [inl]/[inr] and [nil] carry the type annotations needed for
     algorithmic type checking. *)
@@ -352,6 +668,7 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | ONot, TBool => Some TBool
   | ONeg, TInt => Some TInt
   | OStrLen, TStr => Some TInt
+  | OCharLen, TStr => Some TInt
   | OShow, TInt => Some TStr
   | OEscape, TStr => Some TStr
   | OJoin, TList TStr => Some TStr
@@ -360,6 +677,8 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | OLower, TStr => Some TStr
   | OUpper, TStr => Some TStr
   | OSha256, TStr => Some TStr
+  | OFromByte, TInt => Some TStr
+  | ORev, TList t => Some (TList t)
   | _, _ => None
   end.
 
@@ -378,6 +697,18 @@ Definition binop_ty (o : binop) (a b : ty) : option ty :=
       match a, b with TStr, TStr => Some TBool | _, _ => None end
   | OHmac | OPwHash =>
       match a, b with TStr, TStr => Some TStr | _, _ => None end
+  | OSlice =>
+      match a, b with TStr, TProd TInt TInt => Some TStr | _, _ => None end
+  | OByte =>
+      match a, b with TStr, TInt => Some TInt | _, _ => None end
+  | OFind =>
+      match a, b with TStr, TProd TStr TInt => Some TInt | _, _ => None end
+  | OSplit =>
+      match a, b with TStr, TStr => Some (TList TStr) | _, _ => None end
+  | ORepeat =>
+      match a, b with TStr, TInt => Some TStr | _, _ => None end
+  | OSliceChars =>
+      match a, b with TStr, TProd TInt TInt => Some TStr | _, _ => None end
   end.
 
 Fixpoint typeof (G : ctx) (e : expr) : option ty :=
@@ -448,6 +779,7 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | ONot, VBool b => Some (VBool (negb b))
   | ONeg, VInt z => Some (VInt (- z))
   | OStrLen, VStr s => Some (VInt (Z.of_nat (String.length s)))
+  | OCharLen, VStr s => Some (VInt (Z.of_nat (char_count s)))
   | OShow, VInt z => Some (VStr (show_int z))
   | OEscape, VStr s => Some (VStr (escape s))
   | OParseInt, VStr s => Some (VInt (parse_int s))
@@ -456,6 +788,8 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | OUpper, VStr s => Some (VStr (upper s))
   | OSha256, VStr s => Some (VStr (sha256_hex s))
   | OJoin, v => match strs_of v with Some l => Some (VStr (String.concat "" l)) | None => None end
+  | OFromByte, VInt z => Some (VStr (str_of_byte z))
+  | ORev, v => rev_val v VNil
   | _, _ => None
   end.
 
@@ -475,8 +809,237 @@ Definition eval_binop (o : binop) (a b : value) : option value :=
   | OPrefix, VStr x, VStr y => Some (VBool (String.prefix x y))
   | OHmac, VStr k, VStr m => Some (VStr (hmac_hex k m))
   | OPwHash, VStr p, VStr s => Some (VStr (password_hash_hex p s))
+  | OSlice, VStr s, VPair (VInt i) (VInt n) => Some (VStr (str_slice s i n))
+  | OByte, VStr s, VInt i => Some (VInt (str_byte s i))
+  | OFind, VStr s, VPair (VStr sub) (VInt from) => Some (VInt (str_find s sub from))
+  | OSplit, VStr s, VStr sep => Some (strs_val (str_splits s sep))
+  | ORepeat, VStr s, VInt n => Some (VStr (str_repeat s n))
+  | OSliceChars, VStr s, VPair (VInt i) (VInt n) => Some (VStr (str_slice_chars s i n))
   | _, _, _ => None
   end.
+
+(** ** Evaluation within a budget
+
+    [eval_b E e b] evaluates [e] as [eval] does, but pays for every step from
+    the budget [b] before taking it, and gives up ([ROver]) as soon as a step
+    costs more than is left. A step's cost is known before it runs, from the
+    sizes of its operands, and bounds both its work and what it allocates: one
+    unit for every expression node and fold iteration, plus, for arithmetic and
+    string operations, a cost from the operands' machine words or bytes.
+    [Cost.v] shows that it computes exactly what [eval] does whenever it does
+    not give up, that every evaluation has one fixed cost, and that any budget
+    at least that cost suffices. *)
+
+Inductive res (A : Type) : Type :=
+| ROk (a : A) (b : nat)   (* the result, and the budget left *)
+| RStuck (b : nat)         (* [eval] gives [None]; the budget left *)
+| ROver.                  (* the budget ran out *)
+Arguments ROk {A} a b.
+Arguments RStuck {A}.
+Arguments ROver {A}.
+
+(** Pays [c] from [b] and continues with what is left. *)
+Definition spend {A} (c b : nat) (k : nat -> res A) : res A :=
+  if Nat.leb c b then k (b - c) else ROver.
+
+Definition rbind {A B} (r : res A) (k : A -> nat -> res B) : res B :=
+  match r with
+  | ROk a b => k a b
+  | RStuck b => RStuck b
+  | ROver => ROver
+  end.
+
+(** The machine words of an integer: [zwords_def] is the definition, and
+    [zwords] computes it ([Bound.zwords_eq]) without [Z.log2], which would
+    take time quadratic in the integer's length: an integer below [2^62] has
+    one word, and a larger one is measured by shifting it, doubling the
+    number of words tried and then bisecting. *)
+Definition zwords_def (z : Z) : nat := S (Z.to_nat (Z.log2 (Z.abs z) + 1) / 64).
+
+(* Constants, built once by the extracted code. *)
+Definition z62 : Z := 4611686018427387904.
+Definition n64 : N := 64%N.
+Definition fuel64 : nat := 8 * 8.
+
+(** Is [x] below [2^(64 k - 1)]? *)
+Definition below (x k : N) : bool := N.eqb (N.shiftr x (N.sub (N.mul n64 k) 1)) 0.
+
+(** The first of [k], [2 k], [4 k], ... that [x] is below. *)
+Fixpoint wup (fuel : nat) (x k : N) : option N :=
+  match fuel with
+  | O => None
+  | S f => if below x k then Some k else wup f x (N.mul 2 k)
+  end.
+
+(** The least [k] in [(lo, hi]] that [x] is below, when it is below [hi]
+    and not below [lo]. *)
+Fixpoint wbin (fuel : nat) (x lo hi : N) : option N :=
+  match fuel with
+  | O => None
+  | S f =>
+      if N.eqb (N.add lo 1) hi then Some hi
+      else
+        let mid := N.div (N.add lo hi) 2 in
+        if below x mid then wbin f x lo mid else wbin f x mid hi
+  end.
+
+Definition zwords (z : Z) : nat :=
+  if Z.ltb (Z.abs z) z62 then 1
+  else
+    let x := Z.to_N (Z.abs z) in
+    match wup fuel64 x 1 with
+    | Some hi => match wbin fuel64 x (N.div hi 2) hi with Some k => N.to_nat k | None => zwords_def z end
+    | None => zwords_def z
+    end.
+
+(** Decimal printing of an integer of [w] words: about 19 digits per word, each
+    found by a pass over the bits. *)
+Definition k_show1 : nat := 10 * 10.
+Definition k_show : nat := 10 * 10 * 13.
+
+Definition show_cost (w : nat) : nat := if Nat.leb w 1 then k_show1 else k_show * w * w.
+
+(** Parsing [n] digits: one multiply-add per digit, over the words read so far. *)
+Definition k16 : nat := 4 * 4.
+Definition parse_cost (n : nat) : nat := 3 * n + n * (n / k16 + 1).
+
+(** Structural equality, paying one unit per node and the size of each integer
+    or string compared. *)
+Fixpoint veq_b (x y : value) (b : nat) {struct x} : res bool :=
+  spend 1 b (fun b =>
+  match x, y with
+  | VUnit, VUnit => ROk true b
+  | VBool p, VBool q => ROk (Bool.eqb p q) b
+  | VInt p, VInt q => spend (zwords p) b (fun b => ROk (Z.eqb p q) b)
+  | VStr s, VStr t => spend (String.length s) b (fun b => ROk (String.eqb s t) b)
+  | VPair a1 a2, VPair c1 c2 =>
+      rbind (veq_b a1 c1 b) (fun r b => if r then veq_b a2 c2 b else ROk false b)
+  | VCons a1 a2, VCons c1 c2 =>
+      rbind (veq_b a1 c1 b) (fun r b => if r then veq_b a2 c2 b else ROk false b)
+  | VInl a, VInl c => veq_b a c b
+  | VInr a, VInr c => veq_b a c b
+  | VNil, VNil => ROk true b
+  | _, _ => ROk false b
+  end).
+
+(** [strs_of], paying for each string as it goes (for [join]). *)
+Fixpoint strs_of_b (v : value) (b : nat) : res (list string) :=
+  spend 1 b (fun b =>
+  match v with
+  | VNil => ROk [] b
+  | VCons (VStr s) t =>
+      spend (String.length s) b (fun b => rbind (strs_of_b t b) (fun l b => ROk (s :: l) b))
+  | _ => RStuck b
+  end).
+
+(** The byte-string operations and [rev]: what [eval] gives, paying the
+    sizes of the operands and the result (each is at most linear in them,
+    [ORepeat] in its result). *)
+Fixpoint vbytes (v : value) : nat :=
+  match v with
+  | VUnit | VBool _ | VNil => 1
+  | VInt z => S (zwords z)
+  | VStr s => S (String.length s)
+  | VPair a b | VCons a b => S (vbytes a + vbytes b)
+  | VInl a | VInr a => S (vbytes a)
+  end.
+Definition opu (o : unop) (v : value) (b : nat) : res value :=
+  match eval_unop o v with Some r => spend (vbytes v + vbytes r) b (fun b => ROk r b) | None => RStuck b end.
+Definition opb (o : binop) (x y : value) (b : nat) : res value :=
+  match eval_binop o x y with Some r => spend (vbytes x + vbytes y + vbytes r) b (fun b => ROk r b) | None => RStuck b end.
+
+Definition unop_b (o : unop) (v : value) (b : nat) : res value :=
+  match o, v with
+  | ONot, VBool x => ROk (VBool (negb x)) b
+  | ONeg, VInt z => spend (zwords z) b (fun b => ROk (VInt (- z)) b)
+  | OStrLen, VStr s => ROk (VInt (Z.of_nat (String.length s))) b
+  | OCharLen, VStr s => spend (String.length s) b (fun b => ROk (VInt (Z.of_nat (char_count s))) b)
+  | OShow, VInt z => spend (show_cost (zwords z)) b (fun b => ROk (VStr (show_int z)) b)
+  | OEscape, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (escape s)) b)
+  | OParseInt, VStr s => spend (parse_cost (String.length s)) b (fun b => ROk (VInt (parse_int s)) b)
+  | OChars, VStr s =>
+      spend (10 * String.length s) b (fun b => ROk (chars_val (list_ascii_of_string s)) b)
+  | OLower, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (lower s)) b)
+  | OUpper, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (upper s)) b)
+  | OJoin, v => rbind (strs_of_b v b) (fun l b => ROk (VStr (String.concat "" l)) b)
+  | OSha256, _ => opu OSha256 v b
+  | OFromByte, _ => opu OFromByte v b
+  | ORev, _ => opu ORev v b
+  | _, _ => RStuck b
+  end.
+
+Definition binop_b (o : binop) (x y : value) (b : nat) : res value :=
+  match o, x, y with
+  | OAdd, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VInt (p + q)) b)
+  | OSub, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VInt (p - q)) b)
+  | OMul, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p * q)) b)
+  | ODiv, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p / q)) b)
+  | OMod, VInt p, VInt q =>
+      spend (zwords p * zwords q + zwords p + zwords q) b (fun b => ROk (VInt (p mod q)) b)
+  | OLt, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VBool (p <? q)%Z) b)
+  | OLe, VInt p, VInt q => spend (zwords p + zwords q) b (fun b => ROk (VBool (p <=? q)%Z) b)
+  | OEq, x, y => rbind (veq_b x y b) (fun r b => ROk (VBool r) b)
+  | OAnd, VBool p, VBool q => ROk (VBool (p && q)) b
+  | OOr, VBool p, VBool q => ROk (VBool (p || q)) b
+  | OConcat, VStr s, VStr t =>
+      spend (String.length s + String.length t) b (fun b => ROk (VStr (String.append s t)) b)
+  | OPrefix, VStr s, VStr t => spend (String.length s) b (fun b => ROk (VBool (String.prefix s t)) b)
+  | OHmac, _, _ => opb OHmac x y b
+  | OPwHash, _, _ => opb OPwHash x y b
+  | OSlice, _, _ => opb OSlice x y b
+  | OByte, _, _ => opb OByte x y b
+  | OFind, _, _ => opb OFind x y b
+  | OSplit, _, _ => opb OSplit x y b
+  | ORepeat, _, _ => opb ORepeat x y b
+  | OSliceChars, _, _ => opb OSliceChars x y b
+  | _, _, _ => RStuck b
+  end.
+
+(** A right fold, paying one unit per element; [ev h acc] is the body. *)
+Fixpoint fold_b (ev : value -> value -> nat -> res value) (vi v : value) (b : nat) : res value :=
+  spend 1 b (fun b =>
+  match v with
+  | VNil => ROk vi b
+  | VCons h t => rbind (fold_b ev vi t b) (ev h)
+  | _ => RStuck b
+  end).
+
+Fixpoint eval_b (E : env) (e : expr) (b : nat) {struct e} : res value :=
+  spend 1 b (fun b =>
+  match e with
+  | EVar x => match lookup E x with Some v => ROk v b | None => RStuck b end
+  | EConst v _ => ROk v b
+  | EUn o a => rbind (eval_b E a b) (unop_b o)
+  | EBin o a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (binop_b o va))
+  | EPair a c => rbind (eval_b E a b) (fun va b => rbind (eval_b E c b) (fun vc b => ROk (VPair va vc) b))
+  | EFst a => rbind (eval_b E a b) (fun v b => match v with VPair va _ => ROk va b | _ => RStuck b end)
+  | ESnd a => rbind (eval_b E a b) (fun v b => match v with VPair _ vc => ROk vc b | _ => RStuck b end)
+  | EInl _ a => rbind (eval_b E a b) (fun v b => ROk (VInl v) b)
+  | EInr _ a => rbind (eval_b E a b) (fun v b => ROk (VInr v) b)
+  | ECase a x l y r =>
+      rbind (eval_b E a b) (fun v b =>
+        match v with
+        | VInl w => eval_b ((x, w) :: E) l b
+        | VInr w => eval_b ((y, w) :: E) r b
+        | _ => RStuck b
+        end)
+  | EIf c a d =>
+      rbind (eval_b E c b) (fun v b =>
+        match v with
+        | VBool true => eval_b E a b
+        | VBool false => eval_b E d b
+        | _ => RStuck b
+        end)
+  | ELet x a c => rbind (eval_b E a b) (fun v b => eval_b ((x, v) :: E) c b)
+  | ENil _ => ROk VNil b
+  | ECons h tl => rbind (eval_b E h b) (fun vh b => rbind (eval_b E tl b) (fun vt b => ROk (VCons vh vt) b))
+  | EFold l i x acc body =>
+      rbind (eval_b E l b) (fun vl b =>
+      rbind (eval_b E i b) (fun vi b =>
+        fold_b (fun h va => eval_b ((x, h) :: (acc, va) :: E) body) vi vl b))
+  end).
 
 Fixpoint eval (E : env) (e : expr) : option value :=
   match e with
@@ -584,6 +1147,12 @@ Proof.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_int v Hv) as [z ->]. eexists; split; reflexivity.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    simpl. apply rev_val_ok; [exact Hv | reflexivity].
 Qed.
 
 Lemma binop_sound : forall o ta tb t a b,
@@ -594,12 +1163,19 @@ Proof.
   destruct o; simpl in Ht;
     try (destruct (ty_eqb ta tb); inversion Ht; subst;
          eexists; split; reflexivity);
-    destruct ta; try discriminate; destruct tb; try discriminate;
-    inversion Ht; subst;
-    first [ destruct (canon_int a Ha) as [x ->]; destruct (canon_int b Hb) as [y ->]
-          | destruct (canon_bool a Ha) as [x ->]; destruct (canon_bool b Hb) as [y ->]
-          | destruct (canon_str a Ha) as [x ->]; destruct (canon_str b Hb) as [y ->] ];
-    eexists; split; reflexivity.
+    repeat match goal with
+    | H : match ?x with _ => _ end = Some _ |- _ => destruct x; simpl in H; try discriminate H
+    end;
+    inversion Ht; subst; clear Ht;
+    repeat match goal with
+    | H : check_value ?v TInt = true |- _ => destruct (canon_int v H) as [? ->]; clear H
+    | H : check_value ?v TBool = true |- _ => destruct (canon_bool v H) as [? ->]; clear H
+    | H : check_value ?v TStr = true |- _ => destruct (canon_str v H) as [? ->]; clear H
+    | H : check_value ?v (TProd _ _) = true |- _ =>
+        let x := fresh in let y := fresh in
+        destruct (canon_prod _ _ _ H) as [x [y [-> [? ?]]]]; clear H
+    end;
+    eexists; (split; [reflexivity | first [reflexivity | apply strs_val_ok]]).
 Qed.
 
 (** Destructs the [match]es and [if]s in hypotheses of the form [_ = Some _]. *)

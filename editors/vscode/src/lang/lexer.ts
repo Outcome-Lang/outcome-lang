@@ -3,15 +3,15 @@
 // Offsets and columns count UTF-16 code units (what editors use); the OCaml
 // lexer counts bytes, so columns differ only on lines with non-ASCII text.
 
-export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "sym" | "template" | "eof";
+export type TokKind = "ident" | "kw" | "int" | "string" | "proj" | "field" | "sym" | "template" | "eof";
 
 export interface Token {
   kind: TokKind;
-  /** Name, keyword, symbol, or the decoded string contents. */
+  /** Name, keyword, symbol, the decoded string contents, or a field's name (without its "."). */
   text: string;
   /** For a "template" (the text inside page { ... }): where its "{" is. */
   open?: number;
-  /** For "int" and "proj". */
+  /** For "int" and "proj" (an int beyond 2^53 is rounded here; [text] is exact). */
   num?: number;
   start: number;
   end: number;
@@ -33,15 +33,24 @@ export interface LexError {
 export const KEYWORDS = [
   "input", "state", "view", "output", "init", "next", "not", "if", "then", "else",
   "let", "in", "fold", "from", "with", "true", "false", "fn", "answers", "by", "nil",
+  "none", "match", "enum",
 ];
 
 /** Keywords only at the start of a declaration (followed by a name). */
-export const SOFT_KEYWORDS = ["key", "always", "assume"];
+export const SOFT_KEYWORDS = [
+  "key", "always", "assume", "limit", "share", "partition", "shared", "use", "param", "export", "widget", "extern",
+  "serve", "eventually", "checked", "promise", "route", "foreign", "update", "upsert", "delete", "add", "keep",
+  "rebuild", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "desktop", "terminal",
+];
+
+/** The largest literal a program may write: a native OCaml int's (2^62 - 1), the same everywhere. */
+export const MAX_LITERAL = 4611686018427387903n;
 
 // Longest first, so that "==" wins over "=".
-const SYMBOLS = [
+// "{" and "}" are blocks (on a(x) { ... }, state r(...) { ... }); a page's braces are a template
+const SYMBOLS = ["{", "}",
   ":-", "::", "==", "!=", "<=", ">=", "=>", "++", "&&", "||", "(", ")", "[", "]", ",",
-  ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!",
+  ".", ":", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|",
 ];
 
 const kwSet = new Set(KEYWORDS);
@@ -50,6 +59,7 @@ export function showToken(t: Token): string {
   switch (t.kind) {
     case "string": return JSON.stringify(t.text);
     case "proj": return "." + t.num;
+    case "field": return "." + t.text;
     case "template": return "a page template";
     case "eof": return "end of file";
     default: return t.text;
@@ -65,6 +75,10 @@ export interface LexResult {
   comments: Comment[];
   errors: LexError[];
 }
+
+const BACKSLASH_OUTSIDE =
+  "a backslash outside a string: the string before it probably ended early. " +
+  "Inside \"...\" write \\\" for a quote, or use single quotes: '<a href=\"/x\">'";
 
 export function tokenize(src: string): LexResult {
   const n = src.length;
@@ -84,10 +98,18 @@ export function tokenize(src: string): LexResult {
       const start = i;
       while (i < n && isDigit(src[i])) i++;
       const text = src.slice(start, i);
+      // the same limit everywhere: a native OCaml int's (2^62 - 1)
+      if (BigInt(text) > MAX_LITERAL)
+        errors.push({ start, end: i, message: `the number ${text} is too large to write here; compute it (for example 4611686018427387903 * 4)` });
       tokens.push({ kind: "int", text, num: Number(text), start, end: i });
     } else if (isIdentStart(c)) {
       const start = i;
       while (i < n && isIdent(src[i])) i++;
+      // todo#missing: a view the compiler makes for todo
+      if (i + 1 < n && src[i] === "#" && isIdentStart(src[i + 1])) {
+        i++;
+        while (i < n && isIdent(src[i])) i++;
+      }
       const s = src.slice(start, i);
       tokens.push({ kind: kwSet.has(s) ? "kw" : "ident", text: s, start, end: i });
     } else if (c === '"' && src[i + 1] === '"' && src[i + 2] === '"' && i + 2 < n) {
@@ -104,19 +126,25 @@ export function tokenize(src: string): LexResult {
         tokens.push({ kind: "string", text: src.slice(body, i), start, end: i + 3 });
         i += 3;
       }
-    } else if (c === '"') {
+    } else if (c === '"' || c === "'") {
+      // "..." or '...': the same string either way, so HTML can be written
+      // '<a href="/x">' without escaping its quotes
+      const q = c;
       const start = i;
       let out = "";
       i++;
-      while (i < n && src[i] !== '"') {
+      while (i < n && src[i] !== q) {
         const ch = src[i];
         if (ch === "\\" && i + 1 < n) {
           const e = src[i + 1];
           if (e === "n") out += "\n";
           else if (e === "t") out += "\t";
+          else if (e === "r") out += "\r";
+          else if (e === "e") out += "\x1b"; // escape, for terminal sequences
           else if (e === '"') out += '"';
+          else if (e === "'") out += "'";
           else if (e === "\\") out += "\\";
-          else errors.push({ start: i, end: i + 2, message: `unknown escape \\${e}` });
+          else errors.push({ start: i, end: i + 2, message: `unknown escape \\${e} (the escapes are \\n \\t \\r \\e \\" \\' \\\\)` });
           i += 2;
         } else {
           out += ch;
@@ -163,6 +191,14 @@ export function tokenize(src: string): LexResult {
       i++;
       while (i < n && isDigit(src[i])) i++;
       tokens.push({ kind: "proj", text: src.slice(start, i), num: Number(src.slice(start + 1, i)), start, end: i });
+    } else if (c === "." && i > 0 && isIdentStart(src[i + 1] ?? "") && (isIdent(src[i - 1]) || src[i - 1] === ")")) {
+      // r.title: a field, written right after what it is a field of (a "."
+      // that ends a declaration is followed by a space or a line break)
+      const start = i;
+      i++;
+      const fs = i;
+      while (i < n && isIdent(src[i])) i++;
+      tokens.push({ kind: "field", text: src.slice(fs, i), start, end: i });
     } else {
       const sym = SYMBOLS.find((s) => src.startsWith(s, i));
       if (sym) {
@@ -172,7 +208,8 @@ export function tokenize(src: string): LexResult {
         // OCaml's %C shows the character quoted, e.g. '@'
         const cp = src.codePointAt(i)!;
         const len = cp > 0xffff ? 2 : 1;
-        errors.push({ start: i, end: i + len, message: `unexpected character '${src.slice(i, i + len)}'` });
+        const message = c === "\\" ? BACKSLASH_OUTSIDE : `unexpected character '${src.slice(i, i + len)}'`;
+        errors.push({ start: i, end: i + len, message });
         i += len;
       }
     }

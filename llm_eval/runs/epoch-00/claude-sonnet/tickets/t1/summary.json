@@ -1,0 +1,11 @@
+{
+  "model": "claude-code/claude-sonnet",
+  "task": "tickets",
+  "turns": 27,
+  "finished": true,
+  "summary": "",
+  "usage": {},
+  "seconds": 261,
+  "infra_error": null,
+  "harness": "claude-code subagent; one olbox call = one turn"
+}

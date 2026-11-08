@@ -19,7 +19,7 @@
     definitions. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia Arith.
-From OC Require Import Types Expr Rules Safety Semantics Props Protocol.
+From OC Require Import Types Expr Rules Safety Semantics Props Protocol Json.
 Import ListNotations.
 Open Scope string_scope.
 
@@ -80,14 +80,16 @@ Definition url_dec (plus : bool) (s : string) : string := url_dec_ref plus s.
 
 (** ** Events and the facts they give *)
 
+(** An HTTP request's headers come as the runtime read them, name and value;
+    the facts give each name in lower case (names are case-insensitive). *)
 Inductive event : Type :=
-| EvHttp (rid : Z) (meth target ctype body : string)
-| EvBoot (rid : Z)
-| EvClock (rid : Z)
-| EvWsOpen (rid conn : Z)
-| EvWsMsg (rid conn : Z) (text : string)
-| EvWsClose (rid conn : Z)
-| EvExtern (rid : Z) (text : string).
+| EvHttp (rid tm : Z) (meth target ctype body : string) (hdrs : list (string * string)) (rnd : string)
+| EvBoot (rid tm : Z)
+| EvClock (rid tm : Z)
+| EvWsOpen (rid tm conn : Z)
+| EvWsMsg (rid tm conn : Z) (text : string)
+| EvWsClose (rid tm conn : Z)
+| EvExtern (rid tm : Z) (text : string).
 
 Fixpoint numbered {A} (n : nat) (l : list A) : list (nat * A) :=
   match l with
@@ -112,6 +114,45 @@ Fixpoint first_keys (seen : list string) (kvs : list (string * string)) : list (
   | (k, v) :: r => if existsb (String.eqb k) seen then first_keys seen r else (k, v) :: first_keys (k :: seen) r
   end.
 
+(** Headers by lower-case name; a header given twice: the first value counts. *)
+Definition lower_key (kv : string * string) : string * string := (lower (fst kv), snd kv).
+
+Fixpoint ltrim_chars (l : list ascii) : list ascii :=
+  match l with
+  | c :: r => if Ascii.eqb c " "%char then ltrim_chars r else l
+  | [] => []
+  end.
+
+Definition ltrim (s : string) : string := string_of_list_ascii (ltrim_chars (list_ascii_of_string s)).
+
+(** The cookies of a request: every [Cookie] header is [name=value] pairs
+    separated by [;] (and spaces). A cookie with no name is no cookie; one
+    given twice: the first value counts. *)
+Definition cookie_piece (p : string) : list (string * string) :=
+  let p' := ltrim p in
+  let (k, v) := str_cut "="%char p' in
+  if String.eqb k "" then [] else [(k, v)].
+
+Definition cookie_pairs (hs : list (string * string)) : list (string * string) :=
+  flat_map (fun kv => if String.eqb (lower (fst kv)) "cookie" then flat_map cookie_piece (str_split ";"%char (snd kv)) else [])
+    hs.
+
+(** A request's headers, its cookies, and [random(rid, hex)]: bits the
+    runtime drew for it (a session token, say), part of the event so that a
+    replay sees the same ones. *)
+Definition hdr_facts (rid : Z) (hs : list (string * string)) (rnd : string) : db :=
+  app (map (fun kv => ("header", [VInt rid; VStr (fst kv); VStr (snd kv)])) (first_keys [] (map lower_key hs)))
+      (app (map (fun kv => ("cookie", [VInt rid; VStr (fst kv); VStr (snd kv)])) (first_keys [] (cookie_pairs hs)))
+           [("random", [VInt rid; VStr rnd])]).
+
+Lemma hdr_facts_name : forall rid hs rnd f, In f (hdr_facts rid hs rnd) ->
+  fst f = "header" \/ fst f = "cookie" \/ fst f = "random".
+Proof.
+  unfold hdr_facts. intros rid hs rnd f H. apply in_app_or in H as [H | H];
+    [| apply in_app_or in H as [H | [<- | []]]; [| simpl; auto]];
+    apply in_map_iff in H as [x [<- _]]; simpl; auto.
+Qed.
+
 Definition max_words : nat := 64.
 
 Lemma max_words_eq : max_words = 64.
@@ -122,7 +163,7 @@ Proof. reflexivity. Qed.
     one of their names. *)
 Definition platform_names : list string :=
   ["request"; "segment"; "form"; "response"; "redirect"; "tick"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg";
-   "ws_close"; "ws_send"].
+   "ws_close"; "ws_send"; "header"; "cookie"; "response_header"; "random"; "time"].
 
 (** A text message the program declares ([from client name(...)]), decoded by
     [Protocol.decode], as the fact [name(rid, conn, fields...)]. Text that is
@@ -137,19 +178,46 @@ Definition message_facts (S : list (string * list ty)) (rid c : Z) (text : strin
     ([msgs]), the messages its ports (external handlers it runs) may send
     ([exts], each as the fact [name(rid, fields...)]), and what each port
     message must meet to be let in ([contract]: properties of those
-    relations, about their own columns). *)
-Record schema := { msgs : list (string * list ty); exts : list (string * list ty); contract : props }.
+    relations, about their own columns), and the replies to outbound
+    requests whose bodies are JSON of a declared shape ([jsons]: the reply's
+    relation, the relation of its data, and the data's fields). *)
+Record schema := {
+  msgs : list (string * list ty);
+  exts : list (string * list ty);
+  contract : props;
+  jsons : list (string * (string * list (string * ty)))
+}.
 
-(** A port's message, decoded like a client's, as [name(rid, fields...)]. *)
-Definition ext_facts (X : list (string * list ty)) (rid : Z) (text : string) : db :=
+(** A reply [name(rid, fields..., status, body)] whose status is 2xx and
+    whose body is a JSON object with the declared fields ([Json.json_get])
+    also gives [data(rid, fields..., values...)]: one fact, of a relation
+    that is neither the reply's nor the platform's. *)
+Fixpoint last2 (vs : list value) : option (list value * value * value) :=
+  match vs with
+  | [a; b] => Some ([], a, b)
+  | v :: r => match last2 r with Some (pre, a, b) => Some (v :: pre, a, b) | None => None end
+  | [] => None
+  end.
+
+Definition json_facts (J : list (string * (string * list (string * ty)))) (name : string) (rid : Z) (vs : list value) : db :=
+  match lookup J name, last2 vs with
+  | Some (data, fs), Some (pre, VInt st, VStr body) =>
+      if mem data platform_names || String.eqb data name || negb ((200 <=? st)%Z && (st <? 300)%Z) then []
+      else match json_get fs body with Some ws => [(data, VInt rid :: pre ++ ws)] | None => [] end
+  | _, _ => []
+  end.
+
+(** A port's message, decoded like a client's, as [name(rid, fields...)];
+    a reply with JSON data, also the data ([json_facts]). *)
+Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (string * ty)))) (rid : Z) (text : string) : db :=
   match decode X text with
-  | Some (name, vs) => if mem name platform_names then [] else [(name, VInt rid :: vs)]
+  | Some (name, vs) => if mem name platform_names then [] else (name, VInt rid :: vs) :: json_facts J name rid vs
   | None => []
   end.
 
 Definition expand_event (S : schema) (ev : event) : db :=
   match ev with
-  | EvHttp rid meth target ctype body =>
+  | EvHttp rid _ meth target ctype body hs rnd =>
       let (rawpath, query) := str_cut "?"%char target in
       let path := url_dec false rawpath in
       let body_form :=
@@ -160,23 +228,29 @@ Definition expand_event (S : schema) (ev : event) : db :=
              (numbered 0 (nonempty (str_split "/"%char path)))
       ++ map (fun kv => ("form", [VInt rid; VStr (fst kv); VStr (snd kv)]))
              (first_keys [] (form_pairs query ++ body_form))
-  | EvBoot rid => [("boot", [VInt rid])]
-  | EvClock rid => [("clock", [VInt rid])]
-  | EvWsOpen rid c => [("ws_open", [VInt rid; VInt c])]
-  | EvWsMsg rid c text =>
+      ++ hdr_facts rid hs rnd
+  | EvBoot rid _ => [("boot", [VInt rid])]
+  | EvClock rid _ => [("clock", [VInt rid])]
+  | EvWsOpen rid _ c => [("ws_open", [VInt rid; VInt c])]
+  | EvWsMsg rid _ c text =>
       ("ws_msg", [VInt rid; VInt c; VStr text])
       :: map (fun ns => ("ws_arg", [VInt rid; VInt (Z.of_nat (fst ns)); VStr (snd ns)]))
              (numbered 0 (firstn max_words (nonempty (str_split " "%char text))))
       ++ message_facts (msgs S) rid c text
-  | EvWsClose rid c => [("ws_close", [VInt rid; VInt c])]
-  | EvExtern rid text => ext_facts (exts S) rid text
+  | EvWsClose rid _ c => [("ws_close", [VInt rid; VInt c])]
+  | EvExtern rid _ text => ext_facts (exts S) (jsons S) rid text
   end.
 
+(** A string a program receives is UTF-8 text ([Expr.utf8_valid]): a fact
+    with bytes that are not is no fact at all, so [char_count] counts its
+    characters. *)
+Definition text_ok (v : value) : bool := match v with VStr s => utf8_valid s | _ => true end.
+
 (** The facts a program receives: those of the input relations it declares,
-    with their declared types. *)
+    with their declared types, and their text UTF-8. *)
 Definition input_ok (D : list reldecl) (f : fact) : bool :=
   match find_decl D (fst f) with
-  | Some d => role_eqb (rrole d) Input && check_values (snd f) (rcols d)
+  | Some d => role_eqb (rrole d) Input && check_values (snd f) (rcols d) && forallb text_ok (snd f)
   | None => false
   end.
 
@@ -184,8 +258,18 @@ Definition input_ok (D : list reldecl) (f : fact) : bool :=
     tick whatever the event, so rules of different events can share it. *)
 Definition ev_rid (ev : event) : Z :=
   match ev with
-  | EvHttp rid _ _ _ _ | EvBoot rid | EvClock rid | EvWsOpen rid _ | EvWsMsg rid _ _ | EvWsClose rid _
-  | EvExtern rid _ => rid
+  | EvHttp rid _ _ _ _ _ _ _ | EvBoot rid _ | EvClock rid _ | EvWsOpen rid _ _ | EvWsMsg rid _ _ _ | EvWsClose rid _ _
+  | EvExtern rid _ _ => rid
+  end.
+
+(** ... and happens at a time: [time(rid, ms)], the platform's clock in
+    milliseconds when the event arrived. [rid] only names the tick (it is
+    unique and increasing); [time] is the clock, which several ticks can
+    share. *)
+Definition ev_time (ev : event) : Z :=
+  match ev with
+  | EvHttp _ tm _ _ _ _ _ _ | EvBoot _ tm | EvClock _ tm | EvWsOpen _ tm _ | EvWsMsg _ tm _ _ | EvWsClose _ tm _
+  | EvExtern _ tm _ => tm
   end.
 
 (** A fact meets the contract of its relation: each property of it there,
@@ -196,7 +280,8 @@ Definition contract_ok (C : props) (f : fact) : bool :=
 (** The input facts of an event: well typed, of a declared input relation,
     and meeting their contract (a port message that does not is dropped). *)
 Definition inputs_of (D : list reldecl) (S : schema) (ev : event) : db :=
-  filter (fun f => input_ok D f && contract_ok (contract S) f) (("tick", [VInt (ev_rid ev)]) :: expand_event S ev).
+  filter (fun f => input_ok D f && contract_ok (contract S) f)
+    (("tick", [VInt (ev_rid ev)]) :: ("time", [VInt (ev_rid ev); VInt (ev_time ev)]) :: expand_event S ev).
 
 (** ** What the platform guarantees *)
 
@@ -248,20 +333,41 @@ Proof.
   destruct H as [<- | []]. exact E.
 Qed.
 
-Lemma ext_facts_name : forall X rid text f, In f (ext_facts X rid text) -> mem (fst f) platform_names = false.
+Lemma json_facts_shape : forall J name rid vs f, In f (json_facts J name rid vs) ->
+  mem (fst f) platform_names = false /\ fst f <> name /\ json_facts J name rid vs = [f].
 Proof.
-  unfold ext_facts. intros X rid text f H.
-  destruct (decode X text) as [[name vs]|]; [| contradiction].
-  destruct (mem name platform_names) eqn:E; [contradiction |].
-  destruct H as [<- | []]. exact E.
+  unfold json_facts. intros J name rid vs f H.
+  destruct (lookup J name) as [[data fs]|]; [| contradiction].
+  destruct (last2 vs) as [[[pre a] b]|]; [| contradiction].
+  destruct a; try contradiction. destruct b; try contradiction.
+  destruct (mem data platform_names) eqn:Em; [contradiction |].
+  destruct (String.eqb data name) eqn:Ee; [contradiction |].
+  destruct (negb _); [contradiction |].
+  destruct (json_get fs s) as [ws|]; [| contradiction].
+  destruct H as [<- | []]. simpl. split; [exact Em | split; [| reflexivity]].
+  intros E. subst. rewrite String.eqb_refl in Ee. discriminate.
 Qed.
 
-Lemma ext_facts_one : forall X rid text f g, In f (ext_facts X rid text) -> In g (ext_facts X rid text) -> f = g.
+Lemma ext_facts_name : forall X J rid text f, In f (ext_facts X J rid text) -> mem (fst f) platform_names = false.
 Proof.
-  unfold ext_facts. intros X rid text f g Hf Hg.
+  unfold ext_facts. intros X J rid text f H.
+  destruct (decode X text) as [[name vs]|]; [| contradiction].
+  destruct (mem name platform_names) eqn:E; [contradiction |].
+  destruct H as [<- | H]; [exact E |]. exact (proj1 (json_facts_shape _ _ _ _ _ H)).
+Qed.
+
+(** At most one fact of each relation: the reply, and its data. *)
+Lemma ext_facts_one : forall X J rid text f g, In f (ext_facts X J rid text) -> In g (ext_facts X J rid text) ->
+  fst f = fst g -> f = g.
+Proof.
+  unfold ext_facts. intros X J rid text f g Hf Hg Hn.
   destruct (decode X text) as [[n vs]|]; [| contradiction].
   destruct (mem n platform_names); [contradiction |].
-  destruct Hf as [<- | []]. destruct Hg as [<- | []]. reflexivity.
+  destruct Hf as [<- | Hf]; destruct Hg as [<- | Hg]; [reflexivity | | |].
+  - destruct (json_facts_shape _ _ _ _ _ Hg) as [_ [Hne _]]. simpl in Hn. exfalso. apply Hne. symmetry. exact Hn.
+  - destruct (json_facts_shape _ _ _ _ _ Hf) as [_ [Hne _]]. simpl in Hn. exfalso. apply Hne. exact Hn.
+  - destruct (json_facts_shape _ _ _ _ _ Hf) as [_ [_ E]]. rewrite E in Hg.
+    destruct Hg as [<- | []]. reflexivity.
 Qed.
 
 (** A fact that meets its contract satisfies the contract's properties. *)
@@ -276,9 +382,11 @@ Qed.
 Lemma ws_arg_facts : forall S ev f, In f (expand_event S ev) -> fst f = "ws_arg" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ n < 64 /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply hdr_facts_name in H. rewrite Hr in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
@@ -296,11 +404,14 @@ Qed.
 Lemma segment_facts : forall S ev f, In f (expand_event S ev) -> fst f = "segment" ->
   exists rid n w, snd f = [VInt rid; VInt (Z.of_nat n); VStr w] /\ w <> "".
 Proof.
-  intros S ev f H Hr. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H Hr. destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H.
   - destruct (str_cut "?"%char t) as [rp q]. destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- Hin]]; [| discriminate].
-    destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
-    exists rid, n, w. split; [reflexivity | eapply nonempty_in, Hw].
+    apply in_app_or in H as [H | H].
+    + apply in_map_iff in H as [x [<- Hin]].
+      destruct x as [n w]. destruct (numbered_in _ _ _ _ Hin) as [_ Hw].
+      exists rid, n, w. split; [reflexivity | eapply nonempty_in, Hw].
+    + exfalso. apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+      apply hdr_facts_name in H. rewrite Hr in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
   - destruct H as [<- | []]. discriminate.
@@ -320,9 +431,28 @@ Qed.
 
 Lemma expand_event_no_tick : forall S ev f, In f (expand_event S ev) -> fst f <> "tick".
 Proof.
-  intros S ev f H. destruct ev as [rid m t ct b | rid | rid | rid c | rid c t | rid c | rid t]; simpl in H.
+  intros S ev f H. destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H.
   - destruct (str_cut "?"%char t). destruct H as [<- | H]; [discriminate |].
-    apply in_app_or in H as [H | H]; apply in_map_iff in H as [x [<- _]]; discriminate.
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply hdr_facts_name in H. intros E. rewrite E in H. destruct H as [H | [H | H]]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - destruct H as [<- | H]; [discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply message_facts_name in H. intros E. rewrite E in H. discriminate.
+  - destruct H as [<- | []]; discriminate.
+  - apply ext_facts_name in H. intros E. rewrite E in H. discriminate.
+Qed.
+
+Lemma expand_event_no_time : forall S ev f, In f (expand_event S ev) -> fst f <> "time".
+Proof.
+  intros S ev f H. destruct ev as [rid tm m t ct b hs rnd | rid tm | rid tm | rid tm c | rid tm c t | rid tm c | rid tm t]; simpl in H.
+  - destruct (str_cut "?"%char t). destruct H as [<- | H]; [discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply in_app_or in H as [H | H]; [apply in_map_iff in H as [x [<- _]]; discriminate |].
+    apply hdr_facts_name in H. intros E. rewrite E in H. destruct H as [H | [H | H]]; discriminate.
   - destruct H as [<- | []]; discriminate.
   - destruct H as [<- | []]; discriminate.
   - destruct H as [<- | []]; discriminate.
@@ -365,7 +495,7 @@ Proof.
   unfold inputs_of, input_ok. intros D S ev f Hf. apply filter_In in Hf as [_ Hf].
   apply andb_true_iff in Hf as [Hf _].
   destruct (find_decl D (fst f)) as [d|] eqn:Hd; try discriminate.
-  apply andb_true_iff in Hf as [_ Hf]. exists (rcols d). unfold cols. rewrite Hd. auto.
+  apply andb_true_iff in Hf as [Hf _]. apply andb_true_iff in Hf as [_ Hf]. exists (rcols d). unfold cols. rewrite Hd. auto.
 Qed.
 
 Lemma inputs_inv : forall D S U ev f, no_input_props D U = true ->
@@ -376,12 +506,12 @@ Proof.
   apply in_app_or in Hpr as [Hpr | Hpr];
     [| apply in_app_or in Hpr as [Hpr | Hpr]; [exact (contract_ok_holds _ f _ Hc pr Hpr) |]].
   - unfold platform_props_for in Hpr. apply filter_In in Hpr as [Hpr _].
-    destruct Hf as [<- | Hf]; [| exact (platform_inv _ S ev f Hf pr Hpr)].
-    exfalso. simpl in Hpr. destruct Hpr as [E | [E | []]]; discriminate.
+    destruct Hf as [<- | [<- | Hf]]; [| | exact (platform_inv _ S ev f Hf pr Hpr)];
+      exfalso; simpl in Hpr; destruct Hpr as [E | [E | []]]; discriminate.
   - exfalso. unfold no_input_props in HU. rewrite forallb_forall in HU.
     specialize (HU _ Hpr). simpl in HU. unfold input_ok in Hok.
     destruct (find_decl D (fst f)) as [d|]; try discriminate.
-    apply andb_true_iff in Hok as [Hr _]. rewrite Hr in HU. discriminate.
+    apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [Hr _]. rewrite Hr in HU. discriminate.
 Qed.
 
 (** The states reachable from [init] through any sequence of events. *)
@@ -409,12 +539,17 @@ Proof.
                       (fun f Hf => inputs_inv _ S U ev f HU Hf) Ht)).
 Qed.
 
+(** Every tick taken from a reachable state: the tick's facts [d] (what
+    [run_strata] computes from the state and the event's inputs) include the
+    outputs, and each of them satisfies the properties, with the facts a
+    property requires looked up in [d]. *)
 Theorem reach_ev_outputs : forall fuel p S U init st ev st' out,
   let I := (platform_props_for (decls p) ++ contract S ++ U)%list in
   wf_prog p = true -> props_ok p I = true -> no_input_props (decls p) U = true ->
   db_okb (decls p) init = true -> inv_check I init init = true ->
   reach_ev fuel p S init st -> tick fuel p st (inputs_of (decls p) S ev) = Some (st', out) ->
-  exists d, (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
+  exists d, run_strata fuel (strata p) (add_facts (inputs_of (decls p) S ev) st) = Some d /\
+    (forall f, In f out -> In f d) /\ (forall f, In f d -> inv_fact I (in_db d) f).
 Proof.
   intros fuel p S U init st ev st' out I Hwf Hok HU Hdb Hinit Hr Ht.
   destruct (reach_ev_props fuel p S U init st Hwf Hok HU Hdb Hinit Hr) as [Hst Hinv].
@@ -426,12 +561,12 @@ Qed.
     a client that sends [encode name vs] (a declared message, well typed)
     makes the program see the fact [name(rid, conn, vs...)], and the same
     text can mean nothing else ([Protocol.encode_decode]). *)
-Theorem client_message : forall S name ts vs rid c,
+Theorem client_message : forall S name ts vs rid tm c,
   lookup (msgs S) name = Some ts -> name_ok name = true ->
   forallb wire_ty ts = true -> check_values vs ts = true ->
   mem name platform_names = false ->
-  In (name, VInt rid :: VInt c :: vs) (expand_event S (EvWsMsg rid c (encode name vs))).
+  In (name, VInt rid :: VInt c :: vs) (expand_event S (EvWsMsg rid tm c (encode name vs))).
 Proof.
-  intros S name ts vs rid c Hl Hn Hw Hv Hp. simpl. right. apply in_or_app. right.
+  intros S name ts vs rid tm c Hl Hn Hw Hv Hp. simpl. right. apply in_or_app. right.
   unfold message_facts. rewrite (decode_encode (msgs S) name ts vs Hl Hn Hw Hv), Hp. left. reflexivity.
 Qed.

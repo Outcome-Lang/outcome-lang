@@ -1,0 +1,84 @@
+100 30
+80
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;30r[?12h[?12l[22;2t[22;1t46
+[27m[23m[29m[m[H[2J[?25l[30;1H"prog.c"11
+ 66L, 2017B83
+[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?1969
+[1;1H[35m#include [m[31m<stdio.h>[m[2;1H[K[3;1H[34m/* a comment */[m[3;16H[K[4;1H[32mint[m main([32mint[m argc, [32mchar[m **argv) {
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m0[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m1[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m2[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m3[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m4[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m5[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m6[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m7[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m8[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m9[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m10[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m11[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m12[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m13[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m14[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m15[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m16[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m17[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m18[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m19[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m20[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m21[m);
+    printf([31m"[m[35m%d[m255
+[31m: hello[m[35m\n[m[31m"[m, [31m22[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m23[m);
+[1m[7mprog.c                                                                                              [1;1H[?25h[?4m1195
+[?25l[1;28r[m[1;1H[14M[1;30r[15;5Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m24[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m25[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m26[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m27[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m28[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m29[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m30[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m31[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m32[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m33[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m34[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m35[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m36[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m37[m);[30;1H[K[1;5H[?25h1182
+[?25l[1;28r[1;1H[14M[1;30r[15;5Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m38[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m39[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m40[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m41[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m42[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m43[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m44[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m45[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m46[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m47[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m48[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m49[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m50[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m51[m);[1;5H[?25h1181
+[?25l[1;28r[1;1H[14L[1;30r[1;5Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m10[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m11[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m12[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m13[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m14[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m15[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m16[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m17[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m18[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m19[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m20[m);
+    printf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m21[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m22[m);
+    printf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m23[m);[1;5H[?25h21
+[?25l[30;1H:vsplit1973
+[1;51H[7m|[2;51H|[3;51H|[4;51H|[5;51H|[6;51H|[7;51H|[8;51H|[9;51H|[10;51H|[11;51H|[12;51H|[13;51H|[14;51H|[15;51H|[16;51H|[17;51H|[18;51H|[19;51H|[20;51H|[21;51H|[22;51H|[23;51H|[24;51H|[25;51H|[26;51H|[27;51H|[28;51H|[m[1;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m10[m);[2;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m11[m);[3;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m12[m);[4;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m13[m);[5;56Hprintf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m14[m);[6;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m15[m);[7;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m16[m);[8;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m17[m);[9;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m18[m);[10;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m19[m);[11;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m20[m);[12;56Hprintf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m21[m);[13;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m22[m);[14;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m23[m);[15;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m24[m);[16;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m25[m);[17;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m26[m);[18;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m27[m);[19;56Hprintf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m28[m);[20;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m29[m);[21;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"673
+[m, [31m30[m);[22;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m31[m);[23;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m32[m);[24;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m33[m);[25;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m34[m);[26;56Hprintf([31m"[m[35m%d[m[31m: wide 日本語[m[35m\n[m[31m"[m, [31m35[m);[27;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m36[m);[28;56Hprintf([31m"[m[35m%d[m[31m: hello[m[35m\n[m[31m"[m, [31m37[m);[29;52H[7mprog.c                                           [1;5H[?25h145
+[29;1Hprog.c[m[1m[7m [m[7m                                             [m[1m[7mprog.c                                           [1;56H8
+[26;56H33
+[?25l[m[30;1H[K[30;1H:split863
+[1;78H[31m23[2;78H24[3;78H25[4;78H26[5;68Hhello[m[35m\n[m[31m"[m, [31m27[m);[5;82H[K[6;68H[31mwide 日本語[m[35m\n[m[31m"[m, [31m28[m);[7;78H[31m29[8;78H30[9;78H31[10;78H32[11;78H33[12;68Hhello[m[35m\n[m[31m"[m, [31m34[m);[12;82H[K[13;68H[31mwide 日本語[m[35m\n[m[31m"[m, [31m35[m);[14;78H[31m36[m[15;52H[1m[7mprog.c                                           [m[16;79H[31m4[17;79H5[18;79H6[19;68Hhello[m[35m\n[m[31m"[m, [31m27[m);[19;82H[K[20;68H[31mwide 日本語[m[35m\n[m[31m"[m, [31m28[m);[21;78H[31m29[22;79H0[23;79H1[24;79H2[25;79H3[26;68Hhello[m[35m\n[m[31m"[m, [31m34[m);[26;82H[K[27;68H[31mwide 日本語[m[35m\n[m[31m"[m, [31m35[m);[28;79H[31m6[m[29;52H[7mprog.c[m[1m[7m [m[7m                                           [13;56H[?25h153
+[15;52Hprog.c[m[1m[7m [m[7m                                           [m[29;52H[1m[7mprog.c                                           [27;56H372
+[?25l[m[16;68H[31mwide 日本語[m[35m\n[m[31m"[m, [31m49[m);[17;78H[31m50[18;78H51[19;78H52[20;68Hhello[m[35m\n[m[31m"[m, [31m53[m);[20;82H[K[21;78H[31m54[22;78H55[23;68Hwide 日本語[m[35m\n[m[31m"[m, [31m56[m);[24;78H[31m57[25;78H58[26;78H59[m[27;56H[38;5;130mreturn[m [31m0[m;[27;65H[K[28;52H}[28;56H[K[28;52H[?25h

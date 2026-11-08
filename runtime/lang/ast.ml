@@ -3,8 +3,10 @@
 type pos = { line : int; col : int }
 
 (* A module's positions are its lines plus [k * module_lines] for the k-th
-   module a program uses, so a position also says which file it is in. *)
-let module_lines = 1_000_000_000
+   module a program uses, so a position also says which file it is in.
+   Where ints are narrower (31 bits in WebAssembly, the playground), a
+   module gets ten million lines rather than a billion. *)
+let module_lines = if Sys.int_size >= 62 then 1_000_000_000 else 10_000_000
 let files : (int, string) Hashtbl.t = Hashtbl.create 8
 
 let file_of (p : pos) = Hashtbl.find_opt files (p.line / module_lines)
@@ -42,6 +44,12 @@ exception Error of pos * string
 
 let error pos fmt = Printf.ksprintf (fun msg -> raise (Error (pos, msg))) fmt
 
+(* Warnings of the last compile: the program means what it says, but says it
+   in a way that is discouraged. [Elab.compile] resets them. *)
+let warnings : (pos * string) list ref = ref []
+
+let warn pos fmt = Printf.ksprintf (fun msg -> warnings := (pos, msg) :: !warnings) fmt
+
 type sty =
   | TyInt
   | TyStr
@@ -49,6 +57,11 @@ type sty =
   | TyUnit
   | TyList of sty
   | TyPair of sty * sty
+  | TyRec of (string * sty) list (* (id: int, title: str): parts with names; nests like a tuple *)
+  | TyEnum of string (* a declared enum: [enum action = Toggle | Delete.] *)
+  | TyOpt of sty (* option<T>: none or some(x) *)
+  | TyResult of sty * sty (* result<T, E>: ok(x) or err(e) *)
+  | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -57,16 +70,25 @@ let rec show_sty = function
   | TyUnit -> "unit"
   | TyList t -> "list<" ^ show_sty t ^ ">"
   | TyPair (a, b) -> "(" ^ show_sty a ^ ", " ^ show_sty b ^ ")"
+  | TyRec fs -> "(" ^ String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs) ^ ")"
+  | TyEnum n -> n
+  | TyOpt t -> "option<" ^ show_sty t ^ ">"
+  | TyResult (a, b) -> "result<" ^ show_sty a ^ ", " ^ show_sty b ^ ">"
+  | TyHtml -> "html"
 
 type expr = { e : expr_desc; pos : pos }
 
 and expr_desc =
-  | EInt of int
+  | EInt of Z.t
   | EStr of string
   | EBool of bool
   | EUnit
   | EVar of string
   | EWild (* only meaningful as an atom argument *)
+  | ENamed of string * expr
+      (* [automation(id: a, ..)]: an atom's argument for the column [id]; gone after
+         Elab.resolve_named, which puts each in its column's place *)
+  | ERest (* [..]: an atom's remaining columns, each [_] (Elab.resolve_named) *)
   | ECall of string * expr list
   | EBin of string * expr * expr
   | EUn of string * expr
@@ -77,23 +99,65 @@ and expr_desc =
   | EIf of expr * expr * expr
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
+  | ERecord of (string * expr) list (* (id: 1, title: "x") *)
+  | EWith of expr * (string * expr) list (* r with (title: "y"): r, some fields changed *)
+  | EField of expr * string (* r.title *)
+  | ENone of sty (* none<T> *)
+  | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
+  | EMatchCases of expr * (string * string list * expr * pos) list
+      (* match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases, every
+         case once (Elab.match_plan) *)
+  | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
+  | EErr of sty * expr (* err<T>(e): a result<T, E> *)
 
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
+  | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
+  | LIn of string list * expr * pos
+      (* [x in e], [(k, x) in e]: one solution per element of the list e (a tuple's parts named) *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
 
 type head = { hname : string; hargs : expr list; hagg : expr option; hpos : pos }
 
 type role = RInput | RState | RView | ROutput
 
+(* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
+type route_seg = RLit of string | RParam of string * sty
+
 type decl =
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
   | DFn of string * (string * sty) list * expr * pos
+  | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
+  | DType of string * sty * pos (* [type point = (x: int, y: int).]: a name for a type, in this file *)
+  | DUnion of string * (string * (string * sty) list) list * pos
+      (* [enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.]: cases with values *)
+  | DNominal of string * sty * expr option * pos
+      (* [newtype UserId = int.], [refine Title = str where len(value) > 0.] *)
+  | DRoute of string * route_seg list * (string * sty) list * string * pos
+      (* [route POST "/toggle/{id: TodoId}" form(note: str) => toggle.]: method, path, form
+         fields, the view of the requests it decodes (Elab.expand_routes) *)
+  | DUpdate of string * head * literal list
+      (* [update R(...) :- ...], [upsert ...], [delete ...], [add ...]: next rules for a state
+         relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
+  | DKeep of string * pos (* [keep R.] *)
+  | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
+  | DOwn of string * string list * string * string list * string * pos
+      (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
+         columns, the declaration's text; an owned fact lives only while its owner does
+         (Elab.desugar_updates) *)
+  | DStored of string * string * pos
+      (* [input old_todo(...) from stored todo]: the input that holds, when the database is
+         migrated, the facts of the stored table [todo] in their old shape *)
   | DKey of string * string list * pos
+  | DLimit of string * int * pos (* [limit todo 1000.]: the state holds at most 1000 todo facts *)
   | DAnswers of string * string * (string * string) list * pos
+  | DAnswersElse of string * string * (string * string) list * head * pos
+      (* [answers request(rid) by response(rid) || redirect(rid) else response(rid, 404, ...).]:
+         the default answer; [Elab.answers_else] turns it into ordinary declarations *)
   | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
   | DProp of prop_decl
   | DMsg of bool * bool * string * (string * sty) list * pos
@@ -107,8 +171,19 @@ type decl =
   | DPartition of (string * pos) list * string * pos
       (* [partition lobby, stage by l.]: these state relations are partitioned by their column [l] *)
   | DUse of string * pos (* [use "file.ol".]: the declarations of another file *)
+  | DUseAs of string * string * (string * expr * pos) list * pos
+      (* [use "std/ratelimit.ol" as login with attempt = tries, limit = 5.]: an instance of a
+         module, its names qualified ([login.allowed]), its parameters given (Elab.instantiate) *)
+  | DParam of string * (string * sty) list * pos
+      (* in a module, [param attempt(rid: int, key: str).]: a relation its user gives; after
+         instantiation, a check that the given relation has these column types *)
+  | DParamConst of string * sty * expr option * pos (* in a module, [param limit: int = 5.] *)
+  | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
+  | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
+  | DTerminal of string * pos (* [terminal "std/term.ol".]: the program a desktop app's terminals run *)
+      (* [desktop "name" page "shell.html".]: a desktop app (runtime/desktop), its name and page shell *)
   | DEventually of live_decl
   | DPort of string * bool * string * pos
       (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)
@@ -124,6 +199,9 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  nreply : ((string * sty) list * pos) option;
+      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
+         which come in as NAME_data (theories/Json.v) *)
   npos : pos;
 }
 

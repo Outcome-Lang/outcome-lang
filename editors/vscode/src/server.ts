@@ -130,6 +130,8 @@ function publish(doc: TextDocument): void {
     diags.push({ range: F.range(doc, e), severity: DiagnosticSeverity.Error, source: "ol", message: e.message });
   }
   if (compilerDiag) diags.push(compilerDiag);
+  // what the program says in a discouraged way (a comma between the targets of answers)
+  for (const w of a.warnings) diags.push({ range: F.range(doc, w), severity: DiagnosticSeverity.Warning, source: "ol", message: w.message });
   connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics: diags });
 }
 

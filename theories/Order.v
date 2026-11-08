@@ -206,19 +206,6 @@ End ValueOT.
 
 Module ValueSet := MSetRBT.Make ValueOT.
 
-Definition set_add_all (l : list value) (s : ValueSet.t) : ValueSet.t :=
-  fold_left (fun s x => ValueSet.add x s) l s.
-
-Lemma set_add_all_spec : forall l s v,
-  ValueSet.In v (set_add_all l s) <-> ValueSet.In v s \/ In v l.
-Proof.
-  unfold set_add_all.
-  induction l as [|h t IH]; intros s v; simpl.
-  - tauto.
-  - rewrite IH, ValueSet.add_spec. unfold ValueOT.eq.
-    split; intros H; intuition (subst; auto).
-Qed.
-
 Fixpoint vsorted_b (l : list value) : bool :=
   match l with
   | x :: ((y :: _) as t) => match value_cmp x y with Lt => vsorted_b t | _ => false end
@@ -328,35 +315,12 @@ Proof.
     [symmetry; apply ValueSort.Permuted_sort | apply ValueSort.Permuted_sort].
 Qed.
 
-Lemma canon_in_old : forall l x, In x (ValueSet.elements (set_add_all l ValueSet.empty)) <-> In x l.
-Proof.
-  intros l x.
-  split.
-  - intros H. assert (Hin : InA ValueOT.eq x (ValueSet.elements (set_add_all l ValueSet.empty))).
-    { apply InA_alt. exists x. split; [reflexivity | exact H]. }
-    rewrite ValueSet.elements_spec1, set_add_all_spec in Hin.
-    destruct Hin as [Hin | Hin]; auto.
-    exfalso. apply (ValueSet.empty_spec Hin).
-  - intros H.
-    assert (Hin : ValueSet.In x (set_add_all l ValueSet.empty))
-      by (apply set_add_all_spec; auto).
-    rewrite <- ValueSet.elements_spec1 in Hin.
-    apply InA_alt in Hin as [y [Hxy Hy]]. unfold ValueOT.eq in Hxy. subst. exact Hy.
-Qed.
-
 Lemma canon_sorted : forall l, StronglySorted vlt (canon l).
 Proof.
   intros l. unfold canon. destruct (vsorted_b l) eqn:Hs; [apply vsorted_b_sorted; auto |].
   apply (dedup_sorted value value_cmp value_cmp_eq value_cmp_antisym).
   apply Sorted_StronglySorted; [intros a b c; apply (cle_trans value value_cmp value_cmp_eq value_cmp_antisym value_cmp_trans) |].
   apply Sorted_LocallySorted_iff. apply ValueSort.LocallySorted_sort.
-Qed.
-
-Lemma canon_sorted_old : forall l, StronglySorted vlt (ValueSet.elements (set_add_all l ValueSet.empty)).
-Proof.
-  intros l. apply Sorted_StronglySorted.
-  - intros x y z. apply value_cmp_trans.
-  - apply ValueSet.elements_spec2.
 Qed.
 
 Lemma sorted_unique : forall l1 l2,
@@ -418,3 +382,115 @@ End ValueOTF.
 
 Module VMap := FMapAVL.Make ValueOTF.
 Module VMapF := FMapFacts.WFacts VMap.
+
+(** ** Relation-keyed maps and sets
+
+    Relation maps and sets of relations are keyed by [VStr r]. Their keys
+    are compared by [rk_cmp]: names by length first, then by [str_cmp]. That
+    is a strict total order like [value_cmp] (it is [value_cmp] after an
+    injective encoding, [rk_cmp_enc]), but two names of different lengths
+    are told apart without looking at their characters, which is the common
+    case when a lookup descends the tree. Nothing observable depends on
+    this order: it is internal to the maps (facts and values keep
+    [value_cmp]'s order). *)
+
+Definition enc_rk (v : value) : value :=
+  match v with
+  | VStr x => VInl (VPair (VInt (Z.of_nat (String.length x))) (VStr x))
+  | _ => VInr v
+  end.
+
+Definition rk_cmp (a b : value) : comparison :=
+  match a, b with
+  | VStr x, VStr y =>
+      (* [Nat.ltb] rather than [Nat.compare]: extracted, it is typed [int] *)
+      if Nat.ltb (String.length x) (String.length y) then Lt
+      else if Nat.ltb (String.length y) (String.length x) then Gt
+      else str_cmp x y
+  | VStr _, _ => Lt
+  | _, VStr _ => Gt
+  | _, _ => value_cmp a b
+  end.
+
+Lemma rk_cmp_enc : forall a b, rk_cmp a b = value_cmp (enc_rk a) (enc_rk b).
+Proof.
+  intros a b. destruct a; destruct b; try reflexivity.
+  cbn -[Z.compare Z.of_nat String.length str_cmp Nat.ltb]. rewrite Nat2Z.inj_compare.
+  destruct (Nat.ltb (String.length s) (String.length s0)) eqn:E1.
+  - apply Nat.ltb_lt in E1. apply Nat.compare_lt_iff in E1. rewrite E1. reflexivity.
+  - destruct (Nat.ltb (String.length s0) (String.length s)) eqn:E2.
+    + apply Nat.ltb_lt in E2. apply Nat.compare_gt_iff in E2. rewrite E2. reflexivity.
+    + apply Nat.ltb_ge in E1, E2. assert (E : String.length s = String.length s0) by lia.
+      rewrite E, Nat.compare_refl. reflexivity.
+Qed.
+
+Lemma enc_rk_inj : forall a b, enc_rk a = enc_rk b -> a = b.
+Proof. intros a b. destruct a; destruct b; cbn; intros H; inversion H; subst; reflexivity. Qed.
+
+Lemma rk_cmp_refl : forall a, rk_cmp a a = Eq.
+Proof. intros a. rewrite rk_cmp_enc. apply value_cmp_refl. Qed.
+
+Lemma rk_cmp_eq : forall a b, rk_cmp a b = Eq -> a = b.
+Proof. intros a b H. rewrite rk_cmp_enc in H. apply enc_rk_inj, value_cmp_eq, H. Qed.
+
+Lemma rk_cmp_antisym : forall a b, rk_cmp b a = CompOpp (rk_cmp a b).
+Proof. intros a b. rewrite !rk_cmp_enc. apply value_cmp_antisym. Qed.
+
+Lemma rk_cmp_trans : forall a b c, rk_cmp a b = Lt -> rk_cmp b c = Lt -> rk_cmp a c = Lt.
+Proof. intros a b c. rewrite !rk_cmp_enc. apply value_cmp_trans. Qed.
+
+Definition rklt (a b : value) : Prop := rk_cmp a b = Lt.
+
+Module RelKeyOT <: OrderedType.
+  Definition t := value.
+  Definition eq := @Logic.eq value.
+  #[global] Instance eq_equiv : Equivalence eq := eq_equivalence.
+  Definition lt := rklt.
+  #[global] Instance lt_strorder : StrictOrder lt.
+  Proof.
+    split.
+    - intros x H. unfold lt, rklt in H. rewrite rk_cmp_refl in H. discriminate.
+    - intros x y z. apply rk_cmp_trans.
+  Qed.
+  #[global] Instance lt_compat : Proper (eq ==> eq ==> iff) lt.
+  Proof. intros x x' Hx y y' Hy. unfold eq in *. subst. reflexivity. Qed.
+  Definition compare := rk_cmp.
+  Lemma compare_spec : forall x y, CompareSpec (eq x y) (lt x y) (lt y x) (compare x y).
+  Proof.
+    intros x y. unfold compare, eq, lt, rklt.
+    destruct (rk_cmp x y) eqn:E; constructor.
+    - apply rk_cmp_eq. auto.
+    - auto.
+    - rewrite rk_cmp_antisym, E. reflexivity.
+  Qed.
+  Definition eq_dec := value_eq_dec.
+End RelKeyOT.
+
+Module RSet := MSetRBT.Make RelKeyOT.
+
+Module RelKeyOTF <: Stdlib.Structures.OrderedType.OrderedType.
+  Definition t := value.
+  Definition eq := @Logic.eq value.
+  Definition lt := rklt.
+  Lemma eq_refl : forall x, eq x x.
+  Proof. intros x. reflexivity. Qed.
+  Lemma eq_sym : forall x y, eq x y -> eq y x.
+  Proof. unfold eq. intros. symmetry. auto. Qed.
+  Lemma eq_trans : forall x y z, eq x y -> eq y z -> eq x z.
+  Proof. unfold eq. intros. congruence. Qed.
+  Lemma lt_trans : forall x y z, lt x y -> lt y z -> lt x z.
+  Proof. intros x y z. apply rk_cmp_trans. Qed.
+  Lemma lt_not_eq : forall x y, lt x y -> ~ eq x y.
+  Proof. unfold lt, rklt, eq. intros x y H Hxy. subst. rewrite rk_cmp_refl in H. discriminate. Qed.
+  Definition compare (x y : value) : Stdlib.Structures.OrderedType.Compare lt eq x y.
+  Proof.
+    destruct (rk_cmp x y) eqn:E.
+    - apply Stdlib.Structures.OrderedType.EQ. apply rk_cmp_eq. exact E.
+    - apply Stdlib.Structures.OrderedType.LT. exact E.
+    - apply Stdlib.Structures.OrderedType.GT. unfold lt, rklt. rewrite rk_cmp_antisym, E. reflexivity.
+  Defined.
+  Definition eq_dec := value_eq_dec.
+End RelKeyOTF.
+
+Module RMap := FMapAVL.Make RelKeyOTF.
+Module RMapF := FMapFacts.WFacts RMap.

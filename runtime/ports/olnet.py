@@ -93,14 +93,28 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(NoRedirect)
 
 
-# #SECURITY_BLOCKED: in a sandbox the runtime passes the operator's secret
-# grants as JSON in argv[2] ({"NAME": "host[:port]"}, see net_command in
-# runtime/src/server.ml). Check them here too: read a secret only if it is
-# granted, and only for a request whose host (the URL's netloc, lowercased)
-# is the granted one; otherwise reply with status 0. The compiler already
-# refuses ungranted secrets (net_contract in runtime/lang/elab.ml); this is
-# the second check.
-def secret(name):
+def parse_grants(text):
+    """None means no sandbox; an explicit empty object grants no secrets."""
+    grants = json.loads(text)
+    if not isinstance(grants, dict) or any(
+        not isinstance(k, str) or not k or not isinstance(v, str) or not v
+        for k, v in grants.items()
+    ):
+        raise ValueError("secret grants must be an object of names and hosts")
+    return {k: v.lower() for k, v in grants.items()}
+
+
+def secret(name, url, grants):
+    # Check before touching the environment. This is independent of the
+    # compiler's check; argv[2] is supplied by the operator-facing runtime.
+    if grants is not None:
+        target = urllib.parse.urlsplit(url)
+        host = target.netloc.lower()
+        if (target.scheme not in ("http", "https") or not host
+                or target.username is not None or "\\" in url
+                or any(ord(c) <= 32 or ord(c) == 127 for c in url)
+                or grants.get(name) != host):
+            raise PermissionError("the secret %s is not granted for this request's host" % name)
     v = os.environ.get(name)
     if v is None:
         raise KeyError("the secret %s is not set (an environment variable of ol run)" % name)
@@ -111,7 +125,7 @@ def jsonable(v):
     return v.decode("utf-8", "replace") if isinstance(v, bytes) else v
 
 
-def request(name, c, fields):
+def request(name, c, fields, grants=None):
     secrets = []
     try:
         values = [(f, jsonable(v)) for f, v in zip(c["fields"], fields)] + [(f, v) for f, v in c["fixed"]]
@@ -120,7 +134,7 @@ def request(name, c, fields):
             text = ""
             for kind, x in parts:
                 if kind == "secret":
-                    s = secret(x)
+                    s = secret(x, c["url"], grants)
                     secrets.append(s.encode("utf-8"))
                     text += s
                 else:
@@ -155,6 +169,7 @@ def request(name, c, fields):
 
 def main():
     contracts = json.loads(sys.argv[1])
+    grants = parse_grants(sys.argv[2]) if len(sys.argv) > 2 else None
     inp = sys.stdin.buffer
     while True:
         head = inp.readline()
@@ -166,7 +181,7 @@ def main():
         if c is None:
             print("olnet: no contract for %s; dropped" % name, file=sys.stderr)
             continue
-        threading.Thread(target=request, args=(name, c, fields), daemon=True).start()
+        threading.Thread(target=request, args=(name, c, fields, grants), daemon=True).start()
 
 
 if __name__ == "__main__":

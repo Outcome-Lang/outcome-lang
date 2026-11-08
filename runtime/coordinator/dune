@@ -1,0 +1,4 @@
+(executable
+ (name olcoord)
+ (modules olcoord)
+ (libraries delegation_core olc unix sqlite3 zarith))

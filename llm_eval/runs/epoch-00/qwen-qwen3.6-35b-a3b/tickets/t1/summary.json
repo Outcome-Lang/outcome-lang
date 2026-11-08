@@ -1,0 +1,20 @@
+{
+  "model": "qwen/qwen3.6-35b-a3b",
+  "task": "tickets",
+  "turns": 40,
+  "finished": false,
+  "summary": null,
+  "tool_counts": {
+    "write_file": 19,
+    "ol_check": 11,
+    "read_file": 6,
+    "list_files": 4
+  },
+  "usage": {
+    "prompt_tokens": 1467425,
+    "completion_tokens": 94036,
+    "cost": 0.2360767
+  },
+  "seconds": 663,
+  "infra_error": null
+}

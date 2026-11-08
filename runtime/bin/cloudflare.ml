@@ -53,7 +53,7 @@ let safe_name s =
   let s = String.map (fun c -> if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then c else '-') s in
   if s = "" then "ol-program" else s
 
-let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program option) =
+let build ~file ~out ~cache_gets ~instances (p : Elab.program) (client : Elab.program option) =
   let web = Filename.concat (Filename.dirname Sys.executable_name) "../web" in
   let need f =
     let path = Filename.concat web f in
@@ -63,13 +63,19 @@ let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program optio
     end;
     read path
   in
-  (* only the net port: a Worker runs no processes *)
-  (match List.filter (fun (n, _) -> n <> "%net") p.Elab.externs with
+  (* only the platform's ports: a Worker runs no processes. "%net" is the
+     net port ([to net]); "%blobs" keeps files in R2; "%access" tells the
+     program who opened a WebSocket (the Durable Object implements them). *)
+  let platform_ports = [ "%net"; "%blobs"; "%access" ] in
+  (match List.filter (fun (_, cmd) -> not (List.mem cmd platform_ports)) p.Elab.externs with
    | [] -> ()
    | (n, cmd) :: _ ->
-       Printf.eprintf "%s: the port %s (%s) is a process, and a Worker runs none; only [to net] contracts work on Cloudflare\n"
-         file n cmd;
+       Printf.eprintf "%s: the port %s (%s) is a process, and a Worker runs none; on Cloudflare a port is one of %s\n"
+         file n cmd (String.concat ", " platform_ports);
        exit 1);
+  let ports = List.filter (fun (n, _) -> n <> "%net") p.Elab.externs in
+  let blobs = List.exists (fun (_, cmd) -> cmd = "%blobs") ports in
+  let bucket = safe_name (Filename.remove_extension (Filename.basename file)) ^ "-blobs" in
   if not (Sys.file_exists out) then Sys.mkdir out 0o755;
   let asset path ctype body = (path, ctype, body) in
   let statics =
@@ -108,9 +114,11 @@ let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program optio
        "// Written by `ol build cloudflare %s`: do not edit.\n\
         export const server = %s;\n\
         export const files = {\n%s\n};\n\
-        export const config = { cacheGets: %b, build: %s };\n"
+        export const config = { cacheGets: %b, build: %s, instances: %b, clock: %b, ports: {%s} };\n"
        (Filename.basename file) (js_string server) files cache_gets
-       (js_string (String.sub (Digest.to_hex (Digest.string server)) 0 12)));
+       (js_string (String.sub (Digest.to_hex (Digest.string server)) 0 12))
+       instances clock
+       (String.concat ", " (List.map (fun (n, cmd) -> js_string n ^ ": " ^ js_string cmd) ports)));
   write (Filename.concat out "olserve.js") (need "olserve.bc.js");
   write (Filename.concat out "worker.js") Worker_js.text;
   let toml = Filename.concat out "wrangler.toml" in
@@ -130,11 +138,21 @@ let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program optio
           [[migrations]]\n\
           tag = \"v1\"\n\
           new_sqlite_classes = [\"OLProgram\"]\n\
-          %s\n\
+          %s%s\n\
+          # Cloudflare Access in front of the app: the Worker checks each request's\n\
+          # assertion and gives the program the user's email as the header x-ol-user.\n\
+          # [vars]\n\
+          # ACCESS_TEAM_DOMAIN = \"team.cloudflareaccess.com\"\n\
+          # ACCESS_AUD = \"the Access application's audience tag\"\n\n\
           [observability]\n\
           enabled = true\n"
          (safe_name (Filename.remove_extension (Filename.basename file)))
-         (if clock then "\n# clock(rid) ticks: once a minute\n[triggers]\ncrons = [\"* * * * *\"]\n" else ""));
+         (if clock then "\n# clock(rid) ticks: once a minute\n[triggers]\ncrons = [\"* * * * *\"]\n" else "")
+         (if blobs then
+            Printf.sprintf
+              "\n# the blobs port: files, outside the state (create the bucket first: wrangler r2 bucket create %s)\n[[r2_buckets]]\nbinding = \"BLOBS\"\nbucket_name = %S\n"
+              bucket bucket
+          else ""));
   Printf.printf "wrote %s: worker.js, olserve.js, ol-files.js (the server, %d static files)%s\n" out (List.length statics)
     (if wrote_toml then ", wrangler.toml" else " (wrangler.toml kept)");
   let has_cron () =
@@ -144,6 +162,8 @@ let build ~file ~out ~cache_gets (p : Elab.program) (client : Elab.program optio
   in
   if clock && not wrote_toml && not (has_cron ()) then
     Printf.printf "  the program reads clock(rid): wrangler.toml needs a cron trigger ([triggers] crons = [\"* * * * *\"])\n";
+  if blobs then Printf.printf "  the blobs port keeps files in R2: the bucket %s, bound as BLOBS in wrangler.toml\n" bucket;
+  if instances then Printf.printf "  instances: each lives at /i/NAME/, in a Durable Object of its own\n";
   List.iter
     (fun (n : Elab.net_info) ->
       List.iter

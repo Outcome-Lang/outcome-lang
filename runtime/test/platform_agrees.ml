@@ -54,3 +54,30 @@ let () =
   done;
   if String.length "h\xc3\xa9llo" <> 6 then exit 1;
   Printf.printf "codec: 20000 random messages round-trip; mangled ones are rejected or canonical\n"
+
+(* UTF-8: the realizations (OCaml's String.is_valid_utf_8, and a count of the
+   bytes that begin a character) agree with Expr.utf8_bytes and
+   Expr.char_count_l, on random bytes heavy in what matters: valid characters
+   of every length, stray continuation bytes, overlong forms, surrogates,
+   truncated sequences and bytes past U+10FFFF *)
+let () =
+  Random.init 23;
+  let pieces =
+    [| "a"; "\xc3\xa9"; "\xe2\x82\xac"; "\xf0\x9f\x98\x80"; "\x80"; "\xbf"; "\xc0\xaf"; "\xc1\xbf"; "\xe0\x80\xaf";
+       "\xed\xa0\x80"; "\xf4\x90\x80\x80"; "\xf5\x80\x80\x80"; "\xc3"; "\xe2\x82"; "\xf0\x9f\x98"; "\xff"; "\xfe";
+       String.make 1 (Char.chr (Random.int 256)) |]
+  in
+  let chars s = List.init (String.length s) (String.get s) in
+  let n = 200_000 in
+  for _ = 1 to n do
+    let s = String.concat "" (List.init (Random.int 8) (fun _ -> pieces.(Random.int (Array.length pieces)))) in
+    if Oc_core.utf8_valid s <> Oc_core.utf8_bytes (chars s) then begin
+      Printf.printf "utf8_valid %S: native %b, definition %b\n" s (Oc_core.utf8_valid s) (Oc_core.utf8_bytes (chars s));
+      exit 1
+    end;
+    if Oc_core.char_count s <> Oc_core.char_count_l (chars s) then begin
+      Printf.printf "char_count %S: native %d, definition %d\n" s (Oc_core.char_count s) (Oc_core.char_count_l (chars s));
+      exit 1
+    end
+  done;
+  Printf.printf "utf8: validity and character counts agree with their definitions on %d byte strings\n" n
