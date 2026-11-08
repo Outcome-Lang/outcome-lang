@@ -17,7 +17,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs.
 From OC Require GirWasmProof GirWasmBench.
 Import ListNotations.
 
@@ -500,6 +500,9 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PSortRows _, [YL (YT a)] =>
       if forallb flat_col a && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 31)%N
       then Some (YV (YT a), f_sortrows a) else None
+  | PSortPairs _ _, [YL (YT [YT a; v])] =>
+      if forallb flat_col a && flat_col v && (0 <? msize (YT [YT a; v]))%N && (msize (YT [YT a; v]) <? 2 ^ 31)%N
+      then Some (YV (YT [YT a; v]), f_sortpairs a v) else None
   | PRBsearch _, [YA (YT a); YT b] => if flat_row a b && (0 <? msize (YT a))%N then Some (YI, f_rbs a) else None
   | PBsearch _ upper, [YA (YT (t0 :: rest)); kt] =>
       if gty_eqb t0 kt && flat_key t0 && (0 <? msize (YT (t0 :: rest)))%N
@@ -534,7 +537,8 @@ Proof.
         | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply (mergev_inst _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
         | apply (mergev_inst _ true); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] 
-        | apply sortrows_inst; [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] ].
+        | apply sortrows_inst; [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] 
+        | apply sortpairs_inst; [reflexivity | assumption | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] ].
 Qed.
 
 Print Assumptions proved_lib_ok.

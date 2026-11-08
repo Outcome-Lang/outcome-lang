@@ -27,7 +27,7 @@ Ltac gq := repeat (progress (
   cbn [seq step exec_basic exec_load access_width nth_error as_t eval_bin bool_val set_val typeof vt_eqb
        block_out bt_arity mkval s_locals s_mem s_globals List.app Z.eqb upd andb
        Nat.eqb Nat.leb Datatypes.length firstn mem_bytes mem_pages option_map fst];
-  try unfold with_locals, with_mem; cbn [s_locals s_globals s_mem mem_bytes mem_pages];
+  try unfold with_locals; try unfold with_mem; cbn [s_locals s_globals s_mem mem_bytes mem_pages];
   rewrite ?wrap_wrap, ?wrap1, ?wrap0, ?lt_eqz_c, ?rel_lt_c, ?rel_eq, ?rel_gtu, ?N2Z.id, ?N.add_0_r;
   repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
   repeat match goal with H : (_ =? _) = _ |- _ => rewrite H end;
@@ -75,12 +75,12 @@ Section Ph1.
     | Some x => 0 < n /\ 0 <= prev /\ prev + 8 <= Z.of_N hp /\ rmem (mem_bytes m) hp te (Z.to_N (prev + 8)) x
     end.
 
-  Lemma ph1_loop : forall rr F pa p pb n X d ea eb kt r tot Y eX prev c ub o,
+  Lemma ph1_loop : forall rr F pa p pb n X d ea eb kt r tot Y eX prev c (ub : bool) o,
     cells (rmem (mem_bytes m) hp te) (mem_bytes m) hp c rr -> prevok o n prev -> 0 <= n < 2 ^ 32 ->
     (List.length rr + N.to_nat hp + 2 < F)%nat ->
     step M (exec F M) (ILoop None (ph1_body cmpi))
       (mk_state (SL pa p pb n X d ea eb kt r tot Y eX prev (Z.of_N c) (if ub then 1 else 0)) gs m) [] = OTrap \/
-    exists pa' pb' kt' prev' n' ub',
+    exists pa' pb' kt' prev' n' (ub' : bool),
       step M (exec F M) (ILoop None (ph1_body cmpi))
         (mk_state (SL pa p pb n X d ea eb kt r tot Y eX prev (Z.of_N c) (if ub then 1 else 0)) gs m) [] =
       OBranch 0 (mk_state (SL pa' p pb' n' X d ea eb kt' r tot Y eX prev' 0 (if ub' then 1 else 0)) gs m) [] /\
@@ -91,7 +91,7 @@ Section Ph1.
       change (Z.of_N 0%N) with 0. unfold SL. cbn [step]. unfold ph1_body. gq.
       split; [reflexivity |]. cbn [List.length Z.of_nat]. rewrite uns_nil, orb_false_r. split; [lia | split; [lia | reflexivity]].
     - cbn [cells] in Hc. destruct Hc as [Hc0 [Hib [Hy Hc]]]. unfold inb, payload in Hib.
-      destruct F as [|F0]; [lia |].
+      destruct F as [|F0]; [lia |]. assert (W8 : wrap I32 8 = 8) by reflexivity. cbn [List.length] in HF.
       assert (Wc : wrap I32 (Z.of_N c) = Z.of_N c) by (apply wrap_small; lia).
       assert (Ec : (Z.of_N c =? 0) = false) by (apply Z.eqb_neq; lia).
       assert (Wm : wrap I32 (2 ^ 32 - 1) = 2 ^ 32 - 1) by reflexivity.
@@ -99,7 +99,7 @@ Section Ph1.
       destruct (Z.eqb_spec n (2 ^ 32 - 1)) as [En | Nn].
       + left. assert (En' : (n =? 2 ^ 32 - 1) = true) by (apply Z.eqb_eq; exact En).
         unfold SL. cbn [step]. unfold ph1_body. gq. reflexivity.
-      + right.
+      +
         assert (Nn' : (n =? 2 ^ 32 - 1) = false) by (apply Z.eqb_neq; exact Nn).
         assert (Wn1 : wrap I32 (n + 1) = n + 1) by (apply wrap_small; lia).
         assert (Wc8 : wrap I32 (Z.of_N c + 8) = Z.of_N c + 8) by (apply wrap_small; lia).
@@ -124,21 +124,21 @@ Section Ph1.
           unfold SL. cbn [step]. unfold ph1_body. gq. rewrite E. gq.
           destruct (cmp xp y) eqn:Ecp; gq; rewrite exec_S; cbn [seq].
           -- destruct (IH F0 (prev + 8) p (Z.of_N c + 8) (n + 1) X d ea eb z r tot Y eX (Z.of_N c) (ldN (mem_bytes m) c)
+                          true (Some y) Hc Pc ltac:(lia) ltac:(lia))
+               as [E2 | [pa' [pb' [kt' [prev' [n' [ub' [E2 [En' [Hn' Eu]]]]]]]]]];
+               unfold SL, ph1_body in E2; change (if true then 1 else 0) with 1 in E2; rewrite E2; [left; reflexivity | right].
+             exists pa', pb', kt', prev', n', ub'. split; [reflexivity |].
+             split; [cbn [List.length]; lia |]. split; [lia |]. rewrite Eu, uns_some, Ecp, !orb_true_l, orb_true_r. reflexivity.
+          -- destruct (IH F0 (prev + 8) p (Z.of_N c + 8) (n + 1) X d ea eb z r tot Y eX (Z.of_N c) (ldN (mem_bytes m) c)
                           ub (Some y) Hc Pc ltac:(lia) ltac:(lia))
                as [E2 | [pa' [pb' [kt' [prev' [n' [ub' [E2 [En' [Hn' Eu]]]]]]]]]];
-               unfold SL in E2; rewrite E2; [left; reflexivity | right].
+               unfold SL, ph1_body in E2; rewrite E2; [left; reflexivity | right].
              exists pa', pb', kt', prev', n', ub'. split; [reflexivity |].
              split; [cbn [List.length]; lia |]. split; [lia |]. rewrite Eu, uns_some, Ecp. reflexivity.
           -- destruct (IH F0 (prev + 8) p (Z.of_N c + 8) (n + 1) X d ea eb z r tot Y eX (Z.of_N c) (ldN (mem_bytes m) c)
                           true (Some y) Hc Pc ltac:(lia) ltac:(lia))
                as [E2 | [pa' [pb' [kt' [prev' [n' [ub' [E2 [En' [Hn' Eu]]]]]]]]]];
-               unfold SL in E2; change (if true then 1 else 0) with 1 in E2; rewrite E2; [left; reflexivity | right].
-             exists pa', pb', kt', prev', n', ub'. split; [reflexivity |].
-             split; [cbn [List.length]; lia |]. split; [lia |]. rewrite Eu, uns_some, Ecp, !orb_true_l, orb_true_r. reflexivity.
-          -- destruct (IH F0 (prev + 8) p (Z.of_N c + 8) (n + 1) X d ea eb z r tot Y eX (Z.of_N c) (ldN (mem_bytes m) c)
-                          true (Some y) Hc Pc ltac:(lia) ltac:(lia))
-               as [E2 | [pa' [pb' [kt' [prev' [n' [ub' [E2 [En' [Hn' Eu]]]]]]]]]];
-               unfold SL in E2; change (if true then 1 else 0) with 1 in E2; rewrite E2; [left; reflexivity | right].
+               unfold SL, ph1_body in E2; change (if true then 1 else 0) with 1 in E2; rewrite E2; [left; reflexivity | right].
              exists pa', pb', kt', prev', n', ub'. split; [reflexivity |].
              split; [cbn [List.length]; lia |]. split; [lia |]. rewrite Eu, uns_some, Ecp, !orb_true_l, orb_true_r. reflexivity.
         * cbn [prevok] in Ho.
@@ -147,7 +147,7 @@ Section Ph1.
           destruct (IH F0 pa p pb (n + 1) X d ea eb kt r tot Y eX (Z.of_N c) (ldN (mem_bytes m) c)
                       ub (Some y) Hc Pc ltac:(lia) ltac:(lia))
             as [E2 | [pa' [pb' [kt' [prev' [n' [ub' [E2 [En' [Hn' Eu]]]]]]]]]];
-            unfold SL in E2; rewrite E2; [left; reflexivity | right].
+            unfold SL, ph1_body in E2; rewrite E2; [left; reflexivity | right].
           exists pa', pb', kt', prev', n', ub'. split; [reflexivity |].
           split; [cbn [List.length]; lia |]. split; [lia |]. rewrite Eu, uns_none. reflexivity.
   Qed.
@@ -185,7 +185,7 @@ Section Ph2.
       change (Z.of_N 0%N) with 0. unfold SL. cbn [step]. unfold ph2_body. gq.
       split; [reflexivity |]. auto.
     - cbn [cells] in Hc. destruct Hc as [Hc0 [Hib [Hy Hc]]]. unfold inb, payload in Hib.
-      destruct F as [|F0]; [lia |].
+      destruct F as [|F0]; [lia |]. assert (W8 : wrap I32 8 = 8) by reflexivity. cbn [List.length] in HF.
       rewrite length_app in HXT. cbn [List.length] in HXT.
       assert (Hpre : 0 <= Z.of_nat (List.length pre) * sz) by (unfold sz; lia).
       assert (Hr0 : 0 <= Z.of_nat (List.length rr) * sz) by (unfold sz; lia).
@@ -202,16 +202,16 @@ Section Ph2.
       assert (Ib1 : in_bounds mk (Z.to_N d) (Z.to_N sz) = true)
         by (apply (inb_pages _ pg); [exact Pg | unfold sz in *; lia]).
       destruct (in_bounds mk (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) eqn:Ib2.
-      2: { left. unfold SL. cbn [step]. unfold ph2_body. gq. reflexivity. }
-      right.
+      2: { left. unfold SL. cbn [step]. unfold ph2_body. gq. rewrite Ib2. gq. reflexivity. }
       set (mk1 := mk_mem (copy_bytes (mem_bytes mk) (Z.to_N d) (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) (mem_pages mk)).
       assert (Sb1 : same_below hp0 m0 (mem_bytes mk1)) by (apply same_below_copy; [exact Sb | lia]).
       assert (Ib3 : in_bounds mk1 c (N.of_nat 4) = true)
         by (apply (inb_pages _ pg); [exact Pg | cbn [N.of_nat Pos.of_succ_nat]; lia]).
-      assert (WL : wrap I32 (le_Z (read_bytes (mem_bytes mk1) c 4)) = Z.of_N (ldN m0 c)).
-      { rewrite wrap_le4. unfold ldN. change (le_Z (read_bytes (mem_bytes mk1) c 4)) with (GirWasm.ld (mem_bytes mk1) c 4).
-        rewrite (GirWasmProof.ld_ext (mem_bytes mk1) m0); [rewrite Z2N.id by apply ld_nonneg; reflexivity |].
+      assert (WL : wrap I32 (le_Z (read_bytes (copy_bytes (mem_bytes mk) (Z.to_N d) (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) c 4)) = Z.of_N (ldN m0 c)).
+      { rewrite wrap_le4. unfold ldN. change (le_Z (read_bytes ?f c 4)) with (GirWasm.ld f c 4).
+        rewrite (GirWasmProof.ld_ext _ m0); [rewrite Z2N.id by apply ld_nonneg; reflexivity |].
         intros i Hi. apply Sb1. cbn [N.of_nat Pos.of_succ_nat] in Hi. lia. }
+      assert (WL' : wrap I32 (le_Z (read_bytes (mem_bytes mk1) c 4)) = Z.of_N (ldN m0 c)) by exact WL.
       assert (A : seq (step M (exec (S F0) M)) (ph2_body sz)
                     (mk_state (SL pa p pb n X d ea eb kt r tot Y eX sg (Z.of_N c) u) gs mk) [] =
                   OBranch 0 (mk_state (SL pa p pb n X (d + sz) ea eb kt r tot Y eX sg (Z.of_N (ldN m0 c)) u) gs mk1) []).
@@ -228,12 +228,12 @@ Section Ph2.
         - replace (Z.to_N X + N.of_nat (List.length pre) * szN)%N with (Z.to_N d) by (rewrite Ed; unfold sz in *; lia).
           exact Gy. }
       destruct (IH F0 mk1 (pre ++ [y]) X (ldN m0 c) (d + sz) pa p pb n ea eb kt r tot Y eX sg u Hc He1 Sb1
-                  eq_refl HX ltac:(rewrite length_app, Ed, Nat2Z.inj_add; cbn [List.length Z.of_nat Pos.of_succ_nat]; ring)
+                  Pg HX ltac:(rewrite length_app, Ed, Nat2Z.inj_add; cbn [List.length Z.of_nat Pos.of_succ_nat]; ring)
                   ltac:(rewrite <- app_assoc; cbn [List.app]; rewrite length_app; cbn [List.length];
                         eapply Z.le_trans; [| exact HXT]; apply Z.eq_le_incl; repeat f_equal; lia) ltac:(lia))
         as [E2 | [mk' [d' [E2 [Ed' [He' [Sb' Pg']]]]]]].
       + left. rewrite E2. reflexivity.
-      + exists mk', d'. rewrite E2. split; [reflexivity |].
+      + right. exists mk', d'. rewrite E2. split; [reflexivity |].
         rewrite <- app_assoc in Ed', He'. cbn [List.app] in Ed', He'. auto.
   Qed.
 End Ph2.
@@ -341,11 +341,10 @@ Section Call.
          List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
     change (wrap I32 0) with 0. change (wrap I64 0) with 0. rewrite exec_S.
     change (Z.of_N (msize te)) with sz.
-    set (gs := V32 (Z.of_N hp) :: g').
     assert (Wc0 : wrap I32 (Z.of_N c0) = Z.of_N c0) by (apply wrap_small; lia).
     unfold sort_body. gq.
     unfold ph1blk. rewrite step_block, seq1.
-    destruct (ph1_loop M te cmpi cmp Hcmp m hp gs Hle H32 l F (Z.of_N c0) (Z.of_N c0) 0 0 0 0 0 0 0 0 0 0 0 0 c0 false None
+    destruct (ph1_loop M te cmpi cmp Hcmp m hp (V32 (Z.of_N hp) :: g') Hle H32 l F (Z.of_N c0) (Z.of_N c0) 0 0 0 0 0 0 0 0 0 0 0 0 c0 false None
                 Hc eq_refl ltac:(lia) ltac:(lia))
       as [E1 | [pa1 [pb1 [kt1 [prev1 [n1 [ub1 [E1 [En1 [Hn1 Eu1]]]]]]]]]];
       unfold SL in E1; change (if false then 1 else 0) with 0 in E1; rewrite E1;
@@ -356,13 +355,13 @@ Section Call.
     assert (Hn1' : n1 = Z.of_nat (List.length l)) by lia. clear En1.
     set (t := n1 * sz * (if ub1 then 2 else 1)).
     assert (Ht0 : 0 <= t) by (unfold t; destruct ub1; unfold sz; lia).
-    pose proof (pha1_run M F gs m sz pa1 (Z.of_N c0) pb1 n1 0 0 0 0 kt1 0 0 0 0 prev1 0 ub1 t
+    pose proof (pha1_run M F (V32 (Z.of_N hp) :: g') m sz pa1 (Z.of_N c0) pb1 n1 0 0 0 0 kt1 0 0 0 0 prev1 0 ub1 t
                   ltac:(lia) ltac:(unfold sz; lia) eq_refl) as A1.
     unfold SL in A1. rewrite A1.
     destruct (2 ^ 32 - 1 <? t) eqn:Et; [left; reflexivity |].
     apply Z.ltb_ge in Et.
     cbn [seq].
-    destruct (alloc_step M F _ g' m hp t [] H0 ltac:(lia) Har ltac:(lia)) as [Ea | [m' [Ea [Har' Sb']]]];
+    destruct (alloc_step M F [V32 pa1; V32 (Z.of_N c0); V32 pb1; V32 n1; V32 0; V32 0; V32 0; V32 0; V32 kt1; V64 0; V64 t; V32 0; V32 0; V32 prev1; V32 0; V32 (if ub1 then 1 else 0)] g' m hp t [] H0 ltac:(lia) Har ltac:(lia)) as [Ea | [m' [Ea [Har' Sb']]]];
       [rewrite Ea; left; reflexivity |].
     rewrite Ea.
     pose proof (arena_facts _ _ _ Har') as [Hle' [_ H32']].
@@ -373,12 +372,12 @@ Section Call.
     assert (HT : (T <= mem_pages m' * page_size)%N) by exact Hle'.
     assert (HnT : Z.of_N hp + Z.of_nat (List.length l) * sz <= Z.of_N T)
       by (unfold T, t; rewrite <- Hn1'; destruct ub1; unfold sz in *; nia).
-    destruct (ph2_loop M te Hsz Hszb (mem_bytes m) hp gs (mem_pages m') T HT H32' ltac:(unfold T; lia)
-                l F m' [] (Z.of_N hp) c0 (Z.of_N hp) pa1 (Z.of_N c0) pb1 n1 0 0 kt1 0 t (Z.of_N hp) (Z.of_N hp) prev1
+    destruct (ph2_loop M te Hsz Hszb (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
+                l F m' [] (Z.of_N hp) c0 (Z.of_N hp) pa1 (Z.of_N c0) pb1 n1 0 0 kt1 0 t 0 0 prev1
                 (if ub1 then 1 else 0) Hc I Sb' eq_refl ltac:(lia) ltac:(cbn [List.length Z.of_nat]; lia)
                 ltac:(cbn [List.app]; exact HnT) ltac:(lia))
       as [E2 | [mk2 [d2 [E2 [Ed2 [He2 [Sb2 Pg2]]]]]]];
-      unfold SL in E2; rewrite E2; [left; reflexivity |].
+      unfold SL in E2; change (Z.of_N (msize te)) with sz in E2; rewrite E2; [left; reflexivity |].
     cbn [List.app] in Ed2, He2.
     cbn [block_out bt_arity Nat.leb Datatypes.length firstn List.app seq].
     assert (Har2 : arena (V32 (Z.of_N T) :: g') mk2 T) by (apply (arena_pages _ m'); [exact Har' | exact Pg2]).
@@ -392,11 +391,11 @@ Section Call.
       pose proof (big_gt T H32') as BT.
       assert (HYT : d2 + Z.of_nat (List.length l) * sz <= Z.of_N T)
         by (rewrite Ed2; unfold T, t; rewrite <- Hn1'; unfold sz in *; lia).
-      destruct (outer_loop M te cmpi cmp Hsz Hszb Hcmp Hreloc (mem_bytes m) hp gs (mem_pages m') T HT H32' ltac:(unfold T; lia)
+      destruct (outer_loop M te cmpi cmp Hsz Hszb Hcmp Hreloc (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
                   P Heq Hanti Htrans (S (List.length l)) l F mk2 (Z.of_N hp) d2 (List.length l) pa1 (Z.of_N c0) pb1 n1 d2
                   0 0 kt1 0 t prev1 0 1 d2 ltac:(lia) Hne Pl He2 Sb2 Pg2 ltac:(lia) ltac:(lia) Ed2 HYT Ed2 ltac:(lia))
-        as [mk3 [R [pa' [p' [pb' [d' [ea' [eb' [kt' [r' [eX' [E3 [RY [SR [PR [IR [LR [Sb3 Pg3]]]]]]]]]]]]]]]]].
-      unfold SL in E3. rewrite E3.
+        as [mk3 [R [pa' [p' [pb' [d' [ea' [eb' [kt' [r' [eX' [E3 [RY [SR [PR [IR [LR [Sb3 Pg3]]]]]]]]]]]]]]]]]].
+      unfold SL in E3. change (Z.of_N (msize te)) with sz in E3. rewrite E3.
       cbn [block_out bt_arity Nat.leb Datatypes.length firstn List.app seq]. gq.
       right. exists mk3, T, d2, (Z.of_nat (List.length R)). split; [reflexivity |].
       split; [apply (arena_pages _ m'); [exact Har' | exact Pg3] |]. split; [unfold T; lia |].
