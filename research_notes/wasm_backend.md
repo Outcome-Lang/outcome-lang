@@ -2976,6 +2976,74 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     alike); the program lemma needs `items` to return when the check
     holds (`total`, or: the fused readers ran the same per-request code,
     so `items`' code returns on the same data).
+- **Part (ii) and the group point (fourth holder, 2026-11-08; proved,
+  closed, whole tree builds; commits 66ff4fa, 9f8eae8).** New file
+  `theories/GirFuseGroup.v`, after `GirFuse` (no change to `GirFuse.v`):
+  - The rewrite (`grw`): `rows_of_groups 1 (group_code (PSortPairs ts t
+    [XWith [XNil] pc]))` (matched with `peq`, an equality on the shapes the
+    group code is made of; `gbody_ok`/`mbody_ok` tie it to GirGen's
+    definitions by `reflexivity`) becomes `XWith [XNil] pc'`: the pairs, the
+    sort, `group_code` and the rows' map are gone. `pc'` is `gsub` of `pc`:
+    `bsub`'s shapes above the group points, and at each group point (the
+    first node, top-down, whose emissions' key is a local it sees: `ekey`
+    guesses it, untrusted) `gpt`: the values `V` (the node's code with each
+    emission `XCons (XTup [XTup [XVar g']; v]) acc` replaced by `vstep`:
+    `v` in front of the accumulator, checked `PCmp v head = -1`; `vsub`
+    traces the key local through `XLet`/`XWith`/`XRange` like `wpos`
+    traces the accumulator), started at `[]` (`XLet XNil` and the
+    accumulator's local renamed onto it, `geval_ren`); if `V` is not empty,
+    the row `(key, V)` in front of the rows, checked against the head
+    row's key (`PCmp key (proj0 head) = -1`) or, last group, `PRowEq` of the
+    key with itself (decodes). Any failed check bails (`XBail`).
+  - Proof: `vsub_ok` (the original emits `map (pk K) V` in front of any
+    list, `V ++ la` is `gcmp`-sorted), `gp_ok`/`gsub_ok` with the invariant
+    `inv nk a P` (the rows `a` are `map rowg (gfold P)`, `P` strictly
+    `pair_cmp`-sorted with decodable one-field keys), `gfold_grp` (a sorted
+    group in front of `P` is one more group), `sorted_grp`, `gc_ok`
+    (`group_code`'s fold on such pairs, without `group_code_sim`'s
+    decodable values), `mb_ok`, `grw_ok`; the pass `gz` (bottom-up, at
+    every `XFoldR`), `fuse_all = gz_prog o fuse_prog`, `fuse_all_ok`,
+    `fuse_all_exec_ok`, `fuse_all_step_ok`: closed.
+  - Keys of one field only (`gp` requires `nk = 1`): the compiler types a
+    loop's accumulator from `YL YBot` up, and in the first round the head
+    row has type `YBot`; a primitive on a `YBot` argument is unreachable
+    code (`cprim0`), but `XTup [proj0 head]` has type `YT [YBot]`, and
+    `PRowCmp`'s instance refuses two different tuple types. So the key
+    field is compared by `PCmp`, which for one field is exact. Several
+    fields would need a lexicographic chain of `PCmp`s.
+  - Wiring: `OL_WASM_FUSE=1` now compiles `fuse_all`; `OL_WASM_FUSE=s1`
+    `fuse_prog` alone (stage 1, for A/B). `bench/fusionvar/abx.sh` takes
+    `ABX_FUSE` (default `0 1`).
+  - Checked: todo-get-10/100/1000 and todo-post-1000 agree with
+    `OL_WASM_FUSE=0` and `=1` under `OL_GEN=check`, reload and chained
+    (`check.sh`); Friendzi 438/438 with both (`fz.sh`), all through the
+    generated code and equal to `tick`. **reach-200 and report-300x1500
+    bail with `OL_WASM_FUSE=1`** ("generated tick (in place) bailed"): their
+    group points (reach def 10, report defs 8 and 10) are one row of a
+    table whose first column (the key) repeats, so consecutive group points
+    have *equal* keys and the key check fails. The proof is right (a
+    refinement may bail) but the host treats a bail as fatal, so the pass
+    must not stay on by default as it is. Fix (next): when the head row's
+    key equals the key (`PCmp = 0`), start `V` from the head row's values
+    instead of `[]` (`vstep` then checks the merged run) and replace the
+    head row by `(head key, V ++ vs)`; in the proof, `gfold` keeps the
+    head group's key (`gfold_run` holds for row-equal keys) and the head
+    group's values are `gcmp`-sorted (a lemma from `gsorted pair_cmp P`
+    on the leading run). Or check first and fall back (`XIf valid fast
+    orig`, the plan's form), at the price of a second run where it fails.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, todo-get-1000, µs; other
+    agents' Docker builds may have been running): unfused 185-193 (median 191), stage 1 (`s1`)
+    124-129 (127), with the group point (`1`) 75.6-78.7 (75.9). So
+    0.40 of unfused, 0.60 of stage 1; the hand-built target is 37 µs: what
+    is left is `items` itself (the rows and the per-row strings are still
+    built, then scanned by `response`), i.e. (iii)-(iv).
+- **Next for (iii)-(iv)** (not started): as planned above; `items` is now
+  `PArr(PMergeRows(PToList g9; PSortRows(with([nil]; foldr(with([nil];
+  range over g11 ... gpt ...); v0; cons)))))`, so `R1`'s scan of `items`
+  can become the same range over the requests with `R1`'s per-row code in
+  place of `gpt`'s row (bfuse/bsub over the `foldr` copy first), and the
+  checks of (ii) are already per request.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
