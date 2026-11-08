@@ -53,11 +53,18 @@ let () =
   (match Sys.getenv_opt "FZ_GEN" with
    | Some f -> ( try Dynlink.loadfile f with Dynlink.Error e -> failwith (Dynlink.error_message e))
    | None -> ());
+  (* OL_GEN=1 (or check) OL_GEN_KIND=w: the in-place code compiled to Wasm
+     (Girwasm.register_server), ticking as 'h' does *)
+  let wasm = Gir_hook.enabled && Gir_hook.wasm_wanted in
+  if wasm then
+    (match Girwasm.register_server p.Elab.prog (Server.fuel ()) with
+     | Ok () -> Printf.printf "OL_GEN_KIND=w: Wasm module registered\n%!"
+     | Error e -> Printf.printf "OL_GEN_KIND=w: not compiled (%s)\n%!" e);
   let st = Server.load_state p ~db_path ~import:None in
-  if Sys.getenv_opt "FZ_GEN" <> None then
+  if Sys.getenv_opt "FZ_GEN" <> None || wasm then
     Printf.printf "generated code: %s\n%!"
       (match Server.Cur.gen st.Server.cur with Some KH -> "in place" | Some KM -> "strata skipped" | Some KC -> "carried tables" | None -> "none for this program");
-  at_exit (fun () -> if Sys.getenv_opt "FZ_GEN" <> None then Printf.printf "generated code: %d ticks ran through it\n" !Server.Cur.gen_ticks);
+  at_exit (fun () -> if Sys.getenv_opt "FZ_GEN" <> None || wasm then Printf.printf "generated code: %d ticks ran through it\n" !Server.Cur.gen_ticks);
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in

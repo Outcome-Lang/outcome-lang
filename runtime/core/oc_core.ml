@@ -32649,11 +32649,17 @@ let rec enc_rows0 ts rows0 sp =
         | None -> None)
      | None -> None)
 
+(** val wc_ok : ty list -> int -> bool **)
+
+let wc_ok ts n0 =
+  (&&) (forallb wc_flat ts)
+    ((||) (negb ((=) (row_size ts) 0)) ((<=) n0 (Stdlib.Int.succ 0)))
+
 (** val encode_facts :
     ty list -> value list list -> int -> (char list * (int * int)) option **)
 
 let encode_facts ts rows0 base =
-  if forallb wc_flat ts
+  if wc_ok ts (length rows0)
   then (match enc_rows0 ts rows0 (add base (mul (length rows0) (row_size ts))) with
         | Some p ->
           let (rbs, sbs) = p in
@@ -32833,7 +32839,7 @@ let rec dec_rows0 get0 ts a n0 =
     (int -> char option) -> ty list -> int -> int -> value list list option **)
 
 let decode_facts get0 ts p n0 =
-  if forallb wc_flat ts then dec_rows0 get0 ts p n0 else None
+  if wc_ok ts n0 then dec_rows0 get0 ts p n0 else None
 
 (** val decode_rels :
     (int -> char option) -> ty list list -> int -> value list list list option **)
@@ -32922,6 +32928,7 @@ let encode_rels_n = (fun schemas facts base ->
          let start = !pos in
          let a = base + start in
          let n = List.length rows in
+         if rs = 0 && n > 1 then raise No;
          sp := a + n * rs;
          List.iteri (fun r vs -> cols (start + r * rs) cs vs) rows;
          pos := start + up 8 (!sp - a);
@@ -32963,6 +32970,7 @@ let decode_rels_n = (fun _getb getw gets schemas h ->
      let rows ts p c =
        if not (List.for_all flat ts) then raise No;
        let (cs, rs) = layout ts in
+       if rs = 0 && c > 1 then raise No;
        let rec cols a = function [] -> [] | (t, o) :: cs -> let v = field t (a + o) in v :: cols a cs in
        let rec go r acc = if r = c then List.rev acc else go (r + 1) (cols (p + r * rs) cs :: acc) in
        go 0 [] in
@@ -34887,16 +34895,22 @@ let store_at kp off t0 k =
 (** val alloc_into : Big_int_Z.big_int -> int -> instr list **)
 
 let alloc_into n0 kp =
-  (IGlobalGet 0) :: ((ILocalSet kp) :: ((ILocalGet
-    kp) :: (IExtendU :: ((IConst (I64, (Z.of_N n0))) :: ((IBin (I64,
-    BAdd0)) :: (IMemSize :: (IExtendU :: ((IConst (I64,
-    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    Big_int_Z.unit_big_int)))))) :: ((IBin (I64, BShl)) :: ((IRel (I64,
-    RGeU)) :: ((IIf0 (None, ((IConst (I32, (Z.of_N n0))) :: ((ICall
-    0) :: ((ILocalSet kp) :: []))), ((ILocalGet kp) :: ((IConst (I32,
-    (Z.of_N n0))) :: ((IBin (I32, BAdd0)) :: ((IGlobalSet
-    0) :: [])))))) :: [])))))))))))
+  if N.ltb n0
+       (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+  then (IGlobalGet 0) :: ((ILocalSet kp) :: ((ILocalGet
+         kp) :: (IExtendU :: ((IConst (I64, (Z.of_N n0))) :: ((IBin (I64,
+         BAdd0)) :: (IMemSize :: (IExtendU :: ((IConst (I64,
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         Big_int_Z.unit_big_int)))))) :: ((IBin (I64, BShl)) :: ((IRel (I64,
+         RGeU)) :: ((IIf0 (None, ((IConst (I32, (Z.of_N n0))) :: ((ICall
+         0) :: ((ILocalSet kp) :: []))), ((ILocalGet kp) :: ((IConst (I32,
+         (Z.of_N n0))) :: ((IBin (I32, BAdd0)) :: ((IGlobalSet
+         0) :: [])))))) :: [])))))))))))
+  else IUnreachable :: []
 
 (** val alloc_dyn : int -> int -> instr list **)
 

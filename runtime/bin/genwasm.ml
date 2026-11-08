@@ -7,11 +7,12 @@
    FILE.wasm beside the program).
 
    [register] is the OL_GEN_KIND=w half of ol run: with OL_GEN set and 'w'
-   in OL_GEN_KIND, the program's tick is compiled, instantiated (memory and
-   time limits: OL_WASM_MAX_MEMORY, OL_WASM_TIMEOUT_MS, runtime/wasmrt) and
-   registered for [GirGen.ir_exec], and the server runs full ticks through
-   it ([Server.wasm_full]). Without OL_GEN, or without 'w', nothing here
-   runs. *)
+   in OL_GEN_KIND, the program's in-place carried-state code
+   ([GirGen.genh_checked]) is compiled, instantiated (memory and time limits:
+   OL_WASM_MAX_MEMORY, OL_WASM_TIMEOUT_MS, runtime/wasmrt) and its load,
+   step and dump registered with Gir_hook (Girwasm.register_server); the
+   server then ticks through it as through 'h' (Server.gen_mode, KH). Without
+   OL_GEN, or without 'w', nothing here runs. *)
 
 open Olc [@@warning "-33"]
 
@@ -31,11 +32,6 @@ let build ~fuel ~file ~out (p : Elab.program) =
 
 let register ~fuel (p : Elab.program) =
   if Gir_hook.enabled && Gir_hook.wasm_wanted then
-    match Oc_core.gen fuel p.Elab.prog with
-    | None -> Printf.printf "OL_GEN_KIND=w: the generator does not cover this program; ticks run as usual\n%!"
-    | Some g -> (
-        match Girwasm.register p.Elab.prog g with
-        | Ok () ->
-            Server.wasm_full := Some (p.Elab.prog, fuel, g);
-            Printf.printf "OL_GEN_KIND=w: ticks run through the Wasm module (wasmtime %s, full ticks)\n%!" Wasmrt.version
-        | Error e -> Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e)
+    match Girwasm.register_server p.Elab.prog fuel with
+    | Ok () -> Printf.printf "OL_GEN_KIND=w: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!" Wasmrt.version
+    | Error e -> Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e

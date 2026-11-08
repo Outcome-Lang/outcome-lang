@@ -261,9 +261,9 @@ Proof.
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply cells_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
-  - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
-  - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
-  - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply hdr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp [gs [Hr Hf]]]. split; [exact Hp |]. exists gs. split; [exact Hr | eapply flds_ty_mono; eauto].
 Qed.

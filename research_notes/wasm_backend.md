@@ -415,6 +415,22 @@ Branch `wasm-compiler`. Updated at each commit.
   `encode0` = `WasmSubEncode.encode`).
 - `theories/GirWasmAlloc.v`: `alloc_spec`, `alloc_fuel`, `straight_fuel`. All
   three are closed under the global context.
+- `theories/GirWasmFrag.v`: the first top-level theorem that connects the
+  compiler to `run_prog`, for a scalar fragment.
+  `compile_value_frag_sound` covers programs whose definitions and main are
+  built from:
+  - variables and globals;
+  - unit, boolean and integer constants;
+  - `XLet`, `XIf` and `XBail`;
+  - integer `<`, `<=`, `==`, boolean `==`, `&&`, `||` and `not`.
+
+  For such a program, a normal return of the compiled entry
+  (`compile_value nolib p`), from any globals, memory and fuel, gives exactly
+  `run_prog p []`'s value, laid out at the synthesized type.
+  - Supporting lemmas: `frag_ok` (soundness of `cexp` on the fragment, as a
+    weakest precondition), `cdefs_ok` (the definitions, in order), `bind_ok`,
+    `var_gen`, `cprim_frag2`, `cprim_not`.
+  - Print Assumptions on all of them: Closed under the global context.
 - `theories/GirWasmProof.v` (in progress): bytes and little-endian loads after
   stores; the representation is preserved by any memory that keeps the bytes
   below its bound (`rmem_mono`, `rflat_mono`); joins keep layouts
@@ -452,6 +468,273 @@ typing. GirGen's output types as it is: the whole todo app types, and so do
 the suite programs. `YRaw tys` is a fact's boxed arguments (`GL (map GRaw
 vs)`), laid out as the native row they encode to, so `PRowEnc` and `PRowDec`
 are no-ops at run time.
+
+### Proof handoff (where the proof stands, how to continue)
+- Proved and closed:
+  - `GirWasmAlloc`: `alloc_spec`, `alloc_fuel`, `straight_fuel`,
+    `seq_straight_fuel`.
+  - `GirWasmProof`: the bytes lemmas, `rmem_mono`/`rflat_mono` (the
+    representation survives any memory that keeps the bytes below its bound,
+    and larger bounds), `join_rmem`, `join_comm`, `join_flat`, and `wp` with
+    `wp_app`/`wp_cons`/`wp_mono`/`wp_trap`/`wp_get_vars`.
+  - `GirWasmFrag`: `frag_ok`, `cdefs_ok`, `compile_value_frag_sound`.
+  - `GirWasmSim` (branch wasm-simA): the simulation with memory, the shape
+    every construct is stated against.
+    - `minv L db M cE Gs Rs G rho n hp s`: `mod_ok` (functions are `alloc`,
+      `pl_funcs L`, `c_insts cE`, ...), locals typed `c_locals cE`,
+      `arena ... hp`, `data_ok db (c_data cE)` (static data below `hp`),
+      `menv` for `Gs`/`Rs` (each entry `rflat` below `hp` on the slice
+      `lslice ls k (nflat t)`), `mbound n` (entries end below `n`).
+    - `mpost G rho e t cF n hp s st s' st'`: locals typed `cF`, and some
+      `hp'` with `grown n hp s hp' s'` (frame `n`, `tl` globals kept,
+      `arena ... hp'`, `mono` = `same_below hp` and `hp <= hp'`) and
+      `geval G rho e = Some v`, `st' = rev ws ++ st`, `rflat m' hp' t ws v`.
+    - `sim L db Gs Rs e c t code c'`: `ext c c'` (locals, data, instances
+      only grow) and, for all `M F G rho s st hp cE`, `ext c' cE` and
+      `minv ... (length (c_locals c)) hp s` give
+      `wp M (exec F M) code s st (mpost ... (c_locals cE) (length (c_locals c)) hp s st)`.
+    - `psim L p ats c rt cp c'`: a primitive's code on its arguments
+      (`rflats`) under `lib_ok`.
+    - Proved: `sim_ok` for `ok` expressions (variables, globals, unit/bool/
+      int constants, `XLet`, `XIf` with any branch types including the
+      `coerce` of a carried table to an array, `XBail`, `XPrim` of `not`
+      and `<`, `<=`, `==`, `&&`, `||` on any argument types: inline on
+      scalars, else a library call), `lib_call_psim` (inst_ok's `call_spec`
+      as a `psim`), `cexps_sim`, `cdefs_sim`, and `compile_value_sound`
+      (any library with `lib_ok`, memory holding `wm_data` below the top).
+    - Helpers: `wp_set_vars`/`wp_bind` (popping into locals, by nth_error
+      facts), `wp_get_slice`, `branch_ok` (coerce, bind, push), `coerce_ok`,
+      `rflat_join`, `arr_join`, `wp_load32/64`, `minv_after`, `minv_bind`,
+      `minv_bindg`, `grown_trans`, `fresh_at`, `cexp_prim` (with the tactic
+      `fold_cexps L db Gs Rs`, which turns `cexp`'s local list fix into
+      `cexps`).
+- Technique that worked:
+  - Read code through `wp M run code s st Post`: a match on
+    `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
+    out of fuel, False on branch or return. Compose it with `wp_app` and
+    `wp_mono`.
+  - Each construct's lemma takes the compiler's result
+    (`cexp ... = Some (t, code, c')`) and returns a static part (type facts,
+    `grows c c'` on the locals) plus `forall M run G rho s st cF`, the
+    invariants, and `wp ... (post ...)`.
+  - The invariants:
+    - `map typeof (s_locals s) = cF`, the final local types, with
+      `grows c' (mk_cst cF [] [])`;
+    - `senv`, locals holding the GIR environment;
+    - `sbound`, the environment below the compiler's local counter;
+    - `frame n`, locals below `n` unchanged.
+  - Fresh locals are handled by `bind_ok` (pop into local `k`) and
+    `var_gen` (push).
+  - To unfold `cexp` in a hypothesis: `cbn [cexp] in Hc`, then `destruct`
+    each sub-call with `eqn:`, then `unfold fresh in Hc; cbn [fst snd] in Hc`.
+    Use `cbn -[cprim]` so the primitive stays folded. Where `cbn` cannot
+    expose the nested `cexps` fix, prove an equation lemma first, as
+    `cexp_prim2` does.
+  - Primitive code: `destruct` the argument types, `cbn in Hc`, `injection`;
+    then step with `apply wp_cons; cbn` and finish with `all:` tactic blocks
+    (see `cprim_frag2`).
+- Next, in order (item 2's invariant change is done in `GirWasmSim`; agent
+  A: allocation, constants, concat, arithmetic, compile_tick/carried; agent
+  B: termination, loops in `GirWasmTerm`/`GirWasmLoop` against `sim`):
+  1. Termination for the fragment: show frag code is `straight`
+     (`forallb straight code = true`, by the same induction), then use
+     `seq_straight_fuel` with `F = 1` in `invoke`.
+  2. Allocation: replace `sval` (scalars, no memory) by
+     `rflat (mem_bytes (s_mem s)) hp`, and add to `post`:
+     - `arena (s_globals s') (s_mem s') hp'` with `hp <= hp'`;
+     - `same_below hp`;
+     - the environment kept by `rflat_mono` (`mono`).
+
+     `alloc_into` has two paths: the inline fast path, where global 0 is
+     bumped and memory is unchanged, and the slow path, through
+     `alloc_spec`. `alloc_spec` is stated on `step M (exec F M) (ICall 0)`,
+     so in `wp` take `run := exec F' M`.
+
+     Stores need `ld_write`, `ld_write_out`, `read_write_same` (`GirWasmProof`).
+     Then `mk_record`, `mk_sum`, `mk_cell`, `cconst`.
+  3. Loops: a `wp_loop` lemma for `IBlock None [ILoop None body]` with
+     `run = exec F M`, by induction on `F`. The body runs on an empty stack.
+     It returns `OBranch 0` to keep looping (invariant) and `OBranch 1` to
+     exit (postcondition). Then `map_code`, the `XFoldR` forms (YL via the
+     pointer stack, YV), `XRange`, `XWhile`.
+  4. `concat_code`, the inline `PGet`/`PLen`, `int_op`/`range_check`
+     (`wrap_signed64` helps), and `PArith`.
+  5. Calls: `lib_call` under `inst_ok` (`call_spec` already has the form
+     `wp` needs).
+  6. `compile_tick`, with the boundary relation of `WasmCodec.encode_rels`.
+     Then `compile_carried`.
+- Pitfalls:
+  - Python edits: a `/\` at the end of a line in a non-raw Python string
+    becomes a line continuation, so write such text with the Write tool or
+    use raw strings.
+  - Bash heredocs that contain `'` patterns sometimes fail in this harness.
+  - `seq` is `WasmSub.seq` (use `List.seq`). Importing String makes
+    `length` mean `String.length`.
+  - With Z scope open, a numeral passed to a `nat`-typed `let`-lambda needs
+    `%nat`.
+  - Pattern variables named `tt` or `Gt` clash with constructors.
+  - The `do '` notation is `Local` to each file.
+
+### Proof B: status
+Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
+loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
+- `theories/GirWasmTerm.v` (closed under the global context):
+  - `frag_straight`, `cdefs_straight`: the fragment's code (any `Gs`, `Rs`)
+    is `forallb straight` (no loop, no call; `cprim nolib` gives `IUnreachable`
+    or one inline instruction on the fragment's operators, at any argument
+    types).
+  - `compile_value_entry`: how `invoke (S F)` runs the entry of
+    `compile_value nolib p` (a `call_out` of the body `cd ++ cm` from default
+    locals).
+  - `compile_value_frag_fuel`: with any nonzero fuel the entry `ends`
+    (returns normally or traps; never out of fuel, a branch or a return).
+  - `compile_value_frag_correct`: with `run_prog p [] = Some v` and fuel
+    `F <> 0`, `invoke` is `OTrap` or `ONormal s st` with `sval rt (rev st) v`.
+- `theories/GirWasmLoop.v` (closed; independent of `post` and of the memory
+  representation), for `loop body := IBlock None [ILoop None body]`:
+  - `wpx oof M run code s st P B`: `wp` that also reads branches out of a
+    sequence (`B n s' st'` for `OBranch n`), `OReturn` is False, `OTrap`
+    True, `OOutOfFuel` is `oof` (True: partial, as `wp`; False: total).
+    `wp_wpx`/`wpx_wp`, `wpx_app`, `wpx_cons`, `wpx_mono`, `wpx_br`,
+    `wpx_brif`, `wpx_trap`, `wpx_wp_app` (a `wp` prefix, then `wpx`),
+    `wpx_straight`/`wp_straight_total` (straight code never runs out).
+  - Iteration readings: `lnormal Q` (the body falls off the end: with an
+    empty stack, `Q`), `lb I Q` (`br 0`: `I`; `br 1`: `Q`; deeper: False).
+    `br 0` drops the operand stack, so everything a loop carries is in
+    locals: the invariant is on states.
+  - `wp_loop`: if from every state with `I`, at every fuel, the body
+    (empty stack) satisfies `wpx True ... (lnormal Q) (lb I Q)`, then
+    `wp M (exec F M) (loop body :: rest) s st P` from `I s`, given
+    `Q s' -> wp ... rest s' st P` (the loop keeps the stack `st`).
+    `wp_loop_only`: postcondition `st' = st /\ Q s'`.
+  - `wpx_loop_total`: with a measure `mu` that each `br 0` decreases (`lbm`)
+    and a body that does not run out of fuel from `K` on (`wpx False` for
+    `F' >= K`), the loop does not run out at `F >= K + mu s`.
+    `loop_fuel`: with `mu <= n` on the invariant, fuel `K + n` suffices.
+    `loop_total_ends`: the construct's outcome is `ONormal s' st` with
+    `Q s'`, or a trap.
+  - Indexed invariants: `wpx_loop_total_idx` (`R m s`, `m` the re-entries
+    left, `br 0` to some `m' < m`), `wp_loop_count` / `wpx_loop_total_count`
+    (`R j s` after `j` iterations, `br 0` to `R (S j)` only when `j < N`;
+    fuel `K + (N - j)`). These are the forms for GIR's loops (iterations
+    done for `XRange`/`XWhile`, suffix left for `XFoldR`).
+  - Guarded loops (every loop `cexp` emits): body `guard ++ IBrIf 1 :: mid
+    ++ [IBr 0]`, the guard leaving one i32 (`gpost Q cont`: zero runs `mid`
+    to the next index, nonzero leaves with `Q`). `wp_guarded_loop`,
+    `wpx_guarded_loop_total`. `wpt` = `wpx False` with no branch out;
+    `wpt_app`, `wpt_wp`, `wpx_wpt_app`, `wpx_fuel_mono`/`wpt_fuel_mono`
+    (more fuel keeps a total result, by `step_mono`).
+  - Locals: `lv s k v` (local `k` holds `v`), `setl s k v`, `lv_setl_same`,
+    `lv_setl_other`; `wrap_wrap`, `wrap_sub_l/r`, `wrap_add_l/r`,
+    `in_range_between`. Instruction groups: `wp_le64` (`kk <= klo` on GIR
+    integers), `wp_dec64`, `wp_dec32`, `wp_inc32`, `wp_eqz32`, `wp_eq32`,
+    `wp_pos64` (`XWhile`'s bound check: trap unless positive).
+  - The four counter loops of `cexp`, each partial (`wp_*`, any fuel) and
+    total (`wpx_*_total`, fuel `K + rounds`), with the program-dependent part
+    of the body as `body_rest` under a hypothesis on states and an invariant
+    `A j s` after `j` rounds chosen by the caller:
+    - `wp_range_loop`: `XRange`'s general loop, `kk` from `h` down to `l`;
+      round `j` runs `body_rest` from `setl s kk (h - (j+1))` (GIR's
+      `go (S j)` index); exit with `A (Z.to_nat (h - l))`.
+    - `wp_down_loop`: `XFoldR`'s loops over a `YV` array and over the
+      pointer stack of a `YL` list: `kn` (i32) from `n` down to 0; round `j`
+      from `setl s kn (n - (j+1))`; exit with `A n`.
+    - `wp_up_loop`: `map_code`'s loop, `ki` from 0 up to `n` (`kn`); the
+      body's post gives `A (S j)` of the state after `ki := j + 1`.
+    - `wp_while_loop`: `XWhile`, `kn` (i64) = `Kb - j` rounds left, the
+      bound check, the condition `cc` (leaving a bool and, when false,
+      `E j s`), `body_rest`, the decrement; exit with some `E j` (`j <
+      Z.to_nat Kb`).
+    The loop bodies are stated as `cexp` emits them except for list
+    association: `cb ++ set_vars ka .. ++ [IBr 0]` in `cexp` is
+    `body_rest ++ [IBr 0]` here with `body_rest := cb ++ set_vars ka ..`
+    after `rewrite <- app_assoc` (and the fixed instructions before
+    `body_rest` are one literal list, as in `cexp`).
+  - GIR's loops named: `foldr_go`, `range_go`, `while_go` with
+    `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
+    the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
+    from `k + 1`), `foldr_go_all`.
+- Locals above the counter (`GirWasmLoop.v`, last section): `wbelow n i`
+  (every `local.set`/`local.tee` in `i`, nested, targets a local below
+  `n`), `above n s s'` (the locals from `n` on are equal), `exec_keeps`
+  (at any fuel, code whose writes are below `n` keeps the locals from `n`
+  on in every normal, branch or return outcome; callees have their own
+  locals), `wp_above` (adds `above n s s'` to a `wp` postcondition at
+  `run := exec F M`), `wbelow_mono`, `set_val_other`.
+- Locals a loop sets between operands (`clo ++ [ILocalSet klo] ++ chi`,
+  `cl ++ [ILocalSet kn; ILocalSet kp] ++ ci`, `cn ++ [ILocalSet kn] ++
+  cs`): `sim` keeps only the locals below the counter at the start, so the
+  later operand is also asked to write only below its own final counter.
+  `theories/GirWasmWrites.v`: `cexp_wbelow : cexp L db Gs Rs e c = Some (t,
+  code, c') -> length (c_locals c) <= length (c_locals c') /\ forallb
+  (wbelow (length (c_locals c'))) code = true`, by induction over every
+  construct (any library). `wp_above` then adds `above` to the operand's
+  `mpost`.
+- `theories/GirWasmLoopSim.v` (closed): the loops as `sim` statements over
+  the pieces `cexp` produces (the sub-expressions' `sim`, the operands'
+  `wbelow`, the locals' layout, the `sub` checks):
+  - `range_gen_sim`: `XRange`'s general loop (`wp_range_loop`; invariant:
+    `range_go ... j = Some acc`, locals typed, `grown` from the start, the
+    accumulator's `gloc` at `ka`; the body's environment `(YI, kk) :: (ta,
+    ka) :: Rs` built by `minv_cons`).
+  - `while_gen_sim`: `XWhile` (`wp_while_loop`; invariant: GIR's remaining
+    `while_go (N - j) acc` equals the whole loop's `while_go N s0`; the
+    condition false at round `j` gives the value; the bound running out is
+    the trap).
+  - `foldv_gen_sim`: `XFoldR` over an input array (`wp_down_loop`; element
+    `k = n - (j+1)` by `wp_elem_addr` and `wp_load_at`; invariant:
+    `foldr_go ... (skipn (n - j) xs) = Some acc`, the array's `rflat`
+    carried at the growing top, `kp` kept).
+  - Helpers: `sim_run0`/`sim_run` (run an operand, with `above`),
+    `wp_store_acc` (pop into fresh locals, as `gloc`), `wp_get_end`,
+    `minv_cons`, `loc_at`/`slice_at` (local types from the compiler's
+    state), `grown_then_setl`/`grown_then_locals`, `gloc_frame`/`gloc_after`,
+    `rflat_sub`, `wp_load_at` (`load_at` on every type: the pushed values
+    are `rflat` of an inline `rmem`), `wp_elem_addr`, `elems_nth`.
+- `theories/GirWasmLoopCases.v` (closed): the same, from `cexp`'s result,
+  in the shape of `sim_ok`'s cases, with `sim_all L db e` (= `forall Gs Rs
+  c t code c', cexp ... e c = Some (t, code, c') -> sim ...`) for each
+  sub-expression: `while_sim` (complete), `range_sim_nomap` and
+  `foldv_sim_nomap` (every body but the map shape `XNil`/`XCons h (XVar
+  1)`, `map_shape`), `foldr_bot_sim` (a `YBot` list). To plug into
+  `sim_ok`: weaken the IH `forall db Gs Rs c ..., ok e = true -> ...` to
+  `sim_all` with `ok e = true`.
+- Open in the representation, found here (for agent A / GirWasm.v):
+  - `count_ok te`: an array's count `c` (the `V32 c` of a `YV`/`YA`) is
+    not bounded by `arr` when elements have size 0 (`YU`, `YT []`): the
+    loops compare it as an i32, so a count of 2^32 or more would wrap.
+    `count_ok_pos` gives it for `msize te > 0`; `foldv_sim_nomap` takes it
+    as a hypothesis. Fix: `arr` (or `rflat` of `YV`/`YA`) with `0 <= c <
+    2^32`.
+  - `map_code` cannot be proved from the body's `sim` as it stands: it
+    allocates the whole array first, then for each element runs the body
+    and stores into slot `j`, a region below the current top. `mpost`
+    says the body's value is laid out somewhere below the new top, so it
+    may be read from bytes in the unwritten slots `j ..` (nothing says
+    otherwise), and the store of slot `j` would break it. Every other
+    write `cexp` emits is into memory allocated just before with nothing
+    computed in between (`mk_record`, `mk_sum`, `mk_cell`, the pointer
+    stack of `XFoldR` over `YL`). Two ways out: (a) a footprint in the
+    representation (a value laid out below `hp` reads only bytes outside
+    the regions allocated after some mark), or (b) change `map_code` to
+    compute every element first (e.g. into the pointer-stack scheme of the
+    `YL` fold, or a scratch region allocated after each element) and copy
+    into the array allocated last. The map paths of `XRange` and `XFoldR`
+    stay unproved until then.
+- Not yet: `XFoldR` over a `YL` list (its first loop allocates the pointer
+  stack with `alloc_into 4`): waits for agent A's `alloc_into_wp` and the
+  `alloc_into` change (sizes of 2^32 or more trap) in GirWasmMem.v, to
+  build on the same lemma; then a `wp_up_loop`-like loop for the stack
+  pushes (`wp_loop_count`) and `wp_down_loop` for the fold.
+- Termination (plan): fuel is depth, not length: `exec (S F)` runs a
+  sequence with `exec F` for loop re-entries and calls, so sequential code
+  takes the max of its parts and a loop of `N` rounds the body's fuel plus
+  `N` (`wpx_*_total`: a body total from `K` on gives the loop total from
+  `K + N` on). A total `sim` (`wpt` from some `K`) needs `K` from the GIR
+  run: a cost `gcost G rho e : option nat` along `geval` (max over the
+  operands, `max_j (body's cost at round j) + N` for a loop, `alloc`'s 1
+  for allocations, the library's own bound for calls), proved for every
+  construct by the same induction as `sim_ok`.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
@@ -564,7 +847,7 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
       new row is appended in place.
     - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
     - OCaml genh, whole path: 0.5 µs and 221–279 µs.
-  - Caveat for the suite harness: its `OL_INCR=genh` loop reuses the first
+  - Known harness issue (owned by the runtime piece): its `OL_INCR=genh` loop reuses the first
     tick's tables (immutable OCaml arrays). The module's tables are the
     state, so for reach and report, whose state relations have no next rule,
     the second step sees the emptied state and their timed responses differ.

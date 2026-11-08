@@ -316,10 +316,17 @@ Fixpoint enc_rows (ts : list ty) (rows : list (list value)) (sp : nat) : option 
       end
   end.
 
+(** The relations the codec handles: flat columns, and when rows take no
+    bytes (no columns, or only [TUnit] ones) at most one row, so a count read
+    from junk memory cannot make the decoder build billions of empty rows (a
+    set of facts with such rows has at most one anyway). *)
+Definition wc_ok (ts : list ty) (n : nat) : bool :=
+  forallb wc_flat ts && (negb (Nat.eqb (row_size ts) 0) || Nat.leb n 1).
+
 (** A relation's image at [base], and its (ptr, count). *)
 Definition encode_facts (ts : list ty) (rows : list (list value)) (base : nat)
   : option (list ascii * (nat * nat)) :=
-  if forallb wc_flat ts then
+  if wc_ok ts (length rows) then
     match enc_rows ts rows (base + length rows * row_size ts) with
     | Some (rbs, sbs) =>
         let body := rbs ++ sbs in
@@ -418,7 +425,7 @@ Fixpoint dec_rows (get : nat -> option ascii) (ts : list ty) (a n : nat) : optio
 
 (** The relation of column types [ts] at (ptr, count). *)
 Definition decode_facts (get : nat -> option ascii) (ts : list ty) (p n : nat) : option (list (list value)) :=
-  if forallb wc_flat ts then dec_rows get ts p n else None.
+  if wc_ok ts n then dec_rows get ts p n else None.
 
 (** The relations whose header is at [h]. *)
 Fixpoint decode_rels (get : nat -> option ascii) (schemas : list (list ty)) (h : nat)
@@ -562,7 +569,7 @@ Theorem decode_encode : forall get ts rows base img p n,
   decode_facts get ts p n = Some rows.
 Proof.
   intros get ts rows base img p n H Hm. unfold encode_facts in H.
-  destruct (forallb wc_flat ts) eqn:Ef; [| discriminate].
+  destruct (wc_ok ts (length rows)) eqn:Ef; [| discriminate].
   destruct (enc_rows ts rows (base + length rows * row_size ts)) as [[rbs sbs]|] eqn:Er; [| discriminate].
   destruct (_ && _); [| discriminate]. injection H as <- <- <-.
   unfold decode_facts. rewrite Ef.
@@ -585,7 +592,7 @@ Theorem encode_facts_bounds : forall ts rows base img p n,
   (Z.of_nat n < 2 ^ 32)%Z /\ length rows * row_size ts <= length img.
 Proof.
   intros ts rows base img p n H. unfold encode_facts in H.
-  destruct (forallb wc_flat ts); [| discriminate].
+  destruct (wc_ok ts (length rows)); [| discriminate].
   destruct (enc_rows ts rows (base + length rows * row_size ts)) as [[rbs sbs]|] eqn:Er; [| discriminate].
   destruct (_ <? _)%Z eqn:E1; [| discriminate]. destruct (Z.of_nat (length rows) <? 2 ^ 32)%Z eqn:E2; [| discriminate].
   simpl in H. injection H as <- <- <-. apply Z.ltb_lt in E1, E2.
@@ -619,7 +626,7 @@ Theorem encode_facts_typed : forall ts rows base r,
   encode_facts ts rows base = Some r -> Forall (fun vs => exists gs, row_enc ts vs = Some gs) rows.
 Proof.
   intros ts rows base r H. unfold encode_facts in H.
-  destruct (forallb wc_flat ts); [| discriminate].
+  destruct (wc_ok ts (length rows)); [| discriminate].
   destruct (enc_rows ts rows (base + length rows * row_size ts)) as [[rbs sbs]|] eqn:Er; [| discriminate].
   clear H. revert Er. generalize (base + length rows * row_size ts) as sp. revert rbs sbs.
   induction rows as [|vs rows IH]; intros rbs sbs sp Er; constructor; simpl in Er.
