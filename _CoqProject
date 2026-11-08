@@ -74,9 +74,12 @@ theories/WasmRows.v
 theories/WasmMerge.v
 theories/WasmSearch.v
 theories/WasmMergeV.v
+theories/WasmMergeOrigin.v
 theories/WasmSortV.v
 theories/WasmSortCall.v
+theories/WasmRowOrigin.v
 theories/WasmPairs.v
+theories/WasmOrigin.v
 theories/WasmEscape.v
 theories/WasmJoin.v
 theories/WasmStrInst.v
@@ -91,6 +94,7 @@ theories/GirWasmProof.v
 theories/GirWasmFoot.v
 theories/GirWasmLibFoot.v
 theories/WasmLibFoot.v
+theories/WasmRowFoot.v
 theories/GirWasmPrimFoot.v
 theories/GirWasmConcatFoot.v
 theories/GirWasmTabFoot.v

@@ -44,6 +44,10 @@ and can be deleted or reused.
   `GirWasmFootAll.sime_f_all` is closed (all `okA`, assuming `lib_ok` and
   `lib_okF`), with footprint companions for heads and concat chains.
   NOT done: `lib_okF` for `proved_lib`.
+
+  the whole `proved_lib` (`WasmLibFoot.proved_lib_okF`, primitives round 8;
+  `foot_lib` is now an alias). NOT done here: while/foldv/foldl/map loop
+  mirrors and `sime_f_all`.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -104,6 +108,13 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    `step_sound` (`load_sound` and its genh composition are now proved;
    carried handoff in "Tick and carried theorems: status"), then compose
    into GirServer's gst form; PInsRows
+
+1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
+   loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
+   status"); `lib_okF proved_lib` and the separate row/string provenance
+   companions are closed (primitives round 8, F2 request); then
+   `load_sound` and `step_sound` (carried handoff in "Tick and carried
+   theorems: status"), then compose into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
    hypothesis.
 2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
@@ -1866,6 +1877,16 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
     and length are the argument row's, whose bytes `rY` puts outside
     `[a, b)` and which lie below `hp`, unchanged).
 
+Round 8 update to F2's request (codex-wasm-prims):
+`WasmLibFoot.proved_lib_okF : lib_okF GirWasm.alloc proved_lib` is closed,
+and `foot_lib` is a compatibility alias of `proved_lib`. The separate
+`WasmMergeOrigin` / `WasmRowOrigin` companions retain argument provenance;
+`WasmRowFoot.rY_inline_reloc` uses equality of all source bytes below `hp`,
+which includes every field read. Full equality including list-row padding
+requires an extra row-bounds premise (`WasmOrigin.good_full_copy`), since
+`cells` itself does not bound that padding. See the eighth primitives
+holder's handoff for exact lemmas and validation.
+
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
 loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
@@ -2892,6 +2913,76 @@ Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
   is wanted; (5) the rest of the old queue (PGet, PToList, PArr on YL,
   PCmp, PTabEq, YL merge/minus, inline bump in concat/show, ORev, OByte,
   OSlice, OFind, ORepeat, OSplit).
+
+Primitives piece, 2026-11-08 (branch codex-wasm-prims, eighth holder):
+- Item 1: separate provenance companions, original call theorems unchanged.
+  `WasmMergeOrigin.MergeOrigin.mergev_run_origin` and
+  `WasmRowOrigin.RowOrigin.sortv_run` retain a ghost predicate
+  `origin : N -> gv -> Prop` at every copied row's original address.
+  Their proofs replay the existing copy/merge/sort invariants; the code
+  and the old `crow`/`good` definitions are unchanged.
+  `WasmOrigin.mergev_call_origin` specializes this to either argument's
+  array index and gives full byte equality, `src + msize <= hp`, and a
+  result at `hp`. `sortrows_call_origin` / `sortpairs_call_origin` give
+  `hp <= Z.to_N p` and each result row's source list cell, its original
+  `rmem`, and equality for `i < msize` with `src + i < hp`.
+- Padding caveat for F2: the existing `cells` / `rmem` preconditions bound
+  links and fields, not trailing row padding (e.g. `YT [YB]` reads four
+  bytes but has size eight). Thus the unconditional full-row copy request
+  needs a full-row-bounds premise for lists. `WasmOrigin.good_full_copy`
+  supplies exactly that corollary. The conditional equality above covers
+  every field read, which is sufficient for the footprint obligation.
+  `cells_nth_origin` recovers any source row's argument predicate.
+- `WasmEscape.escape_call_origin` retains `hp <= q` or
+  `q = pa /\ flat_map esc_b A = A`; `WasmJoin.join_call_origin` exposes
+  the result's fresh address. All companion call theorems and the source
+  lemmas print `Closed under the global context`.
+- Footprint bridge infrastructure: `WasmRowFoot.rY_inline_reloc` handles
+  inline scalars/strings and nested records (including pair-valued
+  collects); `copied_array_fsY` turns fresh arrays of provenance witnesses
+  with `origin := rY a b m hp te` into `fsY`. Both closed.
+- Validation: `OL_GEN=check dune test` passed, including `gen_server`,
+  primitive agreement, and 2,000 Wasm/wasmtime comparisons. All six suite
+  cases agree in reload and chained modes (`OL_WASM_FUSE=0`); run the
+  suite from the repository root, since it opens `bench/app.ol` there.
+  The current external Friendzi source fails its static `pname` length
+  property at rule 501 before any tick runs. Its existing `FZ_NOPROVE=1`
+  profiling option checked all 438 ticks: all equal, all 438 through
+  generated code, no reported traps. The Friendzi checkout is not modified.
+  Whole Rocq tree (`-j4`) passed, followed by an explicit assumption audit
+  of all new call entry points, both footprint relocation lemmas, and
+  `CostAgg.apply_agg_c_le`: all closed. Infrastructure/proof fixes needed:
+  first attempt hit a Docker daemon I/O timeout before compilation;
+  `CostAgg.apply_agg_c_le` then hit its existing 120-second timeout at X4.
+  The X4 `nia` now sees only the abstract numeric variables and `Lg2`
+  (`clearbody n Lg; clear - Lg2`); its statement is unchanged. This is the
+  only unrelated proof file touched by this item.
+  Runtime image `ol-dev:wasmrt` lacks `digestif` required by the merged
+  crypto code: `opam install --switch=5.3.0+flambda -y digestif` in the
+  temporary container supplies it. No runtime default has changed.
+- Item 1 committed as `54e32f3` (whole tree green, checks above).
+- Item 2: `WasmLibFoot.escape_instF`, `join_instF`, `mergev_instF`,
+  `sortrows_instF`, `sortpairs_instF`, and
+  `proved_lib_okF : lib_okF GirWasm.alloc proved_lib` are closed.
+  `foot_lib := proved_lib`; compatibility names `foot_ready` (always
+  true), `foot_inst`, `foot_lib_ok`, and `foot_lib_okF` remain.
+  Merge/sort instantiate the ghost source predicate with the argument's
+  `rY`; `copied_array_fsY` gives the result. No `GirWasm.v` or `WasmSub.v`
+  changes. Whole tree passed again. The second agreement pass also passed:
+  `OL_GEN=check dune test --force` (including `gen_server`), all six suite
+  cases reload/chained, and Friendzi 438/438 checked and generated ticks
+  with the same documented `FZ_NOPROVE=1` caveat. Commands are in this
+  worktree's `scratch/prims_agree.sh`; log `scratch/prims-agree.log`.
+  Every command ran through the shared build lock. These are agreement
+  runs on a machine also building other pieces, not benchmark results.
+- Next: item 3 is unchanged: `WasmParse.v.wip` is still outside the
+  project; finish its byte/ascii lemma by bit destruction as in the
+  seventh handoff, then `parse_inst`, `OPrefix`, `OCharLen`. Its draft
+  conservatively traps on `int_min` (magnitude exceeds `int_max`), so
+  decide whether to retain that documented fallback or extend the bound.
+  These three new primitives return scalars, so `inst_okF_scalar` already
+  covers their footprint side when they enter `proved_inst`.
+  Item 4 is untouched. No corpus rerun or performance measurement.
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never

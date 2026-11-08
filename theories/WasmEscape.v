@@ -592,4 +592,100 @@ Section EscCall.
         split; [| rewrite Smk; exact Sz].
         intros x Hx. rewrite Hf2 by lia. apply Ag. exact Hx.
   Qed.
+
+  (** Companion retaining the allocation-or-identity branch; [escape_call]
+      and its clients keep their original statement. *)
+  Theorem escape_call_origin : forall F (s : state) st pa A hp g',
+    s_globals s = V32 hp :: g' -> GirWasm.arena (s_globals s) (s_mem s) (Z.to_N hp) -> 0 <= hp < 2 ^ 32 ->
+    bytes_at (s_mem s) pa A -> pa + Z.of_nat (List.length A) <= hp -> (List.length A + 2 < F)%nat ->
+    let o := step M (exec (S F) M) (ICall ke) s (V32 (Z.of_nat (List.length A)) :: V32 pa :: st) in
+    o = OTrap \/
+    exists q hp' m', o = ONormal (mk_state (s_locals s) (V32 hp' :: g') m')
+        (V32 (Z.of_nat (List.length (flat_map esc_b A))) :: V32 q :: st) /\
+      bytes_at m' q (flat_map esc_b A) /\ q + Z.of_nat (List.length (flat_map esc_b A)) <= hp' /\ hp <= hp' /\
+      hp' <= Z.of_N (mem_size m') /\ hp' < 2 ^ 32 /\
+      (mem_pages m' <= max_pages)%N /\ agree_below (Z.to_N hp) (s_mem s) m' /\
+      (hp <= q \/ (q = pa /\ flat_map esc_b A = A)).
+  Proof.
+    intros F [locs gs m] st pa A hp g' Hg Har Hhp HA HAl HF o. subst o. cbn [s_globals s_mem s_locals] in *. subst gs. to_app1.
+    pose proof HA as [A0 [A1 [A2 A3]]].
+    pose proof Har as Har0. destruct Har0 as [g0 [Eg0 [Hle [H8 [H32 Hpg]]]]].
+    set (la := Z.of_nat (List.length A)) in *.
+    assert (Wla : wrap I32 la = la) by (apply wrap_small; unfold la in *; lia).
+    assert (Wpa : wrap I32 pa = pa) by (apply wrap_small; lia).
+    cbn [step]. rewrite Hke.
+    cbn [f_escape fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
+         List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
+    rewrite ?Wla, ?Wpa, ?wrap0. try change (wrap I64 0) with 0.
+    destruct F as [|F']; [lia |]. rewrite exec_S.
+    change [V32 pa; V32 la; V32 0; V32 0; V64 0; V32 0; V32 0; V64 0] with (EL pa la 0 0 0 0 0 0).
+    unfold esc_body. unfold EL at 1. ge. fold (EL pa la 0 0 0 0 0 0).
+    unfold p1blk. rewrite step_block, seq1.
+    destruct (p1_loop M (V32 hp :: g') pa A (List.length A) 0 0 0 0 0 0 (S F') m A0 ltac:(unfold la in *; lia)
+                ltac:(lia) HA ltac:(cbn; lia) ltac:(lia)) as [c1 E1].
+    change (Z.of_nat 0) with 0 in E1. unfold EL in E1 |- *. fold la in E1. rewrite E1.
+    set (B := flat_map esc_b A) in *.
+    rewrite outp_all. fold B.
+    set (nB := Z.of_nat (List.length B)).
+    pose proof (outp_len_le A (List.length A)) as Le6. pose proof (outp_len_ge A (List.length A) ltac:(lia)) as Ge.
+    rewrite outp_all in Le6, Ge. fold B in Le6, Ge.
+    assert (WnB64 : wrap I64 (la + (nB - la)) = nB) by (replace (la + (nB - la)) with nB by lia; apply wrap_small64; unfold nB, la in *; lia).
+    assert (EnB' : la + (nB - la) = nB) by lia.
+    assert (Wla64 : wrap I32 la = la) by exact Wla.
+    assert (Wla6 : wrap I64 la = la) by (apply wrap_small64; unfold la; lia).
+    assert (Wd6 : wrap I64 (nB - la) = nB - la) by (apply wrap_small64; unfold nB, la in *; lia).
+    rewrite EnB' in WnB64.
+    unfold EL. ge. rewrite ?EnB'. ge.
+    change (wrap I64 (2 ^ 32 - 1)) with (2 ^ 32 - 1).
+    destruct (Z.ltb_spec (2 ^ 32 - 1) nB) as [Big|Small]; ge.
+    { fin_app1. left. reflexivity. }
+    assert (WnB : wrap I32 nB = nB) by (apply wrap_small; unfold nB in *; lia).
+    destruct (Z.eqb_spec (nB - la) 0) as [Z0|NZ]; ge.
+    - (* nothing to escape: the argument *)
+      assert (EB : B = A) by (apply flat_esc_id; unfold nB, la, B in *; lia).
+      rewrite ?WnB. fin_app1. right. exists pa, hp, m.
+      assert (EnB : nB = la) by lia. rewrite EnB.
+      unfold la. rewrite EB. split; [reflexivity |].
+      split; [exact HA |]. split; [lia |]. split; [lia |]. split; [lia |]. split; [lia |].
+      split; [exact Hpg |]. split; [apply agree_below_refl |].
+      right. split; reflexivity.
+    - (* the second pass into a fresh string *)
+      unfold p2_part. rewrite ?WnB.
+      change (ILocalGet 7 :: IWrap :: ICall ka :: ?r) with ([ILocalGet 7; IWrap] ++ ICall ka :: r).
+      rewrite seq_app.
+      match goal with |- context [seq ?e (ICall ?k :: ?r)] => remember (seq e (ICall k :: r)) as REST eqn:HR end.
+      unfold EL. ge. rewrite ?WnB. subst REST. cbn [seq].
+      pose proof (Halloc F' (mk_state (EL pa la la c1 (nB - la) 0 0 nB) (V32 hp :: g') m)
+                  [] nB hp g' eq_refl Har Hhp ltac:(unfold nB in *; lia)) as Hal.
+      unfold alloc_res in Hal.
+      destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Pg [Ag Sz]]]]]]]]]]].
+      { unfold EL in Et. rewrite Et. fin_app1. left. reflexivity. }
+      unfold EL in Ea. rewrite Ea. cbn [s_locals s_mem].
+      assert (Wq : wrap I32 q = q) by (apply wrap_small; lia).
+      ge. fold (EL pa la 0 c1 (nB - la) q q nB).
+      unfold p2blk. rewrite step_block, seq1.
+      assert (HA' : bytes_at m' pa A).
+      { apply (bytes_at_agree (Z.to_N hp) m m'); [split; [exact Ag | exact Sz] | rewrite Z2N.id by lia; exact HAl | exact HA]. }
+      assert (P0 : P2 pa A m' q m' 0) by (split; [reflexivity | split; [exact HA' | split; [intros j Hj; cbn in Hj; lia | reflexivity]]]).
+      destruct (p2_loop M (V32 hp' :: g') pa A m' q (List.length A) 0 c1 (nB - la) nB (S F') m' A0 ltac:(unfold la in *; lia)
+                  ltac:(unfold la in *; lia) ltac:(rewrite outp_all; fold B; unfold nB in *; lia) ltac:(lia) P0
+                  ltac:(rewrite outp_all; fold B; unfold nB in *; lia) ltac:(lia))
+        as [c2 [mk [E2 [Pg2 [HA2 [Hw2 Hf2]]]]]].
+      change (Z.of_nat 0) with 0 in E2. unfold EL in E2 |- *. fold la in E2.
+      replace (q + Z.of_nat (List.length (outp A 0))) with q in E2 by (cbn; lia). rewrite E2.
+      rewrite outp_all in Hw2 |- *. fold B in Hw2 |- *. fold nB.
+      ge. rewrite ?WnB.
+      fin_app1. right. exists q, hp', mk. split; [reflexivity |].
+      assert (Smk : mem_size mk = mem_size m') by (unfold mem_size; rewrite Pg2; reflexivity).
+      split.
+      + split; [lia |]. split; [rewrite Smk; unfold nB in *; lia |]. split; [unfold nB in *; lia |].
+        intros j Hj. apply Hw2. exact Hj.
+      + split; [unfold nB in *; lia |]. split; [lia |]. split; [rewrite Smk; lia |]. split; [lia |].
+        split; [rewrite Pg2; exact Pg |].
+        split; [| left; lia]. split; [| rewrite Smk; exact Sz].
+        intros x Hx. rewrite Hf2 by lia. apply Ag. exact Hx.
+  Qed.
+
 End EscCall.
+
+Print Assumptions escape_call_origin.
