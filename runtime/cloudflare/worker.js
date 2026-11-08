@@ -395,36 +395,58 @@ export class OLProgram {
     return `${this.name || "main"}/${id}`;
   }
 
-  // PUT /__blob?name=FILENAME, the file as the body: stored under a fresh id
-  // (so nothing is ever overwritten), hashed on the way; then the program is
-  // told, in a tick of its own, and decides what the file is.
+  // PUT /__blob?name=FILENAME with the file as the body, or a POST of a form
+  // (multipart/form-data, any number of files): each is stored under a fresh
+  // id (so nothing is ever overwritten), hashed, and the program is told, in
+  // a tick of its own, and decides what the file is. A PUT is answered with
+  // JSON; a form is sent back to the page it came from.
   async blobUpload(request, url) {
     const bucket = this.env.BLOBS;
     if (!bucket || !Object.values(config.ports).includes("%blobs")) return new Response("this program keeps no files\n", { status: 404 });
     if (request.method !== "PUT" && request.method !== "POST") return new Response("PUT a file here\n", { status: 405 });
-    const name = url.searchParams.get("name") || decodeURIComponent(url.pathname.slice("/__blob/".length)) || "file";
-    const ctype = request.headers.get("Content-Type") || "application/octet-stream";
     const user = request.headers.get("x-ol-user") || "";
-    const id = randomHex();
+    const ctype0 = request.headers.get("Content-Type") || "";
+    if (ctype0.startsWith("multipart/form-data")) {
+      const form = await request.formData();
+      const stored = [];
+      for (const [, value] of form) {
+        if (!(value instanceof File) || value.size === 0 && value.name === "") continue;
+        const bytes = await value.arrayBuffer();
+        const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+        const r = await this.storeBlob(bucket, value.name || "file", value.type || "application/octet-stream", user, bytes, bytes.byteLength, sha256);
+        stored.push(r);
+      }
+      const failed = stored.filter((r) => r.error);
+      if (failed.length) return new Response(`the program did not accept ${failed.length} file(s):\n${failed[0].error}`, { status: 500 });
+      const back = request.headers.get("Referer") || "./";
+      return new Response(null, { status: 303, headers: { Location: back } });
+    }
+    const name = url.searchParams.get("name") || decodeURIComponent(url.pathname.slice("/__blob/".length)) || "file";
+    const ctype = ctype0 || "application/octet-stream";
     const digest = new crypto.DigestStream("SHA-256");
     const [toR2, toHash] = request.body ? request.body.tee() : [null, null];
     if (toHash) toHash.pipeTo(digest);
-    const length = request.headers.get("Content-Length");
-    const put = await bucket.put(this.blobKey(id), toR2 || "", {
-      httpMetadata: { contentType: ctype },
-      customMetadata: { name, user },
-      ...(length ? {} : {}),
-    });
-    const sha256 = toHash ? hex(await digest.digest) : hex(await crypto.subtle.digest("SHA-256", new Uint8Array()));
-    const bytes = put.size;
+    const sha256p = toHash ? digest.digest.then(hex) : crypto.subtle.digest("SHA-256", new Uint8Array()).then(hex);
+    const r = await this.storeBlob(bucket, name, ctype, user, toR2 || "", null, sha256p);
+    if (r.error) return new Response(`the program did not accept the file:\n${r.error}`, { status: 500 });
+    return Response.json({ id: r.id, name, bytes: r.bytes, sha256: r.sha256 });
+  }
+
+  // stores one file under a fresh id and tells the program; a tick that fails
+  // removes the file again
+  async storeBlob(bucket, name, ctype, user, body, size, sha256) {
+    const id = randomHex();
+    const put = await bucket.put(this.blobKey(id), body, { httpMetadata: { contentType: ctype }, customMetadata: { name, user } });
+    const bytes = size ?? put.size;
+    const digest = typeof sha256 === "string" ? sha256 : await sha256;
     const r = this.apply(
-      this.ol.extern(Date.now(), encodeMessage("blob_stored", [id, user, name, ctype, BigInt(bytes), sha256])),
+      this.ol.extern(Date.now(), encodeMessage("blob_stored", [id, user, name, ctype, BigInt(bytes), digest])),
       `blob ${id} (${bytes} bytes)`);
     if (!r.ok) {
       await bucket.delete(this.blobKey(id));
-      return new Response(`the program did not accept the file:\n${r.error}`, { status: 500 });
+      return { id, error: r.error };
     }
-    return Response.json({ id, name, bytes, sha256 });
+    return { id, bytes, sha256: digest };
   }
 
   blobCommand(rid, name, text) {

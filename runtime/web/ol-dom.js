@@ -12,7 +12,8 @@
 // and this file makes the DOM match them. It turns a click on a button, link,
 // checkbox or [data-click] element into click(kind, key) (a link with an href
 // is followed instead, unless it has data-click), and a form's submission into
-// submitted(kind, key) plus field(name, value) for each named field.
+// submitted(kind, key) plus field(name, value) for each named field. A form with data-native is
+// left to the browser (a plain upload).
 // An element drawn with autofocus takes the focus when it appears.
 //
 // Text fields, keys and files, for editors:
@@ -402,6 +403,7 @@
   }, true);
   app.addEventListener("submit", e => {
     const f = e.target;
+    if (f.hasAttribute("data-native")) return; // the browser submits it (a file upload to the server's blobs port)
     e.preventDefault();
     if (!f._ol) return;
     const fields = [], named = new Set(); // the first value of each name, as for a server's form
@@ -439,8 +441,12 @@
     badge.textContent = badge.dataset.open && badge.text ? label + "\n\n" + badge.text : label;
   }
 
+  // Where the program's files are: the root, or <meta name="ol-base" content="./"> for a
+  // page served below it (an instance on Cloudflare: /i/NAME/).
+  const BASE = new URL((document.querySelector('meta[name="ol-base"]') || {}).content || "/", location.href);
+  const at = p => new URL(p.replace(/^\//, ""), BASE).href;
   function connect() {
-    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws = new WebSocket(at("ws").replace(/^http/, "ws"));
     ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
     ws.onmessage = e => {
       if (dev && typeof e.data === "string" && e.data.startsWith(DEV)) { devMessage(JSON.parse(e.data.slice(DEV.length))); return; }
@@ -459,13 +465,13 @@
     return;
   }
   // compiled, and its properties proved, by ol before the server started: here it only runs
-  fetch("/client.olc").then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
+  fetch(at("client.olc")).then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
     try { prog = OL.load(text); }
     catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
     console.info("client program\n" + prog.report().join("\n"));
     declared = new Set(prog.inputs());
-    return fetch("/widgets.json").then(r => r.ok ? r.json() : []).catch(() => [])
-      .then(urls => Promise.all(urls.map(u => import(u).catch(err => console.error("widget " + u, err)))));
+    return fetch(at("widgets.json")).then(r => r.ok ? r.json() : []).catch(() => [])
+      .then(urls => Promise.all(urls.map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
   }).then(() => {
     if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});

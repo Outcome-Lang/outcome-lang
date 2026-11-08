@@ -1703,7 +1703,8 @@ page {
 
 The renderer, `ol-dom.js` (served with `ol.js`), makes the DOM match the facts and
 reports a click on a button, link, checkbox or `[data-click]` element as `click`, and a
-form's submission as `submitted` plus a `field` for each named field. A link with an
+form's submission as `submitted` plus a `field` for each named field (a form with
+`data-native` is left to the browser: a file upload to the blobs port). A link with an
 `href` is followed like any link (unless it has `data-click`). It holds no application
 logic: a page needs no JavaScript of its own.
 
@@ -2762,7 +2763,9 @@ reaches the program through the access port (below).
 The rest of the platform maps onto Cloudflare like this:
 
 - **Static files**: the Worker serves them itself, with ETags (a browser that has them gets
-  a 304), and Cloudflare compresses them. `--static DIR` adds every file under `DIR` at its
+  a 304), and Cloudflare compresses them. A page served below the root (an instance,
+  `/i/NAME/`) tells `ol-dom.js` where the program's files and socket are with
+  `<meta name="ol-base" content="./">`; without it they are at the root, as under `ol run`. `--static DIR` adds every file under `DIR` at its
   path (a stylesheet, images, fonts), typed by extension; with instances, `/i/NAME/app.css`
   is `DIR/app.css`, so a page links it as `app.css`.
 - **`clock(rid)`**: a cron trigger, once a minute, to every object (with instances, an index
@@ -2795,12 +2798,15 @@ output blob_delete(rid: int, id: str) to blobs
 ```
 
 - A browser (or a tool) uploads with `PUT /__blob?name=FILENAME` (the file as the body,
-  its `Content-Type` kept). The Worker stores it under a fresh random id, so no upload
-  ever overwrites another, hashes it on the way, and then runs a tick with
-  `blob_stored(rid, id, user, name, ctype, bytes, sha256)`, `user` the uploader's
-  `x-ol-user`. The program's rules decide what the file is (record it, or not). The
-  reply is JSON: `{"id", "name", "bytes", "sha256"}`; if the tick fails, the file is
-  removed and the reply is a 500 that says why.
+  its `Content-Type` kept), or a page posts a plain form to `__blob`
+  (`<form method=post action=__blob enctype=multipart/form-data>` with
+  `<input type=file name=files multiple>`: no JavaScript). The Worker stores each file
+  under a fresh random id, so no upload ever overwrites another, hashes it, and then runs
+  a tick with `blob_stored(rid, id, user, name, ctype, bytes, sha256)`, `user` the
+  uploader's `x-ol-user`. The program's rules decide what the file is (record it, or
+  not). A PUT is answered with JSON, `{"id", "name", "bytes", "sha256"}`; a form is sent
+  back to its page. If the tick fails, the file is removed and the reply is a 500 that
+  says why.
 - A request's tick that emits `blob_send(rid, id)` is answered with that file as the
   body: the program's `response(rid, 200, ctype, "")` gives the status and type (an
   empty type takes the file's own), and its `response_header` facts come too. So who
